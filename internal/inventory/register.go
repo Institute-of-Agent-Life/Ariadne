@@ -121,11 +121,7 @@ func (s *Store) Register(ctx context.Context, study refs.Study, by refs.Actor, r
 		}
 		return err
 	}, func(tx *refs.Tx) (any, error) {
-		targets := []Target{}
-		for _, f := range x.Files {
-			targets = append(targets, Target{Path: f.Path, SHA256: f.SHA256})
-		}
-		if err := s.allowed(study, useInventory, targets...); err != nil {
+		if err := s.allowed(study, useInventory, x.targets()...); err != nil {
 			return nil, err
 		}
 		old, err := base[Inventory](&tx.View, "inventory", r.Head)
@@ -136,6 +132,31 @@ func (s *Store) Register(ctx context.Context, study refs.Study, by refs.Actor, r
 		x.Label, x.By, x.At = r.Label, tx.By(), tx.At()
 		return x, nil
 	})
+}
+
+// Inventory reads the newest version of a registration.
+func (s *Store) Inventory(study refs.Study, id string) (refs.Ref, Inventory, error) {
+	var o refs.Object
+	err := s.Journal.Read(study, []refs.Lock{refs.Library}, func(v *refs.View) (err error) { o, err = v.Latest("inventory", id); return err })
+	if err != nil {
+		return refs.Ref{}, Inventory{}, err
+	}
+	x, err := refs.Read[Inventory](o)
+	if err == nil {
+		err = s.allowed(study, useInventory, x.targets()...)
+	}
+	if err != nil {
+		return refs.Ref{}, Inventory{}, err
+	}
+	return o.Ref, x, nil
+}
+
+func (x Inventory) targets() []Target {
+	out := []Target{}
+	for _, f := range x.Files {
+		out = append(out, Target{Path: f.Path, SHA256: f.SHA256})
+	}
+	return out
 }
 
 // keep takes over what the researcher said about files that are still the same.

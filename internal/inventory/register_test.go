@@ -130,7 +130,7 @@ func TestNeverEntersHidden(t *testing.T) {
 	if len(x.Files) != 2 || x.Files[1].Path != "secrets.csv" || x.AppleDouble != 1 {
 		t.Fatal(x.Files, x.AppleDouble)
 	}
-	if all := l.stored(t); strings.Contains(all, private) || strings.Contains(all, fs.Hash([]byte(private))) {
+	if all := l.written(t); strings.Contains(all, private) || strings.Contains(all, fs.Hash([]byte(private))) {
 		t.Fatal("something of a hidden file was stored")
 	}
 	must(t, os.Symlink(filepath.Join(dir, "Secrets"), filepath.Join(dir, "plain")))
@@ -284,7 +284,7 @@ func TestNoAbsolutePaths(t *testing.T) {
 	write(t, dir, map[string]string{"a/p.txt": dir + "/x\n", "b/p.txt": link + "/x\n"})
 	l := fresh(t)
 	x := l.register(t, link)
-	all := l.stored(t)
+	all := l.written(t)
 	real, err := filepath.EvalSymlinks(dir)
 	must(t, err)
 	for _, part := range []string{dir, link, real, "someone", "My Study", "other place", "work", "data"} {
@@ -377,7 +377,7 @@ func TestAccessBeforePublishing(t *testing.T) {
 		}
 		_, err := l.Register(context.Background(), study, me, Registration{Head: Head{RequestID: "r"}}, dir)
 		is(t, err, errRevoked)
-		if strings.Contains(l.stored(t), "a.csv") {
+		if strings.Contains(l.written(t), "a.csv") {
 			t.Fatal("published after the permission ended")
 		}
 	}

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -117,8 +121,8 @@ func (l *lab) register(t testing.TB, dir string) Inventory {
 	return decode[Inventory](t, o, err)
 }
 
-// stored is every byte that the store has written.
-func (l *lab) stored(t testing.TB) string {
+// written is every byte that the store has written.
+func (l *lab) written(t testing.TB) string {
 	t.Helper()
 	var b strings.Builder
 	must(t, filepath.WalkDir(l.home, func(p string, d os.DirEntry, err error) error {
@@ -130,4 +134,77 @@ func (l *lab) stored(t testing.TB) string {
 		return err
 	}))
 	return b.String()
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if archive.dir != "" {
+		os.RemoveAll(archive.dir)
+	}
+	os.Exit(code)
+}
+
+// archive holds real runs of the synthetic studies, made once.
+var archive struct {
+	sync.Once
+	dir          string
+	base, legacy refs.Ref // compared with their reference
+	err          error
+}
+
+func run(source, runs string) (refs.Ref, error) {
+	line, code, err := baseline.Run(source+"/manifest.json", runs)
+	if err != nil || code != 0 {
+		return refs.Ref{}, fmt.Errorf("%s: %d %w", line, code, err)
+	}
+	id := strings.Fields(line)[1]
+	v, err := baseline.OpenVerified(filepath.Join(runs, id))
+	if err != nil {
+		return refs.Ref{}, err
+	}
+	defer v.Close()
+	return refs.Ref{Study: study, Kind: "run", ID: id, SHA256: v.RunSHA256()}, nil
+}
+
+// withRuns gives the lab its own copy of the archive. The runs in "bare" were
+// never compared.
+func withRuns(t testing.TB, l *lab, bare bool) (base, legacy refs.Ref) {
+	t.Helper()
+	archive.Do(func() {
+		a := &archive
+		a.dir, a.err = os.MkdirTemp("", "inventory-runs-")
+		for name, ref := range map[string]*refs.Ref{"models/base": &a.base, "legacy": &a.legacy} {
+			if a.err == nil {
+				a.err = os.CopyFS(filepath.Join(a.dir, name), os.DirFS(samples+name))
+			}
+			if a.err == nil {
+				*ref, a.err = run(filepath.Join(a.dir, name), a.dir+"/bare")
+			}
+		}
+		if a.err == nil {
+			a.err = os.CopyFS(a.dir+"/runs", os.DirFS(a.dir+"/bare"))
+		}
+		for _, r := range []refs.Ref{a.base, a.legacy} {
+			if a.err == nil {
+				a.err = compare(filepath.Join(a.dir, "runs", r.ID))
+			}
+		}
+	})
+	must(t, archive.err)
+	from := archive.dir + "/runs"
+	if bare {
+		from = archive.dir + "/bare"
+	}
+	l.Runs = filepath.Join(t.TempDir(), "runs")
+	must(t, os.CopyFS(l.Runs, os.DirFS(from)))
+	l.runs = []refs.Ref{archive.base, archive.legacy}
+	return archive.base, archive.legacy
+}
+
+func compare(run string) error {
+	c, err := baseline.Compare(run, io.Discard)
+	if err == nil && !c.Reproduced {
+		err = fmt.Errorf("not reproduced: %v", c.Gaps)
+	}
+	return err
 }
