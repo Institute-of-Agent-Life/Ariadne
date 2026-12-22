@@ -40,10 +40,10 @@ class Revision(unittest.TestCase):
         self.variant = self.d["variants"]
         self.pred = self.d["design"]["predictions"]
 
-    def edit(self,file,path,value):
+    def edit(self,file,path,value,raw=None):
         name = file+".json"
-        obj = changed(json.loads(self.raw[name]),path.split(".") if isinstance(path,str) else path,value)
-        raw = rebind(self.raw,name,encoded(obj))
+        obj = changed(json.loads((raw or self.raw)[name]),path.split(".") if isinstance(path,str) else path,value)
+        raw = rebind(raw or self.raw,name,encoded(obj))
         return check.parse(raw),raw
 
     def lock(self,p=None,docs=None,**args):
@@ -489,7 +489,7 @@ class Revision(unittest.TestCase):
         self.assertTrue(v.test_metric(k,{"estimate":2}))
         self.assertFalse(v.test_metric(k,{"estimate":-2}))
 
-    def judgment(self,alter=None):
+    def judgment(self,alter=None,reports=None):
         k = dict(self.p["revision_criteria"][0],kind="judgment",test=None)
         protocol = self.t["protocol"]
         item = dict(criterion=k,primary=self.primary,comparison={},root=protocol["id"],
@@ -498,7 +498,7 @@ class Revision(unittest.TestCase):
         cite = dict(id=k["id"],version=item["version"],criterion_sha256=sha)
         ref = dict(protocol,kind="criterion",id="/".join((protocol["id"],k["arm"],k["id"])),sha256=sha)
         decisions = [] if alter is None else [dict(kind="criterion_confirmed",target=alter(ref),by="researcher",value=True)]
-        return v.revise([cite],[item],self.now(15),{},decisions)["kind"]
+        return v.revise([cite],[item],self.now(15),reports or {"main":{"estimate":2}},decisions)["kind"]
 
     def test_judgment(self):
         self.assertEqual(self.judgment(),"undetermined")
@@ -514,10 +514,18 @@ class Revision(unittest.TestCase):
                          "undetermined")
 
     def test_adopt(self):
-        target = dict(self.t["protocol"],kind="revision",id="rev",sha256=v.digest([]))
-        d = dict(kind="revision_adopted",by="researcher",target=target,value=True)
-        self.assertTrue(v.revise([],[],self.now(15),{},target=target,adopt=d)["adopted"])
-        self.assertFalse(v.revise([],[],self.now(15),{},target=target,adopt=dict(d,by="assistant"))["adopted"])
+        self.assertTrue(self.adoption())
+        self.assertFalse(self.adoption(by="assistant"))
+
+    def adoption(self,by="researcher",value=True,cited=True,**change):
+        """The target and the decision always agree. Only the record they name can differ."""
+        k = self.p["revision_criteria"][0]
+        item = dict(criterion=k,primary=self.primary,comparison={},root="a",version=1,locked=self.now(0),
+                    protocol=self.t["protocol"])
+        cites = [dict(id=k["id"],version=1,criterion_sha256=v.criterion("a",self.primary,{},k))] if cited else []
+        target = dict(dict(self.t["protocol"],kind="revision",id="rev",sha256=v.digest(cites)),**change)
+        d = dict(kind="revision_adopted",by=by,target=target,value=value)
+        return v.revise(cites,[item],self.now(15),{"main":{"estimate":2}},target=target,adopt=d)["adopted"]
 
     def context(self,**changes):
         a = dict(identity="person",snapshot="s",outcome="y",term="fast",keys=["T01-1"],domain="people",normalize="casefold")
@@ -886,7 +894,7 @@ class Revision(unittest.TestCase):
         self.assertFalse(design.evaluate(self.d)["recall"])
 
     def vector(self,**edits):
-        return sim.distinguish(dict(self.trial["vector"],**edits),self.pred,.05,.8)
+        return sim.distinguish(dict(self.trial["vector"],**edits),self.d,.05,.8)
 
     def test_subset(self):
         self.assertEqual(self.vector()["right"],360)
@@ -1101,7 +1109,7 @@ class Revision(unittest.TestCase):
         conditions = self.trial["conditions"]
         conditions[0]["reports"][0].pop(0)
         with self.assertRaisesRegex(ValueError,"reports terms"):
-            sim.cells(conditions,self.trial["vector"],self.pred,.05,.8)
+            sim.cells(conditions,self.trial["vector"],self.d,.05,.8)
 
     def test_power_design_effect(self):
         self.assertAlmostEqual(design.power_cases(self.d["power"])["variance"],.036)
@@ -1295,18 +1303,18 @@ class Revision(unittest.TestCase):
 
     def test_transformed_report(self):
         vector = self.trial["vector"]
-        sim.distinguish(vector,self.pred,.05,.8)
+        sim.distinguish(vector,self.d,.05,.8)
         self.pred[0]["source"]=self.pred[2]["column"]
         with self.assertRaisesRegex(ValueError,"differs"):
-            sim.distinguish(vector,self.pred,.05,.8)
+            sim.distinguish(vector,self.d,.05,.8)
 
     def test_report_term(self):
         vector = self.trial["vector"]
-        old = sim.distinguish(vector,self.pred,.05,.8)
+        old = sim.distinguish(vector,self.d,.05,.8)
         self.pred[0]["report_term"]="custom"
         with self.assertRaisesRegex(ValueError,"terms"):
-            sim.distinguish(vector,self.pred,.05,.8)
-        self.assertEqual(sim.distinguish(dict(vector,terms=["custom","second"]),self.pred,.05,.8),old)
+            sim.distinguish(vector,self.d,.05,.8)
+        self.assertEqual(sim.distinguish(dict(vector,terms=["custom","second"]),self.d,.05,.8),old)
 
     def test_entry_side_effect(self):
         original = v.entry
@@ -1365,7 +1373,8 @@ class Revision(unittest.TestCase):
     def test_no_protocol_decisions(self):
         k = self.p["revision_criteria"][0]
         cite = dict(id=k["id"],version=1,criterion_sha256=v.criterion("a",self.primary,{},k))
-        item = dict(criterion=k,primary=self.primary,comparison={},root="a",version=1,locked=self.now(0))
+        item = dict(criterion=k,primary=self.primary,comparison={},root="a",version=1,locked=self.now(0),
+                    protocol=self.t["protocol"])
         target = dict(self.t["protocol"],kind="revision",id="r1",sha256=v.digest([cite]))
         d = dict(kind="revision_adopted",by="researcher",target=target,value=True)
         def revised(value):
@@ -1662,12 +1671,13 @@ class Revision(unittest.TestCase):
         ref=dict(self.t["protocol"],kind="criterion",id="protocol/main/k1",sha256=sha)
         cite=dict(version=1,id=k["id"],criterion_sha256=sha)
         negative=dict(kind="criterion_confirmed",target=ref,by="researcher",value=False)
-        self.assertEqual(v.revise([cite],[item],self.now(15),{},[negative])["kind"],"undetermined")
+        report={"main":{"estimate":2}}
+        self.assertEqual(v.revise([cite],[item],self.now(15),report,[dict(negative,value=True)])["kind"],"criteria_met")
+        self.assertEqual(v.revise([cite],[item],self.now(15),report,[negative])["kind"],"undetermined")
 
     def test_false_adoption(self):
-        target=dict(self.t["protocol"],kind="revision")
-        d=dict(kind="revision_adopted",by="researcher",value=False,target=target)
-        self.assertFalse(v.revise([],[],self.now(15),{},adopt=d,target=target)["adopted"])
+        self.assertTrue(self.adoption())
+        self.assertFalse(self.adoption(value=False))
 
     def test_partial_adoption(self):
         target=dict(kind="revision")
@@ -1777,6 +1787,9 @@ class Revision(unittest.TestCase):
     def test_null_min_share(self):
         self.denied(self.lock(docs=self.edit("simulation",("scenarios",3,"expected","min_share"),None)),"min_share")
 
+    def observing(self,predictions):
+        return dict(self.d,design=dict(self.d["design"],predictions=predictions))
+
     def duplicate_proof(self,**change):
         r=self.pred
         r[0].update(change)
@@ -1785,7 +1798,7 @@ class Revision(unittest.TestCase):
         for observations in (r,r[::-1]):
             self.assertFalse(design.distinguish(observations,True,True)["distinguishable"])
             with self.assertRaisesRegex(ValueError,"independent"):
-                sim.distinguish(vector,observations,.05,.8)
+                sim.distinguish(vector,self.observing(observations),.05,.8)
 
     def test_group_item(self):
         self.duplicate_proof(item=self.pred[1]["item"])
@@ -1804,7 +1817,7 @@ class Revision(unittest.TestCase):
         row=dict(self.pred[0],observation="zcopy",report_term="zcopy",source=self.pred[0]["column"])
         rows=self.pred+[row]
         def evaluate(r):
-            return sim.distinguish(self.trial["vector"],r,.05,.8)
+            return sim.distinguish(self.trial["vector"],self.observing(r),.05,.8)
         self.assertEqual(evaluate(rows),evaluate(rows[::-1]))
 
     def test_power_low(self):
@@ -2113,7 +2126,7 @@ class Revision(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"T02-2"):
             design.population(self.d,m)
 
-    def imputed_version(self,borrow):
+    def imputed_version(self,borrow,**report):
         raw=dict(self.raw)
         obj=json.loads(raw["analysis.json"])
         obj["missing"]="impute"
@@ -2128,7 +2141,7 @@ class Revision(unittest.TestCase):
             (doc["arms"][0] if name=="protocol" else doc)["analysis"]=target
             raw=rebind(raw,key,encoded(doc))
         if borrow:
-            raw=rebind(raw,"main_report.json",encoded(dict(json.loads(raw["main_report.json"]),analysis=target)))
+            raw=rebind(raw,"main_report.json",encoded(dict(json.loads(raw["main_report.json"]),analysis=target,**report)))
         else:
             story=json.loads(raw["story.json"])
             story["revision"]["result"]["main"]=None
@@ -2157,6 +2170,390 @@ class Revision(unittest.TestCase):
     def test_main_borrowed(self):
         with self.assertRaisesRegex(ValueError,"main_report.json n 23 expected 24"):
             self.rerun(self.imputed_version(True))
+
+    # Closing replay. Each method changes one record and rebinds every reference to it.
+    def pilot_ref(self,field):
+        self.binding_rule("experiment",field,self.d["experiment"]["pilot"],"experiment.json."+field+".kind mismatch")
+
+    def test_page_launch(self):
+        self.pilot_ref("launch")
+
+    def test_page_received(self):
+        self.pilot_ref("received")
+
+    def test_page_alignment(self):
+        self.pilot_ref("alignment")
+
+    def test_page_decision(self):
+        self.pilot_ref("decision")
+
+    def test_page_other_decision(self):
+        self.binding_rule("experiment","decision",self.d["experiment"]["confirmation"],"experiment.json decision differs")
+
+    def test_page_action(self):
+        _,raw = self.edit("experiment","decisions",[self.d["experiment"]["decision"]])
+        with self.assertRaisesRegex(ValueError,"experiment.json decisions action"):
+            self.rerun(raw)
+
+    def partial_source(self,field):
+        self.binding_rule("source",field,[{"sha256":"0"*64}],"source.json."+field+".0 fields")
+
+    def test_source_batches(self):
+        self.partial_source("batches")
+
+    def test_source_schemas(self):
+        self.partial_source("schemas")
+
+    def test_source_products(self):
+        self.partial_source("products")
+
+    def test_source_joins(self):
+        self.partial_source("joins")
+
+    def test_omitted_pilot(self):
+        result = contracts.lockable(dict(self.p,pilot_overlap=[]),self.registry,[])
+        self.denied(result,"omit the sealed pilot")
+        self.assertEqual(result["independence"],"unverified")
+
+    def test_disjoint_pilot(self):
+        _,raw = self.edit("pilot","keys",["T99-1"])
+        docs = self.edit("protocol","pilot_overlap",[],raw)
+        result = self.lock(docs=docs)
+        self.assertEqual((result["allowed"],result["independence"]),(True,"new"))
+
+    def receipt_request(self,rule,**change):
+        c = self.case()
+        c["receipt"].update(change)
+        self.denied(v.confirmed(**c),rule)
+
+    def test_receipt_no_request(self):
+        c = self.case()
+        del c["receipt"]["request_id"]
+        self.denied(v.confirmed(**c),"request_id required")
+
+    def test_receipt_blank_request(self):
+        self.receipt_request("request_id required",request_id="")
+
+    def test_receipt_other_request(self):
+        self.receipt_request("receipt request_id mismatch",request_id="second")
+
+    def test_verified_text(self):
+        self.denied(v.confirmed(**dict(self.case(),verified="false")),"archive")
+
+    def released_retry(self):
+        seq = self.t["retry"]
+        window = dict(self.t["recovery"]["consume"])
+        window["events"] = [dict(e,at=seq[1]["at"]) for e in window["events"]]
+        seq[2].update(op="release",window=window)
+        return seq
+
+    def test_released_same_request(self):
+        seq = self.released_retry()
+        for e in seq[6:8]:
+            e["authorization"] = seq[0]["authorization"]
+        for e in seq[7:9]:
+            e["request_id"] = seq[1]["request_id"]
+        with self.assertRaisesRegex(ValueError,"dispatch request_id already reserved"):
+            self.replay(seq)
+
+    def test_released_new_request(self):
+        state = self.replay(self.released_retry())
+        self.assertEqual([(r["state"],r["receipt"]["slot"]) for r in state["ledger"].values()],
+                         [("released","main-1"),("settled","main-2")])
+
+    def test_release_other_request(self):
+        seq = self.released_retry()
+        seq[2]["request_id"] = seq[8]["request_id"]
+        with self.assertRaisesRegex(ValueError,"release request_id settlement"):
+            self.replay(seq)
+
+    def exchange_grants(self,key):
+        story = json.loads(self.raw["story.json"])
+        first,second = story["authorization"],story["retry"][6]["authorization"]
+        for e in story[key]:
+            if e["arm"]=="main" and "authorization" in e:
+                e["authorization"] = second if e["authorization"]==first else first
+        with self.assertRaisesRegex(ValueError,"first authorization is not story.json authorization"):
+            self.replay(story[key])
+        with self.assertRaisesRegex(ValueError,"first authorization is not story.json authorization"):
+            self.rerun(dict(self.raw,**{"story.json":encoded(story)}))
+
+    def test_exchanged_retry_grants(self):
+        self.exchange_grants("retry")
+
+    def test_exchanged_main_grant(self):
+        self.exchange_grants("events")
+
+    def test_exchanged_abandon_grant(self):
+        self.exchange_grants("abandon")
+
+    def viewed_at(self,time,**peek):
+        """Move the first view, keep its acknowledgment bound to it, and rerun everything."""
+        story = json.loads(self.raw["story.json"])
+        story["exposures"][0]["at"] = "2026-01-02T12:"+time+"Z"
+        story["peek"].update(peek)
+        return self.rerun(rebind(self.raw,"story.json",encoded(story)))["protocol"]
+
+    def test_view_before_dispatch(self):
+        with self.assertRaisesRegex(ValueError,"main dispatch .*eligibility_changed"):
+            self.viewed_at("00:30")
+
+    def test_view_at_dispatch(self):
+        with self.assertRaisesRegex(ValueError,"main dispatch .*eligibility_changed"):
+            self.viewed_at("01:00")
+
+    def test_view_after_dispatch(self):
+        self.assertEqual(self.viewed_at("01:30"),self.rerun()["protocol"])
+
+    def test_status_before_dispatch(self):
+        self.assertEqual(self.viewed_at("00:30",scope="status")["stagger"],dict(phase="completed",attempts=2))
+
+    def test_disjoint_before_dispatch(self):
+        self.assertEqual(self.viewed_at("00:30",via="C")["stagger"],dict(phase="completed",attempts=2))
+
+    def test_changed_no_reservation(self):
+        ledger = {}
+        self.denied(v.allocate(ledger,self.t["requests"][0],1,eligible=False),"eligibility_changed")
+        self.assertEqual(ledger,{})
+
+    def regrant(self,ref):
+        """Authorize, view the result, authorize again and dispatch."""
+        seq = self.t["events"][:2]
+        self.t["exposures"][0]["at"] = "2026-01-02T12:00:30Z"
+        again = dict(seq[0],seq=2,at="2026-01-02T12:00:40Z",authorization=ref)
+        return self.replay([seq[0],again,dict(seq[1],seq=3,authorization=ref)])["branches"]["main"]
+
+    def test_view_new_grant(self):
+        branch = self.regrant(self.t["retry"][6]["authorization"])
+        self.assertEqual((branch["state"],branch["slot"]),("running","main-1"))
+
+    def test_view_same_grant(self):
+        with self.assertRaisesRegex(ValueError,"authorize authorization_stale eligibility_changed"):
+            self.regrant(self.t["authorization"])
+
+    def spent(self,name,value,rule):
+        _,raw = self.edit("story",("recovery",name,"events",3 if name=="dead" else 4,"cost_actual"),value)
+        with self.assertRaisesRegex(ValueError,rule):
+            self.rerun(raw)
+
+    def test_start_cost(self):
+        self.spent("dead",-1,"cost_actual requires receipt")
+
+    def test_start_cost_fraction(self):
+        self.spent("dead",1.5,"cost_actual requires receipt")
+
+    def test_receipt_cost_fraction(self):
+        self.spent("receipt",1.5,"cost_actual nonnegative")
+
+    def test_receipt_cost(self):
+        window = self.t["recovery"]["receipt"]
+        window["events"][-1]["cost_actual"] = 40
+        self.assertEqual([v.recover(window,100)["cost"] for _ in range(2)],[40,40])
+        self.assertEqual(self.recovery("dead")["cost"],100)
+
+    def unsealed(self,item,labels):
+        """Seal one unit as the labels set and choose whether the reveal log releases it."""
+        _,raw = self.edit("sealed_sets",("sets",1,"items"),[item])
+        story = json.loads(raw["story.json"])
+        rows = [e for e in story["reveal_log"] if labels or e.get("set")!="labels"]
+        story["reveal_log"] = [dict(e,seq=i) for i,e in enumerate(rows,1)]
+        return self.rerun(dict(raw,**{"story.json":encoded(story)}))["protocol"]["original"]
+
+    def test_sealed_same_case(self):
+        with self.assertRaisesRegex(ValueError,"sealed_set labels"):
+            self.unsealed("T04-2",False)
+
+    def test_sealed_other_case(self):
+        with self.assertRaisesRegex(ValueError,"sealed_set labels"):
+            self.unsealed("t04-2",False)
+        self.assertEqual(self.unsealed("t04-2",True),"criteria_met")
+
+    def test_sealed_outside(self):
+        self.assertEqual(self.unsealed("T99-1",False),"criteria_met")
+
+    def test_sealed_unknown_domain(self):
+        self.assertTrue(self.show()["allowed"])
+        self.d["domain"]["sources"][0]["columns"] = ["y"]
+        self.denied(self.show(),"sealed_set elsewhere")
+
+    def test_imputed_count(self):
+        with self.assertRaisesRegex(ValueError,"main_report.json basis real_run was never executed"):
+            self.rerun(self.imputed_version(True,n=24))
+
+    def test_imputed_synthetic(self):
+        with self.assertRaisesRegex(ValueError,"main_report.json basis synthetic"):
+            self.rerun(self.imputed_version(True,basis="synthetic",se=None,ci_low=None,ci_high=None,n=None))
+
+    def real_alt(self,raw,n,rule):
+        report = dict(json.loads(raw["alt_report.json"]),basis="real_run",estimate=2,se=1,ci_low=0,ci_high=4,n=n)
+        with self.assertRaisesRegex(ValueError,"alt_report.json "+rule):
+            self.rerun(rebind(raw,"alt_report.json",encoded(report)))
+
+    def test_alt_borrowed_count(self):
+        self.real_alt(self.imputed_version(False),24,"n 24 expected 23")
+
+    def test_alt_real_run(self):
+        self.real_alt(self.raw,23,"basis real_run was never executed")
+
+    def test_judgment_no_report(self):
+        self.assertEqual(self.judgment(lambda ref:ref),"criteria_met")
+        self.assertEqual(self.judgment(lambda ref:ref,{"alt":{"estimate":2}}),"undetermined")
+
+    def test_judgment_failed_arm(self):
+        self.assertEqual(self.judgment(lambda ref:ref,{"main":None}),"undetermined")
+
+    def refused_adoption(self,**change):
+        self.assertTrue(self.adoption())
+        self.assertFalse(self.adoption(**change))
+
+    def test_adopt_no_study(self):
+        self.refused_adoption(study=None)
+
+    def test_adopt_other_study(self):
+        self.refused_adoption(study=dict(id="other",synthetic=True))
+
+    def test_adopt_other_content(self):
+        self.refused_adoption(sha256=v.digest(["another revision"]))
+
+    def test_adopt_uncited(self):
+        self.refused_adoption(cited=False)
+
+    def peeked(self,**change):
+        story = json.loads(self.raw["story.json"])
+        story["peek"].update(change)
+        return self.rerun(rebind(self.raw,"story.json",encoded(story)))["protocol"]
+
+    def test_status_keeps_wrong_version(self):
+        answer = self.peeked(scope="status")
+        self.assertEqual((answer["wrong_version"],answer["manual"],answer["B"]),("overlap","overlap","authorized"))
+
+    def test_peek_disjoint(self):
+        answer = self.peeked(via="C")
+        self.assertEqual((answer["peek"],answer["wrong_version"],answer["manual"]),("new","overlap","overlap"))
+        self.assertTrue(answer["completed"]["acknowledged"])
+
+    def test_peek_same_data(self):
+        self.assertEqual(self.peeked(via="B"),self.rerun()["protocol"])
+
+    def test_comparison_only(self):
+        self.assertEqual(self.context(snapshot="other",outcome="z"),"overlap")
+        self.assertEqual(self.context(snapshot="other",outcome="z",term="slow"),"new")
+        self.assertEqual(self.context(snapshot="other",outcome="z",keys=["T99-1"]),"new")
+
+    def test_needless_acknowledgment(self):
+        self.denied(self.show(changed=True),"eligibility_changed")
+        self.t["peek"]["via"] = "C"
+        self.t["external"]["outcome"] = "z"
+        self.assertTrue(self.show(changed=True)["allowed"])
+
+    def late_failure(self,channel):
+        self.inject_internal(channel,lambda r,n:n==658 and r["outcome"]=="failed" and r["elapsed"]==601,
+                             channel+" failed elapsed 601 .*658")
+
+    def test_late_failure_color(self):
+        self.late_failure("color")
+
+    def test_late_failure_notice(self):
+        self.late_failure("notification")
+
+    def altered_known(self,rule,**change):
+        """Report and recomputation agree with each other, so only their own content can be wrong."""
+        summary = self.d["simulation_result"]
+        result,_ = sim.run_scenarios(self.plan,self.primary)
+        sim.verify_summary(summary,result,self.plan,"simulation_result",self.d)
+        result["known"].update(change)
+        summary["scenarios"][1].update(reps=result["known"]["executed"],valid=result["known"]["valid"])
+        with self.assertRaisesRegex(ValueError,"simulation_result.json known "+rule):
+            sim.verify_summary(summary,result,self.plan,"simulation_result",self.d)
+
+    def test_summary_early_stop(self):
+        self.altered_known("stop precision at 200",executed=200,valid=200)
+
+    def test_summary_coverage(self):
+        self.altered_known("coverage bias",coverage=0)
+
+    def test_summary_bias(self):
+        self.altered_known("coverage bias",bias=100,bias_se=0)
+
+    def test_negative_min_valid(self):
+        self.binding_rule("simulation","precision.min_valid",-1,"simulation.json min_valid domain")
+
+    def test_boolean_min_valid(self):
+        self.binding_rule("simulation","precision.min_valid",True,"simulation.json min_valid domain")
+
+    def test_no_teams(self):
+        self.binding_rule("simulation","generator.params.teams",0,"simulation.json teams domain")
+
+    def test_empty_precision(self):
+        self.binding_rule("alt_plan","precision.mc_se_power",None,"alt_plan.json mc_se_power domain")
+
+    def test_fixed_min_valid(self):
+        self.plan["precision"]["min_valid"] = 800
+        row,right = self.plan["scenarios"][3],dict(error="low_quality")
+        self.assertEqual(sim.verdict(row,self.plan,[right]*600)["verdict"],"pass")
+        self.assertEqual(sim.verdict(row,self.plan,[dict(error="other")]*600)["verdict"],"fail")
+
+    def mediators(self,value):
+        self.assertEqual(self.vector()["right"],360)
+        summary = self.d["simulation_result"]
+        result,_ = sim.run_scenarios(self.plan,self.primary)
+        self.d["skill"]["mediator"] = value
+        self.assertFalse(design.evaluate(self.d)["unique"]["distinguishable"])
+        for call in (self.vector,lambda:sim.verify_summary(summary,result,self.plan,"simulation_result",self.d)):
+            with self.assertRaisesRegex(ValueError,"design.json independent"):
+                call()
+
+    def test_mediator_repeated(self):
+        self.mediators("warmth")
+
+    def test_mediator_missing(self):
+        self.mediators(None)
+
+    def test_rate_needs_manipulation(self):
+        self.assertEqual(self.vector()["right"],360)
+        for f in self.d["design"]["factors"]:
+            f["kind"] = "measured"
+        with self.assertRaisesRegex(ValueError,"design.json independent"):
+            self.vector()
+
+    def barely_powered(self,sides,limit):
+        def solve(text):
+            return design.power(dict(self.ratio,sides=sides,power=check.number(text),budget=650))["reverse"]
+        for text in (limit,limit[:-1]+str(int(limit[-1])-1)+"9"):
+            with self.assertRaisesRegex(ValueError,"power.json power"):
+                solve(text)
+        found = [solve(limit+tail) for tail in ("00000000000001","0000000000000001","000001","01")]
+        for row in found:
+            self.assertEqual((row["q"],row["recruit"],row["cost"]),(10,[10,20],650))
+        gaps = [found[1]["detectable"],found[0]["detectable"],found[2]["detectable"],found[3]["detectable"]]
+        self.assertGreater(gaps[0],0)
+        self.assertEqual(gaps,sorted(gaps))
+
+    def test_power_above_one(self):
+        self.barely_powered(1,"0.05")
+
+    def test_power_above_two(self):
+        self.barely_powered(2,"0.025")
+
+    def test_generation_late_peek(self):
+        self.first_write("story","obj['operations']['late_peek'].reverse()","late_peek")
+
+    def test_generation_seat(self):
+        self.first_write("story","obj['reveal_log'][0]['seat']='second'","required seats")
+
+    def test_generation_set(self):
+        self.first_write("story","obj['reveal_log'][3]['set']='elsewhere'","sealed_sets")
+
+    def test_generation_grant(self):
+        self.first_write("story","[obj['retry'][i].update(authorization=obj['retry'][0]['authorization']) for i in (6,7)]",
+                         "retry authorization attempts")
+
+    def test_generation_request(self):
+        self.first_write("story","[obj['retry'][i].update(request_id=obj['retry'][1]['request_id']) for i in (7,8)]",
+                         "retry request_id reused")
+
+    def test_generation_copy_arm(self):
+        self.first_write("story","obj['recovery']['copy']['events'][-1].update(arm='alt')","recovery copy")
 
 
 if __name__=="__main__":

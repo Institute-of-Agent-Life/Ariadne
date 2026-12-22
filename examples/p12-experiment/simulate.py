@@ -120,6 +120,33 @@ def rejected(value,se,alpha,primary,df="normal"):
     return result=="0" if eq else result in ("+","-")
 
 
+def check_plan(plan,path="simulation.json"):
+    """Types, ranges and denominators of a plan, before any arithmetic uses them."""
+    def need(row,name,ok,kinds=(int,float,Decimal)):
+        x = row.get(name) if isinstance(row,dict) else None
+        require(type(x) in kinds and math.isfinite(x) and ok(x),path+" "+name+" domain")
+    def share(x):
+        return 0<x<1
+    for name in ("alpha","ci_level","discriminate_min"):
+        need(plan,name,share)
+    need(plan,"seed",lambda x:0<=x<2**64,(int,))
+    precision,params,caps = plan.get("precision"),(plan.get("generator") or {}).get("params"),plan.get("caps")
+    need(precision,"mc_se_power",share)
+    need(precision,"max_invalid_share",lambda x:0<=x<=1)
+    for row,names in ((precision,"min_valid"),(params,"teams members"),(caps,"reps minutes")):
+        for name in names.split():
+            need(row,name,lambda x:x>0,(int,))
+    need(caps,"cost_micros",lambda x:x>=0,(int,))
+    for name in ("noise","team_effect","tail_z"):
+        need(params,name,lambda x:x>=0)
+    need(params,"tail",lambda x:0<=x<=1)
+    for row in plan["scenarios"]:
+        need(row["params"],"effect",lambda x:True)
+        need(dict(dict(missing=0),**row["params"]),"missing",lambda x:0<=x<1)
+        ratio = row["params"].get("ratio",[1])
+        require(isinstance(ratio,list) and ratio and all(type(x) is int and x>0 for x in ratio),path+" ratio domain")
+
+
 def admissible(rows, primary):
     for r in rows:
         if r["expected"]["mode"]!="estimates":
@@ -198,6 +225,44 @@ def valid(row,level):
             all(numeric(row.get(k)) for k in ("estimate","se")) and row["se"]>0)
 
 
+def meets(s,plan,primary,n,count,covered,bias,error):
+    """The pass rule for estimates and its 99% interval, whoever computed the counts."""
+    alpha,level = float(plan["alpha"]),float(plan["ci_level"])
+    if s["kind"]=="null_effect":
+        bounds = interval(count,n)
+        return bounds[0]<=alpha and (primary["test"]=="equivalence" or alpha<=bounds[1]),bounds
+    bounds = interval(covered,n)
+    return bounds[0]<=level<=bounds[1] and abs(bias)<=3*error,bounds
+
+
+def credible(s,plan,primary,r,path):
+    """Refuse a pass that its own counts, stopping point or statistics contradict."""
+    m,n,mode = r["executed"],r["valid"],s["expected"]["mode"]
+    require(type(m) is int and type(n) is int and 0<=n<=m and m>0 and m%200==0 and
+            r.get("invalid",m-n)==m-n,path+"invalid counts")
+    def numeric(*names):
+        for name in names:
+            require(type(r[name]) in (int,float,Decimal) and math.isfinite(r[name]),path+name)
+    if mode!="estimates":
+        require(m==600 and r["stop"]=="fixed",path+"stop fixed")
+        if "share" in r:
+            numeric("share")
+            require(interval(round(float(r["share"])*m),m)[0]>=float(s["expected"]["min_share"]),path+"min_share")
+        return
+    require((m-n)/m<=float(plan["precision"]["max_invalid_share"]),path+"invalid share")
+    require(type(r["rate"]) in (int,float,Decimal) and 0<=r["rate"]<=1,path+"power")
+    rate = float(r["rate"])
+    require(r["stop"]==stop(plan,mode,m,n,rate*n)=="precision",path+"stop precision at "+str(m))
+    from check import same
+    same(math.sqrt(rate*(1-rate)/n),r["mc_se"],path+"power mc_se")
+    if s["kind"]=="null_effect":
+        require(meets(s,plan,primary,n,round(rate*n),None,None,None)[0],path+"power")
+    elif "coverage" in r:
+        numeric("coverage","bias","bias_se")
+        require(0<=r["coverage"]<=1 and meets(s,plan,primary,n,None,round(float(r["coverage"])*n),
+                float(r["bias"]),float(r["bias_se"]))[0],path+"coverage bias")
+
+
 def verdict(s,plan,reports,primary=None):
     exp = s["expected"]
     mode = exp["mode"]
@@ -237,7 +302,7 @@ def verdict(s,plan,reports,primary=None):
         threshold = float(exp["min_share"])
         status = "pass" if bounds[0]>=threshold else ("fail" if bounds[1]<threshold else "inconclusive")
         result.update(ci=bounds,share=count/m if m else None)
-        if finish!="fixed" or m<plan["precision"]["min_valid"]:
+        if finish!="fixed":
             status = "inconclusive"
     else:
         status = "inconclusive"
@@ -249,12 +314,7 @@ def verdict(s,plan,reports,primary=None):
             estimates = [float(r["estimate"]) for r in usable]
             bias = fmean(estimates)-truth
             error = stdev(estimates)/math.sqrt(n)
-            if s["kind"]=="null_effect":
-                bounds = interval(count,n)
-                good = bounds[0]<=alpha and (primary["test"]=="equivalence" or alpha<=bounds[1])
-            else:
-                bounds = interval(cover,n)
-                good = bounds[0]<=level<=bounds[1] and abs(bias)<=3*error
+            good,bounds = meets(s,plan,primary,n,count,cover,bias,error)
             if (m-n)/m>float(plan["precision"]["max_invalid_share"]):
                 good = False
             status = "pass" if good else "fail"
@@ -286,11 +346,13 @@ def report(plan,row,i,offset=0):
     return dict(estimate=effect,se=se,n=int(sum(counts)*members),df="normal",level=float(plan["ci_level"]),ci=[effect-half,effect+half])
 
 
-def distinguish(vector,predictions,alpha,minimum):
+def distinguish(vector,data,alpha,minimum):
+    """A rate exists only for a design that can tell its own mechanisms apart."""
     keys = vector["terms"]
-    from design import evidence
-    independent,proof = evidence(predictions)
-    require(proof,"design.json independent differs observations required")
+    from design import evidence,proof
+    require(proof(data)["distinguishable"],"design.json independent differs observations required")
+    predictions = data["design"]["predictions"]
+    independent,_ = evidence(predictions)
     info = {r.get("report_term",r["observation"]):r for r in predictions}
     require(len(info)==len(predictions),"design.json duplicate report_term")
     lookup = {r.get("report_term",r["observation"]):r["expected"] for r in independent}
@@ -315,27 +377,24 @@ def distinguish(vector,predictions,alpha,minimum):
                 ci=bounds,threshold="above" if bounds[0]>minimum else ("below" if bounds[1]<minimum else "undecided"))
 
 
-def cells(conditions,vector,predictions,alpha,minimum):
+def cells(conditions,vector,data,alpha,minimum):
     """Compressed observations, with both mechanisms represented per condition."""
     results = []
     for c in conditions:
-        for mechanism in predictions[0]["expected"]:
+        for mechanism in data["design"]["predictions"][0]["expected"]:
             rows = []
             for *measurements,n in c["reports"]:
                 if mechanism!=vector["mechanism"]:
                     measurements = [-x for x in measurements]
                 rows.append(measurements+[n])
             case = dict(vector,condition=c["id"],mechanism=mechanism,reports=rows)
-            results.append(dict(condition=c["id"],mechanism=mechanism,**distinguish(case,predictions,alpha,minimum)))
+            results.append(dict(condition=c["id"],mechanism=mechanism,**distinguish(case,data,alpha,minimum)))
     return results
 
 
 def run_scenarios(plan,primary):
     rows = plan["scenarios"]
-    for field,x in (("alpha",plan["alpha"]),("ci_level",plan["ci_level"]),
-                    ("mc_se_power",plan["precision"]["mc_se_power"]),("max_invalid_share",plan["precision"]["max_invalid_share"])):
-        require(type(x) in (int,float,Decimal) and math.isfinite(x) and
-                (0<=x<=1 if field=="max_invalid_share" else 0<x<1),"simulation.json "+field+" domain")
+    check_plan(plan)
     require(admissible(rows,primary),"simulation.json scenarios gate mode truth or fails min_share")
     require(len({r["id"] for r in rows})==len(rows),"simulation.json scenarios duplicate id")
     results,reports = {},{}
@@ -357,39 +416,23 @@ def run_scenarios(plan,primary):
 
 def verify_summary(summary,results,plan,name,data=None):
     from check import same
+    require(data is not None,name+".json cells missing design and trial evidence")
+    check_plan(plan,name+".json plan")
+    primary = data[plan["analysis"]["id"]]["primary"]
     rows = plan["scenarios"]
     projection = []
     for s in rows:
         r = results[s["id"]]
         if r["verdict"]=="pass":
-            path = name+".json "+s["id"]+" "
-            m,n = r["executed"],r["valid"]
-            exp = s["expected"]
-            require(m>0 and m%200==0 and n+r["invalid"]==m and 0<=n<=m,path+"invalid counts")
-            if exp["mode"]=="estimates":
-                require(r["stop"]=="precision",path+"stop")
-                require(r["invalid"]/m<=float(plan["precision"]["max_invalid_share"]),path+"invalid share")
-                if s["kind"]=="null_effect":
-                    lo,hi = interval(round(float(r["rate"])*n),n)
-                    require(lo<=float(plan["alpha"]) and (s["truth"]!=0 or float(plan["alpha"])<=hi),path+"power")
-            else:
-                require(m==600 and r["stop"]=="fixed",path+"stop fixed")
-                require(interval(round(float(r["share"])*m),m)[0]>=float(exp["min_share"]),path+"min_share")
+            credible(s,plan,primary,r,name+".json "+s["id"]+" ")
         projection.append(dict(id=s["id"],kind=s["kind"],stop=r["stop"],valid=r["valid"],reps=r["executed"],power=r.get("rate"),
                                mc_se=r.get("mc_se"),verdict=r["verdict"]))
     for row,observed in zip(projection,summary["scenarios"]):
         if row["verdict"]!=observed.get("verdict"):
             raise ValueError(name+".json scenarios "+row["id"]+" verdict expected "+row["verdict"])
     same(projection,summary["scenarios"],name+".json scenarios")
-    require(data is not None,name+".json cells missing design and trial evidence")
     trial = data["trials"]
-    design = data["design"]
-    from design import distinguish as proof
-    ready = proof(design["predictions"],design["discriminant"]=="pass",
-                  any(f["kind"]=="manipulated" for f in design["factors"]),
-                  mediators=[data[r["id"]]["mediator"] for r in design["mechanisms"]])
-    require(ready["distinguishable"],"design.json independent differs observations")
-    expected = cells(trial["conditions"],trial["vector"],design["predictions"],
+    expected = cells(trial["conditions"],trial["vector"],data,
                      float(plan["alpha"]),float(plan["discriminate_min"]))
     same(expected,summary["cells"],name+".json cells")
     same(overall(rows,[r["verdict"] for r in projection]),summary["verdict"],name+".json verdict")
@@ -421,8 +464,8 @@ def evaluate(data):
     neg,eq = tests["negative"],tests["equivalence"]
     output["negative"] = rejected(neg["estimate"],neg["se"],alpha,dict(primary,sides=1,direction="negative"))
     output["equivalence"] = classify(float(eq["estimate"]),float(eq["se"]),alpha,eq["limits"])
-    output["vector"] = distinguish(tests["vector"],data["design"]["predictions"],alpha,float(plan["discriminate_min"]))
-    output["cells"] = cells(tests["conditions"],tests["vector"],data["design"]["predictions"],alpha,
+    output["vector"] = distinguish(tests["vector"],data,alpha,float(plan["discriminate_min"]))
+    output["cells"] = cells(tests["conditions"],tests["vector"],data,alpha,
                             float(plan["discriminate_min"]))
     output["short_reps"] = len(reports[known["id"]][:tests["short"]])
     output["short"] = verdict(known,plan,reports[known["id"]][:tests["short"]],primary)["verdict"]

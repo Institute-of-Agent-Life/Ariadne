@@ -49,7 +49,7 @@ def evidence(observations,mediators=None):
                 prediction(list(r["expected"].values()))["kind"]=="differs"):
             independent.append(r)
     items = {r["item"] for r in independent}
-    valid = len(items)>=2 and (mediators is None or len(set(mediators))>=2 and set(mediators)<=items)
+    valid = len(items)>=2 and (mediators is None or len(set(mediators))==len(mediators)>=2 and set(mediators)<=items)
     return independent,valid
 
 
@@ -60,6 +60,14 @@ def distinguish(observations, passed, manipulated, separate=False,mediators=None
              for g in clusters(observations)]
     return dict(kind=kinds[0] if len(kinds)==1 else "combined",
                 distinguishable=passed and (manipulated or separate) and valid)
+
+
+def proof(data,factors=None):
+    """The one design result behind the design page and every discrimination rate."""
+    d = data["design"]
+    return distinguish(d["predictions"],d["discriminant"]=="pass",
+                       any(f["kind"]=="manipulated" for f in (factors or d["factors"])),
+                       mediators=[data[r["id"]].get("mediator") for r in d["mechanisms"]])
 
 
 def groups(factors,prices,planned,remove=None):
@@ -110,9 +118,9 @@ def evaluate(data):
     passed = d["discriminant"]=="pass"
     manipulated = any(f["kind"]=="manipulated" for f in factors)
     mediators = [data[r["id"]]["mediator"] for r in d["mechanisms"]]
-    proof = distinguish(rows,passed,manipulated,mediators=mediators)
-    pred["unique"]["distinguishable"] = proof["distinguishable"]
-    pred["shared"]["distinguishable"] = pred["shared"]["kind"]=="differs" and proof["distinguishable"]
+    ready = proof(data,factors)["distinguishable"]
+    pred["unique"]["distinguishable"] = ready
+    pred["shared"]["distinguishable"] = pred["shared"]["kind"]=="differs" and ready
     copy = distinguish([dict(r,**scenario["duplicate"]) if r["observation"]=="unique" else r
                         for r in rows],passed,manipulated,mediators=mediators)
     corr = distinguish(rows,passed,False)
@@ -130,6 +138,18 @@ def variance(k,m,var,rho):
     return var*(1+(m-1)*rho)/(k*m)
 
 
+def quantile_gap(low,high):
+    """Normal quantile difference of two decimals, kept positive when they nearly meet."""
+    require(high>low,"power.json power must exceed alpha/sides")
+    normal = NormalDist()
+    def z(p):
+        return normal.inv_cdf(float(p)) if p<=Decimal(".5") else -normal.inv_cdf(float(1-p))
+    if high-low<low*Decimal("1e-5"):
+        # Subtracting the quantiles would cancel. The slope at the midpoint does not.
+        return float(high-low)/normal.pdf(z((high+low)/2))
+    return z(high)-z(low)
+
+
 def power(t):
     ratios = t["r"]
     for field in ("min_units","max_units","m","fixed","team","person","budget","sides"):
@@ -144,10 +164,7 @@ def power(t):
                  else 0<=x<=1 if name=="rho" else x>0),"power.json "+name+" domain")
     require(ratios and all(type(x)==int and x>0 for x in ratios) and math.gcd(*ratios)==1,
             "power.json r reduced positive ratio")
-    z = NormalDist().inv_cdf
-    factor = z(1-float(t["alpha"])/t.get("sides",2))+z(float(t["power"]))
-    require(Decimal(str(t["power"]))*t.get("sides",2)>Decimal(str(t["alpha"])) and factor>0,
-            "power.json power must exceed alpha/sides")
+    factor = quantile_gap(Decimal(str(t["alpha"]))/t.get("sides",2),Decimal(str(t["power"])))
     m = t["m"]*(1-float(t["person_loss"]))
     weights = t.get("contrast",[1,-1])
     require(len(weights)==len(ratios) and sum(weights)==0 and any(weights),"power.json contrast")
@@ -274,15 +291,31 @@ def verify_population(expected,submitted,draws=None,config=None):
     return True
 
 
-def population(data,submitted=None):
-    launch,p = data["experiment"],data["pilot"]
+def sample(data,ref):
+    """Assigned population of one analysis version. Returns its inputs and its rows."""
+    a = data[ref["id"]]
     units = {k:r["assign_unit"] for k,r in data["units.csv"].items()}
     groups = {k:r["group"] for k,r in data[data["launch"]["assignment"]["file"]].items()}
     actual = {k:r["received"] for k,r in data["received.csv"].items()}
     y = {k:r["y"] for k,r in data["formal.csv"].items()}
+    excluded = {k for rule in a["exclusions"] for k in data[rule["id"]]["excluded"]}
+    source = units,groups,actual,y,excluded
+    return source,population_rows(*source,a["missing"])
+
+
+def included(rows):
+    return sum(r["included"]=="1" for r in rows.values())
+
+
+def population(data,submitted=None):
+    launch,p = data["experiment"],data["pilot"]
+    main = [arm["analysis"] for arm in data["protocol"]["arms"] if arm["id"]=="main"]
+    require(len(main)==1,"protocol.json main analysis")
+    a = data[main[0]["id"]]
+    source,(itt,pp,rows) = sample(data,main[0])
+    units,groups,actual,y,excluded = source
     attr = data["attrition.csv"]
     require(attr.keys()==units.keys(),"attrition.csv observe_unit coverage")
-    require(actual.keys()==groups.keys(),"received.csv assign_unit coverage")
     for k,r in attr.items():
         require(r["stage"] in ("before_treatment","after_treatment","none") and
                 (r["stage"]=="none")== (not r["reason"]) and (r["stage"]=="none")==bool(y.get(k)),
@@ -292,18 +325,13 @@ def population(data,submitted=None):
     for k,r in data["received.csv"].items():
         require(utc(r["at"])<=utc(data["story"]["revision"]["shown"]),"received.csv "+k+" at after reveal")
         require(actual[k] in groups.values() and (k in diff)==bool(r["reason"].strip()),"received.csv "+k+" reason/group")
-    main = [arm["analysis"] for arm in data["protocol"]["arms"] if arm["id"]=="main"]
-    require(len(main)==1,"protocol.json main analysis")
-    a = data[main[0]["id"]]
-    excluded = {k for rule in a["exclusions"] for k in data[rule["id"]]["excluded"]}
-    itt,pp,rows = population_rows(units,groups,actual,y,excluded,a["missing"])
-    _,_,filled = population_rows(units,groups,actual,y,excluded,"impute")
+    _,_,filled = population_rows(*source,"impute")
     draws = impute({k:y[k] for k in itt},units,**launch["imputation"])
     def verify(mode,submission):
         from check import same
         if mode=="complete_case":
             require("config" not in submission and "imputations" not in submission,"imputations.csv complete_case")
-        expected = filled if mode=="impute" else population_rows(units,groups,actual,y,excluded,mode)[2]
+        expected = filled if mode=="impute" else population_rows(*source,mode)[2]
         verify_population(expected,submission["population"],submission.get("imputations"),submission.get("config"))
         if mode=="impute":
             same(launch["imputation"],submission["config"],"imputations.csv seed draws")
@@ -336,7 +364,7 @@ def population(data,submitted=None):
         return "new"
     means = {key:estimate(data[key+".csv"],data[data["launch"]["assignment"]["file"]],data["units.csv"])["estimate"]
              for key in ("formal","simulation")}
-    main_analysis = dict(missing=a["missing"],included=sum(r["included"]=="1" for r in rows.values()),
+    main_analysis = dict(missing=a["missing"],included=included(rows),
                          imputed=[k for k,r in rows.items() if r["imputed"]=="1"])
     return dict(main_analysis=main_analysis,estimates=means,authorized_overlap=pilot_decision(True,overlap(p["keys"])),
                 unaligned=pilot_decision(False,align(launch["domain"],"foreign",data["domain"]["normalize"],units,p["keys"])),

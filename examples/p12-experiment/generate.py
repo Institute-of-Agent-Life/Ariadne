@@ -489,7 +489,8 @@ def validate_sources():
     for key,size in {"reserve":1,"consume":2,"copy":3,"dead":4,"receipt":5,"live":4,"unreadable":4}.items():
         w = story["recovery"][key]
         need([r["op"] for r in w["events"]]==stages[:size] and
-             all(r["by"]=="core" and r["seq"]==i+1 for i,r in enumerate(w["events"])) and
+             all(r["by"]=="core" and r["seq"]==i+1 and r["arm"]==spec["arms"][0]["id"] and
+                 "cost_actual" not in r for i,r in enumerate(w["events"])) and
              w["lock_free"]!=w["live"] and w["live"]==(key=="live") and w["readable"]==(key!="unreadable"),
              "story.json recovery "+key+" events")
     need([r["op"] for r in story["exposures"]]==["peek","external"] and
@@ -523,10 +524,14 @@ def validate_sources():
     shown = instant(story["revision"]["shown"])
     need(locked<shown<instant(story["revision"]["amended"]) and
          all(e["by"]=="researcher" for e in story["order"]),"story.json order researcher")
-    need([e["op"] for e in story["retry"]]=="authorize dispatch fail preview expose peek authorize dispatch done abandon".split()
-         and story["operations"]["status"]==["preview","expose","read_status"],"story.json retry status order")
+    need([e["op"] for e in story["retry"]]=="authorize dispatch fail preview expose peek authorize dispatch done abandon".split(),"story.json retry order")
+    need(story["operations"]==dict(status=["preview","expose","read_status"],copy_revoke=["copy","revoked","start"],
+         late_peek=["done","peek","acknowledge","reveal"]),"story.json operations status late_peek copy_revoke order")
+    exposures = [instant(e["at"]) for e in story["exposures"]]
+    responses = sum(bool(r[1]) for r in list(csv.reader(io.StringIO(FILES["formal.csv"].decode())))[1:])
     for scenario in ("events","abandon","retry"):
-        pending,authorities,ends = {},{},{}
+        pending,authorities,ends,granted = {},{},{},{}
+        used,requests = [],set()
         for e in story[scenario]:
             op,arm,at = e["op"],e["arm"],instant(e["at"])
             need(at>=locked,"story.json "+scenario+" locked")
@@ -536,17 +541,27 @@ def validate_sources():
                      and grant["protocol"]==story["protocol"] and grant["snapshot"]==spec["data"]["snapshot"] and
                      grant["analysis"]==next(x["analysis"] for x in spec["arms"] if x["id"]==arm),
                      "story.json authorization binding")
-                authorities[arm]=e["authorization"]
+                need(arm!=spec["arms"][0]["id"] or used.count(story["authorization"]["id"]) or
+                     e["authorization"]==story["authorization"],"story.json "+scenario+" first authorization")
+                authorities[arm],granted[arm] = e["authorization"],at
             if op=="dispatch":
-                need(authorities[arm]==e["authorization"] and e["request_id"] not in pending,"story.json dispatch")
+                key = e["authorization"]["id"]
+                need(authorities[arm]==e["authorization"],"story.json dispatch authorization")
+                need(e["request_id"] not in requests,"story.json "+scenario+" request_id reused")
+                need(used.count(key)<get(key)["caps"]["attempts"],"story.json "+scenario+" authorization attempts")
+                need(not any(granted[arm]<=x<=at for x in exposures),"story.json "+scenario+" exposure before dispatch")
+                requests.add(e["request_id"])
+                used.append(key)
                 pending[e["request_id"]]=arm
                 ends[arm]=at+timedelta(minutes=get(authorities[arm]["id"])["caps"]["minutes"])
                 need(scenario!="events" or shown>=ends[arm],"story.json revision.shown publish_at")
             if op in ("done","fail"):
                 need(pending.pop(e["request_id"],None)==arm,"story.json settlement request_id")
                 if op=="done":
-                    need(e["report"]==story["revision"]["result"][arm] and get(e["report"]["id"])["arm"]==arm,
-                         "story.json done report")
+                    report = get(e["report"]["id"])
+                    need(e["report"]==story["revision"]["result"][arm] and report["arm"]==arm,"story.json done report")
+                    need((report["basis"],report["n"])==(("real_run",responses) if arm==spec["arms"][0]["id"] else
+                         ("synthetic",None)),e["report"]["id"]+".json basis n")
             if op=="abandon":
                 need(e.get("reason","").strip(),"story.json abandon reason")
             if op in ("preview","expose","peek"):
@@ -561,6 +576,22 @@ def validate_sources():
          and proof[-1]["at"]>story["exposures"][-1]["at"]
          and proof[-1]["eligibility_sha256"]==sha256(json.dumps(story["exposures"],sort_keys=True,
                     separators=(",",":")).encode()).hexdigest(),"story.json reveal_log proof")
+    submitted = {(e["round"]["id"],e["seat"]) for e in proof if e["op"]=="submitted"}
+    wanted = spec["reveal"]["required"]
+    need(submitted=={(r["round"]["id"],seat) for r in wanted for seat in r["seats"]} and
+         [e["round"] for e in proof if e["op"]=="round_opened"]==[r["round"] for r in wanted],
+         "story.json reveal_log required seats round")
+    normal = {"casefold":str.casefold,"trim":str.strip,"exact":str}[get("domain")["normalize"]]
+    units = {normal(line.split(",")[0]) for line in FILES["formal.csv"].decode().splitlines()[1:]}
+    need([e["set"] for e in proof if e["op"]=="set_unsealed"]==
+         [s["set"] for s in get("sealed_sets")["sets"] if units & set(map(normal,s["items"]))],
+         "story.json reveal_log sealed_sets")
+    page = get("experiment")
+    need(page["launch"]==spec["launch"] and page["received"]==spec["received"] and
+         page["source"]==get("snapshot")["source"] and page["alignment"]["kind"]=="alignment_map" and
+         [(r["source"],r["domain"],r["decision"]) for r in spec["pilot_overlap"]]==
+         [(page["pilot"],page["domain"],page["decision"])],"experiment.json references differ from protocol.json")
+    need(not any(get("source")[k] for k in ("batches","schemas","products","joins")),"source.json unregistered references")
     need(set(get("twins")["statuses"])=={"succeeded","failed"} and len(set(get("twins")["elapsed"]))==2,
          "twins.json statuses elapsed")
     need(design["planned_n"] is None and [f["kind"] for f in design["factors"]]==["manipulated","measured"]

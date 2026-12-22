@@ -173,11 +173,11 @@ class Influence(unittest.TestCase):
 
     def test_vector(self):
         vector = self.t["vector"]
-        rest = self.design["predictions"],.05,.8
+        rest = self.data,.05,.8
         self.pair(s.distinguish,(vector,*rest),(dict(vector,reports=[[1,1,400]]),*rest))
 
     def test_cells(self):
-        args = self.t["conditions"],self.t["vector"],self.design["predictions"],.05
+        args = self.t["conditions"],self.t["vector"],self.data,.05
         self.pair(s.cells,(*args,.8),(*args,.98))
 
     def test_scenarios(self):
@@ -210,6 +210,57 @@ class Influence(unittest.TestCase):
         t = self.data["twins"]
         self.pair(v.twins,(t,),(dict(t,ordinary_at=599),))
 
+    def test_check_plan(self):
+        self.pair(s.check_plan,(self.plan,),(dict(self.plan,alpha=1),),"alpha")
+
+    def test_meets(self):
+        zero = self.plan["scenarios"][0]
+        self.pair(s.meets,(zero,self.plan,self.primary,400,20,None,None,None),(zero,self.plan,self.primary,400,400,None,None,None))
+
+    def test_credible(self):
+        row = self.plan["scenarios"][1]
+        r = s.run_scenarios(self.plan,self.primary)[0]["known"]
+        self.pair(s.credible,(row,self.plan,self.primary,r,"p.json "),(row,self.plan,self.primary,dict(r,stop="cap"),"p.json "),"stop")
+
+    def test_proof(self):
+        self.pair(d.proof,(self.data,),(dict(self.data,skill=dict(self.data["skill"],mediator="warmth")),))
+
+    def test_quantile_gap(self):
+        from decimal import Decimal as D
+        self.pair(d.quantile_gap,(D(".025"),D(".8")),(D(".025"),D(".9")))
+
+    def test_sample(self):
+        other = dict(self.data,analysis=dict(self.data["analysis"],missing="impute"))
+        self.pair(d.sample,(self.data,dict(id="analysis")),(other,dict(id="analysis")))
+
+    def test_included(self):
+        self.pair(d.included,(dict(a=dict(included="1")),),(dict(a=dict(included="0")),))
+
+    def test_experiment_sources(self):
+        page = self.data["experiment"]
+        rest = self.p,self.data["snapshot"],self.p["launch"]
+        self.pair(c.experiment_sources,(page,*rest),(dict(page,source=page["pilot"]),*rest),"source")
+
+    def peeked(self,**change):
+        story = dict(self.story,peek=dict(self.story["peek"],**change))
+        return c.fixture_registry(dict(self.data,story=story),self.raw)
+
+    def test_context(self):
+        a = self.data["analysis"]
+        self.pair(v.context,(self.registry,"p","formal.csv",a),(self.registry,"p","independent.csv",a))
+
+    def test_views(self):
+        self.pair(v.views,(self.registry,self.p),(self.peeked(via="C"),self.p))
+
+    def test_exposure_effects(self):
+        self.pair(v.exposure_effects,(self.registry,self.p),(self.peeked(via="C"),self.p))
+
+    def test_snapshot_file(self):
+        snap = dict(self.data["snapshot"],files=[dict(self.data["snapshot"]["files"][0],path="independent.csv")])
+        raw = rebind(self.raw,"snapshot.json",encoded(json.loads(encoded(snap),parse_float=float)))
+        data = check.parse(raw)
+        self.pair(v.snapshot_file,(self.registry,self.p),(c.fixture_registry(data,raw),data["protocol"]))
+
     def test_phase(self):
         self.pair(v.phase,("authorized",False),("authorized",True))
 
@@ -220,7 +271,7 @@ class Influence(unittest.TestCase):
 
     def test_affected(self):
         a = dict(identity="person",domain="p",keys=["x"],snapshot="s",outcome="y",term="fast")
-        self.pair(v.affected,(a,a),(a,dict(a,outcome="z")))
+        self.pair(v.affected,(a,a),(a,dict(a,outcome="z",term="slow")))
 
     def test_exposure_id(self):
         self.pair(v.exposure_id,("reads",{},1),("reads",{},2))

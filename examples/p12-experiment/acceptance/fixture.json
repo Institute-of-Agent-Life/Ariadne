@@ -625,6 +625,66 @@
     "name": "test_workflow"
   },
   {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_check_plan"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_meets"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_credible"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_proof"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_quantile_gap"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_sample"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_included"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_experiment_sources"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_context"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_views"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_exposure_effects"
+  },
+  {
+    "file": "examples/p12-experiment/test_differential.py",
+    "class": "Influence",
+    "name": "test_snapshot_file"
+  },
+  {
     "file": "examples/p12-experiment/test_live.py",
     "class": "Live",
     "name": "test_bad_decimal"
@@ -2633,6 +2693,376 @@
     "file": "examples/p12-experiment/test_revision.py",
     "class": "Revision",
     "name": "test_main_borrowed"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_page_launch"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_page_received"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_page_alignment"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_page_decision"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_page_other_decision"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_page_action"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_source_batches"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_source_schemas"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_source_products"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_source_joins"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_omitted_pilot"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_disjoint_pilot"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_receipt_no_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_receipt_blank_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_receipt_other_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_verified_text"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_released_same_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_released_new_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_release_other_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_exchanged_retry_grants"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_exchanged_main_grant"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_exchanged_abandon_grant"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_view_before_dispatch"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_view_at_dispatch"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_view_after_dispatch"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_status_before_dispatch"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_disjoint_before_dispatch"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_changed_no_reservation"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_view_new_grant"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_view_same_grant"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_start_cost"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_start_cost_fraction"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_receipt_cost_fraction"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_receipt_cost"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_sealed_same_case"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_sealed_other_case"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_sealed_outside"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_sealed_unknown_domain"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_imputed_count"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_imputed_synthetic"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_alt_borrowed_count"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_alt_real_run"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_judgment_no_report"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_judgment_failed_arm"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_adopt_no_study"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_adopt_other_study"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_adopt_other_content"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_adopt_uncited"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_status_keeps_wrong_version"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_peek_disjoint"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_peek_same_data"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_comparison_only"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_needless_acknowledgment"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_late_failure_color"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_late_failure_notice"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_summary_early_stop"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_summary_coverage"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_summary_bias"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_negative_min_valid"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_boolean_min_valid"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_no_teams"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_empty_precision"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_fixed_min_valid"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_mediator_repeated"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_mediator_missing"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_rate_needs_manipulation"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_power_above_one"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_power_above_two"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_late_peek"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_seat"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_set"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_grant"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_request"
+  },
+  {
+    "file": "examples/p12-experiment/test_revision.py",
+    "class": "Revision",
+    "name": "test_generation_copy_arm"
   },
   {
     "file": "examples/p12-experiment/test_rules.py",

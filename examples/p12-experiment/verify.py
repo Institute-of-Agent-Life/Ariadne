@@ -1,6 +1,7 @@
 """Synthetic projections for protocol operations, not job or authorization files."""
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
+import itertools
 import json
 from functools import lru_cache
 from decimal import Decimal
@@ -75,10 +76,12 @@ def twins(t):
     result,records = {},{}
     for key,pair in t["pairs"].items():
         channel = pair["channel"]
-        a,b = [dict(row,elapsed=t["elapsed"][0],outcome=t["statuses"][0]) for row in pair["inputs"]]
+        a,b = pair["inputs"]
         require(wire(raw_channel(channel,a))!=wire(raw_channel(channel,b)),"twins.json "+key+" raw direction")
-        for row in (a,b,dict(b,elapsed=t["elapsed"][1]),dict(b,outcome=t["statuses"][1])):
-            records[wire(row)] = row
+        # Every direction meets every duration and outcome, so no leak can hide in one combination.
+        for row,elapsed,outcome in itertools.product(pair["inputs"],t["elapsed"],t["statuses"]):
+            full = dict(row,elapsed=elapsed,outcome=outcome)
+            records[wire(full)] = full
         result[key] = dict(raw_different=True,neutral_equal=True)
     streams,back = [],[]
     wanted = {}
@@ -113,7 +116,7 @@ def twins(t):
             for channel,expected in wanted[0 if now<end else now].items():
                 value = public_view(row,now,end,t["token"],t["published_n"],channel)
                 if wire(value)!=expected:
-                    raise ValueError("twins.json "+channel+" "+outcome+" public fields at "+str(now))
+                    raise ValueError("twins.json "+channel+" "+outcome+" elapsed "+str(finished)+" public fields at "+str(now))
             for op in ("reveal","dispatch","authorize","abandon","acknowledge","stop","query"):
                 args = dict(before="new",after="overlap",by="researcher") if op=="acknowledge" else {}
                 calls.append(entry(state,"main",op,now,dict(when="manual"),**args))
@@ -155,10 +158,12 @@ def affected(target,seen,participants=None):
     same_result = (target["outcome"]==seen["outcome"] and target["term"]==seen["term"] and
                    target.get("contrast")==seen.get("contrast") and
                    target["snapshot"]==seen["snapshot"] and seen["snapshot"] is not None)
-    sample = eligibility(keys,keys,target["outcome"],seen["outcome"],True)
+    # On shared units the outcome, the primary comparison or anything derived from them is enough.
+    informative = (target["outcome"]==seen["outcome"] or target["outcome"] in seen.get("derived_from",[]) or
+                   seen["term"] is not None and target["term"]==seen["term"])
+    sample = eligibility(keys,keys,True,informative,True)
     if (same_result or set(seen.get("runs",[])) & set(target.get("runs",[])) or
-            set(seen.get("judgments",[])) & set(target.get("sealed",[])) or
-            sample=="overlap" or (keys and target["outcome"] in seen.get("derived_from",[]))):
+            set(seen.get("judgments",[])) & set(target.get("sealed",[])) or sample=="overlap"):
         return "overlap"
     return "new"
 
@@ -184,7 +189,12 @@ def ordered(events,path):
 def recover(window,cost):
     path = "story.json recovery"
     ops = []
+    def money(x):
+        require(type(x) is int and x>=0,path+" cost_actual nonnegative")
+        return x
+    money(cost)
     for event,_ in ordered(window["events"],path):
+        require("cost_actual" not in event or event["op"]=="receipt",path+" cost_actual requires receipt")
         require(event["by"]=="core" and event["arm"]==window["events"][0]["arm"],path+" job identity")
         ops.append(event["op"])
     stages = ["reserve","consume","copy","start","receipt"]
@@ -193,9 +203,8 @@ def recover(window,cost):
     state = "consumed" if "consume" in ops else "reserved"
     for key in ("live","lock_free","readable"):
         require(key in window and (type(window[key]) is bool or window[key] is None),path+" "+key+" boolean or null")
-    if "receipt" in ops:
-        actual = window["events"][-1].get("cost_actual",cost)
-        require(type(actual) is int and actual>=0,path+" cost_actual nonnegative")
+    # Only a receipt can replace the reserved amount.
+    actual = money(window["events"][-1].get("cost_actual",cost))
     if not window["readable"] or window["live"] is None or window["lock_free"] is None:
         state,reason = "unknown","unreadable"
     elif "receipt" in ops:
@@ -207,8 +216,7 @@ def recover(window,cost):
     else:
         state,reason = "released",ops[-1] if revoke else "not_started"
     charged = int(state!="released")
-    actual = window["events"][-1].get("cost_actual",cost) if state=="settled" else cost
-    return dict(state=state,charged=charged,cost=charged*actual,reason=reason,copied="copy" in ops)
+    return dict(state=state,charged=charged,cost=charged*(actual if state=="settled" else cost),reason=reason,copied="copy" in ops)
 
 
 def peek_status(requested,durable):
@@ -336,10 +344,10 @@ def reveal_allowed(state,rule,now,log=None,actor="researcher"):
     for ref in state.get("rounds",[]):
         if ref["id"] not in opened:
             reasons.append("sealed_round "+ref["id"])
-    for name,items in sets.items():
-        if state["keys"].intersection(items) and name not in unsealed:
+    for name in state.get("sealed",[]):
+        if name not in unsealed:
             reasons.append("sealed_set "+name)
-    if exposures and not acknowledged:
+    if any(at<=now for at in state.get("changed",[])) and not acknowledged:
         reasons.append("eligibility_changed")
     return dict(decision(*reasons),absent=absent)
 
@@ -383,9 +391,58 @@ def authority(registry,ref,arm):
     return auth
 
 
+def context(registry,identity,file,analysis):
+    """What one person learns, or needs unseen, about one data file under one analysis."""
+    frame,primary = prior_samples(registry.data)[0],analysis["primary"]
+    return dict(identity=identity,snapshot=digest(registry.raw[file]),keys=list(registry.data[file]),
+                term=primary["contrast"]["term"],contrast=primary["contrast"],outcome=primary["outcome"],
+                domain=frame["domain"],normalize=frame["normalize"],complete=frame["complete"])
+
+
+def views(registry,p):
+    """The content of each recorded view, built only from the record of that view."""
+    t = registry.data["story"]
+    arms = {a["id"]:registry.resolve(a["analysis"],"analysis","protocol.json analysis") for a in p["arms"]}
+    main = arms[p["arms"][0]["id"]]
+    actor = next((x for x in t["actors"] if x["name"]==t["peek"]["actor"]),None)
+    require(actor and all(r["identity"] in t["participants"] for r in t["actors"]),"story.json actors identity")
+    seen = dict(peek=dict(context(registry,actor["identity"],t["views"][t["peek"]["via"]],main),scope=t["peek"]["scope"]))
+    formal = context(registry,actor["identity"],snapshot_file(registry,p),main)
+    # An outside report names units and an outcome, no file and no comparison.
+    seen["external"] = dict(dict(formal,snapshot=None,term=None,contrast=None),**t["external"])
+    wrong = t["correction"]
+    require(wrong["viewed_by"] and set(wrong["viewed_by"])<=set(t["participants"]),
+            "story.json correction viewed_by unregistered identity")
+    seen["correction"] = dict(formal,**{k:arms[wrong["used"]]["primary"][k] for k in ("outcome","contrast")},
+                              term=arms[wrong["used"]]["primary"]["contrast"]["term"])
+    return actor,arms,seen
+
+
+def exposure_effects(registry,p):
+    """Every recorded view with its effect on each arm, in the order it was recorded."""
+    t = registry.data["story"]
+    actor,arms,seen = views(registry,p)
+    rows = []
+    for row,at in ordered(t["exposures"],"story.json exposures"):
+        require(row["identity"] in t["participants"] and row["by"]=="researcher" and row["op"] in ("peek","external") and
+                row["op"] not in [r["op"] for r in rows] and row["identity"]==seen[row["op"]]["identity"],
+                "story.json exposures identity operation")
+        rows.append(dict(op=row["op"],at=at,effect={arm:affected(
+            context(registry,row["identity"],snapshot_file(registry,p),a),seen[row["op"]],t["participants"])
+            for arm,a in arms.items()}))
+    require({r["op"] for r in rows}=={"peek","external"},"story.json exposures identity coverage")
+    return rows
+
+
+def snapshot_file(registry,p):
+    return registry.resolve(p["data"]["snapshot"],"snapshot","protocol.json snapshot")["files"][0]["path"]
+
+
 def fold(p,events,registry):
-    branches = {a["id"]:dict(state="ready",slot=None,count=0,publish_at=None,settled=False,released=False)
-                for a in p["arms"]}
+    """Replay grants, views, reservations, releases and settlements in one time order."""
+    from design import align
+    branches = {a["id"]:dict(state="ready",slot=None,count=0,publish_at=None,settled=False,released=False,
+                               arm=a["id"],stale=[]) for a in p["arms"]}
     story = registry.data["story"]
     sealed = registry.data["sealed_sets"]
     require(sealed["snapshot"]==p["data"]["snapshot"],"sealed_sets.json snapshot")
@@ -394,8 +451,15 @@ def fold(p,events,registry):
         require(row["set"] not in sets and row["owner"] in ("P07","P11") and row["items"] and
                 len(set(row["items"]))==len(row["items"]),"sealed_sets.json set owner items")
         sets[row["set"]] = row["items"]
+    formal = prior_samples(registry.data)[0]
+    def overlapping(items):
+        keys = align(formal["domain"],formal["formal_domain"],formal["normalize"],formal["formal_keys"],items)
+        return keys is None or not formal["complete"] or bool(keys)
+    viewed = exposure_effects(registry,p)
     ledger = {}
-    result = dict(branches=branches,attempts=0,seen=set(),ledger=ledger,sets=sets,keys=set(registry.data["formal.csv"]),
+    result = dict(branches=branches,attempts=0,seen=set(),ledger=ledger,sets=sets,
+                  sealed=[name for name,items in sets.items() if overlapping(items)],
+                  changed=[r["at"] for r in viewed if set(r["effect"].values())!={"new"}],
                   rounds=[r["round"] for r in p["reveal"]["required"]],
                   reveal_log=story["reveal_log"],exposures=story["exposures"])
     previews,exposed = set(),set()
@@ -408,6 +472,10 @@ def fold(p,events,registry):
         require(e["by"]==("researcher" if op in ("authorize","abandon","peek","preview") else "core"),
                 where+" by identity")
         require(at>=utc(story["revision"]["locked"]),where+" before locked")
+        for r in branches.values():
+            # Records in separate logs with one timestamp have no known order. Assume the view came first.
+            if r["state"]=="authorized" and any(r["granted"]<=x["at"]<=at and x["effect"][r["arm"]]!="new" for x in viewed):
+                r.update(state=phase(r["state"],True),stale=r["stale"]+[r["authorization"]])
         if op in ("authorize","dispatch","abandon"):
             check = entry(result,arm,op,at,p["reveal"])
             require(check["allowed"],where+" "+str(check["reasons"]))
@@ -416,17 +484,24 @@ def fold(p,events,registry):
         if op=="authorize":
             require(b["state"]=="ready",where+" invalid authorization")
             auth = authority(registry,e.get("authorization"),arm)
+            require(b["stale"] or b["count"] or arm!=p["arms"][0]["id"] or e["authorization"]==story["authorization"],
+                    where+" first authorization is not story.json authorization")
+            require(e["authorization"] not in b["stale"],where+" authorization_stale eligibility_changed")
             require(sum(r["authorization"]==e["authorization"] and r["state"]!="released"
                         for r in ledger.values())<auth["caps"]["attempts"],where+" attempts_exhausted")
-            b.update(state="authorized",authorization=e["authorization"],caps=auth["caps"])
+            b.update(state="authorized",authorization=e["authorization"],caps=auth["caps"],granted=at)
         elif op=="dispatch":
-            require(b["state"]=="authorized",where+" not authorized")
+            stale = b["state"]=="ready" and e.get("authorization") in b["stale"]
+            require(b["state"]=="authorized" or stale,where+" not authorized")
             require(e.get("authorization")==b["authorization"],where+" authorization binding")
             authority(registry,e["authorization"],arm)
             req = dict(arm=arm,version=story["protocol"]["version"],authorization=e["authorization"],
                        request_id=e.get("request_id"))
-            receipt = allocate(ledger,req,b["caps"]["attempts"])
+            held = set(ledger)
+            receipt = allocate(ledger,req,b["caps"]["attempts"],eligible=not stale)
             require(receipt["allowed"],where+" "+str(receipt["reasons"]))
+            # The same request gets the same reply, which is not a second reservation.
+            require(req["request_id"] not in held,where+" request_id already reserved")
             result["attempts"] += 1
             b["count"] += 1
             b.update(state="running",slot=receipt["slot"],request_id=req["request_id"],settled=False,released=False,
@@ -436,6 +511,7 @@ def fold(p,events,registry):
             b["state"]="abandoned"
         elif op in ("done","fail","release"):
             require(b["state"]=="running",where+" invalid transition")
+            require(e.get("request_id")==b["request_id"],where+" request_id settlement")
             if op=="release":
                 evidence = recover(e["window"],b["caps"]["cost_micros"])
                 prefix = e["window"]["events"]
@@ -443,8 +519,6 @@ def fold(p,events,registry):
                 start = b["publish_at"]-timedelta(minutes=b["caps"]["minutes"])
                 require(start<=utc(prefix[0]["at"])<=utc(prefix[-1]["at"])<=at,where+" release time")
                 require(evidence["state"]=="released",where+" no release evidence")
-            else:
-                require(e.get("request_id")==b["request_id"],where+" request_id settlement")
             ledger[b["request_id"]]["state"] = "released" if op=="release" else "settled"
             if op=="done":
                 require("report" in e,where+" report missing")
@@ -495,7 +569,7 @@ def allocate(ledger,request,attempts,authorized=True,eligible=True):
 
 def confirmed(manifest,settled,receipt,authorization,request,run,verified,registry):
     c = manifest.get("confirm")
-    if not verified:
+    if verified is not True:
         return decision("archive")
     if not isinstance(c,dict) or "simulated" in manifest or "derivation" in manifest:
         return decision("confirm exclusive")
@@ -505,9 +579,13 @@ def confirmed(manifest,settled,receipt,authorization,request,run,verified,regist
         authorization = authority(registry,ref,request.get("arm"))
     except ValueError as exc:
         return decision(str(exc))
-    for name,value in (("request_id",request.get("request_id")),("run",run),("job",receipt.get("job"))):
-        if not isinstance(value,str) or not value.strip():
+    for name,values in (("request_id",[row.get("request_id") for row in (request,c,settled,receipt)]),
+                        ("run",[run,settled.get("run"),receipt.get("run")]),
+                        ("job",[settled.get("job"),receipt.get("job")])):
+        if not all(isinstance(x,str) and x.strip() for x in values):
             reasons.append(name+" required")
+        elif len(set(values))>1:
+            reasons.append("receipt "+name+" mismatch")
     if set(request)!={"arm","version","authorization","request_id"}:
         reasons.append("request binding")
     if set(c)!={"protocol","snapshot","analysis","authorization","request_id","arm"}:
@@ -526,14 +604,12 @@ def confirmed(manifest,settled,receipt,authorization,request,run,verified,regist
             or request.get("authorization")!=ref or type(request.get("version")) is not int
             or request.get("version")!=authorization.get("protocol",{}).get("version")):
         reasons.append("request binding")
-    if (c.get("request_id")!=request.get("request_id") or settled.get("request_id")!=request.get("request_id")
-            or settled.get("request_sha256")!=digest(request)):
+    if settled.get("request_sha256")!=digest(request):
         reasons.append("request binding")
     if settled.get("state")!="settled" or settled.get("authorization")!=ref:
         reasons.append("settled authorization")
-    if (not receipt.get("job") or receipt["job"]!=settled.get("job") or receipt.get("run")!=run
-            or settled.get("run")!=run or receipt.get("confirm_sha256")!=digest(c)):
-        reasons.append("receipt run")
+    if receipt.get("confirm_sha256")!=digest(c):
+        reasons.append("receipt confirm_sha256")
     return decision(*reasons)
 
 
@@ -559,7 +635,7 @@ def binding_case(protocol,p,request,run,authorization):
                   job="synthetic",run=run,authorization=authorization)
     return dict(manifest=dict(confirm=confirm),settled=ledger,request=request,run=run,verified=True,
                 authorization=authorization,
-                receipt=dict(job=ledger["job"],run=run,confirm_sha256=digest(confirm)))
+                receipt=dict(request_id=request["request_id"],job=ledger["job"],run=run,confirm_sha256=digest(confirm)))
 
 
 def prior_samples(data):
@@ -577,7 +653,7 @@ def prior_samples(data):
 
 
 def revise(cites,history,shown,reports,confirmations=(),adopt=None,clock=True,target=None):
-    orders,met = [],[]
+    orders,met,studies = [],[],[]
     for ref in cites:
         matches = [v for v in history if v["version"]==ref["version"] and v["criterion"]["id"]==ref["id"]]
         require(len(matches)==1,"story.json revision cites version/id")
@@ -599,9 +675,11 @@ def revise(cites,history,shown,reports,confirmations=(),adopt=None,clock=True,ta
             require(len(candidates)==1,"story.json revision amends parent")
             current = candidates[0]
         k = item["criterion"]
+        studies.append(item.get("protocol",{}).get("study"))
+        report = reports.get(k["arm"])
         orders.append(order(min(v["locked"] for v in versions),shown,clock))
         if k["kind"]=="mechanical":
-            met.append(test_metric(k,reports[k["arm"]]))
+            met.append(test_metric(k,report))
         else:
             protocol = item.get("protocol")
             fields(protocol,"study kind id version sha256","story.json revision protocol")
@@ -609,18 +687,21 @@ def revise(cites,history,shown,reports,confirmations=(),adopt=None,clock=True,ta
                     protocol["version"]==item["version"],"story.json revision protocol version")
             criterion_ref = dict(protocol,kind="criterion",sha256=ref["criterion_sha256"],
                                  id="/".join((protocol["id"],k["arm"],k["id"])))
-            met.append(any(d.get("by")=="researcher" and d.get("kind")=="criterion_confirmed"
+            # A researcher judges evidence, so there must be a settled report to judge.
+            met.append(None if not report else any(d.get("by")=="researcher" and d.get("kind")=="criterion_confirmed"
                            and d.get("value") is True and wire(d.get("target"))==wire(criterion_ref) for d in confirmations))
+    # A revision is identified by the criteria it cites, in the study of their protocols.
     return dict(kind="undetermined" if None in met else revision(orders,all(met) if met else False),
                 adopted=bool(target and set(target)=={"id","kind","study","version","sha256"} and
                              target["kind"]=="revision" and type(target["version"]) is int and target["version"]>0 and
-                             target["id"] and re.fullmatch("[a-f0-9]{64}",str(target["sha256"])) and
+                             isinstance(target["id"],str) and target["id"].strip() and target["sha256"]==digest(cites) and
+                             studies and all(study and study==target["study"] for study in studies) and
                              adopt and adopt.get("value") is True and wire(adopt.get("target"))==wire(target)
                              and adopt["by"]=="researcher" and adopt["kind"]=="revision_adopted"))
 
 
 def reports_for(state,p,refs,registry):
-    from design import population
+    from design import sample,included
     import math
     results = {}
     require(set(refs)==set(state["branches"]),"story.json revision.result arm coverage")
@@ -643,13 +724,18 @@ def reports_for(state,p,refs,registry):
         def numeric(field):
             return type(obj[field]) in (float,int,Decimal) and math.isfinite(obj[field])
         require(numeric("estimate"),path+"estimate")
+        # The only executed run is the complete case main arm. Every other arm is a synthetic contrast.
+        main = arm==p["arms"][0]["id"]
         if obj["basis"]=="synthetic":
+            require(not main,path+"basis synthetic cannot support the main arm")
             require(all(obj[k] is None for k in ("se","ci_low","ci_high","n")),path+"synthetic estimate only")
         else:
             require(obj["basis"]=="real_run" and all(map(numeric,("se","ci_low","ci_high"))) and
                     obj["se"]>0 and obj["ci_low"]<=obj["estimate"]<=obj["ci_high"],path+"basis se ci")
-            count = population(registry.data)["main_analysis"]["included"]
+            count = included(sample(registry.data,item["analysis"])[1][2])
             require(type(obj["n"]) is int and obj["n"]==count,path+"n "+str(obj["n"])+" expected "+str(count))
+            analysis = registry.resolve(item["analysis"],"analysis",path+"analysis")
+            require(main and analysis["missing"]=="complete_case",path+"basis real_run was never executed for "+arm)
         results[arm] = obj
     return results
 
@@ -702,16 +788,8 @@ def workflow(data,raw,simulation):
     rev = t["revision"]
     shown = utc(rev["shown"])
     require(all(utc(e["at"])<=shown for e in t["events"]),"story.json revision.shown before settlement")
-    view_log = list(ordered(t["exposures"],"story.json exposures"))
-    for row,when in view_log:
-        require(row["identity"] in t["participants"] and row["by"]=="researcher" and
-                row["op"] in ("peek","external") and when<=shown,
-                "story.json exposures identity operation time")
-    by_type = {row["op"]:row for row,_ in view_log}
-    require(len(by_type)==len(view_log) and set(by_type)=={"peek","external"} and
-            by_type["external"]["identity"]==t["external"]["identity"],"story.json exposures identity coverage")
-    actor = next((x for x in t["actors"] if x["name"]==t["peek"]["actor"]),None)
-    require(actor and by_type["peek"]["identity"]==actor["identity"] and all(r["identity"] in t["participants"] for r in t["actors"]),"story.json actors identity")
+    require(all(utc(e["at"])<=shown for e in t["exposures"]),"story.json exposures at after revision.shown")
+    actor,_,content = views(registry,p)
     state = states["stagger"]
     log = t["reveal_log"]
     require(all(utc(e["at"])<shown for e in log),"story.json revision.shown reveal_log time")
@@ -734,39 +812,32 @@ def workflow(data,raw,simulation):
     for stage,reason in (("reserve","not_started"),("consume","not_started"),("copy","not_started"),
                          ("start","running"),("start","interrupted"),("start","unreadable"),("receipt","receipt")):
         require((stage,reason) in covered,"story.json recovery missing "+stage+" "+reason)
-    def context(who,name):
-        return dict(identity=who["identity"],snapshot=digest(raw[name]),keys=list(data[name]),
-                    term=a["primary"]["contrast"]["term"],contrast=a["primary"]["contrast"],outcome=a["primary"]["outcome"],
-                    domain=seen[0]["domain"],normalize=seen[0]["normalize"],complete=seen[0]["complete"])
-    viewed = context(actor,t["views"][t["peek"]["via"]])
-    viewed["scope"] = t["peek"]["scope"]
-    def risk(who,name):
-        return affected(context(who,name),viewed,t["participants"])
+    def risk(who,name,view="peek"):
+        return affected(context(registry,who["identity"],name,a),content[view],t["participants"])
     for key,r in zip(("peek","rename","window","reset"),t["actors"]):
         result[key] = risk(r,file)
-    if viewed["scope"]=="status":
+    if t["peek"]["scope"]=="status":
         result["peek"] = "已知執行狀態，未見估計"
     result["B"] = phase("authorized",risk(actor,t["views"]["B"])!="new")
     result["C"] = risk(actor,t["views"]["C"])
-    result["manual"] = affected(context(actor,file),dict(viewed,**t["external"],snapshot=None,scope="result"),t["participants"])
+    result["manual"] = risk(actor,file,"external")
     correction = t["correction"]
-    require(correction["viewed_by"] and set(correction["viewed_by"])<=set(t["participants"]),
-            "story.json correction viewed_by unregistered identity")
     refs = {arm["id"]:arm["analysis"] for arm in p["arms"]}
     observed = dict(analysis=refs[correction["used"]],visible=correction["viewed_by"],
                     snapshot=digest(snap),reason=correction["reason"])
     amend = correct(refs[correction["selected"]],observed)
     result["preserved"] = amend["preserved"]==observed and amend["analysis"]!=observed["analysis"]
-    result["wrong_version"] = risk(actor,file) if actor["identity"] in amend["affected"] else "new"
-    worse = result["peek"]!="new"
+    result["wrong_version"] = risk(actor,file,"correction") if actor["identity"] in amend["affected"] else "new"
+    effects = {risk(actor,file),result["manual"]}
+    after = next((x for x in ("unverified","overlap") if x in effects),"new")
+    worse = after!="new"
     result["active_held"] = phase("running",worse)=="running"
     require(actions["late_peek"].index("done")<actions["late_peek"].index("peek")
             <actions["late_peek"].index("acknowledge")<actions["late_peek"].index("reveal"),
             "story.json operations.late_peek causal order")
-    ack = acknowledge("new",result["peek"],"researcher")
     result["completed"] = dict(rerun=phase(states["stagger"]["phase"],worse)=="ready",
         reveal=reveal([e for e in log if e["op"]!="acknowledged"])["allowed"],
-        acknowledged=ack["eligibility_sha256"]==digest(result["peek"]))
+        acknowledged=worse and acknowledge("new",after,"researcher")["eligibility_sha256"]==digest(after))
     locked,amended = utc(rev["locked"]),utc(rev["amended"])
     stamps = list(ordered(t["order"],"story.json order"))
     require([(e["op"],e["by"],at) for e,at in stamps]==[

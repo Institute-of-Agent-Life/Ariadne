@@ -150,8 +150,7 @@ class Rules(unittest.TestCase):
     def test_two_mechanisms(self):
         import check,simulate
         t = check.decode((ROOT/"trials.json").read_bytes())
-        pred = check.decode((ROOT/"design.json").read_bytes())["predictions"]
-        rows = simulate.cells(t["conditions"],t["vector"],pred,.05,.8)
+        rows = simulate.cells(t["conditions"],t["vector"],check.parse(check.inputs()),.05,.8)
         self.assertEqual([r["threshold"] for r in rows],["above","above","below","below","undecided","undecided"])
         self.assertEqual([r["right"] for r in rows],[360,360,200,200,320,320])
 
@@ -201,7 +200,8 @@ class Rules(unittest.TestCase):
         import verify
         a = dict(identity="A",domain="person",snapshot="1",term="fast",keys=["x"],outcome="y")
         cases = [(dict(a,snapshot="2",keys=["z"]),"new"),
-                 (dict(a,snapshot="2",outcome="other"),"new"),
+                 (dict(a,snapshot="2",outcome="other",term="other"),"new"),
+                 (dict(a,snapshot="2",outcome="other"),"overlap"),
                  (dict(a,snapshot="2"),"overlap"),(dict(a,identity="B"),"new"),
                  (dict(a,complete=False),"unverified")]
         for seen,expected in cases:

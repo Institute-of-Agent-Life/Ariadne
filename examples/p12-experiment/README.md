@@ -101,8 +101,8 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 |公布與再次請求|主支 12:01 派出，12:12 公布。第一次查看範圍只涵蓋 main-1，12:15 派出的 main-2 在 12:26 公布|test_retry、test_no_peek、test_slot_failed_retry、test_slot_done_retry、test_slot_failed_authorize、test_slot_done_authorize|
 |揭曉|分支公布、結算或有證據的釋放後放棄、輪次、封存及研究者的時間限制一起判斷|test_running、test_never_dispatched、test_no_result、test_release_abandon、test_no_live_release、test_absent_after、test_reveal_at、test_reveal_manual、test_sealed、test_round|
 |改判與身份|原門檻 1 改 0，沿 amends 檢查標準和結果，另一分支報告值相反|test_wrong_lineage、test_empty、test_mechanical、test_judgment、test_unbound_confirmation、test_other_criterion_arm、test_adopt、test_no_protocol_decisions、test_criterion_analysis、test_revision_both、test_order_gap|
-|暴露|系統與人工按同一鍵域比對，僅結果變量、對比、快照和查看內容相關時影響資格|test_content、test_casefold、test_participant、test_incomplete_log、test_unknown_domain、test_after_completed、test_view_history|
-|雙生|twins.json 三組各經十通道、公開游標、補發及七入口。入口逐秒比對成敗兩份回應與副作用，另測 12:03、12:13|test_entry_reveal、test_entry_retry、test_entry_authorize、test_entry_abandon、test_entry_acknowledge、test_entry_stop、test_entry_query、test_early_notice、test_public_gap、test_backfill_time、test_backfill_flag|
+|暴露|系統與人工按同一鍵域比對。鍵相交，且內容含結果變量、主要比較或由兩者推出的方向時，影響資格。各次查看的內容分開建立。只看狀態不影響資格|test_content、test_casefold、test_participant、test_incomplete_log、test_unknown_domain、test_after_completed、test_view_history|
+|雙生|twins.json 三組各經十通道、公開游標、補發及七入口。方向、耗時、成敗的八種組合全部交叉。入口逐秒比對成敗兩份回應與副作用，另測 12:03、12:13|test_entry_reveal、test_entry_retry、test_entry_authorize、test_entry_abandon、test_entry_acknowledge、test_entry_stop、test_entry_query、test_early_notice、test_public_gap、test_backfill_time、test_backfill_flag|
 |分析與功效|simulate.py 與 design.py 推導各批結算、學生 t、等價兩界、區分向量及可行整數格點|test_cap、test_all_gates_stop、test_threshold、test_df、test_decimal、test_one_boundary、test_equivalence、test_subset、test_report_term、test_min、test_max|
 |人群與對齊|曝光、失訪、插補按單位鍵核對。意願和行為分列，研究者保留結論決定權|test_extra_team、test_extra_member、test_impute、test_imputation_unit、test_identical、test_alignment_notice|
 |首次生成|① 空目錄注入必測缺漏、重複鍵、壞引用與逆序。錯誤時無 JSON 或 CSV，復原後逐檔同值|test_gate、test_duplicate、test_ref、test_cause、test_generation_actor、test_generation_missing_step、test_generation_direction|
@@ -125,6 +125,11 @@ for f in "$d"/test_*.py; do /usr/bin/python3 -I "$f" -v || exit 1; done
 |② R12.09|trials 每 200 次檢查首次停止點，固定模式只判 600 次|改判 test_prefix_401。拒絕 test_prefix_800、test_null_min_share|
 |② R12.02、R12.07|design 和區分率共用群組及最小識別。單尾功效須大於 α，雙尾須大於 α/2|等價 test_group_order。拒絕 test_group_transform、test_power_equal_one、test_power_equal_two|
 |② R12.12|submissions 由主支的分析決定，23 個完整案例或插補後 24 人。原報告不可移用|等價 test_draw_order。改判 test_main_imputed。拒絕 test_draw_extra、test_main_borrowed|
+|③ R11.04、R12.11|文件內的引用按欄位規定的 kind 解析。不完整的引用也拒絕。先導樣本不可漏報|拒絕 test_page_launch、test_page_other_decision、test_source_batches、test_omitted_pilot。等價 test_disjoint_pilot|
+|③ R11.08–09|授權、查看、預留、釋放、結算按同一時間順序重放。派發前看到結果，舊授權即失效，須用新授權。請求編號只預留一次|拒絕 test_view_before_dispatch、test_view_same_grant、test_released_same_request、test_exchanged_retry_grants、test_start_cost、test_receipt_other_request。等價 test_view_after_dispatch、test_view_new_grant|
+|③ R11.10、R11.12|封存樣本按鍵域交集重算。報告的來源和人數由該支分析決定。沒有報告時，研究者的判斷不成立|拒絕 test_sealed_other_case、test_alt_real_run、test_adopt_other_study。改判 test_judgment_no_report、test_comparison_only|
+|③ R12.02–09|計畫的類型與範圍、通過條件、識別條件各由一個函式判斷。固定次數模式不套用最少有效次數|拒絕 test_no_teams、test_summary_coverage、test_mediator_repeated、test_late_failure_color。改判 test_fixed_min_valid。等價 test_power_above_two|
+|③ 重建|generate 在寫檔前獨立核對查看順序、席位、封存樣本、授權次數、請求編號與恢復分支|拒絕 test_generation_late_peek、test_generation_seat、test_generation_set、test_generation_grant、test_generation_request、test_generation_copy_arm|
 |① 重建、普查|generate 獨立檢查派發與公布時限、身份、原因和前後順序。普查先驗旁支引用|拒絕 test_generation_alt_time、test_generation_retry_time、test_generation_reason、test_generation_recovery_time、test_generation_revealer、test_generation_outcomes、test_generation_status_order、test_global_hash_collision|
 |③ 驗收診斷|同時保留逐項結果、報告錯誤、計數錯誤|拒絕 Acceptance.test_playwright_combined|
 

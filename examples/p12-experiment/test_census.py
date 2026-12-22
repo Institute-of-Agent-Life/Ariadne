@@ -147,6 +147,7 @@ def check_siblings(raw,target):
     from contracts import fixture_registry
     docs = check.parse(raw)
     registry = fixture_registry(docs,raw)
+    registry.deep = False
     for name,doc in docs.items():
         if name+".json"!=target and not name.endswith(".csv"):
             try:
@@ -334,9 +335,15 @@ def alternative(file,label,old,default):
     return default
 
 
+# A second legal value for a field whose first alternative changes the answer.
+SECOND = {"story.json":[("peek.via=B",("peek","via"),"B")]}
+
+
 def edits(file,raw):
     if file.endswith(".json"):
         obj = json.loads(raw)
+        for label,path,value in SECOND.get(file,()):
+            yield label,encoded(changed(obj,path,value))
         for path,value in variants(obj):
             label = ".".join(map(str,path))
             old = obj
@@ -418,6 +425,7 @@ class Survey:
             # Unedited parents also need a check if their target changed.
             from contracts import fixture_registry
             registry = fixture_registry(d,raw)
+            registry.deep = False
             old = [sha256(self.raw[k]).hexdigest().encode() for k in delta]
             for k,blob in raw.items():
                 if k!=target and k.endswith(".json") and (k in delta or any(h in blob for h in old)):
