@@ -37,6 +37,7 @@ type desk struct {
 	*agent.Runner
 	s        *jobs.Store
 	branches *branch.Dispatcher // for the stores of delegated tasks
+	picks    *store
 	runs     string
 	work     *os.Root
 	engine   *engine
@@ -46,7 +47,8 @@ type desk struct {
 	turns map[string]*sync.Mutex // one per request id
 }
 
-func openDesk(ctx context.Context, runs, work *os.Root) (*desk, error) {
+func openDesk(ctx context.Context, a *api) (*desk, error) {
+	runs, work := a.runs, a.store.work
 	r, e := agent.Open(runs.Name(), work.Name())
 	if e != nil {
 		return nil, e
@@ -56,7 +58,7 @@ func openDesk(ctx context.Context, runs, work *os.Root) (*desk, error) {
 		r.Close()
 		return nil, e
 	}
-	d := &desk{Runner: r, s: r.Jobs(), branches: b, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
+	d := &desk{Runner: r, s: r.Jobs(), branches: b, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
 	return d, nil
 }
@@ -85,7 +87,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errClosing, errNotShown, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -488,14 +490,14 @@ func (c *visit) task(id string) (*taskView, error) {
 			return nil, e
 		}
 		v.Agent, v.State, v.Paused = &x, state, c.Paused(id)
-		v.Background = c.unattended(v.Task, x.Spec.Executor)
+		v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: "model_turn", TaskID: id, Executor: x.Spec.Executor}})
 	}
 	if delegated(id) {
 		if v.Errand, v.State, e = c.errandView(id); e != nil {
 			return nil, e
 		}
 		if v.Errand != nil {
-			v.Background = c.unattended(v.Task, v.Errand.Access.Recipient)
+			v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: v.Errand.Provider, TaskID: id, Executor: v.Errand.Access.Recipient}})
 		}
 	}
 	if v.Takeover, e = c.held(id); e != nil {
@@ -752,22 +754,27 @@ func (c *visit) resumeTask(request string, _ nothing) (any, error) {
 	return map[string]any{"task_id": c.id}, c.goOn(request)
 }
 
-func (c *visit) stopTask(_ string, _ nothing) (any, error) {
+func (c *visit) stopTask(request string, _ nothing) (any, error) {
 	if !delegated(c.id) {
 		if e := c.Stop(c.id); e != nil {
 			return nil, e
 		}
 		return c.task(c.id)
 	}
-	list, e := c.s.Jobs(c.id)
+	x, _, e := c.errand(c.id)
+	if errors.Is(e, os.ErrNotExist) {
+		return c.task(c.id) // interrupted before it was shown, so nothing can start
+	}
 	if e != nil {
 		return nil, e
 	}
-	for _, j := range list {
-		if !j.Terminal() {
-			if e = c.halt(j); e != nil {
-				return nil, e
-			}
+	j, e := c.jobOf(x)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if e != nil || !j.Terminal() {
+		if e = c.halt(request, x.Task, x.job()); e != nil {
+			return nil, e
 		}
 	}
 	return c.task(c.id)
@@ -788,7 +795,7 @@ func (c *visit) takeOver(request string, in struct {
 		}
 		stopping = append(stopping, c.view(j))
 		if j.Kind == "yuki" {
-			c.next(j, "") // whoever follows it sends the cancellation
+			c.next(j, "") // the service goes on, and its end still counts
 		}
 	}
 	list, e := c.s.Jobs(c.id)
@@ -833,27 +840,36 @@ type jobView struct {
 }
 
 func (c *visit) view(j *jobs.Job) jobView {
-	v := jobView{Job: j, Pausable: j.Pausable(), Background: c.background(j)}
+	v := jobView{Job: j, Pausable: j.Pausable(), Background: !j.Terminal() && c.unattended(j)}
 	if r, e := policy.RiskState(c.s, j.ID); e == nil {
 		v.Risk, v.Verdict = &r, policy.Verdict(c.s, r)
 	}
 	return v
 }
 
-// unattended asks the latest policy whether work may go on without a window.
-func (c *visit) unattended(t jobs.Task, executor string) bool {
-	x, e := agent.Granted(c.s, t.Study, t.Channel, executor, "background")
-	return e == nil && x.Passed
-}
-
-// background is false for work whose permission cannot be read.
-func (c *visit) background(j *jobs.Job) bool {
-	var t jobs.Task
-	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
-	if j.Terminal() || e != nil || json.Unmarshal(data, &t) != nil {
+// unattended asks the latest policy whether this very work, on its own base and
+// selection, may go on without a window. It is false if that cannot be read.
+func (c *visit) unattended(j *jobs.Job) bool {
+	var o policy.Object
+	if delegated(j.TaskID) {
+		x, t, e := c.errand(j.TaskID)
+		if e != nil {
+			return false
+		}
+		o = x.object(t)
+	} else if c.s.ResourceObject == nil {
+		return false
+	} else if raw, e := c.s.ResourceObject(j); e != nil || json.Unmarshal(raw, &o) != nil {
 		return false
 	}
-	return c.unattended(t, j.Executor)
+	p, e := policy.Current(c.s, o.Study)
+	if e != nil {
+		return false
+	}
+	latest := *j
+	latest.PolicyVersion, latest.GrantIDs = p.Version, p.Given(j.Executor, "background")
+	_, e = p.Authorize(&latest, o, "background")
+	return e == nil
 }
 
 func (c *visit) jobs() (any, error) {
@@ -887,10 +903,12 @@ func (c *visit) pauseJob(_ string, _ nothing) (any, error) {
 	return c.job(c.id)
 }
 
-func (c *visit) stopJob(_ string, _ nothing) (any, error) {
+func (c *visit) stopJob(request string, _ nothing) (any, error) {
 	j, e := c.s.Get(c.id)
-	if e == nil {
-		e = c.halt(j)
+	if e == nil && delegated(j.TaskID) {
+		e = c.halt(request, j.TaskID, j.ID)
+	} else if e == nil {
+		e = c.s.Control(j.ID, "stop")
 	}
 	if e != nil {
 		return nil, e
@@ -965,15 +983,13 @@ func (c *visit) resolveJob(_ string, in jobs.Resolution) (any, error) {
 func (c *visit) object() (any, error) {
 	q := c.r.URL.Query()
 	o := policy.Object{Study: q.Get("study"), Selection: q.Get("selection"), Scopes: []string{}, Scripts: []string{}}
-	if !plainID.MatchString(o.Study) || o.Selection != "" && !plainID.MatchString(o.Selection) || !c.ofStudy(c.id, o.Study) {
+	run := c.runOf(c.id, o.Study)
+	if run == nil {
 		return nil, lineage.ErrNotFound
 	}
-	if o.Selection != "" {
-		raw, e := c.work.ReadFile("selections/" + o.Selection + "/selection.json")
-		if e != nil {
-			return nil, e
-		}
-		o.SelectionSHA256 = digest(string(raw))
+	var e error
+	if o.SelectionSHA256, e = c.picked(o.Selection, run); e != nil {
+		return nil, e
 	}
 	v, e := baseline.OpenVerified(filepath.Join(c.runs, c.id))
 	if e != nil {

@@ -37,6 +37,7 @@ export interface Task {
     observation: { execution: string; artifacts: string; outcome?: string; works: { work_id: string; state: string; revision: number; active: boolean }[]
       reasons?: string[] } | null
     cancellations: { work_id: string; state: string }[]
+    leftover: string
   } | null
   state: { state: string; waiting?: string; detail?: string; job_id?: string }
   paused: boolean; background: boolean

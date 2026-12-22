@@ -224,8 +224,8 @@ func TestEndDecides(t *testing.T) {
 	} {
 		for range 40 { // both signals are ready, and select takes either
 			p := newProcess([]string{"/usr/bin/true"}, "/", nil, "")
-			must(t, p.cmd.Start())
-			go func() { p.leaderExit(); p.ended = time.Now(); close(p.exited) }()
+			must(t, p.start())
+			p.open()
 			<-p.exited
 			p.began = p.ended.Add(-c.early)
 			time.Sleep(60 * time.Millisecond)
@@ -563,7 +563,7 @@ func TestWaitingForPrice(t *testing.T) {
 	}
 }
 
-var crashPoints = map[string]int{"assist-copied": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
+var crashPoints = map[string]int{"assist-copied": 0, "assist-forked": 0, "assist-started": 1, "assist-exited": 1, "assist-content": 1, "assist-change": 1}
 
 // crashChild is the core in another process. It dies at one boundary.
 func crashChild() {
@@ -985,13 +985,24 @@ func TestOrphan(t *testing.T) {
 	cmd := exec.Command("/bin/sleep", "60")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
-	began, pid := time.Now(), cmd.Process.Pid
+	pid := cmd.Process.Pid
+	began, e := startOf(pid)
+	must(t, e)
+	if time.Since(began).Abs() > time.Minute {
+		t.Fatal(began)
+	}
+	work, e := os.OpenRoot(t.TempDir())
+	must(t, e)
+	defer work.Close()
+	s := &jobs.Store{Root: work}
 	gone := make(chan struct{})
 	go func() { cmd.Wait(); close(gone) }()
 	t.Cleanup(func() { cmd.Process.Kill(); <-gone })
 	name := func(pid int, at time.Time) string { return fmt.Sprintf("local-%d-%d", pid, at.UnixNano()) }
 	for what, j := range map[string]jobs.Job{
 		"another start":  {Kind: "assist", Exec: "unverified", Accepted: name(pid, began.Add(-time.Minute))},
+		"a second later": {Kind: "assist", Exec: "unverified", Accepted: name(pid, began.Add(-time.Second))},
+		"just before":    {Kind: "assist", Exec: "unverified", Accepted: name(pid, began.Add(time.Microsecond))},
 		"still followed": {Kind: "assist", Exec: "started", Accepted: name(pid, began)},
 		"another kind":   {Kind: "yuki", Exec: "unverified", Accepted: name(pid, began)},
 		"no process":     {Kind: "assist", Exec: "unverified"},
@@ -1000,11 +1011,37 @@ func TestOrphan(t *testing.T) {
 		if syscall.Kill(pid, 0) != nil {
 			t.Fatal("ended", what)
 		}
+		if said := Leftover(s, &j); said != "" {
+			t.Error("not ours", what, said)
+		}
 	}
-	must(t, orphan(&jobs.Job{Kind: "assist", Exec: "unverified", Accepted: name(pid, began)}))
+	mine := &jobs.Job{ID: "job-mine", Kind: "assist", Exec: "unverified", Accepted: name(pid, began)}
+	settled := *mine
+	settled.Exec, settled.Outcome, settled.Resolution = "exited", "failed", &jobs.Resolution{Outcome: "failed"}
+	if Leftover(s, mine) == "" || Leftover(s, &settled) == "" {
+		t.Error("nobody is told that it still runs")
+	}
+	must(t, orphan(mine))
 	select {
 	case <-gone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("still running")
+	}
+	if said := Leftover(s, mine); said != "" {
+		t.Error("told after its end", said)
+	}
+
+	// The leader is gone and a child goes on. Nothing proves whose it is, so it
+	// is left alone and reported.
+	lone := exec.Command("/bin/sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!")
+	lone.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	said, e := lone.Output()
+	must(t, e)
+	var child int
+	fmt.Sscan(string(said), &child)
+	t.Cleanup(func() { syscall.Kill(child, syscall.SIGKILL) })
+	mine.Accepted = name(lone.Process.Pid, began)
+	if e = orphan(mine); !errors.Is(e, jobs.ErrUnverified) || syscall.Kill(child, 0) != nil || Leftover(s, mine) == "" {
+		t.Error("a group without its leader", e, Leftover(s, mine))
 	}
 }

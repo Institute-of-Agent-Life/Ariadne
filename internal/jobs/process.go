@@ -251,6 +251,13 @@ func (s *Store) Control(id, op string) error {
 			return ErrConflict
 		}
 		if op == "stop" {
+			// For work at a service each call is a decision of the researcher.
+			// The end of a core stops only what runs on this Mac.
+			if j.Yuki != nil {
+				if e := s.decideStop("stop-"+token(), j.TaskID, j.ID); e != nil {
+					return e
+				}
+			}
 			return s.stopLocked(j)
 		}
 		if j.Exec != "started" || !j.script() || j.StopRequested {

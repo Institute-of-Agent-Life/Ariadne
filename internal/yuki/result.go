@@ -31,11 +31,13 @@ type Observation struct {
 }
 
 // Cancellation is one cancel command. State "sent" has no recorded answer.
+// Decision is the request of the researcher that it carries out.
 type Cancellation struct {
 	JobID     string    `json:"job_id"`
 	WorkID    string    `json:"work_id"`
 	Revision  int64     `json:"revision"`
 	RequestID string    `json:"request_id"`
+	Decision  string    `json:"decision"`
 	State     string    `json:"state"`
 	Latest    *Work     `json:"latest,omitempty"`
 	SentAt    time.Time `json:"sent_at"`
