@@ -476,11 +476,14 @@ func (c *visit) task(id string) (*taskView, error) {
 		return nil, jobs.ErrUnverified
 	}
 	if strings.HasPrefix(id, "agent-") {
+		// Read first: a task that ends meanwhile then looks as if it still ran,
+		// and not as if it had ended with an unfinished turn.
+		state := c.engine.state(id)
 		x, e := c.Show(id)
 		if e != nil {
 			return nil, e
 		}
-		v.Agent, v.State, v.Paused = &x, c.engine.state(id), c.Paused(id)
+		v.Agent, v.State, v.Paused = &x, state, c.Paused(id)
 		v.Background = c.unattended(v.Task, x.Spec.Executor)
 	}
 	if delegated(id) {
