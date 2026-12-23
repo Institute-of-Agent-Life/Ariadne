@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -61,16 +62,74 @@ func (in *Intent) Add(file string, data []byte) {
 	in.Files = append(in.Files, File{Path: file, Data: data})
 }
 
-// Known reports whether a request already led to a decision.
+// Known reports whether a request already led to a decision, also if its intent
+// is lost.
 func Known(r *os.Root, request string) (bool, error) {
 	if !fs.ID(request) {
 		return false, ErrInvalid
 	}
 	_, e := r.Lstat(intentFile(request))
 	if errors.Is(e, os.ErrNotExist) {
-		return false, nil
+		return traced(r, request)
 	}
 	return e == nil, e
+}
+
+// lost returns ErrDamaged if something shows that a request led to a decision,
+// but not its intent. The intent comes before anything that shows. So a reader
+// without the lock looks for it last.
+func lost(r *os.Root, request string) error {
+	found, e := traced(r, request)
+	if e != nil || !found {
+		return e
+	}
+	if _, e = r.Lstat(intentFile(request)); errors.Is(e, os.ErrNotExist) {
+		return fmt.Errorf("%w：决定请求 %s 的原始记录不见了", ErrDamaged, request)
+	}
+	return e
+}
+
+// traced looks for what else a decision leaves behind: its file, the finished
+// index of its request, or an output that names the request. An index that was
+// only allocated is none. Somebody else can have written the files that it names.
+func traced(r *os.Root, request string) (bool, error) {
+	if _, e := r.Lstat(Path(ID(request))); !errors.Is(e, os.ErrNotExist) {
+		return e == nil, e
+	}
+	for _, kind := range []string{"decision", "adoption"} {
+		raw, e := read(r, IndexFile(kind, request))
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		var x index
+		if e != nil || json.Unmarshal(raw, &x) != nil || x.RequestID != request {
+			return false, errors.Join(ErrDamaged, e)
+		}
+		outputs := x.Planned
+		if kind == "adoption" {
+			// One from before decisions existed is finished without any.
+			x.Complete, outputs = x.Complete && x.Decision != "", []string{"adoptions/" + x.ID + ".json"}
+		}
+		if x.Complete {
+			return true, nil
+		}
+		for _, name := range outputs {
+			var by struct {
+				Request string `json:"decision_request_id"`
+			}
+			raw, e := read(r, name)
+			if errors.Is(e, os.ErrNotExist) {
+				continue
+			}
+			if e != nil || json.Unmarshal(raw, &by) != nil {
+				return false, errors.Join(ErrDamaged, e)
+			}
+			if by.Request == request {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // Commit writes the intent, the outputs and the decision, in this order. The
@@ -228,6 +287,9 @@ func Reconcile(r *os.Root, stop func(Decision) error) error {
 	}
 	in, e := Promised(r, request)
 	if errors.Is(e, os.ErrNotExist) {
+		if e := lost(r, request); e != nil {
+			return e
+		}
 		return Close(r) // nothing was promised yet
 	}
 	if e == nil {

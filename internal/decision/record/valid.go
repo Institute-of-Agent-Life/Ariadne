@@ -155,13 +155,13 @@ func (in *Intent) valid(r *os.Root) bool {
 			return false
 		}
 	}
-	index := entries[d.Entry].index
-	if index == "" {
+	kind := entries[d.Entry].index
+	if kind == "" {
 		return in.Index == nil && len(in.Files) == 0 // its output was there before
 	}
 	// Work is listed among the outputs, but it is no file of the decision.
 	files := slices.DeleteFunc(slices.Clone(d.Outputs), func(r Ref) bool { return r.Kind == "job" })
-	if len(files) != len(in.Files) || in.Index == nil || in.Index.Path != IndexFile(index, in.RequestID) {
+	if len(files) != len(in.Files) || in.Index == nil || in.Index.Path != IndexFile(kind, in.RequestID) {
 		return false
 	}
 	planned := []string{}
@@ -173,19 +173,22 @@ func (in *Intent) valid(r *os.Root) bool {
 	}
 	// Either way the index has a digest of the whole decision.
 	id, result, decision := d.ID, fs.Hash(encode(d)), ""
-	if index == "adoption" {
+	if kind == "adoption" {
 		out := d.Output("adoption")
 		id, result, decision, planned = out.ID, out.SHA256, result, []string{d.ID}
 	}
-	var x struct {
-		RequestID string   `json:"request_id"`
-		ID        string   `json:"id"`
-		Complete  bool     `json:"complete"`
-		Planned   []string `json:"planned"`
-		Result    string   `json:"result_sha256"`
-		Decision  string   `json:"decision_sha256"`
-	}
+	var x index
 	return json.Unmarshal(in.Index.Data, &x) == nil && x.RequestID == in.RequestID && x.ID == id && x.Complete && x.Result == result && x.Decision == decision && slices.Equal(x.Planned, planned)
+}
+
+// index is what the file of a request says about the decision that it led to.
+type index struct {
+	RequestID string   `json:"request_id"`
+	ID        string   `json:"id"`
+	Complete  bool     `json:"complete"`
+	Planned   []string `json:"planned"`
+	Result    string   `json:"result_sha256"`
+	Decision  string   `json:"decision_sha256"`
 }
 
 // IndexFile is where an entry keeps what it promised for a request.

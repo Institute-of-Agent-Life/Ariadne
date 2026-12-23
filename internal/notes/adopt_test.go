@@ -24,9 +24,12 @@ func adoption(t *testing.T, r *os.Root, w Write) *record.Intent {
 		Outputs: []record.Ref{{Kind: "note", File: file, Version: w.BaseVersion + 1, SHA256: fs.Hash(data)}}}
 	in := record.NewIntent(d)
 	in.Add(file, data)
-	index, _ := json.Marshal(map[string]any{"request_id": in.RequestID, "id": in.Decision.ID, "complete": true, "planned": []string{file}, "result_sha256": fs.Digest(in.Decision)})
-	in.Index = &record.File{Path: record.IndexFile("decision", in.RequestID), Data: index}
-	if e = errors.Join(r.MkdirAll("http-requests/decision", 0700), r.WriteFile(in.Index.Path, []byte("{}"), 0600)); e != nil {
+	index := map[string]any{"request_id": in.RequestID, "id": in.Decision.ID, "complete": false, "planned": []string{file}}
+	allocated, _ := json.Marshal(index)
+	index["complete"], index["result_sha256"] = true, fs.Digest(in.Decision)
+	finished, _ := json.Marshal(index)
+	in.Index = &record.File{Path: record.IndexFile("decision", in.RequestID), Data: finished}
+	if e = errors.Join(r.MkdirAll("http-requests/decision", 0700), r.WriteFile(in.Index.Path, allocated, 0600)); e != nil {
 		t.Fatal(e)
 	}
 	return in

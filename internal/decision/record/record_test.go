@@ -67,7 +67,7 @@ func rejectionOf(request, id string) *Intent {
 
 // choice writes the first two mainlines of the study.
 func choice(request string) *Intent {
-	files := []File{{"mainline/t01/v1.json", []byte(`{"text":"\u003c一\u003e"}`)}, {"mainline/t01/v2.json", []byte(`{"n":"` + request + `"}`)}}
+	files := []File{{"mainline/t01/v1.json", []byte(`{"text":"\u003c一\u003e","decision_request_id":"` + request + `"}`)}, {"mainline/t01/v2.json", []byte(`{"n":"` + request + `"}`)}}
 	d := Decision{RequestID: request, Kind: Mainline, Mainline: &Choice{Run: "r", Scope: "all"}}
 	for i, f := range files {
 		d.Outputs = append(d.Outputs, Ref{Kind: "mainline", File: f.Path, Version: i + 1, SHA256: fs.Hash(f.Data)})
@@ -76,7 +76,7 @@ func choice(request string) *Intent {
 }
 
 func adoption(request string) *Intent {
-	f := File{"adoptions/a.json", []byte("{}")}
+	f := File{"adoptions/a.json", []byte(`{"decision_request_id":"` + request + `"}`)}
 	d := Decision{RequestID: request, Kind: AdoptException, ExecutedBy: Unknown, Exception: &Exception{Proposal: "p", Run: "r"}, Outputs: []Ref{{Kind: "adoption", ID: "a", SHA256: fs.Hash(f.Data)}}}
 	return ready(filled(d), f)
 }
@@ -92,7 +92,7 @@ func legacy(request string) *Intent {
 }
 
 func passage(request string) *Intent {
-	f := File{"notes/t01/main/n/v3.json", []byte("{}")}
+	f := File{"notes/t01/main/n/v3.json", []byte(`{"decision_request_id":"` + request + `"}`)}
 	d := Decision{RequestID: request, Kind: AdoptText, Outputs: []Ref{{Kind: "note", File: f.Path, Version: 3, SHA256: fs.Hash(f.Data)}},
 		Text: &Text{SourceNote: NoteKey{"side", "n"}, SourceVersion: 1, SourceEnd: 2, TargetNote: NoteKey{"main", "n"}, TargetBaseVersion: 2, TargetStart: 4, TargetEnd: 4, Op: "insert"}}
 	return ready(filled(d), f)
@@ -154,6 +154,108 @@ func TestInterruptedCommit(t *testing.T) {
 			}
 			commit(t, r, rejection("two"))
 		})
+	}
+}
+
+// The intent is lost. What was written for it still shows that there was a
+// decision, so nobody goes on as if there had been none.
+func TestLostIntent(t *testing.T) {
+	made := map[string]func(string) *Intent{"decision": choice, "exception": adoption, "without a preview": legacy, "passage": passage, "deferral": rejection}
+	for kind, make := range made {
+		for _, stage := range []string{"decision-intent", "decision-output", "decision-recorded", "finished", "finished, no decision"} {
+			r, in := root(t), make("one")
+			if stage == "decision-output" && len(in.Files) == 0 {
+				continue
+			}
+			if strings.HasPrefix(stage, "finished") {
+				commit(t, r, in)
+			} else if e := in.record(r, func(s string) error {
+				if s == stage {
+					return errCut
+				}
+				return nil
+			}); !errors.Is(e, errCut) {
+				t.Fatal(kind, stage, e)
+			}
+			must(t, r.Remove(intentFile("one")))
+			if stage == "finished, no decision" {
+				must(t, r.Remove(Path(in.Decision.ID)))
+			}
+			before := map[string]string{}
+			for _, name := range []string{open, in.Index.Path, Path(in.Decision.ID)} {
+				before[name] = content(t, r, name)
+			}
+			if stage == "decision-intent" {
+				// Nothing shows of it yet, so the same request may start again.
+				if all, e := All(r); e != nil || len(all) != 0 {
+					t.Error(kind, stage, all, e)
+				}
+				must(t, Reconcile(r, nil))
+				commit(t, r, make("one"))
+				if all, e := All(r); e != nil || len(all) != 1 {
+					t.Error(kind, stage, all, e)
+				}
+				continue
+			}
+			for range 2 {
+				if e := Reconcile(r, nil); before[open] != "" && !errors.Is(e, ErrDamaged) {
+					t.Error(kind, stage, "settled", e)
+				}
+			}
+			if all, e := All(r); !errors.Is(e, ErrDamaged) {
+				t.Error(kind, stage, "read", all, e)
+			}
+			if _, e := Holds(r); !errors.Is(e, ErrDamaged) {
+				t.Error(kind, stage, "holds", e)
+			}
+			for name, text := range before {
+				if content(t, r, name) != text {
+					t.Error(kind, stage, "changed", name)
+				}
+			}
+			if known, e := Known(r, "one"); e != nil || !known {
+				t.Error(kind, stage, "forgotten", known, e)
+			}
+			if e := Commit(r, make("one"), nil); !errors.Is(e, ErrDamaged) {
+				t.Error(kind, stage, "decided again", e)
+			}
+		}
+	}
+}
+
+// An index is no trace of a decision while its request got no further, or if it
+// is from before decisions existed.
+func TestIndexAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		file, index string
+		files       map[string]string
+		damaged     bool
+	}{
+		"allocated":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, nil, false},
+		"no files":           {"decision/one", `{"request_id":"one","id":"x","complete":false}`, nil, false},
+		"taken by another":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":"two"}`}, false},
+		"an ordinary note":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":""}`}, false},
+		"published":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":"one"}`}, true},
+		"cannot be told":     {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{`}, true},
+		"finished":           {"decision/one", `{"request_id":"one","id":"x","complete":true}`, nil, true},
+		"unreadable":         {"decision/one", `{`, nil, true},
+		"of another request": {"decision/one", `{"request_id":"two","id":"x","complete":false}`, nil, true},
+		"earlier":            {"adoption/one", `{"request_id":"one","id":"a","complete":true}`, map[string]string{"adoptions/a.json": `{}`}, false},
+		"earlier, open":      {"adoption/one", `{"request_id":"one","id":"a","complete":false}`, map[string]string{"adoptions/a.json": `{}`}, false},
+		"adopted":            {"adoption/one", `{"request_id":"one","id":"a","complete":true,"decision_sha256":"` + zeros + `"}`, nil, true},
+		"adopted, open":      {"adoption/one", `{"request_id":"one","id":"a","complete":false,"planned":["dec-x"]}`, map[string]string{"adoptions/a.json": `{"decision_request_id":"one"}`}, true},
+	} {
+		r := root(t)
+		must(t, r.MkdirAll("http-requests/"+path.Dir(c.file), 0700))
+		must(t, r.WriteFile("http-requests/"+c.file+".json", []byte(c.index), 0600))
+		for file, text := range c.files {
+			must(t, r.MkdirAll(path.Dir(file), 0700))
+			must(t, r.WriteFile(file, []byte(text), 0600))
+		}
+		commit(t, r, rejection("other"))
+		if all, e := All(r); errors.Is(e, ErrDamaged) != c.damaged || e == nil && len(all) != 1 {
+			t.Error(name, all, e)
+		}
 	}
 }
 
@@ -417,7 +519,7 @@ func TestEffective(t *testing.T) {
 	if all, e = All(r); !errors.Is(e, ErrDamaged) {
 		t.Fatal("ended twice", all, e)
 	}
-	for _, name := range []string{Path(ID("again")), intentFile("again")} {
+	for _, name := range []string{Path(ID("again")), intentFile("again"), again.Index.Path} {
 		must(t, r.Remove(name))
 	}
 	_, e = All(r)
@@ -555,10 +657,22 @@ func TestTakenOutput(t *testing.T) {
 	}
 }
 
-// Work stops for a deferral that is written down, unless its own promise says
-// something else or anything is left of a withdrawal.
+// Work stops for a deferral as long as one can tell what it covers, unless
+// anything is left of a withdrawal. Its two copies may differ in all else, and one
+// of them is enough if it is the one that was promised.
 func TestDamagedHolds(t *testing.T) {
 	const broken = "{"
+	other := func(change func(*Decision)) (decision, intent string) {
+		in := rejection("one")
+		in.Decision.Hold = new(*in.Decision.Hold)
+		change(&in.Decision)
+		return string(encode(in.Decision)), string(encode(in))
+	}
+	reason, promisedReason := other(func(d *Decision) { d.Reason = "另一理由" })
+	target, _ := other(func(d *Decision) { d.Hold.Target.ID = "q" })
+	scope, promisedScope := other(func(d *Decision) { d.Hold.Impact.ID = "q" })
+	kind, _ := other(func(d *Decision) { d.Hold.Impact.Scope = "task" })
+	where, _ := other(func(d *Decision) { d.Study.ID = "t02" })
 	for name, c := range map[string]struct {
 		withdrawn bool
 		files     map[string]string // what is there instead
@@ -566,8 +680,20 @@ func TestDamagedHolds(t *testing.T) {
 	}{
 		"its promise is unreadable":      {false, map[string]string{intentFile("one"): broken}, 1},
 		"its promise is lost":            {false, map[string]string{intentFile("one"): ""}, 1},
-		"its promise is another":         {false, map[string]string{intentFile("one"): string(encode(rejectionOf("one", "q")))}, 0},
-		"it is unreadable":               {false, map[string]string{Path(ID("one")): broken}, 0},
+		"its promise has another reason": {false, map[string]string{intentFile("one"): promisedReason}, 1},
+		"it has another reason":          {false, map[string]string{Path(ID("one")): reason}, 1},
+		"it has another target":          {false, map[string]string{Path(ID("one")): target}, 1},
+		"its promise covers another":     {false, map[string]string{intentFile("one"): promisedScope}, 0},
+		"it covers another":              {false, map[string]string{Path(ID("one")): scope}, 0},
+		"it covers another kind":         {false, map[string]string{Path(ID("one")): kind}, 0},
+		"it is of another study":         {false, map[string]string{Path(ID("one")): where}, 0},
+		"it is unreadable":               {false, map[string]string{Path(ID("one")): broken}, 1},
+		"it is lost":                     {false, map[string]string{Path(ID("one")): ""}, 1},
+		"only a changed promise is left": {false, map[string]string{Path(ID("one")): "", intentFile("one"): promisedScope}, 0},
+		"only it is left":                {false, map[string]string{intentFile("one"): "", IndexFile("decision", "one"): ""}, 1},
+		"only its promise is left":       {false, map[string]string{Path(ID("one")): "", IndexFile("decision", "one"): ""}, 1},
+		"only it is left, and changed":   {false, map[string]string{Path(ID("one")): scope, intentFile("one"): ""}, 0},
+		"withdrawn, another reason":      {true, map[string]string{Path(ID("one")): reason}, 0},
 		"withdrawn, promise unreadable":  {true, map[string]string{intentFile("one"): broken}, 0},
 		"withdrawal unreadable":          {true, map[string]string{Path(ID("back")): broken}, 0},
 		"withdrawal, promise unreadable": {true, map[string]string{intentFile("back"): broken}, 0},

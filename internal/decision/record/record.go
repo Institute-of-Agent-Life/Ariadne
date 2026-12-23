@@ -4,10 +4,11 @@
 package record
 
 import (
-	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -302,6 +303,20 @@ func All(r *os.Root) (Log, error) {
 		return nil, e
 	}
 	var out Log
+	for _, kind := range []string{"decision", "adoption"} {
+		asked, e := stored(r, path.Dir(IndexFile(kind, "x")))
+		if e != nil {
+			return nil, e
+		}
+		for _, request := range asked {
+			if _, promised := slices.BinarySearch(requests, request); promised {
+				continue
+			}
+			if e := lost(r, request); e != nil {
+				return nil, e
+			}
+		}
+	}
 	for _, request := range requests {
 		d, e := settled(r, request)
 		if e != nil {
@@ -334,41 +349,63 @@ func All(r *os.Root) (Log, error) {
 }
 
 // Holds returns the deferrals and rejections in force. If the records are damaged
-// it says so, and returns those that can still be told: the work that they cover
-// has to stop all the same.
+// it says so, and returns those whose scope can still be told: the work that they
+// cover has to stop, whatever else was changed about them.
 func Holds(r *os.Root) (Log, error) {
 	log, bad := All(r)
 	if !errors.Is(bad, ErrDamaged) {
 		return log.Holds(), bad
 	}
+	// One copy is the file of the decision, and the other one is in its intent.
+	type copied struct {
+		Decision
+		changed bool
+	}
+	copies := map[string][]copied{}
+	add := func(d Decision, changed bool) {
+		// The finished index vouches for both.
+		var x index
+		raw, e := read(r, IndexFile("decision", d.RequestID))
+		if e == nil && json.Unmarshal(raw, &x) == nil && x.Complete && x.Result != fs.Hash(encode(d)) {
+			changed = true
+		}
+		copies[d.ID] = append(copies[d.ID], copied{d, changed})
+	}
 	ids, _ := stored(r, "decisions")
+	for _, id := range ids {
+		if d, e := alone(r, id); e == nil {
+			add(*d, false)
+		}
+	}
+	m, _ := opened(r)
 	requests, _ := stored(r, "decisions/intents")
-	promised, ended := map[string]Decision{}, map[string]bool{}
 	for _, request := range requests {
 		var in Intent
-		if fs.Read(r, intentFile(request), &in) == nil && in.Decision.valid() {
-			promised[in.Decision.ID] = in.Decision
-			log = append(log, in.Decision)
+		if fs.Read(r, intentFile(request), &in) == nil && in.RequestID == request && in.Decision.RequestID == request && in.Decision.valid() {
+			add(in.Decision, m.RequestID == request && m.SHA256 != fs.Hash(encode(in)))
 		}
 	}
 	var out Log
-	for _, id := range ids {
-		d, e := alone(r, id)
-		if e != nil {
-			continue
+	ended := map[string]bool{}
+	for _, id := range slices.Sorted(maps.Keys(copies)) {
+		list := copies[id]
+		for _, d := range list {
+			if d.Withdraw != nil {
+				ended[d.Withdraw.TargetDecision] = true // either copy is enough to leave the work alone
+			}
 		}
-		log = append(log, *d)
-		if p, ok := promised[id]; d.Hold != nil && (!ok || bytes.Equal(encode(p), encode(d))) {
-			out = append(out, *d)
-		}
-	}
-	// Either copy of a withdrawal is enough to leave the work alone.
-	for _, d := range log {
-		if d.Withdraw != nil {
-			ended[d.Withdraw.TargetDecision] = true
+		// Two copies have to agree about the scope. One alone must be as it was.
+		if d := list[0]; d.Hold != nil && (len(list) == 1 && !d.changed || len(list) == 2 && d.covers(list[1].Decision)) {
+			out = append(out, d.Decision)
 		}
 	}
 	return slices.DeleteFunc(out, func(d Decision) bool { return ended[d.ID] }), bad
+}
+
+// covers reports whether another copy of a deferral or a rejection holds the same
+// work.
+func (d Decision) covers(other Decision) bool {
+	return other.Hold != nil && d.Study == other.Study && d.Hold.Impact == other.Hold.Impact
 }
 
 // Of keeps the decisions of one study.
