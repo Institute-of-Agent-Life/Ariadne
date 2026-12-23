@@ -34,7 +34,7 @@ func TestBundle(t *testing.T) {
 		"Chained": chainedTest, "Cited": citedTest, "Passages": passagesTest, "Undecided": undecidedTest, "Rested": restedTest, "Drafts": draftsTest, "First": firstTest, "Sealed": sealedTest, "Typed": typedTest, "Loose": looseTest, "BrokenLine": brokenLineTest} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, f, q) })
 	}
-	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Interrupted": interruptedTest, "Restricted": restrictedTest, "Sessions": sessionsTest} {
+	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Interrupted": interruptedTest, "Restricted": restrictedTest, "Basis": basisTest, "Sessions": sessionsTest} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, alone, q) })
 	}
 	t.Run("Scripts", func(t *testing.T) { t.Parallel(); scriptsTest(t, f.Suite) })

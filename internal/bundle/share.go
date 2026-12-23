@@ -28,11 +28,12 @@ type object = map[string]any
 type restrictions struct {
 	long, short map[string]bool
 	phrases     map[string]phrase
+	names       map[string]bool // short titles and remarks, which only a whole field repeats
 	suppress    bool
 }
 
 func newRestrictions() *restrictions {
-	return &restrictions{long: map[string]bool{}, short: map[string]bool{}, phrases: map[string]phrase{}}
+	return &restrictions{long: map[string]bool{}, short: map[string]bool{}, phrases: map[string]phrase{}, names: map[string]bool{}}
 }
 
 func (r *restrictions) add(s string) {
@@ -72,6 +73,24 @@ func (r *restrictions) say(s string) {
 		p.word = regexp.MustCompile(`(^|[^\p{Latin}\p{Nd}])` + strings.Join(letters, `[\s\p{Z}\p{P}\p{Cf}]*`) + `([^\p{Latin}\p{Nd}]|$)`)
 	}
 	r.phrases[whole] = p
+}
+
+// name restricts a title, a label or a remark. A short one is often an ordinary word
+// that scripts and lists of columns hold as well.
+func (r *restrictions) name(s string) {
+	if utf8.RuneCountInString(normalize(s)) >= 6 {
+		r.say(s)
+	} else if s = bare(s); s != "" {
+		r.names[s] = true
+	}
+}
+
+// bare is a text without spaces and punctuation, or its signs if it has nothing else.
+func bare(s string) string {
+	if plain := normalize(s); plain != "" {
+		return plain
+	}
+	return squeeze(s)
 }
 
 // stops are the signs that end, part or quote a sentence. Around a phrase they are
@@ -138,6 +157,9 @@ func (r *restrictions) leak(field, v string) bool {
 	if field != "" && r.said(v) {
 		return true
 	}
+	if field != "" && field != "script" && r.names[bare(v)] { // a line is not a whole script
+		return true
+	}
 	switch field {
 	case "script":
 		for _, token := range strings.FieldsFunc(v, func(c rune) bool { return strings.ContainsRune(" \t=,:;()[]{}\"'#/", c) }) {
@@ -151,6 +173,7 @@ func (r *restrictions) leak(field, v string) bool {
 	return false
 }
 
+// inspect tells in which field a restricted value is, and never the value.
 func (r *restrictions) inspect(b []byte) error {
 	var v any
 	if json.Unmarshal(b, &v) != nil {
@@ -161,7 +184,7 @@ func (r *restrictions) inspect(b []byte) error {
 		switch x := v.(type) {
 		case string:
 			if r.leak(field, x) {
-				return fail(Restricted, "text")
+				return fail(Restricted, field)
 			}
 		case []any:
 			for _, item := range x {
@@ -199,11 +222,19 @@ func (r *restrictions) inspect(b []byte) error {
 }
 
 func (r *restrictions) check(a *archive) error {
-	if e := r.inspect(storage.JSON(a.m)); e != nil {
+	in := func(file string, b []byte) error {
+		e := r.inspect(b)
+		var bad *Error
+		if errors.As(e, &bad) {
+			bad.Paths = append([]string{file}, bad.Paths...)
+		}
 		return e
 	}
-	for _, b := range a.members {
-		if e := r.inspect(b); e != nil {
+	if e := in("bundle.json", storage.JSON(a.m)); e != nil {
+		return e
+	}
+	for _, p := range slices.Sorted(maps.Keys(a.members)) {
+		if e := in(p, a.members[p]); e != nil {
 			return e
 		}
 	}
@@ -450,35 +481,54 @@ func (c *catalog) verifiedModels(runs, work string) ([]checked, error) {
 	return models, nil
 }
 
-// free stands around what a draft holds, an editor that was left open and a
-// retelling. Their fields have names of their own, and all of them were typed.
-const free = "free"
+// manner is how a field is looked for in what a share holds.
+type manner int
 
-// typed reports a field that a person writes in words of their own, or that holds a
-// diagnosis. in is the field around the record x, or around the list that it is in.
-func typed(in, field string, x object) bool {
-	if in == free {
-		return true
-	}
+const (
+	ours   manner = iota // no person typed it
+	remark               // a title, a label, an answer
+	body                 // a reason, a diagnosis, a draft
+)
+
+// What a draft holds, an editor that was left open and a retelling have fields with
+// names of their own, and all of them were typed.
+const (
+	draft  = "draft"
+	retold = "retold"
+)
+
+// typed tells about a field of the record x. in is the field around x, or around the
+// list that x is in.
+func typed(in, field string, x object) manner {
+	told := in == retold
 	switch field {
-	case "reason", "reopen_condition", "error", "message", // decisions, proposals, refusals, jobs
-		"note", "title", "goal", // selections, permissions, todos, tasks
+	case "reason", "reopen_condition", "error", "message": // decisions, proposals, refusals, jobs
+		return body
+	case "removed", "added": // the passages of a note in a withdrawal
+		if in == "edit" {
+			return body
+		}
+	case "note", "title", "goal", // selections, permissions, todos, tasks
 		"basis", "missing_evidence", // judgments
 		"changes", "exceptions", "open", "next", "purpose", // handbacks, proposals
 		"failing_step", "hypothesis_outcome", "tool_outcome": // decisions about a trial
-		return true
+		told = true
 	case "text": // of a note, an input or a reply. A task also names the column of the texts.
-		return x["record"] == nil && in != "fields" // beside a record it is an excerpt
-	case "removed", "added": // the passages of a note in a withdrawal
-		return in == "edit"
+		told = told || x["record"] == nil && in != "fields" // beside a record it is an excerpt
 	case "label": // of a proposal. Elsewhere it is one of our names, or a product.
-		return x["purpose"] != nil
+		told = told || x["purpose"] != nil
 	case "scope": // of a mainline. Elsewhere it is one of our words.
-		return in == "mainline" || x["schema"] == "ariadne.mainline/v1"
+		told = told || in == "mainline" || x["schema"] == "ariadne.mainline/v1"
 	case "original", "change", "conditions", "affected", "acceptance", "exception": // a revision of a trial
-		return x["decision_ref"] != nil
+		told = told || x["decision_ref"] != nil
 	}
-	return false
+	switch {
+	case in == draft:
+		return body
+	case told:
+		return remark
+	}
+	return ours
 }
 
 // messages restricts what a person typed into a record, and diagnostics. It reads
@@ -493,11 +543,19 @@ func (r *restrictions) messages(data []byte) {
 				if field == "columns" {
 					continue // where a table keeps what, in its own names
 				}
-				if typed(in, field, x) {
-					r.each(item)
+				switch typed(in, field, x) {
+				case body:
+					each(item, r.say)
+				case remark:
+					each(item, r.name)
 				}
-				if field == "retell" || field == "content" && x["draft_id"] != nil || field == "fields" && x["surface"] != nil {
-					field = free
+				switch {
+				case in == draft || in == retold:
+					field = in
+				case field == "retell":
+					field = retold
+				case field == "content" && x["draft_id"] != nil || field == "fields" && x["surface"] != nil:
+					field = draft
 				}
 				visit(field, item)
 			}
@@ -517,15 +575,15 @@ func (r *restrictions) messages(data []byte) {
 	}
 }
 
-// each restricts a text or those of a list.
-func (r *restrictions) each(v any) {
+// each hands on a text or those of a list.
+func each(v any, say func(string)) {
 	switch x := v.(type) {
 	case string:
-		r.say(x)
+		say(x)
 	case []any:
 		for _, item := range x {
 			if s, ok := item.(string); ok {
-				r.say(s)
+				say(s)
 			}
 		}
 	}

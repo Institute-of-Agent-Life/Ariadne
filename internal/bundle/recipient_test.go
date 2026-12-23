@@ -528,9 +528,9 @@ func looseTest(t *testing.T, f *study.Fixture, q Request) {
 			return
 		}
 		_, e := Preview(f.Runs, w, share)
-		refused(t, e, Restricted, "text")
+		refused(t, e, Restricted, "question")
 		_, e = Export(f.Runs, w, ExportRequest{share, "loose-" + t04.SHA([]byte(question))[:8], strings.Repeat("0", 64)})
-		refused(t, e, Restricted, "text")
+		refused(t, e, Restricted, "question")
 	}
 	for _, p := range slices.Concat(parts(x), parts(undone)) {
 		t04.Must(t, os.Remove(w+strings.TrimPrefix(p, "workspace")))

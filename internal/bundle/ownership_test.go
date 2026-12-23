@@ -406,9 +406,9 @@ func typedTest(t *testing.T, f *study.Fixture, q Request) {
 		for _, text := range []string{goal, draft, note, typed, mixed} {
 			share.Question = "關於" + text
 			_, e := Preview(f.Runs, w, share)
-			refused(t, e, Restricted, "text")
+			refused(t, e, Restricted, "question")
 			_, e = Export(f.Runs, w, ExportRequest{share, at + "-" + t04.SHA([]byte(text))[:8], strings.Repeat("0", 64)})
-			refused(t, e, Restricted, "text")
+			refused(t, e, Restricted, "question")
 		}
 		share.Question = free
 		emit(t, f.Runs, w, share, at)

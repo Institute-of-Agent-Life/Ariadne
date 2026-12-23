@@ -3,9 +3,11 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
@@ -65,7 +67,7 @@ func TestPhrases(t *testing.T) {
 			return r.check(&archive{members: map[string][]byte{"runs/run-1.json": t04.JSON(t, object{field: text})}})
 		}
 		for _, text := range x.in {
-			verifyErr(t, check("question", text), Restricted, "text")
+			verifyErr(t, check("question", text), Restricted, "question")
 		}
 		for _, text := range x.out {
 			t04.Must(t, check("question", text))
@@ -75,7 +77,70 @@ func TestPhrases(t *testing.T) {
 	// The names of fields are ours. A word that is one stops nothing.
 	r := newRestrictions()
 	r.say("se")
-	t04.Must(t, r.inspect([]byte(`{"se":0,"question":"seven"}`)))
+	r.name("n")
+	t04.Must(t, r.inspect([]byte(`{"se":0,"n":1,"question":"seven"}`)))
+}
+
+// A title of fewer than six characters stops only a field that says the same and
+// nothing else. A longer one is found anywhere, and so is a short reason.
+func TestNames(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct{ in, out []string }{
+		"去重":      {[]string{"去重", "「去 重」。"}, []string{"先去重再算", "去重後"}},
+		"甲乙、丙丁、戊": {[]string{"甲乙丙丁戊"}, []string{"關於甲乙、丙丁、戊"}},
+		"甲乙丙丁戊己":  {[]string{"甲乙丙丁戊己", "關於甲乙，丙丁戊己的問題"}, []string{"甲乙丙丁戊"}},
+		"base":    {[]string{"Base"}, []string{"base-A", "the base run"}},
+		"12":      {[]string{"12"}, []string{"x = 12", "312"}},
+		"C#":      {[]string{"C#"}, []string{"用C#寫"}},
+		"？！":      {[]string{"?!"}, []string{"真的？！", "？"}},
+		" ":       {nil, []string{"", " ", "合法 1"}},
+		"budgets": {[]string{"all budgets"}, []string{"budget"}},
+	} {
+		for _, first := range []bool{true, false} {
+			r := newRestrictions()
+			r.name(name)
+			for _, text := range x.in {
+				if !r.leak("question", text) {
+					t.Errorf("%q is not found in %q", name, text)
+				}
+			}
+			for _, text := range x.out {
+				if r.leak("question", text) || r.leak("script", text) {
+					t.Errorf("%q is found in %q", name, text)
+				}
+			}
+			if name == "去重" && r.leak("script", "# 去重") {
+				t.Error("a comment is not the whole script")
+			}
+			// Somebody else may have given the same words as a reason.
+			r = newRestrictions()
+			for _, say := range map[bool][]func(string){true: {r.name, r.say}, false: {r.say, r.name}}[first] {
+				say("去重")
+			}
+			if !r.leak("question", "先去重再算") || !r.leak("script", "# 先去重再算") {
+				t.Error("a title hides a reason", first)
+			}
+		}
+	}
+}
+
+// A refusal names the file and the field, and not the words that were found.
+func TestWhereRestricted(t *testing.T) {
+	t.Parallel()
+	r := newRestrictions()
+	r.say("不可外傳")
+	for file, field := range map[string]string{"bundle.json": "conclusion", "workspace/study.json": "question", "runs/run-1.json": "terms", "workspace/scripts/1.json": "script"} {
+		a := &archive{members: map[string][]byte{"runs/run-1.json": []byte(`{"n":1}`)}}
+		if file == "bundle.json" {
+			a.m.Boundary = []Boundary{{Conclusion: "是否不可外傳"}}
+		} else {
+			a.members[file] = t04.JSON(t, object{"in": []any{object{field: []string{"甲", "是否不可外傳"}}}})
+		}
+		var bad *Error
+		if e := r.check(a); !errors.As(e, &bad) || bad.Code != Restricted || !slices.Equal(bad.Paths, []string{file, field}) {
+			t.Errorf("%s %s: %#v", file, field, e)
+		}
+	}
 }
 
 func assertSuppressed(t *testing.T, raw []byte) {
@@ -142,7 +207,7 @@ func TestSourceRestrictions(t *testing.T) {
 		return snap.share(c, nil, q)
 	}
 	for _, v := range []string{"PRIVATE_DIAGNOSTIC_981", "PRIVATE_FILE_445"} {
-		verifyErr(t, project(v), Restricted, "text")
+		verifyErr(t, project(v), Restricted, "question")
 		t04.Must(t, project("合法 0 1"))
 	}
 	q.Settings.FileNames = true
@@ -154,42 +219,42 @@ func TestSourceRestrictions(t *testing.T) {
 }
 
 // Every kind of record is here with what a person can type into it, which no share
-// repeats. The rest are our own words, names of columns and excerpts of the data,
-// and these stop nothing.
+// repeats. What is "kept" is found in any text, however short it is. The rest are our
+// own words, names of columns and excerpts of the data, and these stop nothing.
 func TestTyped(t *testing.T) {
 	t.Parallel()
 	records := map[string]string{
 		"selections/s/selection.json":           `{"schema":"ariadne.selection/v1","note":"typed note","context":{"question":"ours question"},"items":[{"record":"r","text":"ours excerpt"}]}`,
 		"judgments/s/v1.json":                   `{"schema":"ariadne.judgment/v1","answers":{"same_event":{"value":"ours value","basis":"typed basis"}},"fields":["ours column"],"missing_evidence":["typed evidence"]}`,
-		"proposals/p/proposal.json":             `{"schema":"ariadne.proposal/v1","scope":"ours scope","label":"typed label","purpose":"typed purpose","reason":"typed reason","base":{"label":"ours base"}}`,
+		"proposals/p/proposal.json":             `{"schema":"ariadne.proposal/v1","scope":"ours scope","label":"typed label","purpose":"typed purpose","reason":"kept reason","base":{"label":"ours base"}}`,
 		"proposals/p/source/x.lineage.json":     `{"branch":{"label":"ours label","purpose":"ours purpose"},"levels":{"record":{"columns":{"text":"ours column"}}}}`,
-		"proposals/p/previews/1/preview.json":   `{"schema":"ariadne.preview/v1","error":"typed error"}`,
+		"proposals/p/previews/1/preview.json":   `{"schema":"ariadne.preview/v1","error":"kept error"}`,
 		"proposals/p/previews/1/x.lineage.json": `{"reason":"ours reason"}`,
 		"authorizations/a/authorization.json":   `{"schema":"ariadne.authorization/v1","note":"typed note"}`,
 		"authorizations/a/uses/1/reserve.json":  `{"run":"ours run"}`,
-		"jobs/j/receipt.json":                   `{"outcome":"ours outcome","reason":"typed reason"}`,
-		"sessions/s/pending.json":               `{"breakpoint":{"editor":{"surface":"note","fields":{"text":"typed draft"}}}}`,
-		"adoptions/a.json":                      `{"schema":"ariadne.adoption/v1","reason":"typed reason","scope":"ours scope","priority":"ours priority"}`,
-		"quarantine/run.json":                   `{"reason":"typed reason"}`,
-		"refusals.jsonl":                        `{"reason":"typed reason"}` + "\n" + `{"error":"typed error"}`,
+		"jobs/j/receipt.json":                   `{"outcome":"ours outcome","reason":"kept reason"}`,
+		"sessions/s/pending.json":               `{"breakpoint":{"editor":{"surface":"note","fields":{"text":"kept draft"}}}}`,
+		"adoptions/a.json":                      `{"schema":"ariadne.adoption/v1","reason":"kept reason","scope":"ours scope","priority":"ours priority"}`,
+		"quarantine/run.json":                   `{"reason":"kept reason"}`,
+		"refusals.jsonl":                        `{"reason":"kept reason"}` + "\n" + `{"error":"kept error"}`,
 		"jobs/j/job.json":                       `{"schema":"ariadne.job/v1","note":"typed note","kind":"ours kind"}`,
-		"tasks/t/task.json":                     `{"goal":"typed goal","fields":{"text":"ours column","key":"ours key"},"content":{"kind":"ours kind"}}`,
+		"tasks/t/task.json":                     `{"goal":"typed goal","fields":{"text":"ours column","key":"ours key"},"content":{"kind":"ours kind"},"message":"kept message"}`,
 		"tasks/t/inputs/i.json":                 `{"text":"typed input"}`,
 		"tasks/t/turns/1.json":                  `{"request":{"messages":[{"text":"typed message"}]}}`,
 		"events.jsonl":                          `{"type":"started","data":{"goal":"typed goal","kind":"ours kind"}}`,
-		"decisions/d.json":                      `{"schema":"ariadne.decision/v1","kind":"defer","at":"2026-01-02T03:04:05Z","reason":"typed reason","mainline":{"scope":"typed scope"},"hold":{"reopen_condition":"typed condition","impact":{"scope":"ours scope"}}}`,
-		"decisions/intents/i.json":              `{"decision":{"withdraw":{"not_carried":[{"edit":{"removed":"typed cut","added":"typed addition"}}]}},"files":[{"data":{"schema":"ariadne.mainline/v1","scope":"typed scope"}}]}`,
+		"decisions/d.json":                      `{"schema":"ariadne.decision/v1","kind":"defer","at":"2026-01-02T03:04:05Z","reason":"kept reason","mainline":{"scope":"typed scope"},"hold":{"reopen_condition":"kept condition","impact":{"scope":"ours scope"}}}`,
+		"decisions/intents/i.json":              `{"decision":{"withdraw":{"not_carried":[{"edit":{"removed":"kept cut","added":"kept addition"}}]}},"files":[{"data":{"schema":"ariadne.mainline/v1","scope":"typed scope"}}]}`,
 		"sessions/s/activity.jsonl":             `{"type":"todo_added","title":"typed title"}`,
-		"sessions/s/breakpoints/b/v1.json":      `{"editor":{"surface":"note","fields":{"free":"typed draft"}},"anchors":[{"record":"r","text":"ours excerpt"}]}`,
+		"sessions/s/breakpoints/b/v1.json":      `{"editor":{"surface":"note","fields":{"free":"kept draft"}},"anchors":[{"record":"r","text":"ours excerpt"}]}`,
 		"notes/s/b/n/v1.json":                   `{"text":"typed text","node":"ours node"}`,
-		"mainline/s/v1.json":                    `{"schema":"ariadne.mainline/v1","reason":"typed reason","scope":"typed scope","branch":"ours branch"}`,
+		"mainline/s/v1.json":                    `{"schema":"ariadne.mainline/v1","reason":"kept reason","scope":"typed scope","branch":"ours branch"}`,
 		"discussion-releases/r.json":            `{"text":"typed reply","task_id":"ours task"}`,
-		"trials/k/sessions/s/end.json":          `{"retell":{"basis":"typed basis","free":"typed answer"},"answers":{"record":"ours record"}}`,
-		"trials/k/decisions/d.json":             `{"reason":"typed reason","failing_step":"typed step","hypothesis_outcome":"typed hypothesis","tool_outcome":"typed tool"}`,
+		"trials/k/sessions/s/end.json":          `{"retell":{"basis":"typed basis","free":"typed answer","steps":[{"which":"typed step"}]},"answers":{"record":"ours record"}}`,
+		"trials/k/decisions/d.json":             `{"reason":"kept reason","failing_step":"typed step","hypothesis_outcome":"typed hypothesis","tool_outcome":"typed tool"}`,
 		"trials/k/revisions/r/v1.json":          `{"decision_ref":"ours decision","original":"typed original","change":"typed change","conditions":"typed conditions","affected":"typed part","acceptance":"typed test","exception":"typed exception"}`,
-		"policy/reviews/r.json":                 `{"reason":"typed reason","autonomy":"ours autonomy"}`,
-		"egress/t/i.json":                       `{"reason":"typed reason","kind":"ours kind"}`,
-		"drafts/d/v1.json":                      `{"draft_id":"ours draft","content":{"rule":"typed rule","free":["typed item"]}}`,
+		"policy/reviews/r.json":                 `{"reason":"kept reason","autonomy":"ours autonomy"}`,
+		"egress/t/i.json":                       `{"reason":"kept reason","kind":"ours kind"}`,
+		"drafts/d/v1.json":                      `{"draft_id":"ours draft","content":{"rule":"kept rule","free":["kept item"],"parts":[{"label":"kept label","to":{"unit":"kept unit"}}]}}`,
 		"takeovers/t.back.json":                 `{"by":"ours name","changes":["typed change"],"exceptions":["typed exception"],"open":["typed question"],"next":["typed step"]}`,
 	}
 	bare := []Class{Archive, Receipt, Control, Registration, Ledger, Sweep, Pending, Comparison, Budget}
@@ -198,18 +263,28 @@ func TestTyped(t *testing.T) {
 			t.Error("nobody says what is typed into", kind.pattern)
 		}
 	}
-	words := regexp.MustCompile(`"(typed|ours) [a-z]+"`)
-	for p, record := range records {
+	words := regexp.MustCompile(`"(typed|kept|ours) [a-z]+"`)
+	stopped := func(p, record, question string) bool {
 		c := newCatalog(Study{"study", true})
 		c.files["workspace/"+p] = classify("workspace/"+p, []byte(record))
+		snap := snapshot{members: map[string][]byte{}}
+		e := snap.share(c, nil, Request{Profile: Share, Study: c.study, Settings: Settings{SmallCellK: 5, FileNames: true}, Question: question})
+		if e != nil {
+			verifyErr(t, e, Restricted, "question")
+		}
+		return e != nil
+	}
+	for p, record := range records {
 		if len(words.FindAllString(record, -1)) == 0 {
 			t.Error("no words in", p)
 		}
 		for _, w := range words.FindAllString(record, -1) {
-			snap := snapshot{members: map[string][]byte{}}
-			e := snap.share(c, nil, Request{Profile: Share, Study: c.study, Settings: Settings{SmallCellK: 5, FileNames: true}, Question: "about " + w[1:len(w)-1]})
-			if stopped := e != nil; stopped != (w[1] == 't') {
-				t.Errorf("%s in %s: %v", w, p, e)
+			mine, short := w[1] != 'o', strings.ReplaceAll(record, w, `"去重"`)
+			if stopped(p, record, "about "+w[1:len(w)-1]) != mine {
+				t.Errorf("%s in %s", w, p)
+			}
+			if stopped(p, short, "去重") != mine || stopped(p, short, "先去重再算") != (w[1] == 'k') {
+				t.Errorf("a short word for %s in %s", w, p)
 			}
 		}
 	}
