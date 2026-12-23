@@ -132,11 +132,10 @@ func (s *Store) SaveDefinition(study refs.Study, by refs.Actor, q DefinitionRequ
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity // before anything is said about the content
 	}
-	asked := q
 	if err := q.Meaning.check(); err != nil {
 		return refs.Object{}, err
 	}
-	res, err := s.write(study, by, q.RequestID, "definition", asked, func(r *Reader, tx *refs.Tx) error {
+	res, err := s.write(study, by, q.RequestID, "definition", q, func(r *Reader, tx *refs.Tx) error {
 		if q.Construct != nil {
 			if q.Construct.Kind != "construct" {
 				return invalid("construct")
