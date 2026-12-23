@@ -174,9 +174,15 @@ func TestLibrarySearch(t *testing.T) {
 	// Without the database nobody can tell, and nothing is given back.
 	waiting := sent("waiting")
 	must(t, os.Remove(filepath.Join(work, "library-scripts", "one.json")))
-	must(t, openBench(t, runs, work).Reconcile(t.Context()))
+	without := openBench(t, runs, work)
+	must(t, without.Reconcile(t.Context()))
 	if j, e = s.Get(waiting); e != nil || state(j) != library.Sent || j.CostState != "committed" {
 		t.Fatalf("%+v %v", j, e)
+	}
+	list, e := without.Searches(v86)
+	must(t, e)
+	if !slices.ContainsFunc(list, func(v SearchView) bool { return v.Job == waiting && v.State == library.AwaitingAdapter }) {
+		t.Fatalf("%+v", list)
 	}
 }
 
@@ -231,6 +237,81 @@ func TestSearchNeedsRecordFields(t *testing.T) {
 	must(t, os.Remove(filepath.Join(runs, id, "run.json")))
 	if e := b.clean(v86, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
 		t.Fatal(e)
+	}
+}
+
+// onTheWay is a database that a request reaches only after a while.
+type onTheWay struct {
+	library.Searcher
+	left, on chan struct{}
+}
+
+func (a onTheWay) Search(ctx context.Context, token string, q library.Query) (library.Results, error) {
+	close(a.left)
+	<-a.on
+	return a.Searcher.Search(ctx, token, q)
+}
+
+// A command has sent a search that did not arrive yet, when a core starts, and
+// when somebody asks for the same search again.
+func TestSearchOnItsWay(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	s, q := b.d.Jobs(), asking("way", "one", "reply speed")
+	allow(t, s, v86)
+	a := onTheWay{b.adapters["one"], make(chan struct{}), make(chan struct{})}
+	b.adapters["one"] = a
+	type answer struct {
+		library.Outcome
+		e error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		out, e := b.Ask(t.Context(), v86, q)
+		done <- answer{out, e}
+	}()
+	<-a.left
+	other := openBench(t, t.TempDir(), work)
+	must(t, s.Recover())
+	must(t, other.Reconcile(t.Context()))
+	if out, e := other.Ask(t.Context(), v86, q); e != nil || out.State != library.Sent {
+		t.Error("asked again:", out, e)
+	}
+	if list, e := other.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Sent {
+		t.Error(list, e)
+	}
+	if j, e := s.Searched("way"); e != nil || state(j) != library.Sent || j.CostState != "committed" {
+		t.Errorf("%+v %v", j, e)
+	}
+	close(a.on)
+	x := <-done
+	j, e := s.Searched("way")
+	if x.e != nil || x.State != library.Finished || x.Record == nil || e != nil || j.CostState != "settled" || j.Cost != 3 {
+		t.Fatalf("%+v %+v %v", x, j, e)
+	}
+	if n := a.Searcher.(*library.Scripted).Requests(); n != 1 {
+		t.Fatal("requests:", n)
+	}
+}
+
+// Whoever sent a search is gone, and no core runs. Asking again finds out.
+func TestSearchOfAnEndedCommand(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	allow(t, b.d.Jobs(), v86)
+	one := b.adapters["one"]
+	b.adapters["one"] = interrupted{one}
+	func() {
+		defer func() { recover() }()
+		b.Ask(t.Context(), v86, asking("gone", "one", "reply speed"))
+	}()
+	b.adapters["one"] = one
+	out, e := b.Ask(t.Context(), v86, asking("gone", "one", "reply speed"))
+	j, bad := b.d.Jobs().Searched("gone")
+	if e != nil || bad != nil || out.State != library.NotRun || j.Cost != 0 || j.CostState != "settled" || one.(*library.Scripted).Requests() != 0 {
+		t.Fatalf("%+v %v %+v %v", out, e, j, bad)
 	}
 }
 

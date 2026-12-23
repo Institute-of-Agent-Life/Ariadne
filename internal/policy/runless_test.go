@@ -123,8 +123,8 @@ func TestSearchJobs(t *testing.T) {
 	if j.Waiting != "budget_confirm" {
 		t.Fatal(j.Exec, j.Waiting)
 	}
-	if mine, e := s.SendSearch(j.ID); mine || e != nil {
-		t.Fatal(mine, e)
+	if release, e := s.SendSearch(j.ID); release != nil || e != nil {
+		t.Fatal(release != nil, e)
 	}
 	requireOK(t, budget.Confirm(s, j.ID, 3, true))
 	j, e = s.ResumeSearch(j.ID)
@@ -157,8 +157,8 @@ func TestSearchJobs(t *testing.T) {
 		t.Fatal(j.Exec)
 	}
 	for _, want := range []bool{true, false} {
-		if mine, e := s.SendSearch(first); mine != want || e != nil {
-			t.Fatal(mine, e)
+		if release, e := s.SendSearch(first); (release != nil) != want || e != nil {
+			t.Fatal(release != nil, e)
 		}
 	}
 	if j := state(first); j.Exec != "started" {
@@ -199,8 +199,8 @@ func TestSearchJobs(t *testing.T) {
 	// Stopping it before it leaves ends it.
 	third := prepare("third")
 	requireOK(t, s.Control(third, "stop"))
-	if mine, e := s.SendSearch(third); mine || e == nil {
-		t.Fatal(mine, e)
+	if release, e := s.SendSearch(third); release != nil || e == nil {
+		t.Fatal(release != nil, e)
 	}
 	if j := state(third); !j.NeverRan() {
 		t.Fatalf("%+v", j)

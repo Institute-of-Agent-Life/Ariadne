@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"syscall"
 )
 
 // LibrarySearch is one query to a database of literature. It leaves the machine
@@ -96,10 +97,27 @@ func (s *Store) changeSearch(id string, fn func(*Job) error) error {
 	})
 }
 
+// HoldSearch gives a search to its caller until it is released, or the process
+// ends. It returns nil while somebody else has it.
+func (s *Store) HoldSearch(id string) (release func(), e error) {
+	if !safe.MatchString(id) {
+		return nil, ErrConflict
+	}
+	l, e := s.lock("jobs/"+id+"/run.lock", true)
+	if errors.Is(e, syscall.EWOULDBLOCK) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	return func() { l.Close() }, nil
+}
+
 // SendSearch lets one caller send a prepared search. The grant and the
 // limits are asked again at the last moment. What they refuse stays prepared,
-// and nothing has left.
-func (s *Store) SendSearch(id string) (mine bool, e error) {
+// and nothing has left. The caller holds the search until the answer is kept, so
+// that nobody takes it for lost. Everybody else gets nil.
+func (s *Store) SendSearch(id string) (release func(), e error) {
 	e = s.changeSearch(id, func(j *Job) error {
 		if j.Exec != "intent" {
 			return nil
@@ -110,10 +128,19 @@ func (s *Store) SendSearch(id string) (mine bool, e error) {
 		if e := s.review(j); e != nil {
 			return e
 		}
-		mine = true
+		if release, e = s.HoldSearch(id); e != nil {
+			return e
+		}
+		if release == nil {
+			return ErrConflict // nobody has a reason to hold what was not sent
+		}
 		return s.accept(j, j.ID)
 	})
-	return mine && e == nil, e
+	if e != nil && release != nil {
+		release()
+		release = nil
+	}
+	return release, e
 }
 
 // FinishSearch records the stored results of a search. Without an amount its

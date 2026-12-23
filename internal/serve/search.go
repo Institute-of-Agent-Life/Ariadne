@@ -282,7 +282,8 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 
 // Send needs no check of the query: every request that is not sent yet goes
 // through the guard first.
-func (l ledger) Send(job string) (bool, error) { return l.s.SendSearch(job) }
+func (l ledger) Send(job string) (func(), error) { return l.s.SendSearch(job) }
+func (l ledger) Hold(job string) (func(), error) { return l.s.HoldSearch(job) }
 
 // Finish charges what the database asks for each request that it counted. If
 // that is not known, the cost stays open for the researcher.

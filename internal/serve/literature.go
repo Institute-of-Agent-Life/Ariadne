@@ -379,7 +379,8 @@ func (c *visit) decisions() (any, error) {
 var errNotSent = errors.New("检索已取消，没有送出")
 
 // Ask runs a search of the researcher. If the answer to an earlier try was lost,
-// the database is asked what became of that one. Nothing is sent again.
+// or whoever sent it is gone, the database is asked what became of that one.
+// Nothing is sent again.
 func (b *Bench) Ask(ctx context.Context, study refs.Study, q library.SearchRequest) (library.Outcome, error) {
 	if ctx.Err() != nil {
 		return library.Outcome{}, errNotSent // before anything is registered
@@ -390,7 +391,7 @@ func (b *Bench) Ask(ctx context.Context, study refs.Study, q library.SearchReque
 		return library.Outcome{}, e
 	}
 	out, e := s.Run(ctx, study, refs.Researcher(), q)
-	if e != nil || before == nil || out.State != library.Unverified {
+	if e != nil || before == nil || out.State != library.Unverified && out.State != library.Sent {
 		return out, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -445,9 +446,21 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
 	}
 	open, e := ledger{b, b.d.Jobs()}.pending()
 	for _, p := range open {
-		if p.Study == study && !done[p.Job] {
-			out = append(out, SearchView{Job: p.Job, State: library.Unverified, Query: p.Query, Labels: []string{}})
+		if p.Study != study || done[p.Job] {
+			continue
 		}
+		j, e := b.d.Jobs().Get(p.Job)
+		if e != nil {
+			return nil, e
+		}
+		v := SearchView{Job: p.Job, State: library.Unverified, Query: p.Query, Labels: []string{}}
+		if state(j) == library.Sent {
+			v.State = library.Sent
+			if b.adapters[p.Query.Library] == nil {
+				v.State = library.AwaitingAdapter
+			}
+		}
+		out = append(out, v)
 	}
 	return out, e
 }

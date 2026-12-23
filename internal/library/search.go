@@ -125,8 +125,12 @@ type Ledger interface {
 	// conflict. It looks for the job under the same lock under which it makes one,
 	// because two callers may both have had nothing from Find.
 	Register(Task) (job, state string, err error)
-	// Send claims a prepared job. Only one caller ever gets true.
-	Send(job string) (bool, error)
+	// Send claims a prepared job. Only one caller ever gets a release, and holds the
+	// job until it calls it or its process ends.
+	Send(job string) (release func(), err error)
+	// Hold takes a job that was sent. It returns nil while somebody else has it:
+	// that request is still on its way.
+	Hold(job string) (release func(), err error)
 	Finish(job string, r Receipt) error
 	// Lost marks a request that has no answer yet. An answer may have come in the
 	// meantime, and then it does nothing.
@@ -205,10 +209,11 @@ func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q Sea
 	if err = refs.Reserved(raw, nil); err != nil {
 		return Outcome{}, err
 	}
-	out, mine, err := s.claim(study, by, q)
-	if err != nil || !mine {
+	out, release, err := s.claim(study, by, q)
+	if err != nil || release == nil {
 		return out, err
 	}
+	defer release()
 	r, err := s.Adapters[q.Library].Search(ctx, out.Job, q.Query)
 	if err != nil {
 		out.State = Unverified
@@ -217,47 +222,47 @@ func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q Sea
 	return s.finish(study, by, out, q.Query, r)
 }
 
-// claim finds the job of a request, or makes it. Mine says that the caller has
-// to send it. What is checked and recorded before a query leaves says nothing
+// claim finds the job of a request, or makes it. Only a caller that gets a release
+// has to send it. What is checked and recorded before a query leaves says nothing
 // about one that left already, so a repeat goes by the ledger alone.
-func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Outcome, mine bool, err error) {
+func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Outcome, release func(), err error) {
 	query, err := refs.Digest(q.Query.Query)
 	if err != nil {
-		return out, false, err
+		return out, nil, err
 	}
 	filters, err := refs.Digest(q.Filters)
 	if err != nil {
-		return out, false, err
+		return out, nil, err
 	}
 	parent, _ := by.Seat()
 	task := Task{RequestID: q.RequestID, Study: study, Parent: parent, Library: q.Library,
 		QuerySHA256: query, FiltersSHA256: filters, Disciplines: []string{q.Discipline}}
 	out.Job, out.State, err = s.Ledger.Find(task)
 	if err != nil {
-		return out, false, err
+		return out, nil, err
 	}
 	if out.Job == "" || out.State == Prepared {
 		a := s.Adapters[q.Library]
 		if a == nil || !slices.Contains(a.Describe().Disciplines, q.Discipline) {
-			return out, false, refuse("out_of_scope")
+			return out, nil, refuse("out_of_scope")
 		}
 		if blank(q.Query.Query) {
-			return out, false, invalid("query")
+			return out, nil, invalid("query")
 		}
 		if task.Egress, err = s.Guard(study, by, q.RequestID, q.Query); err != nil {
-			return out, false, err
+			return out, nil, err
 		}
 		if out.Job, out.State, err = s.Ledger.Register(task); err != nil {
-			return out, false, err
+			return out, nil, err
 		}
 	}
 	if out.State != Prepared {
 		out, err = s.stored(study, out)
-		return out, false, err
+		return out, nil, err
 	}
-	mine, err = s.Ledger.Send(out.Job)
+	release, err = s.Ledger.Send(out.Job)
 	out.State = Sent
-	return out, mine, err
+	return out, release, err
 }
 
 func (s *Search) stored(study refs.Study, out Outcome) (Outcome, error) {
@@ -351,8 +356,14 @@ type Pending struct {
 
 // Reconcile finds out what became of a request that was sent, and never sends
 // it again. Without lookup it stays unverified until the researcher supplies
-// evidence from the provider.
+// evidence from the provider. A request that somebody still works on is left to
+// them: the database may not have it yet, and would say that it never came.
 func (s *Search) Reconcile(ctx context.Context, p Pending) (Outcome, error) {
+	release, err := s.Ledger.Hold(p.Job)
+	if err != nil || release == nil {
+		return Outcome{Job: p.Job, State: Sent}, err
+	}
+	defer release()
 	out, err := s.stored(p.Study, Outcome{Job: p.Job, State: Unverified})
 	if err != nil {
 		return out, err
