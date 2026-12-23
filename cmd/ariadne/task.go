@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 // taskInput is the file that describes a task or a capability test.
@@ -147,13 +148,20 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 		return r.AddInput(*task, *request, *words)
 	case "run":
 		return r.Advance(ctx, *task)
-	case "show":
-		return r.Show(*task)
 	case "stop":
 		if e = r.Stop(*task); e != nil {
 			return nil, e
 		}
-		return r.Show(*task)
+		fallthrough
+	case "show":
+		v, e := r.Show(*task)
+		if e == nil { // the replies may quote a result
+			e = serve.OpenShownLog(*runs, *workspace).NoteReply("command", v.Task.Study, v)
+		}
+		if e != nil {
+			return nil, e
+		}
+		return v, nil
 	}
 	ids, e := r.Tasks()
 	if e != nil {

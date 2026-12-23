@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // figures are what a run estimated, as its archive writes them.
@@ -16,32 +18,74 @@ type figures struct {
 	n            int
 }
 
-// numeral is a number within a text.
-var numeral = regexp.MustCompile(`[0-9]*\.[0-9]+(?:[eE][-+]?[0-9]+)?`)
+// numeral is a number within a text, also in one of the forms of scientific
+// notation, with commas between the thousands, or in percent.
+var numeral = regexp.MustCompile(`((?:[0-9]{1,3}(?:,[0-9]{3})+\b|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)(?:(?:[eE]|\s*(?:×|x|\*|·|\\times|\\cdot)\s*10\^?\{?)([-+]?[0-9]+)|\s*\\?([%％]))?`)
 
-// saidIn reports whether a number in a text is the estimate, also if it was
-// rounded. Two digits or fewer could be anything.
-func (f figures) saidIn(words string) bool {
-	x, e := strconv.ParseFloat(f.estimate, 64)
-	if e != nil {
+// A whole number next to one of these is part of a name or a date.
+var (
+	nameEnd   = regexp.MustCompile(`[0-9A-Za-z_/:.]$|[0-9A-Za-z_]-$`)
+	nameStart = regexp.MustCompile(`^[0-9A-Za-z_/:-]`)
+)
+
+var superscripts = strings.NewReplacer("⁰", "0", "¹", "1", "²", "2", "³", "3", "⁴", "4", "⁵", "5", "⁶", "6", "⁷", "7", "⁸", "8", "⁹", "9", "⁻", "-", "⁺", "+", "−", "-")
+
+// written has the digits of a number in a text, and the place of the last one as a
+// power of ten.
+type written struct {
+	digits *big.Int
+	last   int
+}
+
+// numbers finds what may be a result, also if it was rounded. Two digits or fewer
+// could be anything, and so could digits that are part of a name.
+func numbers(text string) (out []written) {
+	text = superscripts.Replace(text)
+	for _, at := range numeral.FindAllStringSubmatchIndex(text, -1) {
+		whole, part, point := strings.Cut(strings.ReplaceAll(text[at[2]:at[3]], ",", ""), ".")
+		power := 0
+		if at[6] >= 0 {
+			power = -2
+		} else if at[4] >= 0 {
+			var e error
+			if power, e = strconv.Atoi(text[at[4]:at[5]]); e != nil || max(power, -power) > 400 {
+				continue
+			}
+		} else if !point && (nameEnd.MatchString(text[max(0, at[0]-2):at[0]]) || nameStart.MatchString(text[at[1]:])) {
+			continue
+		}
+		if len(strings.TrimLeft(whole+part, "0")) < 3 {
+			continue
+		}
+		if n, ok := new(big.Int).SetString(whole+part, 10); ok {
+			out = append(out, written{n, power - len(part)})
+		}
+	}
+	return out
+}
+
+// saidIn reports whether one of the numbers is the estimate, rounded to the digits
+// that were written.
+func (f figures) saidIn(said []written) bool {
+	x, ok := new(big.Rat).SetString(f.estimate)
+	if !ok {
 		return false
 	}
-	return slices.ContainsFunc(numeral.FindAllString(words, -1), func(said string) bool {
-		digits, _, _ := strings.Cut(strings.ToLower(said), "e")
-		whole, part, _ := strings.Cut(digits, ".")
-		if len(strings.TrimLeft(whole+part, "0")) < 3 {
-			return false
+	x.Abs(x)
+	return slices.ContainsFunc(said, func(n written) bool {
+		unit := new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(max(n.last, -n.last))), nil))
+		if n.last < 0 {
+			unit.Inv(unit)
 		}
-		y, e := strconv.ParseFloat(said, 64)
-		if len(digits) < len(said) { // with an exponent
-			return e == nil && (x == y || x == -y)
-		}
-		return e == nil && strings.TrimPrefix(strconv.FormatFloat(x, 'f', len(part), 64), "-") == strconv.FormatFloat(y, 'f', len(part), 64)
+		off := new(big.Rat).SetInt(n.digits)
+		off.Sub(off, new(big.Rat).Quo(x, unit))
+		return off.Abs(off).Cmp(big.NewRat(1, 2)) <= 0
 	})
 }
 
-// estimates collects the reports of runs in a delivery, and its other text.
-func estimates(raw []byte) (reports []figures, words []string, e error) {
+// estimates collects the reports of runs in a delivery, and its other text. In
+// any other content a report is text too.
+func estimates(raw []byte, delivery bool) (reports []figures, words []string, e error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	var x any
@@ -52,9 +96,13 @@ func estimates(raw []byte) (reports []figures, words []string, e error) {
 	walk = func(v any) error {
 		switch v := v.(type) {
 		case string:
-			words = append(words, v)
+			if _, e := time.Parse(time.RFC3339Nano, v); e != nil { // a time has digits too
+				words = append(words, v)
+			}
 		case json.Number:
-			words = append(words, v.String())
+			if strings.ContainsAny(v.String(), ".eE") { // the rest are counts
+				words = append(words, v.String())
+			}
 		case []any:
 			for _, x := range v {
 				if e := walk(x); e != nil {
@@ -63,7 +111,7 @@ func estimates(raw []byte) (reports []figures, words []string, e error) {
 			}
 		case map[string]any:
 			of, report := v["coefficient"].(json.Number)
-			if report {
+			if report = report && delivery; report {
 				se, _ := v["se"].(json.Number)
 				n, _ := v["n"].(json.Number)
 				count, e := strconv.Atoi(n.String())
@@ -91,18 +139,35 @@ func estimates(raw []byte) (reports []figures, words []string, e error) {
 // shown. A report names no run, so its numbers say which one it is. If none of the
 // runs that are here has them, nobody could write it down.
 func (l *ShownLog) noteDelivery(study string, content []byte) error {
-	reports, words, e := estimates(content)
+	return l.noteText("task", study, content, true)
+}
+
+// NoteReply does so for an answer that has what an assistant said. A number that
+// belongs to no run that is here is only its word.
+func (l *ShownLog) NoteReply(surface, study string, answer any) error {
+	raw, e := json.Marshal(answer)
 	if e != nil {
 		return e
 	}
-	text := strings.Join(words, "\n")
+	return l.noteText(surface, study, raw, false)
+}
+
+func (l *ShownLog) noteText(surface, study string, content []byte, delivery bool) error {
+	reports, words, e := estimates(content, delivery)
+	if e != nil {
+		return e
+	}
+	said := numbers(strings.Join(words, "\n"))
+	if len(reports) == 0 && len(said) == 0 {
+		return nil
+	}
 	runs, e := l.estimated(study)
 	if e != nil {
 		return errors.Join(errUnrecorded, e)
 	}
 	seen := []Seen{}
 	for _, r := range runs {
-		if slices.Contains(reports, r.result) || r.result.saidIn(text) {
+		if slices.Contains(reports, r.result) || r.result.saidIn(said) {
 			x, e := l.Archived(r.run)
 			if e != nil {
 				return errors.Join(errUnrecorded, e)
@@ -115,5 +180,5 @@ func (l *ShownLog) noteDelivery(study string, content []byte) error {
 			return errUnrecorded
 		}
 	}
-	return l.Note("task", seen...)
+	return l.Note(surface, seen...)
 }

@@ -23,6 +23,9 @@ type Describe struct {
 	Disciplines []string `json:"disciplines"`
 	Lookup      bool     `json:"lookup"`
 	Price       int64    `json:"price"`
+	// Records names the record that Lookup goes by. It is another one if that
+	// record began anew, and empty if there is none.
+	Records string `json:"-"`
 }
 
 type Query struct {
@@ -106,9 +109,10 @@ type Receipt struct {
 	ProviderRequestID string           `json:"provider_request_id"`
 }
 
-// LookupNotFound shows that the provider never took a request.
+// LookupNotFound shows that a record of the provider does not have a request.
 type LookupNotFound struct {
 	Adapter        string    `json:"adapter"`
+	Records        string    `json:"records"`
 	ClientToken    string    `json:"client_token"`
 	At             time.Time `json:"at"`
 	ResponseSHA256 string    `json:"response_sha256"`
@@ -130,9 +134,13 @@ type Ledger interface {
 	// because two callers may both have had nothing from Find. While the outcome of
 	// an earlier search for the same is open, it refuses.
 	Register(context.Context, Task) (job, state string, err error)
+	// Open lists the other jobs that search for the same and were sent, as long as
+	// nobody knows what became of them.
+	Open(Task) (jobs []string, err error)
 	// Send claims a prepared job. Only one caller ever gets a release, and holds the
 	// job until it calls it or its process ends. Everything that let the job be
-	// registered has to hold still.
+	// registered has to hold still. The ledger keeps which record of the provider
+	// the request goes to.
 	Send(ctx context.Context, job string) (release func(), err error)
 	// Hold takes a job that was sent, and says how it stands once it is held. The
 	// release is nil while somebody else has it: that request is still on its way.
@@ -142,7 +150,10 @@ type Ledger interface {
 	// Lost marks a request that has no answer yet. An answer may have come in the
 	// meantime, and then it does nothing.
 	Lost(job string) error
-	NotRun(job string, e LookupNotFound) error
+	// NotRun closes a job as never sent, if the evidence comes from the record that
+	// the request went to. Any other record says nothing about it, and the job stays
+	// as it is.
+	NotRun(job string, e LookupNotFound) (state string, err error)
 }
 
 // Search runs literature searches. Every way out of the machine is here.
@@ -259,6 +270,15 @@ func (s *Search) claim(ctx context.Context, study refs.Study, by refs.Actor, q S
 		if blank(q.Query.Query) {
 			return out, nil, invalid("query")
 		}
+		same, err := s.Ledger.Open(task)
+		if err != nil {
+			return out, nil, err
+		}
+		for _, job := range same {
+			if _, err = s.Settle(study, job); err != nil {
+				return out, nil, err
+			}
+		}
 		if task.Egress, err = s.Guard(study, by, q.RequestID, q.Query); err != nil {
 			return out, nil, err
 		}
@@ -266,13 +286,21 @@ func (s *Search) claim(ctx context.Context, study refs.Study, by refs.Actor, q S
 			return out, nil, err
 		}
 	}
-	if out.State != Prepared {
-		out, err = s.stored(study, out)
-		return out, nil, err
+	if out.State == Prepared {
+		if release, err = s.Ledger.Send(ctx, out.Job); err != nil {
+			return out, nil, err
+		}
+		if release != nil {
+			out.State = Sent
+			return out, release, nil
+		}
+		// Somebody else did something with it since.
+		if _, out.State, err = s.Ledger.Find(task); err != nil {
+			return out, nil, err
+		}
 	}
-	release, err = s.Ledger.Send(ctx, out.Job)
-	out.State = Sent
-	return out, release, err
+	out, err = s.stored(study, out)
+	return out, nil, err
 }
 
 func (s *Search) stored(study refs.Study, out Outcome) (Outcome, error) {
@@ -365,26 +393,46 @@ type Pending struct {
 	Query Query
 }
 
+// Settle closes a search that was sent by its results, if they are stored and
+// only the receipt is missing. It asks no database. One that somebody still works
+// on is left to them.
+func (s *Search) Settle(study refs.Study, job string) (Outcome, error) {
+	out, release, err := s.take(study, job)
+	if release != nil {
+		release()
+	}
+	return out, err
+}
+
+// take does so, and holds the search if it is still open after that.
+func (s *Search) take(study refs.Study, job string) (Outcome, func(), error) {
+	release, state, err := s.Ledger.Hold(job)
+	if err != nil || release == nil {
+		return Outcome{Job: job, State: Sent}, nil, err
+	}
+	out, err := s.stored(study, Outcome{Job: job, State: state})
+	if err == nil && one(state, Sent, Unverified, Unsettled) {
+		if out.Record == nil {
+			return out, release, nil
+		}
+		out, err = s.settle(out)
+	}
+	release()
+	return out, nil, err
+}
+
 // Reconcile finds out what became of a request that was sent, and never sends
 // it again. Without lookup it stays unverified until the researcher supplies
 // evidence from the provider. A request that somebody still works on is left to
 // them: the database may not have it yet, and would say that it never came. One
 // that came to its end before it could be held keeps that end.
 func (s *Search) Reconcile(ctx context.Context, p Pending) (Outcome, error) {
-	release, state, err := s.Ledger.Hold(p.Job)
+	out, release, err := s.take(p.Study, p.Job)
 	if err != nil || release == nil {
-		return Outcome{Job: p.Job, State: Sent}, err
+		return out, err
 	}
 	defer release()
-	out, err := s.stored(p.Study, Outcome{Job: p.Job, State: state})
-	if err != nil || !one(state, Sent, Unverified, Unsettled) {
-		return out, err // somebody else was first
-	}
 	out.State = Unverified
-	if out.Record != nil {
-		// The results arrived and only the receipt is missing.
-		return s.settle(out)
-	}
 	a := s.Adapters[p.Query.Library]
 	if a == nil {
 		out.State = AwaitingAdapter
@@ -405,8 +453,12 @@ func (s *Search) Reconcile(ctx context.Context, p Pending) (Outcome, error) {
 		if err != nil {
 			return out, err
 		}
-		out.State = NotRun
-		return out, s.Ledger.NotRun(p.Job, LookupNotFound{a.Describe().ID, p.Job, s.Now().UTC(), sha})
+		now := a.Describe() // after the answer, which may come from a record that is gone
+		state, err := s.Ledger.NotRun(p.Job, LookupNotFound{now.ID, now.Records, p.Job, s.Now().UTC(), sha})
+		if err == nil {
+			out.State = state
+		}
+		return out, err
 	}
 	return out, nil
 }
@@ -453,7 +505,7 @@ type Scripted struct {
 	Lose    map[string]bool    // queries whose answer is lost on the way back
 	// Taken is a folder of its own that remembers which requests arrived and what
 	// the reply was, as a provider does. Without it nobody can say that one never
-	// did.
+	// did. RecordsFile in it has a name that no other folder ever had.
 	Taken *os.Root
 
 	mu       sync.Mutex // held from taking a request until its reply is stored
@@ -466,7 +518,17 @@ var (
 	errForgotten  = errors.New("没有保存已接纳的请求，无法判断")
 )
 
-func (s *Scripted) Describe() Describe { return s.About }
+const RecordsFile = "records.json"
+
+func (s *Scripted) Describe() Describe {
+	about := s.About
+	about.Records = ""
+	if about.Lookup && s.Taken != nil {
+		// What cannot be read has no name, and then the folder is no evidence.
+		_ = fs.Read(s.Taken, RecordsFile, &about.Records)
+	}
+	return about
+}
 
 func (s *Scripted) Search(_ context.Context, clientToken string, q Query) (Results, error) {
 	s.mu.Lock()

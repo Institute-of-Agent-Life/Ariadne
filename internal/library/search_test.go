@@ -60,6 +60,16 @@ func (b *book) Register(_ context.Context, x Task) (string, string, error) {
 	b.tasks[job], b.states[job] = x, Prepared
 	return job, Prepared, nil
 }
+func (b *book) Open(x Task) (jobs []string, _ error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for job, y := range b.tasks {
+		if y.Library == x.Library && y.QuerySHA256 == x.QuerySHA256 && y.FiltersSHA256 == x.FiltersSHA256 && y.RequestID != x.RequestID && one(b.states[job], Sent, Unverified) {
+			jobs = append(jobs, job)
+		}
+	}
+	return jobs, nil
+}
 func (b *book) Send(_ context.Context, job string) (func(), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -110,8 +120,8 @@ func (b *book) Finish(job string, r Receipt) (string, error) {
 	return Finished, b.move(job, Finished, func() { b.receipts[job] = r })
 }
 func (b *book) Lost(job string) error { return b.move(job, Unverified, func() {}) }
-func (b *book) NotRun(job string, e LookupNotFound) error {
-	return b.move(job, NotRun, func() { b.evidence[job] = e })
+func (b *book) NotRun(job string, e LookupNotFound) (string, error) {
+	return NotRun, b.move(job, NotRun, func() { b.evidence[job] = e })
 }
 
 var noon = time.Date(2026, 10, 1, 12, 1, 0, 0, time.UTC)
@@ -130,6 +140,7 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 		x.Taken, err = os.OpenRoot(dir)
 		must(t, err)
 		t.Cleanup(func() { x.Taken.Close() })
+		must(t, os.WriteFile(dir+"/"+RecordsFile, []byte(`"`+id+`-1"`), 0600))
 		var hits []Hit
 		for _, access := range s.Story.Searches[0].Access {
 			hits = append(hits, Hit{Title: access, DOI: "10.1/" + access, Access: access})
@@ -318,19 +329,26 @@ func TestSearchFields(t *testing.T) {
 	}
 }
 
-// raced is a ledger where another caller claimed the job just before.
-type raced struct{ *book }
+// raced is a ledger where somebody else moved the job on just before.
+type raced struct {
+	*book
+	to string
+}
 
-func (raced) Send(context.Context, string) (func(), error) { return nil, nil }
+func (r raced) Send(_ context.Context, job string) (func(), error) {
+	return nil, r.move(job, r.to, func() {})
+}
 
 func TestSearchRace(t *testing.T) {
 	t.Parallel()
-	l := fresh(t)
-	search, b, scripts := l.desk(t)
-	search.Ledger = raced{b}
-	out, err := search.Run(t.Context(), study, me, SearchRequest{"q", Query{"fixture", "psychology", "reply", nil}})
-	if err != nil || out.State != Sent || scripts["fixture"].Requests() != 0 {
-		t.Fatal(out, err)
+	for _, to := range []string{Sent, Unverified, NotRun, Closed} {
+		l := fresh(t)
+		search, b, scripts := l.desk(t)
+		search.Ledger = raced{b, to}
+		out, err := search.Run(t.Context(), study, me, SearchRequest{"q", Query{"fixture", "psychology", "reply", nil}})
+		if err != nil || out.State != to || scripts["fixture"].Requests() != 0 {
+			t.Fatal(to, out, err)
+		}
 	}
 }
 

@@ -51,21 +51,37 @@ func (o *OpenSearch) Error() string {
 }
 func (o *OpenSearch) Unwrap() error { return ErrUnverified }
 
-// openSearch looks for that earlier one. The caller holds dispatch.lock.
-func (s *Store) openSearch(id string, x SearchBinding) error {
+// OpenSearches lists the searches for the same, other than that of a request,
+// of which nobody knows yet what became.
+func (s *Store) OpenSearches(request string, x SearchBinding) (ids []string, e error) {
+	return ids, s.Locked(func() (e error) { ids, e = s.openSearches(ID(request), x); return e })
+}
+
+func (s *Store) openSearches(id string, x SearchBinding) (ids []string, e error) {
 	list, e := s.Active()
 	if e != nil {
-		return e
+		return nil, e
 	}
 	for _, j := range list {
 		if j.ID == id || j.Kind != LibrarySearch || j.Exec != "started" && j.Exec != "unverified" {
 			continue
 		}
-		if y, e := j.Search(); e != nil || x.same(y) {
-			return errors.Join(&OpenSearch{j.ID}, e)
+		if y, e := j.Search(); e != nil {
+			return nil, errors.Join(&OpenSearch{j.ID}, e)
+		} else if x.same(y) {
+			ids = append(ids, j.ID)
 		}
 	}
-	return nil
+	return ids, nil
+}
+
+// openSearch refuses if there is one. The caller holds dispatch.lock.
+func (s *Store) openSearch(id string, x SearchBinding) error {
+	ids, e := s.openSearches(id, x)
+	if e == nil && len(ids) > 0 {
+		e = &OpenSearch{ids[0]}
+	}
+	return e
 }
 
 // Asked is the price of one request to a database, as the database said last.
@@ -146,6 +162,17 @@ func (s *Store) ResumeSearch(id string) (*Job, error) {
 	return s.ContinueExternal(id, func(*Job) error { return nil })
 }
 
+// Parked says what a registration waits for, if it waits for the researcher.
+func (j *Job) Parked() error {
+	switch j.Waiting {
+	case "budget_confirm":
+		return ErrBudget
+	case "paused":
+		return ErrRisk
+	}
+	return nil
+}
+
 func (s *Store) changeSearch(id string, fn func(*Job) error) error {
 	return s.change(id, func(j *Job) error {
 		if _, e := j.Search(); e != nil {
@@ -174,14 +201,15 @@ func (s *Store) HoldSearch(id string) (release func(), e error) {
 // SendSearch lets one caller send a prepared search. Everything is asked again at
 // the last moment, under the lock that starts work: whether the caller still
 // wants it, whether the same is on its way already, the grant and the limits. So
-// is ready, which may set the price of the job. A price that nobody agreed to
-// takes the search back to where it waits for the researcher, and any other
-// refusal ends it. The caller holds the search until the answer is kept, so that
-// nobody takes it for lost. Everybody else gets nil.
+// is ready, which writes down what the database says about itself. A price that
+// nobody agreed to takes the search back to where it waits for the researcher, and
+// any other refusal ends it. The caller holds the search until the answer is kept,
+// so that nobody takes it for lost. Everybody else gets nil, or hears what the
+// search waits for.
 func (s *Store) SendSearch(ctx context.Context, id string, ready func(*Job) error) (release func(), e error) {
 	e = s.changeSearch(id, func(j *Job) error {
 		if j.Exec != "intent" {
-			return nil
+			return j.Parked()
 		}
 		if e := s.sendable(ctx, j, ready); errors.Is(e, ErrBudget) {
 			return errors.Join(e, s.askAgain(j))
@@ -205,11 +233,19 @@ func (s *Store) SendSearch(ctx context.Context, id string, ready func(*Job) erro
 }
 
 func (s *Store) sendable(ctx context.Context, j *Job, ready func(*Job) error) error {
+	// Reading the literature and the runs takes a while, so the caller is asked
+	// before and after that.
+	wanted := func() error {
+		e := ctx.Err()
+		if e != nil {
+			j.because(Cause{Kind: CauseStopped})
+		}
+		return e
+	}
 	if e := s.StoppedLocked(j); e != nil {
 		return e
 	}
-	if e := ctx.Err(); e != nil {
-		j.because(Cause{Kind: CauseStopped})
+	if e := wanted(); e != nil {
 		return e
 	}
 	x, e := j.Search()
@@ -222,7 +258,10 @@ func (s *Store) sendable(ctx context.Context, j *Job, ready func(*Job) error) er
 	if e = ready(j); e != nil {
 		return e
 	}
-	return s.review(j)
+	if e = s.review(j); e != nil {
+		return e
+	}
+	return wanted()
 }
 
 // askAgain lets the researcher confirm the cost of work that was about to start.

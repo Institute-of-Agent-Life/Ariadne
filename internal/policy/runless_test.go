@@ -126,7 +126,7 @@ func TestSearchJobs(t *testing.T) {
 	if j.Waiting != "budget_confirm" {
 		t.Fatal(j.Exec, j.Waiting)
 	}
-	if release, e := s.SendSearch(t.Context(), j.ID, ready); release != nil || e != nil {
+	if release, e := s.SendSearch(t.Context(), j.ID, ready); release != nil || !errors.Is(e, jobs.ErrBudget) {
 		t.Fatal(release != nil, e)
 	}
 	requireOK(t, budget.Confirm(s, j.ID, 3, true))

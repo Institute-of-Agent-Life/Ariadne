@@ -12,6 +12,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 func jobCommand(args []string, out, stderr io.Writer) int {
@@ -145,7 +146,7 @@ func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error
 			e = json.Unmarshal(data, &v)
 		}
 		if e == nil {
-			e = s.Resolve(id, v)
+			e = serve.ResolveJob(s.Root, s, id, v)
 		}
 	default:
 		return 2

@@ -245,15 +245,33 @@ func (c *visit) suggestions(study refs.Study) (any, error) {
 		list = []suggest.Listed{}
 	}
 	board, e := c.bench.Suggestions.Board(study)
-	return map[string]any{"suggestions": list, "board": board}, e
+	if e != nil {
+		return nil, e
+	}
+	out := map[string]any{"suggestions": list, "board": board}
+	return out, c.quotes(study, out)
 }
 
 func (c *visit) previewSuggestion(study refs.Study, q suggest.Choice) (any, error) {
-	return c.bench.Suggestions.Preview(study, q)
+	p, e := c.bench.Suggestions.Preview(study, q)
+	if e != nil {
+		return nil, e
+	}
+	return p, c.quotes(study, p)
+}
+
+// quotes writes down the results in what an assistant suggested.
+func (c *visit) quotes(study refs.Study, v any) error {
+	return c.bench.Shown.NoteReply("task", study.ID, v)
 }
 
 func (c *visit) adoptSuggestion(study refs.Study, q suggest.AdoptRequest) (any, error) {
 	r, e := c.bench.Suggestions.Adopt(study, refs.Researcher(), q)
+	if now := (*suggest.Changed)(nil); errors.As(e, &now) {
+		if bad := c.quotes(study, now); bad != nil {
+			return nil, bad
+		}
+	}
 	return applied{r, Notes(r)}, e
 }
 
