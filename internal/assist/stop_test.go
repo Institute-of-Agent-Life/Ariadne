@@ -1093,8 +1093,16 @@ func TestHolders(t *testing.T) {
 	must(t, os.MkdirAll(copied+"-other", 0700))
 	want := func(when string, writers, users int) {
 		t.Helper()
-		if w, u, e := holders(copied); e != nil || w != writers || u != users {
-			t.Fatal(when, w, u, e)
+		// A child that another test starts has a copy of every open file until it
+		// runs its own program. One user too many may go, one too few is wrong.
+		for end := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+			w, u, e := holders(copied)
+			if e == nil && w == writers && u == users {
+				return
+			}
+			if e != nil || w < writers || u < users || time.Now().After(end) {
+				t.Fatal(when, w, u, e)
+			}
 		}
 	}
 	must(t, os.WriteFile(copied+"/sub/f", nil, 0600))
@@ -1211,7 +1219,14 @@ func TestOrphanGroup(t *testing.T) {
 	if _, e := os.Stat(dir + "/asked"); e != nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
 		t.Fatal("not the case that is meant", e, cmd.ProcessState)
 	}
-	if e := syscall.Kill(-pid, 0); !errors.Is(e, syscall.ESRCH) {
-		t.Fatal("a child goes on", e)
+	// A dead child that the system has not collected yet answers EPERM.
+	for end := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+		e := syscall.Kill(-pid, 0)
+		if errors.Is(e, syscall.ESRCH) {
+			return
+		}
+		if !errors.Is(e, syscall.EPERM) || time.Now().After(end) {
+			t.Fatal("a child goes on", e)
+		}
 	}
 }
