@@ -2,7 +2,9 @@
 package estmodel
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
@@ -88,10 +90,48 @@ type EngineReport struct {
 	Missing   string         `json:"missing"`
 	Defaults  map[string]any `json:"defaults"`
 }
+
+// Freedom is the degrees of freedom as a report writes them: a number, or the
+// word "normal" for a test that uses the normal distribution.
+type Freedom string
+
+const Normal Freedom = "normal"
+
+var errFreedom = errors.New("degrees of freedom have to be a number or normal")
+
+// UnmarshalJSON goes by the value and its type, not by how it is written. A
+// number in quotes is no number.
+func (f *Freedom) UnmarshalJSON(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return err
+	}
+	switch v := v.(type) {
+	case json.Number:
+		*f = Freedom(v)
+		return nil
+	case string:
+		if v == string(Normal) {
+			*f = Normal
+			return nil
+		}
+	}
+	return errFreedom
+}
+
+func (f Freedom) MarshalJSON() ([]byte, error) {
+	if f == Normal {
+		return []byte(`"normal"`), nil
+	}
+	return json.Marshal(json.Number(f))
+}
+
 type Statistics struct {
 	Inference
 	Groups     *int          `json:"groups"`
-	DF         json.Number   `json:"df"`
+	DF         Freedom       `json:"df"`
 	Level      json.Number   `json:"level"`
 	Estimate   json.Number   `json:"estimate"`
 	SE         json.Number   `json:"se"`
