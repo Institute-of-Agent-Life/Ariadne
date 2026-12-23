@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -117,10 +118,7 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 			heads[head] = append(heads[head], j)
 		}
 	}
-	type part struct {
-		piece int
-		at    Span
-	}
+	type part struct{ piece, from, to int }
 	steps, of := 0, make([]int, len(pieces)) // the last sentence that a piece was found in, from one
 	for i, whole := range wholes {
 		if used[i] {
@@ -139,14 +137,41 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 					continue
 				}
 				of[j] = i + 1
-				take, covered = append(take, part{j, Span{whole.at[at][0], whole.at[at+n-1][1]}}), covered+n
+				take, covered = append(take, part{j, at, at + n}), covered+n
 				at += n - 1
 				break
 			}
 		}
 		if len(take) > 1 && covered*100 >= coverage*len(text) {
+			// The words that no part has go with the part beside them, in the same
+			// clause if there is one, so that somebody looks at them.
+			says := func(from, to int) bool {
+				return slices.ContainsFunc(text[from:to], func(r rune) bool { return !unicode.IsSpace(r) && !unicode.IsPunct(r) })
+			}
+			last := len(take) - 1
+			for k := range take {
+				from, next := 0, &take[k]
+				if k > 0 {
+					from = take[k-1].to
+				}
+				cut := from
+				for at := from; k > 0 && at < next.from; at++ {
+					if strings.ContainsRune(marksOfClauses, text[at]) {
+						cut = at + 1
+					}
+				}
+				if says(from, cut) {
+					take[k-1].to = cut
+				}
+				if says(cut, next.from) {
+					next.from = cut
+				}
+			}
+			if says(take[last].to, len(text)) {
+				take[last].to = len(text)
+			}
 			for _, p := range take {
-				found(i, p.piece, p.at)
+				found(i, p.piece, Span{whole.at[p.from][0], whole.at[p.to-1][1]})
 			}
 		}
 	}

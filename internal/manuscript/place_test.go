@@ -508,3 +508,60 @@ func TestThawEndsWithEveryTurn(t *testing.T) {
 	save("new")
 	equal(t, m.first().Frozen, []string{Conflict})
 }
+
+func TestHiddenEvidenceMovesNowhere(t *testing.T) {
+	line := "甲組升高，乙組升高，其後的差距仍然存在。"
+	second := func(l *lab, q *ClaimRequest) {
+		q.Assertions[0].Span = Span{7, 9}
+	}
+	for name, x := range map[string]struct {
+		next   string
+		change func(*lab, *ClaimRequest)
+		ok     bool
+	}{
+		"same":        {line, func(*lab, *ClaimRequest) {}, true},
+		"moved":       {"前面多了一段。\n\n" + line, func(*lab, *ClaimRequest) {}, true},
+		"other place": {line, second, false},
+		"wider": {line, func(l *lab, q *ClaimRequest) {
+			q.Assertions[0] = says("0", line, "甲組升高", q.Assertions[0].Evidence...)
+		}, false},
+		"rewritten": {strings.Replace(line, "仍然", "還是", 1), func(l *lab, q *ClaimRequest) {}, false},
+		"divided":   {"甲組升高，乙組升高，\n\n其後的差距仍然存在。", func(l *lab, q *ClaimRequest) {}, false},
+	} {
+		for _, hide := range []string{"revoked", "blinded"} {
+			l := newLab(t)
+			l.write(line + "\n")
+			e := measured(at("new", "speed", "estimate"), Supports)
+			l.claim("c", line, says("0", line, "升高", e))
+			y := l.write(x.next + "\n")
+			map[string]map[refs.Ref]bool{"revoked": l.revoked, "blinded": l.blinded}[hide][e.Ref] = true
+			now := ""
+			for _, z := range y.spots() {
+				if strings.HasPrefix(z.text, "甲組") {
+					now = z.text
+				}
+			}
+			q := l.asks("c", now, says("0", now, "升高", e))
+			x.change(l, &q)
+			if _, err := l.SaveClaim(home, me, q); (err == nil) != x.ok {
+				t.Error(name, hide, err)
+			}
+		}
+	}
+	// The result of a claim stays only with the very words that it was given to.
+	for sentence, ok := range map[string]bool{line: true, strings.Replace(line, "仍然", "還是", 1): false} {
+		l := newLab(t)
+		l.write(line + "\n")
+		q := l.asks("c", line, says("0", line, "甲組升高"))
+		q.Result = new(at("new", "speed", "estimate"))
+		_, err := l.SaveClaim(home, me, q)
+		must(t, err)
+		l.write(sentence + "\n")
+		l.revoked[q.Result.Ref] = true
+		r := l.asks("c", sentence, says("0", sentence, "甲組升高"))
+		r.Result = q.Result
+		if _, err = l.SaveClaim(home, me, r); (err == nil) != ok {
+			t.Error(sentence, err)
+		}
+	}
+}

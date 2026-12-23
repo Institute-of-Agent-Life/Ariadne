@@ -2,6 +2,7 @@ package manuscript
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -102,7 +103,9 @@ type succession struct {
 	figures    map[int]int
 	footnotes  map[int]int
 	paragraphs map[int]int // those that went into one, as a whole
-	whole      bool
+	// The old tables and figures that are certainly the ones they are paired with.
+	sameTables, sameFigures map[int]bool
+	whole                   bool
 }
 
 // Tie says that a new sentence, which is named by its words, puts an old one in
@@ -119,32 +122,12 @@ func succeed(old, now *Structure, ties []Tie) (*succession, error) {
 		return nil, err
 	}
 	s.partners()
-	for _, kinds := range [][]string{{Text, Item}, {Caption}, {Note}} {
-		pick := func(all []spot) (at []int, text []string) {
-			for i, x := range all {
-				if slices.Contains(kinds, x.kind) {
-					at, text = append(at, i), append(text, x.text)
-				}
-			}
-			return at, text
-		}
-		a, before := pick(s.from)
-		b, after := pick(s.to)
-		own := [][2]int{}
-		for _, t := range tied {
-			if i, j := slices.Index(a, t[0]), slices.Index(b, t[1]); i >= 0 && j >= 0 {
-				own = append(own, [2]int{i, j})
-			}
-		}
-		pairs, whole := align(before, after, own)
-		s.whole = s.whole && whole
-		for _, m := range pairs {
-			m.old, m.new = a[m.old], b[m.new]
-			s.pairs = append(s.pairs, m)
-		}
+	for _, kinds := range [][]string{{Text, Item}, {Note}} {
+		of := func(x spot) bool { return slices.Contains(kinds, x.kind) }
+		s.match(pick(s.from, of), pick(s.to, of), tied)
 	}
+	s.captions(tied)
 	s.cells()
-	s.captions()
 	for _, t := range tied {
 		if !slices.ContainsFunc(s.pairs, func(m match) bool { return m.old == t[0] && m.new == t[1] }) {
 			return nil, refuse("anchor_conflict")
@@ -154,6 +137,42 @@ func succeed(old, now *Structure, ties []Tie) (*succession, error) {
 	s.renamed()
 	s.wholes()
 	return s, nil
+}
+
+func pick(all []spot, of func(spot) bool) []int {
+	out := []int{}
+	for i, x := range all {
+		if of(x) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// match aligns some old sentences with some new ones.
+func (s *succession) match(a, b []int, tied [][2]int) []match {
+	said := func(all []spot, list []int) []string {
+		out := []string{}
+		for _, i := range list {
+			out = append(out, all[i].text)
+		}
+		return out
+	}
+	own := [][2]int{}
+	for _, t := range tied {
+		if i, j := slices.Index(a, t[0]), slices.Index(b, t[1]); i >= 0 && j >= 0 {
+			own = append(own, [2]int{i, j})
+		}
+	}
+	pairs, whole := align(said(s.from, a), said(s.to, b), own)
+	s.whole = s.whole && whole
+	for i := range pairs {
+		m := &pairs[i]
+		m.old, m.new = a[m.old], b[m.new]
+	}
+	first := len(s.pairs)
+	s.pairs = append(s.pairs, pairs...)
+	return s.pairs[first:]
 }
 
 func (s *succession) ties(list []Tie) ([][2]int, error) {
@@ -170,11 +189,19 @@ func (s *succession) ties(list []Tie) ([][2]int, error) {
 }
 
 // partner pairs two lists, one to one, by names. A list of names is one way to
-// name everything, and every way is tried on all before the next one.
-func partner(names ...[2][]string) map[int]int {
-	out, taken := map[int]int{}, map[int]bool{}
-	for _, way := range names {
-		at := map[string][]int{}
+// name everything, and every way is tried on all before the next one. A pair is
+// certain when only these two have a name, for as many ways as are said to tell one
+// thing from another. The first way takes in all that is known, so what has the same
+// name there may be exchanged.
+func partner(telling int, names ...[2][]string) (map[int]int, map[int]bool) {
+	out, taken, certain := map[int]int{}, map[int]bool{}, map[int]bool{}
+	for k, way := range names {
+		at, times := map[string][]int{}, [2]map[string]int{{}, {}}
+		for side := range way {
+			for _, name := range way[side] {
+				times[side][name]++
+			}
+		}
 		for j, name := range way[1] {
 			if name != "" && !taken[j] {
 				at[name] = append(at[name], j)
@@ -183,10 +210,12 @@ func partner(names ...[2][]string) map[int]int {
 		for i, name := range way[0] {
 			if _, done := out[i]; !done && len(at[name]) > 0 {
 				out[i], taken[at[name][0]], at[name] = at[name][0], true, at[name][1:]
+				n := times[0][name]
+				certain[i] = k < telling && n == times[1][name] && (n == 1 || k == 0)
 			}
 		}
 	}
-	return out
+	return out, certain
 }
 
 func called[T any](list []T, name func(T) string) []string {
@@ -218,25 +247,47 @@ func (s *Structure) texts() map[string]string {
 // partners finds the tables, figures, footnotes and sections of the old version
 // by what names them.
 func (s *succession) partners() {
-	type side struct{ sections, tables, tableLabels, files, figures, figureLabels, notes, noteLabels []string }
+	type side struct {
+		sections, tables, titles, tableLabels, pictures, files, figures, figureLabels, notes, noteLabels []string
+	}
 	names := func(x *Structure) side {
 		text := x.texts()
 		return side{
 			called(x.Sections, func(x Section) string { return x.Title }),
+			called(x.Tables, func(x Table) string {
+				all := strings.Builder{}
+				all.WriteString(text[x.Caption])
+				for _, c := range x.Cells {
+					fmt.Fprintf(&all, "\n%d %d %s", c.Row, c.Col, text[c.Paragraph])
+				}
+				return all.String()
+			}),
 			called(x.Tables, func(x Table) string { return text[x.Caption] }), called(x.Tables, func(x Table) string { return x.Label }),
+			called(x.Figures, func(x Figure) string {
+				if x.File == "" {
+					return ""
+				}
+				return x.File + "\n" + text[x.Caption]
+			}),
 			called(x.Figures, func(x Figure) string { return x.File }), called(x.Figures, func(x Figure) string { return text[x.Caption] }),
 			called(x.Figures, func(x Figure) string { return x.Label }),
 			called(x.Footnotes, func(x Footnote) string { return text[x.Paragraph] }), called(x.Footnotes, func(x Footnote) string { return x.Label }),
 		}
 	}
 	a, b := names(s.old), names(s.new)
-	s.sections = partner([2][]string{a.sections, b.sections})
+	s.sections, _ = partner(0, [2][]string{a.sections, b.sections})
 	if len(a.sections) > 0 && len(b.sections) > 0 && a.sections[0] == "" && b.sections[0] == "" {
 		s.sections[0] = 0 // what stands before the first title
 	}
-	s.tables = partner([2][]string{a.tables, b.tables}, [2][]string{a.tableLabels, b.tableLabels}, places(len(a.tables), len(b.tables)))
-	s.figures = partner([2][]string{a.files, b.files}, [2][]string{a.figures, b.figures}, [2][]string{a.figureLabels, b.figureLabels}, places(len(a.files), len(b.files)))
-	s.footnotes = partner([2][]string{a.notes, b.notes}, [2][]string{a.noteLabels, b.noteLabels})
+	named, _ := partner(0, [2][]string{a.tables, b.tables}, [2][]string{a.titles, b.titles}, [2][]string{a.tableLabels, b.tableLabels})
+	telling := 3
+	if len(named) == len(a.tables)-1 && len(a.tables) == len(b.tables) {
+		telling = 4 // only one is left
+	}
+	s.tables, s.sameTables = partner(telling, [2][]string{a.tables, b.tables}, [2][]string{a.titles, b.titles}, [2][]string{a.tableLabels, b.tableLabels}, places(len(a.tables), len(b.tables)))
+	// Another file is another picture, whatever is written under it.
+	s.figures, s.sameFigures = partner(2, [2][]string{a.pictures, b.pictures}, [2][]string{a.files, b.files}, [2][]string{a.figures, b.figures}, [2][]string{a.figureLabels, b.figureLabels}, places(len(a.files), len(b.files)))
+	s.footnotes, _ = partner(0, [2][]string{a.notes, b.notes}, [2][]string{a.noteLabels, b.noteLabels})
 }
 
 // renamed pairs the sections with new titles by the sentences that they share.
@@ -256,39 +307,68 @@ func (s *succession) renamed() {
 }
 
 // captions pairs the captions of the same table or figure, however different they
-// are.
-func (s *succession) captions() {
-	paired := [2]map[int]bool{{}, {}}
-	for _, m := range s.pairs {
-		paired[0][m.old], paired[1][m.new] = true, true
-	}
-	only := func(x *Structure, all []spot) map[string]int {
-		out := map[string]int{}
+// are, and what is left by its words. The words alone never say that a caption stands
+// at the same table or figure.
+func (s *succession) captions(tied [][2]int) {
+	list := func(x *Structure, all []spot) (map[string][]int, map[string]bool) {
+		of, owned := map[string][]int{}, map[string]bool{}
 		for i, p := range all {
-			id := x.Paragraphs[p.paragraph].ID
-			if _, twice := out[id]; twice {
-				i = -1
+			if p.kind == Caption {
+				id := x.Paragraphs[p.paragraph].ID
+				of[id] = append(of[id], i)
 			}
-			out[id] = i
 		}
-		return out
+		for _, t := range x.Tables {
+			owned[t.Caption] = true
+		}
+		for _, f := range x.Figures {
+			owned[f.Caption] = true
+		}
+		return of, owned
 	}
-	from, to := only(s.old, s.from), only(s.new, s.to)
-	add := func(old, now string) {
-		i, one := from[old]
-		j, other := to[now]
-		if one && other && i >= 0 && j >= 0 && !paired[0][i] && !paired[1][j] {
-			s.pairs = append(s.pairs, match{i, j, Span{0, len([]rune(s.from[i].text))}, Span{0, len([]rune(s.to[j].text))}, Edited})
+	from, mine := list(s.old, s.from)
+	to, theirs := list(s.new, s.to)
+	doubt := func(pairs []match) {
+		for i := range pairs {
+			if pairs[i].how == Same {
+				pairs[i].how = Edited
+			}
+		}
+	}
+	loose := func(list []int, side int) bool { // nobody tied them to other words
+		return len(list) > 0 && !slices.ContainsFunc(tied, func(t [2]int) bool { return slices.Contains(list, t[side]) })
+	}
+	add := func(old, now string, certain bool) {
+		a, b := from[old], to[now]
+		if !loose(a, 0) || !loose(b, 1) {
+			return
+		}
+		delete(from, old)
+		delete(to, now)
+		pairs := s.match(a, b, nil)
+		if len(pairs) == 0 && len(a) == 1 && len(b) == 1 {
+			s.pairs = append(s.pairs, match{a[0], b[0], Span{0, len([]rune(s.from[a[0]].text))}, Span{0, len([]rune(s.to[b[0]].text))}, Edited})
+		} else if !certain {
+			doubt(pairs)
 		}
 	}
 	for i := range s.old.Tables {
 		if j, ok := s.tables[i]; ok {
-			add(s.old.Tables[i].Caption, s.new.Tables[j].Caption)
+			add(s.old.Tables[i].Caption, s.new.Tables[j].Caption, s.sameTables[i])
 		}
 	}
 	for i := range s.old.Figures {
 		if j, ok := s.figures[i]; ok {
-			add(s.old.Figures[i].Caption, s.new.Figures[j].Caption)
+			add(s.old.Figures[i].Caption, s.new.Figures[j].Caption, s.sameFigures[i])
+		}
+	}
+	left := func(x *Structure, all []spot, of map[string][]int) []int {
+		return pick(all, func(p spot) bool { return len(of[x.Paragraphs[p.paragraph].ID]) > 0 && p.kind == Caption })
+	}
+	pairs := s.match(left(s.old, s.from, from), left(s.new, s.to, to), tied)
+	for i, m := range pairs {
+		if mine[s.old.Paragraphs[s.from[m.old].paragraph].ID] || theirs[s.new.Paragraphs[s.to[m.new].paragraph].ID] {
+			doubt(pairs[i : i+1])
 		}
 	}
 }
@@ -336,13 +416,14 @@ func (s *succession) cells() {
 		a, x, was := names(from, s.from, s.old.Tables[i])
 		b, y, is := names(to, s.to, s.new.Tables[j])
 		used, done := map[int]bool{}, map[int]bool{}
+		certain := s.sameTables[i]
 		add := func(i, j int, headers bool) {
 			if used[j] || done[i] {
 				return
 			}
 			used[j], done[i] = true, true
 			how := Edited
-			if headers && norm(s.from[i].text) == norm(s.to[j].text) {
+			if headers && certain && norm(s.from[i].text) == norm(s.to[j].text) {
 				how = Same
 			}
 			s.pairs = append(s.pairs, match{i, j, Span{0, len([]rune(s.from[i].text))}, Span{0, len([]rune(s.to[j].text))}, how})
@@ -607,7 +688,7 @@ func (s *succession) moves() []Moves {
 		}
 		at, ok := s.sections[a.section]
 		f.moved = f.moved || !order[i] || a.section >= 0 && (!ok || at != b.section)
-		f.edited = f.edited || m.how == Edited || m.how == Rewritten
+		f.edited = f.edited || m.how == Edited || m.how == Rewritten || m.how != Same && norm(cut(a.text, m.source)) != norm(cut(b.text, m.target))
 		seen[m.new] = true
 		covered[m.old] += letters(cut(a.text, m.source))
 	}

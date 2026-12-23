@@ -176,11 +176,11 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 	}
 	// What was tied to these words before may stay there after it fell away, and
 	// the claim says so. It may not be tied to anything else.
-	stays, err := d.meet(c.Anchor, old.Anchor)
+	stays, err := d.stays(old.Anchor, c.Anchor)
 	if err != nil {
 		return err
 	}
-	if c.Result != nil && !(stays != "" && old.Result != nil && old.Result.same(*c.Result)) {
+	if c.Result != nil && !(stays && old.Result != nil && old.Result.same(*c.Result)) {
 		if err := d.usable(d.study, Formula{Loc: c.Result}); err != nil {
 			return err
 		}
@@ -224,7 +224,12 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 		}
 		had := []Support{}
 		for _, x := range old.Assertions {
-			if stays != "" && x.ID == a.ID && x.Text == a.Text {
+			if x.ID != a.ID {
+				continue
+			}
+			if stays, err := d.stays(old.at(x), c.at(*a)); err != nil {
+				return err
+			} else if stays {
 				had = x.Evidence
 			}
 		}

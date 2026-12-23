@@ -572,3 +572,85 @@ func next2(t *testing.T, a, b string) *Alignment {
 	_, _, out := next(t, Markdown, a+"\n", b+"\n", Tie{p.Structure.idOf(t, a), b})
 	return out
 }
+
+func TestWordsBetweenTheParts(t *testing.T) {
+	whole := "對照組的就業意願上升，沒有證據顯示實驗組的就業意願上升。"
+	a, b := "對照組的就業意願上升", "證據顯示實驗組的就業意願上升。"
+	l := newLab(t)
+	l.write(whole + "\n")
+	lost := l.words(whole, "沒有")
+	l.claim("c", whole, says("0", whole, "沒有證據", l.of("a", nil)), says("1", whole, "沒有", l.of("c", nil)))
+	kept := l.words(whole, "實驗組的就業意願")
+	y := l.write(a + "\n\n" + b + "\n")
+	places := l.follow2(lost)
+	equal(t, len(places), 1)
+	equal(t, []string{y.said(places[0].Sentence), places[0].State}, []string{b, Pending})
+	places = l.follow2(kept)
+	equal(t, []any{len(places), places[0].Text, places[0].State}, []any{1, "實驗組的就業意願", Pending})
+	r, err := l.Reversals(home, l.paper, "body")
+	must(t, err)
+	equal(t, len(r), 1)
+	equal(t, []any{r[0].NewText, r[0].Was[0].Text, r[0].Gap}, []any{b, "沒", true})
+	n := l.assess(l.lit["c"]).Narrow
+	equal(t, len(n), 1)
+	equal(t, []string{y.said(n[0].Sentence.ID[len("paper/body#"):]), n[0].State}, []string{b, Pending})
+	// The same two sentences become one that says the opposite.
+	m := newLab(t)
+	m.write(a + "\n\n" + b + "\n")
+	kept = m.words(b, "實驗組的就業意願")
+	m.write(whole + "\n")
+	r, err = m.Reversals(home, m.paper, "body")
+	must(t, err)
+	equal(t, len(r), 1)
+	equal(t, r[0].Is[0].Text, "沒")
+	places = m.follow2(kept)
+	equal(t, []any{len(places), places[0].Text}, []any{1, "實驗組的就業意願"})
+}
+
+func TestCaptionsGoWithTheirPictures(t *testing.T) {
+	l := newLab(t)
+	first, second := "![估计为 0.20](a.png)", "![估计为 0.20](b.png)"
+	x := l.write("正文一句話。\n\n" + first + "\n\n" + second + "\n")
+	ids := func(x *text) map[string]string {
+		out := map[string]string{}
+		for _, f := range x.Figures {
+			out[f.File] = x.paragraph(f.Caption).Sentences[0].ID
+		}
+		return out
+	}
+	was := ids(x)
+	l.runs["other"] = report("speed", "0.20", "0.04", 5)
+	bind := func(file, run string) Binding {
+		id := was[file]
+		return Binding{ID: file, Anchor: Anchor{Document: x.ref, Sentence: id, Span: Span{4, 8}, Text: "0.20"}, Value: Formula{Loc: new(at(run, "speed", "estimate"))}}
+	}
+	l.mark(Marks{Numbers: []Binding{bind("a.png", "old"), bind("b.png", "other")}})
+	y := l.write("正文一句話。\n\n" + second + "\n\n" + first + "\n")
+	equal(t, ids(y), was)
+	for _, c := range l.report().Numbers {
+		id := c.Sentence.ID[len("paper/body#"):]
+		equal(t, []any{was[c.Binding], c.Pending}, []any{id, false})
+	}
+	uses, err := l.Uses(home, []refs.Ref{runRef("old")})
+	must(t, err)
+	equal(t, uses[0].User.ID, "paper/body#"+was["a.png"])
+	// Another picture under the same words needs another look.
+	l.write("正文一句話。\n\n" + strings.Replace(second, "b.png", "c.png", 1) + "\n\n" + first + "\n")
+	pending := map[string]bool{}
+	for _, c := range l.report().Numbers {
+		pending[c.Binding] = c.Pending
+	}
+	equal(t, pending, map[string]bool{"a.png": false, "b.png": true})
+	// The same for two tables with one title.
+	m := newLab(t)
+	table := func(group string) string {
+		return "表 1 估计为 0.20\n\n| 组 | 值 |\n|---|---|\n| " + group + " | 0.20 |"
+	}
+	m.write("正文一句話。\n\n" + table("快") + "\n\n" + table("慢") + "\n")
+	d := m.open(m.doc)
+	c := d.paragraph(d.Tables[0].Caption).Sentences[0].ID
+	a := Anchor{Document: m.doc, Sentence: c, Span: Span{8, 12}, Text: "0.20"}
+	y = m.write("正文一句話。\n\n" + table("慢") + "\n\n" + table("快") + "\n")
+	places := m.follow2(a)
+	equal(t, []any{len(places), places[0].State, places[0].Sentence}, []any{1, Confirmed, y.paragraph(y.Tables[1].Caption).Sentences[0].ID})
+}

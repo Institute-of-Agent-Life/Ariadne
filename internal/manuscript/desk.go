@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -238,13 +239,14 @@ func (p Place) step(from, to *text) []Place {
 		if x.How == Same {
 			q.State = p.State
 		}
-		if norm(old) == norm(now) {
-			at, ok := carried(old, now, Span{max(p.Span[0], x.Source[0]) - x.Source[0], min(p.Span[1], x.Source[1]) - x.Source[0]})
-			if !ok {
-				continue // white space between the parts
-			}
-			q.Span = Span{x.Target[0] + at[0], x.Target[0] + at[1]}
-		} else if at, ok := once(now, p.Text); ok && strings.Count(old, p.Text) == 1 {
+		at, ok := carried(old, now, Span{max(p.Span[0], x.Source[0]) - x.Source[0], min(p.Span[1], x.Source[1]) - x.Source[0]})
+		if !ok && norm(old) == norm(now) {
+			continue // white space between the parts
+		}
+		if !ok && strings.Count(old, p.Text) == 1 {
+			at, ok = once(now, p.Text)
+		}
+		if ok { // else all that became of the part is to be looked at
 			q.Span = Span{x.Target[0] + at[0], x.Target[0] + at[1]}
 		}
 		q.Text = cut(to.said(x.New), q.Span)
@@ -253,7 +255,15 @@ func (p Place) step(from, to *text) []Place {
 	return out
 }
 
-// picture follows a figure, which is another one when another file stands there.
+// stays says whether words were only moved: they stand at one place, which is
+// exactly the other anchor, and nobody has to look at them again.
+func (d *desk) stays(from, to Anchor) (bool, error) {
+	places, err := d.follow(from, to.Document)
+	return len(places) == 1 && places[0] == Place{to.Sentence, to.Span, to.Text, Confirmed, to.Figure}, err
+}
+
+// picture follows a figure. It is another one when another file stands there, and
+// nobody knows which one it is when the file has no name.
 func (p Place) picture(from, to *text) []Place {
 	find := func(t *text) int {
 		return slices.IndexFunc(t.Figures, func(f Figure) bool { return f.ID == p.Figure })
@@ -262,7 +272,7 @@ func (p Place) picture(from, to *text) []Place {
 	if i < 0 || j < 0 {
 		return nil
 	}
-	if from.Figures[i].File != to.Figures[j].File {
+	if x := from.Figures[i].File; x == "" || x != to.Figures[j].File {
 		p.State = Pending
 	}
 	return []Place{p}
@@ -279,13 +289,21 @@ func once(text, words string) (Span, bool) {
 	return s, quoted(text, s, words) == nil
 }
 
-// carried moves a range into a text that differs only in spaces, width or case.
+// carried moves a range into a text that differs only in spaces, width or case, or
+// that has more or less around the same words.
 func carried(from, to string, s Span) (Span, bool) {
 	if from == to {
 		return s, true
 	}
-	_, a := normalized(from)
-	_, b := normalized(to)
+	x, a := normalized(from)
+	y, b := normalized(to)
+	if i := within(y, x); i >= 0 {
+		b = b[i : i+len(x)]
+	} else if i = within(x, y); i >= 0 {
+		a = a[i : i+len(y)]
+	} else {
+		return Span{}, false
+	}
 	first := slices.IndexFunc(a, func(at Span) bool { return meets(at, s) })
 	if first < 0 {
 		return Span{}, false
@@ -295,6 +313,16 @@ func carried(from, to string, s Span) (Span, bool) {
 		last++
 	}
 	return Span{b[first][0], b[last][1]}, true
+}
+
+// within finds the only place of a text in another one, or gives -1.
+func within(text, part []rune) int {
+	all, one := string(text), string(part)
+	i := strings.Index(all, one)
+	if i < 0 || one == "" || strings.Contains(all[i+1:], one) {
+		return -1
+	}
+	return utf8.RuneCountInString(all[:i])
 }
 
 // meet says whether two anchors share words or a figure, in the later of their
