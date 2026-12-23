@@ -40,18 +40,12 @@ type Study struct {
 }
 
 // Dir is the name of the study in every path.
-func (s Study) Dir() string {
-	if s.Synthetic {
-		return s.ID + "@synthetic"
-	}
-	return s.ID + "@real"
-}
+func (s Study) Dir() string { return fs.StudyName(s.ID, s.Synthetic) }
 func (s Study) valid() bool { return fs.ID(s.ID) }
 
 func parseStudy(dir string) (Study, bool) {
-	id, kind, ok := strings.Cut(dir, "@")
-	s := Study{ID: id, Synthetic: kind == "synthetic"}
-	return s, ok && s.valid() && s.Dir() == dir
+	id, synthetic, ok := fs.ParseStudy(dir)
+	return Study{ID: id, Synthetic: synthetic}, ok
 }
 
 // Ref names one version of one object. Version is zero for a kind that never

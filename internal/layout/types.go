@@ -37,10 +37,7 @@ func (s Study) folder() string {
 	if !fs.ID(s.ID) {
 		return ""
 	}
-	if s.Synthetic {
-		return s.ID + "@synthetic"
-	}
-	return s.ID + "@real"
+	return fs.StudyName(s.ID, s.Synthetic)
 }
 
 // NamedStudy reads the two query parameters. Neither has a default.

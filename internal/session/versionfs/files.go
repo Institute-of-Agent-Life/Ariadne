@@ -82,11 +82,12 @@ func exact(r *os.Root, dir, name string) error {
 }
 
 // Dir validates each component before looking up its child, including on
-// case-sensitive hosts where Lstat alone would allow a second spelling.
+// case-sensitive hosts where Lstat alone would allow a second spelling. A
+// component is an identifier or the name of a study.
 func Dir(r *os.Root, create bool, parts ...string) (string, error) {
 	dir := "."
 	for _, name := range parts {
-		if !ID(name) {
+		if _, _, study := ParseStudy(name); !study && !ID(name) {
 			return "", Invalid
 		}
 		if e := exact(r, dir, name); e != nil {
