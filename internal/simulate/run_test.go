@@ -227,6 +227,7 @@ func TestReplicatesBelongToTheirPlan(t *testing.T) {
 		"term":     term(func(m *Term) { m.Term = "other" }),
 		"se":       term(func(m *Term) { m.SE = 0 }),
 		"df":       term(func(m *Term) { m.DF = ptr(0.0) }),
+		"few df":   term(func(m *Term) { m.DF = ptr(0.09) }),
 		"ci":       term(func(m *Term) { m.CI[1] = m.Estimate - 1 }),
 	} {
 		bad := reps[1]

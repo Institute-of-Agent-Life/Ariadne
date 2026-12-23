@@ -411,6 +411,8 @@ func TestGrantBeforeResult(t *testing.T) {
 	ref := l.save(p, 0)
 	_, err := l.Run(context.Background(), "nobody", ref)
 	is(t, err, errNoGrant)
+	_, err = l.Run(context.Background(), "no name", ref) // its length has no limit
+	field(t, err, "job")
 	if _, err = l.finished(ref); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
@@ -672,14 +674,22 @@ func TestResultNeedsItsReplicates(t *testing.T) {
 	}
 	cut := strings.Join(strings.SplitAfter(kept[log], "\n")[:400], "")
 	row := strings.LastIndex(kept[usage], `"stream":"zero","rep":7,`)
+	// The account says that the later version ran what the former one ran.
+	theirs := strings.SplitAfter(kept[usage], "\n")
+	for i, line := range theirs {
+		if strings.Contains(line, `"stream":"zero","rep":7,`) {
+			theirs[i] = strings.Replace(line, `"version":1,"sha256":"`+first.SHA256, `"version":2,"sha256":"`+second.SHA256, 1)
+		}
+	}
 	for what, change := range map[string]map[string]string{
-		"rows":           {log: cut},
-		"rows, all":      {log: ""},
-		"an entry":       {usage: strings.Replace(kept[usage], `"stream":"zero","rep":7,`, `"stream":"zero","rep":4999,`, 2)},
-		"no price":       {usage: kept[usage][:row] + strings.Replace(kept[usage][row:], `,"settled":true`, "", 1)},
-		"no stop":        {usage: kept[usage][:strings.LastIndex(strings.TrimSuffix(kept[usage], "\n"), "\n")+1]},
-		"another stop":   {usage: strings.ReplaceAll(kept[usage], `"loss":"precision"`, `"loss":"cap"`)},
-		"not in account": {usage: ""},
+		"a later version": {usage: strings.Join(theirs, "")},
+		"rows":            {log: cut},
+		"rows, all":       {log: ""},
+		"an entry":        {usage: strings.Replace(kept[usage], `"stream":"zero","rep":7,`, `"stream":"zero","rep":4999,`, 2)},
+		"no price":        {usage: kept[usage][:row] + strings.Replace(kept[usage][row:], `,"settled":true`, "", 1)},
+		"no stop":         {usage: kept[usage][:strings.LastIndex(strings.TrimSuffix(kept[usage], "\n"), "\n")+1]},
+		"another stop":    {usage: strings.ReplaceAll(kept[usage], `"loss":"precision"`, `"loss":"cap"`)},
+		"not in account":  {usage: ""},
 	} {
 		for n, text := range change {
 			if text == kept[n] {
@@ -816,6 +826,15 @@ func TestAccountNamesItsPlan(t *testing.T) {
 		must(t, os.WriteFile(file, []byte(text), 0o600))
 	}
 
+	// Without a grant nothing is touched either.
+	l.office.revoked = errNoGrant
+	_, err = l.Run(context.Background(), "job-1", ref)
+	is(t, err, errNoGrant)
+	if len(l.office.cleared) > 0 || !maps.Equal(l.files(), whole) {
+		t.Fatal(l.office.cleared)
+	}
+	l.office.revoked = nil
+
 	// As it was, the run goes on and clears its own folder.
 	l.arithmetic(counted(&n, 0, nil))
 	n = 0
@@ -877,6 +896,46 @@ func TestCrashOfAnotherContent(t *testing.T) {
 	}
 }
 
+// The replicate that was left open is the one that was started, and not one that
+// says another version ran it.
+func TestOpenReplicateHasItsVersion(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{false, true} {
+		l := fresh(t)
+		l.arithmetic(team(0))
+		p := plan(t, "simulation.json", l.analyse(nil))
+		p.Caps.Reps = 200
+		first := l.save(p, 0)
+		p.Caps.Reps = 400
+		second := l.save(p, 1)
+		l.enters(second, use{Event: "start", Job: "job-7", Stream: "zero", Rep: 1})
+		x, err := l.load(second)
+		must(t, err)
+		r, err := team(0)(x, x.at("zero"), 1)
+		must(t, err)
+		r.Source, r.Stream, r.Rep = first, "zero", 1
+		if own {
+			r.Source = second
+		}
+		r.Manifest, err = l.digest(x, r.Source, x.at("zero"), 1)
+		must(t, err)
+		r.Seal = r.sealed()
+		w, err := l.open(x.log("zero"), 0, maxLine, maxLog)
+		must(t, err)
+		must(t, w.append(r))
+		w.Close()
+		_, err = l.Run(context.Background(), l.dispatch(second), second)
+		if own {
+			must(t, err)
+		} else {
+			is(t, err, refs.ErrDamaged)
+		}
+		if own != slices.Equal(l.office.cleared, []string{"job-7"}) {
+			t.Fatal(l.office.cleared)
+		}
+	}
+}
+
 // A folder on the way to a plan may be no link, not even to another folder of the
 // same workspace.
 func TestFoldersAreNoLinks(t *testing.T) {
@@ -909,6 +968,12 @@ func TestFoldersAreNoLinks(t *testing.T) {
 				_, err = l.Save(study, me, PlanRequest{l.head("new", 0), p})
 				is(t, err, refs.ErrDamaged)
 			}
+		}
+		is(t, l.publish(at+"/new/v1.json", p), refs.ErrDamaged)
+		_, err = l.open(at+"/new/log.jsonl", 0, maxLine, maxLog)
+		is(t, err, refs.ErrDamaged)
+		if _, err = l.root().Stat("theirs/new"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(at, err)
 		}
 		if _, err = l.root().Stat(kept); err != nil {
 			t.Fatal(at, err)
@@ -956,6 +1021,13 @@ func TestStopIsFinal(t *testing.T) {
 	}
 	if _, r := l.finish(ref); n != 0 || r.Verdict != Pass {
 		t.Fatal(n, r)
+	}
+	p.Seed = ptr(uint64(7))
+	ref = l.save(p, 2)
+	_, err = l.Run(ctx, l.dispatch(ref), ref)
+	is(t, err, context.Canceled)
+	if _, used := l.used(ref); n != 0 || used.ms != 0 || len(used.by) != 0 {
+		t.Fatal(n, used)
 	}
 
 	for _, ran := range []int{0, 3} {
@@ -1037,15 +1109,23 @@ func TestAccountFits(t *testing.T) {
 	x, err := l.load(ref)
 	must(t, err)
 	free := &total{}
-	longest := int64(maxUsage)
-	for low := int64(0); low < longest; {
-		if mid := low + (longest-low+1)/2; x.fitting(ref, mid, free) == nil {
-			low = mid
-		} else {
-			longest = mid - 1
+	need := func(x *setup) int64 {
+		low, high := int64(0), int64(maxUsage)
+		for low < high {
+			if mid := low + (high-low+1)/2; x.fitting(ref, mid, free) == nil {
+				low = mid
+			} else {
+				high = mid - 1
+			}
 		}
+		return maxUsage - spare - low
 	}
-	need := maxUsage - spare - longest
+	whole := need(x)
+	// A scenario that is meant to go wrong takes no more than its fixed number.
+	at := func(reps int) int64 { y := *x; y.plan.Caps.Reps = reps; return need(&y) }
+	if a, b, c := at(400), at(600), at(800); c-b >= b-a || c-b < (b-a)*3/4 || at(most+200) != at(most) {
+		t.Fatal(a, b, c)
+	}
 	l.arithmetic(team(0))
 	l.office.price = math.MaxInt64 / 2000
 	q := p
@@ -1053,8 +1133,8 @@ func TestAccountFits(t *testing.T) {
 	l.finish(l.save(q, 1))
 	_, end, err := l.account(study, ref.ID)
 	must(t, err)
-	if end > need || end < need/2 {
-		t.Fatal(end, need)
+	if end > whole || end < whole/2 {
+		t.Fatal(end, whole)
 	}
 	_, used := l.used(ref)
 	must(t, x.fitting(ref, maxUsage-spare-2000, used)) // all of it ran, so only the stop is to come

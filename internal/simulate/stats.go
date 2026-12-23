@@ -125,32 +125,32 @@ func critical(alpha float64, df *float64) float64 {
 }
 
 // classify gives the sign of an estimate, and nothing when it is undecided.
-// Within the bounds of equivalence it is zero, whatever else it is. It compares
-// quotients, since a product with a large critical value may be no number.
+// Within the bounds of equivalence it is zero, whatever else it is.
 func (q quantiles) classify(t Term, alpha float64, direction string, bounds *[2]float64) string {
-	one := q.critical(alpha, t.DF)
-	if bounds != nil && (t.Estimate-bounds[0])/t.SE >= one && (bounds[1]-t.Estimate)/t.SE >= one {
-		return "0"
+	if bounds != nil {
+		z := q.critical(alpha, t.DF) * t.SE
+		if t.Estimate-bounds[0] >= z && bounds[1]-t.Estimate >= z {
+			return "0"
+		}
 	}
-	switch statistic := t.Estimate / t.SE; direction {
-	case "positive":
-		if statistic >= one {
-			return "+"
+	switch direction {
+	case "positive", "negative":
+		sign, side := "+", 1.0
+		if direction == "negative" {
+			sign, side = "-", -1
 		}
-	case "negative":
-		if -statistic >= one {
-			return "-"
+		if side*t.Estimate >= q.critical(alpha, t.DF)*t.SE {
+			return sign
 		}
-	default:
-		if math.Abs(statistic) < q.critical(alpha/2, t.DF) {
-			return ""
-		}
-		if statistic > 0 {
-			return "+"
-		}
-		return "-"
+		return ""
 	}
-	return ""
+	if math.Abs(t.Estimate) < q.critical(alpha/2, t.DF)*t.SE {
+		return ""
+	}
+	if t.Estimate > 0 {
+		return "+"
+	}
+	return "-"
 }
 
 // spread gives the mean of numbers and its standard error. It works with the

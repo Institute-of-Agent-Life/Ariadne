@@ -2,6 +2,7 @@ package simulate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -207,6 +208,17 @@ func TestCells(t *testing.T) {
 	part.Terms = reps[1].Terms
 	if part.Terms = part.Terms[:len(part.Terms)-1]; x.composed(part) {
 		t.Fatal(part)
+	}
+	// The signs need levels that a critical value can be worked out for.
+	d := sample[design.Design](t, "design.json")
+	must(t, x.cells(&d))
+	for i, o := range x.reading.Observations {
+		if o.Rule.Alpha != nil {
+			x.reading.Observations[i].Rule.Alpha = ptr(json.Number("1e-13"))
+		}
+	}
+	if err = x.cells(&d); !errors.Is(err, refs.ErrInvalid) || !strings.HasSuffix(err.Error(), ".alpha") {
+		t.Fatal(err)
 	}
 	// The design shows the same numbers.
 	sum, err := l.Get(ref)
@@ -589,6 +601,26 @@ func TestEquivalence(t *testing.T) {
 	at(&wrong.Scenarios[5], "low", "0")
 	_, err = l.Save(study, me, PlanRequest{l.head("refused", 0), wrong})
 	field(t, err, "scenarios.low")
+	// However near the bounds are, zero is none of them.
+	for _, c := range []struct {
+		bound, truth json.Number
+		refused      string
+	}{{"5e-10", "5e-10", ""}, {"5e-10", "0", "scenarios.high"}, {"5e-10", "4.9e-10", "scenarios.high"}} {
+		bounds = [2]json.Number{"-" + c.bound, c.bound}
+		tiny := p
+		tiny.Analysis = l.analyse(func(a *design.Analysis) {
+			a.Primary.Sides, a.Primary.Direction, a.Primary.Test, a.Primary.Equivalence = 1, "zero", "equivalence", &bounds
+		})
+		tiny.Scenarios = slices.Clone(p.Scenarios)
+		at(&tiny.Scenarios[0], "high", c.truth)
+		at(&tiny.Scenarios[5], "low", "-"+c.truth)
+		_, err = l.Save(study, me, PlanRequest{l.head("tiny"+digestOf(string(c.bound + c.truth))[:8], 0), tiny})
+		if c.refused == "" {
+			must(t, err)
+		} else {
+			field(t, err, c.refused)
+		}
+	}
 }
 
 // A scenario of a kind has to have in its data what the kind is about, and it is
@@ -664,6 +696,7 @@ func TestScenariosHappen(t *testing.T) {
 		"zero, with an exponent": {func(p *Plan) { p.Scenarios[0].Truth, p.Scenarios[0].Params.Effect = "0.0e5", n("0e-9") }, ""},
 		"half are misread":       {misunderstood("1", "0.5", "0"), ""},
 		"half, but unsaid":       {misunderstood("1", "0.5", "1e-12"), "scenarios.swap.truth"},
+		"in its last digit":      {misunderstood("0.1", "0.1", "0.08"), ""},
 		"an odd tail":            {func(p *Plan) { p.Generator.Params.Tail, p.Generator.Params.TailZ = n("0.045"), n("201") }, "scenarios.zero.params.tail"},
 		"an even tail":           {func(p *Plan) { p.Generator.Params.Tail, p.Generator.Params.TailZ = n("0.04"), n("201") }, ""},
 		"a part of a replicate":  {func(p *Plan) { p.Generator.Params.Tail = n("0.0475") }, "scenarios.zero.params.tail"},
@@ -754,6 +787,12 @@ func TestBasisIsWhatIsGenerated(t *testing.T) {
 			t.Fatal(o.name, o.got)
 		}
 	}
+	w, effect, err = g.scenario(Setting{Effect: n("1"), Missing: n("0.2"), Quality: n("0.7"), Careless: n("0.3"), Misread: n("0.2")}, groups)
+	must(t, err)
+	b = w.basis(effect, 42, "k")
+	misread, both := differing(w, "k", func(w *world) { w.misread = 0 }), differing(w, "k", func(w *world) { w.misread, w.careless = 0, 0 })
+	near(t, "misread", b.Misread*batch, float64(misread))
+	near(t, "careless", b.Careless*batch, float64(both-misread))
 	// With two people in a group, one drops out if both have answered.
 	w, effect, err = g.scenario(Setting{Effect: n("1"), Teams: ptr(2), Members: ptr(1), Quality: n("0.6"), Selective: n("0.9")}, groups)
 	must(t, err)

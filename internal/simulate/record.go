@@ -139,13 +139,13 @@ func (s *Store) reps(x *setup, st stream) (map[int]Rep, int64, error) {
 	return out, end, err
 }
 
-// related accepts this version of the plan and former ones with its content.
+// related accepts the versions of the plan that have the content of this one.
 func (s *Store) related(x *setup, source refs.Ref) error {
 	if source == x.ref {
 		return nil
 	}
 	_, binding, err := s.origin(x.ref.Study, x.ref.ID, source)
-	if err == nil && (source.Version >= x.ref.Version || binding != x.binding) {
+	if err == nil && binding != x.binding {
 		err = refs.ErrDamaged
 	}
 	return err

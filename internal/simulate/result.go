@@ -193,8 +193,7 @@ func (t *tally) recognize(r Rep) {
 			return
 		}
 		alpha, _ := o.Rule.Alpha.Float64()
-		bounds, _ := limits(o.Rule.Equivalence)
-		signs[o.Members[0]] = t.x.quantiles.classify(r.Terms[i], alpha, o.Rule.Direction, bounds)
+		signs[o.Members[0]] = t.x.quantiles.classify(r.Terms[i], alpha, o.Rule.Direction, limits(o.Rule.Equivalence))
 	}
 	switch t.x.reading.Judge(signs) {
 	case t.stream.mechanism:

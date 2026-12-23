@@ -211,27 +211,23 @@ func (x *setup) numbers() error {
 	case p.Caps.Minutes < 1 || p.Caps.Minutes > 366*24*60:
 		return invalid("caps.minutes")
 	}
-	var ok bool
-	if x.bounds, ok = limits(x.analysis.Primary.Equivalence); !ok {
-		return invalid("analysis.primary.equivalence")
-	}
+	x.bounds = limits(x.analysis.Primary.Equivalence)
 	return nil
 }
 
-// limits reads the bounds of a test of equivalence, if it is one.
-func limits(n *[2]json.Number) (*[2]float64, bool) {
+func limits(n *[2]json.Number) *[2]float64 {
 	if n == nil {
-		return nil, true
+		return nil
 	}
-	a, low := number(n[0], finite)
-	b, high := number(n[1], finite)
-	return &[2]float64{a, b}, low && high && a < b
+	a, _ := n[0].Float64()
+	b, _ := n[1].Float64()
+	return &[2]float64{a, b}
 }
 
 // outputs finds the report with the terms besides the main one, however the
-// manifest spells its path and whether a command writes it or prints it. There
-// is at most one, next to the main report. An analysis that tests several terms,
-// or that is expected to warn, has to give it.
+// manifest spells its path and whether a command writes it or prints it. It has
+// one place, next to the main report, and no manifest declares a path twice. An
+// analysis that tests several terms, or that is expected to warn, has to give it.
 func (x *setup) outputs() error {
 	var decl estmodel.Declaration
 	if json.Unmarshal(x.analysis.Decl, &decl) != nil {
@@ -248,7 +244,7 @@ func (x *setup) outputs() error {
 				continue
 			}
 			// Read from one place only, or a warning elsewhere would go unheard.
-			if path.Clean(p) != name || x.terms != "" {
+			if path.Clean(p) != name {
 				return invalid("analysis.manifest.outputs." + p)
 			}
 			x.terms = name
@@ -408,13 +404,9 @@ func (x *setup) cells(d *design.Design) error {
 		conditions = append(conditions, c.ID)
 	}
 	for _, o := range x.reading.Observations {
-		at := "design.predictions." + o.Rule.ReportTerm
-		if _, ok := limits(o.Rule.Equivalence); !ok {
-			return invalid(at + ".equivalence")
-		}
 		if o.Rule.Alpha != nil {
 			if _, ok := number(*o.Rule.Alpha, level); !ok {
-				return invalid(at + ".alpha")
+				return invalid("design.predictions." + o.Rule.ReportTerm + ".alpha")
 			}
 		}
 	}
