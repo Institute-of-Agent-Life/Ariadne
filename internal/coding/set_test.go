@@ -1085,6 +1085,13 @@ func TestRelatedCheckSets(t *testing.T) {
 			}
 		}
 		l.read(func(r *Reader) error {
+			for i, k := range order { // which an estimate and a share go by as well
+				d, err := r.drawn(sets[k].ID)
+				must(t, err)
+				known, err := r.developed(d)
+				must(t, err)
+				equal(t, len(known), min(i, 1))
+			}
 			list, err := r.Sets()
 			for _, x := range list {
 				if x.Role == Dev {
