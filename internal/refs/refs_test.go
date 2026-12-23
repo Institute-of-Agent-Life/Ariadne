@@ -492,6 +492,47 @@ func TestArchive(t *testing.T) {
 	is(t, err, ErrNotFound)
 }
 
+// A request that left nothing to publish is known when it comes again.
+func TestRequestWithoutOutputs(t *testing.T) {
+	j := fresh(t)
+	made := 0
+	q := Request{Study: study, ID: "r", Op: "scan", Body: "a", By: Researcher(), Locks: []Lock{Papers}, Empty: true}
+	send := func(q Request) (Result, error) {
+		return j.Write(q, func(*Tx) error { made++; return nil })
+	}
+	_, known, err := j.Answered(q)
+	must(t, err)
+	if known {
+		t.Fatal(known)
+	}
+	for range 2 {
+		r, err := send(q)
+		must(t, err)
+		if len(r.Outputs) != 0 || made != 1 {
+			t.Fatal(r.Outputs, made)
+		}
+	}
+	_, known, err = j.Answered(q)
+	must(t, err)
+	if !known {
+		t.Fatal(known)
+	}
+	q.Body = "b"
+	_, err = send(q)
+	is(t, err, ErrConflict)
+	_, _, err = j.Answered(q)
+	is(t, err, ErrConflict)
+	// Without the word of the caller it is a mistake, as before.
+	q.ID, q.Empty = "s", false
+	_, err = send(q)
+	is(t, err, ErrInvalid)
+	_, known, err = j.Answered(q)
+	must(t, err)
+	if known {
+		t.Fatal(known)
+	}
+}
+
 func TestCoverageKind(t *testing.T) {
 	t.Parallel()
 	j := fresh(t)
