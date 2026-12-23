@@ -31,7 +31,22 @@ func Run(runs, run string) (*Result, error) {
 
 // Inspect operates on the verified run already held by the comparison.
 func Inspect(v *baseline.VerifiedRun, m *estmodel.Model, r *lineage.Run) *Result {
-	p := &panel{decl: m.Declaration, paths: r, units: map[string]unit{}, sources: map[string]*source{}}
+	p := &panel{}
+	if r != nil && r.Eligibility.OK() {
+		p.unit, p.column = r.Unit, r.Declaration.Levels["unit"].Columns["value"]
+	}
+	return inspect(v, m, p, false)
+}
+
+// RunData audits a run that is only to be explained, which may have no estimate.
+// A frame may also carry declared variables that the model does not use. Their
+// values are audited like the others, and they are listed in Unused.
+func RunData(v *baseline.VerifiedRun, m *estmodel.Declared, d *lineage.DataRun) *Result {
+	return inspect(v, &m.Model, &panel{unit: d.Unit, column: d.Declaration().Levels["unit"].Columns["value"]}, true)
+}
+
+func inspect(v *baseline.VerifiedRun, m *estmodel.Model, p *panel, diagnosis bool) *Result {
+	p.decl, p.units, p.sources = m.Declaration, map[string]unit{}, map[string]*source{}
 	a := &Result{Schema: "ariadne.audit-result/v1", Run: m.Run, RunSHA256: m.RunSHA256, Expected: m.Expected, Excluded: []Exclusion{}, data: p}
 	for _, k := range []Kind{Source, Sample, List, Frame} {
 		a.Checks = append(a.Checks, Check{ID: string(k), Kind: k, Status: OK, Items: []Item{}, Counts: map[string]int{}})
@@ -95,7 +110,8 @@ func Inspect(v *baseline.VerifiedRun, m *estmodel.Model, r *lineage.Run) *Result
 	} else {
 		list.add(Error, Item{Reason: "sample_unavailable"})
 	}
-	a.checkFrame(v, m, d, frame)
+	a.FrameFile, a.FrameKey, a.Period = d.Frame.File, d.Frame.Key, months
+	a.checkFrame(v, m, d, frame, diagnosis)
 	for _, check := range a.Checks {
 		slices.SortStableFunc(check.Items, func(x, y Item) int {
 			return cmp.Or(cmp.Compare(x.Key, y.Key), cmp.Compare(x.Row, y.Row), cmp.Compare(x.Variable, y.Variable))
@@ -111,7 +127,7 @@ func equal(x, y string) bool {
 	b, err := strconv.ParseFloat(y, 64)
 	return e == nil && err == nil && !math.IsInf(a, 0) && !math.IsInf(b, 0) && math.Abs(a-b) <= max(1e-12, 1e-9*max(math.Abs(a), math.Abs(b)))
 }
-func (a *Result) checkFrame(v *baseline.VerifiedRun, m *estmodel.Model, d declaration, c *Check) {
+func (a *Result) checkFrame(v *baseline.VerifiedRun, m *estmodel.Model, d declaration, c *Check, diagnosis bool) {
 	file := d.Frame.File
 	t, e := read(v, "output", file)
 	if e != nil {
@@ -148,7 +164,9 @@ func (a *Result) checkFrame(v *baseline.VerifiedRun, m *estmodel.Model, d declar
 	for _, name := range slices.Sorted(maps.Keys(t.cols)) {
 		if _, ok := m.Declaration.Variables[name]; ok {
 			vars = append(vars, name)
-			if !allowed[name] {
+			if !allowed[name] && diagnosis {
+				a.Unused = append(a.Unused, name)
+			} else if !allowed[name] {
 				c.add(Mismatch, Item{File: file, Variable: name, Reason: "unexpected_variable"})
 			}
 		} else if !allowed[name] {

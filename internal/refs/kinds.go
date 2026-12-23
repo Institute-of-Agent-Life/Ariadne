@@ -1,6 +1,7 @@
 package refs
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -12,13 +13,14 @@ import (
 type Lock string
 
 const (
-	Library Lock = "library"
-	Models  Lock = "models"
-	Papers  Lock = "papers"
+	Library   Lock = "library"
+	Models    Lock = "models"
+	Protocols Lock = "protocols"
+	Papers    Lock = "papers"
 )
 
-// every lists the locks in the only order in which they may be taken.
-var every = []Lock{Library, Models, Papers}
+// levels are all locks in the only order in which they may be taken.
+var levels = []Lock{Library, Models, Protocols, Papers}
 
 type shape int
 
@@ -37,22 +39,45 @@ type place struct {
 	shape shape
 	sole  bool // one object a study, not named in the path
 	owned bool // the id is <paper>/<id>, and the group is inside the paper
+	seq   bool // others refer to its lines by their seq, so each has to carry it
 }
 
 // Every kind of the shared layout is listed here, whichever package writes it.
 var kinds = map[string]place{
 	"source":     {lock: Library, top: "library", group: "sources"},
-	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines},
+	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines, seq: true},
 	"passage":    {lock: Library, top: "library", group: "passages"},
 	"claim":      {lock: Library, top: "library", group: "claims"},
 	"alignment":  {lock: Library, top: "library", group: "alignments"},
 	"search":     {lock: Library, top: "library", group: "searches", shape: single},
 	"screening":  {lock: Library, top: "library", group: "searches", tail: "screening"},
-	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true},
+	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true, seq: true},
 	"start":      {lock: Library, top: "starts", sole: true},
 	"idea":       {lock: Library, top: "ideas"},
 	"direction":  {lock: Library, top: "directions"},
 	"suggestion": {lock: Library, top: "suggestions", shape: single},
+
+	// The rawdata package keeps captures, record versions and deletions itself:
+	// they are too many for an intent.
+	"import":      {lock: Library, top: "raw", group: "imports", shape: single},
+	"batch":       {lock: Library, top: "raw", group: "batches", shape: single},
+	"schema":      {lock: Library, top: "raw", group: "schemas"},
+	"row_meaning": {lock: Library, top: "raw", group: "row-meanings"},
+	"dataset":     {lock: Library, top: "datasets", shape: single},
+	"product":     {lock: Library, top: "products"},
+	"join":        {lock: Library, top: "joins"},
+	"window":      {lock: Library, top: "windows"},
+	"issue":       {lock: Library, top: "issues"},
+	"template":    {lock: Library, top: "templates"},
+
+	// What the coding package seals lies beside these, in files that no
+	// reference, result or event shows.
+	"definition":        {lock: Library, top: "coding", group: "definitions"},
+	"coding_set":        {lock: Library, top: "coding", group: "sets"},
+	"coding_log":        {lock: Library, top: "coding", group: "datasets", tail: "events.jsonl", shape: lines},
+	"coding_suggestion": {lock: Library, top: "coding", group: "suggestions", shape: single},
+	"identity":          {lock: Library, top: "coding", group: "identities"},
+	"identity_judgment": {lock: Library, top: "coding", group: "identity-judgments"},
 
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
@@ -61,6 +86,16 @@ var kinds = map[string]place{
 	"link":       {lock: Models, top: "models", tail: "links.jsonl", shape: lines},
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
+	"coverage":   {lock: Models, top: "coverage"},
+
+	"design":        {lock: Protocols, top: "designs"},
+	"material":      {lock: Protocols, top: "materials"},
+	"analysis":      {lock: Protocols, top: "analyses"},
+	"pilot":         {lock: Protocols, top: "pilots"},
+	"unit_domain":   {lock: Protocols, top: "unit-domains"},
+	"launch":        {lock: Protocols, top: "launch"},
+	"received":      {lock: Protocols, top: "exposures"},
+	"alignment_map": {lock: Protocols, top: "alignments"},
 
 	"paper":       {lock: Papers, top: "papers"},
 	"document":    {lock: Papers, top: "papers", group: "documents", owned: true},
@@ -74,7 +109,8 @@ var kinds = map[string]place{
 
 const decisionKind = "research_decision"
 
-// decisions share one directory. The lock of the target guards each of them.
+// decisions share one directory. The lock of its target guards each of them, so
+// all of them together need both locks.
 var decisions = place{top: "research-decisions", shape: single}
 
 func placeOf(kind string) (place, bool) {
@@ -117,10 +153,10 @@ func (p place) file(s Study, id string, version int) string {
 	return path.Join(p.dir(s, id), fmt.Sprintf("v%d.json", version))
 }
 
-// ordered puts the locks in their order.
+// ordered puts the locks in the order of levels.
 func ordered(list []Lock) ([]Lock, bool) {
 	out := []Lock{}
-	for _, l := range every {
+	for _, l := range levels {
 		if slices.Contains(list, l) {
 			out = append(out, l)
 		}
@@ -128,10 +164,26 @@ func ordered(list []Lock) ([]Lock, bool) {
 	return out, len(out) > 0 && !slices.ContainsFunc(list, func(l Lock) bool { return !slices.Contains(out, l) })
 }
 
+// numbered reports whether a line may stand at a place of its log. The number in
+// it is what others go by, so it has to be the number of the place.
+func (p place) numbered(line []byte, n int) bool {
+	var x map[string]json.RawMessage
+	if json.Unmarshal(line, &x) != nil {
+		return false
+	}
+	seq, ok := x["seq"]
+	return !ok && !p.seq || string(seq) == strconv.Itoa(n)
+}
+
 // Sole is the id of the one object of a kind such as "start".
 const Sole = "start"
 
-// lineRef names a line by its number. Lines are written in canonical form.
-func lineRef(s Study, kind string, seq int, sha string) Ref {
-	return Ref{Study: s, Kind: kind, ID: strconv.Itoa(seq), SHA256: sha}
+// ref names something stored. The journal counts the lines of a log as its
+// versions. Outside, a line of the only log of a kind is an object of its own,
+// whose id is that number.
+func (p place) ref(s Study, kind, id string, version int, sha string) Ref {
+	if p.shape == lines && p.sole {
+		id, version = strconv.Itoa(version), 0
+	}
+	return Ref{s, kind, id, version, sha}
 }

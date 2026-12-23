@@ -308,17 +308,16 @@ type bound struct {
 	Proposal   *refs.Receipt  `json:"proposal,omitempty"`
 }
 
-// proposal asks for the run of an option. The request of the proposal follows
-// from the request of the change, so a repeated one is the same proposal.
-func (s *Store) proposal(request, reason string, model refs.Object, x Rerun, o Option, theory lineage.Theory) (refs.Proposal, error) {
-	child := "rerun-" + fs.Digest([]string{request, o.ID})[:32]
-	input, err := encode(branch.Input{RequestID: child, Base: branch.Base{Run: x.Run.ID}, Scope: "model", Reason: reason,
+// proposal asks for the run of an option. The journal gives it the request id
+// that the dispatcher writes into the input.
+func (s *Store) proposal(reason string, model refs.Object, x Rerun, o Option, theory lineage.Theory) (refs.Proposal, error) {
+	input, err := encode(branch.Input{Base: branch.Base{Run: x.Run.ID}, Scope: "model", Reason: reason,
 		Changes: []branch.Change{{Lever: o.Lever.Lever, Old: o.Lever.Old, New: o.Lever.Value}},
 		Label:   "按模型重算：" + o.Lever.Value, Purpose: "检验模型 " + model.Ref.ID + " 的方程 " + o.Mapping.Equation, CreatedBy: "researcher"})
 	if err != nil {
 		return refs.Proposal{}, err
 	}
 	content, err := encode(bound{Model: model.Ref, Equation: o.Mapping.Equation, Mapping: o.Mapping, Lever: o.Lever, Projection: theory, BaseRun: x.Run})
-	return refs.Proposal{ChildRequestID: child, Input: input, Checks: refs.Checks{BaseRun: x.Run, LeversSHA256: x.LeversSHA256, ModelSHA256: x.ModelSHA256},
+	return refs.Proposal{Input: input, Checks: refs.Checks{BaseRun: x.Run, LeversSHA256: x.LeversSHA256, ModelSHA256: x.ModelSHA256},
 		Binding: refs.Binding{Model: model.Ref.ID, Content: content}}, err
 }

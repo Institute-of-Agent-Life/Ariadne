@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -47,6 +49,32 @@ func put(j *Journal, request, kind, id string, base int, content any) (Object, e
 		return Object{}, err
 	}
 	return r.Outputs[0], nil
+}
+
+// No kind has a version below zero, whichever file it would lead to.
+func TestNegativeVersions(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	for _, kind := range []string{"dataset", "coding_suggestion", "definition"} {
+		o, err := put(j, kind, kind, "x", 0, text{"一"})
+		must(t, err)
+		must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+			for _, version := range []int{0, -1, math.MinInt} {
+				ref := o.Ref
+				ref.Version += version
+				if ref.Version > 0 || version == 0 {
+					_, err := v.Resolve(ref)
+					must(t, err)
+					continue
+				}
+				_, err := v.Resolve(ref)
+				is(t, err, ErrNotFound)
+				_, err = v.Version(kind, "x", ref.Version)
+				is(t, err, ErrNotFound)
+			}
+			return nil
+		}))
+	}
 }
 
 func TestVersions(t *testing.T) {
@@ -112,6 +140,68 @@ func TestVersions(t *testing.T) {
 	// A study whose name differs only in case would share the folders.
 	is(t, j.Read(Study{"T01", true}, []Lock{Models}, func(*View) error { return nil }), ErrInvalid)
 	must(t, j.Read(Study{"t01", false}, []Lock{Models}, func(*View) error { return nil }))
+}
+
+func TestRawKinds(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	for i, kind := range []string{"import", "batch", "schema", "row_meaning", "dataset", "product", "join", "window", "issue", "template"} {
+		o, err := put(j, fmt.Sprint("r-", i), kind, "x", 0, text{kind})
+		must(t, err)
+		got, err := j.Resolve(o.Ref)
+		must(t, err)
+		if x, err := Read[text](got); err != nil || x.Text != kind {
+			t.Fatal(kind, x, err)
+		}
+		// The files of a batch or a dataset lie in a folder beside it.
+		must(t, j.Root.MkdirAll(kinds[kind].parent(study)+"/x", 0700))
+		must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+			ids, err := v.IDs(kind)
+			if len(ids) != 1 || ids[0] != "x" {
+				t.Fatal(kind, ids)
+			}
+			return err
+		}))
+		_, err = put(j, fmt.Sprint("again-", i), kind, "x", 0, text{"改"})
+		var stale *Stale
+		if !errors.As(err, &stale) || stale.Latest.Ref != o.Ref {
+			t.Fatal(kind, "was replaced", err)
+		}
+	}
+}
+
+func TestCodingKinds(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	for i, kind := range []string{"definition", "coding_set", "coding_suggestion", "identity", "identity_judgment"} {
+		o, err := put(j, fmt.Sprint("c-", i), kind, "x", 0, text{kind})
+		must(t, err)
+		if got, err := j.Resolve(o.Ref); err != nil || string(got.Content) != string(o.Content) {
+			t.Fatal(kind, got, err)
+		}
+		_, err = put(j, fmt.Sprint("c-again-", i), kind, "x", 0, text{"改"})
+		var stale *Stale
+		if !errors.As(err, &stale) || stale.Latest.Ref != o.Ref {
+			t.Fatal(kind, "was replaced", err)
+		}
+	}
+	// Every dataset has a log of its own.
+	for i, dataset := range []string{"a", "b", "a"} {
+		_, err := j.Write(Request{Study: study, ID: fmt.Sprint("l-", i), Op: "log", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+			_, err := tx.Append("coding_log", dataset, func(seq int) any { return map[string]any{"seq": seq, "dataset": dataset} })
+			return err
+		})
+		must(t, err)
+	}
+	must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+		a, err := v.Lines("coding_log", "a")
+		must(t, err)
+		b, err := v.Lines("coding_log", "b")
+		if len(a) != 2 || len(b) != 1 || string(a[1]) != `{"dataset":"a","seq":2}` {
+			t.Fatal(a, b)
+		}
+		return err
+	}))
 }
 
 func TestRequests(t *testing.T) {
@@ -299,6 +389,47 @@ func TestParse(t *testing.T) {
 	if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"decided_by", "items.proposed_by"}) {
 		t.Fatal(err)
 	}
+	for _, kind := range []string{"research_decision", "decision"} {
+		err = Parse([]byte(`{"text":"a","items":[{"kind":"claim"},{"kind":"`+kind+`","id":"d"}]}`), &out)
+		if !errors.As(err, &fields) || !reflect.DeepEqual(fields.Fields, []string{"items.kind"}) {
+			t.Fatal(kind, err)
+		}
+	}
+	// Who calls a package directly gets no further.
+	j := fresh(t)
+	for _, body := range []any{map[string]any{"sample": map[string]any{"by": "researcher"}}, []any{Ref{Kind: "decision", ID: "d"}}, json.RawMessage(`{"Decided_By":null}`)} {
+		_, err = j.Write(Request{Study: study, ID: "r", Op: "op", Body: body, By: Researcher(), Locks: []Lock{Library}}, func(*Tx) error { t.Error("ran"); return nil })
+		if !errors.As(err, &fields) || len(fields.Fields) != 1 {
+			t.Error(body, err)
+		}
+	}
+	// A judgment is made by the core or kept as a decision, whoever asks. The same
+	// member with an open answer, and the answer elsewhere, are as good as any.
+	for _, c := range []struct{ judged, open string }{
+		{`"pass":true`, `"passes":true`}, {`"sufficient":false`, `"enough":false`}, {`"set_at":"2026-10-01"`, `"at":"2026-10-01"`},
+		{`"set_seq":1`, `"seq":1`}, {`"seen":{"state":"complete"}`, `"show":{"state":"complete"}`}, {`"state":"pass"`, `"state":"untested"`},
+		{`"state":"fail"`, `"state":"kept"`}, {`"verdict":"sufficient"`, `"verdict":"unreviewed"`}, {`"verdict":"insufficient"`, `"note":"insufficient"`},
+		{`"discriminant":"pass"`, `"discriminant":{"test":"pass"}`}, {`"order_evidence":"sufficient"`, `"order_evidence":null`},
+	} {
+		name, _, _ := strings.Cut(c.judged[1:], `"`)
+		for body, want := range map[string][]string{`{"rule":[{` + c.judged + `}]}`: {"rule." + name}, `{"rule":[{` + c.open + `}]}`: nil} {
+			var out map[string]any
+			errs := []error{Parse([]byte(body), &out)}
+			ran := false
+			_, err := j.Write(Request{Study: study, ID: "judged", Op: "op", Body: json.RawMessage(body), By: Researcher(), Locks: []Lock{Library}}, func(*Tx) error { ran = true; return io.EOF })
+			if want == nil && err == io.EOF {
+				err = nil
+			}
+			for _, err := range append(errs, err) {
+				if fields = nil; errors.As(err, &fields) != (want != nil) || want == nil && err != nil || want != nil && !reflect.DeepEqual(fields.Fields, want) {
+					t.Error(body, err)
+				}
+			}
+			if ran != (want == nil) {
+				t.Error("ran:", ran, body)
+			}
+		}
+	}
 	for _, bad := range []string{`{"text":"a","by":"researcher"}`, `{"text":"a","note":1}`, `{"text":"a","text":"b"}`, `{"Text":"a"}`, `{}{}`} {
 		is(t, Parse([]byte(bad), &out), ErrInvalid)
 	}
@@ -399,5 +530,18 @@ func TestRequestWithoutOutputs(t *testing.T) {
 	must(t, err)
 	if known {
 		t.Fatal(known)
+	}
+}
+
+func TestCoverageKind(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	o, err := put(j, "r1", "coverage", "c", 0, text{"甲"})
+	must(t, err)
+	if got, err := j.Resolve(o.Ref); err != nil || got.Ref != o.Ref || kinds["coverage"].lock != Models {
+		t.Fatal(got, err)
+	}
+	if name := kinds["coverage"].file(study, "c", 1); name != "coverage/"+study.Dir()+"/c/v1.json" {
+		t.Fatal(name)
 	}
 }

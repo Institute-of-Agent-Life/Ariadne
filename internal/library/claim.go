@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"unicode/utf8"
 
@@ -91,7 +92,8 @@ type ClaimRequest struct {
 
 // AddClaim stores a draft, or a new version of a claim, which is a draft again.
 func (s *Store) AddClaim(study refs.Study, by refs.Actor, q ClaimRequest) (refs.Object, error) {
-	return s.put(study, by, q.Head, "claim", q, func(r *Reader) (any, error) { return r.Assemble(q.Statement, q.Statistics) })
+	// Its constructs are kept with the models.
+	return s.put(study, by, q.Head, "claim", q, func(r *Reader) (any, error) { return r.Assemble(q.Statement, q.Statistics) }, refs.Models)
 }
 
 func (x Statement) check() error {
@@ -119,13 +121,25 @@ func (x Statement) check() error {
 	return nil
 }
 
-// Assemble compares the numbers of a claim with the passages that it cites.
+// Assemble compares the numbers of a claim with the passages that it cites. A
+// claim that names a construct needs the lock of the models too.
 func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 	if err := x.check(); err != nil {
 		return Claim{}, err
 	}
 	if x.Constructs == nil {
 		x.Constructs = []RefOrText{}
+	}
+	for i, c := range x.Constructs {
+		if c.Ref == nil && blank(c.Text) || c.Ref != nil && c.Ref.Kind != "construct" {
+			return Claim{}, invalid(fmt.Sprintf("constructs[%d]", i))
+		}
+		if c.Ref == nil {
+			continue
+		}
+		if _, err := r.Resolve(*c.Ref); err != nil {
+			return Claim{}, err
+		}
 	}
 	if x.Passages == nil {
 		x.Passages = []Cited{}
@@ -172,7 +186,7 @@ func (r *Reader) number(n Statistic, p Passage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if around, ok := p.surroundings(text); !ok || !n.matches(around, p.Span[0]) {
+	if _, around, ok := text.place(p.Excerpt, source.File.Kind); !ok || !n.matches(around, p.Span[0]) {
 		return ValueMismatch, nil
 	}
 	return OK, nil
@@ -232,15 +246,10 @@ func (r *Reader) base(h Head) (refs.Object, Claim, error) {
 
 // Unadoptable lists what stands between a draft and its adoption.
 func (r *Reader) Unadoptable(c Claim) ([]string, error) {
-	var out []string
-	add := func(reason string) {
-		if !slices.Contains(out, reason) {
-			out = append(out, reason)
-		}
-	}
+	var out codes
 	for _, x := range c.Statistics {
 		if x.Check != OK {
-			add(ValueMismatch)
+			out.add(ValueMismatch)
 		}
 	}
 	for _, x := range c.Passages {
@@ -248,9 +257,7 @@ func (r *Reader) Unadoptable(c Claim) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if reason != "" {
-			add(reason)
-		}
+		out.add(reason)
 		p, err := r.Passage(x.Ref)
 		if err != nil {
 			return nil, err
@@ -260,7 +267,7 @@ func (r *Reader) Unadoptable(c Claim) ([]string, error) {
 			return nil, err
 		}
 		if state != Active {
-			add("source_" + state)
+			out.add("source_" + state)
 		}
 	}
 	return out, nil
@@ -302,25 +309,16 @@ type Verdict struct {
 // rules apply to every part that the use names, so a corrected number cannot
 // hide behind another passage that still holds.
 func (r *Reader) Admissible(ref refs.Ref, use string, parts Parts) (Verdict, error) {
-	v := Verdict{Reasons: []string{}}
-	add := func(reason string) {
-		if reason != "" && !slices.Contains(v.Reasons, reason) {
-			v.Reasons = append(v.Reasons, reason)
-		}
-	}
-	var err error
+	why, err := codes{}, refs.ErrKind
 	switch ref.Kind {
 	case "passage":
 		var reason string
 		reason, err = r.usable(ref)
-		add(reason)
+		why.add(reason)
 	case "claim":
-		err = r.admitClaim(ref, use, parts, add)
-	default:
-		return v, refs.ErrKind
+		err = r.admitClaim(ref, use, parts, why.add)
 	}
-	v.OK = err == nil && len(v.Reasons) == 0
-	return v, err
+	return Verdict{err == nil && len(why) == 0, why}, err
 }
 
 // usable gives the reason why a passage cannot be evidence, if there is one.
@@ -329,7 +327,7 @@ func (r *Reader) usable(ref refs.Ref) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if p.Check != OK {
+	if p.Check != OK || p.Place == nil {
 		return QuoteMismatch, nil
 	}
 	hit, err := r.affected(p)
@@ -360,13 +358,8 @@ func (r *Reader) admitClaim(ref refs.Ref, use string, parts Parts, add func(stri
 		if i < 0 || i >= len(c.Passages) {
 			return invalid("parts.passages")
 		}
-		reason, err := r.usable(c.Passages[i].Ref)
-		if err != nil {
+		if err = r.admitPassage(c, i, kept, add); err != nil {
 			return err
-		}
-		add(reason)
-		if !kept.passage(c.Passages[i].Ref) {
-			add("not_kept")
 		}
 		supported = supported || c.Passages[i].Role == "support"
 	}
@@ -374,7 +367,7 @@ func (r *Reader) admitClaim(ref refs.Ref, use string, parts Parts, add func(stri
 		if i < 0 || i >= len(c.Statistics) {
 			return invalid("parts.statistics")
 		}
-		if err = r.admitNumber(c.Statistics[i], kept, add); err != nil {
+		if err = r.admitNumber(c, i, kept, add); err != nil {
 			return err
 		}
 	}
@@ -386,7 +379,19 @@ func (r *Reader) admitClaim(ref refs.Ref, use string, parts Parts, add func(stri
 	return nil
 }
 
-func (r *Reader) admitNumber(x CheckedStatistic, kept keep, add func(string)) error {
+// admitPassage and admitNumber judge one part of a claim, given what the reviews
+// kept of it. Uses, reviews and corrections all go by them.
+func (r *Reader) admitPassage(c Claim, i int, kept keep, add func(string)) error {
+	reason, err := r.usable(c.Passages[i].Ref)
+	add(reason)
+	if !kept.passage(i) {
+		add("not_kept")
+	}
+	return err
+}
+
+func (r *Reader) admitNumber(c Claim, i int, kept keep, add func(string)) error {
+	x := c.Statistics[i]
 	if x.Check != OK {
 		add(ValueMismatch)
 	}
@@ -395,7 +400,7 @@ func (r *Reader) admitNumber(x CheckedStatistic, kept keep, add func(string)) er
 		return err
 	}
 	add(reason)
-	if !kept.number(x) {
+	if !kept.number(c, i) {
 		add("not_kept")
 	}
 	p, err := r.Passage(x.Passage)

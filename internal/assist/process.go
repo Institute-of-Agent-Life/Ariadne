@@ -3,6 +3,7 @@ package assist
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -45,15 +46,20 @@ func (b *buffer) text() []byte {
 type process struct {
 	cmd      *exec.Cmd
 	out, err buffer
-	began    time.Time
+	gate     *os.File
+	began    time.Time     // as the kernel has it, which with the id names the process
 	ended    time.Time     // set before exited is closed
 	exited   chan struct{} // closed when the leader ended, before it is reaped
 	abort    chan struct{} // closed when the core gives the assistant up
 	reaped   bool
 }
 
+// The shell becomes the assistant when it reads a line. If the core dies or
+// gives up before that, the pipe ends and the assistant never runs.
+const gated = `read -r go <&3 || exit 1; exec 3<&-; exec "$@"`
+
 func newProcess(argv []string, dir string, env []string, input string) *process {
-	p := &process{cmd: exec.Command(argv[0], argv[1:]...), out: buffer{limit: maxOutput}, err: buffer{limit: maxOutput}, exited: make(chan struct{}), abort: make(chan struct{})}
+	p := &process{cmd: exec.Command("/bin/sh", append([]string{"-c", gated, "sh"}, argv...)...), out: buffer{limit: maxOutput}, err: buffer{limit: maxOutput}, exited: make(chan struct{}), abort: make(chan struct{})}
 	p.cmd.Dir, p.cmd.Env = dir, env
 	p.cmd.Stdin = strings.NewReader(input)
 	p.cmd.Stdout, p.cmd.Stderr = &p.out, &p.err
@@ -63,59 +69,130 @@ func newProcess(argv []string, dir string, env []string, input string) *process 
 	return p
 }
 
+// start leaves the process at its gate, with its identity known.
+func (p *process) start() error {
+	in, out, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	p.gate, p.cmd.ExtraFiles = out, []*os.File{in}
+	if err = p.cmd.Start(); err != nil {
+		return errors.Join(err, out.Close())
+	}
+	if p.began, err = startOf(p.cmd.Process.Pid); err != nil {
+		out.Close()
+		p.cmd.Wait()
+		return err
+	}
+	go func() { p.leaderExit(); p.ended = time.Now(); close(p.exited) }()
+	return nil
+}
+
+// open lets the assistant run. A process that was stopped at the gate is gone,
+// and its end is on record like any other.
+func (p *process) open() { p.gate.WriteString("go\n") }
+
 func (p *process) name() string {
 	return fmt.Sprintf("local-%d-%d", p.cmd.Process.Pid, p.began.UnixNano())
 }
 
-// orphan ends an assistant whose core died, because nobody holds it to its time
-// or its cost any more. Only a leader with the recorded id and start is proven
-// to be ours. Without one nothing is touched.
-func orphan(j *jobs.Job) error {
-	var pid int
+// startOf asks the kernel when a process began, to the microsecond. Running
+// another program does not change it.
+func startOf(pid int) (time.Time, error) {
+	mib := [4]int32{1, 14, 1, int32(pid)} // kern.proc.pid
+	var info [1024]byte
+	n := uintptr(len(info))
+	_, _, errno := syscall.Syscall6(syscall.SYS___SYSCTL, uintptr(unsafe.Pointer(&mib[0])), 4, uintptr(unsafe.Pointer(&info[0])), uintptr(unsafe.Pointer(&n)), 0, 0)
+	if errno != 0 {
+		return time.Time{}, errno
+	}
+	if n < 12 {
+		return time.Time{}, syscall.ESRCH
+	}
+	sec, micro := binary.NativeEndian.Uint64(info[:]), binary.NativeEndian.Uint32(info[8:])
+	return time.Unix(int64(sec), int64(micro)*1000), nil
+}
+
+// abandoned finds what still runs of an assistant whose core died. Only a
+// leader with the recorded id and start is proven to be ours. If the leader is
+// gone but its group is not, that cannot be proven either way. Settling the job
+// by hand does not end a process.
+func abandoned(j *jobs.Job) (pid int, ours, unsure bool) {
 	var began int64
-	if n, _ := fmt.Sscanf(j.Accepted, "local-%d-%d", &pid, &began); j.Kind != "assist" || j.Exec != "unverified" || n != 2 || pid < 2 {
+	if n, _ := fmt.Sscanf(j.Accepted, "local-%d-%d", &pid, &began); j.Kind != "assist" || j.Exec != "unverified" && j.Resolution == nil || n != 2 || pid < 2 {
+		return 0, false, false
+	}
+	at, err := startOf(pid)
+	if err != nil {
+		return pid, false, syscall.Kill(-pid, 0) == nil
+	}
+	group, err := syscall.Getpgid(pid)
+	return pid, err == nil && group == pid && at.UnixNano() == began, false
+}
+
+// orphan ends such an assistant, because nobody holds it to its time or its
+// cost any more. What is not proven to be ours is not touched.
+func orphan(j *jobs.Job) error {
+	pid, ours, unsure := abandoned(j)
+	if unsure {
+		return jobs.ErrUnverified
+	}
+	if !ours {
 		return nil
 	}
-	ours := func() bool {
-		cmd := exec.Command("/bin/ps", "-o", "pgid=,lstart=", "-p", strconv.Itoa(pid))
-		cmd.Env = []string{"LC_ALL=C"}
-		out, err := cmd.Output()
-		words := strings.Fields(string(out))
-		if err != nil || len(words) != 6 || words[0] != strconv.Itoa(pid) {
-			return false
-		}
-		at, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(words[1:], " "), time.Local)
-		return err == nil && at.Sub(time.Unix(0, began)).Abs() <= 2*time.Second
-	}
+	// The kernel gives out the id of a group again only when the group is empty,
+	// so the second signal needs no second proof.
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		if !ours() {
-			return nil
-		}
 		if err := syscall.Kill(-pid, sig); err != nil {
 			return ignore(err, syscall.ESRCH)
 		}
 		syscall.Kill(-pid, syscall.SIGCONT)
-		for end := time.Now().Add(2 * time.Second); syscall.Kill(-pid, 0) == nil && time.Now().Before(end); {
-			time.Sleep(20 * time.Millisecond)
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if syscall.Kill(-pid, 0) != nil {
+				return nil
+			}
 		}
 	}
-	return nil
+	return jobs.ErrUnverified
 }
 
-// launch makes the last check and the fork one step under dispatch.lock. A
-// withdrawal is either seen here or finds a process to stop.
-func (x *work) launch(p *process) error {
+// Leftover says what an ended delegation left behind that Sweep could not
+// clear, or "" if nothing did. It looks each time and keeps no record.
+func Leftover(s *jobs.Store, j *jobs.Job) string {
+	if j.Kind != "assist" || !j.Terminal() {
+		return ""
+	}
+	if _, ours, unsure := abandoned(j); ours || unsure {
+		return "上次核心留下的助手進程可能還在運行，請確認後手動結束"
+	}
+	if _, e := s.Root.Lstat(folder(j.ID) + "/" + credentialFile); !errors.Is(e, os.ErrNotExist) {
+		return "副本裡可能還留有憑據，尚未清理完成"
+	}
+	return ""
+}
+
+// admit makes the last check, the record of the start and the opening of the
+// gate one step under dispatch.lock. A withdrawal is either seen here or finds
+// a process to stop, and without the record the assistant never ran.
+func (x *work) admit(p *process) error {
 	return x.Store.Locked(func() error {
 		if err := x.permitted(); err != nil {
 			return err
 		}
-		if err := p.cmd.Start(); err != nil {
-			return errors.Join(ErrSandbox, err)
+		if err := x.Store.AcceptLocked(x.job.ID, p.name()); err != nil {
+			return err
 		}
-		p.began = time.Now()
-		go func() { p.leaderExit(); p.ended = time.Now(); close(p.exited) }()
+		p.open()
 		return nil
 	})
+}
+
+// dismiss ends a process whose gate stays closed.
+func (p *process) dismiss() {
+	p.gate.Close()
+	p.stop(time.Second)
+	p.finish()
 }
 
 // leaderExit waits without reaping. The process id, and with it the group id,

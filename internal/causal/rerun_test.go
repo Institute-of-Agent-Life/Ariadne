@@ -29,6 +29,16 @@ type dispatcher struct {
 }
 
 func (d *dispatcher) ProposeIf(input json.RawMessage, request string, cond func() error) (refs.Receipt, error) {
+	// Like the real one, it takes the id of the request from its caller alone.
+	var x branch.Input
+	if err := fs.Decode(input, &x); err != nil || x.RequestID != "" {
+		return refs.Receipt{}, errors.Join(err, refs.ErrInvalid)
+	}
+	x.RequestID = request
+	input, err := encode(x)
+	if err != nil {
+		return refs.Receipt{}, err
+	}
 	r := refs.Receipt{ID: "p-" + request, ContentSHA256: fs.Hash(input)}
 	name := filepath.Join(d.dir, "proposal-"+request)
 	if _, err := os.Stat(name); err == nil {

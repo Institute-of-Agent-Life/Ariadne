@@ -48,7 +48,8 @@ type Output struct {
 	Content     json.RawMessage `json:"content"`
 }
 
-// Stored is an output with the place that it gets.
+// Stored is an output with the place that it gets. Version is the number of a
+// line in a log.
 type Stored struct {
 	Path    string          `json:"path"`
 	Kind    string          `json:"kind"`
@@ -59,7 +60,8 @@ type Stored struct {
 }
 
 func (s Stored) object(study Study) Object {
-	return Object{Ref{study, s.Kind, s.ID, s.Version, s.SHA256}, s.Content}
+	p, _ := placeOf(s.Kind)
+	return Object{p.ref(study, s.Kind, s.ID, s.Version, s.SHA256), s.Content}
 }
 
 // Ref names the output as it will be stored. Only outputs of the kinds that
@@ -153,7 +155,7 @@ func (j *Journal) save(it *intent) error {
 }
 
 func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
-	for _, top := range every {
+	for _, top := range levels {
 		names, err := list(j.Root, string(top))
 		if err != nil {
 			return nil, err
@@ -305,10 +307,40 @@ func (j *Journal) settled(it *intent) error {
 	return err
 }
 
+// claimed returns the change that the same request made before, or nothing while
+// its id is free. The digest covers the locks, so nobody takes over what a
+// writer with other locks began, who may still be at it.
+func (j *Journal) claimed(it *intent) (*intent, error) {
+	old, err := j.load(it.name())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case old.RequestSHA256 != it.RequestSHA256:
+		return nil, ErrConflict
+	case old.State == committed || old.State == published:
+		return old, nil
+	}
+	return nil, nil
+}
+
 // begin stores the intent. Two writers with different locks may use the same
-// request id at once, so a lock of its own decides which of them has it.
+// request id at once and both find it free, so a lock of its own decides which
+// of them has it.
 func (j *Journal) begin(it *intent) error {
-	dir := path.Join("intents", it.Study.Dir())
+	return j.alone(it.Study, func() error {
+		if _, err := j.claimed(it); err != nil {
+			return err
+		}
+		return j.save(it)
+	})
+}
+
+// alone holds the last lock that anybody takes. Nothing waits while it is held,
+// so it may be taken under any other lock, also under dispatch.lock.
+func (j *Journal) alone(s Study, fn func() error) error {
+	dir := path.Join("intents", s.Dir())
 	if err := mkdir(j.Root, dir); err != nil {
 		return err
 	}
@@ -317,27 +349,32 @@ func (j *Journal) begin(it *intent) error {
 		return err
 	}
 	defer l.Close()
-	if old, err := j.load(it.name()); err == nil && old.RequestSHA256 != it.RequestSHA256 {
-		return ErrConflict
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return j.save(it)
+	return fn()
 }
 
-// check reads the intent back and confirms that every place is still free.
+// check reads the intent back and confirms that every place is still free, and
+// that each line follows the one before it and carries that number. Once a change
+// is committed it has to succeed, or nobody could get past it.
 func (j *Journal) check(name string) error {
 	it, err := j.load(name)
 	if err != nil {
 		return err
 	}
+	planned := map[string]int{}
 	for _, s := range it.files() {
+		_, err := j.Root.Lstat(s.Path)
+		free := errors.Is(err, os.ErrNotExist) && planned[s.Path] == 0
 		if kinds[s.Kind].shape == lines {
-			continue // publishLine compares the number
+			old, _, err := readLines(j.Root, s.Path)
+			if err != nil {
+				return err
+			}
+			free = s.Version == len(old)+planned[s.Path]+1 && kinds[s.Kind].numbered(s.Content, s.Version)
 		}
-		if _, err := j.Root.Lstat(s.Path); !errors.Is(err, os.ErrNotExist) {
-			return errors.Join(err, ErrDamaged)
+		if !free {
+			return ErrDamaged
 		}
+		planned[s.Path]++
 	}
 	return nil
 }
@@ -363,28 +400,23 @@ func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
 
 // Write runs plan under the locks and publishes all it planned, or nothing. The
 // result of a request that was already carried out comes back without running
-// plan. Proposals follow after the locks are released.
+// plan. Proposals follow after the locks are released, which takes dispatch.lock:
+// those of this change, and those that an earlier one could not make.
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
-	if !fs.ID(r.ID) {
-		return Result{}, ErrInvalid
-	}
-	sha, err := r.digest()
+	it, err := r.intent()
 	if err != nil {
 		return Result{}, err
 	}
-	locks, _ := ordered(r.Locks)
-	it := &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
-		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}
-	err = j.hold(r.Study, locks, func() error {
-		if old, err := j.earlier(it.name(), sha); err != nil {
+	err = j.hold(r.Study, it.Locks, func() error {
+		if old, err := j.claimed(it); err != nil {
 			return err
 		} else if old != nil {
 			it = old
 			return nil
 		}
 		it.At = time.Now().UTC()
-		tx := &Tx{View{Study: r.Study, journal: j, locks: locks}, it}
-		if err = plan(tx); err != nil {
+		tx := &Tx{View{Study: r.Study, journal: j, locks: it.Locks}, it}
+		if err := plan(tx); err != nil {
 			return err
 		}
 		if len(it.files()) == 0 && !r.Empty {
@@ -395,47 +427,46 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if it.pending() && j.Proposer != nil {
-		// What fails now stays pending and is tried again later.
-		if err = j.Settle(r.Study); err == nil {
-			return j.Status(r.Study, r.ID)
+	if j.Proposer != nil {
+		_ = j.Settle(r.Study) // what fails now stays pending and is tried again later
+		if now, err := j.load(it.name()); err == nil {
+			it = now
 		}
 	}
 	return it.result(), nil
 }
 
-func (r Request) digest() (string, error) {
-	return Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By})
-}
-
-// earlier finds the same request if it was carried out. Another one with its id is
-// a conflict.
-func (j *Journal) earlier(name, sha string) (*intent, error) {
-	old, err := j.load(name)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil, nil
-	case err != nil:
-		return nil, err
-	case old.RequestSHA256 != sha:
-		return nil, ErrConflict
-	case old.State != committed && old.State != published:
-		return nil, nil
+// intent is the change that a request begins with.
+func (r Request) intent() (*intent, error) {
+	if !fs.ID(r.ID) {
+		return nil, ErrInvalid
 	}
-	return old, nil
+	body, err := json.Marshal(r.Body)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	// Whoever calls a package directly has not been through Parse.
+	if err = Reserved(body, nil); err != nil {
+		return nil, err
+	}
+	locks, _ := ordered(r.Locks)
+	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
+	return &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
+		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}, err
 }
 
 // Answered gives the result of a request that was already carried out. A caller
 // asks before it checks what can have changed since.
 func (j *Journal) Answered(r Request) (Result, bool, error) {
-	var old *intent
-	sha, err := r.digest()
-	if err == nil {
-		err = j.hold(r.Study, r.Locks, func() (err error) {
-			old, err = j.earlier(intentName(r.Study, r.ID), sha)
-			return err
-		})
+	it, err := r.intent()
+	if err != nil {
+		return Result{}, false, err
 	}
+	var old *intent
+	err = j.hold(r.Study, it.Locks, func() (err error) {
+		old, err = j.claimed(it)
+		return err
+	})
 	if err != nil || old == nil {
 		return Result{}, false, err
 	}
@@ -467,7 +498,7 @@ func (j *Journal) commit(it *intent) error {
 // proposals.
 func (j *Journal) Status(s Study, request string) (Result, error) {
 	var out Result
-	err := j.hold(s, every, func() error {
+	err := j.hold(s, levels, func() error {
 		it, err := j.load(intentName(s, request))
 		if errors.Is(err, os.ErrNotExist) || err == nil && it.State != published {
 			return ErrNotFound
@@ -511,7 +542,7 @@ func (j *Journal) Recover() error {
 		return err
 	}
 	for _, s := range all {
-		err = errors.Join(err, j.hold(s, every, func() error { return nil }), j.Settle(s))
+		err = errors.Join(err, j.hold(s, levels, func() error { return nil }), j.Settle(s))
 	}
 	return err
 }
@@ -540,7 +571,7 @@ func (j *Journal) Kept(s Study, name string) ([]byte, error) {
 
 // Resolve reads a reference from outside any lock.
 func (j *Journal) Resolve(r Ref) (Object, error) {
-	locks := every
+	locks := levels
 	if p, ok := placeOf(r.Kind); !ok {
 		return Object{}, ErrKind
 	} else if p.lock != "" {
