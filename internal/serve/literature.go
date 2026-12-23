@@ -409,7 +409,7 @@ func (c *visit) decisions() (any, error) {
 	}
 	var list []refs.Decided
 	// They are about objects under any of the locks.
-	e = c.bench.Journal.Read(study, []refs.Lock{refs.Library, refs.Models, refs.Protocols}, func(v *refs.View) (e error) {
+	e = c.bench.Journal.Read(study, refs.Everything(), func(v *refs.View) (e error) {
 		list, e = v.Decisions("", "")
 		return e
 	})
