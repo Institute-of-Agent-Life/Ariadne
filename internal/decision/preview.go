@@ -237,7 +237,7 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 	}
 	var reached []branch.Reached
 	if f != nil {
-		reached = f.Reaches()
+		reached = f.Reaches(p)
 	}
 	unit := func(kind, key string) string {
 		if kind == "record" {
@@ -268,6 +268,15 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 			if touches(kind, key) {
 				g.Computed = append(g.Computed, Affected{kind, key, detail})
 			}
+		}
+		if len(p.Replace) > 0 {
+			for _, x := range v.DataChanges {
+				if kind := tables[x.Level]; kind != "" {
+					computed(kind, x.Key, differs(x))
+				}
+			}
+			t.p.Groups = append(t.p.Groups, g)
+			return
 		}
 		for _, x := range v.Records {
 			computed("record", x.Key, x.Change)
@@ -310,6 +319,27 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 		}
 	}
 	return nil
+}
+
+// tables names the rows of the three tables that a run with other inputs compares.
+var tables = map[string]string{"membership": "record", "unit": "unit", "sample": "sample"}
+
+// differs tells how one row differs. Any column can, not only those that count.
+func differs(x branch.DataChange) string {
+	if x.Change != "changed" {
+		return x.Change
+	}
+	value := func(s *string) string {
+		if s == nil {
+			return "—"
+		}
+		return *s
+	}
+	var out []string
+	for _, f := range x.Fields {
+		out = append(out, f.Column+" "+value(f.Old)+" → "+value(f.New))
+	}
+	return strings.Join(out, "；")
 }
 
 // near reports whether an object that was left out belongs to one cause.

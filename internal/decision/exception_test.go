@@ -11,12 +11,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // An adoption that is cut off anywhere becomes one decision, with what had been
@@ -69,6 +73,122 @@ func TestInterruptedAdoption(t *testing.T) {
 	if len(all) != 4 {
 		t.Fatal(len(all), "adoptions on record")
 	}
+}
+
+type shelf map[string][]byte
+
+func shelved(x branch.Source) string { return string(encode(x)) }
+func (s shelf) Open(x branch.Source) ([]byte, string, refs.Study, error) {
+	b := s[shelved(x)]
+	return b, versionfs.Hash(b), refs.Study{ID: "t04", Synthetic: true}, nil
+}
+
+// A decision about a proposal with other inputs lists what its preview lists: the
+// same steps, and every row of the three tables that differs in any column.
+func TestReplacedInputs(t *testing.T) {
+	t.Parallel()
+	const panel, notices, pipeline = "data/panel.csv", "data/notices.csv", "scripts/pipeline.py"
+	examples := "../../examples/p06-app/"
+	tmp := t.TempDir()
+	f := &fixture{runs: tmp + "/runs", work: tmp + "/work"}
+	line, code, e := baseline.Run(examples+"A.manifest.json", f.runs)
+	if e != nil || code != 0 {
+		t.Fatal(line, e)
+	}
+	f.base = strings.Fields(line)[1]
+	must(t, os.Mkdir(f.work, 0700))
+	f.open(t)
+	t.Cleanup(func() { f.Close() })
+	source := shelf{}
+	f.Inputs = source
+	replaced := func(file, old, next string) branch.Replace {
+		t.Helper()
+		raw := read(t, examples+file)
+		if bytes.Count(raw, []byte(old)) != 1 {
+			t.Fatal("fixture mismatch", file)
+		}
+		data := bytes.Replace(raw, []byte(old), []byte(next), 1)
+		r := branch.Replace{Path: file, Role: "input", Old: versionfs.Hash(raw), SHA256: versionfs.Hash(data)}
+		if r.Source.Output = (&branch.Archived{Run: refs.Ref{Study: refs.Study{ID: "t04", Synthetic: true}, Kind: "run", ID: f.base, SHA256: strings.Repeat("a", 64)}, Path: "out/" + r.SHA256}); file == pipeline {
+			r.Role, r.Source = "script", branch.Source{Script: &branch.ScriptSource{Upload: r.SHA256}}
+		}
+		source[shelved(r.Source)] = data
+		return r
+	}
+	for name, tc := range map[string]struct {
+		r    branch.Replace
+		kind string // of something that has to be listed
+		key  string
+	}{
+		"panel":  {replaced(panel, "a01-2025-01,a01,2025-01,8.7229786", "a01-2025-01,a01,2025-01,"), "sample", "a01-2025-01"},
+		"unit":   {replaced(notices, "n0003,a01-2025-01,", "n0003,a01-2025-02,"), "record", "n0003"},
+		"script": {replaced(pipeline, "month=row[\"month\"], x=100*num/den", "month=row[\"month\"], x=50*num/den"), "unit", "a01-2025-01"},
+	} {
+		p, e := f.Propose(branch.Input{RequestID: "inputs-" + name, Base: branch.Base{Run: f.base}, Scope: "inputs", Reason: "合成提案理由", Label: "合成", Purpose: "核对", CreatedBy: "proposer", Replace: []branch.Replace{tc.r}})
+		must(t, e)
+		if p.Code != nil {
+			f.granted(t, p)
+		}
+		v, e := f.Preview(p.ID)
+		must(t, e)
+		r := f.deferral(p)
+		r.Study = record.Study{ID: "t04", Synthetic: true}
+		groups := f.examine(t, r).Groups
+		if len(groups) == 0 {
+			t.Fatal(name, "no groups")
+		}
+		for _, g := range groups {
+			var steps, want, rows, differ []string
+			for _, a := range append(slices.Clone(g.Required), g.Candidates...) {
+				steps = append(steps, a.ID+" "+a.Detail)
+			}
+			for _, d := range v.Downstream {
+				want = append(want, d.ID+" "+d.Status)
+			}
+			for _, a := range g.Computed {
+				if a.Detail == "" {
+					t.Error(name, "nothing is said about", a.ID)
+				}
+				rows = append(rows, a.Kind+" "+a.ID)
+			}
+			for _, c := range v.DataChanges {
+				if kind := map[string]string{"membership": "record", "unit": "unit", "sample": "sample"}[c.Level]; kind != "" {
+					differ = append(differ, kind+" "+c.Key)
+				}
+			}
+			for _, list := range [][]string{steps, want, rows, differ} {
+				slices.Sort(list)
+			}
+			if !g.Previewed || g.Untraceable || !slices.Equal(steps, want) || !slices.Equal(rows, differ) {
+				t.Errorf("%s: %+v\n%v\n%v\n%v\n%v", name, g.Cause, steps, want, rows, differ)
+			}
+			if tc.kind != "" && !slices.Contains(rows, tc.kind+" "+tc.key) {
+				t.Error(name, tc.key, "is not listed", rows)
+			}
+			if name == "panel" && slices.ContainsFunc(steps, func(s string) bool { return strings.HasPrefix(s, "f-agg ") }) {
+				t.Error("the panel does not reach the shares", steps)
+			}
+		}
+	}
+}
+
+// granted lets the researcher preview a proposal with other scripts.
+func (f *fixture) granted(t *testing.T, p *branch.Proposal) {
+	t.Helper()
+	v, e := baseline.OpenVerified(f.runs + "/" + f.base)
+	must(t, e)
+	defer v.Close()
+	o, scripts := policy.Object{Study: "t04", BaseRunSHA256: v.RunSHA256(), Scopes: []string{p.Scope}}, map[string]string{}
+	for _, x := range v.Record.Files {
+		if x.Role == "script" {
+			scripts[x.Path] = x.SHA256
+		}
+	}
+	raw, e := branch.ReadChange(f.Workspace(), p.Code.ID)
+	must(t, e)
+	o, e = policy.ChangedObject(o, scripts, raw)
+	must(t, e)
+	must(t, policy.Publish(f.Jobs(), policy.Policy{Study: "t04", Grants: []policy.Grant{{ID: "view", Fingerprint: policy.Local(), Action: "preview", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 }
 
 // The same content with the same id through the other of the two entries that take
