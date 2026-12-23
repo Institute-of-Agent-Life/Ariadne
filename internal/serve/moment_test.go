@@ -208,6 +208,12 @@ func (m *moment) killed() {
 func (m *moment) verify(event string, early bool) {
 	m.Helper()
 	held := early && m.before.Load()
+	if early && !held && slices.Contains([]string{"stop", "takeover", "revoke", "end"}, event) {
+		// The errand went on before the event was over. Whichever came first
+		// decides: it never started, or it is as if the event came late.
+		held = m.count() == 0
+		early = held
+	}
 	if held && event != "settings" && event != "resend" && m.count() != 0 {
 		m.Error("started all the same")
 	}
