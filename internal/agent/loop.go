@@ -84,6 +84,9 @@ func (r *Runner) next(spec Spec, t jobs.Task, hist []turnState) (message, []stri
 			return m, nil, e
 		}
 	}
+	if e := r.offer(&m, spec, t); e != nil {
+		return m, nil, e
+	}
 	if e := r.turns(&m, spec, t, hist); e != nil {
 		return m, nil, e
 	}
@@ -331,6 +334,11 @@ func (r *Runner) move(ctx context.Context, spec Spec, t jobs.Task, hist []turnSt
 	if e != nil {
 		return State{}, e
 	}
+	if spec.Discussion && len(hist) == 0 {
+		if list, e := r.inputs(t.ID); e != nil || len(list) == 0 {
+			return State{State: "idle", Detail: "第一条发言还没有送出"}, e
+		}
+	}
 	m, inputs, e := r.next(spec, t, hist)
 	if e != nil {
 		return r.refusedState(t, e)
@@ -367,6 +375,9 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	}
 	if st, held := r.refusedHold(e); held {
 		return st, nil
+	}
+	if errors.Is(e, ErrMaterial) {
+		return State{State: "blocked", Detail: e.Error() + "。没有送出，请核对差异并更新材料"}, nil
 	}
 	if errors.Is(e, errHalted) {
 		return State{State: "halted", Detail: errHalted.Error()}, nil

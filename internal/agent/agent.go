@@ -92,6 +92,8 @@ type Spec struct {
 	Copy       *Copy          `json:"visible_copy,omitempty"`
 	Sample     string         `json:"sample_sha256,omitempty"`
 	Proposal   string         `json:"proposal,omitempty"`
+	// Discussion marks a task that starts from materials instead of a goal.
+	Discussion bool `json:"discussion,omitempty"`
 }
 
 type Copy struct {
@@ -573,7 +575,7 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 	}
 	if spec.Kind == "capability" {
 		_, e = r.input(t, "sample", q.Sample, "")
-	} else {
+	} else if !spec.Discussion {
 		_, e = r.input(t, "goal", t.Goal, "")
 	}
 	return e
@@ -608,7 +610,7 @@ func (r *Runner) AddInput(task, request, text string) (Input, error) {
 	if e = errors.Join(withoutSecret(spec.Settings, request, text), r.check(spec, t, text)); e != nil {
 		return Input{}, e
 	}
-	return r.input(t, "add "+request, text, "")
+	return r.input(t, said(request), text, "")
 }
 func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, error) {
 	x := Input{RequestID: request, SHA256: hash([]byte(text))}

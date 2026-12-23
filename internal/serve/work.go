@@ -344,7 +344,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = slices.Concat(sceneRoutes, decisionRoutes, []route{
+var routes = slices.Concat(sceneRoutes, decisionRoutes, discussionRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},
@@ -599,6 +599,11 @@ func (c *visit) dir(name string) ([]string, error) {
 func (c *visit) addInput(request string, in struct {
 	Text string `json:"text"`
 }) (any, error) {
+	if _, e := c.remarks(c.id); e == nil {
+		return nil, tell(409, "discussion", "这是一段讨论，请从讨论里发言", nil)
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
 	x, e := c.AddInput(c.id, request, in.Text)
 	if e == nil {
 		e = c.goOn(request)

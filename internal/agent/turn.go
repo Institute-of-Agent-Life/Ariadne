@@ -46,12 +46,25 @@ type bound struct {
 	Inputs  []string `json:"inputs"`
 	// Reads are the readings whose numbers the request carries.
 	Reads []reading `json:"reads,omitempty"`
+	// Shown is what a discussion let this turn see of its materials.
+	Shown *Shown `json:"shown,omitempty"`
 }
 
 func (t turnState) inputs() []string {
 	var b bound
 	json.Unmarshal(t.job.Args, &b)
 	return b.Inputs
+}
+
+// Sent reports a turn whose request left this machine, or may have.
+func (v TurnView) Sent() bool {
+	return v.Exec == "started" || v.Exec == "unverified" || v.Exec == "exited" && v.Outcome != "blocked" && v.Outcome != "stopped" && v.Outcome != "abandoned"
+}
+
+func (t turnState) shown() *Shown {
+	var b bound
+	json.Unmarshal(t.job.Args, &b)
+	return b.Shown
 }
 
 // answered reports a turn whose saved reply belongs to the conversation.
@@ -109,6 +122,7 @@ type message struct {
 	lines []string
 	refs  []egress.Reference
 	reads []reading
+	shown *Shown
 }
 
 // reading is what a grant to read has to cover.
@@ -151,7 +165,12 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 		for _, id := range x.inputs() {
 			m.part(egress.Reference{Kind: "input", ID: id, TaskID: t.ID}, "研究者说明。")
 		}
-		m.part(egress.Reference{Kind: "reply", ID: x.job.ID}, "你第 %d 回合的回复。", x.n)
+		withheld := m.withheld(x)
+		if withheld {
+			m.line("你第 %d 回合的回复已省略（外发级别）。", x.n)
+		} else {
+			m.part(egress.Reference{Kind: "reply", ID: x.job.ID}, "你第 %d 回合的回复。", x.n)
+		}
 		if len(x.turn.Redacted) > 0 {
 			m.line("该回复中的受限片段已隐去，不得再次引用。")
 		}
@@ -180,7 +199,9 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 					m.status(child.ID, "%s", map[string]string{"preview": "该方案 preview 的执行状态。", "run": "该请求的正式 run 的执行状态。用请求试跑的 job_id 引用。"}[kind])
 				}
 			}
-			if res.Published != "" && res.Outcome == "succeeded" {
+			if res.Published != "" && res.Outcome == "succeeded" && withheld {
+				m.line("这个工具读到的统计已省略（外发级别）。")
+			} else if res.Published != "" && res.Outcome == "succeeded" {
 				seen := reading{c.job.Tool, res.Report.Run}
 				if _, known := may[seen]; !known {
 					if may[seen], e = r.readable(spec, t, seen); e != nil {
@@ -209,9 +230,11 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 // envelope is the saved request of a turn. The content itself stays in the
 // egress copy, and the binding holds the digest of the complete body.
 type envelope struct {
-	Schema    string        `json:"schema"`
-	ContextID string        `json:"context_id"`
-	Request   model.Request `json:"request"`
+	Schema    string `json:"schema"`
+	ContextID string `json:"context_id"`
+	// CopyID is a complete copy that goes along as a message of its own.
+	CopyID  string        `json:"copy_id,omitempty"`
+	Request model.Request `json:"request"`
 }
 
 func envelopeFile(task, id string) string { return "tasks/" + task + "/requests/" + id + ".json" }
@@ -222,11 +245,16 @@ func (r *Runner) body(spec Spec, p model.Provider, id string) (model.Request, []
 	if e := load(r.s, envelopeFile(spec.TaskID, id), &x); e != nil {
 		return x.Request, nil, e
 	}
-	content, e := r.s.Root.ReadFile("egress/" + id + "/content.json")
-	if e != nil {
-		return x.Request, nil, e
+	for _, id := range []string{id, x.CopyID} {
+		if id == "" {
+			continue
+		}
+		content, e := r.s.Root.ReadFile("egress/" + id + "/content.json")
+		if e != nil {
+			return x.Request, nil, e
+		}
+		x.Request.Messages = append(x.Request.Messages, string(content))
 	}
-	x.Request.Messages = append(x.Request.Messages, string(content))
 	raw, e := p.Body(x.Request)
 	return x.Request, raw, e
 }
@@ -259,7 +287,17 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 		return b, e
 	}
 	b.ContextSHA256 = record.SHA256
-	x := envelope{"ariadne.model-request/v1", b.ContextID, model.Request{System: system, Tools: tools, Turn: turn, Messages: []string{strings.Join(m.lines, "\n")}}}
+	if m.shown != nil && m.shown.Level == "full" {
+		copied, e := r.whole(c, t, a, secret)
+		if e != nil {
+			return b, e
+		}
+		m.shown.Copy, m.shown.CopySHA256 = copied.ID, copied.SHA256
+	}
+	x := envelope{Schema: "ariadne.model-request/v1", ContextID: b.ContextID, Request: model.Request{System: system, Tools: tools, Turn: turn, Messages: []string{strings.Join(m.lines, "\n")}}}
+	if m.shown != nil {
+		x.CopyID = m.shown.Copy
+	}
 	if e = r.s.Locked(func() error { return r.s.SaveLocked(envelopeFile(t.ID, b.ContextID), x) }); e != nil {
 		return b, e
 	}
@@ -270,9 +308,15 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 	// Stage has checked the content itself. The complete body is checked again,
 	// except around a copy: escaped into one line, its columns and numbers look
 	// like a row of the records.
-	checked := body
+	checked, copies := body, 0
+	if x.CopyID != "" {
+		copies++
+	}
 	if slices.ContainsFunc(m.refs, func(x egress.Reference) bool { return x.Kind == "copy" }) {
-		q.Messages = q.Messages[:len(q.Messages)-1]
+		copies++
+	}
+	if copies > 0 {
+		q.Messages = q.Messages[:len(q.Messages)-copies]
 		if checked, e = p.Body(q); e != nil {
 			return b, e
 		}
@@ -283,7 +327,7 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 	if inputs == nil {
 		inputs = []string{}
 	}
-	b.Args, e = json.Marshal(bound{hash(body), inputs, m.reads})
+	b.Args, e = json.Marshal(bound{hash(body), inputs, m.reads, m.shown})
 	return b, e
 }
 
@@ -366,6 +410,15 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		}
 		if sent.Study != t.Study || sent.Channel != t.Channel || sent.Recipient != now.Executor {
 			return egress.ErrRestricted
+		}
+		if x := b.Shown; x != nil && x.Copy != "" {
+			whole, e := c.Standing(r.s, x.Copy, x.CopySHA256)
+			if e != nil {
+				return e
+			}
+			if whole.Study != t.Study || whole.Channel != t.Channel || whole.Recipient != now.Executor {
+				return egress.ErrRestricted
+			}
 		}
 		for _, x := range b.Reads {
 			if ok, e := r.readableLocked(spec, t, x); e != nil || !ok {
@@ -711,6 +764,7 @@ type TurnView struct {
 	Redacted  []jobs.Redaction `json:"redacted,omitempty"`
 	Inputs    []string         `json:"inputs"`
 	Calls     []CallView       `json:"calls"`
+	Shown     *Shown           `json:"shown,omitempty"`
 }
 type CallView struct {
 	Result
@@ -735,7 +789,7 @@ func (r *Runner) Turns(task string) ([]TurnView, error) {
 	out := []TurnView{}
 	for _, x := range hist {
 		j := x.job
-		v := TurnView{N: x.n, JobID: j.ID, RequestID: j.RequestID, Exec: j.Exec, Outcome: j.Outcome, Waiting: j.Waiting, CostState: j.CostState, Cost: j.Cost, Egress: j.ContextID, SHA256: j.ContextSHA256, Inputs: x.inputs(), Calls: []CallView{}}
+		v := TurnView{N: x.n, JobID: j.ID, RequestID: j.RequestID, Exec: j.Exec, Outcome: j.Outcome, Waiting: j.Waiting, CostState: j.CostState, Cost: j.Cost, Egress: j.ContextID, SHA256: j.ContextSHA256, Inputs: x.inputs(), Calls: []CallView{}, Shown: x.shown()}
 		if x.turn != nil {
 			v.Usage, v.Reply, v.Redacted = x.turn.Usage, j.Receipt.ReplySHA256, x.turn.Redacted
 			v.Text = x.turn.Response.Text

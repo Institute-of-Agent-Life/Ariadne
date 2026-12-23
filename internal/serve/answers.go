@@ -56,6 +56,8 @@ func explain(e error) *told {
 		return &told{e, 409, "held", "研究者已暂缓或否决这个方向。要继续，请先撤回那个决定，再用新的请求编号重新提出", nil}
 	case errors.Is(e, agent.ErrExecutor):
 		return &told{e, 409, "executor_changed", agent.ErrExecutor.Error(), nil}
+	case errors.Is(e, agent.ErrMaterial):
+		return &told{e, 409, "material_changed", e.Error() + "。没有送出，请核对差异，更新材料后再发送", nil}
 	case errors.Is(e, session.ErrInvalid):
 		text, more := "请求内容无效", map[string]any(nil)
 		if _, field, _ := strings.Cut(e.Error(), ": "); fieldName.MatchString(field) {
