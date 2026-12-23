@@ -91,7 +91,7 @@ func (v *View) Version(kind, id string, version int) (Object, error) {
 			return s.object(v.Study), nil
 		}
 	}
-	if (p.shape == versioned) != (version > 0) {
+	if version < 0 || (p.shape == versioned) != (version > 0) {
 		return Object{}, ErrNotFound
 	}
 	b, err := read(v.journal.Root, p.file(v.Study, id, version))

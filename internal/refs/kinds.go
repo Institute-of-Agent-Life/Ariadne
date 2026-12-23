@@ -67,6 +67,15 @@ var kinds = map[string]place{
 	"issue":       {lock: Library, top: "issues"},
 	"template":    {lock: Library, top: "templates"},
 
+	// What the coding package seals lies beside these, in files that no
+	// reference, result or event shows.
+	"definition":        {lock: Library, top: "coding", group: "definitions"},
+	"coding_set":        {lock: Library, top: "coding", group: "sets"},
+	"coding_log":        {lock: Library, top: "coding", group: "datasets", tail: "events.jsonl", shape: lines},
+	"coding_suggestion": {lock: Library, top: "coding", group: "suggestions", shape: single},
+	"identity":          {lock: Library, top: "coding", group: "identities"},
+	"identity_judgment": {lock: Library, top: "coding", group: "identity-judgments"},
+
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
 	"model":      {lock: Models, top: "models"},
