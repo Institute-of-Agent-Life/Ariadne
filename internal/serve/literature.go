@@ -368,9 +368,14 @@ func (c *visit) reviews() (any, error) {
 }
 
 func (c *visit) decisions() (any, error) {
+	study, e := c.study()
+	if e != nil {
+		return nil, e
+	}
 	var list []refs.Decided
-	e := c.look(func(r *library.Reader) (e error) {
-		list, e = r.Decisions("", "")
+	// They are about objects under any of the locks.
+	e = c.bench.Journal.Read(study, []refs.Lock{refs.Library, refs.Models, refs.Protocols}, func(v *refs.View) (e error) {
+		list, e = v.Decisions("", "")
 		return e
 	})
 	return map[string]any{"decisions": list}, e
