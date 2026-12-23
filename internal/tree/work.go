@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -51,42 +50,29 @@ func (x *reading) readJobs() Part {
 	return p
 }
 
-// studyOf finds the study of a job. A task gives only the id, which a real and a
-// synthetic study can share. Then the job counts for neither, and it is said so.
+// studyOf finds the study of a job. An old task gives only the id, which a real
+// and a synthetic study can share. Unless the proposal tells them apart, the job
+// counts for neither, and it is said so.
 func (x *reading) studyOf(j *jobs.Job) (refs.Study, error) {
+	t := x.work.tasks[j.TaskID]
+	said := refs.Study{ID: t.Study, Synthetic: t.Synthetic == jobs.Synthetic}
+	unsure := t.Identified()
 	keys := []Key{{Proposal, j.Proposal}}
 	if j.Receipt != nil {
 		keys = append(keys, Key{Run, j.Receipt.Run})
 	}
 	for _, k := range keys {
 		if s, ok := x.told[k]; ok {
+			if t.Study != "" && (s.ID != t.Study || unsure == nil && s != said) {
+				return refs.Study{}, errors.New("任务写明的研究与它的提案或运行所属的研究不同")
+			}
 			return s, nil
 		}
 	}
-	switch id := x.work.tasks[j.TaskID].Study; {
-	case id == "":
+	if t.Study == "" {
 		return refs.Study{}, errors.New("没有写明属于哪个研究")
-	case id != x.study.ID:
-		return refs.Study{ID: id}, nil
-	case x.twin():
-		return refs.Study{ID: id}, errors.New("没有写明属于真实研究还是同编号的合成研究")
 	}
-	return x.study, nil
-}
-
-// twin says whether the id of this study may also mean the other kind.
-func (x *reading) twin() bool {
-	other := refs.Study{ID: x.study.ID, Synthetic: !x.study.Synthetic}
-	for _, s := range x.told {
-		if s == other {
-			return true
-		}
-	}
-	if x.Library == nil {
-		return false
-	}
-	all, e := x.Library.Journal.Studies("start")
-	return e != nil || slices.Contains(all, other)
+	return said, unsure
 }
 
 func (x *reading) jobParts(p *Part) {
