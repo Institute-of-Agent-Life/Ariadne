@@ -14,6 +14,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -78,6 +79,25 @@ func setup(t testing.TB) *desk {
 	d.from = &Records{Dispatcher: d.Dispatcher, Runs: d.runs, Library: &papers.Store{Journal: &refs.Journal{Root: root}}}
 	d.Tree = &Tree{Root: root, Sources: []Source{d.from}}
 	return d
+}
+
+// archive runs the base of the example once more, after a change to its manifest.
+func (d *desk) archive(t *testing.T, edit func(manifest map[string]any)) string {
+	t.Helper()
+	src := t.TempDir()
+	must(t, os.CopyFS(src, os.DirFS("../../examples/p02-three-maps/t01")))
+	file := src + "/base.manifest.json"
+	raw, e := os.ReadFile(file)
+	must(t, e)
+	var m map[string]any
+	must(t, json.Unmarshal(raw, &m))
+	edit(m)
+	raw, e = json.Marshal(m)
+	must(t, e)
+	must(t, os.WriteFile(file, raw, 0600))
+	line, _, e := baseline.Run(file, d.runs)
+	must(t, e)
+	return strings.Fields(line)[1]
 }
 
 func (d *desk) id(what string) string { d.n++; return fmt.Sprintf("%s-%d", what, d.n) }
@@ -233,9 +253,128 @@ func TestRecords(t *testing.T) {
 	if v = d.see(t, t01); v.nodes[proposal(idle)].state != Open {
 		t.Error("a withdrawn rejection counts")
 	}
-	d.decide(t, record.Mainline, func(q *decision.Request) { q.Mainline = &record.Choice{Run: made.ID, Scope: "整支"} })
-	if v = d.see(t, t01); !v.nodes[made].Mainline || v.nodes[base].Mainline {
-		t.Error("mainline", v.nodes[made].Mainline)
+}
+
+func TestMainline(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	base := Key{Run, d.base}
+	p := d.propose(t, every)
+	_, e := d.Preview(p.ID)
+	must(t, e)
+	made := Key{Run, d.run(t, p)}
+	check := func(when string, main, other Key, state string) {
+		t.Helper()
+		before := hashes(t, filepath.Dir(d.work))
+		v := d.see(t, t01)
+		if !v.nodes[main].Mainline || v.nodes[main].state != state || v.nodes[other].Mainline || v.nodes[other].state != Open || len(v.Problems) != 0 {
+			t.Errorf("%s: %v %s, %v %s, %+v", when, v.nodes[main].Mainline, v.nodes[main].state, v.nodes[other].Mainline, v.nodes[other].state, v.Problems)
+		}
+		unchanged(t, filepath.Dir(d.work), before)
+	}
+	check("nothing chosen", base, made, Open)
+	first := d.decide(t, record.Mainline, func(q *decision.Request) { q.Mainline = &record.Choice{Run: made.ID, Scope: "整支"} })
+	check("chosen", made, base, Adopted)
+
+	// Neither the run nor its state can be told without the file.
+	name := d.work + "/" + record.MainlineFile(t01, 2)
+	raw, e := os.ReadFile(name)
+	must(t, e)
+	must(t, os.WriteFile(name, []byte("x"), 0600))
+	if v := d.see(t, t01); v.nodes[made].state != Unknown || v.nodes[made].Mainline || v.nodes[base].Mainline || len(v.Problems) == 0 {
+		t.Errorf("a damaged mainline: %s %+v", v.nodes[made].state, v.Problems)
+	}
+	must(t, os.WriteFile(name, raw, 0600))
+
+	// The log holds together, but nobody chose this version.
+	stray := d.work + "/" + record.MainlineFile(t01, 3)
+	var m decision.Mainline
+	must(t, json.Unmarshal(raw, &m))
+	m.Version = 3
+	again, e := json.Marshal(m)
+	must(t, e)
+	must(t, os.WriteFile(stray, again, 0600))
+	if v := d.see(t, t01); v.nodes[made].state != Unknown || v.nodes[made].Mainline || len(v.Problems) != 1 || v.Problems[0].Record != "mainline" {
+		t.Errorf("a mainline without a decision: %s %+v", v.nodes[made].state, v.Problems)
+	}
+	must(t, os.Remove(stray))
+
+	d.decide(t, record.Withdraw, func(q *decision.Request) {
+		q.Withdraw = &decision.Withdraw{TargetDecision: first.ID, FromPoint: new(1)}
+	})
+	check("the choice withdrawn", base, made, Open)
+}
+
+// In an opened handoff the sender's record says what applied without a choice.
+func TestReceivedMainline(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	newer := d.archive(t, func(map[string]any) {})
+	if v := d.see(t, t01); !v.nodes[Key{Run, newer}].Mainline {
+		t.Fatal("the newest baseline applies")
+	}
+	m, e := decision.Implicit(d.Dispatcher, t01)
+	must(t, e)
+	facts, e := d.Facts(d.base)
+	must(t, e)
+	m.Run, m.RunSHA256 = d.base, facts.RunSHA256
+	pack := map[string]any{"study": t01, "mainline": m}
+	raw, e := json.Marshal(pack)
+	must(t, e)
+	pack["preview_sha256"] = storage.Seal(raw)
+	raw, e = json.Marshal(pack)
+	must(t, e)
+	must(t, os.WriteFile(filepath.Dir(d.work)+"/bundle.json", raw, 0600))
+	must(t, os.WriteFile(d.work+"/relocation.json", []byte("{}"), 0600))
+	before := hashes(t, filepath.Dir(d.work))
+	if v := d.see(t, t01); !v.nodes[Key{Run, d.base}].Mainline || v.nodes[Key{Run, newer}].Mainline || v.nodes[Key{Run, d.base}].state != Open {
+		t.Errorf("%+v", v.Problems)
+	}
+	unchanged(t, filepath.Dir(d.work), before)
+}
+
+// A sweep is one question, however many proposals it made.
+func TestSweep(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	raw, e := os.ReadFile("../../examples/p02-three-maps/t01/reference/base/sample.csv")
+	must(t, e)
+	base := d.archive(t, func(m map[string]any) {
+		command := m["steps"].([]any)[0].(map[string]any)["pipeline"].([]any)
+		for _, unit := range strings.Fields(string(raw))[3:] {
+			command[0] = append(command[0].([]any), "--restore", unit)
+		}
+	})
+	s, e := d.CreateSweep(base, "restore", "unit")
+	must(t, e)
+	v := d.see(t, t01)
+	if len(s.Entries) < 2 || len(v.items) != 1 {
+		t.Fatalf("%d entries, %+v", len(s.Entries), v.items)
+	}
+	if x := v.items[0]; x.Obligation != RunAuthorization || x.Object.Kind != "sweep" || x.Object.ID != s.ID || !slices.Equal(x.Nodes, []Key{{Run, base}}) {
+		t.Errorf("%+v", x)
+	}
+	if n := v.nodes[Key{Proposal, s.Entries[0].Proposal}]; n == nil || !n.Generated || n.Standing != Previewed {
+		t.Errorf("%+v", n)
+	}
+	_, e = d.Authorize("authorizer", "", []branch.Item{{Sweep: s.ID}}, 1)
+	must(t, e)
+	if v = d.see(t, t01); len(v.items) != 0 || len(v.Problems) != 0 {
+		t.Errorf("%+v %+v", v.items, v.Problems)
+	}
+}
+
+func TestIneligible(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	k := Key{Run, d.archive(t, func(m map[string]any) {
+		m["extract"].(map[string]any)["estimate"].(map[string]any)["se_field"] = 9 // there is no such field
+	})}
+	v := d.see(t, t01)
+	sum, e := v.Summary(k)
+	must(t, e)
+	if sum.Evidence.State != Ineligible || v.nodes[k].Problem != "" || v.nodes[Key{Run, d.base}].Standing != Resulted {
+		t.Errorf("%+v %+v", sum.Evidence, v.Problems)
 	}
 }
 
@@ -261,6 +400,61 @@ func TestMergedRecords(t *testing.T) {
 	same(t, "edges", kinds, []string{CommonBase, MergeLeft, MergeRight})
 }
 
+func (d *desk) spoil(t *testing.T, name string) (mend func()) {
+	t.Helper()
+	raw, e := os.ReadFile(name)
+	must(t, e)
+	must(t, os.WriteFile(name, append([]byte("x"), raw...), 0600))
+	return func() { must(t, os.WriteFile(name, raw, 0600)) }
+}
+
+// One damaged decision does not take back an adoption that can be read.
+func TestDamagedDecisions(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p, other := d.restore(t), d.propose(t, users)
+	_, e := d.Preview(p.ID)
+	must(t, e)
+	made := d.run(t, p)
+	d.decide(t, record.AdoptException, func(q *decision.Request) { q.Exception = &record.Exception{Proposal: p.ID, Run: made} })
+	no := d.reject(t, other)
+	d.spoil(t, d.work+"/decisions/"+no.ID+".json")
+	v := d.see(t, t01)
+	for _, k := range []Key{proposal(p), {Run, made}, {Branch, p.ID}} {
+		if n := v.nodes[k]; n.state != Adopted || n.verdict.Reason != "合成理由" || v.unverified(n) == "" {
+			t.Errorf("%v %+v", k, n)
+		}
+	}
+	if v.nodes[proposal(other)].state != Unknown {
+		t.Error("open, although its decision cannot be read")
+	}
+}
+
+// Without the authorization nobody knows that there is one, so the question is
+// open again, and it is said why.
+func TestDamagedAuthorization(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p, other := d.propose(t, every), d.propose(t, users)
+	for _, q := range []*branch.Proposal{p, other} {
+		_, e := d.Preview(q.ID)
+		must(t, e)
+	}
+	id := d.authorize(t, p)
+	d.authorize(t, other)
+	if v := d.see(t, t01); len(v.items) != 0 {
+		t.Fatalf("%+v", v.items)
+	}
+	d.spoil(t, d.work+"/authorizations/"+id+"/authorization.json")
+	v := d.see(t, t01)
+	if len(v.items) != 1 || v.items[0].Object.ID != p.ID || len(v.Problems) != 1 || v.Problems[0].Record != "authorizations/"+id {
+		t.Errorf("%+v %+v", v.items, v.Problems)
+	}
+	if v.nodes[proposal(p)].state != Open || v.nodes[proposal(p)].Problem != "" {
+		t.Errorf("%+v", v.nodes[proposal(p)])
+	}
+}
+
 func TestDamagedRecords(t *testing.T) {
 	t.Parallel()
 	d := setup(t)
@@ -271,13 +465,7 @@ func TestDamagedRecords(t *testing.T) {
 	d.reject(t, bad)
 	quiet := d.propose(t, users) // no decision and no run names it
 	count := len(d.see(t, t01).nodes)
-	spoil := func(name string) func() {
-		t.Helper()
-		raw, e := os.ReadFile(name)
-		must(t, e)
-		must(t, os.WriteFile(name, append([]byte("x"), raw...), 0600))
-		return func() { must(t, os.WriteFile(name, raw, 0600)) }
-	}
+	spoil := func(name string) func() { t.Helper(); return d.spoil(t, name) }
 	told := func(v *View, record string) bool {
 		return slices.ContainsFunc(v.Problems, func(p Problem) bool { return p.Record == record && p.Reason != "" })
 	}
@@ -346,10 +534,18 @@ func TestDamagedRecords(t *testing.T) {
 }
 
 // ask writes the jobs of an assistant that wants to run a proposal.
-func (d *desk) ask(t *testing.T, study, task string, p *branch.Proposal) *jobs.Job {
+func (d *desk) ask(t *testing.T, kind jobs.StudyKind, task string, p *branch.Proposal) *jobs.Job {
 	t.Helper()
 	s := &jobs.Store{Root: d.Workspace()}
-	must(t, s.Task(jobs.Task{ID: task, Study: study, Branch: "base", Goal: "合成目标", Channel: "assistant-a", By: "me"}))
+	x := jobs.Task{ID: task, Study: t01.ID, Synthetic: kind, Branch: "base", Goal: "合成目标", Channel: "assistant-a", By: "me"}
+	if kind == jobs.Unsaid { // no task is made like this any more
+		raw, e := json.Marshal(x)
+		must(t, e)
+		must(t, s.Emit("task", task, "", x))
+		must(t, os.MkdirAll(d.work+"/tasks/"+task, 0700))
+		must(t, os.WriteFile(d.work+"/tasks/"+task+"/task.json", raw, 0600))
+	}
+	must(t, s.Task(x))
 	b := jobs.Binding{RequestID: task + "-turn", Kind: "model_turn", TaskID: task, StepKey: "turn", OriginStep: task + "-turn", Executor: strings.Repeat("1", 64), ContextID: "c", ContextSHA256: strings.Repeat("0", 64)}
 	parent, e := s.ExecuteExternal(b, func(j *jobs.Job) error {
 		must(t, s.Accept(j.ID, "synthetic"))
@@ -383,8 +579,8 @@ func TestAssistantAsks(t *testing.T) {
 		t.Fatalf("%+v", v.items)
 	}
 
-	call := d.ask(t, "t01", "task-1", p)
-	d.ask(t, "t01", "task-2", allowed)
+	call := d.ask(t, jobs.Synthetic, "task-1", p)
+	d.ask(t, jobs.Synthetic, "task-2", allowed)
 	v := d.see(t, t01)
 	waits := func(q *branch.Proposal) []string {
 		out := []string{}
@@ -411,25 +607,42 @@ func TestAssistantAsks(t *testing.T) {
 	}
 }
 
-// A task gives only the id of its study. Once that means two studies, its work
-// counts for neither, and both say so.
+// A real and a synthetic study have the same id. A task says which one it means.
+// An old one does not, and then its work counts for neither, and both say so.
 func TestTwins(t *testing.T) {
 	t.Parallel()
 	d := setup(t)
 	real := refs.Study{ID: "t01"}
 	_, e := d.from.Library.SaveStart(real, refs.Researcher(), papers.StartRequest{RequestID: "s", Kind: "question", Original: "真实的问题"})
 	must(t, e)
-	d.ask(t, "t01", "task-1", d.propose(t, every))
-	for _, s := range []refs.Study{real, t01} {
+	p := d.propose(t, every)
+	d.ask(t, jobs.Synthetic, "synthetic", p)
+	d.ask(t, jobs.Unsaid, "old", p)
+	wrong := d.ask(t, jobs.Real, "real", p) // which a real task cannot ask for
+	for s, own := range map[refs.Study]string{real: "real", t01: "synthetic"} {
 		v := d.see(t, s)
-		if slices.ContainsFunc(v.items, func(x Item) bool { return x.Obligation == BudgetConfirm }) {
-			t.Error("took the work of the other study", s)
+		budget := []string{}
+		for _, x := range v.items {
+			if x.Obligation == BudgetConfirm {
+				budget = append(budget, x.OriginStep)
+			}
+			if x.From.ID == "jobs/"+wrong.ID {
+				t.Errorf("%v took what contradicts itself: %+v", s, x)
+			}
 		}
-		if !slices.ContainsFunc(v.Problems, func(p Problem) bool { return p.Source == Jobs && strings.Contains(p.Reason, "合成研究") }) {
+		same(t, "work of "+own, budget, []string{own + "-budget"})
+		tells := func(what string) bool {
+			return slices.ContainsFunc(v.Problems, func(p Problem) bool { return p.Source == Jobs && strings.Contains(p.Reason, what) })
+		}
+		if !tells("任务 old 没有写明研究 t01") {
 			t.Errorf("%+v", v.Problems)
 		}
 	}
-	if v := d.see(t, real); len(v.nodes) != 1 {
+	// The old task is not lost where its proposal says which study it is.
+	if v := d.see(t, t01); !slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginStep == "old-step" }) {
+		t.Errorf("%+v", v.items)
+	}
+	if v := d.see(t, real); len(v.nodes) != 2 { // the start and the branch of the task
 		t.Errorf("%+v", v.nodes)
 	}
 }
@@ -484,6 +697,23 @@ func TestLibraryRecords(t *testing.T) {
 			t.Error("the original got out")
 		}
 	}
+
+	// So is an original that is damaged: who may not see it does not hear of it.
+	found, e := filepath.Glob(d.work + "/library/*/passages/q1/v1.json")
+	must(t, e)
+	mend := d.spoil(t, found[0])
+	for _, c := range []struct {
+		a    Access
+		told int
+	}{{nil, 0}, {asked{map[string]bool{"q1": true}, &calls}, 0}, {asked{nil, &calls}, 1}} {
+		d.Access = c.a
+		v = d.see(t, t01)
+		raw, _ := json.Marshal([]any{v.Graph(), v.Pending()})
+		if len(v.Problems) != c.told || strings.Contains(string(raw), "q1") != (c.told > 0) {
+			t.Errorf("%+v", v.Problems)
+		}
+	}
+	mend()
 
 	name := d.work + "/directions/" + t01.Dir() + "/d1/v1.json"
 	raw, e := os.ReadFile(name)
