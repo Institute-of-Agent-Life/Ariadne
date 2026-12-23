@@ -223,10 +223,17 @@ func (a *api) create(w http.ResponseWriter, data []byte) {
 	reply(w, status, saved)
 }
 
+// belongs reports whether the selection was made in this run, which has to be
+// an eligible one.
+func (s *selection) belongs(run *lineage.Run) bool {
+	d := run.Declaration
+	return s.Context.Run == run.ID && s.Context.Study == d.Study.ID && s.Context.Branch == d.Branch.ID && s.Synthetic == d.Synthetic
+}
+
 // Refresh only this response. Saved excerpts and metadata are never rewritten.
 func (a *api) refresh(s *selection) error {
 	run, err := a.openRun(s.Context.Run)
-	if err != nil || !run.Eligibility.OK() || s.Context.Study != run.Declaration.Study.ID || s.Context.Branch != run.Declaration.Branch.ID || s.Synthetic != run.Declaration.Synthetic {
+	if err != nil || !run.Eligibility.OK() || !s.belongs(run) {
 		s.Status = "run_unverifiable"
 		if errors.Is(err, lineage.ErrNotFound) {
 			s.Status = "run_missing"

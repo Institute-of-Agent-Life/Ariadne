@@ -157,6 +157,11 @@ func decided(ev Event) (string, error) {
 		if e = json.Unmarshal(ev.Data, &d); e == nil && d.TaskID == ev.TaskID && safe.MatchString(d.ID) && d.Version > 0 {
 			name = draftFile(d.ID, d.Version)
 		}
+	case stopDecided:
+		var x Stop
+		if e = json.Unmarshal(ev.Data, &x); e == nil && x.TaskID == ev.TaskID && safe.MatchString(x.TaskID) && safe.MatchString(x.JobID) {
+			name = stopFile(x.TaskID, x.JobID)
+		}
 	default:
 		return "", nil
 	}

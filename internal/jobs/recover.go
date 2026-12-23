@@ -220,6 +220,9 @@ func (s *Store) recoverLocked(report bool) error {
 		return e
 	}
 	for _, j := range list {
+		if e = s.finishStop(j); e != nil {
+			return e
+		}
 		if e = s.recoverOne(j); e != nil {
 			return e
 		}

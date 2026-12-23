@@ -19,6 +19,9 @@ type Task struct {
 	Channel       string `json:"channel"`
 	By            string `json:"by"`
 	ContinuesFrom string `json:"continues_from,omitempty"`
+	// Request names the only job of a task that has one, from the first moment.
+	// So the job can be stopped before anything else about it is on record.
+	Request string `json:"request_id,omitempty"`
 }
 
 type Wait string
@@ -155,6 +158,9 @@ type Store struct {
 	Query           func(*Job) (string, *Receipt, error)
 	// Provider names a remote request as the other side knows it.
 	Provider func(*Job) string
+	// Gated promises that external work of this store waits at a gate of its
+	// own, which opens only after AcceptLocked recorded the start.
+	Gated bool
 	// P03-specific reservation and evidence operations.
 	CheckConflict, CheckDebit                          func(*Job) error
 	Restore, Debit, Validate, Started, CheckVoid, Void func(*Job) error
@@ -380,13 +386,17 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 			return ErrConflict
 		}
 		j, nonce, err = s.Begin(b, t, "", 0, nil)
-		if err != nil || nonce == "" || run == nil {
+		if err != nil || nonce == "" {
 			return err
 		}
-		if lease, err = s.lock(j.dir()+"run.lock", true); err != nil {
-			return err
+		if run == nil {
+			if j.script() {
+				return nil
+			}
+			return s.write(j.handoffFile(), delivered, false) // the caller has it now
 		}
-		return s.write(j.handoffFile(), held, false)
+		lease, err = s.lock(j.dir()+"run.lock", true)
+		return err
 	})
 	if lease == nil {
 		return j, err
@@ -451,6 +461,11 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		return old, "", nil
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, "", e
+	}
+	if said, e := s.Stops(t.ID, id); e != nil {
+		return nil, "", e
+	} else if len(said) > 0 {
+		return nil, "", ErrStopped
 	}
 	if b.ReuseFrom != "" && (s.CheckProbe == nil || !s.CheckProbe(b)) {
 		return nil, "", ErrUnverified
@@ -603,6 +618,12 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	if e := s.save(j, "reserved"); e != nil {
 		return nil, "", e
 	}
+	if !j.script() {
+		// Before the job can be found on its way to a start.
+		if e := s.write(j.handoffFile(), held, false); e != nil {
+			return nil, "", e
+		}
+	}
 	j.Exec = "intent"
 	return j, g.Nonce, s.save(j, "intent")
 }
@@ -675,9 +696,6 @@ func (s *Store) continueWaiting(id string, waiting Wait, event string, check, ru
 			return nil, err
 		}
 		defer lease.Close()
-		if err = s.write(j.handoffFile(), held, false); err != nil {
-			return nil, err
-		}
 		l.Close()
 		if j, err = s.handoff(id); err != nil {
 			return nil, err
@@ -712,8 +730,8 @@ func (s *Store) Accept(id, provider string) error {
 // or ErrConflict that the work can be given up.
 func (s *Store) Enter(id, name string) error {
 	return s.change(id, func(j *Job) error {
-		if j.StopRequested {
-			return ErrConflict
+		if e := s.StoppedLocked(j); e != nil {
+			return errors.Join(ErrConflict, e)
 		}
 		if e := s.TakenLocked(j); errors.Is(e, ErrTaken) {
 			return errors.Join(e, s.stopLocked(j, causeOf(e)))

@@ -89,3 +89,30 @@ func TestFirstCause(t *testing.T) {
 		}
 	}
 }
+
+// Whoever meets a stopped job learns whether a deferral stopped it or the
+// researcher did, who may ask before there is anything to stop.
+func TestCauseOfAStop(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "task", Study: "study"})
+	s.started(t, "by-hand")
+	must(t, s.Stop("enough", "task", ID("by-hand")))
+	s.started(t, "undone")
+	must(t, s.Locked(func() error { return s.decideStop("early", "task", ID("undone")) })) // and the core died
+	s.started(t, "held")
+	id := s.hold(t, "first", "task", "task")
+	must(t, s.Locked(s.StopHeldLocked))
+	for request, cause := range map[string]string{"by-hand": CauseStopped, "undone": CauseStopped, "held": CauseHeld} {
+		must(t, s.change(ID(request), func(j *Job) error {
+			e := s.StoppedLocked(j)
+			var held *Held
+			if !errors.Is(e, ErrStopped) || errors.As(e, &held) != (cause == CauseHeld) || held != nil && !slices.Equal(held.Decisions, []string{id}) {
+				t.Error(request, e)
+			}
+			if j, e = s.Get(j.ID); e != nil || j.Cause == nil || j.Cause.Kind != cause {
+				t.Error(request, j.Cause, e)
+			}
+			return nil
+		}))
+	}
+}
