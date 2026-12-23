@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,21 @@ func (b *bench) adopt(t *testing.T) *record.Decision {
 // choose makes a run the mainline.
 func (b *bench) choose(t *testing.T, run string, base int) *record.Decision {
 	t.Helper()
-	return b.decide(t, record.Mainline, func(r *decision.Request) { r.Mainline = &record.Choice{Run: run, Scope: "all", BaseVersion: base} })
+	return b.chooseFor(t, run, "all", base)
+}
+
+func (b *bench) chooseFor(t *testing.T, run, scope string, base int) *record.Decision {
+	t.Helper()
+	return b.decide(t, record.Mainline, func(r *decision.Request) { r.Mainline = &record.Choice{Run: run, Scope: scope, BaseVersion: base} })
+}
+
+// note writes a new note on the branch of a run.
+func (b *bench) note(t *testing.T, run string) {
+	t.Helper()
+	b.n++
+	name := fmt.Sprintf("note-%d", b.n)
+	_, e := notes.Save(b.Workspace, notes.Write{Key: notes.Key{Study: refs.Study(b.Study), Branch: lineage.Open(b.Runs + "/" + run).Declaration.Branch.ID, Node: name}, Note: notes.Note{Text: "synthetic", RequestID: name}})
+	t04.Must(t, e)
 }
 
 // quote takes a note of another branch into the mainline.
@@ -151,10 +166,49 @@ func (b *bench) rewrite(t *testing.T, x *record.Decision, edit func([]byte) []by
 	check()
 }
 
-// look opens a run, which the log dates now. The line is moved into the session.
-func (b *bench) look(t *testing.T, run string) *Target {
+// look opens a run or something in it, which the log dates now. The line is moved
+// into the session.
+func (b *bench) look(t *testing.T, run string, on ...func(*session.Event)) *Target {
 	t.Helper()
-	return b.edit(t, b.view(t, run), func(ev *session.Event) { ev.At = stamp(b.Clock().Add(time.Minute)) })
+	return b.edit(t, b.view(t, run), func(ev *session.Event) {
+		ev.At = stamp(b.Clock().Add(time.Minute))
+		for _, on := range on {
+			if on != nil {
+				on(ev)
+			}
+		}
+	})
+}
+
+// at makes a view one of another object, and with a name one on another branch. The
+// run around it stays.
+func (b *bench) at(kind, id, branch string) func(*session.Event) {
+	return func(ev *session.Event) {
+		at := &ev.Pos.Place
+		at.Object.Kind, at.Object.ID = kind, id
+		if kind == "run" && id != at.Run {
+			raw, _ := os.ReadFile(b.Runs + "/" + id + "/run.json")
+			at.Object.Version = t04.SHA(raw)
+		}
+		at.Context.Object = lineage.Object{Kind: kind, ID: id}
+		if branch != "" {
+			at.Branch, at.Context.Branch = branch, branch
+		}
+	}
+}
+
+// selected is the file of the selection that was made in a run.
+func (b *bench) selected(t *testing.T, run string) string {
+	t.Helper()
+	names, e := filepath.Glob(b.Workspace + "/selections/*/selection.json")
+	t04.Must(t, e)
+	for _, name := range names {
+		if bytes.Contains(t04.Read(t, name), []byte(`"run":"`+run+`"`)) {
+			return name
+		}
+	}
+	t.Fatal("no selection in", run)
+	return ""
 }
 
 func (b *bench) view(t *testing.T, run string) session.Event {

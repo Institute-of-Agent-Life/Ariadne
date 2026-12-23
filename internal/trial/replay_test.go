@@ -115,7 +115,8 @@ func timeSource(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.Sequ
 // links covers the conclusions that join a derived run to its withdrawal.
 func links(t *testing.T, f *study.Fixture) {
 	b := newBench(t, f)
-	line := 0 // versions of the mainline so far
+	line := 0                  // versions of the mainline so far
+	sound := map[string]bool{} // whether each session passed
 	choice := func(run string) *record.Decision {
 		x := b.withdraw(t, b.choose(t, run, line), 1)
 		line = x.Output("mainline").Version
@@ -137,6 +138,20 @@ func links(t *testing.T, f *study.Fixture) {
 		return x
 	}
 	old := b.ids["C"] // the mainline until the first choice
+	// wider chooses one run twice, the second time for more or with one more note,
+	// and then another run. It goes back to one of the first two choices.
+	wider := func(scope string, note bool, to int) *record.Decision {
+		x := b.chooseFor(t, old, "local", line)
+		first := x.Output("mainline").Version
+		if note {
+			b.note(t, old)
+		}
+		x = b.chooseFor(t, old, scope, first)
+		x = b.choose(t, b.derived, x.Output("mainline").Version)
+		x = b.withdraw(t, x, first+to)
+		line = x.Output("mainline").Version
+		return x
+	}
 	for _, tc := range []struct {
 		name                string
 		from                func() *record.Decision
@@ -155,16 +170,28 @@ func links(t *testing.T, f *study.Fixture) {
 			return x
 		}, false, false},
 		{"same", func() *record.Decision { return again(b.derived, old, b.derived) }, false, false},
+		{"narrower", func() *record.Decision { return wider("all", false, 0) }, true, false},
+		{"fewer-notes", func() *record.Decision { return wider("local", true, 0) }, true, false},
+		{"as-before", func() *record.Decision { return wider("all", true, 1) }, true, true},
+		{"unchanged", func() *record.Decision { return wider("local", false, 0) }, true, true},
 	} {
 		for task, code := range map[Task]Code{Rescue: Withdrawn, Demo: Original} {
 			id := string(code) + "-" + tc.name
 			b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }}
 			b.session(t, id, task, nil, nil)
-			if code == Withdrawn && tc.withdrawn || code == Original && tc.original {
+			if sound[id] = code == Withdrawn && tc.withdrawn || code == Original && tc.original; sound[id] {
 				b.passed(t, id)
 			} else {
 				b.failed(t, id, code, ReplayMismatch)
 			}
+		}
+	}
+	// What was decided since then changes nothing.
+	all, e := b.Summary()
+	t04.Must(t, e)
+	for id, want := range sound {
+		if got := all.Sessions[id]; (got.Status == Passed) != want {
+			t.Error(id, got, want)
 		}
 	}
 }
