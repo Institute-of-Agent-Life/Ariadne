@@ -25,7 +25,7 @@ func (l *lab) designed(id string) (Draft, refs.Ref) {
 	must(l.t, err)
 	a.Design = &plan
 	bound := l.keep("analysis", "bound", 0, a)
-	d.Arms, d.Design, d.Assignment = []Arm{{"main", &bound, ptr(l.passed(bound))}}, &plan, &Assignment{"by seed", "team", [2]uint64{1, 2}}
+	d.Arms, d.Design, d.Assignment = []Arm{{"main", &bound, ptr(l.passed(bound))}}, &plan, &Assignment{Method: BySeed, Unit: "team", Seed: [2]uint64{1, 2}}
 	table := func(content string) string {
 		sha := fs.Hash([]byte(content))
 		must(l.t, l.journal().Keep(study, "files/"+sha, []byte(content)))
@@ -48,7 +48,7 @@ func TestRevealOfAnExperiment(t *testing.T) {
 	refused(t, err, "received")
 	must(t, l.Bind(study, me, BindRequest{l.id(), "p", 1, nil, &received}))
 	l.begin(x, l.grant(x, "main"), "job")
-	l.end(x, "job", "2")
+	l.end("job", "2")
 	l.pass(time.Hour)
 	r, err := l.uncover(x)
 	must(t, err)
@@ -96,9 +96,11 @@ func TestSecondComparison(t *testing.T) {
 		t.Fatal("another comparison is another standard")
 	}
 	l.begin(x, l.grant(x, "main"), "job")
-	l.end(x, "job", "2")
-	r := l.reports["run-job"]
-	r.Results["second"] = Estimate{"0", "1", "0", "1", "4"}
+	in := l.jobs["job"].Inputs
+	l.jobs["job"].Process, l.jobs["job"].Receipt = Absent, &Receipt{"run-job", true, 7}
+	l.reports["run-job"] = Report{Run: "run-job", Analysis: in.Analysis, Snapshot: in.Snapshot, Results: map[string]Estimate{primary: {"2", "0.5", "0", "9", "4"}, "second": {"0", "1", "0", "1", "4"}}}
+	_, err := l.Reconcile(study, "job")
+	must(t, err)
 	l.pass(time.Hour)
 	out, err := l.uncover(x)
 	must(t, err)
@@ -184,7 +186,7 @@ func TestNobodyKnowsTheJob(t *testing.T) {
 	_, err = l.run(x, g, "next")
 	is(t, err, ErrReconciling)
 	refused(t, l.Check(study, "job"), "expired")
-	l.end(x, "job", "2")
+	l.end("job", "2")
 	is(t, l.Check(study, "job"), ErrPhase)
 	is(t, l.Consume(study, "job"), ErrPhase)
 	_, err = l.run(x, g, "next")
@@ -313,7 +315,7 @@ func TestRunBeforeItIsPublished(t *testing.T) {
 		}
 	}
 	phase(Running)
-	l.end(x, "job", "2")
+	l.end("job", "2")
 	phase(Running)
 	for _, scope := range []string{ScopeContent, ScopeStatus} {
 		_, err := l.PreviewPeek(study, me, slot(x, "main-1"), scope)

@@ -2,6 +2,7 @@ package verify
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -63,18 +64,72 @@ func (o *op) hide(r refs.Ref) error {
 	return err
 }
 
+// public is the only way in which a reference leaves the core that anything
+// sealed could be told from.
 func (o *op) public(r refs.Ref) (PublicRef, error) {
 	out := PublicRef{Study: r.Study, Kind: r.Kind, ID: r.ID, Version: r.Version}
-	if r.Kind == "exposure" {
-		return out, nil // its line can cover the digest of something sealed
+	if secret, err := o.covers(r); err != nil || secret {
+		return out, err
 	}
 	t, err := o.tokened(r)
+	if err != nil {
+		return out, err
+	}
 	if t != nil {
 		out.Token = t.Token
-	} else {
-		out.SHA256 = r.SHA256
+		return out, nil
 	}
-	return out, err
+	closed := slices.Contains([]string{"snapshot", "protocol", "authorization"}, r.Kind)
+	if r.Kind == "dataset" {
+		closed, err = o.sealed(r)
+	}
+	if closed || err != nil {
+		return out, errors.Join(refs.ErrDamaged, err) // its token is lost
+	}
+	out.SHA256 = r.SHA256
+	return out, nil
+}
+
+// covers says that the content of an object can name the digest of something
+// sealed, or was made from it. Its own digest is left out, and nothing stands in
+// for it.
+func (o *op) covers(r refs.Ref) (bool, error) {
+	if r.Kind == "run" {
+		u, err := o.find(func(u Use) bool { return u.Run == r.ID })
+		return u != nil, err
+	}
+	return slices.Contains([]string{"exposure", "unit_domain", "research_decision"}, r.Kind), nil
+}
+
+// sealed reports whether a snapshot was made of a source.
+func (o *op) sealed(source refs.Ref) (bool, error) {
+	ids, err := o.IDs("snapshot")
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		v, err := o.Version("snapshot", id, 0)
+		if err != nil {
+			return false, err
+		}
+		x, err := refs.Read[Snapshot](v)
+		if err != nil || x.Source == source {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
+func (o *op) publics(list []refs.Ref) ([]PublicRef, error) {
+	out := []PublicRef{}
+	for _, r := range list {
+		x, err := o.public(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, nil
 }
 
 func (o *op) publicOr(r *refs.Ref) (*PublicRef, error) {
@@ -89,7 +144,7 @@ func (o *op) publicOr(r *refs.Ref) (*PublicRef, error) {
 // member of a protocol stays inside until it is added here.
 type PublicProtocol struct {
 	Schema           string          `json:"schema"`
-	Origin           Origin          `json:"origin"`
+	Origin           PublicOrigin    `json:"origin"`
 	Hypothesis       *refs.Ref       `json:"hypothesis"`
 	Design           *refs.Ref       `json:"design"`
 	Arms             []Arm           `json:"arms"`
@@ -106,16 +161,22 @@ type PublicProtocol struct {
 	Corrects         *PublicWrong    `json:"corrects"`
 }
 
+type PublicOrigin struct {
+	Exploration []PublicRef `json:"exploration"`
+	Branch      string      `json:"branch"`
+	Reason      string      `json:"reason"`
+}
+
 type PublicData struct {
 	Snapshot   *PublicRef `json:"snapshot"`
 	PublishedN int        `json:"published_n"`
 }
 
 type PublicOverlap struct {
-	Source   PublicRef `json:"source"`
-	Domain   refs.Ref  `json:"domain"`
-	Count    int       `json:"count"`
-	Decision *refs.Ref `json:"decision"`
+	Source   PublicRef  `json:"source"`
+	Domain   PublicRef  `json:"domain"`
+	Count    int        `json:"count"`
+	Decision *PublicRef `json:"decision"`
 }
 
 // PublicWrong names a run by its slot, since the run was made from the data.
@@ -126,11 +187,14 @@ type PublicWrong struct {
 }
 
 func (o *op) project(p Protocol) (PublicProtocol, error) {
-	out := PublicProtocol{Schema: p.Schema, Origin: p.Origin, Hypothesis: p.Hypothesis, Design: p.Design, Arms: p.Arms,
+	out := PublicProtocol{Schema: p.Schema, Origin: PublicOrigin{Branch: p.Origin.Branch, Reason: p.Origin.Reason}, Hypothesis: p.Hypothesis, Design: p.Design, Arms: p.Arms,
 		StopRule: p.StopRule, RevisionCriteria: p.RevisionCriteria, Caps: p.Caps, Reveal: p.Reveal, Launch: p.Launch,
 		Received: p.Received, Assignment: p.Assignment, PilotOverlap: []PublicOverlap{}}
 	out.Data.PublishedN = p.Data.PublishedN
 	var err error
+	if out.Origin.Exploration, err = o.publics(p.Origin.Exploration); err != nil {
+		return out, err
+	}
 	if out.Data.Snapshot, err = o.publicOr(p.Data.Snapshot); err != nil {
 		return out, err
 	}
@@ -148,11 +212,15 @@ func (o *op) project(p Protocol) (PublicProtocol, error) {
 func (o *op) overlaps(list []Overlap) ([]PublicOverlap, error) {
 	out := []PublicOverlap{}
 	for _, x := range list {
-		source, err := o.public(x.Source)
+		both, err := o.publics([]refs.Ref{x.Source, x.Domain})
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, PublicOverlap{source, x.Domain, x.Count, x.Decision})
+		decision, err := o.publicOr(x.Decision)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, PublicOverlap{both[0], both[1], x.Count, decision})
 	}
 	return out, nil
 }

@@ -89,7 +89,7 @@ func (o *op) page(x *state) (Page, error) {
 		return out, err
 	}
 	if x.phase == Drafted {
-		out.Lacks, err = o.lacks(x.p)
+		out.Lacks, err = o.lacks(x.p, x.version)
 	} else {
 		out.Locked = &x.lock.Moment
 		out.Criteria, err = o.standards(x)
@@ -137,11 +137,11 @@ func (o *op) publicPhase(x *state) string {
 func (o *op) standards(x *state) ([]PublicCriterion, error) {
 	out := []PublicCriterion{}
 	for _, k := range x.p.RevisionCriteria {
-		c, err := o.Version("criterion", criterionID(x.id, x.version, k), 0)
+		c, err := o.standard(x, k)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, PublicCriterion{x.id, x.version, k.Arm, k.ID, c.Ref})
+		out = append(out, PublicCriterion{x.id, x.version, k.Arm, k.ID, c})
 	}
 	return out, nil
 }
@@ -166,15 +166,15 @@ func (o *op) publicArm(x *state, a *armState) (PublicArm, error) {
 	for i := range a.uses {
 		out.Runs = append(out.Runs, o.shown(a.uses[i]))
 	}
-	u := a.last()
-	if u == nil || !x.secret() || a.state == abandoned {
-		return out, nil
+	var err error
+	if u := a.last(); u != nil && x.secret() && a.state != abandoned {
+		out.State = o.shown(*u).Phase
+		if known, err := o.known(x, u.Slot); err != nil || !known || out.State != ended {
+			return out, err
+		}
+		out.Status = u.status()
 	}
-	out.State = o.shown(*u).Phase
-	known, err := o.known(x, u.Slot)
-	if known && out.State == ended {
-		out.State, out.Status = a.state, u.status()
-	}
+	out.State, err = o.standing(x, a)
 	return out, err
 }
 
@@ -206,6 +206,10 @@ func (s *Store) List(study refs.Study) ([]Page, error) {
 
 // each goes through every version of every protocol.
 func (o *op) each(fn func(*state) error) error {
+	// The order knows of a protocol whose files are gone.
+	if _, err := o.history(); err != nil {
+		return err
+	}
 	ids, err := o.IDs("protocol")
 	if err != nil {
 		return err

@@ -86,10 +86,28 @@ const (
 )
 
 // Assignment fixes how groups will be drawn when nobody has been assigned yet.
+// Together with the list of units it leaves nothing to choose.
 type Assignment struct {
 	Method string    `json:"method"`
 	Unit   string    `json:"unit"`
 	Seed   [2]uint64 `json:"seed"`
+	Ratio  []int     `json:"ratio"`
+}
+
+// BySeed is the only method there is, which design.Assign carries out.
+const BySeed = "by_seed"
+
+// draws reports whether a launch was drawn as it was fixed beforehand.
+func (a Assignment) draws(l design.Assignment) bool {
+	return a.Method == BySeed && a.Unit == l.Unit && a.Seed == l.Seed && slices.Equal(ratio(a.Ratio), ratio(l.Ratio))
+}
+
+// ratio leaves out one that makes all groups equal, as no ratio does too.
+func ratio(r []int) []int {
+	if len(r) > 0 && !slices.ContainsFunc(r, func(n int) bool { return n != r[0] }) {
+		return nil
+	}
+	return r
 }
 
 // Draft is what the researcher writes. It may lack things until it is locked.
@@ -216,7 +234,7 @@ func (o *op) save(id string, base int, p Protocol) error {
 	if err = o.wellFormed(&p); err != nil {
 		return err
 	}
-	x, err := o.independence(p, nil)
+	x, err := o.independence(p, p.Arms, nil)
 	if err != nil {
 		return err
 	}
@@ -241,13 +259,12 @@ func (o *op) latest(id string) (int, error) {
 // locked finds the last version up to n that was locked.
 func (o *op) locked(id string, n int) (*refs.Ref, error) {
 	for ; n > 0; n-- {
-		_, err := o.Version("protocol_lock", versioned(id, n), 0)
-		if err == nil {
-			x, err := o.Version("protocol", id, n)
-			return &x.Ref, err
-		}
-		if !errors.Is(err, refs.ErrNotFound) {
+		x, err := o.state(id, n)
+		if err != nil {
 			return nil, err
+		}
+		if x.lock != nil {
+			return &x.ref, nil
 		}
 	}
 	return nil, nil
@@ -272,23 +289,12 @@ func (o *op) wellFormed(p *Protocol) error {
 	p.Arms = append([]Arm{}, p.Arms...)
 	p.RevisionCriteria = append([]Criterion{}, p.RevisionCriteria...)
 	p.Reveal.Required = append([]Required{}, p.Reveal.Required...)
-	type link struct {
-		ref   *refs.Ref
-		kind  string
-		field string
-	}
-	links := []link{{p.Hypothesis, "hypothesis", "hypothesis"}, {p.Design, "design", "design"}, {p.Data.Snapshot, "snapshot", "data.snapshot"},
-		{p.Launch, "launch", "launch"}, {p.Received, "received", "received"}}
-	for i := range p.Origin.Exploration {
-		links = append(links, link{&p.Origin.Exploration[i], "run", "origin.exploration"})
-	}
 	names := map[string]bool{}
 	for _, a := range p.Arms {
 		if !partID.MatchString(a.ID) || names[a.ID] {
 			return invalid("arms." + a.ID)
 		}
 		names[a.ID] = true
-		links = append(links, link{a.Analysis, "analysis", "arms." + a.ID + ".analysis"}, link{a.SimulationResult, "simulation_result", "arms." + a.ID + ".simulation_result"})
 	}
 	if len(p.Arms) > 2 {
 		return invalid("arms")
@@ -300,12 +306,35 @@ func (o *op) wellFormed(p *Protocol) error {
 		}
 		names[k.ID] = true
 	}
-	for i := range p.Reveal.Required {
-		links = append(links, link{&p.Reveal.Required[i].Round, "round", "reveal.required"})
-	}
 	if p.Caps.Attempts < 0 || p.Caps.CostMicros < 0 || p.Caps.Minutes < 0 || p.Caps.Minutes > maxMinutes || p.Data.PublishedN < 0 {
 		return invalid("caps, data.published_n")
 	}
+	return o.resolves(p.links())
+}
+
+// link is a reference and the kind of object that it has to lead to.
+type link struct {
+	ref   *refs.Ref
+	kind  string
+	field string
+}
+
+func (p Protocol) links() []link {
+	out := []link{{p.Hypothesis, "hypothesis", "hypothesis"}, {p.Design, "design", "design"}, {p.Data.Snapshot, "snapshot", "data.snapshot"},
+		{p.Launch, "launch", "launch"}, {p.Received, "received", "received"}}
+	for i := range p.Origin.Exploration {
+		out = append(out, link{&p.Origin.Exploration[i], "run", "origin.exploration"})
+	}
+	for _, a := range p.Arms {
+		out = append(out, link{a.Analysis, "analysis", "arms." + a.ID + ".analysis"}, link{a.SimulationResult, "simulation_result", "arms." + a.ID + ".simulation_result"})
+	}
+	for i := range p.Reveal.Required {
+		out = append(out, link{&p.Reveal.Required[i].Round, "round", "reveal.required"})
+	}
+	return out
+}
+
+func (o *op) resolves(links []link) error {
 	for _, l := range links {
 		if l.ref == nil {
 			continue
@@ -325,11 +354,11 @@ const maxMinutes = 60 * 24 * 366
 
 // Rules says whether a rule of exclusion is still a draft.
 type Rules interface {
-	Draft(rule refs.Ref) (bool, error)
+	Draft(v *refs.View, rule refs.Ref) (bool, error)
 }
 
-// lacks lists what keeps a protocol from being locked.
-func (o *op) lacks(p Protocol) ([]string, error) {
+// lacks lists what keeps a version from being locked.
+func (o *op) lacks(p Protocol, version int) ([]string, error) {
 	out := []string{}
 	need := func(ok bool, code string) {
 		if !ok {
@@ -360,12 +389,12 @@ func (o *op) lacks(p Protocol) ([]string, error) {
 		return nil, err
 	}
 	need(ok, "reveal")
-	reasons, err := o.launching(p, p.Launch, p.Received)
+	reasons, err := o.launching(p, version, p.Launch, p.Received)
 	if err != nil {
 		return nil, err
 	}
 	a := p.Assignment
-	need(p.Design == nil || p.Launch != nil || a != nil && !blank(a.Method) && !blank(a.Unit), "assignment")
+	need(p.Design == nil || p.Launch != nil || a != nil && a.Method == BySeed && !blank(a.Unit), "assignment")
 	return append(out, reasons...), nil
 }
 
@@ -389,7 +418,7 @@ func (o *op) lacking(p Protocol, a Arm) (out, comparisons []string, err error) {
 		if o.store.Rules == nil {
 			return nil, nil, design.ErrNotWired
 		}
-		draft, err := o.store.Rules.Draft(rule)
+		draft, err := o.store.Rules.Draft(o.View, rule)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -403,7 +432,7 @@ func (o *op) lacking(p Protocol, a Arm) (out, comparisons []string, err error) {
 	if o.store.Design.Simulated == nil {
 		return nil, nil, design.ErrNotWired
 	}
-	sim, err := o.store.Design.Simulated.Get(*a.SimulationResult)
+	sim, err := o.store.Design.Simulated.At(o.Reader, *a.SimulationResult)
 	switch {
 	case errors.Is(err, design.ErrNoSimulation):
 		out = append(out, "simulation_result."+a.ID)
@@ -467,8 +496,8 @@ func (o *op) determined(r Rule) (bool, error) {
 	return ok, nil
 }
 
-// launching checks who was assigned to what, as far as it is given.
-func (o *op) launching(p Protocol, launch, received *refs.Ref) ([]string, error) {
+// launching checks who was assigned to what in a version, as far as it is given.
+func (o *op) launching(p Protocol, version int, launch, received *refs.Ref) ([]string, error) {
 	out := []string{}
 	if launch != nil {
 		l, err := o.Launch(*launch)
@@ -477,7 +506,7 @@ func (o *op) launching(p Protocol, launch, received *refs.Ref) ([]string, error)
 		}
 		a := p.Assignment
 		if p.Design == nil || l.Design != *p.Design || l.Analysis == nil || !slices.ContainsFunc(p.Arms, func(x Arm) bool { return same(x.Analysis, l.Analysis) }) ||
-			a != nil && (a.Unit != l.Assignment.Unit || a.Seed != l.Assignment.Seed) {
+			a != nil && !a.draws(l.Assignment) {
 			out = append(out, "launch")
 		}
 	}
@@ -486,7 +515,7 @@ func (o *op) launching(p Protocol, launch, received *refs.Ref) ([]string, error)
 		if err != nil {
 			return nil, err
 		}
-		if launch == nil || r.Launch != *launch {
+		if launch == nil || r.Launch != *launch || r.ProtocolVersion != version {
 			out = append(out, "received")
 		}
 	}

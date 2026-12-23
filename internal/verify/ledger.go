@@ -2,8 +2,10 @@ package verify
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"slices"
@@ -47,6 +49,18 @@ type Use struct {
 	Result        bool      `json:"result"`
 	Run           string    `json:"run"`
 	Reason        string    `json:"reason"`
+	// Used is what the job was given, whatever came of it.
+	Used         *Inputs `json:"used"`
+	ReportSHA256 string  `json:"report_sha256"`
+	// Token is another one after every change, so that what somebody agreed to can
+	// be bound to how the use stood.
+	Token string `json:"token"`
+}
+
+// Inputs are what an estimate comes from.
+type Inputs struct {
+	Analysis refs.Ref `json:"analysis"`
+	Snapshot refs.Ref `json:"snapshot"`
 }
 
 // open says that a use ended before anything about the data could matter, so
@@ -66,34 +80,144 @@ func (u Use) file(study refs.Study) string {
 	return path.Join(usesDir(study, u.Protocol), u.Authorization, fmt.Sprintf("%d.json", u.N))
 }
 
+// ledger lists the uses of a protocol, so that none can go missing or change
+// unnoticed. It is written before the use. What a crash left out of the file of
+// that use is here in full, with the digest that the file had before.
+type ledger struct {
+	Uses   []entry `json:"uses"`
+	Last   *Use    `json:"last"`
+	Before string  `json:"before"`
+}
+
+type entry struct {
+	Authorization string `json:"authorization"`
+	N             int    `json:"n"`
+	Job           string `json:"job"`
+	SHA256        string `json:"sha256"`
+}
+
+func (l ledger) find(u Use) int {
+	return slices.IndexFunc(l.Uses, func(e entry) bool { return e.Authorization == u.Authorization && e.N == u.N })
+}
+
+func ledgerFile(study refs.Study, protocol string) string {
+	return path.Join("protocols", study.Dir(), protocol, "ledger.json")
+}
+
+// ledger reads the list and holds the folder to it. There is one from the first
+// authorization on.
+func (o *op) ledger(id string) (ledger, error) {
+	var l ledger
+	err := fs.Read(o.store.root(), ledgerFile(o.Study, id), &l)
+	if errors.Is(err, os.ErrNotExist) {
+		granted, err := o.granted(id)
+		if granted {
+			err = refs.ErrDamaged
+		}
+		return l, err
+	}
+	if err == nil && l.Last != nil && l.find(*l.Last) < 0 {
+		err = refs.ErrDamaged
+	}
+	if err != nil {
+		return l, err
+	}
+	dir := usesDir(o.Study, id)
+	if _, err = o.store.root().Lstat(dir); err != nil {
+		return l, errors.Join(err, missing(err))
+	}
+	grants, err := o.store.names(dir)
+	if err != nil {
+		return l, err
+	}
+	for _, grant := range grants {
+		files, err := o.store.names(path.Join(dir, grant))
+		if err != nil {
+			return l, err
+		}
+		for _, name := range files {
+			if !slices.ContainsFunc(l.Uses, func(e entry) bool { return e.Authorization == grant && fmt.Sprintf("%d.json", e.N) == name }) {
+				return l, refs.ErrDamaged
+			}
+		}
+	}
+	return l, nil
+}
+
+// granted reports whether a protocol was ever authorized.
+func (o *op) granted(id string) (bool, error) {
+	if o.grants == nil {
+		list, err := o.IDs("authorization")
+		if err != nil {
+			return false, err
+		}
+		o.grants = append([]string{}, list...)
+	}
+	return slices.ContainsFunc(o.grants, func(g string) bool { return strings.HasPrefix(g, id+"/") }), nil
+}
+
+// open starts the ledger of a protocol.
+func (o *op) open(id string) error {
+	name := ledgerFile(o.Study, id)
+	if _, err := o.store.root().Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := o.store.folder(usesDir(o.Study, id)); err != nil {
+		return err
+	}
+	return o.store.replace(name, ledger{Uses: []entry{}})
+}
+
+// stored gives the content of a file and its digest, which is empty for none.
+func (s *Store) stored(name string) ([]byte, string, error) {
+	f, err := fs.File(s.root(), name, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	return b, fs.Hash(b), err
+}
+
 // uses reads the ledger of a protocol. Those of one arm are in the order in which
 // the data were asked for.
 func (o *op) uses(id string) ([]Use, error) {
 	if x, ok := o.used[id]; ok {
 		return x, nil
 	}
-	dir := usesDir(o.Study, id)
-	grants, err := o.store.names(dir)
+	h, err := o.history()
+	if err != nil {
+		return nil, err
+	}
+	l, err := o.ledger(id)
 	if err != nil {
 		return nil, err
 	}
 	out := []Use{}
-	for _, grant := range grants {
-		files, err := o.store.names(path.Join(dir, grant))
+	for _, e := range l.Uses {
+		var u Use
+		name := Use{Protocol: id, Authorization: e.Authorization, N: e.N}.file(o.Study)
+		b, sha, err := o.store.stored(name)
+		switch {
+		case err != nil:
+			return nil, err
+		case sha == e.SHA256:
+			err = fs.Decode(b, &u)
+		case l.Last != nil && l.Last.file(o.Study) == name && sha == l.Before:
+			u = *l.Last
+		default:
+			err = refs.ErrDamaged
+		}
 		if err != nil {
 			return nil, err
 		}
-		for n := range files {
-			u := Use{Protocol: id, Authorization: grant, N: n + 1}
-			name := u.file(o.Study)
-			if err = fs.Read(o.store.root(), name, &u); err != nil {
-				return nil, errors.Join(err, missing(err))
-			}
-			if u.file(o.Study) != name || armOf(u.Slot) != u.Arm || u.nth() < 1 {
-				return nil, refs.ErrDamaged
-			}
-			out = append(out, u)
+		if u.file(o.Study) != name || u.Job != e.Job || armOf(u.Slot) != u.Arm || u.nth() < 1 || (u.Used == nil) != (u.Consumed == nil) || u.Order > len(h.order) {
+			return nil, refs.ErrDamaged
 		}
+		out = append(out, u)
 	}
 	slices.SortFunc(out, func(a, b Use) int {
 		return cmp.Or(cmp.Compare(a.Version, b.Version), cmp.Compare(a.Arm, b.Arm), cmp.Compare(a.nth(), b.nth()))
@@ -138,9 +262,12 @@ const (
 )
 
 // Facts are what the job layer knows of a job. Process is present while any
-// process of it is left.
+// process of it is left. Both marks are absent for a job that nobody has heard
+// of, and only when that is certain. Inputs are those of the job itself, and not
+// what it should have been given.
 type Facts struct {
 	Registered bool
+	Inputs     *Inputs
 	Started    Mark
 	Process    Mark
 	Receipt    *Receipt
@@ -177,8 +304,6 @@ func judge(state string, f Facts) Verdict {
 	switch {
 	case state != reserved && state != consumed:
 		return Hold
-	case state == reserved && !f.Registered:
-		return Free
 	case f.Started != Absent && f.Started != Present:
 		return Unknown
 	case f.Started == Absent && f.Process == Absent:
@@ -213,7 +338,8 @@ type Dispatched struct {
 // Reserve takes one of the attempts for a job that is about to be registered.
 // The caller holds the dispatch lock, and its registration is what commits the
 // dispatch: a reservation without a job is given back. A repeated request gets
-// its first answer, whatever has happened to the authorization since.
+// the first answer of a job that is registered, whatever has happened to the
+// authorization since.
 func (s *Store) Reserve(study refs.Study, by refs.Actor, job string, q RunRequest) (Dispatched, error) {
 	var out Dispatched
 	if !by.IsResearcher() {
@@ -230,7 +356,7 @@ func (s *Store) Reserve(study refs.Study, by refs.Actor, job string, q RunReques
 		return out, err
 	}
 	err = s.direct(study, func(o *op) error {
-		if err := o.returnUnregistered(job); err != nil {
+		if err := o.returnUncommitted(); err != nil {
 			return err
 		}
 		old, err := o.find(func(u Use) bool { return u.RequestID == q.RequestID })
@@ -240,6 +366,9 @@ func (s *Store) Reserve(study refs.Study, by refs.Actor, job string, q RunReques
 		if old != nil {
 			if old.RequestSHA256 != sha {
 				return ErrConflict
+			}
+			if !o.facts(old.Job).Registered {
+				return ErrReconciling
 			}
 			out = Dispatched{old.Slot, old.PublishAt}
 			return nil
@@ -255,36 +384,130 @@ func (s *Store) Reserve(study refs.Study, by refs.Actor, job string, q RunReques
 	return out, err
 }
 
-// returnUnregistered gives back what was reserved for jobs that do not exist. Only
+// returnUncommitted gives back what was reserved for jobs that do not exist. Only
 // a dispatch reserves, and the caller holds its lock, so none can be on its way.
-func (o *op) returnUnregistered(job string) error {
+func (o *op) returnUncommitted() error {
 	for {
-		u, err := o.find(func(u Use) bool { return u.State == reserved && u.Job != job && !o.registered(u.Job) })
+		var f Facts
+		u, err := o.find(func(u Use) bool {
+			f = o.facts(u.Job)
+			return u.State == reserved && !f.Registered && judge(u.State, f) == Free
+		})
 		if err != nil || u == nil {
 			return err
 		}
-		u.forget()
-		if err = o.record(*u); err != nil {
+		if _, err = o.conclude(u, f); err == nil {
+			err = o.record(*u)
+		}
+		if err != nil {
 			return err
 		}
 	}
 }
 
-// forget gives back what nobody was told about, so that the request can start
-// over.
-func (u *Use) forget() {
-	u.State, u.Reason, u.RequestID, u.RequestSHA256 = released, "not_registered", "", ""
+// facts asks the job layer. Where it cannot tell, nothing is certain.
+func (o *op) facts(job string) Facts {
+	f, err := o.store.Work.Facts(job)
+	if err != nil {
+		return Facts{Started: Unreadable, Process: Unreadable}
+	}
+	return f
 }
 
-func (o *op) registered(job string) bool {
-	f, err := o.store.Work.Facts(job)
-	return err != nil || f.Registered
+// conclude does to a use what the facts mean for it.
+func (o *op) conclude(u *Use, f Facts) (Verdict, error) {
+	out := judge(u.State, f)
+	switch out {
+	case Free:
+		if u.State == reserved && !f.Registered {
+			// Nobody was told about it, so the request can start over.
+			u.State, u.Reason, u.RequestID, u.RequestSHA256 = released, "not_registered", "", ""
+			break
+		}
+		u.State, u.Reason = released, "not_started"
+		if f.Stop != "" {
+			u.Reason = f.Stop
+		}
+	case Settle:
+		u.State, u.Started, u.Reason = settled, true, "interrupted"
+		cost := u.CostReserved
+		if f.CostMicros != nil {
+			cost = *f.CostMicros
+		}
+		if r := f.Receipt; r != nil {
+			u.Reason, u.Run, u.Result, cost = "receipt", r.Run, r.Result, r.CostMicros
+		}
+		u.CostActual = &cost
+		if u.Result {
+			_, sha, err := o.report(*u)
+			u.ReportSHA256 = sha
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// report reads what a run gave. It has to come from what the job was given, and
+// to be the one that was there when the use was settled.
+func (o *op) report(u Use) (Report, string, error) {
+	if o.store.Reports == nil {
+		return Report{}, "", design.ErrNotWired
+	}
+	r, err := o.store.Reports.Report(o.Study, u.Run)
+	if err != nil {
+		return r, "", err
+	}
+	sha, err := refs.Digest(r)
+	if err == nil && (r.Run != u.Run || u.Used == nil || *u.Used != Inputs{r.Analysis, r.Snapshot} || u.ReportSHA256 != "" && u.ReportSHA256 != sha) {
+		err = refs.ErrDamaged
+	}
+	return r, sha, err
+}
+
+// complete writes the file of the last use, if a crash kept it from being written.
+func (o *op) complete(l ledger) error {
+	if l.Last == nil {
+		return nil
+	}
+	name := l.Last.file(o.Study)
+	_, sha, err := o.store.stored(name)
+	if err == nil && sha != l.Uses[l.find(*l.Last)].SHA256 {
+		err = o.store.replace(name, l.Last)
+	}
+	return err
 }
 
 func (o *op) record(u Use) error {
+	l, err := o.ledger(u.Protocol)
+	if err != nil {
+		return err
+	}
+	// The list can hold only one use in full.
+	if err = o.complete(l); err != nil {
+		return err
+	}
+	if u.Token, err = o.store.token(); err != nil {
+		return err
+	}
+	b, err := json.Marshal(u)
+	if err != nil {
+		return refs.ErrInvalid
+	}
+	if _, l.Before, err = o.store.stored(u.file(o.Study)); err != nil {
+		return err
+	}
+	i := l.find(u)
+	if i < 0 {
+		i, l.Uses = len(l.Uses), append(l.Uses, entry{})
+	}
+	l.Uses[i], l.Last = entry{u.Authorization, u.N, u.Job, fs.Hash(b)}, &u
 	delete(o.used, u.Protocol)
 	delete(o.states, versioned(u.Protocol, u.Version))
-	if err := o.store.replace(u.file(o.Study), u); err != nil {
+	if err = o.store.replace(ledgerFile(o.Study, u.Protocol), l); err != nil {
+		return err
+	}
+	o.store.point("listed")
+	if err = o.store.replace(u.file(o.Study), u); err != nil {
 		return err
 	}
 	o.store.point(u.State)
@@ -307,7 +530,6 @@ func (o *op) reserve(q RunRequest) (*Use, error) {
 	if err = o.guard(x, a); err != nil {
 		return nil, err
 	}
-	// Each of these leaves the arm ready. The first that applies says why.
 	switch {
 	case a.state == running:
 		return nil, ErrReconciling
@@ -315,18 +537,20 @@ func (o *op) reserve(q RunRequest) (*Use, error) {
 		return nil, ErrPhase
 	case a.left() <= 0:
 		return nil, ErrExhausted
-	case a.state != authorized:
-		return nil, ErrEligibility
+	}
+	if err = o.unchanged(x, a); err != nil {
+		return nil, err
 	}
 	if err = o.stands(x, a); err != nil {
 		return nil, err
 	}
-	n, err := o.store.names(path.Join(usesDir(o.Study, q.ID), q.Authorization))
-	if err != nil {
-		return nil, err
+	n, g := 1, a.authorization
+	for _, u := range a.uses {
+		if u.Authorization == g.ID {
+			n++
+		}
 	}
-	g := a.authorization
-	return &Use{N: len(n) + 1, Protocol: q.ID, Version: q.Version, Arm: arm, Authorization: g.ID, Slot: fmt.Sprintf("%s-%d", arm, len(a.uses)+1),
+	return &Use{N: n, Protocol: q.ID, Version: q.Version, Arm: arm, Authorization: g.ID, Slot: fmt.Sprintf("%s-%d", arm, len(a.uses)+1),
 		State: reserved, Reserved: o.now, PublishAt: o.now.At.Add(time.Duration(g.Caps.Minutes) * time.Minute), CostReserved: g.Caps.CostMicros}, nil
 }
 
@@ -357,7 +581,14 @@ func (s *Store) change(study refs.Study, job string, fn func(*op, *Use) error) e
 			return refs.ErrNotFound
 		}
 		old := *u
-		if err = fn(o, u); err != nil || same(old, *u) {
+		if err = fn(o, u); err != nil {
+			return err
+		}
+		if same(old, *u) {
+			l, err := o.ledger(u.Protocol)
+			if err == nil {
+				err = o.complete(l)
+			}
 			return err
 		}
 		return o.record(*u)
@@ -367,6 +598,9 @@ func (s *Store) change(study refs.Study, job string, fn func(*op, *Use) error) e
 // Consume is the last check before a job gets the data. What is seen before it
 // can still stop the job, and what is seen after it was seen during the run.
 func (s *Store) Consume(study refs.Study, job string) error {
+	if s.Work == nil {
+		return design.ErrNotWired
+	}
 	return s.change(study, job, func(o *op, u *Use) error {
 		if u.State == consumed {
 			return nil
@@ -381,16 +615,24 @@ func (s *Store) Consume(study refs.Study, job string) error {
 		if err = o.stands(x, a); err != nil {
 			return err
 		}
-		now, err := o.current(x)
+		if err = o.unchanged(x, a); err != nil {
+			return err
+		}
+		// From now on everybody may be told what the job was given, so it has to be
+		// certain. That it is the wrong one is for the reveal to say.
+		in := o.facts(job).Inputs
+		if in == nil {
+			return refuse("inputs")
+		}
+		if err = o.resolves([]link{{&in.Analysis, "analysis", "inputs.analysis"}, {&in.Snapshot, "snapshot", "inputs.snapshot"}}); err != nil {
+			return err
+		}
+		h, err := o.history()
 		if err != nil {
 			return err
 		}
-		if now.worse(a.authorization.Eligibility) {
-			return ErrEligibility
-		}
-		h, err := o.history()
-		u.State, u.Consumed, u.Order = consumed, &o.now, len(h.order)
-		return err
+		u.State, u.Consumed, u.Order, u.Used = consumed, &o.now, len(h.order), in
+		return nil
 	})
 }
 
@@ -432,33 +674,9 @@ func (s *Store) Reconcile(study refs.Study, job string) (Verdict, error) {
 	}
 	out := Hold
 	err := s.change(study, job, func(o *op, u *Use) error {
-		f, err := s.Work.Facts(job)
-		if err != nil {
-			f = Facts{Registered: true, Started: Unreadable, Process: Unreadable}
-		}
-		out = judge(u.State, f)
-		switch out {
-		case Free:
-			if !f.Registered {
-				u.forget()
-				break
-			}
-			u.State, u.Reason = released, "not_started"
-			if f.Stop != "" {
-				u.Reason = f.Stop
-			}
-		case Settle:
-			u.State, u.Started, u.Reason = settled, true, "interrupted"
-			cost := u.CostReserved
-			if f.CostMicros != nil {
-				cost = *f.CostMicros
-			}
-			if r := f.Receipt; r != nil {
-				u.Reason, u.Run, u.Result, cost = "receipt", r.Run, r.Result, r.CostMicros
-			}
-			u.CostActual = &cost
-		}
-		return nil
+		v, err := o.conclude(u, o.facts(job))
+		out = v
+		return err
 	})
 	return out, err
 }

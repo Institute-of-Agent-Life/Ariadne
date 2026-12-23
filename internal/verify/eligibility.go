@@ -15,8 +15,8 @@ const (
 )
 
 // Affected is one reason why an arm is no longer independent: units that were
-// seen with the outcome, a result, or a judgment that was still closed. Keys
-// lists only units that were seen.
+// seen with the outcome, a result, or a judgment that was still closed. Without an
+// arm it is about all of them. Keys lists only units that somebody was shown.
 type Affected struct {
 	Kind     string    `json:"kind"`
 	Arm      string    `json:"arm"`
@@ -41,13 +41,19 @@ type Basis struct {
 	To   int    `json:"to_seq"`
 }
 
+// Reason is why something cannot be verified, for one arm or for all of them.
+type Reason struct {
+	Code string `json:"code"`
+	Arm  string `json:"arm"`
+}
+
 // Eligibility says whether a protocol still confirms anything on units that were
 // new. Clear lists the arms that nothing has touched.
 type Eligibility struct {
 	Independence string     `json:"independence"`
 	Affected     []Affected `json:"affected"`
 	Clear        []string   `json:"clear"`
-	Reasons      []string   `json:"reasons"` // why it cannot be verified
+	Reasons      []Reason   `json:"reasons"`
 	Status       []string   `json:"status_known"`
 	Basis        []Basis    `json:"basis"`
 	SHA256       string     `json:"eligibility_sha256"`
@@ -69,9 +75,9 @@ func (x independence) overlaps() []Overlap {
 	return out
 }
 
-// independence compares the units of a protocol with the pilots and with the
-// views that say something about its outcomes.
-func (o *op) independence(p Protocol, extra *Exposure) (independence, error) {
+// independence compares the units of a protocol with the pilots, and with the
+// views that say something about the outcomes of these arms.
+func (o *op) independence(p Protocol, arms []Arm, extra *Exposure) (independence, error) {
 	out := independence{Independence: design.Independence{State: Unverified}}
 	if p.Data.Snapshot == nil {
 		return out, nil
@@ -80,10 +86,13 @@ func (o *op) independence(p Protocol, extra *Exposure) (independence, error) {
 	if err != nil || i == nil || x.Domain == nil {
 		return out, err
 	}
-	if out.sample, err = o.Sample(*x.Domain, x.Source, i.Keys); err != nil {
-		return out, err
+	if out.sample = o.samples[p.Data.Snapshot.ID]; out.sample == nil {
+		if out.sample, err = o.Sample(*x.Domain, x.Source, i.Keys); err != nil {
+			return out, err
+		}
+		o.samples[p.Data.Snapshot.ID] = out.sample
 	}
-	main, err := o.primaries(p)
+	main, err := o.primaries(arms)
 	if err != nil {
 		return out, err
 	}
@@ -109,23 +118,31 @@ func (o *op) independence(p Protocol, extra *Exposure) (independence, error) {
 	return out, err
 }
 
-// views lists everything seen, with one more that is only considered.
+// views lists all that was shown, with one more view that is only considered.
 func (o *op) views(extra *Exposure) ([]Exposure, error) {
 	h, err := o.history()
 	if err != nil {
 		return nil, err
 	}
-	if extra == nil {
-		return h.exposures, nil
+	for _, e := range h.exposures[len(h.reached):] {
+		list, err := o.reach(e)
+		if err != nil {
+			return nil, err
+		}
+		h.reached = append(h.reached, list)
 	}
-	e := *extra
-	e.Seq, e.Moment = len(h.exposures)+1, o.now
-	return append(slices.Clone(h.exposures), e), nil
+	out := slices.Concat(h.reached...)
+	if extra != nil {
+		e := *extra
+		e.Seq, e.Moment = len(h.exposures)+1, o.now
+		out = append(out, e)
+	}
+	return out, nil
 }
 
-func (o *op) primaries(p Protocol) ([]design.Comparison, error) {
+func (o *op) primaries(arms []Arm) ([]design.Comparison, error) {
 	out := []design.Comparison{}
-	for _, a := range p.Arms {
+	for _, a := range arms {
 		if a.Analysis == nil {
 			continue
 		}
@@ -142,6 +159,7 @@ func (o *op) primaries(p Protocol) ([]design.Comparison, error) {
 // tell.
 type touch struct {
 	kinds []string
+	count int
 	keys  []string
 	known bool
 }
@@ -152,20 +170,16 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 	if err != nil {
 		return t, err
 	}
-	uses, err := o.uses(id)
-	if err != nil {
-		return t, err
-	}
-	mine := slices.ContainsFunc(uses, func(u Use) bool { return u.Run != "" && u.Arm == a.ID && slices.Contains(c.Runs, u.Run) })
+	mine := c.Status != nil && c.Status.Protocol == id && armOf(c.Status.Slot) == a.ID && (c.tells() || c.Unknown)
 	if mine || c.Snapshot != nil && same(c.Snapshot, p.Data.Snapshot) && c.shows(an.Primary) {
 		t.kinds = append(t.kinds, byResult)
 	}
 	for _, j := range c.Judgments {
-		open, err := o.unopened(p, j, e)
+		early, err := o.unopened(p, j, e)
 		if err != nil {
 			return t, err
 		}
-		if open {
+		if early {
 			t.kinds = append(t.kinds, byJudgment)
 			break
 		}
@@ -182,33 +196,34 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 		return t, err
 	}
 	found, whole, err := x.sample.Compare(b)
-	if t.keys = found.Keys; len(t.keys) > 0 {
+	if t.count, t.keys = found.Count, found.Keys; t.count > 0 {
 		t.kinds = append(t.kinds, bySample)
 	}
 	t.known = t.known && whole && x.whole
 	return t, err
 }
 
-// unopened reports whether a judgment that belongs to a protocol was seen before
-// its round was opened.
+// unopened reports whether a judgment that belongs to a protocol may have been
+// seen before its round was opened.
 func (o *op) unopened(p Protocol, j Judged, e Exposure) (bool, error) {
 	if !slices.ContainsFunc(p.Reveal.Required, func(r Required) bool { return r.Round == j.Round }) {
 		return false, nil
 	}
 	r, err := o.round(j.Round)
-	return r.Opened == nil || !e.Trusted || e.At.Before(*r.Opened), err
+	at, sure := e.when()
+	return r.Opened == nil || !sure || at.Before(*r.Opened), err
 }
 
 // eligibility goes through everything that was seen. Extra is a view that is only
 // considered.
 func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (Eligibility, error) {
-	out := Eligibility{Affected: []Affected{}, Clear: []string{}, Reasons: []string{}, Status: []string{}, Basis: []Basis{}}
-	unsure := func(reason string) {
-		if !slices.Contains(out.Reasons, reason) {
-			out.Reasons = append(out.Reasons, reason)
+	out := Eligibility{Affected: []Affected{}, Clear: []string{}, Reasons: []Reason{}, Status: []string{}, Basis: []Basis{}}
+	unsure := func(code, arm string) {
+		if r := (Reason{code, arm}); !slices.Contains(out.Reasons, r) {
+			out.Reasons = append(out.Reasons, r)
 		}
 	}
-	x, err := o.independence(p, extra)
+	x, err := o.independence(p, nil, nil)
 	if err != nil {
 		return out, err
 	}
@@ -217,13 +232,17 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 		return out, err
 	}
 	for _, g := range h.gaps {
-		unsure("log." + g)
+		unsure("log."+g, "")
 	}
 	if !o.now.Trusted {
-		unsure("clock")
+		unsure("clock", "")
 	}
 	if x.State == Unverified {
-		unsure("units")
+		unsure("units", "")
+	}
+	uses, err := o.uses(id)
+	if err != nil {
+		return out, err
 	}
 	list, err := o.views(extra)
 	if err != nil {
@@ -240,12 +259,25 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 	}
 	for _, a := range p.Arms {
 		if a.Analysis == nil {
-			unsure("analysis." + a.ID)
+			unsure("analysis", a.ID)
 			continue
+		}
+		own, err := o.independence(p, []Arm{a}, extra)
+		if err != nil {
+			return out, err
+		}
+		if own.State == Unverified && x.State != Unverified {
+			unsure("units", a.ID)
+		}
+		for _, u := range uses {
+			// What came out does not come from the data that were locked.
+			if u.Version == version && u.Arm == a.ID && u.Used != nil && *u.Used != p.inputs(a) {
+				unsure("inputs."+u.Slot, a.ID)
+			}
 		}
 		n := len(out.Affected)
 		for _, e := range list {
-			if s := e.Content.Status; s != nil && len(e.Content.Runs) == 0 && s.Protocol == id && s.Version == version && armOf(s.Slot) == a.ID && !slices.Contains(out.Status, s.Slot) {
+			if s := e.Content.Status; s != nil && !e.Content.tells() && !e.Content.Unknown && s.Protocol == id && s.Version == version && armOf(s.Slot) == a.ID && !slices.Contains(out.Status, s.Slot) {
 				out.Status = append(out.Status, s.Slot)
 			}
 			t, err := o.touches(id, p, a, x, e)
@@ -253,13 +285,13 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 				return out, err
 			}
 			if !t.known {
-				unsure(fmt.Sprintf("exposure.%d", e.Seq))
+				unsure(fmt.Sprintf("exposure.%d", e.Seq), a.ID)
 			}
 			if len(t.kinds) == 0 {
 				continue
 			}
-			if !e.Trusted {
-				unsure(fmt.Sprintf("clock.%d", e.Seq))
+			if _, sure := e.when(); !sure {
+				unsure(fmt.Sprintf("time.%d", e.Seq), a.ID)
 			}
 			b, err := o.batch(e)
 			if err != nil {
@@ -272,7 +304,7 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 			for _, kind := range t.kinds {
 				y := Affected{Kind: kind, Arm: a.ID, Exposure: e.Seq, Identity: e.Identity, Source: source, Keys: []string{}}
 				if kind == bySample {
-					y.Count, y.Keys = len(t.keys), t.keys
+					y.Count, y.Keys = t.count, t.keys
 				}
 				out.Affected = append(out.Affected, y)
 			}
@@ -281,14 +313,7 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 			out.Clear = append(out.Clear, a.ID)
 		}
 	}
-	switch {
-	case len(out.Reasons) > 0:
-		out.Independence = Unverified
-	case len(out.Affected) > 0:
-		out.Independence = Seen
-	default:
-		out.Independence = New
-	}
+	out.Independence = out.sum()
 	for _, x := range h.order {
 		if x.Op == readOp {
 			i := slices.IndexFunc(out.Basis, func(b Basis) bool { return b.Log == x.Log })
@@ -303,17 +328,43 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 	return out, err
 }
 
-func rank(state string) int { return slices.Index([]string{New, Seen, Unverified}, state) }
-
-// worse reports whether something came to light since the researcher last looked.
-// To know that a run has ended is no estimate, and takes nothing away.
-func (e Eligibility) worse(before Eligibility) bool {
-	if rank(e.Independence) > rank(before.Independence) {
-		return true
+func (e Eligibility) sum() string {
+	switch {
+	case len(e.Reasons) > 0:
+		return Unverified
+	case len(e.Affected) > 0:
+		return Seen
 	}
-	return slices.ContainsFunc(e.Affected, func(a Affected) bool {
-		return !slices.ContainsFunc(before.Affected, func(b Affected) bool { return same(a, b) })
-	})
+	return New
+}
+
+// of is the part that concerns one arm.
+func (e Eligibility) of(arm string) Eligibility {
+	e.Affected = slices.DeleteFunc(slices.Clone(e.Affected), func(a Affected) bool { return a.Arm != "" && a.Arm != arm })
+	e.Reasons = slices.DeleteFunc(slices.Clone(e.Reasons), func(r Reason) bool { return r.Arm != "" && r.Arm != arm })
+	e.Independence = e.sum()
+	return e
+}
+
+// since is what came to light after an earlier look. To know that a run has ended
+// is no estimate, and takes nothing away.
+func (e Eligibility) since(before Eligibility) (more []Affected, doubts []Reason) {
+	for _, a := range e.Affected {
+		if !slices.ContainsFunc(before.Affected, func(b Affected) bool { return same(a, b) }) {
+			more = append(more, a)
+		}
+	}
+	for _, r := range e.Reasons {
+		if !slices.Contains(before.Reasons, r) {
+			doubts = append(doubts, r)
+		}
+	}
+	return more, doubts
+}
+
+func (e Eligibility) worse(before Eligibility) bool {
+	more, doubts := e.since(before)
+	return len(more)+len(doubts) > 0
 }
 
 // analysis reads an analysis once.

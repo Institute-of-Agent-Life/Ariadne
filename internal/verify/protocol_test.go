@@ -284,7 +284,7 @@ func TestLaunchIsBoundOnce(t *testing.T) {
 	d.Arms, d.Design = []Arm{{"main", &bound, ptr(l.passed(bound))}}, &plan
 	_, err = l.lockIt(l.put("", 0, d))
 	refused(t, err, "assignment")
-	d.Assignment = &Assignment{"by seed", "team", [2]uint64{1, 2}}
+	d.Assignment = &Assignment{Method: BySeed, Unit: "team", Seed: [2]uint64{1, 2}}
 	x := l.locked("p", 0, d)
 	launch := func(id string, seed uint64) refs.Ref {
 		return l.keep("launch", id, 0, design.Launch{Design: plan, Analysis: &bound, Assignment: design.Assignment{Unit: "team", Seed: [2]uint64{1, seed}}, Review: design.SignedEthics{By: me}})
@@ -337,7 +337,7 @@ func TestStudiesAreApart(t *testing.T) {
 	if len(seen) != 1 || seen[0].Source.Study != real {
 		t.Fatal(text(t, seen))
 	}
-	if p := l.show("p", 1); p.Eligibility.Independence != Unverified || !slices.Contains(p.Eligibility.Reasons, "exposure.1") || slices.Contains(p.Eligibility.Reasons, "exposure.2") {
+	if p := l.show("p", 1); p.Eligibility.Independence != Unverified || !slices.Contains(p.Eligibility.Reasons, Reason{"exposure.1", "main"}) || slices.Contains(p.Eligibility.Reasons, Reason{"exposure.2", "main"}) {
 		t.Fatal(text(t, p.Eligibility))
 	}
 	for _, top := range []string{"protocols", "snapshots", "sealed", "sealed-index"} {

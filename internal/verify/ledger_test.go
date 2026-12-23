@@ -2,6 +2,8 @@ package verify
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -26,7 +28,10 @@ func TestJudge(t *testing.T) {
 		want  Verdict
 	}{
 		{reserved, Facts{Started: Absent, Process: Absent}, Free},
-		{reserved, Facts{Started: Unreadable, Process: Unreadable}, Free},
+		{reserved, Facts{Started: Unreadable, Process: Unreadable}, Unknown},
+		{reserved, Facts{Started: Unreadable, Process: Absent}, Unknown},
+		{reserved, Facts{Started: Absent, Process: Unreadable}, Unknown},
+		{reserved, Facts{Started: Absent, Process: Present}, Hold},
 		{reserved, with(Absent, Absent, nil), Free},
 		{reserved, with(Absent, Present, nil), Hold},
 		{reserved, with(Absent, Unreadable, nil), Unknown},
@@ -158,7 +163,7 @@ func TestEveryRefusalOfARun(t *testing.T) {
 	q := RunRequest{l.id(), "p", 1, g}
 	first, err := l.Reserve(study, me, "job", q)
 	must(t, err)
-	l.jobs["job"] = &Facts{Registered: true, Started: Absent, Process: Present}
+	l.jobs["job"] = l.begun(x, "main")
 	l.pass(time.Minute)
 	again, err := l.Reserve(study, me, "another", q)
 	must(t, err)
@@ -370,7 +375,7 @@ func TestViewAroundTheLastCheck(t *testing.T) {
 		must(t, l.Check(study, "job"))
 		l.jobs["job"].Started = Present
 		l.pass(time.Minute)
-		l.end(x, "job", "2")
+		l.end("job", "2")
 		l.pass(time.Hour)
 		if p := l.show("p", 1); !p.Changed || p.Eligibility.Independence != Seen {
 			t.Fatal(text(t, p))
@@ -478,7 +483,7 @@ func TestOneOfTwoArms(t *testing.T) {
 	is(t, l.Abandon(study, me, AbandonRequest{l.id(), "p", 1, "alt", ""}), refs.ErrInvalid)
 	is(t, l.Abandon(study, bot, AbandonRequest{l.id(), "p", 1, "alt", "no"}), refs.ErrIdentity)
 	l.begin(x, l.grant(x, "main"), "job")
-	l.end(x, "job", "2")
+	l.end("job", "2")
 	l.pass(time.Hour)
 	_, err := l.uncover(x)
 	var u *Unmet
@@ -541,18 +546,26 @@ func crash(t *testing.T, make func(*lab) func(*Store) error) {
 	}
 }
 
-var random = regexp.MustCompile(`"(token|mtime)":"[^"]*"`)
+var random, digests = regexp.MustCompile(`"(token|mtime)":"[^"]*"`), regexp.MustCompile(`[0-9a-f]{64}`)
 
-// settledFiles is all that lasts, without what is drawn or measured anew.
+// settledFiles is all that lasts, without what is drawn or measured anew. A digest
+// that covers such a thing is new each time, so each stands for its place.
 func (l *lab) settledFiles() map[string]string {
-	out := map[string]string{}
+	out, places := map[string]string{}, map[string]string{}
+	place := func(sha string) string {
+		if places[sha] == "" {
+			places[sha] = fmt.Sprint("digest ", len(places)+1)
+		}
+		return places[sha]
+	}
 	for _, top := range []string{"protocols", "snapshots", "sealed", "sealed-index", "decisions"} {
 		if _, err := l.root().Stat(top); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		for name, content := range l.files(top) {
+		files := l.files(top)
+		for _, name := range slices.Sorted(maps.Keys(files)) {
 			if !strings.HasSuffix(name, ".lock") {
-				out[name] = random.ReplaceAllString(content, `"$1":""`)
+				out[name] = digests.ReplaceAllStringFunc(random.ReplaceAllString(files[name], `"$1":""`), place)
 			}
 		}
 	}
@@ -595,7 +608,9 @@ func TestCrashes(t *testing.T) {
 			x := l.locked("p", 0, l.protocol("p"))
 			q := RunRequest{"do", "p", 1, l.grant(x, "main")}
 			l.saw(seen)
-			l.jobs["job"] = &Facts{Registered: true, Started: Absent, Process: Present}
+			l.jobs["job"] = l.begun(x, "main")
+			in := l.jobs["job"].Inputs
+			l.reports["run"] = Report{Run: "run", Analysis: in.Analysis, Snapshot: in.Snapshot}
 			return func(x *Store) error {
 				if _, err := x.Reserve(study, me, "job", q); err != nil {
 					return err
@@ -603,7 +618,7 @@ func TestCrashes(t *testing.T) {
 				if err := x.Consume(study, "job"); err != nil && !errors.Is(err, ErrPhase) {
 					return err
 				}
-				l.jobs["job"] = &Facts{Registered: true, Started: Present, Process: Absent, Receipt: &Receipt{"run", true, 5}}
+				l.jobs["job"] = &Facts{Registered: true, Inputs: in, Started: Present, Process: Absent, Receipt: &Receipt{"run", true, 5}}
 				_, err := x.Reconcile(study, "job")
 				return err
 			}

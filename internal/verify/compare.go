@@ -66,7 +66,7 @@ func (s *Store) Compare(study refs.Study, list []Target) (Comparison, error) {
 				side.Risks = append(side.Risks, note("shared_exposure"))
 			}
 			out.Sides = append(out.Sides, side)
-			if err = o.dimensions(p.Protocol, x.p, rows); err != nil {
+			if err = o.dimensions(p, x.p, rows); err != nil {
 				return err
 			}
 		}
@@ -85,8 +85,8 @@ func (s *Store) Compare(study refs.Study, list []Target) (Comparison, error) {
 var dimensions = []string{"hypothesis", "data", "sample", "definitions", "model", "test"}
 
 // dimensions adds what one protocol says about each of them, from what may be
-// seen of it.
-func (o *op) dimensions(shown PublicProtocol, p Protocol, rows map[string][]json.RawMessage) error {
+// seen of it. Who was assigned to what may have been bound after the lock.
+func (o *op) dimensions(page Page, p Protocol, rows map[string][]json.RawMessage) error {
 	definitions, models, tests := []any{}, []any{}, []any{}
 	for _, a := range p.Arms {
 		if a.Analysis == nil {
@@ -100,7 +100,8 @@ func (o *op) dimensions(shown PublicProtocol, p Protocol, rows map[string][]json
 		models = append(models, x.Decl)
 		tests = append(tests, map[string]any{"primary": x.Primary, "comparisons": x.Comparisons})
 	}
-	for i, v := range []any{shown.Hypothesis, shown.Data.Snapshot, map[string]any{"published_n": shown.Data.PublishedN, "launch": shown.Launch}, definitions, models, tests} {
+	shown := page.Protocol
+	for i, v := range []any{shown.Hypothesis, shown.Data.Snapshot, map[string]any{"published_n": shown.Data.PublishedN, "launch": page.Launch}, definitions, models, tests} {
 		b, err := refs.Canonical(v)
 		if err != nil {
 			return err
@@ -192,7 +193,8 @@ func seat(name string, list []Shared, h *history, complete bool) Seat {
 	}
 	for _, e := range h.exposures {
 		if e.Identity == name {
-			out.Seen, out.Verified = append(out.Seen, e.Seq), out.Verified && e.Trusted && !e.Content.Unknown
+			_, sure := e.when()
+			out.Seen, out.Verified = append(out.Seen, e.Seq), out.Verified && sure && !e.Content.Unknown
 		}
 	}
 	out.Verified = out.Verified && len(out.Visible) > 0

@@ -64,7 +64,7 @@ func answers(t *testing.T, value int, estimate string, made bool) string {
 		_, err = l.Reconcile(study, "job")
 		must(t, err)
 	} else {
-		l.end(x, "job", estimate)
+		l.end("job", estimate)
 	}
 	look()
 	_, err = l.run(x, g, "again")
@@ -102,6 +102,137 @@ func TestTwins(t *testing.T) {
 	if strings.Contains(want, s.SHA256) {
 		t.Fatal("shows the digest of the source")
 	}
+}
+
+// sealedTwins gives the answers about data that some units are known of, from the
+// seal on. What refers to such data refers to their digest as well.
+func sealedTwins(t *testing.T, value int) (*lab, string) {
+	l := fresh(t)
+	s, seen := l.source("data", "u1 u2", value), l.give("dataset", "seen", "seen")
+	d := l.domain("units", s)
+	l.saw(Content{Outcomes: []string{"y"}, Source: &seen, Domain: &d, Keys: []string{"u1"}, Complete: true})
+	sealed, err := l.Seal(study, me, SealRequest{RequestID: "seal", Source: s, Domain: &d})
+	must(t, err)
+	l.accept(seen, d)
+	x := l.locked("p", 0, l.plain(l.stored("snapshot", sealed.Snapshot.ID, 0), l.analysis("an", "y", "fast")))
+	r, err := l.Readiness(study, "p", 1, "main", nil)
+	must(t, err)
+	a, err := l.Authorize(study, me, l.request(x, "main"))
+	must(t, err)
+	p, err := l.PreviewPeek(study, me, Item{Snapshot: sealed.Snapshot.ID}, ScopeContent)
+	must(t, err)
+	c, err := l.Compare(study, []Target{{"p", 1}, {"p", 1}})
+	must(t, err)
+	return l, text(t, []any{sealed, x, l.show("p", 1), r, a, p, c})
+}
+
+func TestTwinsFromTheSeal(t *testing.T) {
+	l, one := sealedTwins(t, 1)
+	if _, other := sealedTwins(t, 9); one != other {
+		a, b := strings.Split(one, "\n"), strings.Split(other, "\n")
+		for i := range a {
+			if a[i] != b[i] {
+				t.Fatalf("%s\n%s", strings.Join(a[max(0, i-8):i+1], "\n"), b[i])
+			}
+		}
+	}
+	// What covers such data has no digest and nothing instead.
+	must(t, l.read(study, func(o *op) error {
+		for _, kind := range []string{"exposure", "unit_domain", "research_decision"} {
+			x, err := o.public(refs.Ref{Study: study, Kind: kind, ID: "x", SHA256: strings.Repeat("a", 64)})
+			if must(t, err); x.SHA256 != "" || x.Token != "" {
+				t.Error(text(t, x))
+			}
+		}
+		return nil
+	}))
+	// A reference whose token is lost is not shown by its digest instead.
+	for _, r := range []refs.Ref{l.stored("snapshot", l.inside(Saved{ID: "p", Version: 1}).Data.Snapshot.ID, 0), l.stored("dataset", "data", 0), l.stored("protocol", "p", 1)} {
+		id, err := tokenID(r)
+		must(t, err)
+		name := l.file("/_tokens/" + id)
+		b, err := l.root().ReadFile(name)
+		must(t, err)
+		must(t, l.root().Remove(name))
+		must(t, l.read(study, func(o *op) error {
+			_, err := o.public(r)
+			is(t, err, refs.ErrDamaged)
+			return nil
+		}))
+		if r.Kind != "dataset" {
+			_, err = l.Page(study, "p", 1)
+			is(t, err, refs.ErrDamaged)
+		}
+		must(t, l.root().WriteFile(name, b, 0600))
+	}
+}
+
+// Until everything that was fixed beforehand is met, a refusal is the same for a
+// run with a result, for one without and for one that nobody can tell about.
+func TestRefusalTellsNothing(t *testing.T) {
+	hour := start.Add(24 * time.Hour)
+	for name, rule := range map[string]Rule{"seat": {When: allJudged, Absent: wait}, "time": {When: atTime, At: &hour, Absent: wait}, "other arm": {When: manual, Absent: wait}} {
+		got := map[string]string{}
+		for _, how := range []string{"2", "", "unread"} {
+			l := fresh(t)
+			d := l.protocol("p")
+			if name == "seat" {
+				round := l.give("round", "blind", "blind")
+				l.rounds["blind"] = &Round{Seats: []string{"first"}}
+				rule.Required = []Required{{round, []string{"first"}}}
+			}
+			if name == "other arm" {
+				z := l.analysis("alt", "z", "slow")
+				d.Arms = append(d.Arms, Arm{"alt", &z, ptr(l.passed(z))})
+			}
+			d.Reveal = rule
+			x := l.locked("p", 0, d)
+			l.begin(x, l.grant(x, "main"), "job")
+			if name == "other arm" {
+				l.pass(5 * time.Minute)
+				l.begin(x, l.grant(x, "alt"), "alt")
+			}
+			if how == "unread" {
+				l.jobs["job"].Started = Unreadable
+				_, err := l.Reconcile(study, "job")
+				must(t, err)
+			} else {
+				l.end("job", how)
+			}
+			l.pass(11 * time.Minute)
+			_, err := l.uncover(x)
+			got[how] = text(t, []any{err, err.Error()})
+			if name != "other arm" {
+				continue
+			}
+			l.pass(time.Hour)
+			l.jobs["alt"].Process = Absent
+			_, err = l.Reconcile(study, "alt")
+			must(t, err)
+			if _, err = l.uncover(x); (how == "unread") != errors.Is(err, ErrReconciling) {
+				t.Fatal(how, err)
+			}
+		}
+		if got["2"] != got[""] || got["2"] != got["unread"] {
+			t.Error(name, got)
+		}
+	}
+	// Nor does something that cannot be read tell them apart.
+	answers := map[string][]string{}
+	for _, estimate := range []string{"2", ""} {
+		l := fresh(t)
+		x := l.locked("p", 0, l.protocol("p"))
+		g := l.grant(x, "main")
+		l.begin(x, g, "job")
+		l.end("job", estimate)
+		must(t, l.root().Remove(l.file("p-analysis/")))
+		for range 2 {
+			_, err := l.run(x, g, "again")
+			answers[estimate] = append(answers[estimate], err.Error(), text(t, []any{l.ask(x), l.Abandon(study, me, AbandonRequest{l.id(), "p", 1, "main", "no"})}))
+			l.pass(time.Hour)
+		}
+	}
+	equal(t, answers["2"], answers[""])
 }
 
 func TestPeek(t *testing.T) {
@@ -176,14 +307,15 @@ func TestPeek(t *testing.T) {
 func TestPeekIsOnRecordFirst(t *testing.T) {
 	l := fresh(t)
 	x := l.finished("p", "2")
-	recorded := false
+	recorded, whole := false, l.reports["run-job-p"]
 	l.Reports = report(func() Report {
-		recorded = l.fit(x).Independence == Seen
-		return Report{}
+		b, _ := l.root().ReadFile("protocols/" + study.Dir() + "/_study/exposures.jsonl")
+		recorded = strings.Contains(string(b), "run-job-p")
+		return whole
 	})
-	_, err := l.peek(slot(x, "main-1"), ScopeContent)
+	p, err := l.peek(slot(x, "main-1"), ScopeContent)
 	must(t, err)
-	if !recorded {
+	if !recorded || p.Report == nil {
 		t.Fatal("the content came before the record")
 	}
 }
@@ -218,10 +350,9 @@ func TestRevealRule(t *testing.T) {
 	_, err := l.uncover(all)
 	is(t, err, ErrNotYet)
 	l.pass(11 * time.Minute)
-	_, err = l.uncover(all)
-	is(t, err, ErrReconciling)
+	unmet(all, "judgments.blind") // that it has not ended yet is not for this answer to say
 	for _, x := range []Saved{all, late, at} {
-		l.end(x, "job-"+x.ID, "0.5")
+		l.end("job-"+x.ID, "0.5")
 	}
 	unmet(all, "judgments.blind")
 	unmet(late, "judgments.blind")
@@ -263,14 +394,18 @@ func TestRevealRule(t *testing.T) {
 
 func TestRevealShowsWhatWentOtherwise(t *testing.T) {
 	l := fresh(t)
-	x := l.finished("p", "2")
-	r := l.reports["run-job-p"]
-	other := l.analysis("wrong", "y", "fast")
-	r.Analysis = other
-	r.Results = map[string]Estimate{primary: {"2", "0.5", "1", "3", "3"}}
-	r.Deviations = []Deviation{{"exclusion", "one row"}}
-	l.reports["run-job-p"] = r
-	_, err := l.Reveal(study, bot, RevealRequest{l.id(), "p", 1, ""})
+	d := l.protocol("p")
+	x := l.locked("p", 0, d)
+	l.wrong = &Inputs{l.analysis("wrong", "y", "fast"), *d.Data.Snapshot}
+	l.begin(x, l.grant(x, "main"), "job-p")
+	l.jobs["job-p"].Process, l.jobs["job-p"].Receipt = Absent, &Receipt{"run-job-p", true, 7}
+	l.reports["run-job-p"] = Report{Run: "run-job-p", Analysis: l.wrong.Analysis, Snapshot: l.wrong.Snapshot,
+		Results: map[string]Estimate{primary: {"2", "0.5", "1", "3", "3"}}, Deviations: []Deviation{{"exclusion", "one row"}}}
+	_, err := l.Reconcile(study, "job-p")
+	must(t, err)
+	l.pass(time.Hour)
+	l.acknowledge(x)
+	_, err = l.Reveal(study, bot, RevealRequest{l.id(), "p", 1, ""})
 	is(t, err, refs.ErrIdentity)
 	_, err = l.Reveal(study, me, RevealRequest{l.id(), "p", 1, ""})
 	is(t, err, ErrEligibility)
@@ -287,11 +422,11 @@ func TestRevealShowsWhatWentOtherwise(t *testing.T) {
 	_, err = l.uncover(x)
 	is(t, err, ErrPhase)
 	p := l.show("p", 1)
-	if p.Phase != Revealed || len(p.Refs) != 2 || p.Refs[0].SHA256 == "" || p.Eligibility.Independence != Seen {
+	if p.Phase != Revealed || len(p.Refs) != 2 || p.Refs[0].SHA256 == "" || p.Eligibility.Independence != Unverified {
 		t.Fatal(text(t, p))
 	}
 	// Whoever uses the same data next is not on new units.
-	d := l.inside(x).Draft
+	d = l.inside(x).Draft
 	if e := l.show(l.put("next", 0, d).ID, 1).Eligibility; e.Independence != Seen {
 		t.Fatal(text(t, e))
 	}
@@ -317,7 +452,7 @@ func TestDepartures(t *testing.T) {
 }
 
 func TestExactComparisons(t *testing.T) {
-	r := &Report{Results: map[string]Estimate{primary: {Estimate: "0.1"}}}
+	r := map[string]Estimate{primary: {Estimate: "0.1"}}
 	k := Criterion{Comparison: primary}
 	for test, want := range map[Test]bool{
 		{"estimate", ">=", "0.1"}: true, {"estimate", ">", "0.1"}: false, {"estimate", "<=", "1e-1"}: true, {"estimate", "<", "0.10000000000000001"}: true,
@@ -544,7 +679,7 @@ func TestCorrect(t *testing.T) {
 	_, err = l.lockIt(y)
 	must(t, err)
 	l.begin(y, l.grant(y, "main"), "again")
-	l.end(y, "again", "-1")
+	l.end("again", "-1")
 	l.pass(time.Hour)
 	first := l.files("protocols/" + study.Dir() + "/p/reveals")
 	r, err := l.uncover(y)
@@ -567,7 +702,7 @@ func TestVisibility(t *testing.T) {
 	run, chart := refs.Ref{Study: study, Kind: "run", ID: "run-job"}, refs.Ref{Study: study, Kind: "chart", ID: "chart", Version: 1}
 	l.origins["chart"] = []refs.Ref{run}
 	l.begin(x, l.grant(x, "main"), "job")
-	l.end(x, "job", "2")
+	l.end("job", "2")
 	l.pass(time.Hour)
 	mode := func(by refs.Actor, r refs.Ref) string {
 		t.Helper()

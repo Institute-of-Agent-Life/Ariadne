@@ -108,7 +108,7 @@ func (s *Store) Bind(study refs.Study, by refs.Actor, q BindRequest) error {
 		if q.Received != nil {
 			received = q.Received
 		}
-		reasons, err := o.launching(x.p, launch, received)
+		reasons, err := o.launching(x.p, x.version, launch, received)
 		if err != nil {
 			return err
 		}
@@ -166,6 +166,9 @@ func (s *Store) Authorize(study refs.Study, by refs.Actor, q AuthorizeRequest) (
 		if e.SHA256 != q.EligibilitySHA256 {
 			return ErrEligibility
 		}
+		if err = o.open(q.ID); err != nil {
+			return err
+		}
 		id := "a-" + fs.Hash([]byte(q.RequestID))[:32]
 		a := Authorization{id, x.bound(arm, c), sha, e, o.now, by}
 		ref, err := o.put("authorization", q.ID+"/"+id, 0, a)
@@ -175,7 +178,7 @@ func (s *Store) Authorize(study refs.Study, by refs.Actor, q AuthorizeRequest) (
 		if err = o.hide(ref); err != nil {
 			return err
 		}
-		return o.happen(x, Event{Op: "authorize", Arm: q.Arm, Authorization: id, Eligibility: &e})
+		return o.happen(x, Event{Op: "authorize", Arm: q.Arm, Authorization: id})
 	})
 	if err != nil {
 		return Authorized{}, err
@@ -184,9 +187,18 @@ func (s *Store) Authorize(study refs.Study, by refs.Actor, q AuthorizeRequest) (
 	return Authorized{a.ID, a.Moment, a.BindingSHA256, a.Eligibility.SHA256}, err
 }
 
-// mayStart lists what is missing before the data may be used at all.
+// mayStart checks once more all that a version refers to, and lists what is
+// missing before the data may be used at all.
 func (o *op) mayStart(x *state) error {
-	reasons := []string{}
+	p := x.p
+	p.Launch, p.Received = x.launch, x.received
+	if err := o.resolves(p.links()); err != nil {
+		return err
+	}
+	reasons, err := o.launching(p, x.version, x.launch, x.received)
+	if err != nil {
+		return err
+	}
 	if x.p.Design != nil && x.launch == nil {
 		reasons = append(reasons, "launch")
 	}
@@ -217,7 +229,7 @@ type RevokeRequest struct {
 // Revoke takes an authorization back. The answer is the same however the run
 // stands. The caller holds the dispatch lock, or a run could start in between.
 func (s *Store) Revoke(study refs.Study, by refs.Actor, q RevokeRequest) error {
-	_, err := s.write(study, by, q.RequestID, "revoke", q, func(o *op) error {
+	_, err := s.record(s.journal().WriteLocked, request(study, by, q.RequestID, "revoke", q), func(o *op) error {
 		x, err := o.state(q.ID, q.Version)
 		if err != nil {
 			return err
@@ -366,11 +378,11 @@ func (s *Store) Readiness(study refs.Study, id string, version int, arm string, 
 		if out.Eligibility, err = o.current(x); err != nil {
 			return err
 		}
-		out.PublishedN, out.Changed = x.p.Data.PublishedN, x.confirmed != nil && out.Eligibility.worse(*x.confirmed)
+		out.PublishedN, out.Changed = x.p.Data.PublishedN, x.confirmed != nil && out.Eligibility.of(arm).worse(x.confirmed.of(arm))
 		if s.Design.Simulated == nil {
 			return design.ErrNotWired
 		}
-		if out.Simulation, err = s.Design.Simulated.Get(*a.SimulationResult); err != nil {
+		if out.Simulation, err = s.Design.Simulated.At(o.Reader, *a.SimulationResult); err != nil {
 			return err
 		}
 		y, err := o.analysis(*a.Analysis)

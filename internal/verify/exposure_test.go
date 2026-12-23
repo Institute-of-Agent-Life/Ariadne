@@ -192,7 +192,7 @@ func TestEventsKeepTheirNames(t *testing.T) {
 func TestNote(t *testing.T) {
 	l, _, b, c := three(t)
 	domain := l.stored("unit_domain", "units", 1)
-	q := NoteRequest{RequestID: l.id(), What: "a talk", Note: "saw a slide", Content: Content{Outcomes: []string{"y"}, Domain: &domain, Keys: []string{"u3"}, Complete: true}}
+	q := NoteRequest{RequestID: l.id(), What: "a talk", Note: "saw a slide", Content: Content{Outcomes: []string{"y"}, Domain: &domain, Keys: []string{"u3"}, Complete: true}, SeenAt: &start}
 	_, err := l.Note(study, bot, q)
 	is(t, err, refs.ErrIdentity)
 	for _, bad := range []func(*NoteRequest){func(q *NoteRequest) { q.What = "" }, func(q *NoteRequest) { q.Note = "" }, func(q *NoteRequest) { q.SeenAt = ptr(l.time.Add(time.Hour)) }} {

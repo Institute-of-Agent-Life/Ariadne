@@ -13,7 +13,7 @@ import (
 func (l *lab) revealed(x Saved, job, estimate string) {
 	l.t.Helper()
 	l.begin(x, l.grant(x, "main"), job)
-	l.end(x, job, estimate)
+	l.end(job, estimate)
 	l.pass(time.Hour)
 	_, err := l.uncover(x)
 	must(l.t, err)

@@ -17,18 +17,27 @@ const (
 )
 
 // stood finds when a criterion was first locked in the same words about the same
-// comparison, and compares that with what was seen. Only the versions that this
-// one amends can vouch for it.
-func (o *op) stood(x *state, k Criterion) (string, error) {
+// analysis, and compares that with what was seen: of the version where it began,
+// of this one, and of the data that it judges. The worst of them counts. Only the
+// versions that this one amends can vouch for it.
+func (o *op) stood(x *state, k Criterion, judged ...Protocol) (string, error) {
 	first, err := o.first(x, k)
 	if err != nil {
 		return "", err
 	}
-	return o.precedes(x, k.Arm, first.lock.Order, first.lock.Moment)
+	out := Before
+	for _, p := range append([]Protocol{first.p, x.p}, judged...) {
+		order, err := o.precedes(x.id, p, k.Arm, first.lock.Order, first.lock.Moment)
+		if err != nil {
+			return "", err
+		}
+		out = later(out, order)
+	}
+	return out, nil
 }
 
 func (o *op) first(x *state, k Criterion) (*state, error) {
-	mine, err := o.Version("criterion", criterionID(x.id, x.version, k), 0)
+	mine, err := o.standard(x, k)
 	if err != nil {
 		return nil, err
 	}
@@ -39,11 +48,11 @@ func (o *op) first(x *state, k Criterion) (*state, error) {
 		}
 		found := false
 		for _, old := range at.p.RevisionCriteria {
-			c, err := o.Version("criterion", criterionID(at.id, at.version, old), 0)
+			c, err := o.standard(at, old)
 			if err != nil {
 				return nil, err
 			}
-			found = found || c.Ref.SHA256 == mine.Ref.SHA256
+			found = found || c.SHA256 == mine.SHA256
 		}
 		if !found {
 			break
@@ -54,44 +63,47 @@ func (o *op) first(x *state, k Criterion) (*state, error) {
 }
 
 // precedes compares something that was written with every view that speaks about
-// an arm. It takes the worst that can be: a view with a doubtful time leaves the
-// order open, and one that nobody dated may have come first.
-func (o *op) precedes(x *state, arm string, place int, at Moment) (string, error) {
+// an arm. It takes the worst that can be: a view that may have come first leaves
+// the order open.
+func (o *op) precedes(id string, p Protocol, arm string, place int, at Moment) (string, error) {
 	h, err := o.history()
 	if err != nil {
 		return "", err
 	}
-	units, err := o.independence(x.p, nil)
+	units, err := o.independence(p, nil, nil)
 	if err != nil {
 		return "", err
+	}
+	list, err := o.views(nil)
+	if err != nil {
+		return "", err
+	}
+	places := map[int]int{}
+	for _, l := range h.order {
+		if l.Op == seenOp {
+			places[l.Exposure] = l.Seq
+		}
 	}
 	out := Before
 	if len(h.gaps) > 0 || !at.Trusted {
 		out = Unverified
 	}
-	for _, l := range h.order {
-		if l.Op != seenOp {
-			continue
-		}
-		e := h.exposures[l.Exposure-1]
-		t, err := o.touches(x.id, x.p, *x.p.arm(arm), units, e)
+	for _, e := range list {
+		t, err := o.touches(id, p, *p.arm(arm), units, e)
 		if err != nil {
 			return "", err
 		}
-		if t.known && !slices.ContainsFunc(t.kinds, func(kind string) bool { return kind != byJudgment }) {
+		told := slices.ContainsFunc(t.kinds, func(kind string) bool { return kind != byJudgment })
+		if t.known && !told {
 			continue
 		}
-		when := e.At
-		if e.SeenAt != nil && e.SeenAt.Before(when) {
-			when = *e.SeenAt
+		when, sure := e.when()
+		// One that was noted without its time was seen before it was noted.
+		first := places[e.Seq] < place || at.Trusted && e.Trusted && (e.At.Before(at.At) || sure && !when.After(at.At))
+		if first && told {
+			return After, nil
 		}
-		switch {
-		case l.Seq < place, at.Trusted && e.Trusted && !when.After(at.At):
-			if len(t.kinds) > 0 {
-				return After, nil
-			}
-			out = Unverified
-		case !e.Trusted, e.NotedBy != nil && e.SeenAt == nil:
+		if first || !sure {
 			out = Unverified
 		}
 	}
@@ -248,48 +260,42 @@ func (o *op) cite(x *state, c Cite) (Cited, error) {
 		return out, invalid("cites." + c.ID)
 	}
 	k := y.p.RevisionCriteria[i]
-	z, err := o.Version("criterion", criterionID(y.id, y.version, k), 0)
-	if err != nil {
+	if out.Ref, err = o.standard(y, k); err != nil {
 		return out, err
 	}
-	if out.Ref = z.Ref; z.Ref.SHA256 != c.SHA256 {
+	if out.Ref.SHA256 != c.SHA256 {
 		return out, ErrChanged
 	}
-	if out.Order, err = o.stood(y, k); err != nil {
+	if x.p.arm(k.Arm) == nil {
+		out.Order, err = o.stood(y, k)
 		return out, err
-	}
-	if x.arm(k.Arm) == nil {
-		return out, nil
-	}
-	first, err := o.first(y, k)
-	if err != nil {
-		return out, err
-	}
-	order, err := o.precedes(x, k.Arm, first.lock.Order, first.lock.Moment)
-	if err != nil {
-		return out, err
-	}
-	out.Order = later(out.Order, order)
-	here, err := o.criterion(x.id, x.p, k)
-	if err != nil {
-		return out, err
-	}
-	if sha, err := refs.Digest(here); err != nil || sha != z.Ref.SHA256 {
-		return out, err // the same words about another comparison
 	}
 	r, ref, err := o.revealed(x)
 	if err != nil {
 		return out, err
 	}
 	j := slices.IndexFunc(r.Outcomes, func(a Outcome) bool { return a.Arm == k.Arm && a.Report != nil })
-	if j < 0 {
-		return out, nil // nothing came out that could meet it
+	if j < 0 { // nothing came out that could meet it
+		out.Order, err = o.stood(y, k, x.p)
+		return out, err
+	}
+	uses := x.arm(k.Arm).uses
+	n := slices.IndexFunc(uses, func(u Use) bool { return u.Slot == r.Outcomes[j].Slot })
+	if n < 0 {
+		return out, refs.ErrDamaged
+	}
+	judged := x.p.with(k.Arm, uses[n].Used)
+	if out.Order, err = o.stood(y, k, x.p, judged); err != nil {
+		return out, err
+	}
+	if !same(judged.standard(x.id, k), y.p.standard(y.id, k)) {
+		return out, nil // the same words about another analysis
 	}
 	if k.Kind == Mechanical {
-		out.Met = k.met(r.Outcomes[j].Report)
+		out.Met = k.met(r.Outcomes[j].Report.Results)
 		return out, nil
 	}
-	d, err := o.Standing("criterion_confirmed", z.Ref, confirmation{Reveal: ref}.same)
+	d, err := o.Standing("criterion_confirmed", out.Ref, confirmation{Reveal: ref}.same)
 	yes := false
 	if out.Met = &yes; err != nil || d == nil {
 		return out, err
@@ -442,13 +448,14 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, q CorrectRequest) (Save
 		if a == nil || blank(q.Reason) || blank(q.Branch) || q.Branch == x.p.Origin.Branch {
 			return Protocol{}, invalid("slot, reason, branch")
 		}
-		i := slices.IndexFunc(a.uses, func(u Use) bool { return u.Slot == q.Slot && u.Run != "" })
+		i := slices.IndexFunc(a.uses, func(u Use) bool { return u.Slot == q.Slot && u.Run != "" && u.Used != nil })
 		if i < 0 {
 			return Protocol{}, refs.ErrNotFound
 		}
 		p := x.p
 		p.Arms = slices.Clone(p.Arms)
-		if *p.arm(arm).Analysis == q.Analysis {
+		// What counts is what the run really used, and not what was locked.
+		if *a.uses[i].Used == (Inputs{q.Analysis, *p.Data.Snapshot}) {
 			return Protocol{}, refuse("same_analysis")
 		}
 		p.arm(arm).Analysis, p.arm(arm).SimulationResult = &q.Analysis, q.SimulationResult

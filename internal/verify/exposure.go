@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -73,7 +74,7 @@ type Content struct {
 	Use         string    `json:"use"`
 	Runs        []string  `json:"runs"`
 	Judgments   []Judged  `json:"judgments"`
-	// Status is a use of which only the end was seen, and no estimate.
+	// Status is the use whose end was seen. Without anything else no estimate was.
 	Status *Slot `json:"status"`
 	// Unknown says that nobody can tell what was shown.
 	Unknown bool `json:"unknown"`
@@ -88,10 +89,32 @@ type Exposure struct {
 	Moment              // when it was recorded
 	NotedBy *refs.Actor `json:"noted_by"`
 	Note    string      `json:"note"`
+	Shown   *Shown      `json:"shown"`
 }
 
-// Order is the one sequence of a study in which views and standards stand. A
-// line about a log says how far it was read.
+// Shown is what the core let somebody see, and only the core writes it. It is all
+// that opens anything for them later: to have seen something elsewhere counts
+// against a protocol, and gives no right to it.
+type Shown struct {
+	Status       *Status `json:"status"`
+	ReportSHA256 string  `json:"report_sha256"`
+}
+
+// when gives the time to go by for a view, which is the earlier one of when it
+// was seen and when that came on record. Sure is false when nobody can rely on
+// it: the clock was in doubt, or somebody noted a view without saying when.
+func (e Exposure) when() (at time.Time, sure bool) {
+	at = e.At
+	if e.SeenAt != nil && e.SeenAt.Before(at) {
+		at = *e.SeenAt
+	}
+	return at, e.Trusted && (e.NotedBy == nil || e.SeenAt != nil)
+}
+
+// Order is the one sequence of a study in which views and what the researcher did
+// stand. A line about a log says how far it was read. One about a view or about
+// an event of a protocol has its number and its digest, so that neither this log
+// nor the other one can lose a line unnoticed.
 type Order struct {
 	Seq      int    `json:"seq"`
 	Op       string `json:"op"`
@@ -113,6 +136,7 @@ const (
 // that are not on record yet, with their exposures.
 type history struct {
 	exposures []Exposure
+	reached   [][]Exposure // what each of them showed
 	order     []Order
 	lines     []Order
 	gaps      []string
@@ -123,16 +147,35 @@ func (o *op) history() (*history, error) {
 		return o.past, nil
 	}
 	h := &history{}
-	if err := entries(o, "exposure", &h.exposures); err != nil {
+	seen, err := entries(o, "exposure", refs.Sole, &h.exposures)
+	if err != nil {
 		return nil, err
 	}
-	if err := entries(o, "order", &h.order); err != nil {
+	if _, err = entries(o, "order", refs.Sole, &h.order); err != nil {
 		return nil, err
 	}
-	marks := map[string]Order{}
+	marks, n := map[string]Order{}, 0
 	for _, x := range h.order {
-		if x.Op == readOp {
+		switch x.Op {
+		case readOp:
 			marks[x.Log] = x
+		case seenOp:
+			if n++; x.Exposure != n || n > len(seen) || seen[n-1] != x.SHA256 {
+				return nil, refs.ErrDamaged
+			}
+		}
+	}
+	if n != len(seen) {
+		return nil, refs.ErrDamaged
+	}
+	last := map[string]int{}
+	for _, x := range h.order {
+		last[x.Protocol] = max(last[x.Protocol], x.Version)
+	}
+	delete(last, "")
+	for id, version := range last {
+		if _, err = o.Version("protocol", id, version); err != nil {
+			return nil, errors.Join(refs.ErrDamaged, err)
 		}
 	}
 	if len(o.store.Logs) == 0 {
@@ -170,19 +213,20 @@ func (o *op) history() (*history, error) {
 	return h, nil
 }
 
-func entries[T any](o *op, kind string, out *[]T) error {
-	list, err := o.Lines(kind, refs.Sole)
+// entries reads a log with the digest of each of its lines.
+func entries[T any](o *op, kind, id string, out *[]T) (digests []string, err error) {
+	list, err := o.Lines(kind, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, line := range list {
 		x, err := refs.Read[T](refs.Object{Content: line})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		*out = append(*out, x)
+		*out, digests = append(*out, x), append(digests, fs.Hash(line))
 	}
-	return nil
+	return digests, nil
 }
 
 func (h *history) next(x Order) {
@@ -228,7 +272,11 @@ func (o *op) sync() error {
 	h.lines = nil
 	for _, x := range lines {
 		if x.Op == seenOp {
-			if _, err = o.tx.Append("exposure", refs.Sole, func(int) any { return h.exposures[x.Exposure-1] }); err != nil {
+			e := h.exposures[x.Exposure-1]
+			if x.SHA256, err = refs.Digest(e); err != nil {
+				return err
+			}
+			if _, err = o.tx.Append("exposure", refs.Sole, func(int) any { return e }); err != nil {
 				return err
 			}
 		}
@@ -250,15 +298,6 @@ func (o *op) expose(e Exposure) error {
 	return o.sync()
 }
 
-func (o *op) ordered(what, id string, version int) error {
-	h, err := o.history()
-	if err != nil {
-		return err
-	}
-	h.next(Order{Op: what, Protocol: id, Version: version, Moment: o.now})
-	return o.sync()
-}
-
 type NoteRequest struct {
 	RequestID string `json:"request_id"`
 	// Identity is who saw it. Without one it is the researcher.
@@ -277,13 +316,8 @@ func (s *Store) Note(study refs.Study, by refs.Actor, q NoteRequest) (int, error
 		if blank(q.What) || blank(q.Note) || q.SeenAt != nil && q.SeenAt.After(o.now.At) {
 			return invalid("what, note, seen_at")
 		}
-		for _, r := range []*refs.Ref{c.Snapshot, c.Source, c.Domain} {
-			if r == nil {
-				continue
-			}
-			if _, err := o.Resolve(*r); err != nil {
-				return err
-			}
+		if err := o.resolves(c.links()); err != nil {
+			return err
 		}
 		who := q.Identity
 		if blank(who) {
@@ -291,20 +325,120 @@ func (s *Store) Note(study refs.Study, by refs.Actor, q NoteRequest) (int, error
 		}
 		// Whoever says nothing about the content has seen something all the same.
 		c.Unknown = c.Unknown || !c.tells() && len(c.Runs) == 0 && len(c.Judgments) == 0
-		c.Status = nil
 		return o.expose(Exposure{View: View{who, q.What, "note", q.SeenAt, c}, NotedBy: &by, Note: q.Note})
 	})
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	e, err := exposed(r)
+	return e.Seq, err
+}
+
+// exposed finds the view that a request recorded. What the logs had to add comes
+// before it.
+func exposed(r refs.Result) (out Exposure, err error) {
+	err = refs.ErrDamaged
 	for _, x := range r.Outputs {
-		if e, err := refs.Read[Exposure](x); x.Ref.Kind == "exposure" && err == nil {
-			n = e.Seq
+		if x.Ref.Kind == "exposure" {
+			out, err = refs.Read[Exposure](x)
 		}
 	}
-	return n, nil
+	return out, err
 }
+
+// links are the references that decide which units a view was about.
+func (c Content) links() []link {
+	out := []link{{c.Snapshot, "snapshot", "content.snapshot"}, {c.Domain, "unit_domain", "content.domain"}}
+	if c.Source != nil {
+		out = append(out, link{c.Source, c.Source.Kind, "content.source"})
+	}
+	for i := range c.Judgments {
+		out = append(out, link{&c.Judgments[i].Round, "round", "content.judgments"})
+	}
+	return out
+}
+
+// dead reports whether an error says that a reference leads nowhere, and not that
+// it could not be followed now.
+func dead(err error) bool {
+	return slices.ContainsFunc([]error{refs.ErrNotFound, refs.ErrDigest, refs.ErrKind, refs.ErrStudy, refs.ErrInvalid}, func(e error) bool { return errors.Is(err, e) })
+}
+
+// reach gives all that a view showed. A run that it names stands for the data and
+// the comparisons that this run really used. Where that cannot be told, nobody
+// can say what was seen.
+func (o *op) reach(e Exposure) ([]Exposure, error) {
+	own, out := e, []Exposure{}
+	own.Content.Runs = nil
+	for _, run := range e.Content.Runs {
+		u, err := o.find(func(u Use) bool { return u.Run == run })
+		if err != nil {
+			return nil, err
+		}
+		if u == nil {
+			own.Content.Unknown = own.Content.Unknown || !own.Content.tells()
+			continue
+		}
+		x := e
+		if x.Content, err = o.shownBy(*u); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	// A log of another package may name what is not there. Its line is on record
+	// all the same.
+	err := o.resolves([]link{{own.Content.Snapshot, "snapshot", ""}, {own.Content.Domain, "unit_domain", ""}})
+	if dead(err) {
+		own.Content.Snapshot, own.Content.Domain, own.Content.Unknown, err = nil, nil, true, nil
+	}
+	if err != nil || slices.ContainsFunc(out, func(x Exposure) bool { return same(x.Content, own.Content) }) {
+		return out, err
+	}
+	return append(out, own), nil
+}
+
+// shownBy is what the report of a use shows: each of its comparisons on the units
+// that it used, which are those of its protocol as long as nobody knows better.
+func (o *op) shownBy(u Use) (Content, error) {
+	c := Content{Use: "confirm", Status: &Slot{u.Protocol, u.Version, u.Slot}}
+	p, _, err := o.protocol(u.Protocol, u.Version)
+	if err != nil {
+		return c, err
+	}
+	p = p.with(u.Arm, u.Used)
+	a := p.arm(u.Arm)
+	if a == nil {
+		return c, refs.ErrDamaged
+	}
+	x, err := o.analysis(*a.Analysis)
+	if err == nil {
+		_, err = o.snapshot(*p.Data.Snapshot)
+	}
+	if dead(err) {
+		c.Unknown = true
+		return c, nil
+	}
+	c.Snapshot, c.Comparisons = p.Data.Snapshot, []Named{{x.Primary.Outcome, x.Primary.Contrast.Term}}
+	for _, k := range x.Comparisons {
+		c.Comparisons = append(c.Comparisons, Named{k.Outcome, k.Contrast.Term})
+	}
+	return c, err
+}
+
+// with is a protocol as it would be with what a run really used for one arm.
+func (p Protocol) with(arm string, used *Inputs) Protocol {
+	if used == nil {
+		return p
+	}
+	p.Arms = slices.Clone(p.Arms)
+	if a := p.arm(arm); a != nil {
+		a.Analysis = &used.Analysis
+	}
+	p.Data.Snapshot = &used.Snapshot
+	return p
+}
+
+func (p Protocol) inputs(a Arm) Inputs { return Inputs{*a.Analysis, *p.Data.Snapshot} }
 
 // tells reports whether a view showed anything about an outcome.
 func (c Content) tells() bool {
@@ -322,17 +456,19 @@ func (c Content) shows(x design.Comparison) bool {
 	return slices.Contains(c.Comparisons, Named{x.Outcome, x.Contrast.Term})
 }
 
-// batch gives the units of a view. Those of a snapshot are in its index.
+// batch gives the units of a view. Those of a snapshot are in its index, and a
+// result shows none of them by name.
 func (o *op) batch(e Exposure) (design.Batch, error) {
 	c := e.Content
-	b := design.Batch{Domain: c.Domain, Keys: c.Keys, Complete: c.Complete && !c.Unknown, Use: c.Use}
+	b := design.Batch{Domain: c.Domain, Keys: c.Keys, Complete: c.Complete && !c.Unknown, Use: c.Use, Unnamed: c.Snapshot != nil && !c.Everything}
 	if b.Use == "" {
 		b.Use = "explore"
 	}
 	if c.Source != nil {
 		b.Source = *c.Source
 	} else {
-		sha, err := refs.Digest(e)
+		// What a run is known to have used may change, and the view stays the same.
+		sha, err := refs.Digest([]any{e.Seq, e.Event, e.Moment})
 		if err != nil {
 			return b, err
 		}
@@ -359,7 +495,11 @@ func (s *Store) Seen(study refs.Study) ([]design.Batch, error) {
 		if err != nil {
 			return err
 		}
-		for _, e := range h.exposures {
+		list, err := o.views(nil)
+		if err != nil {
+			return err
+		}
+		for _, e := range list {
 			if !e.Content.tells() && !e.Content.Unknown {
 				continue
 			}

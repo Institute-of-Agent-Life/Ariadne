@@ -12,7 +12,7 @@ import (
 
 // Rounds reads the rounds of independent judgments.
 type Rounds interface {
-	Round(refs.Ref) (Round, error)
+	Round(*refs.View, refs.Ref) (Round, error)
 }
 
 // Round is one of them. Replaced says which seat took the place of another one.
@@ -35,7 +35,7 @@ func (o *op) round(ref refs.Ref) (Round, error) {
 	if o.store.Rounds == nil {
 		return Round{}, design.ErrNotWired
 	}
-	return o.store.Rounds.Round(ref)
+	return o.store.Rounds.Round(o.View, ref)
 }
 
 // pending lists the seats whose judgment is not in, by them or by whoever took
@@ -84,13 +84,28 @@ type Report struct {
 	Deviations []Deviation         `json:"deviations"`
 }
 
+// PublicReport is a report as others see it. The data that a run really used may
+// still be sealed for another protocol.
+type PublicReport struct {
+	Run        string              `json:"run"`
+	Analysis   refs.Ref            `json:"analysis"`
+	Snapshot   PublicRef           `json:"snapshot"`
+	Results    map[string]Estimate `json:"results"`
+	Deviations []Deviation         `json:"deviations"`
+}
+
+func (o *op) publicReport(r Report) (*PublicReport, error) {
+	snapshot, err := o.public(r.Snapshot)
+	return &PublicReport{r.Run, r.Analysis, snapshot, r.Results, r.Deviations}, err
+}
+
 // Outcome is one arm on the page of a reveal.
 type Outcome struct {
 	Arm        string        `json:"arm"`
 	State      string        `json:"state"`
 	Reason     string        `json:"reason"`
 	Slot       string        `json:"slot"`
-	Report     *Report       `json:"report"`
+	Report     *PublicReport `json:"report"`
 	Criteria   []Finding     `json:"criteria"`
 	Judgments  []Independent `json:"judgments"`
 	Deviations []Deviation   `json:"deviations"`
@@ -178,6 +193,10 @@ func (s *Store) Reveal(study refs.Study, by refs.Actor, q RevealRequest) (Reveal
 		if e.SHA256 != q.EligibilitySHA256 || e.worse(*x.confirmed) {
 			return ErrEligibility
 		}
+		// How the runs went comes last, or a refusal would tell it.
+		if slices.ContainsFunc(x.arms, func(a *armState) bool { return a.state == running }) {
+			return ErrReconciling
+		}
 		return o.reveal(x, by, Reveal{Protocol: x.ref, Moment: o.now, Outcomes: []Outcome{}, Absent: absent, StatusKnown: e.Status, Eligibility: e}, strayed)
 	})
 	if err != nil {
@@ -215,8 +234,6 @@ func (o *op) met(x *state, who string) ([]Required, error) {
 			continue
 		case o.now.At.Before(u.PublishAt):
 			return nil, &NotYet{u.PublishAt}
-		case u.State == reserved || u.State == consumed:
-			return nil, ErrReconciling
 		}
 		dispatched = true
 	}
@@ -262,21 +279,21 @@ func (o *op) reveal(x *state, by refs.Actor, out Reveal, strayed []Deviation) er
 	for _, a := range x.arms {
 		y := Outcome{Arm: a.id, State: a.state, Reason: a.reason, Criteria: []Finding{}, Judgments: []Independent{}, Deviations: []Deviation{}}
 		u := a.last()
+		var r *Report
 		if u != nil {
-			y.Slot = u.Slot
-			c, err := o.shownBy(x, a.id)
-			if err != nil {
+			e := Exposure{View: View{Identity: identity(by), What: "reveal", Via: "reveal"}}
+			var err error
+			if e.Content, e.Shown, r, err = o.disclose(*u, true); err != nil {
 				return err
 			}
-			views = append(views, Exposure{View: View{Identity: identity(by), What: "reveal", Via: "reveal", Content: u.saw(c)}})
+			y.Slot, views = u.Slot, append(views, e)
 		}
 		if a.state == done {
-			r, err := o.store.Reports.Report(o.Study, u.Run)
-			if err != nil {
+			var err error
+			if y.Report, err = o.publicReport(*r); err != nil {
 				return err
 			}
-			y.Report = &r
-			if y.Deviations, err = o.deviations(x, a, u, r); err != nil {
+			if y.Deviations, err = o.deviations(x, a, u, *r); err != nil {
 				return err
 			}
 			y.Deviations = append(y.Deviations, strayed...)
@@ -286,7 +303,7 @@ func (o *op) reveal(x *state, by refs.Actor, out Reveal, strayed []Deviation) er
 				y.Reason = u.Reason
 			}
 		}
-		if err := o.findings(x, a.id, &y); err != nil {
+		if err := o.findings(x, a, r, &y); err != nil {
 			return err
 		}
 		out.Outcomes = append(out.Outcomes, y)
@@ -295,9 +312,6 @@ func (o *op) reveal(x *state, by refs.Actor, out Reveal, strayed []Deviation) er
 		if err := o.expose(e); err != nil {
 			return err
 		}
-	}
-	if err := o.ordered("reveal", x.id, x.version); err != nil {
-		return err
 	}
 	if _, err := o.put("reveal", versioned(x.id, x.version), 0, out); err != nil {
 		return err
@@ -312,34 +326,54 @@ func (o *op) deviations(x *state, a *armState, u *Use, r Report) ([]Deviation, e
 	if !ok || n.RatString() != strconv.Itoa(x.p.Data.PublishedN) {
 		out = append(out, Deviation{"sample", r.Results[primary].N.String()})
 	}
-	if r.Analysis != *x.p.arm(a.id).Analysis || r.Snapshot != *x.p.Data.Snapshot {
+	fixed := x.p.inputs(*x.p.arm(a.id))
+	if r.Analysis != fixed.Analysis {
 		out = append(out, Deviation{"settings", r.Analysis.ID})
+	}
+	if r.Snapshot != fixed.Snapshot {
+		out = append(out, Deviation{"settings", r.Snapshot.ID})
 	}
 	h, err := o.history()
 	if err != nil {
 		return nil, err
 	}
 	now, err := o.current(x)
-	for _, l := range h.order[min(u.Order, len(h.order)):] {
-		if l.Op == seenOp && slices.ContainsFunc(now.Affected, func(y Affected) bool { return y.Exposure == l.Exposure && y.Arm == a.id }) {
-			out = append(out, Deviation{"seen_during_run", strconv.Itoa(l.Exposure)})
+	for _, l := range h.order[u.Order:] {
+		if l.Op != seenOp || !slices.ContainsFunc(now.Affected, func(y Affected) bool { return y.Exposure == l.Exposure && y.Arm == a.id }) {
+			continue
 		}
+		kind := "seen_during_run"
+		if at, sure := h.exposures[l.Exposure-1].when(); !sure {
+			kind = "seen_unverified"
+		} else if at.Before(u.Consumed.At) {
+			kind = "seen_before_run"
+		}
+		out = append(out, Deviation{kind, strconv.Itoa(l.Exposure)})
 	}
 	return append(out, r.Deviations...), err
 }
 
 // findings puts the criteria and the judgments beside the result. A judgment has
-// no place in the order of the study, so it goes by its time.
-func (o *op) findings(x *state, arm string, y *Outcome) error {
+// no place in the order of the study, so it goes by its time. A criterion says
+// something about an estimate only if that comes from the analysis it is about.
+func (o *op) findings(x *state, a *armState, r *Report, y *Outcome) error {
+	arm, judged := a.id, x.p
+	if r != nil {
+		judged = x.p.with(arm, a.last().Used)
+	}
 	for _, k := range x.p.RevisionCriteria {
 		if k.Arm != arm {
 			continue
 		}
-		order, err := o.stood(x, k)
+		order, err := o.stood(x, k, judged)
 		if err != nil {
 			return err
 		}
-		y.Criteria = append(y.Criteria, Finding{k.ID, k.met(y.Report), order})
+		f := Finding{ID: k.ID, Order: order}
+		if r != nil && same(judged.standard(x.id, k), x.p.standard(x.id, k)) {
+			f.Met = k.met(r.Results)
+		}
+		y.Criteria = append(y.Criteria, f)
 	}
 	for _, r := range x.p.Reveal.Required {
 		z, err := o.round(r.Round)
@@ -350,7 +384,7 @@ func (o *op) findings(x *state, arm string, y *Outcome) error {
 			if j.Arm != "" && j.Arm != arm {
 				continue
 			}
-			order, err := o.precedes(x, arm, 0, j.Moment)
+			order, err := o.precedes(x.id, judged, arm, 0, j.Moment)
 			if err != nil {
 				return err
 			}
@@ -362,11 +396,11 @@ func (o *op) findings(x *state, arm string, y *Outcome) error {
 
 // met applies a mechanical criterion to the estimate that it names. There is no
 // answer without a test or without a result.
-func (k Criterion) met(r *Report) *bool {
-	if k.Test == nil || r == nil {
+func (k Criterion) met(results map[string]Estimate) *bool {
+	if k.Test == nil {
 		return nil
 	}
-	x, ok := r.Results[k.Comparison]
+	x, ok := results[k.Comparison]
 	if !ok {
 		return nil
 	}

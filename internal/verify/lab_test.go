@@ -76,6 +76,7 @@ type lab struct {
 	jobs    map[string]*Facts
 	reports map[string]Report
 	shared  []Shared
+	wrong   *Inputs // what jobs are given in place of what was locked
 }
 
 func (l *lab) Effective() (clock.Reading, error) {
@@ -100,7 +101,7 @@ func (l *lab) Open(source refs.Ref) ([]Material, error) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		out = append(out, Material{name, func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(files[name])), nil }})
+		out = append(out, Material{name, !strings.HasSuffix(name, ".csv"), func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(files[name])), nil }})
 	}
 	return out, nil
 }
@@ -120,20 +121,23 @@ func (b *book) Read(s refs.Study) ([]Record, error) {
 	return b.lines, b.fails
 }
 
-func (l *lab) Round(r refs.Ref) (Round, error) {
+func (l *lab) Round(_ *refs.View, r refs.Ref) (Round, error) {
 	if x := l.rounds[r.ID]; x != nil {
 		return *x, nil
 	}
 	return Round{}, refs.ErrNotFound
 }
-func (l *lab) Sealed(_ string, r refs.Ref) (string, error)     { return l.sealed[r.ID], nil }
-func (l *lab) Of(r refs.Ref) ([]refs.Ref, error)               { return l.origins[r.ID], nil }
-func (l *lab) Draft(r refs.Ref) (bool, error)                  { return l.drafts[r.ID], nil }
-func (l *lab) Report(_ refs.Study, run string) (Report, error) { return l.reports[run], nil }
-func (l *lab) List(refs.Ref) ([]Shared, error)                 { return l.shared, nil }
+func (l *lab) Sealed(_ *refs.View, _ string, r refs.Ref) (string, error) { return l.sealed[r.ID], nil }
+func (l *lab) Of(_ *refs.View, r refs.Ref) ([]refs.Ref, error)           { return l.origins[r.ID], nil }
+func (l *lab) Draft(_ *refs.View, r refs.Ref) (bool, error)              { return l.drafts[r.ID], nil }
+func (l *lab) Report(_ refs.Study, run string) (Report, error)           { return l.reports[run], nil }
+func (l *lab) List(refs.Ref) ([]Shared, error)                           { return l.shared, nil }
 func (l *lab) Facts(job string) (Facts, error) {
-	if f := l.jobs[job]; f != nil {
+	switch f, ok := l.jobs[job]; {
+	case f != nil:
 		return *f, nil
+	case ok: // nobody can read it
+		return Facts{}, os.ErrPermission
 	}
 	return Facts{Started: Absent, Process: Absent}, nil
 }
@@ -148,6 +152,8 @@ func (s simulations) Get(r refs.Ref) (design.SimSummary, error) {
 	}
 	return x, nil
 }
+
+func (s simulations) At(_ *design.Reader, r refs.Ref) (design.SimSummary, error) { return s.Get(r) }
 
 func fresh(t testing.TB) *lab {
 	t.Helper()
@@ -335,9 +341,19 @@ func (l *lab) grant(x Saved, arm string) string {
 func (l *lab) run(x Saved, grant, job string) (Dispatched, error) {
 	d, err := l.Reserve(study, me, job, RunRequest{l.id(), x.ID, x.Version, grant})
 	if err == nil {
-		l.jobs[job] = &Facts{Registered: true, Started: Absent, Process: Present}
+		l.jobs[job] = l.begun(x, armOf(d.Slot))
 	}
 	return d, err
+}
+
+// begun is what is known of a job that is registered and has not started yet.
+func (l *lab) begun(x Saved, arm string) *Facts {
+	p := l.inside(x)
+	in := p.inputs(*p.arm(arm))
+	if l.wrong != nil {
+		in = *l.wrong
+	}
+	return &Facts{Registered: true, Inputs: &in, Started: Absent, Process: Present}
 }
 
 // begin lets a job get as far as its script.
@@ -352,13 +368,12 @@ func (l *lab) begin(x Saved, grant, job string) Dispatched {
 }
 
 // end gives a job its receipt, with an estimate or without one.
-func (l *lab) end(x Saved, job string, estimate string) {
+func (l *lab) end(job string, estimate string) {
 	l.t.Helper()
 	f := l.jobs[job]
 	f.Process, f.Receipt = Absent, &Receipt{Run: "run-" + job, Result: estimate != "", CostMicros: 7}
 	if estimate != "" {
-		p := l.inside(x)
-		l.reports["run-"+job] = Report{Run: "run-" + job, Analysis: *p.Arms[0].Analysis, Snapshot: *p.Data.Snapshot,
+		l.reports["run-"+job] = Report{Run: "run-" + job, Analysis: f.Inputs.Analysis, Snapshot: f.Inputs.Snapshot,
 			Results: map[string]Estimate{"primary": {json.Number(estimate), "0.5", "0", "9", "4"}}, Deviations: []Deviation{}}
 	}
 	_, err := l.Reconcile(study, job)
@@ -378,7 +393,7 @@ func (l *lab) finished(id string, estimate string) Saved {
 	x := l.locked(id, 0, l.protocol(id))
 	l.begin(x, l.grant(x, "main"), "job-"+id)
 	l.pass(5 * time.Minute)
-	l.end(x, "job-"+id, estimate)
+	l.end("job-"+id, estimate)
 	l.pass(7 * time.Minute)
 	return x
 }

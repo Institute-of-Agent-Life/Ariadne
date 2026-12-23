@@ -56,8 +56,9 @@ type Clock interface {
 }
 
 // Store keeps the protocols of a workspace. What other packages know comes in
-// through the interfaces. All of them are called with locks of the study held
-// and must take none, except for Sources.
+// through the interfaces. All of them are called with every lock of the study
+// held and must take none of these, except for Sources. Those that may have to
+// read objects of the study get the view that holds the locks.
 type Store struct {
 	Design    *design.Store
 	Clock     Clock
@@ -128,33 +129,30 @@ func same(a, b any) bool {
 // each protocol once.
 type op struct {
 	*design.Reader
-	store  *Store
-	tx     *refs.Tx // nil in a reading operation
-	now    Moment
-	past   *history
-	states map[string]*state
-	units  map[string]*index
-	read   map[refs.Ref]design.Analysis
-	used   map[string][]Use
+	store   *Store
+	tx      *refs.Tx // nil in a reading operation
+	now     Moment
+	past    *history
+	states  map[string]*state
+	units   map[string]*index
+	read    map[refs.Ref]design.Analysis
+	used    map[string][]Use
+	grants  []string // the authorizations of the study
+	samples map[string]*design.Sample
 }
 
 func (s *Store) at(v *refs.View, tx *refs.Tx) (*op, error) {
 	now, err := s.now()
 	return &op{Reader: s.Design.At(v), store: s, tx: tx, now: now, states: map[string]*state{}, units: map[string]*index{},
-		read: map[refs.Ref]design.Analysis{}, used: map[string][]Use{}}, err
+		read: map[refs.Ref]design.Analysis{}, used: map[string][]Use{}, samples: map[string]*design.Sample{}}, err
 }
 
-var (
-	own = []refs.Lock{refs.Protocols}
-	// A source of data and a rule of exclusion belong to the library, and a
-	// hypothesis to the models.
-	every = []refs.Lock{refs.Library, refs.Models, refs.Protocols}
-)
+// A protocol refers to data and rules of the library and to a hypothesis of the
+// models, and all of that is read again whenever it matters.
+var every = []refs.Lock{refs.Library, refs.Models, refs.Protocols}
 
-func (s *Store) read(study refs.Study, fn func(*op) error) error { return s.under(own, study, fn) }
-
-func (s *Store) under(locks []refs.Lock, study refs.Study, fn func(*op) error) error {
-	return s.journal().Read(study, locks, func(v *refs.View) error {
+func (s *Store) read(study refs.Study, fn func(*op) error) error {
+	return s.journal().Read(study, every, func(v *refs.View) error {
 		o, err := s.at(v, nil)
 		if err != nil {
 			return err
@@ -170,10 +168,16 @@ func request(study refs.Study, by refs.Actor, id, name string, body any) refs.Re
 // write runs a change that only the researcher may make. All that was seen until
 // now goes on record before it, in the same change.
 func (s *Store) write(study refs.Study, by refs.Actor, id, name string, body any, fn func(*op) error) (refs.Result, error) {
-	if !by.IsResearcher() {
+	return s.record(s.journal().Write, request(study, by, id, name, body), fn)
+}
+
+type writer func(refs.Request, func(*refs.Tx) error) (refs.Result, error)
+
+func (s *Store) record(write writer, r refs.Request, fn func(*op) error) (refs.Result, error) {
+	if !r.By.IsResearcher() {
 		return refs.Result{}, refs.ErrIdentity
 	}
-	return s.journal().Write(request(study, by, id, name, body), func(tx *refs.Tx) error {
+	return write(r, func(tx *refs.Tx) error {
 		o, err := s.at(&tx.View, tx)
 		if err == nil {
 			err = o.sync()
@@ -188,9 +192,9 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, name string, body any
 // core is who writes what follows from the logs and not from a request.
 var core = refs.Assistant("core", "core")
 
-// direct runs a change outside of the journal, which the job layer commits. What
-// was seen has to be on record before it as well, so it starts over when there
-// was something new.
+// direct runs a change outside of the journal, which the job layer commits. The
+// caller holds the dispatch lock. What was seen has to be on record before it as
+// well, so it starts over when there was something new.
 func (s *Store) direct(study refs.Study, fn func(*op) error) error {
 	for {
 		pending := false
@@ -211,8 +215,8 @@ func (s *Store) direct(study refs.Study, fn func(*op) error) error {
 		if err != nil {
 			return err
 		}
-		q := refs.Request{Study: study, ID: "sync-" + id, Op: "verify.sync", By: core, Locks: own, Empty: true}
-		if _, err = s.journal().Write(q, func(tx *refs.Tx) error {
+		q := refs.Request{Study: study, ID: "sync-" + id, Op: "verify.sync", By: core, Locks: every, Empty: true}
+		if _, err = s.journal().WriteLocked(q, func(tx *refs.Tx) error {
 			o, err := s.at(&tx.View, tx)
 			if err != nil {
 				return err

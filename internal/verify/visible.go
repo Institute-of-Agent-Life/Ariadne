@@ -11,12 +11,12 @@ import (
 // not opened, and sets that nobody may see yet. Code is sealed_round or
 // sealed_set, and empty for what is open.
 type Seals interface {
-	Sealed(identity string, object refs.Ref) (code string, err error)
+	Sealed(v *refs.View, identity string, object refs.Ref) (code string, err error)
 }
 
 // Origins lists everything that an object was made from, down to the first.
 type Origins interface {
-	Of(object refs.Ref) ([]refs.Ref, error)
+	Of(v *refs.View, object refs.Ref) ([]refs.Ref, error)
 }
 
 const (
@@ -43,7 +43,7 @@ func (s *Store) Visibility(study refs.Study, by refs.Actor, object refs.Ref) (Sc
 		return Scope{Mode: Sealed, By: []string{}}, refs.ErrStudy
 	}
 	err := s.read(study, func(o *op) error {
-		code, err := s.Seals.Sealed(identity(by), object)
+		code, err := s.Seals.Sealed(o.View, identity(by), object)
 		if err != nil {
 			return err
 		}
@@ -72,7 +72,7 @@ func object(r refs.Ref) refs.Ref { r.SHA256 = ""; return r }
 // lineage is an object with all that it was made from. A digest may be missing or
 // stand in for another, so it does not count.
 func (o *op) lineage(r refs.Ref) ([]refs.Ref, error) {
-	list, err := o.store.Origins.Of(r)
+	list, err := o.store.Origins.Of(o.View, r)
 	out := []refs.Ref{object(r)}
 	for _, x := range list {
 		out = append(out, object(x))
@@ -95,8 +95,9 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	looked := func(is func(Content) bool) bool {
-		return slices.ContainsFunc(h.exposures, func(e Exposure) bool { return e.Identity == who && is(e.Content) })
+	// Only what the core showed to somebody opens anything for them.
+	looked := func(is func(Exposure) bool) bool {
+		return slices.ContainsFunc(h.exposures, func(e Exposure) bool { return e.Shown != nil && e.Identity == who && is(e) })
 	}
 	out, opened, held := []string{}, map[string]bool{}, map[string]bool{}
 	err = o.each(func(x *state) error {
@@ -104,7 +105,7 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 			return nil
 		}
 		snapshot := x.p.Data.Snapshot.ID
-		opened[snapshot] = opened[snapshot] || slices.ContainsFunc(x.events, func(e Event) bool { return e.Op == "reveal" })
+		opened[snapshot] = opened[snapshot] || x.has("reveal")
 		held[snapshot] = held[snapshot] || x.secret()
 		if !x.secret() {
 			return nil
@@ -115,7 +116,9 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 				if u.Run != "" {
 					made = append(made, refs.Ref{Study: o.Study, Kind: "run", ID: u.Run})
 				}
-				seen := looked(func(c Content) bool { return u.Run != "" && slices.Contains(c.Runs, u.Run) })
+				seen := looked(func(e Exposure) bool {
+					return u.Run != "" && e.Shown.ReportSHA256 != "" && slices.Contains(e.Content.Runs, u.Run)
+				})
 				if meet(mine, made) && !seen {
 					out = append(out, "protocol."+x.id)
 				}
@@ -146,7 +149,9 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		seen := looked(func(c Content) bool { return c.Everything && c.Snapshot != nil && c.Snapshot.ID == id })
+		seen := looked(func(e Exposure) bool {
+			return e.Content.Everything && e.Content.Snapshot != nil && e.Content.Snapshot.ID == id
+		})
 		if meet(mine, append(theirs, object(v.Ref))) && !seen {
 			out = append(out, "snapshot."+id)
 		}
