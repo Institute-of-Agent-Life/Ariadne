@@ -299,8 +299,19 @@ func (d *desk) assess() (*Assessment, error) {
 	}
 	next := 0
 	for _, c := range d.claims {
-		first := len(out.Narrow)
-		x := Assessed{Claim: c.Ref, Anchor: c.Is.Anchor, Assertions: []Judged{}}
+		first, gone := len(out.Narrow), len(out.Tombstones)
+		x := Assessed{Claim: c.Ref, Anchor: c.Is.Anchor, Places: []Place{}, Assertions: []Judged{}}
+		if state, err := d.closed(c.Is.Anchor.Document); err != nil {
+			return nil, err
+		} else if state != open {
+			x.Claim.SHA256, x.Anchor = "", Anchor{}
+			for _, a := range c.Is.Assertions {
+				next += len(a.Evidence)
+				x.Assertions = append(x.Assertions, Judged{ID: a.ID, Restricted: hidden(state)})
+			}
+			out.Claims = append(out.Claims, x)
+			continue
+		}
 		if x.Places, err = d.now(c.Is.Anchor); err != nil {
 			return nil, err
 		}
@@ -318,6 +329,9 @@ func (d *desk) assess() (*Assessment, error) {
 		}
 		for i := first; i < len(out.Narrow); i++ {
 			out.Narrow[i].Claim = x.Claim
+		}
+		for i := gone; i < len(out.Tombstones); i++ {
+			out.Tombstones[i].Claim = x.Claim
 		}
 		out.Claims = append(out.Claims, x)
 	}

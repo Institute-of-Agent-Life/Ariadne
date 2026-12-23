@@ -94,8 +94,12 @@ func (s *Store) Annotate(study refs.Study, by refs.Actor, q NotesRequest) (refs.
 	m := q.Marks
 	m.Handwritten, m.Margins, m.Numbers, m.Deletions, m.CausalWords = list(m.Handwritten), list(m.Margins), list(m.Numbers), list(m.Deletions), list(m.CausalWords)
 	return s.change(study, by, q.Head, "annotation", q.Paper, q.ID, q, func(d *desk) (any, error) {
-		if _, ok := d.heads[q.ID]; !ok {
+		head, ok := d.heads[q.ID]
+		if !ok {
 			return nil, refs.ErrNotFound
+		}
+		if err := d.writable(head); err != nil {
+			return nil, err
 		}
 		return Notes{"ariadne.annotation/v1", m}, d.checkMarks(q.ID, m)
 	})

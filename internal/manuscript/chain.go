@@ -12,7 +12,7 @@ import (
 // Link is one step from a sentence to what it rests on. Every step names a fixed
 // version.
 type Link struct {
-	Kind      string     `json:"kind"` // sentence, run, comparison, measurement, claim, passage, source, sample or model
+	Kind      string     `json:"kind"` // sentence, run, comparison, measurement, claim, passage, source, sample, model, or evidence of a blinded plan
 	Ref       refs.Ref   `json:"ref"`
 	Assertion string     `json:"assertion,omitempty"`
 	Result    *ResultLoc `json:"result,omitempty"`
@@ -37,15 +37,16 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 	if err != nil {
 		return nil, err
 	}
-	text, err := d.reads(sentence)
-	if err != nil {
-		return nil, err
-	}
 	// What its evidence hides is said at the evidence.
-	if state, err := d.shown(Fragment, sentence); err != nil {
+	document, _, _ := cutSentence(sentence)
+	if state, err := d.closed(document); err != nil {
 		return nil, err
 	} else if state != open {
 		return []Link{{Kind: "sentence", Hidden: hidden(state)}}, nil
+	}
+	text, err := d.reads(sentence)
+	if err != nil {
+		return nil, err
 	}
 	hides := []Link{}
 	todo := [][]Link{{{Kind: "sentence", Ref: sentence, Label: text}}}
@@ -124,17 +125,26 @@ func (d *desk) basis(sentence refs.Ref) ([]Link, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	all, of := []Support{}, []string{}
+	all, of, out := []Support{}, []string{}, []Link{}
 	for _, c := range d.claims {
 		for _, a := range c.Is.Assertions {
 			here, err := d.meet(c.Is.at(a), at)
 			if err != nil {
 				return nil, err
 			}
+			if here != Confirmed {
+				continue
+			}
+			// Nothing else is said about an assertion with something that is blinded.
+			state, err := d.hides(a.refs()...)
+			if err != nil {
+				return nil, err
+			} else if state == Protected {
+				out = append(out, Link{Kind: "evidence", Assertion: a.ID, Hidden: protectedText})
+				continue
+			}
 			for _, e := range a.Evidence {
-				if here == Confirmed {
-					all, of = append(all, e), append(of, a.ID)
-				}
+				all, of = append(all, e), append(of, a.ID)
 			}
 		}
 	}
@@ -142,7 +152,6 @@ func (d *desk) basis(sentence refs.Ref) ([]Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []Link{}
 	for i, e := range list {
 		x := Link{Kind: e.Ref.Kind, Ref: e.Ref, Assertion: of[i], Hidden: hidden(e.hidden), parts: e.Parts.Passages}
 		switch {
@@ -185,11 +194,7 @@ func (s *Store) Reversals(study refs.Study, paper, document string) ([]Reversal,
 	if err != nil {
 		return nil, err
 	}
-	head, ok := d.heads[document]
-	if !ok {
-		return nil, refs.ErrNotFound
-	}
-	t, err := d.text(head)
+	t, err := d.opened(document)
 	out := []Reversal{}
 	if err != nil || t.Alignment == nil {
 		return out, err
@@ -254,6 +259,9 @@ func (s *Store) Differences(a, b ResultLoc) (Changed, error) {
 	steps := func(l ResultLoc) bool { return l.Locator.Comparison != nil && l.Locator.Comparison.Table != "cells" }
 	if a.field() == "" || b.field() == "" || a.Ref.Kind != b.Ref.Kind || steps(a) != steps(b) {
 		return out, invalid("locator")
+	}
+	if a.Ref.Study.Synthetic != b.Ref.Study.Synthetic {
+		return out, refuse("synthetic_mixed")
 	}
 	s = s.remembering()
 	if err := s.permitted(a.Ref, b.Ref); err != nil {

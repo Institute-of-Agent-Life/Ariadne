@@ -102,8 +102,9 @@ type Claim struct {
 	Thaws      []Thaw      `json:"thaws"`
 }
 
+// refs lists the version that the words are of, and all that is named for them.
 func (c Claim) refs() []refs.Ref {
-	out := []refs.Ref{}
+	out := []refs.Ref{c.Anchor.Document}
 	if c.Result != nil {
 		out = append(out, c.Result.Ref)
 	}
@@ -338,11 +339,14 @@ func (s *Store) Unfreeze(study refs.Study, by refs.Actor, q ThawRequest) (refs.O
 		return refs.Object{}, invalid("reason")
 	}
 	return s.change(study, by, q.Head, "paper_claim", q.Paper, q.ID, q, func(d *desk) (any, error) {
+		c := d.claim(q.ID)
+		if err := d.writable(c.Is.Anchor.Document); err != nil {
+			return nil, err
+		}
 		all, err := d.assess()
 		if err != nil {
 			return nil, err
 		}
-		c := d.claim(q.ID)
 		for i, x := range d.claims {
 			if x.Ref != c.Ref {
 				continue

@@ -62,11 +62,13 @@ type Mentions struct {
 	Versions   []refs.Ref   `json:"versions"` // of the result, as the bound places use them
 }
 
-// Unread is a figure whose words cannot be searched and that nobody anchored.
+// Unread is a figure whose words cannot be searched and that nobody anchored, or a
+// whole document that may not be shown.
 type Unread struct {
-	Document refs.Ref `json:"document"`
-	Figure   string   `json:"figure"`
-	Label    string   `json:"label"`
+	Document   refs.Ref `json:"document"`
+	Figure     string   `json:"figure"`
+	Label      string   `json:"label"`
+	Restricted string   `json:"restricted,omitempty"`
 }
 
 const lowConfidence = "低置信，待核"
@@ -150,6 +152,14 @@ func (d *desk) search(q Query) (*Mentions, error) {
 		}
 	}
 	for _, t := range d.latest() {
+		if state, err := d.closed(t.ref); err != nil {
+			return nil, err
+		} else if state != open {
+			ref := t.ref
+			ref.SHA256 = ""
+			out.Unsearched = append(out.Unsearched, Unread{Document: ref, Restricted: hidden(state)})
+			continue
+		}
 		for _, x := range t.spots() {
 			ref := t.ofSentence(t.Document.at(x).ID)
 			if all := find(whole, "scope", x.text); q.Narrowed != "" && len(all) > 0 {
@@ -177,7 +187,7 @@ func (d *desk) search(q Query) (*Mentions, error) {
 			if ok, err := d.anchored(t.ref, f.ID); err != nil {
 				return nil, err
 			} else if !ok {
-				out.Unsearched = append(out.Unsearched, Unread{t.ref, f.ID, f.Label})
+				out.Unsearched = append(out.Unsearched, Unread{Document: t.ref, Figure: f.ID, Label: f.Label})
 			}
 		}
 	}
@@ -330,7 +340,7 @@ func alike(a, b string) bool { return norm(a) == norm(b) }
 // bound lists the places that a claim, a number, a margin or a settled mention
 // ties to the result. It returns the sentences about which nothing is left to ask:
 // an answer was given for the results that were asked about then, and a new one
-// asks again.
+// asks again. What another list keeps back about a claim or an answer is no place here.
 func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 	tied, err := map[refs.Ref]bool{}, error(nil)
 	among := func(list []ResultLoc, l ResultLoc) bool { return slices.ContainsFunc(list, l.same) }
@@ -357,11 +367,26 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 			}
 		}
 	}
+	shows := func(a Anchor, of ...refs.Ref) bool {
+		state, e := d.closed(a.Document)
+		if e == nil && state == open {
+			state, e = d.hides(of...)
+		}
+		err = errors.Join(err, e)
+		return e == nil && state == open
+	}
 	for _, c := range d.claims {
-		if c.Is.Result != nil {
+		if c.Is.Result != nil && shows(c.Is.Anchor, c.Is.refs()...) {
 			add("claim", true, c.Is.Anchor, *c.Is.Result)
 		}
 		for _, a := range c.Is.Assertions {
+			of := a.refs()
+			if c.Is.Result != nil {
+				of = append(of, c.Is.Result.Ref)
+			}
+			if !shows(c.Is.Anchor, of...) {
+				continue
+			}
 			for _, e := range a.Evidence {
 				if e.Locator != nil {
 					add("claim", true, c.Is.at(a), e.loc())
@@ -372,11 +397,17 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 	for _, id := range sortedKeys(d.notes) {
 		n := d.notes[id].Is
 		for _, b := range n.Numbers {
+			if !shows(b.Anchor, b.Value.refs()...) {
+				continue
+			}
 			for _, l := range b.Value.places() {
 				add("number", true, b.Anchor, l)
 			}
 		}
 		for _, m := range n.Margins {
+			if !shows(m.Anchor, m.refs()...) {
+				continue
+			}
 			list, e := d.meant(m)
 			err = errors.Join(err, e)
 			for _, l := range list {
@@ -389,7 +420,7 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 		if err = errors.Join(err, e); err != nil {
 			return nil, err
 		}
-		if state == Settled {
+		if state == Settled && shows(a, m.Is.refs()...) {
 			knew := !slices.ContainsFunc(q.Results, func(l ResultLoc) bool { return !among(m.Is.Candidates, l) })
 			add("mention", knew, a, m.Is.Bound.Result)
 		}
@@ -564,6 +595,10 @@ func (d *desk) reply(q AnswerRequest) (m Mention, rest []Mention, err error) {
 		return m, nil, err
 	}
 	was := d.mentions[i].Is
+	document, _, _ := cutSentence(was.Sentence)
+	if err = d.writable(document); err != nil {
+		return m, nil, err
+	}
 	_, a, places, err := d.mention(d.mentions[i])
 	if err != nil {
 		return m, nil, err
@@ -653,6 +688,15 @@ func (s *Store) Open(study refs.Study, paper, state string) ([]Asked, error) {
 	}
 	out := []Asked{}
 	for _, m := range d.mentions {
+		document, _, _ := cutSentence(m.Is.Sentence)
+		if closed, err := d.closed(document); err != nil {
+			return nil, err
+		} else if closed != open {
+			if m.Ref.SHA256 = ""; one(state, "", Restricted) {
+				out = append(out, Asked{m.Ref, Restricted, []refs.Ref{}, Mention{Schema: m.Is.Schema, State: Restricted, Reason: hidden(closed)}})
+			}
+			continue
+		}
 		now, a, places, err := d.mention(m)
 		if err != nil {
 			return nil, err
@@ -688,10 +732,15 @@ func (s *Store) Holds(study refs.Study, sentence refs.Ref) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	document, id, _ := cutSentence(sentence)
+	if state, err := d.closed(document); err != nil {
+		return nil, err
+	} else if state != open {
+		return []string{Restricted}, nil
+	}
 	if _, err = d.disk().Resolve(sentence); err != nil {
 		return nil, err
 	}
-	document, id, _ := cutSentence(sentence)
 	head := d.head(document)
 	if head.ID != document.ID || head.Version != document.Version {
 		return []string{"not_latest"}, nil

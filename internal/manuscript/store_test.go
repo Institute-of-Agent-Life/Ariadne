@@ -2,9 +2,14 @@ package manuscript
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
 // crash ends a write at a point of the journal, with the locks released as if
@@ -90,4 +95,279 @@ func TestCardsNamedLikeAGroup(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+func TestReceiptOfAHiddenDocument(t *testing.T) {
+	l := newLab(t)
+	q := l.asksImport(0, "第一稿的内容。\n")
+	o, err := l.Import(home, me, q)
+	must(t, err)
+	l.blinded[o.Ref] = true
+	again, err := l.Import(home, me, q)
+	must(t, err)
+	equal(t, []any{again.Ref.SHA256, strings.Contains(string(again.Content), "第一稿")}, []any{"", false})
+	_, err = l.Import(home, me, l.asksImport(0, "别的内容。\n"))
+	var stale *refs.Stale
+	if !errors.As(err, &stale) || strings.Contains(string(stale.Latest.Content), "第一稿") || stale.Latest.Ref.SHA256 != "" {
+		t.Fatal(err)
+	}
+	l.doc = o.Ref
+	_, err = l.Ancestors(home, l.paper, "body", Markdown, []byte("第一稿的内容。\n"))
+	if err == nil {
+		got, _ := l.Ancestors(home, l.paper, "body", Markdown, []byte("第一稿的内容。\n"))
+		equal(t, []any{got[0].Same, got[0].Document.SHA256}, []any{0, ""})
+	}
+	if _, err = l.Store.Check(home, l.paper, "body"); err == nil {
+		t.Error("a hidden document was checked")
+	}
+	if m, err := l.Mentions(home, l.paper, Query{Results: []ResultLoc{at("new", "speed", "estimate")}, Names: []string{"内容"}, Direction: up, Narrowed: "x"}); err == nil && strings.Contains(encoded(t, m), "第一稿") {
+		t.Error("a hidden document was searched")
+	}
+}
+
+func TestOneAnswerInEveryList(t *testing.T) {
+	l := newLab(t)
+	against := "唯一反證是另一組的反向訪談。"
+	x := l.write(plainLine + "\n\n" + against + "\n")
+	l.claim("c", plainLine, says("0", plainLine, "快覆", Support{Ref: x.ofSentence(x.Structure.idOf(t, against)), Aspect: "inference", Relation: Contradicts, Reviewed: true}),
+		says("1", plainLine, "溫暖", measured(at("new", "speed", "estimate"), Supports)))
+	l.write(plainLine + "\n")
+	sha := l.desked().claims[0].Ref.SHA256
+	equal(t, strings.Contains(encoded(t, l.assess()), sha), true)
+	l.blinded[runRef("new")] = true
+	got := l.assess()
+	equal(t, []any{len(got.Tombstones), strings.Contains(encoded(t, got), sha)}, []any{1, false})
+	// A mention with a hidden candidate is bound to nothing that may be shown.
+	m := newLab(t)
+	q := m.mentions()
+	q.Results = append(q.Results, at("new", "speed", "estimate"))
+	id := mentionOf(m.scan(q)[0])
+	m.settles(id, 1, m.desked().claims[0].Ref, q.Results[1])
+	ask := Query{Results: q.Results[1:], Names: q.Names, Direction: up}
+	equal(t, len(m.search(ask).Bound), 1)
+	m.blinded[runRef("old")] = true
+	equal(t, len(m.search(ask).Bound), 0)
+}
+
+func TestDifferencesOfTwoKindsOfStudy(t *testing.T) {
+	l := newLab(t)
+	real, far := at("old", "speed", "estimate"), at("old", "speed", "estimate")
+	real.Ref.Study.Synthetic, far.Ref.Study = false, south
+	l.digests["old"] = real.Ref.SHA256
+	made := at("new", "speed", "estimate")
+	for _, x := range [][2]ResultLoc{{real, made}, {made, real}} {
+		_, err := l.Differences(x[0], x[1])
+		refused(t, err, "synthetic_mixed")
+	}
+	got, err := l.Differences(far, made)
+	must(t, err)
+	equal(t, got.Fields, []string{"estimate", "n"})
+}
+
+// stage is a paper in which one sentence and one result are to be hidden. All that
+// can be stored of a paper names one of them somewhere.
+type stage struct {
+	*lab
+	first, sentence refs.Ref // the first version, and the newest version of the sentence
+	file            File
+	mention         string
+}
+
+func staged(t *testing.T, secret, estimate string) stage {
+	l := newLab(t)
+	l.runs["new"] = report("speed", estimate, "0.04", 4)
+	line, turned := "其中"+secret+"回覆速度提升意願 0.215。", "对照"+secret+"的成绩提升得比较明显。"
+	x := l.write("公開的第一句話。\n\n" + line + "\n\n" + turned + "\n\n最後的一句話。\n")
+	l.receive("k", 0, x.ref, "公開的第一句話。\n\n"+strings.Replace(line, "0.215", "0.315", 1)+"\n")
+	new := at("new", "speed", "estimate")
+	found := l.scan(Query{Results: []ResultLoc{new}, Names: []string{"回覆速度"}, Direction: up})
+	l.claim("c", line, says("0", line, line, measured(new, Supports)))
+	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.215"), Value: Formula{Loc: &new}}}})
+	l.Compare = func(specdiff.SequenceRequest) (any, error) {
+		return map[string]any{"schema": specdiff.SequenceSchema, "cells": []any{map[string]any{"cell": "C", "run": "new", "run_sha256": runRef("new").SHA256, "status": "ok", "estimate": json.Number(estimate)}}}, nil
+	}
+	_, err := l.SaveComparison(home, me, l.table("table"))
+	must(t, err)
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "圖", Media: "image/png", Data: []byte("plot")})
+	must(t, err)
+	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "data", Source: "檔案", SHA256: fs.Hash([]byte("data"))})
+	must(t, err)
+	run := runRef("new")
+	_, err = l.Verify(home, me, VerifyRequest{Head: l.head("card", 2), Part: "data", Run: &run})
+	must(t, err)
+	y := l.write("新的開頭。\n\n公開的第一句話。\n\n" + line + "\n\n" + strings.Replace(turned, "提升", "下降", 1) + "\n\n最後的一句話。\n")
+	return stage{l, x.ref, y.ofSentence(y.Structure.idOf(t, line)), y.Source, mentionOf(found[0])}
+}
+
+func (l *lab) table(id string) SaveComparisonRequest {
+	return SaveComparisonRequest{RequestID: id, Paper: l.paper, ComparisonRequest: ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}}
+}
+
+// Every function that answers with something is here but two. Uses names who uses a
+// source, and its caller asks what may be shown. An archive only reads the files of
+// a run, behind the gate. Whatever stands in a hidden place, the answers are the same.
+func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
+	new := at("new", "speed", "estimate")
+	type ask func(l stage) (any, error)
+	reads, writes, imports := map[string]ask{}, map[string]ask{}, map[string]ask{}
+	for name, f := range map[string]ask{
+		"SavePaper": func(l stage) (any, error) {
+			return l.SavePaper(home, me, PaperRequest{Head: l.head("paper", 0), Plan: Plan{Title: "另一個"}})
+		},
+		"Import": func(l stage) (any, error) {
+			return l.Import(home, me, l.asksImport(2, "公開的第一句話。\n"))
+		},
+		"Import stale": func(l stage) (any, error) {
+			return l.Import(home, me, l.asksImport(1, "公開的第一句話。\n"))
+		},
+		"Import from": func(l stage) (any, error) {
+			q := l.asksImport(0, "公開的第一句話。\n")
+			q.Incoming, q.Ancestor = "m", &l.first
+			return l.Import(home, me, q)
+		},
+		"Annotate": func(l stage) (any, error) {
+			a := Anchor{Document: l.doc, Sentence: "s2", Span: Span{0, 3}, Text: "其中甲"}
+			return l.Annotate(home, me, NotesRequest{Head: l.head("body", 1), Paper: l.paper, Marks: Marks{Numbers: []Binding{{ID: "n", Anchor: a, Value: Formula{Loc: &new}}}}})
+		},
+		"Annotate stale": func(l stage) (any, error) {
+			return l.Annotate(home, me, NotesRequest{Head: l.head("body", 0), Paper: l.paper})
+		},
+		"SaveClaim": func(l stage) (any, error) {
+			return l.SaveClaim(home, me, ClaimRequest{Head: l.head("d", 0), Paper: l.paper, Anchor: Anchor{Document: l.doc, Sentence: "s2", Span: Span{0, 3}, Text: "其中甲"}})
+		},
+		"SaveClaim stale": func(l stage) (any, error) {
+			return l.SaveClaim(home, me, ClaimRequest{Head: l.head("c", 0), Paper: l.paper})
+		},
+		"Unfreeze": func(l stage) (any, error) {
+			return l.Unfreeze(home, me, ThawRequest{Head: l.head("c", 1), Paper: l.paper, Thaw: Thaw{Assertion: "0", StateSHA256: fs.Hash([]byte("guess")), Reason: "合成"}})
+		},
+		"NewCard": func(l stage) (any, error) {
+			return l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "圖", Media: "image/png", Data: []byte("plot")})
+		},
+		"Supply": func(l stage) (any, error) {
+			return l.Supply(home, me, SupplyRequest{Head: l.head("card", 3), Part: "code", Source: "檔案"})
+		},
+		"Verify": func(l stage) (any, error) {
+			run := runRef("new")
+			return l.Verify(home, me, VerifyRequest{Head: l.head("card", 3), Part: "data", Run: &run})
+		},
+		"SaveComparison":       func(l stage) (any, error) { return l.SaveComparison(home, me, l.table("other")) },
+		"SaveComparison again": func(l stage) (any, error) { return l.SaveComparison(home, me, l.table("table")) },
+		"Scan": func(l stage) (any, error) {
+			return l.Scan(home, me, ScanRequest{RequestID: "scan", Paper: l.paper, Query: Query{Results: []ResultLoc{new}, Names: []string{"成绩"}, Direction: down}})
+		},
+		"Answer": func(l stage) (any, error) {
+			return l.Answer(home, me, AnswerRequest{Head: l.head(l.mention, 1), Paper: l.paper, State: Dismissed, Reason: "合成"})
+		},
+		"Assess":      func(l stage) (any, error) { return l.Assess(home, l.paper) },
+		"Assess lost": func(l stage) (any, error) { return l.Assess(home, l.paper, runRef("new")) },
+		"Mentions": func(l stage) (any, error) {
+			return l.Mentions(home, l.paper, Query{Results: []ResultLoc{new}, Names: []string{"回覆速度"}, Direction: up, Narrowed: "x"})
+		},
+		"Open":  func(l stage) (any, error) { return l.Open(home, l.paper, "") },
+		"Holds": func(l stage) (any, error) { return l.Holds(home, l.sentence) },
+		"Holds guess": func(l stage) (any, error) {
+			x := l.sentence
+			x.SHA256 = fs.Hash([]byte("其中甲"))
+			return l.Holds(home, x)
+		},
+		"Chain":     func(l stage) (any, error) { return l.Chain(home, l.sentence, "model") },
+		"Reversals": func(l stage) (any, error) { return l.Reversals(home, l.paper, "body") },
+		"Received":  func(l stage) (any, error) { return l.Received(home, l.paper, "body") },
+		"Check":     func(l stage) (any, error) { return l.Store.Check(home, l.paper, "body") },
+		"Differences": func(l stage) (any, error) {
+			return l.Differences(at("old", "speed", "estimate"), new)
+		},
+		"Bytes": func(l stage) (any, error) { return l.Bytes(l.doc, l.file) },
+		"Bytes guess": func(l stage) (any, error) {
+			return l.Bytes(l.doc, File{fs.Hash([]byte("其中甲")), 9})
+		},
+		"Ancestors": func(l stage) (any, error) {
+			return l.Ancestors(home, l.paper, "body", Markdown, []byte("公開的第一句話。\n\n其中甲回覆速度提升意願 0.215。\n"))
+		},
+		"Resolve": func(l stage) (any, error) { return l.Resolve(l.sentence) },
+	} {
+		if strings.HasPrefix(name, "Import") {
+			imports[name] = f
+		} else if one(strings.Fields(name)[0], "SavePaper", "Annotate", "SaveClaim", "Unfreeze", "NewCard", "Supply", "Verify", "SaveComparison", "Scan", "Answer") {
+			writes[name] = f
+		} else {
+			reads[name] = f
+		}
+	}
+	answer := func(l stage, f ask) string {
+		x, err := f(l)
+		why := ""
+		if err != nil {
+			why = err.Error()
+		}
+		var stale *refs.Stale
+		if errors.As(err, &stale) {
+			x = stale.Latest
+		} else if err != nil {
+			x = nil
+		}
+		var objects []refs.Object
+		switch x := x.(type) {
+		case refs.Object:
+			objects = []refs.Object{x}
+		case []refs.Object:
+			objects = x
+		default:
+			return encoded(t, x) + why
+		}
+		out := why
+		for _, o := range objects {
+			out += encoded(t, o.Ref) + string(o.Content)
+		}
+		return out
+	}
+	hide := map[string]func(l stage){
+		"document blinded": func(l stage) { l.blinded[l.first] = true },
+		"document revoked": func(l stage) { l.revoked[l.first] = true },
+		"sentence blinded": func(l stage) { l.blinded[l.sentence] = true },
+		"sentence revoked": func(l stage) { l.revoked[l.sentence] = true },
+		"run blinded":      func(l stage) { l.blinded[runRef("new")] = true },
+		"run revoked":      func(l stage) { l.revoked[runRef("new")] = true },
+	}
+	// All are asked one after the other, those that could change something at the end.
+	run := func(how, secret, estimate string) map[string]string {
+		l, out := staged(t, secret, estimate), map[string]string{}
+		if f := hide[how]; f != nil {
+			f(l)
+		}
+		if how == "not wired" {
+			l.Access, l.Visibility = nil, nil
+		}
+		for _, all := range []map[string]ask{reads, writes, imports} {
+			for _, name := range sortedKeys(all) {
+				out[name] = answer(l, all[name])
+			}
+		}
+		return out
+	}
+	// These say nothing about the text when it is open either.
+	silent := []string{"SavePaper", "NewCard", "Supply", "Verify", "Card", "SaveComparison", "SaveComparison again", "Differences", "Unfreeze", "Annotate", "SaveClaim", "Holds", "Holds guess", "Bytes guess"}
+	a, b := run("", "甲", "0.215"), run("", "乙", "0.215")
+	for name := range a {
+		if (a[name] == b[name]) != slices.Contains(silent, name) {
+			t.Error(name, a[name], b[name])
+		}
+	}
+	for how := range hide {
+		a, b := run(how, "甲", "0.215"), run(how, "甲", "0.415")
+		if !strings.HasPrefix(how, "run") {
+			b = run(how, "乙", "0.215")
+		}
+		for name := range a {
+			if a[name] != b[name] {
+				t.Errorf("%s, %s:\n%s\n%s", name, how, a[name], b[name])
+			}
+		}
+	}
+	for name, a := range run("not wired", "甲", "0.215") {
+		if strings.Contains(a, "甲") || strings.Contains(a, "0.215") {
+			t.Errorf("%s, not wired:\n%s", name, a)
+		}
+	}
 }

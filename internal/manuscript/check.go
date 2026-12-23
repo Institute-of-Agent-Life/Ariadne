@@ -79,20 +79,19 @@ func (s *Store) Check(study refs.Study, paper, document string) (*Report, error)
 	if err != nil {
 		return nil, err
 	}
-	head, ok := d.heads[document]
-	if !ok {
-		return nil, refs.ErrNotFound
-	}
-	out := &Report{Document: head, Numbers: []Checked{}, Shares: []Share{}, Causal: []Strong{}, Together: []Written{}}
-	t, err := d.text(head)
+	t, err := d.opened(document)
 	if err != nil {
 		return nil, err
 	}
+	head := t.ref
+	out := &Report{Document: head, Numbers: []Checked{}, Shares: []Share{}, Causal: []Strong{}, Together: []Written{}}
 	if out.Numbers, err = d.numbersOf(t, &out.Together); err != nil {
 		return nil, err
 	}
 	for _, other := range d.latest() {
-		if other.ref != head {
+		if state, err := d.closed(other.ref); err != nil {
+			return nil, err
+		} else if other.ref != head && state == open {
 			if _, err = d.numbersOf(other, &out.Together); err != nil {
 				return nil, err
 			}

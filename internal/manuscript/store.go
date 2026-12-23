@@ -39,11 +39,13 @@ type Store struct {
 
 // memory keeps what is looked up again and again for one answer: the runs, whose
 // files are all read each time, and the papers whose sentences are cited. Lost
-// names what is to be taken as if it could not be used any more.
+// names what is to be taken as if it could not be used any more, and words is what
+// was answered about the words of a document.
 type memory struct {
 	runs   map[refs.Ref]func() (*Result, error)
 	papers map[string]*desk
 	lost   []refs.Ref
+	words  map[refs.Ref]string
 }
 
 var errLost = errors.New("taken as lost")
@@ -57,7 +59,7 @@ func (s *Store) remembering() *Store {
 		return s
 	}
 	c := *s
-	c.memory = &memory{map[refs.Ref]func() (*Result, error){}, map[string]*desk{}, nil}
+	c.memory = &memory{map[refs.Ref]func() (*Result, error){}, map[string]*desk{}, nil, map[refs.Ref]string{}}
 	return &c
 }
 
@@ -234,10 +236,17 @@ func load[T any](r refs.Resolver, kind string, ref refs.Ref) (T, error) {
 func (s *Store) disk() disk { return disk{s.Journal} }
 
 // Resolve serves the kind "sentence", which is a part of a document and has no
-// file of its own.
+// file of its own. It gives the words, so they have to be open.
 func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
 	if ref.Kind != "sentence" {
 		return refs.Object{}, refs.ErrKind
+	}
+	document, err := s.documentOf(ref)
+	if err == nil {
+		err = s.permitted(document)
+	}
+	if err != nil {
+		return refs.Object{}, err
 	}
 	return s.disk().Resolve(ref)
 }
@@ -255,13 +264,13 @@ func (s *Store) write(study refs.Study, by refs.Actor, h library.Head, op string
 	return r, err
 }
 
-// show keeps an object back that names a source which may not be shown now. Its
-// digest would tell a guess about the content from a wrong one.
+// show keeps an object back that may not be shown now itself, or that names a source
+// which may not. Its digest would tell a guess about the content from a wrong one.
 func (s *Store) show(o refs.Object) refs.Object {
-	list, err := cites(o)
+	list, err := s.cites(o)
 	state := open
 	if err == nil {
-		state, err = s.hides(list...)
+		state, err = s.hides(append(list, o.Ref)...)
 	}
 	if err != nil {
 		state = Revoked
@@ -275,13 +284,27 @@ func (s *Store) show(o refs.Object) refs.Object {
 	}
 	_ = json.Unmarshal(o.Content, &x)
 	x.Restricted = hidden(state)
-	o.Ref.SHA256 = ""
+	if o.Ref.SHA256 = ""; o.Ref.Kind == "comparison" {
+		o.Ref.ID = "" // which is the digest once more
+	}
 	o.Content, _ = json.Marshal(x)
 	return o
 }
 
-// cites lists the sources that are written in an object of a paper.
-func cites(o refs.Object) ([]refs.Ref, error) {
+// documentOf names the version of the document that a sentence stands in.
+func (s *Store) documentOf(sentence refs.Ref) (refs.Ref, error) {
+	document, _, ok := cutSentence(sentence)
+	if !ok || !plainID.MatchString(document.ID) || !strings.Contains(document.ID, "/") || !fs.ID(document.Study.ID) || document.Version < 1 {
+		return document, refs.ErrNotFound
+	}
+	b, err := s.disk().read(document)
+	document.SHA256 = fs.Hash(b)
+	return document, err
+}
+
+// cites lists the sources that are written in an object of a paper, and the
+// versions whose words it repeats.
+func (s *Store) cites(o refs.Object) ([]refs.Ref, error) {
 	out := []refs.Ref{}
 	switch o.Ref.Kind {
 	case "paper":
@@ -291,6 +314,14 @@ func cites(o refs.Object) ([]refs.Ref, error) {
 				out = append(out, h.Ref)
 			}
 		}
+		for _, d := range x.Documents {
+			if d.Ref != nil {
+				out = append(out, *d.Ref)
+			}
+		}
+		if x.Parent != nil {
+			out = append(out, *x.Parent)
+		}
 		return out, err
 	case "paper_claim":
 		x, err := refs.Read[Claim](o)
@@ -298,15 +329,26 @@ func cites(o refs.Object) ([]refs.Ref, error) {
 	case "annotation":
 		x, err := refs.Read[Notes](o)
 		for _, b := range x.Numbers {
-			out = append(out, b.Value.refs()...)
+			out = append(append(out, b.Value.refs()...), b.Anchor.Document)
 		}
 		for _, m := range x.Margins {
-			out = append(out, m.refs()...)
+			out = append(append(out, m.refs()...), m.Anchor.Document)
+		}
+		for _, h := range x.Handwritten {
+			out = append(out, h.Document)
+		}
+		for _, d := range x.Deletions {
+			document, e := s.documentOf(d.Sentence)
+			out, err = append(out, document), errors.Join(err, e)
 		}
 		return out, err
 	case "mention":
 		x, err := refs.Read[Mention](o)
-		return x.refs(), err
+		if err != nil {
+			return nil, err
+		}
+		document, err := s.documentOf(x.Sentence)
+		return append(x.refs(), document), err
 	case "comparison":
 		x, err := refs.Read[Comparison](o)
 		return x.Request.runs(), err
@@ -490,10 +532,20 @@ func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
 		if err == nil {
 			var more []refs.Ref
 			more, err = s.behind(x.ref)
-			if x.ref.Kind == "sentence" {
-				x.use = Derived // the words are shown, and not the evidence for them
+			for _, r := range more {
+				use := x.use
+				// The words are shown, and neither the evidence for them nor what was there before.
+				if x.ref.Kind == "document" || x.ref.Kind == "sentence" && r.Kind != "document" {
+					use = Derived
+				}
+				add(use, []refs.Ref{r})
 			}
-			add(x.use, more)
+		}
+		if err == nil && x.ref.Kind == "document" {
+			if state, err = s.words(x.ref); state == Protected {
+				return Protected, nil
+			}
+			out = worse(out, state)
 		}
 		if failed == nil {
 			failed = err
@@ -505,15 +557,42 @@ func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
 	return open, failed
 }
 
+// words asks about every sentence of a version. A document with a sentence that may
+// not be shown is not shown either, because its parts tell about each other.
+func (s *Store) words(document refs.Ref) (string, error) {
+	if state, ok := s.memory.words[document]; ok {
+		return state, nil
+	}
+	paper, _, _ := strings.Cut(document.ID, "/")
+	d, err := s.paper(document.Study, paper)
+	if err != nil {
+		return open, err
+	}
+	t, err := d.text(document)
+	if err != nil {
+		return open, err
+	}
+	out := open
+	for _, x := range t.spots() {
+		state, err := s.shown(Fragment, t.ofSentence(t.Document.at(x).ID))
+		if err != nil {
+			return open, err
+		}
+		out = worse(out, state)
+	}
+	s.memory.words[document] = out
+	return out, nil
+}
+
 // hides says why nothing that was made from some sources may be shown now, or is
-// empty. Every answer asks it. The words of a sentence and of a hypothesis are
-// shown as they are, which is another use of them.
+// empty. Every answer asks it. The words of a document, a sentence and a hypothesis
+// are shown as they are, which is another use of them.
 func (s *Store) hides(list ...refs.Ref) (string, error) {
 	state, err := s.gate(Derived, list...)
 	if err != nil || state == Protected {
 		return state, err
 	}
-	words := slices.DeleteFunc(slices.Clone(list), func(r refs.Ref) bool { return !one(r.Kind, "sentence", "hypothesis") })
+	words := slices.DeleteFunc(slices.Clone(list), func(r refs.Ref) bool { return !one(r.Kind, "document", "sentence", "hypothesis") })
 	more, err := s.gate(Fragment, words...)
 	return worse(state, more), err
 }
@@ -537,13 +616,43 @@ func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
 	case "paper_claim":
 		x, err := load[Claim](s.disk(), "paper_claim", ref)
 		return x.refs(), err
+	case "document":
+		paper, _, _ := strings.Cut(ref.ID, "/")
+		d, err := s.remembering().paper(ref.Study, paper)
+		if err != nil {
+			return nil, err
+		}
+		t, err := d.text(ref)
+		if err != nil {
+			return nil, err
+		}
+		// Its sentences are named and judged by the versions before it, and may still
+		// stand in the newest one.
+		out := []refs.Ref{}
+		if head := d.head(ref); head.ID != "" {
+			out = append(out, head)
+		}
+		for _, x := range []*Alignment{t.Alignment, t.Baseline} {
+			if x != nil {
+				out = append(out, x.Against)
+			}
+		}
+		if t.Ancestor != nil {
+			out = append(out, *t.Ancestor)
+		}
+		return out, nil
 	case "sentence":
 		paper, _, _ := strings.Cut(ref.ID, "/")
 		d, err := s.remembering().paper(ref.Study, paper)
 		if err != nil {
 			return nil, err
 		}
-		return d.under(ref)
+		out, err := d.under(ref)
+		if err != nil {
+			return nil, err
+		}
+		document, err := s.documentOf(ref)
+		return append(out, document), err
 	}
 	return nil, nil
 }

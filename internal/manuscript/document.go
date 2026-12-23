@@ -95,9 +95,13 @@ func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest) (refs.O
 		ImportRequest
 		Data File `json:"data"`
 	}{q, d.Source}
+	var no error
 	plan := func(tx *refs.Tx) error {
 		if err := follows(tx, "document", id, q.BaseVersion); err != nil {
 			return err
+		}
+		if no != nil {
+			return no
 		}
 		if err := d.succeed(tx, id, q); err != nil {
 			return err
@@ -121,7 +125,18 @@ func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest) (refs.O
 		return nil
 	}
 	r, err := s.settle(study, by, q.Head, "document", q.Paper, body, func(at *desk) (func(*refs.Tx) error, error) {
-		return plan, at.confirmed(at.paper.Is)
+		// A tie or a likeness would tell about words that may not be shown.
+		before := []refs.Ref{}
+		if head := at.heads[strings.TrimPrefix(id, q.Paper+"/")]; head.ID != "" {
+			before = append(before, head)
+		}
+		if q.Ancestor != nil {
+			before = append(before, *q.Ancestor)
+		}
+		if no = at.permitted(before...); no == nil {
+			no = at.confirmed(at.paper.Is)
+		}
+		return plan, nil
 	})
 	if err != nil {
 		return refs.Object{}, err
@@ -216,17 +231,20 @@ func (d *Document) since() *Alignment {
 
 // Bytes reads a file of a document: its source, its extract or its base.
 func (s *Store) Bytes(document refs.Ref, f File) ([]byte, error) {
+	if document.Kind != "document" {
+		return nil, refs.ErrKind
+	}
+	if state, err := s.gate(Copy, document); err != nil {
+		return nil, err
+	} else if state != open {
+		return nil, refuse(state)
+	}
 	d, err := load[Document](s.disk(), "document", document)
 	if err != nil {
 		return nil, err
 	}
 	if f != d.Source && f != d.Base && (d.Extracted == nil || f != *d.Extracted) {
 		return nil, refs.ErrNotFound
-	}
-	if state, err := s.gate(Copy, document); err != nil {
-		return nil, err
-	} else if state != open {
-		return nil, refuse(state)
 	}
 	paper, _, _ := strings.Cut(document.ID, "/")
 	b, err := s.disk().bytes(document.Study, paper, f.SHA256)
@@ -263,12 +281,12 @@ func (s *Store) Ancestors(study refs.Study, paper, document, format string, data
 	if err != nil {
 		return nil, err
 	}
-	head, ok := d.heads[document]
-	if !ok {
-		return nil, refs.ErrNotFound
+	t, err := d.opened(document)
+	if err != nil {
+		return nil, err
 	}
 	out := []Likeness{}
-	chain, err := d.chain(head)
+	chain, err := d.chain(t.ref)
 	if err != nil {
 		return nil, err
 	}

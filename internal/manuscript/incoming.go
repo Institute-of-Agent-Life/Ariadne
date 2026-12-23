@@ -32,6 +32,7 @@ type Received struct {
 	Latest     bool        `json:"latest"`     // the ancestor is still the newest main version
 	NoRun      []NewNumber `json:"no_run"`     // stays as it was sent, and as a gap
 	Renumbered []NewNumber `json:"renumbered"` // names of tables, figures and sections
+	Restricted string      `json:"restricted,omitempty"`
 }
 
 type NewNumber struct {
@@ -60,6 +61,9 @@ func (s *Store) Received(study refs.Study, paper, document string) (*Inbox, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := d.writable(d.heads[document]); err != nil {
+		return nil, err
+	}
 	out := &Inbox{Received: []Received{}, Conflicts: []Clash{}}
 	edits := map[refs.Ref]map[string][]Edit{}
 	order := []refs.Ref{}
@@ -67,7 +71,15 @@ func (s *Store) Received(study refs.Study, paper, document string) (*Inbox, erro
 		if !strings.HasPrefix(id, document+"@") {
 			continue
 		}
-		t, err := d.text(d.heads[id])
+		ref := d.heads[id]
+		if state, err := d.closed(ref); err != nil {
+			return nil, err
+		} else if state != open {
+			ref.SHA256 = ""
+			out.Received = append(out.Received, Received{Document: ref, NoRun: []NewNumber{}, Renumbered: []NewNumber{}, Restricted: hidden(state)})
+			continue
+		}
+		t, err := d.text(ref)
 		if err != nil {
 			return nil, err
 		}

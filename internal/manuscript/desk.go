@@ -71,15 +71,60 @@ type desk struct {
 	mentions []kept[Mention]
 	seen     []refs.Ref // everything that was read, in its order
 	texts    map[refs.Ref]*text
+	shut     map[refs.Ref]string // the newest versions whose words were asked about
 }
 
 func (s *Store) empty(study refs.Study, paper string) *desk {
-	return &desk{Store: s.remembering(), study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}}
+	return &desk{Store: s.remembering(), study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}, shut: map[refs.Ref]string{}}
 }
 
 func (s *Store) desk(study refs.Study, paper string) (*desk, error) {
 	d := s.empty(study, paper)
-	return d, s.Journal.Read(study, []refs.Lock{refs.Papers}, d.read)
+	if err := s.Journal.Read(study, []refs.Lock{refs.Papers}, d.read); err != nil {
+		return d, err
+	}
+	d.memory.papers[study.Dir()+"/"+paper] = d
+	state, err := d.shown(Derived, d.paper.Ref)
+	if err == nil && state != open {
+		err = refuse(state)
+	}
+	return d, err
+}
+
+// closed says why the words of a document may not be shown now, or is empty. It
+// asks about the newest version and all before it, because what is said about one
+// depends on the others.
+func (d *desk) closed(document refs.Ref) (string, error) {
+	head := d.head(document)
+	if state, ok := d.shut[head]; ok || head.ID == "" {
+		return state, nil
+	}
+	state, err := d.hides(head)
+	if err == nil {
+		d.shut[head] = state
+	}
+	return state, err
+}
+
+// writable refuses to compare a request with words that may not be shown.
+func (d *desk) writable(document refs.Ref) error {
+	state, err := d.closed(document)
+	if err == nil && state != open {
+		err = refuse(state)
+	}
+	return err
+}
+
+// opened gives the newest version of a document for an answer about it.
+func (d *desk) opened(document string) (*text, error) {
+	head, ok := d.heads[document]
+	if !ok {
+		return nil, refs.ErrNotFound
+	}
+	if err := d.writable(head); err != nil {
+		return nil, err
+	}
+	return d.text(head)
 }
 
 func (d *desk) read(v *refs.View) error {
@@ -185,6 +230,9 @@ func (d *desk) checkAnchor(a Anchor) error {
 	owner, _, _ := strings.Cut(a.Document.ID, "/")
 	if a.Document.Study != d.study || owner != d.id {
 		return invalid("anchor.document")
+	}
+	if err := d.writable(a.Document); err != nil {
+		return err
 	}
 	t, err := d.text(a.Document)
 	if err != nil {
