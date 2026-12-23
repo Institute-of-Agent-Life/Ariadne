@@ -1,6 +1,9 @@
 package manuscript
 
 import (
+	"cmp"
+	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -30,13 +33,15 @@ type CardNumber struct {
 	State string `json:"state"`
 }
 
-// Part is something that the card came without.
+// Part is something that the card came without. State is what held when the version
+// was written, and Checked the state that a run gave it before that run fell away.
 type Part struct {
-	State  string    `json:"state"`
-	Source string    `json:"source"`
-	SHA256 string    `json:"sha256"`
-	Run    *refs.Ref `json:"run"`
-	Note   string    `json:"note"`
+	State   string    `json:"state"`
+	Checked string    `json:"checked,omitempty"`
+	Source  string    `json:"source"`
+	SHA256  string    `json:"sha256"`
+	Run     *refs.Ref `json:"run"`
+	Note    string    `json:"note"`
 }
 
 const (
@@ -124,6 +129,9 @@ func (s *Store) Verify(study refs.Study, by refs.Actor, q VerifyRequest) (refs.O
 	if !one(q.Part, cardParts...) {
 		return refs.Object{}, invalid("part")
 	}
+	if r, known, err := s.again(study, by, q.Head, "figure_card", q); err != nil || known {
+		return first(r), err
+	}
 	files := []RunFile{}
 	if q.Run != nil {
 		if err := s.cited(study, "run", *q.Run); err != nil {
@@ -143,8 +151,8 @@ func (s *Store) Verify(study refs.Study, by refs.Actor, q VerifyRequest) (refs.O
 		if p.State == Absent {
 			return refuse("part_absent")
 		}
-		if p.Note, p.Run, p.State = q.Note, q.Run, Provided; q.Run != nil {
-			if role := partRoles[q.Part]; role == "" || !slices.Contains(files, RunFile{role, p.SHA256}) {
+		if p.Note, p.Run, p.State, p.Checked = q.Note, q.Run, Provided, ""; q.Run != nil {
+			if !p.in(q.Part, files) {
 				return refuse("not_in_run")
 			}
 			p.State = Verified
@@ -154,16 +162,85 @@ func (s *Store) Verify(study refs.Study, by refs.Actor, q VerifyRequest) (refs.O
 	})
 }
 
+func (p Part) in(part string, files []RunFile) bool {
+	role := partRoles[part]
+	return role != "" && slices.Contains(files, RunFile{role, p.SHA256})
+}
+
+// now gives the parts with the state that they have today. A part that a run
+// vouched for is only provided while that run may not serve as evidence.
+func (c Card) now(s *Store) (map[string]Part, error) {
+	out := maps.Clone(c.Supplied)
+	for name, p := range out {
+		if p.Run == nil || p.State != Verified && p.Checked != Verified {
+			continue
+		}
+		r, err := s.result(*p.Run)
+		if errors.Is(err, ErrNotWired) {
+			return nil, err
+		}
+		if err == nil && p.in(name, r.Files) {
+			p.State, p.Checked = Verified, ""
+		} else {
+			p.State, p.Checked = Provided, Verified
+		}
+		out[name] = p
+	}
+	return out, nil
+}
+
+// CardNow is a card with the state that its parts have today beside the one that
+// was written down.
+type CardNow struct {
+	Ref refs.Ref `json:"ref"`
+	Card
+	Now map[string]Part `json:"now"`
+}
+
+// Card reads the newest version of a card.
+func (s *Store) Card(study refs.Study, id string) (*CardNow, error) {
+	var o refs.Object
+	if err := s.Journal.Read(study, []refs.Lock{refs.Papers}, func(v *refs.View) (err error) {
+		o, err = v.Latest("figure_card", id)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	of, err := s.cites(o)
+	if err == nil {
+		err = s.permitted(append(of, o.Ref)...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c, err := refs.Read[Card](o)
+	if err != nil {
+		return nil, err
+	}
+	now, err := c.now(s)
+	return &CardNow{o.Ref, c, now}, err
+}
+
 func (s *Store) card(study refs.Study, by refs.Actor, h library.Head, body any, change func(*Card) error) (refs.Object, error) {
+	// The runs are asked before the lock is taken. The version that they are asked for
+	// is the one that has to be the last.
+	parts, no := map[string]Part(nil), error(nil)
+	if b, err := s.disk().read(refs.Ref{Study: study, Kind: "figure_card", ID: h.ID, Version: h.BaseVersion}); err == nil {
+		c, err := refs.Read[Card](refs.Object{Content: b})
+		if no = err; err == nil {
+			parts, no = c.now(s)
+		}
+	}
 	return s.put(study, by, h, "figure_card", h.ID, body, func(tx *refs.Tx) (any, error) {
 		o, err := tx.Latest("figure_card", h.ID)
-		if err != nil {
+		if err = cmp.Or(err, no); err != nil {
 			return nil, err
 		}
 		c, err := refs.Read[Card](o)
 		if err != nil {
 			return nil, err
 		}
+		c.Supplied = parts
 		return c, change(&c)
 	})
 }

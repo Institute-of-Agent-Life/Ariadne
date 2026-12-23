@@ -254,7 +254,23 @@ func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
 // write takes the lock of the papers. Its callers have checked who writes. What
 // it hands out was made before, perhaps when more could be shown.
 func (s *Store) write(study refs.Study, by refs.Actor, h library.Head, op string, body any, plan func(*refs.Tx) error) (refs.Result, error) {
-	r, err := s.Journal.Write(refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}}, plan)
+	r, err := s.Journal.Write(asks(study, by, h, op, body), plan)
+	return s.shows(r, err)
+}
+
+func asks(study refs.Study, by refs.Actor, h library.Head, op string, body any) refs.Request {
+	return refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}, Empty: one(op, "scan", "comparison")}
+}
+
+// again gives what a request got when it was sent before, as far as that may be
+// shown now. It comes before every check that can turn out another way today.
+func (s *Store) again(study refs.Study, by refs.Actor, h library.Head, op string, body any) (refs.Result, bool, error) {
+	r, known, err := s.Journal.Answered(asks(study, by, h, op, body))
+	r, err = s.shows(r, err)
+	return r, known, err
+}
+
+func (s *Store) shows(r refs.Result, err error) (refs.Result, error) {
 	for i, o := range r.Outputs {
 		r.Outputs[i] = s.show(o)
 	}
@@ -395,6 +411,14 @@ func (s *Store) settle(study refs.Study, by refs.Actor, h library.Head, op, pape
 	}
 }
 
+// first is the object that a write is about, or an empty one.
+func first(r refs.Result) refs.Object {
+	if len(r.Outputs) == 0 {
+		return refs.Object{}
+	}
+	return r.Outputs[0]
+}
+
 // change writes the next version of something in a paper.
 func (s *Store) change(study refs.Study, by refs.Actor, h library.Head, kind, paper, id string, body any, content func(*desk) (any, error)) (refs.Object, error) {
 	r, err := s.settle(study, by, h, kind, paper, body, func(d *desk) (func(*refs.Tx) error, error) {
@@ -410,10 +434,7 @@ func (s *Store) change(study refs.Study, by refs.Actor, h library.Head, kind, pa
 			return err
 		}, nil
 	})
-	if err != nil {
-		return refs.Object{}, err
-	}
-	return r.Outputs[0], nil
+	return first(r), err
 }
 
 // put writes one version. The content is made under the lock of the papers.
@@ -428,10 +449,7 @@ func (s *Store) put(study refs.Study, by refs.Actor, h library.Head, kind, id st
 		}
 		return err
 	})
-	if err != nil {
-		return refs.Object{}, err
-	}
-	return r.Outputs[0], nil
+	return first(r), err
 }
 
 // follows refuses a write that did not see the last version, before anything is

@@ -61,8 +61,11 @@ func (s *Store) SavePaper(study refs.Study, by refs.Actor, q PaperRequest) (refs
 	if blank(q.Title) || slices.Contains(reserved, id) {
 		return refs.Object{}, invalid("title")
 	}
+	if r, known, err := s.again(study, by, q.Head, "paper", q); err != nil || known {
+		return first(r), err
+	}
 	p := q.Plan
-	p.Studies, p.Documents = list(p.Studies), list(p.Documents)
+	p.Studies, p.Documents = slices.Clone(list(p.Studies)), list(p.Documents) // the request stays as it was sent
 	for i := range p.Studies {
 		c := &p.Studies[i]
 		c.Hypotheses = list(c.Hypotheses)

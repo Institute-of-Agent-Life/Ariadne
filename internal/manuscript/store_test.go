@@ -275,6 +275,7 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 		"Reversals": func(l stage) (any, error) { return l.Reversals(home, l.paper, "body") },
 		"Received":  func(l stage) (any, error) { return l.Received(home, l.paper, "body") },
 		"Check":     func(l stage) (any, error) { return l.Store.Check(home, l.paper, "body") },
+		"Card":      func(l stage) (any, error) { return l.Card(home, "card") },
 		"Differences": func(l stage) (any, error) {
 			return l.Differences(at("old", "speed", "estimate"), new)
 		},
@@ -370,4 +371,67 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 			t.Errorf("%s, not wired:\n%s", name, a)
 		}
 	}
+}
+
+func TestSameRequestSameDecision(t *testing.T) {
+	l := newLab(t)
+	l.write("一句没有的话。\n")
+	scan := ScanRequest{RequestID: "scan", Paper: l.paper, Query: Query{Results: []ResultLoc{at("new", "speed", "estimate")}, Names: []string{"回覆"}, Direction: up}}
+	got, err := l.Scan(home, me, scan)
+	must(t, err)
+	equal(t, len(got), 0)
+	l.write("回覆越快意願越高\n")
+	got, err = l.Scan(home, me, scan)
+	must(t, err)
+	equal(t, []int{len(got), len(l.desked().mentions)}, []int{0, 0})
+	other := scan
+	other.Query.Names = []string{"意願"}
+	_, err = l.Scan(home, me, other)
+	is(t, err, refs.ErrConflict)
+
+	l.past["h"] = past(t, nil)
+	h := l.past["h"].Versions[0].Ref
+	paper := PaperRequest{Head: l.head("late", 0), Plan: Plan{Title: "a", Studies: []Cited{{Study: home, Hypotheses: []HypothesisRole{{h, Confirmatory}}}, {Study: south}}}}
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "a", Media: "image/png", Data: []byte("x")})
+	must(t, err)
+	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "code", Source: "作者来信", SHA256: fs.Hash([]byte("code"))})
+	must(t, err)
+	verify := VerifyRequest{Head: l.head("card", 2), Part: "code", Run: new(runRef("new"))}
+	table := SaveComparisonRequest{RequestID: "t", Paper: l.paper, ComparisonRequest: ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}}
+	twin := table
+	twin.RequestID = "t2"
+	calls := 0
+	l.Compare = func(specdiff.SequenceRequest) (any, error) {
+		calls++
+		return map[string]any{"schema": specdiff.SequenceSchema, "cells": []any{map[string]any{"cell": "C", "run": "new", "run_sha256": runRef("new").SHA256, "status": "ok", "estimate": 1}}}, nil
+	}
+	send := func() (out []refs.Ref) {
+		t.Helper()
+		for _, f := range []func() (refs.Object, error){
+			func() (refs.Object, error) { return l.SavePaper(home, me, paper) }, func() (refs.Object, error) { return l.Verify(home, me, verify) },
+			func() (refs.Object, error) { return l.SaveComparison(home, me, table) }, func() (refs.Object, error) { return l.SaveComparison(home, me, twin) },
+		} {
+			o, err := f()
+			if err != nil {
+				t.Error(err)
+			}
+			out = append(out, o.Ref)
+		}
+		return out
+	}
+	want := send()
+	before := calls
+	p := l.past["h"]
+	p.Available = &script(t).Review.Dates[0]
+	l.past["h"] = p
+	l.untrusted["new"] = true
+	equal(t, send(), want)
+	equal(t, calls, before)
+	l.blinded[runRef("new")] = true
+	for i, r := range send() {
+		equal(t, []any{i, r.SHA256 == ""}, []any{i, i > 0})
+	}
+	table.OriginalNew = new(runRef("old"))
+	_, err = l.SaveComparison(home, me, table)
+	is(t, err, refs.ErrConflict)
 }

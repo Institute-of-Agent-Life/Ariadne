@@ -50,8 +50,6 @@ type Alias struct {
 	Construct refs.Ref `json:"construct"`
 }
 
-var errNothing = errors.New("nothing to keep")
-
 type Mentions struct {
 	Bound      []BoundPlace `json:"bound"`
 	Candidates []Candidate  `json:"candidates"`
@@ -343,9 +341,8 @@ func alike(a, b string) bool { return norm(a) == norm(b) }
 // asks again. What another list keeps back about a claim or an answer is no place here.
 func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 	tied, err := map[refs.Ref]bool{}, error(nil)
-	among := func(list []ResultLoc, l ResultLoc) bool { return slices.ContainsFunc(list, l.same) }
 	add := func(by string, settled bool, a Anchor, l ResultLoc) {
-		if err != nil || !among(q.Results, l) {
+		if err != nil || !slices.ContainsFunc(q.Results, l.same) {
 			return
 		}
 		var places []Place
@@ -421,8 +418,7 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 			return nil, err
 		}
 		if state == Settled && shows(a, m.Is.refs()...) {
-			knew := !slices.ContainsFunc(q.Results, func(l ResultLoc) bool { return !among(m.Is.Candidates, l) })
-			add("mention", knew, a, m.Is.Bound.Result)
+			add("mention", sameResults(m.Is.Candidates, q.Results), a, m.Is.Bound.Result)
 		}
 	}
 	return tied, err
@@ -492,9 +488,6 @@ func (s *Store) Scan(study refs.Study, by refs.Actor, q ScanRequest) ([]refs.Obj
 		}
 		return d.keep(q, found), nil
 	})
-	if err == errNothing {
-		return []refs.Object{}, nil
-	}
 	return r.Outputs, err
 }
 
@@ -518,9 +511,6 @@ func (d *desk) keep(q ScanRequest, found *Mentions) func(*refs.Tx) error {
 			if _, err := tx.Put("mention", id, 0, m); err != nil {
 				return err
 			}
-		}
-		if len(fresh) == 0 {
-			return errNothing
 		}
 		return nil
 	}

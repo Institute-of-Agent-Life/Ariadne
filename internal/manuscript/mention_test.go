@@ -597,7 +597,8 @@ func TestP13_Q7577(t *testing.T) {
 	must(t, err)
 	equal(t, got.Fields, []string{"estimate", "se", "ci.lo", "ci.hi", "n", "groups"})
 	l.Compare = func(specdiff.SequenceRequest) (any, error) {
-		return json.RawMessage(`{"schema":"` + specdiff.SequenceSchema + `","cells":[{"cell":"A","status":"ok","estimate":1,"n":4},{"cell":"B","status":"ok","estimate":2,"n":4}]}`), nil
+		run := `"run":"old","run_sha256":"` + runRef("old").SHA256 + `",`
+		return json.RawMessage(`{"schema":"` + specdiff.SequenceSchema + `","cells":[{"cell":"A",` + run + `"status":"ok","estimate":1,"n":4},{"cell":"B",` + run + `"status":"ok","estimate":2,"n":4}]}`), nil
 	}
 	o, err := l.SaveComparison(home, me, SaveComparisonRequest{RequestID: "two", Paper: l.paper, ComparisonRequest: ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}})
 	must(t, err)
@@ -651,4 +652,26 @@ func TestMentionsAreRepeatable(t *testing.T) {
 		return string(b)
 	}
 	equal(t, bytes(), bytes())
+}
+
+func TestOtherCandidatesAskAgain(t *testing.T) {
+	for name, x := range map[string]struct {
+		now  []ResultLoc
+		asks bool
+	}{
+		"fewer": {[]ResultLoc{at("old", "speed", "estimate")}, true}, "another": {[]ResultLoc{at("old", "speed", "estimate"), at("old", "speed", "n")}, true},
+		"more": {[]ResultLoc{at("old", "speed", "estimate"), at("old", "speed", "se"), at("old", "speed", "n")}, true}, "turned": {[]ResultLoc{at("old", "speed", "se"), at("old", "speed", "estimate")}, false},
+	} {
+		l := newLab(t)
+		q := l.mentions()
+		q.Results = append(q.Results, at("old", "speed", "se"))
+		l.settles(mentionOf(l.scan(q)[0]), 1, l.desked().claims[0].Ref, q.Results[0])
+		text := script(t).Evidence.Mentions[0].Text
+		equal(t, slices.Contains(l.holds(text), "mention_unresolved"), false)
+		q.Results = x.now
+		got := len(l.scan(q))
+		if (got == 1) != x.asks || slices.Contains(l.holds(text), "mention_unresolved") != x.asks {
+			t.Error(name, got, l.holds(text))
+		}
+	}
 }

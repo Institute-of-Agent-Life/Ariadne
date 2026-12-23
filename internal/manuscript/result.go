@@ -7,6 +7,7 @@ import (
 	"io"
 	iofs "io/fs"
 	"math/big"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -305,21 +306,88 @@ type SaveComparisonRequest struct {
 	ComparisonRequest
 }
 
-// SaveComparison computes a comparison and keeps it. The same request gives the
-// same object, whoever stored it first.
+// SaveComparison computes a comparison and keeps it. The same runs with the same
+// settings give the same object, whoever stored it first.
 func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparisonRequest) (refs.Object, error) {
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
 	}
-	if s.Compare == nil {
-		return refs.Object{}, ErrNotWired
-	}
-	runs := q.runs()
+	h, runs := library.Head{RequestID: q.RequestID}, q.runs()
 	if len(runs) < 2 || slices.ContainsFunc(runs, func(r refs.Ref) bool { return r.Kind != "run" }) {
 		return refs.Object{}, invalid("runs")
 	}
+	r, known, err := s.again(study, by, h, "comparison", q)
+	if err != nil || known && len(r.Outputs) > 0 {
+		return first(r), err
+	}
+	o, err := s.compared(study, q.ComparisonRequest)
+	if err != nil {
+		return refs.Object{}, err
+	}
+	if known { // it was there before the request
+		return s.show(o), nil
+	}
 	if err := errors.Join(s.cited(study, "runs", runs...), s.permitted(runs...)); err != nil {
 		return refs.Object{}, err
+	}
+	for _, r := range runs {
+		if _, err := s.result(r); err != nil {
+			return refs.Object{}, err
+		}
+	}
+	if o.Ref.ID == "" {
+		if o, err = s.compares(study, q.ComparisonRequest); err != nil {
+			return refs.Object{}, err
+		}
+	}
+	r, err = s.write(study, by, h, "comparison", q, func(tx *refs.Tx) error {
+		if _, err := tx.Latest("paper", q.Paper); err != nil {
+			return err
+		}
+		if _, err := tx.Version("comparison", o.Ref.ID, 0); !errors.Is(err, refs.ErrNotFound) {
+			return err // somebody has made it
+		}
+		_, err := tx.Add(refs.Output{Kind: "comparison", ID: o.Ref.ID, Content: o.Content})
+		return err
+	})
+	if err != nil {
+		return refs.Object{}, err
+	}
+	return s.show(o), nil
+}
+
+// compared finds the comparison that was stored for a request, or nothing.
+func (s *Store) compared(study refs.Study, q ComparisonRequest) (refs.Object, error) {
+	d := s.disk()
+	want, err := refs.Digest(q)
+	if err != nil {
+		return refs.Object{}, err
+	}
+	ids, err := d.list(path.Dir(d.file(refs.Ref{Study: study, Kind: "comparison", ID: "x"})))
+	for _, id := range ids {
+		ref := refs.Ref{Study: study, Kind: "comparison", ID: strings.TrimSuffix(id, ".json")}
+		b, err := d.read(ref)
+		if errors.Is(err, refs.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return refs.Object{}, err
+		}
+		o := refs.Object{Ref: ref, Content: b}
+		x, err := refs.Read[Comparison](o)
+		if err != nil {
+			return refs.Object{}, err
+		}
+		o.Ref.SHA256 = fs.Hash(b)
+		if sha, err := refs.Digest(x.Request); err != nil || sha == want {
+			return o, err
+		}
+	}
+	return refs.Object{}, err
+}
+
+func (s *Store) compares(study refs.Study, q ComparisonRequest) (refs.Object, error) {
+	if s.Compare == nil {
+		return refs.Object{}, ErrNotWired
 	}
 	id := func(r *refs.Ref) string {
 		if r == nil {
@@ -336,36 +404,20 @@ func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparison
 	if err != nil {
 		return refs.Object{}, invalid("output")
 	}
-	x := Comparison{"ariadne.comparison/v1", q.ComparisonRequest, raw}
+	x := Comparison{"ariadne.comparison/v1", q, raw}
 	table, err := x.table()
+	if err == nil {
+		err = table.founded()
+	}
 	if err != nil {
 		return refs.Object{}, err
-	}
-	for _, c := range table.Cells {
-		if r := q.cell(c.Cell); c.Run != "" && (r == nil || r.ID != c.Run || r.SHA256 != c.RunSHA256) {
-			return refs.Object{}, refs.ErrDigest
-		}
 	}
 	content, err := json.Marshal(x)
 	if err != nil {
 		return refs.Object{}, invalid("output")
 	}
-	ref := refs.Ref{Study: study, Kind: "comparison", ID: fs.Hash(content), SHA256: fs.Hash(content)}
-	r, err := s.write(study, by, library.Head{RequestID: q.RequestID}, "comparison", q, func(tx *refs.Tx) error {
-		if _, err := tx.Latest("paper", q.Paper); err != nil {
-			return err
-		}
-		_, err := tx.Add(refs.Output{Kind: "comparison", ID: ref.ID, Content: content})
-		return err
-	})
-	if err != nil {
-		// Another request can have made the same comparison before.
-		if stale := (*refs.Stale)(nil); errors.As(err, &stale) && stale.Latest.Ref == ref {
-			return stale.Latest, nil
-		}
-		return refs.Object{}, err
-	}
-	return r.Outputs[0], nil
+	sha := fs.Hash(content)
+	return refs.Object{Ref: refs.Ref{Study: study, Kind: "comparison", ID: sha, SHA256: sha}, Content: content}, nil
 }
 
 // comparedTable is what a stored table is read for. The rest of it stays as it is.
@@ -398,12 +450,48 @@ type comparedTable struct {
 	Total json.RawMessage `json:"total"`
 }
 
+// table reads the output. A cell with a value has to come from the run that the
+// request names for it, and no cell from another one.
 func (x Comparison) table() (comparedTable, error) {
 	var t comparedTable
 	if json.Unmarshal(x.Output, &t) != nil || t.Schema != specdiff.SequenceSchema {
 		return t, refs.ErrDamaged
 	}
+	for _, c := range t.Cells {
+		if r := x.Request.cell(c.Cell); (c.Status == "ok" || c.Run != "") && (r == nil || r.ID != c.Run || r.SHA256 != c.RunSHA256) {
+			return t, refs.ErrDigest
+		}
+	}
 	return t, nil
+}
+
+// founded refuses a change that is stated between cells without a value.
+func (t comparedTable) founded() error {
+	ok := map[string]bool{}
+	for _, c := range t.Cells {
+		ok[c.Cell] = c.Status == "ok"
+	}
+	for _, x := range t.Steps {
+		if x.Delta != "" && !(ok[x.From] && ok[x.To]) {
+			return refs.ErrDamaged
+		}
+	}
+	if t.total() != "" && !(ok["A"] && ok["C"]) {
+		return refs.ErrDamaged
+	}
+	return nil
+}
+
+// total is stated as a number, or as a step without a name.
+func (t comparedTable) total() json.Number {
+	var number json.Number
+	var step struct {
+		Delta json.Number `json:"delta"`
+	}
+	if json.Unmarshal(t.Total, &number) != nil && json.Unmarshal(t.Total, &step) == nil {
+		number = step.Delta
+	}
+	return number
 }
 
 func (x Comparison) value(at ComparisonAt) (Quantity, error) {
@@ -441,15 +529,7 @@ func (x Comparison) value(at ComparisonAt) (Quantity, error) {
 			}
 		}
 	case "total":
-		// The table states the total as a number, or as a step without a name.
-		var number json.Number
-		var step struct {
-			Delta json.Number `json:"delta"`
-		}
-		if json.Unmarshal(t.Total, &number) != nil && json.Unmarshal(t.Total, &step) == nil {
-			number = step.Delta
-		}
-		found = append(found, interval(number, "not_estimated", nil))
+		found = append(found, interval(t.total(), "not_estimated", nil))
 	}
 	if len(found) != 1 {
 		return Quantity{Reason: "missing"}, nil

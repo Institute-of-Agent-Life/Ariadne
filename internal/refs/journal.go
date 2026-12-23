@@ -351,6 +351,9 @@ type Request struct {
 	Body  any
 	By    Actor
 	Locks []Lock
+	// Empty says that a plan may leave nothing to publish. The request is kept all
+	// the same, so that it has the same end when it is sent again.
+	Empty bool
 }
 
 // Read runs fn on the published state of a study.
@@ -365,7 +368,7 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	if !fs.ID(r.ID) {
 		return Result{}, ErrInvalid
 	}
-	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By})
+	sha, err := r.digest()
 	if err != nil {
 		return Result{}, err
 	}
@@ -373,21 +376,19 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	it := &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
 		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}
 	err = j.hold(r.Study, locks, func() error {
-		old, err := j.load(it.name())
-		if err == nil && old.RequestSHA256 != sha {
-			return ErrConflict
-		}
-		if err == nil && (old.State == committed || old.State == published) {
+		if old, err := j.earlier(it.name(), sha); err != nil {
+			return err
+		} else if old != nil {
 			it = old
 			return nil
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
 		}
 		it.At = time.Now().UTC()
 		tx := &Tx{View{Study: r.Study, journal: j, locks: locks}, it}
 		if err = plan(tx); err != nil {
 			return err
+		}
+		if len(it.files()) == 0 && !r.Empty {
+			return ErrInvalid
 		}
 		return j.commit(it)
 	})
@@ -403,10 +404,45 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	return it.result(), nil
 }
 
-func (j *Journal) commit(it *intent) error {
-	if len(it.files()) == 0 {
-		return ErrInvalid
+func (r Request) digest() (string, error) {
+	return Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By})
+}
+
+// earlier finds the same request if it was carried out. Another one with its id is
+// a conflict.
+func (j *Journal) earlier(name, sha string) (*intent, error) {
+	old, err := j.load(name)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case old.RequestSHA256 != sha:
+		return nil, ErrConflict
+	case old.State != committed && old.State != published:
+		return nil, nil
 	}
+	return old, nil
+}
+
+// Answered gives the result of a request that was already carried out. A caller
+// asks before it checks what can have changed since.
+func (j *Journal) Answered(r Request) (Result, bool, error) {
+	var old *intent
+	sha, err := r.digest()
+	if err == nil {
+		err = j.hold(r.Study, r.Locks, func() (err error) {
+			old, err = j.earlier(intentName(r.Study, r.ID), sha)
+			return err
+		})
+	}
+	if err != nil || old == nil {
+		return Result{}, false, err
+	}
+	return old.result(), true, nil
+}
+
+func (j *Journal) commit(it *intent) error {
 	if err := j.begin(it); err != nil {
 		return err
 	}

@@ -495,18 +495,21 @@ func TestComparisonRefusals(t *testing.T) {
 		return err
 	}
 	is(t, ask(good, me), ErrNotWired)
-	l.Compare = func(specdiff.SequenceRequest) (any, error) { return table("old", runRef("old").SHA256), nil }
-	must(t, ask(good, me))
-	is(t, ask(good, bot), refs.ErrIdentity)
-	same := good
-	same.CommonNew = runRef("old")
-	is(t, ask(same, me), refs.ErrInvalid)
 	l.Compare = func(specdiff.SequenceRequest) (any, error) { return table("old", runRef("new").SHA256), nil }
 	is(t, ask(good, me), refs.ErrDigest)
 	l.Compare = func(specdiff.SequenceRequest) (any, error) { return map[string]any{"schema": "other/v1"}, nil }
 	is(t, ask(good, me), refs.ErrDamaged)
+	l.Compare = func(specdiff.SequenceRequest) (any, error) { return table("old", runRef("old").SHA256), nil }
+	is(t, ask(good, bot), refs.ErrIdentity)
+	same := good
+	same.CommonNew = runRef("old")
+	is(t, ask(same, me), refs.ErrInvalid)
+	must(t, ask(good, me))
+	// The same comparison is not made a second time.
 	called := false
 	l.Compare = func(specdiff.SequenceRequest) (any, error) { called = true; return nil, nil }
+	must(t, ask(good, me))
+	equal(t, called, false)
 	l.revoked[runRef("new")] = true
 	refused(t, ask(good, me), Revoked)
 	equal(t, called, false)
@@ -1100,4 +1103,74 @@ func TestDeniedNumber(t *testing.T) {
 		denied = append(denied, x.Problem)
 	}
 	equal(t, denied, []string{"ambiguous"})
+}
+
+func TestRunsOfASavedTable(t *testing.T) {
+	q := ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}
+	for name, x := range map[string]struct {
+		cell map[string]any
+		lost bool
+		ok   bool
+	}{
+		"good":      {map[string]any{"cell": "C", "run": "new", "run_sha256": runRef("new").SHA256, "status": "ok", "estimate": 1}, false, true},
+		"no value":  {map[string]any{"cell": "D", "status": "not_estimable"}, false, true},
+		"no run":    {map[string]any{"cell": "C", "status": "ok", "estimate": 1}, false, false},
+		"no digest": {map[string]any{"cell": "C", "run": "new", "status": "ok", "estimate": 1}, false, false},
+		"lost run":  {map[string]any{"cell": "C", "run": "new", "run_sha256": runRef("new").SHA256, "status": "ok", "estimate": 1}, true, false},
+	} {
+		l := newLab(t)
+		called := false
+		l.untrusted["old"] = x.lost
+		l.Compare = func(specdiff.SequenceRequest) (any, error) {
+			called = true
+			return map[string]any{"schema": specdiff.SequenceSchema, "cells": []any{x.cell}}, nil
+		}
+		_, err := l.SaveComparison(home, me, SaveComparisonRequest{RequestID: "x", Paper: l.paper, ComparisonRequest: q})
+		if (err == nil) != x.ok || called == x.lost {
+			t.Error(name, err, called)
+		}
+	}
+}
+
+func TestSuppliedAfterARunFell(t *testing.T) {
+	l := newLab(t)
+	_, err := l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "a", Media: "image/png", Data: []byte("x")})
+	must(t, err)
+	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "code", Source: "作者来信", SHA256: fs.Hash([]byte("code"))})
+	must(t, err)
+	_, err = l.Verify(home, me, VerifyRequest{Head: l.head("card", 2), Part: "code", Run: new(runRef("new"))})
+	must(t, err)
+	l.untrusted["new"] = true
+	o, err := l.Supply(home, me, SupplyRequest{Head: l.head("card", 3), Part: "data", Source: "作者来信", SHA256: fs.Hash([]byte("data"))})
+	must(t, err)
+	c, err := refs.Read[Card](o)
+	must(t, err)
+	equal(t, c.Supplied["code"].State, Provided)
+}
+
+// A run vouches for a part of a card as long as it may serve as evidence. What was
+// written down stays.
+func TestCardAsItIsToday(t *testing.T) {
+	l := newLab(t)
+	_, err := l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "a", Media: "image/png", Data: []byte("x")})
+	must(t, err)
+	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "code", Source: "作者来信", SHA256: fs.Hash([]byte("code"))})
+	must(t, err)
+	_, err = l.Verify(home, me, VerifyRequest{Head: l.head("card", 2), Part: "code", Run: new(runRef("new"))})
+	must(t, err)
+	states := func() []string {
+		c, err := l.Card(home, "card")
+		must(t, err)
+		return []string{c.Supplied["code"].State, c.Now["code"].State, c.Now["code"].Checked}
+	}
+	equal(t, states(), []string{Verified, Verified, ""})
+	l.untrusted["new"] = true
+	equal(t, states(), []string{Verified, Provided, Verified})
+	delete(l.untrusted, "new")
+	equal(t, states(), []string{Verified, Verified, ""})
+	l.runs["new"].Files = nil
+	equal(t, states(), []string{Verified, Provided, Verified})
+	l.revoked[runRef("new")] = true
+	_, err = l.Card(home, "card")
+	refused(t, err, Revoked)
 }
