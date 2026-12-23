@@ -209,7 +209,8 @@ type Rule struct {
 	Schema string `json:"schema"`
 	Wording
 	Authority Authority `json:"authority"`
-	Parent    *int      `json:"parent"` // the version that this one was made from
+	Parent    *int      `json:"parent"`    // the version that this one was made from
+	Suggested *refs.Ref `json:"suggested"` // the proposal of an assistant that it comes from
 	// MadeFrom are all judgments and captures that somebody looked at for it.
 	MadeFrom []refs.Ref `json:"made_from"`
 }
@@ -262,7 +263,8 @@ const (
 type RuleRequest struct {
 	library.Head
 	Wording
-	Authority *Authority `json:"authority"`
+	Authority  *Authority `json:"authority"`
+	Suggestion *refs.Ref  `json:"suggestion"`
 	// AcceptBurn confirms that check sets lose the items that are not
 	// independent of what the rule was made from.
 	AcceptBurn bool `json:"accept_burn"`
@@ -309,9 +311,19 @@ func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int) (refs.Object, 
 	if x.MadeFrom, err = r.origins(&x); err != nil {
 		return refs.Object{}, err
 	}
+	if q.Suggestion != nil {
+		if err = r.follows(&x, *q.Suggestion); err != nil {
+			return refs.Object{}, err
+		}
+	}
 	o, err := tx.Put("rule", id, q.BaseVersion, x)
 	if err != nil {
 		return refs.Object{}, err
+	}
+	if q.Suggestion != nil {
+		if err = decide(tx, "suggestion_adopt", *q.Suggestion, o.Ref, "存为规则草稿"); err != nil {
+			return refs.Object{}, err
+		}
 	}
 	return o, r.Burn(tx, x.MadeFrom, o.Ref, q.AcceptBurn)
 }

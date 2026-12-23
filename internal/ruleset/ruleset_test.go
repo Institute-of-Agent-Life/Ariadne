@@ -40,6 +40,9 @@ func TestRulesetIdentity(t *testing.T) {
 			_, err := l.Correct(jia, bot, CorrectionRequest{Next: RuleRequest{Head: l.head("", 0)}})
 			return err
 		},
+		"Curate":    func() error { _, err := l.Curate(jia, bot, CurateRequest{RequestID: l.next()}); return err },
+		"Suggested": func() error { _, err := l.Suggested(jia, bot, x.ruleset); return err },
+		"Review":    func() error { return l.Review(jia, bot, ReviewRequest{RequestID: l.next()}) },
 	} {
 		if err := call(); !errors.Is(err, refs.ErrIdentity) {
 			t.Fatal(name, err)
@@ -283,7 +286,7 @@ func TestRequestsParse(t *testing.T) {
 		t.Helper()
 		must(t, refs.Parse([]byte(jsonOf(q)), out))
 	}
-	try(RuleRequest{Head: l.head("", 0), Wording: w, Authority: &Authority{digest("x")}}, new(RuleRequest))
+	try(RuleRequest{Head: l.head("", 0), Wording: w, Authority: &Authority{digest("x")}, Suggestion: &dataset}, new(RuleRequest))
 	try(RulesetRequest{Head: l.head("", 0), Plan: Plan{definition, q.Scope, []Step{drops(words("x")), merges("text", "asc", "text"), give}}}, new(RulesetRequest))
 	try(ApproveRequest{"a", q, "x", "x"}, new(ApproveRequest))
 	q.Accept = Accept{Rule: true}
@@ -292,5 +295,8 @@ func TestRequestsParse(t *testing.T) {
 	try(WithdrawRequest{"a", ruleset, "x"}, new(WithdrawRequest))
 	try(ChooseRequest{"a", ruleset, 1, KeepOriginal, "x"}, new(ChooseRequest))
 	try(CorrectionRequest{*give.Rule, "x", []Misused{{dataset, "a"}}, RuleRequest{Head: l.head("", 0), Wording: w}}, new(CorrectionRequest))
+	try(CurateRequest{"a", 0, dataset, "a", []Added{{Item: "b", Category: Event, Reason: "x"}}, []Struck{{"c", Literal, "x"}}}, new(CurateRequest))
+	try(ProposalRequest{"a", SuggestRule, dataset, definition, &w, &ruleset, []Risk{{"a", "x", "慢"}}}, new(ProposalRequest))
+	try(ReviewRequest{"a", dataset, []string{"a"}, "x"}, new(ReviewRequest))
 	try(TrialRequest{"a", ruleset, dataset}, new(TrialRequest))
 }
