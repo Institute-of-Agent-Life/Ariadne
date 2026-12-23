@@ -50,6 +50,7 @@ def canonical(obj):
 
 
 CHECKER = runpy.run_path(str(ROOT/"check.py"))
+study = CHECKER["study"]
 
 
 def run_checker(args, replay=False):
@@ -324,7 +325,7 @@ def history_feedback(root, change):
         path = root/"sessions/jia@synthetic/activity.jsonl"
         data = rows(path)
         place = data[1]["pos"]["place"]
-        data.insert(1, dict(type="decide", place=place, at=data[0]["at"], actor="researcher",
+        data.insert(1, dict(type="decide", place=place, at=data[0]["at"], actor="researcher", study=study("jia"),
                             request_id="early-decision", ref="decision-2"))
         renumber(root, path, data, "p05_seq", 1)
         shown["at"] = response["at"] = rows(root/"events.jsonl")[1]["at"]
@@ -400,8 +401,8 @@ def past_decision(root, kind="decide", change=None):
     piece["record"] = material["id"]
     pos = dict(place=deepcopy(place), viewport=dict(map="flow", x=0, y=0, zoom=1), filters={},
                breakpoint=None, version=None, discussion=None, depth=0, table=None, selection=dict(pieces=[piece]))
-    view = dict(type="view", actor="researcher", at=early, request_id="prior-view", pos=pos)
-    event = dict(type=kind, actor="researcher", at=early, request_id="prior-decision", place=place,
+    view = dict(type="view", actor="researcher", study=study("jia"), at=early, request_id="prior-view", pos=pos)
+    event = dict(type=kind, actor="researcher", study=study("jia"), at=early, request_id="prior-decision", place=place,
                  ref="auth-0001" if kind == "run_request" else "decision-2")
     node = dict(branch="b", object=deepcopy(place["context"]["object"]))
     if change in ("study", "view-study"):
@@ -413,7 +414,7 @@ def past_decision(root, kind="decide", change=None):
     if change in ("empty", "slash", "boolean"):
         event["ref"] = {"empty":"", "slash":"bad/ref", "boolean":True}[change]
     if change == "no-view":
-        view = dict(type="open_study", actor="researcher", request_id="prior-open", at=early)
+        view = dict(type="open_study", actor="researcher", study=study("jia"), request_id="prior-open", at=early)
     data.insert(0, view)
     index = 1
     if change == "typed":
@@ -1185,6 +1186,21 @@ class Evidence(Timed):
             write(path, obj)
             self.check(root)
 
+    def test_activity_names_its_study(self):
+        root = self.fixture("V332")
+        path = root/"sessions/jia@synthetic/activity.jsonl"
+        data = rows(path)
+        for at in (0, -1):
+            for wrong in (dict(id="jia", synthetic=False), study("yi"), "jia", None):
+                bad = deepcopy(data)
+                bad[at]["study"] = wrong
+                if wrong is None:
+                    del bad[at]["study"]
+                lines(path, bad)
+                self.check(root, "activity."+str(data[at]["seq"]), "study")
+        lines(path, data)
+        self.check(root)
+
     def test_extra_job_or_send(self):
         root = self.fixture("V333-send")
         for rel, field in (("events.jsonl", "p04_seq"), ("sessions/jia@synthetic/activity.jsonl", "p05_seq")):
@@ -1872,7 +1888,7 @@ class Session:
 
     def event(self, kind, mid=None):
         seq = len(self.activity)+1
-        item = dict(seq=seq, at=self.clock.at, type=kind, actor="researcher",
+        item = dict(seq=seq, at=self.clock.at, type=kind, actor="researcher", study=study(self.sid),
                     request_id=mid if kind == "discuss_send" else self.sid+"-act-"+str(seq))
         if kind.startswith("discuss"):
             item["pos"] = self.pos(mid)

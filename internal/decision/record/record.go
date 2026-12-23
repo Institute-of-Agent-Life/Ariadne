@@ -53,9 +53,8 @@ type Study struct {
 
 // StudyOf reads the name that the directory of a study has.
 func StudyOf(dir string) (Study, bool) {
-	id, kind, _ := strings.Cut(dir, "@")
-	s := Study{ID: id, Synthetic: kind == "synthetic"}
-	return s, fs.ID(id) && refs.Study(s).Dir() == dir
+	id, synthetic, ok := fs.ParseStudy(dir)
+	return Study{ID: id, Synthetic: synthetic}, ok
 }
 
 // MainlineFile is where one version of the mainline of a study lies. A real
@@ -64,34 +63,9 @@ func MainlineFile(s Study, version int) string {
 	return fs.Name(path.Join("mainline", refs.Study(s).Dir()), version)
 }
 
-// Folder finds the directory of a file, or makes it. The name of a study has an
-// @, which fs.Dir does not accept, so that name is checked here.
-func Folder(r *os.Root, create bool, file string) (string, error) {
-	parts := strings.Split(path.Dir(file), "/")
-	name := parts[len(parts)-1]
-	if _, ok := StudyOf(name); !ok {
-		return fs.Dir(r, create, parts...)
-	}
-	above, e := fs.Dir(r, create, parts[:len(parts)-1]...)
-	if e != nil {
-		return "", e
-	}
-	names, e := fs.Names(r, above)
-	if e != nil {
-		return "", e
-	}
-	if slices.ContainsFunc(names, func(n string) bool { return n != name && strings.EqualFold(n, name) }) {
-		return "", ErrInvalid
-	}
-	dir := path.Join(above, name)
-	i, e := r.Lstat(dir)
-	if errors.Is(e, os.ErrNotExist) && create {
-		return dir, errors.Join(r.Mkdir(dir, 0700), fs.Sync(r, above))
-	}
-	if e == nil && !i.IsDir() {
-		e = ErrDamaged
-	}
-	return dir, e
+// NoteFile is where one version of a note lies.
+func NoteFile(s Study, branch, node string, version int) string {
+	return fs.Name(path.Join("notes", refs.Study(s).Dir(), branch, node), version)
 }
 
 // Ref names one version of a record. Notes and mainlines have no identifier of
@@ -111,10 +85,19 @@ type Ref struct {
 // workspace, in the archive.
 func (r Ref) Path() (string, error) {
 	if r.File != "" {
-		dir := path.Dir(r.File)
-		known := r.Kind == "note" && strings.HasPrefix(dir, "notes/") && r.File == fs.Name(dir, r.Version)
-		if s, ok := StudyOf(path.Base(dir)); r.Kind == "mainline" && ok {
+		at := strings.Split(r.File, "/")
+		s, known := Study{}, len(at) > 1
+		if known {
+			s, known = StudyOf(at[1])
+		}
+		switch {
+		case !known:
+		case r.Kind == "mainline":
 			known = r.File == MainlineFile(s, r.Version)
+		case r.Kind == "note" && len(at) == 5:
+			known = fs.ID(at[2]) && fs.ID(at[3]) && r.File == NoteFile(s, at[2], at[3], r.Version)
+		default:
+			known = false
 		}
 		if !known || r.ID != "" || r.Version < 1 {
 			return "", ErrInvalid

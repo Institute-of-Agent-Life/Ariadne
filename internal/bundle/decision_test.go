@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,6 +21,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -112,7 +112,7 @@ func (d *desk) visit(t *testing.T, work, run string, seq int64) {
 	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
 	at.Context = lineage.Context{Study: d.study.ID, Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
 	view := session.Viewport{Map: "tree", Zoom: 1}
-	s := session.Store{Workspace: work, Study: d.study.ID}
+	s := session.Store{Workspace: work, Study: refs.Study(d.study)}
 	_, e = s.Append(session.Event{Actor: "researcher", Type: "view", RequestID: "view", Pos: &session.Position{Place: at, Viewport: view, Filters: map[string]json.RawMessage{}}})
 	t04.Must(t, e)
 	draft := session.Editor{Surface: "note", Target: json.RawMessage("{}"), Fields: map[string]json.RawMessage{"text": json.RawMessage(`"草稿"`)}, Focus: session.Focus{Field: "text", Direction: "none"}}
@@ -387,7 +387,7 @@ func sessionsTest(t *testing.T, f *study.Fixture, q Request) {
 	w := copyWork(t, f)
 	seq := int64(bytes.Count(t04.Read(t, w+"/events.jsonl"), []byte("\n")))
 	openDesk(t, f.Runs, w, q.Study).visit(t, w, f.Derived, seq)
-	dir := "sessions/" + q.Study.ID + "/"
+	dir := "sessions/" + refs.Study(q.Study).Dir() + "/"
 	_, a := emit(t, f.Runs, w, q, "sessions")
 	for _, name := range []string{"activity.jsonl", "breakpoints/draft/v1.json"} {
 		p := "workspace/" + dir + name
@@ -419,8 +419,8 @@ func sessionsTest(t *testing.T, f *study.Fixture, q Request) {
 	}
 }
 
-// twinsTest decides in a real study and in a synthetic one of the same id. Each
-// takes its own mainline along, and nothing of the other.
+// twinsTest works in a real study and in a synthetic one of the same id. Each
+// takes its own notes, session and mainline along, and nothing of the other.
 func twinsTest(t *testing.T, f *study.Fixture, q Request) {
 	w := copyWork(t, f)
 	real := Study{q.Study.ID, false}
@@ -429,6 +429,8 @@ func twinsTest(t *testing.T, f *study.Fixture, q Request) {
 	made := map[Study][]*decisions.Decision{}
 	for _, s := range both {
 		desks[s] = openDesk(t, f.Runs, w, s)
+		desks[s].visit(t, w, runs[s], 0)
+		desks[s].note(t, w, "node", "合成笔记")
 	}
 	for _, s := range both {
 		made[s] = append(made[s], desks[s].decide(t, decisions.Mainline, choice(runs[s], 0)))
@@ -438,7 +440,7 @@ func twinsTest(t *testing.T, f *study.Fixture, q Request) {
 	}
 	for i, s := range both {
 		other := both[1-i]
-		marks := []string{path.Dir(decisions.MainlineFile(decisions.Study(other), 1)), runs[other], made[other][0].ID, made[other][1].ID, made[other][0].RequestID, made[other][1].RequestID}
+		marks := []string{refs.Study(other).Dir(), runs[other], made[other][0].ID, made[other][1].ID, made[other][0].RequestID, made[other][1].RequestID}
 		apart := func(a *archive) {
 			t.Helper()
 			for p, data := range a.members {
@@ -461,9 +463,12 @@ func twinsTest(t *testing.T, f *study.Fixture, q Request) {
 		if got := decided(t, file); !slices.Equal(got, []string{made[s][0].ID, made[s][1].ID}) {
 			t.Fatal(s.Key(), got)
 		}
+		own := []string{"sessions/" + refs.Study(s).Dir() + "/activity.jsonl", "sessions/" + refs.Study(s).Dir() + "/breakpoints/draft/v1.json", decisions.NoteFile(decisions.Study(s), "base", "node", 1)}
 		for n := range 3 {
-			p := "workspace/" + decisions.MainlineFile(decisions.Study(s), n+1)
-			if a.members[p] == nil {
+			own = append(own, decisions.MainlineFile(decisions.Study(s), n+1))
+		}
+		for _, p := range own {
+			if a.members["workspace/"+p] == nil {
 				t.Fatal("missing", p)
 			}
 		}
@@ -490,12 +495,31 @@ func twinsTest(t *testing.T, f *study.Fixture, q Request) {
 	refused(t, e, Shared, "workspace/"+decisions.Path(x.ID))
 	// Neither is a file taken along, nor left out in silence, whose path does not
 	// tell which of the two it belongs to.
-	w = copyWork(t, f)
-	openDesk(t, f.Runs, w, q.Study).decide(t, decisions.Mainline, choice(f.Derived, 0))
-	old := "mainline/" + q.Study.ID + "/v1.json"
-	t04.Copy(t, w+"/"+path.Dir(old), w+"/"+path.Dir(decisions.MainlineFile(decisions.Study(q.Study), 1)))
-	_, e = Preview(f.Runs, w, q)
-	refused(t, e, Unclassified, "workspace/"+old)
+	for top, file := range map[string]string{"mainline/": "/v1.json", "notes/": "/base/node/v1.json", "sessions/": "/activity.jsonl"} {
+		w = copyWork(t, f)
+		d := openDesk(t, f.Runs, w, q.Study)
+		d.visit(t, w, f.Derived, 0)
+		d.note(t, w, "node", "合成笔记")
+		d.decide(t, decisions.Mainline, choice(f.Derived, 0))
+		old := w + "/" + top + q.Study.ID
+		t04.Copy(t, old, w+"/"+top+refs.Study(q.Study).Dir())
+		if top == "notes/" { // whose text said no more than the directory
+			said := []byte(`"study":{"id":"t04","synthetic":true}`)
+			if raw := t04.Read(t, old+file); bytes.Count(raw, said) != 1 {
+				t.Fatal(string(raw))
+			} else {
+				t04.Write(t, old+file, bytes.Replace(raw, said, []byte(`"study":"t04"`), 1))
+			}
+		}
+		_, e = Preview(f.Runs, w, q)
+		refused(t, e, Unclassified, "workspace/"+top+q.Study.ID+file)
+	}
+}
+
+func (d *desk) note(t *testing.T, work, node, text string) {
+	t.Helper()
+	_, e := notes.Save(work, notes.Write{Key: notes.Key{Study: refs.Study(d.study), Branch: "base", Node: node}, Note: notes.Note{Text: text, RequestID: "note"}})
+	t04.Must(t, e)
 }
 
 // restrictedTest looks for words that only a decision holds.
@@ -508,7 +532,7 @@ func restrictedTest(t *testing.T, f *study.Fixture, q Request) {
 	source, target := decisions.NoteKey{Branch: "aside", Node: "idea"}, decisions.NoteKey{Branch: now.Branch, Node: "idea"}
 	save := func(k decisions.NoteKey, base int, text string) {
 		t.Helper()
-		_, e := notes.Save(w, notes.Write{Key: notes.Key{Study: q.Study.ID, Branch: k.Branch, Node: k.Node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: fmt.Sprint("note-", k.Branch, base)}})
+		_, e := notes.Save(w, notes.Write{Key: notes.Key{Study: refs.Study(q.Study), Branch: k.Branch, Node: k.Node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: fmt.Sprint("note-", k.Branch, base)}})
 		t04.Must(t, e)
 	}
 	save(target, 0, mine)

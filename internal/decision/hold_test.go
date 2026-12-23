@@ -406,7 +406,7 @@ func TestHeldProposal(t *testing.T) {
 	f.save(t, "base", "idea", "当时的依据", 0)
 	r := f.deferral(p)
 	r.Reason = "暂缓的合成理由"
-	r.Evidence = []record.Ref{{Kind: "note", File: "notes/t01/base/idea/v1.json", Version: 1}, {Kind: "run", ID: f.user}}
+	r.Evidence = []record.Ref{{Kind: "note", File: "notes/t01@synthetic/base/idea/v1.json", Version: 1}, {Kind: "run", ID: f.user}}
 	x := f.decide(t, r)
 	if _, e := f.Run(run); !errors.Is(e, jobs.ErrHeld) || !errors.Is(e, branch.ErrConflict) || !strings.Contains(e.Error(), x.ID) {
 		t.Fatal(e)

@@ -92,7 +92,7 @@ func legacy(request string) *Intent {
 }
 
 func passage(request string) *Intent {
-	f := File{"notes/t01/main/n/v3.json", []byte(`{"decision_request_id":"` + request + `"}`)}
+	f := File{"notes/t01@synthetic/main/n/v3.json", []byte(`{"decision_request_id":"` + request + `"}`)}
 	d := Decision{RequestID: request, Kind: AdoptText, Outputs: []Ref{{Kind: "note", File: f.Path, Version: 3, SHA256: fs.Hash(f.Data)}},
 		Text: &Text{SourceNote: NoteKey{"side", "n"}, SourceVersion: 1, SourceEnd: 2, TargetNote: NoteKey{"main", "n"}, TargetBaseVersion: 2, TargetStart: 4, TargetEnd: 4, Op: "insert"}}
 	return ready(filled(d), f)
@@ -231,12 +231,12 @@ func TestIndexAlone(t *testing.T) {
 		files       map[string]string
 		damaged     bool
 	}{
-		"allocated":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, nil, false},
+		"allocated":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, nil, false},
 		"no files":           {"decision/one", `{"request_id":"one","id":"x","complete":false}`, nil, false},
-		"taken by another":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":"two"}`}, false},
-		"an ordinary note":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":""}`}, false},
-		"published":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":"one"}`}, true},
-		"cannot be told":     {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{`}, true},
+		"taken by another":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{"decision_request_id":"two"}`}, false},
+		"an ordinary note":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{"decision_request_id":""}`}, false},
+		"published":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{"decision_request_id":"one"}`}, true},
+		"cannot be told":     {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{`}, true},
 		"finished":           {"decision/one", `{"request_id":"one","id":"x","complete":true}`, nil, true},
 		"unreadable":         {"decision/one", `{`, nil, true},
 		"of another request": {"decision/one", `{"request_id":"two","id":"x","complete":false}`, nil, true},
@@ -536,7 +536,8 @@ func TestReferences(t *testing.T) {
 	for want, ref := range map[string]Ref{
 		"runs/r/run.json":                     {Kind: "run", ID: "r"},
 		"proposals/p/previews/2/preview.json": {Kind: "preview", ID: "p", Version: 2},
-		"notes/t01/base/n/v3.json":            {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 3},
+		"notes/t01@synthetic/base/n/v3.json":  {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 3},
+		"notes/t01@real/base/n/v3.json":       {Kind: "note", File: "notes/t01@real/base/n/v3.json", Version: 3},
 		"mainline/t01@synthetic/v1.json":      {Kind: "mainline", File: "mainline/t01@synthetic/v1.json", Version: 1},
 		"mainline/t01@real/v2.json":           {Kind: "mainline", File: "mainline/t01@real/v2.json", Version: 2},
 		"judgments/j/v1.json":                 {Kind: "judgment", ID: "j", Version: 1},
@@ -546,7 +547,8 @@ func TestReferences(t *testing.T) {
 		}
 	}
 	for _, ref := range []Ref{{Kind: "run", ID: "../x"}, {Kind: "secret", ID: "x"}, {Kind: "preview", ID: "p"}, {Kind: "run", ID: "r", Version: 1},
-		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
+		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
+		{Kind: "note", File: "notes/t01/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@twin/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/x/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/t01@real/n/v1.json", Version: 1},
 		{Kind: "mainline", File: "mainline/t01/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/@real/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/t01@twin/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/x/t01@real/v1.json", Version: 1}, {Kind: "note", File: "mainline/t01@real/v1.json", Version: 1}} {
 		if got, e := ref.Path(); e == nil {
 			t.Error("accepted", ref, got)
@@ -554,64 +556,37 @@ func TestReferences(t *testing.T) {
 	}
 }
 
-// The directory of a study is held to the rules that fs.Dir has for any other.
-func TestFolder(t *testing.T) {
-	r := root(t)
-	file := MainlineFile(Study{"t01", true}, 1)
-	for range 2 {
-		if _, e := Folder(r, false, file); !errors.Is(e, os.ErrNotExist) {
-			t.Fatal(e)
-		}
-		must(t, r.MkdirAll("mainline/t01@real", 0700))
-	}
-	for _, create := range []bool{true, false} {
-		if dir, e := Folder(r, create, file); e != nil || dir != "mainline/t01@synthetic" {
-			t.Fatal(dir, e)
-		}
-	}
-	if i, e := r.Stat("mainline/t01@synthetic"); e != nil || !i.IsDir() || i.Mode().Perm() != 0700 {
-		t.Fatal(i, e)
-	}
-	must(t, r.Rename("mainline/t01@synthetic", "mainline/T01@synthetic"))
-	for _, create := range []bool{true, false} {
-		if _, e := Folder(r, create, file); !errors.Is(e, ErrInvalid) {
-			t.Fatal("another spelling", e)
-		}
-	}
-	must(t, r.Remove("mainline/T01@synthetic"))
-	must(t, r.WriteFile("mainline/t01@synthetic", nil, 0600))
-	for _, create := range []bool{true, false} {
-		if _, e := Folder(r, create, file); !errors.Is(e, ErrDamaged) {
-			t.Fatal("a file", e)
-		}
-	}
-	must(t, r.Remove("mainline/t01@synthetic"))
-	must(t, r.Symlink("t01@real", "mainline/t01@synthetic"))
-	if _, e := Folder(r, true, file); !errors.Is(e, ErrDamaged) {
-		t.Fatal("a link", e)
-	}
-}
-
 func TestSee(t *testing.T) {
 	r := root(t)
-	if s, e := See(r, "study"); e != nil || s.Events != 0 || s.Objects == nil {
+	study, twin := Study{"study", true}, Study{"study", false}
+	if s, e := See(r, study); e != nil || s.Events != 0 || s.Objects == nil {
 		t.Fatal(s, e)
 	}
-	must(t, r.MkdirAll("sessions/study", 0700))
+	must(t, r.MkdirAll("sessions/study@synthetic", 0700))
 	view := func(seq int, run string) string {
-		return fmt.Sprintf(`{"seq":%d,"type":"view","pos":{"place":{"branch":"base","run":%q,"run_sha256":"1","map":"tree","object":{"kind":"run","id":%q,"version":"1"}},"version":0}}`, seq, run, run) + "\n"
+		return fmt.Sprintf(`{"seq":%d,"type":"view","study":{"id":"study","synthetic":true},"pos":{"place":{"branch":"base","run":%q,"run_sha256":"1","map":"tree","object":{"kind":"run","id":%q,"version":"1"}},"version":0}}`, seq, run, run) + "\n"
 	}
-	log := view(1, "a") + view(2, "b") + `{"seq":3,"type":"leave"}` + "\n" + view(4, "a")
-	put := func(text string) { must(t, r.WriteFile("sessions/study/activity.jsonl", []byte(text), 0600)) }
+	log := view(1, "a") + view(2, "b") + `{"seq":3,"type":"leave","study":{"id":"study","synthetic":true}}` + "\n" + view(4, "a")
+	put := func(text string) { must(t, r.WriteFile("sessions/study@synthetic/activity.jsonl", []byte(text), 0600)) }
 	put(log + view(5, "c")[:20])
-	s, e := See(r, "study")
+	s, e := See(r, study)
 	must(t, e)
 	if s.Events != 4 || len(s.Objects) != 2 || s.Objects[0].Run != "b" || s.Objects[0].Seq != 2 || s.Objects[1].Run != "a" || s.Objects[1].Seq != 4 || s.Objects[1].Object.Version != "1" {
 		t.Fatalf("%+v", s)
 	}
-	for _, bad := range []string{log + view(6, "c"), log + "{\n"} {
+	if s, e = See(r, twin); e != nil || s.Events != 0 || len(s.Objects) != 0 {
+		t.Fatalf("the real study of the same id: %+v %v", s, e)
+	}
+	for _, bad := range []string{log + view(6, "c"), log + "{\n", strings.Replace(log, "true", "false", 1), strings.Replace(log, `"study":{"id":"study","synthetic":true},`, "", 1)} {
 		put(bad)
-		if _, e = See(r, "study"); !errors.Is(e, ErrDamaged) {
+		if _, e = See(r, study); !errors.Is(e, ErrDamaged) {
+			t.Fatal(e)
+		}
+	}
+	put(log)
+	must(t, r.Mkdir("sessions/old", 0700))
+	for _, s := range []Study{study, twin} {
+		if _, e = See(r, s); !errors.Is(e, ErrDamaged) || !strings.Contains(e.Error(), "sessions/old ") {
 			t.Fatal(e)
 		}
 	}

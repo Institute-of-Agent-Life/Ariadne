@@ -394,27 +394,19 @@ func (c *catalog) owner(n node) owner {
 	return o
 }
 
-// key resolves a directory named after a study. Runs give its exact meaning.
-// Without one, the prefix that Key writes is enough.
-func (c *catalog) key(name string) owner {
-	if o := c.keys[name]; o != 0 {
-		return o
-	}
-	if id, ok := strings.CutPrefix(name, "synthetic-"); ok {
-		return c.of(Study{id, true})
-	}
-	if id, ok := strings.CutPrefix(name, "real-"); ok {
-		return c.of(Study{id, false})
-	}
-	return unknown
-}
-
-// place resolves a file that lies in the directory of its study.
+// place resolves a file that lies in the directory of its study. The trials
+// name theirs with Key.
 func (c *catalog) place(f source) owner {
 	switch f.via {
-	case "pending", "key":
-		return c.key(f.id)
-	case "mainline":
+	case "key":
+		if id, ok := strings.CutPrefix(f.id, "synthetic-"); ok {
+			return c.of(Study{id, true})
+		}
+		if id, ok := strings.CutPrefix(f.id, "real-"); ok {
+			return c.of(Study{id, false})
+		}
+		return unknown
+	case "pending", "folder":
 		if s, ok := decisions.StudyOf(f.id); ok {
 			return c.of(Study(s))
 		}
@@ -430,7 +422,7 @@ func (c *catalog) resolve(p string, f source) owner {
 		return local
 	case "":
 		return unknown
-	case "pending", "key", "mainline":
+	case "pending", "key", "folder":
 		if f.class == Unknown {
 			return unknown
 		}

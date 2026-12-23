@@ -22,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -264,13 +265,13 @@ func (f *fixture) decide(t *testing.T, r Request) *record.Decision {
 
 func (f *fixture) save(t *testing.T, branch, node, text string, base int) *notes.Version {
 	t.Helper()
-	v, e := notes.Save(f.work, notes.Write{Key: notes.Key{Study: "t01", Branch: branch, Node: node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: f.id("note")}})
+	v, e := notes.Save(f.work, notes.Write{Key: notes.Key{Study: refs.Study(study), Branch: branch, Node: node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: f.id("note")}})
 	must(t, e)
 	return v
 }
 func (f *fixture) note(t *testing.T, branch, node string, version int) string {
 	t.Helper()
-	v, e := notes.Read(f.work, notes.Key{Study: "t01", Branch: branch, Node: node}, version)
+	v, e := notes.Read(f.work, notes.Key{Study: refs.Study(study), Branch: branch, Node: node}, version)
 	must(t, e)
 	return v.Text
 }
@@ -365,7 +366,7 @@ func (f *fixture) view(t *testing.T, run string) {
 	must(t, e)
 	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
 	at.Context = lineage.Context{Study: "t01", Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
-	s := session.Store{Workspace: f.work, Study: "t01"}
+	s := session.Store{Workspace: f.work, Study: refs.Study(study)}
 	_, e = s.Append(session.Event{Actor: "researcher", Type: "view", RequestID: f.id("view"), Pos: &session.Position{Place: at, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}})
 	must(t, e)
 }

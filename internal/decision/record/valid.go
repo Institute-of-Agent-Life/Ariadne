@@ -31,7 +31,7 @@ var kinds = map[string]func(*Decision) bool{
 	},
 	AdoptText: func(d *Decision) bool {
 		return d.Text != nil && d.Text.valid() && d.writes("note", 1, 1) &&
-			d.Outputs[0].File == fs.Name(path.Join("notes", d.Study.ID, d.Text.TargetNote.Branch, d.Text.TargetNote.Node), d.Text.TargetBaseVersion+1)
+			d.Outputs[0].File == NoteFile(d.Study, d.Text.TargetNote.Branch, d.Text.TargetNote.Node, d.Text.TargetBaseVersion+1)
 	},
 	Mainline: func(d *Decision) bool {
 		// The first choice also writes down what had been the mainline until then.

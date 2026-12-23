@@ -6,9 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-func req(id string) Write { return Write{Key{"t01", "base", "x"}, 0, Note{"text-" + id, id, ""}} }
+var t01 = refs.Study{ID: "t01", Synthetic: true}
+
+func req(id string) Write { return Write{Key{t01, "base", "x"}, 0, Note{"text-" + id, id, ""}} }
 func TestNotes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -35,13 +39,13 @@ func TestNotes(t *testing.T) {
 	if !errors.As(err, &c) || c.Latest.Note != b.Note || strings.Contains(err.Error(), w.Text) {
 		t.Fatal("conflict")
 	}
-	for _, k := range []Key{{"T01", "base", "x"}, {"t01", "Base", "x"}, {"t01", "base", "X"}, {"..", "base", "x"}, {"t01", "base", "a/b"}} {
+	for _, k := range []Key{{refs.Study{ID: "T01", Synthetic: true}, "base", "x"}, {t01, "Base", "x"}, {t01, "base", "X"}, {refs.Study{ID: ".."}, "base", "x"}, {t01, "base", "a/b"}} {
 		w.Key = k
 		if _, err = Save(dir, w); !errors.Is(err, ErrInvalid) {
 			t.Fatal("accepted alias/path", err)
 		}
 	}
-	path := filepath.Join(dir, "notes/t01/base/x/v2.json")
+	path := filepath.Join(dir, "notes/t01@synthetic/base/x/v2.json")
 	if err = os.WriteFile(path, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +57,8 @@ func TestNotes(t *testing.T) {
 // F7 揭露缺陷。相同請求與版號在不同位置不可互換。
 // 正常版本先經四個入口讀取與重送，作為成功對照。
 func TestNoteBinding(t *testing.T) {
-	for label, k := range map[string]Key{"node": {"t01", "base", "y"}, "branch": {"t01", "other", "x"}, "study": {"t02", "base", "x"}} {
+	for label, k := range map[string]Key{"node": {t01, "base", "y"}, "branch": {t01, "other", "x"},
+		"study": {refs.Study{ID: "t02", Synthetic: true}, "base", "x"}, "twin": {refs.Study{ID: "t01"}, "base", "x"}} {
 		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -62,7 +67,7 @@ func TestNoteBinding(t *testing.T) {
 			b.Key = k
 			b.Text = "other"
 			b.DecisionRequestID = "decision"
-			path := func(w Write) string { return filepath.Join(dir, "notes", w.Study, w.Branch, w.Node, "v1.json") }
+			path := func(w Write) string { return filepath.Join(dir, File(w.Key, 1)) }
 			for _, w := range []Write{a, b} {
 				if _, err := Save(dir, w); err != nil {
 					t.Fatal(err)
@@ -136,7 +141,7 @@ func TestNoteDigestBinding(t *testing.T) {
 		other := w
 		switch field {
 		case "study":
-			other.Study = "t02"
+			other.Study = refs.Study{ID: "t02", Synthetic: true}
 		case "branch":
 			other.Branch = "other"
 		case "node":
@@ -147,5 +152,69 @@ func TestNoteDigestBinding(t *testing.T) {
 		if digest(other) == want {
 			t.Errorf("note digest omitted %s", field)
 		}
+	}
+}
+
+// A real study and a synthetic one can have the same id. Each has its notes.
+func TestTwins(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, b := req("one"), req("one")
+	b.Study.Synthetic, b.Text = false, "real"
+	if _, e := Save(dir, a); e != nil {
+		t.Fatal(e)
+	}
+	if v, e := Read(dir, b.Key, 0); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal(v, e)
+	}
+	if v, e := Save(dir, b); e != nil || v.Version != 1 {
+		t.Fatal(v, e)
+	}
+	c := req("two")
+	c.BaseVersion = 1
+	if _, e := Save(dir, c); e != nil {
+		t.Fatal(e)
+	}
+	r, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	for _, x := range []struct {
+		w    Write
+		last int
+	}{{c, 2}, {b, 1}} {
+		if v, e := Read(dir, x.w.Key, 0); e != nil || v.Text != x.w.Text {
+			t.Fatal(v, e)
+		}
+		if latest, e := LatestLocked(r, x.w.Study, "base"); e != nil || latest["x"] != x.last {
+			t.Fatal(latest, e)
+		}
+	}
+}
+
+// From a directory that is named by the id alone nobody can tell which of the
+// two studies it is for.
+func TestOldDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if e := os.MkdirAll(filepath.Join(dir, "notes/t02/base/x"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	r, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	_, read := Read(dir, req("one").Key, 0)
+	_, written := Save(dir, req("one"))
+	_, latest := LatestLocked(r, t01, "base")
+	for _, e := range []error{read, written, latest} {
+		if !errors.Is(e, ErrDamaged) || !strings.Contains(e.Error(), "notes/t02 ") {
+			t.Fatal(e)
+		}
+	}
+	if _, e := os.Lstat(filepath.Join(dir, "notes/t01@synthetic")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("left something behind", e)
 	}
 }

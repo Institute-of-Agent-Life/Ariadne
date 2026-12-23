@@ -13,6 +13,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -32,7 +33,7 @@ type seat struct {
 type sites map[Study]*seat
 
 func bench(t *testing.T, study string) *seat {
-	return &seat{t: t, store: &session.Store{Workspace: t.TempDir(), Study: study}, extra: map[string]Moment{},
+	return &seat{t: t, store: &session.Store{Workspace: t.TempDir(), Study: refs.Study{ID: study, Synthetic: true}}, extra: map[string]Moment{},
 		last: map[string]session.Breakpoint{}, count: map[string]int{}, run: "run-1"}
 }
 func (s sites) Work(study Study) ([]jobs.Event, error) {
@@ -54,7 +55,7 @@ func (s sites) Snapshot(study Study) (Visit, error) {
 	if b.fail != nil {
 		return out, b.fail
 	}
-	dir := filepath.Join(b.store.Workspace, "sessions", b.store.Study)
+	dir := filepath.Join(b.store.Workspace, "sessions", b.store.Study.Dir())
 	raw, err := os.ReadFile(filepath.Join(dir, "activity.jsonl"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return out, err
@@ -118,7 +119,7 @@ func (b *seat) place(branch, kind, id string) session.Place {
 		where = "flow"
 	}
 	return session.Place{Branch: branch, Run: b.run, RunSHA256: strings.Repeat("1", 64), Map: where, Object: session.Object{Kind: kind, ID: id, Version: "v1"},
-		Context: lineage.Context{Study: b.store.Study, Branch: branch, Run: b.run, Map: where, Object: lineage.Object{Kind: kind, ID: id}, Sample: []string{}}}
+		Context: lineage.Context{Study: b.store.Study.ID, Branch: branch, Run: b.run, Map: where, Object: lineage.Object{Kind: kind, ID: id}, Sample: []string{}}}
 }
 func (b *seat) append(e session.Event, extra Moment) {
 	b.t.Helper()

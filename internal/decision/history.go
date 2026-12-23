@@ -53,8 +53,8 @@ type subject struct {
 }
 
 // History joins the records about one object, oldest first. The object is
-// written as kind:id. For a note the id is study/branch/node, and for a mainline
-// it is the name of the directory of the study, such as t01@real.
+// written as kind:id. For a mainline the id is the name of the directory of the
+// study, such as t01@real, and for a note it is that name/branch/node.
 func History(d *branch.Dispatcher, object string) ([]Entry, error) {
 	kind, id, _ := strings.Cut(object, ":")
 	log, e := record.All(d.Workspace())
@@ -159,7 +159,7 @@ func find(d *branch.Dispatcher, log record.Log, kind, id string) (subject, error
 		made(x)
 	case "note":
 		ref := record.Ref{Kind: kind, File: "notes/" + id + "/v1.json", Version: 1}
-		if _, e := ref.Path(); e != nil || strings.Count(id, "/") != 2 {
+		if _, e := ref.Path(); e != nil {
 			return s, branch.ErrInvalid
 		}
 		s.refs = []record.Ref{ref}

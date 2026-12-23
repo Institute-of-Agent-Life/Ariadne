@@ -11,6 +11,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -175,7 +176,7 @@ func versions(t *testing.T, b *bench) {
 func views(t *testing.T, b *bench) {
 	b.begin(t, "next", NextDay, nil)
 	end := End{EndedAt: b.after}
-	log := "sessions/" + b.Study.ID + "/activity.jsonl"
+	log := "sessions/" + refs.Study(b.Study).Dir() + "/activity.jsonl"
 	for i, tc := range []struct {
 		change func(*session.Event)
 		reason Reason
@@ -185,6 +186,7 @@ func views(t *testing.T, b *bench) {
 		{func(ev *session.Event) { ev.Place, ev.Pos = &ev.Pos.Place, nil }, Invalid, "view"},
 		{func(ev *session.Event) { ev.RequestID = "" }, Invalid, "view"},
 		{func(ev *session.Event) { ev.Actor = "system" }, Invalid, "view"},
+		{func(ev *session.Event) { ev.Study.Synthetic = !ev.Study.Synthetic }, Invalid, "view"},
 		{func(ev *session.Event) { ev.Type = "mark_set" }, Invalid, "view"},
 		{func(ev *session.Event) { ev.Pos.Breakpoint = new(string) }, Invalid, "view"},
 		{func(ev *session.Event) { ev.Pos.Version = 2 }, Invalid, "view"},

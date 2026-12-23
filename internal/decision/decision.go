@@ -185,7 +185,7 @@ func plan(d *branch.Dispatcher, r Request) (*Preview, *record.Intent, error) {
 	if e = step(); e != nil {
 		return nil, nil, e
 	}
-	if t.x.Seen, e = record.See(d.Workspace(), r.Study.ID); e != nil {
+	if t.x.Seen, e = record.See(d.Workspace(), r.Study); e != nil {
 		return nil, nil, e
 	}
 	t.x.Entry = r.entry()

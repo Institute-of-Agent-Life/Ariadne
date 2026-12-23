@@ -10,6 +10,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -52,16 +53,10 @@ func line(d *branch.Dispatcher, log record.Log, study record.Study, baseline fun
 	if !fs.ID(study.ID) {
 		return nil, none, record.ErrInvalid
 	}
-	names, e := fs.Names(r, "mainline")
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
+	if _, e := fs.Studies(r, "mainline"); e != nil {
 		return nil, none, e
 	}
-	for _, name := range names {
-		if fs.ID(name) { // a study without its kind
-			return nil, none, fmt.Errorf("%w：主线目录 %s 没有标明真实还是合成", record.ErrDamaged, name)
-		}
-	}
-	dir, e := record.Folder(r, false, record.MainlineFile(study, 1))
+	dir, e := fs.Dir(r, false, "mainline", refs.Study(study).Dir())
 	if e == nil {
 		all, e := fs.History(r, dir, func(m Mainline, n int) string {
 			if m.Schema != "ariadne.mainline/v1" || m.Version != n || m.Study != study {
@@ -97,7 +92,7 @@ func line(d *branch.Dispatcher, log record.Log, study record.Study, baseline fun
 
 // mainline describes a run as a mainline of now.
 func mainline(d *branch.Dispatcher, f *branch.Facts) (Mainline, error) {
-	pinned, e := notes.LatestLocked(d.Workspace(), f.Study.ID, f.Branch)
+	pinned, e := notes.LatestLocked(d.Workspace(), refs.Study(f.Study), f.Branch)
 	return Mainline{Schema: "ariadne.mainline/v1", Study: f.Study, Branch: f.Branch, Run: f.Run, RunSHA256: f.RunSHA256, Notes: pinned, Evidence: []record.Ref{}}, e
 }
 

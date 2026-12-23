@@ -21,6 +21,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
@@ -343,7 +344,7 @@ func sharedTest(t *testing.T, f *study.Fixture, q Request) {
 
 func pendingTest(t *testing.T, f *study.Fixture, q Request) {
 	w := copyWork(t, f)
-	p := "sessions/" + q.Study.ID + "/pending.json"
+	p := "sessions/" + refs.Study(q.Study).Dir() + "/pending.json"
 	t04.Write(t, w+"/"+p, []byte("{}"))
 	_, e := Preview(f.Runs, w, q)
 	verifyErr(t, e, Unfinished, "workspace/"+p)
@@ -389,7 +390,7 @@ func projections(t *testing.T, original *study.Fixture) {
 	t04.Write(t, w+"/comparisons/engines.json", t04.JSON(t, engines))
 	t04.Write(t, w+"/comparisons/sequence.json", original.Sequence)
 	t04.Write(t, w+"/PRIVATE_FILE_445", []byte(`{"error":"PRIVATE_ERROR_991"}`))
-	_, e = notes.Save(w, notes.Write{Key: notes.Key{Study: "t04", Branch: "base", Node: "node"}, Note: notes.Note{Text: "PRIVATE_NOTE_207", RequestID: "note"}})
+	_, e = notes.Save(w, notes.Write{Key: notes.Key{Study: refs.Study{ID: "t04", Synthetic: true}, Branch: "base", Node: "node"}, Note: notes.Note{Text: "PRIVATE_NOTE_207", RequestID: "note"}})
 	t04.Must(t, e)
 	openDesk(t, f.Runs, w, Study{"t04", true}).decide(t, decisions.Defer, func(r *decision.Request) { deferral(original.Proposal)(r); r.Reason = "PRIVATE_REASON_824" })
 	table, e := specdiff.Lists(f.Runs, w, specdiff.ListsRequest{A: f.IDs["A"], B: f.IDs["B"], By: "time"})

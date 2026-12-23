@@ -12,6 +12,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -40,7 +41,7 @@ func (t *draft) exception() error {
 }
 
 func (t *draft) key(k record.NoteKey) notes.Key {
-	return notes.Key{Study: t.r.Study.ID, Branch: k.Branch, Node: k.Node}
+	return notes.Key{Study: refs.Study(t.r.Study), Branch: k.Branch, Node: k.Node}
 }
 
 func noteRef(k notes.Key, version int) record.Ref {

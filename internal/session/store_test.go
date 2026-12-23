@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func must(t *testing.T, err error) {
@@ -16,7 +18,10 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
-func fresh(t *testing.T) *Store { return &Store{Workspace: t.TempDir(), Study: "t01"} }
+
+var t01 = refs.Study{ID: "t01", Synthetic: true}
+
+func fresh(t *testing.T) *Store { return &Store{Workspace: t.TempDir(), Study: t01} }
 func put(t *testing.T, s *Store, w Write) *Version {
 	t.Helper()
 	v, _, err := s.WriteBreakpoint(w)
@@ -75,7 +80,7 @@ func TestJournalAndRestore(t *testing.T) {
 	if before.Mark.State != Released || before.MarkVersion != 4 {
 		t.Fatal("retroactive mark change")
 	}
-	path := filepath.Join(s.Workspace, "sessions/t01/activity.jsonl")
+	path := filepath.Join(s.Workspace, "sessions/t01@synthetic/activity.jsonl")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	must(t, err)
 	_, err = f.WriteString(`{"seq":5`)
@@ -203,7 +208,7 @@ func TestVersions(t *testing.T) {
 	if err == nil {
 		t.Fatal("case alias")
 	}
-	dir := filepath.Join(s.Workspace, "sessions/t01/breakpoints")
+	dir := filepath.Join(s.Workspace, "sessions/t01@synthetic/breakpoints")
 	must(t, os.WriteFile(filepath.Join(dir, "._bp"), nil, 0600))
 	_, err = s.ListBreakpoints()
 	must(t, err)
@@ -221,7 +226,7 @@ func TestFileBoundaries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := fresh(t)
-			dir := filepath.Join(s.Workspace, "sessions", "t01")
+			dir := filepath.Join(s.Workspace, "sessions", "t01@synthetic")
 			p := filepath.Join(dir, name)
 			must(t, os.MkdirAll(filepath.Dir(p), 0700))
 			if err := os.Symlink("sibling", p); err != nil {
@@ -239,7 +244,7 @@ func TestFileBoundaries(t *testing.T) {
 	t.Run("rename", func(t *testing.T) {
 		t.Parallel()
 		s := fresh(t)
-		path := filepath.Join(s.Workspace, "sessions/t01/breakpoints/bp/v1.json")
+		path := filepath.Join(s.Workspace, "sessions/t01@synthetic/breakpoints/bp/v1.json")
 		s.stage = func(phase string) {
 			if phase == "before-rename" {
 				must(t, os.WriteFile(path, []byte("existing"), 0600))
@@ -261,7 +266,7 @@ func TestStandaloneRecovery(t *testing.T) {
 			w := edit("only", "base", 1)
 			w.Event = nil
 			workers(t, s, operation{Write: &w, Kill: phase})
-			dir := filepath.Join(s.Workspace, "sessions/t01")
+			dir := filepath.Join(s.Workspace, "sessions/t01@synthetic")
 			if _, err := os.Lstat(filepath.Join(dir, "pending.json")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("unattached pending")
 			}
@@ -304,7 +309,7 @@ func TestFormsAndPrivacy(t *testing.T) {
 			if !reflect.DeepEqual(r.Editor, &w.Editor) {
 				t.Fatal("field loss")
 			}
-			if strings.Contains(string(data(t, filepath.Join(s.Workspace, "sessions/t01/activity.jsonl"))), "private") {
+			if strings.Contains(string(data(t, filepath.Join(s.Workspace, "sessions/t01@synthetic/activity.jsonl"))), "private") {
 				t.Fatal("private field in log")
 			}
 			if surface == "note" {
@@ -322,7 +327,7 @@ func TestBadRequests(t *testing.T) {
 	s := fresh(t)
 	put(t, s, edit("e", "base", 1))
 	for _, id := range []string{"../x", "a/b", "T01", "._foo", ""} {
-		other := &Store{Workspace: s.Workspace, Study: id}
+		other := &Store{Workspace: s.Workspace, Study: refs.Study{ID: id, Synthetic: true}}
 		if _, err := other.ReadState(); !errors.Is(err, ErrInvalid) {
 			t.Fatal("study id", id)
 		}
@@ -344,9 +349,9 @@ func TestBadRequests(t *testing.T) {
 	x.Breakpoint = "bp"
 	x.Title = "t"
 	post(t, s, x)
-	other := &Store{Workspace: s.Workspace, Study: "second"}
+	other := &Store{Workspace: s.Workspace, Study: refs.Study{ID: "second", Synthetic: true}}
 	foreign := mark("m", 0)
-	foreign.Pos.Place.Context.Study = other.Study
+	foreign.Pos.Place.Context.Study = other.Study.ID
 	foreign.Condition = &Condition{"until_todo", "t"}
 	_, err := other.Append(foreign)
 	collision(t, err)
@@ -376,7 +381,7 @@ func TestTornPendingLine(t *testing.T) {
 	s := fresh(t)
 	w := edit("a", "base", 1)
 	workers(t, s, operation{Write: &w, Kill: "published"})
-	dir := filepath.Join(s.Workspace, "sessions/t01")
+	dir := filepath.Join(s.Workspace, "sessions/t01@synthetic")
 	var p []pending
 	must(t, json.Unmarshal(data(t, filepath.Join(dir, "pending.json")), &p))
 	raw := marshal(t, p[0].Event)

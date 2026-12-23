@@ -1,10 +1,12 @@
 // Package notes stores immutable node-note versions under dispatch.lock.
 package notes
 
+import "github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+
 type Key struct {
-	Study  string `json:"study"`
-	Branch string `json:"branch"`
-	Node   string `json:"node"`
+	Study  refs.Study `json:"study"`
+	Branch string     `json:"branch"`
+	Node   string     `json:"node"`
 }
 type Note struct {
 	Text              string `json:"text"`

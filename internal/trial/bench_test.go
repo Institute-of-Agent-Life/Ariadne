@@ -16,6 +16,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -103,7 +104,7 @@ func (b *bench) quote(t *testing.T) *record.Decision {
 	now, _, e := decision.Mainlines(d, record.Study(b.Study))
 	t04.Must(t, e)
 	from, to := record.NoteKey{Branch: "aside", Node: "idea"}, record.NoteKey{Branch: now.Branch, Node: "idea"}
-	_, e = notes.Save(b.Workspace, notes.Write{Key: notes.Key{Study: b.Study.ID, Branch: from.Branch, Node: from.Node}, Note: notes.Note{Text: "synthetic", RequestID: "aside"}})
+	_, e = notes.Save(b.Workspace, notes.Write{Key: notes.Key{Study: refs.Study(b.Study), Branch: from.Branch, Node: from.Node}, Note: notes.Note{Text: "synthetic", RequestID: "aside"}})
 	t04.Must(t, e)
 	return b.decide(t, record.AdoptText, func(r *decision.Request) {
 		r.Text = &record.Text{SourceNote: from, SourceVersion: 1, SourceEnd: 9, TargetNote: to, Op: "insert"}
@@ -166,7 +167,7 @@ func (b *bench) view(t *testing.T, run string) session.Event {
 	b.n++
 	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
 	at.Context = lineage.Context{Study: b.Study.ID, Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
-	log := session.Store{Workspace: b.Workspace, Study: b.Study.ID}
+	log := session.Store{Workspace: b.Workspace, Study: refs.Study(b.Study)}
 	ev, e := log.Append(session.Event{Actor: "researcher", Type: "view", RequestID: fmt.Sprintf("view-%d", b.n), Pos: &session.Position{Place: at, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}})
 	t04.Must(t, e)
 	return ev
@@ -175,7 +176,7 @@ func (b *bench) view(t *testing.T, run string) session.Event {
 // edit changes a line of the session log and points to it.
 func (b *bench) edit(t *testing.T, ev session.Event, change func(*session.Event)) *Target {
 	t.Helper()
-	name := "sessions/" + b.Study.ID + "/activity.jsonl"
+	name := "sessions/" + refs.Study(b.Study).Dir() + "/activity.jsonl"
 	log, old := t04.Read(t, b.Workspace+"/"+name), t04.JSON(t, ev)
 	change(&ev)
 	line := t04.JSON(t, ev)

@@ -70,10 +70,10 @@ var sources = []rule{
 	at(`workspace/decisions/([^/]+)\.json`, DecisionFile, "decision", "decision"),
 	at(`workspace/decisions/intents/([^/]+)\.json`, DecisionFile, "intent"),
 	at(`workspace/sessions/([^/]+)/pending\.json`, Session, "pending"),
-	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "key"),
-	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "key"),
-	at(`workspace/notes/([^/]+)/[^/]+/[^/]+/(v[0-9]+|conflicts/[^/]+)\.json`, Note, "key"),
-	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "mainline"),
+	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "folder"),
+	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "folder"),
+	at(`workspace/notes/([^/]+)/[^/]+/[^/]+/(v[0-9]+|conflicts/[^/]+)\.json`, Note, "folder"),
+	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "folder"),
 	at(`workspace/discussion-releases/.+`, Discussion, "study"),
 	at(`workspace/comparisons/[^/]+\.lock`, Control, "skip"),
 	at(`workspace/comparisons/([^/]+)\.saving\.json`, Comparison, "saving"),
@@ -94,7 +94,6 @@ type catalog struct {
 	study           Study
 	files           map[string]source
 	nodes           map[ref]*node
-	keys            map[string]owner
 	found           bool // whether the study has any run
 	undeclared      map[string]bool
 	runs            map[string]baseline.Record
@@ -106,7 +105,7 @@ type catalog struct {
 }
 
 func newCatalog(s Study) *catalog {
-	return &catalog{study: s, files: map[string]source{}, nodes: map[ref]*node{}, keys: map[string]owner{}, undeclared: map[string]bool{},
+	return &catalog{study: s, files: map[string]source{}, nodes: map[ref]*node{}, undeclared: map[string]bool{},
 		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}}
 }
 
@@ -337,7 +336,7 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		case f.class == Unknown || o&unknown != 0:
 			withheld[p] = Unclassified
 			// A record that is partly ours must not disappear without a word.
-			if o&local != 0 || f.via == "job" || f.via == "task" || f.class == Job || f.class == Task || f.class == Pending || f.class == Registration || f.class == Authorization || f.class == Event || f.class == Session {
+			if o&local != 0 || f.via == "job" || f.via == "task" || f.class == Job || f.class == Task || f.class == Pending || f.class == Registration || f.class == Authorization || f.class == Event || f.class == Session || f.class == Note {
 				unresolved = append(unresolved, p)
 			}
 		case o == local|foreign:

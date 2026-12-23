@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -354,7 +355,7 @@ func staged(name string) string { return path.Join(path.Dir(name), ".tmp-"+path.
 
 // prepare makes the directory and clears what an interrupted write left there.
 func prepare(r *os.Root, name string) (string, error) {
-	dir, e := Folder(r, true, name)
+	dir, e := fs.Dir(r, true, strings.Split(path.Dir(name), "/")...)
 	if e != nil {
 		return "", e
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
@@ -447,11 +448,12 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 }
 
 func (d *db) view(p *proof) error {
-	if p.binding.Target.Path != "workspace/sessions/"+d.Study.ID+"/activity.jsonl" {
+	of := refs.Study(d.Study)
+	if p.binding.Target.Path != "workspace/sessions/"+of.Dir()+"/activity.jsonl" {
 		return reject(WrongStudy, "view")
 	}
 	var ev session.Event
-	if versionfs.Decode(p.data, &ev) != nil || ev.Type != "view" || ev.Seq < 1 || ev.Actor != "researcher" || !storage.ID(ev.RequestID) || ev.Pos == nil || ev.Pos.Version != 0 || ev.Pos.Breakpoint != nil || ev.Pos.Discussion != nil {
+	if versionfs.Decode(p.data, &ev) != nil || ev.Type != "view" || ev.Seq < 1 || ev.Actor != "researcher" || !storage.ID(ev.RequestID) || ev.Study != of || ev.Pos == nil || ev.Pos.Version != 0 || ev.Pos.Breakpoint != nil || ev.Pos.Discussion != nil {
 		return reject(Invalid, "view")
 	}
 	place := ev.Pos.Place
