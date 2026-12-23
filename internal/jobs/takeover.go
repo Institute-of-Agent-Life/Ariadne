@@ -357,7 +357,8 @@ func (s *Store) TakenLocked(j *Job) error {
 // within reports work of others in a scope: of the task, of one that continues
 // it, or of any task on the same branch and selection.
 func (s *Store) within(t Takeover, j *Job) (bool, error) {
-	if j.Executor == "" || j.Executor == t.Researcher {
+	taken := Task{ID: t.TaskID, Study: t.Study, Synthetic: t.Synthetic}
+	if j.Executor == "" || j.Executor == t.Researcher || s.elsewhere(j, taken) {
 		return false, nil
 	}
 	seen := map[string]bool{}
@@ -371,7 +372,7 @@ func (s *Store) within(t Takeover, j *Job) (bool, error) {
 			return false, ErrUnverified // whose work this is cannot be told
 		}
 		if len(seen) == 1 && of.Branch == t.Branch && of.Selection == t.Selection {
-			if same, e := of.SameStudy(Task{ID: t.TaskID, Study: t.Study, Synthetic: t.Synthetic}); same || e != nil {
+			if same, e := of.SameStudy(taken); same || e != nil {
 				return same, e
 			}
 		}

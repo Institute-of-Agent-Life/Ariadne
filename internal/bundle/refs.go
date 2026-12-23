@@ -11,6 +11,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -451,6 +452,36 @@ func (c *catalog) resolve(p string, f source) owner {
 	return c.owner(n)
 }
 
+// orphan reads the index of a request for a decision. If the decision itself is
+// lost, the versions of the mainline that it wrote still say whose it was and what
+// it rested on, provided that they are all there and name the request. Nothing else
+// that it can have written does, and then it stays unresolved.
+func (c *catalog) orphan(f source) {
+	var x struct {
+		Request  string `json:"request_id"`
+		ID       string
+		Complete bool
+		Planned  []string
+	}
+	if json.Unmarshal(f.data, &x) != nil || !x.Complete || x.ID != decisions.ID(x.Request) {
+		return
+	}
+	var told node
+	for _, name := range x.Planned {
+		v := c.files["workspace/"+name]
+		var m decision.Mainline
+		if json.Unmarshal(v.data, &m); v.class != Mainline || m.DecisionRequestID != x.Request {
+			return
+		}
+		said := c.own(name, v)
+		told.owner |= said.owner | c.place(v)
+		told.refs = append(told.refs, said.refs...)
+	}
+	n := c.node(ref{"decision", x.ID})
+	n.owner |= told.owner
+	n.refs = append(n.refs, told.refs...)
+}
+
 // link reads every record once. Afterwards ownership only follows the graph.
 func (c *catalog) link() error {
 	for p, f := range c.files {
@@ -484,6 +515,11 @@ func (c *catalog) link() error {
 		if j.TaskID != "" {
 			task := c.node(ref{"task", j.TaskID})
 			task.refs = append(task.refs, r)
+		}
+	}
+	for _, f := range c.files {
+		if f.via == "http" && f.id == "decision" {
+			c.orphan(f)
 		}
 	}
 	for p, f := range c.files {

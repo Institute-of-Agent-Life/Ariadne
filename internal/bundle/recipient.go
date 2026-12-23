@@ -198,6 +198,9 @@ func (c *catalog) followed(withheld map[string]Reason) error {
 		need[recordPath(id)] = true
 		need[intentPath(request)] = need[intentPath(request)]
 	}
+	if c.told != nil { // without a choice this applies, and it names notes as well
+		pinned(need, *c.told)
+	}
 	last := 0
 	version := func(name string) {
 		n := 0
@@ -213,9 +216,7 @@ func (c *catalog) followed(withheld map[string]Reason) error {
 				continue // damage shows when the history is read
 			}
 			decided(decisions.ID(m.DecisionRequestID), m.DecisionRequestID)
-			for node, n := range m.Notes {
-				need["workspace/"+decisions.NoteFile(m.Study, m.Branch, node, n)] = true
-			}
+			pinned(need, m)
 		}
 		// The index alone still tells what a request had written.
 		var x struct {
@@ -256,6 +257,13 @@ func (c *catalog) followed(withheld map[string]Reason) error {
 		return fail(Interrupted, missing...)
 	}
 	return nil
+}
+
+// pinned adds the notes that a version of the mainline names to what is needed.
+func pinned(need map[string]bool, m decision.Mainline) {
+	for node, n := range m.Notes {
+		need["workspace/"+decisions.NoteFile(m.Study, m.Branch, node, n)] = true
+	}
 }
 
 // undecided refuses to export a log of decisions that has a gap.
@@ -385,8 +393,8 @@ func (c *catalog) decided(r *os.Root, profile Profile) (decisions.Log, error) {
 	return log, nil
 }
 
-// implicit returns the mainline of a study for which none was chosen. An opened
-// handoff passes on what its sender had.
+// implicit is what applies before the first choice. An opened handoff passes on
+// what its sender had.
 func (c *catalog) implicit(runs, work string) (*decision.Mainline, error) {
 	if _, chosen := c.files["workspace/"+decisions.MainlineFile(decisions.Study(c.study), 1)]; chosen || c.imported {
 		return c.told, nil
@@ -397,7 +405,10 @@ func (c *catalog) implicit(runs, work string) (*decision.Mainline, error) {
 	}
 	defer d.Close()
 	m, e := decision.Implicit(d, decisions.Study(c.study))
-	return &m, e
+	if e != nil {
+		return nil, e
+	}
+	return &m, nil
 }
 
 // absent names the versions that a history lacks.

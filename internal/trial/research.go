@@ -3,6 +3,7 @@ package trial
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -11,6 +12,9 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -77,15 +81,21 @@ func (d *db) withdrawal(p *proof, log record.Log, old *record.Decision) error {
 		m := line[version-1]
 		return record.Ref{Kind: "run", ID: m.Run, SHA256: m.RunSHA256}
 	}
+	// One run can be chosen again for more, or with other notes.
+	alike := func(a, b decision.Mainline) bool {
+		return a.Branch == b.Branch && a.Run == b.Run && a.RunSHA256 == b.RunSHA256 && a.Scope == b.Scope && maps.Equal(a.Notes, b.Notes)
+	}
 	run, e := d.taken(old)
 	if e != nil {
 		return e
 	}
 	p.back, p.restored = run, true
+	var before decision.Mainline
 	if out := old.Output("mainline"); out != nil {
-		p.back = chosen(x.Output("mainline").Version)
+		again := x.Output("mainline").Version
+		p.back, before = chosen(again), line[again-1]
 		// The first choice also wrote what applied before it, if anything did.
-		p.restored = out.Version > 1 && p.back == chosen(out.Version-1)
+		p.restored = out.Version > 1 && alike(before, line[out.Version-2])
 	}
 	// Until then another decision can have put the same run in force.
 	then := log[:slices.IndexFunc(log, func(y record.Decision) bool { return y.ID == x.ID })+1]
@@ -106,7 +116,25 @@ func (d *db) withdrawal(p *proof, log record.Log, old *record.Decision) error {
 	if p.run = run; now == run {
 		p.run, p.restored = record.Ref{}, false
 	}
+	if p.restored {
+		d.pinned(p, before)
+	}
 	return nil
+}
+
+// pinned reads the notes that a version of the mainline names, and only those: they
+// are no output of a decision, so nothing else has compared them.
+func (d *db) pinned(p *proof, m decision.Mainline) {
+	for _, node := range slices.Sorted(maps.Keys(m.Notes)) {
+		n := m.Notes[node]
+		name := record.NoteFile(m.Study, m.Branch, node, n)
+		raw, e := storage.Read(d.root, name)
+		if e = errors.Join(e, notes.Check(d.root, notes.Key{Study: refs.Study(m.Study), Branch: m.Branch, Node: node}, n)); e != nil {
+			p.lost = true
+			continue
+		}
+		p.files = append(p.files, Target{"workspace/" + name, estmodel.SHA(raw), n})
+	}
 }
 
 // taken is the run that a decision put in force. An adoption with a conflict never
