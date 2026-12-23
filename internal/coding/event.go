@@ -177,16 +177,15 @@ func (r *Reader) log(dataset refs.Ref) (*Log, error) {
 	}
 	r.store.read(folder(r.Study, dataset.ID) + "/events.jsonl")
 	lines, err := r.Lines("coding_log", dataset.ID)
+	half := errors.Is(err, refs.ErrDamaged)
+	if half {
+		lines, err = r.beforeHalf(dataset)
+	}
 	if err != nil {
 		return nil, err
 	}
 	l := &Log{Dataset: dataset, Events: []Event{}, Torn: []string{}, digest: map[int]string{}, states: map[Key]*State{},
 		opened: map[string][]refs.Ref{}, read: map[string][]refs.Ref{}, about: map[Key][]int{}, in: map[string][]int{}}
-	n := len(lines)
-	half := n > 0 && !json.Valid(lines[n-1])
-	if half {
-		lines = lines[:n-1]
-	}
 	for _, line := range lines {
 		if err = l.add(line); err != nil {
 			return nil, err
@@ -455,6 +454,27 @@ func (r *Reader) append(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, acts ...Ac
 	}
 	clear(r.sets) // what is known of a set follows from the logs too
 	return l.add(b)
+}
+
+// beforeHalf returns the lines of a damaged log if nothing but its last line is
+// only a part of one.
+func (r *Reader) beforeHalf(dataset refs.Ref) ([]json.RawMessage, error) {
+	b, err := r.store.Journal.Root.ReadFile(folder(r.Study, dataset.ID) + "/events.jsonl")
+	if err != nil {
+		return nil, err
+	}
+	end, err := refs.Whole(b)
+	if err == nil && end == len(b) {
+		err = refs.ErrDamaged
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []json.RawMessage{}
+	for line := range bytes.Lines(b[:end]) {
+		out = append(out, line[:len(line)-1])
+	}
+	return out, nil
 }
 
 // untear sets aside what follows the last complete line, or that line too if it
