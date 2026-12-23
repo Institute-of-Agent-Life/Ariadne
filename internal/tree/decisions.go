@@ -2,30 +2,46 @@ package tree
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
-// decisions reads the log. If the log as a whole does not hold together, what is
-// sound in it still counts, and each record that is not is a problem.
+// decisions reads the log and the mainlines that it chose. If the log as a whole
+// does not hold together, what is sound in it still counts, and each record that
+// is not is a problem.
 func (x *reading) decisions() Part {
 	p := Part{Source: Decisions}
+	root := x.Dispatcher.Workspace()
 	var e error
-	if x.log, e = record.All(x.Dispatcher.Workspace()); e != nil {
+	// A mainline is there a moment before the decision that chose it.
+	patiently(func() error {
+		if x.log, e = record.All(root); e != nil {
+			return e
+		}
+		x.chosen, x.lost = decision.Chosen(root, x.log, x.study)
+		return x.lost
+	})
+	if e != nil {
 		if !errors.Is(e, record.ErrDamaged) {
 			p.Unreadable = e.Error()
 			return p
 		}
 		p.damaged("decisions", nil, e)
 		x.log = x.sound(&p)
+		x.chosen, x.lost = decision.Chosen(root, x.log, x.study)
+	}
+	if x.lost != nil {
+		p.damaged("mainline", nil, x.lost)
 	}
 	for _, d := range x.log {
 		for _, k := range concerned(d) {
-			x.tell(k, refs.Study(d.Study))
+			x.tell(k, d.Study)
 		}
 	}
 	return p
@@ -77,7 +93,7 @@ func concerned(d record.Decision) []Key {
 }
 
 func (x *reading) decisionParts(p *Part) {
-	log := x.log.Of(record.Study(x.study))
+	log := x.log.Of(x.study)
 	for _, d := range log {
 		nodes := concerned(d)
 		if d.Withdraw != nil {
@@ -152,35 +168,58 @@ func (x *reading) adopted(a branch.AdoptionState, log record.Log) Verdict {
 	return v
 }
 
-// mainline follows the versions to the run that the study rests on now. Before
-// the first choice there is none on record.
+// mainline marks the run that the study rests on now. Before the first choice
+// that is one which the researcher never adopted.
 func (x *reading) mainline(p *Part, log record.Log) {
-	runs := map[int]string{}
-	var last *record.Decision
-	now := 0
-	for i, d := range log {
-		out := d.Output(record.Mainline)
-		if out == nil {
-			continue
-		}
-		if d.Mainline != nil {
-			runs[out.Version] = d.Mainline.Run
-		} else if d.Withdraw != nil && d.Withdraw.FromPoint != nil {
-			runs[out.Version] = runs[d.Withdraw.FromPoint.Version]
-		}
-		if out.Version > now {
-			now, last = out.Version, &log[i]
-		}
-	}
-	if last == nil {
+	if x.lost != nil {
 		return
 	}
-	if runs[now] == "" {
-		// The first version was never chosen, and only its own file names the run.
-		p.Problems = append(p.Problems, Problem{Source: Decisions, Record: "mainline", Reason: "决定记录没有写明现在的主线是哪个运行", Node: &Key{Kind: "mainline"}})
+	run, e := x.implicit()
+	var by *record.Decision
+	if n := len(x.chosen); n > 0 {
+		run = x.chosen[n-1].Run
+		if !x.neverChosen() {
+			by = log.Find(record.ID(x.chosen[n-1].DecisionRequestID))
+		}
+	}
+	if e != nil {
+		p.damaged("mainline", &Key{Kind: "mainline"}, e)
+	}
+	if run == "" {
 		return
 	}
-	k := Key{Run, runs[now]}
-	p.Facts = append(p.Facts, Fact{Key: k, Label: k.ID, Mainline: true, Problem: "没有这个运行的记录"})
-	p.Verdicts = append(p.Verdicts, verdict(k, Adopted, *last))
+	k := Key{Run, run}
+	p.Facts = append(p.Facts, Fact{Key: k, Label: run, Mainline: true, Problem: "没有这个运行的记录"})
+	if by != nil {
+		p.Verdicts = append(p.Verdicts, verdict(k, Adopted, *by))
+	}
+}
+
+// implicit finds what applies while nothing was chosen. An opened handoff has it
+// on record from its sender.
+func (x *reading) implicit() (string, error) {
+	if len(x.chosen) > 0 {
+		return "", nil
+	}
+	if errors.Is(jobs.Received(x.Dispatcher.Workspace()), jobs.ErrReceived) {
+		now, _, e := decision.Mainlines(x.Dispatcher, x.study)
+		return now.Run, e
+	}
+	f, e := x.Dispatcher.Baseline(x.study)
+	if errors.Is(e, os.ErrNotExist) {
+		return "", nil
+	} else if e != nil {
+		return "", e
+	}
+	return f.Run, nil
+}
+
+// neverChosen says whether withdrawals led back to what applied before the first
+// choice. That one was written down by the request of the first choice.
+func (x *reading) neverChosen() bool {
+	m := x.chosen[len(x.chosen)-1]
+	for m.FromVersion > 0 && m.FromVersion < m.Version {
+		m = x.chosen[m.FromVersion-1]
+	}
+	return m.Version == 1 && len(x.chosen) > 1 && x.chosen[1].DecisionRequestID == m.DecisionRequestID
 }

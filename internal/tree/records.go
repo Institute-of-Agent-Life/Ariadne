@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -62,6 +63,8 @@ type reading struct {
 	*Records
 	study     refs.Study
 	log       record.Log
+	chosen    []decision.Mainline // the last one applies
+	lost      error               // why these cannot be read
 	work      work
 	proposals map[string]*branch.Proposal
 	broken    map[string]error      // proposals that cannot be read
