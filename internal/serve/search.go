@@ -3,6 +3,7 @@ package serve
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -249,20 +250,21 @@ func (l ledger) Register(ctx context.Context, t library.Task) (string, string, e
 		return "", "", errors.Join(refs.ErrConflict, e)
 	}
 	if j.Waiting == "budget_confirm" {
-		if n, e := budget.Confirmed(l.s, j.ID); e != nil || n == 0 {
+		if _, ok, e := budget.Confirmed(l.s, j.ID); e != nil || !ok {
 			return "", "", errors.Join(jobs.ErrBudget, e)
 		}
 		if j, e = l.s.ResumeSearch(j.ID); e != nil {
 			return "", "", e
 		}
 	}
-	switch j.Waiting {
-	case "budget_confirm":
-		return "", "", jobs.ErrBudget
-	case "paused":
-		return "", "", jobs.ErrRisk
+	if e = j.Parked(); e != nil {
+		return "", "", e
 	}
 	return j.ID, state(j), nil
+}
+
+func (l ledger) Open(t library.Task) ([]string, error) {
+	return l.s.OpenSearches(t.RequestID, binding(t))
 }
 
 // bind registers the search of the researcher as a task of its own, and that of
@@ -321,11 +323,14 @@ func (l ledger) ready(j *jobs.Job) error {
 	if a == nil || !slices.Contains(a.Describe().Disciplines, o.Query.Discipline) {
 		return &library.Refused{Reasons: []string{"out_of_scope"}}
 	}
-	if price := a.Describe().Price; price < 0 {
+	about := a.Describe()
+	if about.Price < 0 {
 		return jobs.ErrUnverified
-	} else if old, _ := j.Asked(); price != old {
-		j.Price = &price
 	}
+	if old, _ := j.Asked(); about.Price != old {
+		j.Price = &about.Price
+	}
+	j.Records = about.Records
 	return l.clean(o.Study, o.Query)
 }
 
@@ -367,8 +372,9 @@ func (l ledger) Hold(job string) (func(), string, error) {
 	return release, state(j), nil
 }
 
-// Finish charges what the database asks for each request that it counted. If
-// that is not known, the cost stays open for the researcher.
+// Finish charges what the answer says it cost, or what the database asked for
+// each request that it counted. If the answer says both and they differ, or
+// neither, the cost stays open for the researcher.
 func (l ledger) Finish(job string, r library.Receipt) (string, error) {
 	j, e := l.s.Get(job)
 	if e != nil {
@@ -379,11 +385,14 @@ func (l ledger) Finish(job string, r library.Receipt) (string, error) {
 		return "", jobs.ErrUnverified
 	}
 	var amount *int64
-	if n, ok := r.Usage["cost"]; ok && n >= 0 {
-		amount = &n
-	} else if n, asked := r.Usage["requests"]; asked && !ok && n >= 0 && (price == 0 || n <= math.MaxInt64/price) {
-		n *= price
-		amount = &n
+	cost, stated := r.Usage["cost"]
+	requests, counted := r.Usage["requests"]
+	counts := requests >= 0 && (price == 0 || requests <= math.MaxInt64/price)
+	switch {
+	case stated && cost >= 0 && (!counted || counts && cost == requests*price):
+		amount = &cost
+	case !stated && counted && counts:
+		amount = new(requests * price)
 	}
 	if e = l.s.FinishSearch(job, r.ResultsSHA256, r.ProviderRequestID, amount); e != nil {
 		return "", e
@@ -394,16 +403,41 @@ func (l ledger) Finish(job string, r library.Receipt) (string, error) {
 	return state(j), nil
 }
 func (l ledger) Lost(job string) error { return l.s.LoseSearch(job) }
-func (l ledger) NotRun(job string, e library.LookupNotFound) error {
+func (l ledger) NotRun(job string, e library.LookupNotFound) (string, error) {
 	j, err := l.s.Get(job)
 	if err != nil {
-		return err
+		return "", err
 	}
 	x, err := j.Search()
 	if err != nil || e.Adapter != x.Library || e.ClientToken != job || e.At.IsZero() || len(e.ResponseSHA256) != 64 {
-		return errors.Join(jobs.ErrUnverified, err)
+		return "", errors.Join(jobs.ErrUnverified, err)
 	}
-	return l.s.VoidSearch(job, e)
+	if j.Records != "" && j.Records == e.Records {
+		if err = l.s.VoidSearch(job, e); err != nil {
+			return "", err
+		}
+		if j, err = l.s.Get(job); err != nil {
+			return "", err
+		}
+	}
+	return state(j), nil
+}
+
+// ResolveJob closes a job with what the researcher found out. The stored results
+// of a search come first: they say what it cost. The commands use it too.
+func ResolveJob(root *os.Root, s *jobs.Store, id string, r jobs.Resolution) error {
+	j, e := s.Get(id)
+	if e == nil && j.Kind == jobs.LibrarySearch {
+		x, e := j.Search()
+		if e != nil {
+			return e
+		}
+		search := library.Search{Store: &library.Store{Journal: &refs.Journal{Root: root}}, Ledger: ledger{s: s}}
+		if _, e = search.Settle(refs.Study(x.Study), id); e != nil {
+			return e
+		}
+	}
+	return s.Resolve(id, r) // a registration that conflicted has no job
 }
 
 // open is a search whose outcome or cost is not known yet. If the record of what
@@ -445,7 +479,10 @@ func (b *Bench) Reconcile(ctx context.Context) error {
 	list, e := s.Ledger.(ledger).pending()
 	for _, p := range list {
 		if p.problem != nil {
-			e = errors.Join(e, fmt.Errorf("检索 %s 的外发记录无法核验：%w", p.Job, p.problem))
+			out, x := s.Settle(p.Study, p.Job)
+			if x != nil || out.Record == nil {
+				e = errors.Join(e, x, fmt.Errorf("检索 %s 的外发记录无法核验：%w", p.Job, p.problem))
+			}
 			continue
 		}
 		one, cancel := context.WithTimeout(ctx, time.Minute)
@@ -466,7 +503,7 @@ type script struct {
 
 // scripted opens the databases that a workspace plays from a script. A real one
 // needs the access of the researcher and is not installed yet.
-func scripted(root *os.Root) (map[string]library.Searcher, []*os.Root, error) {
+func scripted(root *os.Root, s *jobs.Store) (map[string]library.Searcher, []*os.Root, error) {
 	out := map[string]library.Searcher{}
 	names, e := entriesOf(root, "library-scripts")
 	if e != nil {
@@ -495,10 +532,27 @@ func scripted(root *os.Root) (map[string]library.Searcher, []*os.Root, error) {
 				return nil, open, e
 			}
 			open = append(open, a.Taken)
+			if e = nameRecord(s, "library-scripts/"+id+"/"+library.RecordsFile); e != nil {
+				return nil, open, e
+			}
 		}
 		out[id] = a
 	}
 	return out, open, nil
+}
+
+// nameRecord gives a new record of accepted requests a name of its own.
+func nameRecord(s *jobs.Store, file string) error {
+	if _, e := s.Root.Stat(file); !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	return s.Locked(func() error {
+		e := s.CreateLocked(file, rand.Text())
+		if errors.Is(e, os.ErrExist) {
+			return nil // by another process
+		}
+		return e
+	})
 }
 
 func entriesOf(root *os.Root, dir string) ([]string, error) {

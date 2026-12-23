@@ -2,7 +2,10 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -116,6 +119,106 @@ func TestLostSearchEndsWithEvidence(t *testing.T) {
 	if out, e = x.ask("again", "offline", "lost"); e != nil || out.State != library.Unverified || x.requests("offline") != 3 {
 		t.Fatal("a settled search holds back the next:", out, e, x.requests("offline"))
 	}
+}
+
+// emptied loses its record just before it looks there.
+type emptied struct {
+	*library.Scripted
+	lose func()
+}
+
+func (x emptied) Lookup(ctx context.Context, token string) (string, library.Results, error) {
+	x.lose()
+	return x.Scripted.Lookup(ctx, token)
+}
+
+// A database that has no trace of a search only says something about it if its
+// record began before that search was sent, and is the one that was in use.
+func TestOnlyItsOwnRecordTells(t *testing.T) {
+	folder := func(x searching, id string) string { return filepath.Join(x.work, "library-scripts", id) }
+	lookup := func(x searching, id string) {
+		var a script
+		raw, e := os.ReadFile(folder(x, id) + ".json")
+		must(x.T, errors.Join(e, json.Unmarshal(raw, &a)))
+		a.About.Lookup = true
+		saveJSON(x.T, folder(x, id)+".json", a)
+	}
+	for name, c := range map[string]struct {
+		database string
+		change   func(searching)
+		reopened bool
+	}{
+		"it could not be asked then": {"offline", func(x searching) { lookup(x, "offline") }, true},
+		"its record is gone":         {"one", func(x searching) { must(x.T, os.Rename(folder(x, "one"), folder(x, "one")+"-old")) }, true},
+		"gone while it is in use":    {"one", func(x searching) { must(x.T, os.RemoveAll(folder(x, "one"))) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			_, e := x.ask("lost", c.database, "lost")
+			must(t, e)
+			before := x.requests(c.database)
+			c.change(x)
+			b := x.Bench
+			if c.reopened {
+				b = openBench(t, t.TempDir(), x.work)
+			}
+			must(t, b.Reconcile(t.Context()))
+			must(t, b.Reconcile(t.Context()))
+			if used, held := x.spent(); x.job("lost").Exec != "unverified" || used != 0 || held != 3 {
+				t.Fatalf("%d %d %+v", used, held, x.job("lost"))
+			}
+			if out, e := b.Ask(t.Context(), v86, asking("again", c.database, "lost")); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal("it may be paid for twice:", out, e)
+			}
+			if n := b.adapters[c.database].(*library.Scripted).Requests(); before != 1 || c.reopened && n != 0 || !c.reopened && n != 1 {
+				t.Fatal(before, n)
+			}
+			must(t, x.s.Resolve(jobs.ID("lost"), paid("p-1", 3)))
+		})
+	}
+	t.Run("gone while it is asked", func(t *testing.T) {
+		x := newSearching(t)
+		_, e := x.ask("lost", "one", "lost")
+		must(t, e)
+		x.adapters["one"] = emptied{x.adapters["one"].(*library.Scripted), func() { must(t, os.RemoveAll(folder(x, "one"))) }}
+		must(t, x.Reconcile(t.Context()))
+		if used, held := x.spent(); x.job("lost").Exec != "unverified" || used != 0 || held != 3 {
+			t.Fatalf("%d %d %+v", used, held, x.job("lost"))
+		}
+	})
+	// No name is not the same name.
+	t.Run("without a name both times", func(t *testing.T) {
+		x := newSearching(t)
+		_, e := x.ask("lost", "offline", "lost")
+		must(t, e)
+		lookup(x, "offline")
+		b := openBench(t, t.TempDir(), x.work)
+		b.adapters["offline"] = emptied{b.adapters["offline"].(*library.Scripted), func() { must(t, os.RemoveAll(folder(x, "offline"))) }}
+		must(t, b.Reconcile(t.Context()))
+		if used, held := x.spent(); x.job("lost").Exec != "unverified" || used != 0 || held != 3 {
+			t.Fatalf("%d %d %+v", used, held, x.job("lost"))
+		}
+	})
+	// One that began to be asked later tells of what is sent from then on.
+	t.Run("its own record", func(t *testing.T) {
+		x := newSearching(t)
+		lookup(x, "offline")
+		x.Bench = openBench(t, t.TempDir(), x.work)
+		one := x.adapters["offline"]
+		x.adapters["offline"] = interrupted{one}
+		func() {
+			defer func() { recover() }()
+			x.ask("gone", "offline", "reply speed")
+		}()
+		b := openBench(t, t.TempDir(), x.work)
+		must(t, b.Reconcile(t.Context()))
+		if used, held := x.spent(); used != 0 || held != 0 || x.job("gone").Exec != "abandoned" {
+			t.Fatalf("%d %d %+v", used, held, x.job("gone"))
+		}
+		if out, e := b.Ask(t.Context(), v86, asking("again", "offline", "reply speed")); e != nil || out.State != library.Finished {
+			t.Fatal(out, e)
+		}
+	})
 }
 
 // Several requests for the same may wait. Once one of them left, no other does.
@@ -275,9 +378,10 @@ func TestSearchAtTheDeclaredPrice(t *testing.T) {
 			t.Fatal(e)
 		}
 		prices(x, 1, 5, 2)
-		must(t, budget.Confirm(x.s, jobs.ID("first"), 1, true))
-		if _, e := x.ask("first", "one", "reply speed"); !errors.Is(e, jobs.ErrBudget) || x.requests("one") != 0 {
-			t.Fatal("too little was accepted:", e)
+		for _, n := range []int64{0, 1, 4} {
+			if e := budget.Confirm(x.s, jobs.ID("first"), n, true); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("this is not its price:", n, e)
+			}
 		}
 		must(t, budget.Confirm(x.s, jobs.ID("first"), 3, true))
 		out, e := x.ask("first", "one", "reply speed")
@@ -339,7 +443,103 @@ func TestSearchAtTheDeclaredPrice(t *testing.T) {
 		if used, held := x.spent(); e != nil || out.State != library.Finished || scripted.Requests() != 1 || used != 4 || held != 0 {
 			t.Fatal(out, e, scripted.Requests(), used, held)
 		}
-	})
+	}) // It asks for less, and the table says so too. Nobody agreed to that yet.
+	for name, c := range map[string]struct {
+		price, table int64
+		confirmed    bool // the old price was accepted for this search
+	}{
+		"cheaper":                        {2, 2, false},
+		"cheaper than what was accepted": {2, 2, true},
+		"cheaper than in the table":      {2, 3, false},
+		"free":                           {0, 0, false},
+		"free, but not in the table":     {0, 3, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			first := int64(3)
+			if c.confirmed {
+				first = 1 // the table does not know the price, so it has to be accepted
+			}
+			prices(x, first, 9, 1)
+			scripted := x.adapters["one"].(*library.Scripted)
+			l := ledger{x.Bench, x.s}
+			job, state, e := l.Register(t.Context(), x.task("first", "one", "reply speed"))
+			if c.confirmed {
+				if !errors.Is(e, jobs.ErrBudget) {
+					t.Fatal(e)
+				}
+				must(t, budget.Confirm(x.s, jobs.ID("first"), 3, true))
+				job, state, e = l.Register(t.Context(), x.task("first", "one", "reply speed"))
+			}
+			if e != nil || state != library.Prepared {
+				t.Fatal(state, e)
+			}
+			scripted.About.Price = c.price
+			prices(x, c.table, 9, 2)
+			if release, e := l.Send(t.Context(), job); release != nil || !errors.Is(e, jobs.ErrBudget) {
+				t.Fatal(release != nil, e)
+			}
+			for range 2 {
+				if out, e := x.ask("first", "one", "reply speed"); !errors.Is(e, jobs.ErrBudget) || scripted.Requests() != 0 {
+					t.Fatal("sent at a price that nobody accepted:", out, e)
+				}
+			}
+			if e := budget.Confirm(x.s, job, 3, true); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("this is not its price any more:", e)
+			}
+			must(t, budget.Confirm(x.s, job, c.price, true))
+			if _, held := x.spent(); held != c.price {
+				t.Fatal(held)
+			}
+			out, e := x.ask("first", "one", "reply speed")
+			if used, held := x.spent(); e != nil || out.State != library.Finished || scripted.Requests() != 1 || used != c.price || held != 0 {
+				t.Fatal(out, e, scripted.Requests(), used, held)
+			}
+		})
+	}
+	// The answer says what it cost, and how often it was asked. The two may differ.
+	for name, c := range map[string]struct {
+		usage map[string]int64
+		cost  int64 // below zero if nobody can tell
+	}{
+		"both alike":        {map[string]int64{"requests": 2, "cost": 6}, 6},
+		"only the cost":     {map[string]int64{"cost": 2}, 2},
+		"only the requests": {map[string]int64{"requests": 2}, 6},
+		"costs nothing":     {map[string]int64{"requests": 1, "cost": 0}, -1},
+		"costs more":        {map[string]int64{"requests": 1, "cost": 4}, -1},
+		"no such number":    {map[string]int64{"requests": -1, "cost": 3}, -1},
+		"no such cost":      {map[string]int64{"requests": 1, "cost": -3}, -1},
+		"too many":          {map[string]int64{"requests": 1 << 62, "cost": 3}, -1},
+		"neither":           {map[string]int64{"pages": 1}, -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			answers := x.adapters["one"].(*library.Scripted).Answers
+			r := answers["reply speed"]
+			r.Usage = c.usage
+			answers["reply speed"] = r
+			out, e := x.ask("first", "one", "reply speed")
+			must(t, e)
+			used, held := x.spent()
+			if c.cost >= 0 {
+				if out.State != library.Finished || used != c.cost || held != 0 {
+					t.Fatal(out.State, used, held)
+				}
+				return
+			}
+			if out.State != library.Unsettled || out.Record == nil || used != 0 || held != 3 {
+				t.Fatal(out.State, used, held)
+			}
+			must(t, x.Reconcile(t.Context()))
+			if used, held = x.spent(); used != 0 || held != 3 {
+				t.Fatal(used, held)
+			}
+			must(t, x.s.Resolve(jobs.ID("first"), paid("p-1", 5)))
+			if used, held = x.spent(); used != 5 || held != 0 {
+				t.Fatal(used, held)
+			}
+		})
+	}
 }
 
 // task is what the search asks the ledger for, once the guard let it pass.
@@ -374,6 +574,18 @@ func TestSearchIsPaidLater(t *testing.T) {
 	if e != nil || len(list) != 1 || list[0].State != "unsettled" || list[0].Record == nil {
 		t.Fatalf("%+v %v", list, e)
 	}
+	// The receipt says what it cost, so nobody can say something else.
+	for _, r := range []jobs.Resolution{paid("p-1", 0), paid("p-1", 4)} {
+		if e := x.s.Resolve(jobs.ID("first"), r); !errors.Is(e, jobs.ErrConflict) {
+			t.Fatal(*r.Usage, e)
+		}
+	}
+	if e := x.s.Settle(jobs.ID("first"), "p-1", 0); !errors.Is(e, jobs.ErrConflict) {
+		t.Fatal(e)
+	}
+	if e := x.s.Settle(jobs.ID("first"), "p-2", 3); !errors.Is(e, jobs.ErrConflict) {
+		t.Fatal(e)
+	}
 	next := openBench(t, t.TempDir(), x.work)
 	out, e := next.Ask(t.Context(), v86, asking("first", "one", "reply speed"))
 	if j := x.job("first"); e != nil || out.State != library.Finished || out.Record == nil || j.CostState != "settled" || j.Cost != 3 {
@@ -397,8 +609,180 @@ func TestSearchIsPaidByRecovery(t *testing.T) {
 		t.Fatal("nothing was cut off")
 	}
 	must(t, x.d.Jobs().Recover())
+	must(t, x.d.Jobs().Recover())
 	if used, held := x.spent(); used != 3 || held != 0 || x.job("first").CostState != "settled" {
 		t.Fatalf("%d %d %+v", used, held, x.job("first"))
+	}
+}
+
+// The researcher may also say what the receipt says.
+func TestSearchIsPaidByHand(t *testing.T) {
+	x := newSearching(t)
+	cut, s := x.Search(), x.d.Jobs()
+	s.Charge = func(*jobs.Job, string, int64) error { return errors.New("cut") }
+	cut.Ledger = ledger{x.Bench, s}
+	if _, e := cut.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed")); e == nil {
+		t.Fatal("nothing was cut off")
+	}
+	must(t, x.s.Resolve(jobs.ID("first"), paid("p-1", 3)))
+	must(t, x.s.Recover())
+	if used, held := x.spent(); used != 3 || held != 0 {
+		t.Fatal(used, held)
+	}
+}
+
+// watched is a ledger that lets something happen right before a step.
+type watched struct {
+	ledger
+	send   func()
+	finish func() error
+}
+
+func (w watched) Send(ctx context.Context, job string) (func(), error) {
+	if w.send != nil {
+		w.send()
+	}
+	return w.ledger.Send(ctx, job)
+}
+func (w watched) Finish(job string, r library.Receipt) (string, error) {
+	if w.finish != nil {
+		if e := w.finish(); e != nil {
+			return "", e
+		}
+	}
+	return w.ledger.Finish(job, r)
+}
+
+// A process ends after it stored the results and before the job hears of them.
+// Whoever asks for the same next settles that search by its results.
+func TestStoredResultsComeFirst(t *testing.T) {
+	stored := func(t *testing.T) searching {
+		x := newSearching(t)
+		cut := x.Search()
+		cut.Ledger = watched{ledger: ledger{x.Bench, x.s}, finish: func() error { return errors.New("cut") }}
+		if _, e := cut.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed")); e == nil {
+			t.Fatal("nothing was cut off")
+		}
+		if j := x.job("first"); j.Exec != "started" || j.Receipt != nil || x.requests("one") != 1 {
+			t.Fatalf("%+v", j)
+		}
+		return x
+	}
+	settled := func(x searching) {
+		x.Helper()
+		if j := x.job("first"); j.Receipt == nil || j.Accepted != "p-1" || j.CostState != "settled" || j.Cost != 3 || j.Resolution != nil {
+			x.Fatalf("%+v", j)
+		}
+	}
+	t.Run("another request", func(t *testing.T) {
+		x := stored(t)
+		next := openBench(t, t.TempDir(), x.work) // a command, and no core
+		out, e := next.Ask(t.Context(), v86, asking("second", "one", "reply speed"))
+		if e != nil || out.State != library.Finished || out.Job != jobs.ID("second") {
+			t.Fatal(out, e)
+		}
+		settled(x)
+		if used, held := x.spent(); used != 6 || held != 0 || next.adapters["one"].(*library.Scripted).Requests() != 1 {
+			t.Fatal(used, held)
+		}
+	})
+	t.Run("one that waited", func(t *testing.T) {
+		x := newSearching(t)
+		must(t, os.MkdirAll(x.work, 0700))
+		if _, state, e := (ledger{x.Bench, x.s}).Register(t.Context(), x.task("second", "one", "reply speed")); e != nil || state != library.Prepared {
+			t.Fatal(state, e)
+		}
+		cut := x.Search()
+		cut.Ledger = watched{ledger: ledger{x.Bench, x.s}, finish: func() error { return errors.New("cut") }}
+		if _, e := cut.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed")); e == nil {
+			t.Fatal("nothing was cut off")
+		}
+		if out, e := x.ask("second", "one", "reply speed"); e != nil || out.State != library.Finished {
+			t.Fatal(out, e)
+		}
+		settled(x)
+	})
+	t.Run("the researcher", func(t *testing.T) {
+		x := stored(t)
+		root, e := os.OpenRoot(x.work)
+		must(t, e)
+		defer root.Close()
+		if e := ResolveJob(root, x.s, jobs.ID("first"), paid("p-2", 7)); !errors.Is(e, jobs.ErrConflict) {
+			t.Fatal(e)
+		}
+		settled(x)
+	})
+	// Whoever restarts the core can still settle it if the record of what left is gone.
+	t.Run("no record of what left", func(t *testing.T) {
+		x := stored(t)
+		bound, e := x.job("first").Search()
+		must(t, e)
+		must(t, os.Remove(filepath.Join(x.work, outgoingFile(bound.Egress))))
+		must(t, x.Reconcile(t.Context()))
+		settled(x)
+	})
+	t.Run("whoever sent it still has it", func(t *testing.T) {
+		x := newSearching(t)
+		other := openBench(t, t.TempDir(), x.work)
+		mine := x.Search()
+		mine.Ledger = watched{ledger: ledger{x.Bench, x.s}, finish: func() error {
+			if out, e := other.Ask(t.Context(), v86, asking("second", "one", "reply speed")); !errors.Is(e, jobs.ErrUnverified) {
+				t.Error(out, e)
+			}
+			must(t, other.Reconcile(t.Context()))
+			if j := x.job("first"); j.Exec != "started" || j.Receipt != nil {
+				t.Errorf("somebody else settled it: %+v", j)
+			}
+			return nil
+		}}
+		if out, e := mine.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed")); e != nil || out.State != library.Finished {
+			t.Fatal(out, e)
+		}
+		settled(x)
+	})
+}
+
+// Between the registration and the request something else happens to the search.
+// The answer says what became of it.
+func TestSearchIsNotSaidToBeSent(t *testing.T) {
+	for name, c := range map[string]struct {
+		send  func(x searching)
+		state string
+		want  error
+	}{
+		"stopped": {func(x searching) {
+			must(x.T, x.s.Control(jobs.ID("first"), "stop"))
+			must(x.T, x.s.Recover())
+		}, library.NotRun, nil},
+		"the price changed": {func(x searching) {
+			scripted := x.adapters["one"].(*library.Scripted)
+			scripted.About.Price = 4
+			if _, e := (ledger{x.Bench, x.s}).Send(x.Context(), jobs.ID("first")); !errors.Is(e, jobs.ErrBudget) {
+				x.Error(e)
+			}
+		}, "", jobs.ErrBudget},
+		"another sent it": {func(x searching) {
+			release, e := ledger{x.Bench, x.s}.Send(x.Context(), jobs.ID("first"))
+			must(x.T, e)
+			x.Cleanup(release)
+		}, library.Sent, nil},
+		"another has the answer": {func(x searching) {
+			_, e := x.ask("first", "one", "reply speed")
+			must(x.T, e)
+		}, library.Finished, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			s := x.Search()
+			s.Ledger = watched{ledger: ledger{x.Bench, x.s}, send: func() { c.send(x) }}
+			out, e := s.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed"))
+			if !errors.Is(e, c.want) || e == nil && out.State != c.state || (out.Record != nil) != (c.state == library.Finished) {
+				t.Fatal(out, e)
+			}
+			if n := x.requests("one"); (n == 1) != (c.state == library.Finished) {
+				t.Fatal(n)
+			}
+		})
 	}
 }
 
@@ -446,5 +830,20 @@ func TestSearchCancelledInTheQueue(t *testing.T) {
 	}
 	if e := ask(t.Context()); e != nil || x.requests("one") != 1 {
 		t.Fatal(e, x.requests("one"))
+	}
+
+	// It gives up while the last checks run, and they find nothing wrong.
+	job, _, e = l.Register(t.Context(), x.task("third", "one", "reply speed"))
+	must(t, e)
+	ctx, cancel := context.WithCancel(t.Context())
+	release, e := x.s.SendSearch(ctx, job, func(j *jobs.Job) error {
+		defer cancel()
+		return l.ready(j)
+	})
+	if j = x.job("third"); release != nil || !errors.Is(e, context.Canceled) || !j.NeverRan() || j.Cause == nil || j.Cause.Kind != jobs.CauseStopped {
+		t.Fatalf("%v %v %+v", release != nil, e, j)
+	}
+	if used, held := x.spent(); used != 3 || held != 0 || x.requests("one") != 1 {
+		t.Fatal(used, held)
 	}
 }

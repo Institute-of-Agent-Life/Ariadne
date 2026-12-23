@@ -529,6 +529,31 @@ type taskView struct {
 }
 
 func (c *visit) task(id string) (*taskView, error) {
+	v, e := c.taskOf(id)
+	if e == nil {
+		e = c.told(v)
+	}
+	if e != nil {
+		return nil, e
+	}
+	return v, nil
+}
+
+// told writes down the results that the tasks quote, before they are shown.
+func (c *visit) told(tasks ...*taskView) error {
+	of := map[string][]*taskView{}
+	for _, v := range tasks {
+		of[v.Task.Study] = append(of[v.Task.Study], v)
+	}
+	for study, list := range of {
+		if e := c.bench.Shown.NoteReply("task", study, list); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (c *visit) taskOf(id string) (*taskView, error) {
 	data, e := c.work.ReadFile("tasks/" + id + "/task.json")
 	if e != nil {
 		return nil, e
@@ -587,7 +612,7 @@ func (c *visit) tasks() (any, error) {
 		return nil, e
 	}
 	for _, id := range dirs {
-		v, e := c.task(id)
+		v, e := c.taskOf(id)
 		if errors.Is(e, os.ErrNotExist) {
 			continue // interrupted before it was registered
 		}
@@ -595,6 +620,9 @@ func (c *visit) tasks() (any, error) {
 			return nil, e
 		}
 		out = append(out, v)
+	}
+	if e = c.told(out...); e != nil {
+		return nil, e
 	}
 	return map[string]any{"tasks": out}, nil
 }
@@ -753,7 +781,7 @@ func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
 	if !plainID.MatchString(in.Job) {
 		return nil, lineage.ErrBadRequest
 	}
-	if in.Confirm != confirmCost || in.Amount <= 0 {
+	if in.Confirm != confirmCost || in.Amount < 0 {
 		return nil, nil // it cannot have been accepted
 	}
 	j, e := c.s.Get(in.Job)
@@ -761,7 +789,7 @@ func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
 		return nil, e
 	}
 	// Confirming the same amount again does no harm and lets the job go on.
-	if n, e := budget.Confirmed(c.s, in.Job); e != nil || n != in.Amount || j.Waiting != "" {
+	if n, ok, e := budget.Confirmed(c.s, in.Job); e != nil || !ok || n != in.Amount || j.Waiting != "" {
 		return nil, e
 	}
 	return c.job(in.Job)
@@ -836,13 +864,13 @@ func (c *visit) takeOver(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	stopping, cost := []jobView{}, int64(0)
+	stopping, cost := []*jobs.Job{}, int64(0)
 	for _, id := range t.Jobs {
 		j, e := c.s.Get(id)
 		if e != nil {
 			return nil, e
 		}
-		stopping = append(stopping, c.view(j))
+		stopping = append(stopping, j)
 		if j.Kind == "yuki" {
 			c.next(j, "") // the service goes on, and its end still counts
 		}
@@ -855,7 +883,11 @@ func (c *visit) takeOver(request string, in struct {
 		cost += j.Cost
 	}
 	drafts, e := c.draftsOf(c.id)
-	return map[string]any{"takeover": t, "jobs": stopping, "cost": cost, "drafts": drafts}, e
+	if e != nil {
+		return nil, e
+	}
+	views, e := c.views(stopping)
+	return map[string]any{"takeover": t, "jobs": views, "cost": cost, "drafts": drafts}, e
 }
 
 func (c *visit) handBack(request string, in struct {
@@ -870,7 +902,7 @@ func (c *visit) handBack(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	v, e := c.task(c.id)
+	v, e := c.taskOf(c.id)
 	if e != nil {
 		return nil, e
 	}
@@ -926,11 +958,35 @@ func (c *visit) jobs() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	out := []jobView{}
-	for _, j := range list {
-		out = append(out, c.view(j))
+	out, e := c.views(list)
+	if e != nil {
+		return nil, e
 	}
 	return map[string]any{"jobs": out}, nil
+}
+
+// views also has what a reviewer said, so the results in that are written down.
+func (c *visit) views(list []*jobs.Job) ([]jobView, error) {
+	out, of := []jobView{}, map[string][]jobView{}
+	for _, j := range list {
+		v := c.view(j)
+		out = append(out, v)
+		if v.Verdict == nil {
+			continue
+		}
+		var t jobs.Task
+		raw, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
+		if e != nil || json.Unmarshal(raw, &t) != nil {
+			return nil, errors.Join(errUnrecorded, e) // nobody can tell whose results they are
+		}
+		of[t.Study] = append(of[t.Study], v)
+	}
+	for study, list := range of {
+		if e := c.bench.Shown.NoteReply("task", study, list); e != nil {
+			return nil, e
+		}
+	}
+	return out, nil
 }
 
 func (c *visit) job(id string) (any, error) {
@@ -942,7 +998,11 @@ func (c *visit) job(id string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return c.view(j), nil
+	v, e := c.views([]*jobs.Job{j})
+	if e != nil {
+		return nil, e
+	}
+	return v[0], nil
 }
 
 func (c *visit) pauseJob(_ string, _ nothing) (any, error) {
@@ -1020,10 +1080,10 @@ func (c *visit) next(j *jobs.Job, seen string) {
 
 func (c *visit) resolveJob(_ string, in jobs.Resolution) (any, error) {
 	j, e := c.s.Get(c.id)
-	if e == nil && delegated(j.TaskID) {
+	if e == nil && delegated(j.TaskID) && j.Kind != jobs.LibrarySearch {
 		e = c.settle(j, in)
 	} else if e == nil || errors.Is(e, os.ErrNotExist) {
-		e = c.s.Resolve(c.id, in) // a registration that conflicted has no job
+		e = ResolveJob(c.work, c.s, c.id, in)
 	}
 	if e != nil {
 		return nil, e

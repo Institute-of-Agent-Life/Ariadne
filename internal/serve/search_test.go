@@ -166,7 +166,7 @@ func TestLibrarySearch(t *testing.T) {
 		"no reply": func(x *library.LookupNotFound) { x.ResponseSHA256 = "" }} {
 		x := proof
 		spoil(&x)
-		if e := b.Search().Ledger.NotRun(never, x); !errors.Is(e, jobs.ErrUnverified) {
+		if _, e := b.Search().Ledger.NotRun(never, x); !errors.Is(e, jobs.ErrUnverified) {
 			t.Errorf("%s: %v", name, e)
 		}
 	}

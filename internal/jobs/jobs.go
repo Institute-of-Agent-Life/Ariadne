@@ -93,7 +93,8 @@ type Job struct {
 	Note          string            `json:"note,omitempty"`
 	Cause         *Cause            `json:"cause,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
-	Price         *int64            `json:"price,omitempty"` // of a search, if the database raised or lowered it since
+	Price         *int64            `json:"price,omitempty"`   // of a search, if the database raised or lowered it since
+	Records       string            `json:"records,omitempty"` // where the database would find a search, as it was sent
 	Resolution    *Resolution       `json:"resolution,omitempty"`
 	// Wall time is charged from these two marks. An empty end means that
 	// nothing recorded when the work stopped.
@@ -887,6 +888,9 @@ func (j *Job) OneCharge() bool {
 // checkUsage compares a charge with the saved reply. A reply that cannot be
 // read now may still show another amount later, so it settles nothing.
 func (s *Store) checkUsage(j *Job, source string, amount int64) error {
+	if j.Kind == LibrarySearch && j.Receipt != nil && j.Receipt.Amount != nil && (source != j.Accepted || amount != *j.Receipt.Amount) {
+		return ErrConflict
+	}
 	if !j.OneCharge() {
 		return nil
 	}

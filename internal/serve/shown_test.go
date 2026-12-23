@@ -150,6 +150,9 @@ func TestP10_Q5777_Seen(t *testing.T) {
 			return fmt.Sprintf(`["说明",[{"text":"","result":{"coefficient":%s,"n":%d,"se":%s}}]]`, f.estimate, f.n, f.se)
 		}, "after"},
 		"an answer":        {func(f figures) string { return fmt.Sprintf(`["说明",{"text":"系数约为 %s。"}]`, rounded(f)) }, "after"},
+		"three digits":     {func(f figures) string { return fmt.Sprintf(`["说明",{"text":"系数为 %s。"}]`, digits(f, 'f', 3)) }, "after"},
+		"powers of ten":    {func(f figures) string { return fmt.Sprintf(`["说明",{"text":"系数为 %s。"}]`, digits(f, 'e', 2)) }, "after"},
+		"two digits":       {func(f figures) string { return fmt.Sprintf(`["说明",{"text":"系数为 %s。"}]`, digits(f, 'e', 1)) }, "before"},
 		"no estimate":      {func(figures) string { return `["只有说明",{"units":["01"],"n":34}]` }, "before"},
 		"another estimate": {func(figures) string { return `["说明",{"text":"系数约为 0.7771。"}]` }, "before"},
 	} {
@@ -224,9 +227,45 @@ func TestP10_Q5777_Seen(t *testing.T) {
 }
 
 // rounded is how anybody would write an estimate in a sentence.
-func rounded(f figures) string {
+func rounded(f figures) string { return digits(f, 'f', 4) }
+
+func digits(f figures, form byte, n int) string {
 	x, _ := strconv.ParseFloat(f.estimate, 64)
-	return strconv.FormatFloat(x, 'f', 4, 64)
+	return strconv.FormatFloat(x, form, n, 64)
+}
+
+// surfaces are the places where results of a study were shown.
+func (w *window) surfaces(study string) []string {
+	w.Helper()
+	log, e := (&session.Store{Workspace: w.work, Study: study}).Events()
+	must(w.T, e)
+	out := []string{}
+	for _, x := range log {
+		if x.Type == session.ResultShown {
+			out = append(out, x.Surface)
+		}
+	}
+	return out
+}
+
+// Both ways to write a number are rounded alike, to the digits that are there.
+func TestNumbersInText(t *testing.T) {
+	small, large, minus := figures{estimate: "0.31969696969697"}, figures{estimate: "1234.5678"}, figures{estimate: "-4.5e-4"}
+	for text, want := range map[string]*figures{
+		"0.320": &small, "0.3197": &small, "3.20e-01": &small, "3.20E-1": &small, ".320": &small, "32.0e-2": &small, "320e-3": &small, "0.0320e1": &small, "31.970e-2": &small,
+		"3.20×10^-1": &small, "3.20 × 10⁻¹": &small, "3.20 x 10^{-1}": &small, `3.20\times 10^{-1}`: &small, "0.31969696969697": &small, "(0.320)": &small, `3.20\cdot10^{-1}`: &small, "3.20·10⁻¹": &small, "32.0%": &small, "31.97％": &small, `约 32.0\%`: &small, "β=-0.320，": &small, "v0.320": &small,
+		"0.319": nil, "0.321": nil, "3.19e-01": nil, "3.21e-01": nil, "3.20e-02": nil, "3.20e01": nil, "3.20": nil, "0.32": nil, "3.2e-01": nil, "32%": nil, "32.0": nil, "3.20%": nil, "32e-2": nil, "000.32": nil, "0.3190": nil,
+		"1.23e3": &large, "1.235e+03": &large, "1235": &large, "1234.6": &large, "1234.57": &large, "共 1235": &large, "1,235": &large, "1,234.6": &large, "123,457%": &large, "1,234.6e0": &large, "系数是-1235": &large, "1235。": &large,
+		"1234": nil, "1,2351": nil, "12,35": nil, "12e2": nil, "run-1235": nil, "a1235f": nil, "1235-01": nil, "1235e999999999": nil,
+		"-0.000450": &minus, "0.000450": &minus, "-4.50e-4": &minus, "-4.50e-04": &minus, "0.00045": nil,
+		"": nil, "e-1": nil, ".": nil,
+	} {
+		for _, f := range []*figures{&small, &large, &minus} {
+			if got := f.saidIn(numbers(text)); got != (f == want) {
+				t.Errorf("%q says %s: %v", text, f.estimate, got)
+			}
+		}
+	}
 }
 
 func delivered(t *testing.T, work, id, study, content string) {

@@ -8,10 +8,27 @@ ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
 import compare
-from check import read
+from check import canonical, read
 
 WANTED = read(ROOT/"expected.json")
 GRAPH = read(ROOT/"graph.json")
+
+
+def signed(x, rerun):
+    return x | {"id": canonical({"run": rerun["run"], "equation": rerun["equation"], "mapping": x["mapping"], "lever": x["lever"]})}
+
+
+def option(rerun, value):
+    """A repetition of the run as the core offers it."""
+    lever = {"lever": "spec", "flag": "--spec", "old": "full", "value": value}
+    terms = sorted(compare.SPECS["--spec"][value]["terms"])
+    words = lambda spec: ["estimate", "--spec", spec, "--out", "out"]
+    mapping = {"equation": rerun["equation"], "outcome": {"node": rerun["equation"]}, "terms": [{"term": t} for t in terms], "fixed_effects": [], "lever": lever}
+    return signed({"lever": lever, "mapping": mapping, "terms": terms, "argv_diff": {"before": words("full"), "after": words(value)}}, rerun)
+
+
+def kind(name):
+    return {"w": "moderation", "joint": "joint", "ctl": "control"}.get(name.split("-")[0], "edge")
 
 
 def answer(step):
@@ -20,13 +37,16 @@ def answer(step):
     elsewhere = compare.ELSEWHERE.get(step)
     equations = [{"outcome": {"node": name}, "terms": [{"term": t, "blocked": []} for t in terms],
                   "blocked": want["blocked"] if elsewhere in (None, name) else []} for name, terms in want["equations"].items()]
-    change = lambda kind: [{"kind": kind, "element": {"id": i, "kind": "edge"}} for i in want[kind]]
-    return {"changes": [c for kind in ("added", "removed", "pending") for c in change(kind)], "equations": equations,
+    ids = {"added": want["added"], "removed": want["removed"], "pending": [x["id"] for x in want["pending"]]}
+    model = {"edges": [{"id": "kept"}], "moderations": [dict(x, question="") for x in want["pending"]], "joints": [], "controls": []}
+    for name in want["added"]:
+        model[kind(name)+"s"].append({"id": name, "moderator": "", "target": "kept", "was": None, "status": "active"} if kind(name) == "moderation" else {"id": name})
+    rerun = {"run": {"id": "run-1"}, "equation": want["equation"], "state": want["proposal"], "gap": want["gap"]}
+    return {"model": model, "changes": [{"kind": k, "element": {"id": i, "kind": kind(i)}} for k in ids for i in ids[k]], "equations": equations,
             "roles": {n: [r for r, held in want["roles"].items() if n in held] for held in want["roles"].values() for n in held},
             "sample": [{"outcome": "resp", "before": want["before"], "after": want["after"],
                         "excluded": [{"key": k} for k in want["excluded"]], "readmitted": want["readmitted"]}],
-            "reruns": [{"equation": want["equation"], "state": want["proposal"], "gap": want["gap"],
-                        "options": [{"lever": {"value": o}} for o in want["options"]]}], "retime": want["retime"]}
+            "reruns": [rerun | {"options": [option(rerun, o) for o in want["options"]]}], "retime": want["retime"]}
 
 
 class Core:
@@ -60,14 +80,62 @@ class Comparison(unittest.TestCase):
 
     def test_blocked_and_ready(self):
         def ready(effect):
-            effect["reruns"][0].update(state="ready", options=[{"lever": {"value": "reduced"}}])
+            effect["reruns"][0].update(state="ready", options=[option(effect["reruns"][0], "reduced")])
         for step in ("cycle", "early", "reverse", *compare.ELSEWHERE):
             with self.subTest(step), self.assertRaises(ValueError):
                 self.compare(step, ready)
 
     def test_options_of_a_blocked_equation(self):
         with self.assertRaises(ValueError):
-            self.compare("cycle", lambda effect: effect["reruns"][0].update(options=[{"lever": {"value": "reduced"}}]))
+            self.compare("cycle", lambda effect: effect["reruns"][0].update(options=[option(effect["reruns"][0], "reduced")]))
+
+    def refuses(self, step, wrong):
+        for name, change in wrong.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.compare(step, change)
+
+    def test_an_equation_twice(self):
+        blocked = lambda name: {"outcome": {"node": name}, "terms": [{"term": "speed", "blocked": []}], "blocked": ["cycle"]}
+        self.refuses("one", {f"{name} {where}": lambda effect, name=name, where=where: effect["equations"].insert(where, blocked(name))
+                             for name in ("resp", "intent") for where in (0, 9)})
+
+    def test_an_element_twice(self):
+        self.refuses("full", {"added": lambda effect: effect["changes"].append(effect["changes"][0]), "sample": lambda effect: effect["sample"].append(effect["sample"][0]),
+                              "rerun": lambda effect: effect["reruns"].append(effect["reruns"][0]),
+                              "in the model": lambda effect: effect["model"]["moderations"].append(effect["model"]["moderations"][0]),
+                              "not in the model": lambda effect: effect["model"].update(moderations=[])})
+
+    def test_pending_moderation(self):
+        def edit(**fields):
+            return lambda effect: effect["model"]["moderations"][0].update(fields)
+        self.refuses("reverse", {"still active": edit(status="active", target="resp-speed"), "active without a target": edit(status="active"),
+                                 "another target": edit(target="resp-speed"), "another former target": edit(was="resp-intent"), "no former target": edit(was=None),
+                                 "another moderator": edit(moderator="speed"), "unknown state": edit(status="open"),
+                                 "not said": lambda effect: effect.update(changes=[c for c in effect["changes"] if c["kind"] != "pending"]),
+                                 "gone": lambda effect: effect["model"]["moderations"].pop()})
+        self.refuses("full", {"nobody said so": edit(status="pending", target=None, was="speed-resp")})
+
+    def test_option(self):
+        def edit(change, sign=False):
+            def f(effect):
+                rerun = effect["reruns"][0]
+                x = copy.deepcopy(rerun["options"][0])
+                change(x)
+                rerun["options"] = [signed(x, rerun) if sign else x]
+            return f
+        wrong = {"another flag": lambda x: x["lever"].update(flag="--other"), "another lever": lambda x: x["lever"].update(lever="rule"),
+                 "another old value": lambda x: x["lever"].update(old="missing"), "another value": lambda x: x["lever"].update(value="missing"),
+                 "its own value": lambda x: x["lever"].update(value="full"), "an unknown value": lambda x: x["lever"].update(value="small"),
+                 "another lever in the mapping": lambda x: x["mapping"].update(lever=dict(x["lever"], value="missing")),
+                 "another equation": lambda x: x["mapping"].update(equation="intent"), "another outcome": lambda x: x["mapping"].update(outcome={"node": "intent"}),
+                 "other terms": lambda x: x.update(terms=["speed"]), "a term twice": lambda x: x["terms"].append("speed"),
+                 "other terms in the mapping": lambda x: x["mapping"]["terms"].pop(),
+                 "the command before": lambda x: x["argv_diff"].update(before=["estimate", "--spec", "missing", "--out", "out"]),
+                 "the command after": lambda x: x["argv_diff"].update(after=["estimate", "--spec", "missing", "--out", "out"]),
+                 "more in the command": lambda x: x["argv_diff"]["after"].append("--force")}
+        self.refuses("one", {name: edit(change, sign=True) for name, change in wrong.items()} | {"no id": edit(lambda x: x.update(id="")),
+                     "the id of another run": edit(lambda x: x.update(id=signed(x, {"run": {"id": "run-2"}, "equation": "resp"})["id"])),
+                     "twice": lambda effect: effect["reruns"][0]["options"].append(effect["reruns"][0]["options"][0])})
 
     def test_another_equation_is_blocked(self):
         def elsewhere(effect):
@@ -92,11 +160,21 @@ class Comparison(unittest.TestCase):
             with self.subTest(wrong), self.assertRaises(ValueError):
                 compare.outlook(view | wrong, WANTED["story"])
 
+    def test_branches(self):
+        fork = next(s["op"] for s in GRAPH["steps"] if s["id"] == "serial_a")
+        self.assertEqual([compare.branch([1, 2, 3], fork), compare.branch([1], {"kind": "add_edge"})], [2, 1])
+        for rows, op in (([1, 2], fork), ([1, 2, 3, 4], fork), ([1, 2], {"kind": "add_edge"}), ([], {"kind": "add_edge"})):
+            with self.subTest(rows), self.assertRaises(ValueError):
+                compare.branch(rows, op)
+
     def test_kept(self):
         support, review = ["coef", "scale", "other"], {"settles": [1], "keep": ["other"]}
         self.assertEqual(compare.reviewed(Core("mixed"), "mixed", support, review), ["other"])
         kept = compare.reviewed(Core("mixed", lambda line: line["keep"].update(passages=[0])), "mixed", support, review)
         self.assertNotEqual(kept, WANTED["literature"]["changes"][0]["kept"])
+        for name, passages in {"the last one from behind": [-1], "beyond the end": [3], "twice": [2, 2], "a truth": [True], "no number": ["2"]}.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                compare.reviewed(Core("mixed", lambda line: line["keep"].update(passages=passages)), "mixed", support, review)
         for name, tamper in {"state": lambda line: line.update(state="revised"), "review": lambda line: line.update(settles=[2]),
                              "statistic": lambda line: line["keep"].update(statistics=[0])}.items():
             with self.subTest(name), self.assertRaises(ValueError):

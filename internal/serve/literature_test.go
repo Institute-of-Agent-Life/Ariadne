@@ -16,6 +16,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
 )
@@ -563,6 +564,40 @@ func TestSuggestionRoutes(t *testing.T) {
 	w.refuse("suggestions/"+other+"/reject", object{"suggestion_sha256": strings.Repeat("0", 64), "reason": "x"}, 409, "")
 }
 
+// What an assistant suggests may quote a result as well.
+func TestSuggestionQuotesResult(t *testing.T) {
+	runs, id := fixture(t)
+	w := newWindow(t, runs)
+	_, passage, _ := w.brought()
+	c, e := lineage.Open(filepath.Join(runs, id)).Coefficient()
+	must(t, e)
+	submit := func(request, text string) string {
+		o, e := w.a.desk.bench.Suggestions.Submit(v86, refs.Assistant("job-1", "main"), suggest.Submission{RequestID: request, Tool: "extract_claims", Kind: "claim",
+			Content: raw(t, object{"passages": []object{}, "claims": []object{{"text": text, "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+				"passages": []object{{"passage": passage, "role": "support"}}, "statistics": []object{}}}})})
+		must(t, e)
+		return o.Ref.ID
+	}
+	choice := object{"study": v86, "selection": object{"claims": []int{0}}}
+	plain := submit("s-1", "助手摘出的主张")
+	w.get("suggestions" + ofV86)
+	w.ask("POST", "suggestions/"+plain+"/preview", choice, 200, "")
+	if got := w.surfaces("v86"); len(got) != 0 {
+		t.Fatal("nothing was quoted:", got)
+	}
+	quoting := submit("s-2", "本研究的系数约为 "+rounded(figures{estimate: c.Estimate}))
+	w.ask("POST", "suggestions/"+quoting+"/preview", choice, 200, "")
+	if got := w.surfaces("v86"); !slices.Equal(got, []string{"task"}) {
+		t.Fatal(got)
+	}
+	must(t, os.RemoveAll(filepath.Join(w.work, "sessions", "v86")))
+	must(t, os.MkdirAll(filepath.Join(w.work, "sessions", "v86", "activity.jsonl"), 0700))
+	w.a.desk.bench.Shown = OpenShownLog(runs, w.work)
+	w.ask("GET", "suggestions"+ofV86, nil, 503, "unrecorded")
+	w.ask("POST", "suggestions/"+quoting+"/preview", choice, 503, "unrecorded")
+	w.ask("POST", "suggestions/"+plain+"/preview", choice, 200, "")
+}
+
 // Only the window of the researcher gets anywhere. Another caller, such as an
 // assistant, is stopped before the route is looked up, and nothing changes.
 func TestBenchRoutesNeedTheWindow(t *testing.T) {
@@ -665,13 +700,38 @@ func TestVersionsRead(t *testing.T) {
 		node = w.send("dictionary/constructs", object{"id": "speed", "name": name, "base_version": i, "definition": object{"text": name + "的定义"}})["ref"].(object)
 		w.send("dictionary/measures", object{"id": fmt.Sprint("scale-", i+1), "construct": node, "kind": "scale", "scale": object{"name": fmt.Sprint("量表", i+1), "items": []string{"题项"}}})
 	}
-	for v, want := range map[string]object{"": {"v": 2.0, "name": "新名", "n": 2}, "&version=1": {"v": 1.0, "name": "旧名", "n": 1}, "&version=2": {"v": 2.0, "name": "新名", "n": 1}} {
+	for v, want := range map[string]object{"": {"v": 2.0, "name": "新名", "n": 1}, "&version=1": {"v": 1.0, "name": "旧名", "n": 1}, "&version=2": {"v": 2.0, "name": "新名", "n": 1}} {
 		got := first("dictionary/constructs"+ofV86+"&id=speed"+v, "constructs")
 		if version(got) != want["v"] || got["construct"].(object)["name"] != want["name"] || len(list(t, got, "measures")) != want["n"] {
 			t.Error(v, got)
 		}
 	}
 	w.ask("GET", "dictionary/constructs"+ofV86+"&id=speed&version=3", nil, 404, "not_found")
+
+	// Only the old definition has a measure. The new one lacks its own, however it
+	// is asked for.
+	defined := w.send("dictionary/constructs", object{"id": "trust", "name": "信任", "definition": object{"text": "旧定义"}})["ref"].(object)
+	w.send("dictionary/measures", object{"id": "trust-scale", "construct": defined, "kind": "scale", "scale": object{"name": "旧量表", "items": []string{"题项"}}})
+	w.send("dictionary/constructs", object{"id": "trust", "name": "信任", "base_version": 1, "definition": object{"text": "新定义"}})
+	read := func(path string) object {
+		w.Helper()
+		for _, x := range list(t, w.get("dictionary/constructs"+ofV86+path), "constructs") {
+			if x.(object)["ref"].(object)["id"] == "trust" {
+				return x.(object)
+			}
+		}
+		t.Fatal("not there:", path)
+		return nil
+	}
+	lacks := func(x object) bool { return slices.Contains(list(t, x, "gaps"), any("no_measure")) }
+	for _, path := range []string{"", "&id=trust", "&id=trust&version=2"} {
+		if got := read(path); version(got) != 2.0 || len(list(t, got, "measures")) != 0 || !lacks(got) {
+			t.Error(path, got)
+		}
+	}
+	if got := read("&id=trust&version=1"); len(list(t, got, "measures")) != 1 || lacks(got) {
+		t.Error(got)
+	}
 	w.ask("GET", "dictionary/constructs"+ofV86+"&id=none", nil, 404, "not_found")
 
 	// Forks with their judgments, and drafts with what they lack.
