@@ -562,16 +562,58 @@ func TestDrawNamesNoCase(t *testing.T) {
 	refused(t, func() error { _, err := l.check(dataset, 1, anyTime); return err }(), "not_enough_items")
 }
 
+func numbered(from, to int) (out []string) {
+	for i := from; i < to; i++ {
+		out = append(out, fmt.Sprintf("i%02d", i))
+	}
+	return out
+}
+
+// Closed cases can leave too few items to draw from, or none of a part, however
+// many there are elsewhere. That is refused whatever the seed is, says no more than
+// that, and writes nothing. Once the set is open the same draw goes through.
+func TestTooFewBesideClosed(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		of    int // the closed set has two of so many
+		n     int // that are wanted of the closed ones and these
+		more  []string
+		after string
+	}{
+		"one of two is set aside":                   {2, 2, []string{"i10", "i11"}, "i10 i11"},
+		"nothing is left to stand for a closed one": {3, 1, []string{"i10", "i11", "i12"}, "i10|i11|i12"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			dataset := l.data(spread(20, "", nothing))
+			o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Check, Dataset: dataset, Selection: Selection{Time: anyTime, Strata: []Stratum{l.stratum(2, numbered(0, c.of)...)}}})
+			must(t, err)
+			closed := l.sealed(o.Ref)
+			mine := Selection{Strata: []Stratum{l.stratum(c.n, append(strings.Fields(l.cases(closed)), c.more...)...)}}
+			was := tree(t, l.dir)
+			_, err = l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: dataset, Selection: mine})
+			refused(t, err, "not_enough_items")
+			equal(t, tree(t, l.dir), was)
+			equal(t, l.draws(dataset, mine), "refused")
+			l.opened(closed)
+			equal(t, l.draws(dataset, mine), c.after)
+		})
+	}
+}
+
 // Once all sets are open, a draw beside them shows everything that it takes to
 // draw it again. Before that it does not even say that there is something.
 func TestDrawAgain(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	dataset := l.data(spread(20, "", nothing))
-	o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Check, Dataset: dataset, Selection: Selection{RandomN: 2, Time: anyTime, Strata: []Stratum{l.stratum(2, "i00", "i01", "i02", "i03", "i04", "i05", "i06")}}})
+	// Each part that a draw looks at has more items than the sets before it can take,
+	// whatever the seeds are. TestTooFewBesideClosed has what happens otherwise.
+	dataset := l.data(spread(30, "", nothing))
+	o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Check, Dataset: dataset, Selection: Selection{RandomN: 2, Time: anyTime, Strata: []Stratum{l.stratum(2, numbered(0, 12)...)}}})
 	must(t, err)
 	closed := l.sealed(o.Ref)
-	mine := l.stratum(2, "i04", "i05", "i06", "i07", "i08", "i09", "i10")
+	mine := l.stratum(2, numbered(6, 18)...)
 	o, err = l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: dataset, Selection: Selection{RandomN: 3, Strata: []Stratum{mine}}})
 	must(t, err)
 	set := l.opened(o.Ref)
