@@ -110,6 +110,10 @@ func TestResentForTwin(t *testing.T) {
 				t.Error(stored, kind, again, e)
 			}
 		}
+		must(t, s.Root.Remove("tasks/task/task.json"))
+		if j, e := begin(stored); j != nil || !errors.Is(e, ErrUnverified) {
+			t.Error(stored, "without the record of its task", j, e)
+		}
 	}
 }
 
