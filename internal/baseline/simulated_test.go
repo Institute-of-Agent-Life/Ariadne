@@ -350,3 +350,35 @@ func TestUnmarkedBytes(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A receipt with the mark may turn up while a run is being accepted.
+func TestMarkDuringAcceptance(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		f := setup(t)
+		f.save()
+		line, _, err := Run(f.manifest, f.runs)
+		must(t, err)
+		id := strings.Fields(line)[1]
+		dir := filepath.Join(f.runs, id)
+		_, err = Compare(dir, io.Discard)
+		must(t, err)
+		mark := func() {
+			write(t, f.ledger(), read(t, f.ledger())+`{"type":"run","run_id":"`+id+`","simulated":true}`+"\n")
+		}
+		v := reviewer{}
+		if late {
+			v.beforeCreate = func(*os.Root, string) { mark() }
+		} else {
+			v.syncReceipt = func(f *os.File) error { defer mark(); return f.Sync() }
+		}
+		if err = v.accept(dir, "somebody", "note", io.Discard); !errors.Is(err, ErrSimulated) {
+			t.Fatal(late, err)
+		}
+		if !late {
+			absent(t, filepath.Join(dir, acceptanceFile))
+		}
+		if strings.Contains(read(t, f.ledger()), `"type":"accepted"`) {
+			t.Fatal("accepted", late)
+		}
+	}
+}

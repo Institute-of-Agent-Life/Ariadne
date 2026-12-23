@@ -291,7 +291,7 @@ func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 	}
 	// A previous winner's file may have been removed before our O_EXCL.
 	// Never remove the file we just created, even if completion is refused.
-	err = r.readLedger(io.Discard)
+	err = errors.Join(r.readLedger(io.Discard), r.checkMark(false))
 	if r.receipts.accepted != "" {
 		return errors.New("此運行已有完成採納記錄，採納檔與回執不一致，需人工處理")
 	}
