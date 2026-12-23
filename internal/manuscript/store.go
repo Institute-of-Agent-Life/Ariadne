@@ -38,10 +38,18 @@ type Store struct {
 }
 
 // memory keeps what is looked up again and again for one answer: the runs, whose
-// files are all read each time, and the papers whose sentences are cited.
+// files are all read each time, and the papers whose sentences are cited. Lost
+// names what is to be taken as if it could not be used any more.
 type memory struct {
 	runs   map[refs.Ref]func() (*Result, error)
 	papers map[string]*desk
+	lost   []refs.Ref
+}
+
+var errLost = errors.New("taken as lost")
+
+func (s *Store) lost(ref refs.Ref) bool {
+	return s.memory != nil && slices.Contains(s.memory.lost, ref)
 }
 
 func (s *Store) remembering() *Store {
@@ -49,7 +57,7 @@ func (s *Store) remembering() *Store {
 		return s
 	}
 	c := *s
-	c.memory = &memory{map[refs.Ref]func() (*Result, error){}, map[string]*desk{}}
+	c.memory = &memory{map[refs.Ref]func() (*Result, error){}, map[string]*desk{}, nil}
 	return &c
 }
 

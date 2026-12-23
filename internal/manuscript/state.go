@@ -281,10 +281,11 @@ func (s *Store) Assess(study refs.Study, paper string, lost ...refs.Ref) (*Asses
 	if err != nil {
 		return nil, err
 	}
-	return d.assess(lost...)
+	d.memory.lost = lost
+	return d.assess()
 }
 
-func (d *desk) assess(lost ...refs.Ref) (*Assessment, error) {
+func (d *desk) assess() (*Assessment, error) {
 	out := &Assessment{Paper: d.paper.Ref, Claims: []Assessed{}, Narrow: []Narrowed{}, Tombstones: []Tombstone{}, Preprints: []Early{}}
 	all := []Support{}
 	for _, c := range d.claims {
@@ -306,7 +307,7 @@ func (d *desk) assess(lost ...refs.Ref) (*Assessment, error) {
 		for _, a := range c.Is.Assertions {
 			list := known[next : next+len(a.Evidence)]
 			next += len(a.Evidence)
-			j, err := d.assertion(c, a, list, lost, out)
+			j, err := d.assertion(c, a, list, out)
 			if err != nil {
 				return nil, err
 			}
@@ -323,7 +324,7 @@ func (d *desk) assess(lost ...refs.Ref) (*Assessment, error) {
 	return out, nil
 }
 
-func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs.Ref, all *Assessment) (Judged, error) {
+func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, all *Assessment) (Judged, error) {
 	j := Judged{ID: a.ID, Span: a.Span, Text: a.Text}
 	at := c.Is.at(a)
 	var err error
@@ -333,6 +334,10 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 	bound, state, err := d.boundIn(at, j.places)
 	if err != nil {
 		return j, err
+	}
+	// Of several assertions nobody says which one the result of the claim is for.
+	if c.Is.Result != nil && len(c.Is.Assertions) == 1 {
+		bound = append(bound, *c.Is.Result)
 	}
 	history, more, err := d.premises(c.Is, a)
 	if err != nil {
@@ -352,9 +357,6 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 			continue
 		}
 		before = append(before, e)
-		if slices.ContainsFunc(e.carries, func(r refs.Ref) bool { return slices.Contains(lost, r) }) {
-			e.fallen = append(slices.Clone(e.fallen), "lost")
-		}
 		if len(e.fallen) > 0 {
 			j.Fallen = append(j.Fallen, Fallen{e.Ref, e.fallen})
 			continue
@@ -452,7 +454,7 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 	if len(j.Frozen) == 0 {
 		return j, nil
 	}
-	if j.StateSHA256, err = d.seenAs(c.Is, a, j, list, bound); err != nil {
+	if j.StateSHA256, err = d.seenAs(c, a, j, list, bound); err != nil {
 		return j, err
 	}
 	if slices.ContainsFunc(c.Is.Thaws, func(t Thaw) bool { return t.Assertion == a.ID && t.StateSHA256 == j.StateSHA256 }) {
@@ -554,7 +556,7 @@ func (d *desk) narrow(all *Assessment, c kept[Claim], a Assertion, j Judged, rea
 
 // seenAs is the digest of all that a decision on an assertion was made on. It
 // also holds what only grows, so that a state which comes back is another one.
-func (d *desk) seenAs(c Claim, a Assertion, j Judged, evidence []weighed, bound []ResultLoc) (string, error) {
+func (d *desk) seenAs(c kept[Claim], a Assertion, j Judged, evidence []weighed, bound []ResultLoc) (string, error) {
 	type stand struct{ Sentence, State string }
 	stands := func(list []Place) []stand {
 		out := []stand{}
@@ -563,11 +565,15 @@ func (d *desk) seenAs(c Claim, a Assertion, j Judged, evidence []weighed, bound 
 		}
 		return out
 	}
-	turns, err := d.marked(c.at(a), a)
+	turns, err := d.marked(c.Is.at(a), a)
 	if err != nil {
 		return "", err
 	}
-	told, cited := []int{}, [][]stand{}
+	was, err := d.wrote(c, a.ID)
+	if err != nil {
+		return "", err
+	}
+	told, cited := []int{}, []any{was}
 	for _, e := range evidence {
 		told = append(told, e.told)
 		if e.Ref.Kind != "sentence" || e.Ref.Study != d.study {
@@ -578,18 +584,52 @@ func (d *desk) seenAs(c Claim, a Assertion, j Judged, evidence []weighed, bound 
 			return "", err
 		}
 		if ok {
-			places, err := d.now(at)
+			places, turns, err := d.presence(at)
 			if err != nil {
 				return "", err
 			}
-			back, err := d.restored(at)
-			if err != nil {
-				return "", err
+			cited = append(cited, stands(places), turns)
+			for _, x := range d.claims {
+				for _, y := range x.Is.Assertions {
+					if here, err := d.meet(x.Is.at(y), at); err != nil {
+						return "", err
+					} else if here == "" {
+						continue
+					}
+					was, err := d.wrote(x, y.ID)
+					if err != nil {
+						return "", err
+					}
+					cited = append(cited, was)
+				}
 			}
-			cited = append(cited, stands(places), stands(back))
 		}
 	}
-	return refs.Digest([]any{a, c.Anchor, c.Result, stands(j.places), j.State, j.Flags, j.Frozen, j.Beyond, j.Groups, j.Remaining, j.Fallen, bound, turns, told, cited})
+	return refs.Digest([]any{a, c.Is.Anchor, c.Is.Result, stands(j.places), j.State, j.Flags, j.Frozen, j.Beyond, j.Groups, j.Remaining, j.Fallen, bound, turns, told, cited})
+}
+
+// wrote tells how an assertion, its place and the result of its claim changed from
+// version to version. What was decided on it since is no such change.
+func (d *desk) wrote(c kept[Claim], assertion string) ([]string, error) {
+	out, last, ref := []string{}, "", c.Ref
+	for ref.Version = 1; ref.Version <= c.Ref.Version; ref.Version++ {
+		b, err := d.disk().read(ref)
+		if err != nil {
+			return nil, err
+		}
+		x, err := refs.Read[Claim](refs.Object{Ref: ref, Content: b})
+		if err != nil {
+			return nil, err
+		}
+		now, err := refs.Digest([]any{x.Anchor, x.Result, x.assertion(assertion)})
+		if err != nil {
+			return nil, err
+		}
+		if now != last {
+			out, last = append(out, now), now
+		}
+	}
+	return out, nil
 }
 
 // marked tells how the marks on an assertion changed from version to version: the
@@ -682,7 +722,7 @@ func (d *desk) deleted(ref refs.Ref) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	places, err := d.now(at)
+	places, _, err := d.presence(at)
 	if err != nil || len(places) > 0 {
 		return false, err
 	}
@@ -691,38 +731,41 @@ func (d *desk) deleted(ref refs.Ref) (bool, error) {
 			return false, nil
 		}
 	}
-	back, err := d.restored(at)
-	return len(back) == 0, err
+	return true, nil
 }
 
-// restored finds where a sentence that was deleted stands again: somebody added
-// the same words later, and they are still there. The same words that stood
-// beside it all the time are another sentence.
-func (d *desk) restored(a Anchor) ([]Place, error) {
+// presence finds where a sentence stands now, and the versions in which it came or
+// went. It is back when somebody adds the same words after it was deleted. The
+// same words that stood beside it all the time are another sentence.
+func (d *desk) presence(a Anchor) ([]Place, []int, error) {
 	chain, err := d.chain(d.head(a.Document))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	i := slices.IndexFunc(chain, func(t *text) bool { return t.ref == a.Document })
-	places, out := []Place{{Sentence: a.Sentence, Span: a.Span, Text: a.Text, State: Confirmed}}, []Place{}
-	for i++; i > 0 && i < len(chain); i++ {
-		t := chain[i]
-		for _, id := range t.Alignment.Added {
-			if len(places) == 0 && norm(t.said(id)) == norm(a.Text) {
-				back, err := d.now(t.whole(id))
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, back...)
-			}
-		}
-		next := []Place{}
+	if i < 0 {
+		return []Place{}, nil, nil
+	}
+	places, turns := []Place{{Sentence: a.Sentence, Span: a.Span, Text: a.Text, State: Confirmed}}, []int{}
+	for i++; i < len(chain); i++ {
+		t, next := chain[i], []Place{}
 		for _, p := range places {
 			next = append(next, p.step(chain[i-1], t)...)
 		}
+		if len(places) == 0 {
+			for _, id := range t.Alignment.Added {
+				if norm(t.said(id)) == norm(a.Text) {
+					w := t.whole(id)
+					next = append(next, Place{Sentence: id, Span: w.Span, Text: w.Text, State: Confirmed})
+				}
+			}
+		}
+		if (len(next) == 0) != (len(places) == 0) {
+			turns = append(turns, t.ref.Version)
+		}
 		places = next
 	}
-	return out, nil
+	return places, turns, nil
 }
 
 // boundIn lists the results that numbers inside some words are bound to, where
@@ -755,9 +798,145 @@ func (d *desk) boundIn(a Anchor, places []Place) ([]ResultLoc, string, error) {
 	return out, state, nil
 }
 
-// weigh finds out about all evidence at once, so that the library of a study is
-// read one time. No lock of a paper is held here.
+// footing is what a sentence of a paper rests on: the evidence of each of its
+// assertions, and the results that are named for its words.
+type footing struct {
+	parts   [][]Support
+	results []ResultLoc
+}
+
+func (d *desk) footing(sentence refs.Ref) (f footing, err error) {
+	paper, _, _ := strings.Cut(sentence.ID, "/")
+	if sentence.Study != d.study || paper != d.id {
+		if d, err = d.Store.paper(sentence.Study, paper); err != nil {
+			return f, err
+		}
+	}
+	at, ok, err := d.whole(sentence)
+	if err != nil || !ok {
+		return f, err
+	}
+	add := func(a Anchor, l ...ResultLoc) {
+		here, e := d.meet(a, at)
+		if err = errors.Join(err, e); here != "" {
+			f.results = append(f.results, l...)
+		}
+	}
+	for _, c := range d.claims {
+		if c.Is.Result != nil {
+			add(c.Is.Anchor, *c.Is.Result)
+		}
+		for _, a := range c.Is.Assertions {
+			here, e := d.meet(c.Is.at(a), at)
+			err = errors.Join(err, e)
+			list := slices.DeleteFunc(slices.Clone(a.Evidence), func(e Support) bool { return e.vote() == "" })
+			if here != "" && len(list) > 0 {
+				f.parts = append(f.parts, list)
+			}
+		}
+	}
+	for _, id := range sortedKeys(d.notes) {
+		for _, b := range d.notes[id].Is.Numbers {
+			add(b.Anchor, b.Value.places()...)
+		}
+	}
+	return f, err
+}
+
+// beneath lists some evidence with all that stands behind the sentences in it, each
+// sentence one time.
+func (d *desk) beneath(all []Support) ([]Support, map[refs.Ref]footing, error) {
+	flat, of := slices.Clone(all), map[refs.Ref]footing{}
+	for i := 0; i < len(flat); i++ {
+		ref := flat[i].Ref
+		if _, done := of[ref]; done || ref.Kind != "sentence" {
+			continue
+		}
+		f, err := d.footing(ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		of[ref] = f
+		for _, p := range f.parts {
+			flat = append(flat, p...)
+		}
+	}
+	return flat, of, nil
+}
+
+// weigh finds out about all evidence at once. A sentence is none any more when one
+// of its assertions lost everything that it rested on, over however many other
+// sentences. Those that only lean on each other rest on nothing.
 func (d *desk) weigh(all []Support) ([]weighed, error) {
+	flat, of, err := d.beneath(all)
+	if err != nil {
+		return nil, err
+	}
+	out, err := d.each(flat)
+	if err != nil {
+		return nil, err
+	}
+	usable, at, next := map[refs.Ref]bool{}, map[refs.Ref]int{}, len(all)
+	order := []refs.Ref{}
+	for _, e := range flat {
+		f, ok := of[e.Ref]
+		if _, done := at[e.Ref]; !ok || done {
+			continue
+		}
+		at[e.Ref], order = next, append(order, e.Ref)
+		for _, p := range f.parts {
+			next += len(p)
+		}
+		left, err := d.valid(f.results)
+		if err != nil {
+			return nil, err
+		}
+		usable[e.Ref] = len(left) == len(f.results)
+	}
+	had, has := map[refs.Ref][]bool{}, map[refs.Ref][]bool{}
+	stood := func(ref refs.Ref) bool { return len(of[ref].parts) == 0 || slices.Contains(had[ref], true) }
+	stands := func(ref refs.Ref) bool {
+		if len(of[ref].parts) == 0 {
+			return usable[ref]
+		}
+		for i, x := range had[ref] {
+			if x && !has[ref][i] {
+				return false
+			}
+		}
+		return stood(ref)
+	}
+	grow := func(state map[refs.Ref][]bool, holds func(weighed) bool) {
+		for _, ref := range order {
+			state[ref] = make([]bool, len(of[ref].parts))
+		}
+		for more := true; more; {
+			more = false
+			for _, ref := range order {
+				from := at[ref]
+				for i, p := range of[ref].parts {
+					if to := from + len(p); !state[ref][i] && slices.ContainsFunc(out[from:to], holds) {
+						state[ref][i], more = true, true
+					}
+					from += len(p)
+				}
+			}
+		}
+	}
+	grow(had, func(e weighed) bool { return e.Ref.Kind != "sentence" || stood(e.Ref) })
+	grow(has, func(e weighed) bool { return len(e.fallen) == 0 && (e.Ref.Kind != "sentence" || stands(e.Ref)) })
+	out = out[:len(all)]
+	for i, e := range out {
+		if e.Ref.Kind == "sentence" && e.hidden == open && len(e.fallen) == 0 && stood(e.Ref) && !stands(e.Ref) {
+			out[i].fallen = []string{"basis_lost"}
+		}
+	}
+	return out, nil
+}
+
+// each looks at every piece of evidence by itself, so that the library of a study
+// is read one time. No lock of a paper is held here.
+func (d *desk) each(all []Support) ([]weighed, error) {
 	out := make([]weighed, len(all))
 	studies := map[refs.Study]map[string]library.Source{}
 	for i, e := range all {
@@ -772,6 +951,10 @@ func (d *desk) weigh(all []Support) ([]weighed, error) {
 		}
 		if w.carries, err = d.needs(e); err != nil {
 			return nil, err
+		}
+		if !one(e.Ref.Kind, "run", "comparison", "measurement") && slices.ContainsFunc(w.carries, d.lost) {
+			w.fallen = []string{"lost"} // why it would fall away is not known
+			continue
 		}
 		if !one(e.Ref.Kind, "claim", "passage") {
 			w.fallen, err = d.falls(w)
@@ -789,7 +972,7 @@ func (d *desk) weigh(all []Support) ([]weighed, error) {
 		of := works(sources)
 		if err := d.Library.Read(study, func(r *library.Reader) error {
 			for i := range out {
-				if e := &out[i]; e.hidden == open && e.Ref.Study == study && one(e.Ref.Kind, "claim", "passage") {
+				if e := &out[i]; e.hidden == open && len(e.fallen) == 0 && e.Ref.Study == study && one(e.Ref.Kind, "claim", "passage") {
 					if err := e.read(r, sources, of); err != nil {
 						return err
 					}
@@ -839,8 +1022,27 @@ func works(all map[string]library.Source) map[string]string {
 	return out
 }
 
-// needs lists what a piece of evidence cannot do without. Of a claim in the
-// library these are only the passages that were named.
+// rests lists what a piece of evidence rests on, down to the last sentence that is
+// cited on the way.
+func (d *desk) rests(e Support) ([]refs.Ref, error) {
+	flat, of, err := d.beneath([]Support{e})
+	out := []refs.Ref{}
+	add := func(list []refs.Ref, e error) {
+		err = errors.Join(err, e)
+		out = append(out, list...)
+	}
+	for _, x := range flat {
+		add(d.needs(x))
+		for _, l := range of[x.Ref].results {
+			add(d.closure(l.Ref))
+		}
+		delete(of, x.Ref)
+	}
+	return out, err
+}
+
+// needs lists what a piece of evidence cannot do without, and of a sentence only
+// itself. Of a claim in the library these are only the passages that were named.
 func (s *Store) needs(e Support) ([]refs.Ref, error) {
 	if e.Ref.Kind == "sentence" {
 		return []refs.Ref{e.Ref}, nil

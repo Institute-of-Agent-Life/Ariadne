@@ -136,6 +136,9 @@ func (s *Store) value(l ResultLoc) (Quantity, error) {
 	if err := l.check(); err != nil {
 		return Quantity{}, err
 	}
+	if s.lost(l.Ref) {
+		return Quantity{}, errLost
+	}
 	switch at := l.Locator; {
 	case at.Report != nil:
 		r, err := s.result(l.Ref)
@@ -190,6 +193,9 @@ func (s *Store) result(run refs.Ref) (*Result, error) {
 	}
 	if run.Kind != "run" {
 		return nil, refs.ErrKind
+	}
+	if s.lost(run) {
+		return nil, errLost
 	}
 	if s.memory == nil {
 		return s.Runs.Result(run)

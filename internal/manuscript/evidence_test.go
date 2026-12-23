@@ -581,3 +581,88 @@ func TestPartsOfACardByTheirRole(t *testing.T) {
 		equal(t, []any{c.Supplied[x.part].State, c.Numbers}, []any{x.want, []CardNumber{{"0.2", unsourcedText}}})
 	}
 }
+
+// Wherever the two results of a sentence are written down, they are the same two.
+func TestRunsNamedInThreePlaces(t *testing.T) {
+	line := "快覆提升溫暖 0.215（N = 3）。"
+	for _, places := range [][2]string{{"result", "evidence"}, {"evidence", "result"}, {"result", "number"}, {"number", "result"}, {"evidence", "number"}, {"number", "evidence"}, {"evidence", "evidence"}, {"number", "number"}} {
+		l := newLab(t)
+		l.write(line + "\n")
+		q, m := l.asks("c", line, says("0", line, line, l.of("a", nil))), Marks{}
+		for i, r := range []ResultLoc{at("new", "speed", "estimate"), at("old", "speed", "n")} {
+			switch places[i] {
+			case "result":
+				q.Result = &r
+			case "evidence":
+				q.Assertions[0].Evidence = append(q.Assertions[0].Evidence, measured(r, Supports))
+			case "number":
+				m.Numbers = append(m.Numbers, Binding{ID: r.Ref.ID, Anchor: l.words(line, []string{"0.215", "3"}[i]), Value: Formula{Loc: &r}})
+			}
+		}
+		_, err := l.SaveClaim(home, me, q)
+		must(t, err)
+		l.mark(m)
+		if got := l.assess().Claims[0].Assertions[0]; got.State != MixedRuns || !slices.Contains(got.Frozen, MixedRuns) {
+			t.Error(places, got.State)
+		}
+		// What is left without a run is the same before and after it fell away.
+		seen := l.assess(runRef("old"))
+		l.untrusted["old"] = true
+		if a, b := encoded(t, seen), encoded(t, l.assess()); a != b {
+			t.Errorf("%v\n%s\n%s", places, a, b)
+		}
+		equal(t, seen.states(0)[0], Supported)
+	}
+	// The result of a claim belongs to the assertion that rests on it.
+	l := newLab(t)
+	l.write(line + "\n")
+	q := l.asks("c", line, says("0", line, "快覆提升溫暖 0.215", measured(at("new", "speed", "estimate"), Supports)), says("1", line, "N = 3", measured(at("old", "speed", "n"), Supports)))
+	q.Result = new(at("new", "speed", "estimate"))
+	_, err := l.SaveClaim(home, me, q)
+	must(t, err)
+	equal(t, l.assess().states(0), []string{Supported, Supported})
+}
+
+// What a sentence rests on is also what the next one rests on.
+func TestBasisBehindASentence(t *testing.T) {
+	a, b, c := "甲句說明結果。", "乙句相反。", "丙句引用乙句。"
+	l := newLab(t)
+	x := l.write(a + "\n\n" + b + "\n\n" + c + "\n")
+	cites := func(text, relation string) Support {
+		return Support{Ref: x.ofSentence(x.Structure.idOf(t, text)), Aspect: "inference", Relation: relation, Reviewed: true}
+	}
+	first := measured(at("new", "speed", "estimate"), Supports)
+	l.claim("a", a, says("0", a, a, first))
+	l.claim("b", b, says("0", b, b, cites(a, Contradicts)))
+	l.claim("c", c, says("0", c, c, cites(b, Supports)))
+	state := func(lost ...refs.Ref) []string {
+		out := l.assess(lost...)
+		return []string{out.states(0)[0], out.states(1)[0], out.states(2)[0]}
+	}
+	equal(t, state(), []string{Supported, Refuted, Pending})
+	equal(t, state(runRef("new")), []string{Missing, Missing, Missing})
+	l.untrusted["new"] = true
+	equal(t, state(), []string{Missing, Missing, Missing})
+	delete(l.untrusted, "new")
+	users := func(ref refs.Ref) (out []string) {
+		uses, err := l.Uses(home, []refs.Ref{ref})
+		must(t, err)
+		for _, u := range uses {
+			out = append(out, x.said(u.User.ID[len("paper/body#"):]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	all := []string{a, b, c}
+	slices.Sort(all)
+	equal(t, users(runRef("new")), all)
+	// With another reason to believe the first one, the others stay as they are.
+	l.claim("a", a, says("0", a, a, first, l.of("a", nil)))
+	equal(t, state(runRef("new")), []string{Supported, Refuted, Pending})
+	equal(t, state(runRef("new"), l.behindClaim("a")), []string{Missing, Missing, Missing})
+	// Sentences that only lean on each other have no ground.
+	l.claim("a", a, says("0", a, a, first, cites(c, Supports)))
+	equal(t, state(), []string{Supported, Refuted, Pending})
+	equal(t, state(runRef("new")), []string{Missing, Missing, Missing})
+	equal(t, users(runRef("new")), all)
+}

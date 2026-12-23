@@ -474,3 +474,37 @@ func TestMarginWithAClaim(t *testing.T) {
 	l.mark(Marks{Margins: []Margin{{ID: "m", Anchor: l.words(b, b), Claim: &c}}})
 	equal(t, found(), []bool{true, true})
 }
+
+func TestThawEndsWithEveryTurn(t *testing.T) {
+	l := newLab(t)
+	against, between := "唯一反證是另一組的反向訪談。", "中间的一段话。"
+	text := func(parts ...string) string { return strings.Join(parts, "\n\n") + "\n" }
+	x := l.write(text(plainLine, between, against))
+	l.claim("c", plainLine, says("0", plainLine, plainLine, Support{Ref: x.ofSentence(x.Structure.idOf(t, against)), Aspect: "inference", Relation: Contradicts, Reviewed: true}))
+	l.write(text(plainLine, between))
+	was := l.first().StateSHA256
+	must(t, l.thaw(was))
+	equal(t, l.first().Frozen, nil)
+	l.write(text(plainLine, between, "無關的新段落。"))
+	equal(t, l.first().Frozen, nil)
+	l.write(text(plainLine, between, against))
+	l.write(text(plainLine, between))
+	equal(t, l.first().Frozen, []string{CounterRemoved})
+	refused(t, l.thaw(was), "state_changed")
+	// The result of the claim became another one, and then the first again.
+	m := newLab(t)
+	m.write(plainLine + "\n")
+	save := func(run string) {
+		q := m.asks("c", plainLine, says("0", plainLine, plainLine, m.of("a", nil), m.of("d", nil)))
+		q.Result = new(at(run, "speed", "estimate"))
+		_, err := m.SaveClaim(home, me, q)
+		must(t, err)
+	}
+	save("new")
+	must(t, m.thaw(m.first().StateSHA256))
+	save("new")
+	equal(t, m.first().Frozen, nil)
+	save("old")
+	save("new")
+	equal(t, m.first().Frozen, []string{Conflict})
+}

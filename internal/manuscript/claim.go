@@ -146,7 +146,7 @@ func (s *Store) SaveClaim(study refs.Study, by refs.Actor, q ClaimRequest) (refs
 		}
 		// What was decided on an assertion ends when anything of it is changed.
 		c.Thaws = slices.DeleteFunc(c.Thaws, func(t Thaw) bool {
-			return c.Anchor != old.Is.Anchor || !reflect.DeepEqual(c.assertion(t.Assertion), old.Is.assertion(t.Assertion))
+			return c.Anchor != old.Is.Anchor || !reflect.DeepEqual(c.Result, old.Is.Result) || !reflect.DeepEqual(c.assertion(t.Assertion), old.Is.assertion(t.Assertion))
 		})
 		return c, nil
 	})

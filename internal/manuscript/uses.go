@@ -132,7 +132,7 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 		}
 		for _, a := range c.Is.Assertions {
 			for _, e := range a.Evidence {
-				rests, err := d.needs(e)
+				rests, err := d.rests(e)
 				if err = add(c.Is.at(a), c.Ref, a.ID, rests, err); err != nil {
 					return err
 				}
@@ -171,7 +171,7 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 			}
 			for _, a := range c.Assertions {
 				for _, e := range a.Evidence {
-					rests, err := d.needs(e)
+					rests, err := d.rests(e)
 					if err = add(m.Anchor, n.Ref, m.ID, rests, err); err != nil {
 						return err
 					}
