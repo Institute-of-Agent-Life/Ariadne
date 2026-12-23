@@ -33,6 +33,9 @@ var supervisorBinary = sync.OnceValues(func() (string, error) {
 	return bin, nil
 })
 
+// Failed begins the line in which a supervisor says why it gives up.
+const Failed = "failed: "
+
 // Deliver starts with dispatch.lock held. A short lived delivery lock
 // bridges fork/exec until the child owns run.lock. Neither is inherited.
 func (s *Store) Deliver(j *Job, nonce string, unlock func()) error {
@@ -69,10 +72,14 @@ func (s *Store) Deliver(j *Job, nonce string, unlock func()) error {
 	// Nonce is private to the delivery pipe. Test hooks, when installed,
 	// synchronize durable boundaries with the originating dispatcher.
 	_, e = fmt.Fprintln(in, nonce, s.Fault != nil)
-	scan := bufio.NewScanner(out)
+	scan, reason := bufio.NewScanner(out), ""
 	for e == nil && scan.Scan() {
 		if scan.Text() == "ready" {
 			l.Close()
+			continue
+		}
+		if why, ok := strings.CutPrefix(scan.Text(), Failed); ok {
+			reason = why
 			continue
 		}
 		if s.Fault == nil {
@@ -90,7 +97,7 @@ func (s *Store) Deliver(j *Job, nonce string, unlock func()) error {
 		return e
 	}
 	if err != nil {
-		return fmt.Errorf("supervisor: %w", err)
+		return fmt.Errorf("supervisor: %w: %s", err, reason)
 	}
 	return scan.Err()
 }

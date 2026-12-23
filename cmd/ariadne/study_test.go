@@ -36,6 +36,9 @@ type terminal struct {
 
 var synthetic = refs.Study{ID: "p10-literature", Synthetic: true}
 
+// archived is the study of the runs that the command tests make.
+var archived = refs.Study{ID: "t01", Synthetic: true}
+
 func newTerminal(t *testing.T) *terminal {
 	x := &terminal{t, filepath.Join(t.TempDir(), "runs"), t.TempDir(), filepath.Join(t.TempDir(), "in.json")}
 	x.check(os.Mkdir(x.runs, 0700))
@@ -402,7 +405,7 @@ func TestCommandsQuoteResult(t *testing.T) {
 	}
 	x.do("model create", "-in", x.file(object{"id": "m", "nodes": nodes, "edges": []object{{"id": "speed-resp", "from": "speed", "to": "resp", "expected": "+", "rationale": "系数约为 " + said}}}))
 
-	kept := filepath.Join(x.work, "sessions", synthetic.ID)
+	kept := filepath.Join(x.work, "sessions", synthetic.Dir())
 	x.check(os.RemoveAll(kept))
 	x.check(os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
 	quiet := func(words string, more ...string) {
@@ -426,7 +429,7 @@ func TestCommandsQuoteResult(t *testing.T) {
 	if len(claims) != 1 || claims[0].(object)["ref"].(object)["version"] != 1.0 {
 		t.Fatal(claims)
 	}
-	seen, e := (&session.Store{Workspace: x.work, Study: synthetic.ID}).Events()
+	seen, e := (&session.Store{Workspace: x.work, Study: synthetic}).Events()
 	x.check(e)
 	if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
 		t.Fatal("nobody wrote down that it was shown")
@@ -447,7 +450,7 @@ func TestOlderCommandsQuoteResult(t *testing.T) {
 	p := f.write(t, "p.json", branch.Input{Base: branch.Base{Run: f.base}, RequestID: "quoting", Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}}, Label: "batch", Purpose: "test", Reason: "系数约为 " + said, CreatedBy: "tester"})
 	propose := []string{"branch", "propose", "-in", p}
 	show, list := []string{"task", "show", "-task", asks}, []string{"task", "list"}
-	kept := filepath.Join(f.work, "sessions", "t01")
+	kept := filepath.Join(f.work, "sessions", archived.Dir())
 	require(t, os.RemoveAll(kept))
 	require(t, os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
 	run := func(args []string) (string, string, error) {
@@ -472,7 +475,7 @@ func TestOlderCommandsQuoteResult(t *testing.T) {
 		if out, log, e := run(args); e != nil || !strings.Contains(out, said) {
 			t.Fatal(args[:2], out, log, e)
 		}
-		seen, e := (&session.Store{Workspace: f.work, Study: "t01"}).Events()
+		seen, e := (&session.Store{Workspace: f.work, Study: archived}).Events()
 		require(t, e)
 		if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
 			t.Fatal("nobody wrote down what this showed: ", args[:2])
@@ -520,7 +523,7 @@ func TestJobCommandsQuoteResult(t *testing.T) {
 		code := run(append([]string{"job", op, "-job", jobs.ID("lost"), "-workspace", x.work, "-runs", x.runs}, more...), &out, &log)
 		return code, out.String(), log.String()
 	}
-	kept := filepath.Join(x.work, "sessions", synthetic.ID)
+	kept := filepath.Join(x.work, "sessions", synthetic.Dir())
 	x.check(os.RemoveAll(kept))
 	x.check(os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
 	reason := x.file(object{"outcome": "succeeded", "provider_id": "p-2", "usage": 3, "confirm_usage": true, "reason": "对过账单，系数约为 " + said})
@@ -533,7 +536,7 @@ func TestJobCommandsQuoteResult(t *testing.T) {
 	if code, out, log := job("show"); code != 0 || !strings.Contains(out, said) || !strings.Contains(out, `"cost":3`) {
 		t.Fatal(code, out, log)
 	}
-	seen, e := (&session.Store{Workspace: x.work, Study: synthetic.ID}).Events()
+	seen, e := (&session.Store{Workspace: x.work, Study: synthetic}).Events()
 	x.check(e)
 	if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
 		t.Fatal("nobody wrote down that it was shown")
@@ -598,13 +601,13 @@ func TestContrastIsNoted(t *testing.T) {
 	if code, out, log := contrast(x.work); code != 0 || !strings.Contains(out, "estimate") {
 		t.Fatal(code, out, log)
 	}
-	log, e := (&session.Store{Workspace: x.work, Study: "t01"}).Events()
+	log, e := (&session.Store{Workspace: x.work, Study: archived}).Events()
 	x.check(e)
 	if len(log) != 2 || log[1].Surface != "command" || log[1].Shown.Run != id {
 		t.Fatal(fmt.Sprintf("%+v", log))
 	}
 	broken := t.TempDir()
-	x.check(os.MkdirAll(filepath.Join(broken, "sessions", "t01", "activity.jsonl"), 0700))
+	x.check(os.MkdirAll(filepath.Join(broken, "sessions", archived.Dir(), "activity.jsonl"), 0700))
 	if code, out, log := contrast(broken); code == 0 || out != "" || !strings.Contains(log, "活动日志") {
 		t.Fatal(code, out, log)
 	}

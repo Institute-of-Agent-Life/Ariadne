@@ -170,7 +170,7 @@ func OpenShownLog(runs, workspace string) *ShownLog {
 }
 
 func (l *ShownLog) store(study refs.Study) *session.Store {
-	return &session.Store{Workspace: l.workspace, Study: study.ID}
+	return &session.Store{Workspace: l.workspace, Study: study}
 }
 
 // Cover notes that from now on every result of a study is written down. Whoever

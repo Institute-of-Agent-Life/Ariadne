@@ -15,23 +15,30 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
 type proof struct {
-	binding                Evidence
-	data                   []byte
-	source                 *TimeSource
-	at, exit, until        string
-	proposal, preview, run string
-	version                int // of the preview
-	base, record           string
-	kept                   bool
-	decision               p05
-	object                 objectRef
+	binding           Evidence
+	data              []byte
+	source            *TimeSource
+	at, exit, until   string
+	proposal, preview string
+	version           int // of the preview
+	base, record      string
+	kept              bool
+	run               record.Ref // executed, viewed, or no longer in force after a withdrawal
+	back              record.Ref // the run that a withdrawal points to
+	restored          bool       // what applied before the withdrawn decision applies again
+	lost              bool       // but not every note of that is still what it was
+	files             []Target
+	decision          *record.Decision
 }
 
 // changed reports that the bytes which dated this record when it was bound are
@@ -60,7 +67,7 @@ func (s Store) Evidence(req, id string, v Evidence) (*Ref, error) {
 		}
 		b.Schema = "ariadne.trial-evidence/v1"
 		b.RecordedAt = s.now()
-		b.TimeSource = nil
+		b.TimeSource, b.Files = nil, nil
 		if b.Kind == Changes {
 			if b.Target != nil {
 				return "", reject(Invalid, "target")
@@ -83,6 +90,10 @@ func (s Store) Evidence(req, id string, v Evidence) (*Ref, error) {
 				return "", e
 			}
 			b.TimeSource = p.source
+		}
+		// The verification says why if one of these cannot be told now.
+		if p := (&proof{binding: *b}); (b.Kind == View || b.Kind == Withdraw) && d.target(p) == nil {
+			b.Files = p.files
 		}
 		if len(b.Response) == 0 {
 			b.Response = json.RawMessage("null")
@@ -158,6 +169,14 @@ func (d *db) verify(id string, s Start, end *End, ref Ref) (*proof, error) {
 		if !reflect.DeepEqual(p.source, x.TimeSource) {
 			return nil, reject(WrongDigest, "time_source")
 		}
+		if !slices.Equal(p.files, x.Files) {
+			if x.Kind != Withdraw && x.Files != nil {
+				return nil, reject(WrongDigest, "files")
+			} else if x.Kind != Withdraw { // nobody could tell what it was then
+				return nil, reject(ReplayUnavailable, "files")
+			}
+			p.lost = true // the run that it ended is known all the same
+		}
 	}
 	if x.Kind != Changes && string(x.Response) != "null" || d.Replayer != nil && x.Kind == Changes {
 		if d.Replayer == nil {
@@ -227,22 +246,18 @@ func (d *db) target(p *proof) error {
 		return reject(Invalid, "target.path")
 	}
 	if e != nil {
-		return reject(EvidenceMissing, "target")
-	}
-	if x.Kind == View {
-		var match []byte
-		for line := range bytes.SplitSeq(p.data, []byte("\n")) {
-			if estmodel.SHA(line) == t.SHA256 {
-				match = line
-				break
+		if x.Kind == DecisionKind || x.Kind == Withdraw {
+			// What is left of a decision shows that there was one.
+			if _, e = d.decisions(); e != nil {
+				return e
 			}
 		}
-		p.data = match
+		return reject(EvidenceMissing, "target")
 	}
-	if estmodel.SHA(p.data) != t.SHA256 {
+	if x.Kind != View && estmodel.SHA(p.data) != t.SHA256 {
 		return reject(WrongDigest, "target")
 	}
-	if x.Kind != Preview && x.Kind != View && t.Version != 1 {
+	if x.Kind != Preview && t.Version != 1 {
 		return reject(WrongVersion, "target.version")
 	}
 	switch x.Kind {
@@ -326,7 +341,7 @@ func (d *db) run(p *proof, id string) error {
 		return reject(ReplayMismatch, "run")
 	}
 	p.at = v.EndedAt
-	p.run = id
+	p.run = record.Ref{Kind: "run", ID: id, SHA256: p.binding.Target.SHA256}
 	if x := v.Derivation; x != nil {
 		p.proposal = x.Proposal
 		p.preview = x.Preview.SHA256
@@ -424,7 +439,7 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 		if err != nil || json.Unmarshal(b, &receipt) != nil || !reflect.DeepEqual(&receipt, j.Receipt) || receipt.Outcome != "succeeded" || receipt.JobID != j.ID {
 			return "", reject(ReplayMismatch, "receipt")
 		}
-		if kind == "run" && j.CheckRunReceipt(j.RequestID, p.run, sha, &receipt) != nil || kind == "preview" && (!receipt.Complete || receipt.Version != p.version || receipt.PreviewSHA256 != sha) {
+		if kind == "run" && j.CheckRunReceipt(j.RequestID, p.run.ID, sha, &receipt) != nil || kind == "preview" && (!receipt.Complete || receipt.Version != p.version || receipt.PreviewSHA256 != sha) {
 			return "", reject(ReplayMismatch, "receipt")
 		}
 		at = ev.At
@@ -436,34 +451,47 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 	return at, nil
 }
 
-func (d *db) view(p *proof) error {
-	t := p.binding.Target
-	var ev struct {
-		Seq             int
-		Type, At, Actor string
-		RequestID       string `json:"request_id"`
-		Pos             struct {
-			Place struct {
-				Branch, Run, Map string
-				SHA              string `json:"run_sha256"`
-				Object           objectRef
-				Context          json.RawMessage
-			}
-			Viewport, Filters, Breakpoint, Discussion json.RawMessage
-			Version                                   *int
-		}
+// shows reports whether what a view names lies in the run around it, and on the
+// branch of that run. A selection lies in a file of its own.
+func (d *db) shows(p *proof, at session.Place) bool {
+	if at.Object.Kind == "run" && at.Object.Version != at.RunSHA256 {
+		return false
 	}
-	if t.Path != "workspace/sessions/"+d.Study.Key()+"/activity.jsonl" {
+	run := lineage.Open(filepath.Join(d.Runs, at.Run))
+	var picked []string
+	if at.Object.Kind == "selection" {
+		records, sha, e := branch.Selected(d.root, run, at.Object.ID)
+		if e != nil {
+			return false
+		}
+		picked = records
+		p.files = []Target{{"workspace/selections/" + at.Object.ID + "/selection.json", sha, 1}}
+	}
+	_, e := run.Locate(at.Context, at.Map, picked)
+	return e == nil
+}
+
+// view finds the event of a line in the log of the researcher. The session itself
+// says which lines count.
+func (d *db) view(p *proof) error {
+	of, t := refs.Study(d.Study), p.binding.Target
+	if t.Path != "workspace/sessions/"+of.Dir()+"/activity.jsonl" {
 		return reject(WrongStudy, "view")
 	}
-	if json.Unmarshal(p.data, &ev) != nil {
+	events, lines, e := (&session.Store{Workspace: d.Workspace, Study: of}).Committed(false)
+	if e != nil {
+		return reject(ReplayUnavailable, "view")
+	}
+	i := slices.IndexFunc(lines, func(line []byte) bool { return estmodel.SHA(line) == t.SHA256 })
+	if i < 0 {
+		return reject(WrongDigest, "target")
+	}
+	p.data = lines[i]
+	ev := events[i]
+	if ev.Type != "view" {
 		return reject(Invalid, "view")
 	}
-	pos := ev.Pos
-	place := pos.Place
-	if ev.Type != "view" || ev.Seq < 1 || ev.Actor != "researcher" || !storage.ID(ev.RequestID) || pos.Version == nil || *pos.Version != 0 || string(pos.Breakpoint) != "null" || string(pos.Discussion) != "null" || len(pos.Viewport) == 0 || len(pos.Filters) == 0 || place.Branch == "" || place.Map == "" || len(place.Context) == 0 || place.Object.ID == "" || place.Object.Kind == "" {
-		return reject(Invalid, "view")
-	}
+	place := ev.Pos.Place
 	if e := d.studyRun(place.Run); e != nil {
 		return e
 	}
@@ -472,13 +500,13 @@ func (d *db) view(p *proof) error {
 		return reject(EvidenceMissing, "view.run")
 	}
 	defer v.Close()
-	if v.RunSHA256() != place.SHA {
+	if v.RunSHA256() != place.RunSHA256 {
 		return reject(WrongDigest, "view.run")
 	}
-	if place.Object.Version != t.Version {
-		return reject(WrongVersion, "view")
+	if !d.shows(p, place) {
+		return reject(ReplayMismatch, "view.place")
 	}
 	p.at = ev.At
-	p.object = place.Object
+	p.run = record.Ref{Kind: "run", ID: place.Run, SHA256: place.RunSHA256}
 	return nil
 }

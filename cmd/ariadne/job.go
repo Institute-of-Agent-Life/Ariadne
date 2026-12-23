@@ -16,8 +16,14 @@ import (
 )
 
 func jobCommand(args []string, out, stderr io.Writer) int {
-	fail := func(e error) int { fmt.Fprintln(stderr, e); return 2 }
 	op := args[0]
+	fail := func(e error) int {
+		fmt.Fprintln(stderr, e)
+		if op == "supervise" { // whoever started it has no other way to know
+			fmt.Fprintln(out, jobs.Failed+strings.ReplaceAll(e.Error(), "\n", "; "))
+		}
+		return 2
+	}
 	args = args[1:]
 	if op == "supervise-hold" {
 		if e := jobs.Hold(); e != nil {

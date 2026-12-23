@@ -301,7 +301,7 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 	name := "search-" + hashed([]byte(t.RequestID))[:32]
 	b = jobs.Binding{RequestID: t.RequestID, Kind: jobs.LibrarySearch, TaskID: name, Parent: t.Parent, StepKey: name, OriginStep: name,
 		Executor: policy.Local(), PolicyVersion: p.Version, Args: args, ArgumentsSHA256: hashed(args)}
-	task = jobs.Task{ID: name, Study: t.Study.ID, Goal: "检索文献", Channel: "local", By: "researcher"}
+	task = jobs.Task{ID: name, Study: t.Study.ID, Synthetic: jobs.KindOf(t.Study.Synthetic), Goal: "检索文献", Channel: "local", By: "researcher"}
 	if t.Parent != "" {
 		parent, e := l.s.Get(t.Parent)
 		if e != nil {

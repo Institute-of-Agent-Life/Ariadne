@@ -22,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -59,9 +60,9 @@ var archived = sync.OnceValues(func() (map[string]string, error) {
 		return nil, e
 	}
 	archiveDir, ids["dir"] = dir, dir
-	ids["base"], e = archive(dir, "base", "")
+	ids["base"], e = archive(dir, "base", "", true)
 	if e == nil {
-		ids["user"], e = archive(dir, "user", "")
+		ids["user"], e = archive(dir, "user", "", true)
 	}
 	return ids, e
 })
@@ -74,9 +75,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// archive runs one manifest of the synthetic study. gate holds the previews of
-// it back until a file named go appears in it.
-func archive(runs, name, gate string) (string, error) {
+// archive runs one manifest of the synthetic study, or of the real one with the
+// same id. gate holds the previews of it back until a file named go appears in
+// it.
+func archive(runs, name, gate string, synthetic bool) (string, error) {
 	src, e := os.MkdirTemp("", "decision-source-")
 	if e != nil {
 		return "", e
@@ -104,6 +106,11 @@ func archive(runs, name, gate string) (string, error) {
 	if e = json.Unmarshal(raw, &m); e != nil {
 		return "", e
 	}
+	if !synthetic {
+		raw, _ = os.ReadFile(src + "/" + name + ".lineage.json")
+		files[name+".lineage.json"] = bytes.Replace(raw, []byte(`"synthetic": true`), []byte(`"synthetic": false`), 1)
+		m["synthetic"] = false
+	}
 	for _, v := range m["files"].([]any) {
 		x := v.(map[string]any)
 		if data := files[x["path"].(string)]; data != nil {
@@ -113,6 +120,14 @@ func archive(runs, name, gate string) (string, error) {
 	}
 	if e = errors.Join(e, os.WriteFile(file, encode(m), 0600)); e != nil {
 		return "", e
+	}
+	if !synthetic { // nobody confirmed this one yet
+		if m["confirmation"].(map[string]any)["digest"], e = baseline.Digest(file); e != nil {
+			return "", e
+		}
+		if e = os.WriteFile(file, encode(m), 0600); e != nil {
+			return "", e
+		}
 	}
 	line, code, e := baseline.Run(file, runs)
 	if e != nil || code != 0 {
@@ -165,7 +180,7 @@ func (f *fixture) selection(t *testing.T, run string, keys ...string) string {
 		return id // it is pinned by its digest
 	}
 	must(t, os.MkdirAll(filepath.Dir(file), 0700))
-	must(t, os.WriteFile(file, encode(map[string]any{"schema": "ariadne.selection/v1", "id": id, "context": lineage.Context{Study: r.Declaration.Study.ID, Branch: r.Declaration.Branch.ID, Run: run, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": items, "synthetic": true, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()}), 0600))
+	must(t, os.WriteFile(file, encode(map[string]any{"schema": "ariadne.selection/v1", "id": id, "context": lineage.Context{Study: r.Declaration.Study.ID, Branch: r.Declaration.Branch.ID, Run: run, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": items, "synthetic": r.Declaration.Synthetic, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()}), 0600))
 	return id
 }
 
@@ -250,13 +265,13 @@ func (f *fixture) decide(t *testing.T, r Request) *record.Decision {
 
 func (f *fixture) save(t *testing.T, branch, node, text string, base int) *notes.Version {
 	t.Helper()
-	v, e := notes.Save(f.work, notes.Write{Key: notes.Key{Study: "t01", Branch: branch, Node: node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: f.id("note")}})
+	v, e := notes.Save(f.work, notes.Write{Key: notes.Key{Study: refs.Study(study), Branch: branch, Node: node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: f.id("note")}})
 	must(t, e)
 	return v
 }
 func (f *fixture) note(t *testing.T, branch, node string, version int) string {
 	t.Helper()
-	v, e := notes.Read(f.work, notes.Key{Study: "t01", Branch: branch, Node: node}, version)
+	v, e := notes.Read(f.work, notes.Key{Study: refs.Study(study), Branch: branch, Node: node}, version)
 	must(t, e)
 	return v.Text
 }
@@ -351,7 +366,7 @@ func (f *fixture) view(t *testing.T, run string) {
 	must(t, e)
 	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
 	at.Context = lineage.Context{Study: "t01", Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
-	s := session.Store{Workspace: f.work, Study: "t01"}
+	s := session.Store{Workspace: f.work, Study: refs.Study(study)}
 	_, e = s.Append(session.Event{Actor: "researcher", Type: "view", RequestID: f.id("view"), Pos: &session.Position{Place: at, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}})
 	must(t, e)
 }

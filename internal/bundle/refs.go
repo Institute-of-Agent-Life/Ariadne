@@ -11,6 +11,8 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
@@ -64,8 +66,13 @@ var kinds = map[string]string{
 	"comparison": "table", "sequence": "table", "audit": "table",
 }
 
-// decides are the fields of a decision that hold references of any kind.
-var decides = map[string]bool{"inputs": true, "evidence": true, "outputs": true, "target": true, "from_point": true}
+// placed are the kinds of a reference that names a file, which tells its study.
+var placed = map[string]bool{"note": true, "mainline": true}
+
+// uncited are the fields in which a decision and its intent hold kinds of other
+// things: the parts of runs that the researcher had opened, which belong to the
+// run beside them, and copies of the records that were written.
+var uncited = map[string]bool{"seen": true, "files": true, "index": true}
 
 func (c *catalog) of(s Study) owner {
 	if s.ID == "" {
@@ -103,16 +110,13 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 		}
 	}
-	var walk func(v any, decided, request bool)
-	walk = func(v any, decided, request bool) {
+	// cited is set where every kind is that of a reference.
+	var walk func(v any, request, cited bool)
+	walk = func(v any, request, cited bool) {
 		switch x := v.(type) {
-		case string:
-			if decided && x != "" {
-				n.refs = append(n.refs, ref{"", x})
-			}
 		case []any:
 			for _, item := range x {
-				walk(item, decided, request)
+				walk(item, request, cited)
 			}
 		case object:
 			id := text(x["id"])
@@ -128,12 +132,16 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 					n.owner |= c.of(Study{study, synthetic})
 				}
 			}
-			if kind := text(x["kind"]); id != "" && kind != "" {
-				if to, known := kinds[kind]; known {
-					add(to, id)
-				} else if decided {
-					add(kind, id)
-				}
+			kind := text(x["kind"])
+			if to := kinds[kind]; to != "" {
+				add(to, id)
+			} else if cited && kind != "" && x["schema"] == nil && !placed[kind] {
+				// The study of a record that nothing here can follow is not known.
+				n.owner |= unknown
+			}
+			if file := text(x["file"]); file != "" {
+				// Notes and mainlines have no identifier. Their file names them.
+				n.owner |= c.place(classify("workspace/"+file, nil))
 			}
 			for k, item := range x {
 				if class == Task && k == "response" {
@@ -152,8 +160,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 						add(kind, item)
 					}
 				}
-				_, plain := item.(string)
-				walk(item, class == DecisionFile && (decides[k] || decided && !plain), class == Comparison && k == "request")
+				walk(item, class == Comparison && k == "request", cited && !uncited[k])
 			}
 		}
 	}
@@ -161,7 +168,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 	if json.Unmarshal(data, &v) != nil {
 		return n, false
 	}
-	walk(v, false, false)
+	walk(v, false, class == DecisionFile)
 	return n, true
 }
 
@@ -211,6 +218,9 @@ func (f source) record() (ref, bool) {
 	switch f.via {
 	case "saved", "saving":
 		return ref{"table", f.id}, true
+	case "intent":
+		// It holds all that the decision wrote, so neither goes without the other.
+		return ref{"decision", decisions.ID(f.id)}, true
 	case "run", "selection", "judgment", "proposal", "auth", "request", "sweep", "adoption", "job", "task", "table", "decision":
 		return ref{f.via, f.id}, true
 	}
@@ -367,49 +377,30 @@ func (c *catalog) node(r ref) *node {
 	return n
 }
 
-// find resolves a bare identifier in a decision to every record with that name.
-// A step may bear any name. It leads further only when it names a job.
-func (c *catalog) find(r ref) []ref {
-	if r.kind == "step" {
-		if c.nodes[ref{"job", r.id}] == nil {
-			return nil
-		}
-		return []ref{{"job", r.id}}
-	}
-	if r.kind != "" {
-		return []ref{r}
-	}
-	var out []ref
-	for _, kind := range []string{"run", "selection", "judgment", "proposal", "sweep", "adoption", "auth", "job", "task", "table", "decision"} {
-		if c.nodes[ref{kind, r.id}] != nil {
-			out = append(out, ref{kind, r.id})
-		}
-	}
-	if out == nil {
-		return []ref{r}
-	}
-	return out
-}
-
 // owner combines the studies of everything that n reaches. A record that is
 // missing, or that names neither a study nor another record, stays unknown.
 func (c *catalog) owner(n node) owner {
 	o := n.owner
 	seen := map[ref]bool{}
 	for todo := n.refs; len(todo) > 0; todo = todo[1:] {
-		for _, r := range c.find(todo[0]) {
-			if seen[r] {
+		r := todo[0]
+		if r.kind == "step" {
+			// It may bear any name, and leads further only when it names a job.
+			if r.kind = "job"; c.nodes[r] == nil {
 				continue
 			}
-			seen[r] = true
-			next := c.nodes[r]
-			if next == nil || next.owner == 0 && len(next.refs) == 0 {
-				o |= unknown
-				continue
-			}
-			o |= next.owner
-			todo = append(todo, next.refs...)
 		}
+		if seen[r] {
+			continue
+		}
+		seen[r] = true
+		next := c.nodes[r]
+		if next == nil || next.owner == 0 && len(next.refs) == 0 {
+			o |= unknown
+			continue
+		}
+		o |= next.owner
+		todo = append(todo, next.refs...)
 	}
 	if o == 0 {
 		return unknown
@@ -417,19 +408,25 @@ func (c *catalog) owner(n node) owner {
 	return o
 }
 
-// key resolves a directory named after a study. Runs give its exact meaning.
-// Without one, the prefix that Key writes is enough.
-func (c *catalog) key(name string) owner {
-	if o := c.keys[name]; o != 0 {
-		return o
+// place resolves a file that lies in the directory of its study. The trials
+// name theirs with Key.
+func (c *catalog) place(f source) owner {
+	switch f.via {
+	case "key":
+		if id, ok := strings.CutPrefix(f.id, "synthetic-"); ok {
+			return c.of(Study{id, true})
+		}
+		if id, ok := strings.CutPrefix(f.id, "real-"); ok {
+			return c.of(Study{id, false})
+		}
+		return unknown
+	case "pending", "folder":
+		if s, ok := decisions.StudyOf(f.id); ok {
+			return c.of(Study(s))
+		}
+		return unknown
 	}
-	if id, ok := strings.CutPrefix(name, "synthetic-"); ok {
-		return c.of(Study{id, true})
-	}
-	if id, ok := strings.CutPrefix(name, "real-"); ok {
-		return c.of(Study{id, false})
-	}
-	return unknown
+	return 0
 }
 
 func (c *catalog) resolve(p string, f source) owner {
@@ -439,17 +436,47 @@ func (c *catalog) resolve(p string, f source) owner {
 		return local
 	case "":
 		return unknown
-	case "pending", "key":
+	case "pending", "key", "folder":
 		if f.class == Unknown {
 			return unknown
 		}
-		n.owner |= c.key(f.id)
+		n.owner |= c.place(f)
 	default:
 		if r, ok := f.record(); ok {
 			n.refs = append(n.refs, r)
 		}
 	}
 	return c.owner(n)
+}
+
+// orphan reads the index of a request for a decision. If the decision itself is
+// lost, the versions of the mainline that it wrote still say whose it was and what
+// it rested on, provided that they are all there and name the request. Nothing else
+// that it can have written does, and then it stays unresolved.
+func (c *catalog) orphan(f source) {
+	var x struct {
+		Request  string `json:"request_id"`
+		ID       string
+		Complete bool
+		Planned  []string
+	}
+	if json.Unmarshal(f.data, &x) != nil || !x.Complete || x.ID != decisions.ID(x.Request) {
+		return
+	}
+	var told node
+	for _, name := range x.Planned {
+		v := c.files["workspace/"+name]
+		var m decision.Mainline
+		if json.Unmarshal(v.data, &m); v.class != Mainline || m.DecisionRequestID != x.Request {
+			return
+		}
+		said := c.own(name, v)
+		told.owner |= said.owner | c.place(v)
+		told.refs = append(told.refs, said.refs...)
+	}
+	n := c.node(ref{"decision", x.ID})
+	n.owner |= told.owner
+	n.refs = append(n.refs, told.refs...)
 }
 
 // link reads every record once. Afterwards ownership only follows the graph.
@@ -485,6 +512,11 @@ func (c *catalog) link() error {
 		if j.TaskID != "" {
 			task := c.node(ref{"task", j.TaskID})
 			task.refs = append(task.refs, r)
+		}
+	}
+	for _, f := range c.files {
+		if f.via == "http" && f.id == "decision" {
+			c.orphan(f)
 		}
 	}
 	for p, f := range c.files {

@@ -21,7 +21,7 @@ func readFile(t *testing.T, file string) []byte {
 // F3 揭露缺陷。兩個程序使用同一請求號，重送被拒內容兩次只保存一份。
 func checkNoteConflict(t *testing.T, dir string, w Write, winner *Version) {
 	t.Helper()
-	d := filepath.Join(dir, "notes/t01/base/x/conflicts")
+	d := filepath.Join(dir, "notes/t01@synthetic/base/x/conflicts")
 	first, err := os.ReadFile(filepath.Join(d, "1.json"))
 	if err != nil {
 		t.Error("missing copy on first rejection")
@@ -59,7 +59,7 @@ func TestNotePreflight(t *testing.T) {
 			if _, err := Save(root, req("saved")); err != nil {
 				t.Fatal(err)
 			}
-			d := filepath.Join(root, "notes/t01/base/x")
+			d := filepath.Join(root, "notes/t01@synthetic/base/x")
 			temp := filepath.Join(d, ".tmp-v2.json")
 			check := func(err error) {
 				t.Helper()
@@ -129,7 +129,7 @@ func TestNoteConflictIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := filepath.Join(dir, "notes/t01/base/x")
+	d := filepath.Join(dir, "notes/t01@synthetic/base/x")
 	file := filepath.Join(d, "v1.json")
 	saved := readFile(t, file)
 	first := filepath.Join(d, "conflicts/1.json")

@@ -234,11 +234,11 @@ func TestOverview(t *testing.T) {
 	broken := bench(t, "one")
 	broken.run = list[0].ID
 	broken.view("v", "a", Moment{})
-	log := filepath.Join(broken.store.Workspace, "sessions/one/activity.jsonl")
+	log := filepath.Join(broken.store.Workspace, "sessions/one@synthetic/activity.jsonl")
 	whole, err := os.ReadFile(log)
 	must(t, err)
 	must(t, os.WriteFile(log, append(whole, `{"seq":2,`...), 0600))
-	must(t, os.WriteFile(filepath.Join(filepath.Dir(log), "pending.json"), []byte(`[{"path":"sessions/one/breakpoints/b/v1.json","event":{"seq":2}}]`), 0600))
+	must(t, os.WriteFile(filepath.Join(filepath.Dir(log), "pending.json"), []byte(`[{"path":"sessions/one@synthetic/breakpoints/b/v1.json","event":{"seq":2}}]`), 0600))
 	sealed(t, broken.store.Workspace, func() {
 		if got := overview(broken); len(got.Studies) != 1 || got.Studies[0].Place.Run != list[0].ID {
 			t.Fatalf("interrupted session: %+v", got)

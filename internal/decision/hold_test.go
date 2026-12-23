@@ -52,7 +52,7 @@ func TestHoldWork(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	gate := t.TempDir()
-	base, e := archive(f.runs, "base", gate)
+	base, e := archive(f.runs, "base", gate, true)
 	must(t, e)
 	for _, c := range []struct {
 		name, stage, exec, outcome, after string
@@ -198,7 +198,9 @@ func TestHoldCalls(t *testing.T) {
 	f.channel(t)
 	s := calls(f.Dispatcher)
 	for _, id := range []string{"held", "free"} {
-		must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: id, Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
+		}))
 	}
 	p := f.propose(t, f.base, "group", restore)
 	lost := f.start(t, order{Op: "call", Task: "held", Run: branch.Request{RequestID: "lost"}})
@@ -267,7 +269,9 @@ func TestInterruptedHold(t *testing.T) {
 	p := f.propose(t, f.base, "group", restore)
 	for _, stage := range []string{"decision-intent", "decision-recorded", "stop_requested", "decision-indexed"} {
 		task := f.id("task")
-		must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: task, Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: task, Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
+		}))
 		call := f.start(t, order{Op: "call", Task: task, Run: branch.Request{RequestID: task + "-call"}})
 		call.ready(t)
 		r := f.deferral(p)
@@ -337,7 +341,7 @@ func TestChangedHold(t *testing.T) {
 		f.open(t)
 		s := calls(f.Dispatcher)
 		must(t, s.Locked(func() error {
-			return s.Task(jobs.Task{ID: "task", Study: "t01", Branch: "base", Channel: "synthetic"})
+			return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
 		}))
 		r := f.deferral(p)
 		r.Hold.Impact = record.Impact{Scope: "task", ID: "task"}
@@ -382,6 +386,35 @@ func TestChangedHold(t *testing.T) {
 	}
 }
 
+// A deferral on a branch stops the work of its own study. The real study and the
+// synthetic one of the same id both have a branch of that name.
+func TestHeldTwinBranch(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	real := record.Study{ID: study.ID}
+	run, e := archive(f.runs, "base", "", false)
+	must(t, e)
+	proposals := map[record.Study]*branch.Proposal{study: f.propose(t, f.base, "group", restore), real: f.propose(t, run, "group", restore)}
+	for _, held := range []record.Study{study, real} {
+		asked := map[record.Study]branch.Request{}
+		for s, p := range proposals {
+			asked[s] = f.authorize(t, p)
+		}
+		r := f.deferral(proposals[held])
+		r.Study, r.Hold.Impact = held, record.Impact{Scope: "branch", ID: "base"}
+		x := f.decide(t, r)
+		for s, q := range asked {
+			_, e := f.Run(q)
+			if s == held && (!errors.Is(e, jobs.ErrHeld) || !strings.Contains(e.Error(), x.ID)) || s != held && e != nil {
+				t.Errorf("%v deferred, %v: %v", held, s, e)
+			}
+		}
+		back := f.withdrawal(x.ID)
+		back.Study = held
+		f.decide(t, back)
+	}
+}
+
 // An authorization from before the deferral does not let anything start, and is
 // not used up. The same claim brings the reason back.
 func TestHeldProposal(t *testing.T) {
@@ -389,7 +422,20 @@ func TestHeldProposal(t *testing.T) {
 	f := setup(t)
 	p := f.propose(t, f.base, "group", restore)
 	run := f.authorize(t, p)
+	s := f.Jobs()
+	must(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: "twin", Study: "t01", Synthetic: jobs.Real, Branch: "base", Channel: "synthetic"})
+	}))
+	// A task from before the kind of a study was recorded cannot be told apart.
+	must(t, f.Workspace().MkdirAll("tasks/earlier", 0700))
+	must(t, f.Workspace().WriteFile("tasks/earlier/task.json", []byte(`{"task_id":"earlier","study":"t01","branch":"base"}`), 0600))
+	earlier := f.deferral(p)
+	earlier.Hold.Impact = record.Impact{Scope: "task", ID: "earlier"}
+	if _, e := Examine(f.Dispatcher, earlier); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "任务 earlier ") || !strings.Contains(e.Error(), "synthetic") {
+		t.Error(e)
+	}
 	for name, change := range map[string]func(*Request){
+		"twin":      func(r *Request) { r.Hold.Impact = record.Impact{Scope: "task", ID: "twin"} },
 		"scope":     func(r *Request) { r.Hold.Impact = record.Impact{Scope: "proposal", ID: "another"} },
 		"branch":    func(r *Request) { r.Hold.Impact = record.Impact{Scope: "branch", ID: "another"} },
 		"task":      func(r *Request) { r.Hold.Impact = record.Impact{Scope: "task", ID: "another"} },
@@ -406,7 +452,7 @@ func TestHeldProposal(t *testing.T) {
 	f.save(t, "base", "idea", "当时的依据", 0)
 	r := f.deferral(p)
 	r.Reason = "暂缓的合成理由"
-	r.Evidence = []record.Ref{{Kind: "note", File: "notes/t01/base/idea/v1.json", Version: 1}, {Kind: "run", ID: f.user}}
+	r.Evidence = []record.Ref{{Kind: "note", File: "notes/t01@synthetic/base/idea/v1.json", Version: 1}, {Kind: "run", ID: f.user}}
 	x := f.decide(t, r)
 	if _, e := f.Run(run); !errors.Is(e, jobs.ErrHeld) || !errors.Is(e, branch.ErrConflict) || !strings.Contains(e.Error(), x.ID) {
 		t.Fatal(e)
@@ -465,7 +511,9 @@ func TestHoldBeforeDelivery(t *testing.T) {
 			held, free := f.id("held"), f.id("free")
 			var out []*process
 			for _, task := range []string{held, free} {
-				must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: task, Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+				must(t, s.Locked(func() error {
+					return s.Task(jobs.Task{ID: task, Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
+				}))
 				out = append(out, f.start(t, order{Op: "call", Stage: "external-delivery", Task: task, Run: branch.Request{RequestID: task + "-call"}}))
 				out[len(out)-1].ready(t)
 			}
@@ -525,7 +573,9 @@ func TestHoldAgent(t *testing.T) {
 	f := setup(t)
 	a := f.agent(t)
 	s := calls(f.Dispatcher)
-	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "work", Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+	must(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: "work", Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
+	}))
 	p, q := f.propose(t, f.base, "batch", global), f.propose(t, f.base, "batch", branch.Change{Lever: "dedupe", Old: "text", New: "user"})
 	approved := f.authorize(t, p)
 	f.call(t, a, "work", "asked", "request_run", p.ID)
@@ -638,7 +688,9 @@ func TestHeldThenReopened(t *testing.T) {
 	f := setup(t)
 	a := f.agent(t)
 	s := calls(f.Dispatcher)
-	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "work", Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+	must(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: "work", Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
+	}))
 	p := f.propose(t, f.base, "batch", global)
 	look := f.call(t, a, "work", "look", "preview", p.ID)
 	a.Step = &branch.Step{TaskID: "work", Parent: look.ID, StepKey: "seen", OriginStep: look.OriginStep}
@@ -680,7 +732,9 @@ func TestHeldTwice(t *testing.T) {
 	f := setup(t)
 	a := f.agent(t)
 	s := calls(f.Dispatcher)
-	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "work", Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+	must(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: "work", Study: "t01", Synthetic: jobs.Synthetic, Branch: "base", Channel: "synthetic"})
+	}))
 	p := f.propose(t, f.base, "batch", global)
 	f.call(t, a, "work", "asked", "request_run", p.ID)
 	begin := func(id string) *process {

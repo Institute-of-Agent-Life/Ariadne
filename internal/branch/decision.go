@@ -142,7 +142,7 @@ func (d *Dispatcher) PlanAdoption(identity, request, proposal, run, by string) (
 	if e != nil {
 		return nil, nil, e
 	}
-	if x.Seen, e = decisions.See(d.work, a.Study); e != nil {
+	if x.Seen, e = decisions.See(d.work, decisions.Study{ID: a.Study, Synthetic: a.Synthetic}); e != nil {
 		return nil, nil, e
 	}
 	in := decisions.NewIntent(x)

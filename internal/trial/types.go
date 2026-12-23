@@ -236,6 +236,7 @@ type Evidence struct {
 	Kind           Kind            `json:"kind"`
 	Target         *Target         `json:"target"`
 	TimeSource     *TimeSource     `json:"time_source"`
+	Files          []Target        `json:"files,omitempty"` // what else a view or a withdrawal rests on
 	Request        json.RawMessage `json:"request"`
 	Response       json.RawMessage `json:"response"`
 	ResponseSHA256 string          `json:"response_sha256"`

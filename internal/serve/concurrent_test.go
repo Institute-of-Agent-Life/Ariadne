@@ -231,7 +231,7 @@ func TestCLIAndServe(t *testing.T) {
 	if len(summary.Rows) != 2 || summary.Status != "complete" {
 		t.Fatal(summary.Status)
 	}
-	if log := contents(t, filepath.Join(f.work, "sessions", "t01", "activity.jsonl")); !bytes.Contains(log, []byte(`"surface":"command"`)) {
+	if log := contents(t, filepath.Join(f.work, "sessions", "t01@synthetic", "activity.jsonl")); !bytes.Contains(log, []byte(`"surface":"command"`)) {
 		t.Fatal("the summary was printed and not written down")
 	}
 	s := f.start(t)

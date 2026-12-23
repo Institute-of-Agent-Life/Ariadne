@@ -582,16 +582,16 @@ func TestSuggestionQuotesResult(t *testing.T) {
 	plain := submit("s-1", "助手摘出的主张")
 	w.get("suggestions" + ofV86)
 	w.ask("POST", "suggestions/"+plain+"/preview", choice, 200, "")
-	if got := w.surfaces("v86"); len(got) != 0 {
+	if got := w.surfaces(v86); len(got) != 0 {
 		t.Fatal("nothing was quoted:", got)
 	}
 	quoting := submit("s-2", "本研究的系数约为 "+rounded(figures{estimate: c.Estimate}))
 	w.ask("POST", "suggestions/"+quoting+"/preview", choice, 200, "")
-	if got := w.surfaces("v86"); !slices.Equal(got, []string{"task"}) {
+	if got := w.surfaces(v86); !slices.Equal(got, []string{"task"}) {
 		t.Fatal(got)
 	}
-	must(t, os.RemoveAll(filepath.Join(w.work, "sessions", "v86")))
-	must(t, os.MkdirAll(filepath.Join(w.work, "sessions", "v86", "activity.jsonl"), 0700))
+	must(t, os.RemoveAll(filepath.Join(w.work, "sessions", v86.Dir())))
+	must(t, os.MkdirAll(filepath.Join(w.work, "sessions", v86.Dir(), "activity.jsonl"), 0700))
 	w.a.desk.bench.Shown = OpenShownLog(runs, w.work)
 	w.ask("GET", "suggestions"+ofV86, nil, 503, "unrecorded")
 	w.ask("POST", "suggestions/"+quoting+"/preview", choice, 503, "unrecorded")
@@ -615,7 +615,7 @@ func TestAnswersQuoteResult(t *testing.T) {
 	must(t, e)
 	choice := object{"study": v86, "selection": object{"claims": []int{0}}}
 	shown := w.ask("POST", "suggestions/"+o.Ref.ID+"/preview", choice, 200, "")
-	log := filepath.Join(w.work, "sessions", "v86")
+	log := filepath.Join(w.work, "sessions", v86.Dir())
 	// again begins the log anew, or puts something there that nobody can write to.
 	again := func(writable bool) {
 		must(t, os.RemoveAll(log))
@@ -644,7 +644,7 @@ func TestAnswersQuoteResult(t *testing.T) {
 		again(true)
 		if code, text := answer(path, body); code != status || !strings.Contains(text, said) {
 			t.Errorf("%s: %d %.400s", name, code, text)
-		} else if at := w.surfaces("v86"); !slices.Equal(at, []string{"task"}) {
+		} else if at := w.surfaces(v86); !slices.Equal(at, []string{"task"}) {
 			t.Errorf("%s is not written down: %v", name, at)
 		}
 	}
@@ -694,8 +694,8 @@ func TestAnswersQuoteResult(t *testing.T) {
 		t.Errorf("%d %.400s", code, text)
 	}
 	again(true)
-	if code, text := answer("events", nil); code != 200 || !strings.Contains(text, said) || !slices.Equal(w.surfaces("v86"), []string{"task"}) {
-		t.Errorf("%d %.400s %v", code, text, w.surfaces("v86"))
+	if code, text := answer("events", nil); code != 200 || !strings.Contains(text, said) || !slices.Equal(w.surfaces(v86), []string{"task"}) {
+		t.Errorf("%d %.400s %v", code, text, w.surfaces(v86))
 	}
 }
 
