@@ -50,7 +50,7 @@ func window(t *testing.T, s Store, id string, start, finish string, task Task) E
 	return End{GoalSetAt: start, AdoptedAt: finish, ConfirmedBy: "observer", EndedAt: finish}
 }
 
-func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+func stamp(t time.Time) string { return t.Format(time.RFC3339Nano) }
 
 type badReplay struct{}
 

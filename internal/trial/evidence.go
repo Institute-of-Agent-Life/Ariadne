@@ -15,23 +15,27 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
+	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
 type proof struct {
-	binding                Evidence
-	data                   []byte
-	source                 *TimeSource
-	at, exit, until        string
-	proposal, preview, run string
-	version                int // of the preview
-	base, record           string
-	kept                   bool
-	decision               p05
-	object                 objectRef
+	binding           Evidence
+	data              []byte
+	source            *TimeSource
+	at, exit, until   string
+	proposal, preview string
+	version           int // of the preview
+	base, record      string
+	kept              bool
+	run               record.Ref // executed, viewed, or given up by a withdrawal
+	back              record.Ref // the run that a withdrawal points to
+	decision          *record.Decision
 }
 
 // changed reports that the bytes which dated this record when it was bound are
@@ -227,6 +231,12 @@ func (d *db) target(p *proof) error {
 		return reject(Invalid, "target.path")
 	}
 	if e != nil {
+		if x.Kind == DecisionKind || x.Kind == Withdraw {
+			// What is left of a decision shows that there was one.
+			if _, e = d.decisions(); e != nil {
+				return e
+			}
+		}
 		return reject(EvidenceMissing, "target")
 	}
 	if x.Kind == View {
@@ -242,7 +252,7 @@ func (d *db) target(p *proof) error {
 	if estmodel.SHA(p.data) != t.SHA256 {
 		return reject(WrongDigest, "target")
 	}
-	if x.Kind != Preview && x.Kind != View && t.Version != 1 {
+	if x.Kind != Preview && t.Version != 1 {
 		return reject(WrongVersion, "target.version")
 	}
 	switch x.Kind {
@@ -326,7 +336,7 @@ func (d *db) run(p *proof, id string) error {
 		return reject(ReplayMismatch, "run")
 	}
 	p.at = v.EndedAt
-	p.run = id
+	p.run = record.Ref{Kind: "run", ID: id, SHA256: p.binding.Target.SHA256}
 	if x := v.Derivation; x != nil {
 		p.proposal = x.Proposal
 		p.preview = x.Preview.SHA256
@@ -424,7 +434,7 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 		if err != nil || json.Unmarshal(b, &receipt) != nil || !reflect.DeepEqual(&receipt, j.Receipt) || receipt.Outcome != "succeeded" || receipt.JobID != j.ID {
 			return "", reject(ReplayMismatch, "receipt")
 		}
-		if kind == "run" && j.CheckRunReceipt(j.RequestID, p.run, sha, &receipt) != nil || kind == "preview" && (!receipt.Complete || receipt.Version != p.version || receipt.PreviewSHA256 != sha) {
+		if kind == "run" && j.CheckRunReceipt(j.RequestID, p.run.ID, sha, &receipt) != nil || kind == "preview" && (!receipt.Complete || receipt.Version != p.version || receipt.PreviewSHA256 != sha) {
 			return "", reject(ReplayMismatch, "receipt")
 		}
 		at = ev.At
@@ -437,33 +447,14 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 }
 
 func (d *db) view(p *proof) error {
-	t := p.binding.Target
-	var ev struct {
-		Seq             int
-		Type, At, Actor string
-		RequestID       string `json:"request_id"`
-		Pos             struct {
-			Place struct {
-				Branch, Run, Map string
-				SHA              string `json:"run_sha256"`
-				Object           objectRef
-				Context          json.RawMessage
-			}
-			Viewport, Filters, Breakpoint, Discussion json.RawMessage
-			Version                                   *int
-		}
-	}
-	if t.Path != "workspace/sessions/"+d.Study.Key()+"/activity.jsonl" {
+	if p.binding.Target.Path != "workspace/sessions/"+d.Study.ID+"/activity.jsonl" {
 		return reject(WrongStudy, "view")
 	}
-	if json.Unmarshal(p.data, &ev) != nil {
+	var ev session.Event
+	if versionfs.Decode(p.data, &ev) != nil || ev.Type != "view" || ev.Seq < 1 || ev.Actor != "researcher" || !storage.ID(ev.RequestID) || ev.Pos == nil || ev.Pos.Version != 0 || ev.Pos.Breakpoint != nil || ev.Pos.Discussion != nil {
 		return reject(Invalid, "view")
 	}
-	pos := ev.Pos
-	place := pos.Place
-	if ev.Type != "view" || ev.Seq < 1 || ev.Actor != "researcher" || !storage.ID(ev.RequestID) || pos.Version == nil || *pos.Version != 0 || string(pos.Breakpoint) != "null" || string(pos.Discussion) != "null" || len(pos.Viewport) == 0 || len(pos.Filters) == 0 || place.Branch == "" || place.Map == "" || len(place.Context) == 0 || place.Object.ID == "" || place.Object.Kind == "" {
-		return reject(Invalid, "view")
-	}
+	place := ev.Pos.Place
 	if e := d.studyRun(place.Run); e != nil {
 		return e
 	}
@@ -472,13 +463,10 @@ func (d *db) view(p *proof) error {
 		return reject(EvidenceMissing, "view.run")
 	}
 	defer v.Close()
-	if v.RunSHA256() != place.SHA {
+	if v.RunSHA256() != place.RunSHA256 {
 		return reject(WrongDigest, "view.run")
 	}
-	if place.Object.Version != t.Version {
-		return reject(WrongVersion, "view")
-	}
 	p.at = ev.At
-	p.object = place.Object
+	p.run = record.Ref{Kind: "run", ID: place.Run, SHA256: place.RunSHA256}
 	return nil
 }

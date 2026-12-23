@@ -3,13 +3,13 @@ package trial
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -19,7 +19,7 @@ import (
 // timeSource changes only the record that dates a target, after the binding.
 // Neither a time moved into the session nor one moved within it may count.
 func timeSource(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.SequenceRequest) {
-	b := derivedBench(t, f)
+	b := newBench(t, f)
 	start := b.now.Add(-time.Hour)
 	b.begin(t, "one", Handover, func(x *Start) { x.StartedAt = stamp(start) })
 	end := End{EndedAt: b.after}
@@ -84,7 +84,7 @@ func timeSource(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.Sequ
 	}{
 		{"early", Preview, target(t, b.Store, "workspace/proposals/"+f.Proposal+"/previews/1/preview.json", 1), events["preview"][0], "two", false},
 		{"late", Preview, target(t, b.Store, "workspace/proposals/"+f.Proposal+"/previews/2/preview.json", 2), events["preview"][1], "two", true},
-		{"derived", Run, b.target(t, "one", Handover, Run), events["run"][0], "one", true},
+		{"derived", Run, b.target(t, "one", Run), events["run"][0], "one", true},
 	} {
 		ref := bind(t, b.Store, tc.sid, tc.id, tc.k, tc.to)
 		check := func() {
@@ -113,26 +113,27 @@ func timeSource(t *testing.T, f *study.Fixture, a *audit.Result, q specdiff.Sequ
 
 // links covers the conclusions that join a derived run to its withdrawal.
 func links(t *testing.T, f *study.Fixture) {
-	b := derivedBench(t, f)
-	for i, tc := range []struct {
-		from objectRef
+	b := newBench(t, f)
+	line := 0 // versions of the mainline so far
+	choice := func(run string) *record.Decision {
+		x := b.withdraw(t, b.choose(t, run, line), 1)
+		line = x.Output("mainline").Version
+		return x
+	}
+	for _, tc := range []struct {
+		name string
+		from func() *record.Decision
 		ok   bool
 	}{
-		{objectRef{"proposal", f.Proposal, 1}, true}, {objectRef{"run", f.Derived, 1}, true},
-		{objectRef{"proposal", f.Proposal, 2}, false}, {objectRef{"proposal", "other", 1}, false},
-		{objectRef{"run", f.IDs["A"], 1}, false}, {objectRef{"run", f.Derived, 2}, false},
+		{"exception", func() *record.Decision { return b.withdraw(t, b.adopt(t)) }, true},
+		{"mainline", func() *record.Decision { return choice(b.derived) }, true},
+		{"other-run", func() *record.Decision { return choice(b.run) }, false},
+		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, false},
 	} {
-		// Every decision here is complete and names one object throughout.
-		b.proposal.Version = 1
 		for task, code := range map[Task]Code{Rescue: Withdrawn, Demo: Original} {
-			id := fmt.Sprintf("%s-%d", code, i)
-			b.begin(t, id, task, nil)
-			end := b.complete(t, id, task)
-			ref := bind(t, b.Store, id, id+"-from", Withdraw, b.withdraw(t, id+"-from", b.now, tc.from))
-			ch := end.Checks[code]
-			ch.Evidence = []Ref{*ref}
-			end.Checks[code] = ch
-			b.end(t, id, end)
+			id := string(code) + "-" + tc.name
+			b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }}
+			b.session(t, id, task, nil, nil)
 			if tc.ok {
 				b.passed(t, id)
 			} else {
@@ -175,14 +176,12 @@ func rescue(t *testing.T, b *bench, keys ...string) (string, string) {
 func assignment(t *testing.T, f *study.Fixture) {
 	runs := t.TempDir()
 	t04.Copy(t, runs, f.Runs)
-	b := derivedBench(t, f)
+	b := newBench(t, f)
 	b.Runs = runs
-	// The decisions of a session are made up here, and a real proposal would
-	// refuse to go on beside them. So it comes first.
-	proposal, derived := rescue(t, b, "n0020", "n0021")
 	b.session(t, "right", Rescue, nil, nil)
 	b.passed(t, "right")
-	b.proposal.ID, b.derived = proposal, derived
+	first := b.cite(t, b.made["right"])
+	b.proposal, b.derived = rescue(t, b, "n0020", "n0021")
 	b.session(t, "swapped", Rescue, nil, nil)
 	b.failed(t, "swapped", Restored, NotKept)
 	if m := b.metrics(t, "swapped"); len(m.Failed) != 1 {
@@ -191,6 +190,11 @@ func assignment(t *testing.T, f *study.Fixture) {
 	b.session(t, "other", Rescue, func(x *Start) { x.Assignment.Record = "n0021" }, nil)
 	b.passed(t, "other")
 	b.passed(t, "right")
+	// Another exception was withdrawn than the one of this run.
+	b.other = map[Kind]func() *Target{Withdraw: func() *Target { return first }}
+	b.session(t, "mixed", Rescue, func(x *Start) { x.Assignment.Record = "n0021" }, nil)
+	b.failed(t, "mixed", Withdrawn, ReplayMismatch)
+	b.other = nil
 	b.session(t, "none", Rescue, func(x *Start) { x.Assignment = nil }, nil)
 	b.failed(t, "none", Restored, EvidenceMissing)
 	b.session(t, "base", Rescue, func(x *Start) { x.Assignment.BaseRun = f.IDs["B"] }, nil)
