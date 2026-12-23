@@ -345,7 +345,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = slices.Concat(sceneRoutes, decisionRoutes, discussionRoutes, []route{
+var routes = slices.Concat(sceneRoutes, decisionRoutes, discussionRoutes, newsRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},

@@ -121,6 +121,19 @@ func pending(j *jobs.Job) bool {
 	return j != nil && j.Tool == "request_run" && j.Outcome == "blocked" && len(j.Required) > 0 && !slices.Contains(j.Required, "preview")
 }
 
+// Wanted reports a run request that the researcher can still authorize.
+func (r *Runner) Wanted(call *jobs.Job) (bool, error) {
+	if !pending(call) {
+		return false, nil
+	}
+	spec, _, e := r.spec(call.TaskID)
+	if e != nil {
+		return false, e
+	}
+	run, e := r.child(spec, call, "run")
+	return run == nil, e
+}
+
 // waitsForRun reports a request of the last turn that a researcher can still
 // authorize.
 func (r *Runner) waitsForRun(spec Spec, x turnState) (string, error) {

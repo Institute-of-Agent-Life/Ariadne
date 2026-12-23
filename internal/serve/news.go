@@ -11,23 +11,29 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
-// entry is an event of the job journal that a returning researcher looks for.
+// entry is an event of the job journal that a returning researcher looks for: a
+// hint, something pending, work in an unknown state, or a result.
 type entry struct {
-	Seq  int64  `json:"seq"`
-	At   string `json:"at"`
-	Kind string `json:"kind"`
-	Task string `json:"task_id"`
-	Job  string `json:"job_id"`
+	Seq      int64     `json:"seq"`
+	At       string    `json:"at"`
+	Kind     string    `json:"kind"` // hint, pending, unverified or result
+	Task     string    `json:"task_id"`
+	Job      string    `json:"job_id"`
+	Work     string    `json:"job_kind"`
+	Outcome  string    `json:"outcome"`
+	Waiting  jobs.Wait `json:"waiting"` // what it waits for
+	Required []string  `json:"required,omitempty"`
+	Run      string    `json:"run,omitempty"`
 
 	proposal string
 }
 
 // news keeps what was read of the journal, so that a request reads only the rest.
 type news struct {
-	mu    sync.Mutex
-	at    jobs.Cursor
-	list  []entry
-	ended map[string]bool
+	mu   sync.Mutex
+	at   jobs.Cursor
+	list []entry
+	was  map[string]jobs.Job // what the last event said of each job
 }
 
 // entries returns the news of all studies, and the last event that was read.
@@ -43,21 +49,49 @@ func (d *desk) entries() ([]entry, int64, error) {
 }
 
 func (n *news) take(ev jobs.Event) {
+	if ev.Type == "turn_blocked" { // the content was refused before there was a job
+		n.list = append(n.list, entry{Seq: ev.Seq, At: ev.At, Kind: "result", Task: ev.TaskID, Work: "model_turn", Outcome: "blocked"})
+		return
+	}
 	var j jobs.Job
 	if json.Unmarshal(ev.Data, &j) != nil || j.ID == "" || j.ID != ev.JobID {
 		return
 	}
-	x := entry{Seq: ev.Seq, At: ev.At, Task: j.TaskID, Job: j.ID, proposal: j.Proposal}
-	if ev.Type == "exited" && !n.ended[j.ID] {
-		if n.ended == nil {
-			n.ended = map[string]bool{}
-		}
-		n.ended[j.ID] = true
-		if j.Tool == "suggest" && j.Outcome == "succeeded" {
-			x.Kind = "hint"
-			n.list = append(n.list, x)
-		}
+	if n.was == nil {
+		n.was = map[string]jobs.Job{}
 	}
+	was := n.was[j.ID]
+	n.was[j.ID] = jobs.Job{Exec: j.Exec, Waiting: j.Waiting}
+	x := entry{Seq: ev.Seq, At: ev.At, Task: j.TaskID, Job: j.ID, Work: j.Kind, Outcome: j.Outcome, Waiting: j.Waiting, Required: j.Required, proposal: j.Proposal}
+	if j.Receipt != nil {
+		x.Run = j.Receipt.Run
+	}
+	switch {
+	case j.Exec == "unverified":
+		if x.Kind = "unverified"; was.Exec == j.Exec {
+			return
+		}
+	case j.Terminal():
+		if was.Exec == j.Exec {
+			return // only the costs changed
+		}
+		x.Kind = "result"
+		if j.Kind == "tool_call" {
+			switch {
+			case j.Tool == "suggest" && j.Outcome == "succeeded":
+				x.Kind = "hint"
+			case j.Outcome == "blocked" && j.Tool == "request_run" && len(j.Required) > 0:
+				x.Kind = "pending"
+			default:
+				return // the turn that made the call says how it went
+			}
+		}
+	case j.Waiting != "" && j.Waiting != was.Waiting:
+		x.Kind = "pending"
+	default:
+		return
+	}
+	n.list = append(n.list, x)
 }
 
 // about reports whether a task works in a study. The run that it started from says
