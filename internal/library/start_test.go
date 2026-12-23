@@ -1,6 +1,8 @@
 package library
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,11 +321,13 @@ func TestP10_R04_12_Prediction(t *testing.T) {
 	}
 	p.Explanations[1].Text = "另一种解释"
 	d = decode[Direction](t, l.direct(t, 6, p))
-	if len(d.Observations[0].Evidence) != 1 {
+	if len(d.Observations[0].Evidence) != 0 {
 		t.Fatalf("evidence moved to another explanation %+v", d.Observations[0].Evidence)
 	}
+	_, err = judge(7, l.claim["survey"], "a")
+	must(t, err)
 	p.Observations[0].Text = "另一个观测"
-	d = decode[Direction](t, l.direct(t, 7, p))
+	d = decode[Direction](t, l.direct(t, 8, p))
 	if len(d.Observations[0].Evidence) != 0 {
 		t.Fatal("evidence moved to another observation")
 	}
@@ -351,6 +355,83 @@ func TestP10_R04_12_Prediction(t *testing.T) {
 		if out.Theory["o"] != theory || strings.Join(out.NextTest, ",") != "cannot_distinguish,measure_first" {
 			t.Errorf("%s %+v", sign, out)
 		}
+	}
+}
+
+// A judgment answers one question. When the explanations predict something else
+// under the same words, the researcher has to judge again.
+func TestJudgmentScope(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	first := l.notice(t, true)
+	base := func() Plan {
+		p := plan(first)
+		p.Observations[0].Measurable = "yes"
+		return p
+	}
+	swapped := base()
+	a, b := &swapped.Explanations[0], &swapped.Explanations[1]
+	a.Predictions, b.Predictions = b.Predictions, a.Predictions
+	judge := func(t *testing.T, id string, base int) Direction {
+		t.Helper()
+		o, err := l.AddEvidence(study, me, EvidenceRequest{l.head(id, base), "o", Cite{l.claim["survey"], Parts{[]int{0}, nil}}, "a", "读过原文"})
+		must(t, err)
+		return decode[Direction](t, o)
+	}
+	begun := func(base int, scene string) refs.Ref {
+		s, _ := script()
+		return l.begin(t, base, StartRequest{Kind: "phenomenon", Original: s.Story.Starts.Phenomenon.Original, Phenomenon: &Observed{Scene: scene, Falsifiers: s.Story.Direction.Falsifiers}}).Ref
+	}
+	s, _ := script()
+	reworded := begun(2, s.Story.Direction.Scene)
+	elsewhere := begun(3, "另一个页面")
+	for name, c := range map[string]struct {
+		change func(*Plan)
+		kept   bool
+	}{
+		"predictions swapped": {func(p *Plan) { *p = swapped }, false},
+		"prediction":          {func(p *Plan) { p.Explanations[1].Predictions[0].Expected = "0" }, false},
+		"mechanism":           {func(p *Plan) { p.Explanations[1].Mechanism = "另一种机制" }, false},
+		"explanation":         {func(p *Plan) { p.Explanations[1].Text = "另一种解释" }, false},
+		"one more":            {func(p *Plan) { p.Explanations = append(p.Explanations, Explanation{ID: "c", Text: "第三种解释"}) }, false},
+		"observation":         {func(p *Plan) { p.Observations[0].Text = "另一个观测" }, false},
+		"phenomenon":          {func(p *Plan) { p.Phenomenon = elsewhere }, false},
+		"same phenomenon":     {func(p *Plan) { p.Phenomenon = reworded }, true},
+		"stop":                {func(p *Plan) { p.StopWhen = "另一个停止条件" }, true},
+		"measurable":          {func(p *Plan) { p.Observations[0].Measurable = "pending" }, true},
+		"order":               {func(p *Plan) { slices.Reverse(p.Explanations) }, true},
+		"cites":               {func(p *Plan) { p.Explanations[0].Support = []Cite{{Ref: l.passage["other"]}} }, true},
+		"gaps":                {func(p *Plan) { p.Gaps = []string{"量表"} }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := "scope-" + fs.Hash([]byte(name))[:8]
+			save := func(base int, p Plan) Direction {
+				o, err := l.SaveDirection(study, me, DirectionRequest{l.head(id, base), p})
+				must(t, err)
+				return decode[Direction](t, o)
+			}
+			save(0, base())
+			if out := l.outlook(t, judge(t, id, 1)); out.Undecided {
+				t.Fatalf("%+v", out)
+			}
+			p := base()
+			c.change(&p)
+			d := save(2, p)
+			out := l.outlook(t, d)
+			if kept := len(d.Observations[0].Evidence) == 1; kept != c.kept || out.Undecided == c.kept {
+				t.Fatalf("kept %v, want %v: %+v", kept, c.kept, out)
+			}
+			var all []refs.Decided
+			must(t, l.Read(study, func(r *Reader) (err error) { all, err = r.Decisions("direction", id); return err }))
+			if len(all) != 1 {
+				t.Fatal("the earlier judgment is gone", len(all))
+			}
+			if name == "predictions swapped" {
+				if out := l.outlook(t, judge(t, id, 3)); out.Undecided {
+					t.Fatalf("judged again %+v", out)
+				}
+			}
+		})
 	}
 }
 
@@ -413,6 +494,23 @@ func TestIdentity(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// Nobody but the core refers to a decision, of either kind, even without a
+	// request that came from outside.
+	l.Journal.External = &runs{}
+	for _, kind := range []string{"decision", "research_decision"} {
+		_, err := l.SaveIdea(study, me, IdeaRequest{Head: l.head("idea", 0), Idea: Idea{Text: "甲", Anchor: refs.Ref{Study: study, Kind: kind, ID: "d", Version: 1}, Kind: "note"}})
+		var fields *refs.FieldError
+		if !errors.As(err, &fields) || !slices.Equal(fields.Fields, []string{"anchor.kind"}) {
+			t.Error(kind, err)
+		}
+	}
+	must(t, l.Read(study, func(r *Reader) error {
+		ids, err := r.IDs("idea")
+		if len(ids) != 0 {
+			t.Error("a refused idea was stored:", ids)
+		}
+		return err
+	}))
 	// A request cannot say who it is from, at any depth.
 	for body, field := range map[string]string{
 		`{"request_id":"r","kind":"question","original":"甲","proposed_by":"researcher"}`:                     "proposed_by",

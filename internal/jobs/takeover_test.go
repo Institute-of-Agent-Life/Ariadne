@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -273,14 +274,38 @@ func TestHandBackOther(t *testing.T) {
 	}
 }
 
-// Work inside the program does not start once it was stopped or taken over.
+// Work inside the program does not start once it was stopped, taken over or
+// deferred, also if nobody could ask it to stop before.
 func TestEnter(t *testing.T) {
-	for name, stop := range map[string]func(*Store, string) error{
-		"stopped": func(s *Store, id string) error { return s.Control(id, "stop") },
-		"taken":   func(s *Store, _ string) error { _, e := s.TakeOver("take", "task", "r", "researcher"); return e },
+	const task = "tasks/task/task.json"
+	for cause, stop := range map[string]func(*Store, string) error{
+		CauseStopped: func(s *Store, id string) error { return s.Control(id, "stop") },
+		CauseTaken:   func(s *Store, _ string) error { _, e := s.TakeOver("take", "task", "r", "researcher"); return e },
+		CauseTaken + ", cut off": func(s *Store, _ string) error {
+			cut := errors.New("cut")
+			s.Fault = func(at string) error {
+				if at == tookOver {
+					return cut
+				}
+				return nil
+			}
+			_, e := s.TakeOver("take", "task", "r", "researcher")
+			s.Fault = nil
+			if !errors.Is(e, cut) {
+				return errors.Join(errors.New("not cut off"), e)
+			}
+			return nil
+		},
+		CauseHeld: func(s *Store, _ string) error {
+			must(t, s.Root.Rename(task, task+".away"))
+			s.hold(t, "hold", "branch", "main")
+			return s.Root.Rename(task+".away", task)
+		},
 	} {
+		name := cause
+		cause, _, _ = strings.Cut(cause, ",")
 		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study"})
+		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
 		q := turn("one")
 		q.Executor = "model"
 		j, e := s.Dispatch(q)
@@ -289,7 +314,7 @@ func TestEnter(t *testing.T) {
 		if e = s.Enter(j.ID, "ariadne"); e == nil {
 			t.Error(name, "started")
 		}
-		if now, e := s.Get(j.ID); e != nil || now.Exec != "intent" {
+		if now, e := s.Get(j.ID); e != nil || now.Exec != "intent" || !now.StopRequested || now.Cause == nil || now.Cause.Kind != cause {
 			t.Error(name, now, e)
 		}
 	}

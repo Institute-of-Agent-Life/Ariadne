@@ -154,7 +154,14 @@ class Acceptance(unittest.TestCase):
     def test_reject_python_name_type(self):
         self.streams(self.probes)
         path=self.results/"python.json"
-        save(path,[dict(self.check.load(path)[0],name=[])])
+        probe=self.check.load(path)[0]
+        for file,cls,good in (("examples/p11-coding/check.py","",True),
+                              ("examples/p11-coding/check.py",None,False),
+                              ("examples/s01-details/test_details.py","",False)):
+            with self.subTest(file=file,cls=cls):
+                save(path,[probe,dict(probe,file=file,name="test_plain",**{"class":cls})])
+                self.run_gate(None if good else "python.json.1.class")
+        save(path,[dict(probe,name=[])])
         self.run_gate("python.json.0.name")
 
     def collection(self,mode):

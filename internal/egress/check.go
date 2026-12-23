@@ -56,7 +56,9 @@ func field(row []string, i int) string {
 	return row[i]
 }
 
-var credential = regexp.MustCompile(`(?i)(bearer\s+|authorization|api[_-]?key|access[_-]?token|password|secret|sk-[a-z0-9])`)
+// A key begins with "sk-". Inside a word, as in "risk-averse", it is none, unless
+// the letter before it ends a JSON escape.
+var credential = regexp.MustCompile(`(?i)(bearer\s+|authorization|api[_-]?key|access[_-]?token|password|secret|(?:^|[^a-z]|\\[a-z]|\\u[0-9a-f]{4})sk-[a-z0-9])`)
 var numeric = regexp.MustCompile(`[-+]?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?`)
 var digits = regexp.MustCompile(`^[0-9]+$`)
 

@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { CommentRecord, Context, Counts, Distribution, Path, Stop, Unit } from '../api'
+import { Raw, Word, word } from './words'
 
 type Focus = { object?: Context['object']; highlight: string[] }
 
@@ -12,10 +13,11 @@ export function StopPanel({ stop }: { stop?: Stop | null }) {
   if (!stop) return null
   const { rule_version, label_version, source } = stop.versions
   return <div className="warning" data-testid="panel-stop">
-    <strong>止于 {stop.at.level} · {stop.at.id}</strong>
-    <p>{stop.level} / {stop.reason} · {stop.detail}</p>
+    <strong>停在{word(stop.at.level)} · {stop.at.id}</strong>
+    <p>{word(stop.level)} · {word(stop.reason)} · {stop.detail}</p>
     <p>涉及键 {stop.keys?.join('、')}</p>
     <small>规则 {show(rule_version)} · 标签 {show(label_version)} · 来源 {show(source)}</small>
+    <Raw lines={['止于 ' + stop.at.level + ' · ' + stop.at.id, stop.level + ' / ' + stop.reason]} />
   </div>
 }
 
@@ -56,7 +58,7 @@ export function UnitPanel({ data, open, object, highlight }: Focus & { data: Uni
     <h2>{data.product} {data.time} <small>{data.unit}</small></h2>
     <p>{state[data.status]} · {data.in_sample == null ? '入样情况未知' : data.in_sample ? '入样' : '未入样'}</p>
     {data.conflicts?.map((item, i) => <p className="warning" key={i}>
-      {item.check} · {item.detail} · {item.keys?.join('、')}</p>)}
+      <Word of={item.check} /> · {item.detail} · {item.keys?.join('、')}</p>)}
     <StopPanel stop={data.stop} />
     {!conflict && <>
       <p className="metric">{data.value == null ? data.computable === false ? '不可计算' : '比例未知'
@@ -77,7 +79,7 @@ export function UnitPanel({ data, open, object, highlight }: Focus & { data: Uni
       </div>}
       <div data-testid="unit-excluded">
         {data.excluded?.length > 0 && <h3>排除原因</h3>}
-        {data.excluded?.map(item => <p key={item.key}>{item.key} · {item.reason} ({item.reason_code})</p>)}
+        {data.excluded?.map(item => <p key={item.key} title={item.reason_code}>{item.key} · {item.reason}</p>)}
       </div>
       {!!data.missing_total && <p className="warning">缺失 {data.missing_total} 项 · {data.missing_keys?.join('、')}</p>}
       {data.members?.length > 0 && <h3>成员与原文</h3>}
@@ -108,10 +110,10 @@ export function RecordPanel({ data, add, disabled, object, highlight }: Focus & 
       <p>账号 {show(data.account)} · 来源 {show(data.source)}</p>
     </>}
     {m && <>
-      <p>{m.kept ? '保留' : '排除'} · {m.reason} ({m.reason_code})</p>
+      <p>{m.kept ? '保留' : '排除'} · {m.reason}</p>
       <p>权重 {m.weight} · 分子标注 {m.in_numerator ? '是' : '否'}</p>
       <p>同文组 {m.group} · 代表 {m.representative}</p>
-      <small>{m.rule} · 规则 {m.rule_version} · 标签 {m.label_version}</small>
+      <Raw lines={[m.reason_code, m.rule + ' · 规则 ' + m.rule_version + ' · 标签 ' + m.label_version]} />
     </>}
     <Trail path={data.path_up} note={data.participates === true ? undefined : note} />
     <StopPanel stop={data.stop} />

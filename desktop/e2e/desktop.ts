@@ -7,6 +7,15 @@ import { prepare } from './study'
 type Study = ReturnType<typeof prepare>
 type LocateRequest = { context: Context; to: MapName }
 
+// Nothing is painted while the window is minimized or hidden, and a picture
+// would wait for it until the test runs out of time.
+export const visible = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isMinimized()) win.restore()
+    win.showInactive()
+  }
+})
+
 class Desktop {
   app?: ElectronApplication
   page!: Page
@@ -47,6 +56,7 @@ class Desktop {
   }
 
   async shot(name: string, focus?: string) {
+    await visible(this.app!)
     if (focus) await this.id(focus).scrollIntoViewIfNeeded()
     await this.page.screenshot({ path: this.info.outputPath(name + '.png'), animations: 'disabled' })
   }

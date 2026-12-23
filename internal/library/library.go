@@ -23,6 +23,8 @@ type Store struct {
 	Impact ImpactSource
 	// HasRuns reports whether a study has runs on the tree.
 	HasRuns func(refs.Study) (bool, error)
+
+	limits *limits // of tests, instead of the standard ones
 }
 
 // Use says that an object rests on another. Element names the part of User, and
@@ -57,6 +59,15 @@ func (r *Refused) Error() string { return "条件未满足：" + strings.Join(r.
 
 func refuse(reasons ...string) error { return &Refused{reasons} }
 
+// codes collects reasons, each of them once.
+type codes []string
+
+func (c *codes) add(reason string) {
+	if reason != "" && !slices.Contains(*c, reason) {
+		*c = append(*c, reason)
+	}
+}
+
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 
 // Head names the object that a request writes. An empty id with base version
@@ -84,14 +95,14 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 }
 
 // put writes one version of one object.
-func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, content func(*Reader) (any, error)) (refs.Object, error) {
+func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, content func(*Reader) (any, error), locks ...refs.Lock) (refs.Object, error) {
 	r, err := s.write(study, by, h.RequestID, kind, body, func(at *Reader, tx *refs.Tx) error {
 		x, err := content(at)
 		if err == nil {
 			_, err = tx.Put(kind, h.name(kind), h.BaseVersion, x)
 		}
 		return err
-	})
+	}, locks...)
 	if err != nil {
 		return refs.Object{}, err
 	}
@@ -159,6 +170,23 @@ func (r *Reader) versions(kind, id string) ([]refs.Object, error) {
 		if out[i], err = r.Version(kind, id, i+1); err != nil {
 			return nil, err
 		}
+	}
+	return out, nil
+}
+
+// every reads all versions of all objects of a kind.
+func (r *Reader) every(kind string) ([]refs.Object, error) {
+	ids, err := r.IDs(kind)
+	if err != nil {
+		return nil, err
+	}
+	out := []refs.Object{}
+	for _, id := range ids {
+		list, err := r.versions(kind, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, list...)
 	}
 	return out, nil
 }

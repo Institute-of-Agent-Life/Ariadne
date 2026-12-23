@@ -81,11 +81,24 @@ func TestChanges(t *testing.T) {
 		equal(t, got, [][2]string{{"", "零"}, {"二", ""}, {"四", "五"}})
 		x, err = r.Changes(c, d)
 		must(t, err)
-		equal(t, x, Changes{[]Changed{}, [][3]int{{1, 1, 1}}})
+		equal(t, x, Changes{Paragraphs: []Changed{}, Cells: [][3]int{{1, 1, 1}}})
 		_, err = r.Changes(old, scan)
 		refused(t, err, "page_without_text")
 		return nil
 	}))
+}
+
+// The same line many times in both editions costs too much to pair up.
+func TestRepeats(t *testing.T) {
+	t.Parallel()
+	list := func(n int) []At { return slices.Repeat([]At{{Page: 1, Paragraph: 1, Text: "1"}}, n) }
+	for _, n := range []int{1, 5, 200} {
+		if pairs, err := align(list(n), list(2*n)); err != nil || len(pairs) != n {
+			t.Error(n, len(pairs), err)
+		}
+	}
+	_, err := align(list(1<<12), list(1<<12+1))
+	is(t, err, ErrTooLarge)
 }
 
 // models answers from the script which objects rest on which, as the package
@@ -286,7 +299,7 @@ func TestReviews(t *testing.T) {
 	l.adopt(t, "effect")
 	equal(t, l.admit(t, l.claim["effect"], "support", Parts{[]int{0}, nil}), []string{})
 	must(t, l.settle(t, effect, Revised, Parts{}, 1))
-	equal(t, l.admit(t, effect, "support", Parts{[]int{0}, nil}), []string{Revised, "passage_affected"})
+	equal(t, l.admit(t, effect, "support", Parts{[]int{0}, nil}), []string{Revised, "passage_affected", "not_kept"})
 	var decided []refs.Decided
 	must(t, l.Read(study, func(r *Reader) (err error) { decided, err = r.Decisions("claim", "effect"); return err }))
 	if last := decided[len(decided)-1]; last.Kind != "review" || last.Target != effect {
@@ -323,7 +336,7 @@ func TestCorrectedNumber(t *testing.T) {
 	l.correct(t, 0)
 	all := l.reviews(t)
 	seq := all[slices.IndexFunc(all, func(r ReviewLine) bool { return r.Target == l.claim["number"] })].Seq
-	refused(t, l.settle(t, l.claim["number"], Kept, number, seq), "passage_affected")
+	refused(t, l.settle(t, l.claim["number"], Kept, number, seq), "passage_affected", "not_kept")
 	must(t, l.settle(t, l.claim["number"], Kept, words, seq))
 	equal(t, l.admit(t, l.claim["number"], "support", words), []string{})
 	equal(t, l.admit(t, l.claim["number"], "support", number), []string{"passage_affected", "not_kept"})

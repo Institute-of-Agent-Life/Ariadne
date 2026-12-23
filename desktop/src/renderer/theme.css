@@ -1,0 +1,52 @@
+/* The one place for colour, space, corners, depth and time. */
+:root {
+  color-scheme: dark;
+  font: 14px/1.55 "Avenir Next", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+
+  --sky: #0a1423;
+  --deep: #070e1a;
+  --panel: #101d2e;
+  --raised: #152337;
+  --hover: #203551;
+  --field: #0b1422;
+  --line: #26364a;
+  --edge: #4a6180;
+
+  --ink: #eff6ff;
+  --soft: #b3c3d5;
+  --faint: #93a7bd;
+
+  /* Mint leads, blue is data, purple moderates, gold is the main line or waits for a decision. */
+  --mint: #75efd6;
+  --mint-deep: #143a3b;
+  --on-mint: #06231f;
+  --blue: #96bcff;
+  --blue-deep: #1d3152;
+  --purple: #c5a2ff;
+  --purple-deep: #2c2845;
+  --gold: #ffcf7c;
+  --gold-deep: #3a3022;
+  --red: #ffb5aa;
+  --red-deep: #43282d;
+
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --r1: 7px;
+  --r2: 10px;
+  --r3: 16px;
+
+  --lift: 0 6px 22px #0208114d;
+  --float: 0 20px 64px #020811b8;
+  --glow: 0 0 20px #75efd633;
+
+  --quick: .14s;
+  --ease: .28s;
+  --drift: 3s;
+  --turn: 30s;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important }
+}

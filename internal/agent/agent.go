@@ -192,7 +192,7 @@ func load(s *jobs.Store, name string, x any) error {
 	return nil
 }
 func specFile(task string) string { return "tasks/" + task + "/agent.json" }
-func stopFile(task string) string { return "tasks/" + task + "/stopped.json" }
+func stopFile(task string) string { return jobs.TaskStopFile(task) }
 
 func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	var spec Spec
@@ -226,8 +226,19 @@ func (r *Runner) Catalog(base string, fields egress.Fields) (*egress.Catalog, er
 	if e != nil {
 		return nil, e
 	}
+	c.Proposal = r.shown
 	r.catalogs[key] = c
 	return c, nil
+}
+
+// shown reads a proposal for a reviewer. The branch package proves that its
+// content still has the digest it was registered with.
+func (r *Runner) shown(id string) (egress.Proposal, error) {
+	p, e := r.d.Proposal(id)
+	if e != nil {
+		return egress.Proposal{}, e
+	}
+	return egress.Proposal{SHA256: p.ContentSHA256, Scope: p.Scope, Changes: p.Changes, Purpose: p.Purpose, Reason: p.Reason}, nil
 }
 
 // name derives a stable id. Job ids are hexadecimal digests and can contain a
@@ -656,10 +667,15 @@ func (r *Runner) Stop(task string) error {
 }
 
 // Pause keeps a task from sending another turn. A turn that is on its way
-// cannot be held. Its answer and the calls in it are still finished.
+// cannot be held. Its answer and the calls in it are still finished. A sample
+// runs through in one go and cannot be held either.
 func (r *Runner) Pause(task string) error {
-	if _, _, e := r.spec(task); e != nil {
+	spec, _, e := r.spec(task)
+	if e != nil {
 		return e
+	}
+	if spec.Kind != "task" {
+		return ErrInvalid
 	}
 	return r.s.Locked(func() error {
 		return r.s.SaveLocked(pauseFile(task), map[string]string{"at": time.Now().UTC().Format(time.RFC3339Nano)})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -414,6 +415,24 @@ func TestInputKeptOut(t *testing.T) {
 			if got := f.everywhere(secret); len(got) != 0 {
 				t.Error(name, got)
 			}
+		}
+	}
+}
+
+// The name of a task is made of its request, and one in 256 ends in "sk". Such a
+// task starts like any other, also with a goal that has words like this in it.
+func TestNameLikeAKey(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q := f.request("", "")
+	q.Goal += " (risk-averse users)"
+	f.permit("summary", actions, q.Settings)
+	f.trust(q.Settings)
+	for _, n := range []int{0, 58, 248} {
+		q.RequestID = fmt.Sprintf("%032x", n)
+		id := f.start(q)
+		if strings.HasSuffix(id, "sk") != (n != 0) {
+			t.Fatal("this request makes another name now", id)
 		}
 	}
 }
@@ -1297,7 +1316,7 @@ func TestReviewInterrupted(t *testing.T) {
 	st := f.advance(id, "waiting", "paused")
 	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose", "model_call"} })
 	who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
-	must(t, f.Review(t.Context(), st.Job, who))
+	must(t, f.Review(t.Context(), "ask-1", st.Job, who))
 	risk, e := policy.RiskState(f.s, st.Job)
 	must(t, e)
 	review := jobs.ID(risk.Review.RequestID)
@@ -1335,8 +1354,81 @@ func TestReviewInterrupted(t *testing.T) {
 	}
 	// The job never got its receipt. Nobody may guess it, so asking again is
 	// refused until the researcher settled that one.
-	if e = f.Review(t.Context(), st.Job, who); e == nil || f.sent() != before+1 {
+	f.open()
+	must(t, f.s.Recover())
+	if e = f.Review(t.Context(), "ask-2", st.Job, who); e == nil || f.sent() != before+1 || f.job(review).Exec != "unverified" {
 		t.Fatal(e, f.sent())
+	}
+	must(t, f.s.Resolve(review, jobs.Resolution{Outcome: "failed", AcceptRisk: true, Reason: "没有收到回执"}))
+	// The old answer is none now. A new review asks once more, and only what
+	// that one says counts.
+	f.edit = func(_ int, r *model.Response) { r.Text = "disagree\n先核对账号。" }
+	f.republish(func(p *policy.Policy) { p.Risks = []string{"propose"} })
+	must(t, f.Review(t.Context(), "ask-3", st.Job, who))
+	if f.sent() != before+2 {
+		t.Fatal(f.sent())
+	}
+	if risk, e = policy.RiskState(f.s, st.Job); e != nil {
+		t.Fatal(e)
+	}
+	if v := policy.Verdict(f.s, risk); v == nil || v.Conclusion != policy.Disagree || v.ReviewID == review {
+		t.Fatal(v, risk.Status)
+	}
+}
+
+// A reviewer sees the risk and the step that it stopped. The rest of the task
+// stays here, and a proposal that is no longer the one on record is not sent.
+func TestReviewSeesTheStep(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"propose", "preview"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			const aside = "与这一步无关的安排"
+			q := f.request("reviewed", "model/normal.json")
+			q.Goal += "另有" + aside + "。"
+			peer := f.settings("two", "peer.json")
+			peer.Model.Vendor = "other"
+			must(t, os.WriteFile(peer.Script, []byte(`{"turns":[{"expect":{"tools":[],"contains":"`+action+`"},"response":{"text":"agree\n范围只有本组。","tool_calls":[],"usage":{"input_tokens":1,"output_tokens":1},"request_id":"synthetic-peer-1"}}]}`), 0600))
+			f.permit("summary", append([]string{"resume_after_risk"}, actions...), q.Settings, peer)
+			f.trust(q.Settings, peer)
+			f.republish(func(p *policy.Policy) { p.Risks = []string{action} })
+			st := f.advance(f.start(q), "waiting", "paused")
+			who := Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields}
+			before := f.sent()
+			if p := f.aliased("$group"); p != nil {
+				name := f.work + "/proposals/" + p.ID + "/proposal.json"
+				whole, e := os.ReadFile(name)
+				must(t, e)
+				for _, field := range []string{"purpose", "reason", "changes"} {
+					var x map[string]any
+					must(t, json.Unmarshal(whole, &x))
+					x[field] = map[string]any{"purpose": "换过的目的", "reason": "换过的理由", "changes": []any{}}[field]
+					must(t, os.WriteFile(name, encode(x), 0600))
+					if e = f.Review(t.Context(), "ask-4", st.Job, who); e == nil || f.sent() != before {
+						t.Fatal("told about another proposal", field, e, f.sent()-before)
+					}
+				}
+				must(t, os.WriteFile(name, whole, 0600))
+				risk, e := policy.RiskState(f.s, st.Job)
+				if must(t, e); policy.Verdict(f.s, risk) != nil {
+					t.Fatal("a refused review has a result")
+				}
+			}
+			must(t, f.Review(t.Context(), "ask-5", st.Job, who))
+			if f.sent() != before+1 {
+				t.Fatal(f.sent() - before)
+			}
+			told := string(f.bodies[before])
+			if strings.Contains(told, aside) || strings.Contains(told, "另有") {
+				t.Error("told about the rest of the task", told)
+			}
+			for _, word := range []string{action, "08-2025-05", "group"} {
+				if !strings.Contains(told, word) {
+					t.Error("not told", word, told)
+				}
+			}
+		})
 	}
 }
 
@@ -1383,7 +1475,7 @@ func TestReviewAnswers(t *testing.T) {
 			st := f.advance(f.start(q), "waiting", "paused")
 			f.edit = func(_ int, r *model.Response) { x.edit(r) }
 			before := f.sent()
-			asked := f.Review(t.Context(), st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
+			asked := f.Review(t.Context(), "ask-6", st.Job, Reviewer{Settings: peer, Base: q.Base, Fields: q.Fields})
 			risk, e := policy.RiskState(f.s, st.Job)
 			must(t, e)
 			v := policy.Verdict(f.s, risk)
@@ -1397,7 +1489,7 @@ func TestReviewAnswers(t *testing.T) {
 				t.Fatal(got)
 			}
 			// The author never becomes the reviewer.
-			if e := f.Review(t.Context(), st.Job, Reviewer{Settings: q.Settings, Base: q.Base, Fields: q.Fields}); e == nil && v == nil {
+			if e := f.Review(t.Context(), "ask-7", st.Job, Reviewer{Settings: q.Settings, Base: q.Base, Fields: q.Fields}); e == nil && v == nil {
 				t.Fatal("reviewed by the author")
 			}
 		})

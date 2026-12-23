@@ -156,8 +156,9 @@ func Keep(s *jobs.Store, a Access) (Access, error) {
 	})
 }
 
-// Latest returns the newest record of a channel, or nil without one.
-func Latest(s *jobs.Store, channel string) (*Access, error) {
+// Latest returns the newest record of a channel among the identities that the
+// caller accepts, or nil without one.
+func Latest(s *jobs.Store, channel string, accepts func(fp string) bool) (*Access, error) {
 	files, e := fs.ReadDir(s.Root.FS(), "channels/"+channel)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
@@ -168,7 +169,7 @@ func Latest(s *jobs.Store, channel string) (*Access, error) {
 	var last *Access
 	for _, f := range files {
 		fp, ok := strings.CutSuffix(f.Name(), ".json")
-		if !ok || strings.HasPrefix(fp, ".") {
+		if !ok || strings.HasPrefix(fp, ".") || !accepts(fp) {
 			continue
 		}
 		a, e := loadAccess(s, channel, fp)
@@ -374,7 +375,10 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 		return Access{}, e
 	}
 	p, e := r.d.Proposal(q.Proposal)
-	if e != nil || p.Base.Run != q.Base {
+	if e != nil {
+		return Access{}, e // what cannot be read now is not an invalid request
+	}
+	if p.Base.Run != q.Base {
 		return Access{}, fmt.Errorf("%w：能力測試需要一個以同一基準建立的方案供預覽", ErrInvalid)
 	}
 	q.Goal, q.Limits = sampleGoal, Limits{Turns: len(sampleSteps)}

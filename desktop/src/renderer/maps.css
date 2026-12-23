@@ -1,0 +1,42 @@
+/* Theory and flow share the cards and lines. */
+.chart { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; padding: 4px 18px 8px; font-size: 12.5px; color: var(--soft) }
+.legend h2 { margin: 0; color: var(--ink) }
+.legend span::before { content: ''; display: inline-block; width: 22px; margin-right: 8px; vertical-align: 4px; border-top: 2px solid var(--mint) }
+.legend .moderation::before { border-top: 2px dashed var(--purple) }
+.legend .control::before { border-top-color: #8fa9c9 }
+.legend .stopped::before { height: 11px; vertical-align: -1px; border: 1.5px solid var(--red); border-radius: 3px; width: 16px }
+.paper { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 8px 18px }
+.diagram { display: block; flex: none; width: 100%; height: 100%; margin: auto; overflow: visible }
+.diagram [role=button] { cursor: pointer; outline: none }
+.diagram path { fill: none }
+.diagram marker path { fill: context-stroke; stroke: none }
+.diagram g { --hue: var(--mint) }
+.diagram [data-hue=blue] { --hue: var(--blue) }
+.diagram [data-hue=gold] { --hue: var(--gold) }
+.diagram [data-hue=purple], .diagram [data-kind=moderation] { --hue: var(--purple) }
+.diagram [data-hue=red] { --hue: var(--red) }
+.diagram [data-hue=plain], .diagram [data-kind=control] { --hue: #a9bfd9 }
+.diagram .link { stroke: var(--hue); stroke-width: 2.2 }
+.diagram .under { stroke: var(--hue); stroke-width: 8; opacity: .1 }
+.diagram .reach { stroke: transparent; stroke-width: 22; pointer-events: stroke }
+.diagram [data-kind=moderation] .link { stroke-dasharray: 5 5 }
+.diagram [data-kind=control] .link { stroke-width: 1.7 }
+.diagram .joint { fill: var(--sky); stroke: var(--hue); stroke-width: 1.8 }
+.diagram .tag { fill: #0d1a2af2; stroke: color-mix(in srgb, var(--hue) 45%, transparent) }
+.diagram text { fill: var(--ink); font-size: 15px }
+.diagram .term { font-size: 12.5px; text-anchor: middle; fill: var(--hue) }
+.diagram .card { fill: #101f31f0; stroke: var(--hue); stroke-opacity: .72; stroke-width: 1.3; filter: drop-shadow(0 6px 14px #02081166) }
+.diagram .badge { fill: var(--hue); opacity: .17 }
+.diagram .letter { font-size: 12px; font-weight: 700; text-anchor: middle; fill: var(--hue) }
+.diagram .subtitle { font-size: 12.5px; fill: var(--hue) }
+.diagram .label { font-weight: 600 }
+.diagram [role=button]:is(:hover, :focus-visible) > .card { stroke-opacity: 1; stroke-width: 2.4 }
+.diagram [role=button]:is(:hover, :focus-visible) > .link { stroke-width: 3.6 }
+.diagram [role=button]:focus-visible > :is(.card, .tag) { stroke: #99e6fb; stroke-opacity: 1; stroke-width: 3 }
+.diagram [data-highlighted=true] { --hue: var(--gold) }
+.diagram [data-highlighted=true] > :is(.card, .tag) { fill: #3a3022; stroke-opacity: 1 }
+.diagram [data-highlighted=true] > .under { opacity: .26 }
+.diagram [data-selected=true] > .card { stroke-opacity: 1; stroke-width: 2.6; filter: drop-shadow(0 0 12px color-mix(in srgb, var(--hue) 45%, transparent)) }
+.diagram [data-selected=true] > .link { stroke-width: 3.6 }
+.diagram [data-selected=true] > .under { opacity: .3 }

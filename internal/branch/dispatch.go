@@ -1,6 +1,7 @@
 package branch
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,7 +91,16 @@ type Result struct {
 	RunSHA256   string `json:"run_sha256"`
 	Status      string `json:"status"`
 	Gap         string `json:"gap,omitempty"`
+	// Refusal says why nothing was started, for example a missing program.
+	Refusal string `json:"refusal,omitempty"`
 }
+
+// same leaves out the refusal, which results that were stored earlier lack.
+func (r Result) same(o Result) bool {
+	r.Refusal, o.Refusal = "", ""
+	return r == o
+}
+
 type Reservation struct {
 	Binding
 	Result *Result `json:"result,omitempty"`
@@ -227,7 +237,7 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error) {
 	var probe reuseProbe
 	var verified *reuseProbe
-	attempt := func() (*Result, error) {
+	attempt := func(refusal error) (*Result, error) {
 		return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
 			p, b, e := d.checked(req.Proposal)
 			scope := ""
@@ -236,6 +246,9 @@ func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error
 			}
 			if e == nil && p.Generated {
 				e = ErrScope
+			}
+			if e == nil {
+				e = refusal
 			}
 			if e == nil {
 				var res *Result
@@ -248,16 +261,19 @@ func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error
 			return nil, d.refuse(req, scope, e)
 		})
 	}
-	result, err := attempt()
+	result, err := attempt(nil)
 	if err != errProbeRequired {
 		return result, err
 	}
 	// No lock or execution reservation while the research probes run.
-	if err := probe.verify(d, opt.Random); err != nil {
+	var refusal *refused
+	if err := probe.verify(d, opt); errors.As(err, &refusal) {
+		return attempt(refusal.error)
+	} else if err != nil {
 		return nil, ErrConflict
 	}
 	verified = &probe
-	return attempt()
+	return attempt(nil)
 }
 func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions, probe *reuseProbe) (*Result, error) {
 	if !valid(req.RequestID) {
@@ -318,7 +334,7 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 			return nil, err
 		}
 		if old, e := d.store().Get(jobs.ID(req.RequestID)); e == nil && old.Outcome == "blocked" {
-			return nil, policy.ErrDenied
+			return nil, cmp.Or(withheld(old), policy.ErrDenied)
 		}
 	}
 	if err := blocked.check(bind); err != nil {
@@ -365,7 +381,7 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 			return retry, nil
 		}
 		actual, err := d.result(retry.Run, bind, b.commands.GapExit)
-		if err != nil || *actual != *retry {
+		if err != nil || !actual.same(*retry) {
 			return nil, ErrConflict
 		}
 		return actual, nil
@@ -458,6 +474,9 @@ func (d *Dispatcher) archiveResult(run string, bind Binding, gapExit int) (*Resu
 		return nil, ErrStale
 	}
 	res := &Result{Run: run, RunSHA256: v.RunSHA256(), Status: rec.Status}
+	if r := rec.Refusal; r != nil {
+		res.Refusal = strings.Join(append([]string{r.Kind}, r.Paths...), " ")
+	}
 	for _, s := range rec.Steps {
 		for _, st := range s.Stages {
 			if st.ExitCode != nil && *st.ExitCode == gapExit {

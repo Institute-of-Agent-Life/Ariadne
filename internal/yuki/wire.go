@@ -35,9 +35,10 @@ func uuid5(space [16]byte, name string) string {
 // RequestID is the only request id that a job ever uses.
 func RequestID(job string) string { return uuid5(namespace, job) }
 
-// CancelID names the command that cancels one revision of one Work.
-func CancelID(job, work string, revision int64) string {
-	return uuid5(namespace, job+"\n"+work+"\n"+strconv.FormatInt(revision, 10))
+// CancelID names the command by which one decision cancels one revision of one
+// Work.
+func CancelID(job, work string, revision int64, decision string) string {
+	return uuid5(namespace, job+"\n"+work+"\n"+strconv.FormatInt(revision, 10)+"\n"+decision)
 }
 
 // canonical writes sorted keys, ASCII escapes and no spaces. A fraction has no

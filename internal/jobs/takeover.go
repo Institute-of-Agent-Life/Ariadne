@@ -157,6 +157,11 @@ func decided(ev Event) (string, error) {
 		if e = json.Unmarshal(ev.Data, &d); e == nil && d.TaskID == ev.TaskID && safe.MatchString(d.ID) && d.Version > 0 {
 			name = draftFile(d.ID, d.Version)
 		}
+	case stopDecided:
+		var x Stop
+		if e = json.Unmarshal(ev.Data, &x); e == nil && x.TaskID == ev.TaskID && safe.MatchString(x.TaskID) && safe.MatchString(x.JobID) {
+			name = stopFile(x.TaskID, x.JobID)
+		}
 	default:
 		return "", nil
 	}
@@ -187,7 +192,7 @@ func (s *Store) stopFor(t Takeover) error {
 			return e
 		}
 		if !j.Terminal() {
-			if e = s.stopLocked(j); e != nil {
+			if e = s.stopLocked(j, Cause{Kind: CauseTaken}); e != nil {
 				return e
 			}
 		}
@@ -327,8 +332,9 @@ func (s *Store) names(dir string) ([]string, error) {
 	return names, e
 }
 
-// TakenLocked refuses work of anyone but the researcher inside a takeover.
-// Every last check before a start calls it. The caller holds dispatch.lock.
+// TakenLocked refuses work of anyone but the researcher inside a takeover, and
+// all work in a direction that is deferred or rejected. Every last check before
+// a start calls it. The caller holds dispatch.lock.
 func (s *Store) TakenLocked(j *Job) error {
 	if e := s.repairDirty(); e != nil {
 		return e
@@ -344,7 +350,7 @@ func (s *Store) TakenLocked(j *Job) error {
 			return ErrTaken
 		}
 	}
-	return nil
+	return s.heldLocked(j)
 }
 
 // within reports work of others in a scope: of the task, of one that continues

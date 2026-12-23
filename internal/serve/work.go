@@ -37,6 +37,7 @@ type desk struct {
 	*agent.Runner
 	s        *jobs.Store
 	branches *branch.Dispatcher // for the stores of delegated tasks
+	picks    *store
 	runs     string
 	work     *os.Root
 	engine   *engine
@@ -46,7 +47,8 @@ type desk struct {
 	turns map[string]*sync.Mutex // one per request id
 }
 
-func openDesk(ctx context.Context, runs, work *os.Root) (*desk, error) {
+func openDesk(ctx context.Context, a *api) (*desk, error) {
+	runs, work := a.runs, a.store.work
 	r, e := agent.Open(runs.Name(), work.Name())
 	if e != nil {
 		return nil, e
@@ -56,7 +58,7 @@ func openDesk(ctx context.Context, runs, work *os.Root) (*desk, error) {
 		r.Close()
 		return nil, e
 	}
-	d := &desk{Runner: r, s: r.Jobs(), branches: b, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
+	d := &desk{Runner: r, s: r.Jobs(), branches: b, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
 	return d, nil
 }
@@ -85,7 +87,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -125,8 +127,9 @@ func refuse(w http.ResponseWriter, e error) {
 	reject(w, status, code, text, nil)
 }
 
-// done keeps the answer to a write. A repeated request gets the same answer and
-// does nothing again, even if other requests came in between.
+// done keeps the answer to a write. A repeated request does nothing again, even
+// if other requests came in between, and gets the same answer unless its route
+// says how work stands.
 type done struct {
 	SHA256 string `json:"request_sha256"`
 	What   string `json:"what"`
@@ -287,6 +290,13 @@ func write[T any](f func(*visit, string, T) (any, error)) func(*visit) (any, err
 	return writeOnce(f, nil)
 }
 func writeOnce[T any](f, found func(*visit, string, T) (any, error)) func(*visit) (any, error) {
+	return writeNow(f, found, nil)
+}
+
+// writeNow is for an answer that says how work stands. What was kept goes out of
+// date, so a request that was answered before is told what now finds. Nil from
+// there leaves the old answer.
+func writeNow[T any](f, found, now func(*visit, string, T) (any, error)) func(*visit) (any, error) {
 	return func(c *visit) (any, error) {
 		var in struct {
 			writeID
@@ -295,12 +305,30 @@ func writeOnce[T any](f, found func(*visit, string, T) (any, error)) func(*visit
 		if !input(c.body, &in) || in.RequestID == "" {
 			return nil, lineage.ErrBadRequest
 		}
+		kept := true
 		var before func() (any, error)
 		if found != nil {
-			before = func() (any, error) { return found(c, in.RequestID, in.Body) }
+			before = func() (any, error) { kept = false; return found(c, in.RequestID, in.Body) }
 		}
-		return c.once(in.RequestID, c.r.Method+" /v1/"+c.path, c.body, before, func() (any, error) { return f(c, in.RequestID, in.Body) })
+		v, e := c.once(in.RequestID, c.r.Method+" /v1/"+c.path, c.body, before, func() (any, error) { kept = false; return f(c, in.RequestID, in.Body) })
+		if e != nil || !kept || now == nil {
+			return v, e
+		}
+		if x, e := now(c, in.RequestID, in.Body); e != nil || x != nil {
+			return x, e
+		}
+		return v, nil
 	}
+}
+
+func taskNow[T any](c *visit, _ string, _ T) (any, error) { return c.task(c.id) }
+
+func jobNow[T any](c *visit, _ string, _ T) (any, error) {
+	v, e := c.job(c.id)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil // a registration that conflicted has no job
+	}
+	return v, e
 }
 
 type nothing struct{}
@@ -314,26 +342,27 @@ var routes = []route{
 	{"POST", "tasks/*/inputs", write((*visit).addInput)},
 	{"POST", "tasks/*/pause", writeOnce((*visit).pauseTask, (*visit).pausedTask)},
 	{"POST", "tasks/*/resume", writeOnce((*visit).resumeTask, (*visit).pausedTask)},
-	{"POST", "tasks/*/stop", write((*visit).stopTask)},
-	{"POST", "tasks/*/takeover", write((*visit).takeOver)},
-	{"POST", "tasks/*/handback", write((*visit).handBack)},
+	{"POST", "tasks/*/stop", writeNow((*visit).stopTask, nil, taskNow)},
+	{"POST", "tasks/*/takeover", writeNow((*visit).takeOver, nil, (*visit).takeOver)},
+	{"POST", "tasks/*/handback", writeNow((*visit).handBack, nil, (*visit).handBack)},
 	{"GET", "jobs", (*visit).jobs},
 	{"GET", "jobs/*", func(c *visit) (any, error) { return c.job(c.id) }},
-	{"POST", "jobs/*/stop", write((*visit).stopJob)},
-	{"POST", "jobs/*/pause", writeOnce((*visit).pauseJob, (*visit).pausedJob)},
-	{"POST", "jobs/*/resume", writeOnce((*visit).resumeJob, (*visit).resumedJob)},
-	{"POST", "jobs/*/review", write((*visit).review)},
-	{"POST", "jobs/*/resolve", writeOnce((*visit).resolveJob, (*visit).resolvedJob)},
+	{"POST", "jobs/*/stop", writeNow((*visit).stopJob, nil, jobNow)},
+	{"POST", "jobs/*/pause", writeNow((*visit).pauseJob, (*visit).pausedJob, jobNow)},
+	{"POST", "jobs/*/resume", writeNow((*visit).resumeJob, (*visit).resumedJob, jobNow)},
+	{"POST", "jobs/*/review", writeNow((*visit).review, nil, (*visit).review)},
+	{"POST", "jobs/*/resolve", writeNow((*visit).resolveJob, (*visit).resolvedJob, jobNow)},
 	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
 	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
 	{"GET", "grant-objects/*", (*visit).object},
 	{"GET", "budget", (*visit).budget},
 	{"POST", "budget", writeOnce((*visit).setBudget, (*visit).budgetSet)},
-	{"POST", "budget/confirm", writeOnce((*visit).confirmBudget, (*visit).budgetConfirmed)},
+	{"POST", "budget/confirm", writeNow((*visit).confirmBudget, (*visit).budgetConfirmed, func(c *visit, _ string, in costRequest) (any, error) { return c.job(in.Job) })},
 	{"GET", "channels", (*visit).channels},
 	{"POST", "channels/*/probe", write((*visit).probe)},
 	{"POST", "channels/*/capability", write((*visit).capability)},
 	{"GET", "code-changes/*", (*visit).codeChange},
+	{"GET", "code-grants/*", (*visit).codeGrant},
 	{"GET", "drafts", (*visit).drafts},
 	{"GET", "drafts/*", (*visit).draft},
 	{"POST", "drafts", write((*visit).saveDraft)},
@@ -479,19 +508,22 @@ func (c *visit) task(id string) (*taskView, error) {
 		// Read first: a task that ends meanwhile then looks as if it still ran,
 		// and not as if it had ended with an unfinished turn.
 		state := c.engine.state(id)
+		if state.State == "idle" {
+			state = c.Rest(id)
+		}
 		x, e := c.Show(id)
 		if e != nil {
 			return nil, e
 		}
 		v.Agent, v.State, v.Paused = &x, state, c.Paused(id)
-		v.Background = c.unattended(v.Task, x.Spec.Executor)
+		v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: "model_turn", TaskID: id, Executor: x.Spec.Executor}})
 	}
 	if delegated(id) {
 		if v.Errand, v.State, e = c.errandView(id); e != nil {
 			return nil, e
 		}
 		if v.Errand != nil {
-			v.Background = c.unattended(v.Task, v.Errand.Access.Recipient)
+			v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: v.Errand.Provider, TaskID: id, Executor: v.Errand.Access.Recipient}})
 		}
 	}
 	if v.Takeover, e = c.held(id); e != nil {
@@ -748,22 +780,27 @@ func (c *visit) resumeTask(request string, _ nothing) (any, error) {
 	return map[string]any{"task_id": c.id}, c.goOn(request)
 }
 
-func (c *visit) stopTask(_ string, _ nothing) (any, error) {
+func (c *visit) stopTask(request string, _ nothing) (any, error) {
 	if !delegated(c.id) {
 		if e := c.Stop(c.id); e != nil {
 			return nil, e
 		}
 		return c.task(c.id)
 	}
-	list, e := c.s.Jobs(c.id)
+	id, e := c.jobIn(c.id)
 	if e != nil {
 		return nil, e
 	}
-	for _, j := range list {
-		if !j.Terminal() {
-			if e = c.halt(j); e != nil {
-				return nil, e
-			}
+	j, e := c.s.Get(id)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if e == nil && j.Exec == "unverified" {
+		return nil, jobs.ErrUnverified // nobody knows whether there is anything to stop
+	}
+	if e != nil || !j.Terminal() {
+		if e = c.halt(request, c.id, id); e != nil {
+			return nil, e
 		}
 	}
 	return c.task(c.id)
@@ -784,7 +821,7 @@ func (c *visit) takeOver(request string, in struct {
 		}
 		stopping = append(stopping, c.view(j))
 		if j.Kind == "yuki" {
-			c.next(j, "") // whoever follows it sends the cancellation
+			c.next(j, "") // the service goes on, and its end still counts
 		}
 	}
 	list, e := c.s.Jobs(c.id)
@@ -829,27 +866,36 @@ type jobView struct {
 }
 
 func (c *visit) view(j *jobs.Job) jobView {
-	v := jobView{Job: j, Pausable: j.Pausable(), Background: c.background(j)}
+	v := jobView{Job: j, Pausable: j.Pausable(), Background: !j.Terminal() && c.unattended(j)}
 	if r, e := policy.RiskState(c.s, j.ID); e == nil {
 		v.Risk, v.Verdict = &r, policy.Verdict(c.s, r)
 	}
 	return v
 }
 
-// unattended asks the latest policy whether work may go on without a window.
-func (c *visit) unattended(t jobs.Task, executor string) bool {
-	x, e := agent.Granted(c.s, t.Study, t.Channel, executor, "background")
-	return e == nil && x.Passed
-}
-
-// background is false for work whose permission cannot be read.
-func (c *visit) background(j *jobs.Job) bool {
-	var t jobs.Task
-	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
-	if j.Terminal() || e != nil || json.Unmarshal(data, &t) != nil {
+// unattended asks the latest policy whether this very work, on its own base and
+// selection, may go on without a window. It is false if that cannot be read.
+func (c *visit) unattended(j *jobs.Job) bool {
+	var o policy.Object
+	if delegated(j.TaskID) {
+		x, t, e := c.errand(j.TaskID)
+		if e != nil {
+			return false
+		}
+		o = x.object(t)
+	} else if c.s.ResourceObject == nil {
+		return false
+	} else if raw, e := c.s.ResourceObject(j); e != nil || json.Unmarshal(raw, &o) != nil {
 		return false
 	}
-	return c.unattended(t, j.Executor)
+	p, e := policy.Current(c.s, o.Study)
+	if e != nil {
+		return false
+	}
+	latest := *j
+	latest.PolicyVersion, latest.GrantIDs = p.Version, p.Given(j.Executor, "background")
+	_, e = p.Authorize(&latest, o, "background")
+	return e == nil
 }
 
 func (c *visit) jobs() (any, error) {
@@ -883,10 +929,16 @@ func (c *visit) pauseJob(_ string, _ nothing) (any, error) {
 	return c.job(c.id)
 }
 
-func (c *visit) stopJob(_ string, _ nothing) (any, error) {
+func (c *visit) stopJob(request string, _ nothing) (any, error) {
 	j, e := c.s.Get(c.id)
-	if e == nil {
-		e = c.halt(j)
+	switch {
+	case e != nil:
+	case delegated(j.TaskID):
+		e = c.halt(request, j.TaskID, j.ID)
+	case j.Yuki != nil:
+		e = c.s.Stop(request, j.TaskID, j.ID)
+	default:
+		e = c.s.Control(j.ID, "stop")
 	}
 	if e != nil {
 		return nil, e
@@ -961,15 +1013,13 @@ func (c *visit) resolveJob(_ string, in jobs.Resolution) (any, error) {
 func (c *visit) object() (any, error) {
 	q := c.r.URL.Query()
 	o := policy.Object{Study: q.Get("study"), Selection: q.Get("selection"), Scopes: []string{}, Scripts: []string{}}
-	if !plainID.MatchString(o.Study) || o.Selection != "" && !plainID.MatchString(o.Selection) || !c.ofStudy(c.id, o.Study) {
+	run := c.runOf(c.id, o.Study)
+	if run == nil {
 		return nil, lineage.ErrNotFound
 	}
-	if o.Selection != "" {
-		raw, e := c.work.ReadFile("selections/" + o.Selection + "/selection.json")
-		if e != nil {
-			return nil, e
-		}
-		o.SelectionSHA256 = digest(string(raw))
+	var e error
+	if o.SelectionSHA256, e = c.picked(o.Selection, run); e != nil {
+		return nil, e
 	}
 	v, e := baseline.OpenVerified(filepath.Join(c.runs, c.id))
 	if e != nil {
@@ -1071,13 +1121,19 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 	return c.job(j.ID)
 }
 
-// review asks another model about a step that a risk stopped.
-func (c *visit) review(_ string, in struct {
+// review asks another model about a step that a risk stopped. The same request
+// again finds the review that it led to, also when that failed.
+func (c *visit) review(request string, in struct {
 	Channel string `json:"channel"`
 }) (any, error) {
 	j, e := c.s.Get(c.id)
 	if e != nil {
 		return nil, e
+	}
+	if asked, e := c.Reviewed(request, j.ID); e != nil {
+		return nil, e
+	} else if asked {
+		return c.job(j.ID)
 	}
 	if j.Waiting != "paused" || j.Exec != "registered" {
 		return nil, jobs.ErrConflict
@@ -1086,7 +1142,7 @@ func (c *visit) review(_ string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	if e = c.Review(c.engine.ctx, j.ID, q); e != nil {
+	if e = c.Review(c.engine.ctx, request, j.ID, q); e != nil {
 		return nil, e
 	}
 	return c.job(j.ID)
@@ -1173,10 +1229,11 @@ func (c *visit) channels() (any, error) {
 		if !ok {
 			continue
 		}
-		v := channelView{ID: id}
+		v, action := channelView{ID: id}, "model_call"
 		t, e := c.tool(id)
 		if e == nil {
 			v.Provider, v.Endpoint, v.Model = t.Provider, t.Endpoint, t.Model
+			action = t.action()
 			v.Access, e = c.evidence(t)
 		} else if errors.Is(e, errNoTool) {
 			var s model.Settings
@@ -1184,6 +1241,11 @@ func (c *visit) channels() (any, error) {
 				v.Provider, v.Endpoint, v.Model = s.Provider, s.Endpoint, s.Model
 				v.Access, e = c.Evidence(s)
 			}
+		}
+		// The other steps are kept from the last probe. The policy may have
+		// changed since then.
+		if e == nil && v.Access != nil && v.Access.Study != "" {
+			v.Access.Authorized, e = agent.Granted(c.s, v.Access.Study, id, v.Access.Executor, action)
 		}
 		if e != nil {
 			v.Problem = describe(e)
@@ -1239,8 +1301,30 @@ func (c *visit) document(name, key, id string) (json.RawMessage, error) {
 	return data, nil
 }
 
+// codeChange gives the digest too, because a proposal names the exact bytes.
 func (c *visit) codeChange() (any, error) {
-	return branch.ReadChange(c.work, c.id)
+	raw, e := branch.ReadChange(c.work, c.id)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil
+}
+
+// codeGrant says what a permission has to name before this machine may run the
+// changed scripts of a proposal. It permits nothing.
+func (c *visit) codeGrant() (any, error) {
+	p, e := c.branches.Proposal(c.id)
+	if e != nil {
+		return nil, e
+	}
+	if p.Code == nil {
+		return nil, lineage.ErrNotFound
+	}
+	object, e := c.branches.Jobs().ResourceObject(&jobs.Job{Binding: jobs.Binding{Kind: "run", Executor: policy.Local(), Proposal: p.ID, ContentSHA256: p.ContentSHA256, CodeChange: p.Code.ID}})
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"executor_fingerprint": policy.Local(), "object": object}, nil
 }
 
 // sent shows a delivery: what was checked and exactly what was let out.

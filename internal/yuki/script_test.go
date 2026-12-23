@@ -51,8 +51,8 @@ func TestCanonicalAndIDs(t *testing.T) {
 	if got := uuid5(dns, "python.org"); got != "886313e1-3b8a-5372-9b90-0c9aee199e5d" {
 		t.Fatal(got)
 	}
-	ids := map[string]bool{RequestID("job-a"): true, RequestID("job-b"): true, CancelID("job-a", "w1", 1): true, CancelID("job-a", "w1", 2): true, CancelID("job-a", "w2", 1): true, CancelID("job-b", "w1", 1): true}
-	if len(ids) != 6 || RequestID("job-a") != RequestID("job-a") {
+	ids := map[string]bool{RequestID("job-a"): true, RequestID("job-b"): true, CancelID("job-a", "w1", 1, "one"): true, CancelID("job-a", "w1", 2, "one"): true, CancelID("job-a", "w2", 1, "one"): true, CancelID("job-b", "w1", 1, "one"): true, CancelID("job-a", "w1", 1, "two"): true}
+	if len(ids) != 7 || RequestID("job-a") != RequestID("job-a") {
 		t.Fatal(ids)
 	}
 }
@@ -131,7 +131,7 @@ func TestScripts(t *testing.T) {
 					must(t, e)
 				}
 				if script.CancelRequested {
-					must(t, l.Store.Control(id, "stop"))
+					must(t, l.Store.Stop("enough", "task", id))
 				}
 			}
 			if _, e := l.Delegate(ctx, l.request); e != nil && !errors.Is(e, errPaused) {
