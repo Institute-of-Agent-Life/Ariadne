@@ -2,6 +2,7 @@ package notes
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,6 +190,75 @@ func TestTwins(t *testing.T) {
 		}
 		if latest, e := LatestLocked(r, x.w.Study, "base"); e != nil || latest["x"] != x.last {
 			t.Fatal(latest, e)
+		}
+	}
+}
+
+// What an interrupted or a damaged write left in one of the two studies is for that
+// study to find, and nobody else touches it.
+func TestTwinLeftovers(t *testing.T) {
+	t.Parallel()
+	for _, synthetic := range []bool{true, false} {
+		dir := t.TempDir()
+		own, twin := req("one"), req("one")
+		own.Study.Synthetic, twin.Study.Synthetic = !synthetic, synthetic
+		for _, w := range []Write{own, twin} {
+			if _, e := Save(dir, w); e != nil {
+				t.Fatal(e)
+			}
+		}
+		for i, name := range []string{".tmp-v2.json", "version-2.json"} {
+			left := filepath.Join(dir, filepath.Dir(File(twin.Key, 1)), name)
+			if e := os.WriteFile(left, []byte("{"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			next := own
+			next.RequestID, next.Text, next.BaseVersion = fmt.Sprint("after-", i), "synthetic", i+1
+			if v, e := Read(dir, own.Key, 0); e != nil || v.Version != i+1 {
+				t.Fatal(synthetic, name, "read", v, e)
+			}
+			if v, e := Save(dir, next); e != nil || v.Version != i+2 {
+				t.Fatal(synthetic, name, "written", v, e)
+			}
+			if raw, e := os.ReadFile(left); e != nil || string(raw) != "{" {
+				t.Fatal(synthetic, name, "touched", string(raw), e)
+			}
+			// Its own study clears the one and reports the other.
+			_, bad := Read(dir, twin.Key, 0)
+			_, gone := os.Lstat(left)
+			if i == 0 && (bad != nil || gone == nil) || i == 1 && (!errors.Is(bad, ErrDamaged) || gone != nil) {
+				t.Fatal(synthetic, name, bad, gone)
+			}
+		}
+	}
+}
+
+// A note that does not say which of the two studies it is for is damaged, also in
+// the directory of the real one.
+func TestStudyInFiles(t *testing.T) {
+	t.Parallel()
+	for _, synthetic := range []bool{true, false} {
+		dir, w := t.TempDir(), req("one")
+		w.Study.Synthetic = synthetic
+		if _, e := Save(dir, w); e != nil {
+			t.Fatal(e)
+		}
+		file := filepath.Join(dir, File(w.Key, 1))
+		whole, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		said := fmt.Sprintf(`"synthetic":%t`, synthetic)
+		for name, x := range map[string]struct{ old, new string }{"whole": {said, said}, "missing": {"," + said, ""}, "null": {said, `"synthetic":null`}} {
+			if strings.Count(string(whole), x.old) != 1 {
+				t.Fatal(string(whole))
+			}
+			if e = os.WriteFile(file, []byte(strings.Replace(string(whole), x.old, x.new, 1)), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = Read(dir, w.Key, 0); name == "whole" && e != nil || name != "whole" && !errors.Is(e, ErrDamaged) {
+				t.Error(synthetic, name, e)
+			}
 		}
 	}
 }

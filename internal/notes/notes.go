@@ -40,15 +40,12 @@ func history(r *os.Root, k Key, write bool) ([]storedVersion, *fs.Conflicts[stor
 	if !fs.ID(k.Study.ID) || !fs.ID(k.Branch) || !fs.ID(k.Node) {
 		return nil, nil, ErrInvalid
 	}
-	studies, err := fs.Studies(r, "notes")
-	if err != nil {
+	if _, err := fs.Studies(r, "notes"); err != nil {
 		return nil, nil, err
 	}
 	var cleanup fs.Cleanup
-	for _, study := range studies {
-		if err = cleanup.Tree(r, path.Join("notes", study), 2); err != nil {
-			return nil, nil, err
-		}
+	if err := cleanup.Tree(r, path.Join("notes", k.Study.Dir()), 2); err != nil {
+		return nil, nil, err
 	}
 	dir, err := fs.Dir(r, false, "notes", k.Study.Dir(), k.Branch, k.Node)
 	var vs []storedVersion
