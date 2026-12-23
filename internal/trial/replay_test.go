@@ -3,6 +3,7 @@ package trial
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,21 +121,46 @@ func links(t *testing.T, f *study.Fixture) {
 		line = x.Output("mainline").Version
 		return x
 	}
+	// again chooses these runs one after another and goes back to the first.
+	again := func(runs ...string) *record.Decision {
+		first := line + 1
+		var x *record.Decision
+		for i, run := range runs {
+			x = b.choose(t, run, line)
+			line = x.Output("mainline").Version
+			if i == 0 {
+				first = line
+			}
+		}
+		x = b.withdraw(t, x, first)
+		line = x.Output("mainline").Version
+		return x
+	}
+	old := b.ids["C"] // the mainline until the first choice
 	for _, tc := range []struct {
-		name string
-		from func() *record.Decision
-		ok   bool
+		name                string
+		from                func() *record.Decision
+		withdrawn, original bool
 	}{
-		{"exception", func() *record.Decision { return b.withdraw(t, b.adopt(t)) }, true},
-		{"mainline", func() *record.Decision { return choice(b.derived) }, true},
-		{"other-run", func() *record.Decision { return choice(b.run) }, false},
-		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, false},
+		{"exception", func() *record.Decision { return b.withdraw(t, b.adopt(t)) }, true, true},
+		{"mainline", func() *record.Decision { return choice(b.derived) }, true, true},
+		{"other-run", func() *record.Decision { return choice(b.run) }, false, false},
+		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, false, false},
+		{"back", func() *record.Decision { return again(old, b.derived) }, true, true},
+		{"elsewhere", func() *record.Decision { return again(b.run, old, b.derived) }, true, false},
+		{"kept", func() *record.Decision {
+			other := b.adopt(t)
+			x := b.withdraw(t, b.adopt(t))
+			b.withdraw(t, other)
+			return x
+		}, false, false},
+		{"same", func() *record.Decision { return again(b.derived, old, b.derived) }, false, false},
 	} {
 		for task, code := range map[Task]Code{Rescue: Withdrawn, Demo: Original} {
 			id := string(code) + "-" + tc.name
 			b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }}
 			b.session(t, id, task, nil, nil)
-			if tc.ok {
+			if code == Withdrawn && tc.withdrawn || code == Original && tc.original {
 				b.passed(t, id)
 			} else {
 				b.failed(t, id, code, ReplayMismatch)
@@ -143,29 +169,64 @@ func links(t *testing.T, f *study.Fixture) {
 	}
 }
 
-// rescue restores the second of two duplicates through the real proposal,
-// preview, authorization and run.
+// undetermined withdraws an adoption that never applied, because it conflicted with
+// another one. Once that one is gone, the same adoption applies and can be undone.
+func undetermined(t *testing.T, f *study.Fixture) {
+	b := newBench(t, f)
+	b.Runs = t.TempDir()
+	t04.Copy(t, b.Runs, f.Runs)
+	first := b.adopt(t)
+	b.proposal, b.derived = derive(t, b, b.derived, b.proposal, branch.Change{Lever: "restore_record", Base: []string{"n0008"}, Remove: []string{"n0008"}}, "n0007", "n0008")
+	undone := func(id, status string) {
+		t.Helper()
+		b.other = map[Kind]func() *Target{Withdraw: func() *Target {
+			x := b.adopt(t)
+			var a branch.Adoption
+			t04.Must(t, json.Unmarshal(t04.Read(t, b.Workspace+"/adoptions/"+x.Output("adoption").ID+".json"), &a))
+			if a.Status != status {
+				t.Fatal(a.Status, a.Conflicts)
+			}
+			return b.cite(t, b.withdraw(t, x))
+		}}
+		b.session(t, id, Demo, nil, nil)
+	}
+	undone("open", "undetermined")
+	b.failed(t, "open", Original, ReplayMismatch)
+	b.withdraw(t, first)
+	undone("applied", "adopted")
+	b.passed(t, "applied")
+	b.failed(t, "open", Original, ReplayMismatch)
+}
+
+// rescue restores the second of two duplicates.
 func rescue(t *testing.T, b *bench, keys ...string) (string, string) {
+	t.Helper()
+	return derive(t, b, b.run, "base", branch.Change{Lever: "restore_record", Add: keys[1:]}, keys...)
+}
+
+// derive changes the selected records of a run through the real proposal, preview,
+// authorization and run.
+func derive(t *testing.T, b *bench, base, from string, change branch.Change, keys ...string) (string, string) {
 	t.Helper()
 	d, e := branch.Open(b.Runs, b.Workspace)
 	t04.Must(t, e)
 	defer d.Close()
-	req := t04.SHA([]byte(keys[1]))[:32]
-	sel := "sel-" + t04.SHA([]byte(b.run + "\n" + req))[:32]
+	req := t04.SHA([]byte(base + strings.Join(keys, " ")))[:32]
+	sel := "sel-" + t04.SHA([]byte(base + "\n" + req))[:32]
 	var items []fields
 	for _, key := range keys {
-		rec, e := lineage.Open(b.Runs + "/" + b.run).Record(key)
+		rec, e := lineage.Open(b.Runs + "/" + base).Record(key)
 		t04.Must(t, e)
-		items = append(items, fields{"run": b.run, "record": key, "unit": rec.Unit, "start": 0, "end": 1, "text": string([]rune(*rec.Text)[:1]), "record_sha256": t04.SHA([]byte(*rec.Text))})
+		items = append(items, fields{"run": base, "record": key, "unit": rec.Unit, "start": 0, "end": 1, "text": string([]rune(*rec.Text)[:1]), "record_sha256": t04.SHA([]byte(*rec.Text))})
 	}
-	t04.Write(t, b.Workspace+"/selections/"+sel+"/selection.json", t04.JSON(t, fields{"schema": "ariadne.selection/v1", "synthetic": true, "id": sel, "request_id": req, "context": fields{"run": b.run, "study": b.Study.ID, "branch": "base"}, "items": items}))
+	t04.Write(t, b.Workspace+"/selections/"+sel+"/selection.json", t04.JSON(t, fields{"schema": "ariadne.selection/v1", "synthetic": true, "id": sel, "request_id": req, "context": fields{"run": base, "study": b.Study.ID, "branch": from}, "items": items}))
 	answers := map[string]branch.Answer{}
 	for _, k := range []string{"duplicate_capture", "same_account", "same_event", "same_phenomenon", "original_speaker", "text_source"} {
 		answers[k] = branch.Answer{Value: "undetermined", Basis: "synthetic"}
 	}
 	_, e = d.JudgeRequest("judge-"+req, branch.JudgmentInput{Selection: sel, Answers: answers})
 	t04.Must(t, e)
-	p, e := d.Propose(branch.Input{RequestID: "proposal-" + req, Base: branch.Base{Run: b.run}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Add: keys[1:]}}, Selection: &branch.Reference{ID: sel}, CreatedBy: "tester", Label: "restore", Purpose: "check", Reason: "synthetic"})
+	p, e := d.Propose(branch.Input{RequestID: "proposal-" + req, Base: branch.Base{Run: base}, Scope: "record", Changes: []branch.Change{change}, Selection: &branch.Reference{ID: sel}, CreatedBy: "tester", Label: "change", Purpose: "check", Reason: "synthetic"})
 	t04.Must(t, e)
 	_, e = d.PreviewRequest("preview-"+req, p.ID)
 	t04.Must(t, e)

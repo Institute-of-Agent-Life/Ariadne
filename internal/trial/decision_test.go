@@ -1,16 +1,23 @@
 package trial
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
@@ -22,7 +29,7 @@ func TestDecision(t *testing.T) {
 		name string
 		run  func(*testing.T, *bench)
 	}{
-		{"Flow", decisionFlow}, {"Refusals", refusals}, {"Versions", versions}, {"Views", views}, {"Damage", damage}, {"Basis", decisionBasis},
+		{"Flow", decisionFlow}, {"Refusals", refusals}, {"Interrupted", interrupted}, {"Versions", versions}, {"Views", views}, {"Damage", damage}, {"Basis", decisionBasis},
 		{"CitedOnce", citedOnce}, {"MetClaims", metClaims}, {"Unreplayable", unreplayable}, {"ChangesGap", changesGap},
 	} {
 		t.Run(tc.name, func(t *testing.T) { t.Parallel(); tc.run(t, newBench(t, f)) })
@@ -133,6 +140,64 @@ func refusals(t *testing.T, b *bench) {
 	expect(t, twin.VerifyEvidence("twin", end, *bind(t, twin, "twin", "foreign", DecisionKind, b.cite(t, x))), WrongStudy, "decision")
 }
 
+// interrupted cuts off the withdrawal of a cited decision. Until somebody completes
+// it nobody can tell whether that decision still stood, and looking changes nothing.
+func interrupted(t *testing.T, b *bench) {
+	x := b.hold(t, record.Reject)
+	b.other = map[Kind]func() *Target{DecisionKind: func() *Target { return b.cite(t, x) }}
+	of := b.session(t, "retell", Retell, nil, nil)
+	b.passed(t, "retell")
+	end, ref := End{EndedAt: b.after}, *b.refs["retell"][DecisionKind]
+	keep := func(id string) error {
+		var v Decision
+		study.Load(t, "decisions/incomplete", &v)
+		var start Start
+		t04.Must(t, b.Read("sessions/retell/start.json", &start))
+		v.Criteria, v.Outcome, v.Retest = start.CriteriaLock, Continue, nil
+		v.PerCriterion = []Assessment{{v.PerCriterion[0].ID, true, []SessionRef{of}}}
+		_, e := b.Decision(id, id, v)
+		return e
+	}
+	t04.Must(t, keep("whole"))
+
+	stop := errors.New("cut")
+	d, e := branch.Open(b.Runs, b.Workspace)
+	t04.Must(t, e)
+	defer d.Close()
+	d.Configure = func(s *jobs.Store) {
+		s.Fault = func(stage string) error {
+			if stage == "decision-intent" {
+				return stop
+			}
+			return nil
+		}
+	}
+	r := decision.Request{RequestID: "cut", Study: record.Study(b.Study), Kind: record.Withdraw, By: "observer", Reason: "synthetic", Withdraw: &decision.Withdraw{TargetDecision: x.ID}}
+	p, e := decision.Examine(d, r)
+	t04.Must(t, e)
+	r.PreviewSHA256 = p.SHA256
+	if _, e = decision.Decide(d, r); !errors.Is(e, stop) {
+		t.Fatal(e)
+	}
+	before := tree(t, b.Workspace+"/decisions")
+	expect(t, b.VerifyEvidence("retell", end, ref), ReplayUnavailable, "decision")
+	b.failed(t, "retell", Refusal, ReplayUnavailable)
+	if m := b.metrics(t, "retell"); m.Checks[Refusal] != Unverified {
+		t.Fatal(m)
+	}
+	expect(t, keep("early"), ReplayUnavailable, "per_criterion")
+	if !reflect.DeepEqual(before, tree(t, b.Workspace+"/decisions")) {
+		t.Fatal("looking completed the withdrawal")
+	}
+
+	root, e := os.OpenRoot(b.Workspace)
+	t04.Must(t, e)
+	defer root.Close()
+	t04.Must(t, record.Reconcile(root, nil))
+	expect(t, b.VerifyEvidence("retell", end, ref), Invalid, "withdrawn")
+	b.failed(t, "retell", Refusal, Invalid)
+}
+
 // versions compares what was opened on the next day with the version that the
 // withdrawal of the day before points to.
 func versions(t *testing.T, b *bench) {
@@ -172,39 +237,71 @@ func versions(t *testing.T, b *bench) {
 	expect(t, b.VerifyEvidence("same-day", End{EndedAt: b.after}, *ref), WrongTime, "target")
 }
 
-// views accepts only a line that records what the researcher opened.
+// views accepts only a line that records what the researcher opened, and that the
+// session itself counts.
 func views(t *testing.T, b *bench) {
 	b.begin(t, "next", NextDay, nil)
 	end := End{EndedAt: b.after}
 	log := "sessions/" + refs.Study(b.Study).Dir() + "/activity.jsonl"
+	same := func(*session.Event) {}
+	last := "" // the request of the line before
 	for i, tc := range []struct {
 		change func(*session.Event)
+		file   func([]byte) []byte
 		reason Reason
 		field  string
 	}{
-		{func(*session.Event) {}, "", ""},
-		{func(ev *session.Event) { ev.Place, ev.Pos = &ev.Pos.Place, nil }, Invalid, "view"},
-		{func(ev *session.Event) { ev.RequestID = "" }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Actor = "system" }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Study.Synthetic = !ev.Study.Synthetic }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Type = "mark_set" }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Pos.Breakpoint = new(string) }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Pos.Version = 2 }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Pos.Discussion = &session.Discussion{} }, Invalid, "view"},
-		{func(ev *session.Event) { ev.Pos.Place.RunSHA256 = t04.SHA(nil) }, WrongDigest, "view.run"},
-		{func(ev *session.Event) { ev.Pos.Place.Run = "absent" }, EvidenceMissing, "run"},
-		{func(ev *session.Event) { ev.At = stamp(b.now) }, WrongTime, "target"},
+		{same, nil, "", ""},
+		{func(ev *session.Event) { ev.Pos, ev.Type = nil, "open_study" }, nil, Invalid, "view"},
+		{func(ev *session.Event) { ev.Place, ev.Pos = &ev.Pos.Place, nil }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.RequestID = "" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.RequestID = last }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Seq-- }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Actor = "system" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Study.Synthetic = !ev.Study.Synthetic }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Type = "mark_set" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Breakpoint = new(string) }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Version = 2 }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Discussion = &session.Discussion{} }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Place.Context.Study = "other" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Place.Object = session.Object{} }, nil, ReplayUnavailable, "view"},
+		{same, func(raw []byte) []byte { return bytes.TrimSuffix(raw, []byte("\n")) }, WrongDigest, "target"},
+		{same, swap(`,"synthetic":true`, ""), ReplayUnavailable, "view"},
+		{same, swap(`"synthetic":true`, `"synthetic":null`), ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Place.RunSHA256 = t04.SHA(nil) }, nil, WrongDigest, "view.run"},
+		{func(ev *session.Event) { ev.Pos.Place.Run, ev.Pos.Place.Context.Run = "absent", "absent" }, nil, EvidenceMissing, "run"},
+		{func(ev *session.Event) { ev.At = stamp(b.now) }, nil, WrongTime, "target"},
 	} {
 		ev := b.view(t, b.run)
 		whole := t04.Read(t, b.Workspace+"/"+log)
 		to := b.edit(t, ev, func(ev *session.Event) { ev.At = stamp(b.Clock()); tc.change(ev) })
+		if tc.file != nil {
+			raw := t04.Read(t, b.Workspace+"/"+log)
+			if bytes.Equal(tc.file(raw), raw) {
+				t.Fatal(i, "edit missed")
+			}
+			t04.Write(t, b.Workspace+"/"+log, tc.file(raw))
+		}
+		held := t04.Read(t, b.Workspace+"/"+log)
 		e := b.VerifyEvidence("next", end, *bind(t, b.Store, "next", fmt.Sprintf("view-%d", i), View, to))
 		if tc.reason == "" {
 			t04.Must(t, e)
 		} else {
 			expect(t, e, tc.reason, tc.field)
 		}
+		if !bytes.Equal(held, t04.Read(t, b.Workspace+"/"+log)) {
+			t.Fatal(i, "the log was written")
+		}
+		// The session says the same about the line. It may write, so it has a copy.
+		work := t.TempDir()
+		t04.Copy(t, work+"/sessions", b.Workspace+"/sessions")
+		list, bad := (&session.Store{Workspace: work, Study: refs.Study(b.Study)}).Events()
+		counts := slices.ContainsFunc(list, func(x session.Event) bool { return t04.SHA(t04.JSON(t, x)) == to.SHA256 })
+		if (bad != nil) != (tc.reason == ReplayUnavailable) || counts != (tc.reason != ReplayUnavailable && tc.field != "target" || tc.reason == WrongTime) {
+			t.Fatal(i, counts, bad, e)
+		}
 		t04.Write(t, b.Workspace+"/"+log, whole)
+		last = ev.RequestID
 	}
 	to := b.look(t, b.run)
 	to.Version = 2

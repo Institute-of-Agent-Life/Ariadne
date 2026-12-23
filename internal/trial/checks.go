@@ -165,7 +165,7 @@ func (d *db) checks(s *Session) {
 	}
 	for _, pair := range [][2]Code{{Executed, Withdrawn}, {Replacement, Original}} {
 		r, w := evidence[pair[0]][Run], evidence[pair[1]][Withdraw]
-		if r != nil && w != nil && r.run != w.run {
+		if r != nil && w != nil && (r.run != w.run || pair[1] == Original && !w.restored) {
 			s.Verified[pair[1]] = ReplayMismatch
 		}
 	}

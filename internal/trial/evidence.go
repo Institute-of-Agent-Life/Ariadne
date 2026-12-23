@@ -21,7 +21,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
-	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
@@ -34,8 +33,9 @@ type proof struct {
 	version           int // of the preview
 	base, record      string
 	kept              bool
-	run               record.Ref // executed, viewed, or given up by a withdrawal
+	run               record.Ref // executed, viewed, or no longer in force after a withdrawal
 	back              record.Ref // the run that a withdrawal points to
+	restored          bool       // what applied before the withdrawn decision applies again
 	decision          *record.Decision
 }
 
@@ -240,17 +240,7 @@ func (d *db) target(p *proof) error {
 		}
 		return reject(EvidenceMissing, "target")
 	}
-	if x.Kind == View {
-		var match []byte
-		for line := range bytes.SplitSeq(p.data, []byte("\n")) {
-			if estmodel.SHA(line) == t.SHA256 {
-				match = line
-				break
-			}
-		}
-		p.data = match
-	}
-	if estmodel.SHA(p.data) != t.SHA256 {
+	if x.Kind != View && estmodel.SHA(p.data) != t.SHA256 {
 		return reject(WrongDigest, "target")
 	}
 	if x.Kind != Preview && t.Version != 1 {
@@ -447,13 +437,24 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 	return at, nil
 }
 
+// view finds the event of a line in the log of the researcher. The session itself
+// says which lines count.
 func (d *db) view(p *proof) error {
-	of := refs.Study(d.Study)
-	if p.binding.Target.Path != "workspace/sessions/"+of.Dir()+"/activity.jsonl" {
+	of, t := refs.Study(d.Study), p.binding.Target
+	if t.Path != "workspace/sessions/"+of.Dir()+"/activity.jsonl" {
 		return reject(WrongStudy, "view")
 	}
-	var ev session.Event
-	if versionfs.Decode(p.data, &ev) != nil || ev.Type != "view" || ev.Seq < 1 || ev.Actor != "researcher" || !storage.ID(ev.RequestID) || ev.Study != of || ev.Pos == nil || ev.Pos.Version != 0 || ev.Pos.Breakpoint != nil || ev.Pos.Discussion != nil {
+	events, lines, e := (&session.Store{Workspace: d.Workspace, Study: of}).Committed(false)
+	if e != nil {
+		return reject(ReplayUnavailable, "view")
+	}
+	i := slices.IndexFunc(lines, func(line []byte) bool { return estmodel.SHA(line) == t.SHA256 })
+	if i < 0 {
+		return reject(WrongDigest, "target")
+	}
+	p.data = lines[i]
+	ev := events[i]
+	if ev.Type != "view" {
 		return reject(Invalid, "view")
 	}
 	place := ev.Pos.Place
