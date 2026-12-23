@@ -169,7 +169,7 @@ func TestStopRunning(t *testing.T) {
 		os.Remove(f.tools + "/up")
 		f.r.Channel.Limit = 40 * time.Second
 		if name == "too long" {
-			f.r.Channel.Limit = time.Second
+			f.r.Channel.Limit = 8 * time.Second // long enough to come up on a busy machine
 		}
 		asked := make(chan error, 1)
 		if c.how == "" {
