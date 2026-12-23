@@ -65,9 +65,6 @@ var kinds = map[string]string{
 	"comparison": "table", "sequence": "table", "audit": "table",
 }
 
-// decides are the fields of a decision that hold references of any kind.
-var decides = map[string]bool{"inputs": true, "evidence": true, "outputs": true, "target": true, "from_point": true}
-
 func (c *catalog) of(s Study) owner {
 	if s.ID == "" {
 		return unknown
@@ -104,16 +101,12 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 		}
 	}
-	var walk func(v any, decided, request bool)
-	walk = func(v any, decided, request bool) {
+	var walk func(v any, request bool)
+	walk = func(v any, request bool) {
 		switch x := v.(type) {
-		case string:
-			if decided && x != "" {
-				n.refs = append(n.refs, ref{"", x})
-			}
 		case []any:
 			for _, item := range x {
-				walk(item, decided, request)
+				walk(item, request)
 			}
 		case object:
 			id := text(x["id"])
@@ -129,12 +122,8 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 					n.owner |= c.of(Study{study, synthetic})
 				}
 			}
-			if kind := text(x["kind"]); id != "" && kind != "" {
-				if to, known := kinds[kind]; known {
-					add(to, id)
-				} else if decided {
-					add(kind, id)
-				}
+			if to := kinds[text(x["kind"])]; to != "" {
+				add(to, id)
 			}
 			if file := text(x["file"]); file != "" {
 				// Notes and mainlines have no identifier. Their file names them.
@@ -157,8 +146,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 						add(kind, item)
 					}
 				}
-				_, plain := item.(string)
-				walk(item, class == DecisionFile && (decides[k] || decided && !plain), class == Comparison && k == "request")
+				walk(item, class == Comparison && k == "request")
 			}
 		}
 	}
@@ -166,7 +154,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 	if json.Unmarshal(data, &v) != nil {
 		return n, false
 	}
-	walk(v, false, false)
+	walk(v, false)
 	return n, true
 }
 
@@ -372,49 +360,30 @@ func (c *catalog) node(r ref) *node {
 	return n
 }
 
-// find resolves a bare identifier in a decision to every record with that name.
-// A step may bear any name. It leads further only when it names a job.
-func (c *catalog) find(r ref) []ref {
-	if r.kind == "step" {
-		if c.nodes[ref{"job", r.id}] == nil {
-			return nil
-		}
-		return []ref{{"job", r.id}}
-	}
-	if r.kind != "" {
-		return []ref{r}
-	}
-	var out []ref
-	for _, kind := range []string{"run", "selection", "judgment", "proposal", "sweep", "adoption", "auth", "job", "task", "table", "decision"} {
-		if c.nodes[ref{kind, r.id}] != nil {
-			out = append(out, ref{kind, r.id})
-		}
-	}
-	if out == nil {
-		return []ref{r}
-	}
-	return out
-}
-
 // owner combines the studies of everything that n reaches. A record that is
 // missing, or that names neither a study nor another record, stays unknown.
 func (c *catalog) owner(n node) owner {
 	o := n.owner
 	seen := map[ref]bool{}
 	for todo := n.refs; len(todo) > 0; todo = todo[1:] {
-		for _, r := range c.find(todo[0]) {
-			if seen[r] {
+		r := todo[0]
+		if r.kind == "step" {
+			// It may bear any name, and leads further only when it names a job.
+			if r.kind = "job"; c.nodes[r] == nil {
 				continue
 			}
-			seen[r] = true
-			next := c.nodes[r]
-			if next == nil || next.owner == 0 && len(next.refs) == 0 {
-				o |= unknown
-				continue
-			}
-			o |= next.owner
-			todo = append(todo, next.refs...)
 		}
+		if seen[r] {
+			continue
+		}
+		seen[r] = true
+		next := c.nodes[r]
+		if next == nil || next.owner == 0 && len(next.refs) == 0 {
+			o |= unknown
+			continue
+		}
+		o |= next.owner
+		todo = append(todo, next.refs...)
 	}
 	if o == 0 {
 		return unknown

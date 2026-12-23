@@ -15,7 +15,10 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
 // desk decides about one study as the researcher does.
@@ -94,6 +97,125 @@ func decided(t *testing.T, file string) (out []string) {
 		out = append(out, x.ID)
 	}
 	return out
+}
+
+// visit leaves the records of one session: what was opened, a draft that was not
+// finished, and how far the log of the workspace had come.
+func (d *desk) visit(t *testing.T, work, run string, seq int64) {
+	t.Helper()
+	x, e := d.Facts(run)
+	t04.Must(t, e)
+	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
+	at.Context = lineage.Context{Study: d.study.ID, Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
+	view := session.Viewport{Map: "tree", Zoom: 1}
+	s := session.Store{Workspace: work, Study: d.study.ID}
+	_, e = s.Append(session.Event{Actor: "researcher", Type: "view", RequestID: "view", Pos: &session.Position{Place: at, Viewport: view, Filters: map[string]json.RawMessage{}}})
+	t04.Must(t, e)
+	draft := session.Editor{Surface: "note", Target: json.RawMessage("{}"), Fields: map[string]json.RawMessage{"text": json.RawMessage(`"草稿"`)}, Focus: session.Focus{Field: "text", Direction: "none"}}
+	_, _, e = s.WriteBreakpoint(session.Write{BPID: "draft", RequestID: "draft", Breakpoint: session.Breakpoint{Kind: "edit", Place: at, Viewport: view, Editor: draft, Anchors: []session.Anchor{}, EventsSeq: seq}})
+	t04.Must(t, e)
+	_, e = s.Append(session.Event{Actor: "researcher", Type: "leave", RequestID: "leave", EventsSeq: &seq})
+	t04.Must(t, e)
+}
+
+// evidenceTest follows every record that a decision names, and every decision
+// that another one names.
+func evidenceTest(t *testing.T, f *study.Fixture, q Request) {
+	start := copyWork(t, f)
+	other := openDesk(t, f.Runs, start, Study{"t01", true}).decide(t, decisions.Reject, deferral(f.Other))
+	own := openDesk(t, f.Runs, start, q.Study).decide(t, decisions.Reject, deferral(f.Proposal, decisions.Ref{Kind: "run", ID: f.Derived}))
+	_, e := Preview(f.Runs, start, q)
+	t04.Must(t, e)
+	paths := func(list ...*decisions.Decision) (out []string) {
+		for _, x := range list {
+			out = append(out, "workspace/"+decisions.Path(x.ID), "workspace/decisions/intents/"+x.RequestID+".json", "workspace/"+decisions.IndexFile("decision", x.RequestID))
+		}
+		return out
+	}
+	for name, ref := range map[string]decisions.Ref{
+		"run": {Kind: "run", ID: f.IDs["t01"]}, "twin": {Kind: "run", ID: f.IDs["twin"]}, "proposal": {Kind: "proposal", ID: f.Other}, "preview": {Kind: "preview", ID: f.Twin, Version: 1},
+		"selection": {Kind: "selection", ID: selectionOf(t, start, f.Other)}, "job": {Kind: "job", ID: jobs.ID("exec-" + f.Other)}, "decision": {Kind: "decision", ID: other.ID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := t.TempDir()
+			t04.Copy(t, w, start)
+			d := openDesk(t, f.Runs, w, q.Study)
+			d.n = 1
+			x := d.decide(t, decisions.Defer, deferral(f.Proposal, ref))
+			undone := d.decide(t, decisions.Withdraw, withdrawal(x))
+			_, e := Preview(f.Runs, w, q)
+			for _, p := range paths(x, undone) {
+				refused(t, e, Shared, p)
+			}
+			q := q
+			q.Settings.ExcludeShared = true
+			file, a := emit(t, f.Runs, w, q, "own")
+			for p, data := range a.members {
+				for _, mark := range []string{ref.ID, x.ID, undone.ID} {
+					if strings.Contains(p, mark) || bytes.Contains(data, []byte(mark)) {
+						t.Fatal(mark, "in", p)
+					}
+				}
+			}
+			if got := decided(t, file); !slices.Equal(got, []string{own.ID}) {
+				t.Fatal(got)
+			}
+		})
+	}
+	t.Run("lost", func(t *testing.T) {
+		t.Parallel()
+		w := t.TempDir()
+		t04.Copy(t, w, start)
+		t04.Write(t, w+"/comparisons/draft.json", f.Sequence)
+		d := openDesk(t, f.Runs, w, q.Study)
+		d.n = 1
+		x := d.decide(t, decisions.Defer, deferral(f.Proposal, decisions.Ref{Kind: "comparison", ID: "draft"}))
+		_, e := Preview(f.Runs, w, q)
+		t04.Must(t, e)
+		t04.Must(t, os.Remove(w+"/comparisons/draft.json"))
+		_, e = Preview(f.Runs, w, q)
+		for _, p := range paths(x) {
+			refused(t, e, Unclassified, p)
+		}
+	})
+}
+
+// sessionsTest takes the records of a session along as they are.
+func sessionsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	seq := int64(bytes.Count(t04.Read(t, w+"/events.jsonl"), []byte("\n")))
+	openDesk(t, f.Runs, w, q.Study).visit(t, w, f.Derived, seq)
+	dir := "sessions/" + q.Study.ID + "/"
+	_, a := emit(t, f.Runs, w, q, "sessions")
+	for _, name := range []string{"activity.jsonl", "breakpoints/draft/v1.json"} {
+		p := "workspace/" + dir + name
+		if a.members[p] == nil || !bytes.Equal(a.members[p], t04.Read(t, w+"/"+dir+name)) || !slices.ContainsFunc(a.m.Items, func(it Item) bool { return it.Path == p && it.Class == Session }) {
+			t.Fatal("changed", p)
+		}
+	}
+	var idx EventIndex
+	t04.Must(t, json.Unmarshal(a.members[journalIndex], &idx))
+	if idx.Cursor(seq) != seq || len(idx.After(seq)) != 0 {
+		t.Fatal("the session points elsewhere", seq, idx)
+	}
+	log := w + "/" + dir + "activity.jsonl"
+	whole := t04.Read(t, log)
+	view, leave, _ := bytes.Cut(whole, []byte("\n"))
+	for _, tc := range []struct {
+		text []byte
+		ok   bool
+	}{
+		{whole, true}, {slices.Concat(view, []byte("\n\n"), leave), true}, {view[:len(view)-1], false},
+		{bytes.Replace(whole, []byte(`,"at"`), []byte(",\n\"at\""), 1), false}, {slices.Concat(view, []byte(" "), leave), false},
+	} {
+		t04.Write(t, log, tc.text)
+		if _, e := Preview(f.Runs, w, q); tc.ok {
+			t04.Must(t, e)
+		} else {
+			refused(t, e, Unclassified, "workspace/"+dir+"activity.jsonl")
+		}
+	}
 }
 
 // twinsTest decides in a real study and in a synthetic one of the same id. Each

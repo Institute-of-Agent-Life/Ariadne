@@ -16,8 +16,11 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
@@ -135,13 +138,9 @@ func handoff(t *testing.T, f *study.Fixture, q Request) {
 	if cursor == 0 || next == 0 {
 		t.Fatal("missing interleaving")
 	}
-	// Synthetic P04 follow-ups and P05 records, not job/task/event fixtures.
+	// Synthetic P04 follow-ups, not job/task/event fixtures.
 	for _, p := range []string{"policy/rules.json", "egress/log.json", "budget/prices.json", "tasks/" + task + "/inputs/1.json", "tasks/" + task + "/turns/1.json", "jobs/" + jobs.ID("exec-"+f.Proposal) + "/commitment.json", "unmapped.json", "._ignored", "core.lock", "core.json", "core.token", "core.log"} {
 		t04.Write(t, w+"/"+p, []byte("{}"))
-	}
-	leave := t04.JSON(t, object{"type": "leave", "seq": 1, "events_seq": cursor})
-	for _, p := range []string{"activity.jsonl", "breakpoints/b/v1.json"} {
-		t04.Write(t, w+"/sessions/"+q.Study.Key()+"/"+p, leave)
 	}
 	file, a := emit(t, runs, w, q, "handoff")
 	t.Logf("manifest %s profile=%s created_at=%s preview_sha256=%s first=%s", a.m.Schema, a.m.Profile, a.m.CreatedAt, a.m.PreviewSHA256, t04.JSON(t, a.m.Items[0]))
@@ -156,7 +155,7 @@ func handoff(t *testing.T, f *study.Fixture, q Request) {
 				t.Fatalf("foreign study in %s", p)
 			}
 		}
-		if strings.HasPrefix(p, "workspace/jobs/") || strings.HasPrefix(p, "workspace/tasks/") || strings.HasPrefix(p, "workspace/sessions/") {
+		if strings.HasPrefix(p, "workspace/jobs/") || strings.HasPrefix(p, "workspace/tasks/") {
 			if !bytes.Equal(data, t04.Read(t, w+"/"+strings.TrimPrefix(p, "workspace/"))) {
 				t.Fatal("changed", p)
 			}
@@ -170,7 +169,7 @@ func handoff(t *testing.T, f *study.Fixture, q Request) {
 			t.Fatal("receipt changed")
 		}
 	}
-	expected := map[Class]bool{Policy: false, Budget: false, Egress: false, Task: false, Job: false, Judgment: false, Selection: false, Unknown: false, Comparison: false, Session: false}
+	expected := map[Class]bool{Policy: false, Budget: false, Egress: false, Task: false, Job: false, Judgment: false, Selection: false, Unknown: false, Comparison: false}
 	for _, it := range a.m.Items {
 		if strings.Contains(it.Path, "._") {
 			t.Fatal("metadata included")
@@ -344,7 +343,7 @@ func sharedTest(t *testing.T, f *study.Fixture, q Request) {
 
 func pendingTest(t *testing.T, f *study.Fixture, q Request) {
 	w := copyWork(t, f)
-	p := "sessions/" + q.Study.Key() + "/pending.json"
+	p := "sessions/" + q.Study.ID + "/pending.json"
 	t04.Write(t, w+"/"+p, []byte("{}"))
 	_, e := Preview(f.Runs, w, q)
 	verifyErr(t, e, Unfinished, "workspace/"+p)
@@ -388,11 +387,11 @@ func projections(t *testing.T, original *study.Fixture) {
 	t04.Must(t, e)
 	t04.Write(t, w+"/comparisons/inference.json", t04.JSON(t, inference))
 	t04.Write(t, w+"/comparisons/engines.json", t04.JSON(t, engines))
-	for _, file := range []string{"PRIVATE_FILE_445", "notes/synthetic-t04/base/node/v1.json"} {
-		t04.Write(t, w+"/"+file, []byte(`{"error":"PRIVATE_ERROR_991"}`))
-	}
-	// Synthetic P05 decision.
-	t04.Write(t, w+"/decisions/d.json", []byte(`{"schema":"ariadne.decision/v1","study":{"id":"t04","synthetic":true},"kind":"defer","at":"2025-01-01T00:00:00Z","reason":"PRIVATE_REASON_824"}`))
+	t04.Write(t, w+"/comparisons/sequence.json", original.Sequence)
+	t04.Write(t, w+"/PRIVATE_FILE_445", []byte(`{"error":"PRIVATE_ERROR_991"}`))
+	_, e = notes.Save(w, notes.Write{Key: notes.Key{Study: "t04", Branch: "base", Node: "node"}, Note: notes.Note{Text: "PRIVATE_NOTE_207", RequestID: "note"}})
+	t04.Must(t, e)
+	openDesk(t, f.Runs, w, Study{"t04", true}).decide(t, decisions.Defer, func(r *decision.Request) { deferral(original.Proposal)(r); r.Reason = "PRIVATE_REASON_824" })
 	table, e := specdiff.Lists(f.Runs, w, specdiff.ListsRequest{A: f.IDs["A"], B: f.IDs["B"], By: "time"})
 	t04.Must(t, e)
 	t04.Write(t, w+"/comparisons/list.json", t04.JSON(t, table))

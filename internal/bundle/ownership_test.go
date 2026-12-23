@@ -88,46 +88,6 @@ func ownershipTest(t *testing.T, f *study.Fixture, q Request) {
 		_, e := Preview(f.Runs, w, open)
 		refused(t, e, Unclassified, "workspace/"+mine)
 	})
-	const decided = "/decisions/first.json"
-	write := func(extra object) {
-		v := object{"schema": "ariadne.decision/v1", "kind": "reject", "study": object{"id": "t04", "synthetic": true}, "decided_by": "tester",
-			"inputs": []any{object{"kind": "proposal", "id": f.Proposal, "version": 1}}, "evidence": []any{f.Derived}, "outputs": []any{}, "target": nil, "at": "2025-01-01T00:00:00Z"}
-		for k, x := range extra {
-			v[k] = x
-		}
-		t04.Write(t, w+decided, t04.JSON(t, v))
-	}
-	defer os.Remove(w + decided)
-	write(nil)
-	_, e := Preview(f.Runs, w, q)
-	t04.Must(t, e)
-	foreign := object{"schema": "ariadne.decision/v1", "study": object{"id": "t01", "synthetic": true}, "kind": "reject"}
-	t04.Write(t, w+"/decisions/other.json", t04.JSON(t, foreign))
-	for name, tc := range map[string]struct {
-		extra object
-		want  Reason
-	}{
-		"inputs":          {object{"inputs": []any{object{"kind": "proposal", "id": f.Other, "version": 1}}}, Shared},
-		"evidence":        {object{"evidence": []any{f.IDs["t01"]}}, Shared},
-		"evidence-object": {object{"evidence": []any{object{"kind": "run", "id": f.IDs["twin"]}}}, Shared},
-		"outputs":         {object{"outputs": []any{object{"kind": "preview", "id": f.Twin}}}, Shared},
-		"target":          {object{"target": object{"kind": "proposal", "id": f.Other}}, Shared},
-		"target-decision": {object{"target_decision": "other"}, Shared},
-		"from-point":      {object{"from_point": object{"kind": "run", "id": f.IDs["t01"]}}, Shared},
-		"twin-study":      {object{"seen": object{"study": object{"id": "t04", "synthetic": false}}}, Shared},
-		"lost-target":     {object{"target_decision": "gone"}, Unclassified},
-		"lost-kind":       {object{"inputs": []any{object{"kind": "mystery", "id": f.Proposal}}}, Unclassified},
-	} {
-		t.Run("decision-"+name, func(t *testing.T) {
-			write(tc.extra)
-			_, e := Preview(f.Runs, w, q)
-			refused(t, e, tc.want, "workspace"+decided)
-			if tc.want == Shared {
-				absent(t, f.Other, f.Twin, f.IDs["t01"], f.IDs["twin"], "decided_by")
-			}
-		})
-	}
-	write(nil)
 	log := t04.Read(t, w+"/events.jsonl")
 	lines := bytes.SplitAfter(log, []byte("\n"))
 	var other jobs.Event
@@ -232,22 +192,6 @@ func edgesTest(t *testing.T, f *study.Fixture, q Request) {
 			request[field] = value
 		})
 	}
-	log := "/sessions/" + q.Study.Key() + "/activity.jsonl"
-	for _, tc := range []struct {
-		text string
-		ok   bool
-	}{
-		{"{\"seq\":1,\"at\":\"x\"}\n\n{\"seq\":2}\n", true}, {"{\"seq\":1\n", false},
-		{"{\"seq\":1,\n\"at\":\"x\"}\n{\"seq\":2}\n", false}, {"{\"seq\":1,\"at\":\"x\"} {\"seq\":2}\n", false},
-	} {
-		t04.Write(t, w+log, []byte(tc.text))
-		if _, e = Preview(f.Runs, w, q); tc.ok && e != nil {
-			t.Fatal(tc.text, e)
-		} else if !tc.ok {
-			refused(t, e, Unclassified, "workspace"+log)
-		}
-	}
-	t04.Must(t, os.Remove(w+log))
 	c := newCatalog(q.Study)
 	whole := t04.Read(t, w+table)
 	for text, bad := range map[string]bool{string(whole): false, string(whole) + "{}": true} {

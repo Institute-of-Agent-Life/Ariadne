@@ -70,7 +70,7 @@ func assertSuppressed(t *testing.T, raw []byte) {
 	if sums[1] || len(counts) > 0 {
 		t.Fatalf("small cell recoverable %v", counts)
 	}
-	for _, mark := range []string{"PRIVATE_REASON_824", "PRIVATE_ERROR_991", "PRIVATE_FILE_445", "合成通报 a01", "n0008", "a01-2025-06"} {
+	for _, mark := range []string{"PRIVATE_REASON_824", "PRIVATE_ERROR_991", "PRIVATE_NOTE_207", "PRIVATE_FILE_445", "合成通报 a01", "n0008", "a01-2025-06"} {
 		if bytes.Contains(raw, []byte(mark)) {
 			t.Fatal("leaked marker")
 		}
