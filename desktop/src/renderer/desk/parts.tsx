@@ -10,7 +10,7 @@ export function Problem({ children }: { children?: ReactNode }) {
 }
 export function Field({ id, label, value, set, area, ...rest }: {
   id: string; label: string; value: string; set: (v: string) => void; area?: boolean; inputMode?: 'numeric'
-  placeholder?: string; disabled?: boolean
+  placeholder?: string; disabled?: boolean; autoFocus?: boolean
 }) {
   const props = { ...rest, 'data-testid': id, value, onChange: (e: { target: { value: string } }) => set(e.target.value) }
   return <label>{label}{area ? <textarea {...props} /> : <input {...props} />}</label>

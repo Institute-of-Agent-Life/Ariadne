@@ -1,0 +1,82 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
+import type { Obj, StudyId } from '../src/research'
+import { visible } from './desktop'
+
+// A window on a workspace of its own, with a real core behind it.
+export class Lab {
+  app!: ElectronApplication
+  page!: Page
+  readonly runs: string
+  readonly workspace: string
+  constructor(readonly root: string, readonly info: TestInfo) {
+    this.runs = join(root, 'runs')
+    this.workspace = join(root, 'workspace')
+    mkdirSync(this.runs)
+    mkdirSync(this.workspace)
+  }
+  async launch() {
+    this.app = await _electron.launch({ args: ['.', '--user-data-dir=' + join(this.root, 'profile'),
+      '--ARIADNE_RUNS=' + this.runs, '--ARIADNE_WORKSPACE=' + this.workspace] })
+    this.page = await this.app.firstWindow()
+    this.page.setDefaultTimeout(15_000)
+  }
+  async close() { await this.app?.close() }
+  async reopen() {
+    await this.close()
+    await this.launch()
+  }
+  id(name: string) { return this.page.getByTestId(name) }
+  node(kind: string) { return this.page.locator('.spot[data-kind=' + kind + ']') }
+  pick(kind: string, text: string) { return this.node(kind).filter({ hasText: text }).getByRole('button').first().click() }
+  // The dialog of the system cannot be driven, so it answers as if these had
+  // been chosen. Everything after it is real.
+  async choose(...paths: string[]) {
+    await this.app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }) }, paths)
+  }
+  async get<T>(path: string) {
+    const reply = await this.page.evaluate(path => window.ariadne.request('GET', '/v1/' + path), path)
+    expect(reply, path).not.toHaveProperty('error')
+    return reply as T
+  }
+  async study(): Promise<StudyId> { return (await this.get<{ studies: { study: StudyId }[] }>('starts')).studies[0].study }
+  async objects<T>(kind: string) {
+    const s = await this.study()
+    return (await this.get<{ objects: Obj<T>[] }>(kind + '?study=' + s.id + '&synthetic=' + s.synthetic)).objects
+  }
+  // begin writes the first sentence of a practice study.
+  async begin(kind: string, text: string) {
+    await this.id('start-kind-' + kind).click()
+    await this.id('start-text').fill(text)
+    await this.id('start-synthetic').check()
+    await this.id('start-save').click()
+    await expect(this.node('study')).toHaveCount(1)
+  }
+  async open(summary: string) { await this.page.locator('summary', { hasText: summary }).click() }
+  async shot(name: string, focus?: Locator) {
+    for (const [width, height] of [[1440, 900], [1024, 700]]) {
+      await this.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height])
+      await visible(this.app)
+      await expect.poll(() => this.page.evaluate(() => innerWidth)).toBe(width)
+      await focus?.scrollIntoViewIfNeeded()
+      const file = width + 'x' + height + '-' + name + '.png'
+      await this.page.screenshot({ path: process.env.ARIADNE_SHOTS ? join(process.env.ARIADNE_SHOTS, file) : this.info.outputPath(file), animations: 'disabled' })
+    }
+  }
+}
+
+export const test = base.extend<{ lab: Lab }>({
+  lab: async ({}, use, info) => {
+    if (!process.env.ARIADNE_WORKSPACE) throw Error('缺少 ARIADNE_WORKSPACE')
+    const root = mkdtempSync(join(process.env.ARIADNE_WORKSPACE, 'p10-'))
+    const lab = new Lab(root, info)
+    try {
+      await lab.launch()
+      await use(lab)
+    } finally {
+      await lab.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})

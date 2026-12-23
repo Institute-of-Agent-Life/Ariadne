@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.ariadne = { request }
   request.mockClear()
-  replies = new Map<string, unknown>([['/v1/selections', { selections: [], damaged: [] }]])
+  replies = new Map<string, unknown>([['/v1/selections', { selections: [], damaged: [] }], ['/v1/starts', { studies: [] }]])
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
 afterEach(async () => {

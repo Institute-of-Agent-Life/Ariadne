@@ -151,10 +151,29 @@ test('任务、通道和草稿的读写路径逐项放行', async () => {
   for (const path of ['events/stream', 'tasks/../core', 'jobs?task=a&x=1', 'tasks/a/inputs', 'grant-objects/r1']) {
     await expect(requestCore(address, 'GET', '/v1/' + path)).rejects.toThrow()
   }
-  for (const path of ['core', 'jobs', 'channels', 'tasks/a', 'ideas']) {
+  for (const path of ['core', 'jobs', 'channels', 'tasks/a']) {
     await expect(requestCore(address, 'POST', '/v1/' + path, {})).rejects.toThrow()
   }
   expect(send).toHaveBeenCalledTimes(reads.length + writes.length)
+})
+
+test('起点、想法、方向和导入的路径逐项放行，分块只能由主进程送出', async () => {
+  const send = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  const of = '?study=reply&synthetic=true', upload = '/v1/library/uploads/upload-' + 'a'.repeat(32)
+  const read = ['/v1/starts', '/v1/starts' + of, '/v1/starts' + of + '&id=start&version=2', '/v1/ideas' + of, '/v1/directions' + of, '/v1/library/sources' + of]
+  const written = ['/v1/starts', '/v1/starts/reply/files', '/v1/ideas', '/v1/directions', '/v1/library/uploads', upload + '/finish', '/v1/library/sources']
+  for (const path of read) await requestCore(address, 'GET', path)
+  for (const path of written) await requestCore(address, 'POST', path, {})
+  await requestCore(address, 'CHUNK', upload + '/chunks', { index: 0, data: '' })
+  expect(send).toHaveBeenCalledTimes(read.length + written.length + 1)
+  for (const [method, path] of [['GET', '/v1/starts?study=reply'], ['GET', '/v1/starts' + of + '&version=2'], ['GET', '/v1/ideas' + of + '&x=1'],
+    ['GET', '/v1/starts?study=a/b&synthetic=true'], ['GET', '/v1/starts/reply'], ['POST', '/v1/starts/reply'], ['POST', '/v1/ideas' + of],
+    ['POST', upload + '/chunks'], ['POST', upload], ['GET', upload], ['CHUNK', '/v1/starts'], ['CHUNK', upload + '/finish'], ['POST', '/v1/library/sources/s1/status'],
+    ['PICK', 'papers']]) {
+    await expect(requestCore(address, method, path, {}), method + ' ' + path).rejects.toThrow('接口路径或方法无效')
+  }
+  expect(send).toHaveBeenCalledTimes(read.length + written.length + 1)
 })
 
 test('显式回环 HTTP 默认端口有效', async () => {

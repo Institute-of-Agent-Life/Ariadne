@@ -12,7 +12,7 @@ const letters = (hex: string) => hex.replace(/./g, c => String.fromCharCode('g'.
 export const newID = () => letters(crypto.randomUUID().replaceAll('-', ''))
 // Everything else may have had an effect.
 const refused = ['bad_request', 'unauthorized', 'forbidden', 'restricted', 'not_found', 'ineligible', 'conflict', 'stale', 'access', 'settings', 'sandbox',
-  'taken_over', 'risk', 'budget', 'limit', 'draft_conflict']
+  'taken_over', 'risk', 'budget', 'limit', 'draft_conflict', 'refused', 'digest', 'study', 'unsupported', 'file', 'payload_too_large', 'incomplete']
 export const definite = (error: unknown) => refused.includes((error as { code?: string }).code ?? '')
 
 // A request that makes something new or costs money, as it was sent. It stays on
@@ -24,6 +24,8 @@ export interface Kept {
 }
 const box = 'ariadne.unanswered'
 const lasting = /^(proposals|tasks|delegations|tasks\/[^/]+\/inputs|jobs\/[^/]+\/review|channels\/[^/]+\/capability)$/
+// These have their own place, next to what they are about.
+export const ofResearch = (k: Kept) => /^(starts|ideas|directions|library)(\/|$)/.test(k.path)
 export const starts = (k: Kept) => k.path === 'tasks' || k.path === 'delegations'
 const flying = new Map<string, Promise<unknown>>()
 const held = new Map<string, string>() // why a request was not sent again

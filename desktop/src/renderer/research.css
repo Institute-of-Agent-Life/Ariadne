@@ -1,0 +1,79 @@
+/* Beginning a study, its ideas and its directions. */
+.faint { color: var(--faint); font-size: 12.8px }
+.lack { color: var(--gold) }
+.act { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap }
+.fact { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 8px }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 0 14px }
+.new { position: absolute; left: 14px; top: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; background: #152337eb }
+
+.unread { position: absolute; left: 120px; right: 14px; top: 10px; z-index: 1; margin: 0; width: fit-content; padding: 5px 12px; border-radius: var(--r2); color: #ffd2b4; background: #3a2622f2 }
+.unread button { padding: 2px 9px }
+
+.begin { width: min(760px, 100% - 32px); margin: auto; padding: 18px 0 26px }
+.begin > h2 { margin: 0; text-align: center; font-size: 25px }
+.begin > h2 + p { margin: 4px 0 14px; text-align: center; color: var(--soft) }
+.ways { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 4px }
+.ways .shape { --hue: #93abc9; padding: 8px 0 4px; border-radius: var(--r3); color: var(--soft) }
+.ways .shape:nth-child(2n+1) { --hue: var(--blue) }
+.ways .shape:nth-child(4) { --hue: var(--purple) }
+.ways .shape:nth-child(1) { --hue: var(--mint) }
+.ways .outer { stroke-dasharray: 4 4 }
+.ways [aria-pressed=true] { color: var(--ink) }
+.ways [aria-pressed=true] .outer { stroke-dasharray: none; stroke-width: 2.4 }
+.ways [aria-pressed=true] .ring { opacity: 1; animation: turn var(--turn) linear infinite }
+.ways [aria-pressed=true] .inner { fill-opacity: .24 }
+.ways [aria-pressed=true] b { color: var(--hue); text-decoration: underline; text-underline-offset: 5px }
+.ways .shape:focus-visible { outline: 2px solid #99e6fb }
+.begin section > .faint:first-child { margin-top: 0 }
+.begin [data-testid=start-text] { min-height: 76px; font-size: 16px }
+.begin section > .primary { display: block; margin-left: auto; padding: 9px 22px }
+.nature { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; margin-top: 10px }
+.nature details { flex: 1 1 200px }
+.nature details[open] { flex-basis: 100% }
+.files { list-style: none; margin: 10px 0; padding: 0; max-height: 210px; overflow: auto }
+.files li { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--line) }
+.files b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500 }
+.files .icon { color: var(--blue) }
+.paper-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 0 12px; align-items: center }
+
+.sheet { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 28px }
+.sheet > .head { display: flex; align-items: flex-end; gap: 10px; margin: 0 -20px 12px; padding: 8px 20px 10px; position: sticky; top: 0; z-index: 1; background: #0d1829; border-bottom: 1px solid var(--line) }
+.sheet .save { display: flex; align-items: center; gap: 10px; margin: 12px -20px 0; padding: 10px 20px; position: sticky; bottom: 0; background: #0d1829; border-top: 1px solid var(--line) }
+.sheet > .head > div { flex: 1; min-width: 0 }
+.sheet > .head small { color: var(--mint) }
+.sheet > .head h2 { margin: 0; font-size: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.sheet h3 { margin-top: 4px }
+.scene { background: linear-gradient(100deg, #123836d9, #181f45d9) }
+.rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0 12px }
+.verdict { display: flex; align-items: flex-start; gap: 12px; margin: 12px 0; padding: 12px 16px; border-radius: var(--r3); border: 1px solid #685639; background: #2d2821e6 }
+.verdict .icon { width: 24px; height: 24px; color: var(--gold) }
+.verdict b { font-size: 16px; color: #ffdb9e }
+.verdict p { margin: 2px 0 0 }
+.scroll { overflow: auto }
+.sheet table { width: 100%; border-collapse: collapse; font-size: 13.5px }
+.sheet :is(th, td) { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 92px }
+.sheet thead th { color: var(--soft); font-weight: 600 }
+.sheet td b { display: inline-block; width: 1.1em; font: 700 16px ui-monospace, Menlo, monospace; text-align: center }
+.sheet [data-sign='+'] b { color: var(--mint) }
+.sheet [data-sign='-'] b { color: var(--red) }
+.sheet [data-sign='?'] { color: var(--faint) }
+
+.dock .jot { grid-column: 1 / -1 }
+.dock { position: relative }
+.dock .title:has(+ .jot:not([data-open])) { padding-right: 124px }
+.dock .jot:not([data-open]) { position: absolute; right: 18px; top: 10px }
+.jot button .icon { margin-right: 6px }
+.dock:has(.jot[data-open]) > :not(.title, .jot) { display: none }
+.ends { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px }
+.ends > :first-child { margin: 0 auto 0 0 }
+.jot textarea { min-height: 48px }
+.jot .warning, .side .warning { margin-top: 8px }
+.why { align-self: center; color: var(--faint) }
+.picks { display: flex; flex-wrap: wrap; gap: 6px }
+.picks button { padding: 4px 11px; border-radius: 999px }
+.picks [aria-pressed=true] { background: var(--mint-deep); border: 1px solid var(--mint); color: var(--mint) }
+.spot[data-kind=idea] { --hue: var(--purple) }
+.spot[data-kind=papers] { --hue: var(--blue) }
+.spot[data-kind=direction] { --hue: var(--gold) }
+.spot[data-kind=idea] .shape b { font-weight: 500 }
+[data-testid=start-waiting] { max-height: 30% }

@@ -1,0 +1,38 @@
+import { useEffect, useState } from 'react'
+import type { StudyId } from '../../research'
+import { ask, drop, ofResearch, useUnanswered, type Kept } from '../desk/requests'
+import { settled, studyOf } from './writes'
+
+const named = ({ path, body }: Kept) => {
+  if (path === 'ideas') return '想法 · ' + body.text
+  if (path === 'directions') return '方向 · ' + (body.explanations as { text: string }[]).map(e => e.text).join(' / ')
+  return '研究的起点 · ' + (body.original || studyOf({ body } as Kept).id)
+}
+
+// What an earlier window sent without hearing back. The same request takes
+// effect only once, so a new window asks again by itself.
+// The form that wrote an idea is still there and tells of it.
+export function Waiting({ read, told }: { read: (study: StudyId) => Promise<void>; told: boolean }) {
+  const open = useUnanswered().filter(ofResearch)
+  const [mine] = useState(() => open.map(k => k.id))
+  const [ends, setEnds] = useState<{ id: string; text: string }[]>([])
+  async function again(k: Kept) {
+    try {
+      await ask(k)
+      settled(k)
+      setEnds(old => [...old, { id: k.id, text: named(k) + ' · 核心已确认' }])
+      await read(studyOf(k))
+    } catch (e) {
+      if ((e as { answered?: boolean }).answered) setEnds(old => [...old, { id: k.id, text: named(k) + ' · 没有接受 · ' + (e as Error).message }])
+    }
+  }
+  useEffect(() => { for (const k of open) if (!k.flying) void again(k) }, [])
+  const left = told ? [] : open.filter(k => !k.flying && (k.path !== 'ideas' || mine.includes(k.id)))
+  if (!left.length && !ends.length) return null
+  return <section className="warning" role="status" data-testid="start-waiting">
+    {left.map(k => <p key={k.id}>{named(k)} · 没有收到答复，不知道核心是否已经接下。
+      <button onClick={() => again(k)}>用原请求再问一次</button>
+      <button title="核心如果已经接下，内容仍会保存" onClick={() => drop(k.id)}>不再追问</button></p>)}
+    {ends.map(e => <p key={e.id}>{e.text} <button onClick={() => setEnds(ends.filter(x => x !== e))}>知道了</button></p>)}
+  </section>
+}

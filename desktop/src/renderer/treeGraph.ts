@@ -1,6 +1,8 @@
 import { problems, studyKey, type Run, type Tree } from '../api'
 import { decision, type Adoption, type ProposalState, type Result } from '../branch'
+import type { Beginning, Directed, Listed, Obj, Thought } from '../research'
 import type { IconName } from './icons'
+import type { Notes } from './research/useResearch'
 
 // unread: the latest reading of the adoptions failed, so one that is not here says nothing.
 export interface Plans { states: ProposalState[]; adoptions: Adoption[]; error?: string; unread?: boolean }
@@ -16,12 +18,27 @@ export type Mark = keyof typeof marks
 
 export interface SweepItem { plan: ProposalState; branch?: Branch; mark: Mark }
 export type Node = { key: string; band: string; born: string; parent?: string; from?: string; mark?: Mark } & (
-  | { kind: 'study'; study: Study }
+  | { kind: 'study'; study: Study; began?: Beginning }
   | { kind: 'branch'; study: Study; branch: Branch; plan?: ProposalState }
   | { kind: 'run'; study?: Study; branch?: Branch; plan?: ProposalState; run: Run }
   | { kind: 'proposal'; study?: Study; plan: ProposalState }
   | { kind: 'sweep'; study?: Study; base: string; items: SweepItem[] }
+  | { kind: 'idea'; study: Study; idea: Obj<Thought> }
+  | { kind: 'direction'; study: Study; direction: Directed }
+  | { kind: 'papers'; study: Study; notes: Notes }
 )
+
+// A study is known from its start, from its runs or from both. With a start,
+// the words that it began with are the root, and the runs grow from there.
+export function rooted(tree: Tree, starts: Listed[] = []): Tree {
+  const left = new Map(starts.map(s => [studyKey(s.study), s]))
+  const studies = tree.studies?.map(study => {
+    const start = left.get(studyKey(study))
+    left.delete(studyKey(study))
+    return start ? { ...study, question: start.text, declared: study.question, start } : study
+  }) ?? []
+  return { ...tree, studies: [...studies, ...[...left.values()].map(start => ({ ...start.study, question: start.text, conflicts: [], branches: [], start }))] }
+}
 
 export const runKey = (id: string) => 'run:' + id
 
@@ -54,7 +71,7 @@ export const derived = (branch: { id: string }) => branch.id.startsWith('prop-')
 
 // Without plans it is not known yet which runs are trials or belong to one
 // sweep, so derived branches wait for them.
-export function grow(tree: Tree, known?: Plans): Node[] {
+export function grow(tree: Tree, known?: Plans, notes: Record<string, Notes> = {}): Node[] {
   const { states, adoptions } = known ?? { states: [], adoptions: [] }
   const plans = new Map(states.map(s => [s.proposal.id, s]))
   const nodes: Node[] = []
@@ -70,7 +87,7 @@ export function grow(tree: Tree, known?: Plans): Node[] {
       const up = plans.get(id ?? '')?.proposal
       return !id || !ids.has(id) ? band : up?.generated ? 'sweep:' + up.base.run : key(id)
     }
-    nodes.push({ kind: 'study', key: band, band, study,
+    nodes.push({ kind: 'study', key: band, band, study, began: notes[studyKey(study)]?.start?.content.kind,
       born: earliest(study.branches.flatMap(b => b.runs.map(r => stamp(r.run_id)))) })
     for (const branch of study.branches.toReversed()) {
       if (!known && derived(branch)) continue
@@ -111,6 +128,19 @@ export function grow(tree: Tree, known?: Plans): Node[] {
   }
   for (const run of (tree.unassigned ?? []).toReversed()) {
     nodes.push({ kind: 'run', key: runKey(run.run_id), band: 'loose', born: stamp(run.run_id), run, mark: runMark(run, undefined, undefined, adoptions) })
+  }
+  // The core gives these no time, so they come after what has one.
+  for (const study of tree.studies ?? []) {
+    const own = notes[studyKey(study)]
+    if (!own) continue
+    const band = 'study:' + studyKey(study), late = { band, born: '~' }
+    if (own.sources.length) nodes.push({ kind: 'papers', key: band + '/papers', parent: band, study, notes: own, ...late })
+    for (const direction of own.directions) nodes.push({ kind: 'direction', key: band + '/' + direction.ref.id, parent: band, study, direction, ...late })
+    const keys = new Set(nodes.map(n => n.key))
+    for (const idea of own.ideas) {
+      const { node } = idea.content
+      nodes.push({ kind: 'idea', key: band + '/' + idea.ref.id, parent: keys.has(node) ? node : band, study, idea, ...late })
+    }
   }
   return nodes.sort((a, b) => a.born < b.born ? -1 : a.born > b.born ? 1 : 0)
 }
@@ -166,7 +196,7 @@ function seatBand(nodes: Node[], seats: Map<string, Cell>, closed: Set<number>) 
       const spot = parent
         ? { col: parent.col + (wide && above(node)!.kind !== 'study' ? 2 : 1), row: parent.row + Math.ceil(i / 2) * (i % 2 ? 1 : -1) }
         : node.band === 'loose' ? { col: i % across, row: Math.floor(i / across) } : { col: wide ? 1 : 0, row: i }
-      if (free(spot.col, spot.row, node.parent) && (!wide || node.band === 'loose' || free(spot.col + 1, spot.row))) {
+      if (free(spot.col, spot.row, node.kind === 'run' ? node.parent : undefined) && (!wide || node.band === 'loose' || free(spot.col + 1, spot.row))) {
         cell = { ...spot, band: node.band, wide: wide && node.band !== 'loose' }
       }
     }

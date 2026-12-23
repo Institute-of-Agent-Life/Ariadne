@@ -91,6 +91,13 @@ export function useAction(after?: () => Promise<unknown> | void) {
 // Words that the researcher would otherwise type again and again. They stay on
 // this machine, and every form that is open shows the same ones.
 const forms = new Set<() => void>()
+export function unsave(name: string) {
+  localStorage.removeItem('ariadne.' + name)
+  for (const changed of forms) changed()
+}
+export function savedAs<T>(name: string): T | undefined {
+  try { return JSON.parse(localStorage.getItem('ariadne.' + name) ?? '{}').v } catch { return undefined }
+}
 const listen = (changed: () => void) => { forms.add(changed); return () => { forms.delete(changed) } }
 export function useSaved<T>(name: string, initial: T) {
   const key = 'ariadne.' + name

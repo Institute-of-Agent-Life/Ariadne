@@ -1,3 +1,5 @@
+import type { Listed } from './research'
+
 export type MapName = 'tree' | 'theory' | 'flow'
 export interface Context {
   study: string
@@ -37,6 +39,8 @@ export const studyKey = (s: { id: string; synthetic: boolean }) => s.id + '/' + 
 export interface Tree {
   studies: {
     id: string; question: string; synthetic: boolean; conflicts: Conflicts
+    // Added by the window: where the study began, and what its runs call it.
+    start?: Listed; declared?: string
     branches: {
       id: string; parent: string | null; label: string; purpose: string; conflicts: Conflicts; runs: Run[]
     }[]
@@ -111,8 +115,9 @@ export interface Archive { selections: Selection[]; damaged: { name: string; rea
 export interface Fields { key: string; account: string; text: string; label: string; relations: string[] }
 
 // CONFIRM adds the phrase of a decision in the main process. CLOSING answers
-// once the researcher wants to close the window, and LEAVE lets it close.
-export type Method = 'GET' | 'POST' | 'AUTHORIZE' | 'CONFIRM' | 'CLOSING' | 'LEAVE'
+// once the researcher wants to close the window, and LEAVE lets it close. PICK
+// lets the researcher choose files, and CHUNK sends a part of a chosen one.
+export type Method = 'GET' | 'POST' | 'AUTHORIZE' | 'CONFIRM' | 'CLOSING' | 'LEAVE' | 'PICK' | 'CHUNK'
 declare global {
   interface Window { ariadne: { request(method: Method, path: string, body?: unknown): Promise<unknown> } }
 }

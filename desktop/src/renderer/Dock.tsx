@@ -1,6 +1,9 @@
 import { problems, type Conflicts, type Context, type MapName, type Run } from '../api'
 import { decision, type Adoption } from '../branch'
 import { Icon, type IconName } from './icons'
+import { AddIdea, IdeaPart } from './research/Ideas'
+import { DirectionPart, PapersPart, StartPart } from './research/Parts'
+import type { Page, Research } from './research/pages'
 import { changeText, scopeName } from './ProposalForm'
 import { results, type Node, type Plans } from './treeGraph'
 import { outcome, word } from './words'
@@ -11,6 +14,8 @@ export interface TreeActions {
   go: (to: MapName, from: Context) => void
   aside: (context: Context, target: string) => void
   desk: () => void
+  page: (page: Page) => void
+  research: Research
 }
 type RunNode = Extract<Node, { kind: 'run' }>
 type Part<K extends Node['kind']> = { node: Extract<Node, { kind: K }>; nodes: Node[] } & TreeActions
@@ -78,17 +83,18 @@ function Changes({ plan }: { plan?: Extract<Node, { kind: 'proposal' }>['plan'] 
   </>
 }
 
-function StudyPart({ node, nodes, plans, open }: Part<'study'> & { plans?: Plans }) {
+function StudyPart({ node, nodes, plans, open, ...actions }: Part<'study'> & { plans?: Plans }) {
   const mine = nodes.filter(n => n.band === node.key)
   const count = (kind: Node['kind']) => mine.filter(n => n.kind === kind).length
   const first = mine.find((n): n is RunNode => n.kind === 'run' && usable(n.run))
-  return <>
+  return <StartPart study={node.study} {...actions} summary={
     <div className="side">
-      <p>{count('branch')} 条分支 · {count('run')} 次运行{plans && !plans.error && ' · ' + count('proposal') + ' 项提案还没有运行'}</p>
+      <p>{count('run') || count('branch') ? <>{count('branch')} 条分支 · {count('run')} 次运行{plans && !plans.error && ' · ' + count('proposal') + ' 项提案还没有运行'}</> : '还没有运行，图上只有起点和你记下的内容。'}</p>
       <Conflict list={node.study.conflicts} />
-    </div>
-    {first && <div className="acts"><Act icon="table" main onClick={() => open(coefficient(first))}>打开最早的系数</Act></div>}
-  </>
+      {node.study.start && node.study.declared && node.study.declared !== node.study.question && <p><small>运行声明的问题</small> {node.study.declared}</p>}
+    </div>}>
+    {first && <Act icon="table" main onClick={() => open(coefficient(first))}>打开最早的系数</Act>}
+  </StartPart>
 }
 
 function BranchPart({ node, nodes, ...actions }: Part<'branch'>) {
@@ -171,8 +177,12 @@ export function Dock({ node, nodes, plans, context, highlight, ...actions }: Tre
   const [title, sub, code] = node.kind === 'run'
     ? [node.branch ? node.branch.label : '未归类的运行', '运行 ' + node.run.run_id.slice(-10), node.run.run_id] : caption(node)
   return <div className="dock" data-testid="tree-dock" data-kind={node.kind} role="region" aria-label="选中的节点">
-    <div className="title"><h2>{title}</h2><span className="chip" title={code}>{sub}</span>
+    <div className="title"><h2>{node.kind === 'idea' ? '想法' : title}</h2><span className="chip" title={code}>{sub}</span>
       {node.mark && <MarkChip mark={node.mark} note={node.kind === 'proposal' && node.mark === 'proposal' ? authorized(node) : undefined} />}</div>
+    {node.kind !== 'idea' && node.study?.start && <AddIdea key={node.key} study={node.study.start.study} node={node.key} research={actions.research} />}
+    {node.kind === 'idea' && <IdeaPart key={node.key} node={node} {...shared} />}
+    {node.kind === 'direction' && <DirectionPart node={node} {...shared} />}
+    {node.kind === 'papers' && <PapersPart notes={node.notes} />}
     {node.kind === 'study' && <StudyPart node={node} plans={plans} {...shared} />}
     {node.kind === 'branch' && <BranchPart node={node} {...shared} />}
     {node.kind === 'run' && <RunPart node={node} adoptions={plans?.adoptions ?? []} unread={plans?.unread} {...shared} />}

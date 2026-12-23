@@ -51,6 +51,12 @@ const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|policy|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${id}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
 const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve|review)|channels/${id}/(probe|capability|ideas))$`)
 
+const study = `study=${id}&synthetic=(true|false)`
+const version = '&version=[1-9]\\d{0,8}'
+const researchRead = RegExp(`^/v1/(starts|(starts|directions)\\?${study}(&id=${id}(${version})?)?|(ideas|library/sources)\\?${study})$`)
+const researchWrite = RegExp(`^/v1/(starts|starts/${id}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish|library/sources)$`)
+const chunks = /^\/v1\/library\/uploads\/upload-[a-f0-9]{32}\/chunks$/
+
 // A decision that widens what others may do names only its object and content.
 const phrases: [RegExp, string][] = [
   [RegExp(`^/v1/policy/${id}$`), '我確認這份策略'],
@@ -93,7 +99,7 @@ function authorization(id: string, intent: Intent) {
 }
 
 // These answer only after a script, a program or a model did.
-const slow = /^\/v1\/(sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/(resume|review)|budget\/confirm)/
+const slow = /^\/v1\/(library\/(uploads|sources)$|library\/uploads\/[^/]+\/finish$|sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/(resume|review)|budget\/confirm)/
 
 export async function requestCore(address: Address, method: string, path: string, body?: unknown, wait = slow.test(path) ? 600_000 : 60_000) {
   if (typeof path !== 'string') throw Error('接口路径无效')
@@ -104,9 +110,11 @@ export async function requestCore(address: Address, method: string, path: string
   } else if (method === 'CONFIRM') {
     body = confirmation(path, body)
     method = 'POST'
-  } else if (!(method === 'GET' && (readPath.test(path) || branchRead.test(path) || deskRead.test(path)) ||
+  } else if (method === 'CHUNK' && chunks.test(path)) {
+    method = 'POST' // read from a file by this process, never handed in by the page
+  } else if (!(method === 'GET' && (readPath.test(path) || branchRead.test(path) || deskRead.test(path) || researchRead.test(path)) ||
       method === 'POST' && !confirms(body) &&
-      (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path) || deskWrite.test(path))) ||
+      (['/v1/locate', '/v1/selections'].includes(path) || branchWrite.test(path) || deskWrite.test(path) || researchWrite.test(path))) ||
       new URL(path, address.url).href !== new URL(address.url).origin + path) throw Error('接口路径或方法无效')
   const response = await fetch(address.url + path, {
     method, redirect: 'error', signal: AbortSignal.timeout(wait),

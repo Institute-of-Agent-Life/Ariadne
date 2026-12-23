@@ -1,0 +1,55 @@
+// What the core keeps about a study before and beside its runs.
+export interface StudyId { id: string; synthetic: boolean }
+export interface Ref { study: StudyId; kind: string; id: string; version: number; sha256: string }
+export interface Obj<T> { ref: Ref; content: T }
+
+export const starting = { question: '写问题', data: '放资料', literature: '放文献', phenomenon: '记现象' }
+export type Beginning = keyof typeof starting
+export const asked = { subject: '研究对象', comparison: '与什么比较', expected_difference: '预期的差异', time_order: '时间先后', missing_evidence: '还缺的证据' }
+export type Question = Record<keyof typeof asked, string | null>
+export interface Observed { scene: string; observation: string; falsifiers: string[] }
+export interface Named { name: string; bytes: number; sha256: string }
+export interface Start {
+  kind: Beginning; original: string; question: Question | null
+  phenomenon: (Observed & { state: 'note' | 'complete' }) | null
+  literature: { ref: Ref }[] | null
+  data: (Named & { status: string })[] | null
+  wordings: { text: string }[]
+}
+// text is what the study began with, whatever kind of beginning that was.
+export interface Listed { study: StudyId; start: Ref; text: string; has_runs: boolean }
+
+export const leanings = { unspecified: '先放着', note: '笔记', ask: '想讨论', propose: '想改模型', run: '想跑一次' }
+export type Leaning = keyof typeof leanings
+export interface Thought { text: string; anchor: Ref; node: string; kind: Leaning }
+
+export interface Cite { ref: Ref; parts: { passages: number[] | null; statistics: number[] | null } }
+export type Sign = '+' | '-' | '0' | '?'
+export interface Explanation {
+  id: string; text: string; mechanism: string; predictions: { observation: string; expected: Sign }[] | null
+  support: Cite[] | null; against: Cite[] | null
+}
+export interface Watch { id: string; text: string; measurable: 'yes' | 'no' | 'pending' }
+export interface Direction {
+  phenomenon: Ref; explanations: Explanation[]
+  observations: (Watch & { evidence: (Cite & { favors: string; by: Ref })[] })[]
+  gaps: string[] | null; next_test: { what: string; cost: string; observations: string[] | null }
+  stop_when: string; searched: (Ref | string)[] | null
+}
+// What the core can say about a direction now. The window never works it out.
+export interface Outlook {
+  theory: Record<string, 'distinguishes' | 'shared' | 'unknown'>
+  competing: boolean; supported: string[]; undecided: boolean; next_test: string[]
+  unusable: { explanation: string; ref: Ref; reasons: string[] | null }[]
+}
+export type Directed = Obj<Direction> & { outlook: Outlook }
+
+export interface Source { title: string; year: number | null; edition: string; file: { sha256: string; kind: string } }
+export type Sourced = Obj<Source> & { status: unknown[] }
+export interface Works { articles: number; independent: number }
+
+// Files that the researcher chose in a dialog of the system. The page never
+// learns where they are, only a handle for those that it may import.
+export interface Picked { files: (Named & { handle?: string; kind?: string })[]; skipped: string[] }
+export const chunkSize = 4 * 1024 * 1024
+export const largest = 128 * 1024 * 1024
