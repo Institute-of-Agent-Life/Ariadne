@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -18,6 +19,7 @@ func TestRulesetIdentity(t *testing.T) {
 	l.approves(x.questionA)
 	l.ran(x.ruleset, x.dataA)
 	was := tree(t, l.dir)
+	item := l.items(x.dataA, "a")[0]
 	for name, call := range map[string]func() error{
 		"SaveRule": func() error {
 			_, err := l.SaveRule(jia, bot, RuleRequest{Head: l.head("", 0), Wording: wording(x.toneA, words("慢"), "slow")})
@@ -40,7 +42,23 @@ func TestRulesetIdentity(t *testing.T) {
 			_, err := l.Correct(jia, bot, CorrectionRequest{Next: RuleRequest{Head: l.head("", 0)}})
 			return err
 		},
-		"Curate":    func() error { _, err := l.Curate(jia, bot, CurateRequest{RequestID: l.next()}); return err },
+		"Curate": func() error { _, err := l.Curate(jia, bot, CurateRequest{RequestID: l.next()}); return err },
+		"SavePolicy": func() error {
+			_, err := l.SavePolicy(jia, bot, PolicyRequest{l.next(), 0, x.ruleset, ordinary()})
+			return err
+		},
+		"Draw": func() error { return l.Draw(jia, bot, DrawRequest{l.next(), x.ruleset, x.dataA}) },
+		"Look": func() error {
+			return l.Look(jia, bot, LookRequest{RequestID: l.next(), Ruleset: x.ruleset, Dataset: x.dataA})
+		},
+		"Audit": func() error { _, err := l.Audit(jia, bot, x.ruleset, x.dataA); return err },
+		"OpenRecheck": func() error {
+			_, err := l.OpenRecheck(jia, bot, RecheckRequest{l.next(), x.ruleset, x.dataA, item, SameRule, "x"})
+			return err
+		},
+		"Rechecked": func() error { _, err := l.Rechecked(jia, bot, "x"); return err },
+		"Rejudge":   func() error { return l.Rejudge(jia, bot, RejudgeRequest{RequestID: l.next()}) },
+		"WriteBack": func() error { return l.WriteBack(jia, bot, WriteBackRequest{RequestID: l.next()}) },
 		"Suggested": func() error { _, err := l.Suggested(jia, bot, x.ruleset); return err },
 		"Review":    func() error { return l.Review(jia, bot, ReviewRequest{RequestID: l.next()}) },
 	} {
@@ -298,5 +316,11 @@ func TestRequestsParse(t *testing.T) {
 	try(CurateRequest{"a", 0, dataset, "a", []Added{{Item: "b", Category: Event, Reason: "x"}}, []Struck{{"c", Literal, "x"}}}, new(CurateRequest))
 	try(ProposalRequest{"a", SuggestRule, dataset, definition, &w, &ruleset, []Risk{{"a", "x", "慢"}}}, new(ProposalRequest))
 	try(ReviewRequest{"a", dataset, []string{"a"}, "x"}, new(ReviewRequest))
+	try(PolicyRequest{"a", 0, ruleset, ordinary()}, new(PolicyRequest))
+	try(DrawRequest{"a", ruleset, dataset}, new(DrawRequest))
+	try(LookRequest{"a", ruleset, dataset, Looked{"a", 0, Wrong, "x"}}, new(LookRequest))
+	try(RecheckRequest{"a", ruleset, dataset, "a", SameRule, "x"}, new(RecheckRequest))
+	try(RejudgeRequest{"a", "x", Rejudged{1, 0, coding.Labels{}, "", "x"}}, new(RejudgeRequest))
+	try(WriteBackRequest{"a", "x", "x"}, new(WriteBackRequest))
 	try(TrialRequest{"a", ruleset, dataset}, new(TrialRequest))
 }
