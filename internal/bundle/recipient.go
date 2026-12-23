@@ -198,6 +198,9 @@ func (c *catalog) followed(withheld map[string]Reason) error {
 		need[recordPath(id)] = true
 		need[intentPath(request)] = need[intentPath(request)]
 	}
+	if c.told != nil { // without a choice this applies, and it names notes as well
+		pinned(need, *c.told)
+	}
 	last := 0
 	version := func(name string) {
 		n := 0
@@ -243,19 +246,6 @@ func (c *catalog) followed(withheld map[string]Reason) error {
 	for n := range min(last, len(c.files)+1) { // among so many one is missing if the last is later
 		need[fmt.Sprintf("workspace/%sv%d.json", dir, n+1)] = true
 	}
-	return c.lacking(need, withheld)
-}
-
-// pinned adds the notes that a version of the mainline names to what is needed.
-func pinned(need map[string]bool, m decision.Mainline) {
-	for node, n := range m.Notes {
-		need["workspace/"+decisions.NoteFile(m.Study, m.Branch, node, n)] = true
-	}
-}
-
-// lacking names the needed files that are missing, and those that are kept back if
-// the map says so.
-func (c *catalog) lacking(need map[string]bool, withheld map[string]Reason) error {
 	var missing []string
 	for p, named := range need {
 		if _, there := c.files[p]; !there || named && withheld[p] != "" {
@@ -267,6 +257,13 @@ func (c *catalog) lacking(need map[string]bool, withheld map[string]Reason) erro
 		return fail(Interrupted, missing...)
 	}
 	return nil
+}
+
+// pinned adds the notes that a version of the mainline names to what is needed.
+func pinned(need map[string]bool, m decision.Mainline) {
+	for node, n := range m.Notes {
+		need["workspace/"+decisions.NoteFile(m.Study, m.Branch, node, n)] = true
+	}
 }
 
 // undecided refuses to export a log of decisions that has a gap.
@@ -396,19 +393,6 @@ func (c *catalog) decided(r *os.Root, profile Profile) (decisions.Log, error) {
 	return log, nil
 }
 
-// unchosen returns the mainline of a study for which none was chosen. It goes along
-// only with the notes that it names, as every chosen version does. The run may stay
-// behind.
-func (c *catalog) unchosen(runs, work string, withheld map[string]Reason) (*decision.Mainline, error) {
-	m, e := c.implicit(runs, work)
-	if m == nil || e != nil {
-		return nil, e
-	}
-	need := map[string]bool{}
-	pinned(need, *m)
-	return m, c.lacking(need, withheld)
-}
-
 // implicit is what applies before the first choice. An opened handoff passes on
 // what its sender had.
 func (c *catalog) implicit(runs, work string) (*decision.Mainline, error) {
@@ -421,7 +405,10 @@ func (c *catalog) implicit(runs, work string) (*decision.Mainline, error) {
 	}
 	defer d.Close()
 	m, e := decision.Implicit(d, decisions.Study(c.study))
-	return &m, e
+	if e != nil {
+		return nil, e
+	}
+	return &m, nil
 }
 
 // absent names the versions that a history lacks.

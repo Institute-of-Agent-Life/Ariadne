@@ -450,6 +450,12 @@ func firstTest(t *testing.T, f *study.Fixture, q Request) {
 			t.Errorf("%+v %v", m, e)
 		}
 	}
+	// A note that nobody can read may be one of those that apply.
+	dir := "/notes/" + refs.Study(q.Study).Dir()
+	t04.Write(t, w+dir+"/base/node/stray", nil)
+	_, e := Preview(f.Runs, w, q)
+	refused(t, e, Unclassified, "workspace"+dir)
+	t04.Must(t, os.Remove(w+dir+"/base/node/stray"))
 	// A share does not tell it, and once there is a choice that one counts.
 	share := sharing(0)
 	share.Study = q.Study
@@ -461,6 +467,78 @@ func firstTest(t *testing.T, f *study.Fixture, q Request) {
 	if _, got, a := handed(t, f.Runs, w, q, "chosen"); a.m.Mainline != nil || got.mainline.Version != 2 {
 		t.Fatalf("%+v", got.mainline)
 	}
+}
+
+// sealedTest opens the handoff of a study that never chose a mainline, and loses a
+// note there. What applied for the sender names it, so that is told before the
+// decision that wrote it counts as damaged.
+func sealedTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	d := openDesk(t, f.Runs, w, q.Study)
+	now, _, e := decision.Mainlines(d.Dispatcher, d.study)
+	t04.Must(t, e)
+	d.note(t, w, "node", "合成笔记")
+	_, e = notes.Save(w, notes.Write{Key: notes.Key{Study: refs.Study(q.Study), Branch: "aside", Node: "node"}, Note: notes.Note{Text: "另一條筆記", RequestID: "aside"}})
+	t04.Must(t, e)
+	d.decide(t, decisions.AdoptText, func(r *decision.Request) {
+		r.Text = &decisions.Text{SourceNote: decisions.NoteKey{Branch: "aside", Node: "node"}, SourceVersion: 1, SourceEnd: 2, TargetNote: decisions.NoteKey{Branch: now.Branch, Node: "node"}, TargetBaseVersion: 1, Op: "insert"}
+	})
+	other := d.decide(t, decisions.Defer, deferral(f.Proposal))
+	_, _, a := handed(t, f.Runs, w, q, "handed")
+	note := decisions.NoteFile(d.study, now.Branch, "node", 2)
+	if a.m.Mainline == nil || a.m.Mainline.Notes["node"] != 2 {
+		t.Fatalf("%+v", a.m.Mainline)
+	}
+	target := t.TempDir() + "/received"
+	_, e = Open(w+"/bundles/handed.zip", target)
+	t04.Must(t, e)
+	check := func(why Reason, at string) {
+		t.Helper()
+		_, e := Preview(target+"/runs", target+"/workspace", q)
+		if x := refused(t, e, why, at); len(x.Paths) != 1 {
+			t.Error(x.Paths)
+		}
+	}
+	held := t04.Read(t, target+"/workspace/"+note)
+	t04.Must(t, os.Remove(target+"/workspace/"+note))
+	check(Interrupted, "workspace/"+note)
+	t04.Write(t, target+"/workspace/"+note, held)
+	_, e = Preview(target+"/runs", target+"/workspace", q)
+	t04.Must(t, e)
+	// Damage that has nothing to do with the mainline is told as such.
+	file := target + "/workspace/" + decisions.Path(other.ID)
+	t04.Write(t, file, append(t04.Read(t, file), ' '))
+	check(Unclassified, "workspace/decisions")
+}
+
+// looseTest keeps only the versions of the mainline and loses all that says who
+// decided it. A share still knows the words in them.
+func looseTest(t *testing.T, f *study.Fixture, q Request) {
+	const reason, scope, back = "只在主線理由裡的句子", "只在主線範圍裡的句子", "只在撤回理由裡的句子"
+	w := copyWork(t, f)
+	d := openDesk(t, f.Runs, w, q.Study)
+	x := d.decide(t, decisions.Mainline, func(r *decision.Request) { choice(f.Derived, 0)(r); r.Reason, r.Mainline.Scope = reason, scope })
+	undone := d.decide(t, decisions.Withdraw, func(r *decision.Request) { withdrawal(x, 1)(r); r.Reason = back })
+	ask := func(question string, ok bool) {
+		t.Helper()
+		share := sharing(0)
+		share.Study, share.Question, share.Settings.ExcludeShared = q.Study, question, true
+		if ok {
+			emit(t, f.Runs, w, share, "share")
+			return
+		}
+		_, e := Preview(f.Runs, w, share)
+		refused(t, e, Restricted, "question")
+		_, e = Export(f.Runs, w, ExportRequest{share, "loose-" + t04.SHA([]byte(question))[:8], strings.Repeat("0", 64)})
+		refused(t, e, Restricted, "question")
+	}
+	for _, p := range slices.Concat(parts(x), parts(undone)) {
+		t04.Must(t, os.Remove(w+strings.TrimPrefix(p, "workspace")))
+	}
+	for _, words := range []string{reason, scope, back} {
+		ask("關於"+words, false)
+	}
+	ask("合法 0 1", true)
 }
 
 // undecidedTest removes both copies of a decision and leaves its index and what it

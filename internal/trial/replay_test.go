@@ -3,6 +3,8 @@ package trial
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,10 +12,13 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
 
@@ -137,7 +142,8 @@ func links(t *testing.T, f *study.Fixture) {
 		line = x.Output("mainline").Version
 		return x
 	}
-	old := b.ids["C"] // the mainline until the first choice
+	old := b.ids["C"]                     // the mainline until the first choice
+	made := map[string]*record.Decision{} // the withdrawal in each session
 	// wider chooses one run twice, the second time for more or with one more note,
 	// and then another run. It goes back to one of the first two choices.
 	wider := func(scope string, note bool, to int) *record.Decision {
@@ -177,7 +183,7 @@ func links(t *testing.T, f *study.Fixture) {
 	} {
 		for task, code := range map[Task]Code{Rescue: Withdrawn, Demo: Original} {
 			id := string(code) + "-" + tc.name
-			b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }}
+			b.other = map[Kind]func() *Target{Withdraw: func() *Target { made[id] = tc.from(); return b.cite(t, made[id]) }}
 			b.session(t, id, task, nil, nil)
 			if sound[id] = code == Withdrawn && tc.withdrawn || code == Original && tc.original; sound[id] {
 				b.passed(t, id)
@@ -186,7 +192,19 @@ func links(t *testing.T, f *study.Fixture) {
 			}
 		}
 	}
-	// What was decided since then changes nothing.
+	// What was decided since then changes nothing, nor does a later version of a note
+	// that the mainline names.
+	const original, withdrawn = string(Original) + "-as-before", string(Withdrawn) + "-as-before"
+	study := record.Study(b.Study)
+	var m decision.Mainline
+	t04.Must(t, json.Unmarshal(t04.Read(t, b.Workspace+"/"+record.MainlineFile(study, made[original].Output("mainline").Version)), &m))
+	if len(m.Notes) == 0 {
+		t.Fatal("no note", m)
+	}
+	node := slices.Sorted(maps.Keys(m.Notes))[0]
+	key := notes.Key{Study: refs.Study(b.Study), Branch: m.Branch, Node: node}
+	_, e := notes.Save(b.Workspace, notes.Write{Key: key, BaseVersion: m.Notes[node], Note: notes.Note{Text: "later", RequestID: "later"}})
+	t04.Must(t, e)
 	all, e := b.Summary()
 	t04.Must(t, e)
 	for id, want := range sound {
@@ -194,6 +212,32 @@ func links(t *testing.T, f *study.Fixture) {
 			t.Error(id, got, want)
 		}
 	}
+	// Without that very version nobody can say that all is as it was. The run that
+	// was withdrawn is known all the same.
+	file := b.Workspace + "/" + record.NoteFile(study, m.Branch, node, m.Notes[node])
+	whole := t04.Read(t, file)
+	other := t.TempDir()
+	_, e = notes.Save(other, notes.Write{Key: key, Note: notes.Note{Text: "another", RequestID: node}})
+	t04.Must(t, e)
+	for name, raw := range map[string][]byte{"lost": nil, "changed": swap(`"text":"synthetic"`, `"text":"changed"`)(whole), "rewritten": t04.Read(t, other+"/"+record.NoteFile(study, m.Branch, node, 1))} {
+		if remove(t, file); raw != nil {
+			if t04.Write(t, file, raw); bytes.Equal(raw, whole) {
+				t.Fatal(name, "changed nothing")
+			}
+		}
+		b.failed(t, original, Original, ReplayUnavailable)
+		if m := b.metrics(t, original); m.Checks[Original] != Unverified || len(m.Failed) != 1 {
+			t.Error(name, m)
+		}
+		b.passed(t, withdrawn)
+		if name != "rewritten" { // which nobody can tell from what it was, if it is only cited now
+			b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, made[original]) }}
+			b.session(t, name, Demo, nil, nil)
+			b.failed(t, name, Original, ReplayUnavailable)
+		}
+		t04.Write(t, file, whole)
+	}
+	b.passed(t, original)
 }
 
 // undetermined withdraws an adoption that never applied, because it conflicted with

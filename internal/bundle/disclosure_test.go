@@ -95,7 +95,7 @@ func sourcesTest(t *testing.T, f *study.Fixture, _ Request) {
 		tc.q.Question = tc.word
 		_, e := Preview(runs, w, tc.q)
 		if tc.stop {
-			verifyErr(t, e, Restricted, "text")
+			verifyErr(t, e, Restricted, "question")
 		} else if e != nil {
 			t.Fatalf("%s %#v", tc.word, e)
 		}
@@ -137,7 +137,7 @@ func absentTest(t *testing.T, f *study.Fixture, _ Request) {
 			q.Question = missing
 			_, e := Preview(runs, w, q)
 			if tc.stop {
-				verifyErr(t, e, Restricted, "text")
+				verifyErr(t, e, Restricted, "question")
 			} else if e != nil {
 				t.Fatalf("%#v", e)
 			}

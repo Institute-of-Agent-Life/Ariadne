@@ -68,7 +68,7 @@ func scriptsTest(t *testing.T, shared *t04.Suite) {
 	}
 	q.Question = marker
 	_, e = Preview(f.Runs, f.Work, q)
-	verifyErr(t, e, Restricted, "text")
+	verifyErr(t, e, Restricted, "question")
 	q.Question = "0"
 	_, e = Preview(f.Runs, f.Work, q)
 	t04.Must(t, e)
