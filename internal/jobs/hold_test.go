@@ -86,7 +86,7 @@ func TestHeldScopes(t *testing.T) {
 	}{
 		{"proposal", "p", []string{"side/p", "twin/p"}},
 		{"branch", "main", []string{"next/", "side/p"}},
-		{"branch", "p", []string{"side/p", "twin/p"}}, // the branch that the proposal makes
+		{"branch", "p", []string{"side/p"}}, // the branch that the proposal makes, in this study only
 		{"task", "task", []string{"next/"}},
 	} {
 		id := s.hold(t, fmt.Sprint("hold-", i), c.scope, c.id)

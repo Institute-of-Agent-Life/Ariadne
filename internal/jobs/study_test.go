@@ -89,6 +89,30 @@ func TestNewTaskSaysItsKind(t *testing.T) {
 	s.tasks(t, Task{ID: "none"})
 }
 
+// A request that is sent again returns its job only to the task that it came from.
+// One from before the kind was recorded is the same with either.
+func TestResentForTwin(t *testing.T) {
+	for _, stored := range []StudyKind{Real, Synthetic, Unsaid} {
+		s := setup(t)
+		x := Task{ID: "task", Study: "study", Synthetic: stored, Branch: "main"}
+		if stored == Unsaid {
+			s.earlier(t, x)
+		}
+		begin := func(kind StudyKind) (j *Job, e error) {
+			x.Synthetic = kind
+			return j, errors.Join(e, s.Locked(func() error { j, _, e = s.Begin(turn("one"), x, "", 0, nil); return e }))
+		}
+		first, e := begin(stored)
+		must(t, e)
+		for _, kind := range []StudyKind{Real, Synthetic} {
+			again, e := begin(kind)
+			if same := stored == Unsaid || kind == stored; same && (e != nil || again.ID != first.ID) || !same && !errors.Is(e, ErrConflict) {
+				t.Error(stored, kind, again, e)
+			}
+		}
+	}
+}
+
 // A deferral on a branch leaves the branch of the same name in the other study
 // with the same id alone, whichever of the two it is in.
 func TestHeldTwins(t *testing.T) {
@@ -122,6 +146,43 @@ func TestHeldTwins(t *testing.T) {
 				if held := errors.Is(e, ErrHeld); held != (kind == synthetic) || !held && e != nil {
 					t.Error("decided for", synthetic, x.task, kind, e)
 				}
+			}
+		}
+	}
+}
+
+// A branch of one study can have the name of a proposal of the other. A decision on
+// that branch neither lists nor stops nor refuses the work on the proposal.
+func TestHeldResultTwins(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		for _, synthetic := range []bool{true, false} {
+			s := setup(t)
+			s.tasks(t, Task{ID: "task", Study: "study", Synthetic: KindOf(own), Branch: "side"})
+			must(t, s.Locked(func() error {
+				return s.write("proposals/p/proposal.json", map[string]any{"base": map[string]string{"branch": "side"}}, false)
+			}))
+			in := filled(record.Decision{RequestID: "hold", Study: record.Study{ID: "study", Synthetic: synthetic}, Kind: record.Defer, Hold: &record.Hold{Impact: record.Impact{Scope: "branch", ID: "p"}}})
+			on := func(b *Binding) { b.TaskID, b.Executor, b.Proposal = "task", "model", "p" }
+			b := turn("running")
+			on(&b)
+			_, e := s.ExecuteExternal(b, func(j *Job) error {
+				must(t, s.Accept(j.ID, "p"))
+				s.decideOn(t, in)
+				must(t, s.Locked(func() error {
+					list, e := s.HeldLocked(in.Decision)
+					if (len(list) == 1) != (own == synthetic) {
+						t.Error(own, synthetic, "lists", list)
+					}
+					return errors.Join(e, s.StopHeldLocked())
+				}))
+				if j, e := s.Get(j.ID); e != nil || j.StopRequested != (own == synthetic) {
+					t.Error(own, synthetic, "stopped", j, e)
+				}
+				return errors.Join(s.FinishExternal(j.ID, Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "p", 0))
+			})
+			must(t, e)
+			if e = s.send("task", on); errors.Is(e, ErrHeld) != (own == synthetic) || own != synthetic && e != nil {
+				t.Error(own, synthetic, "sent", e)
 			}
 		}
 	}

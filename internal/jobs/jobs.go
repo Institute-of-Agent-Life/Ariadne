@@ -274,14 +274,7 @@ func (s *Store) Task(t Task) error {
 	if !safe.MatchString(t.ID) {
 		return ErrConflict
 	}
-	var prior Task
-	file := "tasks/" + t.ID + "/task.json"
-	if e := s.load(file, &prior); e == nil {
-		if !t.Repeats(prior) {
-			return ErrConflict
-		}
-		return nil
-	} else if !errors.Is(e, os.ErrNotExist) {
+	if e := s.stored(t); !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
 	if e := t.Identified(); e != nil {
@@ -290,7 +283,20 @@ func (s *Store) Task(t Task) error {
 	if e := s.Emit("task", t.ID, "", t); e != nil {
 		return e
 	}
-	return s.project(file, t)
+	return s.project("tasks/"+t.ID+"/task.json", t)
+}
+
+// stored returns ErrConflict if another task has the id, and os.ErrNotExist if
+// none has.
+func (s *Store) stored(t Task) error {
+	var prior Task
+	if e := s.load("tasks/"+t.ID+"/task.json", &prior); e != nil {
+		return e
+	}
+	if !t.Repeats(prior) {
+		return ErrConflict
+	}
+	return nil
 }
 func (s *Store) Active() ([]*Job, error) {
 	f, e := s.Root.Open("active")
@@ -461,6 +467,11 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		}
 		if sum(raw(old.Binding)) != sum(raw(b)) || old.Version != version || old.Runs != runs {
 			return nil, "", ErrConflict
+		}
+		if e := s.stored(t); errors.Is(e, os.ErrNotExist) {
+			return nil, "", fmt.Errorf("%w：任务 %s 的记录不在了", ErrUnverified, t.ID)
+		} else if e != nil {
+			return nil, "", e
 		}
 		return old, "", nil
 	} else if !errors.Is(e, os.ErrNotExist) {
