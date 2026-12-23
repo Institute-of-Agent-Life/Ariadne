@@ -111,13 +111,13 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 		if e = branchInput(file, &in); e != nil {
 			return nil, e
 		}
-		return d.Propose(in)
+		return quoted(*runs, *workspace)(d.Propose(in))
 	case "judge":
 		var in branch.JudgmentInput
 		if e = branchInput(file, &in); e != nil {
 			return nil, e
 		}
-		return d.Judge(in)
+		return quoted(*runs, *workspace)(d.Judge(in))
 	case "preview":
 		return d.Preview(proposal)
 	case "authorize":
@@ -155,9 +155,9 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 	case "sweep create":
 		return d.CreateSweep(base, lever, each)
 	case "sweep run":
-		return shownSummary(*runs, *workspace)(d.RunSweep(sweep, auth, request))
+		return quoted(*runs, *workspace)(d.RunSweep(sweep, auth, request))
 	case "sweep summary":
-		return shownSummary(*runs, *workspace)(d.Summary(sweep, auth))
+		return quoted(*runs, *workspace)(d.Summary(sweep, auth))
 	case "adopt":
 		if !given["request-id"] {
 			request = branch.NewRequestID()
@@ -168,23 +168,27 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 			}
 		}
 		if !given["preview"] {
-			return d.AdoptRequest(request, proposal, run, by)
+			return quoted(*runs, *workspace)(d.AdoptRequest(request, proposal, run, by))
 		}
-		return confirmAdoption(d, request, proposal, run, by, preview)
+		return confirmAdoption(d, serve.OpenShownLog(*runs, *workspace), request, proposal, run, by, preview)
 	}
 	return nil, usage
 }
 
-func shownSummary(runs, workspace string) func(*branch.Summary, error) (any, error) {
-	return func(s *branch.Summary, e error) (any, error) {
+// quoted is said for what is about a proposal, which says itself what it is about.
+func quoted(runs, workspace string) func(any, error) (any, error) {
+	return func(v any, e error) (any, error) {
+		if e == nil {
+			e = serve.OpenShownLog(runs, workspace).Quoted("command", v)
+		}
 		if e != nil {
 			return nil, e
 		}
-		return s, noteShown(runs, workspace, func(l *serve.ShownLog) ([]serve.Seen, error) { return l.SeenInSweep(s) })
+		return v, nil
 	}
 }
 
-func confirmAdoption(d *branch.Dispatcher, request, proposal, run, by, preview string) (*record.Decision, error) {
+func confirmAdoption(d *branch.Dispatcher, log *serve.ShownLog, request, proposal, run, by, preview string) (any, error) {
 	p, e := d.Proposal(proposal)
 	if e != nil {
 		return nil, e
@@ -193,8 +197,15 @@ func confirmAdoption(d *branch.Dispatcher, request, proposal, run, by, preview s
 	if e != nil {
 		return nil, e
 	}
-	return decision.Decide(d, decision.Request{RequestID: request, Study: f.Study, Kind: record.AdoptException, By: by, Reason: p.Reason, PreviewSHA256: preview,
+	done, e := decision.Decide(d, decision.Request{RequestID: request, Study: f.Study, Kind: record.AdoptException, By: by, Reason: p.Reason, PreviewSHA256: preview,
 		Exception: &record.Exception{Proposal: proposal, Run: run}, Entry: record.EntryCLI})
+	var stale *decision.Stale
+	if errors.As(e, &stale) { // the preview is printed too
+		if bad := log.NoteReply("command", f.Study.ID, stale.Preview); bad != nil {
+			return nil, bad
+		}
+	}
+	return log.Said("command", f.Study.ID, done, e)
 }
 
 func branchInput(file string, dst any) error {

@@ -598,6 +598,136 @@ func TestSuggestionQuotesResult(t *testing.T) {
 	w.ask("POST", "suggestions/"+plain+"/preview", choice, 200, "")
 }
 
+// Whatever quotes a result is only given to the researcher once that is written
+// down: the answer to an adoption, the same answer again, what there is now where
+// somebody was faster, and every version that says it.
+func TestAnswersQuoteResult(t *testing.T) {
+	runs, id := fixture(t)
+	w := newWindow(t, runs)
+	source, passage, _ := w.brought()
+	c, e := lineage.Open(filepath.Join(runs, id)).Coefficient()
+	must(t, e)
+	said := rounded(figures{estimate: c.Estimate})
+	words := "本研究的系数约为 " + said
+	o, e := w.a.desk.bench.Suggestions.Submit(v86, refs.Assistant("job-1", "main"), suggest.Submission{RequestID: "s-1", Tool: "extract_claims", Kind: "claim",
+		Content: raw(t, object{"passages": []object{}, "claims": []object{{"text": words, "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+			"passages": []object{{"passage": passage, "role": "support"}}, "statistics": []object{}}}})})
+	must(t, e)
+	choice := object{"study": v86, "selection": object{"claims": []int{0}}}
+	shown := w.ask("POST", "suggestions/"+o.Ref.ID+"/preview", choice, 200, "")
+	log := filepath.Join(w.work, "sessions", "v86")
+	// again begins the log anew, or puts something there that nobody can write to.
+	again := func(writable bool) {
+		must(t, os.RemoveAll(log))
+		if !writable {
+			must(t, os.MkdirAll(filepath.Join(log, "activity.jsonl"), 0700))
+		}
+		w.a.desk.bench.Shown = OpenShownLog(runs, w.work)
+	}
+	answer := func(path string, body object) (int, string) {
+		if body == nil {
+			got := call(w.a, "GET", "/v1/"+path, nil)
+			return got.Code, got.Body.String()
+		}
+		got := call(w.a, "POST", "/v1/"+path, raw(t, body))
+		return got.Code, got.Body.String()
+	}
+	// quotes asks three times: twice while nobody can write that down, and once after.
+	quotes := func(name, path string, body object, status int) {
+		t.Helper()
+		again(false)
+		for range 2 {
+			if code, text := answer(path, body); code != 503 || !strings.Contains(text, `"unrecorded"`) || strings.Contains(text, said) {
+				t.Errorf("%s gives it unrecorded: %d %.400s", name, code, text)
+			}
+		}
+		again(true)
+		if code, text := answer(path, body); code != status || !strings.Contains(text, said) {
+			t.Errorf("%s: %d %.400s", name, code, text)
+		} else if at := w.surfaces("v86"); !slices.Equal(at, []string{"task"}) {
+			t.Errorf("%s is not written down: %v", name, at)
+		}
+	}
+
+	adopt := with(choice, object{"request_id": "adopt", "suggestion_sha256": o.Ref.SHA256, "preview_sha256": shown["preview_sha256"], "reason": "看过原文"})
+	path := "suggestions/" + o.Ref.ID
+	quotes("a stale preview", path+"/adopt", with(adopt, object{"request_id": "other", "preview_sha256": strings.Repeat("0", 64)}), 409)
+	quotes("an adoption", path+"/adopt", adopt, 200)
+	var found []object
+	for _, x := range list(t, w.get("library/claims"+ofV86), "claims") {
+		if strings.Contains(string(raw(t, x)), said) {
+			found = append(found, x.(object)["ref"].(object))
+		}
+	}
+	if decided := list(t, w.get("research-decisions"+ofV86), "decisions"); len(found) != 1 || found[0]["version"] != 1.0 || len(decided) != 1 {
+		t.Fatalf("one adoption made %v and %d decisions", found, len(decided))
+	}
+	claim := found[0]["id"].(string)
+	target := object{"study": v86, "request_id": "stale", "id": claim, "base_version": 0, "text": "别的", "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+		"passages": []object{{"ref": passage, "role": "support"}}, "statistics": []object{}}
+	quotes("a stale target", "library/claims", target, 409)
+	quotes("the claims", "library/claims"+ofV86, nil, 200)
+	quotes("an old version", "library/claims"+ofV86+"&id="+claim+"&version=1", nil, 200)
+	quotes("a claim", "library/claims", with(target, object{"request_id": "mine", "id": "mine", "text": words}), 200)
+	quotes("a claim that is adopted", "library/claims/mine/adopt", object{"study": v86, "request_id": "yes", "base_version": 1, "reason": "看过原文"}, 200)
+	quotes("an idea", "ideas", object{"study": v86, "request_id": "idea", "text": words, "anchor": source}, 200)
+	quotes("the ideas", "ideas"+ofV86, nil, 200)
+	quotes("a start", "starts", object{"study": v86, "request_id": "start", "kind": "question", "original": words}, 200)
+	quotes("the starts", "starts"+ofV86, nil, 200)
+
+	// The draft of a task may quote it too, and so may what somebody else saved first.
+	saveJSON(t, filepath.Join(w.work, "tasks", "t-1", "task.json"), object{"id": "t-1", "study": "v86"})
+	draft := func(request, text string) object {
+		return object{"request_id": request, "body": object{"draft_id": "d-1", "task_id": "t-1", "base_version": 0, "by": "researcher", "content": object{"text": text}}}
+	}
+	quotes("a draft", "drafts", draft("one", words), 200)
+	quotes("a stale draft", "drafts", draft("two", "别的"), 409)
+	quotes("the drafts", "drafts", nil, 200)
+	quotes("the drafts of a task", "drafts?task=t-1", nil, 200)
+	quotes("the versions of a draft", "drafts/d-1", nil, 200)
+
+	// The events have the drafts as well. The window goes by their numbers, so it gets
+	// those, and none of the content.
+	again(false)
+	if code, text := answer("events", nil); code != 200 || strings.Contains(text, said) || !strings.Contains(text, `"t-1"`) {
+		t.Errorf("%d %.400s", code, text)
+	}
+	again(true)
+	if code, text := answer("events", nil); code != 200 || !strings.Contains(text, said) || !slices.Equal(w.surfaces("v86"), []string{"task"}) {
+		t.Errorf("%d %.400s %v", code, text, w.surfaces("v86"))
+	}
+}
+
+// A route is either about one study, which its answer is searched for, or somebody
+// thought about what its answer may quote.
+func TestEveryAnswerIsSearched(t *testing.T) {
+	others := map[string]string{
+		"POST library/uploads/*/chunks": "no text", "POST library/uploads/*/finish": "no text",
+		"GET starts": "each study", "GET ideas": "each study",
+		"GET tasks": "each task", "POST tasks": "its study", "POST delegations": "its study", "POST channels/*/ideas": "no text",
+		"GET jobs": "each job", "GET jobs/*": "each job", "POST jobs/*/stop": "each job", "POST jobs/*/pause": "each job", "POST jobs/*/resume": "each job",
+		"POST jobs/*/review": "each job", "POST jobs/*/resolve": "each job", "POST budget/confirm": "each job",
+		"GET policy/*": "no text", "POST policy/*": "no text", "GET grant-objects/*": "no text", "GET budget": "no text", "POST budget": "no text",
+		"GET channels": "no text", "POST channels/*/probe": "no text", "POST channels/*/capability": "no text", "GET code-grants/*": "no text", "GET acceptance": "no text",
+		"GET code-changes/*": "any study", "GET drafts": "each draft", "GET drafts/*": "its task", "POST drafts": "its task", "GET egress/*": "its study",
+	}
+	known := map[string]bool{}
+	for _, x := range routes {
+		name := x.method + " " + x.path
+		known[name] = true
+		_, one := (&visit{desk: &desk{}, r: httptest.NewRequest(x.method, "/v1/"+x.path+map[string]string{"GET": "?study=v86&synthetic=true"}[x.method], nil), path: x.path, body: []byte(map[string]string{"POST": `{"study":{"id":"v86","synthetic":true}}`}[x.method])}).about()
+		study := slices.ContainsFunc(slices.Concat(libraryRoutes, modelRoutes), func(y route) bool { return y.path == x.path && y.method == x.method }) || strings.HasPrefix(x.path, "tasks/")
+		if others[name] == "" && (!study || !one) {
+			t.Errorf("nobody said what %s may quote", name)
+		}
+	}
+	for name := range others {
+		if !known[name] {
+			t.Errorf("there is no %s", name)
+		}
+	}
+}
+
 // Only the window of the researcher gets anywhere. Another caller, such as an
 // assistant, is stopped before the route is looked up, and nothing changes.
 func TestBenchRoutesNeedTheWindow(t *testing.T) {

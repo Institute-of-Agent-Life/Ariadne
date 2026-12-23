@@ -82,12 +82,12 @@ func (b *book) Send(_ context.Context, job string) (func(), error) {
 func (b *book) Hold(job string) (func(), string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.held[job] {
-		return nil, "", nil
-	}
 	state := b.states[job]
 	if state == "" {
 		state = Sent // under an earlier book
+	}
+	if b.held[job] {
+		return nil, state, nil
 	}
 	return b.hold(job), state, nil
 }
@@ -140,7 +140,7 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 		x.Taken, err = os.OpenRoot(dir)
 		must(t, err)
 		t.Cleanup(func() { x.Taken.Close() })
-		must(t, os.WriteFile(dir+"/"+RecordsFile, []byte(`"`+id+`-1"`), 0600))
+		must(t, BeginArrivals(x.Taken))
 		var hits []Hit
 		for _, access := range s.Story.Searches[0].Access {
 			hits = append(hits, Hit{Title: access, DOI: "10.1/" + access, Access: access})
@@ -481,6 +481,127 @@ func TestLookupMeanwhile(t *testing.T) {
 			state, found, err := search.Adapters["fixture"].Lookup(t.Context(), "job-one")
 			if err != nil || state != Found || !reflect.DeepEqual(found, x.Answers[words]) {
 				t.Fatal(state, found, err)
+			}
+		})
+	}
+}
+
+// The provider took a request, and its process ends before the reply is there.
+// Whoever asks later does not hear that the request never came.
+func TestLookupAfterAnEnd(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"writing", "before-rename"} {
+		l := fresh(t)
+		search, b, scripts := l.desk(t)
+		q := Query{"fixture", "psychology", "reply", nil}
+		scripts["fixture"].stage = func(s string) {
+			if s == at {
+				panic(at)
+			}
+		}
+		func() {
+			defer func() {
+				if recover() != at {
+					t.Error("it did not end", at)
+				}
+			}()
+			search.Run(t.Context(), study, me, SearchRequest{"one", q})
+		}()
+		b.gone("job-one")
+		l.Store = open(t, l.dir)
+		search, b, scripts = l.desk(t)
+		for range 2 {
+			out, err := search.Reconcile(t.Context(), Pending{"job-one", study, me, q})
+			if err != nil || out.State == NotRun || len(b.evidence) != 0 || scripts["fixture"].Requests() != 0 {
+				t.Fatal(at, out, err, b.evidence)
+			}
+		}
+	}
+}
+
+// A record only says that a request never came if nothing of it is missing.
+func TestLookupNeedsTheWholeRecord(t *testing.T) {
+	t.Parallel()
+	q := Query{"fixture", "psychology", "reply", nil}
+	cut := func(n int) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			log, err := os.ReadFile(dir + "/" + ArrivalsFile)
+			must(t, err)
+			lines := strings.SplitAfter(string(log), "\n")
+			must(t, os.WriteFile(dir+"/"+ArrivalsFile, []byte(strings.Join(lines[:len(lines)-1-n], "")), 0600))
+		}
+	}
+	remove := func(names ...string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			for _, name := range names {
+				must(t, os.Remove(dir+"/"+name))
+			}
+		}
+	}
+	add := func(text string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			f, err := os.OpenFile(dir+"/"+ArrivalsFile, os.O_APPEND|os.O_WRONLY, 0600)
+			must(t, err)
+			_, err = f.WriteString(text)
+			must(t, errors.Join(err, f.Close()))
+		}
+	}
+	reply := takenName("job-one")
+	for name, c := range map[string]struct {
+		change       func(*testing.T, string)
+		taken, never string // empty if nobody can tell
+	}{
+		"whole":                        {func(*testing.T, string) {}, Found, NotAccepted},
+		"no reply":                     {remove(reply), "", NotAccepted},
+		"no log":                       {remove(ArrivalsFile), "", ""},
+		"no seal":                      {remove(SealFile), "", ""},
+		"neither":                      {remove(ArrivalsFile, SealFile), "", ""},
+		"the last line is gone":        {cut(1), "", ""},
+		"both lines are gone":          {cut(2), "", ""},
+		"and so is the reply":          {func(t *testing.T, dir string) { cut(2)(t, dir); remove(reply)(t, dir) }, "", ""},
+		"nothing is left":              {cut(3), "", ""},
+		"half a line":                  {add(`{"token":"job-`), "", ""},
+		"no request":                   {add("{}\n"), "", ""},
+		"a request twice":              {add(`{"token":"job-one"}` + "\n"), "", ""},
+		"one that ended before a seal": {add(`{"token":"job-three"}` + "\n"), Found, NotAccepted},
+		"another request": {func(t *testing.T, dir string) {
+			log, err := os.ReadFile(dir + "/" + ArrivalsFile)
+			must(t, err)
+			must(t, os.WriteFile(dir+"/"+ArrivalsFile, []byte(strings.Replace(string(log), "job-one", "job-0ne", 1)), 0600))
+		}, "", ""},
+		"a reply without a request": {func(t *testing.T, dir string) {
+			raw, err := os.ReadFile(dir + "/" + reply)
+			must(t, err)
+			must(t, os.WriteFile(dir+"/"+takenName("job-never"), raw, 0600))
+		}, Found, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			search, _, scripts := l.desk(t)
+			x := scripts["fixture"]
+			for _, id := range []string{"one", "two"} {
+				_, err := search.Run(t.Context(), study, me, SearchRequest{id, q})
+				must(t, err)
+			}
+			before := x.Describe().Records
+			c.change(t, l.dir+"/provider-fixture")
+			for token, want := range map[string]string{"job-one": c.taken, "job-never": c.never} {
+				state, found, err := x.Lookup(t.Context(), token)
+				if state != want || (err == nil) != (want != "") || (len(found.Hits) > 0) != (want == Found) {
+					t.Errorf("%s: %q %v %+v", token, state, err, found)
+				}
+			}
+			// Whoever starts again begins a new log only if the old one is gone, and it
+			// has another name. A damaged one takes no further request.
+			must(t, BeginArrivals(x.Taken))
+			after := x.Describe().Records
+			if gone := strings.Contains(name, "no log") || name == "neither"; before == "" || after == "" && name != "nothing is left" || (after != before) != (gone || name == "nothing is left") {
+				t.Errorf("the log was called %q and now %q", before, after)
+			}
+			_, err := x.Search(t.Context(), "job-new", q)
+			if state, _, bad := x.Lookup(t.Context(), "job-new"); (err == nil) != (state == Found) || err != nil && bad == nil {
+				t.Error(err, state, bad)
 			}
 		})
 	}

@@ -248,6 +248,15 @@ func (w *window) surfaces(study string) []string {
 	return out
 }
 
+// A digest has digits that mean nothing.
+func TestDigestsAreNoResults(t *testing.T) {
+	_, words, e := estimates([]byte(`{"sha256":"`+strings.Repeat("0", 58)+`1235e0","text":"1235","at":"2026-10-01T12:01:00.1235Z"}`), false)
+	must(t, e)
+	if got := strings.Join(words, " "); strings.Contains(got, "1235e0") || strings.Contains(got, "T12") || !strings.Contains(got, "1235") {
+		t.Fatal(got)
+	}
+}
+
 // Both ways to write a number are rounded alike, to the digits that are there.
 func TestNumbersInText(t *testing.T) {
 	small, large, minus := figures{estimate: "0.31969696969697"}, figures{estimate: "1234.5678"}, figures{estimate: "-4.5e-4"}

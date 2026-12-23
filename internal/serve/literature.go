@@ -236,6 +236,11 @@ func (c *visit) starts() (any, error) {
 	if list == nil {
 		list = []library.Listed{}
 	}
+	for _, x := range list {
+		if _, bad := c.bench.Shown.Said("task", x.Study.ID, x, nil); bad != nil {
+			return nil, bad
+		}
+	}
 	return map[string]any{"studies": list}, e
 }
 

@@ -1008,7 +1008,13 @@ func (g Grant) matches(j *Job) bool {
 	return g.Nonce != "" && sum([]byte(g.Nonce)) == j.GrantNonceSHA256 && g.Digest == sum(raw(j.Binding))
 }
 
-func (s *Store) Resolve(id string, r Resolution) error {
+func (s *Store) Resolve(id string, r Resolution) error { return s.resolve(id, r, false) }
+
+// ResolveHeld is Resolve for a caller that holds the search since before it looked
+// for stored results.
+func (s *Store) ResolveHeld(id string, r Resolution) error { return s.resolve(id, r, true) }
+
+func (s *Store) resolve(id string, r Resolution, held bool) error {
 	if _, err := s.Conflict(id); err == nil {
 		return s.resolveConflict(id, r)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -1046,7 +1052,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			return s.save(j, "abandoned")
 		}
 		if j.Kind == LibrarySearch {
-			release, e := s.closing(j, r)
+			release, e := s.closing(j, r, held)
 			if e != nil {
 				return e
 			}

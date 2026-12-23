@@ -101,7 +101,7 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 		err = lineage.ErrNotFound
 	}
 	if err == nil && a.desk != nil {
-		if e := a.desk.shownIn(value); e != nil {
+		if e := a.desk.bench.Shown.Quoted("", value); e != nil {
 			refuse(w, e)
 			return
 		}

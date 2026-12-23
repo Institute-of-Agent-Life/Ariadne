@@ -12,18 +12,29 @@ from check import canonical, read
 
 WANTED = read(ROOT/"expected.json")
 GRAPH = read(ROOT/"graph.json")
+RUN = {"study": compare.STUDY, "kind": "run", "id": "run-1", "version": 0, "sha256": "1"*64}
+BASE = compare.based(RUN, {n: {"kind": "measure", "id": n, "version": 1} for n in GRAPH["time"]})
+PARTS = {"speed": "speed-resp", "urgency": "urgency", "speed:urgency": "w-urgency", "resp": "resp-intent"}
 
 
 def signed(x, rerun):
     return x | {"id": canonical({"run": rerun["run"], "equation": rerun["equation"], "mapping": x["mapping"], "lever": x["lever"]})}
 
 
+def factor(node):
+    return {"node": node, "measure": {"kind": "measure", "id": node, "version": 1}, "name": node, "source": {"kind": "column", "table": "data/panel.csv", "column": node}}
+
+
+def term(name):
+    return {"elements": [PARTS.get(name, name)], "term": name, "factors": [factor(n) for n in name.split(":")]}
+
+
 def option(rerun, value):
     """A repetition of the run as the core offers it."""
     lever = {"lever": "spec", "flag": "--spec", "old": "full", "value": value}
     terms = sorted(compare.SPECS["--spec"][value]["terms"])
-    words = lambda spec: ["estimate", "--spec", spec, "--out", "out"]
-    mapping = {"equation": rerun["equation"], "outcome": {"node": rerun["equation"]}, "terms": [{"term": t} for t in terms], "fixed_effects": [], "lever": lever}
+    words = lambda spec: ["/usr/bin/python3", "estimate.py", "--spec", spec]
+    mapping = {"equation": rerun["equation"], "outcome": factor(rerun["equation"]), "terms": [*map(term, terms)], "fixed_effects": [], "lever": lever}
     return signed({"lever": lever, "mapping": mapping, "terms": terms, "argv_diff": {"before": words("full"), "after": words(value)}}, rerun)
 
 
@@ -35,13 +46,19 @@ def answer(step):
     """A preview as the core gives it, made from what a step expects."""
     want = compare.expected(WANTED["models"], step, GRAPH["focal"])
     elsewhere = compare.ELSEWHERE.get(step)
-    equations = [{"outcome": {"node": name}, "terms": [{"term": t, "blocked": []} for t in terms],
+    equations = [{"outcome": factor(name), "terms": [term(t) | {"kind": "", "blocked": []} for t in terms],
                   "blocked": want["blocked"] if elsewhere in (None, name) else []} for name, terms in want["equations"].items()]
     ids = {"added": want["added"], "removed": want["removed"], "pending": [x["id"] for x in want["pending"]]}
-    model = {"edges": [{"id": "kept"}], "moderations": [dict(x, question="") for x in want["pending"]], "joints": [], "controls": []}
+    active = lambda name: {"id": name, "moderator": name[2:], "target": "speed-resp", "was": None, "status": "active"}
+    model = {"edges": [], "moderations": [dict(x, question="") for x in want["pending"]], "joints": [], "controls": []}
+    if step != "reverse":
+        model["edges"].append({"id": "speed-resp", "from": "speed", "to": "resp"})
+    if step == "drop_other":  # it was there before
+        model["moderations"].append(active("w-urgency"))
     for name in want["added"]:
-        model[kind(name)+"s"].append({"id": name, "moderator": "", "target": "kept", "was": None, "status": "active"} if kind(name) == "moderation" else {"id": name})
-    rerun = {"run": {"id": "run-1"}, "equation": want["equation"], "state": want["proposal"], "gap": want["gap"]}
+        if not any(x["id"] == name for x in model[kind(name)+"s"]):
+            model[kind(name)+"s"].append(active(name) if kind(name) == "moderation" else {"id": name, "from": "", "to": ""})
+    rerun = {"run": RUN, "equation": want["equation"], "state": want["proposal"], "gap": want["gap"]}
     return {"model": model, "changes": [{"kind": k, "element": {"id": i, "kind": kind(i)}} for k in ids for i in ids[k]], "equations": equations,
             "roles": {n: [r for r, held in want["roles"].items() if n in held] for held in want["roles"].values() for n in held},
             "sample": [{"outcome": "resp", "before": want["before"], "after": want["after"],
@@ -71,7 +88,7 @@ class Comparison(unittest.TestCase):
     def compare(self, step, change=lambda effect: None):
         effect = answer(step)
         change(effect)
-        compare.compared(effect, WANTED["models"], step, GRAPH["focal"])
+        compare.compared(effect, WANTED["models"], step, GRAPH["focal"], BASE)
 
     def test_steps(self):
         for step in (s["id"] for s in GRAPH["steps"]):
@@ -123,6 +140,12 @@ class Comparison(unittest.TestCase):
                 change(x)
                 rerun["options"] = [signed(x, rerun) if sign else x]
             return f
+        def part(x, name):
+            return next(t for t in x["mapping"]["terms"] if t["term"] == name)
+        def elsewhere(effect):
+            rerun = effect["reruns"][0]
+            rerun["run"] = dict(RUN, id="run-2")
+            rerun["options"] = [signed(x, rerun) for x in rerun["options"]]
         wrong = {"another flag": lambda x: x["lever"].update(flag="--other"), "another lever": lambda x: x["lever"].update(lever="rule"),
                  "another old value": lambda x: x["lever"].update(old="missing"), "another value": lambda x: x["lever"].update(value="missing"),
                  "its own value": lambda x: x["lever"].update(value="full"), "an unknown value": lambda x: x["lever"].update(value="small"),
@@ -130,12 +153,28 @@ class Comparison(unittest.TestCase):
                  "another equation": lambda x: x["mapping"].update(equation="intent"), "another outcome": lambda x: x["mapping"].update(outcome={"node": "intent"}),
                  "other terms": lambda x: x.update(terms=["speed"]), "a term twice": lambda x: x["terms"].append("speed"),
                  "other terms in the mapping": lambda x: x["mapping"]["terms"].pop(),
-                 "the command before": lambda x: x["argv_diff"].update(before=["estimate", "--spec", "missing", "--out", "out"]),
-                 "the command after": lambda x: x["argv_diff"].update(after=["estimate", "--spec", "missing", "--out", "out"]),
-                 "more in the command": lambda x: x["argv_diff"]["after"].append("--force")}
+                 "the command before": lambda x: x["argv_diff"].update(before=["/usr/bin/python3", "estimate.py", "--spec", "missing"]),
+                 "the command after": lambda x: x["argv_diff"].update(after=["/usr/bin/python3", "estimate.py", "--spec", "missing"]),
+                 "more in the command": lambda x: x["argv_diff"]["after"].append("--force"),
+                 "the lever twice in both commands": lambda x: [words.extend(["--spec", "full"]) for words in x["argv_diff"].values()],
+                 "a word before both": lambda x: [words.insert(0, "env") for words in x["argv_diff"].values()],
+                 "an element that is not there": lambda x: part(x, "speed:urgency").update(elements=["w-nobody"]),
+                 "the element of another term": lambda x: part(x, "speed:urgency").update(elements=["speed-resp"]), "no element": lambda x: part(x, "speed").update(elements=[]),
+                 "another factor": lambda x: part(x, "speed:urgency")["factors"].__setitem__(1, factor("trust")),
+                 "no factors": lambda x: part(x, "speed:urgency").update(factors=[]), "a factor twice": lambda x: part(x, "speed")["factors"].append(factor("speed")),
+                 "another measure": lambda x: part(x, "speed")["factors"][0].update(measure=factor("trust")["measure"]),
+                 "another version of a measure": lambda x: part(x, "speed")["factors"][0]["measure"].update(version=2),
+                 "another column": lambda x: part(x, "speed")["factors"][0]["source"].update(column="trust"),
+                 "another table": lambda x: part(x, "speed")["factors"][0]["source"].update(table="data/shuffled.csv"),
+                 "another name": lambda x: part(x, "speed")["factors"][0].update(name="trust"),
+                 "another measure of the outcome": lambda x: x["mapping"]["outcome"].update(measure=factor("intent")["measure"]),
+                 "a fixed effect": lambda x: x["mapping"].update(fixed_effects=["person"]), "something else in the mapping": lambda x: x["mapping"].update(weights="w")}
         self.refuses("one", {name: edit(change, sign=True) for name, change in wrong.items()} | {"no id": edit(lambda x: x.update(id="")),
                      "the id of another run": edit(lambda x: x.update(id=signed(x, {"run": {"id": "run-2"}, "equation": "resp"})["id"])),
+                     "another run, also in the id": elsewhere,
+                     "an equation with another factor": lambda effect: effect["equations"][[e["outcome"]["node"] for e in effect["equations"]].index("resp")]["terms"][0]["factors"][0].update(node="trust"),
                      "twice": lambda effect: effect["reruns"][0]["options"].append(effect["reruns"][0]["options"][0])})
+        self.refuses("drop_target", {"another run, and no option": lambda effect: effect["reruns"][0].update(run=dict(RUN, id="run-2"))})
 
     def test_another_equation_is_blocked(self):
         def elsewhere(effect):

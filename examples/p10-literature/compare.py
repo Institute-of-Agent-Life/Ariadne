@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import json
 from pathlib import Path
+from typing import NamedTuple
 import shutil
 import subprocess
 import sys
@@ -269,28 +270,70 @@ def branch(rows, op):
     return rows[BRANCHES.index(op.get("branch", "parallel"))]
 
 
-def told(option, rerun, terms):
+class Base(NamedTuple):
+    """What the runs of the example were made with. None of it comes from an answer."""
+    run: dict       # the run that the columns are read from
+    argv: list      # its command, as the manifest has it
+    fixed: list     # the fixed effects that its model declares
+    measures: dict  # of each node
+    table: str
+
+    def factor(self, node):
+        return {"node": node, "measure": self.measures[node], "name": node, "source": {"kind": "column", "table": self.table, "column": node}}
+
+    def term(self, model, focal, name):
+        nodes = sorted(name.split(":"))
+        return {"term": ":".join(nodes), "elements": [stands(model, focal, nodes)], "factors": [self.factor(n) for n in nodes]}
+
+
+def based(run, measures):
+    steps = read(ROOT/"full.manifest.json")["steps"]
+    return Base(run, only(only(steps, "steps")["pipeline"], "pipeline"), read(ROOT/"model.json")["base"]["fixed_effects"], measures, "data/panel.csv")
+
+
+def stands(model, focal, nodes):
+    """The part of a drawn model that a term with these nodes stands for."""
+    edges = {e["id"]: e for e in model["edges"] if e["to"] == focal}
+    active = [w for w in model["moderations"] if w["status"] == "active" and w["target"] in edges]
+    if len(nodes) == 1:
+        found = [i for i, e in edges.items() if [e["from"]] == nodes] or [w["moderator"] for w in active if [w["moderator"]] == nodes]
+    else:
+        found = [w["id"] for w in active if sorted([w["moderator"], edges[w["target"]]["from"]]) == nodes]
+    return only(found, "parts of "+":".join(nodes))
+
+
+def written(rows):
+    """The terms of an equation or a mapping, whatever order they and their factors have."""
+    return sorted(({"term": ":".join(sorted(t["term"].split(":"))), "elements": t["elements"], "factors": sorted(t["factors"], key=lambda f: f["node"])}
+                   for t in rows), key=lambda t: t["term"])
+
+
+def told(option, rerun, equations, model, base):
     """What a run could be repeated with, once all that the option says about that agrees."""
     lever, mapping, argv = option["lever"], option["mapping"], option["argv_diff"]
     declared = only((x for x in LEVERS["levers"] if x["kind"] == "model"), "levers")
     old = declared["default"]
     equal(lever, {"lever": declared["id"], "flag": declared["flag"], "old": old, "value": lever["value"]}, "option.lever")
     need(lever["value"] != old and lever["value"] in declared["values"], f"option.lever.value {lever['value']}")
-    equal([mapping[k] for k in ("equation", "lever")], [rerun["equation"], lever], "option.mapping")
-    equal(mapping["outcome"]["node"], rerun["equation"], "option.mapping.outcome")
-    wanted = sorted(":".join(sorted(t.split(":"))) for t in SPECS[declared["flag"]][lever["value"]]["terms"])
-    for name, got in (("equation", terms), ("terms", option["terms"]), ("mapping.terms", [t["term"] for t in mapping["terms"]])):
-        equal(sorted(got), wanted, "option."+name)
+    focal = rerun["equation"]
+    need(focal in equations, f"option.equation {focal}")
+    equation = equations[focal]
+    terms = [base.term(model, focal, t) for t in SPECS[declared["flag"]][lever["value"]]["terms"]]
+    terms.sort(key=lambda t: t["term"])
+    # The mapping says the same as the equation, and both what the study declared.
+    equal({"outcome": equation["outcome"], "terms": written(equation["terms"])}, {"outcome": base.factor(focal), "terms": terms}, "option.equation")
+    equal(dict(mapping, terms=written(mapping["terms"])),
+          {"equation": focal, "outcome": base.factor(focal), "terms": terms, "fixed_effects": base.fixed, "lever": lever}, "option.mapping")
+    equal(sorted(option["terms"]), [t["term"] for t in terms], "option.terms")
     given = lambda value: [declared["flag"], *declared["values"][value]["argv"]]
-    words = argv["before"]
-    at = words.index(declared["flag"])
-    equal(words[at:at+len(given(old))], given(old), "option.argv_diff.before")
-    equal(argv["after"], [*words[:at], *given(lever["value"]), *words[at+len(given(old)):]], "option.argv_diff.after")
-    equal(option["id"], canonical({"run": rerun["run"], "equation": rerun["equation"], "mapping": mapping, "lever": lever}), "option.id")
+    at = base.argv.index(declared["flag"])
+    need(base.argv.count(declared["flag"]) == 1 and base.argv[at:at+len(given(old))] == given(old), "the manifest gives the lever once")
+    equal(argv, {"before": base.argv, "after": [*base.argv[:at], *given(lever["value"]), *base.argv[at+len(given(old)):]]}, "option.argv_diff")
+    equal(option["id"], canonical({"run": base.run, "equation": focal, "mapping": mapping, "lever": lever}), "option.id")
     return lever["value"]
 
 
-def judged(effect):
+def judged(effect, base):
     """Write a previewed change with the names of the script, and as the core gave it."""
     model = effect["model"]
     held = {kind: by(model[kind+"s"], lambda x: x["id"], "model."+kind) for kind in ("edge", "moderation", "joint", "control")}
@@ -307,15 +350,16 @@ def judged(effect):
     equations = by(effect["equations"], lambda e: e["outcome"]["node"], "equations")
     stopped = {name: {*e["blocked"], *(b for t in e["terms"] for b in t["blocked"]),
                       *{"collinear"}.intersection((e.get("estimable") or {}).get("reasons", []))} for name, e in equations.items()}
-    equations = {name: sorted(t["term"] for t in e["terms"]) for name, e in equations.items()}
+    terms = {name: sorted(t["term"] for t in e["terms"]) for name, e in equations.items()}
     roles = {role: sorted(n for n, held in effect["roles"].items() if role in held) for role in ("mediator", "moderator", "control")}
     sample = only((s for s in effect["sample"] if s["outcome"] == "resp"), "sample")
     rerun = only(effect["reruns"], "reruns")
+    equal(rerun["run"], base.run, "reruns.run")
     gap = rerun["gap"] and {k: sorted(rerun["gap"][k] or []) for k in ("missing_terms", "extra_terms")}
-    return {"added": changes("added"), "removed": changes("removed"), "pending": pending, "equations": equations, "roles": roles,
+    return {"added": changes("added"), "removed": changes("removed"), "pending": pending, "equations": terms, "roles": roles,
             "blocked": sorted(set().union(*stopped.values())), "stopped": sorted(k for k, why in stopped.items() if why),
             "equation": rerun["equation"], "retime": sorted(effect["retime"]), "proposal": rerun["state"],
-            "options": sorted(told(o, rerun, equations.get(rerun["equation"], [])) for o in rerun["options"] or []), "gap": gap, "before": sample["before"], "after": sample["after"],
+            "options": sorted(told(o, rerun, equations, model, base) for o in rerun["options"] or []), "gap": gap, "before": sample["before"], "after": sample["after"],
             "excluded": sorted(x["key"] for x in sample["excluded"]), "readmitted": sorted(sample["readmitted"])}
 
 
@@ -339,8 +383,8 @@ def expected(wanted, step, focal):
     return want
 
 
-def compared(effect, wanted, step, focal):
-    got, want = judged(effect), expected(wanted, step, focal)
+def compared(effect, wanted, step, focal, base):
+    got, want = judged(effect, base), expected(wanted, step, focal)
     stopped = got.pop("stopped")
     equal(got, {k: want[k] for k in got}, "models."+step)
     if step in ELSEWHERE:
@@ -349,11 +393,11 @@ def compared(effect, wanted, step, focal):
         need(focal in stopped, f"models.{step} stops the equation of the run")
 
 
-def models(core, m, wanted):
+def models(core, m, wanted, base):
     for i, step in enumerate(m.graph["steps"]):
         at = m.reach(step["parent"], f"step-{i}")
         _, p = m.preview(at, step["op"])
-        compared(branch(p["after"], step["op"]), wanted, step["id"], m.graph["focal"])
+        compared(branch(p["after"], step["op"]), wanted, step["id"], m.graph["focal"], base)
 
 
 def independent(core, m, wanted):
@@ -507,7 +551,7 @@ def play(cli, tmp):
         direction(core, story, wanted["story"])
         searches(core, story, wanted["story"])
         m = Models(core, graph, *dictionary(core, graph, run))
-        models(core, m, wanted["models"])
+        models(core, m, wanted["models"], based(run, m.measures))
         independent(core, m, wanted["independent"])
         drafts(core, m, story, wanted["story"])
         for spec, step in graph["mapping"].items():

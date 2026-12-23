@@ -3,7 +3,6 @@ package serve
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -250,7 +249,13 @@ func (l ledger) Register(ctx context.Context, t library.Task) (string, string, e
 		return "", "", errors.Join(refs.ErrConflict, e)
 	}
 	if j.Waiting == "budget_confirm" {
-		if _, ok, e := budget.Confirmed(l.s, j.ID); e != nil || !ok {
+		if j, e = l.s.QuoteSearch(j.ID, func() (int64, error) { return l.price(t.Library) }); e != nil {
+			return "", "", e
+		}
+	}
+	if j.Waiting == "budget_confirm" {
+		price, _ := j.Asked()
+		if agreed, ok, e := budget.Confirmed(l.s, j.ID); e != nil || !ok || agreed != price {
 			return "", "", errors.Join(jobs.ErrBudget, e)
 		}
 		if j, e = l.s.ResumeSearch(j.ID); e != nil {
@@ -261,6 +266,19 @@ func (l ledger) Register(ctx context.Context, t library.Task) (string, string, e
 		return "", "", e
 	}
 	return j.ID, state(j), nil
+}
+
+// price is what the database asks for one request now.
+func (l ledger) price(database string) (int64, error) {
+	a := l.adapters[database]
+	if a == nil {
+		return 0, &library.Refused{Reasons: []string{"out_of_scope"}}
+	}
+	n := a.Describe().Price
+	if n < 0 {
+		return 0, jobs.ErrUnverified
+	}
+	return n, nil
 }
 
 func (l ledger) Open(t library.Task) ([]string, error) {
@@ -358,15 +376,18 @@ func (l ledger) left(j *jobs.Job) (outgoing, error) {
 	return o, nil
 }
 
-// Hold says how the job stands once nobody else can work on it.
+// Hold says how the job stands once nobody else can work on it, or how it stands
+// now while somebody does.
 func (l ledger) Hold(job string) (func(), string, error) {
 	release, e := l.s.HoldSearch(job)
-	if e != nil || release == nil {
+	if e != nil {
 		return nil, "", e
 	}
 	j, e := l.s.Get(job)
 	if e != nil {
-		release()
+		if release != nil {
+			release()
+		}
 		return nil, "", e
 	}
 	return release, state(j), nil
@@ -424,20 +445,31 @@ func (l ledger) NotRun(job string, e library.LookupNotFound) (string, error) {
 }
 
 // ResolveJob closes a job with what the researcher found out. The stored results
-// of a search come first: they say what it cost. The commands use it too.
+// of a search come first: they say what it cost. Nobody else gets the search
+// between the look at them and the end. The commands use it too.
 func ResolveJob(root *os.Root, s *jobs.Store, id string, r jobs.Resolution) error {
 	j, e := s.Get(id)
-	if e == nil && j.Kind == jobs.LibrarySearch {
-		x, e := j.Search()
-		if e != nil {
-			return e
-		}
-		search := library.Search{Store: &library.Store{Journal: &refs.Journal{Root: root}}, Ledger: ledger{s: s}}
-		if _, e = search.Settle(refs.Study(x.Study), id); e != nil {
-			return e
-		}
+	if e != nil || j.Kind != jobs.LibrarySearch {
+		return s.Resolve(id, r) // a registration that conflicted has no job
 	}
-	return s.Resolve(id, r) // a registration that conflicted has no job
+	x, e := j.Search()
+	if e != nil {
+		return e
+	}
+	l := ledger{s: s}
+	release, state, e := l.Hold(id)
+	if e != nil {
+		return e
+	}
+	if release == nil {
+		return jobs.ErrConflict
+	}
+	defer release()
+	search := library.Search{Store: &library.Store{Journal: &refs.Journal{Root: root}}, Ledger: l}
+	if _, e = search.SettleHeld(refs.Study(x.Study), id, state); e != nil {
+		return e
+	}
+	return s.ResolveHeld(id, r)
 }
 
 // open is a search whose outcome or cost is not known yet. If the record of what
@@ -503,7 +535,7 @@ type script struct {
 
 // scripted opens the databases that a workspace plays from a script. A real one
 // needs the access of the researcher and is not installed yet.
-func scripted(root *os.Root, s *jobs.Store) (map[string]library.Searcher, []*os.Root, error) {
+func scripted(root *os.Root) (map[string]library.Searcher, []*os.Root, error) {
 	out := map[string]library.Searcher{}
 	names, e := entriesOf(root, "library-scripts")
 	if e != nil {
@@ -532,27 +564,13 @@ func scripted(root *os.Root, s *jobs.Store) (map[string]library.Searcher, []*os.
 				return nil, open, e
 			}
 			open = append(open, a.Taken)
-			if e = nameRecord(s, "library-scripts/"+id+"/"+library.RecordsFile); e != nil {
+			if e = library.BeginArrivals(a.Taken); e != nil {
 				return nil, open, e
 			}
 		}
 		out[id] = a
 	}
 	return out, open, nil
-}
-
-// nameRecord gives a new record of accepted requests a name of its own.
-func nameRecord(s *jobs.Store, file string) error {
-	if _, e := s.Root.Stat(file); !errors.Is(e, os.ErrNotExist) {
-		return e
-	}
-	return s.Locked(func() error {
-		e := s.CreateLocked(file, rand.Text())
-		if errors.Is(e, os.ErrExist) {
-			return nil // by another process
-		}
-		return e
-	})
 }
 
 func entriesOf(root *os.Root, dir string) ([]string, error) {

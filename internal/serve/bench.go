@@ -49,7 +49,7 @@ func OpenBench(d *branch.Dispatcher, runs, workspace string) (*Bench, error) {
 	}
 	archive.Close()
 	b := &Bench{d: d, root: work, runs: archive.Name(), Shown: OpenShownLog(archive.Name(), work.Name()), catalogs: map[string]catalog{}}
-	if b.adapters, b.taken, err = scripted(work, d.Jobs()); err != nil {
+	if b.adapters, b.taken, err = scripted(work); err != nil {
 		b.Close()
 		return nil, err
 	}

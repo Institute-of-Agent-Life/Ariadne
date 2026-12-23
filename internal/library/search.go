@@ -17,7 +17,10 @@ import (
 )
 
 // Describe is what an adapter says about its database. Lookup tells whether
-// the provider can be asked later what became of a request.
+// the provider can be asked later what became of a request. An adapter may only
+// say so if the database keeps apart that a request never arrived, and that its
+// record of what arrived is missing, incomplete or not to be read now. One that
+// answers both with "not found" has no Lookup.
 type Describe struct {
 	ID          string   `json:"id"`
 	Disciplines []string `json:"disciplines"`
@@ -68,9 +71,11 @@ const (
 type Searcher interface {
 	Describe() Describe
 	Search(ctx context.Context, clientToken string, q Query) (Results, error)
-	// Lookup tells what became of a request. NotAccepted closes it as never sent,
-	// so a provider only says so while it is not working on that request. It says
-	// Processing, or waits, from the moment it took one until the reply is there.
+	// Lookup tells what became of a request. NotAccepted closes it as never sent and
+	// gives the money back, so only a whole record that does not have the request
+	// says so. A request that arrived and whose reply is not there, and a record that
+	// has a gap, are an error. A provider says Processing, or waits, from the moment
+	// it took a request until the reply is there.
 	Lookup(ctx context.Context, clientToken string) (state string, r Results, err error)
 }
 
@@ -143,7 +148,8 @@ type Ledger interface {
 	// the request goes to.
 	Send(ctx context.Context, job string) (release func(), err error)
 	// Hold takes a job that was sent, and says how it stands once it is held. The
-	// release is nil while somebody else has it: that request is still on its way.
+	// release is nil while somebody else has it, and then the state is the one of
+	// this moment: the request may be on its way, or somebody asks what became of it.
 	Hold(job string) (release func(), state string, err error)
 	// Finish returns Finished, or Unsettled if the receipt does not tell the cost.
 	Finish(job string, r Receipt) (state string, err error)
@@ -407,18 +413,28 @@ func (s *Search) Settle(study refs.Study, job string) (Outcome, error) {
 // take does so, and holds the search if it is still open after that.
 func (s *Search) take(study refs.Study, job string) (Outcome, func(), error) {
 	release, state, err := s.Ledger.Hold(job)
-	if err != nil || release == nil {
-		return Outcome{Job: job, State: Sent}, nil, err
+	if err != nil {
+		return Outcome{Job: job, State: state}, nil, err
 	}
-	out, err := s.stored(study, Outcome{Job: job, State: state})
-	if err == nil && one(state, Sent, Unverified, Unsettled) {
-		if out.Record == nil {
-			return out, release, nil
-		}
-		out, err = s.settle(out)
+	if release == nil {
+		out, err := s.stored(study, Outcome{Job: job, State: state})
+		return out, nil, err
+	}
+	out, err := s.SettleHeld(study, job, state)
+	if err == nil && out.Record == nil && one(out.State, Sent, Unverified, Unsettled) {
+		return out, release, nil
 	}
 	release()
 	return out, nil, err
+}
+
+// SettleHeld is Settle for a caller that holds the search, and goes on holding it.
+func (s *Search) SettleHeld(study refs.Study, job, state string) (Outcome, error) {
+	out, err := s.stored(study, Outcome{Job: job, State: state})
+	if err == nil && out.Record != nil && one(state, Sent, Unverified, Unsettled) {
+		return s.settle(out)
+	}
+	return out, err
 }
 
 // Reconcile finds out what became of a request that was sent, and never sends
@@ -504,8 +520,8 @@ type Scripted struct {
 	Answers map[string]Results // by the words of the query, one without hits too
 	Lose    map[string]bool    // queries whose answer is lost on the way back
 	// Taken is a folder of its own that remembers which requests arrived and what
-	// the reply was, as a provider does. Without it nobody can say that one never
-	// did. RecordsFile in it has a name that no other folder ever had.
+	// the reply was, as a provider does. Without it, or without the whole of it,
+	// nobody can say that one never did. BeginArrivals prepares it.
 	Taken *os.Root
 
 	mu       sync.Mutex // held from taking a request until its reply is stored
@@ -514,18 +530,16 @@ type Scripted struct {
 }
 
 var (
-	errUnscripted = errors.New("剧本没有登记这个检索式的回复")
-	errForgotten  = errors.New("没有保存已接纳的请求，无法判断")
+	errUnscripted  = errors.New("剧本没有登记这个检索式的回复")
+	errForgotten   = errors.New("没有完整保存已收到的请求，无法判断")
+	errTakenBefore = errors.New("这个请求编号已经收到过一次")
 )
-
-const RecordsFile = "records.json"
 
 func (s *Scripted) Describe() Describe {
 	about := s.About
 	about.Records = ""
 	if about.Lookup && s.Taken != nil {
-		// What cannot be read has no name, and then the folder is no evidence.
-		_ = fs.Read(s.Taken, RecordsFile, &about.Records)
+		about.Records = arrivalsName(s.Taken)
 	}
 	return about
 }
@@ -539,7 +553,15 @@ func (s *Scripted) Search(_ context.Context, clientToken string, q Query) (Resul
 		return Results{}, errUnscripted
 	}
 	if s.Taken != nil {
-		if err := fs.Publish(s.Taken, takenName(clientToken), answer, s.stage); err != nil {
+		release, err := lockArrivals(s.Taken)
+		if err != nil {
+			return Results{}, err
+		}
+		defer release()
+		if err = arrive(s.Taken, clientToken); err != nil {
+			return Results{}, err
+		}
+		if err = fs.Publish(s.Taken, takenName(clientToken), answer, s.stage); err != nil {
 			return Results{}, err
 		}
 	}
@@ -558,13 +580,25 @@ func (s *Scripted) Lookup(_ context.Context, clientToken string) (string, Result
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var answer Results
-	if err := fs.Read(s.Taken, takenName(clientToken), &answer); errors.Is(err, os.ErrNotExist) {
-		return NotAccepted, Results{}, nil
-	} else if err != nil {
-		return "", Results{}, err
+	release, err := lockArrivals(s.Taken)
+	if err != nil {
+		return "", Results{}, errors.Join(errForgotten, err)
 	}
-	return Found, answer, nil
+	defer release()
+	_, tokens, err := readArrivals(s.Taken)
+	if err != nil {
+		return "", Results{}, errors.Join(errForgotten, err)
+	}
+	var answer Results
+	err = fs.Read(s.Taken, takenName(clientToken), &answer)
+	arrived := slices.Contains(tokens, clientToken)
+	switch {
+	case arrived && err == nil:
+		return Found, answer, nil
+	case !arrived && errors.Is(err, os.ErrNotExist):
+		return NotAccepted, Results{}, nil
+	}
+	return "", Results{}, errors.Join(errForgotten, err)
 }
 
 func takenName(clientToken string) string { return fs.Hash([]byte(clientToken)) + ".json" }

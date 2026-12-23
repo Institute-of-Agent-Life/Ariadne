@@ -157,6 +157,26 @@ func (s *Store) PrepareSearch(ctx context.Context, b Binding, t Task) (j *Job, e
 	return j, e
 }
 
+// QuoteSearch asks for the price again while a search waits for the researcher. It
+// stays the same search, and whoever agrees now agrees to that price.
+func (s *Store) QuoteSearch(id string, price func() (int64, error)) (j *Job, e error) {
+	return j, s.changeSearch(id, func(now *Job) error {
+		j = now
+		if j.Exec != "registered" || j.Waiting != "budget_confirm" {
+			return nil // somebody went on with it
+		}
+		n, e := price()
+		if e != nil {
+			return e
+		}
+		if old, _ := j.Asked(); n == old {
+			return nil
+		}
+		j.Price = &n
+		return s.save(j, "waiting")
+	})
+}
+
 // ResumeSearch goes on with a search whose cost the researcher confirmed.
 func (s *Store) ResumeSearch(id string) (*Job, error) {
 	return s.ContinueExternal(id, func(*Job) error { return nil })
@@ -255,13 +275,14 @@ func (s *Store) sendable(ctx context.Context, j *Job, ready func(*Job) error) er
 	if e = s.openSearch(j.ID, x); e != nil {
 		return e
 	}
-	if e = ready(j); e != nil {
-		return e
+	if e = ready(j); e == nil {
+		e = s.review(j)
 	}
-	if e = s.review(j); e != nil {
-		return e
+	// Whoever gave up is not asked about anything that was found meanwhile.
+	if gone := wanted(); gone != nil {
+		return gone
 	}
-	return wanted()
+	return e
 }
 
 // askAgain lets the researcher confirm the cost of work that was about to start.
@@ -313,7 +334,7 @@ func (s *Store) FinishSearch(id, results, provider string, amount *int64) error 
 // id and the usage that the provider has for it, or the word that it may run and
 // be paid for twice. Whoever asks the database holds the search too, so only one
 // of the two decides.
-func (s *Store) closing(j *Job, r Resolution) (release func(), e error) {
+func (s *Store) closing(j *Job, r Resolution, held bool) (release func(), e error) {
 	paid := r.ProviderID != "" || r.Usage != nil
 	switch {
 	case !slices.Contains([]string{"started", "unverified", "exited"}, j.Exec):
@@ -323,9 +344,11 @@ func (s *Store) closing(j *Job, r Resolution) (release func(), e error) {
 	case r.NotFound || r.ExitEvidence != "" || r.Artifact != "":
 		return nil, ErrUnverified
 	}
-	release, e = s.HoldSearch(j.ID)
-	if e == nil && release == nil {
-		e = ErrConflict
+	release = func() {}
+	if !held {
+		if release, e = s.HoldSearch(j.ID); e == nil && release == nil {
+			e = ErrConflict
+		}
 	}
 	if e == nil && j.Exec == "started" {
 		// Whoever sent it is gone.

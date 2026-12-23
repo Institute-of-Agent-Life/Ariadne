@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
@@ -358,6 +361,114 @@ func TestSuggestionCommands(t *testing.T) {
 	x.do("suggestion reject", "-id", ids[1], "-in", x.file(object{"suggestion_sha256": sha, "reason": "重复"}))
 	if got := x.do("library claims"); len(got["claims"].([]any)) != 1 {
 		t.Fatal(got)
+	}
+}
+
+// A command prints no result that nobody wrote down. What it did is done, and the
+// same command says so once the log can be written again.
+func TestCommandsQuoteResult(t *testing.T) {
+	x := newTerminal(t)
+	line, code, e := baseline.Run("../../examples/p10-literature/full.manifest.json", x.runs)
+	if e != nil || code != 0 {
+		t.Fatal(line, e)
+	}
+	c, e := lineage.Open(filepath.Join(x.runs, strings.Fields(line)[1])).Coefficient()
+	x.check(e)
+	n, e := strconv.ParseFloat(c.Estimate, 64)
+	x.check(e)
+	said := strconv.FormatFloat(n, 'f', 4, 64)
+	article := filepath.Join(t.TempDir(), "a.txt")
+	x.check(os.WriteFile(article, []byte("回覆越慢，拥有感越低。"), 0600))
+	source := x.do("library import", "-file", article, "-in", x.file(object{"id": "a", "title": "合成文章", "edition": "published"}))["ref"]
+	passage := x.do("library passages", "-in", x.file(object{"id": "p", "source": source, "loc": object{"page": 1, "paragraph": 1}, "quote": "回覆越慢", "span": []int{0, 4}}))["ref"]
+	content, e := json.Marshal(object{"passages": []object{}, "claims": []object{{"text": "系数约为 " + said, "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+		"passages": []object{{"passage": passage, "role": "support"}}, "statistics": []object{}}}})
+	x.check(e)
+	var id string
+	_, e = onBench(x.runs, x.work, io.Discard, func(b *serve.Bench) (any, error) {
+		o, e := b.Suggestions.Submit(synthetic, refs.Assistant("job-1", "main"), suggest.Submission{RequestID: "s-1", Tool: "extract_claims", Kind: "claim", Content: content})
+		id = o.Ref.ID
+		return nil, e
+	})
+	x.check(e)
+	choice := object{"selection": object{"claims": []int{0}}}
+	shown := x.do("suggestion preview", "-id", id, "-in", x.file(choice))
+	adopt := with(choice, object{"request_id": "adopt", "suggestion_sha256": shown["suggestion"].(object)["sha256"], "preview_sha256": shown["preview_sha256"], "reason": "看过原文"})
+
+	kept := filepath.Join(x.work, "sessions", synthetic.ID)
+	x.check(os.RemoveAll(kept))
+	x.check(os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
+	quiet := func(words string, more ...string) {
+		t.Helper()
+		code, out, log := x.run(words, more...)
+		if code == 0 || out != "" || strings.Contains(log, said) || !strings.Contains(log, "活动日志写不进") {
+			t.Errorf("%s: exit %d %s %s", words, code, out, log)
+		}
+	}
+	quiet("suggestion preview", "-id", id, "-in", x.file(choice))
+	for range 2 {
+		quiet("suggestion adopt", "-id", id, "-in", x.file(adopt))
+	}
+	quiet("suggestion list")
+	quiet("library claims")
+	x.check(os.RemoveAll(kept))
+	x.do("suggestion adopt", "-id", id, "-in", x.file(adopt))
+	claims := x.do("library claims")["claims"].([]any)
+	if len(claims) != 1 || claims[0].(object)["ref"].(object)["version"] != 1.0 {
+		t.Fatal(claims)
+	}
+	seen, e := (&session.Store{Workspace: x.work, Study: synthetic.ID}).Events()
+	x.check(e)
+	if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
+		t.Fatal("nobody wrote down that it was shown")
+	}
+}
+
+// The older commands print what somebody wrote about a study as well.
+func TestOlderCommandsQuoteResult(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	c, e := lineage.Open(filepath.Join(f.runs, f.base)).Coefficient()
+	require(t, e)
+	n, e := strconv.ParseFloat(c.Estimate, 64)
+	require(t, e)
+	said := strconv.FormatFloat(n, 'f', 4, 64)
+	f.qualify(t)
+	plain, asks := f.create(t, f.input("plain", "看看这些评论")), f.create(t, f.input("asks", "为什么系数是 "+said))
+	p := f.write(t, "p.json", branch.Input{Base: branch.Base{Run: f.base}, RequestID: "quoting", Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}}, Label: "batch", Purpose: "test", Reason: "系数约为 " + said, CreatedBy: "tester"})
+	propose := []string{"branch", "propose", "-in", p}
+	show, list := []string{"task", "show", "-task", asks}, []string{"task", "list"}
+
+	kept := filepath.Join(f.work, "sessions", "t01")
+	require(t, os.RemoveAll(kept))
+	require(t, os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
+	run := func(args []string) (string, string, error) {
+		var out, log bytes.Buffer
+		c := f.command(args...)
+		c.Stdout, c.Stderr = &out, &log
+		e := c.Run()
+		return out.String(), log.String(), e
+	}
+	if out, log, e := run([]string{"task", "show", "-task", plain}); e != nil || !strings.Contains(out, plain) {
+		t.Fatal("a task that quotes nothing: ", out, log, e)
+	}
+	// What was asked for is kept, and the same request gives it later.
+	for _, args := range [][]string{propose, propose, show, list} {
+		if out, log, e := run(args); e == nil || out != "" || strings.Contains(log, said) || !strings.Contains(log, "活动日志写不进") {
+			t.Errorf("%s: %v %s %s", args[:2], e, out, log)
+		}
+	}
+	require(t, os.RemoveAll(kept))
+	for _, args := range [][]string{propose, show, list} {
+		require(t, os.RemoveAll(kept))
+		if out, log, e := run(args); e != nil || !strings.Contains(out, said) {
+			t.Fatal(args[:2], out, log, e)
+		}
+		seen, e := (&session.Store{Workspace: f.work, Study: "t01"}).Events()
+		require(t, e)
+		if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
+			t.Fatal("nobody wrote down what this showed: ", args[:2])
+		}
 	}
 }
 

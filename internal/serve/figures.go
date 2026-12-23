@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 // figures are what a run estimated, as its archive writes them.
@@ -27,6 +29,8 @@ var (
 	nameEnd   = regexp.MustCompile(`[0-9A-Za-z_/:.]$|[0-9A-Za-z_]-$`)
 	nameStart = regexp.MustCompile(`^[0-9A-Za-z_/:-]`)
 )
+
+var hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var superscripts = strings.NewReplacer("⁰", "0", "¹", "1", "²", "2", "³", "3", "⁴", "4", "⁵", "5", "⁶", "6", "⁷", "7", "⁸", "8", "⁹", "9", "⁻", "-", "⁺", "+", "−", "-")
 
@@ -96,7 +100,7 @@ func estimates(raw []byte, delivery bool) (reports []figures, words []string, e 
 	walk = func(v any) error {
 		switch v := v.(type) {
 		case string:
-			if _, e := time.Parse(time.RFC3339Nano, v); e != nil { // a time has digits too
+			if _, e := time.Parse(time.RFC3339Nano, v); e != nil && !hexDigest.MatchString(v) { // both have digits too
 				words = append(words, v)
 			}
 		case json.Number:
@@ -142,14 +146,32 @@ func (l *ShownLog) noteDelivery(study string, content []byte) error {
 	return l.noteText("task", study, content, true)
 }
 
-// NoteReply does so for an answer that has what an assistant said. A number that
-// belongs to no run that is here is only its word.
+// NoteReply does so for an answer that has what somebody wrote. A number that
+// belongs to no run that is here is only their word. If nobody can tell which study
+// the answer is about, it may quote a run of any.
 func (l *ShownLog) NoteReply(surface, study string, answer any) error {
 	raw, e := json.Marshal(answer)
 	if e != nil {
 		return e
 	}
 	return l.noteText(surface, study, raw, false)
+}
+
+// Said lets an answer out, or a refusal with what there is now, once the results in
+// it are written down. If that fails, nobody gets either. What was done is done, and
+// the same request says so again later.
+func (l *ShownLog) Said(surface, study string, v any, e error) (any, error) {
+	told := v
+	if e != nil {
+		_, more := detail(e)
+		var draft *jobs.DraftConflict
+		errors.As(e, &draft)
+		told = []any{e.Error(), more, draft}
+	}
+	if bad := l.NoteReply(surface, study, told); bad != nil {
+		return nil, bad
+	}
+	return v, e
 }
 
 func (l *ShownLog) noteText(surface, study string, content []byte, delivery bool) error {
