@@ -25,7 +25,7 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
   const [mark, text] = jobMark(job)
   const { busy, error, run } = useAction(after)
   const [reason, setReason] = useState('')
-  const [dissent, setDissent] = useState(false)
+  const [read, setRead] = useState('')
   const [amount, setAmount] = useState('')
   const cost = whole(amount)
   const [asked, setPeer] = useState('')
@@ -36,6 +36,9 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
   // stored before the price was known is the one that counts.
   const review = !!job.risk?.review_of
   const why = job.risk?.approval || reason.trim()
+  // The tick is for the opinion that was on screen when it was set.
+  const opinion = JSON.stringify(job.verdict)
+  const dissent = read === opinion
   const doubted = !!job.verdict && job.verdict.conclusion !== 'agree'
   return <article data-testid={'job-' + job.job_id}>
     <p><b title={job.tool ?? job.kind}>{plain(job.tool ?? job.kind)}</b> <Chip id={'job-state-' + job.job_id} mark={mark}>{text}</Chip></p>
@@ -71,7 +74,7 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
             onClick={() => run(() => write(at + '/review', { channel: peer }))}>请求独立复核</button>
         </>}
         {doubted && <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
-          onChange={e => setDissent(e.target.checked)} />我已看过复核中的不同意见</label>}
+          onChange={e => setRead(e.target.checked ? opinion : '')} />我已看过复核中的不同意见</label>}
       </>}
       {job.risk?.approval ? <p data-testid={'job-approval-' + job.job_id}>已保存的批准理由 · {job.risk.approval}</p>
         : <Field id={'job-reason-' + job.job_id} label="继续的理由" area value={reason} set={setReason} />}

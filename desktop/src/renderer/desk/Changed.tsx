@@ -43,6 +43,7 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
   const allow = () => run(async () => {
     const [now, need] = await Promise.all([api<Policy>('policy/' + task.task.study),
       api<{ executor_fingerprint: string; object: Grant['object'] }>('code-grants/' + made)])
+    if (need.object.code_change_sha256 !== change!.sha256) throw Error('这个方案里的代码和刚才看过的不同，没有允许。请重新查看改动')
     const expires_at = new Date(Date.now() + day).toISOString()
     await decide('policy/' + task.task.study, { base_version: now.version, policy: { ...now, study: task.task.study,
       grants: [...now.grants ?? [], ...['preview', 'run_derived'].map(action =>
@@ -66,6 +67,7 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
         onClick={ask}>据此提出方案</button>
     </> : <>
       <p data-testid="code-proposal">方案 · {made}</p>
+      <small>写进研究 {task.task.study} 的策略。</small>
       <button data-testid="code-allow" disabled={busy || allowed} onClick={allow}>
         {allowed ? '已允许试跑' : '允许本机试跑这份改动，24 小时内有效'}</button>
       <button className="primary" data-testid="code-lead" onClick={() => lead(base, made)}>去预览并授权</button>
