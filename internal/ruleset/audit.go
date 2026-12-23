@@ -12,7 +12,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
-	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Policy says how many of the items that a ruleset labels somebody looks at, and
@@ -244,14 +243,14 @@ type audit struct {
 }
 
 func (r *Reader) audit(id string) (*audit, error) {
-	lines, err := r.Lines("audit", id)
+	lines, err := r.whole(r.Study, "audit", id)
 	if err != nil {
 		return nil, err
 	}
 	out := &audit{id: id, looked: map[string]auditLine{}}
-	for i, line := range lines {
-		var x auditLine
-		if fs.Decode(line, &x) != nil || (i == 0) != (x.Drawn != nil) {
+	for i, b := range lines {
+		x, err := line[auditLine](b)
+		if err != nil || (i == 0) != (x.Drawn != nil) {
 			return nil, refs.ErrDamaged
 		}
 		switch {
@@ -280,14 +279,16 @@ func (r *Reader) audits(ruleset refs.Ref) ([]*audit, error) {
 			return err
 		}
 		a, err := r.audit(id)
-		if isMissing(err) || err == nil && a.Number == 0 {
-			return nil
+		if err == nil && a.Number > 0 {
+			out = append(out, a)
 		}
-		out = append(out, a)
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out, func(a, b *audit) int { return a.Number - b.Number })
-	return out, err
+	return out, nil
 }
 
 func (a *audit) outcome(item string) string {
@@ -347,7 +348,7 @@ func standard(p *Policy, policy refs.Ref, list []*audit) (rate string, high int)
 }
 
 // rule decides about the rate once all random items of an audit were looked at.
-// list has all audits of the ruleset in their order, this one among them.
+// list has all audits of the ruleset, this one among them.
 func (a *audit) rule(p *Policy, moved Drift, list []*audit) Ruling {
 	out := a.count(p)
 	rate, high := standard(p, a.Policy, list)
@@ -395,20 +396,15 @@ func (a *audit) rule(p *Policy, moved Drift, list []*audit) Ruling {
 	return out
 }
 
-// clean merges the last clean batches up to this one. An audit that waits or was
-// not clean ends the sequence, and so does a change of the rate or the policy. One
-// without any evidence is passed over. A batch that is finished after a later one
-// lowers nothing: what came later is known already.
+// clean merges the last clean batches up to this one, in the order in which they
+// were ruled about, whichever was drawn first. A change of the rate ends the
+// sequence, and so does a batch that was not clean. One without any evidence is
+// passed over, and one that waits has no ruling yet.
 func (a *audit) clean(p *Policy, list []*audit, out *Ruling) (errors, n int, enough bool) {
-	at := slices.Index(list, a)
-	for _, later := range list[at+1:] {
-		if later.ruling != nil {
-			return 0, 0, false
-		}
-	}
-	for i := at; i >= 0 && len(out.Batches) < p.CleanBatches; i-- {
-		x := list[i]
-		if x.Policy != a.Policy || x != a && (x.ruling == nil || x.ruling.State == Unclean || x.ruling.Rule != Hold) {
+	ruled := slices.DeleteFunc(slices.Clone(list), func(x *audit) bool { return x.ruling == nil || x.Policy != a.Policy })
+	slices.SortFunc(ruled, func(x, y *audit) int { return x.ruling.Number - y.ruling.Number })
+	for _, x := range slices.Backward(append(ruled, a)) {
+		if len(out.Batches) == p.CleanBatches || x != a && (x.ruling.State == Unclean || x.ruling.Rule != Hold) {
 			break
 		}
 		if c := x.count(p); c.State == Complete {
@@ -482,9 +478,9 @@ func (s *Store) Draw(study refs.Study, by refs.Actor, q DrawRequest) error {
 		if err != nil {
 			return err
 		}
-		if a, err := r.audit(ref.ID); err != nil && !isMissing(err) {
+		if a, err := r.audit(ref.ID); err != nil {
 			return err
-		} else if err == nil && a.Number > 0 {
+		} else if a.Number > 0 {
 			return refuse("already_drawn")
 		}
 		policy, p, err := r.policy(q.Ruleset)
@@ -509,9 +505,6 @@ func (s *Store) Draw(study refs.Study, by refs.Actor, q DrawRequest) error {
 		if _, err = tx.Append("audit", ref.ID, func(seq int) any { return auditLine{Seq: seq, Drawn: &x, By: tx.By(), At: tx.At()} }); err != nil {
 			return err
 		}
-		if len(hits) > 0 {
-			return nil
-		}
 		a := &audit{id: ref.ID, Drawn: x, looked: map[string]auditLine{}}
 		return r.conclude(tx, a, p, b, append(list, a))
 	})
@@ -534,10 +527,11 @@ func (r *Reader) policy(ruleset refs.Ref) (refs.Ref, *Policy, error) {
 	return o.Ref, &x.Policy, err
 }
 
-// conclude writes the ruling about an audit as soon as nothing is missing for it.
+// conclude ends a change of an audit, with the ruling as soon as nothing is missing
+// for it.
 func (r *Reader) conclude(tx *refs.Tx, a *audit, p *Policy, b *Run, list []*audit) error {
 	if a.ruling != nil || a.count(p).State == Pending {
-		return nil
+		return r.seal(tx, "audit", a.id)
 	}
 	own, err := r.force(r.Study, b.Ruleset)
 	if err != nil {
@@ -548,8 +542,10 @@ func (r *Reader) conclude(tx *refs.Tx, a *audit, p *Policy, b *Run, list []*audi
 		return refs.ErrDamaged
 	}
 	out := a.rule(p, drift(own.approvals[i].Approval.Baseline, b.Shares), list)
-	_, err = tx.Append("audit", a.id, func(seq int) any { return auditLine{Seq: seq, Ruling: &out, By: tx.By(), At: tx.At()} })
-	return err
+	if _, err = tx.Append("audit", a.id, func(seq int) any { return auditLine{Seq: seq, Ruling: &out, By: tx.By(), At: tx.At()} }); err != nil {
+		return err
+	}
+	return r.seal(tx, "audit", a.id)
 }
 
 // risky picks the items that are most likely wrong: what an assistant named and the
@@ -571,11 +567,7 @@ func (r *Reader) risky(b *Run, most int) ([]Picked, error) {
 	for _, x := range unsure {
 		core(x[0], "low_confidence:"+x[1])
 	}
-	rare, err := r.rare(b)
-	if err != nil {
-		return nil, err
-	}
-	for _, x := range rare {
+	for _, x := range rare(b) {
 		core(x[0], "rare:"+x[1])
 	}
 	return pick(pool, most), nil
@@ -668,44 +660,25 @@ func (r *Reader) unsure(b *Run) ([][2]string, error) {
 }
 
 // rare lists the hits by how seldom their rarest label is in the run.
-func (r *Reader) rare(b *Run) ([][2]string, error) {
-	labels, n := map[string][]string{}, map[string]int{}
-	err := r.given(b, func(item string, l coding.Labels) {
-		labels[item] = l.IDs()
-		for _, id := range l.IDs() {
-			n[id]++
+func rare(b *Run) [][2]string {
+	n := map[string]int{}
+	for _, p := range b.Items {
+		if p.Destination == Applied {
+			for _, id := range p.Labels.IDs() {
+				n[id]++
+			}
 		}
-	})
+	}
 	out := [][2]string{}
-	for item, list := range labels {
-		out = append(out, [2]string{item, slices.MinFunc(list, func(a, b string) int { return cmp.Or(n[a]-n[b], strings.Compare(a, b)) })})
+	for _, p := range b.Items {
+		if p.Destination == Applied {
+			out = append(out, [2]string{p.Item, slices.MinFunc(p.Labels.IDs(), func(a, b string) int { return cmp.Or(n[a]-n[b], strings.Compare(a, b)) })})
+		}
 	}
 	slices.SortFunc(out, func(a, b [2]string) int {
 		return cmp.Or(n[a[1]]-n[b[1]], strings.Compare(a[1], b[1]), strings.Compare(a[0], b[0]))
 	})
-	return out, err
-}
-
-// given calls each with the labels that a run gave an item, whatever became of them
-// since.
-func (r *Reader) given(b *Run, each func(item string, l coding.Labels)) error {
-	l, err := r.Log(b.Dataset)
-	if err != nil {
-		return err
-	}
-	for _, e := range l.Events {
-		if e.Type != coding.AppliedEvent {
-			continue
-		}
-		var x coding.Applied
-		if err = json.Unmarshal(e.Body, &x); err != nil {
-			return refs.ErrDamaged
-		}
-		if x.Ruleset == b.Ruleset {
-			each(e.Item, x.Claims)
-		}
-	}
-	return nil
+	return out
 }
 
 type LookRequest struct {
@@ -821,23 +794,19 @@ func (s *Store) Audit(study refs.Study, by refs.Actor, ruleset, dataset refs.Ref
 			risky = append(risky, x.Item)
 		}
 		out = &Audit{Drawn: a.Drawn, State: a.count(&p.Policy).State, Tally: a.tally(a.Random), Risky: a.tally(risky), Items: []Sampled{}, Ruling: a.ruling}
-		labels := map[string]coding.Labels{}
-		if err = r.given(b, func(item string, l coding.Labels) { labels[item] = l }); err != nil {
-			return answer{}, err
-		}
 		items := slices.Clone(a.Random)
 		for _, item := range risky {
 			if !slices.Contains(items, item) {
 				items = append(items, item)
 			}
 		}
-		rules := map[string][]refs.Ref{}
+		places := map[string]Place{}
 		for _, x := range b.Items {
-			rules[x.Item] = x.Rules
+			places[x.Item] = x
 		}
 		for _, item := range items {
 			line := a.looked[item]
-			out.Items = append(out.Items, Sampled{item, labels[item], rules[item], line.Looked, line.Seq})
+			out.Items = append(out.Items, Sampled{item, places[item].Labels, places[item].Rules, line.Looked, line.Seq})
 		}
 		return answer{dataset, b.Definition, ruleset, items}, nil
 	})

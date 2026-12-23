@@ -49,8 +49,8 @@ type Consequence struct {
 const undecided = "规则已撤回，待决定"
 
 // Consequences lists the studies that use a version of a ruleset, with what it
-// labelled there. Each study is read by itself: they go on working, and the
-// withdrawal does not wait for them.
+// labelled there, which it notes in each of them as seen. Each study is read by
+// itself: they go on working, and the withdrawal does not wait for them.
 func (s *Store) Consequences(by refs.Actor, ruleset refs.Ref) ([]Consequence, error) {
 	if !by.IsResearcher() {
 		return nil, refs.ErrIdentity
@@ -65,7 +65,10 @@ func (s *Store) Consequences(by refs.Actor, ruleset refs.Ref) ([]Consequence, er
 			continue
 		}
 		var x *Consequence
-		err := s.Read(study, []refs.Study{ruleset.Study}, func(r *Reader) (err error) { x, err = r.consequence(ruleset); return err })
+		err := s.showing(study, by, []refs.Study{ruleset.Study}, func(r *Reader) (told []answer, err error) {
+			x, told, err = r.consequence(ruleset)
+			return told, err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -76,17 +79,17 @@ func (s *Store) Consequences(by refs.Actor, ruleset refs.Ref) ([]Consequence, er
 	return out, nil
 }
 
-func (r *Reader) consequence(ruleset refs.Ref) (*Consequence, error) {
+func (r *Reader) consequence(ruleset refs.Ref) (*Consequence, []answer, error) {
 	_, last, err := r.adoption(ruleset)
 	if isMissing(err) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_, _, err = r.approvals(ruleset)
 	if err != nil && !withdrawn(err) {
-		return nil, err
+		return nil, nil, err
 	}
 	out := &Consequence{Study: r.Study, Runs: []Batch{}}
 	switch {
@@ -95,8 +98,9 @@ func (r *Reader) consequence(ruleset refs.Ref) (*Consequence, error) {
 	case err != nil:
 		out.Note = undecided
 	}
-	if out.Labelled, err = r.labelled(ruleset); err != nil {
-		return nil, err
+	var told []answer
+	if out.Labelled, told, err = r.labelled(ruleset); err != nil {
+		return nil, nil, err
 	}
 	err = r.runs(func(_ refs.Ref, x *Run) error {
 		if x.Ruleset != ruleset {
@@ -107,10 +111,10 @@ func (r *Reader) consequence(ruleset refs.Ref) (*Consequence, error) {
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out.Affected, err = r.affected(ruleset)
-	return out, err
+	return out, told, err
 }
 
 func (r *Reader) adoption(ruleset refs.Ref) (refs.Ref, *Adoption, error) {
@@ -126,9 +130,10 @@ func (r *Reader) adoption(ruleset refs.Ref) (refs.Ref, *Adoption, error) {
 	return o.Ref, &x, err
 }
 
-// labelled finds what has its labels from a ruleset, in each dataset of the study.
-func (r *Reader) labelled(ruleset refs.Ref) ([]Returned, error) {
-	out := []Returned{}
+// labelled finds what has its labels from a ruleset, in each dataset of the study,
+// and what somebody knows who sees that.
+func (r *Reader) labelled(ruleset refs.Ref) ([]Returned, []answer, error) {
+	out, told := []Returned{}, []answer{}
 	err := r.runs(func(ref refs.Ref, x *Run) error {
 		if x.Ruleset != ruleset {
 			return nil
@@ -148,9 +153,10 @@ func (r *Reader) labelled(ruleset refs.Ref) ([]Returned, error) {
 			}
 		}
 		out = append(out, at)
+		told = append(told, answer{x.Dataset, x.Definition, ruleset, slices.Concat(at.Items, at.Locked)})
 		return nil
 	})
-	return out, err
+	return out, told, err
 }
 
 // runs reads all batches of the study.
@@ -201,10 +207,7 @@ func (s *Store) Withdraw(study refs.Study, by refs.Actor, q WithdrawRequest) err
 		if blank(q.Reason) {
 			return refuse("reason_missing")
 		}
-		_, err = tx.Append("rule_effect", refs.Sole, func(seq int) any {
-			return Effect{seq, Withdrawn, q.Ruleset, nil, q.Reason, tx.By(), tx.At()}
-		})
-		return err
+		return r.effect(tx, q.Ruleset, Withdrawn, nil, q.Reason)
 	})
 	return err
 }
@@ -243,7 +246,11 @@ func (s *Store) Choose(study refs.Study, by refs.Actor, q ChooseRequest) (refs.O
 		}
 		x := Adoption{"ariadne.rule-adoption/v1", q.Ruleset, q.Decision, q.Reason, []Returned{}, tx.By(), tx.At()}
 		if q.Decision == AcceptCorrection {
-			if x.Returned, err = r.labelled(q.Ruleset); err != nil {
+			var told []answer
+			if x.Returned, told, err = r.labelled(q.Ruleset); err != nil {
+				return err
+			}
+			if _, err = r.note(tx, told); err != nil {
 				return err
 			}
 			err = r.runs(func(_ refs.Ref, b *Run) error {
@@ -300,11 +307,12 @@ type CorrectionRequest struct {
 	Next   RuleRequest `json:"next"` // the version after the last one
 }
 
-// Reached finds what a version of a rule has labelled and what was made from that.
-func (r *Reader) Reached(rule refs.Ref) (Touched, error) {
-	out := Touched{Items: []Returned{}}
+// touched finds what a version of a rule has labelled and what was made from that,
+// and what somebody knows who sees it.
+func (r *Reader) touched(rule refs.Ref) (Touched, []answer, error) {
+	out, told := Touched{Items: []Returned{}}, []answer{}
 	if _, err := load[Rule](r, "rule", rule); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	sets, from := []refs.Ref{}, []refs.Ref{rule}
 	err := r.runs(func(_ refs.Ref, x *Run) error {
@@ -331,16 +339,18 @@ func (r *Reader) Reached(rule refs.Ref) (Touched, error) {
 			}
 		}
 		out.Items = append(out.Items, at)
+		told = append(told, answer{x.Dataset, x.Definition, x.Ruleset, at.Items})
 		return nil
 	})
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	out.Affected, err = r.affected(from...)
-	return out, err
+	return out, told, err
 }
 
-// Correct makes the next version of a rule from the one that was used wrongly.
+// Correct makes the next version of a rule from the one that was used wrongly. The
+// new version is made from the items that show the mistake as well.
 func (s *Store) Correct(study refs.Study, by refs.Actor, q CorrectionRequest) (refs.Object, error) {
 	res, err := s.write(study, by, q.Next.RequestID, "rule_correct", q, nil, func(r *Reader, tx *refs.Tx) error {
 		if q.Rule.Study != study {
@@ -352,21 +362,15 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, q CorrectionRequest) (r
 		if q.Next.ID != q.Rule.ID || len(q.Items) > mostExceptions || twice(q.Items) {
 			return invalid("next")
 		}
-		for _, x := range q.Items {
-			f, err := r.Frame(x.Dataset)
-			if err != nil {
-				return err
-			}
-			if _, err = f.Item(x.Item); err != nil {
-				return err
-			}
-		}
-		reached, err := r.Reached(q.Rule)
+		reached, told, err := r.touched(q.Rule)
 		if err != nil {
 			return err
 		}
-		next, err := r.saveRule(tx, q.Next, q.Rule.Version)
+		next, err := r.saveRule(tx, q.Next, q.Rule.Version, q.Items)
 		if err != nil {
+			return err
+		}
+		if _, err = r.note(tx, told); err != nil {
 			return err
 		}
 		id, err := key("correction", q.Rule, next.Ref)

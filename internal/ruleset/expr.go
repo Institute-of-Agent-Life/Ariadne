@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -173,15 +174,28 @@ func value(x *coding.Item, name string) string {
 	switch name {
 	case "record":
 		return x.Record
-	case eventAt:
-		if x.EventAt == nil {
-			return ""
+	case eventAt, capturedAt:
+		if at := moment(x, name); at != nil {
+			return at.UTC().Format(time.RFC3339Nano)
 		}
-		return x.EventAt.UTC().Format(time.RFC3339Nano)
-	case capturedAt:
-		return x.CapturedAt.UTC().Format(time.RFC3339Nano)
+		return ""
 	}
 	return x.Column(name)
+}
+
+// moment is the time that value names, if it is one. The text of a time does not
+// sort: a fraction of a second is only as long as it has to be, and a column has
+// it in the notation of its source.
+func moment(x *coding.Item, name string) *time.Time {
+	switch name {
+	case "record", "source":
+		return nil
+	case eventAt:
+		return x.EventAt
+	case capturedAt:
+		return &x.CapturedAt
+	}
+	return x.Values[name].At
 }
 
 type condition func(subject) verdict
@@ -190,10 +204,10 @@ type condition func(subject) verdict
 // read once.
 func (e *Expr) compile() (condition, error) {
 	switch {
-	case e.All != nil:
-		return joined(e.All, No, Yes)
-	case e.Any != nil:
-		return joined(e.Any, Yes, No)
+	case e.All != nil || e.Any != nil:
+		list, ends, other := e.clauses()
+		of, err := compiled(list)
+		return func(x subject) verdict { return join(verdicts(of, x), ends, other) }, err
 	case e.Not != nil:
 		of, err := e.Not.compile()
 		return func(x subject) verdict {
@@ -265,10 +279,7 @@ func (e *Expr) compile() (condition, error) {
 	case e.Between != nil:
 		b := e.Between
 		return func(x subject) verdict {
-			at := &x.CapturedAt
-			if b.Time == eventAt {
-				at = x.EventAt
-			}
+			at := moment(x.Item, b.Time)
 			if at == nil {
 				return lacks(b.Time)
 			}
@@ -278,9 +289,19 @@ func (e *Expr) compile() (condition, error) {
 	return nil, invalid("expr")
 }
 
-// joined asks several conditions. One that comes to ends decides them all, and
-// if none does, one that cannot be told keeps all from being told.
-func joined(list []Expr, ends, else_ Truth) (condition, error) {
+// clauses are the conditions that one is made of. One that comes to ends decides
+// them all, and other is what it is if none does.
+func (e *Expr) clauses() (list []Expr, ends, other Truth) {
+	if e.All != nil {
+		return e.All, No, Yes
+	}
+	if e.Any != nil {
+		return e.Any, Yes, No
+	}
+	return []Expr{*e}, Yes, No
+}
+
+func compiled(list []Expr) ([]condition, error) {
 	of := []condition{}
 	for i := range list {
 		c, err := list[i].compile()
@@ -289,32 +310,124 @@ func joined(list []Expr, ends, else_ Truth) (condition, error) {
 		}
 		of = append(of, c)
 	}
-	return func(x subject) verdict {
-		out := verdict{is: else_}
-		for _, c := range of {
-			v := c(x)
-			switch v.is {
-			case ends:
-				out.is = ends
-			case Unknown:
-				if out.missing = append(out.missing, v.missing...); out.is == else_ {
-					out.is = Unknown
+	return of, nil
+}
+
+func verdicts(of []condition, x subject) []verdict {
+	out := []verdict{}
+	for _, c := range of {
+		out = append(out, c(x))
+	}
+	return out
+}
+
+// join makes one verdict of several. If none comes to ends, one that cannot be
+// told keeps all from being told.
+func join(list []verdict, ends, other Truth) verdict {
+	out := verdict{is: other}
+	for _, v := range list {
+		switch v.is {
+		case ends:
+			out.is = ends
+		case Unknown:
+			if out.missing = append(out.missing, v.missing...); out.is == other {
+				out.is = Unknown
+			}
+		}
+		if v.is == Yes {
+			out.at = append(out.at, v.at...)
+		}
+	}
+	if out.is != Unknown {
+		out.missing = nil
+	}
+	if out.is != Yes {
+		out.at = nil
+	}
+	slices.Sort(out.missing)
+	out.missing = slices.Compact(out.missing)
+	return out
+}
+
+// probe is the condition of a rule, ready to be asked clause by clause.
+type probe struct {
+	clauses     []condition
+	ends, other Truth
+	parts       []part
+}
+
+func (e *Expr) probe() (*probe, error) {
+	list, ends, other := e.clauses()
+	of, err := compiled(list)
+	if err != nil {
+		return nil, err
+	}
+	parts, err := e.parts()
+	return &probe{of, ends, other, parts}, err
+}
+
+// find asks the condition about an item and writes down what the answer rests on.
+func (c *probe) find(x subject, out *Finding) verdict {
+	list := verdicts(c.clauses, x)
+	if slices.ContainsFunc(list, func(v verdict) bool { return v.is != No }) {
+		for _, v := range list {
+			h := Held{Is: v.is, Missing: v.missing}
+			if len(v.at) > 0 {
+				h.Quotes, _ = evidence(x.Text, v.at)
+			}
+			out.Clauses = append(out.Clauses, h)
+		}
+	}
+	v := join(list, c.ends, c.other)
+	if v.is != Yes {
+		return v
+	}
+	for _, p := range c.parts {
+		if p.ask(x).is == Yes {
+			out.Parts = append(out.Parts, p.name)
+		}
+	}
+	return v
+}
+
+// part is a condition that can hold without the others beside it.
+type part struct {
+	name string
+	ask  condition
+}
+
+// parts lists the smallest conditions of which each is enough where it stands: the
+// members of any, and single words.
+func (e *Expr) parts() ([]part, error) {
+	out := []part{}
+	var walk func(e *Expr, at string) error
+	walk = func(e *Expr, at string) error {
+		for i := range e.All {
+			if err := walk(&e.All[i], at+"/all"+strconv.Itoa(i)); err != nil {
+				return err
+			}
+		}
+		list := e.Any
+		if len(e.ContainsAny) > 1 {
+			for _, w := range e.ContainsAny {
+				list = append(list, Expr{ContainsAny: []string{w}})
+			}
+		}
+		for i := range list {
+			name := at + "/any" + strconv.Itoa(i)
+			ask, err := list[i].compile()
+			if err != nil {
+				return err
+			}
+			if out = append(out, part{name, ask}); len(e.ContainsAny) == 0 {
+				if err = walk(&list[i], name); err != nil {
+					return err
 				}
 			}
-			if v.is == Yes {
-				out.at = append(out.at, v.at...)
-			}
 		}
-		if out.is != Unknown {
-			out.missing = nil
-		}
-		if out.is != Yes {
-			out.at = nil
-		}
-		slices.Sort(out.missing)
-		out.missing = slices.Compact(out.missing)
-		return out
-	}, nil
+		return nil
+	}
+	return out, walk(e, "")
 }
 
 // written asks about the text. A pattern can also hold where there is nothing to

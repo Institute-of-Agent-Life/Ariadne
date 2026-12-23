@@ -305,3 +305,67 @@ func TestOriginsBurn(t *testing.T) {
 		return err
 	})
 }
+
+// So is a rule that somebody corrects because of an item. The correction names the
+// item beside the rule, and the next version is made from it all the same.
+func TestCorrectionBurns(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢工出细活\nb,真慢\nc,好\n"), l.define(tone())
+	w := wording(definition, words("慢"), "slow")
+	rule := l.rule(w)
+	l.sealed(dataset, "a", "c")
+	w.Expr = Expr{All: []Expr{words("慢"), not(words("慢工"))}}
+	q := CorrectionRequest{rule, "成语", []Misused{{dataset, l.items(dataset, "a")[0]}}, RuleRequest{Head: l.head(rule.ID, 1), Wording: w}}
+	was := tree(t, l.dir)
+	_, err := l.Correct(jia, me, q)
+	refusedFor(t, err, "check_set_independence")
+	equal(t, tree(t, l.dir), was)
+
+	q.Next.AcceptBurn = true
+	o, err := l.Correct(jia, me, q)
+	must(t, err)
+	x, err := refs.Read[Correction](o)
+	must(t, err)
+	misused := l.item(dataset, "a").Capture
+	l.read(func(r *Reader) error {
+		v, err := load[Rule](r, "rule", x.Branch)
+		equal(t, v.MadeFrom, []refs.Ref{misused})
+		return err
+	})
+	equal(t, len(l.events(dataset, coding.BurnedEvent)), 1)
+}
+
+// An explanation has what the run found, step by step. A script can say more than its
+// rule was written for, and a later step can rest on that.
+func TestExplainScript(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\nb,好\n"), l.define(tone())
+	_, step := l.scripted(definition, func(x inputLine) coding.Labels {
+		if *x.Text == "好" {
+			return coding.Labels{}
+		}
+		return claims(x, "slow", "crash")
+	}, Assign{Label: "slow"})
+	ruleset := l.set(definition, step, l.gives(definition, Expr{Label: "crash"}, "negative"), drops(words("好")), l.gives(definition, words("好"), "positive"))
+	q := asks(ruleset, dataset)
+	q.Jobs = l.tries(ruleset, dataset)
+	l.approves(q)
+	_, err := l.Run(jia, me, RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: dataset, Jobs: q.Jobs})
+	must(t, err)
+	explain := func(name string) []Reasoning {
+		x, err := l.Explain(jia, me, dataset, l.items(dataset, name)[0])
+		must(t, err)
+		return x.Runs[0].Rules
+	}
+	a := explain("a")
+	equal(t, []any{len(a), a[0].Hit, a[0].Labels.IDs(), a[0].Clauses}, []any{3, true, []string{"crash", "slow"}, []Clause{}})
+	equal(t, []any{a[1].Hit, a[1].Labels.IDs(), a[1].Clauses[0].Is}, []any{true, []string{"negative"}, Yes})
+	equal(t, []any{a[2].Reached, a[2].Hit, a[2].Clauses[0].Is}, []any{true, false, No})
+	// Nobody can say of an item without a label that it has none, so it left before
+	// the last rule, which would have hit it.
+	b := explain("b")
+	equal(t, []any{b[0].Hit, b[0].Clauses, b[1].Clauses[0].Is, b[1].Clauses[0].Missing}, []any{false, []Clause{}, Unknown, []string{"label"}})
+	equal(t, []any{b[2].Reached, b[2].Hit, b[2].Clauses}, []any{false, false, []Clause{}})
+}

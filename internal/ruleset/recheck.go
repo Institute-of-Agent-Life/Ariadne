@@ -3,7 +3,6 @@ package ruleset
 import (
 	"cmp"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
@@ -63,6 +62,13 @@ type Rejudged struct {
 // Written says that the copy was written back.
 type Written struct {
 	CopySHA256 string `json:"copy_sha256"`
+	Datasets   []Sent `json:"datasets"`
+}
+
+// Sent is the event of a dataset that has the judgments of a copy about it.
+type Sent struct {
+	Dataset refs.Ref `json:"dataset"`
+	Seq     int      `json:"seq"`
 }
 
 type RecheckRequest struct {
@@ -77,21 +83,17 @@ type RecheckRequest struct {
 // OpenRecheck copies what a mistake can have reached. An audit has to have found
 // the mistake. It returns the id of the copy.
 func (s *Store) OpenRecheck(study refs.Study, by refs.Actor, q RecheckRequest) (string, error) {
-	from, err := s.sources(study)
-	if err != nil {
-		return "", err
-	}
 	id := "recheck-" + fs.Hash([]byte(q.RequestID))[:16]
-	_, err = s.write(study, by, q.RequestID, "recheck", q, append(from, q.Ruleset.Study), func(r *Reader, tx *refs.Tx) error {
+	_, err := s.write(study, by, q.RequestID, "recheck", q, nil, func(r *Reader, tx *refs.Tx) error {
 		ref, b, err := r.batch(q.Ruleset, q.Dataset)
 		if err != nil {
 			return err
 		}
 		a, err := r.audit(ref.ID)
-		if err != nil && !isMissing(err) {
+		if err != nil {
 			return err
 		}
-		if isMissing(err) || a.outcome(q.Item) != Wrong {
+		if a.outcome(q.Item) != Wrong {
 			return refuse("no_error_found")
 		}
 		if !one(q.Same, SameRule, SameClause, SameTemplate) {
@@ -101,10 +103,17 @@ func (s *Store) OpenRecheck(study refs.Study, by refs.Actor, q RecheckRequest) (
 		if x.Items, err = r.reached(b, q.Item, q.Same); err != nil {
 			return err
 		}
-		_, err = tx.Append("recheck", id, func(seq int) any { return recheckLine{Seq: seq, Copy: &x, By: tx.By(), At: tx.At()} })
-		return err
+		return r.enter(tx, id, recheckLine{Copy: &x})
 	})
 	return id, err
+}
+
+func (r *Reader) enter(tx *refs.Tx, id string, x recheckLine) error {
+	x.By, x.At = tx.By(), tx.At()
+	if _, err := tx.Append("recheck", id, func(seq int) any { x.Seq = seq; return x }); err != nil {
+		return err
+	}
+	return r.seal(tx, "recheck", id)
 }
 
 // reached lists the items of all runs that got labels by the same rule as an item,
@@ -146,7 +155,8 @@ func (r *Reader) reached(b *Run, item, same string) ([]Copied, error) {
 	return out, err
 }
 
-// marks names for each labelled item of a run what it has in common with others.
+// marks names for each labelled item of a run what it has in common with others, as
+// the run has written it down.
 func (r *Reader) marks(b *Run, same string) (map[string][]string, error) {
 	out := map[string][]string{}
 	hits := func(each func(Place) error) error {
@@ -187,73 +197,18 @@ func (r *Reader) marks(b *Run, same string) (map[string][]string, error) {
 			return err
 		})
 	}
-	m, err := r.again(b)
-	if err != nil {
-		return nil, err
-	}
-	parts := map[refs.Ref][]part{}
-	for ref, rule := range m.rules {
-		if rule.Authority.Script == "" { // which has no parts that anybody could name
-			if parts[ref], err = rule.Expr.parts(); err != nil {
-				return nil, err
-			}
-		}
+	rules := []string{}
+	for _, s := range b.Steps {
+		rules = append(rules, digest(s.Rule))
 	}
 	return out, hits(func(p Place) error {
-		x, err := m.frame.Item(p.Item)
-		if err != nil {
-			return err
-		}
-		about := m.subject(&passing{place: &p}, x)
-		for _, rule := range p.Rules {
-			for _, y := range parts[rule] {
-				if y.ask(about).is == Yes {
-					out[p.Item] = append(out[p.Item], digest(rule)+y.name)
-				}
+		for _, f := range p.Findings {
+			for _, part := range f.Parts { // of a script nobody could name any
+				out[p.Item] = append(out[p.Item], rules[f.Step-1]+part)
 			}
 		}
 		return nil
 	})
-}
-
-// part is a condition that can hold without the others beside it.
-type part struct {
-	name string
-	ask  condition
-}
-
-// parts lists the smallest conditions of which each is enough where it stands: the
-// members of any, and single words.
-func (e *Expr) parts() ([]part, error) {
-	out := []part{}
-	var walk func(e *Expr, at string) error
-	walk = func(e *Expr, at string) error {
-		for i := range e.All {
-			if err := walk(&e.All[i], at+"/all"+strconv.Itoa(i)); err != nil {
-				return err
-			}
-		}
-		list := e.Any
-		if len(e.ContainsAny) > 1 {
-			for _, w := range e.ContainsAny {
-				list = append(list, Expr{ContainsAny: []string{w}})
-			}
-		}
-		for i := range list {
-			name := at + "/any" + strconv.Itoa(i)
-			ask, err := list[i].compile()
-			if err != nil {
-				return err
-			}
-			if out = append(out, part{name, ask}); len(e.ContainsAny) == 0 {
-				if err = walk(&list[i], name); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	return out, walk(e, "")
 }
 
 // Rechecked is a copy with how far it got.
@@ -263,41 +218,65 @@ type Rechecked struct {
 	Judgments  []*Rejudged `json:"judgments"` // of each item, null if there is none yet
 	Seqs       []int       `json:"seqs"`
 	Left       int         `json:"left"`
+	Datasets   []Portion   `json:"datasets"`
 	CopySHA256 string      `json:"copy_sha256"` // of the copy and all judgments
 	Applied    bool        `json:"applied"`
 }
 
+// Portion is the part of a copy that is about one dataset. It goes back as one
+// event, whose number is zero as long as there is none.
+type Portion struct {
+	Sent
+	Items int `json:"items"`
+	Left  int `json:"left"`
+}
+
+func (x *Rechecked) portion(dataset refs.Ref) *Portion {
+	i := slices.IndexFunc(x.Datasets, func(p Portion) bool { return p.Dataset == dataset })
+	if i < 0 {
+		i, x.Datasets = len(x.Datasets), append(x.Datasets, Portion{Sent: Sent{Dataset: dataset}})
+	}
+	return &x.Datasets[i]
+}
+
 func (r *Reader) recheck(id string) (*Rechecked, error) {
-	lines, err := r.Lines("recheck", id)
+	lines, err := r.whole(r.Study, "recheck", id)
 	if err != nil {
 		return nil, err
 	}
 	if len(lines) == 0 {
 		return nil, refs.ErrNotFound
 	}
-	out := &Rechecked{ID: id}
-	for i, line := range lines {
-		var x recheckLine
-		if fs.Decode(line, &x) != nil || (i == 0) != (x.Copy != nil) {
+	out := &Rechecked{ID: id, Datasets: []Portion{}}
+	for i, b := range lines {
+		x, err := line[recheckLine](b)
+		if err != nil || (i == 0) != (x.Copy != nil) {
 			return nil, refs.ErrDamaged
 		}
 		switch {
 		case x.Copy != nil:
 			out.Recheck = *x.Copy
-			out.Judgments, out.Seqs, out.Left = make([]*Rejudged, len(out.Items)), make([]int, len(out.Items)), len(out.Items)
+			out.Judgments, out.Seqs = make([]*Rejudged, len(out.Items)), make([]int, len(out.Items))
 		case x.Judged != nil:
 			k := x.Judged.Place - 1
 			if k < 0 || k >= len(out.Items) {
 				return nil, refs.ErrDamaged
 			}
-			if out.Judgments[k] == nil {
-				out.Left--
-			}
 			out.Judgments[k], out.Seqs[k] = x.Judged, x.Seq
 		case x.Applied != nil:
 			out.Applied = true
+			for _, s := range x.Applied.Datasets {
+				out.portion(s.Dataset).Seq = s.Seq
+			}
 		default:
 			return nil, refs.ErrDamaged
+		}
+	}
+	for i, c := range out.Items {
+		at := out.portion(c.Dataset)
+		if at.Items++; out.Judgments[i] == nil {
+			at.Left++
+			out.Left++
 		}
 	}
 	out.CopySHA256 = digest([]any{out.Recheck, out.Judgments})
@@ -374,8 +353,7 @@ func (s *Store) Rejudge(study refs.Study, by refs.Actor, q RejudgeRequest) error
 				return err
 			}
 		}
-		_, err = tx.Append("recheck", q.ID, func(seq int) any { return recheckLine{Seq: seq, Judged: &q.Rejudged, By: tx.By(), At: tx.At()} })
-		return err
+		return r.enter(tx, q.ID, recheckLine{Judged: &q.Rejudged})
 	})
 	return err
 }
@@ -402,7 +380,7 @@ func (s *Store) WriteBack(study refs.Study, by refs.Actor, q WriteBackRequest) e
 		case x.CopySHA256 != q.CopySHA256:
 			return refs.ErrConflict
 		}
-		changed, parts := []coding.State{}, []coding.JudgeRequest{}
+		changed, of := []coding.State{}, map[refs.Ref][]coding.Under{}
 		for i, c := range x.Items {
 			l, err := r.Log(c.Dataset)
 			if err != nil {
@@ -415,27 +393,30 @@ func (s *Store) WriteBack(study refs.Study, by refs.Actor, q WriteBackRequest) e
 			if now.Seq != c.Seq || now.Locked != nil {
 				changed = append(changed, *now)
 			}
-			k := slices.IndexFunc(parts, func(p coding.JudgeRequest) bool { return p.Dataset == c.Dataset && p.Definition == c.Definition })
+			k := slices.IndexFunc(of[c.Dataset], func(u coding.Under) bool { return u.Definition == c.Definition })
 			if k < 0 {
-				k, parts = len(parts), append(parts, coding.JudgeRequest{RequestID: q.RequestID, Dataset: c.Dataset, Definition: c.Definition})
+				k, of[c.Dataset] = len(of[c.Dataset]), append(of[c.Dataset], coding.Under{Definition: c.Definition})
 			}
-			j := x.Judgments[i]
-			parts[k].Actions = append(parts[k].Actions, coding.Action{Type: coding.JudgedEvent, Item: c.Item, Prev: c.Seq,
+			j, at := x.Judgments[i], &of[c.Dataset][k]
+			at.Actions = append(at.Actions, coding.Action{Type: coding.JudgedEvent, Item: c.Item, Prev: c.Seq,
 				Labels: j.Labels, UndeterminedReason: j.UndeterminedReason, Reason: j.Reason})
 		}
 		if len(changed) > 0 {
 			slices.SortFunc(changed, func(a, b coding.State) int { return cmp.Compare(a.Item, b.Item) })
 			return &coding.Stale{Latest: changed}
 		}
-		for _, p := range parts { // one batch for each dataset, so each is whole
-			if err = r.Judge(tx, p); err != nil {
+		done := Written{q.CopySHA256, []Sent{}}
+		for _, p := range x.Datasets {
+			if err = r.JudgeUnder(tx, p.Dataset, nil, of[p.Dataset]...); err != nil {
 				return err
 			}
+			l, err := r.Log(p.Dataset)
+			if err != nil {
+				return err
+			}
+			done.Datasets = append(done.Datasets, Sent{p.Dataset, l.Last})
 		}
-		_, err = tx.Append("recheck", q.ID, func(seq int) any {
-			return recheckLine{Seq: seq, Applied: &Written{q.CopySHA256}, By: tx.By(), At: tx.At()}
-		})
-		return err
+		return r.enter(tx, q.ID, recheckLine{Applied: &done})
 	})
 	return err
 }

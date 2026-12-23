@@ -76,6 +76,11 @@ func TestDamagedRecords(t *testing.T) {
 	must(t, err)
 	scripted := l.set(definition, labelling(o.Ref))
 
+	run, err := batchID(ruleset, dataset)
+	must(t, err)
+	ruling, err := refs.Canonical(Ruling{Batches: []int{}, Drift: Drift{NotCompared: []string{}}})
+	must(t, err)
+
 	look := func() error { _, err := l.Audit(jia, me, ruleset, dataset); return err }
 	copied := func() error { _, err := l.Rechecked(jia, me, id); return err }
 	proposed := func() error { _, err := l.Suggested(jia, me, risky.Ref); return err }
@@ -89,7 +94,11 @@ func TestDamagedRecords(t *testing.T) {
 		{"drawn twice", at + "audits/*/events.jsonl", repeating("", ""), look},
 		{"a line that says nothing", at + "audits/*/events.jsonl", adding(""), look},
 		{"an unknown outcome", at + "audits/*/events.jsonl", func(s string) string { return strings.Replace(s, `"outcome":"error"`, `"outcome":"fine"`, 1) }, look},
-		{"ruled twice", at + "audits/*/events.jsonl", func(s string) string { return adding(`"ruling":{},`)(adding(`"ruling":{},`)(s)) }, look},
+		{"ruled twice", at + "audits/*/events.jsonl", func(s string) string {
+			line := adding(`"ruling":` + string(ruling) + `,`)
+			return line(line(s))
+		}, look},
+		{"a ruling that says nothing", at + "audits/*/events.jsonl", adding(`"ruling":{},`), look},
 		{"an unknown line", at + "audits/*/events.jsonl", repeating(`"drawn"`, `"taken"`), look},
 		{"copied twice", at + "rechecks/*/events.jsonl", repeating("", ""), copied},
 		{"a line that says nothing of a copy", at + "rechecks/*/events.jsonl", adding(""), copied},
@@ -104,10 +113,29 @@ func TestDamagedRecords(t *testing.T) {
 		if err := l.damage(c.file, c.change, c.check); !errors.Is(err, refs.ErrDamaged) {
 			t.Error(c.name, err)
 		}
+		// A log can also have been written like that, with an end that fits.
+		if log, ok := map[string][2]string{at + "audits/*/events.jsonl": {"audit", run}, at + "rechecks/*/events.jsonl": {"recheck", id}}[c.file]; ok {
+			if err := l.damage(c.file, c.change, func() error { l.seals(log[0], log[1]); return c.check() }); !errors.Is(err, refs.ErrDamaged) {
+				t.Error(c.name, "with its end", err)
+			}
+			l.seals(log[0], log[1])
+		}
 		must(t, look())
 		must(t, copied())
 		must(t, proposed())
 		must(t, tried())
+	}
+
+	// The end of a log is missing, or all of it is.
+	for file, check := range map[string]func() error{at + "audits/*/events.jsonl": look, at + "rechecks/*/events.jsonl": copied} {
+		for name, change := range map[string]func(string) string{
+			"the last line": func(s string) string { return s[:strings.LastIndex(strings.TrimSuffix(s, "\n"), "\n")+1] },
+			"everything":    func(string) string { return "" },
+		} {
+			if err := l.damage(file, change, check); !errors.Is(err, refs.ErrDamaged) {
+				t.Error(file, name, err)
+			}
+		}
 	}
 
 	must(t, os.RemoveAll(filepath.Join(l.dir, "library/jia@synthetic/rule-proposals")))
@@ -128,7 +156,11 @@ func TestLostApproval(t *testing.T) {
 	l.ran(ruleset, next)
 	l.draws(ruleset, next)
 	look := func() error { return l.looks(ruleset, next, l.items(next, "b")[0], Correct) }
-	is(t, l.damage("coding/jia@synthetic/rule-effects.jsonl", func(s string) string { return strings.SplitAfter(s, "\n")[0] }, look), refs.ErrDamaged)
+	is(t, l.damage("coding/jia@synthetic/rule-effects.jsonl", func(s string) string { return strings.SplitAfter(s, "\n")[0] }, func() error {
+		l.seals("rule_effect", refs.Sole) // so that nobody can tell that a line is missing
+		return look()
+	}), refs.ErrDamaged)
+	l.seals("rule_effect", refs.Sole)
 	must(t, look())
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +21,8 @@ func TestRulesetIdentity(t *testing.T) {
 	l.ran(x.ruleset, x.dataA)
 	was := tree(t, l.dir)
 	item := l.items(x.dataA, "a")[0]
+	_, err := fresh(t).Consequences(bot, x.ruleset) // also where nobody uses it
+	is(t, err, refs.ErrIdentity)
 	for name, call := range map[string]func() error{
 		"SaveRule": func() error {
 			_, err := l.SaveRule(jia, bot, RuleRequest{Head: l.head("", 0), Wording: wording(x.toneA, words("慢"), "slow")})
@@ -200,6 +203,59 @@ func TestApprovedScope(t *testing.T) {
 	equal(t, l.state(first, definition, "c").Seq, 0)
 }
 
+// A run goes by all approvals together. So whoever is asked for one more sees what
+// they come to with it, and agrees to that and to nothing else.
+func TestApprovedTogether(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text,language,group\na,慢,zh,g\nb,慢慢,en,g\nc,慢,ja,h\n"), l.define(tone())
+	ruleset := l.set(definition, merges("text", "asc", "group"), l.gives(definition, words("慢"), "slow"))
+	ask := func(language string) Question {
+		q := asks(ruleset, dataset)
+		q.Scope = Scope{Languages: []string{language}}
+		return q
+	}
+	zh, en := l.preview(ask("zh")), l.preview(ask("en"))
+	equal(t, []any{zh.Denominators, en.Denominators, zh.InForce}, []any{Denominators{3, 3}, Denominators{3, 3}, []InForce{}})
+	_, err := l.Approve(jia, me, ApproveRequest{l.next(), ask("zh"), zh.SHA256, ""})
+	must(t, err)
+
+	// The other preview was made before that, so it says something else by now.
+	_, err = l.Approve(jia, me, ApproveRequest{l.next(), ask("en"), en.SHA256, ""})
+	var old *Outdated
+	if !errors.As(err, &old) {
+		t.Fatal(err)
+	}
+	now := old.Preview
+	equal(t, []any{now.Denominators, now.Scope, now.InForce}, []any{Denominators{3, 2}, ask("en").Scope, []InForce{{1, ask("zh").Scope}}})
+	merged := slices.IndexFunc(now.Out, func(p Place) bool { return p.Destination == Merged })
+	equal(t, []any{len(now.Hits), l.short(dataset, now.Out[merged].Item), l.short(dataset, now.Out[merged].Representative)}, []any{1, "b", "a"})
+	// A change of the order is about the same items.
+	x, err := l.Swap(jia, me, SwapRequest{ask("en"), 1, 2})
+	must(t, err)
+	equal(t, l.short(dataset, x.Original[0].In...), "a b")
+	// Single items are taken from the scope that was asked about, and from no other.
+	one := ask("en")
+	one.Accept = Accept{Items: l.items(dataset, "b")}
+	equal(t, []any{l.preview(one).InForce, l.preview(one).Denominators}, []any{[]InForce{}, Denominators{3, 3}})
+
+	_, err = l.Approve(jia, me, ApproveRequest{l.next(), ask("en"), now.SHA256, ""})
+	must(t, err)
+	b := l.ran(ruleset, dataset)
+	equal(t, []any{b.Denominators, b.Counts}, []any{now.Denominators, now.Destinations})
+	next := l.data("id,text,language,group\nd,慢,zh,d\ne,慢,en,e\n")
+	l.approves(func() Question { q := ask("ja"); q.Dataset = next; return q }())
+	l.read(func(r *Reader) error { // of which the shares are what later runs are compared with
+		own, err := r.inForce(ruleset)
+		base := own[2].Approval.Baseline
+		_, run, err2 := r.batch(ruleset, dataset)
+		equal(t, []any{base.Hits, own[1].Approval.Baseline}, []any{2, run.Shares})
+		return errors.Join(err, err2)
+	})
+	l.withdraws(ruleset)
+	equal(t, l.preview(ask("en")).InForce, []InForce{})
+}
+
 // Filters and merging change what counts only through a run, and that takes an
 // approval.
 func TestDenominators(t *testing.T) {
@@ -243,7 +299,7 @@ func TestSourceNeverApproved(t *testing.T) {
 	x.a.approves(x.questionA)
 	x.b.approves(x.askB)
 	must(t, os.Remove(filepath.Join(x.a.dir, "coding/jia@synthetic/rule-effects.jsonl")))
-	must(t, os.RemoveAll(filepath.Join(x.a.dir, "coding/jia@synthetic/rule-adoptions")))
+	must(t, os.RemoveAll(filepath.Join(x.a.dir, "coding/jia@synthetic/rule-log-ends")))
 	_, err := x.b.runs(x.ruleset, x.dataB)
 	refusedFor(t, err, "source_not_approved")
 }
@@ -297,7 +353,7 @@ func TestRequestsParse(t *testing.T) {
 	give := l.gives(definition, words("慢"), "slow")
 	ruleset := l.set(definition, give)
 	at := day("2025-01-01")
-	q := Question{ruleset, dataset, Scope{Languages: []string{"zh"}, From: &at}, &dataset, &Mapping{definition, definition, map[string]string{"slow": "slow"}, "x"}, []string{"job"}, Accept{Items: []string{"a"}}}
+	q := Question{ruleset, dataset, Scope{Languages: []string{"zh"}, From: &at}, &dataset, &Mapping{definition, definition, renamed("slow", "slow", "pass", "seen"), "x"}, []string{"job"}, Accept{Items: []string{"a"}}}
 	w := wording(definition, Expr{All: []Expr{words("慢"), {Not: &Expr{Label: "fast"}}}}, "slow")
 	w.Readings, w.Discriminating, w.Exceptions = &Readings{"a", "b"}, []Discriminating{{dataset, "a", "slow", None}}, []Exception{{dataset, "a", "slow", "x", ""}}
 	try := func(q any, out any) {
@@ -309,6 +365,11 @@ func TestRequestsParse(t *testing.T) {
 	try(ApproveRequest{"a", q, "x", "x"}, new(ApproveRequest))
 	q.Accept = Accept{Rule: true}
 	try(SwapRequest{q, 1, 2}, new(SwapRequest))
+	// A label can be called what only the core writes. As a member that stays refused.
+	var core *refs.FieldError
+	if err := refs.Parse([]byte(strings.Replace(jsonOf(q), `"to":"seen"`, `"seen":true`, 1)), new(Question)); !errors.As(err, &core) || !slices.Equal(core.Fields, []string{"mapping.map.seen"}) {
+		t.Fatal(err)
+	}
 	try(RunRequest{"a", ruleset, dataset, &dataset, []string{"job"}}, new(RunRequest))
 	try(WithdrawRequest{"a", ruleset, "x"}, new(WithdrawRequest))
 	try(ChooseRequest{"a", ruleset, 1, KeepOriginal, "x"}, new(ChooseRequest))
@@ -323,4 +384,79 @@ func TestRequestsParse(t *testing.T) {
 	try(RejudgeRequest{"a", "x", Rejudged{1, 0, coding.Labels{}, "", "x"}}, new(RejudgeRequest))
 	try(WriteBackRequest{"a", "x", "x"}, new(WriteBackRequest))
 	try(TrialRequest{"a", ruleset, dataset}, new(TrialRequest))
+}
+
+// A request that was carried out has its answer, whatever has gone or come since: the
+// receipts of its jobs, another study whose rules run here, or a case that was closed.
+func TestSentAgain(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\n"), l.define(tone())
+	box, step := l.scripted(definition, func(x inputLine) coding.Labels { return claims(x, "slow") }, Assign{Label: "slow"})
+	ruleset := l.set(definition, step)
+	q := asks(ruleset, dataset)
+	q.Jobs = l.tries(ruleset, dataset)
+	approve := ApproveRequest{l.next(), q, l.preview(q).SHA256, ""}
+	run := RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: dataset, Jobs: q.Jobs}
+	decided, err := l.Approve(jia, me, approve)
+	must(t, err)
+	batch, err := l.Run(jia, me, run)
+	must(t, err)
+	box.jobs = nil
+	was := tree(t, l.dir)
+	d, err := l.Approve(jia, me, approve)
+	must(t, err)
+	b, err := l.Run(jia, me, run)
+	must(t, err)
+	equal(t, []any{d, b, tree(t, l.dir)}, []any{decided, batch, was})
+	_, err = l.Approve(jia, bot, approve)
+	is(t, err, refs.ErrIdentity)
+	_, err = l.Run(jia, bot, run)
+	is(t, err, refs.ErrIdentity)
+	approve.Reason, run.Jobs = "别的", nil // the same request does not ask for something else
+	_, err = l.Approve(jia, me, approve)
+	is(t, err, refs.ErrConflict)
+	_, err = l.Run(jia, me, run)
+	is(t, err, refs.ErrConflict)
+
+	x := adopted(t)
+	x.a.approves(x.questionA)
+	x.b.approves(x.askB)
+	own := x.b.set(x.toneB, x.b.gives(x.toneB, words("慢"), "slow"))
+	x.b.approves(asks(own, x.dataB))
+	x.b.ran(own, x.dataB)
+	p := ordinary()
+	p.Rate = "1"
+	_, err = x.b.SavePolicy(yi, me, PolicyRequest{x.b.next(), 0, own, p})
+	must(t, err)
+	x.b.draws(own, x.dataB)
+	wrong := x.b.items(x.dataB, "d")[0]
+	must(t, x.b.looks(own, x.dataB, wrong, Wrong))
+	open := RecheckRequest{x.b.next(), own, x.dataB, wrong, SameRule, "x"}
+	first, err := x.b.OpenRecheck(yi, me, open)
+	must(t, err)
+	x.b.ran(x.ruleset, x.dataB)
+	again, err := x.b.OpenRecheck(yi, me, open)
+	must(t, err)
+	equal(t, again, first)
+	open.Reason = "别的"
+	_, err = x.b.OpenRecheck(yi, me, open)
+	is(t, err, refs.ErrConflict)
+
+	l = fresh(t)
+	dataset, definition = l.data("id,text\na,更新后慢\nb,慢\nc,好\n"), l.define(tone())
+	w := wording(definition, words("慢"), "negative")
+	w.Readings, w.Discriminating = &Readings{"a", "b"}, []Discriminating{{dataset, l.items(dataset, "b")[0], "negative", None}}
+	g := coding.Excerpts{Study: jia, Dataset: dataset, Items: l.items(dataset, "a", "b"), Fields: []string{"text"}}
+	propose := ProposalRequest{RequestID: l.next(), Tool: SuggestRule, Dataset: dataset, Definition: definition, Rule: &w}
+	o, err := l.Propose(jia, bot, g, propose)
+	must(t, err)
+	l.sealed(dataset, "a", "c")
+	same, err := l.Propose(jia, bot, g, propose)
+	must(t, err)
+	equal(t, same.Ref, o.Ref)
+	propose.RequestID = l.next()
+	if _, err = l.Propose(jia, bot, g, propose); err == nil {
+		t.Fatal("an item of a closed set was handed in")
+	}
 }

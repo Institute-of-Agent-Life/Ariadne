@@ -263,18 +263,26 @@ func answers(f *coding.Frame, output []byte) (outputs, error) {
 	return out, nil
 }
 
-// told reads the answer of a script like that of a condition. Its labels are
-// checked like all others, so an item for which they are wrong gets none.
-func (m *machine) told(labels coding.Labels) (verdict, coding.Labels) {
+// told reads the answer of a script like that of a condition. It is checked as the
+// script wrote it, before any label is renamed or joined with one of another rule,
+// so an item for which anything is wrong gets nothing from it.
+func (m *machine) told(x *coding.Item, labels coding.Labels) (verdict, coding.Labels) {
+	cannot := func(why ...string) (verdict, coding.Labels) { return verdict{is: Unknown, missing: why}, nil }
 	if labels == nil {
-		return verdict{is: Unknown, missing: []string{"script_undetermined"}}, nil
+		return cannot("script_undetermined")
+	}
+	if len(labels) == 0 {
+		return verdict{is: No}, nil
+	}
+	if why := unfit(&m.from, x, labels); len(why) > 0 {
+		return cannot(why...)
 	}
 	out := coding.Labels{}
 	for _, c := range labels {
 		if m.mapping != nil {
-			to := m.mapping.Map[c.Label]
+			to := m.names[c.Label]
 			if to == "" { // it could be the name of something else here
-				return verdict{is: Unknown, missing: []string{"mapping_missing:" + c.Label}}, nil
+				return cannot("mapping_missing:" + c.Label)
 			}
 			if c.Label = to; !m.own.Roles {
 				c.Roles = nil
@@ -282,5 +290,5 @@ func (m *machine) told(labels coding.Labels) (verdict, coding.Labels) {
 		}
 		out = append(out, c)
 	}
-	return verdict{is: truth(len(out) > 0)}, out
+	return verdict{is: Yes}, out
 }

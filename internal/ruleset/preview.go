@@ -110,6 +110,8 @@ type Contested struct {
 	New     coding.Labels `json:"new"`
 	Reasons []string      `json:"reasons"`
 	Rules   []refs.Ref    `json:"rules"`
+	// OtherEvidence says that both mean the same and rest on other places of the text.
+	OtherEvidence bool `json:"other_evidence"`
 }
 
 // Kept is an item that the researcher took out of a rule.
@@ -121,17 +123,22 @@ type Kept struct {
 	Old     *Old   `json:"old"`
 }
 
-// Near is an item that misses a rule by a single condition.
+// Near is an item that no rule hits, and that misses some by a single condition.
 type Near struct {
-	Item   string   `json:"item"`
+	Item  string   `json:"item"`
+	Sim   float64  `json:"sim"` // to the hit that is most like it
+	Rules []Missed `json:"rules"`
+}
+
+// Missed is a rule with the condition that failed.
+type Missed struct {
 	Rule   refs.Ref `json:"rule"`
 	Failed Expr     `json:"failed_clause"`
 	Place  int      `json:"place"` // of the condition in the rule
-	Sim    float64  `json:"sim"`   // to the hit that is most like it
 }
 
-// NearMisses has the first of them. When there is too much to compare it has none
-// and says so, and Total is right all the same.
+// NearMisses has the first items of them. When there is too much to compare it has
+// none and says so, and Total is right all the same.
 type NearMisses struct {
 	Total      int    `json:"total"`
 	NotRanked  bool   `json:"not_ranked"`
@@ -163,15 +170,24 @@ type Whole struct {
 	Items  []string `json:"items"`
 }
 
+// InForce is an approval that there is already.
+type InForce struct {
+	Seq   int   `json:"seq"`
+	Scope Scope `json:"scope"`
+}
+
 // Preview is what a ruleset would do to a dataset. The digest is that of all of
 // it, so whoever confirms it confirms what was shown.
 type Preview struct {
-	Schema       string         `json:"schema"`
-	Ruleset      refs.Ref       `json:"ruleset"`
-	Rules        []refs.Ref     `json:"rules"`
-	Dataset      refs.Ref       `json:"dataset"`
-	Definition   refs.Ref       `json:"definition"` // of the labels below
-	Scope        Scope          `json:"scope"`
+	Schema     string     `json:"schema"`
+	Ruleset    refs.Ref   `json:"ruleset"`
+	Rules      []refs.Ref `json:"rules"`
+	Dataset    refs.Ref   `json:"dataset"`
+	Definition refs.Ref   `json:"definition"` // of the labels below
+	Scope      Scope      `json:"scope"`
+	// InForce are the approvals that one of the whole ruleset would be added to. All
+	// that is said below is what they come to together with it.
+	InForce      []InForce      `json:"in_force"`
 	Templates    *refs.Ref      `json:"templates"`
 	Mapping      *Mapping       `json:"mapping"`
 	Authority    []Authority    `json:"authority"`
@@ -216,7 +232,7 @@ func (p *Preview) shown() []string {
 		add(x.Item)
 	}
 	for _, x := range p.Out {
-		if x.tells() {
+		if x.told(p.Steps) {
 			add(x.Item)
 		}
 	}
@@ -224,10 +240,31 @@ func (p *Preview) shown() []string {
 	return out
 }
 
-// tells says whether a place gives away what a rule makes of the item. That it
-// lacks a column does not.
-func (p *Place) tells() bool {
-	return one(p.Destination, Applied, Conflict, NoMatch) || p.Destination == Excepted && p.With != withRule || p.Destination == Ambiguous && len(p.Reasons) > 0
+// posed prepares a ruleset for what somebody asks about it. An approval is added to
+// those that there are, and a run goes by all of them, so whoever is asked for one
+// sees what they do together.
+func (r *Reader) posed(q *Question, receipts []Receipt) (*machine, []InForce, error) {
+	if err := q.Scope.check(); err != nil {
+		return nil, nil, err
+	}
+	scripts, err := r.accepted(q.Ruleset, q.Dataset, receipts)
+	if err != nil {
+		return nil, nil, err
+	}
+	scopes, there := []Scope{}, []InForce{}
+	if q.Accept.Rule {
+		own, err := r.force(r.Study, q.Ruleset)
+		if err != nil {
+			return nil, nil, err
+		}
+		if own.withdrawn == nil {
+			for _, e := range own.approvals {
+				scopes, there = append(scopes, e.Approval.Scope), append(there, InForce{e.Seq, e.Approval.Scope})
+			}
+		}
+	}
+	m, err := r.machine(q.Ruleset, q.Dataset, setup{q.Templates, q.Mapping, append(scopes, q.Scope), scripts})
+	return m, there, err
 }
 
 // preview computes everything anew from what is stored, for whoever shows it and
@@ -236,22 +273,12 @@ func (r *Reader) preview(q Question, receipts []Receipt) (*Preview, error) {
 	if err := q.Accept.check(); err != nil {
 		return nil, err
 	}
-	if err := q.Scope.check(); err != nil {
-		return nil, err
-	}
-	scripts, err := r.accepted(q.Ruleset, q.Dataset, receipts)
+	m, there, err := r.posed(&q, receipts)
 	if err != nil {
 		return nil, err
 	}
-	m, err := r.machine(q.Ruleset, q.Dataset, setup{q.Templates, q.Mapping, []Scope{q.Scope}, scripts})
-	if err != nil {
-		return nil, err
-	}
-	x, err := m.run(m.set.Steps)
-	if err != nil {
-		return nil, err
-	}
-	out := &Preview{Schema: "ariadne.rule-preview/v1", Ruleset: q.Ruleset, Rules: []refs.Ref{}, Dataset: q.Dataset, Definition: m.target, Scope: q.Scope,
+	x := m.run(m.set.Steps)
+	out := &Preview{Schema: "ariadne.rule-preview/v1", Ruleset: q.Ruleset, Rules: []refs.Ref{}, Dataset: q.Dataset, Definition: m.target, Scope: q.Scope, InForce: there,
 		Templates: q.Templates, Mapping: q.Mapping, Authority: []Authority{}, Scripts: receipts, Accept: q.Accept, Steps: x.Steps, Destinations: x.Counts,
 		Hits: []Hit{}, Conflicts: []Contested{}, Exceptions: []Kept{}, Agreed: []Contested{}, Out: []Place{},
 		Denominators: x.denominators(), Differences: []Difference{}, Captures: []Whole{}}
@@ -267,20 +294,17 @@ func (r *Reader) preview(q Question, receipts []Receipt) (*Preview, error) {
 		case p.Destination == Applied:
 			out.Hits = append(out.Hits, Hit{p.Item, old, p.Labels, p.Rules})
 		case p.Destination == Conflict:
-			out.Conflicts = append(out.Conflicts, Contested{p.Item, p.With, old, p.Labels, p.Reasons, p.Rules})
+			out.Conflicts = append(out.Conflicts, Contested{p.Item, p.With, old, p.Labels, p.Reasons, p.Rules, false})
 		case p.Destination == Excepted && p.With == withRule:
 			e := excepted[p.Item]
 			out.Exceptions = append(out.Exceptions, Kept{p.Item, e.Keep, e.Reason, e.Recheck, old})
 		case p.Destination == Excepted:
-			out.Agreed = append(out.Agreed, Contested{p.Item, p.With, old, p.Labels, p.Reasons, p.Rules})
+			out.Agreed = append(out.Agreed, Contested{p.Item, p.With, old, p.Labels, p.Reasons, p.Rules, p.OtherEvidence})
 		case p.Destination != NoMatch:
 			out.Out = append(out.Out, p)
 		}
 	}
-	out.NearMisses, out.Shares = m.near(x), m.shares(x)
-	if out.Differences, err = m.compare(x); err != nil {
-		return nil, err
-	}
+	out.NearMisses, out.Shares, out.Differences = m.near(x), m.shares(x), m.compare(x)
 	for _, record := range q.Accept.Records {
 		w := Whole{record, []string{}}
 		for _, i := range m.frame.Items {
@@ -338,30 +362,29 @@ func (p *Preview) chosen() ([]Hit, error) {
 	return out, nil
 }
 
-// missed finds the items without a label that miss a rule by one condition.
+// missed finds the items that no rule hits and that miss some by one condition,
+// each item once.
 func (m *machine) missed(x *Execution) []Near {
 	out := []Near{}
-	for _, s := range m.set.Steps {
-		if s.Rule == nil || len(m.rules[*s.Rule].Expr.All) < 2 || m.rules[*s.Rule].Authority.Script != "" {
+	for i, p := range x.Items {
+		if p.Destination != NoMatch {
 			continue
 		}
-		clauses := m.rules[*s.Rule].Expr.All
-		asks := []condition{}
-		for i := range clauses {
-			c, err := clauses[i].compile()
-			if err != nil {
-				return out // it was compiled as a part of the whole before
-			}
-			asks = append(asks, c)
-		}
-		for i, p := range x.Items {
-			if p.Destination != NoMatch {
+		about, list := m.subject(&passing{place: &x.Items[i]}, m.frame.Items[i]), []Missed{}
+		for _, s := range m.set.Steps {
+			if s.Rule == nil {
 				continue
 			}
-			about := m.subject(&passing{place: &x.Items[i]}, m.frame.Items[i])
-			if k := onlyFailure(asks, about); k >= 0 {
-				out = append(out, Near{Item: p.Item, Rule: *s.Rule, Failed: clauses[k], Place: k})
+			rule := m.rules[*s.Rule]
+			if len(rule.Expr.All) < 2 || rule.Authority.Script != "" {
+				continue
 			}
+			if k := onlyFailure(m.probes[s.ID].clauses, about); k >= 0 {
+				list = append(list, Missed{*s.Rule, rule.Expr.All[k], k})
+			}
+		}
+		if len(list) > 0 {
+			out = append(out, Near{Item: p.Item, Rules: list})
 		}
 	}
 	return out
@@ -430,24 +453,20 @@ func onlyFailure(asks []condition, x subject) int {
 }
 
 // compare runs the conditions in place of the scripts and lists what comes out
-// differently.
-func (m *machine) compare(x *Execution) ([]Difference, error) {
+// differently, be it only in the places that it rests on.
+func (m *machine) compare(x *Execution) []Difference {
 	out := []Difference{}
 	if len(m.scripts) == 0 {
-		return out, nil
+		return out
 	}
 	trial := *m
 	trial.scripts = nil
-	y, err := trial.run(m.set.Steps)
-	if err != nil {
-		return nil, err
-	}
-	for i, a := range x.Items {
-		if b := y.Items[i]; a.Destination != b.Destination || !alike(a.Labels, b.Labels) {
+	for i, b := range trial.run(m.set.Steps).Items {
+		if a := x.Items[i]; a.Destination != b.Destination || !identical(a.Labels, b.Labels) {
 			out = append(out, Difference{a.Item, Answer{b.Destination, b.Labels}, Answer{a.Destination, a.Labels}})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // Use is something that was made from labels.
@@ -494,7 +513,7 @@ func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 	}
 	for _, at := range of {
 		slices.SortFunc(*at, func(a, b Use) int {
-			return cmp.Or(strings.Compare(a.Study.Dir(), b.Study.Dir()), strings.Compare(a.ID, b.ID), a.Version-b.Version)
+			return cmp.Or(a.Study.Compare(b.Study), strings.Compare(a.ID, b.ID), a.Version-b.Version)
 		})
 	}
 	return out, nil
@@ -527,23 +546,29 @@ func (s *Store) showing(study refs.Study, by refs.Actor, beside []refs.Study, fn
 		if err != nil {
 			return err
 		}
-		any := false
-		for _, x := range list {
-			fresh, err := r.Saw(tx, x.dataset, nil, x.definition, x.ruleset, x.items)
-			if err != nil {
-				return err
-			}
-			any = any || fresh
+		if fresh, err := r.note(tx, list); err != nil || fresh {
+			return err
 		}
-		if !any {
-			return errSeen
-		}
-		return nil
+		return errSeen
 	})
 	if errors.Is(err, errSeen) {
 		return nil
 	}
 	return err
+}
+
+// note writes down that the researcher sees some answers with what is written here,
+// and says whether there was anything new in them.
+func (r *Reader) note(tx *refs.Tx, list []answer) (bool, error) {
+	any := false
+	for _, x := range list {
+		fresh, err := r.Saw(tx, x.dataset, nil, x.definition, x.ruleset, x.items)
+		if err != nil {
+			return false, err
+		}
+		any = any || fresh
+	}
+	return any, nil
 }
 
 // Preview shows what a ruleset would do.
@@ -596,6 +621,11 @@ type Decision struct {
 // effect and writes no label. For single items it writes judgments of the
 // researcher, and the ruleset stays what it was.
 func (s *Store) Approve(study refs.Study, by refs.Actor, q ApproveRequest) (Decision, error) {
+	if res, known, err := s.answered(study, by, q.RequestID, "rule_approve", q, q.beside()); err != nil {
+		return Decision{}, err
+	} else if known {
+		return decided(res)
+	}
 	receipts, err := s.receipts(q.Jobs)
 	if err != nil {
 		return Decision{}, err
@@ -630,6 +660,10 @@ func (s *Store) Approve(study refs.Study, by refs.Actor, q ApproveRequest) (Deci
 	if err != nil {
 		return Decision{}, err
 	}
+	return decided(res)
+}
+
+func decided(res refs.Result) (Decision, error) {
 	out := Decision{Items: []string{}}
 	for _, o := range res.Outputs {
 		if o.Ref.Kind == "rule_effect" {
@@ -646,7 +680,7 @@ func (s *Store) Approve(study refs.Study, by refs.Actor, q ApproveRequest) (Deci
 				Type string `json:"type"`
 			} `json:"events"`
 		}
-		if err = json.Unmarshal(o.Content, &line); err != nil {
+		if err := json.Unmarshal(o.Content, &line); err != nil {
 			return Decision{}, err
 		}
 		if line.Type == coding.JudgedEvent {
@@ -677,17 +711,14 @@ func (r *Reader) approve(tx *refs.Tx, q ApproveRequest, p *Preview, own, source 
 	if q.Ruleset.Study != r.Study && len(source) == 0 {
 		return refuse("source_not_approved")
 	}
-	a := Approval{Scope: p.Scope, Dataset: p.Dataset, Authority: p.Authority, Scripts: p.Scripts, PreviewSHA256: p.SHA256, Baseline: p.Shares}
+	a := Approval{Scope: p.Scope, Dataset: p.Dataset, Templates: p.Templates, Authority: p.Authority, Scripts: p.Scripts, PreviewSHA256: p.SHA256, Baseline: p.Shares}
 	if p.Mapping != nil {
 		a.Mapping = &Stated{*p.Mapping, tx.By()}
 	}
 	if len(own) > 0 && digest(own[0].Approval.Mapping) != digest(a.Mapping) {
 		return refuse("mapping_changed") // one version cannot mean two things in one study
 	}
-	_, err := tx.Append("rule_effect", refs.Sole, func(seq int) any {
-		return Effect{seq, Approved, q.Ruleset, &a, q.Reason, tx.By(), tx.At()}
-	})
-	if err != nil || len(own) > 0 {
+	if err := r.effect(tx, q.Ruleset, Approved, &a, q.Reason); err != nil || len(own) > 0 {
 		return err
 	}
 	id, err := key("adoption", q.Ruleset)

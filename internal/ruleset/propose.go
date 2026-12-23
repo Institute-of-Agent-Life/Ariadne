@@ -90,6 +90,9 @@ func (s *Store) Propose(study refs.Study, by refs.Actor, g coding.Excerpts, q Pr
 	if q.Ruleset != nil {
 		beside = append(beside, q.Ruleset.Study)
 	}
+	if res, known, err := s.Journal.Answered(asked(study, by, q.RequestID, "rule_suggestion", q, beside)); err != nil || known {
+		return saved(res, err)
+	}
 	content := Content{q.Rule, append([]Risk{}, q.Risks...)}
 	b, err := json.Marshal(content)
 	if err != nil {

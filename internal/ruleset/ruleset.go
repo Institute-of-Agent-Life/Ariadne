@@ -102,8 +102,22 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 	return s.submit(study, by, id, op, body, beside, plan)
 }
 
+func asked(study refs.Study, by refs.Actor, id, op string, body any, beside []refs.Study) refs.Request {
+	return refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: locks, Beside: others(study, beside)}
+}
+
+// answered finds what a request of the researcher came to when it was sent before.
+// Whoever needs something that can go away, such as the receipt of a job, asks here
+// first.
+func (s *Store) answered(study refs.Study, by refs.Actor, id, op string, body any, beside []refs.Study) (refs.Result, bool, error) {
+	if !by.IsResearcher() {
+		return refs.Result{}, false, refs.ErrIdentity
+	}
+	return s.Journal.Answered(asked(study, by, id, op, body, beside))
+}
+
 func (s *Store) submit(study refs.Study, by refs.Actor, id, op string, body any, beside []refs.Study, plan func(*Reader, *refs.Tx) error) (out refs.Result, err error) {
-	q := refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: locks, Beside: others(study, beside)}
+	q := asked(study, by, id, op, body, beside)
 	err = s.Coding.Retry(func() error {
 		out, err = s.Journal.Write(q, func(tx *refs.Tx) error { return plan(&Reader{s.Coding.At(&tx.View, id), s}, tx) })
 		return err
@@ -272,14 +286,14 @@ type RuleRequest struct {
 
 func (s *Store) SaveRule(study refs.Study, by refs.Actor, q RuleRequest) (refs.Object, error) {
 	return saved(s.write(study, by, q.RequestID, "rule", q, nil, func(r *Reader, tx *refs.Tx) error {
-		_, err := r.saveRule(tx, q, q.BaseVersion)
+		_, err := r.saveRule(tx, q, q.BaseVersion, nil)
 		return err
 	}))
 }
 
 // saveRule plans a version of a rule that was made from an earlier one, or from
-// none.
-func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int) (refs.Object, error) {
+// none, and from cases that the rule itself does not name.
+func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int, cases []Misused) (refs.Object, error) {
 	x := Rule{Schema: "ariadne.rule/v1", Wording: q.Wording}
 	id := name(q.Head, "rule")
 	if parent > 0 {
@@ -308,7 +322,7 @@ func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int) (refs.Object, 
 		return refs.Object{}, err
 	}
 	var err error
-	if x.MadeFrom, err = r.origins(&x); err != nil {
+	if x.MadeFrom, err = r.origins(&x, cases...); err != nil {
 		return refs.Object{}, err
 	}
 	if q.Suggestion != nil {
@@ -429,7 +443,7 @@ func (a *Assign) claim(d *coding.Definition, at ...coding.Evidence) coding.Label
 
 // origins names the judgments and captures that a rule was made from. An
 // exception and a case that tells two readings apart were looked at too.
-func (r *Reader) origins(x *Rule) ([]refs.Ref, error) {
+func (r *Reader) origins(x *Rule, cases ...Misused) ([]refs.Ref, error) {
 	out := []refs.Ref{}
 	for _, ref := range x.Origin.Judgments {
 		if at, err := r.Event(ref.ID); err != nil {
@@ -439,25 +453,24 @@ func (r *Reader) origins(x *Rule) ([]refs.Ref, error) {
 		}
 		out = append(out, ref)
 	}
-	of := func(dataset refs.Ref, item string) error {
-		f, err := r.Frame(dataset)
-		if err != nil {
-			return err
-		}
-		i, err := f.Item(item)
-		if err == nil && !slices.Contains(out, i.Capture) {
-			out = append(out, i.Capture)
-		}
-		return err
-	}
+	cases = slices.Clone(cases)
 	for _, e := range x.Exceptions {
-		if err := of(e.Dataset, e.Item); err != nil {
-			return nil, err
-		}
+		cases = append(cases, Misused{e.Dataset, e.Item})
 	}
 	for _, c := range x.Discriminating {
-		if err := of(c.Dataset, c.Item); err != nil {
+		cases = append(cases, Misused{c.Dataset, c.Item})
+	}
+	for _, c := range cases {
+		f, err := r.Frame(c.Dataset)
+		if err != nil {
 			return nil, err
+		}
+		i, err := f.Item(c.Item)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, i.Capture) {
+			out = append(out, i.Capture)
 		}
 	}
 	return out, nil

@@ -38,7 +38,9 @@ type Reasoning struct {
 	Authority Authority `json:"authority"` // if it is a script, the clauses did not decide
 	Reached   bool      `json:"reached"`   // whether the item came as far as this step
 	Hit       bool      `json:"hit"`
-	Clauses   []Clause  `json:"clauses"`
+	// Labels are those that this step gave.
+	Labels  coding.Labels `json:"labels"`
+	Clauses []Clause      `json:"clauses"` // none if nobody asked them
 	// Exception is the word of the researcher that takes the item out of the rule.
 	Exception *Exception `json:"exception"`
 }
@@ -89,9 +91,7 @@ func (s *Store) Explain(study refs.Study, by refs.Actor, dataset refs.Ref, item 
 			if err != nil {
 				return err
 			}
-			if a.Place.tells() {
-				told = append(told, answer{dataset, b.Definition, b.Ruleset, []string{item}})
-			}
+			told = append(told, answer{dataset, b.Definition, b.Ruleset, []string{item}})
 			out.Runs = append(out.Runs, a)
 			return nil
 		})
@@ -103,30 +103,31 @@ func (s *Store) Explain(study refs.Study, by refs.Actor, dataset refs.Ref, item 
 	return out, nil
 }
 
-// account goes through the steps with one item once more. What the item was before
-// the run is in its place, so it comes to what it came to then.
+// account reads what a run wrote down about an item. It asks no condition again: an
+// earlier step could have given a label that nobody has heard of since.
 func (r *Reader) account(ref refs.Ref, b *Run, x *coding.Item) (Account, error) {
 	view, err := r.Batch(b.Ruleset, b.Dataset)
 	if err != nil {
 		return Account{}, err
 	}
-	out := Account{Ruleset: b.Ruleset, Run: ref, Definition: b.Definition, Mapping: b.Mapping, Note: view.Note, Rules: []Reasoning{}}
-	m, err := r.again(b)
+	l, err := r.Log(b.Dataset)
 	if err != nil {
-		return out, err
+		return Account{}, err
 	}
 	i := slices.IndexFunc(b.Items, func(p Place) bool { return p.Item == x.ID })
 	if i < 0 {
-		return out, refs.ErrDamaged
+		return Account{}, refs.ErrDamaged
 	}
-	out.Place, out.Now = b.Items[i], before(m.log.State(x.ID, b.Definition))
-	p := &passing{place: &Place{Was: out.Place.Was}}
-	p.subject = m.subject(p, x)
-	for k, s := range m.set.Steps {
-		if s.Op != Label {
+	out := Account{Ruleset: b.Ruleset, Run: ref, Definition: b.Definition, Mapping: b.Mapping, Note: view.Note, Place: b.Items[i],
+		Rules: []Reasoning{}, Now: before(l.State(x.ID, b.Definition))}
+	for k, s := range b.Steps {
+		if s.Rule == nil {
 			continue
 		}
-		rule := m.rules[*s.Rule]
+		rule, err := load[Rule](r, "rule", *s.Rule)
+		if err != nil {
+			return out, err
+		}
 		a := Reasoning{Rule: *s.Rule, Text: rule.Text, Priority: rule.Priority, Step: k + 1, Authority: rule.Authority,
 			Reached: out.Place.Left > k, Hit: slices.Contains(out.Place.Rules, *s.Rule), Clauses: []Clause{}}
 		for i, e := range rule.Exceptions {
@@ -134,11 +135,8 @@ func (r *Reader) account(ref refs.Ref, b *Run, x *coding.Item) (Account, error) 
 				a.Exception = &rule.Exceptions[i]
 			}
 		}
-		if a.Clauses, err = clauses(&rule.Expr, p.subject); err != nil {
-			return out, err
-		}
-		if a.Hit {
-			p.add(m.claims(rule, x, m.asks[s.ID](p.subject)))
+		if a.Reached {
+			a.Labels, a.Clauses = out.Place.found(k+1, &rule)
 		}
 		out.Rules = append(out.Rules, a)
 	}
@@ -146,37 +144,24 @@ func (r *Reader) account(ref refs.Ref, b *Run, x *coding.Item) (Account, error) 
 	return out, nil
 }
 
-// again prepares the ruleset of a run as it was then. The outputs of scripts are
-// not needed for what the run has written down.
-func (r *Reader) again(b *Run) (*machine, error) {
-	with := setup{Templates: b.Templates, Scopes: b.Scopes, Scripts: map[string]outputs{}}
-	if b.Mapping != nil {
-		with.Mapping = &b.Mapping.Mapping
+// found reads what a step gave the item and what the clauses of its rule came to.
+// A script has none.
+func (p *Place) found(step int, rule *Rule) (coding.Labels, []Clause) {
+	at, out := Finding{}, []Clause{}
+	if i := slices.IndexFunc(p.Findings, func(f Finding) bool { return f.Step == step }); i >= 0 {
+		at = p.Findings[i]
 	}
-	for _, x := range b.Scripts {
-		with.Scripts[x.ScriptSHA256] = outputs{}
+	if rule.Authority.Script != "" {
+		return at.Labels, out
 	}
-	return r.machine(b.Ruleset, b.Dataset, with)
-}
-
-// clauses asks the parts of a condition one by one.
-func clauses(e *Expr, x subject) ([]Clause, error) {
-	parts := append(slices.Clone(e.All), e.Any...)
-	if len(parts) == 0 {
-		parts = []Expr{*e}
-	}
-	out := []Clause{}
-	for _, p := range parts {
-		c, err := p.compile()
-		if err != nil {
-			return nil, err
+	list, _, _ := rule.Expr.clauses()
+	for i, e := range list {
+		c := Clause{e, No, []coding.Evidence{}, []string{}}
+		if i < len(at.Clauses) {
+			h := at.Clauses[i]
+			c.Is, c.Quotes, c.Missing = h.Is, append(c.Quotes, h.Quotes...), append(c.Missing, h.Missing...)
 		}
-		v := c(x)
-		at := Clause{p, v.is, []coding.Evidence{}, append([]string{}, v.missing...)}
-		if len(v.at) > 0 {
-			at.Quotes, _ = evidence(x.Text, v.at)
-		}
-		out = append(out, at)
+		out = append(out, c)
 	}
-	return out, nil
+	return at.Labels, out
 }

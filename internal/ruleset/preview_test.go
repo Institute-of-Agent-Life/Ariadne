@@ -3,6 +3,8 @@ package ruleset
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +40,7 @@ func TestP11_R07_09_Preview(t *testing.T) {
 	equal(t, []any{l.short(dataset, p.Out[0].Item), p.Out[0].Reasons}, []any{"e", []string{"不算数"}})
 	near := map[string][]string{}
 	for _, n := range p.NearMisses.Candidates {
-		near[l.short(dataset, n.Item)] = n.Failed.ContainsAny
+		near[l.short(dataset, n.Item)] = n.Rules[0].Failed.ContainsAny
 	}
 	equal(t, near, map[string][]string{"c": {"更新"}, "d": {"慢"}})
 
@@ -290,7 +292,7 @@ func TestPreviewDigest(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	want := strings.Fields("schema ruleset rules dataset definition scope templates mapping authority scripts accept steps destinations hits near_misses conflicts exceptions agreed out denominators affected differences captures shares preview_sha256")
+	want := strings.Fields("schema ruleset rules dataset definition scope in_force templates mapping authority scripts accept steps destinations hits near_misses conflicts exceptions agreed out denominators affected differences captures shares preview_sha256")
 	got := slices.Sorted(keys(members))
 	slices.Sort(want)
 	equal(t, got, want)
@@ -337,6 +339,115 @@ func TestPreviewIsSeen(t *testing.T) {
 		equal(t, []string{got["i10"], got["i11"]}, []string{coding.SeenBefore, coding.SeenBefore}) // a hit and a near miss
 		return err
 	})
+}
+
+// A hit is told as well where a later step takes the item out, so it is no blind
+// case of the check set any more.
+func TestFilteredIsSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\nb,好\nc,真慢\n"), l.define(tone())
+	set := l.sealed(dataset, "a", "b")
+	p := l.preview(asks(l.set(definition, l.gives(definition, words("慢"), "slow"), drops(Expr{Label: "slow"})), dataset))
+	equal(t, []int{len(p.Hits), len(p.Out)}, []int{0, 3}) // of b nobody can tell whether it has the label
+	set = l.opened(set)
+	l.judge(dataset, definition, "a", "slow")
+	l.judge(dataset, definition, "b")
+	l.read(func(r *Reader) error {
+		list, err := r.References(set, definition)
+		for _, x := range list {
+			equal(t, []string{l.short(dataset, x.Item), x.Standing}, []string{l.short(dataset, x.Item), coding.SeenBefore})
+		}
+		equal(t, len(list), 2)
+		return err
+	})
+}
+
+// Whoever is shown where an item ended knows what the rules make of it as soon as
+// one of them has looked at it. That is noted first, and without the note nothing is
+// shown.
+func TestShownIsSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	table := "id,text,language,score,group\nout,慢,en,2,o\nlost,没有话说,zh,2,l\nkept,慢,zh,2,k\ndrop,太慢,zh,2,d\ntwin,慢极了,zh,2,h\nhit,慢,zh,2,h\nodd,慢吗,zh,,q\nnone,好,zh,2,n\n"
+	first, second, definition := l.data("id,text,language,score,group\nx,好,zh,2,x\n"), l.data(table), l.define(tone())
+	w := wording(definition, words("慢"), "slow")
+	w.Exceptions = []Exception{{Dataset: second, Item: l.items(second, "kept")[0], Keep: coding.Undetermined, Reason: "看过"}}
+	rule := l.rule(w)
+	ruleset := l.set(definition, drops(words("没有")), labelling(rule), drops(Expr{All: []Expr{{Label: "slow"}, words("太")}}),
+		merges("text", "asc", "group"), l.gives(definition, field("score", "1"), "negative"))
+	q := asks(ruleset, first)
+	q.Scope = Scope{Languages: []string{"zh"}}
+	l.approves(q)
+	l.ran(ruleset, second)
+	equal(t, l.noted(second), "")
+	want := []string{}
+	for _, c := range [][2]string{{OutOfScope, "out"}, {Excepted, "kept"}, {Filtered, "drop lost"}, {Merged, "twin"}, {Ambiguous, "odd"}, {Applied, "hit"}, {NoMatch, "none"}} {
+		list, err := l.Queue(jia, me, ruleset, second, c[0])
+		must(t, err)
+		items := []string{}
+		for _, x := range list {
+			items = append(items, x.Item)
+		}
+		equal(t, l.short(second, items...), c[1])
+		if c[0] != OutOfScope && c[0] != Excepted { // no rule has looked at these, nor at lost
+			want = append(want, strings.TrimSuffix(c[1], " lost"))
+		}
+		slices.Sort(want)
+		equal(t, []string{c[0], l.noted(second)}, []string{c[0], strings.Join(want, " ")})
+	}
+	_, err := l.Explain(jia, me, second, l.items(second, "lost")[0])
+	must(t, err)
+	equal(t, l.noted(second), "drop hit lost none odd twin")
+
+	// So does everything else that names items.
+	for name, c := range map[string]struct {
+		run  bool
+		show func(refs.Ref) error
+		want string
+	}{
+		"preview": {false, func(d refs.Ref) error { x := q; x.Dataset = d; _, err := l.Preview(jia, me, x); return err }, "drop hit kept odd twin"},
+		"swap": {false, func(d refs.Ref) error {
+			x := q
+			x.Dataset = d
+			_, err := l.Swap(jia, me, SwapRequest{x, 2, 3})
+			return err
+		}, "drop odd twin"},
+		"consequences": {true, func(refs.Ref) error { _, err := l.Consequences(me, ruleset); return err }, "hit kept"},
+		"correction": {true, func(refs.Ref) error {
+			_, err := l.Correct(jia, me, CorrectionRequest{rule, "x", nil, RuleRequest{Head: l.head(rule.ID, 1), Wording: w}})
+			return err
+		}, "hit kept"},
+	} {
+		d := l.data(table)
+		if name == "correction" {
+			w.Text = "第二版"
+		}
+		if c.run {
+			l.ran(ruleset, d)
+		}
+		equal(t, []string{name, l.noted(d)}, []string{name, ""})
+		must(t, c.show(d))
+		equal(t, []string{name, l.noted(d)}, []string{name, c.want})
+	}
+	last := l.data(table)
+	l.ran(ruleset, last)
+	l.withdraws(ruleset)
+	must(t, l.chooses(ruleset, AcceptCorrection))
+	equal(t, l.noted(last), "hit kept")
+
+	again := l.data(table)
+	next := l.set(definition, labelling(rule))
+	l.approves(asks(next, first))
+	l.ran(next, again)
+	open := filepath.Join(l.dir, "intents/jia@synthetic")
+	must(t, os.Chmod(open, 0500))
+	list, err := l.Queue(jia, me, next, again, Applied)
+	x, err2 := l.Explain(jia, me, again, l.items(again, "hit")[0])
+	must(t, os.Chmod(open, 0700))
+	if err == nil || list != nil || err2 == nil || x != nil {
+		t.Fatal("shown without a note", err, list, err2, x)
+	}
 }
 
 // That a rule hits an item is told as well where the item cannot have a label. Of
@@ -391,7 +502,7 @@ func TestNearMisses(t *testing.T) {
 	dataset, definition := l.data(table+"two,别的,2\nhalf,别的,\n"), l.define(tone())
 	ruleset := l.set(definition, l.gives(definition, Expr{All: []Expr{words("更新"), field("score", "1")}}, "slow"))
 	n := l.preview(asks(ruleset, dataset)).NearMisses
-	equal(t, []any{n.Total, len(n.Candidates), n.NotRanked, l.short(dataset, n.Candidates[0].Item), n.Candidates[0].Sim, n.Candidates[0].Place}, []any{61, mostNear, false, "near2", 1, 1})
+	equal(t, []any{n.Total, len(n.Candidates), n.NotRanked, l.short(dataset, n.Candidates[0].Item), n.Candidates[0].Sim, n.Candidates[0].Rules[0].Place}, []any{61, mostNear, false, "near2", 1, 1})
 	for i := range n.Candidates[1:] {
 		a, b := n.Candidates[i], n.Candidates[i+1]
 		if a.Sim < b.Sim || a.Sim == b.Sim && a.Item >= b.Item {
@@ -403,6 +514,23 @@ func TestNearMisses(t *testing.T) {
 	if slices.ContainsFunc(n.Candidates, func(x Near) bool { return x.Item == l.items(dataset, "near1")[0] }) {
 		t.Fatal("not known is not a miss")
 	}
+
+	// They are items: however many rules miss one, it counts once and takes no place
+	// of another one.
+	dataset = l.data("id,text,score\nhit,更新后很慢,1\nx,更新后很慢,2\ny,更新前也慢,2\nz,别的,2\n")
+	steps := []Step{}
+	for i := range 50 {
+		steps = append(steps, l.gives(definition, Expr{All: []Expr{words("更新", "x"+strconv.Itoa(i)), field("score", "1")}}, "slow"))
+	}
+	n = l.preview(asks(l.set(definition, steps...), dataset)).NearMisses
+	equal(t, []any{n.Total, len(n.Candidates), l.short(dataset, n.Candidates[0].Item), l.short(dataset, n.Candidates[1].Item)}, []any{2, 2, "x", "y"})
+	for _, c := range n.Candidates {
+		equal(t, []any{len(c.Rules), c.Rules[0], c.Rules[49].Rule}, []any{50, Missed{*steps[0].Rule, field("score", "1"), 1}, *steps[49].Rule})
+	}
+	other := l.gives(definition, Expr{All: []Expr{words("没有"), field("score", "2")}}, "slow")
+	n = l.preview(asks(l.set(definition, steps[0], other), dataset)).NearMisses
+	equal(t, []int{n.Total, len(n.Candidates[0].Rules)}, []int{3, 2})
+	equal(t, []int{n.Candidates[0].Rules[0].Place, n.Candidates[0].Rules[1].Place}, []int{1, 0})
 }
 
 func TestNotRanked(t *testing.T) {
@@ -413,7 +541,9 @@ func TestNotRanked(t *testing.T) {
 		table += "h" + strconv.Itoa(i) + "," + strings.Repeat("甲", 3000+i) + ",1\nn" + strconv.Itoa(i) + "," + strings.Repeat("甲", 3500+i) + ",2\n"
 	}
 	dataset, definition := l.data(table), l.define(tone())
-	n := l.preview(asks(l.set(definition, l.gives(definition, Expr{All: []Expr{words("甲"), field("score", "1")}}, "slow")), dataset))
+	rule := l.gives(definition, Expr{All: []Expr{words("甲"), field("score", "1")}}, "slow")
+	twice := l.gives(definition, Expr{All: []Expr{words("甲", "乙"), field("score", "1")}}, "slow")
+	n := l.preview(asks(l.set(definition, rule, twice), dataset))
 	equal(t, []any{n.NearMisses, len(n.Hits)}, []any{NearMisses{60, true, []Near{}}, 60})
 }
 

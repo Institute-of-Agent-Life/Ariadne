@@ -258,7 +258,7 @@ func TestCleanBatches(t *testing.T) {
 		"clean clean":                 "hold 0.5,lower 0.2",
 		"clean none open clean":       "hold 0.5,hold 0.5,hold 0.5,lower 0.2", // without evidence it neither counts nor breaks
 		"clean half clean clean":      "hold 0.5,hold 0.5,hold 0.5,lower 0.2",
-		"clean waiting clean clean":   "hold 0.5,wait,hold 0.5,lower 0.2",
+		"clean waiting clean clean":   "hold 0.5,wait,lower 0.2,hold 0.2", // nobody knows yet what that one says
 		"clean error clean clean":     "hold 0.5,raise 0.75,hold 0.75,lower 0.2",
 		"clean waiting error":         "hold 0.5,wait,raise 0.75",
 		"clean clean clean clean":     "hold 0.5,lower 0.2,hold 0.2,hold 0.2",
@@ -270,14 +270,99 @@ func TestCleanBatches(t *testing.T) {
 			t.Fatalf("%s:\n%s\n%s", kinds, got, want)
 		}
 	}
-	// A batch that is finished after a later one lowers nothing any more.
-	a, b, c := make(1, one, "clean"), make(2, one, "clean"), make(3, one, "error")
-	list := []*audit{a, b, c}
-	for _, x := range []*audit{a, c, b} {
-		r := x.rule(&p, Drift{Value: "0"}, list)
-		x.ruling = &r
+	// What counts is the order in which they were ruled about, and not that in which
+	// they were drawn: "2" is ruled about first here, then "1", then "3".
+	for _, c := range []struct {
+		kinds string
+		order []int
+		want  string
+	}{
+		{"clean clean error", []int{1, 3, 2}, "hold 0.5,raise 0.75,hold 0.75"},
+		{"error clean clean", []int{2, 1, 3}, "hold 0.5,raise 0.75,hold 0.75"},
+		{"half clean clean", []int{2, 1, 3}, "hold 0.5,hold 0.5,hold 0.5"},
+		{"clean clean none", []int{1, 3, 2}, "hold 0.5,hold 0.5,lower 0.2"},
+		{"clean clean open", []int{1, 3, 2}, "hold 0.5,hold 0.5,lower 0.2"},
+		{"clean clean clean", []int{3, 1, 2}, "hold 0.5,lower 0.2,hold 0.2"},
+		{"clean clean clean clean", []int{4, 3, 2, 1}, "hold 0.5,lower 0.2,hold 0.2,hold 0.2"},
+	} {
+		list, got := []*audit{}, []string{}
+		for i, k := range strings.Fields(c.kinds) {
+			list = append(list, make(i+1, one, k))
+		}
+		for i, n := range c.order {
+			r := list[n-1].rule(&p, Drift{Value: "0"}, list)
+			equal(t, r.Number, i+1)
+			list[n-1].ruling, got = &r, append(got, r.Rule+" "+r.To)
+		}
+		equal(t, []any{c.kinds, c.order, strings.Join(got, ",")}, []any{c.kinds, c.order, c.want})
 	}
-	equal(t, []any{a.ruling.Rule, c.ruling.Rule, b.ruling.Rule, b.ruling.To, b.ruling.Number}, []any{Hold, Raise, Hold, "0.75", 3})
+}
+
+// The same once more with everything stored, and with a request that is sent twice.
+func TestRulingOrder(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	p := ordinary()
+	p.Rate, p.MaxError = "0.5", "0.5"
+	table := func() string {
+		out := "id,text\n"
+		for i := range 12 {
+			out += "i" + strconv.Itoa(i) + ",第" + strconv.Itoa(i) + "次很慢" + strconv.Itoa(*l.calls) + "\n"
+		}
+		return out
+	}
+	ruleset, first, _ := l.policed(p, table())
+	source := l.item(first, "i0").Source
+	list := []refs.Ref{first, l.from(source, table()), l.from(source, table())}
+	random := map[string][]string{}
+	for _, d := range list {
+		l.ran(ruleset, d)
+		random[d.ID] = l.draws(ruleset, d).Random
+	}
+	rule := func(d refs.Ref, outcome string) *Ruling {
+		for _, item := range random[d.ID] {
+			q := LookRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: d, Looked: Looked{Item: item, Outcome: outcome, Reason: "看过"}}
+			must(t, l.Look(jia, me, q))
+			was := tree(t, l.dir)
+			must(t, l.Look(jia, me, q)) // sent again
+			equal(t, tree(t, l.dir), was)
+		}
+		a, err := l.Audit(jia, me, ruleset, d)
+		must(t, err)
+		return a.Ruling
+	}
+	b, a, c := rule(list[1], Correct), rule(list[0], Wrong), rule(list[2], Correct)
+	equal(t, []any{b.Number, b.Rule, b.To}, []any{1, Hold, "0.5"})
+	equal(t, []any{a.Number, a.Rule, a.To}, []any{2, Raise, "0.75"})
+	equal(t, []any{c.Number, c.Rule, c.To, c.Batches}, []any{3, Hold, "0.75", []int{3}})
+}
+
+// A damaged audit is said to be one, whichever other one somebody works on, and
+// nothing is decided without it.
+func TestDamagedAudit(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	p := ordinary()
+	p.Rate = "1"
+	ruleset, first, _ := l.policed(p, "id,text\na,很慢\n")
+	sets := map[string]refs.Ref{}
+	for _, d := range []refs.Ref{first, l.data("id,text\nb,真慢\n"), l.data("id,text\nc,太慢\n")} {
+		l.ran(ruleset, d)
+		id, err := batchID(ruleset, d)
+		must(t, err)
+		sets[id] = d
+	}
+	order := slices.Sorted(keys(sets)) // in which they are read
+	item := l.draws(ruleset, sets[order[0]]).Random[0]
+	l.draws(ruleset, sets[order[1]])
+	must(t, l.damage("coding/jia@synthetic/audits/"+order[1]+"/events.jsonl", func(s string) string { return strings.Replace(s, `"drawn"`, `"taken"`, 1) }, func() error {
+		was := tree(t, l.dir)
+		is(t, l.Look(jia, me, LookRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: sets[order[0]], Looked: Looked{Item: item, Outcome: Correct}}), refs.ErrDamaged)
+		is(t, l.Draw(jia, me, DrawRequest{l.next(), ruleset, sets[order[2]]}), refs.ErrDamaged)
+		equal(t, tree(t, l.dir), was)
+		return nil
+	}))
+	l.draws(ruleset, sets[order[2]])
 }
 
 func TestPolicy(t *testing.T) {
@@ -589,6 +674,151 @@ func TestRechecks(t *testing.T) {
 	equal(t, l.state(next, definition, "f").Rule, ruleset)
 	refusedFor(t, back(x.CopySHA256), "already_applied")
 	refusedFor(t, judge(1, x.Seqs[0], coding.Labels{}, ""), "already_applied")
+}
+
+// What a step gave and which part of its condition held is what the run wrote down.
+// Neither can be told from the item later, since other steps gave it labels too.
+func TestSameClause(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	p := ordinary()
+	p.Rate = "1"
+	dataset, definition := l.data("id,text\na,慢\nb,又慢\nc,快\n"), l.define(tone())
+	ruleset := l.set(definition, l.gives(definition, words("慢"), "slow"), l.gives(definition, Expr{Any: []Expr{{Label: "slow"}, words("快")}}, "negative"))
+	l.approves(asks(ruleset, dataset))
+	l.ran(ruleset, dataset)
+	_, err := l.SavePolicy(jia, me, PolicyRequest{l.next(), 0, ruleset, p})
+	must(t, err)
+	l.draws(ruleset, dataset)
+	wrong := l.items(dataset, "a")[0]
+	must(t, l.looks(ruleset, dataset, wrong, Wrong))
+	open := func() *Rechecked {
+		id, err := l.OpenRecheck(jia, me, RecheckRequest{l.next(), ruleset, dataset, wrong, SameClause, "x"})
+		must(t, err)
+		x, err := l.Rechecked(jia, me, id)
+		must(t, err)
+		return x
+	}
+	x := open()
+	equal(t, l.short(dataset, x.Items[0].Item, x.Items[1].Item), "a b")
+	equal(t, len(x.Items), 2)
+
+	// Whatever becomes of an item, the queue has what the run gave it, and what it is
+	// now beside that.
+	l.act(dataset, definition, coding.ReturnedEvent, "b", "再看")
+	list, err := l.Queue(jia, me, ruleset, dataset, Applied)
+	must(t, err)
+	b := list[slices.IndexFunc(list, func(q Queued) bool { return l.short(dataset, q.Item) == "b" })]
+	equal(t, []any{b.Labels.IDs(), b.Rules, b.Now.Status, b.Now.Labels, b.Now.Reason}, []any{[]string{"negative", "slow"}, []refs.Ref{*l.rules(ruleset)[0], *l.rules(ruleset)[1]}, coding.Returned, coding.Labels(nil), "再看"})
+	a, err := l.Audit(jia, me, ruleset, dataset)
+	must(t, err)
+	for _, s := range a.Items {
+		equal(t, len(s.Labels) > 0, true)
+	}
+	equal(t, len(open().Items), 2) // and it is still one that the mistake reached
+}
+
+// WriteBack is one event for each dataset, also where an item was labelled under
+// two definitions.
+func TestWriteBack(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	p := ordinary()
+	p.Rate = "1"
+	dataset, definition := l.data("id,text\na,慢\nb,又慢\n"), l.define(tone())
+	next, more := l.define(tone()), l.data("id,text\nc,很慢\n")
+	rule := l.rule(wording(definition, words("慢"), "slow"))
+	one, two := l.set(definition, labelling(rule)), l.set(definition, labelling(rule), drops(words("没有")))
+	q := asks(two, dataset)
+	q.Mapping = here(definition, next)
+	l.approves(asks(one, dataset))
+	l.approves(q)
+	l.ran(one, dataset)
+	l.ran(one, more)
+	l.ran(two, dataset)
+	_, err := l.SavePolicy(jia, me, PolicyRequest{l.next(), 0, one, p})
+	must(t, err)
+	l.draws(one, dataset)
+	wrong := l.items(dataset, "a")[0]
+	must(t, l.looks(one, dataset, wrong, Wrong))
+	open := func() *Rechecked {
+		id, err := l.OpenRecheck(jia, me, RecheckRequest{l.next(), one, dataset, wrong, SameRule, "x"})
+		must(t, err)
+		x, err := l.Rechecked(jia, me, id)
+		must(t, err)
+		for _, p := range x.Datasets {
+			equal(t, []int{p.Left, p.Seq}, []int{p.Items, 0})
+		}
+		for i := range x.Items {
+			must(t, l.Rejudge(jia, me, RejudgeRequest{l.next(), id, Rejudged{i + 1, 0, coding.Labels{}, "", "x"}}))
+		}
+		x, err = l.Rechecked(jia, me, id)
+		must(t, err)
+		return x
+	}
+	ends := func() []int {
+		out := []int{}
+		l.read(func(r *Reader) error {
+			for _, d := range []refs.Ref{dataset, more} {
+				g, err := r.Log(d)
+				must(t, err)
+				out = append(out, g.Last)
+			}
+			return nil
+		})
+		return out
+	}
+	portions := func(x *Rechecked) map[string][]int {
+		out := map[string][]int{}
+		for _, p := range x.Datasets {
+			out[p.Dataset.ID] = []int{p.Items, p.Left, p.Seq}
+		}
+		return out
+	}
+
+	// One item that is locked under one of the definitions keeps everything back, in
+	// the other dataset as well.
+	x := open()
+	equal(t, []any{len(x.Items), portions(x)}, []any{5, map[string][]int{dataset.ID: {4, 0, 0}, more.ID: {1, 0, 0}}})
+	l.act(dataset, next, coding.LockedEvent, "b", "核对过")
+	was := ends()
+	err = l.WriteBack(jia, me, WriteBackRequest{l.next(), x.ID, x.CopySHA256})
+	var stale *coding.Stale
+	if !errors.As(err, &stale) || len(stale.Latest) != 1 || stale.Latest[0].Definition != next {
+		t.Fatal(err)
+	}
+	equal(t, ends(), was)
+	l.act(dataset, next, coding.UnlockedEvent, "b", "可以改")
+
+	x = open()
+	was = ends()
+	must(t, l.WriteBack(jia, me, WriteBackRequest{l.next(), x.ID, x.CopySHA256}))
+	now := ends()
+	equal(t, now, []int{was[0] + 1, was[1] + 1})
+	x, err = l.Rechecked(jia, me, x.ID)
+	must(t, err)
+	equal(t, []any{x.Applied, portions(x)}, []any{true, map[string][]int{dataset.ID: {4, 0, now[0]}, more.ID: {1, 0, now[1]}}})
+	for _, d := range []refs.Ref{definition, next} {
+		for _, name := range []string{"a", "b"} {
+			s := l.state(dataset, d, name)
+			equal(t, []any{s.Seq, s.Rule, len(s.Labels)}, []any{now[0], nil, 0})
+		}
+	}
+}
+
+// rules lists those of a ruleset in the order of its steps.
+func (l *lab) rules(ruleset refs.Ref) (out []*refs.Ref) {
+	l.t.Helper()
+	l.read(func(r *Reader) error {
+		set, err := load[Ruleset](r, "ruleset", ruleset)
+		for _, s := range set.Steps {
+			if s.Rule != nil {
+				out = append(out, s.Rule)
+			}
+		}
+		return err
+	})
+	return out
 }
 
 // Risky items are picked in a fixed order. A suggestion that nobody opened is not

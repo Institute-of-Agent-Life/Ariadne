@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"regexp"
 	"slices"
@@ -51,14 +52,43 @@ type Place struct {
 	Rules          []refs.Ref    `json:"rules,omitempty"` // that hit it
 	Was            []string      `json:"was,omitzero"`    // labels that the item had before
 	Labels         coding.Labels `json:"labels,omitzero"`
+	// OtherEvidence says that the researcher means the same as the rules, and has
+	// found it in other places of the text.
+	OtherEvidence bool      `json:"other_evidence,omitempty"`
+	Findings      []Finding `json:"findings,omitempty"`
+}
+
+// Finding is what a label step found in an item when it ran. It is written down
+// with the item, so nobody has to work it out again from what is there later. A
+// step that came to the item and of which no clause held leaves none.
+type Finding struct {
+	Step    int           `json:"step"`             // counted from one
+	Labels  coding.Labels `json:"labels,omitzero"`  // that the step gave
+	Clauses []Held        `json:"clauses,omitzero"` // of the condition, unless a script decided
+	Parts   []string      `json:"parts,omitzero"`   // of it that held, of which each is enough where it stands
+}
+
+// Held is what one clause of a condition came to, with what it rests on or lacks.
+type Held struct {
+	Is      Truth             `json:"is"`
+	Quotes  []coding.Evidence `json:"quotes,omitzero"`
+	Missing []string          `json:"missing,omitzero"`
+}
+
+// told says whether a label step looked at an item. Whoever sees where the item
+// ended then knows something of what the rules make of it.
+func (p *Place) told(steps []Stage) bool {
+	i := slices.IndexFunc(steps, func(s Stage) bool { return s.Op == Label })
+	return i >= 0 && p.Left > i
 }
 
 // Stage is one step with how many items came to it and how many went on.
 type Stage struct {
-	ID  string `json:"id"`
-	Op  string `json:"op"`
-	In  int    `json:"in"`
-	Out int    `json:"out"`
+	ID   string    `json:"id"`
+	Op   string    `json:"op"`
+	Rule *refs.Ref `json:"rule,omitempty"` // of a label step
+	In   int       `json:"in"`
+	Out  int       `json:"out"`
 }
 
 // Execution is one pass through the steps. All that is said about a ruleset and a
@@ -100,10 +130,17 @@ func (x *Execution) denominators() Denominators {
 // which every other study has and a later version of the definition is. Only the
 // researcher can say that two labels mean the same.
 type Mapping struct {
-	From   refs.Ref          `json:"from"`
-	To     refs.Ref          `json:"to"`
-	Map    map[string]string `json:"map"`
-	Reason string            `json:"reason"`
+	From   refs.Ref  `json:"from"`
+	To     refs.Ref  `json:"to"`
+	Map    []Renamed `json:"map"`
+	Reason string    `json:"reason"`
+}
+
+// Renamed is a label and what it is here. Both are values: as the name of a member
+// a label could be one that only the core writes.
+type Renamed struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // Stated is a mapping with who stated it.
@@ -118,10 +155,12 @@ type machine struct {
 	set     Ruleset
 	dataset refs.Ref
 	rules   map[refs.Ref]*Rule
+	from    coding.Definition // that the rules are written under
 	own     coding.Definition // that the labels are given under
 	target  refs.Ref
 	mapping *Mapping
-	scopes  []Scope // that it may run on, of which one is enough
+	names   map[string]string // of the labels here, if there is a mapping
+	scopes  []Scope           // that it may run on, of which one is enough
 
 	frame     *coding.Frame
 	log       *coding.Log
@@ -129,7 +168,8 @@ type machine struct {
 	groups    map[string]map[string]string // of each identity: the group of an item
 	excluded  map[string]map[string]bool   // and those that it does not count
 	scripts   map[string]outputs           // by the digest of the script
-	asks      map[string]condition         // by the id of the step
+	filters   map[string]condition         // by the id of the step
+	probes    map[string]*probe
 }
 
 // setup is what a pass depends on beside the ruleset and the dataset.
@@ -142,7 +182,7 @@ type setup struct {
 
 func (r *Reader) machine(ruleset, dataset refs.Ref, with setup) (*machine, error) {
 	m := &machine{ref: ruleset, dataset: dataset, rules: map[refs.Ref]*Rule{}, mapping: with.Mapping, scopes: with.Scopes, scripts: with.Scripts,
-		groups: map[string]map[string]string{}, excluded: map[string]map[string]bool{}, asks: map[string]condition{}}
+		groups: map[string]map[string]string{}, excluded: map[string]map[string]bool{}, filters: map[string]condition{}, probes: map[string]*probe{}}
 	var err error
 	if m.set, err = load[Ruleset](r, "ruleset", ruleset); err != nil {
 		return nil, err
@@ -172,7 +212,7 @@ func (r *Reader) machine(ruleset, dataset refs.Ref, with setup) (*machine, error
 func (r *Reader) ready(m *machine, x *Step) (err error) {
 	switch x.Op {
 	case Filter:
-		m.asks[x.ID], err = x.Expr.compile()
+		m.filters[x.ID], err = x.Expr.compile()
 	case Label:
 		rule, err := load[Rule](r, "rule", *x.Rule)
 		if err != nil {
@@ -182,7 +222,7 @@ func (r *Reader) ready(m *machine, x *Step) (err error) {
 		if sha := rule.Authority.Script; sha != "" && m.scripts[sha] == nil {
 			return refuse("script_receipt_missing:" + x.Rule.ID)
 		}
-		m.asks[x.ID], err = rule.Expr.compile()
+		m.probes[x.ID], err = rule.Expr.probe()
 		return err
 	case Dedupe:
 		if x.Same.Template && m.templates == nil {
@@ -222,6 +262,7 @@ func (r *Reader) translate(m *machine) (err error) {
 			return refuse("mapping_missing")
 		}
 		m.own, err = r.Definition(m.target)
+		m.from = m.own
 		return err
 	}
 	if q.From != m.set.Definition || q.To == q.From || q.To.Study != r.Study {
@@ -230,8 +271,7 @@ func (r *Reader) translate(m *machine) (err error) {
 	if blank(q.Reason) {
 		return refuse("reason_missing")
 	}
-	from, err := load[coding.Definition](r, "definition", q.From)
-	if err != nil {
+	if m.from, err = load[coding.Definition](r, "definition", q.From); err != nil {
 		return err
 	}
 	if m.own, err = r.Definition(q.To); err != nil {
@@ -241,14 +281,16 @@ func (r *Reader) translate(m *machine) (err error) {
 	known := func(d *coding.Definition, label string) bool {
 		return slices.ContainsFunc(d.Labels, func(l coding.Label) bool { return l.ID == label })
 	}
-	for a, b := range q.Map {
-		if !known(&from, a) || !known(&m.own, b) {
+	m.names = map[string]string{}
+	for _, x := range q.Map {
+		if m.names[x.From] != "" || !known(&m.from, x.From) || !known(&m.own, x.To) {
 			return invalid("mapping")
 		}
+		m.names[x.From] = x.To
 	}
 	missing := []string{}
 	need := func(label string) {
-		if reason := "mapping_missing:" + label; q.Map[label] == "" && !slices.Contains(missing, reason) {
+		if reason := "mapping_missing:" + label; m.names[label] == "" && !slices.Contains(missing, reason) {
 			missing = append(missing, reason)
 		}
 	}
@@ -261,7 +303,7 @@ func (r *Reader) translate(m *machine) (err error) {
 			rule := m.rules[*x.Rule]
 			rule.Expr.labels(need)
 			for _, a := range rule.Assign {
-				if need(a.Label); q.Map[a.Label] != "" {
+				if need(a.Label); m.names[a.Label] != "" {
 					list = append(list, m.mapped(a))
 				}
 			}
@@ -300,7 +342,7 @@ func (m *machine) mapped(a Assign) Assign {
 	if m.mapping == nil {
 		return a
 	}
-	if a.Label = m.mapping.Map[a.Label]; !m.own.Roles {
+	if a.Label = m.names[a.Label]; !m.own.Roles {
 		a = Assign{Label: a.Label}
 	}
 	return a
@@ -321,7 +363,7 @@ func (p *passing) leave(step int, destination string) *Place {
 }
 
 // run passes the items of a dataset through some steps, in this order.
-func (m *machine) run(steps []Step) (*Execution, error) {
+func (m *machine) run(steps []Step) *Execution {
 	out := &Execution{Steps: []Stage{}, Counts: map[string]int{}, Items: make([]Place, len(m.frame.Items))}
 	excepted := m.exceptions()
 	on := []*passing{}
@@ -340,12 +382,10 @@ func (m *machine) run(steps []Step) (*Execution, error) {
 		in := len(on)
 		m.step(&steps[i], n, on)
 		on = slices.DeleteFunc(on, func(p *passing) bool { return p.place.Destination != "" })
-		out.Steps = append(out.Steps, Stage{steps[i].ID, steps[i].Op, in, len(on)})
+		out.Steps = append(out.Steps, Stage{steps[i].ID, steps[i].Op, steps[i].Rule, in, len(on)})
 	}
 	for _, p := range on {
-		if err := m.settle(p, len(steps)+1); err != nil {
-			return nil, err
-		}
+		m.settle(p, len(steps)+1)
 	}
 	for _, d := range destinations {
 		out.Counts[d] = 0
@@ -353,7 +393,7 @@ func (m *machine) run(steps []Step) (*Execution, error) {
 	for i := range out.Items {
 		out.Counts[out.Items[i].Destination]++
 	}
-	return out, nil
+	return out
 }
 
 func (m *machine) subject(p *passing, x *coding.Item) subject {
@@ -371,7 +411,7 @@ func (m *machine) found(x *coding.Item) ([]string, bool) {
 // earlier step gave the item counts beside what it already is.
 func (m *machine) labelled(p *passing, label string) Truth {
 	if m.mapping != nil {
-		label = m.mapping.Map[label]
+		label = m.names[label]
 	}
 	switch {
 	case slices.Contains(p.claims.IDs(), label):
@@ -450,7 +490,7 @@ func (m *machine) step(x *Step, n int, on []*passing) {
 	switch x.Op {
 	case Filter:
 		for _, p := range on {
-			switch v := m.asks[x.ID](p.subject); {
+			switch v := m.filters[x.ID](p.subject); {
 			case v.is == Unknown:
 				p.leave(n, Ambiguous).Missing = v.missing
 			case (v.is == Yes) == (x.OnTrue == "drop"):
@@ -515,17 +555,27 @@ func (m *machine) group(x *Step, p *passing) (group string, missing []string) {
 
 var decimal = regexp.MustCompile(`^[+-]?[0-9]{1,100}(\.[0-9]{1,100})?$`)
 
-// compare orders two items by a column: numbers by their size and before all
-// other words, and an item without a value after all that have one.
+// compare orders two items by a column: times by when they are and numbers by
+// their size, both before all other words, and an item without a value after all
+// that have one.
 func (r *Representative) compare(a, b *coding.Item) int {
 	x, y := value(a, r.Field), value(b, r.Field)
-	c := 0
-	p, q := decimal.MatchString(x), decimal.MatchString(y)
 	switch {
 	case x == "" && y != "":
 		return 1
 	case x != "" && y == "":
 		return -1
+	}
+	c := 0
+	s, t := moment(a, r.Field), moment(b, r.Field)
+	p, q := decimal.MatchString(x), decimal.MatchString(y)
+	switch {
+	case s != nil && t != nil:
+		c = s.Compare(*t)
+	case s != nil || t != nil:
+		if c = 1; s != nil {
+			c = -1
+		}
 	case p && q:
 		m, _ := new(big.Rat).SetString(x)
 		n, _ := new(big.Rat).SetString(y)
@@ -544,33 +594,69 @@ func (r *Representative) compare(a, b *coding.Item) int {
 }
 
 // label gives an item the labels of one rule, if it hits. They are given for good
-// only when the item went through all steps.
+// only when the item went through all steps. What stands against them already, and
+// no later step can mend, takes the item out here.
 func (m *machine) label(x *Step, n int, p *passing) {
-	rule := m.rules[*x.Rule]
-	v := m.asks[x.ID](p.subject)
-	claims := coding.Labels{}
+	rule, found := m.rules[*x.Rule], Finding{Step: n}
+	v := verdict{}
 	if out := m.scripts[rule.Authority.Script]; out != nil {
-		if v, claims = m.told(out[p.ID]); v.is == Unknown {
+		if v, found.Labels = m.told(p.Item, out[p.ID]); v.is == Unknown {
 			p.leave(n, Ambiguous).Reasons = v.missing
 			return
 		}
-	} else if v.is == Yes {
-		claims = m.claims(rule, p.Item, v)
+	} else if v = m.probes[x.ID].find(p.subject, &found); v.is == Yes {
+		found.Labels = m.claims(rule, p.Item, v)
 	}
-	switch v.is {
-	case Unknown:
-		p.leave(n, Ambiguous).Missing = v.missing
-	case Yes:
+	if v.is == Yes {
 		p.place.Rules = append(p.place.Rules, *x.Rule)
-		p.add(claims)
-		for _, c := range m.own.Broken(p.claims.IDs()) {
-			if c.Kind == exclusive { // no later label can mend this
-				p.clash = append(p.clash, c.String())
-			}
+	}
+	why := []string{}
+	for _, c := range found.Labels {
+		why = append(why, unfit(&m.own, p.Item, coding.Labels{c})...)
+	}
+	if len(why) > 0 {
+		found.Labels = nil // nobody can have such a label
+	}
+	if v.is != No || found.Clauses != nil {
+		p.place.Findings = append(p.place.Findings, found)
+	}
+	switch {
+	case v.is == Unknown:
+		p.leave(n, Ambiguous).Missing = v.missing
+	case len(why) > 0:
+		slices.Sort(why)
+		p.leave(n, Ambiguous).Reasons = slices.Compact(why)
+	case v.is == Yes:
+		p.add(found.Labels)
+		m.contest(p, n)
+	}
+}
+
+// unfit says why an item cannot have some labels. How they go together with others
+// is asked later, and where the definition holds before the first step.
+func unfit(d *coding.Definition, x *coding.Item, claims coding.Labels) []string {
+	alone := *d
+	alone.Constraints, alone.Valid = nil, coding.Valid{}
+	var no *refused
+	if errors.As(coding.ValidateLabels(&alone, x, claims), &no) {
+		return no.Reasons
+	}
+	return nil
+}
+
+// contest takes an item out whose labels contradict each other or what the
+// researcher said, in a way that no later label can mend.
+func (m *machine) contest(p *passing, n int) {
+	for _, c := range m.own.Broken(p.claims.IDs()) {
+		if c.Kind == exclusive {
+			p.clash = append(p.clash, c.String())
 		}
-		if len(p.clash) > 0 {
-			m.against(p, n)
-		}
+	}
+	if len(p.clash) > 0 {
+		m.against(p, n)
+	} else if with, said := word(p.old); with != "" && !covers(said, p.claims) {
+		at := p.leave(n, Conflict)
+		at.With, at.Labels = with, p.claims
 	}
 }
 
@@ -619,70 +705,71 @@ func (m *machine) against(p *passing, n int) {
 
 // settle decides about an item that went through all steps. What the researcher
 // said about it stands, whatever the rules found.
-func (m *machine) settle(p *passing, n int) error {
+func (m *machine) settle(p *passing, n int) {
 	if len(p.claims) == 0 {
 		p.leave(n, NoMatch)
-		return nil
+		return
 	}
 	for _, c := range m.own.Broken(p.claims.IDs()) {
 		p.clash = append(p.clash, c.String())
 	}
 	if len(p.clash) > 0 {
 		m.against(p, n)
-		return nil
+		return
 	}
-	if err := coding.ValidateLabels(&m.own, p.Item, p.claims); err != nil {
-		var no *refused
-		if !errors.As(err, &no) {
-			return err
-		}
-		p.leave(n, Ambiguous).Reasons = no.Reasons
-		return nil
-	}
-	with, same := standing(p.old, p.claims)
+	with, said := word(p.old)
 	switch {
 	case with == "":
 		p.leave(n, Applied)
-	case same:
-		p.leave(n, Excepted)
+	case same(said, p.claims):
+		p.leave(n, Excepted).OtherEvidence = !identical(said, p.claims)
 	default:
 		p.leave(n, Conflict)
 	}
 	p.place.With, p.place.Labels = with, p.claims
-	return nil
 }
 
-// standing says how the word of the researcher stands against some labels, if
-// there is one. What a rule gave is not their word, unless they locked it.
-func standing(x *coding.State, claims coding.Labels) (with string, same bool) {
+// word is what the researcher said about an item, and how. What a rule gave is not
+// their word, unless they locked it.
+func word(x *coding.State) (with string, said coding.Labels) {
 	switch {
-	case x == nil:
-		return "", false
+	case x == nil || x.Locked == nil && x.Rule != nil:
+		return "", nil
 	case x.Locked != nil:
-		with = withLocked
-	case x.Rule != nil:
-		return "", false
+		return withLocked, x.Labels
 	case x.Status == coding.Returned:
-		return withReturned, false
-	default:
-		with = withJudged
+		return withReturned, nil
 	}
-	return with, x.Labels != nil && alike(x.Labels, claims)
+	return withJudged, x.Labels
 }
 
-// alike compares labels with who says them and how, and not where.
-func alike(a, b coding.Labels) bool {
-	short := func(l coding.Labels) []string {
-		out := []string{}
+// covers says whether one answer about an item has all of another one: each label,
+// with everything that is said of who speaks about what, and at least as often.
+func covers(a, b coding.Labels) bool {
+	return !slices.ContainsFunc(b, func(y coding.LabelClaim) bool {
+		return !slices.ContainsFunc(a, func(x coding.LabelClaim) bool {
+			return x.Label == y.Label && x.Count >= y.Count && (x.Roles == nil) == (y.Roles == nil) && (x.Roles == nil || *x.Roles == *y.Roles)
+		})
+	})
+}
+
+// same says whether two answers about an item mean the same. They can rest on
+// other places of the text, which identical asks for as well.
+func same(a, b coding.Labels) bool { return covers(a, b) && covers(b, a) }
+
+func identical(a, b coding.Labels) bool {
+	type place struct {
+		label string
+		coding.Evidence
+	}
+	places := func(l coding.Labels) map[place]bool {
+		out := map[place]bool{}
 		for _, c := range l {
-			s := c.Label
-			if c.Roles != nil {
-				s += "\x00" + c.Roles.Speaker + "\x00" + c.Roles.Stance
+			for _, e := range c.Spans {
+				out[place{c.Label, e}] = true
 			}
-			out = append(out, s)
 		}
-		slices.Sort(out)
 		return out
 	}
-	return slices.Equal(short(a), short(b))
+	return same(a, b) && maps.Equal(places(a), places(b))
 }

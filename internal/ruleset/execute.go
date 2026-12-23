@@ -63,11 +63,24 @@ func batchID(ruleset, dataset refs.Ref) (string, error) { return key("run", rule
 // Run labels the items of a dataset that an approved ruleset applies to, and
 // writes down where every other item ended. The same batch is not run again.
 func (s *Store) Run(study refs.Study, by refs.Actor, q RunRequest) (Batch, error) {
-	receipts, err := s.receipts(q.Jobs)
-	if err != nil {
+	if err := s.run(study, by, q); err != nil && !errors.Is(err, errRan) {
 		return Batch{}, err
 	}
-	_, err = s.write(study, by, q.RequestID, "rule_run", q, []refs.Study{q.Ruleset.Study}, func(r *Reader, tx *refs.Tx) error {
+	var out Batch
+	err := s.Read(study, []refs.Study{q.Ruleset.Study}, func(r *Reader) (err error) { out, err = r.Batch(q.Ruleset, q.Dataset); return err })
+	return out, err
+}
+
+func (s *Store) run(study refs.Study, by refs.Actor, q RunRequest) error {
+	beside := []refs.Study{q.Ruleset.Study}
+	if _, known, err := s.answered(study, by, q.RequestID, "rule_run", q, beside); err != nil || known {
+		return err
+	}
+	receipts, err := s.receipts(q.Jobs)
+	if err != nil {
+		return err
+	}
+	_, err = s.write(study, by, q.RequestID, "rule_run", q, beside, func(r *Reader, tx *refs.Tx) error {
 		id, err := batchID(q.Ruleset, q.Dataset)
 		if err != nil {
 			return err
@@ -79,12 +92,7 @@ func (s *Store) Run(study refs.Study, by refs.Actor, q RunRequest) (Batch, error
 		}
 		return r.execute(tx, id, q, receipts)
 	})
-	if err != nil && !errors.Is(err, errRan) {
-		return Batch{}, err
-	}
-	var out Batch
-	err = s.Read(study, []refs.Study{q.Ruleset.Study}, func(r *Reader) (err error) { out, err = r.Batch(q.Ruleset, q.Dataset); return err })
-	return out, err
+	return err
 }
 
 func (r *Reader) execute(tx *refs.Tx, id string, q RunRequest, receipts []Receipt) error {
@@ -114,10 +122,10 @@ func (r *Reader) execute(tx *refs.Tx, id string, q RunRequest, receipts []Receip
 	if err != nil {
 		return err
 	}
-	done, err := m.run(m.set.Steps)
-	if err != nil {
+	if err = previewed(own, q.Dataset, q.Templates, receipts); err != nil {
 		return err
 	}
+	done := m.run(m.set.Steps)
 	x.Definition, x.Denominators, x.Shares, x.Near = m.target, done.denominators(), m.shares(done), m.beside(done)
 	list := []coding.Outcome{}
 	for i := range done.Items {
@@ -130,7 +138,6 @@ func (r *Reader) execute(tx *refs.Tx, id string, q RunRequest, receipts []Receip
 			o.Prev = old.Seq
 		}
 		list = append(list, o)
-		p.Labels = nil // the log of the dataset has them
 	}
 	x.Execution = *done
 	if len(list) > 0 {
@@ -203,9 +210,15 @@ func (r *Reader) Denominators(ruleset, dataset refs.Ref) (Denominators, error) {
 	return x.Denominators, nil
 }
 
-// Queue shows the items of a run that ended in one place, with the labels that the
-// rules had for them.
-func (s *Store) Queue(study refs.Study, by refs.Actor, ruleset, dataset refs.Ref, destination string) (out []Place, err error) {
+// Queued is an item of a run with what the rules made of it then, and what it is
+// now, null if it is nothing yet.
+type Queued struct {
+	Place
+	Now *Old `json:"now"`
+}
+
+// Queue shows the items of a run that ended in one place.
+func (s *Store) Queue(study refs.Study, by refs.Actor, ruleset, dataset refs.Ref, destination string) (out []Queued, err error) {
 	if !one(destination, destinations...) {
 		return nil, invalid("destination")
 	}
@@ -218,23 +231,23 @@ func (s *Store) Queue(study refs.Study, by refs.Actor, ruleset, dataset refs.Ref
 		if err != nil {
 			return answer{}, err
 		}
-		out = []Place{}
+		out = []Queued{}
 		see := answer{dataset, x.Definition, ruleset, []string{}}
 		for _, p := range x.Items {
 			if p.Destination != destination {
 				continue
 			}
-			if p.tells() {
+			if p.told(x.Steps) {
 				see.items = append(see.items, p.Item)
 			}
-			if now := l.State(p.Item, x.Definition); p.Destination == Applied && now != nil && now.Rule != nil && *now.Rule == ruleset {
-				p.Labels = now.Labels
-			}
-			out = append(out, p)
+			out = append(out, Queued{p, before(l.State(p.Item, x.Definition))})
 		}
 		return see, nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Basis is all that the labels of a run rest on, so that whoever measures with them
@@ -318,28 +331,16 @@ func (s *Store) Swap(study refs.Study, by refs.Actor, q SwapRequest) (out *Swapp
 		return nil, err
 	}
 	err = s.show(study, by, q.beside(), func(r *Reader) (answer, error) {
-		if err := q.Scope.check(); err != nil {
-			return answer{}, err
-		}
-		scripts, err := r.accepted(q.Ruleset, q.Dataset, receipts)
-		if err != nil {
-			return answer{}, err
-		}
-		m, err := r.machine(q.Ruleset, q.Dataset, setup{q.Templates, q.Mapping, []Scope{q.Scope}, scripts})
+		m, _, err := r.posed(&q.Question, receipts)
 		if err != nil {
 			return answer{}, err
 		}
 		if n := len(m.set.Steps); q.I < 1 || q.J < 1 || q.I > n || q.J > n || q.I == q.J {
 			return answer{}, invalid("steps")
 		}
-		if out, err = m.swap(q.I-1, q.J-1); err != nil {
-			return answer{}, err
-		}
-		items := []string{}
-		for _, x := range out.Changed {
-			items = append(items, x.Item)
-		}
-		return answer{q.Dataset, m.target, q.Ruleset, items}, nil
+		see := answer{q.Dataset, m.target, q.Ruleset, nil}
+		out, see.items = m.swap(q.I-1, q.J-1)
+		return see, nil
 	})
 	if err != nil {
 		return nil, err
@@ -347,17 +348,12 @@ func (s *Store) Swap(study refs.Study, by refs.Actor, q SwapRequest) (out *Swapp
 	return out, nil
 }
 
-func (m *machine) swap(i, j int) (*Swapped, error) {
+// swap also names the items of which the lists say what a rule made of them: those
+// that end differently, and those that a step took out once a rule had seen them.
+func (m *machine) swap(i, j int) (*Swapped, []string) {
 	steps := slices.Clone(m.set.Steps)
 	steps[i], steps[j] = steps[j], steps[i]
-	a, err := m.run(m.set.Steps)
-	if err != nil {
-		return nil, err
-	}
-	b, err := m.run(steps)
-	if err != nil {
-		return nil, err
-	}
+	a, b := m.run(m.set.Steps), m.run(steps)
 	out := &Swapped{At: []string{}, Original: listed(a), Swapped: listed(b), Changed: []Changed{}}
 	for k := range steps {
 		if at := apart(out.Original[k].Out, out.Swapped[k].Out); len(at) > 0 {
@@ -365,14 +361,20 @@ func (m *machine) swap(i, j int) (*Swapped, error) {
 			break
 		}
 	}
+	seen, taken := []string{}, func(p *Place, by []Stage) bool { return p.told(by) && p.Left <= len(by) }
 	for k, x := range a.Items {
-		if y := b.Items[k]; x.Destination != y.Destination || !alike(x.Labels, y.Labels) {
+		y := b.Items[k]
+		changed := x.Destination != y.Destination || !identical(x.Labels, y.Labels)
+		if changed {
 			out.Changed = append(out.Changed, Changed{x.Item, Answer{x.Destination, x.Labels}, Answer{y.Destination, y.Labels}})
+		}
+		if changed || taken(&x, a.Steps) || taken(&y, b.Steps) {
+			seen = append(seen, x.Item)
 		}
 	}
 	slices.SortFunc(out.Changed, func(a, b Changed) int { return cmp.Compare(a.Item, b.Item) })
 	out.Same = len(out.Changed) == 0
-	return out, nil
+	return out, seen
 }
 
 func listed(x *Execution) []Listed {

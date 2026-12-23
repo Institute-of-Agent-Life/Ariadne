@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -226,6 +227,34 @@ func TestRepresentative(t *testing.T) {
 			}
 		}
 	}
+
+	// Times go by when they are. Their texts have fractions of any length, and those
+	// of a column are in the notation of its source.
+	list = nil
+	for i, s := range []string{"2025-01-01T00:00:00.11Z", "2025-01-01T00:00:00Z", "2025-01-01T00:00:00.1Z", "2024-12-31T23:00:00-02:00", ""} {
+		x := &coding.Item{ID: strconv.Itoa(i), Values: map[string]rawdata.Value{"day": {Raw: "(NA)"}}}
+		if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			x.EventAt, x.CapturedAt = &at, at
+			x.Values["day"] = rawdata.Value{Raw: []string{"3/1/2025", "4/1/2025", "2/1/2025", "1/1/2025"}[i], At: &at}
+		}
+		list = append(list, x)
+	}
+	for _, field := range []string{eventAt, capturedAt, "day"} {
+		for order, want := range map[string]string{"asc": "1 2 0 3", "desc": "3 0 2 1"} {
+			r := Representative{field, order}
+			sorted, got := slices.Clone(list), []string{}
+			if field == capturedAt {
+				sorted = sorted[:4] // everything was captured at some time
+			} else if want += " 4"; field == "day" && order == "desc" {
+				want = "4 " + strings.TrimSuffix(want, " 4") // a word is after all times, whatever it begins with
+			}
+			slices.SortFunc(sorted, r.compare)
+			for _, x := range sorted {
+				got = append(got, x.ID)
+			}
+			equal(t, []string{field, order, strings.Join(got, " ")}, []string{field, order, want})
+		}
+	}
 }
 
 // What the researcher said about an item stands, whichever way they said it. Where
@@ -272,6 +301,48 @@ func TestResearcherStands(t *testing.T) {
 		equal(t, l.state(dataset, definition, name), s)
 	}
 	equal(t, l.state(dataset, definition, "g").Rule, &ruleset)
+}
+
+// What the researcher said was there first. An item that a rule contradicts leaves
+// at that step, so no later one can take it for something else.
+func TestResearcherFirst(t *testing.T) {
+	t.Parallel()
+	for name, last := range map[string]Step{"drop": drops(Expr{Label: "negative"}), "dedupe": merges("text", "asc", "group")} {
+		for _, with := range []string{withLocked, withJudged, withReturned} {
+			t.Run(name+" "+with, func(t *testing.T) {
+				t.Parallel()
+				l := fresh(t)
+				dataset, definition := l.data("id,text,group\na,慢,g\nb,又慢,g\n"), l.define(tone())
+				was := map[string]coding.State{}
+				for _, x := range []string{"a", "b"} {
+					switch l.judge(dataset, definition, x, "positive"); with {
+					case withLocked:
+						l.act(dataset, definition, coding.LockedEvent, x, "核对过")
+					case withReturned:
+						l.act(dataset, definition, coding.ReturnedEvent, x, "再看")
+					}
+					was[x] = l.state(dataset, definition, x)
+				}
+				ruleset := l.set(definition, l.gives(definition, words("没有"), "crash"), l.gives(definition, words("慢"), "negative"), last)
+				got := l.ends(asks(ruleset, dataset), "a:conflict b:conflict")
+				equal(t, []any{got["a"].Left, got["a"].With, got["a"].Labels.IDs(), len(got["a"].Rules)}, []any{2, with, []string{"negative"}, 1})
+				l.approves(asks(ruleset, dataset))
+				equal(t, l.ran(ruleset, dataset).Denominators, Denominators{2, 2})
+				for x, s := range was {
+					equal(t, l.state(dataset, definition, x), s)
+				}
+			})
+		}
+	}
+
+	// As long as later steps can still say the rest, nothing is against it.
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢还闪退\nb,慢\n"), l.define(tone())
+	l.judge(dataset, definition, "a", "slow", "crash")
+	l.judge(dataset, definition, "b", "slow", "crash")
+	ruleset := l.set(definition, l.gives(definition, words("慢"), "slow"), l.gives(definition, words("闪退"), "crash"))
+	got := l.ends(asks(ruleset, dataset), "a:exception b:conflict")
+	equal(t, []any{got["a"].Left, got["a"].OtherEvidence, got["b"].Left, got["b"].With}, []any{3, true, 3, withJudged})
 }
 
 func TestRulesTogether(t *testing.T) {
@@ -382,10 +453,8 @@ func TestScope(t *testing.T) {
 	l.read(func(r *Reader) error {
 		m, err := r.machine(q.Ruleset, dataset, setup{Scopes: []Scope{{AppVersions: []string{"2.0"}}, {From: &to}}})
 		must(t, err)
-		x, err := m.run(m.set.Steps)
-		must(t, err)
 		on := []string{}
-		for _, p := range x.Items {
+		for _, p := range m.run(m.set.Steps).Items {
 			if p.Destination == Applied {
 				on = append(on, p.Item)
 			}
@@ -457,6 +526,35 @@ func TestSameByIdentityAndTemplate(t *testing.T) {
 	ask := asks(ruleset, dataset)
 	ask.Templates = &search
 	l.ends(ask, "a:applied b:merged c:merged d:applied e:no_match")
+
+	// Whoever agreed to a preview with one search did not agree to another one. Data
+	// that was not in it runs with its own.
+	four, three := l.searched(dataset, 4), l.searched(dataset, 3)
+	run := func(on refs.Ref, search *refs.Ref) (Batch, error) {
+		return l.Run(jia, me, RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: on, Templates: search})
+	}
+	ask.Templates = &four
+	equal(t, l.preview(ask).Denominators, Denominators{5, 5})
+	l.approves(ask)
+	was := tree(t, l.dir)
+	for _, x := range []*refs.Ref{&three, &search} {
+		_, err = run(dataset, x)
+		refusedFor(t, err, "templates_not_previewed")
+	}
+	equal(t, tree(t, l.dir), was)
+	elsewhere := l.templates(other)
+	_, err = run(other, &elsewhere)
+	must(t, err)
+	ask.Templates = &three
+	equal(t, l.preview(ask).Denominators, Denominators{5, 3})
+	l.approves(ask)
+	_, err = run(dataset, &four)
+	refusedFor(t, err, "templates_not_previewed") // it was, and something else after it
+	b, err := run(dataset, &three)
+	must(t, err)
+	equal(t, b.Denominators, Denominators{5, 3})
+	ask.Templates = &search
+
 	ask.Dataset = other
 	_, err = l.Preview(jia, me, ask)
 	names(t, err, "templates")
@@ -467,4 +565,17 @@ func TestSameByIdentityAndTemplate(t *testing.T) {
 	ask = asks(copied, dataset)
 	ask.Templates = &search
 	l.ends(ask, "a:applied b:applied c:applied d:no_match e:no_match")
+}
+
+// Two orders can come to the same labels and rest them on different words.
+func TestSwapLabels(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢死了还卡\n"), l.define(tone())
+	late := Expr{Any: []Expr{{All: []Expr{{Label: "slow"}, words("死")}}, words("卡")}}
+	ruleset := l.set(definition, l.gives(definition, words("慢"), "slow"), l.gives(definition, late, "slow"))
+	x, err := l.Swap(jia, me, SwapRequest{asks(ruleset, dataset), 1, 2})
+	must(t, err)
+	equal(t, []any{x.Same, x.First, len(x.Changed)}, []any{false, 0, 1})
+	equal(t, []any{x.Changed[0].Original.Labels[0].Count, x.Changed[0].Swapped.Labels[0].Count, l.noted(dataset)}, []any{3, 2, "a"})
 }

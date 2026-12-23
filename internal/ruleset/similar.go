@@ -336,9 +336,22 @@ func (r *Reader) counter(out *SimilarCases, q SimilarQuestion) error {
 		out.Unsearched = append(out.Unsearched, Gap{"counterexamples", 1}) // there is nothing to compare with
 		return nil
 	}
+	// Two texts say how often, and of whom, in their own ways. What counts between
+	// them is the labels, who speaks and how.
+	gist := func(l coding.Labels) coding.Labels {
+		out := coding.Labels{}
+		for _, c := range l {
+			x := coding.LabelClaim{Label: c.Label}
+			if c.Roles != nil {
+				x.Roles = &coding.Roles{Speaker: c.Roles.Speaker, Stance: c.Roles.Stance}
+			}
+			out = append(out, x)
+		}
+		return out
+	}
 	for i := range out.List {
 		a := &out.List[i]
-		if s := judged(a.Item); s != nil && !alike(s.Labels, mine.Labels) {
+		if s := judged(a.Item); s != nil && !same(gist(s.Labels), gist(mine.Labels)) {
 			a.Counter = true
 			a.Reason += fmt.Sprintf("，但研究者判为 %s，本条判为 %s", named(s.Labels), named(mine.Labels))
 		}

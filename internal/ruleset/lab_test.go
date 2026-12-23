@@ -313,9 +313,50 @@ func (l *lab) opened(set refs.Ref) refs.Ref {
 // templates looks for the templates of a dataset.
 func (l *lab) templates(dataset refs.Ref) refs.Ref {
 	l.t.Helper()
-	o, err := l.Coding.Raw.SaveTemplates(l.study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset})
+	return l.searched(dataset, 0)
+}
+
+// searched looks for those that at least so many accounts have.
+func (l *lab) searched(dataset refs.Ref, accounts int) refs.Ref {
+	l.t.Helper()
+	o, err := l.Coding.Raw.SaveTemplates(l.study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset, Accounts: accounts})
 	must(l.t, err)
 	return o.Ref
+}
+
+// events lists what the log of a dataset has of one type, in its order.
+func (l *lab) events(dataset refs.Ref, kind string) (out []coding.Event) {
+	l.t.Helper()
+	l.read(func(r *Reader) error {
+		g, err := r.Log(dataset)
+		for _, e := range g.Events {
+			if e.Type == kind {
+				out = append(out, e)
+			}
+		}
+		return err
+	})
+	return out
+}
+
+// noted names the items about which the log says that somebody saw what a rule makes
+// of them.
+func (l *lab) noted(dataset refs.Ref) string {
+	l.t.Helper()
+	items := []string{}
+	for _, e := range l.events(dataset, coding.SeenEvent) {
+		items = append(items, e.Item)
+	}
+	return l.short(dataset, items...)
+}
+
+// seals says anew how a log ends, as if it had always been what it is now.
+func (l *lab) seals(kind, id string) {
+	l.t.Helper()
+	_, err := l.Journal.Write(refs.Request{Study: l.study, ID: l.next(), Op: "test", By: me, Locks: locks}, func(tx *refs.Tx) error {
+		return (&Reader{l.Coding.At(&tx.View, ""), l.Store}).seal(tx, kind, id)
+	})
+	must(l.t, err)
 }
 
 func words(list ...string) Expr { return Expr{ContainsAny: list} }
@@ -412,11 +453,7 @@ func (l *lab) places(q Question) map[string]Place {
 		if err != nil {
 			return err
 		}
-		x, err := m.run(m.set.Steps)
-		if err != nil {
-			return err
-		}
-		sum := 0
+		x, sum := m.run(m.set.Steps), 0
 		for _, n := range x.Counts {
 			sum += n
 		}

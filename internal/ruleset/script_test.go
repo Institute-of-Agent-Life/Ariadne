@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -56,6 +57,19 @@ func (l *lab) boxed(run func(inputLine) coding.Labels) *sandbox {
 	s := &sandbox{run, map[string]Receipt{}, nil}
 	l.Scripts = s
 	return s
+}
+
+// scripted is a step with a rule that leaves the decision to a script.
+func (l *lab) scripted(definition refs.Ref, run func(inputLine) coding.Labels, assign ...Assign) (*sandbox, Step) {
+	l.t.Helper()
+	box := l.boxed(run)
+	sha, err := l.KeepScript(l.study, me, []byte("one"))
+	must(l.t, err)
+	w := wording(definition, words("慢"))
+	w.Assign = assign
+	o, err := l.SaveRule(l.study, me, RuleRequest{Head: l.head("", 0), Wording: w, Authority: &Authority{sha}})
+	must(l.t, err)
+	return box, labelling(o.Ref)
 }
 
 func claims(x inputLine, labels ...string) coding.Labels {
@@ -248,6 +262,163 @@ func TestReceipts(t *testing.T) {
 	refusedFor(t, err, "scripts_unavailable")
 }
 
+// Whoever agreed to a preview agreed to what the script said there. The same words
+// from another job are as good, other words are not, and data that was in no preview
+// runs with what the script says about it.
+func TestReceiptsApproved(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, other, definition := l.data("id,text\na,慢\nb,快\n"), l.data("id,text\nc,慢\n"), l.define(tone())
+	says := "慢"
+	_, step := l.scripted(definition, func(x inputLine) coding.Labels {
+		if *x.Text == says {
+			return claims(x, "slow")
+		}
+		return coding.Labels{}
+	}, Assign{Label: "slow"})
+	ruleset := l.set(definition, step)
+	q := asks(ruleset, dataset)
+	q.Jobs = l.tries(ruleset, dataset)
+	again := l.tries(ruleset, dataset)
+	says = "快"
+	changed, elsewhere := l.tries(ruleset, dataset), l.tries(ruleset, other)
+	l.approves(q)
+	run := func(on refs.Ref, jobs []string) (Batch, error) {
+		return l.Run(jia, me, RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: on, Jobs: jobs})
+	}
+	was := tree(t, l.dir)
+	_, err := run(dataset, changed)
+	refusedFor(t, err, "script_output_not_previewed")
+	equal(t, tree(t, l.dir), was)
+	b, err := run(other, elsewhere)
+	must(t, err)
+	equal(t, b.Denominators, Denominators{1, 1})
+
+	// The last preview that they agreed to counts.
+	q.Jobs = changed
+	l.approves(q)
+	_, err = run(dataset, again)
+	refusedFor(t, err, "script_output_not_previewed")
+	q.Jobs = again
+	l.approves(q)
+	_, err = run(dataset, l.tries(ruleset, dataset))
+	refusedFor(t, err, "script_output_not_previewed")
+	says = "慢"
+	_, err = run(dataset, l.tries(ruleset, dataset))
+	must(t, err)
+	equal(t, []any{l.state(dataset, definition, "a").Rule, l.state(dataset, definition, "b").Rule}, []any{ruleset, nil})
+}
+
+// What a script says about an item is checked before anything rests on it. Neither a
+// filter nor another rule with the same label can hide that it was wrong.
+func TestScriptClaims(t *testing.T) {
+	t.Parallel()
+	one := func(change func(*coding.LabelClaim)) func(inputLine) coding.Labels {
+		return func(x inputLine) coding.Labels {
+			out := claims(x, "slow")
+			change(&out[0])
+			return out
+		}
+	}
+	for name, c := range map[string]struct {
+		run func(inputLine) coding.Labels
+		why string
+	}{
+		"twice":          {func(x inputLine) coding.Labels { return claims(x, "slow", "slow") }, "label_twice:slow"},
+		"no count":       {one(func(c *coding.LabelClaim) { c.Count = 0 }), "count:slow"},
+		"no evidence":    {one(func(c *coding.LabelClaim) { c.Spans = nil }), "evidence_missing:slow"},
+		"another quote":  {one(func(c *coding.LabelClaim) { c.Spans[0].Quote = "快" }), "quote_mismatch:slow"},
+		"an extra label": {func(x inputLine) coding.Labels { return claims(x, "slow", "fast") }, "unknown_label:fast"},
+	} {
+		for _, after := range []string{"nothing", "filter", "rule"} {
+			t.Run(name+", then "+after, func(t *testing.T) {
+				t.Parallel()
+				l := fresh(t)
+				dataset, definition := l.data("id,text\na,慢\n"), l.define(tone())
+				_, step := l.scripted(definition, c.run, Assign{Label: "slow"})
+				steps := []Step{step}
+				switch after {
+				case "filter":
+					steps = append(steps, drops(Expr{Label: "slow"}))
+				case "rule":
+					steps = append(steps, l.gives(definition, words("慢"), "slow"))
+				}
+				ruleset := l.set(definition, steps...)
+				q := asks(ruleset, dataset)
+				q.Jobs = l.tries(ruleset, dataset)
+				p := l.preview(q)
+				equal(t, []any{len(p.Hits), len(p.Out), p.Denominators}, []any{0, 1, Denominators{1, 1}})
+				equal(t, []any{p.Out[0].Destination, p.Out[0].Left, p.Out[0].Reasons}, []any{Ambiguous, 1, []string{c.why}})
+				l.approves(q)
+				b, err := l.Run(jia, me, RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: dataset, Jobs: q.Jobs})
+				must(t, err)
+				equal(t, []any{b.Counts[Ambiguous], b.Denominators, l.state(dataset, definition, "a").Seq}, []any{1, Denominators{1, 1}, 0})
+			})
+		}
+	}
+	// The labels of a condition are nothing else: no one can quote a text that is
+	// not there.
+	l := fresh(t)
+	dataset, definition := l.data("id,text,score\na,NA,1\n"), l.define(tone())
+	got := l.ends(asks(l.set(definition, l.gives(definition, field("score", "1"), "slow"), drops(Expr{Label: "slow"})), dataset), "a:ambiguous")
+	equal(t, []any{got["a"].Left, got["a"].Reasons, len(got["a"].Findings), got["a"].Findings[0].Labels == nil}, []any{1, []string{"text_missing"}, 1, true})
+}
+
+// The script decides, so everything that it says otherwise is shown beside what the
+// condition says: how often, where, and who speaks about what.
+func TestDifferences(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	m := coding.Meaning{Labels: []coding.Label{{ID: "slow", Role: coding.Topic}}, Statement: "抱怨", Roles: true}
+	definition := l.define(m)
+	full := Assign{Label: "slow", Stance: coding.Negative, Speaker: coding.Author, Reporter: "作者", Target: "更新", Behaviour: "评价"}
+	span := func(from, to int, quote string) coding.Evidence {
+		return coding.Evidence{Span: library.Span{from, to}, Quote: quote}
+	}
+	for name, change := range map[string]func(*coding.LabelClaim){
+		"nothing":   func(*coding.LabelClaim) {},
+		"order":     func(c *coding.LabelClaim) { slices.Reverse(c.Spans) },
+		"count":     func(c *coding.LabelClaim) { c.Count = 3 },
+		"spans":     func(c *coding.LabelClaim) { c.Spans = []coding.Evidence{span(0, 2, "慢慢")} },
+		"speaker":   func(c *coding.LabelClaim) { c.Roles.Speaker = coding.Quoted },
+		"stance":    func(c *coding.LabelClaim) { c.Roles.Stance = coding.Positive },
+		"reporter":  func(c *coding.LabelClaim) { c.Roles.Reporter = "朋友" },
+		"target":    func(c *coding.LabelClaim) { c.Roles.Target = "客服" },
+		"behaviour": func(c *coding.LabelClaim) { c.Roles.Behaviour = "投诉" },
+	} {
+		same := name == "nothing" || name == "order"
+		dataset := l.data("id,text\na,慢慢\n")
+		said := coding.LabelClaim{Label: "slow", Count: 2, Spans: []coding.Evidence{span(0, 1, "慢"), span(1, 2, "慢")}, Roles: full.roles()}
+		change(&said)
+		_, step := l.scripted(definition, func(inputLine) coding.Labels { return coding.Labels{said} }, full)
+		ruleset := l.set(definition, step)
+		q := asks(ruleset, dataset)
+		q.Jobs = l.tries(ruleset, dataset)
+		p := l.preview(q)
+		if len(p.Hits) != 1 || len(p.Differences) != map[bool]int{true: 0, false: 1}[same] {
+			t.Fatal(name, len(p.Hits), p.Differences)
+		}
+		if !same {
+			d := p.Differences[0]
+			equal(t, []any{d.Condition.Labels[0].Count, d.Condition.Labels[0].Roles, d.Script.Labels}, []any{2, full.roles(), coding.Labels{said}})
+		}
+
+		// The word of the researcher is the same as that of the rule if it means the
+		// same. Where they read it is shown, and is no reason to disagree.
+		_, err := l.Coding.Judge(jia, me, coding.JudgeRequest{RequestID: l.next(), Dataset: dataset, Definition: definition,
+			Actions: []coding.Action{{Type: coding.JudgedEvent, Item: l.items(dataset, "a")[0], Prev: l.state(dataset, definition, "a").Seq, Labels: coding.Labels{said}, Reason: "看过"}}})
+		must(t, err)
+		w := wording(definition, words("慢"))
+		w.Assign = []Assign{full}
+		p = l.preview(asks(l.set(definition, labelling(l.rule(w))), dataset))
+		if same || name == "spans" {
+			equal(t, []any{name, len(p.Agreed), len(p.Conflicts), p.Agreed[0].OtherEvidence}, []any{name, 1, 0, name == "spans"})
+		} else {
+			equal(t, []any{name, len(p.Agreed), len(p.Conflicts)}, []any{name, 0, 1})
+		}
+	}
+}
+
 // In another study the labels of a script go through the mapping, and one that it
 // leaves out is not taken for what has the same name there.
 func TestScriptElsewhere(t *testing.T) {
@@ -269,7 +440,7 @@ func TestScriptElsewhere(t *testing.T) {
 	x.a.approves(q)
 	q = asks(ruleset, x.dataB)
 	q.Jobs = x.b.tries(ruleset, x.dataB)
-	q.Mapping = &Mapping{x.toneA, x.toneB, map[string]string{"slow": "negative"}, "这里慢就是不满"}
+	q.Mapping = &Mapping{x.toneA, x.toneB, renamed("slow", "negative"), "这里慢就是不满"}
 	p := x.b.preview(q)
 	equal(t, []any{x.b.short(x.dataB, p.Hits[0].Item), p.Hits[0].New.IDs()}, []any{"d", []string{"negative"}})
 	equal(t, []any{x.b.short(x.dataB, p.Out[0].Item), p.Out[0].Destination, p.Out[0].Reasons}, []any{"e", Ambiguous, []string{"mapping_missing:crash"}})

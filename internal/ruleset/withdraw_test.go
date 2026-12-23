@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,15 @@ func (l *lab) chooses(ruleset refs.Ref, decision string) error {
 
 // here is a mapping of the labels of tone to those of a definition like it.
 func here(from, to refs.Ref) *Mapping {
-	return &Mapping{From: from, To: to, Map: map[string]string{"negative": "negative", "positive": "positive", "slow": "slow", "crash": "crash"}, Reason: "两项研究用同一套说法"}
+	return &Mapping{From: from, To: to, Map: renamed("negative", "negative", "positive", "positive", "slow", "slow", "crash", "crash"), Reason: "两项研究用同一套说法"}
+}
+
+// renamed takes labels by twos: what each is and what it becomes.
+func renamed(labels ...string) (out []Renamed) {
+	for x := range slices.Chunk(labels, 2) {
+		out = append(out, Renamed{x[0], x[1]})
+	}
+	return out
 }
 
 // shared is a ruleset of one study that another study uses too, each on its data.
@@ -143,6 +152,8 @@ func TestChoose(t *testing.T) {
 		_, err = a.Choose(jia, me, no)
 		names(t, err, "decision")
 	}
+	_, err = b.Choose(yi, me, ChooseRequest{b.next(), x.ruleset, 2, KeepOriginal, " "})
+	refusedFor(t, err, "reason_missing")
 }
 
 // A study that uses the rules of another one sees what its own data says first, and
@@ -164,9 +175,11 @@ func TestAdoption(t *testing.T) {
 		return err
 	}
 	refusedFor(t, change(func(m *Mapping) { m.Reason = "" }), "reason_missing")
-	refusedFor(t, change(func(m *Mapping) { m.Map = map[string]string{"negative": "negative"} }), "mapping_missing:slow")
-	names(t, change(func(m *Mapping) { m.Map = map[string]string{"slow": "fast"} }), "mapping")
-	names(t, change(func(m *Mapping) { m.Map["fast"] = "slow" }), "mapping")
+	refusedFor(t, change(func(m *Mapping) { m.Map = renamed("negative", "negative") }), "mapping_missing:slow")
+	names(t, change(func(m *Mapping) { m.Map = renamed("slow", "fast") }), "mapping")
+	names(t, change(func(m *Mapping) { m.Map = append(m.Map, Renamed{"fast", "slow"}) }), "mapping")
+	names(t, change(func(m *Mapping) { m.Map = append(m.Map, Renamed{"slow", "crash"}) }), "mapping") // one label cannot become two
+	names(t, change(func(m *Mapping) { m.Map = append(m.Map, m.Map[0]) }), "mapping")
 	names(t, change(func(m *Mapping) { m.From, m.To = m.To, m.From }), "mapping")
 	names(t, change(func(m *Mapping) { m.To = x.toneA }), "mapping")
 	names(t, change(func(m *Mapping) { m.From = a.define(tone()) }), "mapping") // the labels are not those of that one
@@ -209,7 +222,7 @@ func TestMapping(t *testing.T) {
 	a.approves(asks(ruleset, x.dataA))
 	q := asks(ruleset, data)
 	q.Mapping = here(x.toneA, x.toneB)
-	q.Mapping.Map = map[string]string{"slow": "negative", "crash": "negative", "positive": "positive"}
+	q.Mapping.Map = renamed("slow", "negative", "crash", "negative", "positive", "positive")
 	got := b.ends(q, "d:applied e:conflict f:applied g:applied")
 	c := got["d"].Labels
 	equal(t, []any{c.IDs(), c[0].Count, c[0].Spans[0].Quote, c[0].Spans[1].Quote}, []any{[]string{"negative"}, 2, "慢", "闪退"})
@@ -233,15 +246,28 @@ func TestMapping(t *testing.T) {
 	about := a.set(x.toneA, a.gives(x.toneA, words("慢"), "slow"), a.gives(x.toneA, Expr{All: []Expr{{Label: "slow"}, words("还")}}, "crash"))
 	q = asks(about, data)
 	q.Mapping = here(x.toneA, x.toneB)
-	q.Mapping.Map["slow"], q.Mapping.Map["crash"] = "crash", "slow"
+	q.Mapping.Map = renamed("slow", "crash", "crash", "slow")
 	got = b.ends(q, "d:applied e:applied f:no_match g:applied")
 	equal(t, got["d"].Labels.IDs(), []string{"crash", "slow"})
+
+	// Labels have any names, also those of members that only the core writes.
+	more := tone()
+	more.Labels = append(more.Labels, coding.Label{ID: "pass", Role: coding.Topic}, coding.Label{ID: "seen", Role: coding.Topic})
+	from, to := a.define(more), b.define(more)
+	odd := a.set(from, a.gives(from, words("慢"), "pass"))
+	a.approves(asks(odd, x.dataA))
+	q = asks(odd, x.dataB)
+	q.Mapping = &Mapping{from, to, renamed("pass", "seen"), "各叫各的"}
+	b.approves(q)
+	b.ran(odd, x.dataB)
+	equal(t, b.state(x.dataB, to, "d").Labels.IDs(), []string{"seen"})
 }
 
 // Who cannot read what is in force writes nothing.
 func TestDamagedEffects(t *testing.T) {
 	t.Parallel()
-	file := "coding/jia@synthetic/rule-effects.jsonl"
+	const file, end = "coding/jia@synthetic/rule-effects.jsonl", "coding/jia@synthetic/rule-log-ends/rule_effect/v*.json"
+	scopeless := func(s string) string { return regexp.MustCompile(`"scope":\{[^}]*\},`).ReplaceAllString(s, "") }
 	set := func(t *testing.T) (*lab, refs.Ref, refs.Ref, string) {
 		l := fresh(t)
 		dataset, definition := l.data("id,text\na,慢\n"), l.define(tone())
@@ -257,6 +283,9 @@ func TestDamagedEffects(t *testing.T) {
 		"unknown member":    func(s string) string { return strings.Replace(s, `"reason"`, `"because"`, 1) },
 		"no approval":       func(s string) string { return strings.SplitAfter(s, "\n")[1] },
 		"nothing":           func(string) string { return "" },
+		"no withdrawal":     func(s string) string { return strings.SplitAfter(s, "\n")[0] },
+		"another reason":    func(s string) string { return strings.Replace(s, "发现误判", "没有误判", 1) },
+		"no scope":          scopeless,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -277,6 +306,100 @@ func TestDamagedEffects(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("without its end", func(t *testing.T) {
+		t.Parallel()
+		l, ruleset, dataset, _ := set(t)
+		must(t, os.RemoveAll(filepath.Join(l.dir, "coding/jia@synthetic/rule-log-ends")))
+		_, err := l.runs(ruleset, dataset)
+		is(t, err, refs.ErrDamaged)
+	})
+
+	// What a line has to say it says, whatever the end says of it. An approval of
+	// which the limits are gone has none.
+	for name, damage := range map[string]func(string) string{
+		"another kind":   func(s string) string { return strings.Replace(s, `"approved"`, `"suspended"`, 1) },
+		"unknown member": func(s string) string { return strings.Replace(s, `"reason"`, `"because"`, 1) },
+		"no approval":    func(s string) string { return strings.Replace(s, `"kind":"approved"`, `"kind":"withdrawn"`, 1) },
+		"no scope":       scopeless,
+		"no templates":   func(s string) string { return strings.Replace(s, `,"templates":null`, "", 1) },
+	} {
+		t.Run(name+", ended so", func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			dataset, definition := l.data("id,text,language\na,慢,zh\nb,慢,en\n"), l.define(tone())
+			ruleset := l.set(definition, l.gives(definition, words("慢"), "slow"))
+			q := asks(ruleset, dataset)
+			q.Scope = Scope{Languages: []string{"zh"}}
+			l.approves(q)
+			was := tree(t, l.dir)[file]
+			now := damage(was)
+			if now == was {
+				t.Fatal(was)
+			}
+			must(t, os.WriteFile(filepath.Join(l.dir, file), []byte(now), 0600))
+			l.seals("rule_effect", refs.Sole)
+			_, err := l.runs(ruleset, dataset)
+			is(t, err, refs.ErrDamaged)
+			equal(t, l.state(dataset, definition, "b").Seq, 0)
+		})
+	}
+
+	// The withdrawal of the study that a ruleset is from holds everywhere, so no
+	// other study may miss that it is gone.
+	t.Run("of the source", func(t *testing.T) {
+		t.Parallel()
+		x := adopted(t)
+		x.a.approves(x.questionA)
+		x.b.approves(x.askB)
+		x.a.withdraws(x.ruleset)
+		must(t, x.a.damage(file, func(s string) string { return strings.SplitAfter(s, "\n")[0] }, func() error {
+			was := tree(t, x.a.dir)
+			_, err := x.b.runs(x.ruleset, x.dataB)
+			is(t, err, refs.ErrDamaged)
+			equal(t, tree(t, x.a.dir), was) // no batch, no label, no other denominator
+			return nil
+		}))
+		_, err := x.b.runs(x.ruleset, x.dataB)
+		refusedFor(t, err, "rule_withdrawn")
+	})
+	// Each change writes one end with its lines.
+	l, ruleset, _, _ := set(t)
+	ends, err := filepath.Glob(filepath.Join(l.dir, end))
+	must(t, err)
+	equal(t, len(ends), 2)
+	l.read(func(r *Reader) error {
+		f, err := r.force(jia, ruleset)
+		equal(t, []any{len(f.approvals), f.withdrawn.Seq}, []any{1, 2})
+		return err
+	})
+}
+
+// What was decided before a withdrawal is completed, even if the log of the approvals
+// was damaged since.
+func TestDecidedBeforeDamage(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\n"), l.define(tone())
+	ruleset := l.set(definition, l.gives(definition, words("慢"), "slow"))
+	l.approves(asks(ruleset, dataset))
+	func() {
+		l.Journal.Fault = func(at string) {
+			if at == "committed" {
+				panic(at)
+			}
+		}
+		defer func() {
+			l.Journal.Fault = nil
+			equal(t, recover(), "committed")
+		}()
+		l.runs(ruleset, dataset)
+	}()
+	file := filepath.Join(l.dir, "coding/jia@synthetic/rule-effects.jsonl")
+	must(t, os.WriteFile(file, nil, 0600))
+	equal(t, l.state(dataset, definition, "a").Rule, ruleset)
+	next := l.data("id,text\nb,慢\n")
+	_, err := l.runs(ruleset, next)
+	is(t, err, refs.ErrDamaged)
 }
 
 // A rule that was used wrongly gets a version after it. The version itself, its
@@ -316,9 +439,10 @@ func TestCorrect(t *testing.T) {
 	equal(t, []any{x.Rule, x.Branch.ID, x.Branch.Version, l.short(dataset, x.Items[0].Item), x.Affected.Measures},
 		[]any{rule, rule.ID, want.Branch.Version, want.Branch.Items[0].Item, l.made.list})
 	equal(t, []string{l.short(dataset, x.Affected.Items[0].Items...), l.short(dataset, x.Affected.Items[0].Locked...)}, []string{"b old", "b"})
+	misused := l.item(dataset, "old").Capture
 	l.read(func(r *Reader) error {
 		v, err := load[Rule](r, "rule", x.Branch)
-		equal(t, *v.Parent, want.Branch.Parent)
+		equal(t, []any{*v.Parent, v.MadeFrom}, []any{want.Branch.Parent, []refs.Ref{misused}})
 		return err
 	})
 	now := tree(t, l.dir)

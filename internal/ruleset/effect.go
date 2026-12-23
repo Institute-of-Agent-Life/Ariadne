@@ -1,13 +1,10 @@
 package ruleset
 
 import (
-	"errors"
-	"os"
-	"path"
+	"slices"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
-	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Kinds of effects.
@@ -19,13 +16,38 @@ const (
 // Approval is what the researcher agreed to: a version, where it may run, who
 // decides in it and what its labels are called here.
 type Approval struct {
-	Scope         Scope       `json:"scope"`
-	Dataset       refs.Ref    `json:"dataset"`
-	Authority     []Authority `json:"authority"` // of each label step
-	Scripts       []Receipt   `json:"scripts"`
-	Mapping       *Stated     `json:"mapping"`
-	PreviewSHA256 string      `json:"preview_sha256"`
-	Baseline      Shares      `json:"baseline"` // that later runs are compared with
+	Scope     Scope       `json:"scope"`
+	Dataset   refs.Ref    `json:"dataset"`   // of the preview
+	Templates *refs.Ref   `json:"templates"` // that the preview used
+	Authority []Authority `json:"authority"` // of each label step
+	Scripts   []Receipt   `json:"scripts"`
+	Mapping   *Stated     `json:"mapping"`
+	// Baseline is where the hits of the preview came from, which are those of all
+	// approvals together. Later runs are compared with it.
+	Baseline      Shares `json:"baseline"`
+	PreviewSHA256 string `json:"preview_sha256"`
+}
+
+// previewed refuses a run on a dataset that somebody approved the ruleset for if
+// it rests on something else than the last preview that they saw of it. Data that
+// nobody has previewed is run as it comes.
+func previewed(own []Effect, dataset refs.Ref, templates *refs.Ref, scripts []Receipt) error {
+	for _, e := range slices.Backward(own) {
+		a := e.Approval
+		if a.Dataset != dataset {
+			continue
+		}
+		if digest(a.Templates) != digest(templates) {
+			return refuse("templates_not_previewed")
+		}
+		if !slices.EqualFunc(a.Scripts, scripts, func(x, y Receipt) bool {
+			return x.ScriptSHA256 == y.ScriptSHA256 && x.InputSHA256 == y.InputSHA256 && x.OutputSHA256 == y.OutputSHA256
+		}) {
+			return refuse("script_output_not_previewed")
+		}
+		return nil
+	}
+	return nil
 }
 
 // Effect is one line of the log that says what is in force. A ruleset without a
@@ -50,28 +72,16 @@ type force struct {
 	withdrawn *Effect
 }
 
-// force reads the log. A log of which a part is lost says nothing: what is
-// missing could be a withdrawal.
+// force reads the log.
 func (r *Reader) force(study refs.Study, ruleset refs.Ref) (force, error) {
 	var out force
-	v, err := r.Beside(study)
+	lines, err := r.whole(study, "rule_effect", refs.Sole)
 	if err != nil {
 		return out, err
 	}
-	b, err := r.store.Journal.Root.ReadFile(path.Join("coding", study.Dir(), "rule-effects.jsonl"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return out, err
-	}
-	if n := len(b); n > 0 && b[n-1] != '\n' {
-		return out, refs.ErrDamaged
-	}
-	lines, err := v.Lines("rule_effect", refs.Sole)
-	if err != nil {
-		return out, err
-	}
-	for _, line := range lines {
-		var e Effect
-		if fs.Decode(line, &e) != nil || !e.sound() {
+	for _, b := range lines {
+		e, err := line[Effect](b)
+		if err != nil || !e.sound() {
 			return out, refs.ErrDamaged
 		}
 		switch {
@@ -82,20 +92,16 @@ func (r *Reader) force(study refs.Study, ruleset refs.Ref) (force, error) {
 			out.approvals = append(out.approvals, e)
 		}
 	}
-	if len(out.approvals) > 0 {
-		return out, nil
-	}
-	// Whoever approves leaves a second mark, which says that a line was here.
-	id, err := key("adoption", ruleset)
-	if err != nil {
-		return out, err
-	}
-	if _, err = v.Latest("rule_adoption", id); err == nil {
-		return out, refs.ErrDamaged
-	} else if !isMissing(err) {
-		return out, err
-	}
 	return out, nil
+}
+
+// effect adds a line to the log of this study.
+func (r *Reader) effect(tx *refs.Tx, ruleset refs.Ref, kind string, a *Approval, reason string) error {
+	_, err := tx.Append("rule_effect", refs.Sole, func(seq int) any { return Effect{seq, kind, ruleset, a, reason, tx.By(), tx.At()} })
+	if err != nil {
+		return err
+	}
+	return r.seal(tx, "rule_effect", refs.Sole)
 }
 
 // approvals lists what was agreed to about a version, here and in the study that it
