@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -17,6 +18,7 @@ const (
 	UnitMismatch = "unit_mismatch"
 	NoValue      = "no_value"
 	Unsourced    = "unsourced"
+	Unconfirmed  = "unconfirmed" // the number is right, but not what the text says about it
 )
 
 // Checked is a number of a document against the result that it is bound to. A
@@ -29,6 +31,7 @@ type Checked struct {
 	Expected string     `json:"expected,omitempty"` // as it has to be written
 	Exact    string     `json:"exact,omitempty"`
 	Context  *Context   `json:"context,omitempty"`
+	Source   *Context   `json:"source,omitempty"` // what the result says about itself
 	Binding  string     `json:"binding,omitempty"`
 	Pending  bool       `json:"pending,omitempty"` // the sentence changed since the number was bound
 	Results  []refs.Ref `json:"results,omitempty"`
@@ -123,7 +126,8 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 	out := []Checked{}
 	for _, x := range t.spots() {
 		id := t.Document.at(x).ID
-		for _, n := range numbers(x.text) {
+		all := numbers(x.text)
+		for i, n := range all {
 			if n.Kind == Label || n.Kind == Date {
 				continue
 			}
@@ -138,7 +142,7 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 					means = append(means, b.Binding)
 				}
 			}
-			if err := d.settled(&c, means); err != nil {
+			if err := d.settled(&c, means, x.text, all[:i+1]); err != nil {
 				return nil, err
 			}
 			for _, b := range means {
@@ -165,7 +169,7 @@ var hundred = big.NewRat(100, 1)
 // settled checks one number against all that it is bound to. Nothing about a
 // hidden source is said but that there is one, and nothing is chosen between two
 // results.
-func (d *desk) settled(c *Checked, means []Binding) error {
+func (d *desk) settled(c *Checked, means []Binding, text string, upTo []Number) error {
 	all := []refs.Ref{}
 	for _, b := range means {
 		all = append(all, b.Value.refs()...)
@@ -181,7 +185,7 @@ func (d *desk) settled(c *Checked, means []Binding) error {
 		c.State, c.Note, c.Results = Conflict, conflictText, all
 		return nil
 	case len(means) == 1:
-		return d.compare(c, means[0])
+		return d.compare(c, means[0], text, upTo)
 	}
 	return nil
 }
@@ -199,7 +203,7 @@ func (b Binding) means(x Binding) bool {
 	return b.Value.same(x.Value) && b.Unit == x.Unit && digits(b.Digits) == digits(x.Digits) && b.Context == x.Context
 }
 
-func (d *desk) compare(c *Checked, b Binding) error {
+func (d *desk) compare(c *Checked, b Binding, text string, upTo []Number) error {
 	q, err := d.compute(b.Value)
 	if errors.Is(err, ErrNotWired) {
 		return err
@@ -210,12 +214,18 @@ func (d *desk) compare(c *Checked, b Binding) error {
 	c.Binding, c.Results, c.Note, c.Context = b.ID, b.Value.refs(), "", &b.Context
 	if q.rat == nil {
 		c.State, c.Note, c.Lack = NoValue, q.Reason, q.Lack
-		if q.Reason == "unit_mismatch" {
-			c.State = UnitMismatch
+		if state := map[string]string{"unit_mismatch": UnitMismatch, "unit_unknown": Unconfirmed}[q.Reason]; state != "" {
+			c.State = state
 		}
 		return nil
 	}
+	if q.context != (Context{}) {
+		c.Source = &q.context
+	}
 	x, fits := inUnit(q.rat, b, n)
+	if stated := one(q.unit, Fraction, Percent, Point); stated && b.Unit != q.unit || q.unit != "" && !stated && b.Unit != "" {
+		fits = false
+	}
 	if !fits {
 		c.State, c.Exact = UnitMismatch, q.Number
 		return nil
@@ -224,6 +234,19 @@ func (d *desk) compare(c *Checked, b Binding) error {
 	if n.Kind == Unclear {
 		c.State, c.Note = Unclear, "看不清这个数字"
 		return nil
+	}
+	defer func() {
+		if c.State == Agrees {
+			c.unproven(q, b)
+		}
+	}()
+	sign, clear := n.direction(b.Value.wordsFor(text, upTo))
+	if !clear {
+		c.State, c.Note = Unclear, "看不清变化的方向"
+		return nil
+	}
+	if sign < 0 {
+		x = new(big.Rat).Neg(x)
 	}
 	written := n.rat()
 	if n.Kind == Bound {
@@ -242,6 +265,23 @@ func (d *desk) compare(c *Checked, b Binding) error {
 		c.State = Agrees
 	}
 	return nil
+}
+
+// unproven takes back that a number agrees when its result does not say the same
+// about what it was computed on.
+func (c *Checked) unproven(q Quantity, b Binding) {
+	missing := []string{}
+	for _, x := range [][3]string{{"分母", b.Context.Denominator, q.context.Denominator}, {"时间窗", b.Context.Window, q.context.Window}, {"尺度", b.Context.Scale, q.context.Scale}} {
+		if x[1] != "" && norm(x[1]) != norm(x[2]) {
+			missing = append(missing, x[0])
+		}
+	}
+	if b.Unit != "" && q.unit == "" && b.Value.places()[0].Locator.Measurement != nil {
+		missing = append(missing, "单位")
+	}
+	if len(missing) > 0 {
+		c.State, c.Note = Unconfirmed, "结果没有证实："+strings.Join(missing, "、")
+	}
 }
 
 // inUnit turns a result into the unit that a number is written in. It says no if
@@ -273,15 +313,83 @@ var (
 	changing = regexp.MustCompile(`(?i)` + ups + `|` + downs + `|` + `变化|變化|相差|差|\b(?:by|change[sd]?|difference|gain(?:s|ed)?|drop(?:s|ped)?)\b`)
 )
 
+// marksOfClauses end the words that belong to a number.
+const marksOfClauses = "，,。；;、：:！？!?()（）"
+
+// clause gives the words before the last of some numbers, and the one that
+// follows it as in "1 percentage point decrease". Words before the clause count
+// when the clause itself tells no direction.
+func clause(runes []rune, upTo []Number) string {
+	n, from := upTo[len(upTo)-1], 0
+	if len(upTo) > 1 {
+		from = upTo[len(upTo)-2].Span[1]
+	}
+	// No word that counts is longer than this, and a long sentence has many numbers.
+	next := runes[n.Span[1]:min(n.Span[1]+40, len(runes))]
+	before, after := string(runes[min(from, n.Span[0]):n.Span[0]]), strings.TrimPrefix(strings.TrimSpace(string(next)), "的")
+	if list := turns(after); len(list) > 0 && list[0].Span[0] == 0 {
+		after = list[0].Text
+	} else {
+		after = ""
+	}
+	if i := strings.LastIndexAny(before, marksOfClauses); i >= 0 {
+		_, size := utf8.DecodeRuneInString(before[i:])
+		if near := before[i+size:] + " " + after; len(turns(near)) > 0 {
+			return near
+		}
+	}
+	return before + " " + after
+}
+
+var filler = regexp.MustCompile(`(?i)(?:了|大?[约約]|[达達]|\b(?:by|of|about)\b|\s)*$`)
+
+// wordsFor gives the words that tell the direction of a number. A change has them
+// anywhere in its clause. Any other value only has the one right before it.
+func (f Formula) wordsFor(text string, upTo []Number) string {
+	field := f.places()[0].field()
+	switch {
+	case one(f.Op, "diff", "percent") || f.Loc != nil && field == "delta":
+		return clause([]rune(text), upTo)
+	case f.Op == "ratio" || one(field, "n", "groups", "se"):
+		return ""
+	}
+	before := string([]rune(text)[:upTo[len(upTo)-1].Span[0]])
+	before = before[max(0, strings.LastIndexAny(before, marksOfClauses)):]
+	before = before[:filler.FindStringIndex(before)[0]]
+	if list := turns(before); len(list) > 0 && strings.HasSuffix(before, list[len(list)-1].Text) {
+		return list[len(list)-1].Text
+	}
+	return ""
+}
+
+// direction says which way a number goes by the words around it: 1 for up, -1 for
+// down and 0 when they do not tell. Words against each other, or against a sign,
+// are not clear.
+func (n Number) direction(words string) (sign int, clear bool) {
+	list := turns(words)
+	for _, w := range list {
+		way := map[string]int{up: 1, down: -1}[w.Kind]
+		if way != 0 && (n.negative || sign == -way) {
+			return 0, false
+		}
+		if way != 0 {
+			sign = way
+		}
+	}
+	return sign, sign == 0 || !slices.ContainsFunc(list, func(w Word) bool { return w.Kind == negation })
+}
+
 // shares checks "from a% to b%" against the changes that the sentence goes on to
 // state.
 func shares(ref refs.Ref, text string) []Share {
 	out, all, runes := []Share{}, numbers(text), []rune(text)
+	bad := func(x Share, n Number, problem string) { x.Number, x.Problem = n, problem; out = append(out, x) }
 	between := func(a, b int) string { return string(runes[a:b]) }
+	begins := func(n Number) bool { return starts.MatchString(between(max(0, n.Span[0]-20), n.Span[0])) }
 	for i := 0; i+1 < len(all); i++ {
 		a, b := all[i], all[i+1]
 		if a.Unit != Percent && (a.Unit != "" || b.Unit != Percent) || b.Unit != Percent || a.Kind != Value || b.Kind != Value ||
-			!starts.MatchString(between(max(0, a.Span[0]-20), a.Span[0])) || !reaches.MatchString(between(a.Span[1], b.Span[0])) {
+			!begins(a) || !reaches.MatchString(between(a.Span[1], b.Span[0])) {
 			continue
 		}
 		points := new(big.Rat).Sub(b.rat(), a.rat())
@@ -293,38 +401,46 @@ func shares(ref refs.Ref, text string) []Share {
 		if relative != nil {
 			x.Relative = short(relative)
 		}
+		// The words between the two may already say the wrong way.
+		if way, clear := b.direction(between(a.Span[1], b.Span[0])); !clear {
+			bad(x, b, "ambiguous")
+		} else if way != 0 && way != points.Sign() {
+			bad(x, b, Mismatch)
+		}
 		last := b.Span[1]
-		for _, c := range all[i+2:] {
-			said := between(last, c.Span[0])
+		for j, c := range all[i+2:] {
+			said, words := between(last, c.Span[0]), clause(runes, all[:i+j+3])
 			last = c.Span[1]
-			if c.Unit == "" || c.Kind != Value || !changing.MatchString(said) {
+			if c.Unit == "" || c.Kind != Value || begins(c) || !changing.MatchString(said+words) {
 				break
 			}
-			x.Number, x.Problem = c, ""
 			want := points
 			if c.Unit == Percent {
 				want = relative
 			}
+			way, clear := c.direction(words)
 			switch {
-			case c.Unit == Percent && !c.relative:
-				x.Problem = "ambiguous"
+			case c.Unit == Percent && !c.relative, !clear:
+				bad(x, c, "ambiguous")
 			case want == nil:
-				x.Problem = NoValue
-			case !fitsText(want, c):
-				x.Problem = Mismatch
-			}
-			if x.Problem != "" {
-				out = append(out, x)
+				bad(x, c, NoValue)
+			case !c.fits(want, way):
+				bad(x, c, Mismatch)
 			}
 		}
 	}
 	return out
 }
 
-// fitsText compares sizes. The direction is in the words around the number.
-func fitsText(x *big.Rat, n Number) bool {
-	size := new(big.Rat).Abs(x)
-	return decimal(rounded(size, n.decimals())).Cmp(new(big.Rat).Abs(n.rat())) == 0
+// fits compares a number with a change. Without a direction and a sign only the
+// size counts.
+func (n Number) fits(x *big.Rat, way int) bool {
+	if way == 0 && !n.negative {
+		x = new(big.Rat).Abs(x)
+	} else if way < 0 {
+		x = new(big.Rat).Neg(x)
+	}
+	return decimal(rounded(x, n.decimals())).Cmp(n.rat()) == 0
 }
 
 // causal finds the words that claim a cause where no reviewed evidence for the

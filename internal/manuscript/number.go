@@ -74,6 +74,12 @@ func numbers(text string) []Number {
 		}
 		return runes[i]
 	}
+	skip := func(i int) int {
+		for i > 0 && unicode.IsSpace(near(i)) {
+			i--
+		}
+		return i
+	}
 	digit := func(r rune) bool { return r >= '0' && r <= '9' || r >= '０' && r <= '９' }
 	letter := func(r rune) bool {
 		return r == '_' || unicode.IsLetter(r) && !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
@@ -122,6 +128,13 @@ func numbers(text string) []Number {
 		n.context(head, text[m[1]:min(len(text), m[1]+around)], near)
 		if slices.ContainsFunc(dates, func(d Span) bool { return inside(n.digits, d) }) {
 			n.Kind = Date
+		}
+		if n.Kind == Value && n.Span[0] == n.digits[0] && unicode.IsSpace(before) {
+			i := skip(a - 1)
+			// A minus with a space can be a sign or a dash. Between two numbers it is a range.
+			if from := near(skip(i - 1)); strings.ContainsRune(minuses+dashes, near(i)) && !digit(from) && !strings.ContainsRune("%％", from) {
+				n.Kind = Unclear
+			}
 		}
 		n.Text = string(runes[n.Span[0]:n.Span[1]])
 		out = append(out, n)

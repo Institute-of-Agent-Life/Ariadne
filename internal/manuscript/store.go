@@ -96,10 +96,19 @@ type RunFile struct {
 	SHA256 string
 }
 
-// Measurements reads one cell of a stored measurement. The number is empty for
-// a cell without a value, and the second answer then says why.
+// Measurements reads one cell of a stored measurement.
 type Measurements interface {
-	Cell(ref refs.Ref, row, column string) (value, reason string, err error)
+	Cell(ref refs.Ref, row, column string) (Measured, error)
+}
+
+// Measured is a number with what is known about it. What is not known is
+// empty. The unit is fraction, percent, point or the name of another one. A cell
+// without a value gives a reason.
+type Measured struct {
+	Value   string
+	Reason  string
+	Unit    string
+	Context Context
 }
 
 // disk reads published versions without a lock. A version never changes, so a

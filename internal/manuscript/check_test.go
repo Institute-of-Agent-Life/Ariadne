@@ -146,9 +146,147 @@ func TestNumberAgainstItsResult(t *testing.T) {
 	equal(t, l.number("差 0.015。", "0.015", Binding{Value: Formula{Op: "diff", Args: args}}).State, Agrees)
 	mixed := []ResultLoc{args[0], at("new", "speed", "se")}
 	equal(t, l.number("差 0.015。", "0.015", Binding{Value: Formula{Op: "diff", Args: mixed}}).State, UnitMismatch)
+	// A report says nothing about its denominator.
 	c := l.number("系数为 0.215，样本不同。", "0.215", Binding{Value: value, Context: Context{Denominator: "全部回复", Window: "2025"}})
 	equal(t, *c.Context, Context{Denominator: "全部回复", Window: "2025"})
+	equal(t, []any{c.State, c.Note, c.Source}, []any{Unconfirmed, "结果没有证实：分母、时间窗", nil})
 	equal(t, c.Results, []refs.Ref{runRef("new")})
+}
+
+// Numbers of two kinds are not set against each other, whatever their size.
+func TestUnitsOfTwoResults(t *testing.T) {
+	l := newLab(t)
+	l.cells["people/score"], l.cells["days/score"] = "20", "21"
+	l.outputs["a.csv"], l.outputs["b.csv"] = []byte("group,rate,age\nfast,20,21\nslow,21,30\n"), []byte("group,rate,age\nslow,21,30\nfast,20,21\n")
+	column := func(file, group, name string) ResultLoc {
+		return ResultLoc{runRef("new"), Locator{Output: &OutputAt{Path: file, SHA256: fs.Hash(l.outputs[file]), Key: map[string]string{"group": group}, Column: name}}}
+	}
+	l.runs["other"] = report("speed", "1.215", "0.04", 4)
+	l.runs["other"].Report.Formula.Outcome = "warmth"
+	l.runs["wide"] = report("speed", "1.215", "0.04", 5)
+	table := l.compared("comparison-0.0001.json")
+	two := []ResultLoc{measuredAt("people"), measuredAt("days")}
+	for _, x := range []struct {
+		people, days string
+		args         []ResultLoc
+		want, note   string
+	}{
+		{"person", "day", two, UnitMismatch, "unit_mismatch"},
+		{"?", "day", two, Unconfirmed, "unit_unknown"},
+		{"?", "?", two, Unconfirmed, "unit_unknown"},
+		{"day", "day", two, Agrees, ""},
+		{"", "", []ResultLoc{column("a.csv", "fast", "rate"), column("a.csv", "slow", "age")}, Unconfirmed, "unit_unknown"},
+		{"", "", []ResultLoc{column("a.csv", "fast", "rate"), column("b.csv", "slow", "rate")}, Unconfirmed, "unit_unknown"},
+		{"", "", []ResultLoc{column("a.csv", "fast", "rate"), measuredAt("days")}, Unconfirmed, "unit_unknown"},
+		{"", "", []ResultLoc{column("a.csv", "fast", "rate"), column("a.csv", "slow", "rate")}, Agrees, ""},
+		{"", "", []ResultLoc{at("new", "speed", "estimate"), at("other", "speed", "estimate")}, UnitMismatch, "unit_mismatch"},
+		{"", "", []ResultLoc{at("new", "speed", "estimate"), at("wide", "speed", "estimate")}, Agrees, ""},
+		{"", "", []ResultLoc{at("other", "speed", "n"), at("wide", "speed", "n")}, Agrees, ""},
+		{"", "", []ResultLoc{at("wide", "speed", "estimate"), cell(table, "cells", "A", "estimate")}, Unconfirmed, "unit_unknown"},
+	} {
+		l.units["people/score"], l.units["days/score"] = x.people, x.days
+		c := l.number("差 1。", "1", Binding{Value: Formula{Op: "diff", Args: x.args}})
+		equal(t, []string{c.State, c.Note}, []string{x.want, x.note})
+	}
+	// Two standardised scores are only alike on one scale.
+	l.units["people/score"], l.units["days/score"] = "sd", "sd"
+	l.contexts["people/score"] = Context{Scale: "within"}
+	equal(t, l.number("差 1。", "1", Binding{Value: Formula{Op: "diff", Args: two}}).State, UnitMismatch)
+	l.contexts["days/score"] = Context{Scale: "within"}
+	equal(t, l.number("差 1。", "1", Binding{Value: Formula{Op: "diff", Args: two}}).State, Agrees)
+}
+
+// What the text says about a number has to be what the result says.
+func TestContextOfAResult(t *testing.T) {
+	l := newLab(t)
+	source := Context{"全部回复", "2025", "within"}
+	l.cells["sun/score"], l.contexts["sun/score"], l.units["sun/score"] = "0.2", source, "sd"
+	value := Formula{Loc: new(measuredAt("sun"))}
+	for _, x := range []struct {
+		says Context
+		note string
+	}{
+		{Context{}, ""}, {source, ""}, {Context{Window: "2025"}, ""},
+		{Context{"部分回复", "2025", "within"}, "分母"}, {Context{"全部回复", "2024", "within"}, "时间窗"}, {Context{"全部回复", "2025", "overall"}, "尺度"},
+		{Context{"部分回复", "2024", "overall"}, "分母、时间窗、尺度"},
+	} {
+		c := l.number("系数 0.2。", "0.2", Binding{Value: value, Context: x.says})
+		equal(t, *c.Source, source)
+		if x.note == "" {
+			equal(t, []string{c.State, c.Note}, []string{Agrees, ""})
+		} else {
+			equal(t, []string{c.State, c.Note}, []string{Unconfirmed, "结果没有证实：" + x.note})
+		}
+	}
+	// A wrong number stays wrong.
+	equal(t, l.number("系数 0.3。", "0.3", Binding{Value: value, Context: Context{Window: "2024"}}).State, Mismatch)
+	// The unit that the researcher names is the unit of the result.
+	for unit, want := range map[string]string{"sd": UnitMismatch, Percent: UnitMismatch, "?": Unconfirmed, Fraction: Agrees} {
+		l.units["sun/score"] = unit
+		equal(t, l.number("占 20%。", "20%", Binding{Value: value, Unit: Fraction}).State, want)
+	}
+	l.units["sun/score"] = Fraction
+	equal(t, l.number("占 0.2。", "0.2", Binding{Value: value}).State, UnitMismatch)
+	// Of two results only what both say is known.
+	l.cells["moon/score"], l.contexts["moon/score"] = "0.3", Context{"全部回复", "2024", "within"}
+	args := []ResultLoc{measuredAt("sun"), measuredAt("moon")}
+	equal(t, l.number("差 0.1。", "0.1", Binding{Value: Formula{Op: "ratio", Args: args}, Unit: Fraction}).State, Mismatch)
+	equal(t, l.number("高 10 个百分点。", "10 个百分点", Binding{Value: Formula{Op: "diff", Args: args}, Unit: Fraction, Context: Context{Denominator: "全部回复"}}).State, Agrees)
+	equal(t, l.number("高 10 个百分点。", "10 个百分点", Binding{Value: Formula{Op: "diff", Args: args}, Unit: Fraction, Context: Context{Window: "2024"}}).State, Unconfirmed)
+}
+
+func TestDirectionOfAShare(t *testing.T) {
+	for text, want := range map[string]string{
+		"从20%到21%，增加1个百分点。": "", "从20%到21%，减少1个百分点。": Mismatch, "从21%到20%，减少1个百分点。": "", "从21%到20%，增加1个百分点。": Mismatch,
+		"从20%到21%，相对增加5%。": "", "从20%到21%，相对减少5%。": Mismatch, "从20%到19%，相对减少5%。": "", "从20%到19%，相对增加5%。": Mismatch,
+		"从20%到21%，变化1个百分点。": "", "从20%到19%，变化1个百分点。": "", "从20%到19%，变化-1个百分点。": "", "从20%到21%，变化-1个百分点。": Mismatch,
+		"从20%上升到21%。": "", "从20%下降到21%。": Mismatch, "从21%升至20%。": Mismatch, "从21%降至20%。": "",
+		"从20%到19%，减少-1个百分点。": "ambiguous", "从20%到21%，没有增加1个百分点。": "ambiguous", "从20%到21%，有1个百分点的下降。": Mismatch,
+		"从20%到21%，增加1个百分点，从30%升到40%。": "", "从20%到21%，增加1个百分点，从30%升到40%，增加9个百分点。": Mismatch,
+		"From 20% to 21%, an increase of 1 percentage point.": "", "From 20% to 21%, a decrease of 1 percentage point.": Mismatch,
+	} {
+		got := []string{}
+		for _, x := range shares(refs.Ref{}, text) {
+			got = append(got, x.Problem)
+		}
+		if strings.Join(got, " ") != want {
+			t.Error(text, got)
+		}
+	}
+}
+
+func TestDirectionOfABoundNumber(t *testing.T) {
+	l := newLab(t)
+	l.runs["less"] = report("speed", "-0.215", "0.04", 4)
+	l.cells["low/score"], l.cells["high/score"] = "0.20", "0.21"
+	rise, fall := []ResultLoc{measuredAt("low"), measuredAt("high")}, []ResultLoc{measuredAt("high"), measuredAt("low")}
+	change := func(args []ResultLoc) Binding { return Binding{Value: Formula{Op: "diff", Args: args}, Unit: Fraction} }
+	plus, minus := Binding{Value: Formula{Loc: new(at("new", "speed", "estimate"))}}, Binding{Value: Formula{Loc: new(at("less", "speed", "estimate"))}}
+	for _, x := range []struct {
+		sentence string
+		b        Binding
+		want     string
+	}{
+		{"增加 1 个百分点。", change(rise), Agrees}, {"减少 1 个百分点。", change(rise), Mismatch},
+		{"增加 1 个百分点。", change(fall), Mismatch}, {"减少 1 个百分点。", change(fall), Agrees},
+		{"变化为 -1 个百分点。", change(fall), Agrees}, {"减少 -1 个百分点。", change(fall), Unclear},
+		{"没有减少 1 个百分点。", change(fall), Unclear}, {"有 1 个百分点的下降。", change(fall), Agrees}, {"有 1 个百分点的下降。", change(rise), Mismatch},
+		{"回复变快以后意愿降低，约 1 个百分点。", change(fall), Agrees}, {"速度提高时，意愿减少 1 个百分点。", change(fall), Agrees},
+		{"意愿下降了 0.215。", minus, Agrees}, {"意愿下降了 0.215。", plus, Mismatch}, {"意愿提高约 0.215。", plus, Agrees}, {"意愿提高约 0.215。", minus, Mismatch},
+		{"Goodwill decreased by 0.215.", minus, Agrees}, {"Goodwill decreased by 0.215.", plus, Mismatch},
+		{"系数为 -0.215。", minus, Agrees}, {"在更小的样本里系数为 0.215。", plus, Agrees},
+		{"系数为 − 0.215。", plus, Unclear}, {"系数为 − 0.215。", minus, Unclear}, {"系数为 – 0.215。", plus, Unclear}, {"系数为 —— 0.215。", plus, Unclear},
+	} {
+		c := l.number(x.sentence, numbers(x.sentence)[0].Text, x.b)
+		if c.State != x.want {
+			t.Errorf("%s %+v", x.sentence, c)
+		}
+	}
+	// A range is not a sign.
+	for _, text := range []string{"0.1 - 0.2", "10% – 20%"} {
+		all := numbers(text)
+		equal(t, []string{all[0].Kind, all[1].Kind}, []string{Value, Value})
+	}
 }
 
 func TestNumbersWithoutASource(t *testing.T) {
@@ -186,7 +324,7 @@ func TestBindingOfAChangedSentence(t *testing.T) {
 // One long sentence costs no more than many short ones.
 func TestLongSentences(t *testing.T) {
 	quick(t)
-	for _, x := range []string{"0.21 ", "從 20% 升至 21%，增加 1%，", "促進", "不促進 5%", "cause "} {
+	for _, x := range []string{"0.21 ", "從 20% 升至 21%，增加 1%，", "從 20% 升至 21%，", "增加 1%，", "促進", "不促進 5%", "cause "} {
 		l := newLab(t)
 		began := spent(t)
 		l.write(strings.Repeat(x, 400000/len(x)) + "\n")

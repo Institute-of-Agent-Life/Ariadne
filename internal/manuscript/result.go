@@ -108,7 +108,10 @@ type Quantity struct {
 	Reason string `json:"reason,omitempty"`
 	*Lack
 
-	rat *big.Rat
+	rat     *big.Rat
+	about   string // the outcome and the term of an estimate
+	unit    string
+	context Context
 }
 
 // Lack is what a comparison says about a cell without an estimate.
@@ -143,16 +146,20 @@ func (s *Store) value(l ResultLoc) (Quantity, error) {
 			return Quantity{Reason: "missing"}, nil
 		}
 		i := r.Report.Inference
-		return numbered(at.Report.Field, i.Estimate, i.SE, i.CI, &r.Report.N, i.Groups), nil
+		q := numbered(at.Report.Field, i.Estimate, i.SE, i.CI, &r.Report.N, i.Groups)
+		q.about = r.Report.Formula.Outcome + "\n" + r.Report.Term
+		return q, nil
 	case at.Measurement != nil:
 		if s.Measurements == nil {
 			return Quantity{}, ErrNotWired
 		}
-		v, reason, err := s.Measurements.Cell(l.Ref, at.Measurement.Row, at.Measurement.Column)
-		if v == "" && reason == "" {
-			reason = "missing"
+		c, err := s.Measurements.Cell(l.Ref, at.Measurement.Row, at.Measurement.Column)
+		if c.Value == "" && c.Reason == "" {
+			c.Reason = "missing"
 		}
-		return quantity(v, reason), err
+		q := quantity(c.Value, c.Reason)
+		q.unit, q.context = c.Unit, c.Context
+		return q, err
 	case at.Comparison != nil:
 		x, err := load[Comparison](s.disk(), "comparison", l.Ref)
 		if err != nil {
@@ -485,8 +492,43 @@ func (f Formula) check() error {
 	return nil
 }
 
-// compute works on the exact decimals of the results. Two results in different
-// units give no number, and neither does a division by zero.
+// unlike says why two results cannot be set against each other, or nothing when
+// both are known to be numbers of one kind.
+func unlike(l, m ResultLoc, a, b Quantity) string {
+	x, y := l.Locator, m.Locator
+	same := false
+	switch {
+	case l.field() != m.field():
+		return "unit_mismatch"
+	case x.Measurement != nil && y.Measurement != nil && a.unit != "" && b.unit != "":
+		same = a.unit == b.unit && a.context.Scale == b.context.Scale
+	case x.Report != nil && y.Report != nil:
+		same = one(l.field(), "n", "groups") || a.about == b.about
+	case one(l.field(), "n", "groups"), x.Comparison != nil && l.Ref == m.Ref,
+		x.Output != nil && y.Output != nil && x.Output.SHA256 == y.Output.SHA256 && x.Output.Column == y.Output.Column:
+		same = true
+	default:
+		return "unit_unknown"
+	}
+	if !same {
+		return "unit_mismatch"
+	}
+	return ""
+}
+
+// shared keeps what two contexts both say.
+func (c Context) shared(x Context) Context {
+	keep := func(a, b string) string {
+		if a != b {
+			return ""
+		}
+		return a
+	}
+	return Context{keep(c.Denominator, x.Denominator), keep(c.Window, x.Window), keep(c.Scale, x.Scale)}
+}
+
+// compute works on the exact decimals of the results. Two results that are not
+// known to have one unit give no number, and neither does a division by zero.
 func (s *Store) compute(f Formula) (Quantity, error) {
 	args := []Quantity{}
 	for _, l := range f.places() {
@@ -499,8 +541,8 @@ func (s *Store) compute(f Formula) (Quantity, error) {
 	if f.Loc != nil {
 		return args[0], nil
 	}
-	if f.Args[0].field() != f.Args[1].field() {
-		return Quantity{Reason: "unit_mismatch"}, nil
+	if reason := unlike(f.Args[0], f.Args[1], args[0], args[1]); reason != "" {
+		return Quantity{Reason: reason}, nil
 	}
 	a, b, out := args[0].rat, args[1].rat, new(big.Rat)
 	if f.Op != "diff" && a.Sign() == 0 {
@@ -511,7 +553,7 @@ func (s *Store) compute(f Formula) (Quantity, error) {
 	} else if f.Op == "ratio" {
 		out.Quo(b, a)
 	}
-	return Quantity{rat: out, Number: short(out)}, nil
+	return Quantity{rat: out, Number: short(out), unit: args[0].unit, context: args[0].context.shared(args[1].context)}, nil
 }
 
 // short writes a number for people. Comparisons use the exact one.

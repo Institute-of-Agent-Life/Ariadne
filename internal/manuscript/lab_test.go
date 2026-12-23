@@ -251,6 +251,8 @@ type shelf struct {
 	digests   map[string]string // of the runs that the examples name
 	outputs   map[string][]byte
 	cells     map[string]string
+	units     map[string]string // of cells that are no fraction, or "?" when nobody knows
+	contexts  map[string]Context
 	revoked   map[refs.Ref]bool
 	blinded   map[refs.Ref]bool
 	untrusted map[string]bool
@@ -289,16 +291,22 @@ func (s *shelf) Output(ref refs.Ref, path, sha string) ([]byte, error) {
 	}
 	return b, nil
 }
-func (s *shelf) Cell(ref refs.Ref, row, column string) (string, string, error) {
+func (s *shelf) Cell(ref refs.Ref, row, column string) (Measured, error) {
 	s.asked = append(s.asked, ref.ID)
-	v := s.cells[row+"/"+column]
-	if v == "-" {
-		return "", "", nil
+	c := Measured{Value: s.cells[row+"/"+column], Unit: s.units[row+"/"+column], Context: s.contexts[row+"/"+column]}
+	switch c.Value {
+	case "-":
+		c.Value = ""
+	case "":
+		c.Reason = "undetermined"
 	}
-	if v == "" {
-		return "", "undetermined", nil
+	switch c.Unit {
+	case "":
+		c.Unit = Fraction
+	case "?":
+		c.Unit = ""
 	}
-	return v, "", nil
+	return c, nil
 }
 func (s *shelf) Past(h refs.Ref) (Past, error) {
 	p, ok := s.past[h.ID]
@@ -346,7 +354,7 @@ func newLab(t testing.TB) *lab {
 	root, err := os.OpenRoot(t.TempDir())
 	must(t, err)
 	t.Cleanup(func() { root.Close() })
-	x := &shelf{runs: map[string]*Result{"old": report("speed", "0.20", "0.04", 3), "new": report("speed", "0.215", "0.04", 4)}, digests: map[string]string{}, outputs: map[string][]byte{}, cells: map[string]string{},
+	x := &shelf{runs: map[string]*Result{"old": report("speed", "0.20", "0.04", 3), "new": report("speed", "0.215", "0.04", 4)}, digests: map[string]string{}, outputs: map[string][]byte{}, cells: map[string]string{}, units: map[string]string{}, contexts: map[string]Context{},
 		revoked: map[refs.Ref]bool{}, blinded: map[refs.Ref]bool{}, untrusted: map[string]bool{}, past: map[string]Past{}}
 	j := &refs.Journal{Root: root}
 	l := &lab{Store: &Store{Journal: j, Library: &library.Store{Journal: j}, Runs: x, Access: x, Visibility: x, Measurements: x, Hypotheses: x}, shelf: x, t: t, paper: "paper", lit: map[string]refs.Ref{}}

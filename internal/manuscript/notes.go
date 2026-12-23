@@ -49,7 +49,8 @@ type Binding struct {
 	Context Context `json:"context"`
 }
 
-// Context is what a number was computed on, as the text has to say it.
+// Context is what a number was computed on. In a binding it is what the text
+// says, and the result has to say the same.
 type Context struct {
 	Denominator string `json:"denominator"`
 	Window      string `json:"window"`
