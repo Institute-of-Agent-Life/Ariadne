@@ -14,8 +14,11 @@ import (
 
 // Hooks are scoped to a single invocation; the CLI always uses a zero runner.
 type runner struct {
-	control        *Control
-	reserve        func(*Derivation, string) error
+	control *Control
+	// simulated is set by the one entry for manifests that carry the mark.
+	simulated bool
+	// admit lets a manifest with a mark run. Without it, none may.
+	admit          func(manifest []byte, study *os.Root) (*Manifest, error)
 	beforeCreate   func(*os.Root, string)
 	beforeOriginal func(*os.Root)
 	writeReceipt   func(*os.File, []byte) (int, error)
@@ -42,7 +45,13 @@ func RunDerived(manifest, runs string, reserve func(*Derivation, string) error, 
 	if reserve == nil {
 		return "", 2, errDerived
 	}
-	r := runner{reserve: reserve}
+	r := runner{admit: func(b []byte, study *os.Root) (*Manifest, error) {
+		m, digest, err := decode(b)
+		if err != nil || m.Derivation == nil || m.Derivation.Mode != "run" || m.Confirmation == nil || m.Confirmation.Digest != digest || validate(&m, study) != nil {
+			return nil, errDerived
+		}
+		return &m, reserve(m.Derivation, hashBytes(b))
+	}}
 	if len(control) > 0 {
 		r.control = control[0]
 	}
@@ -50,6 +59,43 @@ func RunDerived(manifest, runs string, reserve func(*Derivation, string) error, 
 }
 
 var errDerived = errors.New("派生运行只能通过 ariadne branch 执行，不能使用 baseline run、compare 或 accept")
+
+// ErrSimulated keeps runs on generated data out of everything that is formal.
+var ErrSimulated = errors.New("这是模拟运行，只能由模拟执行和读取，不能当作正式结果")
+
+// RunSimulated is the only way to run a manifest that is marked as a simulation.
+// Check receives the mark with the digest of the exact bytes about to run. A
+// control is required, since a simulation starts more processes than anyone can
+// clean up by hand.
+func RunSimulated(manifest, runs string, check func(*Simulation, string) error, control *Control) (string, int, error) {
+	if check == nil || control == nil {
+		return "", 2, ErrSimulated
+	}
+	r := runner{control: control, simulated: true, admit: func(b []byte, study *os.Root) (*Manifest, error) {
+		m, _, err := decode(b)
+		if err != nil {
+			return nil, err
+		}
+		if m.Simulated == nil {
+			return nil, ErrSimulated
+		}
+		if p := validate(&m, study); p != nil {
+			return nil, errors.New(p.Reason)
+		}
+		return &m, check(m.Simulated, hashBytes(b))
+	}}
+	return r.run(manifest, runs)
+}
+
+// formal refuses a derivation by name, whatever it holds.
+func formal(manifest []byte) error {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(manifest, &fields)
+	if _, ok := fields["derivation"]; ok {
+		return errDerived
+	}
+	return nil
+}
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
@@ -87,22 +133,18 @@ func (r runner) run(filename, runs string) (string, int, error) {
 	if err != nil {
 		return "", 2, err
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(b, &fields)
-	var derivation *Derivation
-	if r.reserve == nil {
-		if _, ok := fields["derivation"]; ok {
-			return "", 2, errDerived
-		}
+	// The mark is settled first, before a reservation or a folder is made.
+	if r.simulated != (len(marks(b)) > 0) {
+		return "", 2, ErrSimulated
+	}
+	admitted := &Manifest{}
+	if r.admit == nil {
+		err = formal(b)
 	} else {
-		m, digest, e := decode(b)
-		if e != nil || m.Derivation == nil || m.Derivation.Mode != "run" || m.Confirmation == nil || m.Confirmation.Digest != digest || validate(&m, source) != nil {
-			return "", 2, errDerived
-		}
-		derivation = m.Derivation
-		if e = r.reserve(derivation, hashBytes(b)); e != nil {
-			return "", 2, e
-		}
+		admitted, err = r.admit(b, source)
+	}
+	if err != nil {
+		return "", 2, err
 	}
 	parent, err := openRuns(runs, source)
 	if err != nil {
@@ -125,7 +167,7 @@ func (r runner) run(filename, runs string) (string, int, error) {
 	}
 	defer archive.Close()
 	rec := newRecord(id, source.Name(), b)
-	rec.Derivation = derivation
+	rec.Derivation, rec.Simulated = admitted.Derivation, admitted.Simulated
 	s := session{
 		runner: r, rec: rec, source: source, archive: destination{archive, r.beforeCreate},
 		evidence:  map[string]string{"manifest.json": rec.ManifestSHA256},
@@ -158,7 +200,7 @@ func (r runner) run(filename, runs string) (string, int, error) {
 	if err = s.archive.write("run.json", data); err != nil {
 		return "", 2, err
 	}
-	receipt := runReceipt{scriptHashes(rec), "run", id, hashBytes(data), rec.ManifestSHA256, rec.Status, rec.EndedAt}
+	receipt := rec.receipt(hashBytes(data))
 	if err = r.appendReceipt(parent, ledger, receipt); err != nil {
 		return "", 2, fmt.Errorf("receipt: %w", err)
 	}

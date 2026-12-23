@@ -84,7 +84,7 @@ func (f *Frame) reported(t testing.TB) *Frame {
 	}
 	f.fit = get[[]byte](t)(json.Marshal(map[string]any{"schema": "ariadne.fit/v1", "intercept": s.constant, "terms": terms, "vcov": shared, "vcov_order": order,
 		"fixed_effects": s.levels, "n": f.N, "k": s.rank, "rank": s.rank, "df": s.df, "correction": f.design.Correction, "absorbed": s.named(Absorbed, Collinear)}))
-	f.report.Inference = estmodel.Statistics{Inference: f.settings.Inference, DF: json.Number(fmt.Sprint(s.df)), Level: ".95",
+	f.report.Inference = estmodel.Statistics{Inference: f.settings.Inference, DF: estmodel.Freedom(fmt.Sprint(s.df)), Level: ".95",
 		Estimate: json.Number(shortest(s.estimate[at])), SE: json.Number(shortest(s.deviation(vcov, at)))}
 	if s.cluster != nil {
 		f.report.Inference.Groups = &s.cluster.count

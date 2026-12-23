@@ -1,8 +1,10 @@
 package estmodel
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -166,6 +168,17 @@ p.parse_args()`}
 			}, fields...)
 		}
 	}
+	const normal = `report["inference"]["df"]="normal"`
+	run("normal", func(t *testing.T, s t04.Source) { s.Report(t, normal) })
+	run("normal/version", func(t *testing.T, s t04.Source) { s.Report(t, normal+`;report["engine"]["version"]="0"`) }, "report.engine.version")
+	run("normal/algorithm", func(t *testing.T, s t04.Source) { s.Report(t, normal+`;del report["engine"]["algorithm"]`) }, "report.engine.algorithm")
+	run("normal/escaped", func(t *testing.T, s t04.Source) {
+		s.Report(t, normal)
+		s.Script(t, `allow_nan=False)`, `allow_nan=False).replace('"normal"','"n'+chr(92)+'u006frmal"')`)
+	})
+	for _, other := range []string{"12", "Normal", "normal ", "", "z"} {
+		run("normal/"+strconv.Quote(other), func(t *testing.T, s t04.Source) { s.Report(t, `report["inference"]["df"]="`+other+`"`) }, "report.inference.df")
+	}
 	for _, field := range []string{"df", "groups", "estimate", "se", "level"} {
 		for _, mode := range []string{"null", "missing", "string"} {
 			code := `report["inference"]["` + field + `"]=None`
@@ -213,6 +226,29 @@ func TestCleaningValues(t *testing.T) {
 			if checkCleaning(l, tc.argv, x) {
 				t.Fatal("unbound lever accepted")
 			}
+		}
+	}
+}
+
+func TestFreedom(t *testing.T) {
+	for _, text := range []string{`"normal"`, "12", "12.50", "1e3", "0"} {
+		var s Statistics
+		if err := json.Unmarshal([]byte(`{"df":`+text+`}`), &s); err != nil {
+			t.Fatal(text, err)
+		}
+		b, err := json.Marshal(s.DF)
+		if err != nil || string(b) != text {
+			t.Fatal(text, string(b), err)
+		}
+	}
+	var escaped Freedom
+	if err := json.Unmarshal([]byte(`"n\u006frmal"`), &escaped); err != nil || escaped != Normal {
+		t.Fatal(escaped, err)
+	}
+	for _, text := range []string{`"x"`, `"12"`, `""`, "null", "true", "{}", "[1]"} {
+		var s Statistics
+		if json.Unmarshal([]byte(`{"df":`+text+`}`), &s) == nil {
+			t.Fatal(text)
 		}
 	}
 }
