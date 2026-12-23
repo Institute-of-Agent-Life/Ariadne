@@ -243,7 +243,9 @@ func compare(what string, list []reading, unit float64) []Diff {
 
 // Verify recalculates the model from the frame and compares the target in all
 // accounts, and the whole fit where the run wrote one.
-func (f *Frame) Verify() (*Verification, error) {
+func (f *Frame) Verify() (*Verification, error) { return either(f, (*Frame).verify) }
+
+func (f *Frame) verify() (*Verification, error) {
 	if f.NoEstimate != nil {
 		return nil, &Error{Code: "no_estimate", Fields: []string{f.NoEstimate.Cause}}
 	}
@@ -266,15 +268,13 @@ func (f *Frame) Verify() (*Verification, error) {
 			}
 			v.Diffs = append(v.Diffs, compare(what, list, 0)...)
 		}
+		v.possible(w)
 		if len(v.Diffs) > 0 {
 			v.State = NotReproduced
 		}
 		return v, nil
 	}
 	m := f.model
-	if f.design == nil && w != nil && len(m.effects) == 0 {
-		m.constant = w.Intercept
-	}
 	s, err := m.solve()
 	if err != nil {
 		return nil, err
@@ -292,6 +292,9 @@ func (f *Frame) Verify() (*Verification, error) {
 	}
 	if s.noSE != "" {
 		return nil, &Error{Code: s.noSE, Fields: []string{"se"}}
+	}
+	if !s.signed(target) {
+		return nil, &Error{Code: "sign_undetermined", Fields: []string{f.Term}}
 	}
 	if df, ok := rational(inf.DF.String()); !ok || df.Cmp(big.NewRat(int64(s.df), 1)) != 0 {
 		v.differ("df", "recalculated", "report", s.df, inf.DF)
@@ -432,15 +435,22 @@ func (v *Verification) stated(w *written) {
 	if m.cluster != nil && (inf.Groups == nil || *inf.Groups != m.cluster.count) {
 		v.differ("groups", "recalculated", "report", m.cluster.count, "different")
 	}
+	df, ok := rational(inf.DF.String())
+	if !ok || df.Sign() <= 0 {
+		v.differ("df", "report", "model", inf.DF, "not positive")
+	}
 	if w == nil {
 		return
+	}
+	if !covariances(w.VCov) {
+		v.differ("vcov", "fit", "model", "not positive semidefinite", "covariances")
 	}
 	v.equal("n", "frame", f.N, w.N)
 	// Of terms that determine each other the rank counts some, and no estimate any.
 	if w.K != w.Rank || w.Rank < len(w.Order) || w.Rank > len(w.Order)+len(w.Absorbed) {
 		v.differ("rank", "fit", "fit", w.K, w.Rank)
 	}
-	if df, ok := rational(inf.DF.String()); !ok || df.Cmp(big.NewRat(int64(w.DF), 1)) != 0 {
+	if !ok || df.Cmp(big.NewRat(int64(w.DF), 1)) != 0 {
 		v.differ("df", "report", "fit", inf.DF, w.DF)
 	}
 	if !slices.Contains(w.Order, f.Term) || slices.Contains(w.Absorbed, f.Term) {
@@ -479,6 +489,64 @@ func (v *Verification) stated(w *written) {
 			}
 		}
 	}
+}
+
+// possible compares what is said about a model that is not solved here with what
+// the fixed effects leave of its terms, whatever the weights are.
+func (v *Verification) possible(w *written) {
+	f := v.frame
+	gone := f.model.absorbed()
+	if slices.Contains(gone, f.Term) {
+		v.differ("estimate", "frame", "report", Absorbed, f.report.Inference.Estimate)
+	}
+	if w == nil {
+		return
+	}
+	for _, t := range w.Order {
+		if t != f.Term && slices.Contains(gone, t) {
+			v.differ("estimate."+t, "frame", "fit", Absorbed, "a number")
+		}
+	}
+	if most := len(f.settings.Terms) - len(gone); w.Rank > most {
+		v.differ("rank", "frame", "fit", fmt.Sprint("at most ", most), w.Rank)
+	}
+}
+
+// covariances says that a matrix can be one, but for the rounding of its entries:
+// all correlations together leave no variance below zero.
+func covariances(list [][]json.Number) bool {
+	k := len(list)
+	size, a := make([]float64, k), make([][]float64, k)
+	for i, row := range list {
+		own, _ := number(row[i].String())
+		size[i] = math.Sqrt(own)
+	}
+	for i, row := range list {
+		a[i] = make([]float64, k)
+		for j := range i {
+			x, _ := number(row[j].String())
+			if x == 0 {
+				continue
+			}
+			if a[i][j] = x / size[i] / size[j]; !finite(a[i][j]) {
+				return false
+			}
+		}
+		a[i][i] = 1 + matrix*float64(k)
+	}
+	// Cholesky, by columns.
+	for j := range k {
+		if !(a[j][j] > 0) {
+			return false
+		}
+		for i := j + 1; i < k; i++ {
+			by := a[i][j] / a[j][j]
+			for h := j + 1; h <= i; h++ {
+				a[i][h] -= by * a[h][j]
+			}
+		}
+	}
+	return true
 }
 
 // whole compares the rest of what the run wrote about its fit with the new one.

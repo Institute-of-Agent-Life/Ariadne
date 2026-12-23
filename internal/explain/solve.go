@@ -81,10 +81,11 @@ type prepared struct {
 	at     []vector  // coordinates of the terms, then of the outcome
 	basis  [][]float64
 	states []string
+	proofs map[string]bool // of determined, which are asked for again and again
 }
 
 func (m regression) prepare() (*prepared, error) {
-	p := &prepared{regression: m}
+	p := &prepared{regression: m, proofs: map[string]bool{}}
 	list := [][]float64{}
 	noise := []float64{}
 	for i, x := range append(slices.Clone(m.terms), m.outcome) {
@@ -145,13 +146,26 @@ func (p *prepared) state(i int) string {
 }
 
 // apart says whether a term has any variation that others do not give. It is the
-// one test of whether a term can be told apart from the rest.
+// one test of whether a term can be told apart from the rest. A direction of the
+// others that is too small to use could still be the one that gives the term. So
+// all that were left out have to be proved to add nothing.
 func (p *prepared) apart(i int, from []int) verdict {
-	v := judge(beyond(p.at[i], p.vectors(from)))
-	if v != something && p.determined(i, from) {
-		return nothing
+	used, left := []int{}, slices.Clone(from)
+	for _, q := range axes(p.vectors(from)) {
+		used = append(used, from[q.of])
 	}
-	return v
+	slices.Sort(used)
+	left = slices.DeleteFunc(left, func(j int) bool { return slices.Contains(used, j) })
+	if judge(beyond(p.at[i], p.vectors(used))) != something {
+		if p.determined(i, used) {
+			return nothing
+		}
+		return unclear
+	}
+	if slices.ContainsFunc(left, func(j int) bool { return !p.determined(j, used) }) {
+		return unclear
+	}
+	return something
 }
 
 // companions is a smallest set of the other terms that already gives term i.
@@ -225,7 +239,9 @@ type solution struct {
 	rank, df int
 	used     int // by the fixed effects or the intercept
 	levels   []Effect
+	kept     []int // these, and those of others that determine each other
 	estimate []float64
+	wrong    []float64 // bounds of the errors of the estimates
 	scale    []float64 // of an estimate whose variables have length one
 	// vcov is of the estimates divided by their scale, since a square leaves the
 	// range of numbers long before a standard error does.
@@ -283,6 +299,7 @@ func (m regression) solve() (*solution, error) {
 	case p.size[y] == unclear && len(kept) > 0:
 		return nil, &Error{Code: Undetermined, Fields: []string{"outcome"}}
 	}
+	s.kept = kept
 	q := axes(p.vectors(kept))
 	if s.rank = len(kept); len(q) != s.rank {
 		return nil, &Error{Code: Undetermined, Fields: []string{"rank"}}
@@ -302,11 +319,12 @@ func (m regression) solve() (*solution, error) {
 			continue
 		}
 		row, share := make([]float64, len(rest)), make([]float64, len(q))
-		noise := 0.
+		noise, size := 0., 0.
 		for a, d := range q {
 			share[a] = d.from[k]
 			less(row, -share[a], d.at)
 			noise += math.Abs(share[a]) * d.noise
+			size += math.Abs(share[a])
 		}
 		scale := math.Ldexp(p.unit[y]/p.unit[i], p.exp[y]-p.exp[i])
 		own := dot(share, onto)
@@ -316,11 +334,27 @@ func (m regression) solve() (*solution, error) {
 		s.order = append(s.order, i)
 		s.scale = append(s.scale, scale)
 		s.estimate = append(s.estimate, own*scale)
+		// The outcome has length one here. An error of a direction enters twice, by
+		// what the outcome has of it and by the length that it is divided by.
+		s.wrong = append(s.wrong, (norm(row)*p.at[y].noise+2*noise+8*epsilon*size)*math.Abs(scale))
 		s.rowsOf = append(s.rowsOf, p.combine(row))
 		s.rowNoise = append(s.rowNoise, noise)
 	}
 	s.covariance()
 	return s, nil
+}
+
+// signed says that an estimate has a sign or is exactly zero. What is no more than
+// its own error is neither.
+func (s *solution) signed(a int) bool {
+	if s.flat || math.Abs(s.estimate[a]) > s.wrong[a] {
+		return true
+	}
+	if s.vanishes(a) {
+		s.estimate[a] = 0
+		return true
+	}
+	return false
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -529,7 +563,7 @@ func (s *solution) change(keep []int, term string) (value, noise float64, err er
 	unit := math.Ldexp(s.unit[y], s.exp[y])
 	value = t.estimate[i] * unit
 	if k := t.order[i]; t.estimate[i] == 0 || normal(value) {
-		return value, norm(t.rowsOf[i]) * s.noise / math.Ldexp(t.unit[k], t.exp[k]) * unit, nil
+		return value, (norm(t.rowsOf[i])*s.noise/math.Ldexp(t.unit[k], t.exp[k]) + t.wrong[i]) * unit, nil
 	}
 	return 0, 0, &Error{Code: outOfRange, Fields: []string{term}}
 }

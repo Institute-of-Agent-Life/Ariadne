@@ -333,7 +333,7 @@ func (c *Coverage) tally(seen []observation) (*Covered, error) {
 	out := &Covered{Legal: legal, Enumerated: legal <= maxListed, Counts: map[string]int{}, Combinations: []Checked{},
 		Uncovered: []Combination{}, NotComparable: []Incomparable{}, Unused: []Unused{}}
 	byKey := map[string][]observation{}
-	key := func(at Combination) string { return strings.Join(at, "\x00") }
+	key := func(at Combination) string { return text(at) }
 	for _, o := range seen {
 		fields := append(c.Fixed.differences(o.profile), o.off...)
 		for i, l := range c.Levers {

@@ -8,7 +8,7 @@ import (
 // Fit is the same model on fewer rows. It is not compared with the report,
 // which is about all of them.
 type Fit struct {
-	State    string   `json:"state"` // estimated or not_estimable
+	State    string   `json:"state"` // estimated, not_estimable or undetermined
 	N        int      `json:"n"`
 	Rank     int      `json:"rank"`
 	Estimate *float64 `json:"estimate"`
@@ -45,6 +45,10 @@ func Refit(v *Verification, drop []string) (*Fit, error) {
 	}
 	at := s.position(v.frame.Term)
 	if at < 0 {
+		return out, nil
+	}
+	if !s.signed(at) {
+		out.State = Undetermined
 		return out, nil
 	}
 	out.State = "estimated"
@@ -171,6 +175,9 @@ func (v *Verification) Influence(unit, method string, checks GroupChecks) (*Infl
 		return nil, err
 	}
 	out.State, out.Baseline, out.NAfter, out.Lost = after.State, v.Estimate, after.N, after.Lost
+	if after.State == Undetermined {
+		out.Reason = "去掉该单位后的估计值小于自身的计算误差，不能确定正负"
+	}
 	if after.Estimate == nil {
 		return out, nil
 	}

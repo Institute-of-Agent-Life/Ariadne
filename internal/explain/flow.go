@@ -359,6 +359,7 @@ func (w *walk) level(level string, initial, final keyset) error {
 	at := initial
 	count := LevelCount{Level: level, Initial: len(initial.list), Kept: len(final.list), Overlap: []Overlap{}}
 	left := map[string][]string{}
+	all := initial // and what came in on the way
 	weights := map[string]*big.Rat{}
 	for _, s := range w.steps.Steps {
 		if s.Level != level {
@@ -411,6 +412,9 @@ func (w *walk) level(level string, initial, final keyset) error {
 		for _, k := range added.list {
 			step.Added = append(step.Added, Exit{k, came[k]})
 			delete(left, k)
+			if !all.has[k] {
+				all = newKeyset(append(slices.Clone(all.list), k))
+			}
 		}
 		if s.Weights != nil {
 			if err = w.weigh(level, s.ID, *s.Weights, in, weights); err != nil {
@@ -428,7 +432,7 @@ func (w *walk) level(level string, initial, final keyset) error {
 			return err
 		}
 	}
-	count.add(initial, left)
+	count.add(all, left)
 	w.out.Counts = append(w.out.Counts, count)
 	return nil
 }
@@ -495,9 +499,9 @@ func (w *walk) members(left map[string][]string, weights map[string]*big.Rat) er
 	return nil
 }
 
-func (c *LevelCount) add(initial keyset, left map[string][]string) {
+func (c *LevelCount) add(all keyset, left map[string][]string) {
 	at := map[string]int{}
-	for _, k := range initial.list {
+	for _, k := range all.list {
 		reasons := slices.Sorted(slices.Values(left[k]))
 		if len(reasons) == 0 {
 			continue
@@ -652,8 +656,11 @@ func (s *Store) upstream(x *source, records keyset) (*Upstream, error) {
 	if m.Study != x.study {
 		return nil, &Error{Code: "study_mismatch", Fields: []string{name}}
 	}
-	if !slices.ContainsFunc(x.Manifest.Files, func(f baseline.Source) bool { return f.Role == "input" && f.SHA256 == m.CSV }) {
-		return gap("取数说明所指的表不在本次运行的输入中")
+	// Another input can have the same keys. The steps belong to the table that the
+	// lineage took the records from.
+	table, archived := strings.CutPrefix(x.data.Declaration().Levels[RecordLevel].File, "evidence/files/")
+	if !archived || !slices.ContainsFunc(x.Manifest.Files, func(f baseline.Source) bool { return f.Role == "input" && f.Path == table && f.SHA256 == m.CSV }) {
+		return gap("取数说明所指的表不是本次运行使用的记录表")
 	}
 	if s.Rosters == nil {
 		return gap("没有可读取的逐步名单")

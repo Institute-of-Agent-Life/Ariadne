@@ -262,6 +262,7 @@ func coordinates(list [][]float64) (basis, at [][]float64) {
 type axis struct {
 	vector
 	from []float64
+	of   int // the vector that it was made of when it was chosen
 }
 
 // axes orthogonalises with the longest remainder first.
@@ -270,7 +271,7 @@ func axes(set []vector) []axis {
 	for i, v := range set {
 		from := make([]float64, len(set))
 		from[i] = 1
-		work = append(work, axis{vector{slices.Clone(v.at), v.noise}, from})
+		work = append(work, axis{vector{slices.Clone(v.at), v.noise}, from, i})
 	}
 	out := []axis{}
 	for {
@@ -284,7 +285,7 @@ func axes(set []vector) []axis {
 			return out
 		}
 		w := work[best]
-		q := axis{vector{scaled(w.at, 1/size), w.noise / size}, scaled(w.from, 1/size)}
+		q := axis{vector{scaled(w.at, 1/size), w.noise / size}, scaled(w.from, 1/size), w.of}
 		out = append(out, q)
 		work = slices.Delete(work, best, best+1)
 		for i := range work {

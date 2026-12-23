@@ -384,3 +384,42 @@ func TestReasonsOfEveryStep(t *testing.T) {
 		t.Fatal(text(p.Steps), text(p.Counts))
 	}
 }
+
+// The steps of an earlier selection belong to the table that the lineage reads,
+// not to another input with the same keys.
+func TestUpstreamOfTheRecordTable(t *testing.T) {
+	records := string(get[[]byte](t)(os.ReadFile(examples + "models/base/records.csv")))
+	other := strings.Replace(records, "合成", "另一", 1)
+	kept := recordKeys(t)
+	from := &rosters{list: []Roster{{ID: "pick", Rule: "r", In: kept, Out: kept, Exited: []Exit{}}}}
+	for state, csv := range map[string]string{"linked": records, "gap": other} {
+		note := `{"study":{"id":"s01","synthetic":true},"measurement":{"kind":"measurement","id":"m1","version":1,"sha256":""},"csv_sha256":"` + estmodel.SHA([]byte(csv)) + `"}`
+		runs, id := archive(t, "base", edit{name: "two tables " + state, add: map[string]string{"measurement.json": note, "other.csv": other}})
+		p := get[*Path](t)((&Store{Runs: runs, Gate: &open{}, Rosters: from}).Flow(synthetic, id))
+		if other == records || p.Upstream == nil || p.Upstream.State != state {
+			t.Fatal(state, text(p.Upstream))
+		}
+	}
+}
+
+// A key that came in on the way and left again has left like any other.
+func TestExitsOfAddedKeys(t *testing.T) {
+	before := get[*Path](t)(path(t, "base"))
+	for i, level := range []string{UnitLevel, SampleLevel} {
+		e := script("passing "+level, `        step("sample","eligible",`, `        step("`+level+`","come",keys,keys+["g2","g1"],[])
+        table("come-added",[dict(key="g2",reason="found"),dict(key="g1",reason="found")])
+        steps[-1]["added"] = "out/come-added.csv"
+        step("`+level+`","go",keys+["g2","g1"],keys,[dict(key="g2",reason="two|one"),dict(key="g1",reason="one|two")])
+        step("sample","eligible",`)
+		e.m = func(m *baseline.Manifest) {
+			for _, o := range []string{"come-in", "come-out", "come-hits", "come-added", "go-in", "go-out", "go-hits"} {
+				m.Steps[0].Outputs = append(m.Steps[0].Outputs, "out/"+o+".csv")
+			}
+		}
+		was, is := before.Counts[i+1], get[*Path](t)(path(t, "base", e)).Counts[i+1]
+		last := is.Overlap[len(is.Overlap)-1]
+		if is.Exits != was.Exits+2 || is.Reasons != was.Reasons+4 || last.Count != 2 || !slices.Equal(last.Reasons, []string{"one", "two"}) || is.Initial != was.Initial || is.Kept != was.Kept {
+			t.Fatal(level, text(was), text(is))
+		}
+	}
+}

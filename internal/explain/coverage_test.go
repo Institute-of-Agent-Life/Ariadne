@@ -733,6 +733,38 @@ func TestRegisteredLeversAreRead(t *testing.T) {
 	if seen.Checked != 1 || len(seen.Unused)+len(seen.NotComparable) != 1 {
 		t.Fatal(text(seen))
 	}
+	// What it registers has to be about this study, and say one thing.
+	for name, c := range map[string][2]string{
+		"another study":  {`"study": "s01"`, `"study": "s02"`},
+		"no stage":       {`"stage": 0,`, ``},
+		"no exit":        {`"gap_exit": 3,`, ``},
+		"exit too large": {`"gap_exit": 3,`, `"gap_exit": 256,`},
+		"half a rule":    {`"missing": "complete"`, `"missing": ""`},
+		"two in a flag":  {`"flag": "--definition"`, `"flag": "--definition=x"`},
+		"no label":       {`"label": "合成去重"`, `"label": ""`},
+		"one argument":   {`"argv": "text"`, `"argv": "exclude"`},
+		"hidden value":   {`"text": {`, `"te\u0000xt": {`},
+		"hidden name":    {`"id": "definition"`, `"id": "defi\u0000nition"`},
+		"name twice":     {`"id": "definition"`, `"id": "dedupe"`},
+		"no such value":  {`"default": "standard"`, `"default": "other"`},
+		"a flag twice":   {`"flag": "--definition"`, `"flag": "--restore-record"`},
+		"a short flag":   {`"flag": "--definition"`, `"flag": "--specification"`},
+		"place taken":    {`"levers": [`, `"levers": [{"id": "again", "kind": "enum", "position": 2, "label": "合成", "values": {"a": {"argv": "exclude", "rule": {"label": "a", "dedupe": "a", "weights": "a", "missing": "a", "threshold": "a", "restore": "a"}}}},`},
+	} {
+		runs := t.TempDir()
+		base := produce(t, runs, "base", onX)
+		id := produce(t, runs, "base", onX, edit{name: "simple", m: func(m *baseline.Manifest) { m.Steps[0].Pipeline[0][5] = "simple" }}, inFile(name, "levers.json", c[0], c[1]))
+		x := get[*source](t)((&Store{Runs: runs, Gate: &open{}}).open(synthetic, id))
+		defer x.Close()
+		_, err := x.resolve([]LeverSpec{bySpec})
+		if err == nil {
+			t.Fatal(name)
+		}
+		refused(t, err, "invalid_lever", "levers.json")
+		if _, seen, err := among(t, runs, base, "x", bySpec); err != nil || seen.Checked != 1 {
+			t.Fatal(name, text(seen), err)
+		}
+	}
 	// A run can do without.
 	runs = t.TempDir()
 	base = produce(t, runs, "base", onX, edit{name: "none", m: func(m *baseline.Manifest) {
@@ -743,6 +775,10 @@ func TestRegisteredLeversAreRead(t *testing.T) {
 		t.Fatal(text(seen), err)
 	}
 }
+
+var noFit = edit{name: "no fit", m: func(m *baseline.Manifest) {
+	m.Steps[0].Outputs = slices.DeleteFunc(m.Steps[0].Outputs, func(o string) bool { return o == "out/fit.json" })
+}}
 
 // What a run says about a model that nobody can recalculate still has to agree.
 func TestWeightedModelThatContradictsItself(t *testing.T) {
@@ -769,14 +805,35 @@ func TestWeightedModelThatContradictsItself(t *testing.T) {
 		"another":    `wrong["terms"][0]["name"] = wrong["vcov_order"][0] = "u"`,
 		"variance":   `wrong["vcov"][at][at] *= 1.1`,
 		"one side":   `wrong["vcov"][0][1] *= 2`,
+		"two sides":  `wrong["vcov"][0][1] = wrong["vcov"][1][0] = 1`,
+		"both ranks": `wrong["k"] = wrong["rank"] = 3`,
+		"swapped":    `other = wrong["terms"][1-at]; wrong["absorbed"] = [other["name"]]; other.update(name="w",factors=[dict(column="w",power=1)]); wrong["vcov_order"][1-at] = "w"`,
 	} {
 		id := produce(t, runs, "weighted", wrong(name, code))
 		_, _, err := among(t, runs, id, "xw", spec)
 		refused(t, err, "base_unusable")
 	}
+	const df = `df=result["df"],`
+	for _, e := range [][]edit{
+		{script("both df", write, `        write("fit",dict(result,df=-1))`, df, `df=-1,`)},
+		{script("no df", write, `        pass`, df, `df=-1,`), noFit},
+		{script("no df at all", write, `        pass`, df, `df=0,`), noFit},
+	} {
+		_, _, err := among(t, runs, produce(t, runs, "weighted", e...), "xw", spec)
+		refused(t, err, "base_unusable")
+	}
+	// The fixed effects leave nothing of w, so that no weights give it a number.
+	f := frame(t, "weighted")
+	f.Term = "w"
+	v := get[*Verification](t)(f.Verify())
+	if !slices.ContainsFunc(v.Diffs, func(d Diff) bool {
+		return d.What == "estimate" && d.Between == [2]string{"frame", "report"} && d.Values[0] == Absorbed
+	}) {
+		t.Fatal(text(v))
+	}
 	c, x, err := among(t, runs, base, "xw", spec)
 	must(t, err)
-	if x.Checked != 1 || c.Direction != Positive || !slices.Equal(x.Combinations[0].Runs, []string{base}) || len(x.NotComparable)+len(x.Unused) != 14 {
+	if x.Checked != 1 || c.Direction != Positive || !slices.Equal(x.Combinations[0].Runs, []string{base}) || len(x.NotComparable)+len(x.Unused) != 20 {
 		t.Fatal(text(x))
 	}
 }
@@ -795,13 +852,47 @@ func TestRoundingIsNotZero(t *testing.T) {
 	}
 	near(t, "worst", *x.WorstChecked, 0.18400261792342582)
 	// Without a recalculation nobody knows the sign.
-	noFit := edit{name: "no fit", m: func(m *baseline.Manifest) {
-		m.Steps[0].Outputs = slices.DeleteFunc(m.Steps[0].Outputs, func(o string) bool { return o == "out/fit.json" })
-	}}
 	for b, printed := range map[string]string{"0": "0", "1.25e-17": "1.25e-17", "0.00125": "0.00"} {
 		id = produce(t, runs, "weighted", noFit, script("rounded", `info.update(estimate=b,se=se,ci=[b-margin,b+margin])`, `info.update(estimate=`+b+`,se=se,ci=[-margin,margin])`,
 			`write("fit",result)`, `pass`, `print(target, ", %.12f , %.12f , %.12f , %.12f"%(b,se,b,se))`, `print(target, ", `+printed+` , %.12f , `+printed+` , %.12f"%(se,se))`))
 		_, _, err = among(t, runs, id, "xw", spec)
 		refused(t, err, "base_unusable", "sign_undetermined")
+	}
+}
+
+// Two settings are the same only if every value is.
+func TestCombinationsStayApart(t *testing.T) {
+	const a, b = "a\x00b", "b\x00standard"
+	c := &Coverage{Levers: []Lever{{LeverSpec: LeverSpec{ID: "rule", Values: []string{a, "a"}}}, {LeverSpec: LeverSpec{ID: "definition", Values: []string{"standard", b}}}}, Fixed: profile{}, Direction: Positive,
+		Constraints: []Constraint{{When: map[string]string{"rule": a}, Allow: map[string][]string{"definition": {"standard"}}}, {When: map[string]string{"rule": "a"}, Allow: map[string][]string{"definition": {b}}}}}
+	x := get[*Covered](t)(c.tally([]observation{seenAt("one", "2", "1", a, "standard")}))
+	if x.Legal != 2 || x.Checked != 1 || x.NoResult != 1 || x.WorstOverall != nil {
+		t.Fatal(text(x))
+	}
+}
+
+// What the lineage found wrong with the members makes a run no example of the
+// rule that its command names.
+func TestMembersAgainstTheirRule(t *testing.T) {
+	const right = `kept = counts[group]==1 if args.rule=="exclude" else key==rep`
+	rules := edit{name: "rules", files: map[string]func(string) string{"study.lineage.json": func(s string) string {
+		return strings.Replace(s, `"rules": {`, `"rules": {"text": {"label": "text", "dedupe": "text", "weights": "unit", "missing": "complete", "threshold": "none", "restore": "none"},`, 1)
+	}}}
+	asText := edit{name: "text", m: func(m *baseline.Manifest) { m.Steps[0].Pipeline[0][2] = "text" }}
+	for name, last := range map[string]edit{
+		"wrong":         script("one rule", right, `kept = counts[group]==1`),
+		"right":         {name: "as it is"},
+		"another panel": script("another panel", "numerator=sum(t),", "numerator=sum(t)+1,"),
+	} {
+		wrong, edits := name == "wrong", []edit{onX, rules, last}
+		runs := t.TempDir()
+		base := produce(t, runs, "base", edits...)
+		produce(t, runs, "base", append(edits, asText)...)
+		_, x, err := among(t, runs, base, "x", byRule)
+		must(t, err)
+		if wrong && (x.Checked != 1 || x.NoResult != 1 || x.WorstOverall != nil || len(x.NotComparable) != 1 || !slices.Contains(x.NotComparable[0].Fields, "sample.kept")) ||
+			!wrong && (x.Checked != 2 || x.WorstOverall == nil) {
+			t.Fatal(name, text(x))
+		}
 	}
 }

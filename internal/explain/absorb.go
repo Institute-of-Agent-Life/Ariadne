@@ -40,7 +40,9 @@ func (f *Frame) diagnosable() error {
 }
 
 // Absorbed judges every term of the model. It needs no estimate.
-func (f *Frame) Absorbed() (*Absorption, error) {
+func (f *Frame) Absorbed() (*Absorption, error) { return either(f, (*Frame).absorbed) }
+
+func (f *Frame) absorbed() (*Absorption, error) {
 	if err := f.diagnosable(); err != nil {
 		return nil, err
 	}
@@ -142,6 +144,10 @@ func squared(x *big.Rat) (float64, error) {
 // Variation says which variation of a term identifies its coefficient. Without
 // a declared design it cannot say what the term is made of.
 func (f *Frame) Variation(term string) (*Decomposition, error) {
+	return either(f, func(f *Frame) (*Decomposition, error) { return f.variation(term) })
+}
+
+func (f *Frame) variation(term string) (*Decomposition, error) {
 	if err := f.diagnosable(); err != nil {
 		return nil, err
 	}
@@ -175,13 +181,11 @@ func (f *Frame) Variation(term string) (*Decomposition, error) {
 
 func (f *Frame) part(name string, x []float64) (*Part, error) {
 	from := f.origin(name, x)
-	exact, total := from.exact(x), new(big.Rat)
-	for _, v := range exact {
-		total.Add(total, new(big.Rat).Mul(v, v))
-	}
+	exact := from.exact(x)
+	total := inner(exact, exact)
 	centred := len(f.model.groups()) > 0
 	if centred {
-		total.Sub(total, explained(exact, together(len(x))))
+		total.Sub(total, explained(exact, exact, together(len(x))))
 	}
 	out := &Part{Column: name, Effects: []Split{}}
 	var err error
@@ -254,8 +258,8 @@ func (c column) split(g grouping, exact []*big.Rat) (*Split, error) {
 	if out.Within, err = square(norm(c.x), c.noise*math.Sqrt(float64(len(c.x))), c.exp, v); err != nil || out.Within == nil {
 		return out, err
 	}
-	means := explained(exact, g)
-	between, err := squared(means.Sub(means, explained(exact, together(len(exact)))))
+	means := explained(exact, exact, g)
+	between, err := squared(means.Sub(means, explained(exact, exact, together(len(exact)))))
 	if err != nil {
 		return nil, err
 	}

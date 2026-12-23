@@ -595,3 +595,131 @@ func TestCritical(t *testing.T) {
 }
 
 func exact(s string) *big.Rat { x, _ := rational(s); return x }
+
+// orders gives a model with its terms in every order.
+func (m tableModel) orders() []tableModel {
+	if len(m.terms) == 0 {
+		return []tableModel{m}
+	}
+	out := []tableModel{}
+	for i, first := range m.terms {
+		rest := m
+		rest.terms = without(m.terms, i)
+		for _, o := range rest.orders() {
+			o.terms = append([]estmodel.Term{first}, o.terms...)
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// A direction that is too small to use can still be the one that determines a
+// term. Only when it is known to add nothing do the others count as the rest.
+func TestDirectionsThatWereLeftOut(t *testing.T) {
+	model := func(by, plus float64) tableModel {
+		m := plain("iid", []float64{1, 1, -1, -1}, []float64{1, 2, 4, 3})
+		m.columns["w"], m.columns["z"] = []float64{1, -1, 1, -1}, []float64{}
+		for i, x := range m.columns["x"] {
+			m.columns["z"] = append(m.columns["z"], by*x+plus*m.columns["w"][i])
+		}
+		m.terms = append(m.terms, linearTerm("w"), linearTerm("z"))
+		return m
+	}
+	for _, m := range model(1<<40, 1).orders() {
+		f := m.frame(t)
+		a := get[*Absorption](t)(f.Absorbed())
+		p := get[*Decomposition](t)(f.Variation("w")).Parts[0]
+		if slices.Contains(a.Remaining, "w") || p.Remaining != nil && *p.Remaining > 0 || p.Share != nil && *p.Share > 0 {
+			t.Fatal(f.settings.Terms, text(a), text(p))
+		}
+		if _, err := f.model.solve(); err == nil {
+			t.Fatal("solved", f.settings.Terms)
+		}
+	}
+	for _, m := range model(1<<40, 0).orders() {
+		f := m.frame(t)
+		a := get[*Absorption](t)(f.Absorbed())
+		p := get[*Decomposition](t)(f.Variation("w")).Parts[0]
+		if !slices.Equal(a.Remaining, []string{"w"}) || p.Remaining == nil || *p.Remaining != 4 {
+			t.Fatal(f.settings.Terms, text(a), text(p))
+		}
+	}
+}
+
+// without a design a model has only its fit to say whether it has an intercept.
+func (f *Frame) undesigned(t *testing.T) *Frame {
+	t.Helper()
+	g := &Frame{Study: f.Study, Run: f.Run, RunSHA256: f.RunSHA256, Term: f.Term, N: f.N, settings: f.settings, text: f.text, values: map[string][]float64{},
+		products: f.products, fit: f.fit, report: f.report, extracted: f.extracted}
+	g.model.keys = f.model.keys
+	must(t, g.build(nil))
+	return g
+}
+
+// Every answer about a frame is about the same model, with an intercept or not.
+func TestOneInterceptForAll(t *testing.T) {
+	m := plain("iid", []float64{1, 1, 1, 1}, []float64{1, 2, 3, 4})
+	m.constant = false
+	f := m.frame(t).reported(t)
+	missing := &estmodel.Declared{State: estmodel.NotEstimable, Reason: Absorbed}
+	g := f.undesigned(t)
+	v := get[*Verification](t)(g.Verify())
+	a, d := get[*Absorption](t)(g.Absorbed()), get[*Decomposition](t)(g.Variation("x"))
+	if v.State != TargetOnly || *v.Estimate != 2.5 || !slices.Equal(a.Remaining, []string{"x"}) || d.Parts[0].Total != 4 || *d.Parts[0].Remaining != 4 {
+		t.Fatal(text(v), text(a), text(d))
+	}
+	if n := g.explainMissing(missing, ""); n.Cause == Structural {
+		t.Fatal(n)
+	}
+	// Nothing says it, and it matters.
+	f.fit = nil
+	g = f.undesigned(t)
+	_, err := g.Verify()
+	refused(t, err, Undetermined, "intercept")
+	_, err = g.Absorbed()
+	refused(t, err, Undetermined, "intercept")
+	_, err = g.Variation("x")
+	refused(t, err, Undetermined, "intercept")
+	if n := g.explainMissing(missing, ""); n.Cause == Structural || n.Found != "" {
+		t.Fatal(n)
+	}
+	// Nothing says it, but both models give the same.
+	g = plain("iid", []float64{1, 2, 4, 8}, []float64{1, 2, 4, 3}).frame(t).undesigned(t)
+	if a = get[*Absorption](t)(g.Absorbed()); !slices.Equal(a.Remaining, []string{"x"}) {
+		t.Fatal(text(a))
+	}
+	// Without variation it is absorbed only if there is an intercept.
+	m.constant = true
+	g = m.frame(t)
+	if n := g.explainMissing(missing, ""); n.Cause != Structural {
+		t.Fatal(n)
+	}
+}
+
+// A coefficient that is smaller than its own error has no sign.
+func TestSignsInsideTheError(t *testing.T) {
+	m := plain("iid", []float64{5, 0, 1, -6}, []float64{-1000000000000000, -2000000000000000, 4999999999999999, 0})
+	try := func(m tableModel, estimate, se string) (*Verification, error) {
+		f := m.frame(t)
+		f.report.Inference = estmodel.Statistics{Inference: f.settings.Inference, DF: "2", Level: ".95", Estimate: json.Number(estimate), SE: json.Number(se)}
+		f.extracted = [2]string{estimate, se}
+		return f.Verify()
+	}
+	_, err := try(m, "0", "483602075824675.75")
+	refused(t, err, "sign_undetermined", "x")
+	s := get[*solution](t)(m.frame(t).model.solve())
+	if want := -1. / 62; math.Abs(s.estimate[0]-want) > s.wrong[0] {
+		t.Fatal(s.estimate, s.wrong)
+	}
+	// Zero itself is a result when it is exact.
+	v := get[*Verification](t)(try(plain("iid", []float64{-1, 0, 1, 0}, []float64{1, 5, 1, 3}), "0", shortest(math.Sqrt(5.5/2))))
+	if *v.Estimate != 0 {
+		t.Fatal(*v.Estimate)
+	}
+	// A unit left out can take the sign away as well.
+	m.columns["x"], m.columns["y"] = append(m.columns["x"], 100), append(m.columns["y"], 1e18)
+	v = m.verify(t)
+	if r := get[*Fit](t)(Refit(v, []string{"k000004"})); r.State != Undetermined || r.Estimate != nil || r.SE != nil {
+		t.Fatal(text(r))
+	}
+}

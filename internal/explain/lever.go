@@ -57,31 +57,68 @@ func slotOf(in *branch.Levers, l branch.Lever) slot {
 }
 
 // commands reads the levers that branches of this run use. A run may register
-// none, but what it registers has to be readable. Every place that they name has
-// to be in the command.
+// none, but what it registers has to be readable, about this study, and without
+// two meanings: a value stands for one argument, and a place for one lever.
 func (x *source) commands() (*branch.Levers, error) {
 	out := &branch.Levers{}
 	if !slices.ContainsFunc(x.Manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == "levers.json" }) {
 		return out, nil
 	}
-	raw, err := estmodel.File(x.VerifiedRun, "support", "levers.json")
-	if err == nil {
-		_, err = contrast.DecodeUnique(raw, out)
+	bad := func(field ...string) error {
+		return &Error{Code: "invalid_lever", Fields: append([]string{"levers.json"}, field...)}
 	}
-	if err != nil || out.Schema != "ariadne.levers/v1" {
-		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json"}}
+	raw, err := estmodel.File(x.VerifiedRun, "support", "levers.json")
+	if err != nil {
+		return nil, bad()
+	}
+	tree, err := contrast.DecodeUnique(raw, out)
+	if fields, _ := tree.(map[string]any); err != nil || out.Schema != "ariadne.levers/v1" || out.Study != x.study.ID || fields["stage"] == nil || out.GapExit < 1 || out.GapExit > 255 || len(out.Levers) == 0 {
+		return nil, bad()
 	}
 	argv := x.command(out)
 	if argv == nil {
-		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json", "stage"}}
+		return nil, bad("stage")
 	}
+	ids, places := map[string]bool{}, map[string]bool{}
 	for _, l := range out.Levers {
-		at := l.Kind == "enum" && l.Position > 0 && l.Position < len(argv)
-		if !at && (l.Kind != "option" && l.Kind != "set" || l.Flag == "") {
-			return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json", l.ID}}
+		place := l.Flag
+		if l.Kind == "enum" {
+			place = fmt.Sprint(l.Position)
 		}
+		if !estmodel.Legible(l.ID) || strings.TrimSpace(l.Label) == "" || ids[l.ID] || places[place] || !coherent(l, argv) {
+			return nil, bad(l.ID)
+		}
+		ids[l.ID], places[place] = true, true
 	}
 	return out, nil
+}
+
+// coherent says that a lever is in the command where it says, and that its values and
+// their arguments give each other.
+func coherent(l branch.Lever, argv []string) bool {
+	given := map[string]bool{}
+	for id, v := range l.Values {
+		if !estmodel.Legible(id) || l.Kind == "enum" && (v.Argv == "" || !complete(v.Rule) || given[v.Argv]) {
+			return false
+		}
+		given[v.Argv] = true
+	}
+	_, known := l.Values[l.Default]
+	switch l.Kind {
+	case "enum":
+		return l.Position > 0 && l.Position < len(argv)
+	case "option", "set":
+		// A script can take a shorter flag for the whole one.
+		return strings.HasPrefix(l.Flag, "--") && !strings.ContainsAny(l.Flag, " =\x00") && (l.Kind == "set" || known) && !slices.ContainsFunc(argv, func(a string) bool {
+			a, _, _ = strings.Cut(a, "=")
+			return len(a) > 2 && a != l.Flag && strings.HasPrefix(l.Flag, a)
+		})
+	}
+	return false
+}
+
+func complete(r *lineage.Rule) bool {
+	return r != nil && !slices.Contains([]string{r.Label, r.Dedupe, r.Weights, r.Missing, r.Threshold, r.Restore}, "")
 }
 
 // command is the one that the levers of branches change, or nil.
@@ -296,6 +333,12 @@ func (x *source) sampleRule() *sampleRule {
 	}
 	for _, e := range entries {
 		r.used[e.Rule] = true
+	}
+	// A run whose members are not what their rule gives is no example of the rule.
+	for _, c := range x.data.MemberConflicts() {
+		if field := "sample." + c.Check; !slices.Contains(r.off, field) {
+			r.off = append(r.off, field)
+		}
 	}
 	for k, l := range r.declaration.Levels {
 		l.Columns = maps.Clone(l.Columns)

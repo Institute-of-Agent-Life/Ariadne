@@ -240,6 +240,7 @@ type Frame struct {
 	values    map[string][]float64
 	design    *estmodel.Design // nil unless it gives the columns of the frame
 	differs   []string         // terms whose columns the design does not give
+	unstated  bool             // whether the model has an intercept, which matters
 }
 
 // OpenFrame reads the model frame of a run, which may be without an estimate.
@@ -399,10 +400,34 @@ func (f *Frame) build(design *estmodel.Design) (err error) {
 		}
 		m.cluster = &g
 	}
-	// With fixed effects an intercept adds nothing. Without them, a model that
-	// does not say is taken to have one, and Verify shows whether that is right.
+	// With fixed effects an intercept adds nothing. Without them the design says
+	// whether there is one, or else the fit.
 	m.constant = len(m.effects) == 0
+	if design == nil && m.constant {
+		w, err := parseFit(f.fit)
+		if f.unstated = err != nil; err == nil {
+			m.constant = w.Intercept
+		}
+	}
 	return f.apply(design)
+}
+
+// either answers about the model that the run states. Where nothing says whether
+// that has an intercept, both models have to give the same answer.
+func either[T any](f *Frame, ask func(*Frame) (T, error)) (T, error) {
+	if !f.unstated {
+		return ask(f)
+	}
+	one, other := *f, *f
+	one.unstated, other.unstated = false, false
+	other.model.constant = !one.model.constant
+	a, first := ask(&one)
+	b, second := ask(&other)
+	if fmt.Sprint(first) == fmt.Sprint(second) && shown(a) == shown(b) {
+		return a, first
+	}
+	var none T
+	return none, &Error{Code: Undetermined, Fields: []string{"intercept"}}
 }
 
 // selected is the design of the terms that this run uses, in their order.
@@ -574,12 +599,18 @@ func shortest(x float64) string { return strconv.FormatFloat(x, 'g', -1, 64) }
 func (f *Frame) explainMissing(m *estmodel.Declared, failure string) *NoEstimate {
 	out := &NoEstimate{Cause: OutputMissing, Stated: m.Reason, Message: "没有估计值：报告或抽取缺失，不能据此判断模型"}
 	if i := slices.Index(f.settings.Terms, f.Term); i >= 0 && len(f.unsupported()) == 0 {
-		if p, err := f.model.prepare(); err == nil {
-			out.Found = p.states[i]
-			if m.State == estmodel.NotEstimable && m.Reason == out.Found && (out.Found == Absorbed || out.Found == Collinear) {
-				out.Cause = Structural
-				out.Message = "没有估计值，原因是" + p.reason(i)
+		type finding struct{ State, Reason string }
+		found, err := either(f, func(f *Frame) (finding, error) {
+			p, err := f.model.prepare()
+			if err != nil {
+				return finding{}, err
 			}
+			return finding{p.states[i], p.reason(i)}, nil
+		})
+		out.Found = found.State
+		if err == nil && m.State == estmodel.NotEstimable && m.Reason == out.Found && (out.Found == Absorbed || out.Found == Collinear) {
+			out.Cause = Structural
+			out.Message = "没有估计值，原因是" + found.Reason
 		}
 	}
 	if m.State == estmodel.Failed {

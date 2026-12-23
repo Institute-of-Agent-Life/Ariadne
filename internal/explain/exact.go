@@ -42,6 +42,16 @@ func (m regression) exact(i int) []*big.Rat {
 // determined proves that some terms and the fixed effects give a term exactly.
 // The solution in floating point only proposes the coefficients.
 func (p *prepared) determined(i int, by []int) bool {
+	key := text([]any{i, by})
+	known, ok := p.proofs[key]
+	if !ok {
+		known = p.prove(i, by)
+		p.proofs[key] = known
+	}
+	return known
+}
+
+func (p *prepared) prove(i int, by []int) bool {
 	left := p.exact(i)
 	for k, share := range shares(p.at[i], p.vectors(by)) {
 		if math.Abs(share) <= negligible {
@@ -73,13 +83,23 @@ func shares(v vector, others []vector) []float64 {
 	return out
 }
 
-// plainest is the simplest fraction next to a number, times a power of ten, since
-// units differ by those. It is nil outside the range of numbers.
+// plainest is the simplest fraction next to a number, times a power of ten or of
+// two, since units differ by those. It is nil outside the range of numbers.
 func plainest(x float64) *big.Rat {
 	if !normal(x) {
 		return nil
 	}
-	unit, _ := rational("1e" + strconv.Itoa(int(math.Floor(math.Log10(math.Abs(x))))))
+	ten, _ := rational("1e" + strconv.Itoa(int(math.Floor(math.Log10(math.Abs(x))))))
+	two := new(big.Rat).SetFloat64(math.Ldexp(1, math.Ilogb(x)))
+	a, b := simplest(x, ten), simplest(x, two)
+	if b.Denom().Cmp(a.Denom()) < 0 {
+		return b.Mul(b, two)
+	}
+	return a.Mul(a, ten)
+}
+
+// simplest is the simplest fraction next to a number in some unit.
+func simplest(x float64, unit *big.Rat) *big.Rat {
 	rest := new(big.Rat).SetFloat64(x)
 	goal := new(big.Rat).Set(rest.Quo(rest, unit))
 	limit := new(big.Rat).SetFloat64(negligible)
@@ -90,7 +110,7 @@ func plainest(x float64) *big.Rat {
 		q, lastQ = new(big.Int).Add(lastQ, new(big.Int).Mul(whole, q)), q
 		out := new(big.Rat).SetFrac(p, q)
 		if off := new(big.Rat).Sub(out, goal); off.Abs(off).Cmp(limit) <= 0 {
-			return out.Mul(out, unit)
+			return out
 		}
 		rest.Inv(rest.Sub(rest, new(big.Rat).SetInt(whole)))
 	}
@@ -136,20 +156,89 @@ func additive(x []*big.Rat, groups []grouping) bool {
 	return true
 }
 
+// absorbed lists the terms that the fixed effects give exactly. Of more than two
+// effects any two can do that.
+func (m regression) absorbed() []string {
+	sets := [][]grouping{m.groups()}
+	if len(m.effects) > 2 {
+		sets = nil
+		for i, a := range m.effects {
+			for _, b := range m.effects[:i] {
+				sets = append(sets, []grouping{a, b})
+			}
+		}
+	}
+	out := []string{}
+	for i, name := range m.names {
+		x := m.exact(i)
+		if slices.ContainsFunc(sets, func(g []grouping) bool { return additive(x, g) }) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // together is one group of all rows.
 func together(n int) grouping { return grouping{"(intercept)", make([]int, n), 1} }
 
-// explained is the part of the sum of squares that the means of the groups have.
-func explained(x []*big.Rat, g grouping) *big.Rat {
-	sums, sizes := make([]big.Rat, g.count), make([]int64, g.count)
+// explained is the part of a sum of products that the means of the groups have.
+func explained(x, y []*big.Rat, g grouping) *big.Rat {
+	a, b, sizes := make([]big.Rat, g.count), make([]big.Rat, g.count), make([]int64, g.count)
 	for i, n := range g.of {
-		sums[n].Add(&sums[n], x[i])
+		a[n].Add(&a[n], x[i])
+		b[n].Add(&b[n], y[i])
 		sizes[n]++
 	}
 	out := new(big.Rat)
-	for n := range sums {
-		square := new(big.Rat).Mul(&sums[n], &sums[n])
-		out.Add(out, square.Quo(square, big.NewRat(sizes[n], 1)))
+	for n := range a {
+		product := new(big.Rat).Mul(&a[n], &b[n])
+		out.Add(out, product.Quo(product, big.NewRat(sizes[n], 1)))
 	}
 	return out
+}
+
+func inner(x, y []*big.Rat) *big.Rat {
+	out := new(big.Rat)
+	for i, v := range x {
+		out.Add(out, new(big.Rat).Mul(v, y[i]))
+	}
+	return out
+}
+
+// maxProof bounds the products in the proof of a zero.
+const maxProof = 1e7
+
+// vanishes proves that an estimate is exactly zero, by elimination in the normal
+// equations with the term as the last one. It knows no more than one grouping.
+func (s *solution) vanishes(a int) bool {
+	groups, k := s.groups(), len(s.kept)
+	if len(groups) > 1 || float64(len(s.keys))*float64(k*k) > maxProof {
+		return false
+	}
+	columns := [][]*big.Rat{}
+	for _, i := range append(slices.DeleteFunc(slices.Clone(s.kept), func(i int) bool { return i == s.order[a] }), s.order[a], len(s.terms)) {
+		columns = append(columns, s.exact(i))
+	}
+	rows := make([][]*big.Rat, k)
+	for i := range rows {
+		for _, y := range columns {
+			v := inner(columns[i], y)
+			for _, g := range groups {
+				v.Sub(v, explained(columns[i], y, g))
+			}
+			rows[i] = append(rows[i], v)
+		}
+	}
+	for i, pivot := range rows[:k-1] {
+		if pivot[i].Sign() == 0 {
+			return false
+		}
+		for _, row := range rows[i+1:] {
+			by := new(big.Rat).Quo(row[i], pivot[i])
+			for j := range row {
+				row[j].Sub(row[j], new(big.Rat).Mul(by, pivot[j]))
+			}
+		}
+	}
+	return rows[k-1][k-1].Sign() != 0 && rows[k-1][k].Sign() == 0
 }
