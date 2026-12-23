@@ -237,6 +237,7 @@ func TestInterruptedLine(t *testing.T) {
 		{first, first + second, nil}, {first + second, first + second, nil}, {first + `{"se`, first + second, nil}, {first + `"seq":2}` + "\n", first + second, nil},
 		{first + strings.Repeat("\x00", 99), first + second, nil}, {first + strings.Repeat("\x00", 99) + "\n", first + second, nil},
 		{first + `{"seq":3}` + "\n", "", ErrDamaged}, {first + "{\n{\n", "", ErrDamaged},
+		{first + "{\n{", "", ErrDamaged}, {first + "{\n" + `{"seq":3}`, "", ErrDamaged}, {first + "{\n" + `{"seq":3}` + "\n", "", ErrDamaged},
 		{"{\n", "{\n" + second, nil}, {first + second + second, first + second + second, nil}, // for the reader of the log to find
 	} {
 		dir := t.TempDir()
