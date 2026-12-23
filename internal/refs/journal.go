@@ -196,7 +196,7 @@ func besides(s Study, list []Study) ([]Study, error) {
 			out = append(out, x)
 		}
 	}
-	slices.SortFunc(out, func(a, b Study) int { return strings.Compare(a.Dir(), b.Dir()) })
+	slices.SortFunc(out, Study.Compare)
 	return out, nil
 }
 
@@ -207,8 +207,8 @@ type guard struct {
 }
 
 // guards puts the locks of a study and the library locks of others in the only
-// order in which they may be taken: by level, and in a level by the name of the
-// study. So two studies that read each other never wait for one another.
+// order in which they may be taken: by level, and in a level by the study. So two
+// studies that read each other never wait for one another.
 func guards(s Study, locks []Lock, beside []Study) []guard {
 	out := []guard{}
 	for _, x := range beside {
@@ -218,7 +218,7 @@ func guards(s Study, locks []Lock, beside []Study) []guard {
 		out = append(out, guard{s, l})
 	}
 	slices.SortFunc(out, func(a, b guard) int {
-		return cmp.Or(slices.Index(levels, a.lock)-slices.Index(levels, b.lock), strings.Compare(a.study.Dir(), b.study.Dir()))
+		return cmp.Or(slices.Index(levels, a.lock)-slices.Index(levels, b.lock), a.study.Compare(b.study))
 	})
 	return out
 }

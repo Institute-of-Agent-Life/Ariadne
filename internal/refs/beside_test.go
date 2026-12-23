@@ -2,6 +2,7 @@ package refs
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -174,9 +175,41 @@ func put2(j *Journal, s Study, request string) (Result, error) {
 }
 
 // Everybody takes locks in one order: those of a lower level first, and in a level
-// by the name of the study, with one's own study among them.
+// by the study, with one's own study among them. An id comes before all that it
+// begins, whatever a path would add to it.
 func TestBesideOrder(t *testing.T) {
 	t.Parallel()
+	of := func(ids ...string) (out []Study) {
+		for _, id := range ids {
+			name, real := strings.CutPrefix(id, "real:")
+			out = append(out, Study{ID: name, Synthetic: !real})
+		}
+		return out
+	}
+	sorted := of("a0", "b", "a", "a-1", "real:a0", "real:a", "real:a-1")
+	slices.SortFunc(sorted, Study.Compare)
+	if want := of("real:a", "a", "real:a-1", "a-1", "real:a0", "a0", "b"); !slices.Equal(sorted, want) {
+		t.Fatal(sorted)
+	}
+	for i, x := range sorted {
+		for k, y := range sorted {
+			if x.Compare(y) != cmp.Compare(i, k) {
+				t.Fatal(x, y)
+			}
+		}
+	}
+	for i, own := range of("a", "a-1", "a0") {
+		all := of("a", "a-1", "a0")
+		beside, err := besides(own, []Study{all[2], all[0], all[1]})
+		must(t, err)
+		if want := slices.Delete(slices.Clone(all), i, i+1); !slices.Equal(beside, want) {
+			t.Fatal(beside)
+		}
+		want := []guard{{all[0], Library}, {all[1], Library}, {all[2], Library}, {own, Models}, {own, Protocols}, {own, Papers}}
+		if got := guards(own, levels, beside); !slices.Equal(got, want) {
+			t.Fatal(got)
+		}
+	}
 	third := Study{ID: "c", Synthetic: true}
 	beside, err := besides(second, []Study{third, second, first, third})
 	must(t, err)
@@ -196,28 +229,45 @@ func TestBesideOrder(t *testing.T) {
 func TestBesideUnfinished(t *testing.T) {
 	t.Parallel()
 	for _, locks := range [][]Lock{{Library}, {Library, Models}, {Library, Papers}, levels} {
-		j := fresh(t)
-		interrupted(t, j, committed, func() error {
-			_, err := j.Write(Request{Study: second, ID: "r", Op: "op", By: Researcher(), Locks: locks}, func(tx *Tx) error {
-				for kind, lock := range map[string]Lock{"model": Models, "design": Protocols, "paper": Papers} {
-					if !slices.Contains(locks, lock) {
-						continue
-					}
-					if _, err := tx.Put(kind, "m", 0, text{"甲"}); err != nil {
-						return err
-					}
-				}
-				_, err := tx.Append("review", Sole, func(seq int) any { return note{Seq: seq} })
+		// Each of the two reads others too, among them the one that comes for its answer.
+		for _, first := range []Study{{ID: "a", Synthetic: true}, {ID: "b0", Synthetic: true}} {
+			j := fresh(t)
+			third := Study{ID: "b-1", Synthetic: true}
+			q := Request{Study: second, ID: "r", Op: "op", By: Researcher(), Locks: locks, Beside: []Study{first, third}}
+			interrupted(t, j, committed, func() error {
+				_, err := j.Write(q, func(tx *Tx) error {
+					return written(tx, locks)
+				})
 				return err
 			})
-			return err
-		})
-		_, err := heed(j, first, second, "r")
-		must(t, err)
-		if got := notes(t, j, first); len(got) != 1 || got[0].Other != 1 {
-			t.Fatalf("%v: %+v", locks, got)
+			_, err := heed(j, first, second, "r")
+			must(t, err)
+			if got := notes(t, j, first); len(got) != 1 || got[0].Other != 1 {
+				t.Fatalf("%v: %+v", locks, got)
+			}
+			// Whoever began it finds the answer, and plans nothing again.
+			q.Beside = []Study{third, first}
+			res, err := j.Write(q, func(*Tx) error { t.Error("planned again"); return nil })
+			must(t, err)
+			if known, ok, err := j.Answered(q); err != nil || !ok || len(known.Outputs) != len(locks) || len(res.Outputs) != len(locks) {
+				t.Fatal(known, ok, err)
+			}
 		}
 	}
+}
+
+// written has one output for each lock.
+func written(tx *Tx, locks []Lock) error {
+	for kind, lock := range map[string]Lock{"model": Models, "design": Protocols, "paper": Papers} {
+		if !slices.Contains(locks, lock) {
+			continue
+		}
+		if _, err := tx.Put(kind, "m", 0, text{"甲"}); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Append("review", Sole, func(seq int) any { return note{Seq: seq} })
+	return err
 }
 
 // An operation sees the library of the studies that it named, and nothing else.

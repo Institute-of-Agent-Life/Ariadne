@@ -48,6 +48,18 @@ func (s Study) Dir() string {
 }
 func (s Study) valid() bool { return fs.ID(s.ID) }
 
+// Compare orders studies by the bytes of their ids, and of one id the real study
+// comes first. Locks are taken in this order, so there is no other one.
+func (s Study) Compare(t Study) int {
+	if c := strings.Compare(s.ID, t.ID); c != 0 || s.Synthetic == t.Synthetic {
+		return c
+	}
+	if t.Synthetic {
+		return -1
+	}
+	return 1
+}
+
 func parseStudy(dir string) (Study, bool) {
 	id, kind, ok := strings.Cut(dir, "@")
 	s := Study{ID: id, Synthetic: kind == "synthetic"}
