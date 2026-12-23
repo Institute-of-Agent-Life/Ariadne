@@ -52,7 +52,7 @@ func (v *View) decided(kind string) bool {
 	if p, ok := kinds[kind]; ok {
 		return v.holds(p.lock)
 	}
-	return v.holds(Library) && v.holds(Models)
+	return !slices.ContainsFunc(levels, func(l Lock) bool { return !v.holds(l) })
 }
 
 // Resolve checks that the stored version is the one that was referred to.
@@ -300,10 +300,11 @@ var matters = map[string]string{
 	"claim_adopt": "claim_adopt", "suggestion_adopt": "suggestion", "suggestion_reject": "suggestion",
 	"sample_n": "sample_n", "discriminant": "discriminant", "order_evidence": "order_evidence",
 	"focal": "focal", "review": "review",
+	"unit_domain_confirmed": "unit_domain_confirmed", "overlap_accepted": "overlap_accepted", "recruit": "recruit", "pay": "pay",
 }
 
 // Decisions lists the decisions about an object, whichever version they name.
-// An empty kind and id list all of the study, which needs both locks.
+// An empty kind and id list all of the study, which needs every lock.
 func (v *View) Decisions(kind, id string) ([]Decided, error) {
 	if !v.decided(kind) {
 		return nil, errUnlocked

@@ -115,6 +115,34 @@ func TestVersions(t *testing.T) {
 	must(t, j.Read(Study{"t01", false}, []Lock{Models}, func(*View) error { return nil }))
 }
 
+func TestRawKinds(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	for i, kind := range []string{"import", "batch", "schema", "row_meaning", "dataset", "product", "join", "window", "issue", "template"} {
+		o, err := put(j, fmt.Sprint("r-", i), kind, "x", 0, text{kind})
+		must(t, err)
+		got, err := j.Resolve(o.Ref)
+		must(t, err)
+		if x, err := Read[text](got); err != nil || x.Text != kind {
+			t.Fatal(kind, x, err)
+		}
+		// The files of a batch or a dataset lie in a folder beside it.
+		must(t, j.Root.MkdirAll(kinds[kind].parent(study)+"/x", 0700))
+		must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+			ids, err := v.IDs(kind)
+			if len(ids) != 1 || ids[0] != "x" {
+				t.Fatal(kind, ids)
+			}
+			return err
+		}))
+		_, err = put(j, fmt.Sprint("again-", i), kind, "x", 0, text{"改"})
+		var stale *Stale
+		if !errors.As(err, &stale) || stale.Latest.Ref != o.Ref {
+			t.Fatal(kind, "was replaced", err)
+		}
+	}
+}
+
 func TestRequests(t *testing.T) {
 	t.Parallel()
 	j := fresh(t)
@@ -401,4 +429,17 @@ func TestArchive(t *testing.T) {
 	other.ID = "run-none"
 	_, err = a.Resolve(other)
 	is(t, err, ErrNotFound)
+}
+
+func TestCoverageKind(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	o, err := put(j, "r1", "coverage", "c", 0, text{"甲"})
+	must(t, err)
+	if got, err := j.Resolve(o.Ref); err != nil || got.Ref != o.Ref || kinds["coverage"].lock != Models {
+		t.Fatal(got, err)
+	}
+	if name := kinds["coverage"].file(study, "c", 1); name != "coverage/"+study.Dir()+"/c/v1.json" {
+		t.Fatal(name)
+	}
 }

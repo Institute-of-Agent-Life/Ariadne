@@ -8,13 +8,17 @@ import (
 	"strconv"
 )
 
-// Lock names one of the two locks of a study.
+// Lock names one of the locks of a study.
 type Lock string
 
 const (
-	Library Lock = "library"
-	Models  Lock = "models"
+	Library   Lock = "library"
+	Models    Lock = "models"
+	Protocols Lock = "protocols"
 )
+
+// levels are all locks in the only order in which they may be taken.
+var levels = []Lock{Library, Models, Protocols}
 
 type shape int
 
@@ -50,6 +54,19 @@ var kinds = map[string]place{
 	"direction":  {lock: Library, top: "directions"},
 	"suggestion": {lock: Library, top: "suggestions", shape: single},
 
+	// The rawdata package keeps captures, record versions and deletions itself:
+	// they are too many for an intent.
+	"import":      {lock: Library, top: "raw", group: "imports", shape: single},
+	"batch":       {lock: Library, top: "raw", group: "batches", shape: single},
+	"schema":      {lock: Library, top: "raw", group: "schemas"},
+	"row_meaning": {lock: Library, top: "raw", group: "row-meanings"},
+	"dataset":     {lock: Library, top: "datasets", shape: single},
+	"product":     {lock: Library, top: "products"},
+	"join":        {lock: Library, top: "joins"},
+	"window":      {lock: Library, top: "windows"},
+	"issue":       {lock: Library, top: "issues"},
+	"template":    {lock: Library, top: "templates"},
+
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
 	"model":      {lock: Models, top: "models"},
@@ -57,6 +74,16 @@ var kinds = map[string]place{
 	"link":       {lock: Models, top: "models", tail: "links.jsonl", shape: lines},
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
+	"coverage":   {lock: Models, top: "coverage"},
+
+	"design":        {lock: Protocols, top: "designs"},
+	"material":      {lock: Protocols, top: "materials"},
+	"analysis":      {lock: Protocols, top: "analyses"},
+	"pilot":         {lock: Protocols, top: "pilots"},
+	"unit_domain":   {lock: Protocols, top: "unit-domains"},
+	"launch":        {lock: Protocols, top: "launch"},
+	"received":      {lock: Protocols, top: "exposures"},
+	"alignment_map": {lock: Protocols, top: "alignments"},
 }
 
 const decisionKind = "research_decision"
@@ -90,10 +117,10 @@ func (p place) file(s Study, id string, version int) string {
 	return path.Join(p.dir(s, id), fmt.Sprintf("v%d.json", version))
 }
 
-// ordered puts the locks in the only order in which they may be taken.
+// ordered puts the locks in the order of levels.
 func ordered(list []Lock) ([]Lock, bool) {
 	out := []Lock{}
-	for _, l := range []Lock{Library, Models} {
+	for _, l := range levels {
 		if slices.Contains(list, l) {
 			out = append(out, l)
 		}

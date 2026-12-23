@@ -154,15 +154,17 @@ func TestDecisionLocks(t *testing.T) {
 				is(t, err, errUnlocked)
 				return nil
 			}))
-			if _, err = count("", "", l); !errors.Is(err, errUnlocked) {
-				t.Error("one lock cannot list all decisions", err)
+			for _, locks := range [][]Lock{{l}, {Library, Models}, {l, Protocols}} {
+				if _, err = count("", "", locks...); !errors.Is(err, errUnlocked) {
+					t.Error("all decisions without every lock", locks, err)
+				}
 			}
 			for _, locks := range [][]Lock{{l}, {Library, Models}} {
 				if n, err := count(kind, "o", locks...); err != nil || n != 2 {
 					t.Error(locks, n, err)
 				}
 			}
-			if n, err := count("", "", Library, Models); err != nil || n != 2 {
+			if n, err := count("", "", levels...); err != nil || n != 2 {
 				t.Error("all", n, err)
 			}
 			// A decision of the other lock does not stand in the way.
