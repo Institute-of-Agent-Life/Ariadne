@@ -17,6 +17,7 @@ import (
 const (
 	maxChunk  = 4 << 20
 	maxUpload = 128 << 20 // what the library reads at most
+	maxChunks = 4096
 )
 
 // upload is a file on its way into the library of a study.
@@ -130,7 +131,7 @@ func (c *visit) addChunk() (any, error) {
 	if e := refs.Parse(c.body, &q); e != nil {
 		return nil, e
 	}
-	if q.Index == nil || *q.Index < 0 || *q.Index >= maxUpload || len(q.Data) == 0 || len(q.Data) > maxChunk {
+	if q.Index == nil || *q.Index < 0 || *q.Index >= maxChunks || len(q.Data) == 0 || len(q.Data) > maxChunk {
 		return nil, lineage.ErrBadRequest
 	}
 	c.uploads.Lock()

@@ -261,6 +261,7 @@ func TestUpload(t *testing.T) {
 		return w.ask("POST", "library/uploads/"+id+"/chunks", object{"index": i, "data": data}, status, code)
 	}
 	chunk(0, data[:maxChunk+1], 400, "bad_request")
+	chunk(maxChunks, data[:1], 400, "bad_request")
 	parts := slices.Collect(slices.Chunk(data, maxChunk))
 	for _, i := range []int{4, 0, 1, 3} {
 		chunk(i, parts[i], 200, "")
