@@ -432,7 +432,9 @@ test.each(['study:t02/true', 'study:t02/true:base', 'FAR'])('点选第二个研�
   await press(spot('BASE').querySelector('button'))
   await press(spot(end).querySelector('button'))
   expect(document.querySelector('.project')!.textContent).toContain('另一个问题')
-  expect(dock().textContent).not.toContain('合成问题')
+  // Nothing of the first study stays open beside it.
+  expect(spot(end).dataset.current).toBe('true')
+  expect(by('ctx-study')!.textContent).not.toContain('t01')
   await rules()
   for (const id of ['policy', 'budget']) expect(by(id)!.textContent, id).toContain('另一个问题')
   expect(calls('GET', '/v1/policy/t01')).toEqual([])
