@@ -631,38 +631,76 @@ func (d *desk) note(t *testing.T, work, node, text string) {
 	t04.Must(t, e)
 }
 
-// restrictedTest looks for words that only a decision holds.
+// restrictedTest looks for words that only a decision holds, or that it took from
+// one note into another. However short they are, no question and no script may
+// repeat them.
 func restrictedTest(t *testing.T, f *study.Fixture, q Request) {
 	w := copyWork(t, f)
-	d := openDesk(t, f.Runs, w, q.Study)
+	g := t04.Suite{Bin: f.Bin, Runs: t.TempDir(), Work: w, IDs: map[string]string{}, Oracle: f.Oracle}
+	t04.Copy(t, g.Runs, f.Runs)
+	g.Add(t, "marked", "A", func(t *testing.T, s t04.Source) {
+		s.Script(t, "import argparse", "# 今日複查完畢\nimport argparse")
+	})
+	d := openDesk(t, g.Runs, w, q.Study)
 	now, _, e := decision.Mainlines(d.Dispatcher, d.study)
 	t04.Must(t, e)
-	const mine, taken, condition = "甲乙丙丁戊己", "子丑寅卯辰巳", "只在重開條件裡的句子"
+	const mine, taken, condition = "甲乙丙丁戊己", "前子丑寅卯辰巳後", "只在重開條件裡的句子"
 	source, target := decisions.NoteKey{Branch: "aside", Node: "idea"}, decisions.NoteKey{Branch: now.Branch, Node: "idea"}
 	save := func(k decisions.NoteKey, base int, text string) {
 		t.Helper()
 		_, e := notes.Save(w, notes.Write{Key: notes.Key{Study: refs.Study(q.Study), Branch: k.Branch, Node: k.Node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: fmt.Sprint("note-", k.Branch, base)}})
 		t04.Must(t, e)
 	}
-	save(target, 0, mine)
-	save(source, 0, taken)
-	x := d.decide(t, decisions.AdoptText, func(r *decision.Request) {
-		r.Text = &decisions.Text{SourceNote: source, SourceVersion: 1, SourceEnd: 6, TargetNote: target, TargetBaseVersion: 1, Op: "insert"}
-	})
-	save(target, 2, taken) // the researcher takes the old text out
-	x = d.decide(t, decisions.Withdraw, withdrawal(x, 1))
-	if n := x.Withdraw.NotCarried; len(n) != 2 || n[0].Edit.Added != taken || n[1].Edit.Removed != mine {
-		t.Fatalf("%+v", n)
-	}
-	d.decide(t, decisions.Defer, func(r *decision.Request) { deferral(f.Proposal)(r); r.Hold.ReopenCondition = condition })
-	for _, word := range []string{"合法 0 1", mine, taken, condition} {
+	ask := func(question string, ok bool) {
+		t.Helper()
 		q := sharing(0)
-		q.Question = "關於" + word
-		_, e := Preview(f.Runs, w, q)
-		if word == "合法 0 1" {
+		q.Question = question
+		if _, e := Preview(g.Runs, w, q); ok {
 			t04.Must(t, e)
 		} else {
 			refused(t, e, Restricted, "text")
 		}
 	}
+	scripts := func() error { _, e := Preview(g.Runs, w, sharing(12)); return e }
+	save(target, 0, mine)
+	save(source, 0, taken)
+	ask("何時待複查子丑？", true)
+	x := d.decide(t, decisions.AdoptText, func(r *decision.Request) {
+		r.Text = &decisions.Text{SourceNote: source, SourceVersion: 1, SourceStart: 1, SourceEnd: 7, TargetNote: target, TargetBaseVersion: 1, TargetStart: 1, TargetEnd: 3, Op: "replace"}
+	})
+	passage := string([]rune(taken)[1:7])
+	ask("關於"+passage, false)
+	ask("關於乙丙的問題", false)
+	ask("關於甲、丁、前、後", true)
+	save(target, 2, passage) // the researcher takes the old text out
+	x = d.decide(t, decisions.Withdraw, withdrawal(x, 1))
+	if n := x.Withdraw.NotCarried; len(n) != 2 || n[0].Edit.Added != passage || n[0].Edit.Removed != "乙丙" {
+		t.Fatalf("%+v", n)
+	}
+	defer1 := func(condition string) {
+		t.Helper()
+		x := d.decide(t, decisions.Defer, func(r *decision.Request) { deferral(f.Proposal)(r); r.Hold.ReopenCondition = condition })
+		d.decide(t, decisions.Withdraw, withdrawal(x))
+	}
+	defer1(condition)
+	for word, ok := range map[string]bool{"合法 0 1": true, passage: false, condition: false} {
+		ask("關於"+word, ok)
+	}
+	defer1("是")
+	ask("是", false)
+	ask("是否合法", true)
+	t04.Must(t, scripts())
+	defer1("待複查")
+	ask("何時待複查？", false)
+	ask("何時待複核？", true)
+	t04.Must(t, scripts())
+	defer1("複查")
+	var bad *Error
+	if e = scripts(); !errors.As(e, &bad) || bad.Code != Restricted || bad.Line != 2 {
+		t.Fatalf("%+v", e)
+	}
+	// Nobody can tell which words were taken from a note that is gone.
+	t04.Must(t, os.Remove(w+"/"+decisions.NoteFile(d.study, source.Branch, source.Node, 1)))
+	_, e = Preview(g.Runs, w, sharing(0))
+	refused(t, e, Unclassified, "workspace/"+decisions.Path(x.Withdraw.TargetDecision))
 }
