@@ -1224,7 +1224,14 @@ func TestOrphanGroup(t *testing.T) {
 	if _, e := os.Stat(dir + "/asked"); e != nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
 		t.Fatal("not the case that is meant", e, cmd.ProcessState)
 	}
-	if e := syscall.Kill(-pid, 0); !errors.Is(e, syscall.ESRCH) {
-		t.Fatal("a child goes on", e)
+	// A dead child that the system has not collected yet answers EPERM.
+	for end := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+		e := syscall.Kill(-pid, 0)
+		if errors.Is(e, syscall.ESRCH) {
+			return
+		}
+		if !errors.Is(e, syscall.EPERM) || time.Now().After(end) {
+			t.Fatal("a child goes on", e)
+		}
 	}
 }

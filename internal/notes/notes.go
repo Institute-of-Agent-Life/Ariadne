@@ -6,6 +6,7 @@ import (
 	"path"
 	"unicode/utf8"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -101,6 +102,10 @@ func locked(workspace string, fn func(*os.Root) (*Version, error)) (*Version, er
 		return nil, e
 	}
 	defer l.Close()
+	// A decision that was cut off may already have promised the next version.
+	if e = record.Reconcile(r, nil); e != nil {
+		return nil, e
+	}
 	return fn(r)
 }
 func Save(workspace string, w Write) (*Version, error) {

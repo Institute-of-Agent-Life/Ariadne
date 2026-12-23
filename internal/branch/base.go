@@ -76,7 +76,7 @@ type baseData struct {
 	sets            map[string][]string
 	values          map[string]string
 	data            tables
-	status          string
+	status, ended   string
 	origin          *baseline.Derivation // nil for a base that nobody derived
 }
 
@@ -248,7 +248,7 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
 	}
-	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
 	if b.manifest.Spec == nil {
 		return nil, ErrInvalid
 	}

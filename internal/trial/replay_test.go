@@ -177,9 +177,12 @@ func assignment(t *testing.T, f *study.Fixture) {
 	t04.Copy(t, runs, f.Runs)
 	b := derivedBench(t, f)
 	b.Runs = runs
+	// The decisions of a session are made up here, and a real proposal would
+	// refuse to go on beside them. So it comes first.
+	proposal, derived := rescue(t, b, "n0020", "n0021")
 	b.session(t, "right", Rescue, nil, nil)
 	b.passed(t, "right")
-	b.proposal.ID, b.derived = rescue(t, b, "n0020", "n0021")
+	b.proposal.ID, b.derived = proposal, derived
 	b.session(t, "swapped", Rescue, nil, nil)
 	b.failed(t, "swapped", Restored, NotKept)
 	if m := b.metrics(t, "swapped"); len(m.Failed) != 1 {

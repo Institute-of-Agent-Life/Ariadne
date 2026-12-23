@@ -69,7 +69,7 @@ func (s *Store) Stop(request, task, id string) error {
 		if e = s.decideStop(request, task, id); e != nil {
 			return e
 		}
-		return s.stopLocked(j)
+		return s.stopLocked(j, Cause{Kind: CauseStopped})
 	})
 }
 
@@ -92,15 +92,18 @@ func (s *Store) StoppedLocked(j *Job) error {
 		return ErrConflict
 	}
 	if _, e := s.Root.Lstat(TaskStopFile(j.TaskID)); !errors.Is(e, os.ErrNotExist) {
-		return errors.Join(ErrStopped, e, s.stopLocked(j))
+		return errors.Join(ErrStopped, e, s.stopLocked(j, Cause{Kind: CauseStopped}))
 	}
 	if e := s.finishStop(j); e != nil {
 		return e
 	}
-	if j.StopRequested {
-		return ErrStopped
+	if !j.StopRequested {
+		return nil
 	}
-	return nil
+	if c := j.Cause; c != nil && c.Kind == CauseHeld && len(c.Decisions) > 0 {
+		return errors.Join(ErrStopped, &Held{c.Decisions})
+	}
+	return ErrStopped
 }
 
 // finishStop asks a job whose stop was decided right before the core died.
@@ -112,5 +115,5 @@ func (s *Store) finishStop(j *Job) error {
 	if e != nil || len(said) == 0 {
 		return e
 	}
-	return s.stopLocked(j)
+	return s.stopLocked(j, Cause{Kind: CauseStopped})
 }

@@ -154,17 +154,17 @@ func Received(work *os.Root) error {
 	return nil
 }
 
-// flocked is a lock that ends when it is closed. Closing the file alone is not
-// enough: a child that this process starts at that moment has a copy of it until
-// it runs its own program, and the lock would look taken for as long.
-type flocked struct{ *os.File }
+// leased is a locked file. Closing it ends the lock explicitly: a process that is
+// being started can hold a copy of the file for a moment, and closing ours would
+// leave the lock with it. Then recovery would pass over a job that nobody runs.
+type leased struct{ *os.File }
 
-func (l *flocked) Close() error {
+func (l leased) Close() error {
 	syscall.Flock(int(l.Fd()), syscall.LOCK_UN)
 	return l.File.Close()
 }
 
-func (s *Store) lock(name string, nb bool) (*flocked, error) {
+func (s *Store) lock(name string, nb bool) (*leased, error) {
 	if e := Received(s.Root); e != nil {
 		return nil, e
 	}
@@ -191,7 +191,7 @@ func (s *Store) lock(name string, nb bool) (*flocked, error) {
 		f.Close()
 		return nil, e
 	}
-	return &flocked{f}, nil
+	return &leased{f}, nil
 }
 func (s *Store) Locked(fn func() error) error {
 	l, e := s.lock("dispatch.lock", false)
