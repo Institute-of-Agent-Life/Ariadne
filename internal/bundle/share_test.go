@@ -26,19 +26,34 @@ func TestDisclosure(t *testing.T) {
 	}
 }
 
-// What a person wrote is found inside other words. Numbers, dates and single
-// characters are not, and a short Latin word is no part of a longer one.
+// What a person wrote is found inside other words, also if it is made of signs.
+// Numbers, dates and single characters are not, and a short word of Latin letters
+// only is no part of a longer one.
 func TestPhrases(t *testing.T) {
 	t.Parallel()
 	for phrase, x := range map[string]struct{ in, out []string }{
 		"待複查":        {[]string{"待複查", "何時待複查？", "待，複 查", "x = 1 # 待複查"}, []string{"待複", "複查待"}},
 		"複查":         {[]string{"何時待複查？", "a複查b"}, []string{"複核", "查複"}},
 		"是":          {[]string{"是", "是。"}, []string{"是否", "不是"}},
+		"是。":         {[]string{"是", "是。"}, []string{"是否", "不是。"}},
 		"ok":         {[]string{"OK", "is it ok?", "ｏｋ", "run_ok", "都ok了"}, []string{"token", "look", "oklahoma"}},
 		"A組":         {[]string{"看a組", "Ａ組"}, []string{"A 小組"}},
 		"Some Words": {[]string{"somewords", "all some-words here"}, []string{"some other words"}},
 		"12":         {[]string{"12"}, []string{"312", "12組"}},
 		"2026-01":    {[]string{"2026-01", "自 2026-01 起"}, []string{"202601", "2026-1"}},
+		"C++":        {[]string{"採用 C++ 嗎？", "ｃ＋＋"}, []string{"採用 C 嗎？", "C+"}},
+		"C#":         {[]string{"用C#寫", "Ｃ＃", "C #"}, []string{"用 C 寫", "B#"}},
+		"v1":         {[]string{"看v1組", "V 1"}, []string{"v2", "1"}},
+		"A/B":        {[]string{"做 a/b 測試", "A B"}, []string{"about", "A 或 B"}},
+		"I am":       {[]string{"so i am here", "I-am"}, []string{"iambic", "Miami"}},
+		"été":        {[]string{"un ÉTÉ sec", "été"}, []string{"étés", "répété"}},
+		"NaN":        {[]string{"is it nan?"}, []string{"banana"}},
+		"or":         {[]string{"this or that"}, []string{"for", "order"}},
+		"⊕⊗":         {[]string{"加上⊕⊗之後", "⊕ ⊗"}, []string{"⊕", "⊗⊕"}},
+		"？！":         {[]string{"真的？！", "?!"}, []string{"真的？", "真的！"}},
+		"⊕":          {[]string{"⊕"}, []string{"加上⊕之後"}},
+		"。":          {[]string{"。"}, []string{"句子。"}},
+		"5%":         {[]string{"5%"}, []string{"15%", "佔 5"}},
 	} {
 		r := newRestrictions()
 		r.say(phrase)

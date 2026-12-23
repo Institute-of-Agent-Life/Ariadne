@@ -635,6 +635,92 @@ func (d *desk) note(t *testing.T, work, node, text string) {
 	t04.Must(t, e)
 }
 
+// passagesTest changes one of the two notes whose passages an adoption took or
+// replaced. The words are then those of another text, and the share stops, even if
+// the decision itself is one that stays behind.
+func passagesTest(t *testing.T, f *study.Fixture, q Request) {
+	const taken, old = "子丑寅卯辰巳", "乙丙丁戊己庚"
+	for name, evidence := range map[string][]decisions.Ref{"own": nil, "shared": {{Kind: "run", ID: f.IDs["twin"]}}} {
+		start := copyWork(t, f)
+		d := openDesk(t, f.Runs, start, q.Study)
+		now, _, e := decision.Mainlines(d.Dispatcher, d.study)
+		t04.Must(t, e)
+		source, target := decisions.NoteKey{Branch: "aside", Node: "idea"}, decisions.NoteKey{Branch: now.Branch, Node: "idea"}
+		for k, text := range map[decisions.NoteKey]string{source: "前" + taken + "後", target: "甲" + old + "辛"} {
+			_, e := notes.Save(start, notes.Write{Key: notes.Key{Study: refs.Study(q.Study), Branch: k.Branch, Node: k.Node}, Note: notes.Note{Text: text, RequestID: "note-" + k.Branch}})
+			t04.Must(t, e)
+		}
+		x := d.decide(t, decisions.AdoptText, func(r *decision.Request) {
+			r.Evidence = evidence
+			r.Text = &decisions.Text{SourceNote: source, SourceVersion: 1, SourceStart: 1, SourceEnd: 7, TargetNote: target, TargetBaseVersion: 1, TargetStart: 1, TargetEnd: 7, Op: "replace"}
+		})
+		share := sharing(0)
+		share.Study, share.Settings.ExcludeShared = q.Study, true
+		for change, at := range map[string]struct {
+			note decisions.NoteKey
+			text string
+		}{"source": {source, taken}, "target": {target, old}, "nothing": {}} {
+			t.Run(name+"-"+change, func(t *testing.T) {
+				t.Parallel()
+				w := t.TempDir()
+				t04.Copy(t, w, start)
+				if change != "nothing" {
+					file := decisions.NoteFile(d.study, at.note.Branch, at.note.Node, 1)
+					raw := t04.Read(t, w+"/"+file)
+					if bytes.Count(raw, []byte(at.text)) != 1 {
+						t.Fatal(string(raw))
+					}
+					t04.Write(t, w+"/"+file, bytes.Replace(raw, []byte(at.text), []byte("午未申酉戌亥"), 1))
+					want := "workspace/" + file
+					if evidence == nil {
+						want = "workspace/" + decisions.Path(x.ID)
+					}
+					_, e := Preview(f.Runs, w, share)
+					refused(t, e, Unclassified, want)
+					_, e = Export(f.Runs, w, ExportRequest{share, "passage", strings.Repeat("0", 64)})
+					refused(t, e, Unclassified, want)
+					return
+				}
+				emit(t, f.Runs, w, share, "passage")
+				ask := func() {
+					t.Helper()
+					for _, words := range []string{taken, old} {
+						asked := share
+						asked.Question = "關於" + words
+						_, e := Preview(f.Runs, w, asked)
+						refused(t, e, Restricted, "text")
+					}
+				}
+				ask()
+				if evidence != nil { // the intent says it as well
+					t04.Must(t, os.Remove(w+"/"+decisions.Path(x.ID)))
+					ask()
+				}
+			})
+		}
+	}
+	// The other study took the words from its own note, and named a run of this one.
+	t.Run("other", func(t *testing.T) {
+		t.Parallel()
+		w := copyWork(t, f)
+		d := openDesk(t, f.Runs, w, Study{q.Study.ID, !q.Study.Synthetic})
+		now, _, e := decision.Mainlines(d.Dispatcher, d.study)
+		t04.Must(t, e)
+		_, e = notes.Save(w, notes.Write{Key: notes.Key{Study: refs.Study(d.study), Branch: "aside", Node: "idea"}, Note: notes.Note{Text: taken, RequestID: "note"}})
+		t04.Must(t, e)
+		d.decide(t, decisions.AdoptText, func(r *decision.Request) {
+			r.Evidence = []decisions.Ref{{Kind: "run", ID: f.Derived}}
+			r.Text = &decisions.Text{SourceNote: decisions.NoteKey{Branch: "aside", Node: "idea"}, SourceVersion: 1, SourceEnd: 6, TargetNote: decisions.NoteKey{Branch: now.Branch, Node: "idea"}, Op: "insert"}
+		})
+		share := sharing(0)
+		share.Study, share.Settings.ExcludeShared = q.Study, true
+		emit(t, f.Runs, w, share, "passage")
+		share.Question = "關於" + taken
+		_, e = Preview(f.Runs, w, share)
+		refused(t, e, Restricted, "text")
+	})
+}
+
 // restrictedTest looks for words that only a decision holds, or that it took from
 // one note into another. However short they are, no question and no script may
 // repeat them.
@@ -694,6 +780,12 @@ func restrictedTest(t *testing.T, f *study.Fixture, q Request) {
 	ask("是", false)
 	ask("是否合法", true)
 	t04.Must(t, scripts())
+	defer1("C++")
+	ask("採用 C++ 嗎？", false)
+	ask("採用 C 嗎？", true)
+	defer1("⊕⊗")
+	ask("加上⊕⊗之後", false)
+	ask("加上⊕之後", true)
 	defer1("待複查")
 	ask("何時待複查？", false)
 	ask("何時待複核？", true)
