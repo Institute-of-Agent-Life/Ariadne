@@ -35,13 +35,20 @@ func TestStudyKind(t *testing.T) {
 func (s *Store) earlier(t *testing.T, x Task) []byte {
 	t.Helper()
 	x.Synthetic = Unsaid
+	b := s.unchecked(t, x)
+	if strings.Contains(string(b), "synthetic") {
+		t.Fatal(string(b))
+	}
+	return b
+}
+
+// unchecked stores a task as it was done before it was compared with anything.
+func (s *Store) unchecked(t *testing.T, x Task) []byte {
+	t.Helper()
 	file := "tasks/" + x.ID + "/task.json"
 	must(t, s.Locked(func() error { return errors.Join(s.Emit("task", x.ID, "", x), s.project(file, x)) }))
 	b, e := s.Root.ReadFile(file)
 	must(t, e)
-	if strings.Contains(string(b), "synthetic") {
-		t.Fatal(string(b))
-	}
 	return b
 }
 
@@ -151,6 +158,11 @@ func TestHeldTwins(t *testing.T) {
 					t.Error("decided for", synthetic, x.task, kind, e)
 				}
 			}
+			// Where a proposal starts that is gone matters in that study only.
+			e := s.send("side-"+fmt.Sprint(kind), func(b *Binding) { b.Proposal = "gone" })
+			if unsure := errors.Is(e, ErrUnverified); unsure != (kind == synthetic) || !unsure && e != nil {
+				t.Error("decided for", synthetic, "a lost proposal", kind, e)
+			}
 		}
 	}
 }
@@ -209,6 +221,98 @@ func TestTakeoverTwins(t *testing.T) {
 		for name, want := range map[string]error{"task": ErrTaken, "same": ErrTaken, "twin": nil} {
 			if e := s.send(name, nil); !errors.Is(e, want) {
 				t.Error(kind, name, e)
+			}
+		}
+	}
+}
+
+// A new task goes on with work of its own study only. Where the earlier task does
+// not say its study or cannot be read, nobody knows of a contradiction.
+func TestContinuedStudy(t *testing.T) {
+	s := setup(t)
+	s.tasks(t, Task{ID: "real", Study: "study", Synthetic: Real}, Task{ID: "none"})
+	s.earlier(t, Task{ID: "old", Study: "study"})
+	must(t, errors.Join(s.Root.MkdirAll("tasks/broken", 0700), s.Root.WriteFile("tasks/broken/task.json", []byte("{"), 0600)))
+	for i, x := range []struct {
+		from, study string
+		kind        StudyKind
+		refused     bool
+	}{
+		{"real", "study", Synthetic, true}, {"real", "another", Real, true}, {"old", "another", Real, true},
+		{"real", "study", Real, false}, {"old", "study", Real, false}, {"old", "study", Synthetic, false}, {"none", "study", Real, false}, {"real", "", Unsaid, false},
+		{"gone", "study", Real, false}, {"broken", "study", Real, false},
+	} {
+		next := Task{ID: fmt.Sprint("next-", i), Study: x.study, Synthetic: x.kind, ContinuesFrom: x.from}
+		e := s.Locked(func() error { return s.Task(next) })
+		_, missing := s.Root.Lstat("tasks/" + next.ID + "/task.json")
+		if !x.refused && (e != nil || missing != nil) {
+			t.Error(x, e, missing)
+		}
+		if x.refused && (!errors.Is(e, ErrConflict) || !strings.Contains(e.Error(), x.from) || !strings.Contains(e.Error(), next.ID) || !errors.Is(missing, os.ErrNotExist)) {
+			t.Error(x, e, missing)
+		}
+	}
+	// What is stored stays what it is when it is sent again.
+	crossed := Task{ID: "crossed", Study: "study", Synthetic: Synthetic, ContinuesFrom: "real"}
+	s.unchecked(t, crossed)
+	s.tasks(t, crossed)
+}
+
+// A chain of tasks that is stored can lead into the other study. What is decided or
+// taken over there reaches no work of this one, even if a task in between lacks its
+// kind or cannot be read. Work that goes on in its own study stays bound.
+func TestContinuedTwins(t *testing.T) {
+	for _, own := range []StudyKind{Real, Synthetic} {
+		twin := Synthetic + Real - own
+		for _, x := range []struct {
+			parent, there       StudyKind // of the tasks before, and where it is decided
+			lost                bool      // the task in between
+			branch, task, taken error
+		}{
+			{own, own, false, ErrHeld, ErrHeld, ErrTaken},
+			{Unsaid, own, false, ErrUnverified, ErrHeld, ErrTaken},
+			{own, own, true, ErrUnverified, ErrUnverified, ErrUnverified},
+			{twin, twin, false, nil, nil, nil},
+			{Unsaid, twin, false, nil, nil, ErrTaken}, // the task that is taken over is the same
+			{twin, twin, true, nil, nil, nil},
+		} {
+			for how, want := range map[string]error{"branch": x.branch, "task": x.task, "taken": x.taken} {
+				s := setup(t)
+				for _, task := range []Task{{ID: "first", Synthetic: x.parent, Branch: "main"}, {ID: "mid", Synthetic: x.parent, Branch: "side", ContinuesFrom: "first"},
+					{ID: "next", Synthetic: own, Branch: "side", ContinuesFrom: "mid"}} {
+					task.Study = "study"
+					s.unchecked(t, task)
+				}
+				if x.lost {
+					must(t, s.Root.Remove("tasks/mid/task.json"))
+				}
+				must(t, s.send("next", nil))
+				b := turn("running")
+				b.TaskID, b.Executor = "next", "model"
+				_, e := s.ExecuteExternal(b, func(j *Job) error {
+					var asked error
+					if how == "taken" {
+						_, asked = s.TakeOver("take", "first", "r", "researcher")
+					} else {
+						at := map[string]string{"branch": "main", "task": "first"}[how]
+						s.decideOn(t, filled(record.Decision{RequestID: "hold", Study: record.Study{ID: "study", Synthetic: x.there == Synthetic}, Kind: record.Defer, Hold: &record.Hold{Impact: record.Impact{Scope: how, ID: at}}}))
+						asked = s.Locked(s.StopHeldLocked)
+					}
+					now, e := s.Get(j.ID)
+					must(t, e)
+					unsure := want == ErrUnverified
+					if errors.Is(asked, ErrUnverified) != unsure || !unsure && asked != nil || now.StopRequested != (want != nil && !unsure) {
+						t.Errorf("%v %+v %s: asked %v, stopped %v", own, x, how, asked, now.StopRequested)
+					}
+					return s.nothing(j)
+				})
+				must(t, e)
+				if how == "taken" && want == ErrUnverified {
+					continue // the takeover was refused
+				}
+				if e = s.send("next", nil); want == nil && e != nil || !errors.Is(e, want) {
+					t.Errorf("%v %+v %s: sent %v", own, x, how, e)
+				}
 			}
 		}
 	}

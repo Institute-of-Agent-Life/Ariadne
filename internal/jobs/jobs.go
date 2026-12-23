@@ -277,7 +277,7 @@ func (s *Store) Task(t Task) error {
 	if e := s.stored(t); !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
-	if e := t.Identified(); e != nil {
+	if e := errors.Join(t.Identified(), s.follows(t)); e != nil {
 		return e
 	}
 	if e := s.Emit("task", t.ID, "", t); e != nil {

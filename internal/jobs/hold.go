@@ -87,12 +87,19 @@ func (s *Store) holds() (record.Log, error) {
 // proposal, on the branch or from a result of it, or in the task or one that
 // continues it.
 func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
-	at := d.Hold.Impact
-	started := false // the proposal of this job is the branch or starts from it
+	at, there := d.Hold.Impact, Task{Study: d.Study.ID, Synthetic: KindOf(d.Study.Synthetic)}
 	switch at.Scope {
 	case "proposal":
 		return j.Proposal == at.ID, nil
-	case "branch":
+	case "branch", "task":
+	default:
+		return false, ErrUnverified
+	}
+	if s.elsewhere(j, there) {
+		return false, nil
+	}
+	started := false // the proposal of this job is the branch or starts from it
+	if at.Scope == "branch" {
 		started = j.Proposal == at.ID // a result of the proposal is its branch
 		if j.Proposal != "" && !started {
 			var p struct{ Base struct{ Branch string } }
@@ -101,9 +108,6 @@ func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 			}
 			started = p.Base.Branch == at.ID
 		}
-	case "task":
-	default:
-		return false, ErrUnverified
 	}
 	seen := map[string]bool{}
 	for id := j.TaskID; id != "" && !seen[id]; {
@@ -119,7 +123,7 @@ func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 			return false, ErrUnverified
 		}
 		if at.Scope == "branch" && (of.Branch == at.ID || started) {
-			if same, e := of.SameStudy(Task{Study: d.Study.ID, Synthetic: KindOf(d.Study.Synthetic)}); same || e != nil {
+			if same, e := of.SameStudy(there); same || e != nil {
 				return same, e
 			}
 		}
