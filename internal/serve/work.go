@@ -42,6 +42,7 @@ type desk struct {
 	work      *os.Root
 	engine    *engine
 	ending    context.Context // ends the event streams
+	news      news
 	relinking sync.Mutex
 
 	mu    sync.Mutex
@@ -450,6 +451,7 @@ type taskRequest struct {
 	Limits    agent.Limits `json:"limits"`
 	Copy      string       `json:"copy_sha256"`
 	From      string       `json:"continues_from"`
+	Hints     bool         `json:"hints"`    // the model may point the researcher to something
 	Executor  string       `json:"executor"` // as the researcher saw it behind the channel
 }
 
@@ -471,7 +473,7 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	q := agent.Request{RequestID: in.RequestID, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, Goal: in.Goal, By: in.By, Limits: in.Limits, Copy: in.Copy, Executor: in.Executor}
+	q := agent.Request{RequestID: in.RequestID, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, Goal: in.Goal, By: in.By, Limits: in.Limits, Copy: in.Copy, Executor: in.Executor, Hints: in.Hints}
 	var id string
 	switch {
 	case in.From != "":

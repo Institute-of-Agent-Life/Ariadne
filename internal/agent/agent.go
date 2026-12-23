@@ -73,6 +73,8 @@ type Request struct {
 	// Executor is the program that the researcher saw behind the channel. Older
 	// windows do not say it.
 	Executor string
+	// Hints lets the model point the researcher to something.
+	Hints bool
 	// Sample and Proposal belong to a capability test only.
 	Sample, Proposal string
 }
@@ -94,6 +96,8 @@ type Spec struct {
 	Proposal   string         `json:"proposal,omitempty"`
 	// Discussion marks a task that starts from materials instead of a goal.
 	Discussion bool `json:"discussion,omitempty"`
+	// Hints lets the model point the researcher to something.
+	Hints bool `json:"hints,omitempty"`
 }
 
 type Copy struct {
@@ -184,6 +188,17 @@ func (r *Runner) guard(s *jobs.Store) {
 		if j.Kind == "model_turn" && spec.Kind == "task" {
 			if e := passed(s, spec.Settings.ID, spec.Executor); e != nil {
 				return e
+			}
+		}
+		if j.Tool == "suggest" {
+			var a toolArgs
+			if json.Unmarshal(j.Args, &a) != nil || a.Place == nil {
+				return ErrInvalid
+			}
+			if now, reason := r.point(spec, "", *a.Place); reason != "" {
+				return r.record(s, j, reason)
+			} else if now != *a.Place {
+				return r.record(s, j, "object")
 			}
 		}
 		return check(j)
@@ -359,6 +374,7 @@ func (r *Runner) readableLocked(spec Spec, t jobs.Task, x reading) (bool, error)
 type toolArgs struct {
 	Scope string `json:"scope,omitempty"`
 	Run   string `json:"run,omitempty"`
+	Place *Place `json:"place,omitempty"` // of a hint
 }
 
 // baseOf is the run that a grant has to name before this one can be read: the
@@ -451,6 +467,7 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	}
 	defer v.Close()
 	spec := Spec{Schema: "ariadne.agent-task/v1", RequestID: q.RequestID, Kind: kind, Base: q.Base, BaseSHA256: v.RunSHA256(), Fields: q.Fields, Settings: q.Settings, Executor: x.Fingerprint(), Limits: q.Limits, Proposal: q.Proposal}
+	spec.Hints = q.Hints
 	if q.Sample != "" {
 		spec.Sample = hash([]byte(q.Sample))
 	}

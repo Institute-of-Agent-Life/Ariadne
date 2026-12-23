@@ -294,7 +294,7 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 		}
 		m.shown.Copy, m.shown.CopySHA256 = copied.ID, copied.SHA256
 	}
-	x := envelope{Schema: "ariadne.model-request/v1", ContextID: b.ContextID, Request: model.Request{System: system, Tools: tools, Turn: turn, Messages: []string{strings.Join(m.lines, "\n")}}}
+	x := envelope{Schema: "ariadne.model-request/v1", ContextID: b.ContextID, Request: model.Request{System: system, Tools: toolsOf(spec), Turn: turn, Messages: []string{strings.Join(m.lines, "\n")}}}
 	if m.shown != nil {
 		x.CopyID = m.shown.Copy
 	}

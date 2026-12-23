@@ -39,6 +39,7 @@ var tools = []model.Tool{
 	{Name: "request_run", Description: "请求正式试跑一个已预览的方案。须由研究者授权后才会运行。", Schema: object(`"proposal"`, `"proposal":`+text(200))},
 	{Name: "contrast", Description: "把一次派生运行与任务基准比较。against 可用请求试跑的调用的 job_id。", Schema: object(`"against"`, `"against":`+text(200))},
 	{Name: "note", Description: "记录说明。kind 为 question 时向研究者提问并等待答复，为 disagreement 时登记分歧。", Schema: object(``, `"text":`+text(4000)+`,"kind":{"type":"string","enum":["note","question","disagreement"]},"path":`+text(200)+`,"content":`+text(4000))},
+	{Name: "suggest", Description: "提醒研究者去看一个位置。place 指明一次运行里的一个对象，省略 run 时为任务基准。只留下一条提醒，不改变研究者的标记、分类和当前位置。", Schema: object(`"place","question","reason"`, `"place":`+string(object(`"kind","id"`, `"run":`+text(200)+`,"kind":{"type":"string","enum":["coefficient","theory_node","theory_edge","flow_node"]},"id":`+text(200)))+`,"question":`+text(1000)+`,"reason":`+text(2000))},
 }
 
 // reasons are the only explanations that a model receives for a refusal.
@@ -52,6 +53,7 @@ var reasons = map[string]string{
 	"study":           "引用不属于本任务的研究",
 	"scope":           "方案超出允许范围",
 	"unit":            "没有这个分析单位",
+	"object":          "这次运行里没有所指的对象",
 	"preview":         "这个方案还没有范围内的完整预览，不能试跑",
 	"authorization":   "等待研究者授权",
 	"identity":        "实际模型未知，已停止使用这个通道",
@@ -127,6 +129,9 @@ type arguments struct {
 	Kind     string   `json:"kind"`
 	Path     string   `json:"path"`
 	Content  string   `json:"content"`
+	Place    Place    `json:"place"`
+	Question string   `json:"question"`
+	Reason   string   `json:"reason"`
 }
 
 // Result is what one tool call left behind. It holds references and codes.
@@ -144,6 +149,7 @@ type Result struct {
 	Note      string         `json:"note,omitempty"`
 	Path      string         `json:"path,omitempty"`
 	SHA256    string         `json:"sha256,omitempty"`
+	Hint      *Hint          `json:"hint,omitempty"`
 }
 
 func resultFile(task, id string) string { return "tasks/" + task + "/calls/" + id + ".json" }
@@ -224,6 +230,8 @@ func (x Result) whole() bool {
 		return x.Proposal != ""
 	case "note":
 		return x.Note != "" || x.Path != ""
+	case "suggest":
+		return x.Hint != nil
 	}
 	return false
 }
@@ -377,6 +385,7 @@ func (r *Runner) runnable(spec Spec, t jobs.Task, p *branch.Proposal) (jobs.Bind
 func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (plannedCall, error) {
 	var x plannedCall
 	refuse := func(reason string) (plannedCall, error) { x.reason = reason; return x, nil }
+	tools := toolsOf(spec)
 	i := slices.IndexFunc(tools, func(v model.Tool) bool { return v.Name == c.Name })
 	if i < 0 {
 		if slices.Contains([]string{"authorize", "approve", "grant", "adopt", "accept"}, c.Name) {
@@ -428,6 +437,9 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		if (x.Scope == "group") != (len(x.Restore) > 0) || (x.Scope == "batch") != (x.Dedupe != "") {
 			return refuse("arguments")
 		}
+		return x, nil
+	case "suggest":
+		x.Place, x.reason = r.point(spec, t.Study, x.Place)
 		return x, nil
 	case "note":
 		if (x.Path != "") != (x.Content != "") || (x.Path != "") != (x.Text == "") || x.Path != "" && (!capability || x.Path != samplePath) {
@@ -545,6 +557,9 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 	}
 	if x.reason == "" && (x.Scope != "" || x.run != "") {
 		b.Args, _ = json.Marshal(toolArgs{Scope: x.Scope, Run: x.run})
+	}
+	if x.reason == "" && tool == "suggest" {
+		b.Args, _ = json.Marshal(toolArgs{Place: &x.Place})
 	}
 	if x.reason == "" && x.proposal != nil {
 		b.Proposal, b.ContentSHA256 = x.proposal.ID, x.proposal.ContentSHA256
@@ -739,6 +754,9 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 		if out.Preview = v.Version; !v.InScope {
 			out.Outcome, out.Reason = "failed", "scope"
 		}
+		return out, nil
+	case "suggest":
+		out.Hint = &Hint{x.Place, strings.TrimSpace(x.Question), strings.TrimSpace(x.Reason)}
 		return out, nil
 	case "note":
 		out.Note = x.Kind

@@ -75,7 +75,7 @@ func TestDiscussAfterKill(t *testing.T) {
 	f.share(t)
 	f.useInstrumented(t)
 	f.qualify(t)
-	tools := []string{"describe_run", "describe_unit", "propose", "preview", "request_run", "contrast", "note"}
+	tools := []string{"describe_run", "describe_unit", "propose", "preview", "request_run", "contrast", "note", "suggest"}
 	reply := obj{"expect": obj{"tools": tools, "contains": "问"}, "response": obj{"text": "好的。", "tool_calls": []any{}, "usage": obj{"input_tokens": 1, "output_tokens": 1}, "request_id": "synthetic-talk"}}
 	turns := []obj{}
 	for range 4 {

@@ -112,6 +112,8 @@ type sceneView struct {
 	State       session.State       `json:"state"`
 	Restoration session.Restoration `json:"restoration"`
 	Breakpoints []session.Version   `json:"breakpoints"`
+	Hints       []hintView          `json:"hints"`
+	HintsError  string              `json:"hints_error,omitempty"` // the list may lack some
 }
 
 func (c *visit) scene() (any, error) {
@@ -125,6 +127,10 @@ func (c *visit) scene() (any, error) {
 	}
 	if v.Restoration, e = site.Restore(); e != nil {
 		return nil, e
+	}
+	// The researcher gets back to their place also if the journal is damaged.
+	if v.Hints, e = c.hints(s); e != nil {
+		v.HintsError = describe(e)
 	}
 	list, e := site.ListBreakpoints()
 	v.Breakpoints = append([]session.Version{}, list...)
