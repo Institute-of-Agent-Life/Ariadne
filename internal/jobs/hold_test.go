@@ -645,6 +645,22 @@ func TestUnverifiedStages(t *testing.T) {
 // A search that was registered before the deferral does not leave after it, also
 // when nobody asked it to stop yet, and says which decision it was.
 func TestHeldSearch(t *testing.T) {
+	t.Run("task stopped", func(t *testing.T) {
+		s := setup(t)
+		task := Task{ID: "task", Study: "study", Branch: "main", Goal: "goal", Channel: "local", By: "r"}
+		s.tasks(t, task)
+		args := raw(map[string]any{"study": map[string]any{"id": "study", "synthetic": true}, "library": "one", "query_sha256": "q", "filters_sha256": "f", "disciplines": []string{"d"}, "egress": "e", "price": 0})
+		j, e := s.PrepareSearch(t.Context(), Binding{Kind: LibrarySearch, RequestID: "one", TaskID: "task", StepKey: "one", OriginStep: "one", Executor: "researcher", Args: args, ArgumentsSHA256: sum(args)}, task)
+		must(t, e)
+		must(t, s.Locked(func() error { return s.write(TaskStopFile("task"), map[string]any{}, false) }))
+		release, e := s.SendSearch(t.Context(), j.ID, func(*Job) error { return nil })
+		if release != nil || !errors.Is(e, ErrStopped) {
+			t.Fatal("it was sent", e)
+		}
+		if j, e = s.Get(j.ID); e != nil || !j.NeverRan() || j.Cause == nil || j.Cause.Kind != CauseStopped {
+			t.Fatalf("%+v %v", j, e)
+		}
+	})
 	for name, stopped := range map[string]bool{"asked to stop": true, "not asked yet": false} {
 		t.Run(name, func(t *testing.T) {
 			s := setup(t)

@@ -249,8 +249,7 @@ func (l ledger) Register(ctx context.Context, t library.Task) (string, string, e
 		return "", "", errors.Join(refs.ErrConflict, e)
 	}
 	if j.Waiting == "budget_confirm" {
-		price, _ := j.Asked()
-		if n, e := budget.Confirmed(l.s, j.ID); e != nil || n == 0 || n < price {
+		if n, e := budget.Confirmed(l.s, j.ID); e != nil || n == 0 {
 			return "", "", errors.Join(jobs.ErrBudget, e)
 		}
 		if j, e = l.s.ResumeSearch(j.ID); e != nil {

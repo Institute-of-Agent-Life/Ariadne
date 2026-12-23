@@ -294,6 +294,27 @@ func TestCommandNamesAnotherStudy(t *testing.T) {
 	if after := files(); after != before {
 		t.Fatalf("something was written:\n%s\n%s", before, after)
 	}
+	// What a request refers to is named in full as well.
+	actual := func(words string, more ...string) (int, string) {
+		out.Reset()
+		code := run(append(strings.Fields(words), append(more, "-runs", x.runs, "-workspace", x.work, "-study", synthetic.ID)...), &out, io.Discard)
+		return code, out.String()
+	}
+	if code, _ := actual("start", "-question", "另一项研究"); code != 0 {
+		t.Fatal("no start")
+	}
+	_, said := actual("start")
+	var began object
+	x.check(json.Unmarshal([]byte(said), &began))
+	anchor := first(x, began, "objects")["ref"].(object)
+	for _, c := range []struct {
+		study object
+		code  int
+	}{{object{"id": synthetic.ID}, 2}, {real, 0}} {
+		if code, out := actual("idea", "-in", x.file(object{"text": "想到的一句", "anchor": with(anchor, object{"study": c.study})})); code != c.code {
+			t.Error(c.study, code, out)
+		}
+	}
 	x.do("library import", "-file", article, "-in", x.file(with(about, object{"study": synthetic})))
 }
 

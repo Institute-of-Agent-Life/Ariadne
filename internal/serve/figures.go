@@ -62,7 +62,8 @@ func estimates(raw []byte) (reports []figures, words []string, e error) {
 				}
 			}
 		case map[string]any:
-			if of, ok := v["coefficient"].(json.Number); ok {
+			of, report := v["coefficient"].(json.Number)
+			if report {
 				se, _ := v["se"].(json.Number)
 				n, _ := v["n"].(json.Number)
 				count, e := strconv.Atoi(n.String())
@@ -72,6 +73,9 @@ func estimates(raw []byte) (reports []figures, words []string, e error) {
 				reports = append(reports, figures{of.String(), se.String(), count})
 			}
 			for name, x := range v {
+				if report && name == "coefficient" {
+					continue // the report says whose it is
+				}
 				words = append(words, name)
 				if e := walk(x); e != nil {
 					return e

@@ -256,6 +256,12 @@ func TestSearchNeedsRecordFields(t *testing.T) {
 		if _, e := b.catalog(id); e == nil {
 			t.Error(name, "the records are still read from memory")
 		}
+		if runs, e := b.Shown.of(v86); e != nil || len(runs.whole) > 0 {
+			t.Error(name, "the run still counts as usable", runs, e)
+		}
+		if _, e := b.Shown.Archived(id); e == nil {
+			t.Error(name, "its result may still be shown")
+		}
 		must(t, os.WriteFile(file, whole, 0600))
 		must(t, b.clean(v86, q))
 	}

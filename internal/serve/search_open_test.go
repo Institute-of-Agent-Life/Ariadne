@@ -118,6 +118,44 @@ func TestLostSearchEndsWithEvidence(t *testing.T) {
 	}
 }
 
+// Several requests for the same may wait. Once one of them left, no other does.
+func TestSearchNotSentTwice(t *testing.T) {
+	x := newSearching(t)
+	l := ledger{x.Bench, x.s}
+	tasks := []library.Task{x.task("first", "one", "lost"), x.task("second", "one", "lost"), x.task("third", "one", "lost"), x.task("other", "one", "reply speed")}
+	ids := []string{}
+	for _, i := range []int{0, 1, 3} { // nothing left yet, so all of them may wait
+		id, state, e := l.Register(t.Context(), tasks[i])
+		if e != nil || state != library.Prepared {
+			t.Fatal(state, e)
+		}
+		ids = append(ids, id)
+	}
+	release, e := l.Send(t.Context(), ids[0])
+	if e != nil || release == nil {
+		t.Fatal(e)
+	}
+	defer release()
+	no := (*jobs.OpenSearch)(nil)
+	if again, e := l.Send(t.Context(), ids[1]); again != nil || !errors.As(e, &no) || no.Job != ids[0] {
+		t.Fatal("sent twice", e)
+	}
+	if j := x.job("second"); !j.NeverRan() || j.Cause == nil {
+		t.Fatalf("%+v", j)
+	}
+	if _, _, e := l.Register(t.Context(), tasks[2]); !errors.As(e, &no) || no.Job != ids[0] {
+		t.Fatal(e)
+	}
+	if j, e := x.s.Searched("third"); j != nil || e != nil {
+		t.Fatal("registered", j, e)
+	}
+	also, e := l.Send(t.Context(), ids[2])
+	if e != nil || also == nil {
+		t.Fatal("another search is refused too", e)
+	}
+	also()
+}
+
 // Whoever accepts to pay twice may search again. What the first one cost stays
 // open and set aside, and can still be settled.
 func TestSearchAgainAtARisk(t *testing.T) {
@@ -346,6 +384,21 @@ func TestSearchIsPaidLater(t *testing.T) {
 	}
 	if used, held := x.spent(); used != 3 || held != 0 {
 		t.Fatal(used, held)
+	}
+}
+
+// Recovery settles it by the receipt, also if nobody asks for that search again.
+func TestSearchIsPaidByRecovery(t *testing.T) {
+	x := newSearching(t)
+	cut, s := x.Search(), x.d.Jobs()
+	s.Charge = func(*jobs.Job, string, int64) error { return errors.New("cut") }
+	cut.Ledger = ledger{x.Bench, s}
+	if _, e := cut.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed")); e == nil {
+		t.Fatal("nothing was cut off")
+	}
+	must(t, x.d.Jobs().Recover())
+	if used, held := x.spent(); used != 3 || held != 0 || x.job("first").CostState != "settled" {
+		t.Fatalf("%d %d %+v", used, held, x.job("first"))
 	}
 }
 
