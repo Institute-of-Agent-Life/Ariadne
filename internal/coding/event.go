@@ -115,7 +115,7 @@ const (
 )
 
 // State is what the last event about an item came to. Rule says that no
-// researcher has judged it.
+// researcher has judged it, or returned it for its own sake.
 type State struct {
 	Key
 	Seq        int       `json:"seq"`
@@ -312,6 +312,9 @@ type (
 	Change struct {
 		Definition refs.Ref `json:"definition"`
 		Reason     string   `json:"reason"`
+		// Ruleset is what labelled an item that is returned because the ruleset
+		// was withdrawn, and not because of the item.
+		Ruleset *refs.Ref `json:"ruleset,omitempty"`
 	}
 	Applied struct {
 		Definition refs.Ref     `json:"definition"`
@@ -387,8 +390,11 @@ func (l *Log) fold(e Event) error {
 		if old == nil {
 			return refs.ErrDamaged
 		}
+		if x.Ruleset != nil && (e.Type != ReturnedEvent || old.Rule == nil || *old.Rule != *x.Ruleset) {
+			return refs.ErrDamaged
+		}
 		if e.Type == ReturnedEvent {
-			next.Key, next.Status, next.Reason = old.Key, Returned, x.Reason
+			next.Key, next.Status, next.Reason, next.Rule = old.Key, Returned, x.Reason, x.Ruleset
 			break
 		}
 		next = *old

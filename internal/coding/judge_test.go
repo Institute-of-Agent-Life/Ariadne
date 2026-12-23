@@ -293,7 +293,7 @@ func TestDamagedLines(t *testing.T) {
 
 	// A line that is there as a whole and does not follow from those before is
 	// damage.
-	about, err := json.Marshal(Change{definition, "因为"})
+	about, err := json.Marshal(Change{definition, "因为", nil})
 	must(t, err)
 	judged, err := json.Marshal(Judgment{Definition: definition, Labels: Labels{}, Evidence: []Evidence{}, Seen: []refs.Ref{}})
 	must(t, err)

@@ -31,11 +31,15 @@ type Proposal struct {
 	Quote      string       `json:"quote"`
 }
 
+// Similar is an item that is like another one, or only looks like it. Category
+// says in what an assistant found them alike, and Difference what sets them apart.
 type Similar struct {
-	Item     string `json:"item"`
-	Relation string `json:"relation"` // similar or counter
-	Reason   string `json:"reason"`
-	Quote    string `json:"quote"`
+	Item       string `json:"item"`
+	Relation   string `json:"relation"` // similar or counter
+	Reason     string `json:"reason"`
+	Quote      string `json:"quote"`
+	Category   string `json:"category,omitempty"` // semantic, event or phenomenon
+	Difference string `json:"difference,omitempty"`
 }
 
 type SuggestionRequest struct {
@@ -150,7 +154,7 @@ func (a *Proposal) sound(tool string, d *Definition, f *Frame) bool {
 	case SuggestSimilar:
 		others := []string{a.Item}
 		for _, b := range a.Similar {
-			if !one(b.Relation, "similar", "counter") || blank(b.Reason) || !within(d, f.at[b.Item], b.Quote) {
+			if !one(b.Relation, "similar", "counter") || !one(b.Category, "", "semantic", "event", "phenomenon") || blank(b.Reason) || !within(d, f.at[b.Item], b.Quote) {
 				return false
 			}
 			others = append(others, b.Item)
@@ -161,7 +165,7 @@ func (a *Proposal) sound(tool string, d *Definition, f *Frame) bool {
 }
 
 func within(d *Definition, x *Item, quote string) bool {
-	return len(d.judgeable(x)) == 0 && !blank(quote) && strings.Contains(x.Text, quote)
+	return len(d.Judgeable(x)) == 0 && !blank(quote) && strings.Contains(x.Text, quote)
 }
 
 func (e *Evidence) locate(text string) {
@@ -227,16 +231,10 @@ func (s *Store) Open(study refs.Study, by refs.Actor, q OpenRequest) (out Card, 
 		if c.Withheld {
 			return &Early{q.Item}
 		}
-		fresh := []Act{}
-		for _, item := range shown {
-			if !p.log.seen(q.Suggestion, item) {
-				fresh = append(fresh, Act{Item: item, Type: SeenEvent, Body: body(Seen{q.Suggestion, x.Definition, p.frame.at[item].Record})})
-			}
+		if fresh, err := r.Saw(tx, x.Dataset, q.Set, x.Definition, q.Suggestion, shown); fresh || err != nil {
+			return err
 		}
-		if len(fresh) == 0 {
-			return errSeen
-		}
-		return r.append(tx, x.Dataset, q.Set, fresh...)
+		return errSeen
 	})
 	if err != nil && !errors.Is(err, errSeen) {
 		return Card{}, err
@@ -255,6 +253,31 @@ func (s *Store) Open(study refs.Study, by refs.Actor, q OpenRequest) (out Card, 
 		return err
 	})
 	return out, err
+}
+
+// Saw notes that the researcher was shown what a suggestion or a ruleset says
+// about some items, so no judgment of their records counts as independent of it
+// from now on. It adds nothing about what was seen before, and says whether there
+// was anything to add.
+func (r *Reader) Saw(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, definition, what refs.Ref, items []string) (bool, error) {
+	p, err := r.place(dataset, set)
+	if err != nil {
+		return false, err
+	}
+	fresh := []Act{}
+	for _, item := range items {
+		x, err := p.item(item)
+		if err != nil {
+			return false, err
+		}
+		if !p.log.seen(what, item) {
+			fresh = append(fresh, Act{Item: item, Type: SeenEvent, Body: body(Seen{what, definition, x.Record})})
+		}
+	}
+	if len(fresh) == 0 {
+		return false, nil
+	}
+	return true, r.append(tx, dataset, set, fresh...)
 }
 
 // errSeen ends a request that shows nothing new, so that the log gets no line

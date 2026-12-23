@@ -93,7 +93,7 @@ func TestSubmit(t *testing.T) {
 		p := Proposal{Item: l.ids("a")[0], Labels: l.says(dataset, "a", "bad"), Confidence: "0.9", Reason: "慢", Quote: "很慢"}
 		switch tool {
 		case SuggestSimilar:
-			p.Labels, p.Confidence, p.Similar = nil, "", []Similar{{l.ids("n")[0], "similar", "也说慢", "慢慢"}}
+			p.Labels, p.Confidence, p.Similar = nil, "", []Similar{{l.ids("n")[0], "similar", "也说慢", "慢慢", "semantic", "程度不同"}}
 		case SuggestSample:
 			p.Labels, p.Confidence, p.Kind = nil, "", "rare"
 		}
@@ -134,7 +134,7 @@ func TestSubmit(t *testing.T) {
 		}
 	}
 	for i, change := range []func(*Proposal){
-		func(p *Proposal) { p.Similar = []Similar{} }, func(p *Proposal) { p.Similar[0].Relation = "same" }, func(p *Proposal) { p.Similar[0].Reason = "" },
+		func(p *Proposal) { p.Similar = []Similar{} }, func(p *Proposal) { p.Similar[0].Relation = "same" }, func(p *Proposal) { p.Similar[0].Category = "literal" }, func(p *Proposal) { p.Similar[0].Reason = "" },
 		func(p *Proposal) { p.Similar[0].Quote = "快" }, func(p *Proposal) { p.Similar[0].Item = p.Item }, func(p *Proposal) { p.Confidence = "1" }, func(p *Proposal) { p.Kind = "rare" },
 	} {
 		if !void(SuggestSimilar, change) {
@@ -223,7 +223,7 @@ func TestSimilar(t *testing.T) {
 	dataset := l.data(twelve)
 	definition := l.define(tone())
 	similar := func(item, relation string) Similar {
-		return Similar{l.ids(item)[0], relation, "机密理由" + item, l.item(dataset, item).Text}
+		return Similar{Item: l.ids(item)[0], Relation: relation, Reason: "机密理由" + item, Quote: l.item(dataset, item).Text}
 	}
 	o, err := l.Submit(study, bot, l.grant(dataset, nil, "a", "b", "c"), SuggestionRequest{RequestID: l.next(), Tool: SuggestSimilar, Dataset: dataset, Definition: definition,
 		Proposals: []Proposal{{Item: l.ids("a")[0], Reason: "都说性能", Quote: "慢", Similar: []Similar{similar("c", "similar"), similar("b", "counter")}}}})
@@ -629,7 +629,7 @@ func TestSimilarAcrossSets(t *testing.T) {
 	mode(narrow, SuggestionFirst)
 	propose := func(set *refs.Ref) refs.Ref {
 		o, err := l.Submit(study, bot, l.grant(dataset, set, "a", "b"), SuggestionRequest{RequestID: l.next(), Tool: SuggestSimilar, Dataset: dataset, Set: set, Definition: definition,
-			Proposals: []Proposal{{Item: l.ids("a")[0], Reason: "两条都是好评", Quote: "慢", Similar: []Similar{{l.ids("b")[0], "similar", "乙是好评", "不错"}}}}})
+			Proposals: []Proposal{{Item: l.ids("a")[0], Reason: "两条都是好评", Quote: "慢", Similar: []Similar{{Item: l.ids("b")[0], Relation: "similar", Reason: "乙是好评", Quote: "不错"}}}}})
 		must(t, err)
 		return o.Ref
 	}

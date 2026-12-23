@@ -104,54 +104,61 @@ func (p *place) current(definition refs.Ref, prev map[string]int, order []string
 // Judge stores decisions of the researcher and returns the events. A request
 // that was carried out before returns the first ones.
 func (s *Store) Judge(study refs.Study, by refs.Actor, q JudgeRequest) ([]Event, error) {
-	res, err := s.write(study, by, q.RequestID, "judgment", q, func(r *Reader, tx *refs.Tx) error {
-		p, err := r.place(q.Dataset, q.Set)
-		if err != nil {
-			return err
-		}
-		d, err := r.Definition(q.Definition)
-		if err != nil {
-			return err
-		}
-		prev, order := map[string]int{}, []string{}
-		for _, a := range q.Actions {
-			if _, err := p.item(a.Item); err != nil {
-				return err
-			}
-			prev[a.Item], order = a.Prev, append(order, a.Item)
-		}
-		if len(order) == 0 || twice(order) {
-			return invalid("actions")
-		}
-		if err = p.current(q.Definition, prev, order); err != nil {
-			return err
-		}
-		codes := p.log.codes(q.Set)
-		seen, err := r.seen()
-		if err != nil {
-			return err
-		}
-		acts := []Act{}
-		for _, a := range q.Actions {
-			x := p.frame.at[a.Item]
-			old := p.log.now(a.Item, q.Definition)
-			b, err := a.decide(&d, x, old, codes)
-			if err != nil {
-				return err
-			}
-			if j, ok := b.(Judgment); ok {
-				j.Definition, j.Seen = q.Definition, append([]refs.Ref{}, seen[x.Record]...)
-				acts = append(acts, Act{a.Item, a.Type, a.Prev, body(j)})
-			} else {
-				acts = append(acts, Act{a.Item, a.Type, a.Prev, body(Change{q.Definition, a.Reason})})
-			}
-		}
-		return r.append(tx, q.Dataset, q.Set, acts...)
-	})
+	res, err := s.write(study, by, q.RequestID, "judgment", q, func(r *Reader, tx *refs.Tx) error { return r.Judge(tx, q) })
 	if err != nil {
 		return nil, err
 	}
 	return parse(q.Dataset.ID, res.Outputs[0].Content)
+}
+
+// Judge stores decisions of the researcher as part of the write of the caller,
+// whose request it belongs to.
+func (r *Reader) Judge(tx *refs.Tx, q JudgeRequest) error {
+	if !tx.By().IsResearcher() {
+		return refs.ErrIdentity
+	}
+	p, err := r.place(q.Dataset, q.Set)
+	if err != nil {
+		return err
+	}
+	d, err := r.Definition(q.Definition)
+	if err != nil {
+		return err
+	}
+	prev, order := map[string]int{}, []string{}
+	for _, a := range q.Actions {
+		if _, err := p.item(a.Item); err != nil {
+			return err
+		}
+		prev[a.Item], order = a.Prev, append(order, a.Item)
+	}
+	if len(order) == 0 || twice(order) {
+		return invalid("actions")
+	}
+	if err = p.current(q.Definition, prev, order); err != nil {
+		return err
+	}
+	codes := p.log.codes(q.Set)
+	seen, err := r.seen()
+	if err != nil {
+		return err
+	}
+	acts := []Act{}
+	for _, a := range q.Actions {
+		x := p.frame.at[a.Item]
+		old := p.log.now(a.Item, q.Definition)
+		b, err := a.decide(&d, x, old, codes)
+		if err != nil {
+			return err
+		}
+		if j, ok := b.(Judgment); ok {
+			j.Definition, j.Seen = q.Definition, append([]refs.Ref{}, seen[x.Record]...)
+			acts = append(acts, Act{a.Item, a.Type, a.Prev, body(j)})
+		} else {
+			acts = append(acts, Act{a.Item, a.Type, a.Prev, body(Change{q.Definition, a.Reason, nil})})
+		}
+	}
+	return r.append(tx, q.Dataset, q.Set, acts...)
 }
 
 // decide checks an action against the state that it changes.
@@ -345,7 +352,7 @@ func (r *Reader) progress(d *drawn, definition refs.Ref) (Progress, error) {
 	outside, judged := map[string]bool{}, map[string]bool{}
 	places := slices.Clone(d.log.in[d.id])
 	for _, item := range out.Order {
-		if len(def.judgeable(d.frame.at[item])) > 0 {
+		if len(def.Judgeable(d.frame.at[item])) > 0 {
 			out.Outside, outside[item] = append(out.Outside, item), true
 		}
 		places = append(places, d.log.about[Key{item, definition}]...)
@@ -462,7 +469,7 @@ func (r *Reader) Apply(tx *refs.Tx, dataset, definition, ruleset refs.Ref, list 
 		if err != nil {
 			return err
 		}
-		if old := p.log.State(o.Item, definition); old != nil && (old.Rule == nil || old.Status != Labelled || old.Locked != nil) {
+		if old := p.log.State(o.Item, definition); old != nil && (old.Rule == nil || old.Locked != nil) {
 			return refuse("judged_by_researcher")
 		}
 		if err = ValidateLabels(&d, x, o.Claims); err != nil {
@@ -471,4 +478,37 @@ func (r *Reader) Apply(tx *refs.Tx, dataset, definition, ruleset refs.Ref, list 
 		acts = append(acts, Act{o.Item, AppliedEvent, o.Prev, body(Applied{definition, ruleset, append([]LabelClaim{}, o.Claims...)})})
 	}
 	return r.append(tx, dataset, nil, acts...)
+}
+
+// Retire returns all that a withdrawn ruleset applied in a dataset and nobody has
+// locked or judged since. A later ruleset may label these items, other than those
+// that the researcher returned one by one.
+func (r *Reader) Retire(tx *refs.Tx, dataset, definition, ruleset refs.Ref, reason string) (items []string, err error) {
+	if !tx.By().IsResearcher() {
+		return nil, refs.ErrIdentity
+	}
+	p, err := r.place(dataset, nil)
+	if err != nil {
+		return nil, err
+	}
+	if blank(reason) {
+		return nil, refuse("reason_missing")
+	}
+	acts := []Act{}
+	for _, x := range p.frame.Items {
+		if old := p.log.State(x.ID, definition); old.appliedBy(ruleset) {
+			items = append(items, x.ID)
+			acts = append(acts, Act{x.ID, ReturnedEvent, old.Seq, body(Change{definition, reason, &ruleset})})
+		}
+	}
+	if len(acts) == 0 {
+		return nil, nil
+	}
+	return items, r.append(tx, dataset, nil, acts...)
+}
+
+// appliedBy says that an item has its labels from a ruleset and that they can
+// still change.
+func (x *State) appliedBy(ruleset refs.Ref) bool {
+	return x != nil && x.Rule != nil && *x.Rule == ruleset && x.Status == Labelled && x.Locked == nil
 }

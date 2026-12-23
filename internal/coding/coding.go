@@ -43,8 +43,8 @@ type Store struct {
 
 	mu     sync.Mutex
 	frames map[refs.Ref]*Frame
-	shared map[refs.Ref]map[string][]string // of a search for templates
-	texts  map[refs.Ref]string              // that a capture shows
+	shared map[refs.Ref]*Repeated // of a search for templates
+	texts  map[refs.Ref]string    // that a capture shows
 }
 
 // The raw data and the coding of a study share one lock, so a dataset, the sets

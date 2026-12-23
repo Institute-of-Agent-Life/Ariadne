@@ -150,6 +150,10 @@ type Identity struct {
 	Groups  []IdentityGroup `json:"groups"`
 }
 
+func (r *Reader) Identity(ref refs.Ref) (Identity, error) {
+	return load[Identity](r, "identity", ref)
+}
+
 type IdentityRequest struct {
 	library.Head
 	Dataset refs.Ref        `json:"dataset"`
@@ -345,7 +349,7 @@ func (r *Reader) Units(dataset refs.Ref, identity *refs.Ref, definition refs.Ref
 		if grouped {
 			u.Group = i
 		}
-		why := d.judgeable(x)
+		why := d.Judgeable(x)
 		switch {
 		case grouped && same.Groups[i].Decision == Exclude:
 			u.Status, u.Reason = Excluded, Exclude
@@ -580,7 +584,7 @@ func (s *Store) Constrain(study refs.Study, by refs.Actor, q BondRequest) error 
 			if err != nil {
 				return err
 			}
-			if why := d.judgeable(x); len(why) > 0 {
+			if why := d.Judgeable(x); len(why) > 0 {
 				return refuse(why...)
 			}
 			prev[item] = q.Prev[i]

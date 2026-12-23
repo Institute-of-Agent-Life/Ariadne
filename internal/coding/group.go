@@ -109,11 +109,11 @@ func (r *Reader) groups(from []origin, more *Frame) (*groups, error) {
 		if err != nil {
 			return nil, err
 		}
-		shared, err := r.sharedIn(o.Ref)
+		shared, err := r.Repeated(o.Ref)
 		if err != nil {
 			return nil, err
 		}
-		for template, records := range shared {
+		for template, records := range shared.Records {
 			for _, record := range records {
 				g.join(g.add(aRecord+record), g.add(aTemplate+template))
 			}
