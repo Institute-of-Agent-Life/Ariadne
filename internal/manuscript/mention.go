@@ -116,6 +116,9 @@ func (d *desk) search(q Query) (*Mentions, error) {
 		if err := l.check(); err != nil {
 			return nil, err
 		}
+		if err := d.cited(d.study, "results", l.Ref); err != nil {
+			return nil, err
+		}
 		// Not even the places are listed for a result that nobody may see.
 		if err := d.permitted(Derived, l.Ref); err != nil {
 			return nil, err
@@ -224,6 +227,9 @@ func partOfWord(text []rune, from, to int) bool {
 func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 	names, about := slices.Clone(q.Names), []Alias{}
 	studies := []refs.Study{d.study}
+	if err := d.cited(d.study, "constructs", q.Constructs...); err != nil {
+		return nil, err
+	}
 	for _, ref := range q.Constructs {
 		c, err := load[causal.Construct](d.disk(), "construct", ref)
 		if err != nil {
@@ -253,11 +259,13 @@ func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 			}
 		}
 	}
+	// The same id in two studies names two constructs.
+	same := func(a, b refs.Ref) bool { return a.Study == b.Study && a.ID == b.ID }
 	for _, a := range about {
-		if a.Construct.ID != about[0].Construct.ID && len(out.Conflicts) == 0 {
+		if !same(a.Construct, about[0].Construct) && len(out.Conflicts) == 0 {
 			out.Conflicts = append(out.Conflicts, about[0])
 		}
-		if len(out.Conflicts) > 0 && !slices.ContainsFunc(out.Conflicts, func(x Alias) bool { return x.Construct.ID == a.Construct.ID && alike(x.Name, a.Name) }) {
+		if len(out.Conflicts) > 0 && !slices.ContainsFunc(out.Conflicts, func(x Alias) bool { return same(x.Construct, a.Construct) && alike(x.Name, a.Name) }) {
 			out.Conflicts = append(out.Conflicts, a)
 		}
 	}
@@ -541,6 +549,9 @@ func (s *Store) Open(study refs.Study, paper, state string) ([]Asked, error) {
 // Holds lists why no suggestion may touch a sentence of the newest version now.
 // The researcher may still change it.
 func (s *Store) Holds(study refs.Study, sentence refs.Ref) ([]string, error) {
+	if sentence.Study != study {
+		return nil, refs.ErrStudy
+	}
 	paper, _, _ := strings.Cut(sentence.ID, "/")
 	d, err := s.desk(study, paper)
 	if err != nil {

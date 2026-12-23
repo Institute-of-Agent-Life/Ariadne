@@ -47,7 +47,7 @@ type Moment struct {
 	MeaningSHA256 string   `json:"meaning_sha256"`
 	Changed       []string `json:"changed"` // the parts that differ from the version before
 	PostHoc       bool     `json:"post_hoc"`
-	Restored      bool     `json:"restored_after_result"`
+	Restored      bool     `json:"restored_after_result"` // and not given up since
 	TimeUnknown   bool     `json:"time_unknown"`
 	Role          string   `json:"role"` // the strongest that the paper may claim
 }
@@ -64,7 +64,7 @@ func timeline(p Past) ([]Moment, error) {
 		locked[sha] = true
 	}
 	first, out := map[string]*time.Time{}, []Moment{}
-	last := ""
+	last, restored := "", false
 	for i, v := range p.Versions {
 		sha, err := v.Meaning.digest()
 		if err != nil {
@@ -80,7 +80,11 @@ func timeline(p Past) ([]Moment, error) {
 			first[sha] = stated
 		}
 		after := func(t *time.Time) bool { return t == nil || p.Available != nil && !t.Before(*p.Available) }
-		m.Restored = known && sha != last && after(v.At)
+		// Other words for a meaning that came back do not make it any older.
+		if sha != last {
+			restored = known && after(v.At)
+		}
+		m.Restored = restored
 		if m.PostHoc = after(stated); m.PostHoc || m.Restored && !locked[sha] {
 			m.Role = Exploratory
 		}
@@ -126,6 +130,19 @@ func (s *Store) confirms(role string, hypothesis refs.Ref) error {
 		err = refuse("post_hoc_hypothesis")
 	}
 	return err
+}
+
+// confirmed asks again about every hypothesis that a paper calls confirmatory. A
+// result can turn up that is older than the paper knew.
+func (s *Store) confirmed(p Paper) error {
+	for _, c := range p.Studies {
+		for _, h := range c.Hypotheses {
+			if err := s.confirms(h.Role, h.Ref); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) role(hypothesis refs.Ref) (string, error) {

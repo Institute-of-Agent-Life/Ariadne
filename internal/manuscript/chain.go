@@ -26,6 +26,9 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 	if !one(to, "sample", "model", "source") {
 		return nil, invalid("to")
 	}
+	if sentence.Study != study {
+		return nil, refs.ErrStudy
+	}
 	paper, _, _ := strings.Cut(sentence.ID, "/")
 	d, err := s.desk(study, paper)
 	if err != nil {

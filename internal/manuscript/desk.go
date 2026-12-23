@@ -67,6 +67,7 @@ type desk struct {
 	claims   []kept[Claim]
 	notes    map[string]kept[Notes]
 	mentions []kept[Mention]
+	seen     []refs.Ref // everything that was read, in its order
 	texts    map[refs.Ref]*text
 }
 
@@ -76,36 +77,37 @@ func (s *Store) empty(study refs.Study, paper string) *desk {
 
 func (s *Store) desk(study refs.Study, paper string) (*desk, error) {
 	d := s.empty(study, paper)
-	err := s.Journal.Read(study, []refs.Lock{refs.Papers}, func(v *refs.View) error {
-		o, err := v.Latest("paper", paper)
+	return d, s.Journal.Read(study, []refs.Lock{refs.Papers}, d.read)
+}
+
+func (d *desk) read(v *refs.View) error {
+	o, err := v.Latest("paper", d.id)
+	if err != nil {
+		return err
+	}
+	d.paper.Ref, d.seen = o.Ref, append(d.seen, o.Ref)
+	if d.paper.Is, err = refs.Read[Paper](o); err != nil {
+		return err
+	}
+	for _, kind := range members {
+		ids, err := v.IDs(kind)
 		if err != nil {
 			return err
 		}
-		d.paper.Ref = o.Ref
-		if d.paper.Is, err = refs.Read[Paper](o); err != nil {
-			return err
-		}
-		for _, kind := range members {
-			ids, err := v.IDs(kind)
+		for _, id := range ids {
+			if !strings.HasPrefix(id, d.id+"/") {
+				continue
+			}
+			o, err := v.Latest(kind, id)
+			if err == nil {
+				err = d.lay(o)
+			}
 			if err != nil {
 				return err
 			}
-			for _, id := range ids {
-				if !strings.HasPrefix(id, paper+"/") {
-					continue
-				}
-				o, err := v.Latest(kind, id)
-				if err == nil {
-					err = d.lay(o)
-				}
-				if err != nil {
-					return err
-				}
-			}
 		}
-		return nil
-	})
-	return d, err
+	}
+	return nil
 }
 
 // members are the kinds that belong to a paper and have versions.
@@ -114,6 +116,7 @@ var members = []string{"document", "annotation", "paper_claim", "mention"}
 // lay puts the newest version of a member on the desk.
 func (d *desk) lay(o refs.Object) error {
 	id := strings.TrimPrefix(o.Ref.ID, d.id+"/")
+	d.seen = append(d.seen, o.Ref)
 	switch o.Ref.Kind {
 	case "document":
 		d.heads[id] = o.Ref
@@ -280,7 +283,7 @@ func (d *desk) version(document refs.Ref) (refs.Ref, bool) {
 		return refs.Ref{}, false
 	}
 	for _, t := range chain {
-		if t.ref.ID == document.ID && t.ref.Version == document.Version {
+		if t.ref.Study == document.Study && t.ref.ID == document.ID && t.ref.Version == document.Version {
 			return t.ref, true
 		}
 	}

@@ -2,6 +2,7 @@ package manuscript
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -80,7 +81,7 @@ func (s *Store) SavePaper(study refs.Study, by refs.Actor, q PaperRequest) (refs
 	for i, d := range p.Documents {
 		if !one(d.Role, "body", "abstract", "appendix", "talk", "captions") ||
 			slices.ContainsFunc(p.Documents[:i], func(x PaperDocument) bool { return x.ID == d.ID }) ||
-			d.Ref != nil && (d.Ref.Kind != "document" || d.Ref.ID != id+"/"+d.ID || d.Ref.Study != study) {
+			strings.ContainsAny(d.ID, "@/") || d.Ref != nil && (d.Ref.Kind != "document" || d.Ref.ID != id+"/"+d.ID || d.Ref.Study != study) {
 			return refs.Object{}, invalid("documents")
 		}
 		if d.Ref != nil {

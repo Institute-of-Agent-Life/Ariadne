@@ -65,6 +65,9 @@ func (s *Store) Received(study refs.Study, paper, document string) (*Inbox, erro
 		if err != nil {
 			return nil, err
 		}
+		if t.Ancestor == nil || t.since() == nil || t.since().Against != *t.Ancestor {
+			return nil, refs.ErrDamaged
+		}
 		old, err := d.text(*t.Ancestor)
 		if err != nil {
 			return nil, err
@@ -98,7 +101,7 @@ func (s *Store) Received(study refs.Study, paper, document string) (*Inbox, erro
 // of each.
 func (t *text) edits() map[string]Edit {
 	out := map[string]Edit{}
-	for _, p := range t.Alignment.Pairs {
+	for _, p := range t.since().Pairs {
 		if p.How == Same {
 			continue
 		}
@@ -110,7 +113,7 @@ func (t *text) edits() map[string]Edit {
 		}
 		out[p.Old] = e
 	}
-	for _, id := range t.Alignment.Deleted {
+	for _, id := range t.since().Deleted {
 		out[id] = Edit{Document: t.ref}
 	}
 	return out
@@ -119,7 +122,7 @@ func (t *text) edits() map[string]Edit {
 func (d *desk) receive(t, old *text) (Received, error) {
 	r := Received{Document: t.ref, Ancestor: old.ref, Latest: d.head(old.ref) == old.ref, NoRun: []NewNumber{}, Renumbered: []NewNumber{}}
 	was := map[string][]string{}
-	for _, p := range t.Alignment.Pairs {
+	for _, p := range t.since().Pairs {
 		was[p.New] = append(was[p.New], old.said(p.Old))
 	}
 	bound := map[string][]Span{}

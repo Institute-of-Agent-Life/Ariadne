@@ -35,7 +35,8 @@ type Document struct {
 	Base      File      `json:"base"`
 	Structure
 	Alignment *Alignment `json:"alignment"`
-	Next      int        `json:"next"` // the last number that an id was made of
+	Baseline  *Alignment `json:"baseline,omitempty"` // of a letter that follows another, with the ancestor
+	Next      int        `json:"next"`               // the last number that an id was made of
 }
 
 // stored bytes of a paper, named by their digest.
@@ -59,6 +60,10 @@ type ImportRequest struct {
 func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest) (refs.Object, error) {
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
+	}
+	// What a co-author sent has its own line, which only Incoming can name.
+	if strings.ContainsAny(q.ID, "@/") {
+		return refs.Object{}, invalid("id")
 	}
 	id := q.Paper + "/" + q.ID
 	if q.Incoming != "" {
@@ -90,10 +95,7 @@ func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest) (refs.O
 		ImportRequest
 		Data File `json:"data"`
 	}{q, d.Source}
-	r, err := s.write(study, by, q.Head, "document", body, func(tx *refs.Tx) error {
-		if _, err := tx.Latest("paper", q.Paper); err != nil {
-			return err
-		}
+	plan := func(tx *refs.Tx) error {
 		if err := follows(tx, "document", id, q.BaseVersion); err != nil {
 			return err
 		}
@@ -117,6 +119,9 @@ func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest) (refs.O
 			}
 		}
 		return nil
+	}
+	r, err := s.settle(study, by, q.Head, "document", q.Paper, body, func(at *desk) (func(*refs.Tx) error, error) {
+		return plan, at.confirmed(at.paper.Is)
 	})
 	if err != nil {
 		return refs.Object{}, err
@@ -124,49 +129,89 @@ func (s *Store) Import(study refs.Study, by refs.Actor, q ImportRequest) (refs.O
 	return r.Outputs[0], nil
 }
 
-// succeed compares the new version with the one that it follows.
+// succeed compares the new version with the one that it follows. A letter also
+// follows its own line, which names its sentences. The version that it was made
+// from only says what the co-author changed.
 func (d *Document) succeed(tx *refs.Tx, id string, q ImportRequest) error {
-	var old refs.Object
-	var err error
-	switch {
-	case q.Ancestor != nil:
-		old, err = tx.Resolve(*q.Ancestor)
-	case q.BaseVersion > 0:
-		old, err = tx.Latest("document", id)
-	default:
+	open := func(o refs.Object, err error) (*Document, refs.Ref, error) {
+		if err != nil {
+			return nil, o.Ref, err
+		}
+		x, err := refs.Read[Document](o)
+		return &x, o.Ref, err
+	}
+	if q.Ancestor == nil && q.BaseVersion == 0 {
 		if len(q.Anchors) > 0 {
 			return invalid("anchors")
 		}
 		d.Next = d.name(nil, 0)
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	was, err := refs.Read[Document](old)
-	if err != nil {
-		return err
-	}
-	next := was.Next
-	if q.Ancestor != nil && q.BaseVersion > 0 {
-		// The numbers of an earlier copy from the same person are taken too.
-		last, err := tx.Latest("document", id)
+	var start *succession
+	next, last, ref, ties := 0, (*Document)(nil), refs.Ref{}, q.Anchors
+	if q.Ancestor != nil {
+		was, at, err := open(tx.Resolve(*q.Ancestor))
 		if err != nil {
 			return err
 		}
-		sent, err := refs.Read[Document](last)
-		if err != nil {
+		if last, ref, next = was, at, was.Next; q.BaseVersion > 0 {
+			if start, err = succeed(&was.Structure, &d.Structure, q.Anchors); err != nil {
+				return err
+			}
+		}
+	}
+	if q.BaseVersion > 0 {
+		var err error
+		if last, ref, err = open(tx.Latest("document", id)); err != nil {
 			return err
 		}
-		next = max(next, sent.Next)
+		if start != nil {
+			ties = last.passed(q)
+		}
 	}
-	from, err := succeed(&was.Structure, &d.Structure, q.Anchors)
+	from, err := succeed(&last.Structure, &d.Structure, ties)
+	if err != nil && start != nil {
+		from, err = succeed(&last.Structure, &d.Structure, nil)
+	}
 	if err != nil {
 		return err
 	}
-	d.Next = d.name(from, next)
-	d.Alignment = from.alignment(old.Ref)
+	d.Next = d.name(from, max(next, last.Next))
+	d.Alignment = from.alignment(ref)
+	if start != nil {
+		d.Baseline = start.alignment(*q.Ancestor)
+	}
 	return nil
+}
+
+// passed turns the ties of a letter, which name sentences of the main version,
+// into ties to the letter before it.
+func (d *Document) passed(q ImportRequest) []Tie {
+	out := []Tie{}
+	since := d.since()
+	if since == nil || since.Against != *q.Ancestor {
+		return out
+	}
+	for _, t := range q.Anchors {
+		at := []string{}
+		for _, p := range since.Pairs {
+			if p.Old == t.Sentence {
+				at = append(at, p.New)
+			}
+		}
+		if len(at) == 1 {
+			out = append(out, Tie{at[0], t.Text})
+		}
+	}
+	return out
+}
+
+// since compares a letter with the version that it was made from.
+func (d *Document) since() *Alignment {
+	if d.Baseline != nil {
+		return d.Baseline
+	}
+	return d.Alignment
 }
 
 // Bytes reads a file of a document: its source, its extract or its base.

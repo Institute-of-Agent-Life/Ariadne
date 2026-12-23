@@ -206,6 +206,58 @@ func (s *Store) write(study refs.Study, by refs.Actor, h library.Head, op string
 	return s.Journal.Write(refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}}, plan)
 }
 
+var errMoved = errors.New("the paper changed meanwhile")
+
+// settle works a change out on a desk and writes it if the paper is still the
+// same under the lock. A refusal waits for the lock too, so that a request that
+// was sent again gets its first answer, whatever happened since.
+func (s *Store) settle(study refs.Study, by refs.Actor, h library.Head, op, paper string, body any, work func(*desk) (func(*refs.Tx) error, error)) (refs.Result, error) {
+	for {
+		var plan func(*refs.Tx) error
+		d, no := s.desk(study, paper)
+		if no == nil {
+			plan, no = work(d)
+		}
+		out, err := s.write(study, by, h, op, body, func(tx *refs.Tx) error {
+			now := s.empty(study, paper)
+			if err := now.read(&tx.View); err != nil {
+				return err
+			}
+			if !slices.Equal(now.seen, d.seen) {
+				return errMoved
+			}
+			if no != nil {
+				return no
+			}
+			return plan(tx)
+		})
+		if err != errMoved {
+			return out, err
+		}
+	}
+}
+
+// change writes the next version of something in a paper.
+func (s *Store) change(study refs.Study, by refs.Actor, h library.Head, kind, paper, id string, body any, content func(*desk) (any, error)) (refs.Object, error) {
+	r, err := s.settle(study, by, h, kind, paper, body, func(d *desk) (func(*refs.Tx) error, error) {
+		x, no := content(d)
+		return func(tx *refs.Tx) error {
+			if err := follows(tx, kind, paper+"/"+id, h.BaseVersion); err != nil {
+				return err
+			}
+			if no != nil {
+				return no
+			}
+			_, err := tx.Put(kind, paper+"/"+id, h.BaseVersion, x)
+			return err
+		}, nil
+	})
+	if err != nil {
+		return refs.Object{}, err
+	}
+	return r.Outputs[0], nil
+}
+
 // put writes one version. The content is made under the lock of the papers.
 func (s *Store) put(study refs.Study, by refs.Actor, h library.Head, kind, id string, body any, content func(*refs.Tx) (any, error)) (refs.Object, error) {
 	r, err := s.write(study, by, h, kind, body, func(tx *refs.Tx) error {
