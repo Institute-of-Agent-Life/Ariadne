@@ -27,7 +27,7 @@ const (
 	mostNodes   = 1 << 20
 )
 
-const converter = "ariadne.docx/1"
+const converter = "ariadne.docx/2"
 
 // Run is a piece of a text node, or a break or a tab, which has no node.
 type Run struct {
@@ -92,13 +92,15 @@ func readDocx(data []byte) (*Extracted, error) {
 	if parts["word/document.xml"] == nil {
 		return nil, ErrFile
 	}
+	r := &office{}
 	for _, name := range []string{"document", "footnotes"} {
 		if f := parts["word/"+name+".xml"]; f != nil {
 			text, err := unpack(f)
 			if err != nil {
 				return nil, err
 			}
-			if err = (&office{Extracted: x, part: name}).read(text); err != nil {
+			r = &office{Extracted: x, part: name, tables: r.tables, places: r.places}
+			if err = r.read(text); err != nil {
 				return nil, err
 			}
 		}
@@ -168,7 +170,9 @@ type office struct {
 	open   []*Extract // paragraphs, of which a text box can hold more
 	size   []int
 	grids  []grid
-	tables int
+	later  []Extract // what stands in a cell but is no text of it
+	tables int       // of all parts
+	places int       // the cells that all rows have room for
 	depth  int
 }
 
@@ -176,6 +180,8 @@ type grid struct {
 	table, row, col int
 	cell            *Extract // or a footnote
 	size            int
+	inRow           bool // the properties of a row are being read
+	gone            bool // the row was deleted
 }
 
 const (
@@ -312,12 +318,15 @@ func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 	switch name {
 	case "del", "moveFrom":
 		r.Changes["deleted"]++
+		if n := len(r.grids) - 1; n >= 0 && r.grids[n].inRow {
+			r.grids[n].gone = true
+		}
 		return true, nil
 	case "ins", "moveTo":
 		r.Changes["inserted"]++
 	case "instrText", "delText", "delInstrText", "sectPr", "rPrChange", "pPrChange", "tblPr", "tblGrid":
 		return true, nil
-	case "endnoteReference", "commentReference", "altChunk", "subDoc", "sym", "object":
+	case "endnoteReference", "commentReference", "altChunk", "subDoc", "sym", "object", "cellDel", "cellMerge":
 		r.unread(name)
 		return true, nil
 	case "footnote":
@@ -350,18 +359,33 @@ func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 		r.grids = append(r.grids, grid{table: r.tables})
 	case "tr":
 		if n := len(r.grids) - 1; n >= 0 {
-			r.grids[n].row, r.grids[n].col = r.grids[n].row+1, 0
+			g := &r.grids[n]
+			g.row, g.col, g.gone = g.row+1, 0, false
+		}
+	case "trPr":
+		if n := len(r.grids) - 1; n >= 0 {
+			r.grids[n].inRow = true
 		}
 	case "tc":
 		if n := len(r.grids) - 1; n >= 0 {
 			g := &r.grids[n]
+			if g.gone {
+				return true, nil
+			}
+			if r.places++; r.places > mostNodes {
+				return false, refuse("too_large")
+			}
 			g.cell, g.size = &Extract{Kind: CellText, Table: g.table, Row: g.row - 1, Col: g.col, Runs: []Run{}}, 0
 			g.col++
 		}
-	case "gridSpan":
+	case "gridSpan", "gridBefore":
 		if n := len(r.grids) - 1; n >= 0 {
-			if span, err := strconv.Atoi(attribute(e, "val")); err == nil && span > 1 && span < 1000 {
-				r.grids[n].col += span - 1
+			span, err := strconv.Atoi(attribute(e, "val"))
+			if name == "gridSpan" {
+				span-- // its cell was counted
+			}
+			if err == nil && span > 0 && span < 1000 {
+				r.grids[n].col, r.places = r.grids[n].col+span, r.places+span
 			}
 		}
 	}
@@ -421,15 +445,48 @@ func (r *office) end(name string) {
 		if name == "footnote" && n >= 0 {
 			r.grids = r.grids[:n]
 		}
+	case "trPr":
+		if n >= 0 {
+			r.grids[n].inRow = false
+		}
+	case "tr":
+		if n >= 0 && r.grids[n].gone {
+			r.grids[n].row--
+		}
 	case "tbl":
 		if n >= 0 {
 			r.grids = r.grids[:n]
 		}
+		if len(r.around()) == 0 {
+			slices.SortStableFunc(r.later, func(a, b Extract) int { return a.Table - b.Table })
+			for _, x := range r.later {
+				r.keep(x)
+			}
+			r.later = nil
+		}
 	}
 }
 
+// around lists the tables that are open.
+func (r *office) around() []grid {
+	return slices.DeleteFunc(slices.Clone(r.grids), func(g grid) bool { return g.table == 0 })
+}
+
+// emit keeps a block, and what stands inside a table until the table is complete.
 func (r *office) emit(x Extract) {
-	if len(x.Runs) > 0 && len(r.Blocks) <= mostParagraphs {
+	if open := r.around(); len(open) > 0 && x.Table != open[0].table {
+		if len(r.later) <= mostParagraphs {
+			r.later = append(r.later, x)
+		}
+		return
+	}
+	r.keep(x)
+}
+
+// keep lists a block. A blank cell counts, because the cells after it have their
+// column by it.
+func (r *office) keep(x Extract) {
+	if (len(x.Runs) > 0 || x.Kind == CellText) && len(r.Blocks) <= mostParagraphs {
 		r.Blocks = append(r.Blocks, x)
 	}
 }
@@ -453,12 +510,28 @@ func (x *Extracted) convert() ([]byte, *draft) {
 		}
 		call()
 		for _, q := range e.Runs {
-			b.add(piece{text: q.Text, base: len(out), part: q.Part, node: q.Node})
-			out = append(out, q.Text...)
+			if e.Kind == CellText || e.Kind == heading { // these are one line
+				q.Text = strings.NewReplacer("\n", " ", "\r", " ").Replace(q.Text)
+			}
+			from := 0
+			for i := 0; e.Kind == CellText && i < len(q.Text); i++ {
+				if q.Text[i] == '|' { // written as \|
+					b.add(piece{text: q.Text[from:i], base: len(out), part: q.Part, node: q.Node, from: utf8.RuneCountInString(q.Text[:from])})
+					out, from = append(append(out, q.Text[from:i]...), '\\'), i
+				}
+			}
+			b.add(piece{text: q.Text[from:], base: len(out), part: q.Part, node: q.Node, from: utf8.RuneCountInString(q.Text[:from])})
+			out = append(out, q.Text[from:]...)
 			at += utf8.RuneCountInString(q.Text)
 			call()
 		}
 		d.push(b)
+	}
+	width := map[int]int{} // of the tables
+	for _, e := range x.Blocks {
+		if e.Kind == CellText {
+			width[e.Table] = max(width[e.Table], e.Col+1)
+		}
 	}
 	pictures := x.Pictures
 	for i, e := range x.Blocks {
@@ -488,15 +561,17 @@ func (x *Extracted) convert() ([]byte, *draft) {
 				from = last.Col + 1
 			} else {
 				out = append(out, "\n|"...)
-				if last.Row == 0 {
-					out = append(out, strings.Repeat(" --- |", min(last.Col+1, 100))+"\n|"...)
-				}
 			}
-			out = append(out, strings.Repeat(" |", min(e.Col-from, 100))+" "...)
+			out = append(out, strings.Repeat(" |", e.Col-from)+" "...)
 		}
 		put(e)
-		if e.Kind == CellText {
-			out = append(out, " |"...)
+		if e.Kind != CellText {
+			continue
+		}
+		out = append(out, " |"...)
+		// The first row is the header, as wide as the table.
+		if n := width[e.Table]; e.Row == 0 && (i+1 == len(x.Blocks) || x.Blocks[i+1].Table != e.Table || x.Blocks[i+1].Row > 0) {
+			out = append(out, strings.Repeat(" |", n-1-e.Col)+"\n|"+strings.Repeat(" --- |", n)...)
 		}
 	}
 	for _, p := range pictures {

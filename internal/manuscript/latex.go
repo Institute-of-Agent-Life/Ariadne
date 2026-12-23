@@ -7,21 +7,27 @@ import (
 	"unicode/utf8"
 )
 
-// Commands whose argument is no text of the paper, or that would bring in
-// something that is not in the file. Nothing is expanded and nothing is opened.
+// Commands that are no text of the paper, or that would bring in something that
+// is not in the file, with the number of their arguments. Nothing is expanded and
+// nothing is opened.
 var (
 	texSections = map[string]int{"part": 1, "chapter": 1, "section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4, "subparagraph": 5}
-	texForeign  = []string{"input", "include", "includeonly", "import", "subimport", "subfile", "usepackage", "RequirePackage", "documentclass", "bibliography", "addbibresource",
-		"newcommand", "renewcommand", "providecommand", "newenvironment", "renewenvironment", "DeclareMathOperator", "NewDocumentCommand", "def", "gdef", "edef", "xdef", "let",
-		"csname", "openin", "openout", "read", "write", "immediate", "catcode", "lstinputlisting", "verbatiminput", "footnotetext", "special", "directlua"}
-	texSilent = []string{"title", "author", "date", "label", "bibliographystyle", "pagestyle", "thispagestyle", "vspace", "hspace", "setlength", "setcounter", "thanks", "keywords",
-		"centering", "noindent", "maketitle", "newpage", "clearpage", "tableofcontents", "bigskip", "medskip", "smallskip", "hline", "toprule", "midrule", "bottomrule", "cline", "cmidrule",
-		"small", "footnotesize", "scriptsize", "normalsize", "large", "raggedright", "includegraphics", "footnotemark"}
+	texForeign  = map[string]int{"input": 1, "include": 1, "includeonly": 1, "import": 2, "subimport": 2, "subfile": 1, "usepackage": 1, "RequirePackage": 1, "documentclass": 1, "bibliography": 1,
+		"addbibresource": 1, "newcommand": 2, "renewcommand": 2, "providecommand": 2, "newenvironment": 3, "renewenvironment": 3, "DeclareMathOperator": 2, "NewDocumentCommand": 3,
+		"def": 2, "gdef": 2, "edef": 2, "xdef": 2, "let": 2, "csname": 0, "openin": 1, "openout": 1, "read": 1, "write": 1, "immediate": 0, "catcode": 0, "lstinputlisting": 1,
+		"verbatiminput": 1, "footnotetext": 1, "special": 1, "directlua": 1, "title": 1, "author": 1, "date": 1, "thanks": 1, "keywords": 1}
+	texSilent = map[string]int{"label": 1, "bibliographystyle": 1, "pagestyle": 1, "thispagestyle": 1, "vspace": 1, "hspace": 1, "setlength": 2, "setcounter": 2, "includegraphics": 1,
+		"cline": 1, "cmidrule": 1, "addlinespace": 0, "footnotemark": 0, "centering": 0, "noindent": 0, "maketitle": 0, "newpage": 0, "clearpage": 0, "tableofcontents": 0,
+		"bigskip": 0, "medskip": 0, "smallskip": 0, "hline": 0, "toprule": 0, "midrule": 0, "bottomrule": 0,
+		"small": 0, "footnotesize": 0, "scriptsize": 0, "normalsize": 0, "large": 0, "raggedright": 0}
 	texMath   = []string{"equation", "align", "gather", "multline", "eqnarray", "displaymath", "math", "alignat", "flalign"}
 	texBare   = []string{"verbatim", "lstlisting", "minted", "comment", "tikzpicture", "filecontents", "thebibliography", "algorithm", "algorithmic"}
 	texTables = []string{"table", "longtable", "sidewaystable", "threeparttable"}
-	texGrids  = []string{"tabular", "tabularx", "tabulary", "array", "longtable"}
+	texGrids  = map[string]int{"tabular": 1, "tabular*": 2, "tabularx": 2, "tabulary": 2, "array": 1, "longtable": 1, "longtable*": 1}
 )
+
+// deepest is how far one part of a text is read inside another.
+const deepest = 20
 
 // latex reads a LaTeX text in one pass.
 type latex struct {
@@ -35,6 +41,7 @@ type latex struct {
 	figure   int
 	table    int
 	notes    []block // of the paragraph that is being read
+	inside   int     // how many parts are open around this one
 	appendix bool
 }
 
@@ -90,8 +97,8 @@ func (r *latex) preamble(from, to int) {
 		}
 		at += n
 		name, next := r.command(at)
-		if slices.Contains(texForeign, name) {
-			next = r.arguments(next, 4, true)
+		if n, foreign := texForeign[name]; foreign {
+			next = r.arguments(next, n, true)
 			r.gap(name, r.s[at:next], Range{at, next})
 		}
 		at = max(next, at+1)
@@ -118,25 +125,23 @@ func (r *latex) command(at int) (string, int) {
 	return name, i
 }
 
-// arguments passes over at most n arguments.
+// arguments passes over at most n arguments and the options before them. For
+// \def\name and \let\name a command is one too.
 func (r *latex) arguments(at, n int, names bool) int {
 	for ; n > 0; n-- {
 		i := at
-		for i < len(r.s) && (r.s[i] == ' ' || r.s[i] == '\t') {
-			i++
+		for names && i+1 < r.end && r.s[i] == '#' {
+			i += 2
 		}
-		// \def\name and \let\name name a command first.
-		if names && i < len(r.s) && r.s[i] == '\\' && at == i {
-			if _, i = r.command(i); i > at {
-				at = i
-				continue
-			}
+		if names && i < r.end && r.s[i] == '\\' {
+			_, at = r.command(i)
+			continue
 		}
-		end := r.group(i)
-		if end == 0 || end >= r.end && at < r.end {
+		_, _, next, ok := r.argument(i)
+		if !ok {
 			break
 		}
-		at = end + 1
+		at = next
 	}
 	return at
 }
@@ -170,6 +175,9 @@ func (r *latex) take(to, next int) {
 }
 
 func (r *latex) flush(next string) {
+	if r.inside > 0 {
+		return // a part is one block, whatever is in it
+	}
 	r.take(r.at, r.at)
 	if len(r.now.pieces) > 0 {
 		r.push(r.now)
@@ -194,26 +202,22 @@ func (r *latex) skip(what string, next int, closes bool) {
 	}
 }
 
-// plain makes a block of a part of the file, without its comments.
-func (r *latex) plain(kind string, from, to int) block {
-	b := block{kind: kind}
-	for from < to {
-		n := strings.IndexByte(r.s[from:to], '%')
-		for n > 0 && r.s[from+n-1] == '\\' {
-			more := strings.IndexByte(r.s[from+n+1:to], '%')
-			if more < 0 {
-				n = -1
-				break
-			}
-			n += more + 1
-		}
-		if n < 0 {
-			b.add(piece{text: r.s[from:to], base: from})
-			break
-		}
-		b.add(piece{text: r.s[from : from+n], base: from})
-		from = r.afterComment(from + n)
+// part reads a title, a footnote or a cell in the way of the running text, but
+// as one block.
+func (r *latex) part(kind string, from, to int) block {
+	if r.inside == deepest {
+		r.gap("too_deep", r.s[from:to], Range{from, to})
+		return block{kind: kind}
 	}
+	at, end, now, size, start := r.at, r.end, r.now, r.size, r.from
+	r.at, r.end, r.inside = from, to, r.inside+1
+	r.start(kind)
+	for r.at < r.end {
+		r.step()
+	}
+	r.take(to, to)
+	b := r.now
+	r.at, r.end, r.now, r.size, r.from, r.inside = at, end, now, size, start, r.inside-1
 	return b
 }
 
@@ -255,7 +259,7 @@ func (r *latex) step() {
 			}
 			i++
 		}
-		if breaks > 1 {
+		if breaks > 1 && r.inside == 0 {
 			r.take(r.at, i)
 			r.flush(Text)
 		} else {
@@ -276,6 +280,8 @@ func (r *latex) until(what, close string, open int) {
 func (r *latex) macro() {
 	name, next := r.command(r.at)
 	next = min(next, r.end)
+	count, foreign := texForeign[name]
+	plain, silent := texSilent[name]
 	switch {
 	case name == "[":
 		r.until("math", `\]`, 2)
@@ -291,7 +297,7 @@ func (r *latex) macro() {
 			return
 		}
 		r.skip("", after, true)
-		b := r.plain(heading, from, to)
+		b := r.part(heading, from, to)
 		if b.level = texSections[name]; r.appendix {
 			b.label = "appendix"
 		}
@@ -303,15 +309,18 @@ func (r *latex) macro() {
 			return
 		}
 		r.take(r.at, after)
-		b := r.plain(Note, from, to)
+		b := r.part(Note, from, to)
 		b.label = strconv.Itoa(from)
 		r.now.marks, r.notes = append(r.now.marks, mark{b.label, r.size}), append(r.notes, b)
 	case name == "item":
-		if end := r.group(next); end > 0 && end < r.end {
+		if end := r.group(next); end > 0 && end < r.end && r.s[next] == '[' {
 			next = end + 1
+			r.gap("item_label", r.s[r.at:next], Range{r.at, next})
 		}
 		r.skip("", next, true)
-		r.start(Item)
+		if r.inside == 0 {
+			r.start(Item)
+		}
 	case name == "caption":
 		from, to, after, ok := r.argument(next)
 		if !ok || r.figure == 0 && r.table == 0 {
@@ -319,7 +328,7 @@ func (r *latex) macro() {
 			return
 		}
 		r.skip("", after, true)
-		b := r.plain(Caption, from, to)
+		b := r.part(Caption, from, to)
 		b.owner, b.table = r.figure, r.table
 		r.push(b)
 	case name == "begin":
@@ -338,10 +347,19 @@ func (r *latex) macro() {
 		if ok && r.environment(next) == "abstract" {
 			r.push(block{kind: heading})
 		}
-	case slices.Contains(texForeign, name):
-		after := min(r.end, r.arguments(next, 4, true))
+	case foreign:
+		after := min(r.end, r.arguments(next, count, true))
+		if after == next && name == "input" { // \input name
+			after = next + len(r.s[next:r.end]) - len(strings.TrimLeft(r.s[next:r.end], " \t"))
+			for after < r.end && strings.IndexByte(" \t\r\n\\{}%&", r.s[after]) < 0 {
+				after++
+			}
+		}
 		r.skip(name, after, false)
-	case slices.Contains(texSilent, name):
+	case silent:
+		if name == "cmidrule" && strings.HasPrefix(r.s[next:r.end], "(") {
+			next += strings.IndexByte(r.s[next:r.end], ')') + 1
+		}
 		from, to, _, ok := r.argument(next)
 		if ok && name == "label" {
 			r.name(r.s[from:to])
@@ -351,7 +369,10 @@ func (r *latex) macro() {
 		} else if ok && name == "includegraphics" {
 			r.draft.figure(r.s[from:to], "")
 		}
-		r.skip("", min(r.end, r.arguments(next, 3, false)), false)
+		if plain == 0 && one(name, "addlinespace", "footnotemark") {
+			next = r.options(next)
+		}
+		r.skip("", min(r.end, r.arguments(next, plain, false)), false)
 	default:
 		r.at = next // stays in the text as it is written
 	}
@@ -389,10 +410,15 @@ func (r *latex) begin(at int) {
 		r.skip("unclosed", at, false)
 		return
 	}
-	env := r.environment(at)
+	env, exact := r.environment(at), strings.TrimSpace(r.s[from:to])
+	columns, grid := texGrids[exact]
+	close := `\end{` + r.s[from:to] + `}`
 	switch {
+	case grid && r.inside > 0: // the table that it stands in has no cells for it
+		r.skip(env, min(r.end, r.closing(r.s[from:to], next)+len(close)), false)
+		return
 	case slices.Contains(texMath, env), slices.Contains(texBare, env):
-		r.until(env, `\end{`+r.s[from:to]+`}`, next-r.at)
+		r.until(env, close, next-r.at)
 		return
 	case env == "abstract":
 		r.skip("", next, true)
@@ -407,14 +433,26 @@ func (r *latex) begin(at int) {
 	default:
 		r.skip("", next, true)
 	}
-	if slices.Contains(texGrids, env) {
-		end := r.end
-		if n := strings.Index(r.s[r.at:r.end], `\end{`+r.s[from:to]+`}`); n >= 0 {
-			end = r.at + n
-		}
-		r.grid(end)
+	if grid {
+		r.at = r.arguments(r.at, columns, false)
+		r.grid(r.closing(r.s[from:to], r.at))
 	}
 	r.skip("", min(r.end, max(r.at, r.options(r.at))), false)
+}
+
+// closing finds the end of an environment that was begun before a place.
+func (r *latex) closing(env string, from int) int {
+	open, close := `\begin{`+env+`}`, `\end{`+env+`}`
+	for depth := 1; ; {
+		n := strings.Index(r.s[from:r.end], close)
+		if n < 0 {
+			return r.end
+		}
+		if depth += strings.Count(r.s[from:from+n], open) - 1; depth == 0 {
+			return from + n
+		}
+		from += n + len(close)
+	}
 }
 
 // options passes over what stands right behind \begin{...}.
@@ -432,17 +470,11 @@ func (r *latex) grid(end int) {
 		n = r.draft.table("")
 	}
 	at := r.at
-	for r.group(at) > 0 && r.group(at) < end { // the columns, with their options
-		at = r.group(at) + 1
-	}
 	row, col, from := 0, 0, at
 	used := false
 	cell := func(to int) {
-		b := r.plain(CellText, from, to)
+		b := r.part(CellText, from, to)
 		b.table, b.row, b.col = n, row, col
-		if text := b.text(); strings.TrimSpace(text) != "" {
-			b.pieces = r.unruled(b.pieces)
-		}
 		if b.trim(); len(b.pieces) > 0 {
 			r.push(b)
 			used = true
@@ -468,43 +500,15 @@ func (r *latex) grid(end int) {
 			}
 			used = false
 		case c == '\\':
-			_, at = r.command(at)
-			at = min(at, end)
+			name, next := r.command(at)
+			if from, to, after, ok := r.argument(next); ok && name == "begin" {
+				next = r.closing(r.s[from:to], after)
+			}
+			at = min(next, end)
 		default:
 			at++
 		}
 	}
 	cell(end)
 	r.at, r.from = end, end
-}
-
-// unruled takes the lines between rows away from the front of a cell.
-func (r *latex) unruled(list []piece) []piece {
-	for len(list) > 0 {
-		p := list[0]
-		text := strings.TrimLeft(p.text, " \t\r\n")
-		at := p.base + len(p.text) - len(text)
-		if text == "" {
-			list = list[1:]
-			continue
-		}
-		if text[0] != '\\' {
-			break
-		}
-		name, next := r.command(at)
-		if !slices.Contains([]string{"hline", "toprule", "midrule", "bottomrule", "cline", "cmidrule", "addlinespace"}, name) {
-			break
-		}
-		if next < len(r.s) && r.s[next] == '(' {
-			if n := strings.IndexByte(r.s[next:], ')'); n >= 0 {
-				next += n + 1
-			}
-		}
-		if end := r.group(next); end > 0 {
-			next = end + 1
-		}
-		cut := min(len(p.text), next-p.base)
-		list[0] = piece{text: p.text[cut:], base: p.base + cut}
-	}
-	return list
 }

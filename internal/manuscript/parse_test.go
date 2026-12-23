@@ -110,7 +110,7 @@ func TestMarkdownBlocks(t *testing.T) {
 	p := read(t, Markdown, "\ufeff---\ntitle: x\n---\n# 引言 #\r\n\r\n第一句。\r\n第二句[^a]续完。\r\n\r\n方法\n----\n- 甲项\n  续行\n- 乙项\n1. 丙项\n> 引文一\n> 引文二\n\n表 1 估计\n\n| 组 | 值 |\n|---|---:|\n| 快 | 0.21 |\n| 慢 \\| 迟 | |\n\n![图 1 走势](a.png)\n\n```go\nx. y\n```\n<!-- 隐藏 -->可见。\n\n[^a]: 脚注。\n    续注。\n\n---\n")
 	equal(t, p.said(), []string{"第一句。", "第二句续完。", "引文一\n引文二", "可见。"})
 	equal(t, p.said(Item), []string{"甲项\n  续行", "乙项", "丙项"})
-	equal(t, p.said(CellText), []string{"组", "值", "快", "0.21", "慢 \\| 迟"})
+	equal(t, p.said(CellText), []string{"组", "值", "快", "0.21", "慢 | 迟"})
 	equal(t, p.said(Note), []string{"脚注。", "续注。"})
 	equal(t, p.said(Caption), []string{"表 1 估计", "图 1 走势"})
 	if len(p.Sections) != 2 || p.Sections[0].Kind != "theory" || p.Sections[1].Kind != "method" || p.Sections[1].Title != "方法" {
@@ -185,7 +185,79 @@ ignored`)
 		what = append(what, g.What)
 	}
 	// Nothing was expanded, and the file that \input names was not looked for.
-	equal(t, what, []string{"documentclass", "newcommand", "input", "equation", "verbatim", "math"})
+	equal(t, what, []string{"documentclass", "newcommand", "input", "item_label", "equation", "verbatim", "math"})
+}
+
+// unread lists what was left out, with its words in the file.
+func (p parsed) unread(t testing.TB) []string {
+	t.Helper()
+	out := []string{}
+	for _, g := range p.Unparsed {
+		if text := string(p.base[g.Base[0]:g.Base[1]]); text != g.Text {
+			t.Fatal(text, g)
+		}
+		out = append(out, g.What+" "+g.Text)
+	}
+	return out
+}
+
+// Only the arguments of a command go with it. A group behind them is text.
+func TestLatexGroupsAreText(t *testing.T) {
+	cells := func(text string) string {
+		p, out := read(t, Latex, text), []string{}
+		for _, c := range p.Tables[0].Cells {
+			out = append(out, fmt.Sprint(c.Row, c.Col, " ", p.paragraph(c.Paragraph).Text))
+		}
+		return strings.Join(out, "; ")
+	}
+	want := "0 0 {Fast}; 0 1 0.21; 1 0 {Slow}; 1 1 0.20"
+	for _, begin := range []string{`\begin{tabular}{ll}`, `\begin{tabular}[t]{l@{ }l}`, `\begin{tabular*}{5cm}{ll}`, `\begin{tabularx}{\textwidth}{lX}`, `\begin{tabulary}{5cm} {LL}`, `\begin{tabular}{ll}\hline`, `\begin{tabular}{ll}\toprule\addlinespace[2pt]`} {
+		env := strings.TrimSuffix(strings.Split(begin, "}")[0], "}")[len(`\begin{`):]
+		equal(t, cells(begin+`{Fast} & 0.21 \\ \cmidrule(lr){1-2} {Slow} & 0.20 \\ \bottomrule\end{`+env+`}`), want)
+	}
+	p := read(t, Latex, `\centering {Kept one.} \small{Kept two.}
+
+\noindent[1] Kept three. \hspace{2em}{Kept four.}
+
+\begin{itemize}\item {Bold} one.\item[Speed] two.\item{Three}.\end{itemize}
+\begin{table}\caption{Data for {both} groups\label{tab:d}}\end{table}`)
+	equal(t, p.said(), []string{"{Kept one.} {Kept two.}", "[1] Kept three.", "{Kept four.}"})
+	equal(t, p.said(Item), []string{"{Bold} one.", "two.", "{Three}."})
+	equal(t, p.unread(t), []string{`item_label \item[Speed]`})
+	equal(t, []string{p.said(Caption)[0], p.Tables[0].Label}, []string{"Data for {both} groups", "tab:d"})
+}
+
+// What comes from another file is listed wherever it stands, and is no text.
+func TestLatexInputInEveryPart(t *testing.T) {
+	p := read(t, Latex, `\title{A {title}}
+\section{Results \input{a}}
+Body \input{b}{kept}. Then \input c more.\footnote{See \input{d}. Up 5\% % 0.99
+ here.}
+\begin{table}\caption{Data \input{e}}
+\begin{tabular}{ll}
+A\footnote{In a cell.} & \input{f} \\
+\begin{tabular}{c}1 & 2\\3\end{tabular} & 0.21 \\
+4 & \foo{5}
+\end{tabular}\end{table}
+\thanks{Somebody.} \def\x#1{y}End.`)
+	equal(t, p.said(), []string{"Body {kept}.", "Then  more.", "End."})
+	equal(t, p.Sections[len(p.Sections)-1].Title, "Results")
+	equal(t, p.said(Note), []string{"See .", `Up 5\% here.`, "In a cell."})
+	equal(t, p.said(Caption), []string{"Data"})
+	equal(t, p.said(CellText), []string{"A", "0.21", "4", `\foo{5}`})
+	last := p.Tables[0].Cells[3]
+	equal(t, []int{last.Row, last.Col}, []int{2, 1})
+	equal(t, p.unread(t), []string{`title \title{A {title}}`, `input \input{a}`, `input \input{b}`, `input \input c`, `input \input{d}`, `input \input{e}`, `input \input{f}`,
+		`tabular \begin{tabular}{c}1 & 2\\3\end{tabular}`, `thanks \thanks{Somebody.}`, `def \def\x#1{y}`})
+	// Each note belongs to the sentence that its mark stands in.
+	of := []string{}
+	for _, f := range p.Footnotes {
+		of = append(of, p.sentence(f.Sentence))
+	}
+	equal(t, of, []string{"Then  more.", "A"})
+	// Parts inside parts are read to some depth, and the rest is listed.
+	deep := read(t, Latex, "Text."+strings.Repeat(`\footnote{a `, 100)+strings.Repeat("}", 100))
+	equal(t, []any{len(deep.Footnotes), deep.Unparsed[0].What}, []any{deepest, "too_deep"})
 }
 
 func TestDocxBlocks(t *testing.T) {
@@ -215,6 +287,77 @@ func TestDocxBlocks(t *testing.T) {
 	again := read(t, Markdown, string(p.base))
 	equal(t, again.said(Text, Caption), p.said(Text, Caption))
 	equal(t, again.said(CellText), p.said(CellText))
+}
+
+func rowXML(properties string, cells ...string) string {
+	s := "<w:tr>" + properties
+	for _, c := range cells {
+		s += "<w:tc>" + paragraphXML(c) + "</w:tc>"
+	}
+	return s + "</w:tr>"
+}
+
+func tableXML(rows ...string) string { return "<w:tbl>" + strings.Join(rows, "") + "</w:tbl>" }
+
+// again reads a DOCX, and then what the converter wrote for it. Both have the
+// same tables with the same words in the same places.
+func again(t testing.TB, document, notes string) (parsed, [][]string) {
+	t.Helper()
+	p, err := parse(Docx, docx(t, document, notes))
+	must(t, err)
+	if !p.reads(p.base) {
+		t.Fatal("ranges")
+	}
+	grid := func(p parsed) [][]string {
+		out := [][]string{}
+		for _, x := range p.Tables {
+			cells := []string{}
+			for _, c := range x.Cells {
+				cells = append(cells, fmt.Sprint(c.Row, ",", c.Col, " ", p.paragraph(c.Paragraph).Text))
+			}
+			out = append(out, cells)
+		}
+		return out
+	}
+	second := read(t, Markdown, string(p.base))
+	equal(t, grid(second), grid(p))
+	equal(t, second.said(), p.said())
+	return p, grid(p)
+}
+
+func TestDocxTablesOfTwoParts(t *testing.T) {
+	first, second := tableXML(rowXML("", "a", "b"), rowXML("", "1", "2")), tableXML(rowXML("", "c", "d"), rowXML("", "3", "4"))
+	_, got := again(t, paragraphXML("正文。")+first, `<w:footnote w:id="2">`+paragraphXML("注")+second+`</w:footnote>`)
+	equal(t, got, [][]string{{"0,0 a", "0,1 b", "1,0 1", "1,1 2"}, {"0,0 c", "0,1 d", "1,0 3", "1,1 4"}})
+	// A table inside a cell is one of its own too, after the one around it.
+	inner := "<w:tr><w:tc>" + paragraphXML("x") + second + paragraphXML("y") + "</w:tc><w:tc>" + paragraphXML("z") + "</w:tc></w:tr>"
+	_, got = again(t, paragraphXML("正文。")+tableXML(rowXML("", "a", "b"), inner, rowXML("", "1", "2"))+paragraphXML("后文。"), "")
+	equal(t, got, [][]string{{"0,0 a", "0,1 b", "1,0 x y", "1,1 z", "2,0 1", "2,1 2"}, {"0,0 c", "0,1 d", "1,0 3", "1,1 4"}})
+}
+
+func TestDocxRowsAndColumns(t *testing.T) {
+	gone := "<w:trPr><w:del/></w:trPr>"
+	p, got := again(t, paragraphXML("正文。")+tableXML(rowXML("", "a", "b", ""), rowXML(gone, "gone", "2", "3"), rowXML("<w:trPr><w:ins/></w:trPr>", "", "4", ""), rowXML("", "5", "", "6|7")), "")
+	equal(t, got, [][]string{{"0,0 a", "0,1 b", "1,1 4", "2,0 5", "2,2 6|7"}})
+	equal(t, p.Unparsed, []Gap{{What: "accepted_changes", Text: "deleted 1"}, {What: "accepted_changes", Text: "inserted 1"}})
+	equal(t, string(p.base), "正文。\n\n| a | b |  |\n| --- | --- | --- |\n|  | 4 |  |\n| 5 |  | 6\\|7 |\n")
+	// The first row can be the one that was deleted, and a header can be narrow.
+	p, got = again(t, paragraphXML("正文。")+tableXML(rowXML(gone, "gone"), rowXML("", "a</w:t><w:br/><w:t>b"), rowXML("", "1", "2")), "")
+	equal(t, got, [][]string{{"0,0 a b", "1,0 1", "1,1 2"}})
+	equal(t, string(p.base), "正文。\n\n| a b | |\n| --- | --- |\n| 1 | 2 |\n")
+	wide := make([]string, 120)
+	for i := range wide {
+		wide[i] = fmt.Sprint("c", i)
+	}
+	p, got = again(t, paragraphXML("正文。")+tableXML(rowXML("", wide...), rowXML("", wide...)), "")
+	equal(t, []any{len(got[0]), got[0][239], strings.Count(string(p.base), "---")}, []any{240, "1,119 c119", 120})
+	span := `<w:tc><w:tcPr><w:gridSpan w:val="110"/></w:tcPr>` + paragraphXML("wide") + `</w:tc><w:tc>` + paragraphXML("last") + `</w:tc>`
+	_, got = again(t, paragraphXML("正文。")+tableXML("<w:tr>"+span+"</w:tr>", `<w:tr><w:trPr><w:gridBefore w:val="109"/></w:trPr><w:tc>`+paragraphXML("x")+`</w:tc><w:tc>`+paragraphXML("y")+`</w:tc></w:tr>`), "")
+	equal(t, got, [][]string{{"0,0 wide", "0,110 last", "1,109 x", "1,110 y"}})
+	// Without any limit a few cells could ask for any amount of columns.
+	cell := `<w:tc><w:tcPr><w:gridSpan w:val="999"/></w:tcPr></w:tc>`
+	_, err := parse(Docx, docx(t, paragraphXML("正文。")+tableXML("<w:tr>"+strings.Repeat(cell, 1100)+"</w:tr>"), ""))
+	refused(t, err, "too_large")
 }
 
 func TestPositionsCountCodePoints(t *testing.T) {
