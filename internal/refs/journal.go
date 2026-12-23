@@ -3,6 +3,7 @@ package refs
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -154,16 +155,24 @@ func (j *Journal) save(it *intent) error {
 	return replace(j.Root, it.name(), b)
 }
 
-func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
+// distinct refuses a study whose name differs only in letter case from that of
+// another one, since the two would share a folder.
+func (j *Journal) distinct(s Study) error {
 	for _, top := range levels {
 		names, err := list(j.Root, string(top))
 		if err != nil {
-			return nil, err
+			return err
 		}
-		// Two studies whose names differ in letter case would share a folder.
 		if slices.ContainsFunc(names, func(n string) bool { return n != s.Dir() && strings.EqualFold(n, s.Dir()) }) {
-			return nil, ErrInvalid
+			return ErrInvalid
 		}
+	}
+	return nil
+}
+
+func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
+	if err := j.distinct(s); err != nil {
+		return nil, err
 	}
 	dir := path.Join(string(l), s.Dir())
 	if err := mkdir(j.Root, dir); err != nil {
@@ -235,6 +244,65 @@ func (j *Journal) Unpublished(s Study) (map[string]bool, error) {
 		for _, f := range it.files() {
 			out[f.Path] = true
 		}
+	}
+	return out, err
+}
+
+// ErrBusy says that a change of the study is under way or was cut short.
+var ErrBusy = errors.New("有一次写入还没有完成")
+
+// Observe runs fn on what a study has published, for a reader that must not
+// change anything: it takes no lock, creates no file and finishes nothing. It
+// returns ErrBusy if a change is open, or if one was made while fn ran. What fn
+// has seen is then of no use, and the caller may try again.
+func (j *Journal) Observe(s Study, fn func(*View) error) error {
+	if !s.valid() {
+		return ErrInvalid
+	}
+	if err := j.distinct(s); err != nil {
+		return err
+	}
+	before, err := j.states(s)
+	if err != nil {
+		return err
+	}
+	open, err := j.open(s)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(open, func(it *intent) bool { return it.State == prepared || it.State == committed }) {
+		return ErrBusy
+	}
+	err = fn(&View{Study: s, journal: j, locks: levels})
+	// What looked damaged may have been half of a change, so this comes first.
+	if after, e := j.states(s); e != nil {
+		return e
+	} else if !maps.Equal(before, after) {
+		return ErrBusy
+	}
+	return err
+}
+
+// states says how far each intent of a study has come. An intent is never
+// removed and never changes any more once it is published, so equal states mean
+// that nothing was published in between.
+func (j *Journal) states(s Study) (map[string]string, error) {
+	dir := path.Join("intents", s.Dir())
+	names, err := list(j.Root, dir)
+	out := map[string]string{}
+	for _, name := range names {
+		if name == "open" {
+			continue
+		}
+		var it struct {
+			State string `json:"state"`
+		}
+		// A finished intent that is damaged leaves what it published as it is. One
+		// that is not finished has a mark, and open refuses it.
+		if b, err := read(j.Root, path.Join(dir, name)); err == nil {
+			_ = json.Unmarshal(b, &it)
+		}
+		out[name] = it.State
 	}
 	return out, err
 }
