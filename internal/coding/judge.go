@@ -114,51 +114,68 @@ func (s *Store) Judge(study refs.Study, by refs.Actor, q JudgeRequest) ([]Event,
 // Judge stores decisions of the researcher as part of the write of the caller,
 // whose request it belongs to.
 func (r *Reader) Judge(tx *refs.Tx, q JudgeRequest) error {
+	return r.JudgeUnder(tx, q.Dataset, q.Set, Under{q.Definition, q.Actions})
+}
+
+// Under has the actions that belong to one version of a definition.
+type Under struct {
+	Definition refs.Ref
+	Actions    []Action
+}
+
+// JudgeUnder stores decisions about one dataset under several definitions. They
+// are one event of its log, so whoever reads the log has all of them or none.
+func (r *Reader) JudgeUnder(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, list ...Under) error {
 	if !tx.By().IsResearcher() {
 		return refs.ErrIdentity
 	}
-	p, err := r.place(q.Dataset, q.Set)
+	p, err := r.place(dataset, set)
 	if err != nil {
 		return err
 	}
-	d, err := r.Definition(q.Definition)
-	if err != nil {
-		return err
-	}
-	prev, order := map[string]int{}, []string{}
-	for _, a := range q.Actions {
-		if _, err := p.item(a.Item); err != nil {
-			return err
-		}
-		prev[a.Item], order = a.Prev, append(order, a.Item)
-	}
-	if len(order) == 0 || twice(order) {
-		return invalid("actions")
-	}
-	if err = p.current(q.Definition, prev, order); err != nil {
-		return err
-	}
-	codes := p.log.codes(q.Set)
+	codes := p.log.codes(set)
 	seen, err := r.seen()
 	if err != nil {
 		return err
 	}
-	acts := []Act{}
-	for _, a := range q.Actions {
-		x := p.frame.at[a.Item]
-		old := p.log.now(a.Item, q.Definition)
-		b, err := a.decide(&d, x, old, codes)
+	acts, definitions := []Act{}, []refs.Ref{}
+	for _, u := range list {
+		d, err := r.Definition(u.Definition)
 		if err != nil {
 			return err
 		}
-		if j, ok := b.(Judgment); ok {
-			j.Definition, j.Seen = q.Definition, append([]refs.Ref{}, seen[x.Record]...)
-			acts = append(acts, Act{a.Item, a.Type, a.Prev, body(j)})
-		} else {
-			acts = append(acts, Act{a.Item, a.Type, a.Prev, body(Change{q.Definition, a.Reason, nil})})
+		definitions = append(definitions, u.Definition)
+		prev, order := map[string]int{}, []string{}
+		for _, a := range u.Actions {
+			if _, err := p.item(a.Item); err != nil {
+				return err
+			}
+			prev[a.Item], order = a.Prev, append(order, a.Item)
+		}
+		if len(order) == 0 || twice(order) {
+			return invalid("actions")
+		}
+		if err = p.current(u.Definition, prev, order); err != nil {
+			return err
+		}
+		for _, a := range u.Actions {
+			x := p.frame.at[a.Item]
+			b, err := a.decide(&d, x, p.log.now(a.Item, u.Definition), codes)
+			if err != nil {
+				return err
+			}
+			if j, ok := b.(Judgment); ok {
+				j.Definition, j.Seen = u.Definition, append([]refs.Ref{}, seen[x.Record]...)
+				acts = append(acts, Act{a.Item, a.Type, a.Prev, body(j)})
+			} else {
+				acts = append(acts, Act{a.Item, a.Type, a.Prev, body(Change{u.Definition, a.Reason, nil})})
+			}
 		}
 	}
-	return r.append(tx, q.Dataset, q.Set, acts...)
+	if len(acts) == 0 || twice(definitions) {
+		return invalid("actions")
+	}
+	return r.append(tx, dataset, set, acts...)
 }
 
 // decide checks an action against the state that it changes.

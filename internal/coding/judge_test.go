@@ -574,3 +574,50 @@ func TestWriteForOthers(t *testing.T) {
 		return err
 	})
 }
+
+// Judgments under several definitions are one line of the log. If one of them
+// cannot be written, none is.
+func TestJudgeUnder(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, one, two := l.data(twelve), l.define(tone()), l.define(tone())
+	l.judge(dataset, nil, one, "a", "good")
+	write := func(by refs.Actor, list ...Under) error {
+		_, err := l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "test", By: by, Locks: locks}, func(tx *refs.Tx) error {
+			return l.At(&tx.View, "x").JudgeUnder(tx, dataset, nil, list...)
+		})
+		return err
+	}
+	under := func(definition refs.Ref, names ...string) Under {
+		x := Under{Definition: definition}
+		for _, n := range names {
+			x.Actions = append(x.Actions, l.action(dataset, definition, n, "bad"))
+		}
+		return x
+	}
+	was, err := os.ReadFile(l.file(dataset))
+	must(t, err)
+	late := under(two, "a")
+	late.Actions[0].Prev = 1
+	is(t, write(bot, under(one, "a")), refs.ErrIdentity)
+	names(t, write(me), "actions")
+	names(t, write(me, under(one, "a"), under(two)), "actions")
+	names(t, write(me, under(one, "a"), under(one, "b")), "actions")
+	names(t, write(me, under(one, "a"), under(two, "b", "b")), "actions")
+	var stale *Stale
+	if err = write(me, under(one, "a"), late); !errors.As(err, &stale) || len(stale.Latest) != 1 || stale.Latest[0].Definition != two {
+		t.Fatal(err)
+	}
+	now, err := os.ReadFile(l.file(dataset))
+	must(t, err)
+	equal(t, string(now), string(was))
+
+	must(t, write(me, under(one, "a", "b"), under(two, "a")))
+	now, err = os.ReadFile(l.file(dataset))
+	must(t, err)
+	rest, ok := strings.CutPrefix(string(now), string(was))
+	equal(t, []any{ok, strings.Count(rest, "\n")}, []any{true, 1})
+	a, b, other := l.state(dataset, one, "a"), l.state(dataset, one, "b"), l.state(dataset, two, "a")
+	equal(t, []any{a.Seq, b.Seq, other.Seq, a.Labels.IDs(), other.Labels.IDs()}, []any{2, 2, 2, []string{"bad"}, []string{"bad"}})
+	equal(t, []string{a.Event, b.Event, other.Event}, []string{dataset.ID + "#2.0", dataset.ID + "#2.1", dataset.ID + "#2.2"})
+}
