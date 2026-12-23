@@ -17,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 )
 
@@ -27,11 +28,15 @@ type Source struct {
 	Conversation string `json:"conversation_id"`
 	Event        string `json:"event_id"`
 }
+
+// Target is what a message points at. No message says whether the study is
+// synthetic. The study that was asked for does, and the run has to agree.
 type Target struct {
-	Study   string `json:"study"`
-	Branch  string `json:"branch"`
-	Node    string `json:"node"`
-	Version string `json:"version"`
+	Study     string         `json:"study"`
+	Branch    string         `json:"branch"`
+	Node      string         `json:"node"`
+	Version   string         `json:"version"`
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
 }
 type Draft struct {
 	Schema     string    `json:"schema"`
@@ -51,7 +56,8 @@ type Draft struct {
 	WithheldID string `json:"withheld_id,omitempty"`
 }
 
-// Query records that the researcher asked for the open decisions of a study.
+// Query records that the researcher asked for the open decisions of a study. The
+// question names the id alone, so it may mean either of two studies.
 // Ariadne shows them locally and never answers in the conversation.
 type Query struct {
 	Schema     string    `json:"schema"`
@@ -60,6 +66,10 @@ type Query struct {
 	Study      string    `json:"study"`
 	ReceivedAt time.Time `json:"received_at"`
 }
+
+// ErrOtherStudy is what Known returns for a run of the study that has the same
+// id and is not the one that was asked for.
+var ErrOtherStudy = errors.New("想法指向同編號的另一個研究")
 
 // Counts covers every event that the cursor has passed.
 type Counts struct {
@@ -104,10 +114,14 @@ var command = regexp.MustCompile(`^#ariadne(?:\s|$)`)
 var idea = regexp.MustCompile(`^#ariadne idea ` + name + `/` + name + `/([A-Za-z0-9][A-Za-z0-9._:-]{0,199})@([A-Za-z0-9][A-Za-z0-9._-]{0,199})\s+(\S(?s:.*))$`)
 var pending = regexp.MustCompile(`^#ariadne pending ` + name + `\s*$`)
 
+func (c *Connector) study() (refs.Study, error) {
+	return c.Object.Owner("想法的通道 " + c.Access.Channel)
+}
+
 // permitted runs under dispatch.lock, before each page and before its result
 // is stored. Reading needs the same grant as a delegation.
 func (c *Connector) permitted() error {
-	study, e := c.Object.Owner("想法的通道 " + c.Access.Channel)
+	study, e := c.study()
 	if e != nil {
 		return e
 	}
@@ -144,8 +158,12 @@ func (c *Connector) load(file string, x any) error {
 
 // Pull reads the conversation from the stored cursor to its current end.
 func (c *Connector) Pull(ctx context.Context) (Counts, error) {
+	study, e := c.study()
+	if e != nil {
+		return Counts{}, e
+	}
 	base := Source{Origin: c.Client.Origin(), Entry: c.Client.Entry(), Conversation: c.Conversation}
-	file := "ideas/cursors/" + digest([]string{base.Origin, base.Entry, base.Conversation, c.Object.Study}) + ".json"
+	file := "ideas/cursors/" + digest([]string{base.Origin, base.Entry, base.Conversation, study.Dir()}) + ".json"
 	at := cursor{Schema: "ariadne.idea-cursor/v1"}
 	if c.Known == nil || c.Catalog == nil {
 		return at.Counts, jobs.ErrConflict
@@ -253,7 +271,7 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 	var draft Draft
 	var asked string
 	if m := idea.FindStringSubmatch(ev.Text); m != nil {
-		draft = Draft{Target: Target{m[1], m[2], m[3], m[4]}, Text: m[5], Withheld: hidden}
+		draft = Draft{Target: Target{m[1], m[2], m[3], m[4], c.Object.Synthetic}, Text: m[5], Withheld: hidden}
 		if hidden {
 			draft.Text, draft.WithheldID = "", digest([]string{source.id(), m[5]})
 		}
@@ -269,7 +287,9 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 	}
 	if first.ID != "" || old.ID != "" {
 		n.Repeated++
-		if first.ID == "" || first.SourceChanged || first.Target == draft.Target && first.Text == draft.Text && first.Withheld == draft.Withheld && first.WithheldID == draft.WithheldID {
+		was := first.Target
+		was.Synthetic = draft.Target.Synthetic // the message does not say it
+		if first.ID == "" || first.SourceChanged || was == draft.Target && first.Text == draft.Text && first.Withheld == draft.Withheld && first.WithheldID == draft.WithheldID {
 			return nil
 		}
 		first.SourceChanged = true
@@ -291,6 +311,10 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 		return c.Store.CreateLocked(query, Query{"ariadne.idea-query/v1", "query-" + source.id(), source, asked, now})
 	}
 	known, e := c.Known(draft.Target)
+	if errors.Is(e, ErrOtherStudy) {
+		n.OtherStudy++
+		return nil
+	}
 	if e != nil {
 		return e
 	}

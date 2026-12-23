@@ -307,6 +307,17 @@ func TestDeskDecisions(t *testing.T) {
 	unsaid := publish("p5", "我確認這份策略", 1)
 	unsaid["body"].(obj)["policy"] = policy.Policy{Study: "t01", Channels: p.Channels}
 	api.refused(t, 400, "bad_request", "policy/t01", unsaid)
+	loose := p
+	loose.Grants = slices.Clone(p.Grants)
+	loose.Grants[0].Object.Synthetic = jobs.Unsaid
+	unsaid["request_id"], unsaid["body"].(obj)["policy"] = "p6", loose
+	var named struct {
+		Error struct{ Code, Message string }
+	}
+	api.ask(t, 409, "policy/t01", unsaid, &named)
+	if named.Error.Code != "unverified" || !strings.Contains(named.Error.Message, "授予 "+p.Grants[0].ID) {
+		t.Fatal(named)
+	}
 	// The real study of the same id has a policy and limits of its own.
 	var none policy.Policy
 	api.ask(t, 200, "policy/t01?synthetic=false", nil, &none)

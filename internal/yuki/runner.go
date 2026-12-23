@@ -177,7 +177,7 @@ func (r *Runner) record(id string) (rec egress.Record, e error) {
 	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.ID != id {
 		return rec, egress.ErrRestricted
 	}
-	return rec, nil
+	return r.Catalog.Settle(r.Store.Root, rec), nil
 }
 
 // Prepare checks and stores what a request would send. It sends nothing.

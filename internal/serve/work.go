@@ -88,6 +88,10 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
+	var unsaid *jobs.UnsaidError
+	if errors.As(e, &unsaid) {
+		return unsaid.Error() // which record it is matters more than what it blocks
+	}
 	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()

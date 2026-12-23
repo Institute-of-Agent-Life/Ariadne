@@ -1435,6 +1435,12 @@ func TestEarlierDelegation(t *testing.T) {
 		}
 		must(t, os.WriteFile(log, bytes.Replace(contents(t, log), whole, earlier, 1), 0600))
 		must(t, os.WriteFile(file, earlier, 0600))
+		errand := l.work + "/" + errandFile(made.Task)
+		terms := contents(t, errand)
+		if n := bytes.Count(terms, []byte(`,"synthetic":true`)); n != 1 {
+			t.Fatal(n, string(terms))
+		}
+		must(t, os.WriteFile(errand, bytes.Replace(terms, []byte(`,"synthetic":true`), nil, 1), 0600))
 		l.open()
 		if !confirmed {
 			// What was shown then is the digest of a task without the kind.

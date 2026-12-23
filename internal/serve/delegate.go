@@ -239,7 +239,7 @@ func (d *desk) errand(task string) (errand, jobs.Task, error) {
 			return x, t, jobs.ErrUnverified
 		}
 	}
-	if x.Schema != "ariadne.delegation/v1" || x.Task != task || t.ID != task || task != errands+agent.Letters(x.RequestID) || x.Access.Study != t.Study || x.Access.Synthetic != jobs.Unsaid && x.Access.Synthetic != t.Synthetic || x.Access.Channel != t.Channel || x.Channel != t.Channel {
+	if x.Schema != "ariadne.delegation/v1" || x.Task != task || t.ID != task || task != errands+agent.Letters(x.RequestID) || x.Access.Study != t.Study || x.Access.Channel != t.Channel || x.Channel != t.Channel {
 		return x, t, jobs.ErrUnverified
 	}
 	return x, t, nil
@@ -1162,7 +1162,7 @@ func (c *visit) pullIdeas(_ string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	n, e := (&ideas.Connector{Store: c.s, Client: client, Catalog: catalog, Conversation: t.Conversation, Access: a, Object: o, GrantIDs: p.Given(fp, t.action()), Known: c.known}).Pull(c.engine.remote)
+	n, e := (&ideas.Connector{Store: c.s, Client: client, Catalog: catalog, Conversation: t.Conversation, Access: a, Object: o, GrantIDs: p.Given(fp, t.action()), Known: func(x ideas.Target) (bool, error) { return c.known(study, x) }}).Pull(c.engine.remote)
 	if e != nil {
 		return nil, e
 	}
@@ -1215,9 +1215,15 @@ func (d *desk) picked(id string, run *lineage.Run) (string, error) {
 }
 
 // known finds the node that a message points at. Its version is a run.
-func (c *visit) known(x ideas.Target) (bool, error) {
+func (c *visit) known(study refs.Study, x ideas.Target) (bool, error) {
 	run := c.runOf(x.Version, x.Study)
-	if run == nil || run.Declaration.Branch.ID != x.Branch {
+	if run == nil {
+		return false, nil
+	}
+	if studyOf(run) != study {
+		return false, ideas.ErrOtherStudy
+	}
+	if run.Declaration.Branch.ID != x.Branch {
 		return false, nil
 	}
 	d := run.Declaration

@@ -166,6 +166,41 @@ func TestRestart(t *testing.T) {
 	}
 }
 
+// What was sent before its record named the kind of study is followed to its end.
+func TestEarlierRecord(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "summary")
+	if childCommand(l, "accepted").Run() == nil {
+		t.Fatal("the child survived")
+	}
+	id := egressID(jobs.ID(l.request.ID))
+	for _, name := range []string{"egress/" + id + ".json", "egress/requests/" + id + ".json"} {
+		raw, e := l.Store.Root.ReadFile(name)
+		must(t, e)
+		old := bytes.Replace(raw, []byte(`"synthetic":true,`), nil, 1)
+		if bytes.Equal(old, raw) {
+			t.Fatal(name, string(raw))
+		}
+		must(t, l.Store.Root.WriteFile(name, old, 0600))
+	}
+	next := l.reopen(l.channel)
+	_, e := next.Follow(t.Context(), jobs.ID(l.request.ID))
+	must(t, e)
+	if j := l.job(); j.Exec != "exited" || svc.Count("POST", "/") != 1 {
+		t.Fatal(j.Exec, svc.Count("POST", "/"))
+	}
+	// The latest policy is asked with the terms of the record.
+	svc.Handle = func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
+		page := strings.HasSuffix(r.URL.Path, "/events")
+		if page {
+			yukitest.Reply(w, 200, map[string]any{"events": []any{}})
+		}
+		return page
+	}
+	_, e = next.Hints(t.Context(), jobs.ID(l.request.ID))
+	must(t, e)
+}
+
 // A second reader may not close a job whose submission is still on its way.
 func TestFollowDuringSubmission(t *testing.T) {
 	t.Parallel()
