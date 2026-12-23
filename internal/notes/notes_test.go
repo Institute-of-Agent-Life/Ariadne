@@ -1,8 +1,10 @@
 package notes
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -286,5 +288,60 @@ func TestOldDirectory(t *testing.T) {
 	}
 	if _, e := os.Lstat(filepath.Join(dir, "notes/t01@synthetic")); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal("left something behind", e)
+	}
+}
+
+// Check looks at one version only, and leaves everything as it is.
+func TestCheck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w, next := req("one"), req("two")
+	next.BaseVersion = 1
+	for _, w := range []Write{w, next} {
+		if _, err := Save(dir, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	at := filepath.Join(dir, "notes/t01@synthetic/base/x")
+	first, second := readFile(t, at+"/v1.json"), readFile(t, at+"/v2.json")
+	put := func(name string, raw []byte) {
+		t.Helper()
+		if err := os.WriteFile(at+"/"+name, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want error) {
+		t.Helper()
+		before := noteFiles(t, dir)
+		if err := Check(root, w.Key, 1); !errors.Is(err, want) {
+			t.Fatal(err, "not", want)
+		}
+		if after := noteFiles(t, dir); !maps.EqualFunc(before, after, bytes.Equal) {
+			t.Fatal("something was written")
+		}
+	}
+	check(nil)
+	put("v2.json", []byte("{}"))
+	put(".tmp-left", first)
+	check(nil)
+	put("v1.json", bytes.Replace(first, []byte("text-one"), []byte("text-two"), 1))
+	check(ErrDamaged)
+	put("v1.json", second)
+	check(ErrDamaged)
+	put("v1.json", []byte("{"))
+	check(ErrDamaged)
+	if err := os.Remove(at + "/v1.json"); err != nil {
+		t.Fatal(err)
+	}
+	check(os.ErrNotExist)
+	other := w.Key
+	other.Study.Synthetic = false
+	if err := Check(root, other, 1); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
 	}
 }

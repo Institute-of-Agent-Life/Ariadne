@@ -94,6 +94,23 @@ func ReadLocked(r *os.Root, k Key, version int) (*Version, error) {
 	return vs[version-1].result(), nil
 }
 
+// Check reads one version as it lies on disk, whatever came after it, and changes
+// nothing.
+func Check(r *os.Root, k Key, version int) error {
+	dir, e := fs.Dir(r, false, "notes", k.Study.Dir(), k.Branch, k.Node)
+	if e != nil {
+		return e
+	}
+	var v storedVersion
+	if e = fs.Read(r, fs.Name(dir, version), &v); e != nil {
+		return e
+	}
+	if v.Version != version || !v.valid(k) {
+		return ErrDamaged
+	}
+	return nil
+}
+
 func locked(workspace string, fn func(*os.Root) (*Version, error)) (*Version, error) {
 	r, e := fs.Root(workspace)
 	if e != nil {

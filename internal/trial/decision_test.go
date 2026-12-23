@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
@@ -333,8 +335,22 @@ func views(t *testing.T, b *bench) {
 		t04.Write(t, b.Workspace+"/"+log, whole)
 		last = ev.RequestID
 	}
+	// item changes fields of the first excerpt of a selection.
+	item := func(change map[string]any) func([]byte) []byte {
+		return func(raw []byte) []byte {
+			var v struct{ Items []map[string]any }
+			t04.Must(t, json.Unmarshal(raw, &v))
+			maps.Copy(v.Items[0], change)
+			return set(t, "items", v.Items)(raw)
+		}
+	}
+	rec, e := lineage.Open(b.Runs + "/" + b.run).Record("n0007")
+	t04.Must(t, e)
+	first := string([]rune(*rec.Text)[:2])
 	// A selection says itself where it was made and which text it holds.
 	for i, change := range []func([]byte) []byte{
+		set(t, "synthetic", nil), set(t, "schema", "ariadne.selection/v2"), set(t, "request_id", "another"),
+		item(map[string]any{"run": b.derived}), item(map[string]any{"unit": "another"}), item(map[string]any{"text": "別"}), item(map[string]any{"end": 2}), item(map[string]any{"start": 1}),
 		func(raw []byte) []byte { return bytes.ReplaceAll(raw, []byte(b.run), []byte(b.derived)) }, swap(`"study":"t04"`, `"study":"other"`), swap(`"branch":"base"`, `"branch":"aside"`),
 		set(t, "synthetic", false), set(t, "id", "another"), set(t, "items", []any{}), swap(`"record_sha256":"`, `"record_sha256":"0`), nil,
 	} {
@@ -353,6 +369,20 @@ func views(t *testing.T, b *bench) {
 		}
 		disturb(t, pair, change, check)
 	}
+	// What was opened is what the selection held then, and not another one that is
+	// as good under the same name.
+	seen := *bind(t, b.Store, "next", "seen", View, b.look(t, b.run, b.at("selection", picked.ID, "")))
+	t04.Must(t, b.VerifyEvidence("next", end, seen))
+	var early Ref
+	disturb(t, pair, item(map[string]any{"end": 2}), func() {
+		early = *bind(t, b.Store, "next", "early", View, b.look(t, b.run, b.at("selection", picked.ID, "")))
+	})
+	expect(t, b.VerifyEvidence("next", end, early), ReplayUnavailable, "files")
+	disturb(t, pair, item(map[string]any{"end": 2, "text": first}), func() {
+		expect(t, b.VerifyEvidence("next", end, seen), WrongDigest, "files")
+		t04.Must(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "since", View, b.look(t, b.run, b.at("selection", picked.ID, "")))))
+	})
+	t04.Must(t, b.VerifyEvidence("next", end, seen))
 	to := b.look(t, b.run)
 	to.Version = 2
 	expect(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "second", View, to)), WrongVersion, "target.version")

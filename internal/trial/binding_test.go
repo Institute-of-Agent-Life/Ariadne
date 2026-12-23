@@ -24,6 +24,10 @@ func TestBinding(t *testing.T) {
 	wrong.Kind = Run
 	expect(t, s.VerifyEvidence("s", x, wrong), WrongKind, "kind")
 	t04.Must(t, s.VerifyEvidence("s", x, *ref))
+	// What it rests on is found by the core, and not said by whoever binds it.
+	told, e := s.Evidence("told", "told", Evidence{Kind: SessionKind, Session: "s", Study: s.Study, Target: to, Files: []Target{*to}})
+	t04.Must(t, e)
+	t04.Must(t, s.VerifyEvidence("s", x, *told))
 	extra, e := s.Evidence("query", "query", Evidence{Kind: SessionKind, Session: "s", Study: s.Study, Target: to, Response: json.RawMessage(`{"confirmed":true}`)})
 	t04.Must(t, e)
 	expect(t, s.VerifyEvidence("s", x, *extra), ReplayUnavailable, "response")
