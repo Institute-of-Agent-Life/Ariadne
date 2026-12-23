@@ -261,7 +261,7 @@ func TestSuggestionCommands(t *testing.T) {
 func TestSearchCommand(t *testing.T) {
 	x := newTerminal(t)
 	x.check(os.Mkdir(filepath.Join(x.work, "library-scripts"), 0700))
-	x.check(os.WriteFile(filepath.Join(x.work, "library-scripts", "one.json"), []byte(`{"schema":"ariadne.library-script/v1","about":{"id":"one","disciplines":["psychology"],"lookup":true,"price":3},"answers":{"reply speed":{"hits":[{"title":"合成文章","doi":"10.1/a","access":"abstract"}],"usage":{"requests":1},"provider_request_id":"p-1"}},"lose":[]}`), 0600))
+	x.check(os.WriteFile(filepath.Join(x.work, "library-scripts", "one.json"), []byte(`{"schema":"ariadne.library-script/v1","about":{"id":"one","disciplines":["psychology"],"lookup":true,"price":3},"answers":{"reply speed":{"hits":[{"title":"合成文章","doi":"10.1/a","access":"abstract"}],"usage":{"requests":1},"provider_request_id":"p-1"},"lost":{"hits":[],"usage":{"requests":1},"provider_request_id":"p-2"}},"lose":["lost"]}`), 0600))
 	ask := func(id string) string {
 		return x.file(object{"request_id": id, "library": "one", "discipline": "psychology", "query": "reply speed", "filters": object{}})
 	}
@@ -275,7 +275,17 @@ func TestSearchCommand(t *testing.T) {
 	x.check(budget.Publish(d.Jobs(), budget.Config{Prices: map[string]int64{"local/search_library": 3}}, true, 0))
 	d.Close()
 	x.do("library search", "-in", ask("first"))
-	if got := x.do("library search"); len(got["searches"].([]any)) != 1 {
+
+	// The answer is lost. The same command again finds out what became of it.
+	x.file(object{"request_id": "second", "library": "one", "discipline": "psychology", "query": "lost", "filters": object{}})
+	for _, want := range []string{"unverified", "finished", "finished"} {
+		code, out, log := x.run("library search", "-in", x.in)
+		var got object
+		if e := json.Unmarshal([]byte(out), &got); code != 0 || e != nil || got["state"] != want {
+			t.Fatalf("want %s: exit %d %s %s", want, code, out, log)
+		}
+	}
+	if got := x.do("library search"); len(got["searches"].([]any)) != 2 {
 		t.Fatal(got)
 	}
 }

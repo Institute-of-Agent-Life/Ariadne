@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -227,6 +230,87 @@ func TestSearchNeedsRecordFields(t *testing.T) {
 	must(t, e)
 	must(t, os.Remove(filepath.Join(runs, id, "run.json")))
 	if e := b.clean(v86, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
+		t.Fatal(e)
+	}
+}
+
+// attentive is a database that looks at the context of each call.
+type attentive struct {
+	library.Searcher
+	meanwhile func() // while a search is under way
+	asked     []context.Context
+}
+
+func (a *attentive) Search(ctx context.Context, token string, q library.Query) (library.Results, error) {
+	a.asked = append(a.asked, ctx)
+	if ctx == nil {
+		return library.Results{}, errors.New("no context")
+	}
+	r, e := a.Searcher.Search(ctx, token, q)
+	a.meanwhile()
+	return r, errors.Join(e, ctx.Err())
+}
+
+func (a *attentive) Lookup(ctx context.Context, token string) (string, library.Results, error) {
+	a.asked = append(a.asked, ctx)
+	if ctx == nil || ctx.Err() != nil {
+		return "", library.Results{}, errors.New("no context to work in")
+	}
+	return a.Searcher.Lookup(ctx, token)
+}
+
+// A command that is interrupted stops its search too.
+func TestSearchOfACommandCanBeStopped(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	allow(t, b.d.Jobs(), v86)
+	ctx, cancel := context.WithCancel(t.Context())
+	a := &attentive{Searcher: b.adapters["one"], meanwhile: cancel}
+	b.adapters["one"] = a
+	ask := func(ctx context.Context, id string) (string, error) {
+		v, e := b.Do(ctx, "POST", "library/searches", nil, raw(t, object{"study": v86, "request_id": id, "library": "one", "discipline": "psychology", "query": "reply speed", "filters": object{}}))
+		if e != nil {
+			return "", e
+		}
+		return v.(library.Outcome).State, nil
+	}
+	if got, e := ask(ctx, "first"); e != nil || got != library.Unverified {
+		t.Fatal("the search did not notice that it was stopped:", got, e)
+	}
+	// Stopped before it began, it leaves nothing behind.
+	if _, e := ask(ctx, "second"); !errors.Is(e, errNotSent) {
+		t.Fatal(e)
+	}
+	if j, e := b.d.Jobs().Searched("second"); j != nil || e != nil || len(a.asked) != 1 {
+		t.Fatal("sent or registered:", j, e, len(a.asked))
+	}
+	a.meanwhile = func() {}
+	for _, id := range []string{"first", "second"} {
+		if got, e := ask(t.Context(), id); e != nil || got != library.Finished {
+			t.Fatal(id, got, e)
+		}
+	}
+	if len(a.asked) != 3 || slices.Contains(a.asked, nil) {
+		t.Fatal(a.asked)
+	}
+	if n := a.Searcher.(*library.Scripted).Requests(); n != 2 {
+		t.Fatal("searched again:", n)
+	}
+}
+
+// Every read of the two tables works without a core, with and without a study.
+func TestCommandsNeedNoCore(t *testing.T) {
+	b := openBench(t, t.TempDir(), t.TempDir())
+	for _, x := range slices.Concat(libraryRoutes, modelRoutes) {
+		for _, q := range []url.Values{nil, {"study": {"v86"}, "synthetic": {"true"}}} {
+			_, _ = b.Do(t.Context(), x.method, strings.ReplaceAll(x.path, "*", "a"), q, []byte(`{}`)) // must not panic
+		}
+	}
+	if _, e := b.Do(t.Context(), "GET", "ideas", nil, nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := b.Do(t.Context(), "POST", "library/uploads", nil, []byte(`{}`)); !errors.Is(e, lineage.ErrNotFound) {
 		t.Fatal(e)
 	}
 }

@@ -23,9 +23,11 @@ func (b *Bench) Do(ctx context.Context, method, path string, q url.Values, body 
 	if strings.HasPrefix(path, "library/uploads") {
 		return nil, lineage.ErrNotFound
 	}
+	// These are all the parts of a desk that the two tables use, but for uploads.
+	d := &desk{bench: b, s: b.d.Jobs(), ending: ctx}
 	for _, x := range slices.Concat(libraryRoutes, modelRoutes) {
 		if id, ok := match(x.path, parts); ok && x.method == method {
-			return x.run(&visit{&desk{bench: b}, r, path, id, body})
+			return x.run(&visit{d, r, path, id, body})
 		}
 	}
 	return nil, lineage.ErrNotFound

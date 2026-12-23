@@ -376,9 +376,14 @@ func (c *visit) decisions() (any, error) {
 	return map[string]any{"decisions": list}, e
 }
 
+var errNotSent = errors.New("检索已取消，没有送出")
+
 // Ask runs a search of the researcher. If the answer to an earlier try was lost,
 // the database is asked what became of that one. Nothing is sent again.
 func (b *Bench) Ask(ctx context.Context, study refs.Study, q library.SearchRequest) (library.Outcome, error) {
+	if ctx.Err() != nil {
+		return library.Outcome{}, errNotSent // before anything is registered
+	}
 	s := b.Search()
 	before, e := b.d.Jobs().Searched(q.RequestID)
 	if e != nil {
