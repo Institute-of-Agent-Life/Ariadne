@@ -33,7 +33,8 @@ func TestHistoricalFocus(t *testing.T) {
 			w.Editor.Focus.Start = 1
 			w.Editor.Focus.Direction = "backward"
 			s := fresh(t)
-			v := Version{BPID: w.BPID, RequestID: w.RequestID, Version: 1, Breakpoint: w.Breakpoint, EventSHA256: payload(*w.Event)}
+			w.Event.Study = t01
+			v := Version{BPID: w.BPID, RequestID: w.RequestID, Study: t01, Version: 1, Breakpoint: w.Breakpoint, EventSHA256: payload(*w.Event)}
 			v.SHA256 = v.digest()
 			d := sessionPath(s, "breakpoints/bp")
 			must(t, os.MkdirAll(d, 0700))

@@ -427,7 +427,7 @@ func TestS01_R01_19_Global(t *testing.T) {
 	t.Parallel()
 	s := example(t)
 	x := open(t, s)
-	focus := &session.Store{Workspace: x.Root.Name(), Study: study.ID}
+	focus := &session.Store{Workspace: x.Root.Name(), Study: study}
 	place := lineage.Context{Study: study.ID, Branch: "n5", Run: "n4", Map: "tree", Object: lineage.Object{Kind: "record", ID: "r1"}, Sample: []string{}}
 	pos := &session.Position{Place: session.Place{Branch: "n5", Run: "n4", RunSHA256: strings.Repeat("1", 64), Map: "tree", Object: session.Object{Kind: "record", ID: "r1", Version: "1"}, Context: place},
 		Viewport: session.Viewport{Map: "tree", Zoom: 2}, Breakpoint: new("bp"), Version: 1, Filters: map[string]json.RawMessage{}}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -905,6 +906,29 @@ func TestDamagedVersion(t *testing.T) {
 	must(t, os.Remove(file))
 	if _, err = s.Open(jia, a.Env, sites{}); !errors.Is(err, ErrDamaged) {
 		t.Error("accepted a missing version", err)
+	}
+}
+
+// A version says itself which kind of study it is for, also that of the real one.
+func TestKindInVersion(t *testing.T) {
+	t.Parallel()
+	for _, synthetic := range []bool{true, false} {
+		s, own := fresh(t), Study{ID: "jia", Synthetic: synthetic}
+		a := arranged(screens(t, "single"), "float")
+		use(t, s, write("r1", own, 0, a))
+		file := filepath.Join(s.Workspace, "layouts", own.folder(), "envs", a.Env, "v1.json")
+		raw, err := os.ReadFile(file)
+		must(t, err)
+		said := fmt.Sprintf(`"synthetic":%t`, synthetic)
+		for _, x := range [][2]string{{"," + said, ""}, {said, `"synthetic":null`}, {said, said}} {
+			if strings.Count(string(raw), x[0]) != 1 {
+				t.Fatal(string(raw))
+			}
+			must(t, os.WriteFile(file, []byte(strings.Replace(string(raw), x[0], x[1], 1)), 0600))
+			if _, err = s.Open(own, a.Env, sites{}); x[0] == x[1] && err != nil || x[0] != x[1] && !errors.Is(err, ErrDamaged) {
+				t.Error(synthetic, x, err)
+			}
+		}
 	}
 }
 

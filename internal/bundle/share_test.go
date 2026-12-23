@@ -26,6 +26,39 @@ func TestDisclosure(t *testing.T) {
 	}
 }
 
+// What a person wrote is found inside other words. Numbers, dates and single
+// characters are not, and a short Latin word is no part of a longer one.
+func TestPhrases(t *testing.T) {
+	t.Parallel()
+	for phrase, x := range map[string]struct{ in, out []string }{
+		"待複查":        {[]string{"待複查", "何時待複查？", "待，複 查", "x = 1 # 待複查"}, []string{"待複", "複查待"}},
+		"複查":         {[]string{"何時待複查？", "a複查b"}, []string{"複核", "查複"}},
+		"是":          {[]string{"是", "是。"}, []string{"是否", "不是"}},
+		"ok":         {[]string{"OK", "is it ok?", "ｏｋ", "run_ok", "都ok了"}, []string{"token", "look", "oklahoma"}},
+		"A組":         {[]string{"看a組", "Ａ組"}, []string{"A 小組"}},
+		"Some Words": {[]string{"somewords", "all some-words here"}, []string{"some other words"}},
+		"12":         {[]string{"12"}, []string{"312", "12組"}},
+		"2026-01":    {[]string{"2026-01", "自 2026-01 起"}, []string{"202601", "2026-1"}},
+	} {
+		r := newRestrictions()
+		r.say(phrase)
+		check := func(field, text string) error {
+			return r.check(&archive{members: map[string][]byte{"runs/run-1.json": t04.JSON(t, object{field: text})}})
+		}
+		for _, text := range x.in {
+			verifyErr(t, check("question", text), Restricted, "text")
+		}
+		for _, text := range x.out {
+			t04.Must(t, check("question", text))
+			t04.Must(t, check("script", text))
+		}
+	}
+	// The names of fields are ours. A word that is one stops nothing.
+	r := newRestrictions()
+	r.say("se")
+	t04.Must(t, r.inspect([]byte(`{"se":0,"question":"seven"}`)))
+}
+
 func assertSuppressed(t *testing.T, raw []byte) {
 	t.Helper()
 	var x any
@@ -70,7 +103,7 @@ func assertSuppressed(t *testing.T, raw []byte) {
 	if sums[1] || len(counts) > 0 {
 		t.Fatalf("small cell recoverable %v", counts)
 	}
-	for _, mark := range []string{"PRIVATE_REASON_824", "PRIVATE_ERROR_991", "PRIVATE_FILE_445", "合成通报 a01", "n0008", "a01-2025-06"} {
+	for _, mark := range []string{"PRIVATE_REASON_824", "PRIVATE_ERROR_991", "PRIVATE_NOTE_207", "PRIVATE_FILE_445", "合成通报 a01", "n0008", "a01-2025-06"} {
 		if bytes.Contains(raw, []byte(mark)) {
 			t.Fatal("leaked marker")
 		}
@@ -80,7 +113,7 @@ func assertSuppressed(t *testing.T, raw []byte) {
 func TestSourceRestrictions(t *testing.T) {
 	t.Parallel()
 	c := newCatalog(Study{"study", true})
-	const name = "workspace/notes/synthetic-study/b/n/v1.json"
+	const name = "workspace/notes/study@synthetic/b/n/v1.json"
 	c.files[name] = classify(name, []byte(`{"result":{"error":"PRIVATE_DIAGNOSTIC_981"}}`))
 	c.files["workspace/PRIVATE_FILE_445"] = classify("workspace/PRIVATE_FILE_445", nil)
 	q := Request{Profile: Share, Study: Study{"study", true}, Settings: Settings{SmallCellK: 5}}

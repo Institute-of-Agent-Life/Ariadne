@@ -37,14 +37,17 @@ func (v storedVersion) valid(k Key) bool {
 }
 
 func history(r *os.Root, k Key, write bool) ([]storedVersion, *fs.Conflicts[storedVersion], error) {
-	if !fs.ID(k.Study) || !fs.ID(k.Branch) || !fs.ID(k.Node) {
+	if !fs.ID(k.Study.ID) || !fs.ID(k.Branch) || !fs.ID(k.Node) {
 		return nil, nil, ErrInvalid
 	}
-	var cleanup fs.Cleanup
-	if err := cleanup.Tree(r, "notes", 3); err != nil {
+	if _, err := fs.Studies(r, "notes"); err != nil {
 		return nil, nil, err
 	}
-	dir, err := fs.Dir(r, false, "notes", k.Study, k.Branch, k.Node)
+	var cleanup fs.Cleanup
+	if err := cleanup.Tree(r, path.Join("notes", k.Study.Dir()), 2); err != nil {
+		return nil, nil, err
+	}
+	dir, err := fs.Dir(r, false, "notes", k.Study.Dir(), k.Branch, k.Node)
 	var vs []storedVersion
 	if err == nil {
 		vs, err = fs.History(r, dir, func(v storedVersion, n int) string {
@@ -54,7 +57,7 @@ func history(r *os.Root, k Key, write bool) ([]storedVersion, *fs.Conflicts[stor
 			return v.RequestID
 		})
 	} else if write && errors.Is(err, os.ErrNotExist) {
-		dir = path.Join("notes", k.Study, k.Branch, k.Node)
+		dir = path.Dir(File(k, 1))
 		err = nil
 	}
 	if err != nil {
@@ -148,7 +151,7 @@ func save(r *os.Root, w Write, stage func(string)) (*Version, error) {
 		}
 		return nil, &Conflict{latest}
 	}
-	dir, e := fs.Dir(r, true, "notes", w.Study, w.Branch, w.Node)
+	dir, e := fs.Dir(r, true, "notes", w.Study.Dir(), w.Branch, w.Node)
 	if e != nil {
 		return nil, e
 	}

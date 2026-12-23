@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path"
 	"unicode/utf8"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -40,7 +41,7 @@ func PrepareLocked(r *os.Root, w Write) (string, []byte, error) {
 
 // File is where one version of a note lies in the workspace.
 func File(k Key, version int) string {
-	return fs.Name(path.Join("notes", k.Study, k.Branch, k.Node), version)
+	return record.NoteFile(record.Study(k.Study), k.Branch, k.Node, version)
 }
 
 // HistoryLocked returns all versions of a note, oldest first. A note that nobody
@@ -58,9 +59,12 @@ func HistoryLocked(r *os.Root, k Key) ([]Version, error) {
 }
 
 // LatestLocked returns the latest version of every note on a branch.
-func LatestLocked(r *os.Root, study, branch string) (map[string]int, error) {
+func LatestLocked(r *os.Root, study refs.Study, branch string) (map[string]int, error) {
 	out := map[string]int{}
-	dir, e := fs.Dir(r, false, "notes", study, branch)
+	if _, e := fs.Studies(r, "notes"); e != nil {
+		return nil, e
+	}
+	dir, e := fs.Dir(r, false, "notes", study.Dir(), branch)
 	if errors.Is(e, os.ErrNotExist) {
 		return out, nil
 	}

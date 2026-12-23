@@ -48,9 +48,11 @@ func checkRejected(t *testing.T, s *Store, w Write, latest *Version, first *Conf
 		t.Fatal("rejected breakpoint missing")
 	}
 	must(t, json.Unmarshal(raw, &got))
-	want := Version{BPID: w.BPID, RequestID: w.RequestID, Version: w.BaseVersion + 1, Breakpoint: w.Breakpoint}
+	want := Version{BPID: w.BPID, RequestID: w.RequestID, Study: t01, Version: w.BaseVersion + 1, Breakpoint: w.Breakpoint}
 	if w.Event != nil {
-		want.EventSHA256 = payload(*w.Event)
+		ev := *w.Event
+		ev.Study = t01
+		want.EventSHA256 = payload(ev)
 	}
 	want.SHA256 = want.digest()
 	if !reflect.DeepEqual(got, want) {

@@ -1,114 +1,212 @@
 package trial
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
 type fields = map[string]any
 
-var rawNull = json.RawMessage("null")
-
 // bench completes trial sessions around real runs, proposals, previews,
-// receipts and events. P05 has no writer yet, so decisions and view events are
-// synthesized to its frozen contract.
+// receipts, events, decisions and views.
 type bench struct {
 	Store
-	run, derived  string
-	proposal      objectRef
-	now           time.Time
-	before, after string
-	refs          map[string]map[Kind]*Ref
+	ids                    map[string]string // the runs that nobody derived
+	run, derived, proposal string
+	now                    time.Time
+	before, after          string // when the last session begun starts and ends
+	refs                   map[string]map[Kind]*Ref
+	made                   map[string]*record.Decision // what a session cites
+	other                  map[Kind]func() *Target     // cited instead of the usual record
+	n                      int
 }
 
-func newBench(t *testing.T, runs, work, run string) *bench {
+func newBench(t *testing.T, f *study.Fixture) *bench {
 	t.Helper()
-	b := &bench{Store: testStore(t), run: run, proposal: objectRef{"proposal", "p", 1}, now: time.Now().UTC(), refs: map[string]map[Kind]*Ref{}}
-	b.Runs = runs
-	t04.Copy(t, b.Workspace, work)
-	b.Clock = fixed(stamp(b.now))
-	b.before, b.after = stamp(b.now.Add(-2*time.Hour)), stamp(b.now.Add(2*time.Hour))
+	b := &bench{Store: testStore(t), ids: f.IDs, run: f.IDs["A"], derived: f.Derived, proposal: f.Proposal, refs: map[string]map[Kind]*Ref{}, made: map[string]*record.Decision{}}
+	// Decisions are made now. Where it is noon, midnight is far from all of them.
+	now := time.Now().UTC()
+	b.now = now.In(time.FixedZone("", (12-now.Hour())*3600-now.Minute()*60))
+	b.Runs = f.Runs
+	t04.Copy(t, b.Workspace, f.Work)
+	b.during(Retell)
 	first(t, b.Store)
 	return b
 }
 
-func derivedBench(t *testing.T, f *study.Fixture) *bench {
-	t.Helper()
-	b := newBench(t, f.Runs, f.Work, f.IDs["A"])
-	b.derived, b.proposal.ID = f.Derived, f.Proposal
-	return b
-}
-
-func record(s Store, run, kind string, at time.Time) fields {
-	v := fields{"schema": "ariadne.decision/v1", "kind": kind, "study": s.Study, "proposed_by": "observer", "executed_by": "observer", "decided_by": "observer", "inputs": []string{run}, "reason": "synthetic", "evidence": []string{}, "seen": []string{}, "preview_sha256": t04.SHA([]byte("preview")), "entry": "decision", "at": stamp(at), "outputs": []any{}}
-	switch kind {
-	case "defer", "reject":
-		v["target"] = objectRef{"proposal", "p", 1}
-		v["claim_sha256"] = t04.SHA([]byte("claim"))
-		v["reopen_condition"] = "new evidence"
-		v["impact"] = "proposal"
-	case "withdraw":
-		v["carried"], v["not_carried"] = []string{}, []string{}
+// during moves the clock to a session of the given task. The next day comes
+// after the decision that the session is about.
+func (b *bench) during(task Task) {
+	at := b.now
+	if task == NextDay {
+		at = at.AddDate(0, 0, 1)
 	}
-	return v
+	b.Clock = fixed(stamp(at))
+	b.before, b.after = stamp(at.Add(-2*time.Hour)), stamp(at.Add(2*time.Hour))
 }
 
-func (b *bench) decide(t *testing.T, id, kind string, at time.Time, edit fields) *Target {
+// decide previews a decision and confirms it, as the researcher does.
+func (b *bench) decide(t *testing.T, kind string, edit func(*decision.Request)) *record.Decision {
 	t.Helper()
-	v := record(b.Store, b.run, kind, at)
-	for k, x := range edit {
-		if v[k] = x; x == nil {
-			delete(v, k)
+	d, e := branch.Open(b.Runs, b.Workspace)
+	t04.Must(t, e)
+	defer d.Close()
+	b.n++
+	r := decision.Request{RequestID: fmt.Sprintf("decide-%d", b.n), Study: record.Study(b.Study), Kind: kind, By: "observer", Reason: "synthetic"}
+	edit(&r)
+	p, e := decision.Examine(d, r)
+	t04.Must(t, e)
+	r.PreviewSHA256 = p.SHA256
+	x, e := decision.Decide(d, r)
+	t04.Must(t, e)
+	return x
+}
+
+func (b *bench) hold(t *testing.T, kind string) *record.Decision {
+	t.Helper()
+	return b.decide(t, kind, func(r *decision.Request) {
+		r.Hold = &decision.Hold{Proposal: b.proposal, ReopenCondition: "new evidence", Impact: record.Impact{Scope: "proposal", ID: b.proposal}}
+	})
+}
+
+func (b *bench) adopt(t *testing.T) *record.Decision {
+	t.Helper()
+	return b.decide(t, record.AdoptException, func(r *decision.Request) { r.Exception = &record.Exception{Proposal: b.proposal, Run: b.derived} })
+}
+
+// choose makes a run the mainline.
+func (b *bench) choose(t *testing.T, run string, base int) *record.Decision {
+	t.Helper()
+	return b.decide(t, record.Mainline, func(r *decision.Request) { r.Mainline = &record.Choice{Run: run, Scope: "all", BaseVersion: base} })
+}
+
+// quote takes a note of another branch into the mainline.
+func (b *bench) quote(t *testing.T) *record.Decision {
+	t.Helper()
+	d, e := branch.Open(b.Runs, b.Workspace)
+	t04.Must(t, e)
+	defer d.Close()
+	now, _, e := decision.Mainlines(d, record.Study(b.Study))
+	t04.Must(t, e)
+	from, to := record.NoteKey{Branch: "aside", Node: "idea"}, record.NoteKey{Branch: now.Branch, Node: "idea"}
+	_, e = notes.Save(b.Workspace, notes.Write{Key: notes.Key{Study: refs.Study(b.Study), Branch: from.Branch, Node: from.Node}, Note: notes.Note{Text: "synthetic", RequestID: "aside"}})
+	t04.Must(t, e)
+	return b.decide(t, record.AdoptText, func(r *decision.Request) {
+		r.Text = &record.Text{SourceNote: from, SourceVersion: 1, SourceEnd: 9, TargetNote: to, Op: "insert"}
+	})
+}
+
+func (b *bench) withdraw(t *testing.T, x *record.Decision, point ...int) *record.Decision {
+	t.Helper()
+	return b.decide(t, record.Withdraw, func(r *decision.Request) {
+		r.Withdraw = &decision.Withdraw{TargetDecision: x.ID}
+		if point != nil {
+			r.Withdraw.FromPoint = &point[0]
 		}
+	})
+}
+
+func (b *bench) cite(t *testing.T, x *record.Decision) *Target {
+	t.Helper()
+	return target(t, b.Store, "workspace/"+record.Path(x.ID), 1)
+}
+
+// files are the copies of a decision: its own record, the intent and the index.
+func (b *bench) files(x *record.Decision) []string {
+	return []string{b.Workspace + "/" + record.Path(x.ID), b.Workspace + "/decisions/intents/" + x.RequestID + ".json", b.Workspace + "/" + record.IndexFile("decision", x.RequestID)}
+}
+
+// rewrite changes all copies of a decision alike, runs the check and restores
+// them.
+func (b *bench) rewrite(t *testing.T, x *record.Decision, edit func([]byte) []byte, check func()) {
+	t.Helper()
+	files := b.files(x)
+	old := t04.Read(t, files[0])
+	next := edit(old)
+	for _, name := range files {
+		whole := t04.Read(t, name)
+		changed := bytes.ReplaceAll(whole, old, next)
+		changed = bytes.ReplaceAll(changed, []byte(t04.SHA(old)), []byte(t04.SHA(next)))
+		if bytes.Equal(changed, whole) {
+			t.Fatal("copy missed")
+		}
+		t04.Write(t, name, changed)
+		defer t04.Write(t, name, whole)
 	}
-	name := "workspace/decisions/" + id + ".json"
-	t04.Write(t, b.Workspace+"/decisions/"+id+".json", t04.JSON(t, v))
-	return target(t, b.Store, name, 1)
+	check()
 }
 
-// withdraw writes an adoption of the object and its withdrawal.
-func (b *bench) withdraw(t *testing.T, id string, at time.Time, object objectRef) *Target {
+// look opens a run, which the log dates now. The line is moved into the session.
+func (b *bench) look(t *testing.T, run string) *Target {
 	t.Helper()
-	b.decide(t, "adopted-"+id, "adopt_exception", at.Add(-time.Minute), fields{"outputs": []objectRef{object}})
-	return b.decide(t, id, "withdraw", at, fields{"target_decision": "adopted-" + id, "from_point": object})
+	return b.edit(t, b.view(t, run), func(ev *session.Event) { ev.At = stamp(b.Clock().Add(time.Minute)) })
 }
 
-func (b *bench) look(t *testing.T, id string, object objectRef) *Target {
+func (b *bench) view(t *testing.T, run string) session.Event {
 	t.Helper()
-	place := fields{"branch": "base", "run": b.run, "run_sha256": t04.SHA(t04.Read(t, b.Runs+"/"+b.run+"/run.json")), "map": "tree", "context": fields{}, "object": object}
-	pos := fields{"place": place, "viewport": fields{}, "filters": fields{}, "breakpoint": nil, "version": 0, "discussion": nil}
-	line := t04.JSON(t, fields{"seq": len(b.refs) + 1, "at": stamp(b.now.Add(time.Minute)), "actor": "researcher", "type": "view", "request_id": id, "pos": pos})
-	name := "sessions/" + b.Study.Key() + "/activity.jsonl"
-	old, _ := os.ReadFile(b.Workspace + "/" + name)
-	t04.Write(t, b.Workspace+"/"+name, append(append(old, line...), '\n'))
-	return &Target{"workspace/" + name, t04.SHA(line), object.Version}
+	d, e := branch.Open(b.Runs, b.Workspace)
+	t04.Must(t, e)
+	defer d.Close()
+	x, e := d.Facts(run)
+	t04.Must(t, e)
+	b.n++
+	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
+	at.Context = lineage.Context{Study: b.Study.ID, Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
+	log := session.Store{Workspace: b.Workspace, Study: refs.Study(b.Study)}
+	ev, e := log.Append(session.Event{Actor: "researcher", Type: "view", RequestID: fmt.Sprintf("view-%d", b.n), Pos: &session.Position{Place: at, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}})
+	t04.Must(t, e)
+	return ev
 }
 
-func (b *bench) target(t *testing.T, id string, task Task, k Kind) *Target {
+// edit changes a line of the session log and points to it.
+func (b *bench) edit(t *testing.T, ev session.Event, change func(*session.Event)) *Target {
 	t.Helper()
+	name := "sessions/" + refs.Study(b.Study).Dir() + "/activity.jsonl"
+	log, old := t04.Read(t, b.Workspace+"/"+name), t04.JSON(t, ev)
+	change(&ev)
+	line := t04.JSON(t, ev)
+	if bytes.Count(log, old) != 1 {
+		t.Fatal("line missed")
+	}
+	t04.Write(t, b.Workspace+"/"+name, bytes.Replace(log, old, line, 1))
+	return &Target{"workspace/" + name, t04.SHA(line), 1}
+}
+
+func (b *bench) target(t *testing.T, id string, k Kind) *Target {
+	t.Helper()
+	if other := b.other[k]; other != nil {
+		return other()
+	}
 	switch k {
 	case Run:
 		return target(t, b.Store, "runs/"+b.derived+"/run.json", 1)
 	case Preview:
-		return target(t, b.Store, "workspace/proposals/"+b.proposal.ID+"/previews/1/preview.json", 1)
+		return target(t, b.Store, "workspace/proposals/"+b.proposal+"/previews/1/preview.json", 1)
 	case SessionKind:
 		return target(t, b.Store, "workspace/"+b.dir()+"/sessions/"+id+"/start.json", 1)
 	case DecisionKind:
-		return b.decide(t, id, "reject", b.now, nil)
+		b.made[id] = b.hold(t, record.Reject)
+		return b.cite(t, b.made[id])
 	case Withdraw:
-		at := b.now
-		if task == NextDay {
-			at = instant(b.before).AddDate(0, 0, -1)
-		}
-		return b.withdraw(t, id, at, b.proposal)
+		b.made[id] = b.withdraw(t, b.adopt(t))
+		return b.cite(t, b.made[id])
 	case View:
-		return b.look(t, id, b.proposal)
+		return b.look(t, b.derived)
 	case Changes:
 		return nil
 	}
@@ -116,11 +214,12 @@ func (b *bench) target(t *testing.T, id string, task Task, k Kind) *Target {
 	return nil
 }
 
-// begin starts a session of the given task inside the common window.
+// begin starts a session of the given task.
 func (b *bench) begin(t *testing.T, id string, task Task, edit func(*Start)) *Start {
 	t.Helper()
 	var x Start
 	study.Load(t, "sessions/old40/start", &x)
+	b.during(task)
 	x.Task, x.StartedAt = task, b.before
 	if task == Rescue {
 		x.Assignment = &Assignment{b.run, "n0008"}
@@ -146,7 +245,7 @@ func (b *bench) complete(t *testing.T, id string, task Task) End {
 		ch := Check{Passed: &yes, ConfirmedBy: "observer"}
 		for _, k := range kinds {
 			if b.refs[id][k] == nil {
-				b.refs[id][k] = bind(t, b.Store, id, id+"-"+string(k), k, b.target(t, id, task, k))
+				b.refs[id][k] = bind(t, b.Store, id, id+"-"+string(k), k, b.target(t, id, k))
 			}
 			ch.Evidence = append(ch.Evidence, *b.refs[id][k])
 		}

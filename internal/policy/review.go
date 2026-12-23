@@ -245,8 +245,13 @@ func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(job
 		if r.ReviewOf != "" || r.Approved {
 			return jobs.ErrConflict
 		}
-		if j, e := s.Get(id); e != nil || j.Terminal() {
+		j, e := s.Get(id)
+		if e != nil || j.Terminal() {
 			return errors.Join(jobs.ErrConflict, e)
+		}
+		var of jobs.Task
+		if e = load(s, "tasks/"+j.TaskID+"/task.json", &of); e != nil {
+			return e
 		}
 		p, e := Current(s, r.Object.Study)
 		if e != nil {
@@ -291,6 +296,10 @@ func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(job
 		if r.Status == Ready {
 			b = r.Review
 		} else {
+			// The review is a task in the study of the job.
+			if e = of.Identified(); e != nil {
+				return e
+			}
 			req := request
 			if req == "" {
 				req = "review-" + rand.Text()
@@ -330,7 +339,7 @@ func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(job
 		if e = s.Boundary("review-bound"); e != nil {
 			return e
 		}
-		return s.Task(jobs.Task{ID: b.TaskID, Study: p.Study, Channel: req.Channel, By: r.Author, Goal: "複核 " + id})
+		return s.Task(jobs.Task{ID: b.TaskID, Study: p.Study, Synthetic: of.Synthetic, Channel: req.Channel, By: r.Author, Goal: "複核 " + id})
 	})
 	if e != nil {
 		return e

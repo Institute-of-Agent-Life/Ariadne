@@ -53,8 +53,8 @@ type subject struct {
 }
 
 // History joins the records about one object, oldest first. The object is
-// written as kind:id. For a note the id is study/branch/node, and for a mainline
-// it is the study.
+// written as kind:id. For a mainline the id is the name of the directory of the
+// study, such as t01@real, and for a note it is that name/branch/node.
 func History(d *branch.Dispatcher, object string) ([]Entry, error) {
 	kind, id, _ := strings.Cut(object, ":")
 	log, e := record.All(d.Workspace())
@@ -157,13 +157,18 @@ func find(d *branch.Dispatcher, log record.Log, kind, id string) (subject, error
 			return s, os.ErrNotExist
 		}
 		made(x)
-	case "note", "mainline":
-		dir := map[string]string{"note": "notes/", "mainline": "mainline/"}[kind] + id + "/"
-		ref := record.Ref{Kind: kind, File: dir + "v1.json", Version: 1}
-		if _, e := ref.Path(); e != nil || strings.Count(id, "/") != map[string]int{"note": 2}[kind] {
+	case "note":
+		ref := record.Ref{Kind: kind, File: "notes/" + id + "/v1.json", Version: 1}
+		if _, e := ref.Path(); e != nil {
 			return s, branch.ErrInvalid
 		}
 		s.refs = []record.Ref{ref}
+	case "mainline":
+		study, ok := record.StudyOf(id)
+		if !ok {
+			return s, branch.ErrInvalid
+		}
+		s.refs = []record.Ref{{Kind: kind, File: record.MainlineFile(study, 1), Version: 1}}
 	default:
 		return s, fmt.Errorf("%w：%s", branch.ErrInvalid, kind)
 	}

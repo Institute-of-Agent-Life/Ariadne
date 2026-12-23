@@ -2,6 +2,7 @@ package baseline
 
 type Record struct {
 	Derivation         *Derivation       `json:"derivation"`
+	Simulated          *Simulation       `json:"simulated,omitempty"`
 	Schema             string            `json:"schema"`
 	RunID              string            `json:"run_id"`
 	ManifestSHA256     string            `json:"manifest_sha256"`
@@ -127,4 +128,9 @@ type runReceipt struct {
 	ManifestSHA256 string            `json:"manifest_sha256"`
 	Status         string            `json:"status"`
 	EndedAt        string            `json:"ended_at"`
+	Simulated      *Simulation       `json:"simulated,omitempty"`
+}
+
+func (r *Record) receipt(sha string) runReceipt {
+	return runReceipt{scriptHashes(r), "run", r.RunID, sha, r.ManifestSHA256, r.Status, r.EndedAt, r.Simulated}
 }
