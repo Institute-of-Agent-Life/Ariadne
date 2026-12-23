@@ -89,7 +89,8 @@ func log(t *testing.T, work string) (decisions.Log, error) {
 	return decisions.All(r)
 }
 
-// decided opens a handoff and returns the decisions in it, which must be whole.
+// decided opens a handoff and returns the decisions in it. They and the mainline
+// that they made must be whole.
 func decided(t *testing.T, file string) (out []string) {
 	t.Helper()
 	target := t.TempDir() + "/received"
@@ -97,8 +98,20 @@ func decided(t *testing.T, file string) (out []string) {
 	t04.Must(t, e)
 	all, e := log(t, target+"/workspace")
 	t04.Must(t, e)
+	lines := map[decisions.Study]int{}
 	for _, x := range all {
 		out = append(out, x.ID)
+		for _, r := range x.Outputs {
+			if r.Kind == "mainline" {
+				lines[x.Study]++
+			}
+		}
+	}
+	for s, n := range lines {
+		now, line, e := decision.Mainlines(openDesk(t, target+"/runs", target+"/workspace", Study(s)).Dispatcher, s)
+		if e != nil || len(line) != n || now.Version != n {
+			t.Fatal(s, "mainline", now.Version, len(line), n, e)
+		}
 	}
 	return out
 }
@@ -287,36 +300,82 @@ func gapsTest(t *testing.T, f *study.Fixture, q Request) {
 	refused(t, e, Unclassified, "workspace/decisions")
 }
 
-// partsTest withholds the shared decisions of a study with all that they wrote.
+// partsTest keeps the shared decisions of a study back with all that they wrote.
 func partsTest(t *testing.T, f *study.Fixture, q Request) {
+	cited := decisions.Ref{Kind: "run", ID: f.IDs["t01"]}
 	w := copyWork(t, f)
 	d := openDesk(t, f.Runs, w, q.Study)
-	first := d.decide(t, decisions.Mainline, choice(f.Derived, 0, decisions.Ref{Kind: "run", ID: f.IDs["t01"]}))
-	next := d.decide(t, decisions.Mainline, choice(f.IDs["A"], 2))
-	// The second mainline applies again, and with it what it rested on.
-	d.decide(t, decisions.Withdraw, withdrawal(next, 2))
+	kept := d.decide(t, decisions.Mainline, choice(f.Derived, 0))
+	shared := d.decide(t, decisions.Reject, deferral(f.Proposal, cited))
 	_, e := Preview(f.Runs, w, q)
-	refused(t, e, Shared, "workspace/decisions/intents/decide-"+q.Study.Key()+"-1.json")
+	refused(t, e, Shared, "workspace/decisions/intents/"+shared.RequestID+".json")
 	q.Settings.ExcludeShared = true
 	file, a := emit(t, f.Runs, w, q, "parts")
-	if got := decided(t, file); !slices.Equal(got, []string{next.ID}) {
+	if got := decided(t, file); !slices.Equal(got, []string{kept.ID}) {
 		t.Fatal(got)
 	}
 	for p, data := range a.members {
-		if strings.Contains(string(data), f.IDs["t01"]) {
+		if strings.Contains(string(data), cited.ID) {
 			t.Fatal("foreign run in", p)
 		}
 	}
 	// Damage to what stays behind does not matter to the recipient.
-	index := w + "/" + decisions.IndexFile("decision", first.RequestID)
+	index := w + "/" + decisions.IndexFile("decision", shared.RequestID)
 	t04.Write(t, index, append(t04.Read(t, index), ' '))
 	if _, e = log(t, w); !errors.Is(e, decisions.ErrDamaged) {
 		t.Fatal(e)
 	}
 	file, _ = emit(t, f.Runs, w, q, "left")
-	if got := decided(t, file); !slices.Equal(got, []string{next.ID}) {
+	if got := decided(t, file); !slices.Equal(got, []string{kept.ID}) {
 		t.Fatal(got)
 	}
+
+	// The mainline is handed over whole or not at all.
+	line := func(n int) string { return "workspace/" + decisions.MainlineFile(decisions.Study(q.Study), n) }
+	for name, decide := range map[string]func(*desk) []string{
+		"only": func(d *desk) []string {
+			x := d.decide(t, decisions.Mainline, choice(f.Derived, 0, cited))
+			return []string{line(2), "workspace/" + decisions.Path(x.ID)}
+		},
+		"first": func(d *desk) []string {
+			x := d.decide(t, decisions.Mainline, choice(f.Derived, 0, cited))
+			d.decide(t, decisions.Mainline, choice(f.IDs["A"], 2))
+			return []string{line(2), "workspace/" + decisions.Path(x.ID)}
+		},
+		"last": func(d *desk) []string {
+			d.decide(t, decisions.Mainline, choice(f.Derived, 0))
+			x := d.decide(t, decisions.Mainline, choice(f.IDs["A"], 2, cited))
+			return []string{line(3), "workspace/" + decisions.Path(x.ID)}
+		},
+		// The version that applies again names no other study, but its decision does.
+		"withdrawn": func(d *desk) []string {
+			d.decide(t, decisions.Mainline, choice(f.Derived, 0))
+			x := d.decide(t, decisions.Mainline, choice(f.IDs["A"], 2, cited))
+			back := d.decide(t, decisions.Withdraw, withdrawal(x, 2))
+			return []string{line(3), "workspace/" + decisions.Path(x.ID), "workspace/" + decisions.Path(back.ID)}
+		},
+	} {
+		w := copyWork(t, f)
+		want := decide(openDesk(t, f.Runs, w, q.Study))
+		slices.Sort(want)
+		_, e := Preview(f.Runs, w, q)
+		var why *Error
+		if !errors.As(e, &why) || why.Code != Interrupted || !slices.Equal(why.Paths, want) {
+			t.Errorf("%s: %+v, not %v", name, e, want)
+		}
+		// A share does not tell what the mainline is.
+		share := sharing(0)
+		share.Study, share.Settings.ExcludeShared = q.Study, true
+		if _, e := Preview(f.Runs, w, share); e != nil {
+			t.Errorf("%s: %+v", name, e)
+		}
+	}
+	// A version that nobody decided is damage.
+	w = copyWork(t, f)
+	openDesk(t, f.Runs, w, q.Study).decide(t, decisions.Mainline, choice(f.Derived, 0))
+	t04.Write(t, w+strings.TrimPrefix(line(3), "workspace"), []byte("{}"))
+	_, e = Preview(f.Runs, w, q)
+	refused(t, e, Unclassified, "workspace/mainline/"+refs.Study(q.Study).Dir())
 }
 
 // evidenceTest follows every record that a decision names, and every decision

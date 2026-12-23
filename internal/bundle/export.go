@@ -17,9 +17,11 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type roots struct {
@@ -96,9 +98,37 @@ func hold(r *os.Root) (*os.File, error) {
 	return l, nil
 }
 
-// readable reads the decisions of the study the way that whoever opens the
-// bundle will. Damage to those of another study does not matter here.
-func (c *catalog) readable(withheld map[string]Reason) error {
+// followed refuses a handoff that keeps part of the mainline back. Its versions
+// build on each other and the last one applies, so the recipient would find the
+// history damaged or take an earlier choice for the present one. The error names
+// everything that is kept back.
+func (c *catalog) followed(r *os.Root, log decisions.Log, withheld map[string]Reason) error {
+	missing := map[string]bool{}
+	for p, f := range c.files {
+		if f.class != Mainline {
+			continue
+		}
+		var m decision.Mainline
+		json.Unmarshal(f.data, &m) // damage shows when the history is read
+		for _, p := range []string{p, "workspace/" + decisions.Path(decisions.ID(m.DecisionRequestID))} {
+			if withheld[p] != "" {
+				missing[p] = true
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return fail(Interrupted, slices.Sorted(maps.Keys(missing))...)
+	}
+	if _, e := decision.Chosen(r, log, decisions.Study(c.study)); e != nil {
+		return fail(Unclassified, "workspace/mainline/"+refs.Study(c.study).Dir())
+	}
+	return nil
+}
+
+// readable reads the decisions of the study, and its mainline if that goes along,
+// the way that whoever opens the bundle will. Damage to those of another study
+// does not matter here.
+func (c *catalog) readable(withheld map[string]Reason, profile Profile) error {
 	dir, e := os.MkdirTemp("", "ariadne-decisions-")
 	if e != nil {
 		return e
@@ -121,10 +151,14 @@ func (c *catalog) readable(withheld map[string]Reason) error {
 			return e
 		}
 	}
-	if _, e = decisions.All(r); e != nil {
+	log, e := decisions.All(r)
+	if e != nil {
 		return undecided()
 	}
-	return nil
+	if profile == Share {
+		return nil // it says when something was decided, and not what
+	}
+	return c.followed(r, log, withheld)
 }
 
 func capture(runs, work string, q Request, stage string) (*snapshot, error) {
@@ -152,7 +186,7 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	if e != nil {
 		return nil, e
 	}
-	if e = c.readable(withheld); e != nil {
+	if e = c.readable(withheld, q.Profile); e != nil {
 		return nil, e
 	}
 	s := &snapshot{members: map[string][]byte{}}

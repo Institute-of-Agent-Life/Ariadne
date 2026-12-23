@@ -106,6 +106,7 @@ const (
 	Unavailable     Reason = "replay_unavailable"
 	ProbeFailed     Reason = "probe_failed"
 	Incomplete      Reason = "incomplete_archive"
+	Interrupted     Reason = "incomplete_mainline"
 )
 
 type Level string
