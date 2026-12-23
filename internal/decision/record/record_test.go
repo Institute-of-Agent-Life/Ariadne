@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -533,8 +535,18 @@ func TestEffective(t *testing.T) {
 }
 
 func TestReferences(t *testing.T) {
+	named := map[string]bool{}
 	for want, ref := range map[string]Ref{
 		"runs/r/run.json":                     {Kind: "run", ID: "r"},
+		"proposals/p/proposal.json":           {Kind: "proposal", ID: "p"},
+		"selections/s/selection.json":         {Kind: "selection", ID: "s"},
+		"sweeps/s/sweep.json":                 {Kind: "sweep", ID: "s"},
+		"adoptions/a.json":                    {Kind: "adoption", ID: "a"},
+		"decisions/d.json":                    {Kind: "decision", ID: "d"},
+		"authorizations/a/authorization.json": {Kind: "authorization", ID: "a"},
+		"jobs/j/job.json":                     {Kind: "job", ID: "j"},
+		"tasks/t/task.json":                   {Kind: "task", ID: "t"},
+		"comparisons/c.json":                  {Kind: "comparison", ID: "c"},
 		"proposals/p/previews/2/preview.json": {Kind: "preview", ID: "p", Version: 2},
 		"notes/t01@synthetic/base/n/v3.json":  {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 3},
 		"notes/t01@real/base/n/v3.json":       {Kind: "note", File: "notes/t01@real/base/n/v3.json", Version: 3},
@@ -545,9 +557,13 @@ func TestReferences(t *testing.T) {
 		if got, e := ref.Path(); e != nil || got != want {
 			t.Error(got, e)
 		}
+		named[ref.Kind] = true
+	}
+	if got := Kinds(); !slices.Equal(got, slices.Sorted(maps.Keys(named))) {
+		t.Error(got)
 	}
 	for _, ref := range []Ref{{Kind: "run", ID: "../x"}, {Kind: "secret", ID: "x"}, {Kind: "preview", ID: "p"}, {Kind: "run", ID: "r", Version: 1},
-		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
+		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note"}, {Kind: "note", ID: "n"}, {Kind: "mainline", Version: 1}, {Kind: "judgment", ID: "j"}, {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
 		{Kind: "note", File: "notes/t01/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@twin/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/x/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/t01@real/n/v1.json", Version: 1},
 		{Kind: "mainline", File: "mainline/t01/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/@real/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/t01@twin/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/x/t01@real/v1.json", Version: 1}, {Kind: "note", File: "mainline/t01@real/v1.json", Version: 1}} {
 		if got, e := ref.Path(); e == nil {

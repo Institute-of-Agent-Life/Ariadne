@@ -378,6 +378,56 @@ func partsTest(t *testing.T, f *study.Fixture, q Request) {
 	refused(t, e, Unclassified, "workspace/mainline/"+refs.Study(q.Study).Dir())
 }
 
+// Every kind of record that a decision can name has a study that can be found. A
+// kind that nothing here knows counts as unresolved, wherever the decision names
+// it, and is not passed over.
+func TestCitedKinds(t *testing.T) {
+	own := Study{"t04", true}
+	c := newCatalog(own)
+	where := []string{`{"schema":"ariadne.decision/v1","kind":"defer","inputs":[%s]}`, `{"evidence":[%s]}`, `{"outputs":[%s]}`, `{"hold":{"target":%s}}`,
+		`{"withdraw":{"from_point":%s}}`, `{"withdraw":{"carried":[%s]}}`, `{"withdraw":{"not_carried":[%s]}}`, `{"schema":"ariadne.decision-intent/v1","decision":{"schema":"ariadne.decision/v1","kind":"defer","inputs":[%s]}}`}
+	cite := func(form string, class Class, r decisions.Ref) node {
+		t.Helper()
+		n, ok := c.references(class, fmt.Appendf(nil, form, t04.JSON(t, r)))
+		if !ok {
+			t.Fatal(form)
+		}
+		return n
+	}
+	for _, kind := range decisions.Kinds() {
+		var ref decisions.Ref
+		for _, r := range []decisions.Ref{{ID: "x"}, {ID: "x", Version: 1}, {Version: 1, File: decisions.NoteFile(decisions.Study(own), "base", "node", 1)}, {Version: 1, File: decisions.MainlineFile(decisions.Study(own), 1)}} {
+			r.Kind = kind
+			if _, e := r.Path(); e == nil {
+				ref = r
+			}
+		}
+		if ref.Kind == "" {
+			t.Fatal("no reference to try for", kind)
+		}
+		for _, form := range where {
+			if n := cite(form, DecisionFile, ref); n.owner&unknown != 0 || n.owner != local && len(n.refs) == 0 {
+				t.Errorf("%s in %s: %+v", kind, form, n)
+			}
+		}
+	}
+	strange := decisions.Ref{Kind: "hypothesis", ID: "x"}
+	for _, form := range where {
+		if n := cite(form, DecisionFile, strange); n.owner&unknown == 0 {
+			t.Errorf("passed over in %s", form)
+		}
+	}
+	// What the researcher had opened is part of a run and has kinds of its own.
+	for _, form := range []string{`{"seen":{"objects":[{"run":"r","object":%s}]}}`, `{"decision":{"seen":{"objects":[{"run":"r","object":%s}]}}}`, `{"files":[{"path":"adoptions/a.json","data":%s}]}`} {
+		if n := cite(form, DecisionFile, strange); n.owner&unknown != 0 {
+			t.Errorf("not a reference: %s", form)
+		}
+	}
+	if n := cite(`{"inputs":[%s]}`, Session, strange); n.owner != 0 {
+		t.Errorf("no decision: %+v", n)
+	}
+}
+
 // evidenceTest follows every record that a decision names, and every decision
 // that another one names.
 func evidenceTest(t *testing.T, f *study.Fixture, q Request) {

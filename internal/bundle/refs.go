@@ -65,6 +65,14 @@ var kinds = map[string]string{
 	"comparison": "table", "sequence": "table", "audit": "table",
 }
 
+// placed are the kinds of a reference that names a file, which tells its study.
+var placed = map[string]bool{"note": true, "mainline": true}
+
+// uncited are the fields in which a decision and its intent hold kinds of other
+// things: the parts of runs that the researcher had opened, which belong to the
+// run beside them, and copies of the records that were written.
+var uncited = map[string]bool{"seen": true, "files": true, "index": true}
+
 func (c *catalog) of(s Study) owner {
 	if s.ID == "" {
 		return unknown
@@ -101,12 +109,13 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 		}
 	}
-	var walk func(v any, request bool)
-	walk = func(v any, request bool) {
+	// cited is set where every kind is that of a reference.
+	var walk func(v any, request, cited bool)
+	walk = func(v any, request, cited bool) {
 		switch x := v.(type) {
 		case []any:
 			for _, item := range x {
-				walk(item, request)
+				walk(item, request, cited)
 			}
 		case object:
 			id := text(x["id"])
@@ -122,8 +131,12 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 					n.owner |= c.of(Study{study, synthetic})
 				}
 			}
-			if to := kinds[text(x["kind"])]; to != "" {
+			kind := text(x["kind"])
+			if to := kinds[kind]; to != "" {
 				add(to, id)
+			} else if cited && kind != "" && x["schema"] == nil && !placed[kind] {
+				// The study of a record that nothing here can follow is not known.
+				n.owner |= unknown
 			}
 			if file := text(x["file"]); file != "" {
 				// Notes and mainlines have no identifier. Their file names them.
@@ -146,7 +159,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 						add(kind, item)
 					}
 				}
-				walk(item, class == Comparison && k == "request")
+				walk(item, class == Comparison && k == "request", cited && !uncited[k])
 			}
 		}
 	}
@@ -154,7 +167,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 	if json.Unmarshal(data, &v) != nil {
 		return n, false
 	}
-	walk(v, false)
+	walk(v, false, class == DecisionFile)
 	return n, true
 }
 

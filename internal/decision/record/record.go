@@ -81,15 +81,33 @@ type Ref struct {
 	State string `json:"state,omitempty"`
 }
 
+// files says for each kind of reference where the record lies. The two that name
+// their file have nothing here.
+var files = map[string]string{
+	"run": "runs/{id}/run.json", "proposal": "proposals/{id}/proposal.json", "preview": "proposals/{id}/previews/{version}/preview.json",
+	"selection": "selections/{id}/selection.json", "judgment": "judgments/{id}/v{version}.json", "sweep": "sweeps/{id}/sweep.json",
+	"adoption": "adoptions/{id}.json", "decision": "decisions/{id}.json", "authorization": "authorizations/{id}/authorization.json",
+	"job": "jobs/{id}/job.json", "task": "tasks/{id}/task.json", "comparison": "comparisons/{id}.json",
+	"note": "", "mainline": "",
+}
+
+// Kinds lists everything that a reference can name. Whoever follows references
+// has to know them all.
+func Kinds() []string { return slices.Sorted(maps.Keys(files)) }
+
 // Path returns the file that a reference pins. The one of a run lies beside the
 // workspace, in the archive.
 func (r Ref) Path() (string, error) {
-	if r.File != "" {
+	file, known := files[r.Kind]
+	if !known {
+		return "", ErrInvalid
+	}
+	if file == "" {
 		at := strings.Split(r.File, "/")
-		s, known := Study{}, len(at) > 1
-		if known {
-			s, known = StudyOf(at[1])
+		if r.ID != "" || r.Version < 1 || len(at) < 2 {
+			return "", ErrInvalid
 		}
+		s, known := StudyOf(at[1])
 		switch {
 		case !known:
 		case r.Kind == "mainline":
@@ -99,28 +117,15 @@ func (r Ref) Path() (string, error) {
 		default:
 			known = false
 		}
-		if !known || r.ID != "" || r.Version < 1 {
+		if !known {
 			return "", ErrInvalid
 		}
 		return r.File, nil
 	}
-	n := strconv.Itoa(r.Version)
-	file, versioned := map[string]string{
-		"run": "runs/" + r.ID + "/run.json", "proposal": "proposals/" + r.ID + "/proposal.json",
-		"selection": "selections/" + r.ID + "/selection.json", "sweep": "sweeps/" + r.ID + "/sweep.json",
-		"adoption": "adoptions/" + r.ID + ".json", "decision": "decisions/" + r.ID + ".json",
-		"authorization": "authorizations/" + r.ID + "/authorization.json", "job": "jobs/" + r.ID + "/job.json",
-		"task": "tasks/" + r.ID + "/task.json", "comparison": "comparisons/" + r.ID + ".json",
-	}[r.Kind], false
-	if file == "" {
-		file, versioned = map[string]string{
-			"preview": "proposals/" + r.ID + "/previews/" + n + "/preview.json", "judgment": "judgments/" + r.ID + "/v" + n + ".json",
-		}[r.Kind], true
-	}
-	if file == "" || !fs.ID(r.ID) || versioned != (r.Version > 0) {
+	if !fs.ID(r.ID) || r.File != "" || strings.Contains(file, "{version}") != (r.Version > 0) {
 		return "", ErrInvalid
 	}
-	return file, nil
+	return strings.NewReplacer("{id}", r.ID, "{version}", strconv.Itoa(r.Version)).Replace(file), nil
 }
 
 type Object struct {
