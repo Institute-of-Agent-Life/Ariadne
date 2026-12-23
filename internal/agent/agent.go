@@ -667,10 +667,15 @@ func (r *Runner) Stop(task string) error {
 }
 
 // Pause keeps a task from sending another turn. A turn that is on its way
-// cannot be held. Its answer and the calls in it are still finished.
+// cannot be held. Its answer and the calls in it are still finished. A sample
+// runs through in one go and cannot be held either.
 func (r *Runner) Pause(task string) error {
-	if _, _, e := r.spec(task); e != nil {
+	spec, _, e := r.spec(task)
+	if e != nil {
 		return e
+	}
+	if spec.Kind != "task" {
+		return ErrInvalid
 	}
 	return r.s.Locked(func() error {
 		return r.s.SaveLocked(pauseFile(task), map[string]string{"at": time.Now().UTC().Format(time.RFC3339Nano)})

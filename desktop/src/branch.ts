@@ -19,9 +19,10 @@ export interface Change { lever: string; old?: string; new?: string; base?: stri
 export interface Description { label: string; purpose: string; reason: string; created_by: string }
 export type Scope = 'record' | 'group' | 'class' | 'batch' | 'product' | 'definition'
 export interface ProposalInput extends Description {
-  base: { run: string }; scope: Scope | 'cell' | 'sweep'; changes: Change[]
+  base: { run: string }; scope: Scope | 'cell' | 'sweep' | 'code'; changes: Change[]
   selection?: { id: string; sha256?: string }; judgment?: { id: string; version: number; sha256?: string }
   parents?: string[]
+  code?: { id: string; sha256: string; impact: { scope: string; keys: string[] } }
 }
 export interface Proposal extends ProposalInput {
   schema: string; id: string; request_id: string; base: Base; generated?: boolean; content_sha256: string; created_at: string
@@ -45,7 +46,10 @@ export interface Authorization {
 export type Intent = { note: string } & (
   { proposals: { id: string; digest: string; base: string; version: number }[] } |
   { sweep: { id: string; digest: string } })
-export interface Result { run: string; run_sha256: string; status: string; gap?: string }
+export interface Result {
+  run: string; run_sha256: string; status: string; gap?: string; reason?: string; differences?: string
+  refusal?: string // a code and what it is about
+}
 export interface Refusal {
   at: string; proposal: string; request_id: string; requested_by: string; reason: string; scope: string
   authorizations_checked: string[]
@@ -66,6 +70,13 @@ export interface Adoption {
   schema: string; study: string; synthetic: boolean; id: string; proposal: string; run: string; run_sha256: string
   by: string; at: string; status: string; scope: string; reason: string; manifest_sha256: string; changes: Change[]
   priority: string; recheck: string; global: string; outside: string; batch: string; conflicts: string[]
+}
+
+// What was decided about exactly these bytes. A record that met an opposite
+// decision is undetermined and settles nothing, so it counts last.
+export function decision(list: Adoption[], run: string, sha?: string) {
+  const mine = list.filter(a => a.run === run && a.run_sha256 === sha)
+  return mine.find(a => a.status === 'adopted') ?? mine[0]
 }
 
 export interface Lever {

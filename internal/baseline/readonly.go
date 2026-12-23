@@ -24,7 +24,17 @@ type VerifiedRun struct {
 }
 
 func OpenVerified(dir string) (*VerifiedRun, error) {
-	r, err := (reviewer{readOnly: true}).loadReview(dir, io.Discard)
+	return openWith(reviewer{readOnly: true}, dir)
+}
+
+// OpenSimulated is OpenVerified for the runs of a simulation, which every other
+// reader refuses.
+func OpenSimulated(dir string) (*VerifiedRun, error) {
+	return openWith(reviewer{readOnly: true, simulated: true}, dir)
+}
+
+func openWith(v reviewer, dir string) (*VerifiedRun, error) {
+	r, err := v.loadReview(dir, io.Discard)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +54,9 @@ func OpenPartial(dir string, withheld map[string]string) (*VerifiedRun, []string
 	}
 	a := &archive{parent: parent}
 	absent, err := a.verifyPartial(id, withheld)
+	if err == nil {
+		err = a.checkMark()
+	}
 	if err != nil {
 		a.close()
 		return nil, nil, err

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
+import { whole } from '../desk'
 
 type Constraint = { kind: 'fixed'; item: string; value: number } |
   { kind: 'equal' | 'exclusive'; item: string; other: string }
@@ -23,7 +24,7 @@ export function BoundsPanel() {
   const [outcome, setOutcome] = useState<Bounds>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const inputs = groups.map(g => ({ ...g, positive: Number(g.positive), denominator: Number(g.denominator),
+  const inputs = groups.map(g => ({ ...g, positive: whole(g.positive, 0), denominator: whole(g.denominator),
     unknown: g.unknown.split(/[,，\s]+/).filter(Boolean) }))
   const items = inputs.flatMap(g => g.unknown)
   const tooMany = items.length > 20
@@ -58,7 +59,7 @@ export function BoundsPanel() {
         <h3>{g.label}组</h3>
         {(['positive','denominator','unknown'] as const).map(field => <label key={field}>
           {{ positive: '已判正例数', denominator: '分母', unknown: '未定项键（逗号分隔）' }[field]}
-          <input type={field === 'unknown' ? 'text' : 'number'} min={field === 'denominator' ? 1 : 0}
+          <input inputMode={field === 'unknown' ? undefined : 'numeric'}
             data-testid={'bounds-' + g.id + '-' + field} value={g[field]} onChange={e =>
               setGroups(groups.map(row => row === g ? { ...row, [field]: e.target.value } : row))} />
         </label>)}
@@ -106,7 +107,7 @@ export function BoundsPanel() {
       })}
       <button data-testid="bounds-add-case" onClick={() => edit(cases.length, { id: '', constraints: [] })}>添加情境</button>
       <button data-testid="bounds-submit" onClick={submit} disabled={tooMany ||
-        groups.some(g => !g.positive || !g.denominator) || cases.some(c => !c.id.trim() ||
+        inputs.some(g => !(g.positive! >= 0) || !g.denominator) || cases.some(c => !c.id.trim() ||
           c.constraints.some(q => !items.includes(q.item) || q.kind !== 'fixed' && !items.includes(q.other)))}>
         计算界限</button>
     </fieldset>

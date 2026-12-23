@@ -31,6 +31,9 @@ export interface Run {
   comparable_runs?: string[]
 }
 export type Conflicts = { field: string; runs: string[] }[]
+// A sample and a real study can share an id. The core tells them apart by both,
+// and so does everything here that asks whether two studies are the same.
+export const studyKey = (s: { id: string; synthetic: boolean }) => s.id + '/' + s.synthetic
 export interface Tree {
   studies: {
     id: string; question: string; synthetic: boolean; conflicts: Conflicts
@@ -104,14 +107,20 @@ export interface Selection extends Submission {
 }
 export interface Archive { selections: Selection[]; damaged: { name: string; reason: string }[] }
 
+// The columns of the archived records.
+export interface Fields { key: string; account: string; text: string; label: string; relations: string[] }
+
+// CONFIRM adds the phrase of a decision in the main process. CLOSING answers
+// once the researcher wants to close the window, and LEAVE lets it close.
+export type Method = 'GET' | 'POST' | 'AUTHORIZE' | 'CONFIRM' | 'CLOSING' | 'LEAVE'
 declare global {
-  interface Window { ariadne: { request(method: 'GET' | 'POST' | 'AUTHORIZE', path: string, body?: unknown): Promise<unknown> } }
+  interface Window { ariadne: { request(method: Method, path: string, body?: unknown): Promise<unknown> } }
 }
 
 export function problems(checks: Eligibility) {
   const names = { archive: '封存', run: '运行', extract: '提取', lineage: '来源声明' }
   return (Object.keys(names) as (keyof Eligibility)[]).flatMap(key =>
-    checks[key].ok ? [] : [names[key] + ' (' + key + ') ' + (checks[key].reason ?? '未通过')])
+    checks[key].ok ? [] : [names[key] + ' · ' + (checks[key].reason ?? '未通过')])
 }
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {
@@ -123,7 +132,7 @@ export function unwrap<T>(reply: unknown): T {
   if (reply && typeof reply === 'object' && 'error' in reply && reply.error && typeof reply.error === 'object') {
     const error = reply.error as { code: string; message: string; run: Eligibility | null }
     throw Object.assign(Error([error.message, ...error.run ? problems(error.run) : []].join(' · ')),
-      { code: error.code })
+      { code: error.code, reply })
   }
   return reply as T
 }

@@ -65,7 +65,7 @@ async function persisted(d: Desktop) {
   const card = d.id('selection-card-' + saved.id)
   await expect(card.locator('h3')).toHaveText(question)
   await expect(card.locator('.note')).toHaveText(note)
-  await expect(card).toContainText(run)
+  await expect(card.getByTitle(run)).toContainText(run.slice(-10))
   await expect(card.locator('blockquote')).toHaveText(excerpts.map(item => item.text))
   for (const item of excerpts) {
     await expect(card).toContainText(item.record + ' · synthetic-t01-01 · dedupe-text/v1 · t01/v1')
@@ -103,7 +103,7 @@ test('interaction：交互项四候选、跨记录框选、重启后返回原系
   await unit(d, interaction)
   await fraction(d, ['c00638'], keys(638, 12))
   await expect(d.id('unit-excluded').locator('p')).toHaveText(keys(650, 16).map(id =>
-    id + ' · 同文组只计首条，改用逐条计数可恢复本条。 (duplicate_text)'))
+    id + ' · 同文组只计首条，改用逐条计数可恢复本条。'))
   await d.shot('08-fraction', 'unit-numerator-members')
   await d.shot('09-exclusions', 'unit-excluded')
 
@@ -275,7 +275,8 @@ test('missing-key：c00650 缺键、c00638 受阻、c00639 返回同次运行', 
     accounts_verified: 4, complete: false, representative: 'c00638' })
   await missingRecord(d, branch, 'unresolved_key')
   await d.id('ctx-back').click()
-  await d.context(branch, '运行 · ' + run)
+  await d.context(branch, '运行 · ' + run.slice(-10))
+  await expect(d.id('ctx-object')).toHaveAttribute('title', run)
   await expect(d.id('panel-missing')).toContainText('c00650')
   await expect(d.id('coef-' + run)).toHaveAttribute('data-highlighted', 'false')
   await d.shot('blocked-c00650', 'panel-missing')
