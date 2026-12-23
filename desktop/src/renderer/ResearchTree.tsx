@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import type { Context, Tree } from '../api'
+import { studyKey, type Context, type Tree } from '../api'
 import { Dock, type TreeActions } from './Dock'
 import { Icon } from './icons'
 import { grow, place, runKey, type Node, type Plans } from './treeGraph'
@@ -38,7 +38,7 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
   const holder = nodes.find(n => context && (n.key === runKey(context.run) ||
     n.kind === 'sweep' && n.items.some(i => i.branch?.runs.some(r => r.run_id === context.run))))
   const current = pick?.context === context && byKey.get(pick?.key ?? '') || holder ||
-    (tree.studies?.length ? nodes.find(n => n.kind === 'study' && n.study.id === study) : nodes[0])
+    (tree.studies?.length ? nodes.find(n => n.kind === 'study' && studyKey(n.study) === study) : nodes[0])
   const seen = nodes.map(n => cells.get(n.key)!)
   const edge = { col: Math.min(...seen.map(c => c.col)), row: Math.min(...seen.map(c => c.row)) }
   const size = { x: (Math.max(...seen.map(c => c.col)) - edge.col + 1) * pitch.x, y: (Math.max(...seen.map(c => c.row)) - edge.row + 1) * pitch.y }
@@ -90,8 +90,9 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
 
   function choose(node: Node) {
     // Another study closes what is open, so the pick stands beside nothing.
-    setPick({ key: node.key, context: node.study && node.study.id !== context?.study ? undefined : context })
-    if (node.study) enter(node.study.id)
+    const home = node.study && studyKey(node.study)
+    setPick({ key: node.key, context: home && home !== study ? undefined : context })
+    if (home) enter(home)
   }
 
   function step(event: React.KeyboardEvent) {

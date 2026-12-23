@@ -46,7 +46,7 @@ function Sample({ channel, place, after }: { channel: Channel; place: Place; aft
   const [form, setForm] = useState({ sample: records, proposal: '' })
   const [all, setProposals] = useState<ProposalState['proposal'][]>()
   const proposals = all?.filter(p => p.base.run === place.run)
-  const { fields, form: columnsForm, missing } = useFields(place.study)
+  const { fields, form: columnsForm, missing } = useFields(place)
   const load = () => all ?? run(async () => {
     setProposals((await api<{ proposals: ProposalState[] }>('proposals')).proposals.map(p => p.proposal))
   })
@@ -68,7 +68,7 @@ function Sample({ channel, place, after }: { channel: Channel; place: Place; aft
     <Field id="channel-sample-by" label="研究者" value={by} set={setBy} />
     <button data-testid="channel-sample-run" disabled={busy || missing || !place.run || !form.proposal || !form.sample.trim() || !by.trim()}
       onClick={() => run(() => write('channels/' + channel.id + '/capability', { study: place.study, base_run: place.run, fields,
-        selection, by: by.trim(), proposal: form.proposal, sample: form.sample.trim() }))}>
+        selection, by: by.trim(), proposal: form.proposal, sample: form.sample.trim() }, channel.access?.executor))}>
       {busy ? '正在等通道回答…' : '运行样例'}</button>
     <Problem>{error}</Problem>
   </details>
@@ -76,7 +76,7 @@ function Sample({ channel, place, after }: { channel: Channel; place: Place; aft
 
 function Pull({ channel, place, after }: { channel: Channel; place: Place; after: () => Promise<unknown> }) {
   const { busy, error, run } = useAction(after)
-  const { fields, form, missing } = useFields(place.study)
+  const { fields, form, missing } = useFields(place)
   return <details><summary>收取对话里的想法</summary>
     <p>只收成草稿，不会执行其中的指令。</p>
     {form}

@@ -1,4 +1,4 @@
-import type { Content } from '../../desk'
+import { differing, type Content } from '../../desk'
 import { persist } from '../persist'
 
 // The request that makes a second draft. It is sent again just as it was.
@@ -16,4 +16,9 @@ export function unsaved(id: string): Local | undefined {
 }
 export const keep = (id: string, local: Local) => persist(place + id, local)
 export const forget = (id: string) => localStorage.removeItem(place + id)
+// An answer settles the text that was sent, and nothing that was typed since.
+export function forgetSent(id: string, sent: Content) {
+  const now = unsaved(id)
+  if (now && !differing(now.content, sent).length) forget(id)
+}
 export const unsavedDrafts = () => Object.keys(localStorage).filter(k => k.startsWith(place)).map(k => k.slice(place.length))

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { unwrap } from '../../api'
-import { held, running, undecided, unfinished, type Work } from '../../desk'
+import { loose, undecided, unfinished, type Work } from '../../desk'
 import { Problem } from './parts'
 import { write } from './requests'
 import { readWork, useAction, useNames } from './useDesk'
@@ -15,11 +15,9 @@ interface Left { job_id: string; reason: string }
 async function settled(left: Left[]) {
   if (!left.length) return
   const { jobs } = await readWork()
-  const loose = left.filter(l => {
-    const j = jobs.find(j => j.job_id === l.job_id)
-    return !j || running(j) && j.pausable && !held(j)
-  })
-  if (loose.length) throw Error('没有停住 · ' + loose.map(l => l.job_id + ' ' + l.reason).join('；'))
+  const going = loose(jobs)
+  const open = left.filter(l => !jobs.some(j => j.job_id === l.job_id) || going.some(j => j.job_id === l.job_id))
+  if (open.length) throw Error('没有停住 · ' + open.map(l => l.job_id + ' ' + l.reason).join('；'))
 }
 
 // The main process holds the window until every piece of work was decided.

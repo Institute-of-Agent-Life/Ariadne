@@ -220,3 +220,47 @@ test('任务暂停了而它的脚本还在跑，不算停住；接入样例的�
   sample.agent!.spec = { ...sample.agent!.spec, kind: 'capability' }
   expect(unfinished([sample], sample.jobs)).toMatchObject([{ settled: false, noPause: expect.stringContaining('样例') }])
 })
+
+// A turn that asks for a trial: its call waits for the script that it started.
+const turn = job({ background: true })
+const call = job({ job_id: 'job-c', kind: 'tool_call', background: true, exec: 'intent' })
+const trial = job({ job_id: 'job-r', kind: 'run', parent: 'job-c', background: true, pausable: true })
+test('助手的每个子工作都要有后台授予，只有模型回合有就不放行，并写明缺的是哪一项', async () => {
+  const of = (...jobs: Job[]) => unfinished([task({ background: true, jobs })], jobs)
+  expect(undecided(of(turn, call, trial))).toEqual([])
+  for (const less of [{ ...trial, background: false }, { ...trial, background: false, exec: 'intent' as const, pausable: false }]) {
+    const left = of(turn, call, less)
+    expect(left).toMatchObject([{ background: false, detail: expect.stringContaining('派生运行 job-r') }])
+    const s = setup(left)
+    await s.exit.start(false)
+    expect(s.close).not.toHaveBeenCalled()
+    await expect(s.exit.leave()).rejects.toThrow('还有工作没有决定')
+  }
+  expect(undecided(unfinished([task({ background: false, jobs: [turn] })], [turn]))).toHaveLength(1)
+})
+
+test('任务暂停后只等已经送出的回合；还没起跑或没停住的脚本留住窗口并写明', () => {
+  const left = (...jobs: Job[]) => unfinished([task({ paused: true, jobs })], jobs)
+  const off = { background: false }
+  for (const exec of ['intent', 'started'] as const) expect(undecided(left({ ...turn, ...off, exec })), exec).toEqual([])
+  expect(undecided(left({ ...turn, ...off, exec: 'reserved' }))).toHaveLength(1)
+  for (const exec of ['reserved', 'intent', 'started'] as const) {
+    const [w] = left({ ...call, ...off }, { ...trial, ...off, exec, pausable: exec === 'started' })
+    expect(w, exec).toMatchObject({ settled: false, detail: expect.stringMatching(/没有停住.*派生运行 job-r/) })
+  }
+  expect(undecided(left({ ...call, ...off }, { ...trial, ...off, waiting: 'paused' }))).toEqual([])
+  expect(undecided(left({ ...call, ...off }))).toHaveLength(1)
+})
+
+test('同一步的两份说法，先读哪一份结果都一样，能不能暂停也取较不乐观的', () => {
+  const ways: Partial<Job>[] = [{ pausable: true }, { pausable: false, stop_requested: true }, { pausable: true, waiting: 'paused' },
+    { pausable: false, waiting: 'budget_confirm' }, { pausable: true, background: true }]
+  for (const kind of ['run', 'model_turn']) for (const over of [alone, {}, { paused: true }, { background: true }]) {
+    for (const one of ways) for (const other of ways) {
+      const [first, second] = both({ kind, ...one }, { kind, ...other }, over)
+      expect(second, JSON.stringify([kind, over, one, other])).toEqual(first)
+    }
+  }
+  const [mixed] = both({ ...script }, { ...script, pausable: false, stop_requested: true }, alone)
+  expect(mixed).toMatchObject([{ settled: false, noPause: expect.stringContaining('不支持暂停') }])
+})

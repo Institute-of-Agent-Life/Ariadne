@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Fields } from '../../api'
 import { whole, type Channel, type Place } from '../../desk'
-import { Amount, Choice, Field, lost, Picked, Problem } from './parts'
+import { Amount, Choice, Field, lost, Picked, placeKey, Problem } from './parts'
 import { ask, newID, order, starts, useUnanswered } from './requests'
 import { useSaved } from './useDesk'
 
 // These work with their own program or service. The rest are model endpoints.
 export const outer = (c?: Channel) => c?.provider === 'yuki' || c?.provider === 'assist'
-interface Order { id: string; path: 'tasks' | 'delegations'; goal: string; body: Record<string, unknown> }
+interface Order { id: string; path: 'tasks' | 'delegations'; goal: string; executor?: string; body: Record<string, unknown> }
 // What the researcher saw, and the very order that they saw it for.
 interface Shown { order: Order; sha: string; task?: string; parts: { id: string; text: string | null }[] }
 
 export const columns = { key: '记录键', account: '账号列', text: '原文列', label: '标签列', relations: '关系列，逗号分隔' }
-export function useFields(study: string) {
-  const [text, setText] = useSaved<Record<keyof Fields, string>>('fields.' + study,
+export function useFields(place: Place) {
+  const [text, setText] = useSaved<Record<keyof Fields, string>>('fields.' + placeKey(place),
     { key: '', account: '', text: '', label: '', relations: '' })
   const fields: Fields = { ...text, relations: text.relations.split(/[,，]/).map(s => s.trim()).filter(Boolean) }
   const form = <details><summary>数据列</summary>
@@ -32,12 +32,12 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
   const [looking, setLooking] = useState('')
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
-  const { fields, form: columnsForm, missing } = useFields(place.study)
+  const { fields, form: columnsForm, missing } = useFields(place)
   const channel = channels.find(c => c.id === form.channel)
   const outside = outer(channel)
   const turns = whole(form.turns), cost = whole(form.cost)
   const edit = (next: Partial<typeof form>) => setForm(old => ({ ...old, ...next }))
-  const now: Omit<Order, 'id'> = { path: outside ? 'delegations' : 'tasks', goal: form.goal.trim(), body: {
+  const now: Omit<Order, 'id'> = { path: outside ? 'delegations' : 'tasks', goal: form.goal.trim(), executor: channel?.access?.executor, body: {
     channel: form.channel, study: place.study, base_run: place.run, fields, selection: form.selection,
     goal: form.goal.trim(), by: by.trim(),
     ...outside ? { trial: form.trial, ...form.work.trim() && { work_id: form.work.trim() } }
@@ -46,7 +46,7 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
   const ready = place.run && channel && form.goal.trim() && by.trim() && !missing && !lost(place, form.selection) && (outside || turns && !Number.isNaN(cost))
   // What was seen holds for the program that it was made for, and no longer
   // than everything it names can be chosen.
-  const key = JSON.stringify([now, channel?.access?.executor, !!ready])
+  const key = JSON.stringify([now, !!ready])
   const latest = useRef({ key, id: '' })
   if (!latest.current.id || latest.current.key !== key) latest.current = { key, id: newID() }
   const { id } = latest.current
@@ -79,12 +79,12 @@ export function NewTask({ place, channels, after }: { place: Place; channels: Ch
     const { visible_copy: c } = await order<{ visible_copy: { id: string; sha256: string } }>(o.path, o.id, o.body)
     return { order: o, sha: c.sha256, parts: [await sent(c.id)] }
   }
-  async function start({ order: { id, path, goal, body }, sha, task }: Shown) {
+  async function start({ order: { id, path, goal, executor, body }, sha, task }: Shown) {
     if (latest.current.id !== id) return // something changed since, and the button is about to go
     setStarting(true)
     setError('')
     try {
-      const { task_id } = await ask<{ task_id: string }>({ id, method: 'POST', path, flat: true, task,
+      const { task_id } = await ask<{ task_id: string }>({ id, method: 'POST', path, flat: true, task, executor,
         body: { ...body, [path === 'delegations' ? 'content_sha256' : 'copy_sha256']: sha } })
       // Only the words that were sent are done with.
       setForm(old => old.goal.trim() === goal ? { ...old, goal: '' } : old)

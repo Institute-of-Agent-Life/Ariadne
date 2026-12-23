@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Description } from '../../branch'
-import { contested, differing, mergeDraft, type Content, type Draft, type DraftConflict, type DraftView, type Pick, type Task } from '../../desk'
-import { forget, keep, unsaved, unsavedDrafts, type Copy } from './local'
+import { contested, differing, inexact, mergeDraft, type Content, type Draft, type DraftConflict, type DraftView, type Pick, type Task } from '../../desk'
+import { forget, forgetSent, keep, unsaved, unsavedDrafts, type Copy } from './local'
 import { Choice, Field, Problem } from './parts'
 import { deliver, newID, write } from './requests'
 import { useAction, useSaved } from './useDesk'
@@ -12,6 +12,12 @@ const word = (v: unknown) => v === undefined ? '（没有这一项）' : typeof 
 
 const conflictOf = (e: unknown) =>
   (e as { code?: string }).code === 'draft_conflict' ? (e as { reply: DraftConflict }).reply : undefined
+
+// A field that is only shown here goes back with the rest.
+function exact(content: Content) {
+  const odd = inexact(content, n => Math.abs(n) <= Number.MAX_SAFE_INTEGER)
+  if (odd.length) throw Error('草稿里有本机不能精确表示的数字，没有保存 · ' + odd.join('；'))
+}
 
 // A correction starts a proposal of its own. The task and its work stay.
 export type Lead = (run: string, to?: Description | string) => void
@@ -57,6 +63,11 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
   const [content, setContent] = useState<Content>(start.content)
   const screen = useRef(content)
   screen.current = content
+  // An answer can come after this editor was closed, and then it changes no draft
+  // that is open now.
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  const [copying, setCopying] = useState(false)
   const [unkept, setUnkept] = useState(false)
   // Typing goes on without room on this machine, but not without a word.
   const hold = (base: number, content: Content, copy?: Copy) => {
@@ -90,6 +101,7 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
   // The core now holds a version that has dealt with the text mine. What was
   // typed since then is an edit of mine, and is never dropped.
   function follow(now: Draft, mine: Content, done: string) {
+    if (!live.current) return forgetSent(id, mine)
     const typed = screen.current
     setPicks({})
     if (!differing(typed, mine).length) {
@@ -110,6 +122,7 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
   }
   // Another version with the same text is this one, whose answer was lost.
   async function put(draft: string, next: Content, on: number) {
+    exact(next)
     try {
       return await write<Draft>('drafts', { draft_id: draft, task_id: task, base_version: on, by: by.trim(), content: next })
     } catch (e) {
@@ -132,7 +145,13 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
       setState('别人先保存了')
     }
   })
-  const keepBoth = (theirs: Draft) => run(async () => {
+  // The text stays as it is meanwhile, because the copy is made of it.
+  const keepBoth = (theirs: Draft) => {
+    setCopying(true)
+    return run(() => both(theirs)).finally(() => setCopying(false))
+  }
+  async function both(theirs: Draft) {
+    exact(content)
     const copy = unsaved(id)?.copy ?? { request: newID(),
       body: { draft_id: 'draft-' + newID(), task_id: task, base_version: 0, by: by.trim(), content } }
     const second = copy.body.draft_id
@@ -147,13 +166,14 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
       follow(theirs, content, '两份都已保留')
       return saved()
     }
+    if (!live.current) return // the text is still with the first draft
     // Somebody went on with the copy. My text becomes an unsaved edit of it,
     // and the researcher sees both.
     keep(second, { base: mine, task, content: screen.current })
     forget(id)
     await saved()
     move(second)
-  })
+  }
   // A pause in typing saves. A conflict or a missing name waits for a person.
   useEffect(() => {
     if (state !== '未保存' || clash || busy || !by.trim() || error) return
@@ -166,12 +186,14 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
   const fields = Object.keys(content)
   return <article data-testid={'draft-' + id}>
     <small>{id} · 基于版本 {version}</small> <span role="status" data-testid="draft-state">{busy ? '正在保存…' : state}</span>
+    <fieldset disabled={copying}>
     {fields.map(k => typeof content[k] === 'string' || content[k] === undefined
       ? <Field key={k} id={'draft-field-' + k} label={names[k] ?? k} area={k !== 'label'} value={String(content[k] ?? '')}
         set={v => change(k, v)} />
       : <p key={k}>{names[k] ?? k} · {word(content[k])}</p>)}
     {['rule', 'exceptions', 'open'].filter(k => !fields.includes(k)).map(k =>
       <button key={k} onClick={() => change(k, '')}>加上{names[k]}</button>)}
+    </fieldset>
     <Field id="draft-by" label="研究者" value={by} set={setBy} />
     {!clash && <button data-testid="draft-save" disabled={busy || !by.trim() || state !== '未保存' && !recovered}
       onClick={() => save(content, version)}>现在保存</button>}

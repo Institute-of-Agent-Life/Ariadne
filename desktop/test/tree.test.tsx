@@ -473,3 +473,84 @@ test('图上的采纳也按运行的摘要认，未定和已采纳并存时说�
   await press(spot('TRIAL').querySelector('button'))
   expect(dock().textContent).toContain('丙 于')
 })
+
+test('选了另一个研究后，之前点开而晚到的运行不再打开；没有再选时照常打开', async () => {
+  world(pair())
+  rulesOf('t01', 't02')
+  for (const [other, now] of [[true, 't02'], [false, 't01']] as const) {
+    let give!: (v: unknown) => void
+    const reply = new Promise(resolve => { give = resolve })
+    replies.set('/v1/runs/' + base.run_id + '/coefficient', reply)
+    await show()
+    await press(spot('BASE').querySelector('[data-testid^=coef-]'))
+    if (other) await press(spot('study:t02/true').querySelector('button'))
+    await act(async () => give(distribution))
+    expect(document.querySelector('.project')!.textContent).toContain(other ? '另一个问题' : '合成问题')
+    expect(by('ctx-run')!.title).toBe(other ? '' : base.run_id)
+    await rules()
+    expect(by('policy')!.textContent).toContain(now)
+    await act(async () => root.unmount())
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+  }
+})
+
+test('从工作台直接回到另一个研究的运行，之后读取失败关掉它，当前研究仍是那一个', async () => {
+  world(pair())
+  rulesOf('t01', 't02')
+  replies.set('/v1/drafts', { drafts: [] }).set('/v1/ideas', { queries: null, drafts: [{ id: 'i1', text: '核对', source: { origin: 'x', conversation_id: 'c', event_id: 'e' }, received_at: '',
+    target: { branch: 'base', node: 'x', version: far.run_id } }] })
+  await show()
+  await press(spot('study:t01/true').querySelector('button'))
+  await press(by('desk-switch'))
+  await press(by('desk-view-drafts'))
+  await press(by('idea-go-i1'))
+  const name = () => document.querySelector('.project')!.textContent
+  expect(by('ctx-run')!.title).toBe(far.run_id)
+  expect(name()).toContain('另一个问题')
+  replies.set('/v1/locate', { error: { code: 'internal', message: '读不出来', run: null } })
+  await press(by('map-switch-theory'))
+  expect(by('ctx-run')!.title).toBe('')
+  expect(name()).toContain('另一个问题')
+})
+
+test('编号相同的合成样例和真实研究是两个研究，来回切换都不沿用对方的运行和没发布的改动', async () => {
+  const both = tree()
+  both.studies.push({ id: 't01', question: '真的问题', synthetic: false, conflicts: [], branches: [branch('base', null, far)] })
+  world(both)
+  rulesOf('t01')
+  await show()
+  const sides = [{ node: 'study:t01/false', run: far, name: '真的问题', kind: '真实研究' }, { node: 'study:t01/true', run: base, name: '合成问题', kind: '合成样例' }]
+  for (const [i, side] of [...sides, ...sides].entries()) {
+    const other = sides[1 - i % 2]
+    await press(spot(side.run.run_id).querySelector('button'))
+    expect(document.querySelector('.project')!.textContent).toBe(side.name + side.kind)
+    await rules()
+    for (const id of ['policy', 'budget', 'channels']) expect(by(id)!.textContent, id).toContain(side.name + ' · t01 · ' + side.kind)
+    expect(by('grant-new')?.textContent ?? side.run.run_id).toContain(side.run.run_id)
+    // Nothing that was typed for one counts for the other.
+    expect(by('budget-cost')!.value).toBe('9')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(by('budget-cost'), '77')
+      by('budget-cost')!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await press(spot(other.node).querySelector('button'))
+    expect(by('ctx-run')!.title).toBe('')
+    expect(document.querySelector('.project')!.textContent).toBe(other.name + other.kind)
+    expect(spot(other.node).dataset.current).toBe('true')
+    expect(by('budget-cost')!.value).toBe('9')
+  }
+})
+
+test('采纳记录没有读到时，图上不说试跑还没有采纳', async () => {
+  const trial = run('TRIAL', 6)
+  for (const read of [true, false]) {
+    world(tree(branch('prop-trial', 'base', trial)), [plan('trial', 2, { run: trial.run_id })])
+    if (!read) replies.delete('/v1/adoptions')
+    await show()
+    await press(spot('TRIAL').querySelector('button'))
+    expect(dock().textContent!.includes('还没有采纳')).toBe(read)
+    expect(dock().textContent!.includes('没有读到采纳记录')).toBe(!read)
+    await act(async () => root.unmount())
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+  }
+})

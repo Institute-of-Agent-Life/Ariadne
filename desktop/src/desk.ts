@@ -4,7 +4,7 @@ import { decision, type Adoption } from './branch'
 // derives a permission from it.
 export type Exec = 'registered' | 'reserved' | 'intent' | 'started' | 'exited' | 'abandoned' | 'unverified'
 export interface Job {
-  job_id: string; request_id: string; task_id: string; kind: string; tool?: string; executor: string
+  job_id: string; request_id: string; task_id: string; parent?: string; kind: string; tool?: string; executor: string
   exec: Exec; outcome: string; waiting: string | null; stop_requested: boolean
   cost_state: string; cost: number; note?: string; accepted?: string
   proposal?: string; content_sha256?: string; code_change?: string; context_id?: string
@@ -21,7 +21,7 @@ export interface Task {
     continues_from?: string }
   agent: {
     // The columns keep the names of the core here.
-    spec: { kind: 'task' | 'capability'; base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
+    spec: { kind: 'task' | 'capability'; request_id?: string; base_run: string; fields: { Key: string; Account: string; Text: string; Label: string; Relations: string[] | null }
       limits: { turns: number; cost?: number } }
     stopped: boolean
     turns: { n: number; job_id: string; exec: Exec; outcome: string; cost_state: string; cost: number; egress_id: string
@@ -120,7 +120,7 @@ type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null;
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
 export interface Place {
-  study: string; question?: string; run: string; selections: { id: string; note: string; units: string[] }[]
+  study: string; synthetic?: boolean; question?: string; run: string; selections: { id: string; note: string; units: string[] }[]
   studyOf?: (run: string) => string | undefined // a proposal names only its run
 }
 
@@ -131,6 +131,16 @@ export function whole(text: string, least = 1) {
   if (!typed) return undefined
   const n = /^\d+$/.test(typed) ? Number(typed) : NaN
   return Number.isSafeInteger(n) && n >= least ? n : NaN
+}
+
+// Settings are published as a whole, also what nobody edited. A number that this
+// program cannot hold would go back as another one. This names every such number.
+const parts: Record<string, string> = { studies: '研究', channels: '通道', prices: '价格', grants: '授予', limits: '上限', object: '对象',
+  cost: '费用', seconds: '机器秒数', processes: '同时进程', count: '次数', version: '版本', wall_seconds: '运行秒数', selection_version: '选区版本' }
+export function inexact(value: unknown, fits = Number.isSafeInteger as (n: number) => boolean, at: string[] = []): string[] {
+  if (typeof value === 'number') return fits(value) ? [] : [at.join(' · ')]
+  if (!value || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([name, v]) => inexact(v, fits, [...at, Array.isArray(value) ? v?.id ?? name : parts[name] ?? name]))
 }
 
 // A sample of a channel runs through in one go. It can be stopped, but not held.
@@ -167,20 +177,27 @@ const states: Record<string, [Mark, string]> = {
   idle: ['ended', '未在推进']
 }
 const proven = (agent: Task['agent'], name: string) => !!agent?.evidence.some(l => l.name === name && l.state === 'present')
-// The runs of a task that passed the checks, each with what was decided about it.
-export function verdicts(agent: NonNullable<Task['agent']>, adoptions: Adoption[]) {
+// What was decided about the runs of a task that passed the checks. Everything
+// that is said about it comes from here. Without the records nothing is known.
+export type Decided = 'present' | 'undetermined' | 'missing' | 'unread'
+export function decided(agent: NonNullable<Task['agent']>, adoptions?: Adoption[]): { state: Decided; runs: { run: string; state: Decided }[] } {
+  if (!adoptions) return { state: 'unread', runs: [] }
   const of = (name: string) => agent.evidence.find(l => l.name === name)?.evidence ?? []
   const sums = new Map(of('execution').map(e => e.split(' ') as [string, string]))
-  return [...new Set(of('artifacts'))].map(run => ({ run, status: decision(adoptions, run, sums.get(run))?.status }))
+  const runs = [...new Set(of('artifacts'))].map(run => {
+    const status = decision(adoptions, run, sums.get(run))?.status
+    return { run, state: status === 'adopted' ? 'present' as const : status ? 'undetermined' as const : 'missing' as const }
+  })
+  return { state: (['present', 'undetermined'] as const).find(s => runs.some(r => r.state === s)) ?? 'missing', runs }
 }
 // What the evidence of a completed task lets anybody say.
 export function ending({ agent, delegation, jobs }: Task, adoptions?: Adoption[]) {
   if (agent) {
     if (!proven(agent, 'artifacts')) return '没有读到通过核验的运行产物，不能当作已经有结果'
-    if (!adoptions) return '有通过核验的运行，没有读到采纳记录'
-    const runs = verdicts(agent, adoptions)
-    const yes = runs.filter(r => r.status === 'adopted').length
-    const open = runs.filter(r => r.status && r.status !== 'adopted').length
+    const { state, runs } = decided(agent, adoptions)
+    if (state === 'unread') return '有通过核验的运行，没有读到采纳记录'
+    const yes = runs.filter(r => r.state === 'present').length
+    const open = runs.filter(r => r.state === 'undetermined').length
     if (runs.length === 1) return '有一个通过核验的运行，' + (yes ? '已由你采纳' : open ? '采纳未定，等待裁决' : '等你决定是否采纳')
     return ['有 ' + runs.length + ' 个通过核验的运行', yes && yes + ' 个已由你采纳', open && open + ' 个采纳未定，等待裁决',
       runs.length > yes + open && runs.length - yes - open + ' 个等你决定是否采纳'].filter(Boolean).join('，')
@@ -229,8 +246,8 @@ export interface Work {
   detail: string
 }
 // A job only moves forward, so of two readings the one further on is the newer.
-// At the same step nobody can tell which is, and the less settled word counts.
-// asked remembers a stop that only one of them mentions.
+// At the same step nobody can tell which is, and the less settled word counts,
+// whichever was read first. asked remembers a stop that only one of them mentions.
 const order: Exec[] = ['registered', 'reserved', 'intent', 'started', 'unverified', 'exited', 'abandoned']
 type Reading = Job & { asked: boolean }
 function newest(...readings: Job[][]) {
@@ -240,12 +257,21 @@ function newest(...readings: Job[][]) {
     const ahead = old ? order.indexOf(j.exec) - order.indexOf(old.exec) : 1
     const known = !old || ahead > 0 ? j : ahead < 0 ? old : { ...j,
       stop_requested: j.stop_requested && old.stop_requested, background: j.background && old.background,
-      waiting: j.waiting === 'paused' ? old.waiting : j.waiting }
+      pausable: j.pausable && old.pausable, waiting: j.waiting === old.waiting ? j.waiting : null }
     out.set(j.job_id, { ...known, asked: j.stop_requested || !!old?.asked })
   }
   return [...out.values()]
 }
-export const held = (j: Job) => j.stop_requested || j.waiting === 'paused'
+const held = (j: Job) => j.stop_requested || j.waiting === 'paused'
+// The work of a task that a pause has not held. Only a turn that left the
+// machine is waited for. A call stands still together with its script.
+export function loose(jobs: Job[]) {
+  const active = jobs.filter(running)
+  return active.filter(j => !held(j) && !(j.kind === 'model_turn' && j.exec !== 'reserved') &&
+    !active.some(x => x.parent === j.job_id && held(x)))
+}
+const kinds: Record<string, string> = { model_turn: '模型回合', tool_call: '工具调用', preview: '预览', run: '派生运行' }
+const listed = (jobs: Job[]) => jobs.map(j => (kinds[j.kind] ?? j.kind) + ' ' + j.job_id).join('、')
 // A stop that nobody confirmed is not over, even if the work itself was lost.
 const unstopped = (j: Reading) => j.exec === 'unverified' && j.asked
 const stopping = (j: Reading) => running(j) && j.asked || unstopped(j)
@@ -263,19 +289,22 @@ export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
     const active = mine.filter(running)
     const moving = active.length > 0 || t.state.state === 'running'
     if (!moving && !mine.some(unstopped)) continue
-    // The policy is asked for the task and again for each turn or order of it.
-    const own = active.filter(j => !t.agent || j.kind === 'model_turn')
+    // The policy is asked for the task and again for each piece of its work.
+    const bound = active.filter(j => !j.background)
     // Only a task that goes on begins something new.
     const resumed = active.some(j => !t.jobs.some(x => x.job_id === j.job_id && running(x)))
     const quiet = active.every(held)
-    const paused = t.paused && !sample(t) && !resumed && active.every(j => held(j) || !j.pausable)
+    const going = loose(active)
+    const paused = t.paused && !sample(t) && !resumed && !going.length
     out.push({
       id: t.task.task_id, path: 'tasks/' + t.task.task_id, label: t.task.goal || t.task.task_id,
-      background: t.background && own.every(j => j.background),
+      background: t.background && !bound.length,
       settled: !moving || (t.agent ? paused || t.agent.stopped && quiet : active.length > 0 && quiet),
       stopping: mine.some(stopping),
       noPause: sample(t) ? '接入样例不支持暂停，可以停止' : t.agent ? '' : '已送出的外部工作不支持暂停',
-      detail: t.agent && active.some(j => !j.pausable) ? '已送出的回合会等它结束，不再开始新的回合' : ''
+      detail: [t.background && bound.length && '没有获准在关窗后继续 · ' + listed(bound),
+        t.agent && t.paused && !sample(t) && going.length && '任务已暂停，这些本机工作还没有停住 · ' + listed(going),
+        t.agent && active.some(j => j.kind === 'model_turn') && '已送出的回合会等它结束，不再开始新的回合'].filter(Boolean).join('。')
     })
   }
   for (const j of left.values()) {

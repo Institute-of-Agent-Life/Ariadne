@@ -1,7 +1,7 @@
 import type { Adoption, Description, Judgment, ProposalState } from '../branch'
 import { BranchDesk } from './BranchDesk'
 import { useEffect, useRef, useState, type Ref } from 'react'
-import { api, type CommentRecord, type Context, type Distribution,
+import { api, studyKey, type CommentRecord, type Context, type Distribution,
   type Location, type MapName, type Maps, type Selection, type Submission, type Unit } from '../api'
 import { Desk } from './desk/Desk'
 import { DistributionPanel, RecordPanel, UnitPanel } from './Evidence'
@@ -51,7 +51,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const { tree, eligible, cards, write, dispatch, refresh, read } = useSelectionState()
   const [judgments, setJudgments] = useState<Record<string, Judgment[]>>({})
   const [view, setView] = useState<View>({})
-  const [studyID, setStudyID] = useState('')
+  const [chosen, setChosen] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [desk, setDesk] = useState<'never' | 'open' | 'hidden'>('never')
@@ -125,7 +125,6 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       const next = await load()
       if (id === latest.current) {
         setView(next)
-        if (next.context) setStudyID(next.context.study)
         if (next.context?.map === 'tree' && next.context.object.kind === 'coefficient') {
           requestAnimationFrame(() => document.querySelector('[data-testid^="coef-"][data-selected=true]')
             ?.scrollIntoView?.({ block: 'nearest' }))
@@ -148,20 +147,20 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     }
   }
 
-  function learn(states: ProposalState[], adoptions: Adoption[], problem?: string) {
+  function learn(states: ProposalState[], adoptions: Adoption[], problem?: string, unread?: boolean) {
     // Neither archive forgets an entry, so what one reader found is added to
     // what is already known.
     setPlans(old => ({
       states: [...new Map([...old?.states ?? [], ...states].map(s => [s.proposal.id, s])).values()],
       adoptions: [...new Map([...old?.adoptions ?? [], ...adoptions].map(a => [a.id, a])).values()],
-      error: problem ?? old?.error
+      error: problem ?? old?.error, unread: unread ?? old?.unread
     }))
   }
   async function readPlans() {
     const [list, kept] = await Promise.allSettled([
       api<{ proposals: ProposalState[] }>('proposals'), api<{ adoptions: Adoption[] }>('adoptions')])
     learn(list.status === 'fulfilled' ? list.value.proposals ?? [] : [], kept.status === 'fulfilled' ? kept.value.adoptions ?? [] : [],
-      [list, kept].some(r => r.status === 'rejected') ? '提案或采纳记录没有读到，图上可能缺少它们' : '')
+      [list, kept].some(r => r.status === 'rejected') ? '提案或采纳记录没有读到，图上可能缺少它们' : '', kept.status === 'rejected')
   }
   // Reads the tree again without leaving what is open.
   async function regrow() {
@@ -247,13 +246,13 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     setAim('')
     navigate(() => load(context), context.run)
   }
-  // One study is worked on at a time. Whatever is open belongs to it.
-  function enter(study: string) {
-    setStudyID(study)
-    if (!ctx || ctx.study === study) return
+  // One study is worked on at a time. Whatever is open belongs to it, and what
+  // was still being read was asked for before this choice.
+  function enter(next: string) {
     latest.current++
     setLoading(false)
-    setView({})
+    setChosen(next)
+    if (ctx && next !== key) setView({})
   }
   // The panel at the side works on the open run, so open it before pointing there.
   function point(context: Context, target: string) {
@@ -313,9 +312,12 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     setError('科技树里没有这个运行 · ' + run)
   }
 
-  const study = studyID ? tree?.studies?.find(s => s.id === studyID) : tree?.studies?.length === 1 ? tree.studies[0] : undefined
-  const here = ctx && ctx.study === study?.id ? ctx : undefined
-  const studyOf = (run: string) => tree?.studies?.find(s => s.branches.some(b => b.runs.some(r => r.run_id === run)))?.id
+  // A run is in one study only, so an open run says which one this is.
+  const home = (run: string) => tree?.studies?.find(s => s.branches.some(b => b.runs.some(r => r.run_id === run)))
+  const study = ctx ? home(ctx.run) : tree?.studies?.find(s => studyKey(s) === chosen) ??
+    (tree?.studies?.length === 1 ? tree.studies[0] : undefined)
+  const key = study && studyKey(study)
+  if (ctx && key && key !== chosen) setChosen(key)
   const planned = plans?.states.find(s => s.proposal.id === ctx?.branch)?.proposal.label
   function turn(name: MapName) {
     if (desk === 'open') leaveDesk()
@@ -363,8 +365,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
       </div>
     </header>
-    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: study?.id ?? '', question: study?.question, studyOf,
-      run: here?.run ?? '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && c.entry.context.run === here?.run
+    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: study?.id ?? '', synthetic: study?.synthetic, question: study?.question, studyOf: run => home(run)?.id,
+      run: study && ctx?.run || '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && study && c.entry.context.run === ctx?.run
         ? [{ id: c.entry.id, note: c.entry.note, units: [...new Set(c.entry.items.map(i => i.unit))] }] : []) }} />}
     <main hidden={desk === 'open'}>
       <div className="canvas stage">
@@ -384,7 +386,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
           {location.candidates.map(item => <button key={item.id} data-testid={'candidate-' + item.id}
             onClick={() => accept(item.id)}>{item.label} · {item.relation}</button>)}
         </section>}
-        {tree && map === 'tree' && <ResearchTree tree={tree} plans={plans} study={study?.id} enter={enter} context={ctx} highlight={highlight} camera={camera}
+        {tree && map === 'tree' && <ResearchTree tree={tree} plans={plans} study={key} enter={enter} context={ctx} highlight={highlight} camera={camera}
           reread={() => void regrow()} open={open} go={(to, from) => locate(to, undefined, from)} aside={point} desk={() => setDesk('open')} />}
         {ctx && maps && <Diagram maps={maps} context={ctx} highlight={highlight}
           select={(object, term) => choose(object, term ? { term } : null)} />}

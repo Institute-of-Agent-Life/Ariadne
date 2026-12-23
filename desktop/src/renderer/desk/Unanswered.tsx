@@ -28,7 +28,7 @@ export function Unanswered({ after, enter }: { after: () => Promise<unknown>; en
   useEffect(() => { for (const k of open) void again(k) }, [])
   if (!open.length && !ends.length) return null
   return <section className="warning" role="status" data-testid="unanswered">
-    {open.map(k => <p key={k.id}>{wish(k)} · 没有收到答复，不知道核心是否已经接下。
+    {open.map(k => <p key={k.id}>{wish(k)} · 待核实 · {k.held ?? '没有收到答复，不知道核心是否已经接下'}。
       <button data-testid="unanswered-retry" onClick={() => again(k)}>用原请求再核对</button>
       <button data-testid="unanswered-drop" title="核心如果已经接下，这件事仍会进行" onClick={() => drop(k.id)}>不再追问</button></p>)}
     {ends.map(e => <p key={e.id}>{e.text}

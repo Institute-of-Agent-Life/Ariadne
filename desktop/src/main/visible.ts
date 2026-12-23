@@ -9,7 +9,7 @@ type Shape = true | [Shape] | { [name: string]: Shape }
 const names = <T extends string>(...list: T[]) => Object.fromEntries(list.map(n => [n, true])) as Record<T, true>
 
 const job: Record<keyof Job, Shape> = {
-  ...names('job_id', 'request_id', 'task_id', 'kind', 'tool', 'executor', 'exec', 'outcome', 'waiting', 'stop_requested', 'cost_state', 'cost',
+  ...names('job_id', 'request_id', 'task_id', 'parent', 'kind', 'tool', 'executor', 'exec', 'outcome', 'waiting', 'stop_requested', 'cost_state', 'cost',
     'note', 'accepted', 'proposal', 'content_sha256', 'code_change', 'context_id', 'pausable', 'background', 'risk', 'verdict'),
   receipt: names('run', 'run_sha256', 'reason', 'ended_at'),
   resolution: names('outcome', 'reason', 'provider_id', 'usage', 'not_found', 'accept_risk')
@@ -24,7 +24,7 @@ const task: Record<keyof Task, Shape> = {
   task: names('task_id', 'study', 'branch', 'selection', 'goal', 'channel', 'by', 'continues_from'),
   agent: {
     ...names('stopped', 'evidence', 'usage'),
-    spec: names('kind', 'base_run', 'fields', 'limits'),
+    spec: names('kind', 'request_id', 'base_run', 'fields', 'limits'),
     inputs: [names('input_id')],
     turns: [{ ...names('n', 'job_id', 'exec', 'outcome', 'cost_state', 'cost', 'egress_id', 'model_requested', 'model_reported', 'text'),
       calls: [names('call_id', 'tool', 'outcome', 'reason', 'job_id', 'run')] }],

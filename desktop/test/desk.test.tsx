@@ -29,7 +29,7 @@ const errand = (over: Partial<NonNullable<Task['delegation']>> = {}): Task['dele
 const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
 const budget = { config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
   status: { Consumed: 3, Committed: 2, Queued: 0, Unknown: 1, Seconds: 0, Processes: 0, Count: 0, Limits: {} } }
-const place: Place = { study: 't01', run: 'r1', selections: [{ id: 'sel-1', note: '同文', units: ['08-2025-05'] }] }
+const place: Place = { study: 't01', synthetic: true, run: 'r1', selections: [{ id: 'sel-1', note: '同文', units: ['08-2025-05'] }] }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -38,7 +38,7 @@ beforeEach(() => {
   request.mockClear()
   localStorage.clear()
   localStorage.setItem('ariadne.by', JSON.stringify({ v: '研究者' }))
-  localStorage.setItem('ariadne.fields.t01', JSON.stringify({ v: { key: 'comment_id', account: 'account', text: 'text',
+  localStorage.setItem('ariadne.fields.t01/true', JSON.stringify({ v: { key: 'comment_id', account: 'account', text: 'text',
     label: 'label', relations: 'unit, month' } }))
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   replies = new Map<string, unknown>([
@@ -285,7 +285,7 @@ test('原来选的选区不在当前运行里时，要重新选过才能看外�
   await desk()
   await fill('核对')
   await type('task-new-selection', 'sel-1')
-  const other = { study: 't01', run: 'r2', selections: [{ id: 'sel-2', note: '另一组', units: ['09-2025-05'] }] }
+  const other = { ...place, run: 'r2', selections: [{ id: 'sel-2', note: '另一组', units: ['09-2025-05'] }] }
   await show(<Desk place={other} hidden={false} lead={vi.fn()} />)
   expect(el('task-new-look').disabled).toBe(true)
   expect(el('task-new').textContent).toContain('重新选')
@@ -785,7 +785,7 @@ test('换了基准运行，供预览的提案要重新选', async () => {
 })
 
 test('样例沿用提案的选区并显示每一步，填过的数据列在新任务里也有', async () => {
-  localStorage.removeItem('ariadne.fields.t01')
+  localStorage.removeItem('ariadne.fields.t01/true')
   const local = channel('local')
   local.access!.steps = [{ name: 'a', passed: true, detail: '读到样例' }, { name: 'b', passed: false, detail: '数错了' }]
   replies.set('/v1/channels', { channels: [local] })
@@ -1439,7 +1439,8 @@ test('每一处金额、次数和回合都只收能精确表示的正整数', as
 })
 
 test('重开后又收到无法核实时，只有核心记下已确认才说已确认', async () => {
-  const k = { id: 'g'.repeat(32), method: 'POST', path: 'delegations', flat: true, task: 'agent-1', body: { goal: '改规则', content_sha256: 'cd' } }
+  const k = { id: 'g'.repeat(32), method: 'POST', path: 'delegations', flat: true, task: 'agent-1', executor: 'fp-helper',
+    body: { channel: 'helper', goal: '改规则', content_sha256: 'cd' } }
   localStorage.setItem('ariadne.unanswered', JSON.stringify([k]))
   replies.set('POST /v1/delegations', fail('unverified', '没有回执'))
   replies.set('/v1/tasks/agent-1', task({ agent: null, delegation: errand({ confirmed: false }) }))
@@ -1612,4 +1613,329 @@ test('允许试跑的必须是看过的那份代码', async () => {
   need('c0de')
   await click('code-allow')
   expect((sent('CONFIRM /v1/policy/t01')[0].body.policy as Policy).grants!.map(g => g.action)).toEqual(['preview', 'run_derived'])
+})
+
+// swap lets a channel name stand for another program from now on.
+const swap = (id: string, executor?: string) => replies.set('/v1/channels', { channels: [channel('local'), channel('helper', 'assist')].map(c =>
+  c.id === id ? { ...c, access: executor ? { ...c.access!, executor } : null } : c) })
+const stored = () => JSON.parse(localStorage.getItem('ariadne.unanswered') ?? '[]') as { id: string }[]
+
+test.each([['local', 'tasks'], ['helper', 'delegations']])('确认后断线，重开前「%s」换了执行程序：没到的不重送，到过的当作已接受', async (name, path) => {
+  await desk()
+  await fill('只做一次')
+  await type('task-new-channel', name)
+  replies.set('/v1/egress/c1', { content: '内容' })
+  const confirms = () => sent('POST /v1/' + path).filter(b => b.copy_sha256 || b.content_sha256)
+  replies.set('POST /v1/' + path, (b: Sent) => {
+    if (b.copy_sha256 || b.content_sha256) throw Error('连接中断')
+    return path === 'tasks' ? copy('c1') : { task_id: 'errand-1', content: [{ id: 'c1' }], content_sha256: 'cd' }
+  })
+  await click('task-new-look')
+  await click('task-new-start')
+  expect(confirms()).toHaveLength(1)
+  const [{ id }] = stored()
+
+  // The same program is asked again with the same words.
+  await reopen()
+  expect(confirms()).toHaveLength(2)
+  expect(confirms()[1]).toEqual(confirms()[0])
+
+  // For the other program nobody decided anything. The order stays, whatever is pressed.
+  replies.set('POST /v1/' + path, { task_id: 'agent-9' })
+  const errands = (confirmed: boolean) => replies.set('/v1/tasks/errand-1', task({ agent: null, delegation: errand({ confirmed }) }))
+  errands(false)
+  for (const executor of ['fp-other', undefined]) {
+    swap(name, executor)
+    await reopen()
+    await click('unanswered-retry')
+    expect(el('unanswered').textContent).toMatch(/待核实.*执行程序.*没有重送/)
+    expect(el('unanswered').textContent).not.toContain('核心已确认')
+    expect(stored()).toHaveLength(1)
+  }
+  expect(confirms()).toHaveLength(2)
+
+  // It had arrived after all, so it is on record and not made again.
+  const mine = task()
+  mine.agent!.spec.request_id = id
+  replies.set('/v1/tasks', { tasks: [task({ task: { ...task().task, task_id: 'agent-0' } }), mine] })
+  errands(true)
+  await reopen()
+  expect(confirms()).toHaveLength(2)
+  expect(el('unanswered').textContent).toContain('核心已确认')
+  expect(stored()).toEqual([])
+})
+
+test('复核、样例和换通道的请求重开后也只交给原来的执行程序', async () => {
+  // The core names the job of a review after the request that asked for it.
+  const id = 'h'.repeat(32), review = 'review-pkjiuqurjtjlvspmojmgllspoouklrtg'
+  const requests = [
+    { path: 'jobs/job-r/review', body: { channel: 'local' }, seen: ['/v1/jobs', { jobs: [job({ request_id: review })] }] },
+    { path: 'channels/local/capability', body: { sample: 'x' }, seen: ['/v1/tasks', { tasks: [task({ agent: { ...task().agent!, spec: { ...task().agent!.spec, request_id: id } } })] }] },
+    { path: 'tasks', flat: true, body: { channel: 'local', continues_from: 'agent-1' }, seen: ['/v1/tasks', { tasks: [task({ agent: { ...task().agent!, spec: { ...task().agent!.spec, request_id: id } } })] }] }
+  ] as const
+  for (const { seen, ...k } of requests) {
+    const keep = (executor?: string) => localStorage.setItem('ariadne.unanswered', JSON.stringify([{ ...k, id, method: 'POST', executor }]))
+    replies.set('/v1/tasks', { tasks: [task()] }).set('/v1/jobs', { jobs: [job()] })
+    replies.set('POST /v1/' + k.path, {})
+    swap('local', 'fp-other')
+    for (const executor of ['fp-local', undefined]) { // an older window kept no program
+      keep(executor)
+      await reopen()
+      expect(sent('POST /v1/' + k.path), k.path).toEqual([])
+      expect(stored(), k.path).toHaveLength(1)
+    }
+    replies.set(...seen as unknown as [string, unknown])
+    await reopen()
+    expect(sent('POST /v1/' + k.path), k.path).toEqual([])
+    expect(stored(), k.path).toEqual([])
+    swap('local', 'fp-local')
+    keep('fp-local')
+    await reopen()
+    expect(sent('POST /v1/' + k.path), k.path).toHaveLength(1)
+    expect(stored(), k.path).toEqual([])
+    request.mockClear()
+  }
+})
+
+test('窗口还没发现执行程序换了时，第一次确认也不送出，要重新查看', async () => {
+  await desk()
+  await fill('核对')
+  replies.set('/v1/egress/c1', { content: '内容' })
+  replies.set('POST /v1/tasks', (b: Sent) => b.copy_sha256 ? { task_id: 'agent-1' } : copy('c1'))
+  const confirms = () => sent('POST /v1/tasks').filter(b => b.copy_sha256)
+  await click('task-new-look')
+  swap('local', 'fp-other')
+  await click('task-new-start')
+  expect(confirms()).toEqual([])
+  expect(stored()).toEqual([])
+  expect(find('task-new-shown')).toBeNull()
+  expect(el('task-new').textContent).toMatch(/执行程序已经换了.*没有送出/)
+  await click('task-new-look')
+  await click('task-new-start')
+  expect(confirms()).toHaveLength(1)
+})
+
+test('读不到通道就不送出，也不把读取失败当成核心的答复', async () => {
+  const k = { id: 'g'.repeat(32), method: 'POST', path: 'tasks', flat: true, executor: 'fp-local', body: { channel: 'local', goal: '核对' } }
+  localStorage.setItem('ariadne.unanswered', JSON.stringify([k]))
+  replies.set('/v1/channels', fail('unauthorized', '令牌不对'))
+  await desk()
+  expect(sent('POST /v1/tasks')).toEqual([])
+  expect(stored()).toHaveLength(1)
+  expect(el('unanswered').textContent).not.toMatch(/没有接受|核心已确认/)
+  expect(el('unanswered').textContent).toMatch(/待核实.*没有核对到通道的执行程序.*令牌不对/)
+  swap('local', 'fp-local')
+  replies.set('POST /v1/tasks', { task_id: 'agent-1' })
+  await click('unanswered-retry')
+  expect(sent('POST /v1/tasks')).toHaveLength(1)
+  expect(stored()).toEqual([])
+})
+
+// two drafts of one task, both on record.
+async function twoDrafts() {
+  const core = archive()
+  for (const id of ['draft-1', 'draft-2']) core.other(id, 0, '起点')
+  await desk()
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  return core
+}
+const written = () => el<HTMLTextAreaElement>('draft-field-text').value
+// slow lets the core take a draft at once and answer only when told.
+function slow() {
+  const take = replies.get('POST /v1/drafts') as (b: Sent) => unknown
+  const answers: { reply: Promise<unknown>; give: (v: unknown) => Promise<void> }[] = []
+  replies.set('POST /v1/drafts', (b: Sent) => {
+    const made = take(b), answer = later()
+    answers.push({ reply: answer.reply, give: async () => { await answer.give(made) } })
+    return answer.reply
+  })
+  return { answers, fast: () => replies.set('POST /v1/drafts', take) }
+}
+
+test('保存的回复晚到：切走又回来后写的新字留在本机和屏幕上，正在编辑的草稿不变', async () => {
+  const core = await twoDrafts()
+  const { answers, fast } = slow()
+  await type('draft-field-text', '第一段')
+  await wait(1200)
+  await click('draft-open-draft-2')
+  await click('draft-open-draft-1')
+  await type('draft-field-text', '第一段，第二段')
+  await answers[0].give(0)
+  expect(local().content.text).toBe('第一段，第二段')
+  expect(written()).toBe('第一段，第二段')
+  await click('draft-open-draft-2')
+  await click('draft-open-draft-1')
+  expect(written()).toBe('第一段，第二段')
+  fast()
+  expect(core.texts('draft-1')).toEqual(['起点', '第一段'])
+})
+
+test('保存的回复晚到而没有再写：本机那份清掉，已保存的就是它', async () => {
+  const core = await twoDrafts()
+  const { answers } = slow()
+  await type('draft-field-text', '第一段')
+  await wait(1200)
+  await click('draft-open-draft-2')
+  await answers[0].give(0)
+  expect(local()).toBeNull()
+  expect(find('draft-draft-2')).toBeTruthy()
+  await click('draft-open-draft-1')
+  expect(written()).toBe('第一段')
+  expect(core.texts('draft-1')).toEqual(['起点', '第一段'])
+})
+
+async function copying() {
+  const core = await twoDrafts()
+  core.other('draft-1', 1, '他们')
+  await type('draft-field-text', '我的')
+  await wait(1200)
+  const { answers, fast } = slow()
+  await click('draft-both')
+  return { core, answers, fast }
+}
+test('另存两份时草稿锁住，完成后原稿没有多出一次保存', async () => {
+  const { core, answers, fast } = await copying()
+  for (const id of ['draft-field-text', 'draft-field-label']) expect(el(id).matches(':disabled'), id).toBe(true)
+  fast()
+  await answers[0].give(0)
+  await wait(5000)
+  expect(el('draft-field-text').matches(':disabled')).toBe(false)
+  expect(core.texts('draft-1')).toEqual(['起点', '他们'])
+  const id = [...core.all.keys()].find(k => !['draft-1', 'draft-2'].includes(k))!
+  expect(core.texts(id)).toEqual(['我的'])
+})
+
+test.each([true, false])('另存两份的回复晚到（副本被别人改过：%s），不切换正在编辑的草稿，也不丢字', async changed => {
+  const { core, answers, fast } = await copying()
+  const id = [...core.all.keys()].find(k => !['draft-1', 'draft-2'].includes(k))!
+  if (changed) core.other(id, 1, '合作者改的')
+  await click('draft-open-draft-2')
+  await type('draft-field-text', '第二份')
+  fast()
+  await answers[0].give(0)
+  expect(find('draft-draft-2')).toBeTruthy()
+  expect(written()).toBe('第二份')
+  expect(core.texts(id)).toEqual(changed ? ['我的', '合作者改的'] : ['我的'])
+  expect(local()?.content.text).toBe(changed ? '我的' : undefined)
+})
+
+test('任务启动的回复晚到时，不打断已经在写的草稿', async () => {
+  replies.set('/v1/drafts', { drafts: [saved(1, { label: '一', text: '起点' })] })
+  await desk()
+  await fill('核对')
+  replies.set('/v1/egress/c1', { content: '内容' })
+  const start = later()
+  replies.set('POST /v1/tasks', (b: Sent) => b.copy_sha256 ? start.reply : copy('c1'))
+  await click('task-new-look')
+  await click('task-new-start')
+  await click('desk-view-drafts')
+  await click('draft-open-draft-1')
+  await start.give({ task_id: 'agent-1' })
+  expect(find('draft-draft-1')).toBeTruthy()
+})
+
+// The core counts in 64 bits. These are its answers, letter for letter.
+const huge = ['9007199254740992', '9007199254740995', '9223372036854775807']
+const raw = (text: string) => JSON.parse(text)
+test('额度里任何一个数不能精确表示，就不发布整份，并写明是哪一个', async () => {
+  const at = (studies: string, channels = '{}', prices = '{}') => replies.set('/v1/budget?study=t01',
+    { ...budget, config: raw('{"schema":"s","version":4,"studies":' + studies + ',"channels":' + channels + ',"prices":' + prices + '}') })
+  await desk()
+  await click('desk-view-rules')
+  const load = () => act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  for (const n of huge) {
+    for (const [name, ...config] of [['研究 · t02 · 费用', '{"t01":{"cost":20},"t02":{"cost":' + n + '}}'],
+      ['通道 · local · 次数', '{"t01":{"cost":20}}', '{"local":{"count":' + n + '}}'],
+      ['价格 · local/model_call', '{"t01":{"cost":20}}', '{}', '{"local/model_call":' + n + '}']] as [string, string][]) {
+      at(...config as unknown as [string])
+      await load()
+      await type('budget-cost', '21')
+      expect(el('budget-publish').disabled, name + n).toBe(true)
+      expect(el('budget-inexact').textContent).toContain(name)
+    }
+  }
+  at('{"t01":{"cost":20},"t02":{"cost":9007199254740991}}')
+  await load()
+  await type('budget-cost', '21')
+  expect(find('budget-inexact')).toBeNull()
+  replies.set('CONFIRM /v1/budget', {})
+  await click('budget-publish')
+  expect(JSON.stringify(sent('CONFIRM /v1/budget')[0].body)).toContain('"t02":{"cost":9007199254740991}')
+})
+
+test('既有授予的上限不能精确表示时，策略和代码试跑都不发布；撤销那一条后可以', async () => {
+  const at = (n: string) => replies.set('/v1/policy/t01', raw(JSON.stringify({ ...policy, grants: [{ ...grant('g-9', 'model_call'), limits: { cost: 7 } }] }).replace('"cost":7', '"cost":' + n)))
+  changedCode()
+  replies.set('/v1/proposals', { proposals: [{ proposal: { id: 'prop-1', code: { id: 'code-1' } } }] })
+  replies.set('/v1/code-grants/prop-1', { executor_fingerprint: 'fp-here', object: { ...grant('', '').object, code_change_sha256: 'c0de' } })
+  replies.set('CONFIRM /v1/policy/t01', policy)
+  for (const n of huge) {
+    at(n)
+    await show(<Desk key={n} place={place} hidden={false} lead={vi.fn()} />)
+    await click('code-look')
+    await click('code-allow')
+    expect(el('code-change').textContent).toContain('授予 · g-9 · 上限 · 费用')
+    await click('desk-view-rules')
+    await click('policy-risk-preview')
+    expect(el('policy-publish').disabled).toBe(true)
+    expect(el('policy-inexact').textContent).toContain('授予 · g-9 · 上限 · 费用')
+  }
+  expect(sent('CONFIRM /v1/policy/t01')).toEqual([])
+  await act(async () => el('policy-grant-g-9').querySelector('button')!.click())
+  expect(find('policy-inexact')).toBeNull()
+  await click('policy-publish')
+  expect(sent('CONFIRM /v1/policy/t01')).toHaveLength(1)
+  at('9007199254740991')
+  await show(<Desk key="fits" place={place} hidden={false} lead={vi.fn()} />)
+  await click('code-look')
+  await click('code-allow')
+  expect(JSON.stringify(sent('CONFIRM /v1/policy/t01')[1].body)).toContain('"cost":9007199254740991')
+})
+
+test('草稿里有不能精确表示的数字时不保存，小数和小的整数照常', async () => {
+  const at = (n: string) => replies.set('/v1/drafts', { drafts: [saved(1, { label: '一', text: '旧', seen: raw(n) })] })
+  replies.set('POST /v1/drafts', (b: Sent) => saved(2, b.body.content as object))
+  for (const [n, count] of [['9007199254740995', 0], ['0.25', 1]] as const) {
+    at(n)
+    await show(<Desk key={n} place={place} hidden={false} lead={vi.fn()} />)
+    await click('desk-view-drafts')
+    await click('draft-open-draft-1')
+    await type('draft-field-text', '新')
+    await wait(1200)
+    expect(sent('POST /v1/drafts'), n).toHaveLength(count)
+    expect(el('draft-draft-1').textContent!.includes('没有保存'), n).toBe(!count)
+    localStorage.removeItem('ariadne.draft.draft-1')
+  }
+})
+
+test('采纳的摘要、证据文字和状态来自同一份记录：未采纳、已采纳、未定、读不到依次都一致', async () => {
+  const evidence = [{ name: 'execution', state: 'present' as const, evidence: ['run-1 sha-1'] }, { name: 'artifacts', state: 'present' as const, evidence: ['run-1'] },
+    { name: 'adoption', state: 'missing' as const, evidence: [], missing: '' }]
+  const done = task({ state: { state: 'completed' }, agent: { ...task().agent!, evidence }, jobs: [job({ exec: 'exited', outcome: 'succeeded' })] })
+  replies.set('/v1/tasks', { tasks: [done] }).set('/v1/jobs', { jobs: done.jobs })
+  const kept = (status: string) => ({ adoptions: [{ id: 'a', run: 'run-1', run_sha256: 'sha-1', status, by: '研究者', at: '', conflicts: [] }] })
+  const says = { missing: ['等你决定是否采纳', '还没有采纳'], present: ['已由你采纳', '已采纳'], undetermined: ['采纳未定', '采纳未定'], unread: ['没有读到采纳记录', '没有读到采纳记录'] }
+  const at = (hidden: boolean) => show(<Desk place={place} hidden={hidden} lead={vi.fn()} />)
+  await at(false)
+  // The decision is made on the map. No work begins or ends, so the task is not read again.
+  for (const [state, reply] of [['missing', { adoptions: null }], ['present', kept('adopted')], ['undetermined', kept('undetermined')],
+    ['unread', fail('internal', '读不出来')], ['present', kept('adopted')]] as [keyof typeof says, unknown][]) {
+    await at(true)
+    const answer = later()
+    replies.set('/v1/adoptions', () => answer.reply)
+    await at(false)
+    // What was read before the map was opened no longer counts.
+    expect(el('task-layer-adoption').dataset.state).toBe('unread')
+    await answer.give(reply)
+    await wait(3000)
+    const layer = el('task-layer-adoption'), line = el('task-state-agent-1').parentElement!
+    expect(layer.dataset.state).toBe(state)
+    expect(line.textContent).toContain(says[state][0])
+    expect(layer.textContent).toContain(says[state][1])
+    for (const [other, words] of Object.entries(says)) if (other !== state) {
+      expect(line.textContent, state).not.toContain(words[0])
+      expect(layer.textContent!.replace('没有采纳', other === 'missing' ? '没有采纳' : ''), state).not.toContain(words[1])
+    }
+  }
 })

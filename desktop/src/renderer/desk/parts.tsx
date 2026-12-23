@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { studyKey } from '../../api'
 import type { Mark, Place } from '../../desk'
 
 export function Chip({ id, mark, children }: { id?: string; mark: Mark; children: ReactNode }) {
@@ -25,9 +26,10 @@ export function Choice({ id, label, value, set, options, empty }: {
     {Object.entries(options).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
   </select></label>
 }
+export const placeKey = (place: Place) => studyKey({ id: place.study, synthetic: !!place.synthetic })
 // A policy, a budget and a probe belong to one study. This says to which.
 export function Study({ place }: { place: Place }) {
-  return place.study ? <p>研究 · <b>{place.question && place.question + ' · '}{place.study}</b></p>
+  return place.study ? <p>研究 · <b>{place.question && place.question + ' · '}{place.study}</b>{place.synthetic !== undefined && (place.synthetic ? ' · 合成样例' : ' · 真实研究')}</p>
     : <p className="warning">先在科技树选一个研究。</p>
 }
 // A selection belongs to one run. One that is gone stays named until the

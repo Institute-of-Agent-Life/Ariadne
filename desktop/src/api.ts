@@ -31,6 +31,9 @@ export interface Run {
   comparable_runs?: string[]
 }
 export type Conflicts = { field: string; runs: string[] }[]
+// A sample and a real study can share an id. The core tells them apart by both,
+// and so does everything here that asks whether two studies are the same.
+export const studyKey = (s: { id: string; synthetic: boolean }) => s.id + '/' + s.synthetic
 export interface Tree {
   studies: {
     id: string; question: string; synthetic: boolean; conflicts: Conflicts

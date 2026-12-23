@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Adoption } from '../../branch'
 import { running, taskMark, type Channel, type Place, type Task } from '../../desk'
@@ -7,6 +7,7 @@ import { Drafts, type Lead } from './Drafts'
 import { AcceptancePanel, Ideas } from './Ideas'
 import { NewTask } from './NewTask'
 import { Chip, Problem } from './parts'
+import { rereads } from './requests'
 import { BudgetPanel, PolicyPanel } from './Rules'
 import { JobCard, TaskCard } from './Tasks'
 import { Unanswered } from './Unanswered'
@@ -49,12 +50,17 @@ export function Desk({ place, hidden, lead, onMade }: {
   // A sample that ended changes what its channel may do.
   const ended = desk.jobs.filter(j => ['exited', 'unverified', 'abandoned'].includes(j.exec)).length
   useEffect(() => { void run(readChannels) }, [readChannels, ended])
-  // Decisions are made on the map, so they are read again when it is left.
+  useEffect(() => {
+    rereads.add(readChannels)
+    return () => { rereads.delete(readChannels) }
+  }, [readChannels])
+  // Decisions are made on the map. What was read before it was opened is no
+  // longer known.
   const [adoptions, setAdoptions] = useState<Adoption[]>()
   useEffect(() => {
-    if (hidden) return
+    if (hidden) return setAdoptions(undefined)
     let live = true
-    api<{ adoptions: Adoption[] }>('adoptions').then(r => { if (live) setAdoptions(r.adoptions) }, () => { if (live) setAdoptions(undefined) })
+    api<{ adoptions: Adoption[] }>('adoptions').then(r => { if (live) setAdoptions(r.adoptions ?? []) }, () => { if (live) setAdoptions(undefined) })
     return () => { live = false }
   }, [hidden, ended])
   const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
@@ -63,7 +69,16 @@ export function Desk({ place, hidden, lead, onMade }: {
   useEffect(() => { if (desk.ready) onMade?.(made) }, [desk.ready, made])
   // What is open stays open when a newer task arrives.
   useEffect(() => { if (desk.ready && !picked && task) setPicked(task.task.task_id) }, [desk.ready, picked, task])
-  const enter = async (id: string) => { await desk.refresh(); setPicked(id); setView('work') }
+  // An answer that comes late opens nothing once the researcher went elsewhere.
+  const spot = view === 'work' ? view + picked : view
+  const latest = useRef(spot)
+  latest.current = spot
+  const enter = async (id: string) => {
+    await desk.refresh()
+    if (latest.current !== spot) return
+    setPicked(id)
+    setView('work')
+  }
   const known = new Set(desk.tasks.map(t => t.task.task_id))
   const loose = desk.jobs.filter(j => !known.has(j.task_id))
   const open = loose.filter(j => running(j) || j.exec === 'registered' || j.exec === 'unverified')
@@ -84,7 +99,7 @@ export function Desk({ place, hidden, lead, onMade }: {
         读不到最新状态，下面可能已经过时 · {desk.error}</p>}
       <Problem>{error}</Problem>
       <Unanswered after={desk.refresh} enter={enter} />
-      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} enter={enter} />
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} after={desk.refresh} lead={lead} enter={enter} />
         : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>
@@ -107,7 +122,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </section>
       {open.length > 0 && <section data-testid="job-list">
         <h2>不属于助手任务的工作</h2>
-        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels.map(c => c.id)} after={desk.refresh} />)}
+        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels} after={desk.refresh} />)}
       </section>}
       <AcceptancePanel tick={tick} />
     </aside>

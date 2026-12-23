@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import { actions, levels, reads, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
-import { Amount, Choice, lost, Picked, Problem, Study } from './parts'
+import { actions, inexact, levels, reads, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
+import { Amount, Choice, lost, Picked, placeKey, Problem, Study } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
 
@@ -13,8 +13,12 @@ const risky = ['model_call', 'propose', 'preview', 'run_derived', 'assist_code',
 // What is read and edited here belongs to one study. Another study starts anew,
 // and an answer that comes too late finds nobody.
 type PolicyProps = { place: Place; channels: Channel[]; after?: () => Promise<unknown> }
-export const PolicyPanel = (props: PolicyProps) => <PolicyOf key={props.place.study} {...props} />
-export const BudgetPanel = (props: { place: Place; channels: Channel[] }) => <BudgetOf key={props.place.study} {...props} />
+export const PolicyPanel = (props: PolicyProps) => <PolicyOf key={placeKey(props.place)} {...props} />
+export const BudgetPanel = (props: { place: Place; channels: Channel[] }) => <BudgetOf key={placeKey(props.place)} {...props} />
+
+// Publishing hands back the whole of what was read.
+const Inexact = ({ id, what, list }: { id: string; what: string; list: string[] }) => list.length ? <p className="warning" role="alert" data-testid={id}>
+  这些数字超出本机能精确表示的范围，发布会改掉它们，所以不能发布整份{what} · {list.join('；')}</p> : null
 
 function PolicyOf({ place, channels, after }: PolicyProps) {
   const [now, setNow] = useState<Policy>()
@@ -32,6 +36,7 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
   if (!now || !edit) return <section className="derive"><h2>策略</h2><Study place={place} /><Problem>{error}</Problem>
     <button disabled={busy || !place.study} onClick={load}>读取策略</button></section>
   const known = channels.filter(c => c.access?.executor)
+  const odd = inexact(edit)
   const changed = JSON.stringify(edit) !== JSON.stringify(now)
   const setChannel = (id: string, next: { autonomy?: string; egress?: string }) => {
     const fp = channels.find(c => c.id === id)!.access!.executor
@@ -81,10 +86,11 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
         }} />
         {actions[a]}</label>)}
     </fieldset>
+    <Inexact id="policy-inexact" what="策略" list={odd} />
     {!!now.always_ask?.length && <p>始终要问我 · {now.always_ask.join('、')}</p>}
     {changed && <div className="warning" data-testid="policy-changed">
       <p>有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。</p>
-      <button className="primary" data-testid="policy-publish" disabled={busy} onClick={() => run(async () => {
+      <button className="primary" data-testid="policy-publish" disabled={busy || odd.length > 0} onClick={() => run(async () => {
         const next = await decide<Policy>('policy/' + place.study, { base_version: now.version,
           policy: { ...edit, study: place.study } }) // the first one has no study yet
         setNow(next)
@@ -171,6 +177,7 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
     Object.fromEntries(Object.entries(from).filter(([, v]) => v.trim()).map(([k, v]) => [k, whole(v, 0)]))
   const wrong = (from: Record<string, string>, least: number) => Object.values(from).some(v => Number.isNaN(whole(v, least)))
   const bad = wrong(study, 1) || wrong(prices, 0)
+  const odd = inexact(now.config)
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>版本 {now.config.version}</small></h2>
     <Study place={place} />
@@ -184,7 +191,8 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
     {[...new Set([...paid, ...Object.keys(prices)])].map(k => <Amount key={k} id={'price-' + k} label={k} disabled={busy}
       value={prices[k] ?? ''} set={v => setPrices({ ...prices, [k]: v })} />)}
     {bad && <p className="warning">上限要填正整数，不想花费就撤销授予。价格可以是 0。</p>}
-    <button className="primary" data-testid="budget-publish" disabled={busy || bad} onClick={() => run(async () => {
+    <Inexact id="budget-inexact" what="额度" list={odd} />
+    <button className="primary" data-testid="budget-publish" disabled={busy || bad || odd.length > 0} onClick={() => run(async () => {
       await decide('budget', { base_version: now.config.version, config: { ...now.config,
         studies: { ...now.config.studies, [place.study]: numbers(study) }, prices: numbers(prices) } })
       await load()

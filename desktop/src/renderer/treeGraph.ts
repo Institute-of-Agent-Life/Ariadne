@@ -1,8 +1,9 @@
-import { problems, type Run, type Tree } from '../api'
+import { problems, studyKey, type Run, type Tree } from '../api'
 import { decision, type Adoption, type ProposalState, type Result } from '../branch'
 import type { IconName } from './icons'
 
-export interface Plans { states: ProposalState[]; adoptions: Adoption[]; error?: string }
+// unread: the latest reading of the adoptions failed, so one that is not here says nothing.
+export interface Plans { states: ProposalState[]; adoptions: Adoption[]; error?: string; unread?: boolean }
 type Study = Tree['studies'][number]
 type Branch = Study['branches'][number]
 
@@ -62,7 +63,7 @@ export function grow(tree: Tree, known?: Plans): Node[] {
   const planted = new Set<string>()
 
   for (const study of tree.studies ?? []) {
-    const band = 'study:' + study.id + '/' + study.synthetic
+    const band = 'study:' + studyKey(study)
     const key = (id: string) => band + ':' + id
     const ids = new Set(study.branches.map(b => b.id))
     const above = (id: string | null) => {

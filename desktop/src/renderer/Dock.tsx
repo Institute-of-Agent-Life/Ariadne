@@ -54,12 +54,12 @@ function RunActions({ node, open, go, aside, desk }: { node: RunNode } & TreeAct
   </div>
 }
 
-function meaning({ mark, run, plan }: RunNode, adoptions: Adoption[]) {
+function meaning({ mark, run, plan }: RunNode, adoptions: Adoption[], unread?: boolean) {
   const result = plan && results(plan).find(r => r.run === run.run_id)
   const kept = decision(adoptions, run.run_id, result?.run_sha256)
   switch (mark) {
     case 'verified': return '封存、运行、提取和来源声明都已核对。'
-    case 'trial': return '由提案派生的试跑，还没有采纳。'
+    case 'trial': return '由提案派生的试跑，' + (unread ? '没有读到采纳记录。' : '还没有采纳。')
     case 'adopted': return kept!.by + ' 于 ' + kept!.at.slice(0, 16).replace('T', ' ') + ' UTC 采纳，范围 ' + scopeName(kept!.scope) + '。' + kept!.reason
     case 'undetermined': return '采纳还没有定论，等待裁决。' + (kept!.conflicts ?? []).join('、')
     case 'quarantined': return '输出和授权时的预览不一致，已经隔离，不能作为依据。' + (result?.differences ? '差异 ' + result.differences : '')
@@ -110,7 +110,7 @@ function BranchPart({ node, nodes, ...actions }: Part<'branch'>) {
   </>
 }
 
-function RunPart({ node, nodes, adoptions, ...actions }: Part<'run'> & { adoptions: Adoption[] }) {
+function RunPart({ node, nodes, adoptions, unread, ...actions }: Part<'run'> & { adoptions: Adoption[]; unread?: boolean }) {
   const errors = problems(node.run.eligibility)
   const peers = nodes.filter((n): n is RunNode => n.kind === 'run' && !!node.run.comparable_runs?.includes(n.run.run_id))
   return <>
@@ -120,7 +120,7 @@ function RunPart({ node, nodes, adoptions, ...actions }: Part<'run'> & { adoptio
       <small className="id">{node.run.run_id}</small>
     </div>
     <div className="side">
-      <p>{meaning(node, adoptions)}</p>
+      <p>{meaning(node, adoptions, unread)}</p>
       {!!peers.length && <p><small>可比运行</small> {peers.map(p =>
         <button key={p.key} className="link" title={p.run.run_id} onClick={() => actions.open(contextOf(p))}>{name(p)}</button>)}</p>}
     </div>
@@ -175,7 +175,7 @@ export function Dock({ node, nodes, plans, context, highlight, ...actions }: Tre
       {node.mark && <MarkChip mark={node.mark} note={node.kind === 'proposal' && node.mark === 'proposal' ? authorized(node) : undefined} />}</div>
     {node.kind === 'study' && <StudyPart node={node} plans={plans} {...shared} />}
     {node.kind === 'branch' && <BranchPart node={node} {...shared} />}
-    {node.kind === 'run' && <RunPart node={node} adoptions={plans?.adoptions ?? []} {...shared} />}
+    {node.kind === 'run' && <RunPart node={node} adoptions={plans?.adoptions ?? []} unread={plans?.unread} {...shared} />}
     {node.kind === 'proposal' && <ProposalPart node={node} {...shared} />}
     {node.kind === 'sweep' && <SweepPart node={node} context={context} highlight={highlight} {...shared} />}
   </div>

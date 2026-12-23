@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Adoption } from '../../branch'
-import { byHand, ending, jobMark, outcomes, running, sample, taskMark, unfinished, verdicts, whole, type Job, type Place, type Task } from '../../desk'
+import { byHand, decided, ending, jobMark, outcomes, running, sample, taskMark, unfinished, whole, type Channel, type Decided, type Job, type Place, type Task } from '../../desk'
 import { Amount, Chip, Choice, Field, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
@@ -15,13 +15,14 @@ import { plain } from './words'
 const layers: Record<string, [name: string, missing: string]> = {
   plan: ['方案', '还没有登记方案'], command: ['命令', '还没有发出预览或运行'],
   execution: ['执行收据', '没有收据，不能当作已经运行'], artifacts: ['运行产物', '没有通过核验的产物'],
-  review: ['内容复核', '还没有完成复核'], adoption: ['研究者采纳', '你还没有采纳']
+  review: ['内容复核', '还没有完成复核']
 }
+const verdict: Record<Decided, string> = { present: '已采纳', undetermined: '采纳未定，等待裁决', missing: '你还没有采纳', unread: '没有读到采纳记录' }
 type After = () => Promise<unknown>
 
 const conclusions = { agree: '同意', disagree: '不同意', unsure: '无法判断' }
 
-export function JobCard({ job, channels, after }: { job: Job; channels: string[]; after: After }) {
+export function JobCard({ job, channels, after }: { job: Job; channels: Channel[]; after: After }) {
   const [mark, text] = jobMark(job)
   const { busy, error, run } = useAction(after)
   const [reason, setReason] = useState('')
@@ -29,7 +30,7 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
   const [amount, setAmount] = useState('')
   const cost = whole(amount)
   const [asked, setPeer] = useState('')
-  const peer = channels.includes(asked) ? asked : ''
+  const peer = channels.find(c => c.id === asked)
   const at = 'jobs/' + job.job_id
   const held = job.waiting === 'paused'
   // A review that a risk stopped is not reviewed again. A reason that was
@@ -68,10 +69,10 @@ export function JobCard({ job, channels, after }: { job: Job; channels: string[]
         {review ? <p>这项工作本身就是对 {job.risk.review_of} 的独立复核，由你决定是否发出。</p>
           : job.verdict ? <p data-testid={'job-verdict-' + job.job_id}>{conclusions[job.verdict.conclusion]} · {job.verdict.reason}</p> : <>
           <p>批准前要由另一个底层模型独立复核。复核按策略和额度计费。</p>
-          <Choice id={'job-peer-' + job.job_id} label="请谁复核" empty="请选择" value={peer} set={setPeer}
-            options={Object.fromEntries(channels.map(id => [id, id]))} />
+          <Choice id={'job-peer-' + job.job_id} label="请谁复核" empty="请选择" value={peer?.id ?? ''} set={setPeer}
+            options={Object.fromEntries(channels.map(c => [c.id, c.id]))} />
           <button data-testid={'job-review-' + job.job_id} disabled={busy || !peer}
-            onClick={() => run(() => write(at + '/review', { channel: peer }))}>请求独立复核</button>
+            onClick={() => run(() => write(at + '/review', { channel: peer!.id }, peer!.access?.executor))}>请求独立复核</button>
         </>}
         {doubted && <label><input type="checkbox" checked={dissent} data-testid={'job-dissent-' + job.job_id}
           onChange={e => setRead(e.target.checked ? opinion : '')} />我已看过复核中的不同意见</label>}
@@ -102,10 +103,10 @@ function Sent({ id }: { id: string }) {
   </>
 }
 
-function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[]; by: string; enter: (task: string) => Promise<unknown> }) {
+function MoveOn({ task, channels, by, enter }: { task: Task; channels: Channel[]; by: string; enter: (task: string) => Promise<unknown> }) {
   const { busy, error, run } = useAction()
   const [picked, setTo] = useState('')
-  const to = channels.includes(picked) ? picked : ''
+  const to = channels.find(c => c.id === picked)
   const [typed, setTurns] = useState('8')
   const turns = whole(typed)
   const spec = task.agent!.spec
@@ -113,20 +114,20 @@ function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[];
   return <details data-testid="task-move">
     <summary>换通道继续</summary>
     <p>新任务只收到交接内容，看不到原对话。原任务已撤销的动作不会恢复。</p>
-    <Choice id="task-move-channel" label="通道" empty="请选择" value={to} set={setTo}
-      options={Object.fromEntries(channels.filter(id => id !== task.task.channel).map(id => [id, id]))} />
+    <Choice id="task-move-channel" label="通道" empty="请选择" value={to?.id ?? ''} set={setTo}
+      options={Object.fromEntries(channels.filter(c => c.id !== task.task.channel).map(c => [c.id, c.id]))} />
     <Amount id="task-move-turns" label="最多回合" value={typed} set={setTurns} />
     <button className="primary" data-testid="task-move-send" disabled={busy || !to || !by.trim() || !turns}
-      onClick={() => run(async () => enter((await move<{ task_id: string }>({ continues_from: task.task.task_id, channel: to, study: task.task.study,
+      onClick={() => run(async () => enter((await move<{ task_id: string }>({ continues_from: task.task.task_id, channel: to!.id, study: task.task.study,
         base_run: spec.base_run, fields: { key: f.Key, account: f.Account, text: f.Text, label: f.Label,
           relations: f.Relations ?? [] }, selection: task.task.selection,
-        goal: task.task.goal, by: by.trim(), limits: { turns } })).task_id))}>交接给新任务</button>
+        goal: task.task.goal, by: by.trim(), limits: { turns } }, to!.access?.executor)).task_id))}>交接给新任务</button>
     <Problem>{error}</Problem>
   </details>
 }
 
 export function TaskCard({ task, adoptions, place, channels, after, lead, enter }: {
-  task: Task; adoptions?: Adoption[]; place: Place; channels: string[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
+  task: Task; adoptions?: Adoption[]; place: Place; channels: Channel[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
 }) {
   const id = task.task.task_id
   const [mark, text] = taskMark(task)
@@ -140,6 +141,11 @@ export function TaskCard({ task, adoptions, place, channels, after, lead, enter 
   if (task.takeover) taken.current = task.takeover.takeover_id
   const agent = task.agent
   const at = 'tasks/' + id
+  const left = unfinished([task], [])
+  // The core tells about adoptions when the task is read, which can be before
+  // the latest decision. So that layer is made from the records.
+  const kept = agent && decided(agent, adoptions)
+  const layersOf = agent?.evidence.filter(l => l.name !== 'adoption') ?? []
   const asked = agent && task.state.waiting === 'authorization'
     ? task.jobs.find(j => j.job_id === task.state.job_id)?.proposal : undefined
   const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state) || sample(task) && !task.jobs.some(running)
@@ -154,7 +160,7 @@ export function TaskCard({ task, adoptions, place, channels, after, lead, enter 
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
       {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}
-    {unfinished([task], []).length > 0 && <p>{task.background ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>}
+    {left.length > 0 && <p>{left.every(w => w.background) ? '策略允许关窗后继续' : '关窗前需要决定去留'}</p>}
     {asked && !task.takeover && <div className="warning" data-testid="task-asks">
       <p>助手想正式运行一个方案。先核对它改了什么，授权后再让任务继续。</p>
       <button data-testid="task-authorize" onClick={() => lead(agent!.spec.base_run, asked)}>去看方案并授权</button>
@@ -186,12 +192,13 @@ export function TaskCard({ task, adoptions, place, channels, after, lead, enter 
     </div>}
     {agent && <>
       <h3>证据</h3>
-      {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
+      {layersOf.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
         {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.length ? l.evidence.map(e => <span key={e} className="chip" title={e}>{short(e.split(' ')[0])}</span>) : '有'
-          : layers[l.name]?.[1] ?? l.missing}
-        {l.name === 'adoption' && adoptions && verdicts(agent, adoptions).map(r => <small key={r.run} title={r.run}>
-          {' · 运行 ' + short(r.run) + ' '}{r.status === 'adopted' ? '已采纳' : r.status ? '采纳未定' : '还没有采纳'}</small>)}</p>)}
-      <Raw lines={agent.evidence.flatMap(l => l.evidence)} />
+          : layers[l.name]?.[1] ?? l.missing}</p>)}
+      <p data-testid="task-layer-adoption" data-state={kept!.state}>研究者采纳 · {verdict[kept!.state]}
+        {kept!.runs.map(r => <small key={r.run} title={r.run}>
+          {' · 运行 ' + short(r.run) + ' '}{{ ...verdict, undetermined: '采纳未定', missing: '还没有采纳' }[r.state]}</small>)}</p>
+      <Raw lines={layersOf.flatMap(l => l.evidence)} />
       <h3>回合</h3>
       {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n} open={t === agent.turns.findLast(x => x.text) || undefined}>
         <summary>第 {t.n} 回合 · {t.outcome ? outcomes[t.outcome] ?? t.outcome : t.exec === 'unverified' ? '待核实' : t.exec === 'registered' ? '还没有送出' : '进行中'}{t.model_reported && ' · ' + t.model_reported}</summary>

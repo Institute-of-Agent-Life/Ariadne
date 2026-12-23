@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import type { ProposalState } from '../../branch'
-import type { CodeChange, Grant, Place, Policy, Task } from '../../desk'
+import { inexact, type CodeChange, type Grant, type Place, type Policy, type Task } from '../../desk'
 import type { Lead } from './Drafts'
 import { Choice, Field, Problem } from './parts'
 import { decide, newID, propose } from './requests'
@@ -45,9 +45,11 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
       api<{ executor_fingerprint: string; object: Grant['object'] }>('code-grants/' + made)])
     if (need.object.code_change_sha256 !== change!.sha256) throw Error('这个方案里的代码和刚才看过的不同，没有允许。请重新查看改动')
     const expires_at = new Date(Date.now() + day).toISOString()
-    await decide('policy/' + task.task.study, { base_version: now.version, policy: { ...now, study: task.task.study,
-      grants: [...now.grants ?? [], ...['preview', 'run_derived'].map(action =>
-        ({ id: 'code-' + newID(), executor_fingerprint: need.executor_fingerprint, action, limits: {}, expires_at, object: need.object }))] } })
+    const policy = { ...now, study: task.task.study, grants: [...now.grants ?? [], ...['preview', 'run_derived'].map(action =>
+      ({ id: 'code-' + newID(), executor_fingerprint: need.executor_fingerprint, action, limits: {}, expires_at, object: need.object }))] }
+    const odd = inexact(policy)
+    if (odd.length) throw Error('策略里有本机不能精确表示的数字，没有发布 · ' + odd.join('；'))
+    await decide('policy/' + task.task.study, { base_version: now.version, policy })
     setAllowed(true)
   })
   if (!change) return <><button data-testid="code-look" disabled={busy} onClick={read}>查看改动</button><Problem>{error}</Problem></>
