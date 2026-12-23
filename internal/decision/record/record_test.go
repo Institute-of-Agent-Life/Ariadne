@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,7 +37,7 @@ func pinned(kind, id string) Ref { return Ref{Kind: kind, ID: id, SHA256: zeros}
 
 // filled completes a decision of the entry "decision" the way a caller does.
 func filled(d Decision) *Intent {
-	d.Entry, d.Study, d.At, d.ProposedBy, d.DecidedBy, d.Reason = EntryDecision, Study{"t01", true}, "2025-01-01T00:00:00Z", "proposer", "tester", "合成 <一>"
+	d.Entry, d.Study, d.At, d.ProposedBy, d.DecidedBy, d.Reason = EntryDecision, Study{ID: "t01", Synthetic: true}, "2025-01-01T00:00:00Z", "proposer", "tester", "合成 <一>"
 	d.Seen, d.PreviewSHA256, d.Evidence = &Seen{Objects: []Viewed{}}, new(zeros), []Ref{}
 	return NewIntent(d)
 }
@@ -67,7 +69,7 @@ func rejectionOf(request, id string) *Intent {
 
 // choice writes the first two mainlines of the study.
 func choice(request string) *Intent {
-	files := []File{{"mainline/t01/v1.json", []byte(`{"text":"\u003c一\u003e","decision_request_id":"` + request + `"}`)}, {"mainline/t01/v2.json", []byte(`{"n":"` + request + `"}`)}}
+	files := []File{{"mainline/t01@synthetic/v1.json", []byte(`{"text":"\u003c一\u003e","decision_request_id":"` + request + `"}`)}, {"mainline/t01@synthetic/v2.json", []byte(`{"n":"` + request + `"}`)}}
 	d := Decision{RequestID: request, Kind: Mainline, Mainline: &Choice{Run: "r", Scope: "all"}}
 	for i, f := range files {
 		d.Outputs = append(d.Outputs, Ref{Kind: "mainline", File: f.Path, Version: i + 1, SHA256: fs.Hash(f.Data)})
@@ -92,7 +94,7 @@ func legacy(request string) *Intent {
 }
 
 func passage(request string) *Intent {
-	f := File{"notes/t01/main/n/v3.json", []byte(`{"decision_request_id":"` + request + `"}`)}
+	f := File{"notes/t01@synthetic/main/n/v3.json", []byte(`{"decision_request_id":"` + request + `"}`)}
 	d := Decision{RequestID: request, Kind: AdoptText, Outputs: []Ref{{Kind: "note", File: f.Path, Version: 3, SHA256: fs.Hash(f.Data)}},
 		Text: &Text{SourceNote: NoteKey{"side", "n"}, SourceVersion: 1, SourceEnd: 2, TargetNote: NoteKey{"main", "n"}, TargetBaseVersion: 2, TargetStart: 4, TargetEnd: 4, Op: "insert"}}
 	return ready(filled(d), f)
@@ -231,12 +233,12 @@ func TestIndexAlone(t *testing.T) {
 		files       map[string]string
 		damaged     bool
 	}{
-		"allocated":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, nil, false},
+		"allocated":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, nil, false},
 		"no files":           {"decision/one", `{"request_id":"one","id":"x","complete":false}`, nil, false},
-		"taken by another":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":"two"}`}, false},
-		"an ordinary note":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":""}`}, false},
-		"published":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{"decision_request_id":"one"}`}, true},
-		"cannot be told":     {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01/main/n/v3.json"]}`, map[string]string{"notes/t01/main/n/v3.json": `{`}, true},
+		"taken by another":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{"decision_request_id":"two"}`}, false},
+		"an ordinary note":   {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{"decision_request_id":""}`}, false},
+		"published":          {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{"decision_request_id":"one"}`}, true},
+		"cannot be told":     {"decision/one", `{"request_id":"one","id":"x","complete":false,"planned":["notes/t01@synthetic/main/n/v3.json"]}`, map[string]string{"notes/t01@synthetic/main/n/v3.json": `{`}, true},
 		"finished":           {"decision/one", `{"request_id":"one","id":"x","complete":true}`, nil, true},
 		"unreadable":         {"decision/one", `{`, nil, true},
 		"of another request": {"decision/one", `{"request_id":"two","id":"x","complete":false}`, nil, true},
@@ -333,8 +335,8 @@ func TestDamagedIntent(t *testing.T) {
 	rewrite := func(old, next string) func(*testing.T, *os.Root) { return marked(alone(old, next)) }
 	for name, damage := range map[string]func(*testing.T, *os.Root){
 		"output": func(t *testing.T, r *os.Root) {
-			must(t, r.MkdirAll("mainline/t01", 0700))
-			must(t, r.WriteFile("mainline/t01/v1.json", []byte("{}"), 0600))
+			must(t, r.MkdirAll("mainline/t01@synthetic", 0700))
+			must(t, r.WriteFile("mainline/t01@synthetic/v1.json", []byte("{}"), 0600))
 		},
 		"intent":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(file, []byte("{"), 0600)) },
 		"marker":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(open, []byte("../x"), 0600)) },
@@ -343,8 +345,8 @@ func TestDamagedIntent(t *testing.T) {
 		"index":           func(t *testing.T, r *os.Root) { must(t, r.WriteFile(given, []byte("{}"), 0600)) },
 		"no index":        func(t *testing.T, r *os.Root) { must(t, r.Remove(given)) },
 		"changed content": rewrite(`{"n":"one"}`, `{"n":"two"}`),
-		"changed path":    rewrite(`"path":"mainline/t01/v2.json"`, `"path":"mainline/t01/v3.json"`),
-		"no files":        rewrite(`{"path":"mainline/t01/v1.json",`, `{"path":"",`),
+		"changed path":    rewrite(`"path":"mainline/t01@synthetic/v2.json"`, `"path":"mainline/t01@synthetic/v3.json"`),
+		"no files":        rewrite(`{"path":"mainline/t01@synthetic/v1.json",`, `{"path":"",`),
 		"other index": marked(func(t *testing.T, r *os.Root) {
 			alone(`http-requests/decision/one.json`, `http-requests/adoption/one.json`)(t, r)
 			must(t, r.MkdirAll("http-requests/adoption", 0700))
@@ -423,6 +425,8 @@ func TestIncomplete(t *testing.T) {
 		"one too many":    {choice("one"), func(d *Decision) { d.Outputs = append(d.Outputs, d.Outputs[1]) }},
 		"other output":    {choice("one"), func(d *Decision) { d.Outputs = []Ref{pinned("adoption", "x")} }},
 		"other study":     {choice("one"), func(d *Decision) { d.Study.ID = "t02" }},
+		"twin study":      {choice("one"), func(d *Decision) { d.Study.Synthetic = false }},
+		"no kind in path": {choice("one"), func(d *Decision) { d.Outputs[0].File = "mainline/t01/v1.json" }},
 		"other version":   {choice("one"), line(func(c *Choice) { c.BaseVersion = 2 })},
 		"no run":          {choice("one"), line(func(c *Choice) { c.Run = "" })},
 		"no range":        {choice("one"), line(func(c *Choice) { c.Scope = "" })},
@@ -508,7 +512,7 @@ func TestEffective(t *testing.T) {
 	if by := all.WithdrawnBy(ID("one")); by != ID("back") {
 		t.Fatal(by)
 	}
-	if len(all.Of(Study{"t01", false})) != 0 {
+	if len(all.Of(Study{ID: "t01", Synthetic: false})) != 0 {
 		t.Fatal("a study and its synthetic twin were mixed")
 	}
 	if e := withdrawal("again", ID("back")).record(r, nil); !errors.Is(e, ErrInvalid) {
@@ -531,19 +535,37 @@ func TestEffective(t *testing.T) {
 }
 
 func TestReferences(t *testing.T) {
+	named := map[string]bool{}
 	for want, ref := range map[string]Ref{
 		"runs/r/run.json":                     {Kind: "run", ID: "r"},
+		"proposals/p/proposal.json":           {Kind: "proposal", ID: "p"},
+		"selections/s/selection.json":         {Kind: "selection", ID: "s"},
+		"sweeps/s/sweep.json":                 {Kind: "sweep", ID: "s"},
+		"adoptions/a.json":                    {Kind: "adoption", ID: "a"},
+		"decisions/d.json":                    {Kind: "decision", ID: "d"},
+		"authorizations/a/authorization.json": {Kind: "authorization", ID: "a"},
+		"jobs/j/job.json":                     {Kind: "job", ID: "j"},
+		"tasks/t/task.json":                   {Kind: "task", ID: "t"},
+		"comparisons/c.json":                  {Kind: "comparison", ID: "c"},
 		"proposals/p/previews/2/preview.json": {Kind: "preview", ID: "p", Version: 2},
-		"notes/t01/base/n/v3.json":            {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 3},
-		"mainline/t01/v1.json":                {Kind: "mainline", File: "mainline/t01/v1.json", Version: 1},
+		"notes/t01@synthetic/base/n/v3.json":  {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 3},
+		"notes/t01@real/base/n/v3.json":       {Kind: "note", File: "notes/t01@real/base/n/v3.json", Version: 3},
+		"mainline/t01@synthetic/v1.json":      {Kind: "mainline", File: "mainline/t01@synthetic/v1.json", Version: 1},
+		"mainline/t01@real/v2.json":           {Kind: "mainline", File: "mainline/t01@real/v2.json", Version: 2},
 		"judgments/j/v1.json":                 {Kind: "judgment", ID: "j", Version: 1},
 	} {
 		if got, e := ref.Path(); e != nil || got != want {
 			t.Error(got, e)
 		}
+		named[ref.Kind] = true
+	}
+	if got := Kinds(); !slices.Equal(got, slices.Sorted(maps.Keys(named))) {
+		t.Error(got)
 	}
 	for _, ref := range []Ref{{Kind: "run", ID: "../x"}, {Kind: "secret", ID: "x"}, {Kind: "preview", ID: "p"}, {Kind: "run", ID: "r", Version: 1},
-		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1}} {
+		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note"}, {Kind: "note", ID: "n"}, {Kind: "mainline", Version: 1}, {Kind: "judgment", ID: "j"}, {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
+		{Kind: "note", File: "notes/t01/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@twin/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/x/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/t01@real/n/v1.json", Version: 1},
+		{Kind: "mainline", File: "mainline/t01/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/@real/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/t01@twin/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/x/t01@real/v1.json", Version: 1}, {Kind: "note", File: "mainline/t01@real/v1.json", Version: 1}} {
 		if got, e := ref.Path(); e == nil {
 			t.Error("accepted", ref, got)
 		}
@@ -552,24 +574,44 @@ func TestReferences(t *testing.T) {
 
 func TestSee(t *testing.T) {
 	r := root(t)
-	if s, e := See(r, "study"); e != nil || s.Events != 0 || s.Objects == nil {
+	study, twin := Study{ID: "study", Synthetic: true}, Study{ID: "study", Synthetic: false}
+	if s, e := See(r, study); e != nil || s.Events != 0 || s.Objects == nil {
 		t.Fatal(s, e)
 	}
-	must(t, r.MkdirAll("sessions/study", 0700))
+	must(t, r.MkdirAll("sessions/study@synthetic", 0700))
 	view := func(seq int, run string) string {
-		return fmt.Sprintf(`{"seq":%d,"type":"view","pos":{"place":{"branch":"base","run":%q,"run_sha256":"1","map":"tree","object":{"kind":"run","id":%q,"version":"1"}},"version":0}}`, seq, run, run) + "\n"
+		return fmt.Sprintf(`{"seq":%d,"type":"view","study":{"id":"study","synthetic":true},"pos":{"place":{"branch":"base","run":%q,"run_sha256":"1","map":"tree","object":{"kind":"run","id":%q,"version":"1"}},"version":0}}`, seq, run, run) + "\n"
 	}
-	log := view(1, "a") + view(2, "b") + `{"seq":3,"type":"leave"}` + "\n" + view(4, "a")
-	put := func(text string) { must(t, r.WriteFile("sessions/study/activity.jsonl", []byte(text), 0600)) }
+	log := view(1, "a") + view(2, "b") + `{"seq":3,"type":"leave","study":{"id":"study","synthetic":true}}` + "\n" + view(4, "a")
+	put := func(text string) { must(t, r.WriteFile("sessions/study@synthetic/activity.jsonl", []byte(text), 0600)) }
 	put(log + view(5, "c")[:20])
-	s, e := See(r, "study")
+	s, e := See(r, study)
 	must(t, e)
 	if s.Events != 4 || len(s.Objects) != 2 || s.Objects[0].Run != "b" || s.Objects[0].Seq != 2 || s.Objects[1].Run != "a" || s.Objects[1].Seq != 4 || s.Objects[1].Object.Version != "1" {
 		t.Fatalf("%+v", s)
 	}
-	for _, bad := range []string{log + view(6, "c"), log + "{\n"} {
+	if s, e = See(r, twin); e != nil || s.Events != 0 || len(s.Objects) != 0 {
+		t.Fatalf("the real study of the same id: %+v %v", s, e)
+	}
+	for _, bad := range []string{log + view(6, "c"), log + "{\n", strings.Replace(log, "true", "false", 1), strings.Replace(log, `"study":{"id":"study","synthetic":true},`, "", 1)} {
 		put(bad)
-		if _, e = See(r, "study"); !errors.Is(e, ErrDamaged) {
+		if _, e = See(r, study); !errors.Is(e, ErrDamaged) {
+			t.Fatal(e)
+		}
+	}
+	put(log)
+	// The real study says its kind as well.
+	must(t, r.MkdirAll("sessions/study@real", 0700))
+	real := strings.ReplaceAll(log, `"synthetic":true`, `"synthetic":false`)
+	for text, whole := range map[string]bool{real: true, strings.Replace(real, `,"synthetic":false`, "", 1): false, strings.Replace(real, `"synthetic":false`, `"synthetic":null`, 1): false} {
+		must(t, r.WriteFile("sessions/study@real/activity.jsonl", []byte(text), 0600))
+		if s, e = See(r, twin); whole && (e != nil || s.Events != 4) || !whole && !errors.Is(e, ErrDamaged) {
+			t.Fatal(whole, s, e)
+		}
+	}
+	must(t, r.Mkdir("sessions/old", 0700))
+	for _, s := range []Study{study, twin} {
+		if _, e = See(r, s); !errors.Is(e, ErrDamaged) || !strings.Contains(e.Error(), "sessions/old ") {
 			t.Fatal(e)
 		}
 	}
@@ -586,7 +628,7 @@ func TestWholeDecision(t *testing.T) {
 		}
 		must(t, r.WriteFile(name, []byte(strings.Replace(text, old, next, 1)), 0600))
 	}
-	files := map[string]string{"decision": Path(ID("one")), "intent": intentFile("one"), "index": "http-requests/decision/one.json", "output": "mainline/t01/v2.json"}
+	files := map[string]string{"decision": Path(ID("one")), "intent": intentFile("one"), "index": "http-requests/decision/one.json", "output": "mainline/t01@synthetic/v2.json"}
 	for name, file := range files {
 		for _, lost := range []bool{false, true} {
 			r := root(t)

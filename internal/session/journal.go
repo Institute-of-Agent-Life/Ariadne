@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -52,7 +54,7 @@ func (tx *transaction) readLog() (int64, bool, error) {
 			return 0, false, ErrDamaged
 		}
 		if ev.Type == "log_repaired" {
-			if ev.Actor != "system" || !fs.ID(ev.RequestID) || fs.Digest(ev) != fs.Digest(Event{Type: ev.Type, Actor: ev.Actor, RequestID: ev.RequestID, Seq: ev.Seq, At: ev.At}) {
+			if ev.Actor != "system" || !fs.ID(ev.RequestID) || fs.Digest(ev) != fs.Digest(Event{Type: ev.Type, Actor: ev.Actor, RequestID: ev.RequestID, Study: tx.Study, Seq: ev.Seq, At: ev.At}) {
 				return 0, false, ErrDamaged
 			}
 		} else if !ev.valid(tx.Study) {
@@ -123,7 +125,7 @@ func (tx *transaction) appendLine(e Event) error {
 // checking control versions. A pending line owns the next seq even when
 // only part of it reached disk.
 func (s *Store) locked(which scope, fn func(*transaction) error) error {
-	if !fs.ID(s.Study) {
+	if !fs.ID(s.Study.ID) {
 		return ErrInvalid
 	}
 	r, e := fs.Root(s.Workspace)
@@ -131,7 +133,10 @@ func (s *Store) locked(which scope, fn func(*transaction) error) error {
 		return e
 	}
 	defer r.Close()
-	dir, e := fs.Dir(r, true, "sessions", s.Study)
+	if _, e = fs.Studies(r, "sessions"); e != nil {
+		return e
+	}
+	dir, e := fs.Dir(r, true, "sessions", s.Study.Dir())
 	if e != nil {
 		return e
 	}
@@ -146,59 +151,18 @@ func (s *Store) locked(which scope, fn func(*transaction) error) error {
 			tx.file.Close()
 		}
 	}()
-	var cleanup fs.Cleanup
-	if e = cleanup.Session(r, dir); e != nil {
-		return e
-	}
-	if e = cleanup.Tree(r, path.Join(dir, "breakpoints"), 1); e != nil {
-		return e
-	}
-	end, torn, e := tx.readLog()
+	found, e := tx.inspect(which)
 	if e != nil {
 		return e
-	}
-	committed := len(tx.events)
-	entries, e := tx.planPending()
-	if e != nil {
-		return e
-	}
-	repair, e := tx.readRepair()
-	if e != nil {
-		return e
-	}
-	if which.all || committed == 0 {
-		if e = tx.loadAll(); e != nil {
-			return e
-		}
-	}
-	if which.id != "" {
-		if e = tx.loadHistory(which.id); e != nil {
-			return e
-		}
-	}
-	if which.write {
-		if _, e = tx.conflicts(which.id); e != nil {
-			return e
-		}
-	}
-	if e = tx.checkHistories(); e != nil {
-		return e
-	}
-	tx.state = Fold(nil)
-	for _, ev := range tx.events {
-		if tx.state.check(ev) != nil {
-			return ErrDamaged
-		}
-		tx.state.apply(ev)
 	}
 
 	// All requested histories and the projected log agree. Only now write.
-	if e = cleanup.Apply(r); e != nil {
+	if e = found.cleanup.Apply(r); e != nil {
 		return e
 	}
-	if torn {
-		if repair == "" {
-			repair, e = tx.startRepair()
+	if found.torn {
+		if found.repair == "" {
+			found.repair, e = tx.startRepair()
 			if e != nil {
 				return e
 			}
@@ -206,20 +170,76 @@ func (s *Store) locked(which scope, fn func(*transaction) error) error {
 		if e = tx.openLog(); e != nil {
 			return e
 		}
-		if e = repairTail(tx.file, end); e != nil {
+		if e = repairTail(tx.file, found.end); e != nil {
 			return e
 		}
 		tx.phase("truncated")
 	}
-	if e = tx.reconcile(entries, committed); e != nil {
+	if e = tx.reconcile(found.entries, found.committed); e != nil {
 		return e
 	}
-	if repair != "" {
-		if e = tx.finishRepair(repair); e != nil {
+	if found.repair != "" {
+		if e = tx.finishRepair(found.repair); e != nil {
 			return e
 		}
 	}
 	return fn(tx)
+}
+
+// inspection is what there is to finish in a study whose files agree.
+type inspection struct {
+	cleanup   fs.Cleanup
+	end       int64 // of the last complete line
+	torn      bool
+	committed int
+	entries   []pending
+	repair    string
+}
+
+// inspect reads and checks everything that an operation needs. It writes nothing.
+func (tx *transaction) inspect(which scope) (x inspection, e error) {
+	if e = x.cleanup.Session(tx.root, tx.dir); e != nil {
+		return x, e
+	}
+	if e = x.cleanup.Tree(tx.root, path.Join(tx.dir, "breakpoints"), 1); e != nil {
+		return x, e
+	}
+	if x.end, x.torn, e = tx.readLog(); e != nil {
+		return x, e
+	}
+	x.committed = len(tx.events)
+	if x.entries, e = tx.planPending(); e != nil {
+		return x, e
+	}
+	if x.repair, e = tx.readRepair(); e != nil {
+		return x, e
+	}
+	if which.all || x.committed == 0 {
+		if e = tx.loadAll(); e != nil {
+			return x, e
+		}
+	}
+	if which.id != "" {
+		if e = tx.loadHistory(which.id); e != nil {
+			return x, e
+		}
+	}
+	if which.write {
+		if _, e = tx.conflicts(which.id); e != nil {
+			return x, e
+		}
+	}
+	if e = tx.checkHistories(); e != nil {
+		return x, e
+	}
+	tx.state = Fold(nil)
+	for _, ev := range tx.events {
+		if tx.state.check(ev) != nil {
+			return x, ErrDamaged
+		}
+		tx.state.apply(ev)
+	}
+	return x, nil
 }
 
 func (s *Store) Events() ([]Event, error) {
@@ -227,15 +247,71 @@ func (s *Store) Events() ([]Event, error) {
 	err := s.locked(scope{}, func(tx *transaction) error { log = tx.events; return nil })
 	return log, err
 }
+
+// Committed reads the events whose lines are complete, each with the bytes of its
+// line. It refuses the files that the other operations refuse, but writes nothing:
+// what was cut off stays as it is and does not count. With whole, every breakpoint
+// is checked as well.
+func (s *Store) Committed(whole bool) (events []Event, lines [][]byte, e error) {
+	if !fs.ID(s.Study.ID) {
+		return nil, nil, ErrInvalid
+	}
+	r, e := fs.Root(s.Workspace)
+	if e != nil {
+		return nil, nil, e
+	}
+	defer r.Close()
+	if _, e = fs.Studies(r, "sessions"); e != nil {
+		return nil, nil, e
+	}
+	dir, e := fs.Dir(r, false, "sessions", s.Study.Dir())
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if e != nil {
+		return nil, nil, e
+	}
+	// A copy that nobody writes to has no lock.
+	l, e := fs.Share(r, path.Join(dir, "session.lock"))
+	if e == nil {
+		defer fs.Unlock(l)
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return nil, nil, e
+	}
+	tx := &transaction{Store: s, root: r, dir: dir, requests: map[string]Event{}, versions: map[string][]Version{}}
+	x, e := tx.inspect(scope{all: whole})
+	if e != nil || x.committed == 0 {
+		return nil, nil, e
+	}
+	f, e := fs.File(r, path.Join(dir, "activity.jsonl"), os.O_RDONLY)
+	if e != nil {
+		return nil, nil, e
+	}
+	defer f.Close()
+	raw := make([]byte, x.end)
+	if _, e = io.ReadFull(f, raw); e != nil {
+		return nil, nil, e
+	}
+	return tx.events[:x.committed], bytes.Split(raw[:len(raw)-1], []byte("\n")), nil
+}
 func (s *Store) ReadState() (State, error) {
 	var state State
 	err := s.locked(scope{all: true}, func(tx *transaction) error { state = tx.state; return nil })
 	return state, err
 }
+
+// sign names the study in an event that does not. One that names another is
+// not valid.
+func (s *Store) sign(e *Event) {
+	if e.Study == (refs.Study{}) {
+		e.Study = s.Study
+	}
+}
 func payload(e Event) string { e.Seq = 0; e.At = ""; return fs.Digest(e) }
 
 // Append assigns seq and at under session.lock and returns the stored event.
 func (s *Store) Append(e Event) (Event, error) {
+	s.sign(&e)
 	if err := e.checkPosition(s.Study); err != nil {
 		return Event{}, err
 	}

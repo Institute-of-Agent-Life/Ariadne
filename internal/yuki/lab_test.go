@@ -118,7 +118,7 @@ func newLab(t testing.TB, url, level string) *lab {
 	must(t, policy.Publish(s, l.policy, true, 0))
 	must(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"yuki/yuki_delegate": 3}}, true, 0))
 	must(t, s.Locked(func() error {
-		return s.Task(jobs.Task{ID: "task", Study: "t01", Channel: "yuki", By: "researcher"})
+		return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", By: "researcher"})
 	}))
 	l.request = Request{ID: "delegate-1", TaskID: "task", StepKey: "step", OriginStep: "origin", GrantIDs: []string{"delegate"}, InputVersion: "v1",
 		Access: egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "summary", PolicyVersion: 1}}

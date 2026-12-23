@@ -49,7 +49,9 @@ func TestDispatchChild(t *testing.T) {
 		policy.Attach(s, func(*jobs.Job) (policy.Object, error) { return o, nil })
 		p, e := policy.Current(s, "t01")
 		must(t, e)
-		must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "t01", Channel: "test"}) }))
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "test"})
+		}))
 		_, e = s.ExecuteExternal(jobs.Binding{RequestID: "turn", StepKey: "turn", TaskID: "task", OriginStep: "turn", Kind: "model_turn", Executor: p.Channels["test"].Fingerprint, PolicyVersion: 1, GrantIDs: []string{"call"}, ContextID: "ctx", ContextSHA256: sum(nil)}, func(j *jobs.Job) error {
 			if e := s.CreateLocked("sent.json", j.ID); e != nil {
 				return e

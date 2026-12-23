@@ -951,6 +951,8 @@ class Logs:
                 key = safe(item["request_id"], label+".request_id")
                 require(key not in keys, label+".request_id duplicate")
                 keys.add(key)
+        for item in self.activity:
+            equal(item.get("study"), study(sid), "activity."+str(item["seq"])+".study")
         self.latest = {}
         self.last_advice = None
 
@@ -1404,7 +1406,7 @@ class Logs:
     def consume_activity(self, row, kind, trace, previous, step):
         extra = {"leave":"events_seq", "open_study":"", "decide":"place ref", "run_request":"place ref"}.get(kind, "pos")
         equal(row["type"], kind, step+".activity.type expected "+kind)
-        same_fields(row, "seq at actor type request_id "+extra, step+".activity")
+        same_fields(row, "seq at actor type request_id study "+extra, step+".activity")
         equal(row["actor"], "researcher", step+".actor")
         if kind in ("view", "decide", "run_request"):
             canvas = trace["canvas"]
@@ -1842,7 +1844,7 @@ def jobs_check(items, expected, ids, where, since, until, sessions, registry, pr
             require(row["task_id"] not in tasks and not job, where+".task_id")
             session = sessions[row["task_id"]]
             tasks.add(session.task)
-            for k, v in dict(study=session.sid, branch=session.key[-1], task_id=session.task,
+            for k, v in dict(study=session.sid, synthetic=True, branch=session.key[-1], task_id=session.task,
                              channel="mock", selection=session.selection["id"], goal=session.text["base"]).items():
                 equal(data[k], v, where+".task."+k)
             continue

@@ -17,8 +17,10 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type roots struct {
@@ -31,15 +33,7 @@ type snapshot struct {
 	restrictions *restrictions
 }
 
-func digest(i Index) string {
-	var tree any
-	d := json.NewDecoder(bytes.NewReader(storage.JSON(i)))
-	d.UseNumber()
-	if d.Decode(&tree) != nil {
-		return ""
-	}
-	return estmodel.SHA(storage.JSON(tree))
-}
+func digest(i Index) string { return storage.Seal(storage.JSON(i)) }
 
 func clean(e error) error {
 	if e == nil {
@@ -71,6 +65,27 @@ func ShareProjection(runs, workspace string, q Request) (map[string]json.RawMess
 	return p.Documents, nil
 }
 
+// hold keeps every writer out. A decision that was cut off has to be completed
+// first, as by any other holder, and only one of them at a time may do that.
+func hold(r *os.Root) (*os.File, error) {
+	l, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
+	if e != nil {
+		return nil, e
+	}
+	if open, e := decisions.Unfinished(r); e == nil && open == "" {
+		return l, nil
+	}
+	l.Close()
+	if l, e = storage.Lock(r, "dispatch.lock", syscall.LOCK_EX); e != nil {
+		return nil, e
+	}
+	if decisions.Reconcile(r, nil) != nil {
+		l.Close()
+		return nil, undecided()
+	}
+	return l, nil
+}
+
 func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	if q.Profile != Share && q.Profile != Handoff || q.Profile == Share && (q.Settings.SmallCellK < 5 || strings.TrimSpace(q.Question) == "") {
 		return nil, fail(Invalid, "settings")
@@ -82,7 +97,7 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	defer r.Close()
 	// Nothing writes to an opened handoff, so a preview of it needs no lock file.
 	if e = jobs.Received(r); stage != "" || !errors.Is(e, jobs.ErrReceived) {
-		l, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
+		l, e := hold(r)
 		if e != nil {
 			return nil, e
 		}
@@ -92,8 +107,25 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	if e != nil {
 		return nil, e
 	}
+	// What the mainline lacks is told first. Whatever names it is unresolved too.
+	var unread error // why nobody can tell what applies without a choice
+	if q.Profile == Handoff {
+		c.told, unread = c.implicit(runs, work)
+		if e = c.followed(nil); e != nil {
+			return nil, e
+		}
+	}
 	withheld, e := c.filter(q)
 	if e != nil {
+		return nil, e
+	}
+	c.complete(withheld, q.Profile)
+	if q.Profile == Handoff {
+		if e = c.followed(withheld); e != nil {
+			return nil, e
+		}
+	}
+	if e = c.readable(withheld, q.Profile); e != nil {
 		return nil, e
 	}
 	s := &snapshot{members: map[string][]byte{}}
@@ -111,6 +143,10 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 			return nil, e
 		}
 	} else {
+		if unread != nil { // only the notes can be the reason, after all that was checked
+			return nil, fail(Unclassified, "workspace/notes/"+refs.Study(q.Study).Dir())
+		}
+		s.Mainline = c.told
 		a, e := filepath.Abs(runs)
 		if e != nil {
 			return nil, e

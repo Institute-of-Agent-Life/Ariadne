@@ -15,7 +15,9 @@ import (
 )
 
 func task(t *testing.T, s *jobs.Store, id, study string) {
-	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: id, Study: study, Channel: "fake", By: "synthetic"}) }))
+	must(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: id, Study: study, Synthetic: jobs.Synthetic, Channel: "fake", By: "synthetic"})
+	}))
 }
 func inputRef(t *testing.T, s *jobs.Store, id, text string) Reference {
 	t.Helper()
@@ -315,7 +317,7 @@ func TestRiskReference(t *testing.T) {
 	step := func(id, study string) string {
 		t.Helper()
 		must(t, s.Locked(func() error {
-			return s.Task(jobs.Task{ID: "task-" + id, Study: study, Goal: "核對單位", Channel: "fake", By: "synthetic"})
+			return s.Task(jobs.Task{ID: "task-" + id, Study: study, Synthetic: jobs.Synthetic, Goal: "核對單位", Channel: "fake", By: "synthetic"})
 		}))
 		// Only a turn can make a call. What counts here is its record.
 		j := &jobs.Job{Schema: "ariadne.job/v1", ID: jobs.ID(id), Exec: "registered", Waiting: "paused", Binding: jobs.Binding{Kind: "tool_call", TaskID: "task-" + id, RequestID: id, StepKey: id, OriginStep: id, Executor: summary.Recipient, Tool: "propose", Args: args, ArgumentsSHA256: hash(args), Proposal: "prop-" + id, ContentSHA256: strings.Repeat("1", 64)}}

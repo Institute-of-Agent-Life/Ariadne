@@ -50,7 +50,7 @@ func window(t *testing.T, s Store, id string, start, finish string, task Task) E
 	return End{GoalSetAt: start, AdoptedAt: finish, ConfirmedBy: "observer", EndedAt: finish}
 }
 
-func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+func stamp(t time.Time) string { return t.Format(time.RFC3339Nano) }
 
 type badReplay struct{}
 
@@ -122,6 +122,7 @@ func TestEvidence(t *testing.T) {
 	t.Run("Samples", func(t *testing.T) { t.Parallel(); samples(t, f, a, seq.Request) })
 	t.Run("TimeSource", func(t *testing.T) { t.Parallel(); timeSource(t, f, a, seq.Request) })
 	t.Run("Links", func(t *testing.T) { t.Parallel(); links(t, f) })
+	t.Run("Undetermined", func(t *testing.T) { t.Parallel(); undetermined(t, f) })
 	t.Run("Assignment", func(t *testing.T) { t.Parallel(); assignment(t, f) })
 }
 

@@ -16,6 +16,7 @@ import (
 type Fixture struct {
 	*t04.Suite
 	Proposal, Derived, Other, Twin, Auth string
+	TwinDerived                          string // from the proposal Twin
 	Sequence                             []byte
 }
 
@@ -91,7 +92,7 @@ func New(t *testing.T, mixed bool) *Fixture {
 			s.Replace(t, "t04.lineage.json", `"synthetic": true`, `"synthetic": false`)
 		})
 		f.Twin = Propose(t, f.Suite, d, twin)
-		Run(t, d, f.Twin)
+		f.TwinDerived, _ = Run(t, d, f.Twin)
 	}
 	f.Derived, f.Auth = Run(t, d, f.Proposal)
 	t04.Must(t, specdiff.VerifyDerived(f.Runs, f.Work, f.Derived))

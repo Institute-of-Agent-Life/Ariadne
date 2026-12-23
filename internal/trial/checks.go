@@ -63,7 +63,10 @@ func assess(k Code, x *End, proofs map[Kind]*proof) Reason {
 		}
 	case OldVersion:
 		w, v := proofs[Withdraw], proofs[View]
-		if v.object != w.decision.FromPoint || instant(v.at).Before(instant(w.at)) || instant(v.at).After(instant(x.AdoptedAt)) {
+		if w.back.ID == "" {
+			return WrongKind // no view can show what it points to
+		}
+		if v.run != w.back || instant(v.at).Before(instant(w.at)) || instant(v.at).After(instant(x.AdoptedAt)) {
 			return WrongVersion
 		}
 	case Independent:
@@ -75,7 +78,7 @@ func assess(k Code, x *End, proofs map[Kind]*proof) Reason {
 			return AnswerMismatch
 		}
 	case Refusal:
-		if k := proofs[DecisionKind].decision.Kind; k != "defer" && k != "reject" {
+		if proofs[DecisionKind].decision.Hold == nil {
 			return AnswerMismatch
 		}
 	case Recount:
@@ -162,10 +165,12 @@ func (d *db) checks(s *Session) {
 	}
 	for _, pair := range [][2]Code{{Executed, Withdrawn}, {Replacement, Original}} {
 		r, w := evidence[pair[0]][Run], evidence[pair[1]][Withdraw]
-		if r != nil && w != nil {
-			if v := w.decision.FromPoint; v != (objectRef{"proposal", r.proposal, r.version}) && v != (objectRef{"run", r.run, 1}) {
-				s.Verified[pair[1]] = ReplayMismatch
-			}
+		switch {
+		case w == nil:
+		case r != nil && r.run != w.run, pair[1] == Original && !w.restored:
+			s.Verified[pair[1]] = ReplayMismatch
+		case pair[1] == Original && w.lost:
+			s.Verified[pair[1]] = ReplayUnavailable
 		}
 	}
 }
