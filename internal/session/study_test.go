@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -59,47 +60,55 @@ func TestTwins(t *testing.T) {
 	put(t, synthetic, w)
 }
 
-// The files say themselves whose they are. In the directory of another study, or
-// without a study, they are damaged.
+// The files say themselves whose they are. In the directory of another study,
+// without a study, or with one that does not say its kind, they are damaged.
 func TestStudyInFiles(t *testing.T) {
 	t.Parallel()
-	for name, x := range map[string]struct{ file, old, new string }{
-		"event of the twin":      {"activity.jsonl", `"study":{"id":"t01","synthetic":true}`, `"study":{"id":"t01","synthetic":false}`},
-		"event of another":       {"activity.jsonl", `"study":{"id":"t01","synthetic":true}`, `"study":{"id":"t02","synthetic":true}`},
-		"event without one":      {"activity.jsonl", `,"study":{"id":"t01","synthetic":true}`, ``},
-		"breakpoint of the twin": {"breakpoints/bp/v1.json", `"study":{"id":"t01","synthetic":true}`, `"study":{"id":"t01","synthetic":false}`},
-		"breakpoint without one": {"breakpoints/bp/v1.json", `"study":{"id":"t01","synthetic":true},`, ``},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := fresh(t)
-			w := edit("a", "base", 1)
-			w.Event = nil
-			v := put(t, s, w)
-			post(t, s, event("open", "open_study"))
-			file := filepath.Join(s.Workspace, "sessions/t01@synthetic", x.file)
-			raw := data(t, file)
-			changed := bytes.Replace(raw, []byte(x.old), []byte(x.new), 1)
-			if bytes.Equal(changed, raw) {
-				t.Fatal("nothing to change in", string(raw))
+	for _, synthetic := range []bool{true, false} {
+		own := refs.Study{ID: "t01", Synthetic: synthetic}
+		said := fmt.Sprintf(`"study":{"id":"t01","synthetic":%t}`, synthetic)
+		for name, x := range map[string]struct{ old, new string }{
+			"whole":        {said, said},
+			"twin":         {said, fmt.Sprintf(`"study":{"id":"t01","synthetic":%t}`, !synthetic)},
+			"another":      {said, strings.Replace(said, "t01", "t02", 1)},
+			"without one":  {said, ""},
+			"without kind": {said, `"study":{"id":"t01"}`},
+			"null kind":    {said, `"study":{"id":"t01","synthetic":null}`},
+		} {
+			for _, kept := range []string{"activity.jsonl", "breakpoints/bp/v1.json"} {
+				t.Run(fmt.Sprint(own.Dir(), "/", name, "/", filepath.Dir(kept)), func(t *testing.T) {
+					t.Parallel()
+					s := fresh(t)
+					s.Study = own
+					w := edit("a", "base", 1)
+					w.Event = nil
+					v := put(t, s, w)
+					post(t, s, event("open", "open_study"))
+					file := filepath.Join(s.Workspace, "sessions", own.Dir(), kept)
+					raw := data(t, file)
+					if bytes.Count(raw, []byte(x.old)) != 1 {
+						t.Fatal(string(raw))
+					}
+					changed := bytes.Replace(raw, []byte(x.old), []byte(x.new), 1)
+					changed = bytes.Replace(changed, []byte(",,"), []byte(","), 1)
+					changed = bytes.Replace(changed, []byte(",}"), []byte("}"), 1)
+					others := map[string]refs.Study{"twin": {ID: "t01", Synthetic: !synthetic}, "another": {ID: "t02", Synthetic: synthetic}, "without one": {}}
+					if other, ok := others[name]; ok && kept != "activity.jsonl" {
+						// Everything else about the version is right.
+						y := *v
+						y.Study = other
+						changed = bytes.Replace(changed, []byte(v.SHA256), []byte(y.digest()), 1)
+					}
+					must(t, os.WriteFile(file, changed, 0600))
+					if _, err := s.ListBreakpoints(); name == "whole" && err != nil || name != "whole" && !errors.Is(err, ErrDamaged) {
+						t.Fatal(err)
+					}
+					if after := data(t, file); !bytes.Equal(after, changed) {
+						t.Fatal("changed a damaged file")
+					}
+				})
 			}
-			if x.file != "activity.jsonl" {
-				// Everything else about the version is right.
-				other := *v
-				other.Study = refs.Study{ID: "t01"}
-				if x.new == "" {
-					other.Study = refs.Study{}
-				}
-				changed = bytes.Replace(changed, []byte(v.SHA256), []byte(other.digest()), 1)
-			}
-			must(t, os.WriteFile(file, changed, 0600))
-			if _, err := s.ListBreakpoints(); !errors.Is(err, ErrDamaged) {
-				t.Fatal(err)
-			}
-			if after := data(t, file); !bytes.Equal(after, changed) {
-				t.Fatal("changed a damaged file")
-			}
-		})
+		}
 	}
 	t.Run("moved", func(t *testing.T) {
 		t.Parallel()

@@ -37,7 +37,7 @@ func pinned(kind, id string) Ref { return Ref{Kind: kind, ID: id, SHA256: zeros}
 
 // filled completes a decision of the entry "decision" the way a caller does.
 func filled(d Decision) *Intent {
-	d.Entry, d.Study, d.At, d.ProposedBy, d.DecidedBy, d.Reason = EntryDecision, Study{"t01", true}, "2025-01-01T00:00:00Z", "proposer", "tester", "合成 <一>"
+	d.Entry, d.Study, d.At, d.ProposedBy, d.DecidedBy, d.Reason = EntryDecision, Study{ID: "t01", Synthetic: true}, "2025-01-01T00:00:00Z", "proposer", "tester", "合成 <一>"
 	d.Seen, d.PreviewSHA256, d.Evidence = &Seen{Objects: []Viewed{}}, new(zeros), []Ref{}
 	return NewIntent(d)
 }
@@ -512,7 +512,7 @@ func TestEffective(t *testing.T) {
 	if by := all.WithdrawnBy(ID("one")); by != ID("back") {
 		t.Fatal(by)
 	}
-	if len(all.Of(Study{"t01", false})) != 0 {
+	if len(all.Of(Study{ID: "t01", Synthetic: false})) != 0 {
 		t.Fatal("a study and its synthetic twin were mixed")
 	}
 	if e := withdrawal("again", ID("back")).record(r, nil); !errors.Is(e, ErrInvalid) {
@@ -574,7 +574,7 @@ func TestReferences(t *testing.T) {
 
 func TestSee(t *testing.T) {
 	r := root(t)
-	study, twin := Study{"study", true}, Study{"study", false}
+	study, twin := Study{ID: "study", Synthetic: true}, Study{ID: "study", Synthetic: false}
 	if s, e := See(r, study); e != nil || s.Events != 0 || s.Objects == nil {
 		t.Fatal(s, e)
 	}
@@ -600,6 +600,15 @@ func TestSee(t *testing.T) {
 		}
 	}
 	put(log)
+	// The real study says its kind as well.
+	must(t, r.MkdirAll("sessions/study@real", 0700))
+	real := strings.ReplaceAll(log, `"synthetic":true`, `"synthetic":false`)
+	for text, whole := range map[string]bool{real: true, strings.Replace(real, `,"synthetic":false`, "", 1): false, strings.Replace(real, `"synthetic":false`, `"synthetic":null`, 1): false} {
+		must(t, r.WriteFile("sessions/study@real/activity.jsonl", []byte(text), 0600))
+		if s, e = See(r, twin); whole && (e != nil || s.Events != 4) || !whole && !errors.Is(e, ErrDamaged) {
+			t.Fatal(whole, s, e)
+		}
+	}
 	must(t, r.Mkdir("sessions/old", 0700))
 	for _, s := range []Study{study, twin} {
 		if _, e = See(r, s); !errors.Is(e, ErrDamaged) || !strings.Contains(e.Error(), "sessions/old ") {

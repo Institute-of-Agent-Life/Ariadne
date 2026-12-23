@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -37,6 +38,23 @@ func (*Stale) Error() string { return "对象已有新版本" }
 type Study struct {
 	ID        string `json:"id"`
 	Synthetic bool   `json:"synthetic"`
+}
+
+// UnmarshalJSON refuses a study that does not say its kind. Read as false, that
+// would be the real study.
+func (s *Study) UnmarshalJSON(raw []byte) error {
+	var x struct {
+		ID        string `json:"id"`
+		Synthetic *bool  `json:"synthetic"`
+	}
+	if e := fs.Decode(raw, &x); e != nil {
+		return e
+	}
+	if x.Synthetic == nil {
+		return fmt.Errorf("%w：研究 %s 没有写明是真实还是合成（synthetic）", fs.Damaged, x.ID)
+	}
+	*s = Study{x.ID, *x.Synthetic}
+	return nil
 }
 
 // Dir is the name of the study in every path.

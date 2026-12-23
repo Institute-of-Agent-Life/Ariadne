@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Study struct {
@@ -16,14 +16,9 @@ type Study struct {
 }
 
 func (s *Study) UnmarshalJSON(raw []byte) error {
-	var x struct {
-		ID        string `json:"id"`
-		Synthetic *bool  `json:"synthetic"`
-	}
-	if _, e := contrast.DecodeUnique(raw, &x); e != nil || x.Synthetic == nil || !storage.ID(x.ID) {
+	if (*refs.Study)(s).UnmarshalJSON(raw) != nil || !storage.ID(s.ID) {
 		return errors.New("invalid_study")
 	}
-	*s = Study{x.ID, *x.Synthetic}
 	return nil
 }
 

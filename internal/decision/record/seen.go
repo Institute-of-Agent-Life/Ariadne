@@ -8,7 +8,6 @@ import (
 	"os"
 	"slices"
 
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -23,7 +22,7 @@ func See(r *os.Root, study Study) (*Seen, error) {
 	if _, e := fs.Studies(r, "sessions"); e != nil {
 		return nil, e
 	}
-	f, e := fs.File(r, "sessions/"+refs.Study(study).Dir()+"/activity.jsonl", os.O_RDONLY)
+	f, e := fs.File(r, "sessions/"+study.Dir()+"/activity.jsonl", os.O_RDONLY)
 	if errors.Is(e, os.ErrNotExist) {
 		return out, nil
 	}

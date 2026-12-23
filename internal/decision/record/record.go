@@ -46,10 +46,7 @@ const (
 // says that there was none.
 const Unknown = "unknown"
 
-type Study struct {
-	ID        string `json:"id"`
-	Synthetic bool   `json:"synthetic"`
-}
+type Study = refs.Study
 
 // StudyOf reads the name that the directory of a study has.
 func StudyOf(dir string) (Study, bool) {
@@ -60,12 +57,12 @@ func StudyOf(dir string) (Study, bool) {
 // MainlineFile is where one version of the mainline of a study lies. A real
 // study and a synthetic one can have the same id, and each has its own.
 func MainlineFile(s Study, version int) string {
-	return fs.Name(path.Join("mainline", refs.Study(s).Dir()), version)
+	return fs.Name(path.Join("mainline", s.Dir()), version)
 }
 
 // NoteFile is where one version of a note lies.
 func NoteFile(s Study, branch, node string, version int) string {
-	return fs.Name(path.Join("notes", refs.Study(s).Dir(), branch, node), version)
+	return fs.Name(path.Join("notes", s.Dir(), branch, node), version)
 }
 
 // Ref names one version of a record. Notes and mainlines have no identifier of
