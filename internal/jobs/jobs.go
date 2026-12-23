@@ -91,6 +91,7 @@ type Job struct {
 	UsageConflict bool              `json:"usage_conflict,omitempty"`
 	Accepted      string            `json:"accepted,omitempty"`
 	Note          string            `json:"note,omitempty"`
+	Cause         *Cause            `json:"cause,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
 	Resolution    *Resolution       `json:"resolution,omitempty"`
 	// Wall time is charged from these two marks. An empty end means that
@@ -513,7 +514,9 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 		return j, "", s.pending(j, b.Required)
 	}
 	if reuse != nil {
-		if e := s.review(j); e != nil {
+		if e := s.review(j); errors.Is(e, ErrHeld) {
+			return nil, "", s.block(j, e)
+		} else if e != nil {
 			return nil, "", e
 		}
 		r := *reuse.Receipt
@@ -527,6 +530,19 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	}
 	return s.issue(j, nonce)
 }
+
+// block ends a registration that its last check refused.
+func (s *Store) block(j *Job, cause error) error {
+	if errors.Is(cause, ErrHeld) {
+		j.Note = cause.Error()
+	}
+	j.because(causeOf(cause))
+	j.Exec = "exited"
+	j.Outcome = "blocked"
+	j.CostState = "settled"
+	return errors.Join(cause, s.save(j, "blocked"))
+}
+
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	// The check below can publish a risk record. Save the nonce first, so an
 	// interruption between the two leaves a registration that can be resumed.
@@ -549,10 +565,7 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 				return nil, "", err
 			}
 		}
-		j.Exec = "exited"
-		j.Outcome = "blocked"
-		j.CostState = "settled"
-		return nil, "", errors.Join(e, s.save(j, "blocked"))
+		return nil, "", s.block(j, e)
 	}
 	if s.Reserve != nil {
 		if e := s.Reserve(j); e != nil {
@@ -723,7 +736,9 @@ func (s *Store) Enter(id, name string) error {
 			return errors.Join(ErrConflict, e)
 		}
 		if e := s.TakenLocked(j); errors.Is(e, ErrTaken) {
-			return e
+			return errors.Join(e, s.stopLocked(j, causeOf(e)))
+		} else if errors.Is(e, ErrHeld) {
+			return errors.Join(ErrConflict, e, s.stopLocked(j, causeOf(e)))
 		} else if e != nil {
 			// A record that cannot be read may be a takeover of this work.
 			return errors.Join(ErrConflict, e)

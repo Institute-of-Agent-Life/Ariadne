@@ -282,7 +282,7 @@ func combos(rows map[string][]jobs.Wait) map[string]bool {
 var jobWriters = map[string]string{
 	"register registered":                 "registered/ registered/researcher_input",
 	"issue waiting":                       "registered/paused registered/budget_confirm",
-	"issue blocked":                       "exited/",
+	"block blocked":                       "exited/",
 	"issue reserved":                      "reserved/",
 	"issue intent":                        "intent/",
 	"recoverOne waiting":                  "registered/paused",
