@@ -146,6 +146,9 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 				if class == Task && k == "response" {
 					continue // what a model said; the jobs it led to say what is real
 				}
+				if class == Discussion && k == "task_id" {
+					continue // an unsent message has no task yet, and says its study itself
+				}
 				kind := cmp.Or(edges[k], special[class][k])
 				if request {
 					kind = cmp.Or(kind, requested[k])
