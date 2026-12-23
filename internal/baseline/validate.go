@@ -258,6 +258,9 @@ func (d *declarations) reference(m *Manifest, probes map[string]bool) *Refusal {
 			return invalid("derivation.code_change")
 		}
 	}
+	if err := replaced(m); err != nil {
+		return err
+	}
 	if m.Derivation != nil && r.Kind != "none" {
 		return invalid("derivation requires reference.kind none")
 	}
@@ -373,6 +376,32 @@ func (d *declarations) extract(x *Extract) *Refusal {
 				return invalid("extract.sample.key_cols: empty or duplicate column")
 			}
 			keys[k] = true
+		}
+	}
+	return nil
+}
+
+// replaced checks that a derived manifest registers what it says it replaced,
+// and that it changed nothing else on purpose.
+func replaced(m *Manifest) *Refusal {
+	x := m.Derivation
+	if x == nil {
+		return nil
+	}
+	inputs := slices.ContainsFunc(x.Changes, func(c LeverChange) bool { return c.Lever == "inputs" })
+	if inputs != (len(x.Replace) > 0) || inputs && len(x.Changes) != 1 {
+		return invalid("derivation.replace: changes do not match")
+	}
+	for i, r := range x.Replace {
+		at := fmt.Sprintf("derivation.replace[%d]", i)
+		if i > 0 && x.Replace[i-1].Path >= r.Path {
+			return invalid(at+".path: order", r.Path)
+		}
+		if r.Role != "input" && r.Role != "script" || !hashPattern.MatchString(r.OldSHA256) {
+			return invalid(at, r.Path)
+		}
+		if !slices.ContainsFunc(m.Files, func(f Source) bool { return f.Path == r.Path && f.Role == r.Role && f.SHA256 == r.SHA256 }) {
+			return invalid(at+": files differ", r.Path)
 		}
 	}
 	return nil

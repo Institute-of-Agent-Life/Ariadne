@@ -37,6 +37,15 @@ type Derivation struct {
 	Authorization string         `json:"authorization"`
 	Item          int            `json:"item"`
 	SweepKey      string         `json:"sweep_key"`
+	Replace       []Replacement  `json:"replace,omitempty" manifest:"optional"`
+}
+
+// Replacement names a registered file whose content differs from the base run.
+type Replacement struct {
+	Path      string `json:"path"`
+	Role      string `json:"role"`
+	OldSHA256 string `json:"old_sha256"`
+	SHA256    string `json:"sha256"`
 }
 type PreviewBinding struct {
 	Version int    `json:"version"`
