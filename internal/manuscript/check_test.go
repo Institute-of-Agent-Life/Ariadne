@@ -116,12 +116,12 @@ func TestNumberAgainstItsResult(t *testing.T) {
 		{"系数为 -0.215。", "-0.215", Binding{Value: value}, Mismatch},
 		{"系数为 0.215***。", "0.215", Binding{Value: value}, Agrees},
 		{"系数为 ０．２１５。", "０．２１５", Binding{Value: value}, Agrees},
-		{"占 21.5%。", "21.5%", Binding{Value: value, Unit: Fraction}, Agrees},
-		{"占 0.215。", "0.215", Binding{Value: value, Unit: Fraction}, Agrees},
-		{"占 0.215%。", "0.215%", Binding{Value: value, Unit: Percent}, Agrees},
-		{"占 21.5%。", "21.5%", Binding{Value: value}, UnitMismatch},
+		{"占 21.5%。", "21.5%", Binding{Value: value, Unit: Fraction}, Unconfirmed}, // the report names no unit
+		{"占 0.215。", "0.215", Binding{Value: value, Unit: Fraction}, Unconfirmed},
+		{"占 0.215%。", "0.215%", Binding{Value: value, Unit: Percent}, Unconfirmed},
+		{"占 21.5%。", "21.5%", Binding{Value: value}, Unconfirmed},
 		{"高 21.5 个百分点。", "21.5 个百分点", Binding{Value: value, Unit: Fraction}, UnitMismatch},
-		{"高 0.215 个百分点。", "0.215 个百分点", Binding{Value: value, Unit: Point}, Agrees},
+		{"高 0.215 个百分点。", "0.215 个百分点", Binding{Value: value, Unit: Point}, Unconfirmed},
 		{"高 0.215%。", "0.215%", Binding{Value: value, Unit: Point}, UnitMismatch},
 		{"系数 > 0.2。", "0.2", Binding{Value: value}, Agrees},
 		{"系数 < 0.2。", "0.2", Binding{Value: value}, Mismatch},
@@ -1046,4 +1046,58 @@ func TestRunsOfTheArchive(t *testing.T) {
 	a.Trust = nil
 	_, err = a.Result(ref)
 	is(t, err, refs.ErrKind)
+}
+
+// A result that does not name its unit shows no more than a bare number.
+func TestUnitThatNobodyNamed(t *testing.T) {
+	l := newLab(t)
+	table := []byte("group,rate\nfast,0.215\n")
+	l.outputs["o.csv"] = table
+	l.cells["sun/score"], l.units["sun/score"] = "0.215", "?"
+	for name, r := range map[string]ResultLoc{
+		"report": at("new", "speed", "estimate"), "comparison": cell(l.compared("comparison-0.0001.json"), "cells", "A", "estimate"), "measurement": measuredAt("sun"),
+		"output": {runRef("new"), Locator{Output: &OutputAt{Path: "o.csv", SHA256: fs.Hash(table), Key: map[string]string{"group": "fast"}, Column: "rate"}}},
+	} {
+		for _, x := range []struct{ sentence, words, unit, want string }{
+			{"占 21.5%。", "21.5%", Fraction, Unconfirmed}, {"占 0.215%。", "0.215%", Percent, Unconfirmed}, {"高 0.215 个百分点。", "0.215 个百分点", Point, Unconfirmed},
+			{"占 21.5%。", "21.5%", "", Unconfirmed}, {"系数为 0.215。", "0.215", "", Agrees},
+			{"占 23.5%。", "23.5%", Fraction, Mismatch}, {"高 21.5 个百分点。", "21.5 个百分点", Fraction, UnitMismatch}, {"系数为 0.235。", "0.235", "", Mismatch},
+		} {
+			if c := l.number(x.sentence, x.words, Binding{Value: Formula{Loc: &r}, Unit: x.unit}); c.State != x.want {
+				t.Errorf("%s %s %q: %s %s", name, x.sentence, x.unit, c.State, c.Note)
+			}
+		}
+	}
+	for unit, want := range map[string]string{Fraction: "占 21.5%。", Percent: "占 0.215%。", Point: "高 0.215 个百分点。"} {
+		l.units["sun/score"] = unit
+		for _, sentence := range []string{"占 21.5%。", "占 0.215%。", "高 0.215 个百分点。"} {
+			c := l.number(sentence, numbers(sentence)[0].Text, Binding{Value: Formula{Loc: new(measuredAt("sun"))}, Unit: unit})
+			equal(t, []any{sentence, c.State == Agrees}, []any{sentence, sentence == want})
+		}
+	}
+}
+
+func TestDeniedNumber(t *testing.T) {
+	l := newLab(t)
+	l.runs["less"] = report("speed", "-0.215", "0.04", 4)
+	plus, minus := Binding{Value: Formula{Loc: new(at("new", "speed", "estimate"))}}, Binding{Value: Formula{Loc: new(at("less", "speed", "estimate"))}}
+	for _, x := range []struct {
+		sentence string
+		b        Binding
+		want     string
+	}{
+		{"意愿没有下降 0.215。", minus, Unclear}, {"意愿未增加 0.215。", plus, Unclear}, {"Goodwill did not decrease by 0.215.", minus, Unclear},
+		{"意愿下降 0.215。", minus, Agrees}, {"意愿增加 0.215。", plus, Agrees}, {"Goodwill did decrease by 0.215.", minus, Agrees},
+		{"意愿上升或下降 0.215。", minus, Unclear}, {"系数不是 0.215。", plus, Unclear}, {"The estimate is not 0.215.", plus, Unclear},
+		{"意愿有 0.215 的下降。", minus, Agrees}, {"意愿有 0.215 的下降。", plus, Mismatch}, {"在没有激励的组里系数为 0.215。", plus, Agrees},
+	} {
+		if c := l.number(x.sentence, numbers(x.sentence)[0].Text, x.b); c.State != x.want {
+			t.Errorf("%s %s", x.sentence, c.State)
+		}
+	}
+	denied := []string{}
+	for _, x := range shares(refs.Ref{}, "从20%到21%，没有变化1个百分点。") {
+		denied = append(denied, x.Problem)
+	}
+	equal(t, denied, []string{"ambiguous"})
 }

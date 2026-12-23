@@ -260,25 +260,127 @@ func counter(text string) func(int) int {
 	}
 }
 
-// signs is what makes two similar sentences say different things.
-func signs(text string) []string {
-	type sign struct {
-		at   int
-		what string
-	}
-	all := []sign{}
-	for _, w := range turns(text) {
-		all = append(all, sign{w.Span[0], w.Kind})
-	}
+var comparing = regexp.MustCompile(`(?i)(<=|\\leq?\b|至多|最多|\bat most\b)|(>=|\\geq?\b|至少|最少|\bat least\b)|(小[于於]|低[于於]|少[于於]|不足|不到|\b(?:below|under)\b)|(大[于於]|高[于於]|多[于於]|超[过過]|\b(?:above|over|exceed(?:s|ed|ing)?)\b)`)
+
+// meaning is a word or a number that gives a statement its sense, with the words
+// that lead to it in its clause. They tell what it is said of.
+type meaning struct {
+	Word
+	of string
+}
+
+// meanings lists them in their order. Those that lead to nothing else, or to two
+// things, have no name.
+func meanings(text string) []meaning {
+	all, runes := turns(text), []rune(text)
 	for _, n := range numbers(text) {
-		all = append(all, sign{n.Span[0], n.key()})
+		all = append(all, Word{n.says(), n.Span, n.Text})
 	}
-	slices.SortStableFunc(all, func(a, b sign) int { return a.at - b.at })
-	out := []string{}
-	for _, s := range all {
-		out = append(out, s.what)
+	at := counter(text)
+	for _, m := range comparing.FindAllStringSubmatchIndex(text, -1) {
+		for i, kind := range []string{"≤", "≥", "<", ">"} {
+			if m[2*i+2] >= 0 {
+				all = append(all, Word{kind, Span{at(m[0]), at(m[1])}, text[m[0]:m[1]]})
+			}
+		}
+	}
+	slices.SortStableFunc(all, func(a, b Word) int { return a.Span[0] - b.Span[0] })
+	out, times, last := []meaning{}, map[string]int{}, 0
+	for _, w := range all {
+		lead := runes[max(min(last, w.Span[0]), w.Span[0]-around):w.Span[0]]
+		for i := len(lead) - 1; i >= 0; i-- {
+			if strings.ContainsRune(marksOfClauses, lead[i]) {
+				lead = lead[i+1:]
+				break
+			}
+		}
+		class, _, _ := strings.Cut(w.Kind, ":")
+		if one(class, up, down) {
+			class = "way"
+		}
+		of := strings.TrimFunc(norm(string(lead)), func(r rune) bool { return !unicode.IsLetter(r) })
+		if of != "" {
+			of = class + " " + of
+			times[of]++
+		}
+		if out = append(out, meaning{w, of}); w.Kind != negation {
+			last = w.Span[1]
+		}
+	}
+	for i, m := range out {
+		if times[m.of] > 1 {
+			out[i].of = ""
+		}
 	}
 	return out
+}
+
+// mostPaired is how many words of two sentences are set against each other.
+const mostPaired = 1 << 16
+
+// apart lists the words and numbers with a meaning that only one of two texts has.
+// First what is said of the same thing belongs together, wherever it stands. The
+// rest says the same if it does so place by place. Otherwise only words that say it
+// of nothing by name are paired, in their order.
+func apart(a, b string) (was, is []Word) {
+	x, y := meanings(a), meanings(b)
+	named := func(list []meaning) map[string]string {
+		out := map[string]string{}
+		for _, m := range list {
+			if m.of != "" {
+				out[m.of] = m.Kind
+			}
+		}
+		return out
+	}
+	old, now := named(x), named(y)
+	kept := func(m meaning) bool { return m.of != "" && old[m.of] == m.Kind && now[m.of] == m.Kind }
+	x, y = slices.DeleteFunc(x, kept), slices.DeleteFunc(y, kept)
+	if slices.EqualFunc(x, y, func(v, w meaning) bool { return v.Kind == w.Kind && now[v.of] == "" && old[w.of] == "" }) {
+		return []Word{}, []Word{}
+	}
+	same := func(v, w meaning) bool { return v.Kind == w.Kind && v.of == w.of }
+	for len(x) > 0 && len(y) > 0 && same(x[0], y[0]) {
+		x, y = x[1:], y[1:]
+	}
+	for len(x) > 0 && len(y) > 0 && same(x[len(x)-1], y[len(y)-1]) {
+		x, y = x[:len(x)-1], y[:len(y)-1]
+	}
+	most := make([][]int, len(x)+1) // how many can be paired from two places on
+	if len(x)*len(y) > mostPaired {
+		same = func(meaning, meaning) bool { return false }
+	} else {
+		for i := len(x); i >= 0; i-- {
+			most[i] = make([]int, len(y)+1)
+			for j := len(y) - 1; j >= 0 && i < len(x); j-- {
+				if most[i][j] = max(most[i+1][j], most[i][j+1]); same(x[i], y[j]) {
+					most[i][j] = 1 + most[i+1][j+1]
+				}
+			}
+		}
+	}
+	was, is = []Word{}, []Word{}
+	for len(x) > 0 || len(y) > 0 {
+		i, j := len(most)-1-len(x), 0
+		if len(most[0]) > 0 {
+			j = len(most[0]) - 1 - len(y)
+		}
+		switch {
+		case len(x) > 0 && len(y) > 0 && same(x[0], y[0]):
+			x, y = x[1:], y[1:]
+		case len(y) == 0 || len(x) > 0 && (len(most[0]) == 0 || most[i+1][j] >= most[i][j+1]):
+			was, x = append(was, x[0].Word), x[1:]
+		default:
+			is, y = append(is, y[0].Word), y[1:]
+		}
+	}
+	return was, is
+}
+
+// differ says whether two similar texts say different things.
+func differ(a, b string) bool {
+	was, is := apart(a, b)
+	return len(was)+len(is) > 0
 }
 
 // language tells Chinese from other text by most of its letters.

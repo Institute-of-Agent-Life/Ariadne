@@ -2,9 +2,7 @@ package manuscript
 
 import (
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -164,40 +162,12 @@ func (d *desk) receive(t, old *text) (Received, error) {
 }
 
 // changed lists the numbers of a sentence that are not what the old one says of
-// the same thing. A thing is known by the words before its number. Those with new
-// words are compared in their order.
+// the same thing.
 func changed(old []string, now string) []Number {
-	type named struct {
-		name string
-		Number
+	_, is := apart(strings.Join(old, "。"), now)
+	at := map[Span]bool{}
+	for _, w := range is {
+		at[w.Span] = true
 	}
-	read := func(texts ...string) []named {
-		out, times := []named{}, map[string]int{}
-		for _, text := range texts {
-			last, runes := 0, []rune(text)
-			for _, n := range numbers(text) {
-				name := norm(strings.TrimFunc(string(runes[last:n.Span[0]]), func(c rune) bool { return !unicode.IsLetter(c) }))
-				times[name]++
-				out, last = append(out, named{name + "\n" + strconv.Itoa(times[name]), n}), n.Span[1]
-			}
-		}
-		return out
-	}
-	has := func(list []named, name string) bool {
-		return slices.ContainsFunc(list, func(x named) bool { return x.name == name })
-	}
-	was, is, out := read(old...), read(now), []Number{}
-	left := slices.DeleteFunc(slices.Clone(was), func(x named) bool { return has(is, x.name) })
-	for _, n := range is {
-		from := slices.IndexFunc(was, func(x named) bool { return x.name == n.name })
-		list := was
-		if from < 0 {
-			from, list = 0, left
-			left = left[min(1, len(left)):]
-		}
-		if from >= len(list) || list[from].Kind != n.Kind || list[from].bound != n.bound || list[from].key() != n.key() {
-			out = append(out, n.Number)
-		}
-	}
-	return out
+	return slices.DeleteFunc(numbers(now), func(n Number) bool { return !at[n.Span] })
 }

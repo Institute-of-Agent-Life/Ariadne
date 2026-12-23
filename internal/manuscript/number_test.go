@@ -84,9 +84,13 @@ func TestSigns(t *testing.T) {
 		{"为 0.20。", "为 0.21。", false},
 		{"非常明显。", "明显。", true},
 		{"It holds.", "It does not hold.", false},
+		{"p < 0.05。", "p > 0.05。", false}, {"p < 0.05。", "p ＜ 0.05。", true}, {"p < 0.05。", "p = 0.05。", false}, {"p ≤ 0.05。", "p ≥ 0.05。", false},
+		{"p 小于 0.05。", "p 大于 0.05。", false}, {"p 小于 0.05。", "p 低于 0.05。", true}, {"至少 5 人。", "至多 5 人。", false}, {`p \leq 0.05.`, `p \geq 0.05.`, false},
+		{"甲组下降，乙组上升。", "乙组下降，甲组上升。", false}, {"甲组下降，乙组上升。", "在甲组中下降，在乙组中上升。", true},
+		{"甲组为 0.20，乙组为 0.21。", "甲组为 0.21，乙组为 0.20。", false}, {"甲组下降，乙组上升。", "甲组下降，乙组下降。", false},
 	} {
-		if slices.Equal(signs(x.a), signs(x.b)) != x.same {
-			t.Error(x, signs(x.a), signs(x.b))
+		if differ(x.a, x.b) == x.same || differ(x.b, x.a) == x.same {
+			t.Error(x)
 		}
 	}
 	if s := norm("  Ａ\u3000B\r\n c "); s != "a b c" {

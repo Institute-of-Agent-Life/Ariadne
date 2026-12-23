@@ -488,7 +488,7 @@ func (s *succession) alignment(against refs.Ref) *Alignment {
 	left, right := make([]bool, len(s.from)), make([]bool, len(s.to))
 	for _, m := range s.pairs {
 		p := Pair{Old: s.old.at(s.from[m.old]).ID, New: s.new.at(s.to[m.new]).ID, Source: m.source, Target: m.target, How: m.how, Decision: Reconfirm}
-		p.MeaningChanged = m.how != Same && !slices.Equal(signs(cut(s.from[m.old].text, m.source)), signs(cut(s.to[m.new].text, m.target)))
+		p.MeaningChanged = m.how != Same && differ(cut(s.from[m.old].text, m.source), cut(s.to[m.new].text, m.target))
 		if m.how == Same {
 			p.Decision = Inherited
 		}

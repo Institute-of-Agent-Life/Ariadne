@@ -227,7 +227,10 @@ func (d *desk) compare(c *Checked, b Binding, text string, upTo []Number) error 
 		fits = false
 	}
 	if !fits {
-		c.State, c.Exact = UnitMismatch, q.Number
+		if c.State, c.Exact = UnitMismatch, q.Number; q.unit == "" && b.Unit == "" && b.Value.Op != "percent" && b.Value.Op != "ratio" {
+			c.State = Agrees // nobody says what unit it has, so this one may be right
+			c.unproven(q, b)
+		}
 		return nil
 	}
 	c.Exact = short(x)
@@ -268,7 +271,7 @@ func (d *desk) compare(c *Checked, b Binding, text string, upTo []Number) error 
 }
 
 // unproven takes back that a number agrees when its result does not say the same
-// about what it was computed on.
+// about its unit and about what it was computed on.
 func (c *Checked) unproven(q Quantity, b Binding) {
 	missing := []string{}
 	for _, x := range [][3]string{{"分母", b.Context.Denominator, q.context.Denominator}, {"时间窗", b.Context.Window, q.context.Window}, {"尺度", b.Context.Scale, q.context.Scale}} {
@@ -276,7 +279,8 @@ func (c *Checked) unproven(q Quantity, b Binding) {
 			missing = append(missing, x[0])
 		}
 	}
-	if b.Unit != "" && q.unit == "" && b.Value.places()[0].Locator.Measurement != nil {
+	// A quotient and a relative change have their own unit, whatever the results have.
+	if q.unit == "" && (b.Unit != "" || c.Number.Unit != "") && !one(b.Value.Op, "percent", "ratio") {
 		missing = append(missing, "单位")
 	}
 	if len(missing) > 0 {
@@ -324,14 +328,7 @@ func clause(runes []rune, upTo []Number) string {
 	if len(upTo) > 1 {
 		from = upTo[len(upTo)-2].Span[1]
 	}
-	// No word that counts is longer than this, and a long sentence has many numbers.
-	next := runes[n.Span[1]:min(n.Span[1]+40, len(runes))]
-	before, after := string(runes[min(from, n.Span[0]):n.Span[0]]), strings.TrimPrefix(strings.TrimSpace(string(next)), "的")
-	if list := turns(after); len(list) > 0 && list[0].Span[0] == 0 {
-		after = list[0].Text
-	} else {
-		after = ""
-	}
+	before, after := string(runes[min(from, n.Span[0]):n.Span[0]]), behind(runes, n).Text
 	if i := strings.LastIndexAny(before, marksOfClauses); i >= 0 {
 		_, size := utf8.DecodeRuneInString(before[i:])
 		if near := before[i+size:] + " " + after; len(turns(near)) > 0 {
@@ -341,30 +338,52 @@ func clause(runes []rune, upTo []Number) string {
 	return before + " " + after
 }
 
+// behind finds the word of direction right after a number.
+func behind(runes []rune, n Number) Word {
+	// No word that counts is longer than this, and a long sentence has many numbers.
+	next := runes[n.Span[1]:min(n.Span[1]+40, len(runes))]
+	if list := turns(strings.TrimPrefix(strings.TrimSpace(string(next)), "的")); len(list) > 0 && list[0].Span[0] == 0 {
+		return list[0]
+	}
+	return Word{}
+}
+
 var filler = regexp.MustCompile(`(?i)(?:了|大?[约約]|[达達]|\b(?:by|of|about)\b|\s)*$`)
 
+// closely is the most that stands between a denial and the number that it denies,
+// as in "is not equal to".
+var closely = regexp.MustCompile(`^(?:\P{Latin}{0,4}|\s*(?:\p{Latin}+\s+){0,3})$`)
+
 // wordsFor gives the words that tell the direction of a number. A change has them
-// anywhere in its clause. Any other value only has the one right before it.
+// anywhere in its clause, and so has any other value with such a word beside it.
+// Without one only a denial of the number itself counts.
 func (f Formula) wordsFor(text string, upTo []Number) string {
-	field := f.places()[0].field()
-	switch {
-	case one(f.Op, "diff", "percent") || f.Loc != nil && field == "delta":
-		return clause([]rune(text), upTo)
-	case f.Op == "ratio" || one(field, "n", "groups", "se"):
-		return ""
+	field, runes, n := f.places()[0].field(), []rune(text), upTo[len(upTo)-1]
+	if one(f.Op, "diff", "percent") || f.Loc != nil && field == "delta" {
+		return clause(runes, upTo)
 	}
-	before := string([]rune(text)[:upTo[len(upTo)-1].Span[0]])
+	before := string(runes[:n.Span[0]])
 	before = before[max(0, strings.LastIndexAny(before, marksOfClauses)):]
 	before = before[:filler.FindStringIndex(before)[0]]
-	if list := turns(before); len(list) > 0 && strings.HasSuffix(before, list[len(list)-1].Text) {
-		return list[len(list)-1].Text
+	last, rest := Word{}, ""
+	if list := turns(before); len(list) > 0 {
+		last = list[len(list)-1]
+		rest = string([]rune(before)[last.Span[1]:])
+	}
+	switch {
+	case last.Kind == negation && closely.MatchString(rest+" "):
+		return last.Text
+	case f.Op == "ratio" || one(field, "n", "groups", "se"):
+		return ""
+	case one(last.Kind, up, down) && rest == "", one(behind(runes, n).Kind, up, down):
+		return clause(runes, upTo)
 	}
 	return ""
 }
 
 // direction says which way a number goes by the words around it: 1 for up, -1 for
-// down and 0 when they do not tell. Words against each other, or against a sign,
-// are not clear.
+// down and 0 when they do not tell. Words against each other or against a sign, and
+// those that are denied, are not clear.
 func (n Number) direction(words string) (sign int, clear bool) {
 	list := turns(words)
 	for _, w := range list {
@@ -376,7 +395,7 @@ func (n Number) direction(words string) (sign int, clear bool) {
 			sign = way
 		}
 	}
-	return sign, sign == 0 || !slices.ContainsFunc(list, func(w Word) bool { return w.Kind == negation })
+	return sign, !slices.ContainsFunc(list, func(w Word) bool { return w.Kind == negation })
 }
 
 // shares checks "from a% to b%" against the changes that the sentence goes on to

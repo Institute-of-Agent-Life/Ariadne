@@ -67,7 +67,7 @@ func TestAlignmentAsExpected(t *testing.T) {
 		}
 		for i, m := range pairs {
 			w := want[i]
-			changed := !slices.Equal(signs(cut(old[m.old], m.source)), signs(cut(now[m.new], m.target)))
+			changed := differ(cut(old[m.old], m.source), cut(now[m.new], m.target))
 			if m != (match{w.Old, w.New, w.Source, w.Target, w.How}) || changed != w.Meaning_Changed {
 				t.Errorf("%s: got %v %v, want %v", name, m, changed, w)
 			}
@@ -534,4 +534,41 @@ func TestLongTextsAreCompared(t *testing.T) {
 	if took := spent(t) - began; took > 2*time.Second || len(all) != 120000 || all[len(all)-2].Kind != Date || all[len(all)-1].Kind != Value {
 		t.Error(took, len(all))
 	}
+}
+
+func TestReversedAtItsPlace(t *testing.T) {
+	first, second := "甲組的意願下降，乙組的意願上升。", "甲組的意願上升，乙組的意願上升。"
+	l := newLab(t)
+	x := l.write(first + "\n")
+	l.write(second+"\n", Tie{x.Structure.idOf(t, first), second})
+	reversal := func(evidence ...Assertion) Reversal {
+		l.claim("c", second, evidence...)
+		r, err := l.Reversals(home, l.paper, "body")
+		must(t, err)
+		equal(t, len(r), 1)
+		return r[0]
+	}
+	got := reversal(says("0", second, "乙組的意願上升", l.of("a", nil)))
+	equal(t, []any{got.Gap, got.Is[0].Span}, []any{true, Span{5, 7}})
+	equal(t, reversal(says("0", second, "甲組的意願上升", l.of("a", nil))).Gap, false)
+	for _, x := range []struct {
+		a, b    string
+		changed bool
+	}{
+		{"差異顯著，p < 0.05。", "差異顯著，p > 0.05。", true}, {"差異顯著，p < 0.05。", "差異很顯著，p < 0.05。", false}, {"差異顯著，p < 0.05。", "差異顯著，p ＜ 0.05。", false},
+		{"甲組的意願下降，乙組的意願上升。", "乙組的意願下降，甲組的意願上升。", true}, {"甲組的意願下降，乙組的意願上升。", "在甲組中意願下降，在乙組中意願上升。", false},
+	} {
+		a := next2(t, x.a, x.b)
+		if a.Pairs[0].MeaningChanged != x.changed {
+			t.Error(x)
+		}
+	}
+}
+
+func next2(t *testing.T, a, b string) *Alignment {
+	t.Helper()
+	p := read(t, Markdown, a+"\n")
+	p.name(nil, 0)
+	_, _, out := next(t, Markdown, a+"\n", b+"\n", Tie{p.Structure.idOf(t, a), b})
+	return out
 }

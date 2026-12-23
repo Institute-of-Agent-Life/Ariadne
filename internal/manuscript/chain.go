@@ -241,32 +241,6 @@ func (r Reversal) covered(p Pair, at Span) bool {
 	return true
 }
 
-// apart lists the words and numbers with a meaning that only one of two texts has.
-func apart(a, b string) (was, is []Word) {
-	words := func(s string) []Word {
-		out := turns(s)
-		for _, n := range numbers(s) {
-			out = append(out, Word{"number:" + n.key(), n.Span, n.Text})
-		}
-		slices.SortStableFunc(out, func(x, y Word) int { return x.Span[0] - y.Span[0] })
-		return out
-	}
-	only := func(x, y []Word) []Word {
-		left := slices.Clone(y)
-		out := []Word{}
-		for _, w := range x {
-			if i := slices.IndexFunc(left, func(v Word) bool { return v.Kind == w.Kind }); i >= 0 {
-				left = slices.Delete(left, i, i+1)
-			} else {
-				out = append(out, w)
-			}
-		}
-		return out
-	}
-	x, y := words(a), words(b)
-	return only(x, y), only(y, x)
-}
-
 // Changed lists the fields that differ between a result and its next version.
 // Only the uncertainty changed when the estimate did not.
 type Changed struct {

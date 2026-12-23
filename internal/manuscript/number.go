@@ -53,7 +53,7 @@ const (
 func plain(digits string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r >= '０' && r <= '９' || r == '．':
+		case r >= '０' && r <= '９' || strings.ContainsRune("．＜＞", r):
 			return r - 0xfee0
 		case strings.ContainsRune(",{}", r):
 			return -1
@@ -202,6 +202,17 @@ func (n Number) key() string {
 		out = "-" + out
 	}
 	return out + n.Unit
+}
+
+// says is the number with the sign of comparison before it and with what it counts.
+func (n Number) says() string {
+	switch n.Kind {
+	case Label, Date:
+		return n.Kind + ":" + n.key()
+	case Bound:
+		return "number:" + plain(string(n.bound)) + n.key()
+	}
+	return "number:" + n.key()
 }
 
 func (n Number) decimals() int {

@@ -481,7 +481,7 @@ func TestSlowFiles(t *testing.T) {
 			}
 			for _, q := range p.Paragraphs {
 				numbers(q.Text)
-				signs(q.Text)
+				apart(q.Text, "不")
 			}
 			if took := spent(t) - began; took > 8*time.Second {
 				t.Errorf("%q took %v", x, took)
