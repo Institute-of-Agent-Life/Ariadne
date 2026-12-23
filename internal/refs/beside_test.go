@@ -180,8 +180,13 @@ func TestBesideOrder(t *testing.T) {
 	third := Study{ID: "c", Synthetic: true}
 	beside, err := besides(second, []Study{third, second, first, third})
 	must(t, err)
-	got, want := guards(second, []Lock{Library, Models}, beside), []guard{{first, Library}, {second, Library}, {third, Library}, {second, Models}}
+	got := guards(second, []Lock{Papers, Models, Library, Protocols}, beside)
+	want := []guard{{first, Library}, {second, Library}, {third, Library}, {second, Models}, {second, Protocols}, {second, Papers}}
 	if !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	// Who writes a paper has the lock of the paper last, whatever its name is.
+	if got = guards(first, []Lock{Papers}, []Study{second}); !slices.Equal(got, []guard{{second, Library}, {first, Papers}}) {
 		t.Fatal(got)
 	}
 }
@@ -190,12 +195,15 @@ func TestBesideOrder(t *testing.T) {
 // here, also when that takes more of its locks.
 func TestBesideUnfinished(t *testing.T) {
 	t.Parallel()
-	for _, locks := range [][]Lock{{Library}, {Library, Models}} {
+	for _, locks := range [][]Lock{{Library}, {Library, Models}, {Library, Papers}, levels} {
 		j := fresh(t)
 		interrupted(t, j, committed, func() error {
 			_, err := j.Write(Request{Study: second, ID: "r", Op: "op", By: Researcher(), Locks: locks}, func(tx *Tx) error {
-				if len(locks) > 1 {
-					if _, err := tx.Put("model", "m", 0, text{"模型"}); err != nil {
+				for kind, lock := range map[string]Lock{"model": Models, "design": Protocols, "paper": Papers} {
+					if !slices.Contains(locks, lock) {
+						continue
+					}
+					if _, err := tx.Put(kind, "m", 0, text{"甲"}); err != nil {
 						return err
 					}
 				}
@@ -219,18 +227,20 @@ func TestBesideNamed(t *testing.T) {
 	_, err := put2(j, second, "r")
 	must(t, err)
 	third := Study{ID: "c", Synthetic: true}
-	must(t, j.ReadBeside(first, []Lock{Library, Models}, []Study{second, first, second}, func(v *View) error {
+	must(t, j.ReadBeside(first, levels, []Study{second, first, second}, func(v *View) error {
 		own, err := v.Beside(first)
-		must(t, err)
-		_, err = own.IDs("model")
 		must(t, err)
 		other, err := v.Beside(second)
 		must(t, err)
 		if lines, err := other.Lines("review", Sole); err != nil || len(lines) != 1 {
 			t.Fatal(lines, err)
 		}
-		_, err = other.IDs("model")
-		is(t, err, errUnlocked)
+		for _, kind := range []string{"model", "design", "paper", "document"} {
+			_, err = own.IDs(kind)
+			must(t, err)
+			_, err = other.IDs(kind)
+			is(t, err, errUnlocked)
+		}
 		_, err = v.Beside(third)
 		is(t, err, errUnlocked)
 		_, err = other.Beside(first)
@@ -257,4 +267,98 @@ func TestBesideNamed(t *testing.T) {
 	if got := notes(t, j, first); len(got) != 1 {
 		t.Fatalf("%+v", got)
 	}
+}
+
+// The studies beside are part of what was asked for. The same id with other ones
+// is another request, for whoever writes and for whoever only asks for the answer.
+func TestBesideIsAsked(t *testing.T) {
+	t.Parallel()
+	third := Study{ID: "c", Synthetic: true}
+	for _, empty := range []bool{false, true} {
+		j := fresh(t)
+		planned := 0
+		send := func(beside ...Study) (Result, error) {
+			return j.Write(asked(empty, beside...), func(tx *Tx) error {
+				if planned++; empty {
+					return nil
+				}
+				_, err := tx.Append("review", Sole, func(seq int) any { return note{Seq: seq} })
+				return err
+			})
+		}
+		_, known, err := j.Answered(asked(empty, second, third))
+		if must(t, err); known {
+			t.Fatal("nobody has sent it yet")
+		}
+		made, err := send(second, third)
+		must(t, err)
+		// Naming them in another order, twice, or with one's own study asks for the same.
+		for _, same := range [][]Study{{second, third}, {third, second}, {second, first, third, second}} {
+			again, err := send(same...)
+			must(t, err)
+			known, ok, err := j.Answered(asked(empty, same...))
+			must(t, err)
+			if !ok || planned != 1 || len(again.Outputs) != len(made.Outputs) || len(known.Outputs) != len(made.Outputs) {
+				t.Fatal(same, ok, planned)
+			}
+		}
+		for _, other := range [][]Study{nil, {second}, {third}, {first}} {
+			_, err = send(other...)
+			is(t, err, ErrConflict)
+			_, _, err = j.Answered(asked(empty, other...))
+			is(t, err, ErrConflict)
+		}
+		_, _, err = j.Answered(asked(empty, Study{ID: "b"}))
+		is(t, err, ErrStudy)
+		_, _, err = j.Answered(asked(empty, Study{ID: "../b", Synthetic: true}))
+		is(t, err, ErrInvalid)
+	}
+}
+
+func asked(empty bool, beside ...Study) Request {
+	return Request{Study: first, ID: "r", Op: "scan", Body: "a", By: Researcher(), Locks: []Lock{Library, Papers}, Beside: beside, Empty: empty}
+}
+
+// A request that names nobody has the digest that it had before studies could be
+// named, so what was sent then is still known.
+func TestRequestDigestStays(t *testing.T) {
+	t.Parallel()
+	for _, beside := range [][]Study{nil, {}, {first}} {
+		it, err := asked(true, beside...).intent()
+		must(t, err)
+		if it.RequestSHA256 != "d30574ee0fe7b6419b7d73705733d9ad87f45c1df67a37851d2db988b52b03a0" {
+			t.Fatal(beside, it.RequestSHA256)
+		}
+	}
+	it, err := asked(true, second).intent()
+	must(t, err)
+	if it.RequestSHA256 == "d30574ee0fe7b6419b7d73705733d9ad87f45c1df67a37851d2db988b52b03a0" {
+		t.Fatal("the study beside is not in it")
+	}
+}
+
+// The answer to a request is in one's own study. Whoever asks for it does not wait
+// for the others.
+func TestAnswerWaitsForNobody(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	_, err := heed(j, first, second, "r")
+	must(t, err)
+	done := make(chan error, 1)
+	must(t, j.Read(second, []Lock{Library}, func(*View) error {
+		go func() {
+			_, known, err := j.Answered(Request{Study: first, ID: "r", Op: "heed", By: Researcher(), Locks: []Lock{Library}, Beside: []Study{second}})
+			if err == nil && !known {
+				err = ErrNotFound
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(20 * time.Second):
+			t.Error("the answer waited for the other study")
+			return nil
+		}
+	}))
 }
