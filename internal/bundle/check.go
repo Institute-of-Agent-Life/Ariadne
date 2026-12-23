@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -224,7 +225,7 @@ func Check(target string, probe Probe) (*Report, error) {
 	runs, work := filepath.Join(target, "runs"), filepath.Join(target, "workspace")
 	c := newCatalog(m.Study)
 	bad, shared, isolated := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	raw := map[string]map[string]string{} // withheld inputs of each run
+	raw := map[string]map[string]string{} // what is withheld of each run
 	all := false
 	var ids []string
 	for _, it := range m.Items {
@@ -288,11 +289,16 @@ func Check(target string, probe Probe) (*Report, error) {
 	}
 	defer root.Close()
 	sealed, _ := receipts(root)
+	put := map[string]bool{}
+	if d, e := branch.Open(runs, work); e == nil {
+		put = replacements(d)
+		d.Close()
+	}
 	for _, id := range ids {
 		x := RunCheck{Run: id, Issues: []Issue{}}
 		isShared, gap := false, false
 		issue := func(l Level, reason Reason, fix string) { x.Issues = append(x.Issues, Issue{l, reason, fix}) }
-		v, absent, e := baseline.OpenPartial(filepath.Join(runs, id), raw[id])
+		v, absent, e := baseline.OpenPartial(filepath.Join(runs, id), lent(raw[id], put))
 		if e == nil {
 			x.OriginRoot = v.Record.Root
 			if deriv := v.Record.Derivation; deriv != nil {

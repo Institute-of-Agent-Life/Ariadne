@@ -1,13 +1,18 @@
 package branch
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Change = baseline.LeverChange
@@ -57,10 +62,32 @@ func (d *Dispatcher) Proposal(id string) (*Proposal, error) {
 	if e != nil {
 		return nil, e
 	}
-	if p.ID != id || p.Schema != "ariadne.proposal/v1" || p.ID != proposalID(p.Base.Run, p.RequestID) || p.ContentSHA256 != p.digest() || p.Prior != nil {
+	if !p.intact(id) {
 		return nil, ErrStale
 	}
 	return p, nil
+}
+func (p *Proposal) intact(id string) bool {
+	return p.ID == id && p.Schema == "ariadne.proposal/v1" && p.ID == proposalID(p.Base.Run, p.RequestID) && p.ContentSHA256 == p.digest() && p.Prior == nil
+}
+
+// ParseReplacing reads the record of a proposal that replaces inputs, for a reader
+// that has to know which content is data. Anything that could be read in another
+// way is an error.
+func ParseReplacing(raw []byte, id string, study refs.Study) (*Proposal, error) {
+	var p Proposal
+	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &p) != nil || canonical(json.RawMessage(raw)) != canonical(p) {
+		return nil, ErrInvalid
+	}
+	if !p.intact(id) || p.Scope != scopeInputs || len(p.Replace) == 0 {
+		return nil, ErrStale
+	}
+	for i, r := range p.Replace {
+		if i > 0 && p.Replace[i-1].Path >= r.Path || !contentHash.MatchString(r.SHA256) || !r.Source.from(r, study) {
+			return nil, ErrScope
+		}
+	}
+	return &p, nil
 }
 func (d *Dispatcher) Proposals() ([]Proposal, error) {
 	dirs, e := list(d.work, "proposals")
