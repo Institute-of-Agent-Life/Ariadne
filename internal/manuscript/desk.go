@@ -129,11 +129,10 @@ func (d *desk) opened(document string) (*text, error) {
 
 func (d *desk) read(v *refs.View) error {
 	o, err := v.Latest("paper", d.id)
-	if err != nil {
-		return err
+	if err == nil {
+		err = d.lay(o)
 	}
-	d.paper.Ref, d.seen = o.Ref, append(d.seen, o.Ref)
-	if d.paper.Is, err = refs.Read[Paper](o); err != nil {
+	if err != nil {
 		return err
 	}
 	for _, kind := range members {
@@ -160,11 +159,15 @@ func (d *desk) read(v *refs.View) error {
 // members are the kinds that belong to a paper and have versions.
 var members = []string{"document", "annotation", "paper_claim", "mention"}
 
-// lay puts the newest version of a member on the desk.
+// lay puts the newest version of the paper or of a member on the desk.
 func (d *desk) lay(o refs.Object) error {
 	id := strings.TrimPrefix(o.Ref.ID, d.id+"/")
 	d.seen = append(d.seen, o.Ref)
 	switch o.Ref.Kind {
+	case "paper":
+		x, err := refs.Read[Paper](o)
+		d.paper = kept[Paper]{o.Ref, x}
+		return err
 	case "document":
 		d.heads[id] = o.Ref
 	case "annotation":

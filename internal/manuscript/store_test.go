@@ -144,9 +144,18 @@ func TestOneAnswerInEveryList(t *testing.T) {
 	id := mentionOf(m.scan(q)[0])
 	m.settles(id, 1, m.desked().claims[0].Ref, q.Results[1])
 	ask := Query{Results: q.Results[1:], Names: q.Names, Direction: up}
-	equal(t, len(m.search(ask).Bound), 1)
-	m.blinded[runRef("old")] = true
-	equal(t, len(m.search(ask).Bound), 0)
+	state := func() []any {
+		all, err := m.Open(home, m.paper, "")
+		must(t, err)
+		return []any{all[slices.IndexFunc(all, func(x Asked) bool { return x.Ref.ID == "paper/"+id })].State, len(m.search(ask).Bound)}
+	}
+	equal(t, state(), []any{Settled, 1})
+	for _, ref := range []refs.Ref{runRef("old"), m.desked().claims[0].Ref} {
+		m.blinded[ref] = true
+		equal(t, state(), []any{Restricted, 0})
+		delete(m.blinded, ref)
+	}
+	equal(t, state(), []any{Settled, 1})
 }
 
 func TestDifferencesOfTwoKindsOfStudy(t *testing.T) {
@@ -201,6 +210,20 @@ func staged(t *testing.T, secret, estimate string) stage {
 
 func (l *lab) table(id string) SaveComparisonRequest {
 	return SaveComparisonRequest{RequestID: id, Paper: l.paper, ComparisonRequest: ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}}
+}
+
+// refusing takes back one use of one source.
+type refusing struct {
+	*shelf
+	use string
+	ref refs.Ref
+}
+
+func (r refusing) Check(ref refs.Ref, use string) error {
+	if ref == r.ref && use == r.use {
+		return ErrRevoked
+	}
+	return r.shelf.Check(ref, use)
 }
 
 // Every function that answers with something is here but two. Uses names who uses a
@@ -324,12 +347,16 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 		return out
 	}
 	hide := map[string]func(l stage){
-		"document blinded": func(l stage) { l.blinded[l.first] = true },
-		"document revoked": func(l stage) { l.revoked[l.first] = true },
-		"sentence blinded": func(l stage) { l.blinded[l.sentence] = true },
-		"sentence revoked": func(l stage) { l.revoked[l.sentence] = true },
-		"run blinded":      func(l stage) { l.blinded[runRef("new")] = true },
-		"run revoked":      func(l stage) { l.revoked[runRef("new")] = true },
+		"paper blinded":         func(l stage) { l.blinded[l.desked().paper.Ref] = true },
+		"document not to quote": func(l stage) { l.Access = refusing{l.shelf, Fragment, l.first} },
+		"sentence not to quote": func(l stage) { l.Access = refusing{l.shelf, Fragment, l.sentence} },
+		"document not to copy":  func(l stage) { l.Access = refusing{l.shelf, Copy, l.doc} },
+		"document blinded":      func(l stage) { l.blinded[l.first] = true },
+		"document revoked":      func(l stage) { l.revoked[l.first] = true },
+		"sentence blinded":      func(l stage) { l.blinded[l.sentence] = true },
+		"sentence revoked":      func(l stage) { l.revoked[l.sentence] = true },
+		"run blinded":           func(l stage) { l.blinded[runRef("new")] = true },
+		"run revoked":           func(l stage) { l.revoked[runRef("new")] = true },
 	}
 	// All are asked one after the other, those that could change something at the end.
 	run := func(how, secret, estimate string) map[string]string {
@@ -359,6 +386,10 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 		a, b := run(how, "甲", "0.215"), run(how, "甲", "0.415")
 		if !strings.HasPrefix(how, "run") {
 			b = run(how, "乙", "0.215")
+		}
+		if how == "document not to copy" { // which only one of them does
+			equal(t, []bool{a["Bytes"] == b["Bytes"], a["Check"] == b["Check"]}, []bool{true, false})
+			continue
 		}
 		for name := range a {
 			if a[name] != b[name] {
@@ -391,7 +422,10 @@ func TestSameRequestSameDecision(t *testing.T) {
 
 	l.past["h"] = past(t, nil)
 	h := l.past["h"].Versions[0].Ref
-	paper := PaperRequest{Head: l.head("late", 0), Plan: Plan{Title: "a", Studies: []Cited{{Study: home, Hypotheses: []HypothesisRole{{h, Confirmatory}}}, {Study: south}}}}
+	head := l.head("late", 0)
+	paper := func() PaperRequest { // as it comes in each time
+		return PaperRequest{Head: head, Plan: Plan{Title: "a", Studies: []Cited{{Study: home, Hypotheses: []HypothesisRole{{h, Confirmatory}}}, {Study: south}}}}
+	}
 	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "a", Media: "image/png", Data: []byte("x")})
 	must(t, err)
 	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "code", Source: "作者来信", SHA256: fs.Hash([]byte("code"))})
@@ -408,7 +442,7 @@ func TestSameRequestSameDecision(t *testing.T) {
 	send := func() (out []refs.Ref) {
 		t.Helper()
 		for _, f := range []func() (refs.Object, error){
-			func() (refs.Object, error) { return l.SavePaper(home, me, paper) }, func() (refs.Object, error) { return l.Verify(home, me, verify) },
+			func() (refs.Object, error) { return l.SavePaper(home, me, paper()) }, func() (refs.Object, error) { return l.Verify(home, me, verify) },
 			func() (refs.Object, error) { return l.SaveComparison(home, me, table) }, func() (refs.Object, error) { return l.SaveComparison(home, me, twin) },
 		} {
 			o, err := f()

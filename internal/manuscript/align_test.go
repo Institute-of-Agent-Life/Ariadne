@@ -595,6 +595,9 @@ func TestWordsBetweenTheParts(t *testing.T) {
 	n := l.assess(l.lit["c"]).Narrow
 	equal(t, len(n), 1)
 	equal(t, []string{y.said(n[0].Sentence.ID[len("paper/body#"):]), n[0].State}, []string{b, Pending})
+	// Words that end a clause stay with it.
+	_, _, x := next(t, Markdown, "對照組的就業意願明顯上升並未證實，證據顯示實驗組的就業意願也上升。", "對照組的就業意願明顯上升\n\n證據顯示實驗組的就業意願也上升。")
+	equal(t, []any{x.Pairs[0].How, x.Pairs[0].Source, x.Pairs[0].MeaningChanged, x.Pairs[1].Source, x.Pairs[1].MeaningChanged}, []any{Split, Span{0, 17}, true, Span{17, 33}, false})
 	// The same two sentences become one that says the opposite.
 	m := newLab(t)
 	m.write(a + "\n\n" + b + "\n")

@@ -453,6 +453,19 @@ func TestAnotherPictureNeedsAnotherLook(t *testing.T) {
 	equal(t, bound(), []string{figure, Confirmed, ""})
 	l.write("正文另一句話。\n\n![](other.png)\n")
 	equal(t, bound(), []string{figure, Pending, "x"})
+	// Without the name of a file nobody knows which picture stands there.
+	m := newLab(t)
+	for i := range 2 {
+		q := m.asksImport(i, `正文一句話。\begin{figure}\caption{趨勢。}\end{figure}`)
+		q.Format = Latex
+		o, err := m.Import(home, me, q)
+		must(t, err)
+		if i == 0 {
+			m.doc = o.Ref
+			m.mark(Marks{Margins: []Margin{{ID: "m", Anchor: Anchor{Document: m.doc, Figure: m.open(m.doc).Figures[0].ID}, Result: &r}}})
+		}
+		equal(t, m.search(Query{Results: []ResultLoc{r}}).Bound[0].State, []string{Confirmed, Pending}[i])
+	}
 }
 
 // A margin that names a claim speaks of the results of that claim.

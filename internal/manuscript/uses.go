@@ -63,6 +63,9 @@ func (s *Store) published(study refs.Study, paper string) (*desk, error) {
 			out = append(out, list...)
 			return err
 		}
+		if err := add("paper", paper); err != nil {
+			return nil, err
+		}
 		for _, kind := range members {
 			top := path.Dir(files.dir(study, kind, paper+"/x"))
 			ids, err := files.list(top)

@@ -552,8 +552,8 @@ func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
 			more, err = s.behind(x.ref)
 			for _, r := range more {
 				use := x.use
-				// The words are shown, and neither the evidence for them nor what was there before.
-				if x.ref.Kind == "document" || x.ref.Kind == "sentence" && r.Kind != "document" {
+				// The words of every version are shown, and nothing of the evidence for them.
+				if one(x.ref.Kind, "document", "sentence") && r.Kind != "document" {
 					use = Derived
 				}
 				add(use, []refs.Ref{r})
@@ -646,7 +646,7 @@ func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
 		}
 		// Its sentences are named and judged by the versions before it, and may still
 		// stand in the newest one.
-		out := []refs.Ref{}
+		out := []refs.Ref{d.paper.Ref}
 		if head := d.head(ref); head.ID != "" {
 			out = append(out, head)
 		}

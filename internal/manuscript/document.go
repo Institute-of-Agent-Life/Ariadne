@@ -234,7 +234,10 @@ func (s *Store) Bytes(document refs.Ref, f File) ([]byte, error) {
 	if document.Kind != "document" {
 		return nil, refs.ErrKind
 	}
-	if state, err := s.gate(Copy, document); err != nil {
+	if err := s.permitted(document); err != nil {
+		return nil, err
+	}
+	if state, err := s.shown(Copy, document); err != nil {
 		return nil, err
 	} else if state != open {
 		return nil, refuse(state)
