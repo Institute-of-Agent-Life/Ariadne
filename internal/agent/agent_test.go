@@ -381,29 +381,35 @@ func TestNormal(t *testing.T) {
 	if v.Usage.Settled != 836+196 || v.Usage.Held != 0 {
 		t.Fatal(string(encode(v.Usage)))
 	}
-	a := f.adopt(run)
+	// Two adoptions from before decisions had records of their own: one that met an
+	// opposite one, and one that is about other bytes. Neither decides about this run.
+	p, e := f.d.Proposal(run.Proposal)
+	must(t, e)
+	must(t, os.MkdirAll(filepath.Join(f.work, "adoptions"), 0700))
+	for id, edit := range map[string]func(*branch.Adoption){
+		"adopt-undetermined": func(a *branch.Adoption) { a.Status, a.Conflicts = "undetermined", []string{"adopt-other"} },
+		"adopt-otherbytes":   func(a *branch.Adoption) { a.RunSHA256 = strings.Repeat("0", 64) },
+	} {
+		a := branch.Adoption{Schema: "ariadne.adoption/v1", ID: id, Study: "t01", Synthetic: true, Proposal: run.Proposal, Run: run.Receipt.Run, RunSHA256: run.Receipt.RunSHA256,
+			By: "earlier", At: time.Now().UTC().Format(time.RFC3339Nano), Status: "adopted", Scope: p.Scope, Reason: p.Reason, Changes: p.Changes, Conflicts: []string{}}
+		edit(&a)
+		must(t, os.WriteFile(filepath.Join(f.work, "adoptions", id+".json"), encode(a), 0600))
+	}
+	f.open()
+	if all, e := f.d.Adoptions(); e != nil || len(all) != 2 {
+		t.Fatal(all, e)
+	}
+	if got := states(f.show(id).Evidence); got != "plan command execution artifacts" {
+		t.Fatal(got)
+	}
+	f.adopt(run)
 	if got := states(f.show(id).Evidence); got != "plan command execution artifacts adoption" {
 		t.Fatal(got)
 	}
-	// An adoption that met an opposite one, or that is about other bytes, is no
-	// decision about this run.
-	file := filepath.Join(f.work, "adoptions", a.ID+".json")
-	for _, edit := range []func(*branch.Adoption){
-		func(a *branch.Adoption) { a.Status = "undetermined"; a.Conflicts = []string{"adopt-other"} },
-		func(a *branch.Adoption) { a.RunSHA256 = strings.Repeat("0", 64) },
-	} {
-		changed := *a
-		edit(&changed)
-		must(t, os.WriteFile(file, encode(changed), 0600))
-		if got := states(f.show(id).Evidence); got != "plan command execution artifacts" {
-			t.Fatal(got)
-		}
-	}
 }
 
-func (f *fixture) adopt(run *jobs.Job) *branch.Adoption {
+func (f *fixture) adopt(run *jobs.Job) {
 	f.t.Helper()
-	a, e := f.d.Adopt(run.Proposal, run.Receipt.Run, "tester")
+	_, e := f.d.Adopt(run.Proposal, run.Receipt.Run, "tester")
 	must(f.t, e)
-	return a
 }
