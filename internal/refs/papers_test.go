@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -139,4 +140,35 @@ func TestCardsCalledLikeAVersion(t *testing.T) {
 			return nil
 		}))
 	}
+}
+
+// Who holds another lock reads an intent while its writer puts the next state in
+// its place.
+func TestReadWhileReplaced(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	must(t, replace(j.Root, "x/a", []byte("whole")))
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if b, err := read(j.Root, "x/a"); err != nil || string(b) != "whole" {
+					t.Error(string(b), err)
+					return
+				}
+			}
+		})
+	}
+	for range 2000 {
+		must(t, j.Root.WriteFile("x/b", []byte("whole"), 0600))
+		must(t, j.Root.Rename("x/b", "x/a"))
+	}
+	close(stop)
+	wg.Wait()
 }
