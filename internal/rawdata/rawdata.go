@@ -76,9 +76,10 @@ type Reader struct {
 	*refs.View
 	store *Store
 	disk  shelf
+	sound bool // whole found nothing lost, and the lock keeps it so
 }
 
-func (s *Store) at(v *refs.View) *Reader { return &Reader{v, s, s.shelf(v.Study)} }
+func (s *Store) at(v *refs.View) *Reader { return &Reader{View: v, store: s, disk: s.shelf(v.Study)} }
 
 // Read runs fn on the published raw data of a study.
 func (s *Store) Read(study refs.Study, fn func(*Reader) error) error {
@@ -101,11 +102,15 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 	})
 }
 
-// whole looks for batches of which a part is lost. As long as there is one, a
-// write could replace what it still has or give out its version numbers again.
+// whole looks for imports and batches of which a part is lost. As long as there is
+// one, a write could replace what it still has, give out its version numbers again
+// or quietly put a lost original back.
 func (r *Reader) whole() error {
-	parts := map[string][]string{}
-	for _, kind := range []string{"batch", "schema", "import"} {
+	if r.sound {
+		return nil
+	}
+	parts, schemas := map[string][]string{}, map[refs.Ref]bool{}
+	for _, kind := range []string{"batch", "import"} {
 		ids, err := r.IDs(kind)
 		if err != nil {
 			return err
@@ -114,16 +119,119 @@ func (r *Reader) whole() error {
 			parts[id] = append(parts[id], kind)
 		}
 	}
+	for id := range parts {
+		if n, err := r.readings(id, schemas); err != nil {
+			return partGone(id, err)
+		} else if n > 0 {
+			parts[id] = append(parts[id], "schema")
+		}
+	}
+	ids, err := r.IDs("schema")
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if parts[id] == nil {
+			parts[id] = []string{"schema"}
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(parts)) {
-		if n := len(parts[id]); n == 1 && parts[id][0] == "import" { // nobody confirmed it yet
-			continue
-		} else if n < 3 {
+		confirmed := len(parts[id]) == 3
+		if !confirmed && !slices.Equal(parts[id], []string{"import"}) {
 			return fmt.Errorf("%w：批次 %s 不完整", refs.ErrDamaged, id)
 		}
-		for _, name := range []string{r.disk.captures(id), r.disk.texts(id), r.disk.inferred(id)} {
-			if _, err := r.disk.root.Lstat(name); errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%w：批次 %s 缺少文件", refs.ErrDamaged, id)
-			} else if err != nil {
+		x, err := r.imported(id)
+		if err == nil && confirmed {
+			_, err = r.Version("batch", id, 0)
+		}
+		if err != nil {
+			return partGone(id, err)
+		}
+		for _, name := range r.disk.parts(id, x, confirmed) {
+			if info, err := r.disk.root.Lstat(name); err != nil {
+				return partGone(id, err)
+			} else if !info.Mode().IsRegular() {
+				return partGone(id, refs.ErrDamaged)
+			}
+		}
+	}
+	if err = r.pinned(schemas); err != nil {
+		return err
+	}
+	r.sound = true
+	return nil
+}
+
+// partGone names the batch of which a file is not there or is no regular file.
+func partGone(batch string, err error) error {
+	if isMissing(err) || errors.Is(err, os.ErrNotExist) || errors.Is(err, refs.ErrDamaged) {
+		return fmt.Errorf("%w：批次 %s 缺少文件", refs.ErrDamaged, batch)
+	}
+	return err
+}
+
+// readings adds every version of the schema of a batch and counts them.
+func (r *Reader) readings(batch string, to map[refs.Ref]bool) (int, error) {
+	last, err := r.Latest("schema", batch)
+	if isMissing(err) {
+		return 0, nil
+	}
+	for n := range last.Ref.Version {
+		o, err := r.Version("schema", batch, n+1)
+		if err != nil {
+			return 0, err
+		}
+		to[o.Ref] = true
+	}
+	return last.Ref.Version, err
+}
+
+// pinned looks for the schemas that datasets and joins hold on to. The last
+// version can be lost without a gap, and its number would be given out again.
+func (r *Reader) pinned(schemas map[refs.Ref]bool) error {
+	check := func(list ...refs.Ref) error {
+		for _, s := range list {
+			if !schemas[s] {
+				return partGone(s.ID, refs.ErrDamaged)
+			}
+		}
+		return nil
+	}
+	ids, err := r.IDs("dataset")
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		o, err := r.Version("dataset", id, 0)
+		if err != nil {
+			return err
+		}
+		d, err := refs.Read[Dataset](o)
+		if err == nil {
+			err = check(d.Schemas...)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if ids, err = r.IDs("join"); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		last, err := r.Latest("join", id)
+		if err != nil {
+			return err
+		}
+		for n := range last.Ref.Version {
+			o, err := r.Version("join", id, n+1)
+			if err != nil {
+				return err
+			}
+			j, err := refs.Read[Join](o)
+			if err == nil {
+				err = check(j.Left.Schema, j.Right.Schema)
+			}
+			if err != nil {
 				return err
 			}
 		}

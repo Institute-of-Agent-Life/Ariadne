@@ -67,6 +67,9 @@ type Result struct {
 	Entity              string                    `json:"-"`
 	FixedGroups         map[string]map[string]int `json:"-"`
 	Keys                []string                  `json:"-"`
+	FrameFile, FrameKey string                    `json:"-"`
+	Period              []string                  `json:"-"` // first and last month that the run declares
+	Unused              []string                  `json:"-"` // only from RunData
 	data                *panel
 }
 

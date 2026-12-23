@@ -2,6 +2,7 @@ package rawdata
 
 import (
 	"maps"
+	"math/big"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,6 +41,45 @@ type Value struct {
 
 // tells says whether the cell names something.
 func (v Value) tells() bool { return v.Missing == "" && !keyless(v.Raw) }
+
+// meaning is what a cell says in one notation for all, and what kind of thing it
+// is. Nobody can compare two kinds. The cell has to tell something.
+func (f Field) meaning(v Value) (kind, what string) {
+	switch f.Type {
+	case "date":
+		return f.Type, v.At.Format(time.DateOnly)
+	case "datetime":
+		return f.Type, v.At.UTC().Format(time.RFC3339Nano)
+	case "integer", "decimal":
+		return "number", number(strings.TrimSuffix(v.Raw, f.Unit))
+	case "bool":
+		if one(strings.ToLower(strings.TrimSuffix(v.Raw, f.Unit)), "1", "true") {
+			return f.Type, "true"
+		}
+		return f.Type, "false"
+	}
+	return "text", v.Raw
+}
+
+// number writes a decimal number as its digits, without a zero around them, and a
+// power of ten. The power can be too large to ever write the number out.
+func number(s string) string {
+	s, power, _ := strings.Cut(strings.ToLower(s), "e")
+	whole, part, _ := strings.Cut(strings.TrimLeft(s, "+-"), ".")
+	digits, sign := strings.TrimLeft(whole+part, "0"), ""
+	short := strings.TrimRight(digits, "0")
+	if short == "" {
+		return "0"
+	}
+	if s[0] == '-' {
+		sign = "-"
+	}
+	e, ok := new(big.Int).SetString(power, 10)
+	if !ok { // there is none
+		e = new(big.Int)
+	}
+	return sign + short + "e" + e.Add(e, big.NewInt(int64(len(digits)-len(short)-len(part)))).String()
+}
 
 type format struct {
 	name, layout string

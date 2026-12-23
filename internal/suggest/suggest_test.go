@@ -285,6 +285,10 @@ func TestSubmit(t *testing.T) {
 		"rule.discriminant.state":   {"experiment", raw(t, map[string]any{"rule": map[string]any{"discriminant": map[string]any{"state": "pass"}}})},
 		"seen":                      {"experiment", raw(t, map[string]any{"seen": map[string]any{}})},
 		"set_at":                    {"experiment", raw(t, map[string]any{"set_at": "2026-10-01"})},
+		"sample.by":                 {"experiment", raw(t, map[string]any{"sample": map[string]any{"by": "researcher"}})},
+		"rule.proposed_by":          {"experiment", raw(t, map[string]any{"rule": map[string]any{"proposed_by": nil}})},
+		"basis.kind":                {"experiment", raw(t, map[string]any{"basis": []any{refs.Ref{Study: study, Kind: "decision", ID: "d", Version: 1}}})},
+		"grounds.kind":              {"direction", raw(t, map[string]any{"grounds": refs.Ref{Study: study, Kind: "research_decision", ID: "d"}})},
 		"sample.n":                  {"experiment", raw(t, map[string]any{"sample": map[string]any{"n": 312}})},
 		"pass":                      {"direction", raw(t, map[string]any{"pass": true})},
 	} {
@@ -293,6 +297,19 @@ func TestSubmit(t *testing.T) {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("%s is not named: %v", field, err)
 		}
+	}
+	// The rules for every request hold here too, however deep a member is, and more
+	// of them for an assistant.
+	for member, value := range map[string]any{"decision": "d", "origin": nil, "supersedes": nil, "status": "adopted", "check": "ok", "checks": nil, "table_check": "ok",
+		"timing": "before", "favors": "a", "pass": true, "sufficient": true, "state": "pass", "verdict": "sufficient", "set_at": "2026-10-01", "set_seq": 1,
+		"seen": nil, "proposed_by": "researcher", "kind": "decision", "Kind": "research_decision"} {
+		_, err := l.propose(t, "experiment", raw(t, map[string]any{"rule": []any{map[string]any{"text": "a", member: value}}}))
+		if fields := (*refs.FieldError)(nil); !errors.As(err, &fields) || !slices.Equal(fields.Fields, []string{"rule." + member}) {
+			t.Error(member, err)
+		}
+	}
+	if left := l.formal(t, "suggestion"); len(left) != 1 {
+		t.Error("refused suggestions were stored:", left)
 	}
 	for name, content := range map[string]json.RawMessage{
 		"unknown": with(func(m map[string]any) { m["note"] = "已核对" }),
@@ -308,7 +325,7 @@ func TestSubmit(t *testing.T) {
 	_, err = l.Submit(study, bot, Submission{l.request(), "extract_claims", "model", raw(t, l.claims())})
 	is(t, err, ErrNotSupported)
 	// An empty number of participants is what a draft should have.
-	draft := l.submit(t, "experiment", map[string]any{"sample": map[string]any{"n": nil}, "rule": map[string]any{"discriminant": "untested"}})
+	draft := l.submit(t, "experiment", map[string]any{"sample": map[string]any{"n": nil}, "rule": map[string]any{"discriminant": "untested", "state": "untested", "verdict": "unreviewed"}})
 	_, err = l.Preview(study, Choice{ID: draft.Ref.ID})
 	is(t, err, ErrNotSupported)
 }

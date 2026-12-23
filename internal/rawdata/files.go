@@ -31,6 +31,20 @@ func (d shelf) batch(id, file string) string {
 func (d shelf) captures(batch string) string { return path.Join("captures", d.dir, batch+".jsonl") }
 func (d shelf) texts(batch string) string    { return path.Join("records", d.dir, batch+".jsonl") }
 func (d shelf) inferred(batch string) string { return d.batch(batch, "deletions_inferred.jsonl") }
+
+// parts lists every file that an import needs, and those that it needs too once
+// it is a batch.
+func (d shelf) parts(id string, x Import, confirmed bool) []string {
+	out := []string{d.batch(id, "parse.json"), d.batch(id, "findings.jsonl"), d.batch(id, "coverage.json")}
+	for _, f := range x.Files {
+		out = append(out, d.raw(f.SHA256))
+	}
+	if confirmed {
+		out = append(out, d.captures(id), d.texts(id), d.inferred(id))
+	}
+	return out
+}
+
 func (d shelf) dataset(id, file string) string {
 	return path.Join("datasets", d.dir, id, file)
 }

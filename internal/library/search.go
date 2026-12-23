@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +65,9 @@ const (
 type Searcher interface {
 	Describe() Describe
 	Search(ctx context.Context, clientToken string, q Query) (Results, error)
+	// Lookup tells what became of a request. NotAccepted closes it as never sent,
+	// so a provider only says so while it is not working on that request. It says
+	// Processing, or waits, from the moment it took one until the reply is there.
 	Lookup(ctx context.Context, clientToken string) (state string, r Results, err error)
 }
 
@@ -107,7 +111,10 @@ type LookupNotFound struct {
 }
 
 // Ledger is what a search needs from the store of tasks, which owns grants,
-// limits and receipts.
+// limits and receipts. Several callers may use it at once. Each method is one
+// step under the lock of the ledger, and none takes a job back to an earlier
+// state: a job that was sent is never prepared again, and one that is finished
+// or not run stays so.
 type Ledger interface {
 	// Find returns the job of a request id, or an empty one if there is none yet.
 	// Another task under that id is a conflict. It goes by everything in the task
@@ -115,11 +122,14 @@ type Ledger interface {
 	Find(Task) (job, state string, err error)
 	// Register checks the grant, reserves the limits and returns the job. The
 	// same task gets the same job, and another one under its request id is a
-	// conflict.
+	// conflict. It looks for the job under the same lock under which it makes one,
+	// because two callers may both have had nothing from Find.
 	Register(Task) (job, state string, err error)
 	// Send claims a prepared job. Only one caller ever gets true.
 	Send(job string) (bool, error)
 	Finish(job string, r Receipt) error
+	// Lost marks a request that has no answer yet. An answer may have come in the
+	// meantime, and then it does nothing.
 	Lost(job string) error
 	NotRun(job string, e LookupNotFound) error
 }
@@ -130,11 +140,12 @@ type Search struct {
 	Adapters map[string]Searcher
 	Ledger   Ledger
 	// Guard checks every word of a query, its filters too, for restricted text,
-	// records what is about to leave and returns the id of that record.
-	Guard func(study refs.Study, by refs.Actor, q Query) (string, error)
+	// records what is about to leave and returns the id of that record. A request
+	// that was interrupted before it left comes here again, maybe from several
+	// callers at once. Each time it is checked again, but it has one record: the
+	// same request id gets the same one, and with another query it is a conflict.
+	Guard func(study refs.Study, by refs.Actor, requestID string, q Query) (string, error)
 	Now   func() time.Time
-
-	mu sync.Mutex // one claim at a time, so that a repeat leaves no second record
 }
 
 type SearchRequest struct {
@@ -187,6 +198,13 @@ type Outcome struct {
 // Run sends a query once. Repeating the request returns the same job and does
 // not search again, whatever became of it.
 func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q SearchRequest) (Outcome, error) {
+	raw, err := json.Marshal(q)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err = refs.Reserved(raw, nil); err != nil {
+		return Outcome{}, err
+	}
 	out, mine, err := s.claim(study, by, q)
 	if err != nil || !mine {
 		return out, err
@@ -214,8 +232,6 @@ func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Ou
 	parent, _ := by.Seat()
 	task := Task{RequestID: q.RequestID, Study: study, Parent: parent, Library: q.Library,
 		QuerySHA256: query, FiltersSHA256: filters, Disciplines: []string{q.Discipline}}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	out.Job, out.State, err = s.Ledger.Find(task)
 	if err != nil {
 		return out, false, err
@@ -228,7 +244,7 @@ func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Ou
 		if blank(q.Query.Query) {
 			return out, false, invalid("query")
 		}
-		if task.Egress, err = s.Guard(study, by, q.Query); err != nil {
+		if task.Egress, err = s.Guard(study, by, q.RequestID, q.Query); err != nil {
 			return out, false, err
 		}
 		if out.Job, out.State, err = s.Ledger.Register(task); err != nil {
@@ -411,12 +427,14 @@ type Scripted struct {
 	About   Describe
 	Answers map[string]Results // by the words of the query, one without hits too
 	Lose    map[string]bool    // queries whose answer is lost on the way back
-	// Taken is a folder of its own that remembers which requests arrived, as a
-	// provider does. Without it nobody can say that one never did.
+	// Taken is a folder of its own that remembers which requests arrived and what
+	// the reply was, as a provider does. Without it nobody can say that one never
+	// did.
 	Taken *os.Root
 
-	mu       sync.Mutex
+	mu       sync.Mutex // held from taking a request until its reply is stored
 	requests int
+	stage    func(string) // for tests, while a reply is stored
 }
 
 var (
@@ -435,7 +453,7 @@ func (s *Scripted) Search(_ context.Context, clientToken string, q Query) (Resul
 		return Results{}, errUnscripted
 	}
 	if s.Taken != nil {
-		if err := fs.Publish(s.Taken, takenName(clientToken), q.Query, nil); err != nil {
+		if err := fs.Publish(s.Taken, takenName(clientToken), answer, s.stage); err != nil {
 			return Results{}, err
 		}
 	}
@@ -454,15 +472,11 @@ func (s *Scripted) Lookup(_ context.Context, clientToken string) (string, Result
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var words string
-	if err := fs.Read(s.Taken, takenName(clientToken), &words); errors.Is(err, os.ErrNotExist) {
+	var answer Results
+	if err := fs.Read(s.Taken, takenName(clientToken), &answer); errors.Is(err, os.ErrNotExist) {
 		return NotAccepted, Results{}, nil
 	} else if err != nil {
 		return "", Results{}, err
-	}
-	answer, ok := s.Answers[words]
-	if !ok {
-		return "", Results{}, errUnscripted
 	}
 	return Found, answer, nil
 }

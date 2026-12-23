@@ -58,7 +58,7 @@ func TestP11_R07_07_Progress(t *testing.T) {
 	equal(t, l2.progress(set, definition), p)
 	was := tree(t, l.dir)
 	must(t, l2.Raw.Read(study, func(r *rawdata.Reader) error { // to look at the original and come back
-		_, err := r.Excerpt(original, library.Span{0, 1})
+		_, err := r.Excerpt(original, library.Span{0, 1}, rawdata.Shown{})
 		return err
 	}))
 	equal(t, tree(t, l.dir), was)

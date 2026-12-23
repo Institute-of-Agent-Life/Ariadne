@@ -1,7 +1,6 @@
 package rawdata
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -58,43 +57,115 @@ type Diff struct {
 	Windows     []Affected  `json:"windows"`
 }
 
-// shown is a record as one row of a batch has it.
-type shown struct {
-	capture, values string
-	version         int
-	event           *time.Time
-	silent          bool
+// touched is what a batch changes, by the count that it changes.
+type touched struct {
+	times map[string][]time.Time
+	// units are the counts in which other units than before can have records. A
+	// deleted record still has its unit.
+	units map[string]bool
 }
 
-func (r *Reader) shown(batch refs.Ref, each func(record string, x shown)) error {
-	ref, _, err := r.latestFields(batch.ID)
-	if err != nil {
-		return err
-	}
-	list, err := r.sources([]refs.Ref{batch}, []refs.Ref{ref})
-	if err != nil {
-		return err
-	}
-	s := list[0]
-	return r.Captures(batch, func(ref refs.Ref, c Capture) error {
-		sha, err := refs.Digest(c.Values)
-		each(c.Record, shown{ref.ID, sha, c.Version, s.read.cell(&c, s.fields.Roles.EventAt).At, s.silent(&c) != ""})
-		return err
-	})
-}
+var counts = []string{PerCapture, PerVersion, Latest}
 
-// touched are the times of what a batch changes, by the count that it changes.
-type touched map[string][]time.Time
-
-func (x touched) add(s shown, counts ...string) {
+// compare adds the times of the items that one of two states has and the other has
+// not. Outside the count of captures, two that say the same are one.
+func (x touched) compare(before, after state) {
 	for _, count := range counts {
-		if s.event != nil {
-			x[count] = append(x[count], *s.event)
+		a, b := before.items(count, "exclude"), after.items(count, "exclude")
+		x.units[count] = x.units[count] || !slices.Equal(before.says(count), after.says(count))
+		for i, list := range [][]*event{a, b} {
+			for _, e := range list {
+				same := func(o *event) bool { return o.key == e.key && (count != PerCapture || o.Item.Item == e.Item.Item) }
+				if e.EventAt != nil && !slices.ContainsFunc([][]*event{b, a}[i], same) {
+					x.times[count] = append(x.times[count], *e.EventAt)
+				}
+			}
 		}
 	}
 }
 
-// Diff compares a batch with the one that it names as previous.
+// says lists what the captures of a record say, deleted or not.
+func (s state) says(count string) []string {
+	out := []string{}
+	for _, e := range s.items(count, "include") {
+		out = append(out, e.key)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// compared is a batch with those that were there before it.
+type compared struct {
+	list   []source
+	mine   []bool   // of the list, the batch itself
+	others [][]bool // the previous batch, and all that were there
+	end    time.Time
+	// records has the events of what the batch shows or deletes, and of everything
+	// in the previous one.
+	records [][]*event
+	times   []time.Time // of everything
+}
+
+// known is a record as some of the batches have it.
+func (x compared) known(events []*event, batches ...[]bool) state {
+	return stateAt(slices.DeleteFunc(slices.Clone(events), func(e *event) bool {
+		return !slices.ContainsFunc(batches, func(in []bool) bool { return in[e.batch] })
+	}), x.end)
+}
+
+// compare reads what a batch is compared with. Here are the records of the batch.
+func (r *Reader) compare(ref refs.Ref, b Batch, here map[string]bool) (compared, error) {
+	var out compared
+	old, err := r.earlier(ref, b)
+	if err != nil {
+		return out, err
+	}
+	batches, previous := append(slices.Clone(old), ref), []refs.Ref{}
+	if b.Previous != nil {
+		previous = append(previous, *b.Previous)
+		if !slices.Contains(old, *b.Previous) { // a correction can follow what it corrects
+			batches = append(batches, *b.Previous)
+		}
+	}
+	schemas, err := r.newest(batches)
+	if err != nil {
+		return out, err
+	}
+	if out.list, err = r.paired(batches, schemas); err != nil {
+		return out, err
+	}
+	among := func(some []refs.Ref) (in []bool) {
+		for _, s := range out.list {
+			in = append(in, slices.Contains(some, s.ref))
+		}
+		return in
+	}
+	out.mine, out.others = among([]refs.Ref{ref}), [][]bool{among(previous), among(old)}
+	for _, s := range out.list {
+		if s.batch.ArrivedAt.After(out.end) { // the clock can have been put back
+			out.end = s.batch.ArrivedAt
+		}
+	}
+	out.records, err = r.history(out.list, out.end, func(e *event, s source, c *Capture) (bool, error) {
+		if e.EventAt != nil {
+			out.times = append(out.times, *e.EventAt)
+		}
+		if c == nil || !here[c.Record] {
+			return here[e.Record] || out.others[0][e.batch], nil
+		}
+		cells := map[string]Value{}
+		for column := range s.read {
+			cells[column] = s.read.cell(c, column)
+		}
+		var err error
+		e.key, err = refs.Digest([]any{e.Version, s.silent(c), e.EventAt, e.EventMissing, cells})
+		return true, err
+	})
+	return out, err
+}
+
+// Diff compares a batch with the one that it names as previous. The windows and
+// their months also tell what it changes for all batches that were there before.
 func (r *Reader) Diff(ref refs.Ref) (Diff, error) {
 	out := Diff{Batch: ref.ID, Added: []Change{}, Modified: []Change{}, Deleted: []Gone{}, Versions: []Change{}, NotSeen: []string{}, Lookalikes: [][2]string{},
 		Months: []string{}, MonthsAdded: []string{}, Windows: []Affected{}}
@@ -102,106 +173,129 @@ func (r *Reader) Diff(ref refs.Ref) (Diff, error) {
 	if err != nil {
 		return out, err
 	}
-	gone, times := map[string]bool{}, touched{}
-	err = r.Deletions(ref, func(at refs.Ref, x Deletion) error {
-		out.Deleted = append(out.Deleted, Gone{x.Record, at.ID, x.Inferred})
-		gone[x.Record] = true
-		return nil
-	})
-	if err != nil {
-		return out, err
-	}
-	type text struct {
-		record  string
-		version int
-	}
-	was, now, known, before := map[string]shown{}, map[string]shown{}, map[text]bool{}, []time.Time{}
-	lose := func(record string, x shown) {
-		if gone[record] {
-			times.add(x, PerCapture, PerVersion, Latest)
-		}
-	}
 	if b.Previous != nil {
 		out.Previous = b.Previous.ID
-		err = r.shown(*b.Previous, func(record string, x shown) {
-			was[record], known[text{record, x.version}] = x, true
-			lose(record, x)
-		})
-		if err != nil {
-			return out, err
-		}
 	}
-	err = r.shown(ref, func(record string, x shown) {
-		out.Captures++
-		times.add(x, PerCapture)
-		if v := (text{record, x.version}); !known[v] && !x.silent {
-			known[v] = true
-			out.Versions = append(out.Versions, Change{record, was[record].capture, x.capture, true})
-			times.add(x, PerVersion)
-		}
-		now[record] = x
+	here := map[string]bool{}
+	err = r.Deletions(ref, func(at refs.Ref, x Deletion) error {
+		out.Deleted = append(out.Deleted, Gone{x.Record, at.ID, x.Inferred})
+		here[x.Record] = true
+		return nil
 	})
+	if err == nil {
+		err = r.Captures(ref, func(_ refs.Ref, c Capture) error { out.Captures++; here[c.Record] = true; return nil })
+	}
 	if err != nil {
 		return out, err
 	}
-	for _, record := range slices.Sorted(maps.Keys(now)) {
-		x := now[record]
-		old, ok := was[record]
-		switch {
-		case !ok:
-			out.Added = append(out.Added, Change{record, "", x.capture, true})
-		case old.values != x.values:
-			out.Modified = append(out.Modified, Change{record, old.capture, x.capture, old.version != x.version && !old.silent && !x.silent})
-			times.add(old, Latest)
-		default:
-			continue
-		}
-		times.add(x, Latest)
-	}
-	// A deletion can be of a record that only another batch shows.
-	if slices.ContainsFunc(out.Deleted, func(x Gone) bool { _, ok := was[x.Record]; return !ok }) {
-		list, err := r.Batches()
-		for _, o := range list {
-			if err == nil && o.Ref != ref && (b.Previous == nil || o.Ref != *b.Previous) {
-				err = r.shown(o.Ref, lose)
-			}
-		}
-		if err != nil {
-			return out, err
-		}
-	}
-	for _, record := range slices.Sorted(maps.Keys(was)) {
-		if _, ok := now[record]; !ok && !gone[record] {
-			out.NotSeen = append(out.NotSeen, record)
-		}
-	}
-	out.lookalikes()
 	loc, err := zone(b.Window.TZ)
 	if err != nil {
 		return out, err
 	}
-	months := func(list []time.Time) []string {
-		names := []string{}
-		for _, t := range list {
-			names = append(names, t.In(loc).Format("2006-01"))
-		}
-		slices.Sort(names)
-		return slices.Compact(names)
-	}
-	out.Months = months(times[Latest])
-	for _, x := range was {
-		if x.event != nil {
-			before = append(before, *x.event)
-		}
-	}
-	old := months(before)
-	out.MonthsAdded = slices.DeleteFunc(slices.Clone(out.Months), func(m string) bool { return slices.Contains(old, m) })
-	areas, err := r.widened(ref, b.Previous)
+	x, err := r.compare(ref, b, here)
 	if err != nil {
 		return out, err
 	}
-	out.Windows, err = r.affected(times, areas, b.ArrivedAt)
+	changes, before, after := touched{map[string][]time.Time{}, map[string]bool{}}, []*event{}, []*event{}
+	for _, events := range x.records {
+		record, was, now := events[0].Record, x.known(events, x.others[0]).last, x.known(events, x.mine).last
+		if was != nil {
+			before = append(before, was)
+		}
+		if !here[record] {
+			if was != nil {
+				out.NotSeen = append(out.NotSeen, record)
+			}
+			continue
+		}
+		for _, others := range x.others {
+			changes.compare(x.known(events, others), x.known(events, others, x.mine))
+		}
+		switch {
+		case now == nil:
+			continue
+		case was == nil:
+			out.Added = append(out.Added, Change{record, "", now.Capture.ID, true})
+		case was.key != now.key:
+			out.Modified = append(out.Modified, Change{record, was.Capture.ID, now.Capture.ID, was.Version != now.Version && !was.silent && !now.silent})
+		default:
+			continue
+		}
+		after = append(after, now)
+	}
+	out.Versions = x.versions()
+	out.lookalikes()
+	months := func(list []*event) map[string]bool {
+		out := map[string]bool{}
+		for _, e := range list {
+			if e.EventAt != nil {
+				out[e.EventAt.In(loc).Format("2006-01")] = true
+			}
+		}
+		return out
+	}
+	old, added, changed := months(before), months(after), map[string]bool{}
+	for m := range old {
+		delete(added, m)
+	}
+	for _, t := range changes.times[Latest] {
+		changed[t.In(loc).Format("2006-01")] = true
+	}
+	out.Months, out.MonthsAdded = sortedTrue(changed), sortedTrue(added)
+	out.Windows, err = r.affected(changes, b.ArrivedAt, x)
 	return out, err
+}
+
+// versions lists the texts that the previous batch does not show, in the order of
+// the rows.
+func (x compared) versions() []Change {
+	list, from, out := []*event{}, map[string]string{}, []Change{}
+	for _, events := range x.records {
+		was := x.known(events, x.others[0])
+		had := was.items(PerVersion, "include")
+		for _, e := range x.known(events, x.others[0], x.mine).items(PerVersion, "include") {
+			if !slices.ContainsFunc(had, func(o *event) bool { return o.Version == e.Version }) {
+				list = append(list, e)
+			}
+		}
+		if was.last != nil {
+			from[events[0].Record] = was.last.Capture.ID
+		}
+	}
+	slices.SortFunc(list, place)
+	for _, e := range list {
+		out = append(out, Change{e.Record, from[e.Record], e.Capture.ID, true})
+	}
+	return out
+}
+
+// earlier lists the batches that were there when a batch arrived, with one account
+// of each collection: that of the previous batch, or else the last.
+func (r *Reader) earlier(ref refs.Ref, b Batch) ([]refs.Ref, error) {
+	list, err := r.Batches()
+	if err != nil {
+		return nil, err
+	}
+	list = list[:slices.IndexFunc(list, func(o refs.Object) bool { return o.Ref == ref })]
+	if b.Previous != nil {
+		list = append(list, refs.Object{Ref: *b.Previous})
+	}
+	mine, err := r.root(ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	out, seen := []refs.Ref{}, map[string]bool{mine: true}
+	for _, o := range slices.Backward(list) {
+		root, err := r.root(o.Ref.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[root] {
+			out = append(out, o.Ref)
+		}
+		seen[root] = true
+	}
+	return out, nil
 }
 
 // lookalikes pairs new records with those that are missing or gone.
@@ -219,56 +313,77 @@ func (d *Diff) lookalikes() {
 	}
 }
 
-// widened finds the stretches of time in which a batch makes something complete,
-// or means to collect something, for the first time since the one before.
-func (r *Reader) widened(ref refs.Ref, previous *refs.Ref) ([]Period, error) {
-	was, all, ends := map[aim][]area{}, map[aim][]area{}, map[aim][]time.Time{}
-	add := func(ref refs.Ref, to ...map[aim][]area) error {
-		b, err := r.Batch(ref)
-		if err != nil {
-			return err
-		}
-		targets, err := r.Coverage(ref.ID)
-		for _, a := range areasOf(source{batch: b}, targets, "") {
-			for _, m := range to {
-				m[a.aim()] = append(m[a.aim()], a)
-			}
-			ends[a.aim()] = append(ends[a.aim()], a.Window.Start, a.Window.End, a.collected)
-		}
-		return err
-	}
-	if previous != nil {
-		if err := add(*previous, was, all); err != nil {
+// widened finds the days, by the clocks of a place, that a batch makes complete or
+// incomplete beside some others. Observe asks the same of the areas of a unit.
+func (r *Reader) widened(x compared, loc *time.Location) ([]Period, error) {
+	out, columns, targets := []Period{}, map[string]bool{"": true}, make([][]Coverage, len(x.list))
+	for i, s := range x.list {
+		var err error
+		if targets[i], err = r.Coverage(s.ref.ID); err != nil {
 			return nil, err
 		}
+		columns[s.fields.Roles.Product], columns[s.fields.Roles.AppVersion] = true, true
 	}
-	if err := add(ref, all); err != nil {
-		return nil, err
-	}
-	out := []Period{}
-	for aim, list := range all {
-		slices.SortFunc(ends[aim], time.Time.Compare)
-		for i, end := range ends[aim][1:] {
-			p := Period{Start: ends[aim][i], End: end}
-			old, had := reached(was[aim], p)[aim]
-			if now, has := reached(list, p)[aim]; p.Start.Before(p.End) && (had != has || old != now) {
-				out = append(out, p)
+	for column := range columns {
+		areas := func(in []bool) (out []area) {
+			for i, s := range x.list {
+				if in[i] {
+					out = append(out, areasOf(s, targets[i], column)...)
+				}
+			}
+			return out
+		}
+		more := areas(x.mine)
+		for _, others := range x.others {
+			before := areas(others)
+			units := map[string]bool{"": true, "\x00": true} // all, and one that no target names
+			for _, a := range slices.Concat(before, more) {
+				units[a.unit] = true
+			}
+			for unit := range units {
+				if mine := areasFor(more, unit); len(mine) > 0 {
+					out = append(out, turned(areasFor(before, unit), mine, loc)...)
+				}
 			}
 		}
 	}
 	return out, nil
 }
 
+// turned finds the runs of whole days for which more areas give another answer.
+func turned(before, more []area, loc *time.Location) []Period {
+	after, cuts, out := slices.Concat(before, more), []time.Time{}, []Period{}
+	next := func(t time.Time, days int) time.Time {
+		y, m, d := t.In(loc).Date()
+		return dayStart(y, m, d+days, loc)
+	}
+	for _, a := range after {
+		for _, t := range []time.Time{a.Window.Start, a.Window.End, a.collected} {
+			cuts = append(cuts, next(t, 0), next(t, 1))
+		}
+	}
+	slices.SortFunc(cuts, time.Time.Compare)
+	cuts = slices.CompactFunc(cuts, time.Time.Equal)
+	// Nothing begins or ends within the days from one cut to the next, so they are
+	// all like the first.
+	for i, to := range cuts[1:] {
+		if day := (Period{Start: cuts[i], End: next(cuts[i], 1)}); collected(before, day) != collected(after, day) {
+			out = append(out, Period{Start: cuts[i], End: to})
+		}
+	}
+	return out
+}
+
 // affected finds the windows that reach something of a batch. Every version of a
 // window is one that another package can hold on to, or that somebody looks at.
 // The range of a window that goes by an event is only known for each unit, so any
 // month may be one of its.
-func (r *Reader) affected(times touched, areas []Period, arrived time.Time) ([]Affected, error) {
+func (r *Reader) affected(what touched, arrived time.Time, x compared) ([]Affected, error) {
 	ids, err := r.IDs("window")
 	if err != nil {
 		return nil, err
 	}
-	out := []Affected{}
+	out, days := []Affected{}, map[string][]Period{}
 	for _, id := range ids {
 		last, err := r.Latest("window", id)
 		if err != nil {
@@ -283,10 +398,16 @@ func (r *Reader) affected(times touched, areas []Period, arrived time.Time) ([]A
 			if err != nil {
 				return nil, err
 			}
-			months, changes, err := w.meets(times, areas)
+			loc, err := zone(w.TZ)
 			if err != nil {
 				return nil, err
 			}
+			if _, ok := days[w.TZ]; !ok {
+				if days[w.TZ], err = r.widened(x, loc); err != nil {
+					return nil, err
+				}
+			}
+			months, changes := w.meets(what, x.times, days[w.TZ], loc)
 			if len(changes) > 0 {
 				out = append(out, Affected{o.Ref, months, !arrived.After(w.AsOf), changes})
 			}
@@ -295,16 +416,19 @@ func (r *Reader) affected(times touched, areas []Period, arrived time.Time) ([]A
 	return out, nil
 }
 
-// meets lists what of a batch is in the range of a window, and in which months.
-func (w WindowSpec) meets(times touched, areas []Period) (months, changes []string, err error) {
-	loc, err := zone(w.TZ)
-	if err != nil {
-		return nil, nil, err
-	}
+// meets lists what of a batch is in the range of a window, and in which months. The
+// days that all units share can change with the units, wherever their records are.
+// A window does not say by which column it is used, so any new cell can be a unit,
+// and any month of the window can be affected.
+func (w WindowSpec) meets(what touched, all []time.Time, areas []Period, loc *time.Location) (months, changes []string) {
 	days, seen := w.days(nil), map[string]bool{}
-	for _, count := range []string{PerCapture, PerVersion, Latest} {
+	for _, count := range counts {
 		hit := false
-		for _, t := range times[count] {
+		times := what.times[count]
+		if w.Partial == Common && what.units[count] {
+			hit, times = true, append(slices.Clone(all), days...)
+		}
+		for _, t := range times {
 			if days == nil || !t.Before(days[0]) && t.Before(days[len(days)-1]) {
 				hit, seen[t.In(loc).Format("2006-01")] = true, true
 			}
@@ -330,5 +454,5 @@ func (w WindowSpec) meets(times touched, areas []Period) (months, changes []stri
 	if hit {
 		changes = append(changes, covering)
 	}
-	return sortedTrue(seen), changes, nil
+	return sortedTrue(seen), changes
 }

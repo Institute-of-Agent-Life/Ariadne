@@ -81,11 +81,24 @@ func TestChanges(t *testing.T) {
 		equal(t, got, [][2]string{{"", "零"}, {"二", ""}, {"四", "五"}})
 		x, err = r.Changes(c, d)
 		must(t, err)
-		equal(t, x, Changes{[]Changed{}, [][3]int{{1, 1, 1}}})
+		equal(t, x, Changes{Paragraphs: []Changed{}, Cells: [][3]int{{1, 1, 1}}})
 		_, err = r.Changes(old, scan)
 		refused(t, err, "page_without_text")
 		return nil
 	}))
+}
+
+// The same line many times in both editions costs too much to pair up.
+func TestRepeats(t *testing.T) {
+	t.Parallel()
+	list := func(n int) []At { return slices.Repeat([]At{{Page: 1, Paragraph: 1, Text: "1"}}, n) }
+	for _, n := range []int{1, 5, 200} {
+		if pairs, err := align(list(n), list(2*n)); err != nil || len(pairs) != n {
+			t.Error(n, len(pairs), err)
+		}
+	}
+	_, err := align(list(1<<12), list(1<<12+1))
+	is(t, err, ErrTooLarge)
 }
 
 // models answers from the script which objects rest on which, as the package

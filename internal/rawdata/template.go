@@ -203,7 +203,7 @@ func (r *Reader) told(ref refs.Ref) ([]*told, error) {
 			return nil, refuse("account_column_missing:" + s.ref.ID)
 		}
 		err = r.Captures(s.ref, func(at refs.Ref, c Capture) error {
-			if c.AvailableAt.After(d.AsOf) || c.ArrivedAt.After(d.AsOf) {
+			if !visible(c.AvailableAt, c.ArrivedAt, d.AsOf) {
 				return nil
 			}
 			if s.silent(&c) != "" { // nobody wrote it, so nobody repeated it

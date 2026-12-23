@@ -406,18 +406,67 @@ func TestMissingPart(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	begin(l)
+	const june = "id,text,date,account\n1,改过,2025-05-01,a\n"
 	may, reading := l.batch["may"], comments("id", "text", "date", "account")
-	x := l.load(snapshot("2025-06-03", nil), upload("june.csv", "id,text,date,account\n1,改过,2025-05-01,a\n"))
+	// A dataset has the second reading of may, and only a join that of april.
+	l.enter("april", "2025-04-03", "id,text,date,account\n7,别的,2025-03-01,a\n")
+	april, old2 := l.batch["april"], l.field["may"]
+	for _, name := range []string{"may", "april"} {
+		o, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: l.batch[name].ID, BaseVersion: 1, Reading: reading})
+		must(t, err)
+		l.field[name] = o.Fields.Ref
+		l.meaning(name)
+	}
+	pinned := l.dataset(l.pick("2025-12-31T00:00:00Z", Latest, "include", "may"))
+	l.field["may"] = old2
+	o, err := l.CreateJoin(study, me, JoinRequest{head(l.id(), "", 0), JoinSpec{Left: l.side("may", "id"), Right: l.side("april", "id"), Cardinality: OneOne}})
+	must(t, err)
+	joined := o.Ref
+	l.enter("march", "2025-03-03", "id,text,date,account\n8,没人用,2025-02-01,a\n")
+	march := l.batch["march"]
+	x := l.load(snapshot("2025-06-03", nil), upload("june.csv", june))
 	var old refs.Ref
 	l.read(func(r *Reader) (err error) { old, _, err = textOf(r, "store:1", 1); return err })
 	q := snapshot("2025-07-03", nil)
 	raw := "raw/p11@synthetic/"
+	inside := func(batch, name string) string { return raw + "batches/" + batch + "/" + name }
 	parts := map[string]string{"import": raw + "imports/" + may.ID + ".json", "batch": raw + "batches/" + may.ID + ".json", "schema": raw + "schemas/" + may.ID + "/v1.json",
-		"captures": "captures/p11@synthetic/" + may.ID + ".jsonl", "texts": "records/p11@synthetic/" + may.ID + ".jsonl", "deletions": raw + "batches/" + may.ID + "/deletions_inferred.jsonl"}
-	for _, lost := range [][]string{{"import"}, {"batch"}, {"schema"}, {"captures"}, {"texts"}, {"deletions"}, {"import", "schema"}, {"import", "batch"}} {
-		away := t.TempDir() + "/"
+		"import of march": raw + "imports/" + march.ID + ".json", "batch of march": raw + "batches/" + march.ID + ".json",
+		"schema of a dataset": raw + "schemas/" + may.ID + "/v2.json", "schema of a join": raw + "schemas/" + april.ID + "/v2.json",
+		"captures": "captures/p11@synthetic/" + may.ID + ".jsonl", "texts": "records/p11@synthetic/" + may.ID + ".jsonl", "deletions": inside(may.ID, "deletions_inferred.jsonl"),
+		"original": raw + "files/" + fs.Hash([]byte(before)), "parse": inside(may.ID, "parse.json"), "findings": inside(may.ID, "findings.jsonl"), "coverage": inside(may.ID, "coverage.json"),
+		"original of an import": raw + "files/" + fs.Hash([]byte(june)), "parse of an import": inside(x.Batch, "parse.json"), "findings of an import": inside(x.Batch, "findings.jsonl"), "coverage of an import": inside(x.Batch, "coverage.json")}
+	cases := [][]string{{"import", "schema", "schema of a dataset"}, {"import", "batch"}, {"import of march", "batch of march"}}
+	for _, part := range sorted(parts) {
+		cases = append(cases, []string{part})
+		if strings.HasPrefix(part, "schema of") {
+			cases = append(cases, []string{part, "another in its place"})
+		}
+		if strings.HasSuffix(parts[part], ".jsonl") || strings.HasPrefix(part, "schema") || part == "batch" || part == "import" {
+			cases = append(cases, []string{part, "a folder in its place"})
+		}
+	}
+	for _, lost := range cases {
+		away, folder, id := t.TempDir()+"/", lost[len(lost)-1] == "a folder in its place", may.ID
+		if strings.HasSuffix(lost[0], "of an import") {
+			id = x.Batch
+		} else if lost[0] == "schema of a join" {
+			id = april.ID
+		} else if strings.HasSuffix(lost[0], "of march") {
+			id = march.ID
+		}
 		for _, part := range lost {
-			must(t, os.Rename(l.dir+"/"+parts[part], away+part))
+			if parts[part] != "" {
+				must(t, os.Rename(l.dir+"/"+parts[part], away+part))
+			}
+		}
+		if folder {
+			must(t, os.Mkdir(l.dir+"/"+parts[lost[0]], 0700))
+		}
+		if lost[len(lost)-1] == "another in its place" {
+			b, err := os.ReadFile(away + lost[0])
+			must(t, err)
+			must(t, os.WriteFile(l.dir+"/"+parts[lost[0]], []byte(strings.Replace(string(b), `"failed_rows":0`, `"failed_rows":7`, 1)), 0600))
 		}
 		was := tree(t, l.dir)
 		for what, write := range map[string]func() error{
@@ -429,6 +478,10 @@ func TestMissingPart(t *testing.T) {
 				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: may.ID, BaseVersion: 1, Reading: reading})
 				return err
 			},
+			"read april anew": func() error {
+				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: april.ID, BaseVersion: 1, Reading: reading})
+				return err
+			},
 			"confirm another": func() error {
 				_, err := l.Confirm(study, me, FieldsRequest{RequestID: l.id(), Batch: x.Batch, Reading: reading})
 				return err
@@ -436,6 +489,11 @@ func TestMissingPart(t *testing.T) {
 			"import": func() error {
 				q.RequestID = l.id()
 				_, err := l.Import(study, me, q, []Upload{upload("a.csv", "id,text\n")})
+				return err
+			},
+			"import the same": func() error { // which must not bring back what was lost
+				q.RequestID = l.id()
+				_, err := l.Import(study, me, q, []Upload{upload("a.csv", before), upload("b.csv", june)})
 				return err
 			},
 			"window": func() error {
@@ -446,19 +504,29 @@ func TestMissingPart(t *testing.T) {
 				return l.Read(study, func(r *Reader) error { _, err := r.Batches(); return err })
 			},
 		} {
-			if err := write(); !errors.Is(err, refs.ErrDamaged) || !strings.Contains(err.Error(), may.ID) {
+			if err := write(); !errors.Is(err, refs.ErrDamaged) || !strings.Contains(err.Error(), id) {
 				t.Fatalf("%s without %s: %v", what, lost, err)
 			}
 		}
 		equal(t, tree(t, l.dir), was)
+		if len(lost) == 2 && parts[lost[1]] == "" {
+			must(t, os.Remove(l.dir+"/"+parts[lost[0]]))
+		}
 		for _, part := range lost {
-			must(t, os.Rename(away+part, l.dir+"/"+parts[part]))
+			if parts[part] != "" {
+				must(t, os.Rename(away+part, l.dir+"/"+parts[part]))
+			}
 		}
 	}
 	// With everything back the numbers go on.
 	l.confirm("june", x, reading)
-	_, err := l.Resolve(old)
+	_, err = l.Resolve(old)
 	must(t, err)
+	l.read(func(r *Reader) error {
+		must(t, r.Items(pinned, func(Item) error { return nil }))
+		_, err := r.JoinReport(joined)
+		return err
+	})
 	l.read(func(r *Reader) error {
 		_, text, err := textOf(r, "store:1", 2)
 		equal(t, text.Text, "改过")

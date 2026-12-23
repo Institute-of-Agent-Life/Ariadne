@@ -1,6 +1,7 @@
 package rawdata
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -18,11 +19,19 @@ const (
 	Uncertain    = "uncertain"
 )
 
+// Shown says from which capture somebody has a version of a text, and from which
+// dataset. One text can be missing as one batch reads it and words as another does.
+type Shown struct {
+	Capture *refs.Ref `json:"capture,omitempty"` // the first one of the version when nil
+	Dataset *refs.Ref `json:"dataset,omitempty"` // whose schemas count instead of the newest
+}
+
 // Quote is a place in one version of a text, in code points.
 type Quote struct {
 	Record refs.Ref     `json:"record"`
 	Span   library.Span `json:"span"`
 	Quote  string       `json:"quote"`
+	Shown
 }
 
 // Said is what one version of a text says about a problem. Quote is nil only
@@ -33,6 +42,7 @@ type Said struct {
 	State      string   `json:"state"`
 	Quote      *Quote   `json:"quote"`
 	Antecedent *Quote   `json:"antecedent"`
+	Shown
 }
 
 type IssueState struct {
@@ -58,27 +68,71 @@ type IssueRequest struct {
 // textOf reads the version that a reference names.
 func (r *Reader) textOf(ref refs.Ref) (Text, error) { return load[Text](r, "record", ref) }
 
-// said reads a version that somebody judges. Where the newest schema of its batch
-// reads a missing text, it says nothing, not even that a problem is gone.
-func (r *Reader) said(ref refs.Ref) (Text, Missing, error) {
+// said reads a version that somebody judges, as the batch of the capture that shows
+// it reads the text. Where that is missing, the version says nothing, not even that
+// a problem is gone.
+func (r *Reader) said(ref refs.Ref, from Shown) (Text, Missing, error) {
 	t, err := r.textOf(ref)
 	if err != nil {
 		return t, "", err
 	}
-	batch, _, _ := strings.Cut(t.First.ID, ":")
-	_, s, err := r.latestFields(batch)
-	if err != nil || s.Roles.Text == "" {
-		return t, "", err
+	at := t.First
+	if from.Capture != nil {
+		at = *from.Capture
 	}
-	read, err := s.Columns[s.Roles.Text].reader()
+	c, err := r.Capture(at)
 	if err != nil {
 		return t, "", err
 	}
-	return t, read(t.Text).Missing, nil
+	if c.Record != t.Record || c.Version != t.Version {
+		return t, "", invalid("capture")
+	}
+	batch, _, _ := strings.Cut(at.ID, ":")
+	s, err := r.reading(batch, c, from.Dataset)
+	if err != nil {
+		return t, "", err
+	}
+	read, err := s.compile(columnNames(s))
+	if err != nil {
+		return t, "", err
+	}
+	return t, source{fields: s, read: read}.silent(&c), nil
+}
+
+// reading finds the schema of a batch in a dataset that could see a capture, or
+// else the newest.
+func (r *Reader) reading(batch string, c Capture, dataset *refs.Ref) (Schema, error) {
+	if dataset == nil {
+		_, s, err := r.latestFields(batch)
+		return s, err
+	}
+	d, err := r.Dataset(*dataset)
+	if err != nil {
+		return Schema{}, err
+	}
+	i := slices.IndexFunc(d.Schemas, func(s refs.Ref) bool { return s.ID == batch })
+	if i < 0 {
+		return Schema{}, invalid("dataset")
+	}
+	if !visible(c.AvailableAt, c.ArrivedAt, d.AsOf) {
+		return Schema{}, invalid("capture")
+	}
+	return r.Fields(d.Schemas[i])
+}
+
+// shown is where a state is from: a quote says so itself.
+func (x Said) shown() (Shown, error) {
+	if x.Quote == nil {
+		return x.Shown, nil
+	}
+	if x.Shown != (Shown{}) {
+		return Shown{}, invalid("states.capture")
+	}
+	return x.Quote.Shown, nil
 }
 
 func (r *Reader) quoted(q Quote) error {
-	t, missing, err := r.said(q.Record)
+	t, missing, err := r.said(q.Record, q.Shown)
 	if err == nil && missing != "" {
 		err = refuse("text_missing")
 	}
@@ -101,9 +155,13 @@ type Excerpt struct {
 
 const around = 40
 
-// Excerpt reads a span of a text and what is beside it.
-func (r *Reader) Excerpt(ref refs.Ref, span library.Span) (Excerpt, error) {
-	t, err := r.textOf(ref)
+// Excerpt reads a span of a text and what is beside it. A missing text has no words
+// to quote.
+func (r *Reader) Excerpt(ref refs.Ref, span library.Span, from Shown) (Excerpt, error) {
+	t, missing, err := r.said(ref, from)
+	if err == nil && missing != "" {
+		err = refuse("text_missing")
+	}
 	if err != nil {
 		return Excerpt{}, err
 	}
@@ -111,7 +169,7 @@ func (r *Reader) Excerpt(ref refs.Ref, span library.Span) (Excerpt, error) {
 	if span[0] < 0 || span[0] >= span[1] || span[1] > len(runes) {
 		return Excerpt{}, invalid("span")
 	}
-	return Excerpt{Quote{ref, span, string(runes[span[0]:span[1]])},
+	return Excerpt{Quote{ref, span, string(runes[span[0]:span[1]]), from},
 		string(runes[max(0, span[0]-around):span[0]]), string(runes[span[1]:min(len(runes), span[1]+around)])}, nil
 }
 
@@ -143,7 +201,11 @@ func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs
 			if x.Quote != nil && x.Quote.Record != x.Record {
 				return nil, invalid("states.quote")
 			}
-			t, missing, err := r.said(x.Record)
+			from, err := x.shown()
+			if err != nil {
+				return nil, err
+			}
+			t, missing, err := r.said(x.Record, from)
 			if err != nil {
 				return nil, err
 			}
@@ -167,8 +229,8 @@ func (s *Store) SaveIssue(study refs.Study, by refs.Actor, q IssueRequest) (refs
 }
 
 // Suggestion is a state that the researcher has yet to confirm. Candidates are
-// the places between which nobody else can choose, and Missing says why the
-// version has no text.
+// the places between which nobody else can choose, and Missing says why one of the
+// two versions has no text.
 type Suggestion struct {
 	Said
 	Candidates []Quote `json:"candidates"`
@@ -177,25 +239,35 @@ type Suggestion struct {
 
 // Default is what the core can say about a problem in the next version of a
 // text without reading it. It never says that something is resolved.
-func (r *Reader) Default(old Said, next refs.Ref) (Suggestion, error) {
-	out := Suggestion{Said{Record: next, State: NotMentioned}, []Quote{}, ""}
-	if old.Quote == nil {
-		return out, nil
-	}
-	a, _, err := r.said(old.Record)
+func (r *Reader) Default(old Said, next refs.Ref, from Shown) (Suggestion, error) {
+	out := Suggestion{Said{Record: next, State: NotMentioned, Shown: from}, []Quote{}, ""}
+	was, err := old.shown()
 	if err != nil {
 		return out, err
 	}
-	b, missing, err := r.said(next)
+	if old.Quote != nil && old.Quote.Record != old.Record {
+		return out, invalid("quote")
+	}
+	a, before, err := r.said(old.Record, was)
+	if err != nil {
+		return out, err
+	}
+	b, missing, err := r.said(next, from)
 	if err != nil {
 		return out, err
 	}
 	if a.Record != b.Record {
 		return out, invalid("record")
 	}
-	if missing != "" {
-		out.State, out.Missing = Uncertain, missing
+	if out.Missing = cmp.Or(missing, before); out.Missing != "" {
+		out.State = Uncertain
 		return out, nil
+	}
+	if old.Quote == nil {
+		return out, nil
+	}
+	if err = r.quoted(*old.Quote); err != nil {
+		return out, err
 	}
 	pairs, err := Align(a.Text, b.Text)
 	if err != nil {
@@ -209,10 +281,10 @@ func (r *Reader) Default(old Said, next refs.Ref) (Suggestion, error) {
 		}
 		sentences, kind = sentences+1, p.Kind
 		if p.New != nil {
-			places = append(places, Quote{next, p.New.Span, p.New.Text})
+			places = append(places, Quote{next, p.New.Span, p.New.Text, from})
 		}
 		for _, c := range p.Candidates {
-			places = append(places, Quote{next, c.Span, c.Text})
+			places = append(places, Quote{next, c.Span, c.Text, from})
 		}
 	}
 	switch {
@@ -222,6 +294,7 @@ func (r *Reader) Default(old Said, next refs.Ref) (Suggestion, error) {
 		out.State, out.Candidates = Uncertain, places
 		return out, nil
 	}
+	out.Shown = Shown{} // the quote has it
 	if out.State, out.Quote = Uncertain, &places[0]; sentences == 1 && kind == Equal {
 		out.State = Persisting
 	}

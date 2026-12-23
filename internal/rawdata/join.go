@@ -89,7 +89,8 @@ type JoinReport struct {
 	// Lookalikes are keys that found no partner and only look like one.
 	Lookalikes [][]string `json:"lookalikes"`
 	Mismatches []Mismatch `json:"mismatches"`
-	// Unverified are pairs of which one side does not say what it is about.
+	// Unverified are pairs of which one side does not say what it is about, or says
+	// it in a way that nobody can compare with the other.
 	Unverified []Mismatch `json:"unverified"`
 	Warnings   []string   `json:"warnings"`
 	Sample     []Checked  `json:"sample"`
@@ -123,12 +124,18 @@ func (e *JoinOverlap) Error() string {
 }
 func (e *JoinOverlap) Is(target error) bool { return target == refs.ErrConflict }
 
+// meant is a cell with what it means as its field reads it. Its kind has the unit.
+type meant struct {
+	Value
+	kind, what string
+}
+
 // joinRow is a row of either table with only what a join looks at.
 type joinRow struct {
 	ref     refs.Ref
 	key     []string
 	id      string // of the key
-	carry   map[string]Value
+	carry   map[string]meant
 	unit    Value
 	month   string
 	missing string
@@ -163,13 +170,20 @@ func (r *Reader) table(s Side, x source, q JoinSpec, keep func(*Capture, refs.Re
 		if !keep(&c, ref) {
 			return nil
 		}
-		row := &joinRow{ref: ref, carry: map[string]Value{}}
+		row := &joinRow{ref: ref, carry: map[string]meant{}}
+		id := []string{}
 		for _, k := range s.Keys {
 			v := x.read.cell(&c, k)
 			if !v.tells() {
 				row.missing = "key_missing"
 			}
 			row.key = append(row.key, v.Raw)
+			if v.At == nil {
+				id = append(id, "", v.Raw)
+			} else { // two dates can have one spelling
+				kind, what := x.fields.Columns[k].meaning(v)
+				id = append(id, kind, what)
+			}
 		}
 		at := x.read.cell(&c, x.fields.Roles.EventAt).At
 		if at != nil {
@@ -179,10 +193,15 @@ func (r *Reader) table(s Side, x source, q JoinSpec, keep func(*Capture, refs.Re
 			row.missing = "outside_window"
 		}
 		for _, name := range q.Carry {
-			row.carry[name] = x.read.cell(&c, name)
+			v := meant{Value: x.read.cell(&c, name)}
+			if v.tells() {
+				v.kind, v.what = x.fields.Columns[name].meaning(v.Value)
+				v.kind += " " + x.fields.Columns[name].Unit
+			}
+			row.carry[name] = v
 		}
 		row.unit = x.read.cell(&c, q.Unit)
-		b, err := json.Marshal(row.key)
+		b, err := json.Marshal(id)
 		row.id = string(b)
 		out = append(out, row)
 		return err
@@ -220,9 +239,9 @@ func match(q JoinSpec, left, right []*joinRow, pair func(l, r *joinRow) error) (
 			for _, c := range q.Carry {
 				a, b := l.carry[c], r.carry[c]
 				is := Mismatch{l.key, c, a.Raw, b.Raw, Matched{l.ref.ID, r.ref.ID}}
-				if !a.tells() || !b.tells() {
+				if !a.tells() || a.kind != b.kind { // also when b tells nothing, which is of no kind
 					out.Unverified = append(out.Unverified, is)
-				} else if a.Raw != b.Raw {
+				} else if a.what != b.what {
 					out.Mismatches = append(out.Mismatches, is)
 				}
 			}
@@ -354,9 +373,8 @@ func (r *Reader) fill(out *JoinReport, right refs.Ref, drawn [][2]*joinRow) erro
 	return err
 }
 
-// CreateJoin stores a join. One whose pairs disagree or are silent about what
-// they are, or
-// whose keys repeat against what was declared, is refused.
+// CreateJoin stores a join. One whose pairs disagree or do not tell what they are,
+// or whose keys repeat against what was declared, is refused.
 func (s *Store) CreateJoin(study refs.Study, by refs.Actor, q JoinRequest) (refs.Object, error) {
 	return s.put(study, by, q.Head, "join", q, func(r *Reader) (any, error) {
 		if q.Carry == nil {
@@ -409,9 +427,12 @@ type JoinedRow struct {
 }
 
 // compatible refuses joins that one dataset cannot have together: one join twice,
-// or two accounts of one right table.
-func (r *Reader) compatible(joins []refs.Ref) error {
-	right := []string{}
+// or two accounts of one collection among its batches and the right tables.
+func (r *Reader) compatible(batches, joins []refs.Ref) error {
+	used := []string{}
+	for _, b := range batches {
+		used = append(used, b.ID)
+	}
 	for i, ref := range joins {
 		if slices.Contains(joins[:i], ref) {
 			return invalid("joins")
@@ -420,11 +441,11 @@ func (r *Reader) compatible(joins []refs.Ref) error {
 		if err != nil {
 			return err
 		}
-		if id := j.Right.Ref.ID; !slices.Contains(right, id) {
-			right = append(right, id)
+		if id := j.Right.Ref.ID; !slices.Contains(used, id) {
+			used = append(used, id)
 		}
 	}
-	return r.apart(right)
+	return r.apart(used)
 }
 
 // joined goes through the pairs of a join whose left row is an item. The right table
@@ -454,7 +475,7 @@ func (r *Reader) joined(ref refs.Ref, d Dataset, items []*event, each func(Joine
 		return err
 	}
 	right, err := r.table(j.Right, y, j.JoinSpec, func(c *Capture, _ refs.Ref) bool {
-		return !c.AvailableAt.After(d.AsOf) && !c.ArrivedAt.After(d.AsOf)
+		return visible(c.AvailableAt, c.ArrivedAt, d.AsOf)
 	})
 	if err != nil {
 		return err

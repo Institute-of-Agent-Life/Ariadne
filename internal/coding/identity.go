@@ -62,19 +62,12 @@ func (s *Store) JudgeIdentity(study refs.Study, by refs.Actor, q IdentityJudgmen
 	// Versions of records never change, so this needs no lock of its own.
 	err := s.Raw.Read(study, func(r *rawdata.Reader) error {
 		for _, i := range q.Items {
-			e, err := r.Excerpt(i.Record, i.Span)
+			e, err := r.Excerpt(i.Record, i.Span, i.Shown)
 			if err != nil {
 				return err
 			}
 			if e.Quote != i || blank(i.Quote) {
 				return refuse("quote_mismatch")
-			}
-			said, err := r.Default(rawdata.Said{Record: i.Record, Quote: &i}, i.Record)
-			if err != nil {
-				return err
-			}
-			if said.Missing != "" {
-				return refuse("text_missing")
 			}
 		}
 		return nil

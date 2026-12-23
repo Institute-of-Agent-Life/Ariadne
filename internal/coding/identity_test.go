@@ -154,6 +154,15 @@ func TestIdentity(t *testing.T) {
 		q.Items[1] = rawdata.Quote{Record: l.record(dataset, "e"), Span: library.Span{3, 4}, Quote: " "}
 	}), "quote_mismatch")
 	is(t, ask(func(q *IdentityJudgmentRequest) { q.Items[1].Record = dataset }), refs.ErrKind)
+	// A quote can say from where somebody has the text. That has to be true.
+	names(t, ask(func(q *IdentityJudgmentRequest) {
+		q.Items[1].Dataset = &dataset
+		q.Items[1].Capture = &l.item(dataset, "a").Capture
+	}), "capture")
+	must(t, ask(func(q *IdentityJudgmentRequest) {
+		q.Items[1].Dataset = &dataset
+		q.Items[1].Capture = &l.item(dataset, "b").Capture
+	}))
 	guess := l.pair(dataset, answers(), "a", "b")
 	guess.Items[0].Quote = "昨天更新后没有闪退"
 	_, err := l.JudgeIdentity(study, bot, guess) // and is not told that it is wrong

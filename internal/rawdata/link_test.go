@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -499,5 +500,85 @@ func TestPeopleBounds(t *testing.T) {
 		if c[1].Speaking.N == nil {
 			equal(t, []Missing{got.VoiceRate.Missing, got.Complaints.Missing}, []Missing{NotCollected, NotCollected})
 		}
+	}
+}
+
+// What the columns of an identity say is compared, not how they spell it.
+func TestCarryMeaning(t *testing.T) {
+	t.Parallel()
+	date := func(format, tz string) Field { return Field{Type: "date", Format: format, TZ: tz} }
+	clock := func(format, tz string) Field { return Field{Type: "datetime", Format: format, TZ: tz} }
+	text, whole, decimal := Field{Type: "text"}, Field{Type: "integer"}, Field{Type: "decimal"}
+	size := func(unit string) Field { return Field{Type: "decimal", Unit: unit} }
+	n := 0
+	table := func(l *lab, f Field, column, cell string) string {
+		n++
+		name := fmt.Sprint("t", n)
+		q := snapshot("2025-06-01", nil)
+		q.Window.Start = day("2025-01-01").Add(time.Duration(n) * time.Minute)
+		r := Reading{Columns: map[string]Field{"key": text, "x": text}}
+		r.Columns[column] = f
+		row := "k," + cell
+		if column == "key" {
+			row = cell + ",x"
+		}
+		l.confirm(name, l.load(q, upload("a.csv", "key,x\n"+row+"\n")), r)
+		l.meaning(name)
+		return name
+	}
+	const dmy, mdy, iso = "DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"
+	for name, c := range map[string]struct {
+		left   Field
+		a      string
+		right  Field
+		b      string
+		refuse string
+		paired bool // as a key
+	}{
+		"one spelling, two days":    {date(dmy, "UTC"), "03/04/2025", date(mdy, "UTC"), "03/04/2025", "carry_mismatch", false},
+		"two spellings, one day":    {date(dmy, "UTC"), "03/04/2025", date(iso, "UTC"), "2025-04-03", "", true},
+		"one day, two places":       {date(iso, "UTC"), "2025-04-03", date(iso, "Asia/Tokyo"), "2025-04-03", "", true},
+		"one instant":               {clock("RFC3339", ""), "2025-04-03T08:00:00+08:00", clock("YYYY-MM-DD HH:mm", "UTC"), "2025-04-03 00:00", "", true},
+		"one wall time, two places": {clock("YYYY-MM-DD HH:mm", "Asia/Tokyo"), "2025-04-03 00:00", clock("YYYY-MM-DD HH:mm", "UTC"), "2025-04-03 00:00", "carry_mismatch", false},
+		"a day and an instant":      {date(iso, "UTC"), "2025-04-03", clock("YYYY-MM-DD HH:mm", "UTC"), "2025-04-03 00:00", "carry_unverified", false},
+		"a day and a text":          {date(iso, "UTC"), "2025-04-03", text, "2025-04-03", "carry_unverified", false},
+		"texts with zeros":          {text, "001", text, "1", "carry_mismatch", false},
+		"one text":                  {text, "001", text, "001", "", true},
+		"numbers with zeros":        {whole, "001", whole, "1", "", false},
+		"two kinds of number":       {whole, "+5", decimal, "5.0", "", false},
+		"small and large":           {decimal, "-1.50e1000000000", decimal, "-.15e+1000000001", "", false},
+		"two signs":                 {decimal, "-5", decimal, "5", "carry_mismatch", false},
+		"nothing":                   {decimal, "-0.0", whole, "0", "", false},
+		"other numbers":             {whole, "5", decimal, "5.1", "carry_mismatch", false},
+		"a number and a text":       {whole, "5", text, "5", "carry_unverified", true},
+		"one unit":                  {size("MB"), "3.20MB", size("MB"), "3.2", "", false},
+		"two units":                 {size("MB"), "3.2", size("GB"), "3.2", "carry_unverified", true},
+		"texts of two units":        {Field{Type: "text", Unit: "MB"}, "3.2", Field{Type: "text", Unit: "GB"}, "3.2", "carry_unverified", true},
+		"texts of one unit":         {Field{Type: "text", Unit: "MB"}, "3.2", Field{Type: "text", Unit: "MB"}, "3.2", "", true},
+		"a text with a unit":        {Field{Type: "text", Unit: "MB"}, "3.2", text, "3.2", "carry_unverified", true},
+		"yes of two units":          {Field{Type: "bool", Unit: "a"}, "1", Field{Type: "bool", Unit: "b"}, "1", "carry_unverified", true},
+		"yes of one unit":           {Field{Type: "bool", Unit: "a"}, "1a", Field{Type: "bool", Unit: "a"}, "1", "", false},
+		"days of two units":         {Field{Type: "date", Format: iso, TZ: "UTC", Unit: "a"}, "2025-04-03", date(iso, "UTC"), "2025-04-03", "carry_unverified", true},
+		"instants of two units":     {Field{Type: "datetime", Format: "YYYY-MM-DD HH:mm", TZ: "UTC", Unit: "a"}, "2025-04-03 00:00", clock("YYYY-MM-DD HH:mm", "UTC"), "2025-04-03 00:00", "carry_unverified", true},
+		"yes and yes":               {Field{Type: "bool"}, "TRUE", Field{Type: "bool"}, "1", "", false},
+		"yes and no":                {Field{Type: "bool"}, "true", Field{Type: "bool"}, "0", "carry_mismatch", false},
+	} {
+		l := fresh(t)
+		left, right := table(l, c.left, "x", c.a), table(l, c.right, "x", c.b)
+		_, err := l.CreateJoin(study, me, JoinRequest{head(l.id(), "", 0), JoinSpec{Left: l.side(left, "key"), Right: l.side(right, "key"), Cardinality: OneOne, Carry: []string{"x"}}})
+		var why *library.Refused
+		if errors.As(err, &why) != (c.refuse != "") || why != nil && !slices.Equal(why.Reasons, []string{c.refuse}) {
+			t.Errorf("%s: got %v, want %q", name, err, c.refuse)
+		}
+		// A key that is a date pairs by the date too. Every other goes by its spelling.
+		left, right = table(l, c.left, "key", c.a), table(l, c.right, "key", c.b)
+		l.read(func(r *Reader) error {
+			got, err := r.PreviewJoin(JoinSpec{Left: l.side(left, "key"), Right: l.side(right, "key"), Cardinality: OneOne})
+			must(t, err)
+			if (got.Pairs == 1) != c.paired {
+				t.Errorf("%s: %d pairs", name, got.Pairs)
+			}
+			return nil
+		})
 	}
 }

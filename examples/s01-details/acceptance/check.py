@@ -64,7 +64,9 @@ def python_rows(report):
         where=f"python.json.{i}"
         need(type(t) is dict,where+" object")
         for k in ("file","class","name","status"):
-            need(type(t.get(k)) is str and t[k],where+"."+k+" required string")
+            need(type(t.get(k)) is str,where+"."+k+" required string")
+            # Another suite may run plain functions, which have no class.
+            need(t[k] or k=="class" and not t["file"].startswith("examples/s01-details/"),where+"."+k+" required string")
         need(set(t)=={"file","class","name","status"},where+" result fields")
         yield identity(dict(t,kind="python")),t["status"]
 

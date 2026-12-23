@@ -571,23 +571,28 @@ func TestOutsideTarget(t *testing.T) {
 		targets [2][]Target // before and after
 		change  func(*Reading)
 		gone    []string
+		later   func(*Reading) // of the second batch alone
 	}{
-		"other product":        {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,乙,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:1"}},
-		"other version":        {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,甲,1.1\n", same(full("甲", "1.0", "", "")), nil, []string{"store:1"}},
-		"other time":           {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-31,甲,1.0\n3,c,2025-05-01,甲,1.0\n", same(full("甲", "", "2025-04-01", "2025-05-01")), nil, []string{"store:1"}},
-		"two windows":          {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-15,甲,1.0\n", same(full("甲", "", "2025-04-01", "2025-05-01"), short(full("甲", "", "2025-03-01", "2025-04-01"))), nil, []string{"store:1"}},
-		"nothing told":         {"1,a,2025-04-15,,\n2,b,2025-04-15,乙,1.1\n", same(full("", "", "", "")), nil, []string{"store:1", "store:2"}},
-		"missing cells":        {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,NA,1.0\n3,c,2025-04-15,,1.0\n4,d,,甲,1.0\n5,e,2025-04-15,甲,\n", same(full("甲", "1.0", "", "")), nil, []string{"store:1"}},
-		"missing code":         {"1,a,2025-04-15,NA,1.0\n", same(full("NA", "", "", "")), nil, nil},
-		"no product column":    {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), func(r *Reading) { r.Roles.Product = "" }, nil},
-		"no version column":    {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "1.0", "", "")), func(r *Reading) { r.Roles.AppVersion = "" }, nil},
-		"no time column":       {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), func(r *Reading) { r.Roles.EventAt = "" }, nil},
-		"two targets fit":      {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,乙,1.0\n", same(full("甲", "", "", ""), full("", "1.0", "", "")), nil, []string{"store:2"}},
-		"two rows":             {"1,a,2025-04-15,甲,1.0\n1,a,2025-04-15,乙,1.0\n2,b,2025-04-15,甲,1.0\n2,b,2025-04-15,甲,1.0\n3,c,2025-04-15,乙,1.0\n3,c,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:2"}},
-		"part of it later":     {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "", "", ""), short(full("甲", "", "2025-04-01", "2025-05-01"))}}, nil, []string{"store:2"}},
-		"one product later":    {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("", "", "", "")}, {full("甲", "", "", "")}}, nil, nil},
-		"one version later":    {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "1.0", "", "")}}, nil, nil},
-		"another one is short": {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "", "", ""), short(full("乙", "", "", ""))}}, nil, []string{"store:1"}},
+		"other product":             {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,乙,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:1"}, nil},
+		"other version":             {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,甲,1.1\n", same(full("甲", "1.0", "", "")), nil, []string{"store:1"}, nil},
+		"other time":                {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-31,甲,1.0\n3,c,2025-05-01,甲,1.0\n", same(full("甲", "", "2025-04-01", "2025-05-01")), nil, []string{"store:1"}, nil},
+		"two windows":               {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-15,甲,1.0\n", same(full("甲", "", "2025-04-01", "2025-05-01"), short(full("甲", "", "2025-03-01", "2025-04-01"))), nil, []string{"store:1"}, nil},
+		"nothing told":              {"1,a,2025-04-15,,\n2,b,2025-04-15,乙,1.1\n", same(full("", "", "", "")), nil, []string{"store:1", "store:2"}, nil},
+		"missing cells":             {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,NA,1.0\n3,c,2025-04-15,,1.0\n4,d,,甲,1.0\n5,e,2025-04-15,甲,\n", same(full("甲", "1.0", "", "")), nil, []string{"store:1"}, nil},
+		"missing code":              {"1,a,2025-04-15,NA,1.0\n", same(full("NA", "", "", "")), nil, nil, nil},
+		"no product column":         {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), func(r *Reading) { r.Roles.Product = "" }, nil, nil},
+		"no version column":         {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "1.0", "", "")), func(r *Reading) { r.Roles.AppVersion = "" }, nil, nil},
+		"no time column":            {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), func(r *Reading) { r.Roles.EventAt = "" }, nil, nil},
+		"two targets fit":           {"1,a,2025-04-15,甲,1.0\n2,b,2025-04-15,乙,1.0\n", same(full("甲", "", "", ""), full("", "1.0", "", "")), nil, []string{"store:2"}, nil},
+		"two rows":                  {"1,a,2025-04-15,甲,1.0\n1,a,2025-04-15,乙,1.0\n2,b,2025-04-15,甲,1.0\n2,b,2025-04-15,甲,1.0\n3,c,2025-04-15,乙,1.0\n3,c,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:2"}, nil},
+		"part of it later":          {"1,a,2025-04-15,甲,1.0\n2,b,2025-03-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "", "", ""), short(full("甲", "", "2025-04-01", "2025-05-01"))}}, nil, []string{"store:2"}, nil},
+		"one product later":         {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("", "", "", "")}, {full("甲", "", "", "")}}, nil, nil, nil},
+		"one version later":         {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "1.0", "", "")}}, nil, nil, nil},
+		"another one is short":      {"1,a,2025-04-15,甲,1.0\n", [2][]Target{{full("甲", "", "", "")}, {full("甲", "", "", ""), short(full("乙", "", "", ""))}}, nil, []string{"store:1"}, nil},
+		"no time column later":      {"1,a,2025-04-15,甲,1.0\n", same(full("", "", "", "")), nil, nil, func(r *Reading) { r.Roles.EventAt = "" }},
+		"no product column later":   {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), nil, nil, func(r *Reading) { r.Roles.Product = "" }},
+		"no version column later":   {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "1.0", "", "")), nil, nil, func(r *Reading) { r.Roles.AppVersion = "" }},
+		"no use for a column later": {"1,a,2025-04-15,甲,1.0\n", same(full("甲", "", "", "")), nil, []string{"store:1"}, func(r *Reading) { r.Roles.AppVersion = "" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -597,12 +602,19 @@ func TestOutsideTarget(t *testing.T) {
 			l.confirm("may", l.load(q, upload("a.csv", top+c.rows)), named(c.change))
 			q = snapshot("2025-06-03", new(l.batch["may"]))
 			q.Targets = c.targets[1]
-			l.confirm("june", l.load(q, upload("a.csv", top)), named(c.change))
+			second := named(c.change)
+			if c.later != nil {
+				c.later(&second)
+			}
+			l.confirm("june", l.load(q, upload("a.csv", top)), second)
 			got := []string(nil)
 			l.read(func(r *Reader) error {
 				d, err := r.Diff(l.batch["june"])
 				for _, x := range d.Deleted {
 					got = append(got, x.Record)
+				}
+				for id := range l.asOf2(r, "2025-05-31T00:00:00Z", "may") {
+					equal(t, slices.Contains(d.NotSeen, id), !slices.Contains(c.gone, id))
 				}
 				return err
 			})
@@ -612,6 +624,18 @@ func TestOutsideTarget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What the source reports itself needs no column to be believed.
+func TestReportedWithoutTime(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.enter("may", "2025-05-03", "id,text,date\n1,a,2025-04-15\n2,b,2025-04-15\n")
+	q := snapshot("2025-06-03", new(l.batch["may"]))
+	q.Deletions = []Removal{{"1", nil, day("2025-06-01")}}
+	l.confirm("june", l.load(q, upload("a.csv", "id,text\n")), comments("id", "text"))
+	now := l.asOf("2025-12-31T00:00:00Z", "may", "june")
+	equal(t, []bool{now["1"].Deleted, now["2"].Deleted}, []bool{true, false})
 }
 
 // An import that can never be confirmed can be corrected, without another time
@@ -716,6 +740,24 @@ func TestCorrectionChain(t *testing.T) {
 		refused(t, err, "batch_and_correction:"+l.batch[late].ID)
 	}
 	equal(t, tree(t, l.dir), was)
+	// Nor when one of them is only the right table of a join.
+	for _, name := range []string{"a", "b", "c", "other"} {
+		l.meaning(name)
+	}
+	join := func(left, right, cardinality string) refs.Ref {
+		o, err := l.CreateJoin(study, me, JoinRequest{head(l.id(), "", 0), JoinSpec{Left: l.side(left, "id"), Right: l.side(right, "id"), Cardinality: cardinality}})
+		must(t, err)
+		return o.Ref
+	}
+	try := func(left string, joins ...refs.Ref) error {
+		_, err := l.CreateDataset(study, me, DatasetRequest{RequestID: l.id(), Selection: l.pick(when, Latest, "include", left), Joins: joins})
+		return err
+	}
+	for _, c := range [][3]string{{"a", "b", OneOne}, {"a", "c", OneMany}, {"c", "a", ManyOne}} {
+		refused(t, try(c[0], join(c[0], c[1], c[2])), "batch_and_correction:"+l.batch[c[1]].ID)
+	}
+	must(t, try("a", join("a", "other", OneOne)))
+	must(t, try("a", join("a", "a", OneOne))) // one account twice is still one
 	for i, name := range []string{"a", "b", "c"} {
 		n := 0
 		l.read(func(r *Reader) error { return r.Items(made[name], func(Item) error { n++; return nil }) })
