@@ -22,6 +22,21 @@ type After = () => Promise<unknown>
 
 const conclusions = { agree: '同意', disagree: '不同意', unsure: '无法判断' }
 
+// A database names its price, and only that can be accepted. The button is made
+// for the price that is on screen, so another one needs another click.
+function SearchCost({ job, price, after }: { job: Job; price: number; after: After }) {
+  const { busy, error, run } = useAction()
+  return <div data-testid={'job-cost-' + job.job_id}>
+    {job.price !== undefined && <p className="warning">数据库改过报价。之前的确认不算数，请按现在的价格再决定。</p>}
+    <p>{job.args?.library} · {price ? '每次请求的费用 · ' + price : '这次免费，不占用额度'}</p>
+    <button className="primary" disabled={busy} data-testid={'job-accept-' + job.job_id}
+      onClick={() => run(() => decide('budget/confirm', { job_id: job.job_id, amount: price }).finally(after))}>
+      {price ? '接受费用 ' + price : '确认免费检索'}</button>
+    <small>确认只接受价格，还没有送出检索。{!job.parent && '确认后请再发起一次同样的检索。'}</small>
+    <Problem>{error}</Problem>
+  </div>
+}
+
 export function JobCard({ job, channels, after }: { job: Job; channels: Channel[]; after: After }) {
   const [mark, text] = jobMark(job)
   const { busy, error, run } = useAction(after)
@@ -32,6 +47,7 @@ export function JobCard({ job, channels, after }: { job: Job; channels: Channel[
   const [asked, setPeer] = useState('')
   const peer = channels.find(c => c.id === asked)
   const at = 'jobs/' + job.job_id
+  const asks = job.kind === 'library_search' ? job.price ?? job.args?.price : undefined
   const held = job.waiting === 'paused'
   // A review that a risk stopped is not reviewed again. A reason that was
   // stored before the price was known is the one that counts.
@@ -55,7 +71,8 @@ export function JobCard({ job, channels, after }: { job: Job; channels: Channel[
         onClick={() => run(() => write(at + '/stop'))}>停止</button>
       {!job.pausable && <small>已送出的外部工作不支持暂停。停止只是请求，是否生效以回执为准。</small>}
     </div>}
-    {job.waiting === 'budget_confirm' && <div data-testid={'job-cost-' + job.job_id}>
+    {job.waiting === 'budget_confirm' && asks !== undefined && <SearchCost key={asks} job={job} price={asks} after={after} />}
+    {job.waiting === 'budget_confirm' && asks === undefined && <div data-testid={'job-cost-' + job.job_id}>
       <Amount id={'job-amount-' + job.job_id} label="这项工作没有已知价格。愿意接受的最高费用"
         value={amount} set={setAmount} />
       <button className="primary" disabled={busy || !cost} data-testid={'job-accept-' + job.job_id}

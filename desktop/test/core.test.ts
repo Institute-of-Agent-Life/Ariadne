@@ -239,7 +239,7 @@ test('主进程放行杠杆、提案状态和只读计算，禁止反向方法',
 const secret = '/home/someone/研究 资料/runs'
 const jobRecord = { schema: 'ariadne.job/v1', job_id: 'job-1', request_id: 'r', task_id: 'agent-1', parent: 'job-0', kind: 'yuki', executor: 'fp', exec: 'exited', outcome: 'succeeded',
   waiting: null, stop_requested: false, cost_state: 'unknown', cost: 0, accepted: 'event-1', pausable: false, background: false, risk: null, verdict: null,
-  runs: secret, args: { path: secret }, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
+  runs: secret, args: { path: secret, library: 'one', price: 3 }, price: 0, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
   receipt: { run: 'run-1', run_sha256: 'a', scripts: { [secret]: 'b' } }, resolution: { outcome: 'succeeded', reason: '电话核对', provider_id: '', usage: null, exit_evidence: secret } }
 const taskRecord = { task: { task_id: 'agent-1', study: 't01', branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
   agent: { task: {}, stopped: false, turns: [{ n: 1, job_id: 'job-1', text: '好', calls: [{ call_id: 'c', tool: 'preview', outcome: 'succeeded', run: 'run-1' }] }], inputs: [],
@@ -282,6 +282,7 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
     evidence: [{ evidence: ['prop-1'] }] }, delegation: { confirmed: true }, state: { state: 'completed' },
     jobs: [{ job_id: 'job-1', parent: 'job-0', accepted: 'event-1', receipt: { run: 'run-1' }, resolution: { reason: '电话核对' } }] })
   expect(got['GET /v1/tasks/agent-1']).toEqual(task)
+  expect(got['GET /v1/jobs'].jobs[0]).toMatchObject({ args: { library: 'one', price: 3 }, price: 0 })
   expect(got['POST /v1/tasks/agent-1/takeover']).toMatchObject({ takeover: { branch: 'base' }, cost: 3, drafts: [] })
   expect(got['GET /v1/channels'].channels[0].access.found.detail).toBe('有')
   // An answer without the usual fields and a refusal arrive as they are.

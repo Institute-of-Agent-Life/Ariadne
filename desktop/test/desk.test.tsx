@@ -2,7 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Channel, Draft, Grant, Item, Place, Policy, Task } from '../src/desk'
+import type { Channel, Draft, Grant, Item, Job, Place, Policy, Task } from '../src/desk'
 import { App } from '../src/renderer/App'
 import { CloseDialog } from '../src/renderer/desk/CloseDialog'
 import { Desk } from '../src/renderer/desk/Desk'
@@ -1436,6 +1436,37 @@ test('每一处金额、次数和回合都只收能精确表示的正整数', as
   expect(el('budget-publish').disabled).toBe(false)
   await type('price-local/model_call', '1.5')
   expect(el('budget-publish').disabled).toBe(true)
+})
+
+test('检索只能按数据库现在的报价确认，免费的也要确认', async () => {
+  const search = (over: Partial<Job>) => ({ jobs: [job({ job_id: 'job-s', task_id: 'search-1', kind: 'library_search', exec: 'registered', waiting: 'budget_confirm',
+    args: { library: 'one', price: 3 }, ...over })] })
+  replies.set('/v1/jobs', search({}))
+  replies.set('CONFIRM /v1/budget/confirm', fail('conflict', '工作绑定冲突'))
+  await desk()
+  expect(el('job-cost-job-s').textContent).toContain('每次请求的费用 · 3')
+  expect(find('job-amount-job-s')).toBeNull() // nobody can type another amount
+  expect(el('job-cost-job-s').textContent).not.toContain('改过报价')
+  // The price fell in the meantime. What was on screen is refused, and the new one has to be accepted.
+  replies.set('/v1/jobs', search({ price: 0 }))
+  await click('job-accept-job-s')
+  expect(sent('CONFIRM /v1/budget/confirm').map(b => b.body)).toEqual([{ job_id: 'job-s', amount: 3 }])
+  expect(el('job-cost-job-s').textContent).toContain('改过报价')
+  expect(el('job-cost-job-s').textContent).toContain('这次免费')
+  expect(el('job-accept-job-s').textContent).toBe('确认免费检索')
+  replies.set('CONFIRM /v1/budget/confirm', { job_id: 'job-s' })
+  replies.set('/v1/jobs', search({ price: 0, waiting: null }))
+  await click('job-accept-job-s')
+  expect(sent('CONFIRM /v1/budget/confirm').at(-1)!.body).toEqual({ job_id: 'job-s', amount: 0 })
+  expect(find('job-cost-job-s')).toBeNull()
+})
+
+test('核心记不下看过的结果时，说读不到，不说还在读', async () => {
+  replies.set('/v1/tasks', fail('unrecorded', '活动日志写不进，所以不显示估计值'))
+  await desk()
+  expect(el('desk-stale').textContent).toBe('读不到任务和工作 · 活动日志写不进，所以不显示估计值')
+  expect(document.body.textContent).toContain('任务还没有读到')
+  expect(document.body.textContent).not.toContain('正在读取…')
 })
 
 test('重开后又收到无法核实时，只有核心记下已确认才说已确认', async () => {

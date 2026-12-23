@@ -9,6 +9,8 @@ export interface Job {
   cost_state: string; cost: number; note?: string; accepted?: string
   proposal?: string; content_sha256?: string; code_change?: string; context_id?: string
   receipt?: { run?: string; run_sha256?: string; reason?: string; ended_at?: string }
+  // A search costs what the database asks. price is there once that changed since.
+  args?: { library?: string; price?: number }; price?: number
   // What the researcher found out about work that the core lost track of.
   resolution?: { outcome: string; reason: string; provider_id?: string; usage?: number | null; not_found?: boolean; accept_risk?: boolean }
   pausable: boolean; background: boolean

@@ -10,7 +10,8 @@ const names = <T extends string>(...list: T[]) => Object.fromEntries(list.map(n 
 
 const job: Record<keyof Job, Shape> = {
   ...names('job_id', 'request_id', 'task_id', 'parent', 'kind', 'tool', 'executor', 'exec', 'outcome', 'waiting', 'stop_requested', 'cost_state', 'cost',
-    'note', 'accepted', 'proposal', 'content_sha256', 'code_change', 'context_id', 'pausable', 'background', 'risk', 'verdict'),
+    'note', 'accepted', 'proposal', 'content_sha256', 'code_change', 'context_id', 'pausable', 'background', 'risk', 'verdict', 'price'),
+  args: names('library', 'price'),
   receipt: names('run', 'run_sha256', 'reason', 'ended_at'),
   resolution: names('outcome', 'reason', 'provider_id', 'usage', 'not_found', 'accept_risk')
 }

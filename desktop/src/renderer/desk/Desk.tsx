@@ -96,11 +96,11 @@ export function Desk({ place, hidden, lead, onMade }: {
           if (k !== 'drafts') void run(readChannels) // a finished sample changes what a channel may do
         }}>{views[k]}</button>)}</nav>
       {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
-        读不到最新状态，下面可能已经过时 · {desk.error}</p>}
+        {desk.ready ? '读不到最新状态，下面可能已经过时' : '读不到任务和工作'} · {desk.error}</p>}
       <Problem>{error}</Problem>
       <Unanswered after={desk.refresh} enter={enter} />
       {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} after={desk.refresh} lead={lead} enter={enter} />
-        : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
+        : <p className="empty">{desk.ready ? '还没有交给助手的任务' : desk.error ? '任务还没有读到' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>
         <Channels place={place} list={channels} after={readChannels} />
