@@ -114,7 +114,9 @@ func TestAnalysis(t *testing.T) {
 		func(a *Analysis) { a.Measures = []refs.Ref{design} },
 		func(a *Analysis) { a.Exclusions = []refs.Ref{design} },
 		func(a *Analysis) { a.Measures = []refs.Ref{{Study: study, Kind: "no_such_kind", ID: "x", Version: 1}} },
-		func(a *Analysis) { a.Exclusions = []refs.Ref{{Study: study, Kind: "no_such_kind", ID: "x", Version: 1}} },
+		func(a *Analysis) {
+			a.Exclusions = []refs.Ref{{Study: study, Kind: "no_such_kind", ID: "x", Version: 1}}
+		},
 	} {
 		a := analysis(t)
 		change(&a)
