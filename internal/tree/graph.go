@@ -252,7 +252,7 @@ func (v *View) unverified(n *node) string {
 }
 
 func (v *View) Graph() Graph {
-	g := Graph{Basis: v.Basis, Nodes: []Node{}, Edges: v.edges, Groups: slices.Clone(v.groups), Conflicts: append([]Clash{}, v.clashes...)}
+	g := Graph{Basis: v.basis(v.sight()), Nodes: []Node{}, Edges: v.edges, Groups: slices.Clone(v.groups), Conflicts: append([]Clash{}, v.clashes...)}
 	for _, k := range v.order {
 		n := v.nodes[k]
 		g.Nodes = append(g.Nodes, Node{Study: v.Study, Fact: n.Fact, State: n.state, Verdict: n.verdict, Unverified: v.unverified(n),

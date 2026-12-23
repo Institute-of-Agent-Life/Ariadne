@@ -251,12 +251,14 @@ type Basis struct {
 	Problems []Problem     `json:"problems"`
 }
 
-// View is one reading of a study. All its answers agree with each other.
+// View is one reading of a study. All its answers agree with each other, but for
+// the originals, which each answer shows only as far as they may be seen by then.
+// Several answers can be asked for at the same time.
 type View struct {
 	Basis
+	hidden  []Problem // of originals
 	now     time.Time
 	access  Access
-	allowed map[refs.Ref]bool // what was asked of access
 	state   state
 	nodes   map[Key]*node
 	order   []Key
@@ -303,7 +305,7 @@ func (t *Tree) Open(study refs.Study) (*View, error) {
 }
 
 func (t *Tree) view(study refs.Study, s state) *View {
-	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, allowed: map[refs.Ref]bool{}, state: s, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
+	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, state: s, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
 	have := map[string]*Part{}
 	for _, s := range t.Sources {
 		for _, p := range s.Read(study) {
@@ -382,9 +384,11 @@ func (v *View) add(p *Part) {
 	}
 	v.texts = append(v.texts, p.Texts...)
 	for _, x := range p.Problems {
-		if x.Of == nil || v.maySee(x.Of) {
-			v.Problems = append(v.Problems, x)
+		if x.Of != nil {
+			v.hidden = append(v.hidden, x)
+			continue
 		}
+		v.Problems = append(v.Problems, x)
 	}
 }
 

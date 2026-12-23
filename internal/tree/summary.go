@@ -95,7 +95,7 @@ func (v *View) Summary(k Key) (Summary, error) {
 	if n == nil {
 		return Summary{}, ErrNotFound
 	}
-	out := Summary{Basis: v.Basis, Node: k, Testing: told(cmp.Or(n.Testing, n.Question)), Evidence: Evidence{cmp.Or(n.Standing, NoEvidence), n.Evidence}, Next: v.next(n)}
+	out := Summary{Basis: v.basis(v.sight()), Node: k, Testing: told(cmp.Or(n.Testing, n.Question)), Evidence: Evidence{cmp.Or(n.Standing, NoEvidence), n.Evidence}, Next: v.next(n)}
 	if n.Problem != "" {
 		out.Evidence.State = Unreadable
 	}

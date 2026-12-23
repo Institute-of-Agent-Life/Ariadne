@@ -59,8 +59,8 @@ func TestS01_R01_09_Pending(t *testing.T) {
 		t.Fatal("one question is not one item:", len(v.items))
 	}
 	run, grant := item(t, v, RunAuthorization), item(t, v, ToolGrant)
-	same(t, "the proposal and its step ask the same", run.AlsoFrom, []Origin{{Proposals, "proposals/p1", false}})
-	same(t, "a read notice settles nothing", grant.AlsoFrom, []Origin{{Night, "n1", true}})
+	same(t, "the proposal and its step ask the same", run.AlsoFrom, []Voice{{Origin: Origin{Proposals, "proposals/p1", false}}})
+	same(t, "a read notice settles nothing", grant.AlsoFrom, []Voice{{Origin: Origin{Night, "n1", true}}})
 	raw, e := json.Marshal(run)
 	must(t, e)
 	for _, field := range []string{"question", "original", "options", "reason", "delay", "decide_by", "evidence"} {
@@ -451,7 +451,7 @@ func TestS01_R01_19_Global(t *testing.T) {
 	}
 	st, e := x.load(study)
 	must(t, e)
-	same(t, "progress", st.seen[""].Logs, s.want.Progress)
+	same(t, "progress", st.seen.Logs, s.want.Progress)
 
 	moments := []Moment{}
 	for id, done := range s.Away.Completions {

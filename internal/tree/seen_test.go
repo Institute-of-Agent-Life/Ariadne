@@ -1,0 +1,199 @@
+package tree
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// Something about two branches is shown in the first one. Who looks at the other
+// one has not seen it.
+func TestSeenWhereShown(t *testing.T) {
+	t.Parallel()
+	g := given{Decisions: {}}
+	g.part(Runs).Facts = []Fact{{Key: b1}, {Key: b2}}
+	both := []Key{b1, b2}
+	g[Decisions].Moments = []Moment{{Nodes: both, Event: Decision, Object: Key{Decision, "d1"}}}
+	g.part(Jobs).Moments = []Moment{{Nodes: both, Event: Receipt, Log: "l", Seq: 4}, {Nodes: []Key{b2}, Event: Receipt, Log: "l", Seq: 9}}
+	g.part(Night).Notices = []Notice{{Origin: Origin{ID: "n1"}, Nodes: both, Important: true}}
+	x := open(t, g)
+	news := func() (string, string) {
+		t.Helper()
+		all, e := x.Global(study)
+		must(t, e)
+		out := ""
+		for _, l := range all.Lanes {
+			out += fmt.Sprintf("%s %d %d;", l.Node.ID, len(l.News), len(l.Important))
+		}
+		return out, *all.SnapshotID
+	}
+	now, first := news()
+	same(t, "news", now, "b1 2 1;b2 1 0;")
+	act(t, x, Action{Kind: Viewed, Snapshot: first, Scope: []Key{b2}})
+	now, _ = news()
+	same(t, "the other branch was looked at", now, "b1 2 1;b2 0 0;")
+	// This comes after the snapshot, and has a lower number than one that was seen.
+	g[Jobs].Moments = append(g[Jobs].Moments, Moment{Nodes: []Key{b2}, Event: Receipt, Log: "l", Seq: 8}, Moment{Nodes: both, Event: Receipt, Log: "l", Seq: 10})
+	g[Night].Notices = append(g[Night].Notices, Notice{Origin: Origin{ID: "n2"}, Nodes: both, Important: true})
+	act(t, x, Action{Kind: Viewed, Snapshot: first, Scope: []Key{b1}})
+	now, _ = news()
+	same(t, "the old snapshot covers what it showed", now, "b1 1 1;b2 1 0;")
+
+	// A notice that nobody was shown is not seen.
+	g[Night].Notices = append(g[Night].Notices, Notice{Origin: Origin{ID: "n3"}, Nodes: []Key{b2}})
+	_, last := news()
+	act(t, x, Action{Kind: Viewed, Snapshot: last})
+	g[Night].Notices[2].Important = true
+	now, _ = news()
+	same(t, "it became important", now, "b1 0 0;b2 0 1;")
+}
+
+// A line that lacks what its kind needs is damage. The lines before it count, and
+// nothing is written behind it.
+func TestIncompleteLines(t *testing.T) {
+	t.Parallel()
+	for name, line := range map[string]string{
+		"viewed without what was seen": `{"seq":2,"request_id":"x","kind":"viewed","snapshot_id":"view-1","by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+		"later without a time":         `{"seq":2,"request_id":"x","kind":"later","target":"item-1","source_version":"v","by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+		"keep without a version":       `{"seq":2,"request_id":"x","kind":"keep_all","target":"item-1","by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+		"unarchive without a target":   `{"seq":2,"request_id":"x","kind":"unarchive","by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+		"another kind":                 `{"seq":2,"request_id":"x","kind":"adopt","target":"proposal/p1","by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+		"by nobody":                    `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","at":"2025-05-02T00:00:00Z"}`,
+		"by an assistant":              `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","by":{"job":"j","seat":"s"},"at":"2025-05-02T00:00:00Z"}`,
+		"at no time":                   `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","by":"researcher"}`,
+		"a view in another line":       `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","seen":{"logs":{},"objects":{}},"by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if x := recover(); x != nil {
+					t.Error(x)
+				}
+			}()
+			x := open(t, waiting())
+			file := filepath.Join(x.Root.Name(), stateFile(study))
+			act(t, x, Action{Kind: Archive, Target: p1.String()})
+			raw, e := os.ReadFile(file)
+			must(t, e)
+			must(t, os.WriteFile(file, append(raw, line+"\n"...), 0600))
+			v := view(t, x)
+			if v.nodes[p1].state != Archived || len(v.Problems) != 1 || v.Problems[0].Source != stateDir {
+				t.Errorf("%s %+v", v.nodes[p1].state, v.Problems)
+			}
+			before := hashes(t, x.Root.Name())
+			if _, e = x.Act(study, refs.Researcher(), Action{RequestID: "z", Kind: Unarchive, Target: p1.String()}); !errors.Is(e, ErrDamaged) {
+				t.Error("wrote after damage", e)
+			}
+			unchanged(t, x.Root.Name(), before)
+		})
+	}
+}
+
+// A snapshot that was changed on disk is made again, and not handed out.
+func TestDamagedSnapshot(t *testing.T) {
+	t.Parallel()
+	x := open(t, waiting())
+	g, e := x.Global(study)
+	must(t, e)
+	name := filepath.Join(x.Root.Name(), snapshotFile(*g.SnapshotID))
+	whole, e := os.ReadFile(name)
+	must(t, e)
+	for _, bad := range []string{"", "x" + string(whole), strings.Replace(string(whole), `"logs":{`, `"logs":{"x":9`, 1)} {
+		must(t, os.WriteFile(name, []byte(bad), 0600))
+		if g, e = x.Global(study); e != nil {
+			t.Error(e)
+			continue
+		}
+		if _, e = x.Act(study, refs.Researcher(), Action{RequestID: fmt.Sprint("r", requests.Add(1)), Kind: Viewed, Snapshot: *g.SnapshotID}); e != nil {
+			t.Error("cannot be confirmed:", e)
+		}
+	}
+}
+
+// guard can change its mind, and is asked from several places at once.
+type guard struct {
+	sync.Mutex
+	refuse map[string]bool
+}
+
+func (g *guard) Check(_ refs.Study, _ string, of refs.Ref) error {
+	g.Lock()
+	defer g.Unlock()
+	if g.refuse[of.ID] {
+		return errors.New("已撤权")
+	}
+	return nil
+}
+
+// The right to see an original ends at once, also for a view that is open.
+func TestSightEnds(t *testing.T) {
+	t.Parallel()
+	g := shelf()
+	k, gone := r1, on("passage", "open", 1)
+	g[Runs].Problems = []Problem{{Source: Runs, Record: "passage/open", Reason: "损坏", Node: &k, Of: &gone}}
+	x := open(t, g)
+	who := &guard{refuse: map[string]bool{}}
+	x.Access = who
+	v := view(t, x)
+	answers := func(v *View) []string {
+		t.Helper()
+		f, e := v.Search(Query{Sentence: "公开"})
+		must(t, e)
+		sum, e := v.Summary(r1)
+		must(t, e)
+		out := []string{}
+		for _, a := range []any{f, v.Graph(), v.Pending(), sum, v.global()} {
+			raw, e := json.Marshal(a)
+			must(t, e)
+			out = append(out, string(raw))
+		}
+		return out
+	}
+	for i, a := range answers(v) {
+		if !strings.Contains(a, "passage/open") {
+			t.Errorf("answer %d hides damage: %s", i, a)
+		}
+	}
+	who.Lock()
+	who.refuse["open"] = true
+	who.Unlock()
+	got := answers(v)
+	never := shelf()
+	control := open(t, never)
+	control.Access = who
+	want := answers(view(t, control))
+	for i := range got {
+		if strings.Contains(got[i], "passage/open") || strings.Contains(got[i], "公开的原句") || got[i] != want[i] {
+			t.Errorf("answer %d\n got %s\nwant %s", i, got[i], want[i])
+		}
+	}
+	if n := v.nodes[r1]; n.Problem != "" {
+		t.Error("the node still tells of it", n.Problem)
+	}
+}
+
+func TestSearchTogether(t *testing.T) {
+	t.Parallel()
+	x := open(t, shelf())
+	x.Access = &guard{}
+	v := view(t, x)
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			if f, e := v.Search(Query{Sentence: "原句"}); e != nil || len(f.Hits) == 0 {
+				t.Error(f, e)
+			}
+			v.Graph()
+			v.Pending()
+			v.global()
+		})
+	}
+	all.Wait()
+}

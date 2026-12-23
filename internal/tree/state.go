@@ -2,6 +2,7 @@ package tree
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -39,17 +40,22 @@ type Action struct {
 	Scope         []Key      `json:"scope,omitempty"`
 }
 
-// Seen is how far the researcher has looked: the last number in each log, and
-// the objects without a number.
+// Seen is how far the researcher has looked: the last number in each log, single
+// events behind it, and the objects without a number.
 type Seen struct {
 	Logs    map[string]int64    `json:"logs"`
+	Events  map[string][]int64  `json:"events"`
 	Objects map[string][]string `json:"objects"`
+}
+
+func newSeen() Seen {
+	return Seen{map[string]int64{}, map[string][]int64{}, map[string][]string{}}
 }
 
 type Record struct {
 	Seq int `json:"seq"`
 	Action
-	// Seen has only the objects that no earlier line of the same scope has.
+	// Seen has only what no earlier line has.
 	Seen *Seen      `json:"seen,omitempty"`
 	By   refs.Actor `json:"by"`
 	At   time.Time  `json:"at"`
@@ -59,7 +65,7 @@ type Record struct {
 type state struct {
 	archived map[string]bool
 	holds    map[string]Action // by pending item
-	seen     map[string]Seen   // by lane, with everything under no name
+	seen     Seen
 }
 
 const stateDir = "tree-state"
@@ -87,12 +93,18 @@ func lines(r *os.Root, name string) ([]Record, int64, error) {
 			break
 		}
 		var x Record
-		if fs.Decode(line, &x) != nil || x.Seq != len(out)+1 {
+		if fs.Decode(line, &x) != nil || x.Seq != len(out)+1 || !x.whole() {
 			return out, end, ErrDamaged
 		}
 		out, end = append(out, x), end+int64(len(line))
 	}
 	return out, end, nil
+}
+
+// whole checks that a line has what its kind needs. One that lacks something was
+// not written by Act.
+func (x Record) whole() bool {
+	return x.Action.valid() && x.By.IsResearcher() && !x.At.IsZero() && (x.Kind == Viewed) == (x.Seen != nil) && (len(x.Scope) == 0 || len(x.Seen.Logs) == 0)
 }
 
 func (t *Tree) load(s refs.Study) (state, error) {
@@ -101,7 +113,7 @@ func (t *Tree) load(s refs.Study) (state, error) {
 }
 
 func fold(all []Record) state {
-	s := state{map[string]bool{}, map[string]Action{}, map[string]Seen{}}
+	s := state{map[string]bool{}, map[string]Action{}, newSeen()}
 	for _, x := range all {
 		switch x.Kind {
 		case Archive, Unarchive:
@@ -109,31 +121,21 @@ func fold(all []Record) state {
 		case Later, KeepAll:
 			s.holds[x.Target] = x.Action
 		case Viewed:
-			for _, lane := range x.lanes() {
-				s.seen[lane] = s.seen[lane].with(*x.Seen)
-			}
+			s.seen = s.seen.with(*x.Seen)
 		}
 	}
 	return s
 }
 
-func (a Action) lanes() []string {
-	if len(a.Scope) == 0 {
-		return []string{""}
-	}
-	out := []string{}
-	for _, k := range a.Scope {
-		out = append(out, k.String())
-	}
-	return out
-}
-
-// with takes the further of both in each log, and all objects of both.
+// with takes the further of both in each log, and all events and objects of both.
 func (s Seen) with(o Seen) Seen {
-	out := Seen{map[string]int64{}, map[string][]string{}}
+	out := newSeen()
 	for _, x := range []Seen{s, o} {
 		for log, seq := range x.Logs {
 			out.Logs[log] = max(out.Logs[log], seq)
+		}
+		for log, list := range x.Events {
+			out.Events[log] = union(out.Events[log], list)
 		}
 		for kind, ids := range x.Objects {
 			out.Objects[kind] = union(out.Objects[kind], ids)
@@ -142,7 +144,7 @@ func (s Seen) with(o Seen) Seen {
 	return out
 }
 
-func union(a, b []string) []string {
+func union[T cmp.Ordered](a, b []T) []T {
 	out := slices.Concat(a, b)
 	slices.Sort(out)
 	return slices.Compact(out)

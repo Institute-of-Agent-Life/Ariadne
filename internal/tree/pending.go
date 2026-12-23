@@ -15,6 +15,7 @@ const (
 	ToolGrant        = "tool_grant"
 	ResearcherInput  = "researcher_input"
 	BudgetConfirm    = "budget_confirm"
+	RiskApproval     = "risk_approval"
 	RoundReveal      = "round_reveal"
 	Dispute          = "dispute"
 	PlanConflict     = "conflict"
@@ -60,6 +61,18 @@ type Origin struct {
 	Read   bool   `json:"read"`
 }
 
+// Voice is one source of a question, with what it says itself. Asked is null if
+// it only points to the question.
+type Voice struct {
+	Origin
+	Asked *Asked `json:"asked"`
+
+	node []Key
+	at   string
+	// rank puts the record of the duty itself before what only refers to it.
+	rank int
+}
+
 // Duty is something that only the researcher can do. A source goes on reporting
 // a settled one, so that a late notice of it is not taken for a new question.
 type Duty struct {
@@ -87,11 +100,13 @@ type Item struct {
 	Identity
 	// Version changes with anything that the researcher bases an answer on.
 	Version string `json:"source_version"`
+	// Asked is what all sources say together. Where they say different things, it
+	// has the words of the first one, and AlsoFrom those of the others.
 	Asked
-	Nodes    []Key    `json:"nodes"`
-	At       string   `json:"at"`
-	From     Origin   `json:"from"`
-	AlsoFrom []Origin `json:"also_from"`
+	Nodes    []Key   `json:"nodes"`
+	At       string  `json:"at"`
+	From     Origin  `json:"from"`
+	AlsoFrom []Voice `json:"also_from"`
 	// OriginUnknown marks a notice that points to nothing on record.
 	OriginUnknown bool       `json:"origin_unknown"`
 	RefersTo      *Identity  `json:"refers_to"`
@@ -106,56 +121,76 @@ type Pending struct {
 }
 
 // Pending lists each open question once, also those that the researcher put off.
-func (v *View) Pending() Pending { return Pending{v.Basis, append([]Item{}, v.items...)} }
+func (v *View) Pending() Pending {
+	return Pending{v.basis(v.sight()), append([]Item{}, v.items...)}
+}
+
+// question collects all that is said about one identity.
+type question struct {
+	Item
+	voices []Voice
+}
+
+const (
+	owing  = iota // a step that waits, or the record of the duty
+	behind        // the proposal of a step that waits
+	notice
+)
 
 func (v *View) pending() []Item {
-	items := map[string]*Item{}
-	settled := map[string]bool{}
-	add := func(x Item) {
-		x.ID = x.Identity.id()
-		if old := items[x.ID]; old == nil {
-			x.AlsoFrom = []Origin{}
-			items[x.ID] = &x
-		} else {
-			old.join(x.From, x.Nodes)
+	all := map[Identity]*question{}
+	settled := map[Identity]bool{}
+	add := func(x Item, asked Asked, from Origin, nodes []Key, at string, rank int) {
+		q := all[x.Identity]
+		if q == nil {
+			q = &question{Item: x}
+			all[x.Identity] = q
+		}
+		q.voices = append(q.voices, Voice{Origin: from, Asked: &asked, node: nodes, at: at, rank: rank})
+	}
+	for _, d := range v.duties {
+		if d.Settled || v.settles(d.Identity, d.Nodes, d.From.Source) {
+			settled[d.Identity] = true
 		}
 	}
 	for _, d := range v.duties {
-		if d.Settled || v.settles(d.Identity, d.Nodes) {
-			settled[d.id()] = true
-			continue
+		if !settled[d.Identity] {
+			add(Item{Identity: d.Identity}, d.Asked, d.From, d.Nodes, d.At, owing)
 		}
-		add(Item{Identity: d.Identity, Asked: d.Asked, Nodes: d.Nodes, At: d.At, From: d.From})
+	}
+	steps := firstSteps(all)
+	for i, step := range steps {
+		if q := all[i]; q != nil {
+			for _, x := range q.voices {
+				x.rank = behind
+				step.voices = append(step.voices, x)
+			}
+			delete(all, i)
+		}
 	}
 	for _, n := range v.notices {
 		if !n.Decision {
 			continue
 		}
 		to := n.RefersTo
+		if to != nil && steps[*to] != nil {
+			to = &steps[*to].Identity
+		}
 		switch {
-		case to != nil && (settled[to.id()] || v.settles(*to, n.Nodes)):
-		case to != nil && (items[to.id()] != nil || to.Obligation == Deadline || to.Obligation == PlanConflict):
+		case to != nil && (settled[*to] || v.settles(*to, n.Nodes, n.Source)):
+		case to != nil && (all[*to] != nil || to.Obligation == Deadline || to.Obligation == PlanConflict):
 			// Only the notice of these two knows about them.
-			add(Item{Identity: *to, Asked: n.Asked, Nodes: n.Nodes, At: n.At, From: n.Origin})
+			add(Item{Identity: *to}, n.Asked, n.Origin, n.Nodes, n.At, notice)
 		default:
 			self := Identity{Object: refs.Ref{Study: v.Study, Kind: "notice", ID: n.Source + "/" + n.ID}}
-			add(Item{Identity: self, Asked: n.Asked, Nodes: n.Nodes, At: n.At, From: n.Origin, OriginUnknown: true, RefersTo: to})
+			add(Item{Identity: self, OriginUnknown: true, RefersTo: to}, n.Asked, n.Origin, n.Nodes, n.At, notice)
 		}
 	}
 	out := []Item{}
-	steps := firstSteps(items)
-	for _, x := range items {
-		if step := steps[x.Identity]; step != nil {
-			step.join(x.From, x.Nodes)
-		}
-	}
-	for _, x := range items {
-		if steps[x.Identity] == nil {
-			out = append(out, *x)
-		}
-	}
-	for i := range out {
-		v.finish(&out[i])
+	for _, q := range all {
+		q.join()
+		v.finish(&q.Item)
+		out = append(out, q.Item)
 	}
 	slices.SortFunc(out, func(a, b Item) int {
 		return cmp.Or(cmp.Compare(a.Obligation, b.Obligation), cmp.Compare(a.Object.ID, b.Object.ID), cmp.Compare(a.OriginStep, b.OriginStep),
@@ -164,22 +199,84 @@ func (v *View) pending() []Item {
 	return out
 }
 
-func (x *Item) join(from Origin, nodes []Key) {
-	if from != x.From && !slices.Contains(x.AlsoFrom, from) {
-		x.AlsoFrom = append(x.AlsoFrom, from)
+// join puts together what the sources say, in an order that does not depend on
+// which of them was read first. The version covers all of their words, but not how
+// many of them say the same.
+func (q *question) join() {
+	slices.SortFunc(q.voices, func(a, b Voice) int {
+		x, _ := refs.Digest(a.Asked)
+		y, _ := refs.Digest(b.Asked)
+		return cmp.Or(cmp.Compare(a.rank, b.rank), strings.Compare(a.Source, b.Source), strings.Compare(a.ID, b.ID), strings.Compare(x, y))
+	})
+	q.ID, q.From, q.At, q.AlsoFrom = q.Identity.id(), q.voices[0].Origin, q.voices[0].at, []Voice{}
+	said, told := map[string][]string{}, map[Origin][]string{}
+	for i, x := range q.voices {
+		for _, k := range x.node {
+			if !slices.Contains(q.Nodes, k) {
+				q.Nodes = append(q.Nodes, k)
+			}
+		}
+		x.Asked.into(&q.Asked, said)
+		words, _ := refs.Digest(x.Asked)
+		if x.Asked.empty() {
+			x.Asked = nil
+		}
+		old := told[x.Origin]
+		told[x.Origin] = append(old, words)
+		if i > 0 && !slices.Contains(old, words) && (x.Asked != nil || old == nil) {
+			q.AlsoFrom = append(q.AlsoFrom, x)
+		}
 	}
-	for _, k := range nodes {
-		if !slices.Contains(x.Nodes, k) {
-			x.Nodes = append(slices.Clone(x.Nodes), k)
+	slices.SortStableFunc(q.AlsoFrom, func(a, b Voice) int {
+		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.ID, b.ID))
+	})
+	slices.SortFunc(q.Nodes, compare)
+	for _, words := range said {
+		slices.Sort(words)
+	}
+	q.Version, _ = refs.Digest([]any{q.Identity, said})
+}
+
+func (a *Asked) empty() bool {
+	return a.Question == nil && a.Original == nil && a.Options == nil && a.Reason == nil && a.Delay == nil && a.DecideBy == nil && len(a.Evidence) == 0
+}
+
+// into fills in what no earlier source has said, and notes each different thing
+// that is said about a field.
+func (a *Asked) into(all *Asked, said map[string][]string) {
+	note := func(field string, x any) {
+		if d, _ := refs.Digest(x); !slices.Contains(said[field], d) {
+			said[field] = append(said[field], d)
+		}
+	}
+	for _, x := range []struct {
+		field    string
+		from, to **string
+	}{{"question", &a.Question, &all.Question}, {"original", &a.Original, &all.Original}, {"reason", &a.Reason, &all.Reason}, {"delay", &a.Delay, &all.Delay}, {"decide_by", &a.DecideBy, &all.DecideBy}} {
+		if *x.from == nil {
+			continue
+		}
+		if note(x.field, **x.from); *x.to == nil {
+			*x.to = *x.from
+		}
+	}
+	if a.Options != nil {
+		if note("options", a.Options); all.Options == nil {
+			all.Options = a.Options
+		}
+	}
+	for _, r := range a.Evidence {
+		if note("evidence", r); !slices.Contains(all.Evidence, r) {
+			all.Evidence = append(slices.Clip(all.Evidence), r)
 		}
 	}
 }
 
 // firstSteps finds for a proposal that waits for its authorization the first step
 // that asked for the very same one. The proposal itself names no step.
-func firstSteps(items map[string]*Item) map[Identity]*Item {
-	out := map[Identity]*Item{}
-	for _, x := range items {
+func firstSteps(all map[Identity]*question) map[Identity]*question {
+	out := map[Identity]*question{}
+	for _, x := range all {
 		if x.Obligation != RunAuthorization || x.OriginStep == "" {
 			continue
 		}
@@ -193,18 +290,20 @@ func firstSteps(items map[string]*Item) map[Identity]*Item {
 }
 
 // settles says whether the records ended a duty since: the researcher decided
-// about the proposal, a decision rests on the object, or it has a new version.
-func (v *View) settles(d Identity, nodes []Key) bool {
+// about the proposal, or the object has a new version. What the night left for the
+// researcher also ends when a decision rests on it. Other work can be evidence of
+// any decision, and goes on waiting.
+func (v *View) settles(d Identity, nodes []Key, source string) bool {
 	switch d.Obligation {
 	case RunAuthorization, ToolGrant:
 		if slices.ContainsFunc(nodes, func(k Key) bool {
-			x := v.nodes[k].verdict
-			return k.ID == d.Object.ID && k.Kind == Proposal && x != nil && x.State != Adopted
+			n := v.nodes[k]
+			return k.ID == d.Object.ID && k.Kind == Proposal && n.verdict != nil && n.verdict.State != Adopted && v.unverified(n) == ""
 		}) {
 			return true
 		}
 	case ResearcherInput:
-		if v.cited[d.Object] {
+		if source == Night && d.Object.Kind != "job" && v.cited[d.Object] {
 			return true
 		}
 	}
@@ -217,11 +316,6 @@ func object(r refs.Ref) refs.Ref { return refs.Ref{Study: r.Study, Kind: r.Kind,
 // finish says whether the researcher is to be reminded now. An item that was kept
 // or put off comes back with a new version of what it asks.
 func (v *View) finish(x *Item) {
-	slices.SortFunc(x.Nodes, compare)
-	slices.SortFunc(x.AlsoFrom, func(a, b Origin) int {
-		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.ID, b.ID))
-	})
-	x.Version, _ = refs.Digest([]any{x.Identity, x.Asked})
 	x.Remind = true
 	hold, ok := v.state.holds[x.ID]
 	if !ok || hold.SourceVersion != x.Version {

@@ -69,7 +69,8 @@ const (
 )
 
 func (v *View) Search(q Query) (Found, error) {
-	out := Found{Basis: v.Basis, Hits: []Hit{}, Originals: originalsAllowed}
+	may := v.sight()
+	out := Found{Basis: v.basis(may), Hits: []Hit{}, Originals: originalsAllowed}
 	if v.access == nil {
 		out.Originals = originalsUnwired
 	}
@@ -81,7 +82,7 @@ func (v *View) Search(q Query) (Found, error) {
 	if e != nil {
 		return out, e
 	}
-	texts := v.searchable()
+	texts := v.searchable(may)
 	for _, k := range v.order {
 		n := v.nodes[k]
 		if in != nil && !in[k] || !q.dated(n) {
@@ -146,7 +147,7 @@ func (v *View) below(scope []Key) (map[Key]bool, error) {
 
 // searchable collects the texts of every node. What the researcher may not see
 // drops out here, before anything is compared, so no answer depends on it.
-func (v *View) searchable() map[Key][]Text {
+func (v *View) searchable(may func(*refs.Ref) bool) map[Key][]Text {
 	out := map[Key][]Text{}
 	add := func(k Key, field string, values ...string) {
 		for _, x := range values {
@@ -170,7 +171,7 @@ func (v *View) searchable() map[Key][]Text {
 		}
 	}
 	for _, x := range v.texts {
-		if (x.Field == InSentence || x.Of != nil) && !v.maySee(x.Of) {
+		if (x.Field == InSentence || x.Of != nil) && !may(x.Of) {
 			continue
 		}
 		out[x.Node] = append(out[x.Node], x)
@@ -178,16 +179,32 @@ func (v *View) searchable() map[Key][]Text {
 	return out
 }
 
-func (v *View) maySee(of *refs.Ref) bool {
-	if v.access == nil || of == nil {
-		return false
+// sight says for one answer what the researcher may see. The right to see an
+// original can end at any time, so the next answer asks again.
+func (v *View) sight() func(*refs.Ref) bool {
+	allowed := map[refs.Ref]bool{}
+	return func(of *refs.Ref) bool {
+		if v.access == nil || of == nil {
+			return false
+		}
+		ok, asked := allowed[*of]
+		if !asked {
+			ok = v.access.Check(v.Study, "original", *of) == nil
+			allowed[*of] = ok
+		}
+		return ok
 	}
-	ok, asked := v.allowed[*of]
-	if !asked {
-		ok = v.access.Check(v.Study, "original", *of) == nil
-		v.allowed[*of] = ok
+}
+
+func (v *View) basis(may func(*refs.Ref) bool) Basis {
+	b := v.Basis
+	b.Problems = slices.Clone(b.Problems)
+	for _, x := range v.hidden {
+		if may(x.Of) {
+			b.Problems = append(b.Problems, x)
+		}
 	}
-	return ok
+	return b
 }
 
 // match finds one place for each condition. The general one looks everywhere but
