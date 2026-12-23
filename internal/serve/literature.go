@@ -19,7 +19,9 @@ import (
 // window. The stores keep the answer to each request id themselves.
 var libraryRoutes = []route{
 	{"GET", "starts", (*visit).starts},
-	{"POST", "starts", change(stored((*library.Store).SaveStart))},
+	{"POST", "starts", change(func(c *visit, study refs.Study, q library.StartRequest) (any, error) {
+		return c.bench.Begin(study, refs.Researcher(), q)
+	})},
 	{"POST", "starts/*/files", change((*visit).addFiles)},
 	{"GET", "ideas", (*visit).ideas},
 	{"POST", "ideas", change(stored((*library.Store).SaveIdea))},
@@ -213,7 +215,7 @@ func (c *visit) addFiles(study refs.Study, q library.FilesRequest) (any, error) 
 	if study.ID != c.id {
 		return nil, lineage.ErrBadRequest
 	}
-	return c.bench.Library.AddFiles(study, refs.Researcher(), q)
+	return c.bench.BeginWithFiles(study, refs.Researcher(), q)
 }
 
 type directionView struct {

@@ -231,6 +231,9 @@ func TestCLIAndServe(t *testing.T) {
 	if len(summary.Rows) != 2 || summary.Status != "complete" {
 		t.Fatal(summary.Status)
 	}
+	if log := contents(t, filepath.Join(f.work, "sessions", "t01", "activity.jsonl")); !bytes.Contains(log, []byte(`"surface":"command"`)) {
+		t.Fatal("the summary was printed and not written down")
+	}
 	s := f.start(t)
 	read := func(path string) []byte {
 		t.Helper()
@@ -259,6 +262,7 @@ func TestCLIAndServe(t *testing.T) {
 	if v := unpack[struct{ Refusals []branch.Refusal }](t, read("refusals")); len(v.Refusals) != 1 || v.Refusals[0].RequestID != "denied" || v.Refusals[0].Reason != branch.ErrUnauthorized.Error() {
 		t.Fatal(v)
 	}
+	s.check(t, "sweeps/"+sw.ID, nil, 200) // the first look is written down
 	if v := unpack[branch.SweepState](t, read("sweeps/"+sw.ID)); !reflect.DeepEqual(v.Sweep, &sw) || !reflect.DeepEqual(v.Summary, &summary) {
 		t.Fatal("GET changed summary")
 	}

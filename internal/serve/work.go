@@ -102,7 +102,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
+	for _, known := range []error{errUnrecorded, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -119,7 +119,7 @@ func status(e error) (int, string) {
 		status int
 		code   string
 	}{
-		{lineage.ErrIneligible, 409, "ineligible"},
+		{errUnrecorded, 503, "unrecorded"}, {lineage.ErrIneligible, 409, "ineligible"},
 		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {agent.ErrAccess, 409, "access"}, {branch.ErrInvalid, 400, "bad_request"}, {branch.ErrStale, 409, "stale"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
 		{yuki.ErrOffline, 503, "offline"}, {assist.ErrSandbox, 409, "sandbox"}, {assist.ErrCopy, 409, "stale"},
 		{lineage.ErrNotFound, 404, "not_found"}, {os.ErrNotExist, 404, "not_found"},
@@ -489,7 +489,13 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 		id, e = c.Continue(in.From, q)
 	case in.Copy == "":
 		shown, e := c.Preview(q)
-		return map[string]any{"created": false, "visible_copy": shown}, e
+		if e == nil {
+			e = c.seen(in.Base)
+		}
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"created": false, "visible_copy": shown}, nil
 	default:
 		id, e = c.Create(q)
 	}

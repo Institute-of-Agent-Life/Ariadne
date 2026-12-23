@@ -1,0 +1,219 @@
+package serve
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
+)
+
+var ofP10 = refs.Study{ID: "p10-literature", Synthetic: true}
+
+// ruled is a study in which a rule for one arrow can be written.
+type ruled struct {
+	*window
+	runs, id string
+	run      object
+}
+
+// put makes the run of the study appear, as the core would at the end of one.
+func (r *ruled) put(from string) {
+	must(r.T, os.CopyFS(r.runs, os.DirFS(from)))
+	raw, e := os.ReadFile(filepath.Join(r.runs, r.id, "run.json"))
+	must(r.T, e)
+	r.run = object{"study": ofP10, "kind": "run", "id": r.id, "version": 0, "sha256": hashed(raw)}
+}
+
+func (r *ruled) send(path string, body object) object {
+	r.Helper()
+	r.n++
+	return r.ask("POST", path, with(body, object{"study": ofP10, "request_id": fmt.Sprint("r-", r.n)}), 200, "")
+}
+
+// rule writes the draft and says how its rule stands to the results.
+func (r *ruled) rule() string {
+	r.Helper()
+	nodes, measures := []object{}, []any{}
+	for _, name := range []string{"speed", "resp"} {
+		c := r.send("dictionary/constructs", object{"id": name, "name": name})["ref"]
+		nodes = append(nodes, object{"id": name, "construct": c})
+		m := r.send("dictionary/measures", object{"construct": c, "kind": "column", "column": object{"run": r.run, "file": "data/panel.csv", "column": name, "variable": ""}})["ref"]
+		measures = append(measures, m)
+	}
+	model := r.send("models", object{"id": "m", "nodes": nodes, "edges": []object{{"id": "speed-resp", "from": "speed", "to": "resp", "expected": "+"}}})["ref"]
+	r.send("experiments", object{"id": "x", "model": model, "edges": []string{"speed-resp"}, "measures": measures, "judgment_rule": object{"text": "快速组更高才算成立", "test": ""}})
+	return r.timing()
+}
+
+func (r *ruled) timing() string {
+	r.Helper()
+	return list(r.T, r.get("experiments?study=p10-literature&synthetic=true"), "experiments")[0].(object)["timing"].(string)
+}
+
+func TestP10_Q5777_Seen(t *testing.T) {
+	made := t.TempDir()
+	line, code, e := baseline.Run("../../examples/p10-literature/full.manifest.json", made)
+	must(t, e)
+	if code != 0 {
+		t.Fatal(line)
+	}
+	id := strings.Fields(line)[1]
+	open := func(t *testing.T) *ruled {
+		runs := t.TempDir()
+		return &ruled{window: newWindow(t, runs), runs: runs, id: id}
+	}
+	begin := object{"kind": "question", "original": "回覆会影响录用吗？"}
+
+	for name, path := range map[string]string{"tree": "tree", "coefficient": "runs/" + id + "/coefficient"} {
+		t.Run(name, func(t *testing.T) {
+			w := open(t)
+			w.send("starts", begin)
+			w.put(made)
+			w.get(path)
+			w.get(path)
+			if got := w.rule(); got != "after" {
+				t.Fatal(got)
+			}
+			log, e := (&session.Store{Workspace: w.work, Study: ofP10.ID}).Events()
+			must(t, e)
+			if len(log) != 2 || log[0].Type != session.CoverageStarted || log[0].Shown.Older || log[1].Surface != name || log[1].Shown.Run != id {
+				t.Fatalf("%+v", log)
+			}
+		})
+	}
+	t.Run("rule first", func(t *testing.T) {
+		w := open(t)
+		w.send("starts", begin)
+		w.put(made)
+		if got := w.rule(); got != "before" {
+			t.Fatal(got)
+		}
+		w.get("tree")
+		if got := w.timing(); got != "before" {
+			t.Fatal("a later look changed the rule:", got)
+		}
+	})
+	// Whoever had the run before the log began may have seen it.
+	t.Run("older run", func(t *testing.T) {
+		w := open(t)
+		w.put(made)
+		w.send("starts", begin)
+		if got := w.rule(); got != "unknown" {
+			t.Fatal(got)
+		}
+	})
+	t.Run("doubtful run", func(t *testing.T) {
+		w := open(t)
+		must(t, os.MkdirAll(filepath.Join(w.runs, "broken"), 0700))
+		w.send("starts", begin)
+		w.put(made)
+		if got := w.rule(); got != "unknown" {
+			t.Fatal(got)
+		}
+	})
+	t.Run("lost line", func(t *testing.T) {
+		w := open(t)
+		w.send("starts", begin)
+		w.put(made)
+		log, e := os.OpenFile(filepath.Join(w.work, "sessions", ofP10.ID, "activity.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+		must(t, e)
+		_, e = log.WriteString(`{"seq":2,"type":"result_sh`)
+		must(t, e)
+		must(t, log.Close())
+		if got := w.rule(); got != "unknown" {
+			t.Fatal(got)
+		}
+	})
+}
+
+// If nobody can write down that an estimate was shown, it is not shown.
+func TestNothingShownUnrecorded(t *testing.T) {
+	runs, id := fixture(t)
+	for name, spoil := range map[string]func(string){
+		"damaged log":   func(dir string) { must(t, os.WriteFile(filepath.Join(dir, "activity.jsonl"), []byte("{}\n"), 0600)) },
+		"no log at all": func(dir string) { must(t, os.Mkdir(filepath.Join(dir, "activity.jsonl"), 0700)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWindow(t, runs)
+			log := filepath.Join(w.work, "sessions", "v86")
+			must(t, os.MkdirAll(log, 0700))
+			spoil(log)
+			estimate := unpack[map[string]any](t, call(setup(t, runs, t.TempDir()), "GET", "/v1/runs/"+id+"/coefficient", nil).Body.Bytes())["estimate"].(string)
+			table := raw(t, object{"base": id, "against": []string{id}, "ref": "", "focus": "", "sweep": "", "grid": []string{}, "trace": ""})
+			for _, x := range [][2]string{{"GET", "tree"}, {"GET", "runs/" + id + "/coefficient"}, {"POST", "contrast"}} {
+				var body []byte
+				if x[0] == "POST" {
+					body = table
+				}
+				got := call(w.a, x[0], "/v1/"+x[1], body)
+				if got.Code != 503 || strings.Contains(got.Body.String(), estimate) || !strings.Contains(got.Body.String(), errUnrecorded.Error()) {
+					t.Errorf("%s: %d %.300s", x[1], got.Code, got.Body.String())
+				}
+			}
+			// What has no estimate is still there.
+			w.get("runs/" + id + "/maps")
+			w.get("starts")
+		})
+	}
+	w := newWindow(t, runs)
+	w.get("tree")
+	if got := call(w.a, "POST", "/v1/contrast", raw(t, object{"base": id, "against": []string{id}, "ref": "", "focus": "", "sweep": "", "grid": []string{}, "trace": ""})); got.Code != 200 {
+		t.Fatal(got.Code, got.Body.String())
+	}
+	log, e := (&session.Store{Workspace: w.work, Study: "v86"}).Events()
+	must(t, e)
+	surfaces := []string{}
+	for _, x := range log {
+		surfaces = append(surfaces, x.Surface)
+	}
+	if !slices.Equal(surfaces, []string{"", "tree", "contrast"}) || !log[0].Shown.Older {
+		t.Fatal(surfaces)
+	}
+	// A run that nobody proposed for a model has the map that it declared.
+	if got := w.get("runs/" + id + "/maps"); got["bound_theory"] != nil {
+		t.Fatal(got)
+	}
+	at := contextFor(id)
+	w.ask("POST", "locate", object{"context": at, "to": "flow", "theory": "declared"}, 200, "")
+	w.ask("POST", "locate", object{"context": at, "to": "flow", "theory": "bound"}, 404, "not_found")
+	w.ask("POST", "locate", object{"context": at, "to": "flow", "theory": "drawn"}, 400, "bad_request")
+}
+
+// A synthetic study and a real one of the same name have nothing in common.
+func TestShownStudiesApart(t *testing.T) {
+	runs, id := fixture(t)
+	l := OpenShownLog(runs, t.TempDir())
+	x, e := l.Archived(id)
+	must(t, e)
+	must(t, l.Note("tree", x))
+	must(t, l.Note("tree", x))
+	real := refs.Study{ID: x.Study.ID}
+	must(t, l.Cover(real))
+	for study, want := range map[refs.Study]string{x.Study: "[coverage_started result_shown other]", real: "[other other coverage_started]"} {
+		log, whole, e := l.Events(study)
+		must(t, e)
+		kinds := []string{}
+		for _, one := range log {
+			kinds = append(kinds, one.Kind)
+			if one.Kind == session.CoverageStarted && one.Older != study.Synthetic {
+				t.Error("the runs of the other study count:", study)
+			}
+		}
+		if !whole || fmt.Sprint(kinds) != want {
+			t.Errorf("%+v: %v", study, kinds)
+		}
+	}
+	for _, bad := range []string{"./" + id, "none", ""} {
+		if _, e := l.Archived(bad); !errors.Is(e, lineage.ErrNotFound) {
+			t.Error(bad, e)
+		}
+	}
+}

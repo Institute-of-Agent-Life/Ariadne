@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 func branchCommand(args []string, out, stderr io.Writer) int {
@@ -144,13 +145,22 @@ func branchAction(args []string, prompt io.Writer) (any, error) {
 	case "sweep create":
 		return d.CreateSweep(base, lever, each)
 	case "sweep run":
-		return d.RunSweep(sweep, auth, request)
+		return shownSummary(*runs, *workspace)(d.RunSweep(sweep, auth, request))
 	case "sweep summary":
-		return d.Summary(sweep, auth)
+		return shownSummary(*runs, *workspace)(d.Summary(sweep, auth))
 	case "adopt":
 		return d.Adopt(proposal, run, by)
 	}
 	return nil, usage
+}
+
+func shownSummary(runs, workspace string) func(*branch.Summary, error) (any, error) {
+	return func(s *branch.Summary, e error) (any, error) {
+		if e != nil {
+			return nil, e
+		}
+		return s, noteShown(runs, workspace, func(l *serve.ShownLog) ([]serve.Seen, error) { return l.SeenInSweep(s) })
+	}
 }
 
 func branchInput(file string, dst any) error {

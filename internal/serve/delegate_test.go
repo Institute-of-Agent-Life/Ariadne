@@ -369,6 +369,9 @@ func TestDelegationIsShownFirst(t *testing.T) {
 		// Once it was shown, the same confirmation counts.
 		delete(in, "content_sha256")
 		l.shown(in)
+		if log := contents(t, l.work+"/sessions/"+in["study"].(string)+"/activity.jsonl"); !strings.Contains(string(log), `"surface":"task"`) {
+			t.Fatal("the results in the content were shown and not written down")
+		}
 		l.ask("delegations", in, nil)
 		l.reaches(task, "completed")
 	}
