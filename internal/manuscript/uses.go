@@ -33,6 +33,9 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 			return nil, err
 		}
 		for _, paper := range papers {
+			if slices.Contains(reserved, paper) {
+				continue
+			}
 			d, err := s.published(home, paper)
 			if err != nil {
 				return nil, err
@@ -52,36 +55,38 @@ func refText(r refs.Ref) string { b, _ := json.Marshal(r); return string(b) }
 
 // published is the desk of a paper without its lock.
 func (s *Store) published(study refs.Study, paper string) (*desk, error) {
-	d := &desk{Store: s, study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}}
-	top := path.Join("papers", study.Dir(), paper)
-	return d, errors.Join(
-		parts(d, "document", top+"/documents", func(ref refs.Ref, _ Document) { d.heads[strings.TrimPrefix(ref.ID, paper+"/")] = ref }),
-		parts(d, "annotation", top+"/annotations", func(ref refs.Ref, x Notes) { d.notes[strings.TrimPrefix(ref.ID, paper+"/")] = kept[Notes]{ref, x} }),
-		parts(d, "paper_claim", top+"/claims", func(ref refs.Ref, x Claim) { d.claims = append(d.claims, kept[Claim]{ref, x}) }),
-		parts(d, "mention", top+"/mentions", func(ref refs.Ref, x Mention) { d.mentions = append(d.mentions, kept[Mention]{ref, x}) }))
-}
-
-func parts[T any](d *desk, kind, dir string, fn func(refs.Ref, T)) error {
-	ids, err := d.disk().list(dir)
-	if err != nil {
-		return err
-	}
-	take := func(ref refs.Ref, x T) error { fn(ref, x); return nil }
-	for _, id := range ids {
-		if err = newest(d.disk(), d.study, kind, d.id+"/"+id, path.Join(dir, id), take); err != nil {
+	d, files := s.empty(study, paper), s.disk()
+	all, err := files.latest(study, func() ([]refs.Ref, error) {
+		out := []refs.Ref{}
+		add := func(kind, id string) error {
+			list, err := files.versions(study, kind, id)
+			out = append(out, list...)
 			return err
 		}
-		sent, err := d.disk().list(path.Join(dir, id, "incoming"))
-		if err != nil {
-			return err
-		}
-		for _, x := range sent {
-			if err = newest(d.disk(), d.study, kind, d.id+"/"+id+"@"+x, path.Join(dir, id, "incoming", x), take); err != nil {
-				return err
+		for _, kind := range members {
+			top := path.Dir(files.dir(study, kind, paper+"/x"))
+			ids, err := files.list(top)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				sent, err := files.list(path.Join(top, id, "incoming"))
+				if err = errors.Join(err, add(kind, paper+"/"+id)); err != nil {
+					return nil, err
+				}
+				for _, x := range sent {
+					if err = add(kind, paper+"/"+id+"@"+x); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
+		return out, nil
+	})
+	for _, o := range all {
+		err = errors.Join(err, d.lay(o))
 	}
-	return nil
+	return d, err
 }
 
 func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {

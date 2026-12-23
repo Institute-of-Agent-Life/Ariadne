@@ -164,6 +164,17 @@ func (v *View) IDs(kind string) ([]string, error) {
 	return out, nil
 }
 
+// shared says whether a folder beside the owners holds a kind of its own. A
+// figure card may have the name of a group, and is no paper with such a group.
+func shared(top, folder string) bool {
+	for _, p := range kinds {
+		if p.top == top && !p.owned && p.group == folder {
+			return true
+		}
+	}
+	return false
+}
+
 // members lists the objects of a kind in every paper.
 func (p place) members(r *os.Root, s Study) ([]string, error) {
 	out := []string{}
@@ -179,6 +190,9 @@ func (p place) members(r *os.Root, s Study) ([]string, error) {
 		return nil, err
 	}
 	for _, owner := range owners {
+		if shared(p.top, owner) {
+			continue
+		}
 		names, err := list(r, path.Join(p.top, s.Dir(), owner, p.group))
 		if err != nil {
 			return nil, err

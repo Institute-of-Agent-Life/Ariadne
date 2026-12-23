@@ -80,7 +80,25 @@ type Measurements interface {
 
 // disk reads published versions without a lock. A version never changes, so a
 // writer that holds the lock of a paper can look at other studies this way.
-type disk struct{ root *os.Root }
+type disk struct{ j *refs.Journal }
+
+// read gives a file unless the change that it belongs to is still being
+// published. The other files of that change may not be there yet.
+func (d disk) read(ref refs.Ref) ([]byte, error) {
+	name := d.file(ref)
+	b, err := d.j.Root.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, refs.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	half, err := d.j.Unpublished(ref.Study)
+	if err == nil && half[name] {
+		err = refs.ErrNotFound
+	}
+	return b, err
+}
 
 func (d disk) dir(study refs.Study, kind, id string) string {
 	switch kind {
@@ -100,6 +118,15 @@ func (d disk) dir(study refs.Study, kind, id string) string {
 	return path.Join("papers", study.Dir(), owner, group, strings.Replace(name, "@", "/incoming/", 1))
 }
 
+// file is the name of a version. Two kinds have only one.
+func (d disk) file(ref refs.Ref) string {
+	name := d.dir(ref.Study, ref.Kind, ref.ID)
+	if one(ref.Kind, "comparison", "paper_file") {
+		return name + ".json"
+	}
+	return path.Join(name, "v"+strconv.Itoa(ref.Version)+".json")
+}
+
 var (
 	stored  = []string{"source", "passage", "claim", "construct", "measure", "model", "paper", "document", "annotation", "paper_claim", "mention", "comparison", "figure_card", "paper_file"}
 	plainID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,199}(?:/[a-z0-9][a-z0-9._-]{0,199}(?:@[a-z0-9][a-z0-9._-]{0,199})?)?$`)
@@ -116,16 +143,10 @@ func (d disk) Resolve(ref refs.Ref) (refs.Object, error) {
 	if !plainID.MatchString(ref.ID) || !fs.ID(ref.Study.ID) || ref.Version < 0 {
 		return refs.Object{}, refs.ErrNotFound
 	}
-	name := path.Join(d.dir(ref.Study, ref.Kind, ref.ID), "v"+strconv.Itoa(ref.Version)+".json")
-	if ref.Kind == "comparison" || ref.Kind == "paper_file" {
-		if name = d.dir(ref.Study, ref.Kind, ref.ID) + ".json"; ref.Version != 0 {
-			return refs.Object{}, refs.ErrNotFound
-		}
-	}
-	b, err := d.root.ReadFile(name)
-	if errors.Is(err, os.ErrNotExist) {
+	if one(ref.Kind, "comparison", "paper_file") != (ref.Version == 0) {
 		return refs.Object{}, refs.ErrNotFound
 	}
+	b, err := d.read(ref)
 	if err == nil && fs.Hash(b) != ref.SHA256 {
 		err = refs.ErrDigest
 	}
@@ -137,10 +158,7 @@ func (d disk) sentence(ref refs.Ref) (refs.Object, error) {
 	if !ok || !plainID.MatchString(owner) || !strings.Contains(owner, "/") || !fs.ID(ref.Study.ID) || ref.Version < 1 {
 		return refs.Object{}, refs.ErrNotFound
 	}
-	b, err := d.root.ReadFile(path.Join(d.dir(ref.Study, "document", owner), "v"+strconv.Itoa(ref.Version)+".json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return refs.Object{}, refs.ErrNotFound
-	}
+	b, err := d.read(refs.Ref{Study: ref.Study, Kind: "document", ID: owner, Version: ref.Version})
 	if err != nil {
 		return refs.Object{}, err
 	}
@@ -172,7 +190,7 @@ func load[T any](r refs.Resolver, kind string, ref refs.Ref) (T, error) {
 	return refs.Read[T](o)
 }
 
-func (s *Store) disk() disk { return disk{s.Journal.Root} }
+func (s *Store) disk() disk { return disk{s.Journal} }
 
 // Resolve serves the kind "sentence", which is a part of a document and has no
 // file of its own.

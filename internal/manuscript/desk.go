@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,8 +70,12 @@ type desk struct {
 	texts    map[refs.Ref]*text
 }
 
+func (s *Store) empty(study refs.Study, paper string) *desk {
+	return &desk{Store: s, study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}}
+}
+
 func (s *Store) desk(study refs.Study, paper string) (*desk, error) {
-	d := &desk{Store: s, study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}}
+	d := s.empty(study, paper)
 	err := s.Journal.Read(study, []refs.Lock{refs.Papers}, func(v *refs.View) error {
 		o, err := v.Latest("paper", paper)
 		if err != nil {
@@ -82,45 +85,54 @@ func (s *Store) desk(study refs.Study, paper string) (*desk, error) {
 		if d.paper.Is, err = refs.Read[Paper](o); err != nil {
 			return err
 		}
-		return errors.Join(
-			members(v, "document", paper, func(id string, o refs.Object) error { d.heads[id] = o.Ref; return nil }),
-			members(v, "paper_claim", paper, func(_ string, o refs.Object) error { return push(&d.claims, o) }),
-			members(v, "mention", paper, func(_ string, o refs.Object) error { return push(&d.mentions, o) }),
-			members(v, "annotation", paper, func(id string, o refs.Object) error {
-				x, err := refs.Read[Notes](o)
-				d.notes[id] = kept[Notes]{o.Ref, x}
+		for _, kind := range members {
+			ids, err := v.IDs(kind)
+			if err != nil {
 				return err
-			}))
+			}
+			for _, id := range ids {
+				if !strings.HasPrefix(id, paper+"/") {
+					continue
+				}
+				o, err := v.Latest(kind, id)
+				if err == nil {
+					err = d.lay(o)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	return d, err
+}
+
+// members are the kinds that belong to a paper and have versions.
+var members = []string{"document", "annotation", "paper_claim", "mention"}
+
+// lay puts the newest version of a member on the desk.
+func (d *desk) lay(o refs.Object) error {
+	id := strings.TrimPrefix(o.Ref.ID, d.id+"/")
+	switch o.Ref.Kind {
+	case "document":
+		d.heads[id] = o.Ref
+	case "annotation":
+		x, err := refs.Read[Notes](o)
+		d.notes[id] = kept[Notes]{o.Ref, x}
+		return err
+	case "paper_claim":
+		return push(&d.claims, o)
+	case "mention":
+		return push(&d.mentions, o)
+	}
+	return nil
 }
 
 func push[T any](list *[]kept[T], o refs.Object) error {
 	x, err := refs.Read[T](o)
 	*list = append(*list, kept[T]{o.Ref, x})
 	return err
-}
-
-// members reads the newest version of every object of a kind in a paper.
-func members(v *refs.View, kind, paper string, fn func(id string, o refs.Object) error) error {
-	ids, err := v.IDs(kind)
-	if err != nil {
-		return err
-	}
-	for _, full := range ids {
-		id, ok := strings.CutPrefix(full, paper+"/")
-		if !ok {
-			continue
-		}
-		o, err := v.Latest(kind, full)
-		if err == nil {
-			err = fn(id, o)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // text opens a version of a document.
@@ -277,49 +289,57 @@ func (d *desk) version(document refs.Ref) (refs.Ref, bool) {
 
 func sortedKeys[T any](m map[string]T) []string { return slices.Sorted(maps.Keys(m)) }
 
-// each reads the published version of every object in a folder, newest only.
-func each[T any](d disk, study refs.Study, kind, dir string, fn func(refs.Ref, T) error) error {
-	ids, err := d.list(dir)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err = newest(d, study, kind, id, path.Join(dir, id), fn); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func newest[T any](d disk, study refs.Study, kind, id, dir string, fn func(refs.Ref, T) error) error {
-	files, err := d.list(dir)
-	if err != nil {
-		return err
-	}
-	ref := refs.Ref{Study: study, Kind: kind, ID: id}
+// versions lists every version of an object that has versions.
+func (d disk) versions(study refs.Study, kind, id string) ([]refs.Ref, error) {
+	files, err := d.list(d.dir(study, kind, id))
+	out := []refs.Ref{}
 	for _, f := range files {
 		if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(f, "v"), ".json")); err == nil {
-			ref.Version = max(ref.Version, n)
+			out = append(out, refs.Ref{Study: study, Kind: kind, ID: id, Version: n})
 		}
 	}
-	if ref.Version == 0 {
-		return nil
+	return out, err
+}
+
+// latest reads the newest version of every object that all lists, which names
+// the versions of one object after another. A change that is not there as a whole
+// is left out: what is being published was asked for between two equal lists.
+func (d disk) latest(study refs.Study, all func() ([]refs.Ref, error)) ([]refs.Object, error) {
+	for {
+		before, err := all()
+		half, e := d.j.Unpublished(study)
+		after, f := all()
+		if err = errors.Join(err, e, f); err != nil {
+			return nil, err
+		}
+		if !slices.Equal(before, after) {
+			continue
+		}
+		out := []refs.Object{}
+		for _, r := range before {
+			if half[d.file(r)] {
+				continue
+			}
+			if n := len(out) - 1; n < 0 || out[n].Ref.Kind != r.Kind || out[n].Ref.ID != r.ID {
+				out = append(out, refs.Object{Ref: r})
+			} else {
+				out[n].Ref.Version = max(out[n].Ref.Version, r.Version)
+			}
+		}
+		for i := range out {
+			o := &out[i]
+			if o.Content, err = d.j.Root.ReadFile(d.file(o.Ref)); err != nil {
+				return nil, err
+			}
+			o.Ref.SHA256 = fs.Hash(o.Content)
+		}
+		return out, nil
 	}
-	b, err := d.root.ReadFile(path.Join(dir, "v"+strconv.Itoa(ref.Version)+".json"))
-	if err != nil {
-		return err
-	}
-	ref.SHA256 = fs.Hash(b)
-	x, err := refs.Read[T](refs.Object{Ref: ref, Content: b})
-	if err != nil {
-		return err
-	}
-	return fn(ref, x)
 }
 
 // list names the entries of a folder in order. A missing folder is empty.
 func (d disk) list(dir string) ([]string, error) {
-	names, err := fs.Names(d.root, dir)
+	names, err := fs.Names(d.j.Root, dir)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, nil
 	}

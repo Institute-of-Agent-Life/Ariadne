@@ -237,16 +237,20 @@ func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 		}
 	}
 	for _, study := range studies {
-		err := each(d.disk(), study, "construct", path.Join("dictionary", study.Dir(), "constructs"), func(ref refs.Ref, c causal.Construct) error {
-			for _, n := range append([]string{c.Name}, c.Aliases...) {
-				if slices.ContainsFunc(names, func(x string) bool { return alike(x, n) }) {
-					about = append(about, Alias{n, ref})
-				}
-			}
-			return nil
-		})
+		words, err := d.disk().constructs(study)
 		if err != nil {
 			return nil, err
+		}
+		for _, o := range words {
+			c, err := refs.Read[causal.Construct](o)
+			if err != nil {
+				return nil, err
+			}
+			for _, n := range append([]string{c.Name}, c.Aliases...) {
+				if slices.ContainsFunc(names, func(x string) bool { return alike(x, n) }) {
+					about = append(about, Alias{n, o.Ref})
+				}
+			}
 		}
 	}
 	for _, a := range about {
@@ -258,6 +262,18 @@ func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 		}
 	}
 	return slices.DeleteFunc(names, blank), nil
+}
+
+func (d disk) constructs(study refs.Study) ([]refs.Object, error) {
+	return d.latest(study, func() ([]refs.Ref, error) {
+		out := []refs.Ref{}
+		ids, err := d.list(path.Dir(d.dir(study, "construct", "x")))
+		for _, id := range ids {
+			list, e := d.versions(study, "construct", id)
+			out, err = append(out, list...), errors.Join(err, e)
+		}
+		return out, err
+	})
 }
 
 func alike(a, b string) bool { return norm(a) == norm(b) }

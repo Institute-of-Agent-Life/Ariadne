@@ -180,9 +180,9 @@ func (s *Store) Bytes(document refs.Ref, f File) ([]byte, error) {
 }
 
 func (d disk) bytes(study refs.Study, paper, sha256 string) ([]byte, error) {
-	raw, err := d.root.ReadFile(d.dir(study, "paper_file", paper+"/"+sha256) + ".json")
+	raw, err := d.read(refs.Ref{Study: study, Kind: "paper_file", ID: paper + "/" + sha256})
 	if err != nil {
-		return nil, refs.ErrNotFound
+		return nil, err
 	}
 	b, err := refs.Read[blob](refs.Object{Content: raw})
 	return b.Bytes, err

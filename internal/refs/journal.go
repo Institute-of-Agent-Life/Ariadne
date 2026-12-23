@@ -221,6 +221,22 @@ func (j *Journal) open(s Study) ([]*intent, error) {
 	return out, nil
 }
 
+// Unpublished names the files of the changes that are decided and not yet there
+// as a whole. It takes no lock, for a reader that may hold any of them.
+func (j *Journal) Unpublished(s Study) (map[string]bool, error) {
+	all, err := j.open(s)
+	out := map[string]bool{}
+	for _, it := range all {
+		if it.State != committed {
+			continue
+		}
+		for _, f := range it.files() {
+			out[f.Path] = true
+		}
+	}
+	return out, err
+}
+
 // recover finishes the open intents that the held locks guard. It returns the
 // locks of one that needs others too. An intent that shares no lock with the
 // caller may belong to a writer that is still alive.

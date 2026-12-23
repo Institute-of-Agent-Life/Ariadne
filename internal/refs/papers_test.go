@@ -79,3 +79,42 @@ func TestPaperLock(t *testing.T) {
 		}
 	}
 }
+
+// A figure card with the name of a group is no paper.
+func TestCardsAreNoPapers(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	for i, o := range [][2]string{{"document", "main/body"}, {"figure_card", "documents"}, {"figure_card", "main"}, {"comparison", "claims"}} {
+		_, err := put(j, "r"+string(rune('a'+i)), o[0], o[1], 0, text{"甲"})
+		must(t, err)
+	}
+	must(t, j.Read(study, []Lock{Papers}, func(v *View) error {
+		for kind, want := range map[string][]string{"document": {"main/body"}, "paper_claim": {}, "figure_card": {"documents", "main"}, "comparison": {"claims"}} {
+			got, err := v.IDs(kind)
+			must(t, err)
+			if !slices.Equal(got, want) {
+				t.Fatal(kind, got)
+			}
+		}
+		return nil
+	}))
+}
+
+// The files of a change are named from its decision until all of them are there.
+func TestUnpublished(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	got := map[string]int{}
+	j.Fault = func(at string) {
+		all, err := j.Unpublished(study)
+		must(t, err)
+		got[at] = len(all)
+	}
+	_, err := put(j, "r", "document", "main/body", 0, text{"甲"})
+	must(t, err)
+	for at, want := range map[string]int{"prepared": 0, "marked": 0, "committed": 1, "first-output": 1, "outputs": 1, "published": 0} {
+		if n, reached := got[at]; !reached || n != want {
+			t.Fatal(at, n, reached)
+		}
+	}
+}
