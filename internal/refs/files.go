@@ -2,6 +2,7 @@ package refs
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -111,11 +112,15 @@ func readLines(r *os.Root, name string) ([][]byte, int, error) {
 }
 
 // publishLine adds line number seq unless it is there already. Half a line at
-// the end is the start of this one, left by an interrupted attempt.
+// the end is a part of this one, left by an interrupted attempt. Of a long line
+// the disk can have kept the end and not the start.
 func publishLine(r *os.Root, name string, seq int, line []byte) error {
 	old, end, err := readLines(r, name)
 	if err != nil {
 		return err
+	}
+	if n := len(old); n == seq && !json.Valid(old[n-1]) {
+		old, end = old[:n-1], end-len(old[n-1])-1
 	}
 	if len(old) >= seq {
 		if !bytes.Equal(old[seq-1], line) {
@@ -134,6 +139,7 @@ func publishLine(r *os.Root, name string, seq int, line []byte) error {
 		return err
 	}
 	_, err = f.WriteAt(append(bytes.Clone(line), '\n'), int64(end))
+	err = errors.Join(err, f.Truncate(int64(end+len(line)+1)))
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -220,6 +222,46 @@ func (p picky) ProposeIf(input json.RawMessage, request string, cond func() erro
 		return Receipt{}, io.ErrUnexpectedEOF
 	}
 	return p.Proposer.ProposeIf(input, request, cond)
+}
+
+// A power cut in the middle of a line can leave any part of it. The write is
+// decided, so whoever comes next finishes it. Another line in its place is not
+// a part of it.
+func TestInterruptedLine(t *testing.T) {
+	t.Parallel()
+	first, second := `{"seq":1}`+"\n", `{"seq":2}`+"\n"
+	for _, c := range []struct {
+		left, then string
+		want       error
+	}{
+		{first, first + second, nil}, {first + second, first + second, nil}, {first + `{"se`, first + second, nil}, {first + `"seq":2}` + "\n", first + second, nil},
+		{first + strings.Repeat("\x00", 99), first + second, nil}, {first + strings.Repeat("\x00", 99) + "\n", first + second, nil},
+		{first + `{"seq":3}` + "\n", "", ErrDamaged}, {first + "{\n{\n", "", ErrDamaged},
+		{"{\n", "{\n" + second, nil}, {first + second + second, first + second + second, nil}, // for the reader of the log to find
+	} {
+		dir := t.TempDir()
+		j := open(t, dir)
+		add := func(id string) error {
+			_, err := j.Write(Request{Study: study, ID: id, Op: "log", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+				_, err := tx.Append("coding_log", "d", func(seq int) any { return map[string]any{"seq": seq} })
+				return err
+			})
+			return err
+		}
+		must(t, add("one"))
+		interrupted(t, j, "committed", func() error { return add("two") })
+		file := dir + "/coding/t01@synthetic/datasets/d/events.jsonl"
+		must(t, os.WriteFile(file, []byte(c.left), 0600))
+		is(t, open(t, dir).Read(study, []Lock{Library}, func(*View) error { return nil }), c.want)
+		b, err := os.ReadFile(file)
+		must(t, err)
+		if c.want != nil {
+			c.then = c.left
+		}
+		if string(b) != c.then {
+			t.Errorf("of %q the log is %q", c.left, b)
+		}
+	}
 }
 
 // Whatever a write reports can be looked up again, a line of a log as well.
