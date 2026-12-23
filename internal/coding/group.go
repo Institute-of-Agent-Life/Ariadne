@@ -179,9 +179,10 @@ type origin struct {
 	frame  *Frame // nil when a rule names a record without a dataset
 	item   *Item
 	reason string
-	set    string // the case set that has it
-	dark   bool   // that is a check set which nobody has opened
+	by     *drawn // the set that has it
 }
+
+func (o origin) dark() bool { return o.by != nil && o.by.dark() }
 
 // Reasons why a record is no longer independent of the work on a study.
 const (
@@ -206,7 +207,8 @@ func (u *used) add(f *Frame, x *Item, o origin) {
 }
 
 // used collects the examples of all definitions, what the rules came from and
-// the cases of all sets but one.
+// the cases of all sets but one. A set for development was shown each time it
+// was drawn, so it counts with all that it ever had.
 func (r *Reader) used(except string) (*used, error) {
 	out := &used{}
 	ids, err := r.IDs("definition")
@@ -253,47 +255,145 @@ func (r *Reader) used(except string) (*used, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err = r.cases(d); err != nil {
+			return nil, err
+		}
 		out.sets = append(out.sets, d)
-		for _, c := range d.Items {
-			x, err := d.frame.Item(c.Item)
-			if err != nil {
-				return nil, refs.ErrDamaged
-			}
-			out.add(d.frame, x, origin{reason: inOtherSet, set: id, dark: d.dark()})
+		for _, x := range d.ever {
+			out.add(d.frame, x, origin{reason: inOtherSet, by: d})
 		}
 	}
 	return out, nil
 }
 
-// pointed adds the records behind references to judgments or raw data.
-func (r *Reader) pointed(list []refs.Ref, out *used) error {
-	for _, ref := range list {
-		switch ref.Kind {
-		case "judgment_event":
-			f, events, err := r.events(ref)
+func (r *Reader) cases(d *drawn) error {
+	ids := d.ids()
+	if d.set.Role != Check {
+		_, all, err := versions[Set](r, "coding_set", d.id)
+		if err != nil {
+			return err
+		}
+		for _, x := range all {
+			old, err := reveal[Draw](r, x.DrawSHA256)
 			if err != nil {
 				return err
 			}
-			for _, e := range events {
-				if x := f.at[e.Item]; x != nil {
-					out.add(f, x, origin{reason: usedByRule})
-				}
+			ids = append(ids, old.ids()...)
+		}
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+	}
+	d.ever = []*Item{}
+	for _, id := range ids {
+		x, err := d.frame.Item(id)
+		if err != nil {
+			return refs.ErrDamaged
+		}
+		d.ever = append(d.ever, x)
+	}
+	return nil
+}
+
+// pointed adds the records behind references to judgments or raw data. What
+// some dataset shows of a version says more than its words: when it was, and
+// whose.
+func (r *Reader) pointed(list []refs.Ref, out *used) error {
+	var frames []*Frame
+	for _, ref := range list {
+		o, version := origin{reason: usedByRule}, 0
+		switch ref.Kind {
+		case "judgment_event":
+			f, x, err := r.about(ref)
+			if err != nil {
+				return err
 			}
+			if x != nil {
+				out.add(f, x, o)
+			}
+			continue
 		case "record":
 			t, err := load[rawdata.Text](r, "record", ref)
 			if err != nil {
 				return err
 			}
-			out.origins = append(out.origins, origin{record: t.Record, text: t.Text, reason: usedByRule})
+			o.record, o.text, version = t.Record, t.Text, t.Version
 		case "capture":
 			c, err := load[rawdata.Capture](r, "capture", ref)
 			if err != nil {
 				return err
 			}
-			out.origins = append(out.origins, origin{record: c.Record, reason: usedByRule})
+			o.record, version = c.Record, c.Version
 		default:
 			return refs.ErrKind
 		}
+		if frames == nil {
+			var err error
+			if frames, err = r.frames(); err != nil {
+				return err
+			}
+		}
+		f, x := shown(frames, ref, o.record, version)
+		if x != nil {
+			out.add(f, x, o)
+			continue
+		}
+		if ref.Kind == "capture" {
+			var err error
+			if o.text, err = r.textOf(ref); err != nil {
+				return err
+			}
+		}
+		out.origins = append(out.origins, o)
 	}
 	return nil
+}
+
+// about finds the item of an event, if it is about one.
+func (r *Reader) about(ref refs.Ref) (*Frame, *Item, error) {
+	if ref.Study != r.Study {
+		return nil, nil, refs.ErrStudy
+	}
+	l, e, err := r.event(ref.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if l.ref(e) != ref {
+		return nil, nil, refs.ErrDigest
+	}
+	f, err := r.Frame(l.Dataset)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, f.at[e.Item], nil
+}
+
+func (r *Reader) frames() ([]*Frame, error) {
+	out := []*Frame{}
+	err := r.eachDataset(func(ref refs.Ref) error {
+		f, err := r.Frame(ref)
+		out = append(out, f)
+		return err
+	})
+	return out, err
+}
+
+// shown finds the item that shows a version of a record. One with a time is
+// better than one without, and of these the very capture that was named.
+func shown(frames []*Frame, ref refs.Ref, record string, version int) (in *Frame, found *Item) {
+	best := 0
+	for _, f := range frames {
+		for _, x := range f.of[record] {
+			rank := 1
+			if x.EventAt != nil {
+				rank += 2
+			}
+			if x.Capture == ref {
+				rank++
+			}
+			if x.Version == version && rank > best {
+				in, found, best = f, x, rank
+			}
+		}
+	}
+	return in, found
 }

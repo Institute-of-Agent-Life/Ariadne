@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -220,42 +221,75 @@ func TestClock(t *testing.T) {
 	}
 }
 
-// Half of a line at the end is what a power cut left. It is no judgment, and it
-// is kept.
+// Half of a line at the end is what a power cut left, with or without its end.
+// It is no judgment, and it is kept. Whoever reads next clears it away, so that
+// neither this dataset nor another one has to wait.
 func TestTorn(t *testing.T) {
+	t.Parallel()
+	half := `{"seq":3,"set":null,"type":"batch","events":[{"item":"x`
+	for _, c := range []struct {
+		tail string
+		want error
+		kept string
+	}{
+		{"", nil, ""}, {half, nil, half}, {half + "\n", nil, half + "\n"}, {strings.Repeat("\x00", 9), nil, strings.Repeat("\x00", 9)},
+		// Nobody can tell what this was.
+		{half + "\n" + `{"seq":4}` + "\n", refs.ErrDamaged, ""}, {half + "\n" + half, refs.ErrDamaged, ""}, {half + "\n" + half + "\n", refs.ErrDamaged, ""}, {"{}\n" + half, refs.ErrDamaged, ""}, {"12\n", refs.ErrDamaged, ""},
+	} {
+		l := fresh(t)
+		dataset := l.data(twelve)
+		elsewhere := l.again(dataset)
+		definition := l.define(tone())
+		set := l.dev(dataset, "a", "b", "c")
+		l.judge(dataset, &set, definition, "a", "good")
+		before := l.progress(set, definition)
+		whole, err := os.ReadFile(l.file(dataset))
+		must(t, err)
+		must(t, os.WriteFile(l.file(dataset), append(slices.Clone(whole), c.tail...), 0600))
+
+		l2 := open(t, l.dir)
+		l2.calls = 1000
+		l2.learn(elsewhere)
+		l2.learn(dataset)
+		for range 2 {
+			is(t, l2.Read(study, func(r *Reader) error {
+				g, err := r.Log(dataset)
+				if err != nil {
+					return err
+				}
+				equal(t, []int{g.Last, len(g.Torn)}, []int{2, min(1, len(c.kept))})
+				for _, name := range g.Torn {
+					kept, err := os.ReadFile(l.dir + "/" + folder(study, dataset.ID) + "/torn/" + name)
+					must(t, err)
+					equal(t, string(kept), c.kept)
+				}
+				return nil
+			}), c.want)
+		}
+		now, err := os.ReadFile(l.file(dataset))
+		must(t, err)
+		if c.want != nil {
+			equal(t, string(now), string(whole)+c.tail) // nothing is touched
+			continue
+		}
+		equal(t, string(now), string(whole))
+		equal(t, l2.progress(set, definition), before)
+		l2.judge(elsewhere, nil, definition, "b", "bad")
+		l2.judge(dataset, &set, definition, "b", "bad")
+		after := l2.progress(set, definition)
+		equal(t, []int{after.Judged, after.Remaining, after.LastSeq}, []int{2, 1, 3})
+	}
+}
+
+func TestDamagedLines(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	dataset := l.data(twelve)
 	definition := l.define(tone())
 	set := l.dev(dataset, "a", "b", "c")
 	l.judge(dataset, &set, definition, "a", "good")
-	before := l.progress(set, definition)
-	file := l.dir + "/" + folder(study, dataset.ID) + "/events.jsonl"
-	whole, err := os.ReadFile(file)
+	whole, err := os.ReadFile(l.file(dataset))
 	must(t, err)
-	half := `{"seq":3,"set":null,"type":"batch","events":[{"item":"` + l.ids("b")[0]
-	must(t, os.WriteFile(file, append(slices.Clone(whole), half...), 0600))
-
-	l2 := open(t, l.dir)
-	l2.calls = 1000
-	l2.learn(dataset)
-	equal(t, l2.progress(set, definition), before)
-	l2.judge(dataset, &set, definition, "b", "bad")
-	after := l2.progress(set, definition)
-	equal(t, []int{after.Judged, after.Remaining, after.LastSeq}, []int{2, 1, 3})
-	now, err := os.ReadFile(file)
-	must(t, err)
-	if !strings.HasPrefix(string(now), string(whole)) || strings.Contains(string(now), half) {
-		t.Fatal(string(now))
-	}
-	l2.read(func(r *Reader) error {
-		g, err := r.Log(dataset)
-		must(t, err)
-		equal(t, len(g.Torn), 1)
-		kept, err := os.ReadFile(l.dir + "/" + folder(study, dataset.ID) + "/torn/" + g.Torn[0])
-		equal(t, string(kept), half)
-		return err
-	})
 
 	// A line that is there as a whole and does not follow from those before is
 	// damage.
@@ -274,10 +308,9 @@ func TestTorn(t *testing.T) {
 		{line("b", JudgedEvent, 1, judged), refs.ErrDamaged}, {line("a", JudgedEvent, 1, judged), refs.ErrDamaged}, {line("b", LockedEvent, 0, about), refs.ErrDamaged},
 		{line("b", ReturnedEvent, 0, about), refs.ErrDamaged}, {strings.Replace(line("b", JudgedEvent, 0, judged), `"seq":3`, `"seq":4`, 1), refs.ErrDamaged},
 	} {
-		must(t, os.WriteFile(file, append(slices.Clone(whole), c.line+"\n"...), 0600))
-		is(t, l2.Read(study, func(r *Reader) error { _, err := r.Log(dataset); return err }), c.want)
+		must(t, os.WriteFile(l.file(dataset), append(slices.Clone(whole), c.line+"\n"...), 0600))
+		is(t, l.Read(study, func(r *Reader) error { _, err := r.Log(dataset); return err }), c.want)
 	}
-	is(t, l2.Read(study, func(r *Reader) error { _, err := r.Log(definition); return err }), refs.ErrKind)
 }
 
 func TestLabelsText(t *testing.T) {
@@ -343,9 +376,167 @@ func TestEvents(t *testing.T) {
 		}
 		ref, err := r.Event(single.ID)
 		must(t, err)
-		ref.Study.ID = "p12"
-		_, _, err = r.events(ref)
+		_, x, err := r.about(ref)
+		must(t, err)
+		equal(t, x.ID, single.Item)
+		other := ref
+		other.Study.ID = "p12"
+		_, _, err = r.about(other)
 		is(t, err, refs.ErrStudy)
+		ref.SHA256 = strings.Repeat("0", 64)
+		_, _, err = r.about(ref)
+		is(t, err, refs.ErrDigest)
 		return nil
+	})
+}
+
+// A reference that is not just what it says it is leads nowhere.
+func TestForeignReferences(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data("id,text,account\na,很慢,p\nb,不错,q\nc,卡顿,r\nd,好用,s\n")
+	definition := l.define(tone())
+	template, err := l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset})
+	must(t, err)
+	_, err = l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: template.Ref, Selection: Selection{RandomN: 1}})
+	is(t, err, refs.ErrKind)
+	tries := 0
+	var lacking *absent
+	if err = l.Retry(func() error { tries++; return &absent{dataset} }); !errors.As(err, &lacking) || tries != 2 {
+		t.Fatal(tries, err)
+	}
+
+	l.judge(dataset, nil, definition, "a", "good")
+	set := l.dev(dataset, "a", "b")
+	list, err := l.Judge(study, me, JudgeRequest{l.next(), dataset, nil, definition, []Action{l.action(dataset, definition, "c", "good"), l.action(dataset, definition, "d", "good")}})
+	must(t, err)
+	for _, change := range []struct {
+		by   func(*refs.Ref)
+		want error
+	}{
+		{func(*refs.Ref) {}, nil}, {func(r *refs.Ref) { r.Kind = "template" }, refs.ErrKind}, {func(r *refs.Ref) { r.Study.ID = "p12" }, refs.ErrStudy},
+		{func(r *refs.Ref) { r.SHA256 = strings.Repeat("0", 64) }, refs.ErrDigest}, {func(r *refs.Ref) { r.Version = 7 }, refs.ErrNotFound}, {func(r *refs.Ref) { r.ID = "none" }, refs.ErrNotFound},
+	} {
+		data, meaning := dataset, definition
+		change.by(&data)
+		change.by(&meaning)
+		for _, try := range []func(*Reader) error{
+			func(r *Reader) error { _, err := r.Log(data); return err },
+			func(r *Reader) error { _, err := r.Cards(data); return err },
+			func(r *Reader) error { _, err := r.References(set, meaning); return err },
+			func(r *Reader) error { _, err := r.Progress(set, meaning); return err },
+		} {
+			err := l.Read(study, try)
+			if change.want == refs.ErrDigest && errors.Is(err, refs.ErrNotFound) {
+				err = refs.ErrDigest // which is how the raw data puts it
+			}
+			is(t, err, change.want)
+		}
+	}
+	for _, change := range []struct {
+		by   func(*refs.Ref)
+		want error
+	}{
+		{func(r *refs.Ref) { r.Study.ID = "p12" }, refs.ErrStudy}, {func(r *refs.Ref) { r.SHA256 = strings.Repeat("0", 64) }, refs.ErrDigest}, {func(*refs.Ref) {}, nil},
+	} {
+		l.read(func(r *Reader) error {
+			ref, err := r.Event(list[0].ID)
+			change.by(&ref)
+			l.rules.list = []refs.Ref{ref}
+			return err
+		})
+		_, err := l.check(dataset, 1, anyTime)
+		is(t, err, change.want)
+	}
+	l.read(func(r *Reader) error {
+		parent, _, _ := strings.Cut(list[0].ID, ".")
+		for _, id := range []string{parent, parent + ".2", parent + ".-1", parent + ".x", parent + ".0.0", parent + ".9223372036854775807", parent + ".00", "none#1", dataset.ID, dataset.ID + "#1.-1", dataset.ID + "#0"} {
+			_, err := r.Event(id)
+			is(t, err, refs.ErrNotFound)
+		}
+		for _, e := range list {
+			ref, err := r.Event(e.ID)
+			must(t, err)
+			_, err = l.Resolve(ref)
+			must(t, err)
+		}
+		return nil
+	})
+}
+
+// No size makes the groups fail, not even one that is already in the log.
+func TestGroupSizes(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data(spread(4, ",language", func(i int) string { return "," + []string{"zh", "en"}[i/2] }))
+	m := tone()
+	m.Valid.Languages = []string{"zh"}
+	definition := l.define(m)
+	set := l.dev(dataset, "i00", "i01")
+	size := func(n int) error {
+		return l.SetMode(study, me, ModeRequest{l.next(), set, l.progress(set, definition).LastSeq, Mode{ResearcherFirst, n, PerGroup}})
+	}
+	must(t, size(1))
+	l.judge(dataset, &set, definition, l.short(l.progress(set, definition).Order[:1]), "good")
+	names(t, size(1001), "mode")
+	must(t, size(1000))
+	for _, n := range []int{math.MaxInt, 0, math.MinInt} {
+		l.line(dataset, &set, Act{Type: ModeEvent, Body: body(Mode{ResearcherFirst, n, PerGroup})})
+		p := l.progress(set, definition)
+		equal(t, []int{len(p.Groups), p.Judged, p.Remaining, p.Current}, []int{2, 1, 1, 1})
+	}
+	equal(t, [][]int{cut(1, 2, math.MaxInt), cut(0, 2, math.MinInt)}, [][]int{{2}, {1, 2}})
+
+	// What nobody has to judge is done, and yet nobody has judged it.
+	for items, want := range map[string][]any{"i02 i03": {0, 0, true, 0, -1}, "i00 i02": {0, 0, false, 1, 0}} {
+		p := l.progress(l.dev(dataset, strings.Fields(items)...), l.define(m))
+		equal(t, []any{p.Judged, p.Groups[0].Judged, p.Groups[0].Done, p.Remaining, p.Current}, want)
+	}
+}
+
+// Rules and lost cases are the word of the researcher, also when another package
+// writes them.
+func TestWriteForOthers(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data(spread(4, "", nothing))
+	definition := l.define(tone())
+	l.rare(dataset, anyTime, "i01")
+	ruleset := refs.Ref{Study: study, Kind: "ruleset", ID: "rs", Version: 1, SHA256: strings.Repeat("1", 64)}
+	for _, plan := range []func(*Reader, *refs.Tx) error{
+		func(r *Reader, tx *refs.Tx) error {
+			return r.Apply(tx, dataset, definition, ruleset, []Outcome{{l.ids("i00")[0], 0, l.says(dataset, "i00", "bad")}})
+		},
+		func(r *Reader, tx *refs.Tx) error {
+			return r.Burn(tx, []refs.Ref{l.item(dataset, "i01").Capture}, definition, true)
+		},
+	} {
+		write := func(by refs.Actor) error {
+			_, err := l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "test", By: by, Locks: locks}, func(tx *refs.Tx) error { return plan(l.At(&tx.View, "x"), tx) })
+			return err
+		}
+		was := tree(t, l.dir)
+		is(t, write(bot), refs.ErrIdentity)
+		equal(t, tree(t, l.dir), was)
+		must(t, write(me))
+	}
+
+	// What was lost a moment ago, in the same change, is not lost again.
+	l.rare(dataset, anyTime, "i02", "i03")
+	_, err := l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "test", By: me, Locks: locks}, func(tx *refs.Tx) error {
+		r := l.At(&tx.View, "x")
+		for range 2 {
+			if err := r.Burn(tx, []refs.Ref{l.item(dataset, "i02").Capture}, definition, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	must(t, err)
+	l.read(func(r *Reader) error {
+		g, err := r.Log(dataset)
+		equal(t, []string{g.Events[g.Last-1].Type, g.Events[g.Last-2].Type}, []string{BurnedEvent, BurnedEvent})
+		equal(t, g.Last, 3) // the rule, i01 and i02
+		return err
 	})
 }

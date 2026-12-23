@@ -321,6 +321,19 @@ func (l *lab) action(dataset, definition refs.Ref, item string, labels ...string
 	return Action{Type: JudgedEvent, Item: l.ids(item)[0], Prev: l.state(dataset, definition, item).Seq, Labels: l.says(dataset, item, labels...), Reason: "因为 " + item}
 }
 
+// line adds acts to a log as they are, without any check.
+func (l *lab) line(dataset refs.Ref, set *refs.Ref, acts ...Act) {
+	l.t.Helper()
+	_, err := l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "test", By: me, Locks: locks}, func(tx *refs.Tx) error {
+		return l.At(&tx.View, "test").append(tx, dataset, set, acts...)
+	})
+	must(l.t, err)
+}
+
+func (l *lab) file(dataset refs.Ref) string {
+	return l.dir + "/" + folder(study, dataset.ID) + "/events.jsonl"
+}
+
 func (l *lab) state(dataset, definition refs.Ref, item string) (x State) {
 	l.t.Helper()
 	l.read(func(r *Reader) error {
@@ -343,6 +356,20 @@ func (l *lab) view(id string) (v SetView) {
 	l.t.Helper()
 	l.read(func(r *Reader) (err error) { v, err = r.Set(id); return err })
 	return v
+}
+
+func (l *lab) find(r *Reader, set string) SetView {
+	l.t.Helper()
+	v, err := r.Set(set)
+	must(l.t, err)
+	return v
+}
+
+func (l *lab) last(r *Reader, set string) refs.Ref {
+	l.t.Helper()
+	o, err := r.Latest("coding_set", set)
+	must(l.t, err)
+	return o.Ref
 }
 
 // tree reads every stored file but the locks.

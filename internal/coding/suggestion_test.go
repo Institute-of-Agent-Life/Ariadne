@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -156,6 +157,26 @@ func TestSubmit(t *testing.T) {
 	}) {
 		t.Error("one of three places")
 	}
+	for from, fine := range map[int]bool{-1: false, 0: true, 1: true, 2: false} { // of two that overlap
+		at := library.Span{from, from + 2}
+		if from < 0 {
+			at = library.Span{}
+		}
+		o, err := submit(SuggestLabel, func(p *Proposal) {
+			p.Item, p.Quote, p.Labels = l.ids("n")[0], "慢慢慢", []LabelClaim{{Label: "bad", Count: 1, Spans: []Evidence{{at, "慢慢"}}}}
+		})
+		must(t, err)
+		x, err := refs.Read[Suggestion](o)
+		must(t, err)
+		equal(t, len(x.Items) == 1, fine)
+		if fine {
+			l.read(func(r *Reader) error {
+				all, err := reveal[proposals](r, x.SealedSHA256)
+				equal(t, all.List[0].Labels[0].Spans[0].Span, at)
+				return err
+			})
+		}
+	}
 
 	labels := l.says(dataset, "a", "bad")
 	labels[0].Spans[0].Span = Evidence{}.Span
@@ -219,12 +240,13 @@ func TestSimilar(t *testing.T) {
 	l.judge(dataset, nil, definition, "a", "bad")
 	c := look()
 	equal(t, []any{len(c.Proposal.Similar), c.Later}, []any{0, []Card{{Suggestion: o.Ref, Item: l.ids("b")[0], Withheld: true}, {Suggestion: o.Ref, Item: l.ids("c")[0], Withheld: true}}})
-	equal(t, hidden(me), []string{"similar"})
+	equal(t, []any{c.Proposal.Reason, hidden(me)}, []any{"", []string{"similar", "reason"}})
 	l.judge(dataset, nil, definition, "c", "bad")
 	c = look()
 	equal(t, []any{c.Proposal.Similar, len(c.Later)}, []any{[]Similar{similar("c", "similar")}, 1})
 	l.judge(dataset, nil, definition, "b", "good")
-	equal(t, len(look().Later), 0)
+	c = look()
+	equal(t, []any{c.Proposal.Reason, len(c.Later)}, []any{"都说性能", 0})
 	equal(t, hidden(me), []string{})
 	l.read(func(r *Reader) error {
 		g, err := r.Log(dataset)
@@ -249,8 +271,8 @@ func TestSimilar(t *testing.T) {
 	must(t, err)
 	l.judge(dataset, nil, definition, "d", "good")
 	c, err = l.Open(study, me, q)
-	is(t, err, refs.ErrConflict)
-	equal(t, c, Card{})
+	must(t, err)
+	equal(t, []any{c.Proposal.Reason, len(c.Later)}, []any{"", 1})
 }
 
 // Who may see which part of a proposal, wherever a copy of it is.
@@ -508,10 +530,10 @@ func TestApply(t *testing.T) {
 		return err
 	}
 	for _, list := range [][]Outcome{nil, {{Item: l.ids("a")[0]}, {Item: l.ids("a")[0]}}} {
-		l.read(func(r *Reader) error {
-			names(t, r.Apply(nil, dataset, definition, ruleset, list), "outcomes")
-			return nil
+		_, err := l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "test", By: me, Locks: locks}, func(tx *refs.Tx) error {
+			return l.At(&tx.View, "run").Apply(tx, dataset, definition, ruleset, list)
 		})
+		names(t, err, "outcomes")
 	}
 	must(t, apply(0, "a", "bad"))
 	s := l.state(dataset, definition, "a")
@@ -537,4 +559,193 @@ func TestApply(t *testing.T) {
 	if !errors.As(err, &early) {
 		t.Fatal(err)
 	}
+}
+
+// A set can only show first what it has itself, and only what was proposed for
+// it or for no set. What an assistant says about two items at once waits for
+// both.
+func TestSimilarAcrossSets(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data(twelve)
+	definition := l.define(tone())
+	wide, narrow := l.dev(dataset, "a", "b"), l.dev(dataset, "a")
+	mode := func(set refs.Ref, m string) {
+		t.Helper()
+		must(t, l.SetMode(study, me, ModeRequest{l.next(), set, l.progress(set, definition).LastSeq, Mode{m, 10, PerGroup}}))
+	}
+	mode(narrow, SuggestionFirst)
+	propose := func(set *refs.Ref) refs.Ref {
+		o, err := l.Submit(study, bot, l.grant(dataset, set, "a", "b"), SuggestionRequest{RequestID: l.next(), Tool: SuggestSimilar, Dataset: dataset, Set: set, Definition: definition,
+			Proposals: []Proposal{{Item: l.ids("a")[0], Reason: "两条都是好评", Quote: "慢", Similar: []Similar{{l.ids("b")[0], "similar", "乙是好评", "不错"}}}}})
+		must(t, err)
+		return o.Ref
+	}
+	x := propose(&wide)
+	_, err := l.Open(study, me, OpenRequest{l.next(), &narrow, x, l.ids("a")[0]})
+	names(t, err, "set")
+	_, err = l.Open(study, me, OpenRequest{l.next(), nil, x, l.ids("a")[0]})
+	names(t, err, "set")
+	var early *Early
+	if _, err = l.Open(study, me, OpenRequest{l.next(), &wide, x, l.ids("a")[0]}); !errors.As(err, &early) {
+		t.Fatal(err)
+	}
+
+	free := propose(nil)
+	shows := func(c Card, whole bool) {
+		t.Helper()
+		equal(t, []any{strings.Contains(string(body(c)), "好评"), len(c.Later), c.Withheld}, []any{whole, map[bool]int{false: 1}[whole], false})
+		l.read(func(r *Reader) error {
+			list, err := r.Hidden(me, free, l.ids("a")[0])
+			must(t, err)
+			equal(t, list, map[bool][]string{true: {}, false: {"similar", "reason"}}[whole])
+			cards, err := r.Cards(dataset)
+			for _, x := range cards {
+				if x.Suggestion == free {
+					equal(t, x, c)
+				}
+			}
+			return err
+		})
+	}
+	first := OpenRequest{l.next(), &narrow, free, l.ids("a")[0]}
+	c, err := l.Open(study, me, first)
+	must(t, err)
+	shows(c, false)
+	mode(narrow, ResearcherFirst)
+	mode(wide, SuggestionFirst) // b is one of its cases, and nobody asks in it
+	c, err = l.Open(study, me, OpenRequest{l.next(), &narrow, free, l.ids("a")[0]})
+	must(t, err)
+	shows(c, false)
+	c, err = l.Open(study, me, OpenRequest{l.next(), &wide, free, l.ids("a")[0]})
+	must(t, err)
+	shows(c, true)
+	c, err = l.Open(study, me, first) // since it was seen by now
+	must(t, err)
+	shows(c, true)
+	c, err = l.Open(study, me, OpenRequest{l.next(), &wide, x, l.ids("a")[0]})
+	must(t, err)
+	equal(t, len(c.Later), 0)
+}
+
+// A set that is sealed is closed, whatever it is for: nobody hands its cases or
+// their relatives to an assistant.
+func TestSealedSets(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{Dev, Train, Check} {
+		l := fresh(t)
+		dataset := l.data("id,text,account\na,很慢,张三\nb,不错,李四\ne,同一人的另一句话,张三\nf,卡顿,王五\ng,耗电,赵六\n")
+		definition := l.define(tone())
+		q := SetRequest{Head: l.head("", 0), Role: role, Dataset: dataset, Selection: Selection{Strata: []Stratum{{"s", "rare", Rule{Items: l.ids("a")}, 1}}}}
+		if role == Check {
+			q.Time = anyTime
+		}
+		o, err := l.SaveSet(study, me, q)
+		must(t, err)
+		may := func(want bool, items ...string) {
+			t.Helper()
+			for _, item := range items {
+				release := l.Read(study, func(r *Reader) error {
+					_, err := r.Release(l.grant(dataset, nil, item), definition, "full")
+					return err
+				})
+				_, submit := l.Submit(study, bot, l.grant(dataset, nil, item), SuggestionRequest{RequestID: l.next(), Tool: SuggestLabel, Dataset: dataset, Definition: definition, Proposals: []Proposal{{Item: l.ids(item)[0]}}})
+				for _, err := range []error{release, submit} {
+					if want {
+						must(t, err)
+					} else {
+						refused(t, err, "items_not_allowed")
+					}
+				}
+			}
+		}
+		draw := func() string {
+			o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: dataset, Selection: Selection{RandomN: 1}})
+			must(t, err)
+			return o.Ref.ID
+		}
+		shown := func(id string) bool {
+			l.read(func(r *Reader) error {
+				list, err := r.Sets()
+				for _, x := range list {
+					equal(t, x, l.find(r, x.Ref.ID))
+				}
+				return err
+			})
+			return l.view(id).Details != nil
+		}
+		drafted := role != Check
+		may(drafted, "a", "e")
+		equal(t, shown(o.Ref.ID), drafted)
+		beside := draw() // while it was a draft
+		set := l.sealed(o.Ref)
+		may(false, "a", "e")
+		may(true, "b")
+		equal(t, shown(set.ID), false)
+		d := l.view(beside).Details
+		equal(t, []any{d.Withheld, d.Eligible, strings.Contains(string(body(d.Excluded)), l.ids("a")[0])}, []any{true, nil, false})
+		equal(t, l.left(refs.Ref{ID: draw()})[reserved], "a e")
+		l.opened(set)
+		may(true, "a", "e")
+		equal(t, shown(set.ID), true)
+		equal(t, l.view(beside).Details.Withheld, false)
+	}
+}
+
+// Two requests are the same only if nothing in them differs, and one that shows
+// nothing new leaves nothing behind.
+func TestOpenTwice(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data(twelve)
+	definition := l.define(tone())
+	q := SuggestionRequest{RequestID: l.next(), Tool: SuggestLabel, Dataset: dataset, Definition: definition, Proposals: []Proposal{{Item: l.ids("a")[0], Confidence: "0.5", Reason: "无", Quote: "慢"}}}
+	_, err := l.Submit(study, bot, l.grant(dataset, nil, "a"), q)
+	must(t, err)
+	q.Proposals = []Proposal{q.Proposals[0]}
+	q.Proposals[0].Labels = []LabelClaim{}
+	_, err = l.Submit(study, bot, l.grant(dataset, nil, "a"), q)
+	is(t, err, refs.ErrConflict)
+	q.RequestID = l.next()
+	none, err := l.Submit(study, bot, l.grant(dataset, nil, "a"), q)
+	must(t, err)
+
+	x := l.proposes(dataset, nil, definition, "0.9", "bad", "a", "b", "c")
+	for _, item := range []string{"a", "b", "c"} {
+		l.judge(dataset, nil, definition, item, "good")
+	}
+	c, err := l.Open(study, me, OpenRequest{l.next(), nil, none.Ref, l.ids("a")[0]})
+	must(t, err)
+	equal(t, c.Proposal.Labels, []LabelClaim{})
+	look := func(id, item string) error {
+		_, err := l.Open(study, me, OpenRequest{id, nil, x, l.ids(item)[0]})
+		return err
+	}
+	last := func() (n int) {
+		l.read(func(r *Reader) error { g, err := r.Log(dataset); n = g.Last; return err })
+		return n
+	}
+	must(t, look("one", "a"))
+	must(t, look("two", "b"))
+	must(t, look("one", "a"))
+	is(t, look("one", "b"), refs.ErrConflict)
+	is(t, look("two", "a"), refs.ErrConflict)
+	was, files := last(), tree(t, l.dir)
+	must(t, look("three", "a"))
+	equal(t, tree(t, l.dir), files)
+
+	// Two windows ask for the same at once.
+	l2 := open(t, l.dir)
+	l2.learn(dataset)
+	done := make(chan error)
+	for i, s := range []*Store{l.Store, l2.Store, l.Store, l2.Store} {
+		go func() {
+			_, err := s.Open(study, me, OpenRequest{fmt.Sprint("window-", i), nil, x, l2.id["c"]})
+			done <- err
+		}()
+	}
+	for range 4 {
+		must(t, <-done)
+	}
+	equal(t, last(), was+1)
 }

@@ -3,9 +3,11 @@ package coding
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
@@ -233,7 +235,7 @@ func TestIdentityVersion(t *testing.T) {
 	now := l.pick([]refs.Ref{may, june}, []refs.Ref{first, second})
 	equal(t, []int{l.item(now, "a").Version, l.item(now, "b").Version}, []int{2, 1})
 	_, err = l.merge(now, "a", []refs.Ref{j}, "a", "b")
-	refused(t, err, "not_connected")
+	refused(t, err, "judgment_outside_group")
 	_, err = l.merge(now, "a", []refs.Ref{l.compared(now, answers("same_event"), "a", "b")}, "a", "b")
 	must(t, err)
 }
@@ -295,7 +297,7 @@ func TestConflict(t *testing.T) {
 	l.judge(dataset, nil, definition, "a", "bad")
 	equal(t, status(), []any{Labelled, []string{"bad"}, false})
 	resolve := func(change func(*ResolveRequest)) error {
-		q := ResolveRequest{l.next(), Resolution{identity, 0, definition, unit().StateSHA256, l.says(dataset, "a", "slow"), "以第一条为准"}}
+		q := ResolveRequest{l.next(), 0, Resolution{identity, 0, definition, unit().StateSHA256, l.says(dataset, "a", "slow"), "以第一条为准"}}
 		change(&q)
 		return l.ResolveGroup(study, me, q)
 	}
@@ -495,4 +497,120 @@ func TestP11_R08_09_Language(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// What makes items one is said about just these items, as they are in the
+// dataset.
+func TestMergeWithinGroup(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	table := "id,text\na,昨天更新后一直闪退\nb,更新以后总是崩溃\nc,一打开就退出去了\nd,刚打开就没了\n"
+	may, first := l.enter("store", "2025-05-01", table, nil)
+	june, second := l.enter("store", "2025-06-01", table, &may)
+	batches, schemas := []refs.Ref{may, june}, []refs.Ref{first, second}
+	dataset := l.pick(batches, schemas)
+	ac, cb := l.compared(dataset, answers("same_event"), "a", "c"), l.compared(dataset, answers("same_event"), "c", "b")
+	_, err := l.merge(dataset, "a", []refs.Ref{ac, cb}, "a", "b")
+	refused(t, err, "judgment_outside_group")
+	_, err = l.merge(dataset, "a", []refs.Ref{ac, cb}, "a", "b", "c")
+	must(t, err)
+	_, err = l.merge(dataset, "a", []refs.Ref{ac, l.compared(dataset, answers("same_event"), "b", "d")}, "a", "b", "c", "d")
+	refused(t, err, "not_connected")
+	_, err = l.SaveIdentity(study, me, IdentityRequest{l.head("", 0), dataset, []IdentityGroup{{Members: l.ids("a", "b"), Decision: Keep, Judgments: []refs.Ref{ac}}}})
+	refused(t, err, "judgment_outside_group")
+
+	// Another version of a judgment is about the same comments.
+	q := l.pair(dataset, answers("same_event"), "a", "b")
+	q.Head = l.head(ac.ID, 1)
+	_, err = l.JudgeIdentity(study, me, q)
+	names(t, err, "items")
+	q = l.pair(dataset, answers("same_event"), "c", "a")
+	q.Head = l.head(ac.ID, 1)
+	_, err = l.JudgeIdentity(study, me, q)
+	must(t, err)
+
+	// One comment that was collected twice is two items until somebody says so.
+	o, err := l.Raw.CreateDataset(study, me, rawdata.DatasetRequest{RequestID: l.next(), Selection: rawdata.Selection{
+		Batches: batches, Schemas: schemas, AsOf: time.Now().Add(time.Hour), CountBasis: rawdata.PerCapture, Deleted: "exclude"}})
+	must(t, err)
+	twice, other := []string{}, ""
+	l.read(func(r *Reader) error {
+		f, err := r.Frame(o.Ref)
+		if err != nil {
+			return err
+		}
+		for _, x := range f.Items {
+			if strings.HasSuffix(x.Record, ":a") {
+				twice = append(twice, x.ID)
+			} else if strings.HasSuffix(x.Record, ":c") {
+				other = x.ID
+			}
+		}
+		return err
+	})
+	equal(t, len(twice), 2)
+	save := func(judgments []refs.Ref, members ...string) error {
+		_, err := l.SaveIdentity(study, me, IdentityRequest{l.head("", 0), o.Ref, []IdentityGroup{{Members: members, Decision: Merge, Representative: &twice[0], Judgments: judgments}}})
+		return err
+	}
+	refused(t, save(nil, twice...), "not_connected")
+	again := l.compared(dataset, answers("same_event"), "a", "c")
+	must(t, save([]refs.Ref{again}, append(twice, other)...))
+}
+
+// Two windows show the same conflict, and the word of one does not vanish behind
+// that of the other.
+func TestTwoResolutions(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data("id,text\na,昨天更新后一直闪退\nb,昨天更新后一直闪退了\n")
+	definition := l.define(tone())
+	identity, err := l.merge(dataset, "a", []refs.Ref{l.compared(dataset, answers("same_event"), "a", "b")}, "a", "b")
+	must(t, err)
+	l.judge(dataset, nil, definition, "a", "good")
+	l.judge(dataset, nil, definition, "b", "bad")
+	unit := func() (u Unit) {
+		l.read(func(r *Reader) error { list, err := r.Units(dataset, &identity, definition); u = list[0]; return err })
+		return u
+	}
+	ask := func(id string, prev int, label string) ResolveRequest {
+		return ResolveRequest{id, prev, Resolution{identity, 0, definition, unit().StateSHA256, l.says(dataset, "a", label), "以此为准"}}
+	}
+	first, second := ask("one", unit().Resolved, "good"), ask("two", unit().Resolved, "bad")
+	must(t, l.ResolveGroup(study, me, first))
+	err = l.ResolveGroup(study, me, second)
+	is(t, err, refs.ErrConflict)
+	var latest *Resolved
+	if !errors.As(err, &latest) {
+		t.Fatal(err)
+	}
+	equal(t, []any{latest.Seq, latest.Latest}, []any{unit().Resolved, first.Resolution})
+	must(t, l.ResolveGroup(study, me, first)) // which is not carried out again
+	equal(t, []any{unit().Labels.IDs(), unit().Resolved}, []any{[]string{"good"}, latest.Seq})
+	is(t, l.ResolveGroup(study, me, ask("three", latest.Seq+1, "bad")), refs.ErrConflict)
+	must(t, l.ResolveGroup(study, me, ask("four", latest.Seq, "bad")))
+	equal(t, []any{unit().Labels.IDs(), unit().Resolved}, []any{[]string{"bad"}, latest.Seq + 1})
+
+	// When the labels change, nothing is resolved any more.
+	l.judge(dataset, nil, definition, "b", "slow")
+	equal(t, []any{unit().Conflict, unit().Resolved}, []any{true, 0})
+	is(t, l.ResolveGroup(study, me, ask("five", latest.Seq+1, "bad")), refs.ErrConflict)
+	must(t, l.ResolveGroup(study, me, ask("six", 0, "slow")))
+}
+
+// However often a text is said to mention something, the numbers stay numbers.
+func TestMentions(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data(twelve)
+	d := Definition{Meaning: tone()}
+	claims := func(item string, n int) Labels {
+		out := l.says(dataset, item, "bad")
+		out[0].Count = n
+		return out
+	}
+	must(t, ValidateLabels(&d, l.item(dataset, "a"), claims("a", 1_000_000)))
+	refused(t, ValidateLabels(&d, l.item(dataset, "a"), claims("a", 1_000_001)), "count:bad")
+	got := d.Tally([]Unit{{Status: Labelled, Labels: claims("a", math.MaxInt)}, {Status: Labelled, Labels: claims("b", 1)}})
+	equal(t, got.Counts[1], Count{"bad", 2, 1_000_001})
 }

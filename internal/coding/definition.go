@@ -145,7 +145,13 @@ func (s *Store) SaveDefinition(study refs.Study, by refs.Actor, q DefinitionRequ
 		if q.BaseVersion > 0 {
 			d.Parent = &q.BaseVersion
 		}
-		shown := &used{}
+		before, shown := &used{}, &used{}
+		if len(q.Examples) > 0 {
+			var err error
+			if before, err = r.used(""); err != nil {
+				return err
+			}
+		}
 		for _, c := range q.Examples {
 			f, x, err := r.example(c)
 			if err != nil {
@@ -158,7 +164,7 @@ func (s *Store) SaveDefinition(study refs.Study, by refs.Actor, q DefinitionRequ
 		if err != nil {
 			return err
 		}
-		return r.burn(tx, shown.origins, o.Ref, q.AcceptBurn)
+		return r.burn(tx, before, shown.origins, o.Ref, q.AcceptBurn)
 	}, more...)
 	if err != nil {
 		return refs.Object{}, err
@@ -216,15 +222,27 @@ func (m *Meaning) check() error {
 	if len(ids) == 0 || twice(ids) {
 		return invalid("labels")
 	}
+	known := map[string]bool{}
+	for _, l := range ids {
+		known[l] = true
+	}
 	for _, c := range m.Constraints {
-		strange := func(l string) bool { return !slices.Contains(ids, l) }
+		strange := func(l string) bool { return !known[l] }
 		if !one(c.Kind, "exclusive", "implies", "co_occur") || len(c.Labels) < 2 || twice(c.Labels) || slices.ContainsFunc(c.Labels, strange) {
 			return invalid("constraints")
 		}
 	}
+	brings, fine := m.brings(), map[string]bool{}
 	for _, l := range ids {
-		if len(m.broken(m.needed(l))) > 0 {
+		if fine[l] {
+			continue // it brings no more than one that brings it
+		}
+		all := m.needed(l, brings)
+		if len(m.broken(all)) > 0 {
 			return invalid("constraints") // the label could never be given
+		}
+		for _, x := range all {
+			fine[x] = true
 		}
 	}
 	for _, c := range m.Confusable {
@@ -251,16 +269,34 @@ func (m *Meaning) check() error {
 	return nil
 }
 
+// brings lists for each label the constraints that ask for others beside it.
+func (m *Meaning) brings() map[string][]int {
+	out := map[string][]int{}
+	for i, c := range m.Constraints {
+		switch c.Kind {
+		case "implies":
+			out[c.Labels[0]] = append(out[c.Labels[0]], i)
+		case "co_occur":
+			for _, l := range c.Labels {
+				out[l] = append(out[l], i)
+			}
+		}
+	}
+	return out
+}
+
 // needed lists the labels that a label brings with it.
-func (m *Meaning) needed(label string) []string {
-	out := []string{label}
+func (m *Meaning) needed(label string, brings map[string][]int) []string {
+	out, has, done := []string{label}, map[string]bool{label: true}, map[int]bool{}
 	for i := 0; i < len(out); i++ {
-		for _, c := range m.Constraints {
-			if c.Kind == "implies" && c.Labels[0] == out[i] || c.Kind == "co_occur" && slices.Contains(c.Labels, out[i]) {
-				for _, l := range c.Labels {
-					if !slices.Contains(out, l) {
-						out = append(out, l)
-					}
+		for _, c := range brings[out[i]] {
+			if done[c] {
+				continue
+			}
+			done[c] = true
+			for _, l := range m.Constraints[c].Labels {
+				if !has[l] {
+					out, has[l] = append(out, l), true
 				}
 			}
 		}
@@ -270,16 +306,19 @@ func (m *Meaning) needed(label string) []string {
 
 // broken names the constraints that a set of labels violates.
 func (m *Meaning) broken(labels []string) []string {
-	out := []string{}
+	out, has := []string{}, map[string]bool{}
+	for _, l := range labels {
+		has[l] = true
+	}
 	for _, c := range m.Constraints {
 		n := 0
 		for _, l := range c.Labels {
-			if slices.Contains(labels, l) {
+			if has[l] {
 				n++
 			}
 		}
 		if c.Kind == "exclusive" && n > 1 || c.Kind == "co_occur" && n > 0 && n < len(c.Labels) ||
-			c.Kind == "implies" && slices.Contains(labels, c.Labels[0]) && n < len(c.Labels) {
+			c.Kind == "implies" && has[c.Labels[0]] && n < len(c.Labels) {
 			out = append(out, c.Kind+":"+strings.Join(c.Labels, ","))
 		}
 	}
@@ -374,10 +413,13 @@ func ValidateLabels(d *Definition, x *Item, claims []LabelClaim) error {
 	return nil
 }
 
+// most is how often a text can mention a label, by far.
+const most = 1_000_000
+
 // claimed checks one label by itself.
 func (d *Definition) claimed(l Label, c LabelClaim, text string) []string {
 	out := []string{}
-	if c.Count < 1 {
+	if c.Count < 1 || c.Count > most {
 		out = append(out, "count")
 	}
 	if len(c.Spans) == 0 {

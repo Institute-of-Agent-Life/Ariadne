@@ -114,8 +114,8 @@ type Draw struct {
 	Seed      uint64      `json:"seed,string"` // a number of this size is not exact in every reader of JSON
 	OrderSeed uint64      `json:"order_seed,string"`
 	Items     []Chosen    `json:"items"`
-	// Against are the check sets that were closed then. As long as one of them
-	// is, the numbers above would tell how much it holds.
+	// Against are the sets that nobody had opened then. As long as one of them is
+	// closed, the numbers above would tell how much it holds.
 	Against []string `json:"against"`
 }
 
@@ -163,58 +163,89 @@ func (d *Draw) order() []string {
 // drawn is a stored set with all that is known of it. Only a SetView of it may
 // leave the package.
 type drawn struct {
-	id     string
-	ref    refs.Ref
-	set    Set
-	frame  *Frame
-	log    *Log
-	opened int // the number of the event
-	burned map[string]bool
+	id       string
+	ref      refs.Ref
+	set      Set
+	frame    *Frame
+	log      *Log
+	opened   int            // the number of the event
+	before   map[string]int // the last number in each log when it was opened
+	lost     []Loss
+	burned   map[string]bool // all that it lost
+	isolated bool            // in time
+	ever     []*Item         // see used
 	Draw
 }
 
-func (d *drawn) dark() bool { return d.set.Role == Check && d.opened == 0 }
-func (d *drawn) has(item string) bool {
-	return slices.ContainsFunc(d.Items, func(c Chosen) bool { return c.Item == item })
+// dark says that nobody may be told which cases a set has. A draft for
+// development is shown to whoever draws it.
+func (d *drawn) dark() bool {
+	return d.opened == 0 && (d.set.Role == Check || d.set.State == Sealed)
 }
 
+// chosen finds a case. A draw has them in order.
+func (d *drawn) chosen(item string) (Chosen, bool) {
+	i, ok := slices.BinarySearchFunc(d.Items, item, func(c Chosen, item string) int { return strings.Compare(c.Item, item) })
+	if !ok {
+		return Chosen{}, false
+	}
+	return d.Items[i], true
+}
+
+func (d *drawn) has(item string) bool { _, ok := d.chosen(item); return ok }
+
 func (r *Reader) drawn(id string) (*drawn, error) {
+	if d := r.sets[id]; d != nil {
+		return d, nil
+	}
 	o, err := r.Latest("coding_set", id)
 	if err != nil {
 		return nil, err
 	}
-	d := &drawn{id: id, ref: o.Ref, burned: map[string]bool{}}
+	d := &drawn{id: id, ref: o.Ref, lost: []Loss{}, burned: map[string]bool{}}
 	if d.set, err = refs.Read[Set](o); err != nil {
 		return nil, err
 	}
-	if err = r.reveal(d.set.DrawSHA256, &d.Draw); err != nil {
+	x, err := reveal[Draw](r, d.set.DrawSHA256)
+	if err != nil {
 		return nil, err
 	}
+	d.Draw, d.isolated = *x, x.Time.Rule == "disjoint"
 	if d.frame, err = r.Frame(d.set.Dataset); err != nil {
 		return nil, err
 	}
 	if d.log, err = r.log(d.set.Dataset); err != nil {
 		return nil, err
 	}
-	for _, e := range d.log.Events {
-		if e.Set == nil || e.Set.ID != id {
-			continue
-		}
-		switch e.Type {
-		case OpenedEvent:
-			d.opened = e.Seq
-		case BurnedEvent:
-			list, err := r.burnt(e)
-			if err != nil {
+	for _, i := range d.log.in[id] {
+		if e := d.log.Events[i]; e.Type == OpenedEvent {
+			var x opening
+			if err = fs.Decode(e.Body, &x); err != nil {
 				return nil, err
 			}
-			for _, item := range list {
-				if d.has(item) {
-					d.burned[item] = true
-				}
+			d.opened, d.before = e.Seq, x.Logs
+		}
+	}
+	for _, i := range d.log.in[""] {
+		var x burning
+		if d.log.Events[i].Type != BurnedEvent {
+			continue
+		}
+		if err = fs.Decode(d.log.Events[i].Body, &x); err != nil {
+			return nil, err
+		}
+		b, err := reveal[burnt](r, x.SealedSHA256)
+		if err != nil {
+			return nil, err
+		}
+		if loss, ok := b.Lost[id]; ok {
+			d.lost, d.isolated = append(d.lost, loss), d.isolated && !loss.Time
+			for _, item := range loss.Items {
+				d.burned[item] = true
 			}
 		}
 	}
+	r.sets[id] = d
 	return d, nil
 }
 
@@ -346,7 +377,11 @@ func (r *Reader) draft(tx *refs.Tx, q SetRequest, from *refs.Ref) (refs.Object, 
 			return none, invalid("role")
 		}
 	}
-	d, err := r.sample(q, f, id)
+	u, err := r.used(id)
+	if err != nil {
+		return none, err
+	}
+	d, err := r.sample(q, f, u)
 	if err != nil {
 		return none, err
 	}
@@ -358,7 +393,7 @@ func (r *Reader) draft(tx *refs.Tx, q SetRequest, from *refs.Ref) (refs.Object, 
 	for _, item := range q.Purposive {
 		picked.add(f, f.at[item], origin{})
 	}
-	return o, r.burn(tx, picked.origins, o.Ref, q.AcceptBurn)
+	return o, r.burn(tx, u, picked.origins, o.Ref, q.AcceptBurn)
 }
 
 // putSet writes a version of a set beside its sealed draw.
@@ -452,7 +487,7 @@ func (s *Store) OpenSet(study refs.Study, by refs.Actor, q Named) (out SetView, 
 				return err
 			}
 		}
-		return r.append(tx, d.set.Dataset, &d.ref, Act{Type: OpenedEvent, Body: body(opening{q.SetSHA256})})
+		return r.disclose(tx, d.set.Dataset, d.ref, q.SetSHA256)
 	})
 	if err != nil {
 		return SetView{}, err
@@ -463,10 +498,22 @@ func (s *Store) OpenSet(study refs.Study, by refs.Actor, q Named) (out SetView, 
 
 type opening struct {
 	SetSHA256 string `json:"set_sha256"`
+	// Logs are the last numbers in the logs of the study. What has a higher one
+	// came later, whatever the clock says.
+	Logs map[string]int `json:"logs"`
 }
 
-// SetView is a set as somebody may see it now. Details are missing as long as a
-// check set is closed.
+func (r *Reader) disclose(tx *refs.Tx, dataset, set refs.Ref, sha string) error {
+	x := opening{sha, map[string]int{}}
+	err := r.eachLog(func(l *Log) error { x.Logs[l.Dataset.ID] = l.Last; return nil })
+	if err != nil {
+		return err
+	}
+	return r.append(tx, dataset, &set, Act{Type: OpenedEvent, Body: body(x)})
+}
+
+// SetView is a set as somebody may see it now. Details are missing as long as it
+// is closed.
 type SetView struct {
 	Ref       refs.Ref  `json:"ref"`
 	Role      string    `json:"role"`
@@ -478,9 +525,9 @@ type SetView struct {
 	Details   *Details  `json:"details"`
 }
 
-// Details have no numbers about what could be drawn as long as another check
-// set was kept out of it that is still closed. Withheld says so, whether or not
-// that set made a difference.
+// Details have no numbers about what could be drawn as long as another set was
+// kept out of it that is still closed. Withheld says so, whether or not that set
+// made a difference.
 type Details struct {
 	Salt      string      `json:"salt"`
 	Strata    []Drawn     `json:"strata"`
@@ -493,7 +540,7 @@ type Details struct {
 	Seed      *string     `json:"seed"`
 	OrderSeed string      `json:"order_seed"`
 	Items     []Chosen    `json:"items"` // in the order of judging
-	Burned    []string    `json:"burned"`
+	Burned    []Loss      `json:"burned"`
 }
 
 type Drawn struct {
@@ -541,14 +588,16 @@ func (r *Reader) Sets() ([]SetView, error) {
 }
 
 func (r *Reader) details(d *drawn) (*Details, error) {
-	out := &Details{Salt: d.Salt, Strata: []Drawn{}, Time: d.Time, Isolated: d.Time.Rule == "disjoint", RandomN: d.RandomN,
-		Excluded: []Exclusion{}, OrderSeed: strconv.FormatUint(d.OrderSeed, 10), Items: []Chosen{}, Burned: []string{}}
+	out := &Details{Salt: d.Salt, Strata: []Drawn{}, Time: d.Time, Isolated: d.isolated, RandomN: d.RandomN,
+		Excluded: []Exclusion{}, OrderSeed: strconv.FormatUint(d.OrderSeed, 10), Items: []Chosen{}, Burned: d.lost}
+	closed := map[string]bool{}
 	for _, id := range d.Against {
 		x, err := r.drawn(id)
 		if err != nil {
 			return nil, err
 		}
-		out.Withheld = out.Withheld || x.dark()
+		closed[id] = x.dark()
+		out.Withheld = out.Withheld || closed[id]
 	}
 	for _, s := range d.Strata {
 		if out.Withheld && s.ID == other {
@@ -561,7 +610,7 @@ func (r *Reader) details(d *drawn) (*Details, error) {
 		out.Strata = append(out.Strata, x)
 	}
 	for _, x := range d.Excluded {
-		if !out.Withheld || x.Reason != reserved {
+		if !out.Withheld || x.Reason != reserved && !closed[x.Set] {
 			out.Excluded = append(out.Excluded, x)
 		}
 	}
@@ -570,14 +619,11 @@ func (r *Reader) details(d *drawn) (*Details, error) {
 		out.Eligible, out.Seed = &d.Eligible, &seed
 	}
 	for _, id := range d.order() {
-		c := d.Items[slices.IndexFunc(d.Items, func(c Chosen) bool { return c.Item == id })]
+		c, _ := d.chosen(id)
 		if out.Withheld {
 			c.Prob = ""
 		}
 		out.Items = append(out.Items, c)
-		if d.burned[id] {
-			out.Burned = append(out.Burned, id)
-		}
 	}
 	return out, nil
 }

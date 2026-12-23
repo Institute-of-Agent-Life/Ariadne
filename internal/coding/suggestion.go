@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,9 +23,9 @@ const (
 // or unlike it, or what the item is good for in a first set.
 type Proposal struct {
 	Item       string       `json:"item"`
-	Labels     []LabelClaim `json:"labels,omitempty"`
+	Labels     []LabelClaim `json:"labels,omitzero"`      // an empty list says that none applies
 	Confidence string       `json:"confidence,omitempty"` // from 0 to 1, as a decimal
-	Similar    []Similar    `json:"similar,omitempty"`
+	Similar    []Similar    `json:"similar,omitzero"`
 	Kind       string       `json:"kind,omitempty"` // of the stratum that the item would stand for
 	Reason     string       `json:"reason"`
 	Quote      string       `json:"quote"`
@@ -91,10 +92,13 @@ func (s *Store) Submit(study refs.Study, by refs.Actor, g Excerpts, q Suggestion
 			return err
 		}
 		x := Suggestion{"ariadne.coding-suggestion/v1", q.Tool, q.Dataset, q.Set, q.Definition, by, []string{}, []string{}, ""}
-		kept, items := proposals{s.salt(), []Proposal{}}, []string{}
+		kept, items, granted := proposals{s.salt(), []Proposal{}}, []string{}, map[string]bool{}
+		for _, item := range g.Items {
+			granted[item] = true
+		}
 		for _, a := range q.Proposals {
 			items = append(items, a.Item)
-			if !slices.Contains(g.Items, a.Item) || slices.ContainsFunc(a.Similar, func(b Similar) bool { return !slices.Contains(g.Items, b.Item) }) {
+			if !granted[a.Item] || slices.ContainsFunc(a.Similar, func(b Similar) bool { return !granted[b.Item] }) {
 				return refuse("not_granted")
 			}
 			if a.sound(q.Tool, &d, p.frame) {
@@ -106,6 +110,7 @@ func (s *Store) Submit(study refs.Study, by refs.Actor, g Excerpts, q Suggestion
 		if len(items) == 0 || twice(items) {
 			return invalid("proposals")
 		}
+		slices.SortFunc(kept.List, func(a, b Proposal) int { return strings.Compare(a.Item, b.Item) })
 		slices.Sort(x.Items)
 		slices.Sort(x.Void)
 		if x.SealedSHA256, err = s.hide(study, kept); err != nil {
@@ -123,7 +128,8 @@ func (s *Store) Submit(study refs.Study, by refs.Actor, g Excerpts, q Suggestion
 func same(a, b *refs.Ref) bool { return a == b || a != nil && b != nil && *a == *b }
 
 // sound checks a proposal against the text. An assistant counts characters
-// badly, so it may leave the place of a quote empty if there is only one.
+// badly, so it may leave the place of a quote empty if there is only one where it
+// can be.
 func (a *Proposal) sound(tool string, d *Definition, f *Frame) bool {
 	x := f.at[a.Item]
 	if !utf8.ValidString(a.Reason+a.Quote) || blank(a.Reason) || !within(d, x, a.Quote) {
@@ -159,10 +165,16 @@ func within(d *Definition, x *Item, quote string) bool {
 }
 
 func (e *Evidence) locate(text string) {
-	if e.Span == (library.Span{}) && e.Quote != "" && strings.Count(text, e.Quote) == 1 {
-		from := utf8.RuneCountInString(text[:strings.Index(text, e.Quote)])
-		e.Span = library.Span{from, from + utf8.RuneCountInString(e.Quote)}
+	i := strings.Index(text, e.Quote)
+	if e.Span != (library.Span{}) || e.Quote == "" || i < 0 {
+		return
 	}
+	_, one := utf8.DecodeRuneInString(text[i:])
+	if strings.Contains(text[i+one:], e.Quote) {
+		return // two places can overlap
+	}
+	from := utf8.RuneCountInString(text[:i])
+	e.Span = library.Span{from, from + utf8.RuneCountInString(e.Quote)}
 }
 
 func (r *Reader) suggestion(ref refs.Ref) (Suggestion, error) {
@@ -177,7 +189,9 @@ type Card struct {
 	Withheld   bool      `json:"withheld"`
 	Tool       string    `json:"tool,omitempty"`
 	Proposal   *Proposal `json:"proposal,omitempty"`
-	// Later are the similar items whose part shows once they are judged.
+	// Later are the similar items whose part shows once they are judged. As long
+	// as there are any, the reason of the proposal is empty, since it can tell
+	// about them.
 	Later []Card `json:"later,omitempty"`
 }
 
@@ -190,72 +204,62 @@ type OpenRequest struct {
 
 // Open is the only way to read what an assistant proposed about an item. The
 // log says that it was seen before anybody sees it.
-func (s *Store) Open(study refs.Study, by refs.Actor, q OpenRequest) (Card, error) {
-	if !by.IsResearcher() {
-		return Card{}, refs.ErrIdentity
-	}
-	for range 2 {
-		var out Card
-		var fresh []Act
-		err := s.Read(study, func(r *Reader) (err error) {
-			out, fresh, _, err = r.open(q)
-			return err
-		})
+func (s *Store) Open(study refs.Study, by refs.Actor, q OpenRequest) (out Card, err error) {
+	_, err = s.write(study, by, q.RequestID, "coding_open", q, func(r *Reader, tx *refs.Tx) error {
+		x, err := r.suggestion(q.Suggestion)
 		if err != nil {
-			return Card{}, err
+			return err
+		}
+		if x.Set != nil && !same(x.Set, q.Set) {
+			return invalid("set") // another set can be worked through in another way
+		}
+		p, err := r.place(x.Dataset, q.Set)
+		if err != nil {
+			return err
+		}
+		if _, err = p.item(q.Item); err != nil {
+			return err
+		}
+		c, shown, err := r.card(p, q.Suggestion, x, q.Item, true)
+		if err != nil {
+			return err
+		}
+		if c.Withheld {
+			return &Early{q.Item}
+		}
+		fresh := []Act{}
+		for _, item := range shown {
+			if !p.log.seen(q.Suggestion, item) {
+				fresh = append(fresh, Act{Item: item, Type: SeenEvent, Body: body(Seen{q.Suggestion, x.Definition, p.frame.at[item].Record})})
+			}
 		}
 		if len(fresh) == 0 {
-			return out, nil
+			return errSeen
 		}
-		_, err = s.write(study, by, q.RequestID, "coding_open", q, func(r *Reader, tx *refs.Tx) error {
-			_, fresh, x, err := r.open(q)
-			if err != nil {
-				return err
-			}
-			return r.append(tx, x.Dataset, q.Set, fresh...)
-		})
-		if err != nil {
-			return Card{}, err
-		}
+		return r.append(tx, x.Dataset, q.Set, fresh...)
+	})
+	if err != nil && !errors.Is(err, errSeen) {
+		return Card{}, err
 	}
-	return Card{}, refs.ErrConflict // the request was used up when there was less to see
+	// What comes back is what the log says was seen, also when the request was
+	// carried out before.
+	err = s.Read(study, func(r *Reader) error {
+		x, err := r.suggestion(q.Suggestion)
+		if err != nil {
+			return err
+		}
+		p, err := r.place(x.Dataset, nil)
+		if err == nil {
+			out, _, err = r.card(p, q.Suggestion, x, q.Item, false)
+		}
+		return err
+	})
+	return out, err
 }
 
-// open finds what a request may show and which of it was not seen before.
-func (r *Reader) open(q OpenRequest) (Card, []Act, Suggestion, error) {
-	x, err := r.suggestion(q.Suggestion)
-	if err != nil {
-		return Card{}, nil, x, err
-	}
-	p, err := r.place(x.Dataset, q.Set)
-	if err != nil {
-		return Card{}, nil, x, err
-	}
-	if _, err = p.item(q.Item); err != nil {
-		return Card{}, nil, x, err
-	}
-	if !slices.Contains(x.Items, q.Item) {
-		return Card{}, nil, x, refs.ErrNotFound
-	}
-	first := q.Set == nil || p.log.mode(q.Set).Mode == ResearcherFirst
-	may := func(item string) bool {
-		return !first || p.log.seen(q.Suggestion, item) || p.log.State(item, x.Definition).judged()
-	}
-	if !may(q.Item) {
-		return Card{}, nil, x, &Early{q.Item}
-	}
-	out, shown, err := r.card(q.Suggestion, x, q.Item, may)
-	if err != nil {
-		return Card{}, nil, x, err
-	}
-	fresh := []Act{}
-	for _, item := range shown {
-		if !p.log.seen(q.Suggestion, item) {
-			fresh = append(fresh, Act{Item: item, Type: SeenEvent, Body: body(Seen{q.Suggestion, x.Definition, p.frame.at[item].Record})})
-		}
-	}
-	return out, fresh, x, nil
-}
+// errSeen ends a request that shows nothing new, so that the log gets no line
+// and the request no result.
+var errSeen = errors.New("已经看过")
 
 // Early refuses to show a proposal about an item that was not judged yet.
 type Early struct{ Item string }
@@ -264,14 +268,29 @@ func (*Early) Error() string        { return "请先判断，再看建议" }
 func (*Early) Is(target error) bool { return target == refs.ErrConflict }
 func (*Early) Code() string         { return "judge_first" }
 
-// card reads a proposal as far as its items may be seen, and lists those.
-func (r *Reader) card(ref refs.Ref, x Suggestion, item string, may func(string) bool) (Card, []string, error) {
-	var all proposals
-	if err := r.reveal(x.SealedSHA256, &all); err != nil {
+// may says whether somebody may see what a suggestion says about an item: what
+// was seen before and, when it is asked for, about what the researcher has
+// judged or a set shows first. Such a set has a say about its own cases only.
+func (p *place) may(ref refs.Ref, x Suggestion, item string, asked bool) bool {
+	return p.log.seen(ref, item) || asked && (p.log.State(item, x.Definition).judged() ||
+		p.set != nil && p.set.has(item) && p.log.mode(&p.set.ref).Mode == SuggestionFirst)
+}
+
+// card is the only way from a sealed proposal to somebody. It reads as much as
+// may be seen, and lists the items that this is about.
+func (r *Reader) card(p place, ref refs.Ref, x Suggestion, item string, asked bool) (Card, []string, error) {
+	if _, ok := slices.BinarySearch(x.Items, item); !ok {
+		return Card{}, nil, refs.ErrNotFound
+	}
+	if !p.may(ref, x, item, asked) {
+		return Card{Suggestion: ref, Item: item, Withheld: true}, nil, nil
+	}
+	all, err := reveal[proposals](r, x.SealedSHA256)
+	if err != nil {
 		return Card{}, nil, err
 	}
-	i := slices.IndexFunc(all.List, func(a Proposal) bool { return a.Item == item })
-	if i < 0 {
+	i, ok := slices.BinarySearchFunc(all.List, item, func(a Proposal, item string) int { return strings.Compare(a.Item, item) })
+	if !ok {
 		return Card{}, nil, refs.ErrDamaged
 	}
 	a, shown := all.List[i], []string{item}
@@ -279,18 +298,17 @@ func (r *Reader) card(ref refs.Ref, x Suggestion, item string, may func(string) 
 	others := a.Similar
 	a.Similar = nil
 	for _, b := range others {
-		if may(b.Item) {
+		if p.may(ref, x, b.Item, asked) {
 			a.Similar, shown = append(a.Similar, b), append(shown, b.Item)
 		} else {
-			out.Later = append(out.Later, withheld(ref, b.Item))
+			out.Later = append(out.Later, Card{Suggestion: ref, Item: b.Item, Withheld: true})
 		}
+	}
+	if len(out.Later) > 0 {
+		a.Reason = ""
 	}
 	slices.SortFunc(out.Later, func(a, b Card) int { return strings.Compare(a.Item, b.Item) })
 	return out, shown, nil
-}
-
-func withheld(ref refs.Ref, item string) Card {
-	return Card{Suggestion: ref, Item: item, Withheld: true}
 }
 
 // Cards lists all proposals about a dataset, each by its item. Those that were
@@ -305,13 +323,10 @@ func (r *Reader) Cards(dataset refs.Ref) ([]Card, error) {
 		if x.Dataset != dataset {
 			return nil
 		}
-		may := func(item string) bool { return p.log.seen(ref, item) }
 		for _, item := range x.Items {
-			c := withheld(ref, item)
-			if may(item) {
-				if c, _, err = r.card(ref, x, item, may); err != nil {
-					return err
-				}
+			c, _, err := r.card(p, ref, x, item, false)
+			if err != nil {
+				return err
 			}
 			out = append(out, c)
 		}
@@ -361,16 +376,22 @@ func (r *Reader) Hidden(by refs.Actor, suggestion refs.Ref, item string) ([]stri
 		}
 		return secret, nil
 	}
-	l, err := r.log(x.Dataset)
-	if err != nil || !slices.Contains(x.Items, item) || !l.seen(suggestion, item) {
-		return secret, err
-	}
-	c, _, err := r.card(suggestion, x, item, func(other string) bool { return l.seen(suggestion, other) })
+	return r.hidden(suggestion, x, item)
+}
+
+func (r *Reader) hidden(suggestion refs.Ref, x Suggestion, item string) ([]string, error) {
+	p, err := r.place(x.Dataset, nil)
 	if err != nil {
 		return secret, err
 	}
-	if len(c.Later) > 0 {
-		return []string{"similar"}, nil
+	c, _, err := r.card(p, suggestion, x, item, false)
+	switch {
+	case isMissing(err) || err == nil && c.Withheld:
+		return secret, nil
+	case err != nil:
+		return secret, err
+	case len(c.Later) > 0:
+		return []string{"similar", "reason"}, nil
 	}
 	return []string{}, nil
 }
@@ -397,7 +418,7 @@ func (r *Reader) HiddenJob(by refs.Actor, job string) (bool, error) {
 		}
 		found, hidden = true, hidden || len(x.Void) > 0
 		for _, item := range x.Items {
-			list, err := r.Hidden(by, ref, item)
+			list, err := r.hidden(ref, x, item)
 			if err != nil {
 				return err
 			}

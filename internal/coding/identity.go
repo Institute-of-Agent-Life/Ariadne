@@ -1,7 +1,10 @@
 package coding
 
 import (
+	"cmp"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
@@ -79,13 +82,26 @@ func (s *Store) JudgeIdentity(study refs.Study, by refs.Actor, q IdentityJudgmen
 	if err != nil {
 		return refs.Object{}, err
 	}
-	res, err := s.write(study, by, q.RequestID, "identity_judgment", q, func(_ *Reader, tx *refs.Tx) error {
+	res, err := s.write(study, by, q.RequestID, "identity_judgment", q, func(r *Reader, tx *refs.Tx) error {
 		x := IdentityJudgment{Schema: "ariadne.identity-judgment/v1", identityJudgment: q.identityJudgment}
 		if q.BaseVersion > 0 {
 			x.Supersedes = &q.BaseVersion
 		}
-		_, err := tx.Put("identity_judgment", name(q.Head, "pair"), q.BaseVersion, x)
-		return err
+		o, err := tx.Put("identity_judgment", name(q.Head, "pair"), q.BaseVersion, x)
+		if err != nil || q.BaseVersion == 0 {
+			return err
+		}
+		if o, err = r.Version("identity_judgment", o.Ref.ID, q.BaseVersion); err != nil {
+			return err
+		}
+		old, err := refs.Read[IdentityJudgment](o)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(old.about(), q.about()) {
+			return invalid("items") // other comments need a judgment of their own
+		}
+		return nil
 	})
 	if err != nil {
 		return refs.Object{}, err
@@ -93,12 +109,18 @@ func (s *Store) JudgeIdentity(study refs.Study, by refs.Actor, q IdentityJudgmen
 	return res.Outputs[0], nil
 }
 
-func (q *IdentityJudgmentRequest) check() error {
-	about := []refs.Ref{}
-	for _, i := range q.Items {
-		about = append(about, i.Record)
+// about lists the versions of records that a judgment compares, in some order.
+func (j *identityJudgment) about() []refs.Ref {
+	out := []refs.Ref{}
+	for _, i := range j.Items {
+		out = append(out, i.Record)
 	}
-	if len(about) < 2 || twice(about) {
+	slices.SortFunc(out, func(a, b refs.Ref) int { return cmp.Or(strings.Compare(a.ID, b.ID), a.Version-b.Version) })
+	return out
+}
+
+func (q *IdentityJudgmentRequest) check() error {
+	if about := q.about(); len(about) < 2 || twice(about) {
 		return invalid("items")
 	}
 	a := q.Answers
@@ -184,8 +206,9 @@ func (s *Store) SaveIdentity(study refs.Study, by refs.Actor, q IdentityRequest)
 	return res.Outputs[0], nil
 }
 
-// sameItems checks a group. Items are merged only if judgments that say so
-// connect all of them, in the versions that the dataset has.
+// sameItems checks a group. Its judgments are about its items only, in the
+// versions that the dataset has, and those that say that items are one have to
+// connect all that are merged.
 func (r *Reader) sameItems(f *Frame, g *IdentityGroup) error {
 	if len(g.Members) == 0 || slices.ContainsFunc(g.Members, func(i string) bool { return f.at[i] == nil }) {
 		return invalid("groups.members")
@@ -206,8 +229,12 @@ func (r *Reader) sameItems(f *Frame, g *IdentityGroup) error {
 		record string
 		n      int
 	}
-	links, shared := &groups{node: map[string]int{}}, false
-	key := func(v version) string { return aRecord + string(body(v.n)) + "\x00" + v.record }
+	in, links, shared := map[version]int{}, &groups{node: map[string]int{}}, false
+	for _, item := range g.Members {
+		x := f.at[item]
+		in[version{x.Record, x.Version}] = links.add(x.Record + "\x00" + strconv.Itoa(x.Version))
+	}
+	told := map[version]bool{}
 	for _, ref := range g.Judgments {
 		j, err := load[IdentityJudgment](r, "identity_judgment", ref)
 		if err != nil {
@@ -219,17 +246,21 @@ func (r *Reader) sameItems(f *Frame, g *IdentityGroup) error {
 			return refuse("judgment_outdated")
 		}
 		shared = shared || !j.Answers.joins() && j.Answers.SameAccount.Value == "yes"
-		if !j.Answers.joins() {
-			continue
-		}
 		first := -1
 		for _, i := range j.Items {
 			t, err := load[rawdata.Text](r, "record", i.Record)
 			if err != nil {
 				return err
 			}
-			n := links.add(key(version{t.Record, t.Version}))
-			if first < 0 {
+			v := version{t.Record, t.Version}
+			n, ok := in[v]
+			if !ok {
+				return refuse("judgment_outside_group")
+			}
+			if !j.Answers.joins() {
+				continue
+			}
+			if told[v] = true; first < 0 {
 				first = n
 			}
 			links.join(first, n)
@@ -238,18 +269,17 @@ func (r *Reader) sameItems(f *Frame, g *IdentityGroup) error {
 	if g.Decision != Merge {
 		return nil
 	}
-	apart := map[int]bool{}
-	for _, item := range g.Members {
-		x := f.at[item]
-		apart[links.root(links.add(key(version{x.Record, x.Version})))] = true
+	apart, all := map[int]bool{}, true
+	for v, n := range in {
+		apart[links.root(n)], all = true, all && told[v]
 	}
-	if len(apart) > 1 && shared {
+	if all && len(apart) == 1 {
+		return nil
+	}
+	if shared {
 		return refuse("shared_account_only") // two comments of one person are two
 	}
-	if len(apart) > 1 {
-		return refuse("not_connected")
-	}
-	return nil
+	return refuse("not_connected")
 }
 
 // Statuses of a unit beside those of an item.
@@ -268,6 +298,8 @@ type Unit struct {
 	// Conflict says that the merged items are not labelled alike, so nobody
 	// knows what the unit is until the researcher resolves it.
 	Conflict bool `json:"label_conflict"`
+	// Resolved is the number of the resolution in force, or 0.
+	Resolved int `json:"resolution_seq"`
 	// Group is the number of the group from 0, or -1.
 	Group       int     `json:"group"`
 	StateSHA256 string  `json:"members_state_sha256"`
@@ -334,7 +366,7 @@ func (r *Reader) Units(dataset refs.Ref, identity *refs.Ref, definition refs.Ref
 		default:
 			u.states(p.log, definition)
 			if u.Conflict {
-				u.resolve(p.log, *identity)
+				u.resolve(p.log, *identity, definition)
 			}
 		}
 		out = append(out, u)
@@ -376,23 +408,36 @@ func (l *Log) merged(definition refs.Ref, members []string) (string, []State) {
 
 // resolve finds the last resolution that is about just these states, whose
 // digest covers the items and the definition too.
-func (u *Unit) resolve(l *Log, identity refs.Ref) {
-	for _, e := range l.Events {
+func (u *Unit) resolve(l *Log, identity, definition refs.Ref) (last *Resolution) {
+	for _, i := range l.about[Key{u.Item, definition}] {
 		var x Resolution
-		if e.Type == ResolvedEvent && fs.Decode(e.Body, &x) == nil &&
+		if e := l.Events[i]; e.Type == ResolvedEvent && fs.Decode(e.Body, &x) == nil &&
 			x.Identity == identity && x.StateSHA256 == u.StateSHA256 {
+			last, u.Resolved = &x, e.Seq
 			u.Status, u.Labels, u.Conflict = Labelled, x.Claims, false
 			if x.Claims == nil {
 				u.Status = Undetermined
 			}
 		}
 	}
+	return last
 }
 
+// ResolveRequest follows the resolution in force, whose number is Prev, or 0.
 type ResolveRequest struct {
 	RequestID string `json:"request_id"`
+	Prev      int    `json:"prev"`
 	Resolution
 }
+
+// Resolved refuses a resolution that did not know of the one in force.
+type Resolved struct {
+	Seq    int         `json:"seq"`
+	Latest *Resolution `json:"latest"`
+}
+
+func (*Resolved) Error() string        { return "这一组已有更新的处置" }
+func (*Resolved) Is(target error) bool { return target == refs.ErrConflict }
 
 // ResolveGroup says what a merged unit is although its members differ.
 func (s *Store) ResolveGroup(study refs.Study, by refs.Actor, q ResolveRequest) error {
@@ -423,10 +468,13 @@ func (s *Store) ResolveGroup(study refs.Study, by refs.Actor, q ResolveRequest) 
 		if blank(q.Reason) {
 			return refuse("reason_missing")
 		}
+		if last := u.resolve(p.log, q.Identity, q.Definition); u.Resolved != q.Prev {
+			return &Resolved{u.Resolved, last}
+		}
 		if err = ValidateLabels(&d, p.frame.at[u.Item], q.Claims); err != nil {
 			return err
 		}
-		return r.append(tx, x.Dataset, nil, Act{Item: u.Item, Type: ResolvedEvent, Body: body(q.Resolution)})
+		return r.append(tx, x.Dataset, nil, Act{Item: u.Item, Type: ResolvedEvent, Prev: q.Prev, Body: body(q.Resolution)})
 	})
 	return err
 }
@@ -452,8 +500,9 @@ type Tally struct {
 
 func (d *Definition) Tally(units []Unit) Tally {
 	out := Tally{Counts: []Count{}, Undetermined: []string{}, NotCovered: []string{}, Excluded: []Unit{}}
-	for _, l := range d.Labels {
-		out.Counts = append(out.Counts, Count{Label: l.ID})
+	at := map[string]int{}
+	for i, l := range d.Labels {
+		out.Counts, at[l.ID] = append(out.Counts, Count{Label: l.ID}), i
 	}
 	for _, u := range units {
 		if u.Status == Excluded {
@@ -470,9 +519,9 @@ func (d *Definition) Tally(units []Unit) Tally {
 			out.None++
 		}
 		for _, c := range u.Labels {
-			if i := slices.IndexFunc(out.Counts, func(x Count) bool { return x.Label == c.Label }); i >= 0 {
+			if i, ok := at[c.Label]; ok {
 				out.Counts[i].Items++
-				out.Counts[i].Mentions += c.Count
+				out.Counts[i].Mentions += min(c.Count, most)
 			}
 		}
 	}

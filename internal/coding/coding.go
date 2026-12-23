@@ -36,11 +36,15 @@ type Store struct {
 	Raw     *rawdata.Store
 	Rules   RuleOrigins
 
-	seed func() uint64 // of tests, instead of a random one
+	// Of tests: a number instead of a random one, and what is told of each file
+	// of this package that is read.
+	seed  func() uint64
+	reads func(file string)
 
 	mu     sync.Mutex
 	frames map[refs.Ref]*Frame
 	shared map[refs.Ref]map[string][]string // of a search for templates
+	texts  map[refs.Ref]string              // that a capture shows
 }
 
 // The raw data and the coding of a study share one lock, so a dataset, the sets
@@ -70,18 +74,21 @@ func name(h library.Head, kind string) string {
 	return kind + "-" + fs.Hash([]byte(h.RequestID))[:16]
 }
 
-// Reader is the coding of a study while its lock is held.
+// Reader is the coding of a study while its lock is held. It reads each log and
+// each sealed file once, so one Reader has to do all that an operation does.
 type Reader struct {
 	*refs.View
 	store   *Store
 	request string // that a write belongs to
 	logs    map[string]*Log
+	known   map[string]any // the sealed content by its digest
+	sets    map[string]*drawn
 }
 
 // At reads the coding inside an operation that already holds the lock, and
 // writes for its request. The operation has to run inside Retry.
 func (s *Store) At(v *refs.View, request string) *Reader {
-	return &Reader{v, s, request, map[string]*Log{}}
+	return &Reader{v, s, request, map[string]*Log{}, map[string]any{}, map[string]*drawn{}}
 }
 
 // Read runs fn on the published coding of a study. It can run fn again, so fn
@@ -195,13 +202,29 @@ func (s *Store) hide(study refs.Study, content any) (string, error) {
 	return sha, nil
 }
 
-func (r *Reader) reveal(sha string, out any) error {
+// reveal reads sealed content, which nobody may change.
+func reveal[T any](r *Reader, sha string) (*T, error) {
+	if x, ok := r.known[sha].(*T); ok {
+		return x, nil
+	}
+	r.store.read(sealed(r.Study, sha))
 	b, err := r.store.Journal.Root.ReadFile(sealed(r.Study, sha))
 	if errors.Is(err, os.ErrNotExist) || err == nil && fs.Hash(b) != sha {
-		return refs.ErrDamaged
+		return nil, refs.ErrDamaged
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return fs.Decode(b, out)
+	x := new(T)
+	if err = fs.Decode(b, x); err != nil {
+		return nil, err
+	}
+	r.known[sha] = x
+	return x, nil
+}
+
+func (s *Store) read(file string) {
+	if s.reads != nil {
+		s.reads(file)
+	}
 }

@@ -13,6 +13,8 @@ import (
 // why there is none. Low and High are what undetermined cases leave open, and
 // without such cases both are the value.
 type Estimate struct {
+	Isolated bool `json:"time_isolated"` // whether the set still is
+
 	Value   *string  `json:"value"`
 	Low     *string  `json:"low"`
 	High    *string  `json:"high"`
@@ -43,7 +45,8 @@ func (r *Reader) Estimate(set refs.Ref, outcome func(item string) string) (Estim
 	if err != nil {
 		return Estimate{}, err
 	}
-	return d.estimate(outcome, detail.Withheld), nil
+	known, err := r.developed(d)
+	return d.estimate(outcome, known, detail.Withheld), err
 }
 
 // Share estimates how many of the items have a label.
@@ -75,20 +78,20 @@ func (r *Reader) Share(set, definition refs.Ref, label string) (Estimate, error)
 	})
 }
 
-func (d *drawn) estimate(outcome func(string) string, hidden bool) Estimate {
-	out := Estimate{Reasons: []string{}, Missing: []string{}, Aside: []Exclusion{}, Scope: "只代表抽样框"}
-	known, open := map[string]int{}, []string{}
+func (d *drawn) estimate(outcome func(string) string, known map[string]string, hidden bool) Estimate {
+	out := Estimate{Isolated: d.isolated, Reasons: []string{}, Missing: []string{}, Aside: []Exclusion{}, Scope: "只代表抽样框"}
+	left, lost, open := map[string]bool{}, map[string]bool{}, []string{}
 	low, high, all := new(big.Rat), new(big.Rat), new(big.Rat)
 	for _, c := range d.Items {
 		if c.Prob == "" {
 			out.Aside = append(out.Aside, Exclusion{Item: c.Item, Reason: c.Via})
 			continue
 		}
-		if d.burned[c.Item] {
-			out.Aside = append(out.Aside, Exclusion{Item: c.Item, Reason: Burned})
+		if why := known[c.Item]; why != "" {
+			out.Aside, lost[c.Stratum] = append(out.Aside, Exclusion{Item: c.Item, Reason: why}), true
 			continue
 		}
-		known[c.Stratum]++
+		left[c.Stratum] = true
 		result := outcome(c.Item)
 		if result == Outside {
 			out.Aside = append(out.Aside, Exclusion{Item: c.Item, Reason: Outside})
@@ -110,8 +113,7 @@ func (d *drawn) estimate(outcome func(string) string, hidden bool) Estimate {
 		}
 	}
 	for _, s := range d.Strata {
-		lost := slices.ContainsFunc(d.Items, func(c Chosen) bool { return c.Stratum == s.ID && d.burned[c.Item] })
-		if s.Size > 0 && (s.N == 0 && d.RandomN == 0 || known[s.ID] == 0 && lost) {
+		if s.Size > 0 && (s.N == 0 && d.RandomN == 0 || lost[s.ID] && !left[s.ID]) {
 			out.Missing = append(out.Missing, s.ID)
 		}
 	}
@@ -164,22 +166,26 @@ func (r *Reader) References(set, definition refs.Ref) ([]Reference, error) {
 	if err != nil {
 		return nil, err
 	}
-	earlier, err := r.judgedBefore(d)
+	if _, err = r.Definition(definition); err != nil {
+		return nil, err
+	}
+	known, err := r.developed(d)
 	if err != nil {
 		return nil, err
 	}
 	out := []Reference{}
 	for _, item := range d.order() {
 		x := Reference{Item: item, Standing: Independent, Status: NotCovered}
-		for _, e := range d.log.Events {
+		for _, i := range d.log.about[Key{item, definition}] {
 			var j Judgment
-			if e.Seq <= d.opened || e.Type != JudgedEvent || e.Item != item || fs.Decode(e.Body, &j) != nil || j.Definition != definition {
+			e := d.log.Events[i]
+			if e.Seq <= d.opened || e.Type != JudgedEvent {
 				continue
 			}
-			ref, err := r.Event(e.ID)
-			if err != nil {
+			if err = fs.Decode(e.Body, &j); err != nil {
 				return nil, err
 			}
+			ref := d.log.ref(e)
 			x.Event, x.Status, x.Labels = &ref, Labelled, j.Labels
 			if j.Labels == nil {
 				x.Status = Undetermined
@@ -189,7 +195,7 @@ func (r *Reader) References(set, definition refs.Ref) ([]Reference, error) {
 			}
 			break
 		}
-		if d.set.Role != Check || d.burned[item] || earlier[d.frame.at[item].Record] {
+		if d.set.Role != Check || known[item] != "" {
 			x.Standing = Development
 		}
 		out = append(out, x)
@@ -197,30 +203,32 @@ func (r *Reader) References(set, definition refs.Ref) ([]Reference, error) {
 	return out, nil
 }
 
-// judgedBefore finds the records that somebody judged before a set was opened,
-// which nobody could be told then.
-func (r *Reader) judgedBefore(d *drawn) (map[string]bool, error) {
-	out := map[string]bool{}
-	i := slices.IndexFunc(d.log.Events, func(e Event) bool { return e.Seq == d.opened })
-	opened := d.log.Events[i].At
+// developed finds the cases of a check set that development knows, and why: the
+// set lost them, or somebody judged their records before it was opened, which
+// nobody could be told then.
+func (r *Reader) developed(d *drawn) (map[string]string, error) {
+	out, early := map[string]string{}, map[string]bool{}
+	if d.set.Role != Check {
+		return out, nil
+	}
 	err := r.eachLog(func(l *Log) error {
+		f, err := r.Frame(l.Dataset)
+		if err != nil {
+			return err
+		}
 		for _, e := range l.Events {
-			before := e.At.Before(opened)
-			if l.Dataset.ID == d.log.Dataset.ID {
-				before = e.Seq < d.opened
-			}
-			if e.Type != JudgedEvent || !before {
-				continue
-			}
-			f, err := r.Frame(l.Dataset)
-			if err != nil {
-				return err
-			}
-			if x := f.at[e.Item]; x != nil {
-				out[x.Record] = true
+			if x := f.at[e.Item]; x != nil && e.Type == JudgedEvent && e.Seq <= d.before[l.Dataset.ID] {
+				early[x.Record] = true
 			}
 		}
 		return nil
 	})
+	for _, c := range d.Items {
+		if d.burned[c.Item] {
+			out[c.Item] = Burned
+		} else if early[d.frame.at[c.Item].Record] {
+			out[c.Item] = Development
+		}
+	}
 	return out, err
 }

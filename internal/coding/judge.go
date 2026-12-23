@@ -1,7 +1,6 @@
 package coding
 
 import (
-	"encoding/json"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -66,9 +65,6 @@ func (r *Reader) place(dataset refs.Ref, set *refs.Ref) (place, error) {
 		if p.set.set.Dataset != dataset {
 			return p, invalid("dataset")
 		}
-	}
-	if _, err = r.Resolve(dataset); err != nil {
-		return p, err
 	}
 	if p.frame, err = r.Frame(dataset); err != nil {
 		return p, err
@@ -201,6 +197,9 @@ func (a *Action) decide(d *Definition, x *Item, old State, codes []string) (any,
 	return out, nil
 }
 
+// largest is how many cases somebody can discuss together, by far.
+const largest = 1000
+
 // Mode is how a set is worked through. A group is what is discussed together.
 type Mode struct {
 	Mode      string `json:"mode"`
@@ -229,7 +228,7 @@ type ModeRequest struct {
 // finished stays so.
 func (s *Store) SetMode(study refs.Study, by refs.Actor, q ModeRequest) error {
 	return s.configure(study, by, q.RequestID, "coding_mode", q, q.Set, q.LastSeq, func(*Log) (Act, error) {
-		if !one(q.Mode.Mode, ResearcherFirst, SuggestionFirst) || q.GroupSize < 1 || !one(q.Review, PerGroup, OneByOne, AfterAll) {
+		if !one(q.Mode.Mode, ResearcherFirst, SuggestionFirst) || q.GroupSize < 1 || q.GroupSize > largest || !one(q.Review, PerGroup, OneByOne, AfterAll) {
 			return Act{}, invalid("mode")
 		}
 		return Act{Type: ModeEvent, Body: body(q.Mode)}, nil
@@ -279,13 +278,14 @@ func (s *Store) configure(study refs.Study, by refs.Actor, id, op string, q any,
 	return err
 }
 
-func (e *Event) of(set *refs.Ref) bool { return set != nil && e.Set != nil && e.Set.ID == set.ID }
-
 func (l *Log) codes(set *refs.Ref) []string {
 	out := []string{}
-	for _, e := range l.Events {
+	if set == nil {
+		return out
+	}
+	for _, i := range l.in[set.ID] {
 		var c Code
-		if e.Type == CodeEvent && e.of(set) && fs.Decode(e.Body, &c) == nil {
+		if e := l.Events[i]; e.Type == CodeEvent && fs.Decode(e.Body, &c) == nil {
 			out = append(out, c.Code)
 		}
 	}
@@ -295,8 +295,8 @@ func (l *Log) codes(set *refs.Ref) []string {
 // mode is the last one that was set.
 func (l *Log) mode(set *refs.Ref) Mode {
 	out := usual
-	for _, e := range l.Events {
-		if e.Type == ModeEvent && e.of(set) {
+	for _, i := range l.in[set.ID] {
+		if e := l.Events[i]; e.Type == ModeEvent {
 			_ = fs.Decode(e.Body, &out)
 		}
 	}
@@ -310,7 +310,8 @@ type Group struct {
 	Done   bool     `json:"done"`
 }
 
-// Progress follows from the log alone, so it is the same after a restart.
+// Progress follows from the log alone, so it is the same after a restart. Of a
+// check set only what came after it was opened counts.
 type Progress struct {
 	Set        refs.Ref `json:"set"`
 	Definition refs.Ref `json:"definition"`
@@ -341,55 +342,55 @@ func (r *Reader) progress(d *drawn, definition refs.Ref) (Progress, error) {
 	if err != nil {
 		return out, err
 	}
-	done := map[string]bool{}
+	outside, judged := map[string]bool{}, map[string]bool{}
+	places := slices.Clone(d.log.in[d.id])
 	for _, item := range out.Order {
 		if len(def.judgeable(d.frame.at[item])) > 0 {
-			out.Outside, done[item] = append(out.Outside, item), true
+			out.Outside, outside[item] = append(out.Outside, item), true
 		}
+		places = append(places, d.log.about[Key{item, definition}]...)
 	}
+	slices.Sort(places)
+	open := func(item string) bool { return !judged[item] && !outside[item] }
 	ends := cut(0, len(out.Order), out.GroupSize)
-	for _, e := range d.log.Events {
-		switch e.Type {
+	for _, i := range places {
+		switch e := d.log.Events[i]; e.Type {
 		case JudgedEvent, ReturnedEvent:
-			var about struct{ Definition refs.Ref }
-			if json.Unmarshal(e.Body, &about) == nil && about.Definition == definition {
-				done[e.Item] = e.Type == JudgedEvent
-			}
+			judged[e.Item] = e.Type == JudgedEvent && (d.set.Role != Check || e.Seq > d.opened)
 		case ModeEvent:
-			if e.of(&d.ref) {
-				if err := fs.Decode(e.Body, &out.Mode); err != nil {
-					return out, err
-				}
-				ends = recut(ends, out.GroupSize, func(from, to int) bool {
-					return !slices.ContainsFunc(out.Order[from:to], func(x string) bool { return !done[x] })
-				})
+			if err := fs.Decode(e.Body, &out.Mode); err != nil {
+				return out, err
 			}
+			ends = recut(ends, out.GroupSize, func(from, to int) bool { return !slices.ContainsFunc(out.Order[from:to], open) })
 		}
 	}
 	from := 0
 	for i, to := range ends {
-		g := Group{Items: out.Order[from:to]}
+		g := Group{Items: out.Order[from:to], Done: true}
 		for _, item := range g.Items {
-			if done[item] {
+			if judged[item] {
 				g.Judged++
-			} else if out.Next == "" {
+			}
+			if !open(item) {
+				continue
+			}
+			out.Remaining++
+			if g.Done = false; out.Next == "" {
 				out.Next, out.Current = item, i
 			}
 		}
-		g.Done = g.Judged == len(g.Items)
 		out.Groups, from = append(out.Groups, g), to
 		out.Judged += g.Judged
 	}
-	out.Remaining = len(out.Order) - out.Judged
-	out.Judged -= len(out.Outside)
 	return out, nil
 }
 
-// cut divides a range into groups and returns their ends.
+// cut divides a range into groups and returns their ends. A size that was
+// stored can be anything.
 func cut(from, to, size int) []int {
 	out := []int{}
 	for from < to {
-		from = min(from+size, to)
+		from += max(1, min(size, to-from))
 		out = append(out, from)
 	}
 	return out
@@ -410,13 +411,14 @@ func recut(ends []int, size int, done func(from, to int) bool) []int {
 
 // completed says whether all cases were judged under some definition.
 func (r *Reader) completed(d *drawn) (bool, error) {
-	tried := map[refs.Ref]bool{}
+	under := map[refs.Ref]bool{}
 	for k := range d.log.states {
-		if tried[k.Definition] || !d.has(k.Item) {
-			continue
+		if d.has(k.Item) {
+			under[k.Definition] = true
 		}
-		tried[k.Definition] = true
-		p, err := r.progress(d, k.Definition)
+	}
+	for definition := range under {
+		p, err := r.progress(d, definition)
 		if err != nil || p.Remaining == 0 {
 			return err == nil, err
 		}
@@ -434,6 +436,9 @@ type Outcome struct {
 // Apply writes what an approved ruleset found, as part of the write of the
 // caller. It never replaces what the researcher judged, returned or locked.
 func (r *Reader) Apply(tx *refs.Tx, dataset, definition, ruleset refs.Ref, list []Outcome) error {
+	if !tx.By().IsResearcher() {
+		return refs.ErrIdentity
+	}
 	p, err := r.place(dataset, nil)
 	if err != nil {
 		return err

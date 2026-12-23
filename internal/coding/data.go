@@ -41,6 +41,7 @@ type Frame struct {
 	Dataset refs.Ref
 	Items   []*Item
 	at      map[string]*Item
+	of      map[string][]*Item // by record
 	columns map[string]bool
 }
 
@@ -51,17 +52,23 @@ type absent struct{ ref refs.Ref }
 func (*absent) Error() string { return "尚未读入 " }
 
 // Retry runs an operation, and runs it again each time after reading what it
-// lacked. All of that is immutable, so nothing can change in between.
+// lacked. All of that is immutable, so nothing can change in between, and what
+// is lacking a second time will never be there.
 func (s *Store) Retry(run func() error) error {
+	tried := map[refs.Ref]bool{}
 	for {
 		err := run()
 		var x *absent
-		if !errors.As(err, &x) {
+		if !errors.As(err, &x) || tried[x.ref] {
 			return err
 		}
-		if x.ref.Kind == "template" {
+		tried[x.ref] = true
+		switch x.ref.Kind {
+		case "template":
 			err = s.readShared(x.ref)
-		} else {
+		case "capture":
+			err = s.readText(x.ref)
+		default:
 			err = s.readFrame(x.ref)
 		}
 		if err != nil {
@@ -70,7 +77,12 @@ func (s *Store) Retry(run func() error) error {
 	}
 }
 
+// Frame reads the items of a dataset. All that is read of a dataset goes through
+// here first, so a reference that names none, or not just this one, ends here.
 func (r *Reader) Frame(dataset refs.Ref) (*Frame, error) {
+	if dataset.Kind != "dataset" {
+		return nil, refs.ErrKind
+	}
 	if dataset.Study != r.Study {
 		return nil, refs.ErrStudy
 	}
@@ -92,7 +104,7 @@ func told(v rawdata.Value) string {
 }
 
 func (s *Store) readFrame(ref refs.Ref) error {
-	f := &Frame{Dataset: ref, at: map[string]*Item{}, columns: map[string]bool{"source": true}}
+	f := &Frame{Dataset: ref, at: map[string]*Item{}, of: map[string][]*Item{}, columns: map[string]bool{"source": true}}
 	err := s.Raw.Read(ref.Study, func(r *rawdata.Reader) error {
 		d, err := r.Dataset(ref)
 		if err != nil {
@@ -132,7 +144,7 @@ func (s *Store) readFrame(ref refs.Ref) error {
 				i.Original = o.source + ":" + original
 			}
 			f.Items = append(f.Items, i)
-			f.at[i.ID] = i
+			f.at[i.ID], f.of[i.Record] = i, append(f.of[i.Record], i)
 			return nil
 		})
 	})
@@ -146,6 +158,36 @@ func (s *Store) readFrame(ref refs.Ref) error {
 	}
 	s.frames[ref] = f
 	return nil
+}
+
+// textOf is what a capture says.
+func (r *Reader) textOf(capture refs.Ref) (string, error) {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if text, ok := r.store.texts[capture]; ok {
+		return text, nil
+	}
+	return "", &absent{capture}
+}
+
+func (s *Store) readText(ref refs.Ref) error {
+	return s.Raw.Read(ref.Study, func(r *rawdata.Reader) error {
+		c, err := r.Capture(ref)
+		if err != nil {
+			return err
+		}
+		_, t, err := r.Text(c)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.texts == nil {
+			s.texts = map[refs.Ref]string{}
+		}
+		s.texts[ref] = t.Text
+		return nil
+	})
 }
 
 // Item finds an item by its id.

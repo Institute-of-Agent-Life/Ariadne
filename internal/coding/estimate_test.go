@@ -3,6 +3,7 @@ package coding
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,8 @@ import (
 
 func TestEstimate(t *testing.T) {
 	t.Parallel()
-	d := &drawn{burned: map[string]bool{}, Draw: Draw{RandomN: 1, Eligible: 9, Excluded: []Exclusion{{}},
+	known := map[string]string{}
+	d := &drawn{Draw: Draw{RandomN: 1, Eligible: 9, Excluded: []Exclusion{{}},
 		Strata: []Sized{{Stratum{ID: "x", N: 1}, 4}, {Stratum{ID: other}, 5}},
 		Items:  []Chosen{{Item: "a", Stratum: "x", Prob: "1/3"}, {Item: "b", Stratum: "x", Prob: "1/3"}, {Item: "c", Stratum: other, Prob: "1/9"}}}}
 	say := func(list string) func(string) string {
@@ -34,14 +36,14 @@ func TestEstimate(t *testing.T) {
 	for outcome, want := range map[string]string{
 		"yyy": "1 1 1", "nnn": "0 0 0", "ynn": "1/5 1/5 1/5", "nny": "3/5 3/5 3/5", "y?n": "- 1/5 2/5", "y-n": "- - - not_judged",
 	} {
-		equal(t, text(d.estimate(say(outcome), false)), want)
+		equal(t, text(d.estimate(say(outcome), known, false)), want)
 	}
-	equal(t, text(d.estimate(say("oyn"), false)), "1/4 1/4 1/4") // of those that it applies to
-	d.burned["a"] = true
-	equal(t, text(d.estimate(say("yny"), false)), "3/4 3/4 3/4")
-	d.burned["b"] = true
-	equal(t, text(d.estimate(say("yyy"), false)), "- - - strata_missing x")
-	equal(t, text(d.estimate(say("yyy"), true)), "- - - other_set_closed")
+	equal(t, text(d.estimate(say("oyn"), known, false)), "1/4 1/4 1/4") // of those that it applies to
+	known["a"] = Burned
+	equal(t, text(d.estimate(say("yny"), known, false)), "3/4 3/4 3/4")
+	known["b"] = Development
+	equal(t, text(d.estimate(say("yyy"), known, false)), "- - - strata_missing x")
+	equal(t, text(d.estimate(say("yyy"), known, true)), "- - - other_set_closed")
 }
 
 // What a definition is not made for is no part of what its share is about.
@@ -165,7 +167,8 @@ func TestBurned(t *testing.T) {
 
 	set = l.opened(set)
 	v := l.view(set.ID)
-	equal(t, l.short(v.Details.Burned), "i02 i03") // with the other one of that account
+	equal(t, len(v.Details.Burned), 1)
+	equal(t, l.short(v.Details.Burned[0].Items), "i02 i03") // with the other one of that account
 	copied := func() (out []string) {
 		l.read(func(r *Reader) error {
 			list, err := r.Sets()
@@ -320,4 +323,100 @@ func TestP11_R08_06_Seal(t *testing.T) {
 	}
 	_, err = l.OpenSet(study, me, Named{l.next(), sealed.ID, sealed.SHA256})
 	refused(t, err, "already_opened")
+}
+
+// What somebody judged while a check set was closed belongs to development, in
+// every answer about the set and whatever the clock says.
+func TestJudgedWhileClosed(t *testing.T) {
+	t.Parallel()
+	for _, way := range []string{"here", "elsewhere", "after", "rule"} {
+		l := fresh(t)
+		dataset := l.data(spread(1, "", nothing))
+		elsewhere := l.again(dataset)
+		l.learn(dataset)
+		definition := l.define(tone())
+		set, err := l.check(dataset, 1, anyTime)
+		must(t, err)
+		set = l.sealed(set)
+		if way == "rule" { // which reads a case without anybody looking
+			ruleset := refs.Ref{Study: study, Kind: "ruleset", ID: "rs", Version: 1, SHA256: strings.Repeat("1", 64)}
+			l.line(dataset, nil, Act{Item: l.ids("i00")[0], Type: AppliedEvent, Body: body(Applied{definition, ruleset, l.says(dataset, "i00", "bad")})})
+			set = l.opened(set)
+			l.judge(dataset, &set, definition, "i00", "bad")
+			l.read(func(r *Reader) error {
+				list, err := r.References(set, definition)
+				equal(t, list[0].Standing, Independent)
+				return err
+			})
+			continue
+		}
+		from := map[string]refs.Ref{"here": dataset, "elsewhere": elsewhere, "after": elsewhere}[way]
+		if way == "after" {
+			set = l.opened(set)
+		}
+		l.learn(from)
+		e := l.judge(from, nil, definition, "i00", "bad")
+		l.learn(dataset)
+		if way != "here" { // the clock is set back, or was wrong before
+			b, err := os.ReadFile(l.file(from))
+			must(t, err)
+			was, err := e.At.MarshalJSON()
+			must(t, err)
+			at := map[string]string{"elsewhere": `"2099-01-01T00:00:00Z"`, "after": `"2001-01-01T00:00:00Z"`}[way]
+			must(t, os.WriteFile(l.file(from), []byte(strings.Replace(string(b), string(was), at, 1)), 0600))
+		}
+		if way != "after" {
+			set = l.opened(set)
+		}
+		look := func() (out []any) {
+			l.read(func(r *Reader) error {
+				share, err := r.Share(set, definition, "bad")
+				must(t, err)
+				same, err := r.Estimate(set, func(string) string { return Yes })
+				must(t, err)
+				p, err := r.Progress(set, definition)
+				must(t, err)
+				v, err := r.Set(set.ID)
+				must(t, err)
+				list, err := r.References(set, definition)
+				out = []any{share.Value != nil, share.Cases, share.Aside, same.Value != nil, p.Judged, p.Remaining, v.State, list[0].Standing, list[0].Status}
+				return err
+			})
+			return out
+		}
+		aside := []Exclusion{{Item: l.ids("i00")[0], Reason: Development}}
+		if way == "after" {
+			equal(t, look(), []any{false, 1, []Exclusion{}, true, 0, 1, Opened, Independent, NotCovered})
+			l.judge(dataset, &set, definition, "i00", "bad")
+			equal(t, look(), []any{true, 1, []Exclusion{}, true, 1, 0, Completed, Independent, Labelled})
+			continue
+		}
+		equal(t, look(), []any{false, 0, aside, false, 0, 1, Opened, Development, NotCovered})
+		l.judge(dataset, &set, definition, "i00", "bad") // anew, which makes it no more independent
+		equal(t, look(), []any{false, 0, aside, false, 1, 0, Completed, Development, Labelled})
+	}
+
+	// In a set for development there is nothing that could not be told.
+	l := fresh(t)
+	dataset := l.data(spread(1, "", nothing))
+	definition := l.define(tone())
+	l.judge(dataset, nil, definition, "i00", "bad")
+	equal(t, l.view(l.dev(dataset, "i00").ID).State, Completed)
+	o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Train, Dataset: dataset, Selection: Selection{RandomN: 1}})
+	refused(t, err, "not_enough_items") // the first set has it
+	l = fresh(t)
+	dataset = l.data(spread(1, "", nothing))
+	definition = l.define(tone())
+	l.judge(dataset, nil, definition, "i00", "bad")
+	o, err = l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Train, Dataset: dataset, Selection: Selection{RandomN: 1}})
+	must(t, err)
+	set := l.opened(o.Ref)
+	l.read(func(r *Reader) error {
+		e, err := r.Share(set, definition, "bad")
+		must(t, err)
+		equal(t, []any{*e.Value, e.Aside}, []any{"1", []Exclusion{}})
+		list, err := r.References(set, definition)
+		equal(t, list[0].Standing, Development)
+		return err
+	})
 }

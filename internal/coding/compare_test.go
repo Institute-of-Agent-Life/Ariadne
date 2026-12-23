@@ -86,7 +86,13 @@ func TestP11_R07_06_Seen(t *testing.T) {
 
 	before := last()
 	early(ask(l, &set, "a"))
-	early(ask(l, nil, "a"))
+	elsewhere := func(set *refs.Ref, item string) {
+		t.Helper()
+		c, err := ask(l, set, item)
+		names(t, err, "set")
+		equal(t, c, Card{})
+	}
+	elsewhere(nil, "a")
 	equal(t, last(), before) // and it leaves no trace of having been seen
 
 	e := l.judge(dataset, &set, definition, "a", "good")
@@ -101,9 +107,9 @@ func TestP11_R07_06_Seen(t *testing.T) {
 	mode(SuggestionFirst)
 	_, err = ask(l, &set, "b")
 	must(t, err)
-	early(ask(l, nil, "c")) // the mode belongs to the set
+	elsewhere(nil, "c") // the mode belongs to the set
 	beside := l.dev(dataset, "c", "e")
-	early(ask(l, &beside, "c"))
+	elsewhere(&beside, "c")
 	equal(t, l.progress(beside, definition).Mode, usual)
 	mode(ResearcherFirst)
 	early(ask(l, &set, "c"))
@@ -284,6 +290,51 @@ func TestNothingLeaks(t *testing.T) {
 		equal(t, len(c.Withheld), 2)
 		g, err := r.Log(dataset)
 		clean("log", g)
+		return err
+	})
+}
+
+// An item that lacks the judgment or the proposal under this version is listed
+// and counts for neither side.
+func TestMissingHalves(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data(twelve)
+	first := l.define(tone())
+	o, err := l.SaveDefinition(study, me, DefinitionRequest{Head: l.head(first.ID, 1), Meaning: tone()})
+	must(t, err)
+	now, other := o.Ref, l.define(tone())
+	set := l.dev(dataset, "a", "b", "c", "f", "g")
+	x := l.proposes(dataset, nil, now, "0.9", "bad", "a", "c", "d")
+	for _, item := range []string{"a", "b", "c"} {
+		l.judge(dataset, nil, now, item, "bad")
+	}
+	l.judge(dataset, nil, first, "e", "bad")
+	l.proposes(dataset, nil, first, "0.9", "bad", "f")
+	l.judge(dataset, nil, other, "g", "bad")
+	l.proposes(dataset, nil, other, "0.9", "bad", "h")
+	e := l.judge(dataset, nil, now, "i", "bad")
+	_, err = l.Judge(study, me, JudgeRequest{l.next(), dataset, nil, now, []Action{{Type: ReturnedEvent, Item: e.Item, Prev: e.Seq, Reason: "再看"}}})
+	must(t, err)
+	_, err = l.Open(study, me, OpenRequest{l.next(), nil, x, l.ids("a")[0]})
+	must(t, err)
+	l.read(func(r *Reader) error {
+		c, err := r.Compare(dataset, nil, now, "0.5")
+		must(t, err)
+		equal(t, []any{l.short(c.NotCovered), c.Unused, l.short(items(c.Withheld))}, []any{"b d e f", Rate{1, 1}, "c d"})
+		c, err = r.Compare(dataset, &set, now, "0.5")
+		equal(t, []any{l.short(c.NotCovered), c.Unused, l.short(items(c.Withheld))}, []any{"b f", Rate{1, 1}, "c"})
+		return err
+	})
+
+	// What was seen and not judged is no disagreement yet.
+	must(t, l.SetMode(study, me, ModeRequest{l.next(), set, l.progress(set, now).LastSeq, Mode{SuggestionFirst, 10, OneByOne}}))
+	_, err = l.Open(study, me, OpenRequest{l.next(), &set, l.proposes(dataset, nil, now, "0.9", "bad", "f"), l.ids("f")[0]})
+	must(t, err)
+	l.read(func(r *Reader) error {
+		d, err := r.Disagreements(set, now)
+		must(t, err)
+		equal(t, []any{len(d.Classes), l.short([]string{d.Classes[0].Cases[0].Item}), len(d.Classes[0].Cases), d.Waiting}, []any{1, "a", 1, []string{}})
 		return err
 	})
 }

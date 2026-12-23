@@ -11,7 +11,7 @@ import (
 )
 
 // Excerpts is the object of a grant to read items of a dataset without a run.
-// Without a set none of the items may belong to a closed check set.
+// Without a set none of the items may belong to a closed one.
 type Excerpts struct {
 	Study   refs.Study `json:"study"`
 	Run     *refs.Ref  `json:"run"`
@@ -67,7 +67,7 @@ func (r *Reader) granted(g Excerpts) (place, error) {
 		return p, err
 	}
 	for _, o := range u.origins {
-		if o.dark {
+		if o.dark() {
 			closed[groups.of(o.record)] = true
 		}
 	}

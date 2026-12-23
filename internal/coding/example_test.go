@@ -190,20 +190,21 @@ func TestSampleSeals(t *testing.T) {
 }
 
 type journalInput struct {
-	Text     map[string]string
-	Attempts []struct {
-		journalItem
-		Suggestion string
-		Items      []journalItem
-		Delivery   string
-		RequestID  string `json:"request_id"`
-		Definition int
-	}
+	Text        map[string]string
+	Attempts    []journalAttempt
 	Threshold   string
 	Suggestions []struct {
 		ID, Item, Confidence, Quote, Label string
 		Definition                         int
 	}
+}
+type journalAttempt struct {
+	journalItem
+	Suggestion string
+	Items      []journalItem
+	Delivery   string
+	RequestID  string `json:"request_id"`
+	Definition int
 }
 type journalItem struct {
 	Item, Type, Quote, Label string
@@ -222,21 +223,44 @@ type journalOutput struct {
 			Definition, Seq int
 		}
 	}
-	States map[string]map[string]struct {
-		Label string
-		Seq   int
-		Event string
-	}
+	States     map[string]map[string]journalState
 	Conflict   []string
 	NotCovered []string `json:"not_covered"`
 	Used       struct{ N, Correct int }
 	Unused     struct{ N, Correct int }
 }
 
+type journalState struct {
+	Label string
+	Seq   int
+	Event string
+}
+
 func TestP11_V193_Confidence(t *testing.T) {
 	t.Parallel()
 	in := fixture[journalInput](t, "journal.json")
 	want := fixture[struct{ Journal journalOutput }](t, "expected.json").Journal
+	compared(t, in, want)
+
+	// Without the last proposal, and without the judgment of u under the second
+	// version, as the other implementation of the sample has it.
+	less, now := in, want
+	less.Suggestions = in.Suggestions[:len(in.Suggestions)-1]
+	now.NotCovered, now.Unused.N, now.Unused.Correct = []string{"w"}, 1, 1
+	compared(t, less, now)
+	less, now = in, want
+	gone := slices.IndexFunc(in.Attempts, func(a journalAttempt) bool { return a.Item == "u" && a.Definition == 2 })
+	less.Attempts, now.Requests = slices.Delete(slices.Clone(in.Attempts), gone, gone+1), slices.Delete(slices.Clone(want.Requests), gone, gone+1)
+	for i := range now.Requests[gone:] {
+		now.Requests[gone+i].Seq--
+	}
+	now.States = map[string]map[string]journalState{"1": want.States["1"]}
+	now.Persisted, now.NotCovered, now.Used.N, now.Used.Correct = want.Persisted-1, []string{"u"}, 0, 0
+	compared(t, less, now)
+}
+
+func compared(t *testing.T, in journalInput, want journalOutput) {
+	t.Helper()
 	l := fresh(t)
 	table := "id,text,language,date\n"
 	for _, k := range slices.Sorted(slices.Values([]string{"u", "v", "w", "x"})) {
@@ -340,10 +364,16 @@ func TestP11_V193_Confidence(t *testing.T) {
 		l.read(func(r *Reader) (err error) { c, err = r.Compare(dataset, nil, definition, in.Threshold); return err })
 		return c
 	}
-	equal(t, len(compare(o.Ref).Withheld), 3) // nobody opened those of the second version
+	closed := 0
+	for _, s := range in.Suggestions {
+		closed += s.Definition - 1
+	}
+	equal(t, len(compare(o.Ref).Withheld), closed) // nobody opened those of the second version
 
 	for _, s := range in.Suggestions {
-		open(s.ID)
+		if x := l.state(dataset, versions[s.Definition-1], s.Item); x.judged() { // or nobody can open it
+			open(s.ID)
+		}
 	}
 	old, now := compare(first), compare(o.Ref)
 	conflict := []string{}
@@ -351,7 +381,7 @@ func TestP11_V193_Confidence(t *testing.T) {
 		conflict = append(conflict, c.Item)
 	}
 	equal(t, conflict, l.ids(want.Conflict...))
-	equal(t, []any{now.Used, now.Unused, now.NotCovered, len(now.Conflicts)}, []any{Rate(want.Used), Rate(want.Unused), want.NotCovered, 0})
+	equal(t, []any{now.Used, now.Unused, now.NotCovered, len(now.Conflicts)}, []any{Rate(want.Used), Rate(want.Unused), l.ids(want.NotCovered...), 0})
 	equal(t, old.Used, Rate{}) // the first version had no examples
 	l.read(func(r *Reader) error {
 		_, err := r.Compare(dataset, nil, first, "90%")

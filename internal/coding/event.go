@@ -2,6 +2,7 @@ package coding
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,9 +147,16 @@ type Log struct {
 	Last    int      `json:"last_seq"`
 	// Torn are the halves of lines that were found at the end and set aside.
 	Torn   []string `json:"torn"`
+	lines  []json.RawMessage
+	digest map[int]string // of the lines that somebody asked for
 	states map[Key]*State
 	opened map[string][]refs.Ref // the suggestions about an item that were opened
 	read   map[string][]refs.Ref // the same by record
+
+	// Places in Events: of what was said about an item under a definition, and
+	// of all else by the id of the set that it was done in, or none.
+	about map[Key][]int
+	in    map[string][]int
 }
 
 func folder(study refs.Study, dataset string) string {
@@ -156,37 +164,37 @@ func folder(study refs.Study, dataset string) string {
 }
 
 // Log reads the events of a dataset.
-func (r *Reader) Log(dataset refs.Ref) (*Log, error) { return r.log(dataset) }
+func (r *Reader) Log(dataset refs.Ref) (*Log, error) {
+	if _, err := r.Frame(dataset); err != nil {
+		return nil, err
+	}
+	return r.log(dataset)
+}
 
 func (r *Reader) log(dataset refs.Ref) (*Log, error) {
-	if dataset.Kind != "dataset" {
-		return nil, refs.ErrKind
+	if l := r.logs[dataset.ID]; l != nil {
+		return l, nil // the lock keeps others from adding to it
 	}
+	r.store.read(folder(r.Study, dataset.ID) + "/events.jsonl")
 	lines, err := r.Lines("coding_log", dataset.ID)
 	if err != nil {
 		return nil, err
 	}
-	if l := r.logs[dataset.ID]; l != nil && l.Last == len(lines) {
-		return l, nil // the lock keeps others from adding to it
+	l := &Log{Dataset: dataset, Events: []Event{}, Torn: []string{}, digest: map[int]string{}, states: map[Key]*State{},
+		opened: map[string][]refs.Ref{}, read: map[string][]refs.Ref{}, about: map[Key][]int{}, in: map[string][]int{}}
+	n := len(lines)
+	half := n > 0 && !json.Valid(lines[n-1])
+	if half {
+		lines = lines[:n-1]
 	}
-	l := &Log{Dataset: dataset, Events: []Event{}, Torn: []string{}, states: map[Key]*State{},
-		opened: map[string][]refs.Ref{}, read: map[string][]refs.Ref{}}
-	for i, line := range lines {
-		list, err := parse(dataset.ID, line)
-		if err != nil {
+	for _, line := range lines {
+		if err = l.add(line); err != nil {
 			return nil, err
 		}
-		for _, e := range list {
-			if e.Seq != i+1 {
-				return nil, refs.ErrDamaged
-			}
-			if err = l.fold(e); err != nil {
-				return nil, err
-			}
-			l.Events = append(l.Events, e)
-		}
 	}
-	l.Last = len(lines)
+	if err = r.untear(dataset, half); err != nil {
+		return nil, err
+	}
 	names, err := fs.Names(r.store.Journal.Root, folder(r.Study, dataset.ID)+"/torn")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -197,26 +205,72 @@ func (r *Reader) log(dataset refs.Ref) (*Log, error) {
 	return l, nil
 }
 
-// eachLog reads the logs of all datasets of the study.
-func (r *Reader) eachLog(each func(*Log) error) error {
+// add takes up the next line.
+func (l *Log) add(line json.RawMessage) error {
+	list, err := parse(l.Dataset.ID, line)
+	if err != nil {
+		return err
+	}
+	for _, e := range list {
+		if e.Seq != l.Last+1 {
+			return refs.ErrDamaged
+		}
+		if err = l.fold(e); err != nil {
+			return err
+		}
+		l.Events = append(l.Events, e)
+	}
+	l.lines, l.Last = append(l.lines, line), l.Last+1
+	return nil
+}
+
+// find looks up an event by its id.
+func (l *Log) find(id string) (Event, error) {
+	_, place, _ := strings.Cut(id, "#")
+	number, child, _ := strings.Cut(place, ".")
+	seq, _ := strconv.Atoi(number)
+	k, _ := strconv.Atoi(child)
+	i, _ := slices.BinarySearchFunc(l.Events, seq, func(e Event, seq int) int { return cmp.Compare(e.Seq, seq) })
+	if k < 0 || k >= len(l.Events)-i || l.Events[i+k].ID != id {
+		return Event{}, refs.ErrNotFound
+	}
+	return l.Events[i+k], nil
+}
+
+// ref names an event so that others can refer to it.
+func (l *Log) ref(e Event) refs.Ref {
+	if l.digest[e.Seq] == "" {
+		l.digest[e.Seq] = fs.Hash(l.lines[e.Seq-1])
+	}
+	return refs.Ref{Study: l.Dataset.Study, Kind: "judgment_event", ID: e.ID, SHA256: l.digest[e.Seq]}
+}
+
+func (r *Reader) eachDataset(each func(refs.Ref) error) error {
 	ids, err := r.IDs("dataset")
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		o, err := r.Latest("dataset", id)
-		if err != nil {
-			return err
-		}
-		l, err := r.log(o.Ref)
 		if err == nil {
-			err = each(l)
+			err = each(o.Ref)
 		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// eachLog reads the logs of all datasets of the study.
+func (r *Reader) eachLog(each func(*Log) error) error {
+	return r.eachDataset(func(dataset refs.Ref) error {
+		l, err := r.log(dataset)
+		if err != nil {
+			return err
+		}
+		return each(l)
+	})
 }
 
 // seen says whether a proposal was opened, in whichever set and at any time.
@@ -308,7 +362,7 @@ func (l Labels) IDs() []string {
 
 // fold applies one event to the states.
 func (l *Log) fold(e Event) error {
-	next := State{Seq: e.Seq, Event: e.ID}
+	next, at := State{Seq: e.Seq, Event: e.ID}, len(l.Events)
 	switch e.Type {
 	case JudgedEvent:
 		var x Judgment
@@ -351,21 +405,31 @@ func (l *Log) fold(e Event) error {
 		l.opened[e.Item] = append(l.opened[e.Item], x.Suggestion)
 		l.read[x.Record] = append(l.read[x.Record], x.Suggestion)
 		return nil
+	case ResolvedEvent:
+		var x Resolution
+		if err := fs.Decode(e.Body, &x); err != nil {
+			return err
+		}
+		k := Key{e.Item, x.Definition}
+		l.about[k] = append(l.about[k], at)
+		return nil
 	default:
+		set := ""
+		if e.Set != nil {
+			set = e.Set.ID
+		}
+		l.in[set] = append(l.in[set], at)
 		return nil
 	}
 	if old := l.states[next.Key]; old != nil && old.Seq != e.Prev || old == nil && e.Prev != 0 {
 		return refs.ErrDamaged
 	}
-	l.states[next.Key] = &next
+	l.states[next.Key], l.about[next.Key] = &next, append(l.about[next.Key], at)
 	return nil
 }
 
 // append adds one line to the log of a dataset.
 func (r *Reader) append(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, acts ...Act) error {
-	if err := r.untear(dataset); err != nil {
-		return err
-	}
 	l, err := r.log(dataset)
 	if err != nil {
 		return err
@@ -374,19 +438,29 @@ func (r *Reader) append(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, acts ...Ac
 	if n := len(l.Events); n > 0 && l.Events[n-1].At.After(at) {
 		at = l.Events[n-1].At // the clock of the machine was set back
 	}
+	var line any
 	_, err = tx.Append("coding_log", dataset.ID, func(seq int) any {
 		h := heading{seq, set, r.request, at, tx.By()}
-		if len(acts) == 1 {
-			return single{h, acts[0]}
+		if line = (batch{h, "batch", acts}); len(acts) == 1 {
+			line = single{h, acts[0]}
 		}
-		return batch{h, "batch", acts}
+		return line
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	b, err := refs.Canonical(line)
+	if err != nil {
+		return err
+	}
+	clear(r.sets) // what is known of a set follows from the logs too
+	return l.add(b)
 }
 
-// untear sets aside what follows the last complete line. The journal completes
-// its own lines before anybody gets the lock, so this is nobody's judgment.
-func (r *Reader) untear(dataset refs.Ref) error {
+// untear sets aside what follows the last complete line, or that line too if it
+// is half of one. The journal completes its own lines before anybody gets the
+// lock, so this is nobody's judgment. Of two halves nobody knows what they were.
+func (r *Reader) untear(dataset refs.Ref, half bool) error {
 	root, dir := r.store.Journal.Root, folder(r.Study, dataset.ID)
 	f, err := root.OpenFile(dir+"/events.jsonl", os.O_RDWR, 0)
 	if errors.Is(err, os.ErrNotExist) {
@@ -401,14 +475,24 @@ func (r *Reader) untear(dataset refs.Ref) error {
 		return err
 	}
 	last := []byte{'\n'}
-	if _, err = f.ReadAt(last, max(0, info.Size()-1)); err != nil && err != io.EOF || last[0] == '\n' {
+	if _, err = f.ReadAt(last, max(0, info.Size()-1)); err != nil && err != io.EOF {
 		return err
+	}
+	rest := last[0] != '\n'
+	if half && rest {
+		return refs.ErrDamaged
+	}
+	if !half && !rest {
+		return nil
 	}
 	b, err := io.ReadAll(f)
 	if err != nil {
 		return err
 	}
 	end := bytes.LastIndexByte(b, '\n') + 1
+	if half {
+		end = bytes.LastIndexByte(b[:end-1], '\n') + 1
+	}
 	if err = root.MkdirAll(dir+"/torn", 0700); err != nil {
 		return err
 	}
@@ -471,37 +555,23 @@ func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
 
 // Event names an event of a log so that others can refer to it.
 func (r *Reader) Event(id string) (refs.Ref, error) {
-	dataset, place, _ := strings.Cut(id, "#")
-	number, _, _ := strings.Cut(place, ".")
-	seq, _ := strconv.Atoi(number)
-	lines, err := r.Lines("coding_log", dataset)
+	l, e, err := r.event(id)
 	if err != nil {
 		return refs.Ref{}, err
 	}
-	if seq < 1 || seq > len(lines) {
-		return refs.Ref{}, refs.ErrNotFound
-	}
-	return refs.Ref{Study: r.Study, Kind: "judgment_event", ID: id, SHA256: fs.Hash(lines[seq-1])}, nil
+	return l.ref(e), nil
 }
 
-// events reads what a reference to an event names, with its dataset.
-func (r *Reader) events(ref refs.Ref) (*Frame, []Event, error) {
-	if ref.Study != r.Study {
-		return nil, nil, refs.ErrStudy
-	}
-	o, err := r.store.Resolve(ref)
+func (r *Reader) event(id string) (*Log, Event, error) {
+	name, _, _ := strings.Cut(id, "#")
+	dataset, err := r.Version("dataset", name, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, Event{}, err
 	}
-	id, _, _ := strings.Cut(ref.ID, "#")
-	dataset, err := r.Version("dataset", id, 0)
+	l, err := r.log(dataset.Ref)
 	if err != nil {
-		return nil, nil, err
+		return nil, Event{}, err
 	}
-	f, err := r.Frame(dataset.Ref)
-	if err != nil {
-		return nil, nil, err
-	}
-	list, err := parse(id, o.Content)
-	return f, slices.DeleteFunc(list, func(e Event) bool { return e.ID != ref.ID }), err
+	e, err := l.find(id)
+	return l, e, err
 }

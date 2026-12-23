@@ -36,15 +36,11 @@ func spanOf(items []*Item) span {
 // cannot be shown to be.
 func (s span) touches(x *Item, days int) bool {
 	gap := time.Duration(days) * 24 * time.Hour
-	return !s.known || x.EventAt == nil || !x.EventAt.Before(s.from.Add(-gap)) && !x.EventAt.After(s.to.Add(gap))
+	return !s.known || x == nil || x.EventAt == nil || !x.EventAt.Before(s.from.Add(-gap)) && !x.EventAt.After(s.to.Add(gap))
 }
 
 func (d *drawn) span() span {
-	items := []*Item{}
-	for _, c := range d.Items {
-		items = append(items, d.frame.at[c.Item])
-	}
-	out := spanOf(items)
+	out := spanOf(d.ever)
 	out.dark = d.dark()
 	return out
 }
@@ -59,7 +55,7 @@ func (u *used) windows(q *SetRequest) ([]window, error) {
 	out := []window{}
 	if q.Role != Check { // a check set keeps its distance from later development too
 		for _, d := range u.sets {
-			if d.set.Role == Check && d.Time.Rule == "disjoint" && len(d.Items) > 0 {
+			if d.set.Role == Check && d.Time.Rule == "disjoint" && len(d.ever) > 0 {
 				out = append(out, window{d.span(), d.Time.GapDays})
 			}
 		}
@@ -69,12 +65,12 @@ func (u *used) windows(q *SetRequest) ([]window, error) {
 		return out, nil
 	}
 	for _, d := range u.sets {
-		if d.set.Role != Check && len(d.Items) > 0 {
+		if d.set.Role != Check && len(d.ever) > 0 {
 			out = append(out, window{d.span(), q.Time.GapDays})
 		}
 	}
 	for _, o := range u.origins {
-		if o.set == "" {
+		if o.by == nil {
 			out = append(out, window{spanOf([]*Item{o.item}), q.Time.GapDays})
 		}
 	}
@@ -84,12 +80,12 @@ func (u *used) windows(q *SetRequest) ([]window, error) {
 	return out, nil
 }
 
+// tooFew refuses a draw. It is the same for every stratum, since a closed set
+// may be the reason and the place would tell what it has.
+const tooFew = "not_enough_items"
+
 // sample finds what can be drawn and draws from it.
-func (r *Reader) sample(q SetRequest, f *Frame, id string) (*Draw, error) {
-	u, err := r.used(id)
-	if err != nil {
-		return nil, err
-	}
+func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 	windows, err := u.windows(&q)
 	if err != nil {
 		return nil, err
@@ -101,12 +97,15 @@ func (r *Reader) sample(q SetRequest, f *Frame, id string) (*Draw, error) {
 	d := &Draw{Time: q.Time, RandomN: q.RandomN, Excluded: []Exclusion{}, Items: []Chosen{}, Against: []string{},
 		Seed: r.store.random(), OrderSeed: r.store.random()}
 	for _, x := range u.sets {
-		if x.dark() {
+		if x.opened == 0 {
 			d.Against = append(d.Against, x.id)
 		}
 	}
 	why := u.reasons(g, windows)
-	free := []*Item{}
+	free, held, purposive := []*Item{}, false, map[string]bool{}
+	for _, item := range q.Purposive {
+		purposive[item] = true
+	}
 	for _, x := range f.Items {
 		out := Exclusion{Item: x.ID, Reason: x.judgeable()}
 		if out.Reason == "" && q.Time.Rule == "disjoint" && x.EventAt == nil {
@@ -115,26 +114,32 @@ func (r *Reader) sample(q SetRequest, f *Frame, id string) (*Draw, error) {
 		if out.Reason == "" {
 			out = why(x)
 		}
-		if picked := slices.Contains(q.Purposive, x.ID); picked && out.Reason != "" && (q.Role == Check || x.judgeable() != "") {
+		if purposive[x.ID] && out.Reason != "" && (q.Role == Check || x.judgeable() != "") {
 			return nil, refuse("purposive_not_independent")
-		} else if picked {
+		} else if purposive[x.ID] {
 			out = Exclusion{Item: x.ID, Reason: Purposive}
 		}
 		if out.Reason != "" {
-			d.Excluded = append(d.Excluded, out)
+			d.Excluded, held = append(d.Excluded, out), held || out.Reason == reserved
 			continue
 		}
 		free = append(free, x)
 	}
-	return d, d.pick(q, free)
+	if err = d.pick(q, free); err != nil {
+		return nil, err
+	}
+	if held && len(free) > 0 && len(d.Items) == len(free)+len(q.Purposive) {
+		return nil, refuse(tooFew) // what is left would be what a closed set holds
+	}
+	return d, nil
 }
 
-// reasons returns why an item is not independent of what was used. A check set
-// that nobody has opened comes last and is not named.
+// reasons returns why an item is not independent of what was used. A closed set
+// comes last and is not named.
 func (u *used) reasons(g *groups, windows []window) func(*Item) Exclusion {
 	direct, shared, dark := map[string]origin{}, map[int]bool{}, map[int]bool{}
 	for _, o := range u.origins {
-		if o.dark {
+		if o.dark() {
 			dark[g.of(o.record)] = true
 			continue
 		}
@@ -149,7 +154,9 @@ func (u *used) reasons(g *groups, windows []window) func(*Item) Exclusion {
 	return func(x *Item) Exclusion {
 		out := Exclusion{Item: x.ID}
 		if o, ok := direct[x.Record]; ok {
-			out.Reason, out.Set = o.reason, o.set
+			if out.Reason = o.reason; o.by != nil {
+				out.Set = o.by.id
+			}
 		} else if shared[g.of(x.Record)] {
 			out.Reason = sameGroup
 		} else if near(x, false) {
@@ -184,13 +191,13 @@ func (d *Draw) pick(q SetRequest, free []*Item) error {
 		layers[home], at[x.ID] = append(layers[home], x), home
 	}
 	if q.RandomN > len(free) {
-		return refuse("frame_too_small")
+		return refuse(tooFew)
 	}
 	d.Strata = []Sized{}
 	strata, random := map[string]bool{}, map[string]bool{}
 	for h, s := range q.Strata {
 		if s.N > len(layers[h]) {
-			return refuse("stratum_too_small:" + s.ID)
+			return refuse(tooFew)
 		}
 		d.Strata = append(d.Strata, Sized{s, len(layers[h])})
 		for _, k := range permutation(d.Seed, h+1, len(layers[h]))[:s.N] {
