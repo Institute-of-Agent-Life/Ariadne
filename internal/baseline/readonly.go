@@ -174,6 +174,23 @@ func verified(r *review) (*VerifiedRun, error) {
 func (v *VerifiedRun) RunSHA256() string { return v.review.runHash }
 func (v *VerifiedRun) Close()            { v.review.close() }
 
+// Origin returns how the base of x was derived itself. x pins the record of its
+// base, so a chain that starts at a verified run is verified as far as it goes.
+// The result is nil if the base was not derived.
+func (v *VerifiedRun) Origin(x *Derivation) (*Derivation, error) {
+	if x == nil || !filepath.IsLocal(x.BaseRun) || filepath.Base(x.BaseRun) != x.BaseRun {
+		return nil, errors.New("派生記錄沒有基準運行")
+	}
+	raw, err := readRegular(v.review.parent, x.BaseRun+"/run.json")
+	if err != nil {
+		return nil, err
+	}
+	var r Record
+	if hashBytes(raw) != x.BaseRunSHA256 || json.Unmarshal(raw, &r) != nil || r.RunID != x.BaseRun {
+		return nil, fmt.Errorf("基準運行 %s 與派生記錄不符", x.BaseRun)
+	}
+	return r.Derivation, nil
+}
 func (v *VerifiedRun) Evidence(name string) ([]byte, error) { return v.review.evidence(name) }
 
 // CSV uses the sample reader's byte-preserving newline handling. A nil reader
