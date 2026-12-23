@@ -353,7 +353,7 @@ func TestUnmarkedBytes(t *testing.T) {
 
 // A receipt with the mark may turn up while a run is being accepted.
 func TestMarkDuringAcceptance(t *testing.T) {
-	for place := range 4 {
+	for place := range 5 {
 		for _, late := range []bool{false, true} {
 			f := setup(t)
 			f.save()
@@ -369,12 +369,17 @@ func TestMarkDuringAcceptance(t *testing.T) {
 					must(t, os.Chmod(name, 0o600))
 					write(t, name, strings.Replace(read(t, name), "{", `{"simulated":null,`, 1))
 				}
+				if place == 4 { // without a mark, but not what was checked
+					name := filepath.Join(dir, "manifest.json")
+					must(t, os.Chmod(name, 0o600))
+					write(t, name, read(t, name)+" ")
+				}
 			}
 			fine := place == 3 // nothing is marked
 			check := func(what string, err error) {
 				t.Helper()
 				// The inventory is the first to miss the old manifest.
-				if (err == nil) != fine || !fine && place != 2 && !errors.Is(err, ErrSimulated) {
+				if (err == nil) != fine || !fine && place != 2 && place != 4 && !errors.Is(err, ErrSimulated) {
 					t.Fatal(what, place, late, err)
 				}
 			}
