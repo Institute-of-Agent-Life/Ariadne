@@ -366,8 +366,8 @@ func TestNormal(t *testing.T) {
 	f.authorize("$group")
 	f.advance(id, "completed", "")
 	v := f.show(id)
-	if len(v.Turns) != 8 || f.sent() != 8 {
-		t.Fatal(len(v.Turns), f.sent())
+	if len(v.Turns) != 8 || f.sent() != 8 || v.Turns[0].Text != "读取基准。" {
+		t.Fatal(len(v.Turns), f.sent(), v.Turns[0].Text)
 	}
 	if got := states(v.Evidence); got != "plan command execution artifacts" {
 		t.Fatal(got)
@@ -380,6 +380,27 @@ func TestNormal(t *testing.T) {
 	// 101 to 108 in, 21 to 28 out.
 	if v.Usage.Settled != 836+196 || v.Usage.Held != 0 {
 		t.Fatal(string(encode(v.Usage)))
+	}
+	// Two adoptions from before decisions had records of their own: one that met an
+	// opposite one, and one that is about other bytes. Neither decides about this run.
+	p, e := f.d.Proposal(run.Proposal)
+	must(t, e)
+	must(t, os.MkdirAll(filepath.Join(f.work, "adoptions"), 0700))
+	for id, edit := range map[string]func(*branch.Adoption){
+		"adopt-undetermined": func(a *branch.Adoption) { a.Status, a.Conflicts = "undetermined", []string{"adopt-other"} },
+		"adopt-otherbytes":   func(a *branch.Adoption) { a.RunSHA256 = strings.Repeat("0", 64) },
+	} {
+		a := branch.Adoption{Schema: "ariadne.adoption/v1", ID: id, Study: "t01", Synthetic: true, Proposal: run.Proposal, Run: run.Receipt.Run, RunSHA256: run.Receipt.RunSHA256,
+			By: "earlier", At: time.Now().UTC().Format(time.RFC3339Nano), Status: "adopted", Scope: p.Scope, Reason: p.Reason, Changes: p.Changes, Conflicts: []string{}}
+		edit(&a)
+		must(t, os.WriteFile(filepath.Join(f.work, "adoptions", id+".json"), encode(a), 0600))
+	}
+	f.open()
+	if all, e := f.d.Adoptions(); e != nil || len(all) != 2 {
+		t.Fatal(all, e)
+	}
+	if got := states(f.show(id).Evidence); got != "plan command execution artifacts" {
+		t.Fatal(got)
 	}
 	f.adopt(run)
 	if got := states(f.show(id).Evidence); got != "plan command execution artifacts adoption" {

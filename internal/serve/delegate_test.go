@@ -253,9 +253,16 @@ func (l *lab) call(path string, body any) (int, []byte) {
 	l.ServeHTTP(w, q)
 	return w.Code, w.Body.Bytes()
 }
+
+// ask sends a request that has to succeed. While the core cannot tell yet whether
+// the work was taken, it says to ask again.
 func (l *lab) ask(path string, body, out any) {
 	l.Helper()
 	code, got := l.call(path, body)
+	for end := time.Now().Add(2 * time.Minute); code == 409 && strings.Contains(string(got), pending) && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+		code, got = l.call(path, body)
+	}
 	if code != 200 {
 		l.Fatalf("%s: %d %s", path, code, got)
 	}
@@ -263,6 +270,9 @@ func (l *lab) ask(path string, body, out any) {
 		must(l.T, json.Unmarshal(got, out))
 	}
 }
+
+// pending is how errPending begins.
+var pending, _, _ = strings.Cut(errPending.Error(), ":")
 
 // refused requires an error with a code.
 func (l *lab) refused(status int, code, path string, body any) {
@@ -1312,6 +1322,32 @@ func TestReviewAnswersForItself(t *testing.T) {
 	l.reaches(made.Task, "completed")
 	ask("one", 409, 2)
 	ask("two", 200, 2)
+}
+
+// An approval that takes long is not known yet. Asking again finds it, and the
+// work runs once.
+func TestSlowApproval(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	var calls atomic.Int32
+	l.reviewer(&calls, func(int32, *model.Response) error { return nil })
+	in := l.want("risky", "helper", "核對產品月的規則。")
+	made := l.shown(in)
+	l.ask("delegations", in, &made)
+	l.ask("jobs/"+made.Job+"/review", object{"request_id": "look", "body": object{"channel": "peer"}}, nil)
+	free := make(chan struct{})
+	l.at("assist-ready", func() error { <-free; return nil })
+	approve := object{"request_id": "ok", "body": object{"confirm": "我批准繼續這項工作", "reason": "已核對"}}
+	code, got := l.call("jobs/"+made.Job+"/resume", approve)
+	close(free)
+	if code != 409 || !strings.Contains(string(got), pending) {
+		t.Fatal(code, string(got))
+	}
+	l.ask("jobs/"+made.Job+"/resume", approve, nil)
+	l.reaches(made.Task, "completed")
+	if n := l.launches(); n != 1 {
+		t.Fatal("launches", n)
+	}
 }
 
 // An answer that says how work stands says so as of now, also when the request

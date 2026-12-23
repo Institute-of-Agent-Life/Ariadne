@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -48,6 +49,32 @@ func put(j *Journal, request, kind, id string, base int, content any) (Object, e
 		return Object{}, err
 	}
 	return r.Outputs[0], nil
+}
+
+// No kind has a version below zero, whichever file it would lead to.
+func TestNegativeVersions(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	for _, kind := range []string{"dataset", "coding_suggestion", "definition"} {
+		o, err := put(j, kind, kind, "x", 0, text{"一"})
+		must(t, err)
+		must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+			for _, version := range []int{0, -1, math.MinInt} {
+				ref := o.Ref
+				ref.Version += version
+				if ref.Version > 0 || version == 0 {
+					_, err := v.Resolve(ref)
+					must(t, err)
+					continue
+				}
+				_, err := v.Resolve(ref)
+				is(t, err, ErrNotFound)
+				_, err = v.Version(kind, "x", ref.Version)
+				is(t, err, ErrNotFound)
+			}
+			return nil
+		}))
+	}
 }
 
 func TestVersions(t *testing.T) {
@@ -141,6 +168,40 @@ func TestRawKinds(t *testing.T) {
 			t.Fatal(kind, "was replaced", err)
 		}
 	}
+}
+
+func TestCodingKinds(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	for i, kind := range []string{"definition", "coding_set", "coding_suggestion", "identity", "identity_judgment"} {
+		o, err := put(j, fmt.Sprint("c-", i), kind, "x", 0, text{kind})
+		must(t, err)
+		if got, err := j.Resolve(o.Ref); err != nil || string(got.Content) != string(o.Content) {
+			t.Fatal(kind, got, err)
+		}
+		_, err = put(j, fmt.Sprint("c-again-", i), kind, "x", 0, text{"改"})
+		var stale *Stale
+		if !errors.As(err, &stale) || stale.Latest.Ref != o.Ref {
+			t.Fatal(kind, "was replaced", err)
+		}
+	}
+	// Every dataset has a log of its own.
+	for i, dataset := range []string{"a", "b", "a"} {
+		_, err := j.Write(Request{Study: study, ID: fmt.Sprint("l-", i), Op: "log", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+			_, err := tx.Append("coding_log", dataset, func(seq int) any { return map[string]any{"seq": seq, "dataset": dataset} })
+			return err
+		})
+		must(t, err)
+	}
+	must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+		a, err := v.Lines("coding_log", "a")
+		must(t, err)
+		b, err := v.Lines("coding_log", "b")
+		if len(a) != 2 || len(b) != 1 || string(a[1]) != `{"dataset":"a","seq":2}` {
+			t.Fatal(a, b)
+		}
+		return err
+	}))
 }
 
 func TestRequests(t *testing.T) {
@@ -429,6 +490,47 @@ func TestArchive(t *testing.T) {
 	other.ID = "run-none"
 	_, err = a.Resolve(other)
 	is(t, err, ErrNotFound)
+}
+
+// A request that left nothing to publish is known when it comes again.
+func TestRequestWithoutOutputs(t *testing.T) {
+	j := fresh(t)
+	made := 0
+	q := Request{Study: study, ID: "r", Op: "scan", Body: "a", By: Researcher(), Locks: []Lock{Papers}, Empty: true}
+	send := func(q Request) (Result, error) {
+		return j.Write(q, func(*Tx) error { made++; return nil })
+	}
+	_, known, err := j.Answered(q)
+	must(t, err)
+	if known {
+		t.Fatal(known)
+	}
+	for range 2 {
+		r, err := send(q)
+		must(t, err)
+		if len(r.Outputs) != 0 || made != 1 {
+			t.Fatal(r.Outputs, made)
+		}
+	}
+	_, known, err = j.Answered(q)
+	must(t, err)
+	if !known {
+		t.Fatal(known)
+	}
+	q.Body = "b"
+	_, err = send(q)
+	is(t, err, ErrConflict)
+	_, _, err = j.Answered(q)
+	is(t, err, ErrConflict)
+	// Without the word of the caller it is a mistake, as before.
+	q.ID, q.Empty = "s", false
+	_, err = send(q)
+	is(t, err, ErrInvalid)
+	_, known, err = j.Answered(q)
+	must(t, err)
+	if known {
+		t.Fatal(known)
+	}
 }
 
 func TestCoverageKind(t *testing.T) {

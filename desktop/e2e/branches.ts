@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } fro
 import { basename, join, resolve } from 'node:path'
 import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { Authorization, Scope, Sweep } from '../src/branch'
+import { visible } from './desktop'
 
 export const note = '合成端到端，非研究者授權'
 export const focus = '08-2025-05'
@@ -10,6 +11,9 @@ export const months = ['03','04','05','06'].map(m => '08-2025-' + m)
 export const text = '没问我就把内容改了，想要自己选。'
 export const json = <T>(file: string): T => JSON.parse(readFileSync(file, 'utf8'))
 export const dirs = (path: string) => readdirSync(path).filter(name => !name.startsWith('.'))
+
+// What the window calls the scopes of a proposal.
+const scopes = { record:'选中记录',group:'本组',class:'同类',batch:'整批',product:'整款产品',definition:'定义',cell:'两项组合' }
 
 export class Study {
   app?: ElectronApplication
@@ -39,8 +43,8 @@ export class Study {
       this.ids[branch] = match[1]
     }
   }
-  async launch() {
-    this.app = await _electron.launch({args:['.', '--user-data-dir='+join(this.root,'profile'),
+  async launch(path = process.env.PATH!) {
+    this.app = await _electron.launch({env:{...process.env,PATH:path} as Record<string,string>,args:['.', '--user-data-dir='+join(this.root,'profile'),
       '--ARIADNE_RUNS='+this.runs,'--ARIADNE_WORKSPACE='+this.workspace]})
     this.page = await this.app.firstWindow()
     this.page.setDefaultTimeout(15_000)
@@ -63,6 +67,7 @@ export class Study {
   id(name: string) { return this.page.getByTestId(name) }
   row(run: string) { return this.id('contrast-row-'+run) }
   async shot(name: string, target: Locator) {
+    await visible(this.app!)
     await target.evaluate(node => node.scrollIntoView({block:'center',behavior:'instant'}))
     await this.page.screenshot({path:this.info.outputPath(name+'.png'),animations:'disabled'})
   }
@@ -106,7 +111,7 @@ export class Study {
     }
     await this.id(scope === 'cell' ? 'proposal-combine' : 'proposal-new').click()
     const card = this.page.locator('article[data-testid^="proposal-prop-"]').filter({
-      has:this.page.locator('label').filter({hasText:name+' · '+scope})
+      has:this.page.locator('label').filter({hasText:name+' · '+scopes[scope]})
     })
     await expect(card).toHaveCount(1)
     const id = (await card.getAttribute('data-testid'))!.slice('proposal-'.length)
@@ -147,7 +152,7 @@ export class Study {
     const card = this.id('proposal-'+id)
     const line = card.locator('.group p').filter({hasText:gap ? ' failed ' : ' succeeded '})
     await expect(line).toHaveCount(1,{timeout:30_000})
-    const run = (await line.innerText()).split(' ')[0]
+    const run = (await line.textContent())!.split(' ')[0]
     await expect(this.id('against-'+run)).toBeAttached()
     return run
   }

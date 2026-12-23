@@ -135,6 +135,12 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 	case errors.Is(err, branch.ErrNoLevers):
 		reject(w, 404, "not_found", branch.ErrNoLevers.Error(), nil)
 	default:
+		// The work layer refuses for its own reasons: a missing permission, a
+		// takeover, a limit.
+		if code, _ := status(err); code != 500 {
+			refuse(w, err)
+			return
+		}
 		failure(w, err)
 	}
 }

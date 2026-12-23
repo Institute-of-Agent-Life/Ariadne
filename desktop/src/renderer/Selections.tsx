@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { Context, Fragment, Selection, Submission } from '../api'
 import { runUnavailable, type CardState, type Write } from './selectionState'
 import { StopPanel, Trail } from './Evidence'
+import { Raw, short } from './words'
 
 const statuses = {
   ok: '路径已核实', text_changed: '原文已变化', source_missing: '来源缺失',
@@ -82,7 +83,7 @@ export function useDraft(context: Context | undefined, write: Write | undefined,
       {saving ? '正在保存…' : pending ? '未确认，重试保存' : '保存选区'}
     </button>
   </section>
-  return { add, disabled, editor }
+  return { add, disabled, editor, idle: !pieces.length && !note && !write }
 }
 
 export function Card({ card, returned, open, onJudgments }: {
@@ -93,16 +94,17 @@ export function Card({ card, returned, open, onJudgments }: {
   const { entry, phase } = card
   const checked = phase === 'verified'
   const unchecked = runUnavailable(entry) || entry.items.some(item => item.verified === false || item.saved_path_up)
-  const status = entry.status === 'ok' && !checked ? '路径未核验' : statuses[entry.status] + ' (' + entry.status + ')'
+  const status = entry.status === 'ok' && !checked ? '路径未核验' : statuses[entry.status]
   return <section data-testid={'selection-card-' + entry.id}>
-    <small>{entry.synthetic ? '合成样例' : '真实研究'} · {entry.context.run}</small>
+    <small title={entry.context.run}>{entry.synthetic ? '合成样例' : '真实研究'} · 运行 {short(entry.context.run)}</small>
     <h3>{entry.question}</h3>
     <p className="note">{entry.note}</p>
-    <p data-testid={'selection-status-' + entry.id}>
+    <div data-testid={'selection-status-' + entry.id}>
       {phase === 'submitting' && '正在保存… '}
       {phase === 'unconfirmed' && '保存未确认，请重试 '}
       {status}
-    </p>
+      {entry.status !== 'ok' && <Raw lines={[entry.status]} />}
+    </div>
     {entry.items.map((item, index) => <div key={index}>
       <blockquote>{item.text}</blockquote>
       <small>{item.record} · {item.source ?? '来源未知'} · {item.rule_version} · {item.label_version}</small>
