@@ -83,31 +83,40 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 	if !errors.Is(err, os.ErrNotExist) {
 		return refs.Object{}, err
 	}
-	// Results list those of former versions, so none may appear after a later one.
-	if err = s.current(plan); err != nil {
+	w := &work{setup: x, store: s, job: job}
+	if err = w.authorize(); err != nil {
 		return refs.Object{}, err
 	}
-	w := &work{setup: x, store: s, job: job}
-	if err = w.prepare(); err != nil {
+	// All that is there is read and checked before any of it is touched.
+	if w.history, err = s.history(x); err != nil {
+		return refs.Object{}, err
+	}
+	used := w.account.of(x.binding)
+	stops := used.stops[plan]
+	var then history
+	if stops == nil {
+		if then, err = w.prepare(); err != nil {
+			return refs.Object{}, err
+		}
+	}
+	if w.ledger, err = s.open(usageFile(plan.Study, plan.ID), w.end, maxUse, maxUsage); err != nil {
 		return refs.Object{}, err
 	}
 	defer w.ledger.Close()
-	used := w.account.of(x.binding)
-	stops := used.stops[plan]
+	// Once the stop of a version is written, it decides the result. What is left is
+	// to publish it, whatever the scripts, the price or the latest version are now.
 	halt := halted(stops)
 	if stops == nil {
-		for _, st := range x.streams {
-			if halt, err = w.fill(ctx, st); err != nil {
-				return refs.Object{}, err
-			}
-			if halt != "" {
-				break
-			}
-		}
+		halt, err = w.carry(ctx, then)
+	} else {
+		err = w.ledger.flush(w.ledger.File) // the stop may not be safe yet
 	}
 	// Nothing is published without a grant or after a cancellation, even when
 	// nothing had to run.
-	if err = w.authorize(); err == nil {
+	if err == nil {
+		err = w.authorize()
+	}
+	if err == nil {
 		err = ctx.Err()
 	}
 	if err != nil {
@@ -117,10 +126,8 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 	if err != nil {
 		return refs.Object{}, err
 	}
-	// Once this is written, it decides the result. A process that goes on from
-	// here only publishes it, whatever a replicate may cost by then.
 	if stops == nil {
-		if err = w.note(use{Event: "stop", Stops: r.stops()}); err != nil {
+		if err = w.note(use{Event: "stop", PriceMicros: used.cost, MS: used.ms, Stops: r.stops(w.logs)}); err != nil {
 			return refs.Object{}, err
 		}
 	}
@@ -130,47 +137,46 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 	return s.finished(plan)
 }
 
-// prepare reads all that is there and settles what an earlier process left.
-func (w *work) prepare() error {
+// prepare checks what only a version that still runs replicates needs. It gives
+// what is stored about the content that an earlier process left open.
+func (w *work) prepare() (history, error) {
 	s := w.store
-	err := w.authorize()
-	if err != nil {
-		return err
+	err := s.current(w.ref)
+	if err == nil {
+		w.scripts, err = s.scripts(w.setup)
 	}
-	if w.scripts, err = s.scripts(w.setup); err != nil {
-		return err
-	}
-	// All that is there is read and checked before any of it is touched.
-	if w.history, err = s.history(w.setup); err != nil {
-		return err
-	}
-	then := w.history
-	if u := w.account.open; u != nil && u.Binding != w.binding {
+	if u := w.account.open; err == nil && u != nil && u.Binding != w.binding {
 		x, err := s.load(u.Source)
 		if err != nil {
-			return err
+			return history{}, err
 		}
-		if then, err = s.history(x); err != nil {
-			return err
-		}
+		return s.history(x)
 	}
-	if w.ledger, err = s.open(usageFile(w.ref.Study, w.ref.ID), w.end, maxUse, maxUsage); err != nil {
-		return err
-	}
-	if err = w.recover(then); err == nil {
-		err = w.room(w.account.of(w.binding))
-	}
-	if err != nil {
-		w.ledger.Close()
-	}
-	return err
+	return w.history, err
 }
 
-func (w *work) authorize() error {
-	var err error
-	if w.price, err = w.store.Jobs.Authorize(w.job, w.task()); err == nil && w.price < 0 {
-		err = invalid("price_micros")
+// carry settles what an earlier process left and runs what is missing. It returns
+// the cap that ends the plan, if one is reached.
+func (w *work) carry(ctx context.Context, then history) (halt string, err error) {
+	if err = w.recover(then); err != nil {
+		return "", err
 	}
+	// Other versions may have used more of all this since the plan was saved.
+	used := w.account.of(w.binding)
+	if err = w.room(used); err == nil {
+		err = w.fitting(w.ref, w.ledger.end, used, spare/2)
+	}
+	for _, st := range w.streams {
+		if err != nil || halt != "" {
+			break
+		}
+		halt, err = w.fill(ctx, st)
+	}
+	return halt, err
+}
+
+func (w *work) authorize() (err error) {
+	w.price, err = w.store.Jobs.Authorize(w.job, w.task())
 	return err
 }
 
@@ -185,7 +191,10 @@ func (w *work) fill(ctx context.Context, st stream) (string, error) {
 	defer log.Close()
 	for t.ended() == "" {
 		if t.reps%batch == 0 {
-			if err = w.authorize(); err != nil {
+			if err = w.authorize(); err == nil && w.price < 0 {
+				err = invalid("price_micros")
+			}
+			if err != nil {
 				return "", err
 			}
 		}

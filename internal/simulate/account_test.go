@@ -2,12 +2,14 @@ package simulate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"math"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -314,7 +316,12 @@ func TestAccountRules(t *testing.T) {
 	other.Stream = "known"
 	version, content := end(1, 1, true), end(1, 1, true)
 	version.Source.Version, content.Binding = 2, "x"
-	stop := use{Event: "stop", Source: source, Stops: map[string]string{"zero": stopReps}}
+	stop := use{Event: "stop", Source: source, Stops: map[string]ending{"zero": {Stop: stopReps}}}
+	after := use{Event: "stop", Source: source, PriceMicros: 5, MS: 1, Stops: map[string]ending{"zero": {Stop: stopReps, Reps: 1}}}
+	cheaper, shorter, fewer, more, none := after, after, after, after, after
+	cheaper.PriceMicros, shorter.MS = 4, 0
+	fewer.Stops, more.Stops = stop.Stops, map[string]ending{"zero": {Stop: stopReps, Reps: 1}, "known": {Stop: stopReps, Reps: 1}}
+	none.Stops = map[string]ending{"zero": {Stop: stopReps, Reps: 1}, "known": {Stop: stopReps}}
 	later := start(1, 5)
 	later.Source.Version = 2
 	for name, c := range map[string]struct {
@@ -337,7 +344,12 @@ func TestAccountRules(t *testing.T) {
 		"another content":  {[]use{start(1, 5), content}, false},
 		"rep zero":         {[]use{start(0, 5)}, false},
 		"stopped while":    {[]use{start(1, 5), {Event: "stop", Source: source}}, false},
-		"stopped":          {[]use{start(1, 5), end(1, 1, true), {Event: "stop", Source: source}}, true},
+		"stopped":          {[]use{start(1, 5), end(1, 1, true), after}, true},
+		"stopped, cheaper": {[]use{start(1, 5), end(1, 1, true), cheaper}, false},
+		"stopped, shorter": {[]use{start(1, 5), end(1, 1, true), shorter}, false},
+		"stopped, fewer":   {[]use{start(1, 5), end(1, 1, true), fewer}, false},
+		"stopped, more":    {[]use{start(1, 5), end(1, 1, true), more}, false},
+		"stopped, none":    {[]use{start(1, 5), end(1, 1, true), none}, true},
 		"stopped twice":    {[]use{stop, stop}, false},
 		"on after a stop":  {[]use{stop, start(1, 5)}, false},
 		"on, but later":    {[]use{stop, later}, true},
@@ -627,6 +639,21 @@ func (l *lab) edit(name string, change func(string) string) {
 	must(l.t, l.root().WriteFile(name, []byte(change(string(b))), 0o600))
 }
 
+// reseal gives each line of an account the seal of what it says now.
+func reseal(text string) string {
+	var out strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		var u use
+		if json.Unmarshal([]byte(line), &u) == nil {
+			u.Seal = u.sealed()
+			b, _ := encode(u)
+			line = string(b)
+		}
+		out.WriteString(line)
+	}
+	return out.String()
+}
+
 // A result stands for all replicates up to its version. What a later version adds
 // does not matter to it.
 func TestResultNeedsItsReplicates(t *testing.T) {
@@ -674,7 +701,7 @@ func TestResultNeedsItsReplicates(t *testing.T) {
 	}
 	cut := strings.Join(strings.SplitAfter(kept[log], "\n")[:400], "")
 	row := strings.LastIndex(kept[usage], `"stream":"zero","rep":7,`)
-	last := strings.LastIndex(kept[usage], `"loss":"precision"`)
+	last := strings.LastIndex(kept[usage], `"loss":{"stop":"precision"`)
 	// The account says that the later version ran what the former one ran.
 	theirs := strings.SplitAfter(kept[usage], "\n")
 	for i, line := range theirs {
@@ -689,12 +716,15 @@ func TestResultNeedsItsReplicates(t *testing.T) {
 		"an entry":        {usage: strings.Replace(kept[usage], `"stream":"zero","rep":7,`, `"stream":"zero","rep":4999,`, 2)},
 		"no price":        {usage: kept[usage][:row] + strings.Replace(kept[usage][row:], `,"settled":true`, "", 1)},
 		"no stop":         {usage: kept[usage][:strings.LastIndex(strings.TrimSuffix(kept[usage], "\n"), "\n")+1]},
-		"another stop":    {usage: kept[usage][:last] + strings.Replace(kept[usage][last:], `"loss":"precision"`, `"loss":"cap"`, 1)},
+		"another stop":    {usage: kept[usage][:last] + strings.Replace(kept[usage][last:], `"loss":{"stop":"precision"`, `"loss":{"stop":"cap"`, 1)},
 		"not in account":  {usage: ""},
 	} {
 		for n, text := range change {
 			if text == kept[n] {
 				t.Fatal(what)
+			}
+			if n == usage {
+				text = reseal(text)
 			}
 			must(t, l.root().WriteFile(n, []byte(text), 0o600))
 		}
@@ -748,7 +778,7 @@ func TestAccountNamesItsPlan(t *testing.T) {
 	l.enters(other.Ref, use{Event: "start", Job: "job-9", Stream: "zero", Rep: 1})
 	theirs, err := l.root().ReadFile(usageFile(study, "other"))
 	must(t, err)
-	l.enters(ref, use{Event: "start", Job: "job-1", Stream: "zero", Rep: 4})
+	l.enters(ref, use{Event: "start", Job: "job-1", Stream: "zero", Rep: 4, At: "2026-01-02T03:04:05Z", PriceMicros: 3, LimitMS: 5000})
 
 	x, err := l.load(ref)
 	must(t, err)
@@ -774,29 +804,49 @@ func TestAccountNamesItsPlan(t *testing.T) {
 			return strings.Replace(lines[0][:at], `"start"`, `"stop"`, 1) + `,"stops":{` + stops + "}}\n"
 		}
 	}
-	all := `"zero":"cap","known":"cap","loss":"cap","bad":"cap","unequal":"cap"`
+	all := strings.ReplaceAll(`"zero":"cap","known":"cap","loss":"cap","bad":"cap","unequal":"cap"`, `"cap"`, `{"stop":"cap","reps":0,"sha256":""}`)
+	alone := func(old, new string) func(string) string { // the seal stays as it was
+		return func(s string) string {
+			at := strings.LastIndex(s, `{"event":"start"`)
+			return s[:at] + strings.Replace(s[at:], old, new, 1)
+		}
+	}
 	for name, c := range map[string]struct {
 		file   string
 		change func(string) string
+		sealed bool
 	}{
-		"of another plan":      {usage, func(string) string { return string(theirs) }},
-		"no binding":           {usage, swap(`"binding":"`+x.binding+`"`, `"binding":""`)},
-		"a short binding":      {usage, swap(x.binding, x.binding[:31])},
-		"another binding":      {usage, swap(x.binding, digestOf(""))},
-		"another version":      {usage, swap(`"version":1`, `"version":2`)},
-		"another digest":       {usage, swap(ref.SHA256, digestOf(""))},
-		"another study":        {usage, swap(`"synthetic":true`, `"synthetic":false`)},
-		"another kind":         {usage, swap(`"kind":"simulation"`, `"kind":"design"`)},
-		"no such scenario":     {usage, swap(`"stream":"zero"`, `"stream":"nought"`)},
-		"no such rep":          {usage, swap(`"rep":4,`, `"rep":5001,`)},
-		"a stop too few":       {usage, stop(strings.TrimSuffix(all, `,"unequal":"cap"`))},
-		"a stop too many":      {usage, stop(all + `,"x":"cap"`)},
-		"a stop of a stranger": {usage, stop(strings.Replace(all, "unequal", "x", 1))},
-		"an unknown stop":      {usage, stop(strings.Replace(all, `"cap"`, `"tired"`, 1))},
-		"a row is gone":        {log, func(s string) string { return s[strings.Index(s, "\n")+1:] }},
-		"all rows are gone":    {log, func(string) string { return "" }},
+		"another job, alone":   {usage, alone(`"job":"job-1"`, `"job":"job-2"`), false},
+		"another price, alone": {usage, alone(`"price_micros":3`, `"price_micros":0`), false},
+		"another limit, alone": {usage, alone(`"limit_ms":5000`, `"limit_ms":1`), false},
+		"another time, alone":  {usage, alone(`"at":"2026`, `"at":"2025`), false},
+		"another rep, alone":   {usage, alone(`"rep":4`, `"rep":5`), false},
+		"settled, alone":       {usage, swap(`,"settled":true`, ``), false},
+		"more time, alone": {usage, func(s string) string {
+			return regexp.MustCompile(`(,"ms":[0-9]+)?,"settled"`).ReplaceAllString(s, `,"ms":7000,"settled"`)
+		}, false},
+		"no seal":              {usage, func(s string) string { return regexp.MustCompile(`,"seal":"[0-9a-f]+"`).ReplaceAllString(s, "") }, false},
+		"of another plan":      {usage, func(string) string { return string(theirs) }, false},
+		"no binding":           {usage, swap(`"binding":"`+x.binding+`"`, `"binding":""`), true},
+		"a short binding":      {usage, swap(x.binding, x.binding[:31]), true},
+		"another binding":      {usage, swap(x.binding, digestOf("")), true},
+		"another version":      {usage, swap(`"version":1`, `"version":2`), true},
+		"another digest":       {usage, swap(ref.SHA256, digestOf("")), true},
+		"another study":        {usage, swap(`"synthetic":true`, `"synthetic":false`), true},
+		"another kind":         {usage, swap(`"kind":"simulation"`, `"kind":"design"`), true},
+		"no such scenario":     {usage, swap(`"stream":"zero"`, `"stream":"nought"`), true},
+		"no such rep":          {usage, swap(`"rep":4,`, `"rep":5001,`), true},
+		"a stop too few":       {usage, stop(all[:strings.Index(all, `,"unequal"`)]), true},
+		"a stop too many":      {usage, stop(all + `,"x":{"stop":"cap","reps":0,"sha256":""}`), true},
+		"a stop of a stranger": {usage, stop(strings.Replace(all, "unequal", "x", 1)), true},
+		"an unknown stop":      {usage, stop(strings.Replace(all, `"cap"`, `"tired"`, 1)), true},
+		"a row is gone":        {log, func(s string) string { return s[strings.Index(s, "\n")+1:] }, false},
+		"all rows are gone":    {log, func(string) string { return "" }, false},
 	} {
 		l.edit(c.file, c.change)
+		if c.sealed {
+			l.edit(c.file, reseal)
+		}
 		before := l.files()
 		if maps.Equal(before, whole) {
 			t.Fatal("nothing changed", name)
@@ -820,7 +870,7 @@ func TestAccountNamesItsPlan(t *testing.T) {
 		}
 	}
 	// The stops alone are fine if they are those of the plan.
-	l.edit(usage, stop(all))
+	l.edit(usage, func(s string) string { return reseal(stop(all)(s)) })
 	_, _, err = l.account(study, ref.ID)
 	must(t, err)
 	for file, text := range whole {
@@ -1031,6 +1081,16 @@ func TestStopIsFinal(t *testing.T) {
 		t.Fatal(n, used)
 	}
 
+	want := map[int]string{}
+	for _, ran := range []int{0, 3} {
+		l = fresh(t)
+		l.arithmetic(team(0))
+		l.office.price = 10
+		p = plan(t, "simulation.json", l.analyse(nil))
+		p.Caps.CostMicros = int64(10*ran + 9)
+		whole, _ := l.finish(l.save(p, 0))
+		want[ran] = contents(t, l.Store, whole)
+	}
 	for _, ran := range []int{0, 3} {
 		l, n = fresh(t), 0
 		l.arithmetic(counted(&n, 0, nil))
@@ -1050,6 +1110,12 @@ func TestStopIsFinal(t *testing.T) {
 		if _, err = l.finished(ref); n != ran || !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(n, err)
 		}
+		// Nor is it published as long as the stop is not safe.
+		_, err = l.Run(context.Background(), job, ref)
+		is(t, err, errDied)
+		if _, err = l.finished(ref); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
 		l.flush = func(*os.File) error { return nil }
 		l.office.price = 0
 		// Without a grant it is not published, and with one nothing else is done.
@@ -1057,8 +1123,25 @@ func TestStopIsFinal(t *testing.T) {
 		_, err = l.Run(context.Background(), job, ref)
 		is(t, err, errNoGrant)
 		l.office.revoked = nil
+		// By now there is a later version, and the scripts and the price are others.
+		q := p
+		q.Caps.CostMicros++
+		later := l.save(q, 1)
+		must(t, os.Rename(l.folder, l.folder+".old"))
+		l.office.price = -1
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err = l.Run(cancelled, job, ref)
+		is(t, err, context.Canceled)
+		if _, err = l.finished(ref); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
 		before := l.files()
-		_, r := l.finish(ref)
+		done, r := l.finish(ref)
+		if contents(t, l.Store, done) != want[ran] || strings.Count(l.files()[filepath.Join(l.root().Name(), usageFile(study, ref.ID))], `"start"`) != ran {
+			t.Fatal("another result", ran)
+		}
+		is(t, func() error { _, err := l.Dispatch(me, "again", ref); return err }(), ErrFinished)
 		if n != ran || r.Scenarios[0].Stop != stopCost || r.Scenarios[4].Stop != stopCost || r.CostMicros != int64(10*ran) {
 			t.Fatal(n, r)
 		}
@@ -1071,9 +1154,10 @@ func TestStopIsFinal(t *testing.T) {
 		if len(after) != len(before)+1 {
 			t.Fatal(len(before), len(after))
 		}
-		// A new version asks for the price again.
-		p.Caps.CostMicros++
-		if _, r = l.finish(l.save(p, 1)); n != 2200 || r.Verdict != Pass {
+		must(t, os.Rename(l.folder+".old", l.folder))
+		l.office.price = 0
+		// The later version asks for the price again.
+		if _, r = l.finish(later); n != 2200 || r.Verdict != Pass {
 			t.Fatal(n, r)
 		}
 	}
@@ -1113,7 +1197,7 @@ func TestAccountFits(t *testing.T) {
 	need := func(x *setup) int64 {
 		low, high := int64(0), int64(maxUsage)
 		for low < high {
-			if mid := low + (high-low+1)/2; x.fitting(ref, mid, free) == nil {
+			if mid := low + (high-low+1)/2; x.fitting(ref, mid, free, spare) == nil {
 				low = mid
 			} else {
 				high = mid - 1
@@ -1127,6 +1211,23 @@ func TestAccountFits(t *testing.T) {
 	if a, b, c := at(400), at(600), at(800); c-b >= b-a || c-b < (b-a)*3/4 || at(most+200) != at(most) {
 		t.Fatal(a, b, c)
 	}
+	// To the byte, it is what the longest lines take.
+	size := func(u use) int64 {
+		u.Source, u.Binding = ref, x.binding
+		u.Seal = u.sealed()
+		b, err := encode(u)
+		must(t, err)
+		return int64(len(b))
+	}
+	lines, stop := int64(0), use{Event: "stop", PriceMicros: math.MaxInt64, MS: maxMS, Stops: map[string]ending{}}
+	for _, st := range x.streams {
+		lines += size(use{Event: "start", Job: strings.Repeat("j", 200), Stream: st.key, Rep: most, At: "2026-01-02T03:04:05.123456789Z", PriceMicros: math.MaxInt64, LimitMS: maxMS})
+		lines += size(use{Event: "end", Stream: st.key, Rep: most, MS: maxMS, Settled: true})
+		stop.Stops[st.key] = ending{stopPrecision, most, digestOf("")}
+	}
+	if got, want := need(x), 200*lines+size(stop); got != want {
+		t.Fatal(got, want)
+	}
 	l.arithmetic(team(0))
 	l.office.price = math.MaxInt64 / 2000
 	q := p
@@ -1138,6 +1239,333 @@ func TestAccountFits(t *testing.T) {
 		t.Fatal(end, whole)
 	}
 	_, used := l.used(ref)
-	must(t, x.fitting(ref, maxUsage-spare-2000, used)) // all of it ran, so only the stop is to come
-	field(t, x.fitting(ref, maxUsage-spare-2000, free), refused)
+	must(t, x.fitting(ref, maxUsage-spare-3000, used, spare)) // all of it ran, so only the stop is to come
+	field(t, x.fitting(ref, maxUsage-spare-3000, free, spare), refused)
+}
+
+// A version that has not stopped does not go on beside a later one, and needs its
+// scripts. TestStopIsFinal has the same for one that has.
+func TestOnlyAStopGoesOnLater(t *testing.T) {
+	t.Parallel()
+	l, n := fresh(t), 0
+	p := plan(t, "simulation.json", l.analyse(nil))
+	ref := l.save(p, 0)
+	job := l.dispatch(ref)
+	ctx, cancel := context.WithCancel(context.Background())
+	l.arithmetic(counted(&n, 3, cancel))
+	_, err := l.Run(ctx, job, ref)
+	is(t, err, context.Canceled)
+	before := l.files()
+	must(t, os.Rename(l.folder, l.folder+".old"))
+	for _, err := range []error{func() error { _, err := l.Run(context.Background(), job, ref); return err }(), func() error { _, err := l.Dispatch(me, "again", ref); return err }()} {
+		is(t, err, os.ErrNotExist)
+	}
+	must(t, os.Rename(l.folder+".old", l.folder))
+	if n != 3 || !maps.Equal(l.files(), before) {
+		t.Fatal("something ran", n)
+	}
+	l.save(but400(p), 1)
+	var stale *refs.Stale
+	for _, err := range []error{func() error { _, err := l.Run(context.Background(), job, ref); return err }(), func() error { _, err := l.Dispatch(me, "again", ref); return err }()} {
+		if !errors.As(err, &stale) || n != 3 {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A version that uses the replicates of one that has stopped gets all of them. To
+// take some away with their lines of the account does not pass, with whatever is
+// left of the former version. One that was only interrupted has nothing to compare.
+func TestFormerVersionsStayWhole(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.office.price = 1
+	l.arithmetic(but("zero", func(rep int, r *Rep) {
+		if rep > 400 {
+			r.Terms[0].Estimate = 0
+		}
+	}))
+	p := plan(t, "simulation.json", l.analyse(nil))
+	p.Precision.MCSEPower, p.Caps.CostMicros = "0.006", 1_000_000
+	first := l.save(p, 0)
+	one, a := l.finish(first)
+	if a.Scenarios[0].Reps != 800 || a.Scenarios[0].Verdict != Fail {
+		t.Fatal(a.Scenarios[0])
+	}
+	p.Precision.MCSEPower = "0.02"
+	second := l.save(p, 1)
+	job := l.dispatch(second)
+	x, err := l.load(first)
+	must(t, err)
+	log, usage, published := x.log("zero"), usageFile(study, first.ID), resultFile(study, first.ID, 1)
+	kept := l.files()
+
+	entries := func(drop func(use) bool) func() {
+		return func() {
+			l.edit(usage, func(s string) string {
+				return strings.Join(slices.DeleteFunc(strings.SplitAfter(s, "\n"), func(line string) bool {
+					var u use
+					return json.Unmarshal([]byte(line), &u) == nil && drop(u)
+				}), "")
+			})
+		}
+	}
+	rows := func() {
+		l.edit(log, func(s string) string { return strings.Join(strings.SplitAfter(s, "\n")[:400], "") })
+	}
+	late := entries(func(u use) bool { return u.Stream == "zero" && u.Rep > 400 })
+	stop := entries(func(u use) bool { return u.Event == "stop" })
+	result := func() { must(t, l.root().Remove(published)) }
+	stopped := func(change func(*use)) func() {
+		return func() {
+			l.edit(usage, func(s string) string {
+				at := strings.LastIndex(strings.TrimSuffix(s, "\n"), "\n") + 1
+				var u use
+				must(t, json.Unmarshal([]byte(s[at:]), &u))
+				change(&u)
+				b, err := encode(u)
+				must(t, err)
+				return s[:at] + reseal(string(b))
+			})
+		}
+	}
+	fits := stopped(func(u *use) { // the stop of what is left
+		left := map[int]Rep{}
+		_, err := lines(l.Store, log, maxLine, maxLog, func(r Rep) error { left[r.Rep] = r; return nil })
+		must(t, err)
+		u.PriceMicros, u.Stops["zero"] = 2200, ending{stopPrecision, len(left), digests(left)}
+		u.MS = 0
+		_, err = lines(l.Store, usage, maxUse, maxUsage, func(o use) error {
+			if o.Event == "end" {
+				u.MS += o.MS
+			}
+			return nil
+		})
+		must(t, err)
+	})
+	other := func() { // another number, sealed again
+		l.edit(log, func(s string) string {
+			rows := strings.SplitAfter(s, "\n")
+			var r Rep
+			must(t, json.Unmarshal([]byte(rows[500]), &r))
+			r.Terms[0].Estimate = r.Terms[0].CI[1]
+			r.Seal = r.sealed()
+			b, err := encode(r)
+			must(t, err)
+			rows[500] = string(b)
+			return strings.Join(rows, "")
+		})
+	}
+	forged := func() {
+		b := a
+		b.Verdict = Pass
+		must(t, l.root().Remove(published))
+		must(t, l.publish(published, b))
+	}
+	for name, c := range map[string]struct {
+		do []func()
+		ok bool
+	}{
+		"nothing":                       {nil, true},
+		"rows and entries":              {[]func(){rows, late}, false},
+		"and the result":                {[]func(){rows, late, result}, false},
+		"and the stop":                  {[]func(){rows, late, stop}, false},
+		"with a stop that fits":         {[]func(){rows, late, fits}, false},
+		"the stop":                      {[]func(){stop}, false},
+		"the result":                    {[]func(){result}, true},
+		"a stop of other replicates":    {[]func(){result, stopped(func(u *use) { e := u.Stops["zero"]; e.SHA256 = digestOf(""); u.Stops["zero"] = e })}, false},
+		"another number":                {[]func(){result, other}, false},
+		"another result":                {[]func(){forged}, false},
+		"interrupted, with fewer":       {[]func(){rows, late, result, stop}, true},
+		"interrupted, with the entries": {[]func(){rows, result, stop}, false},
+	} {
+		for _, do := range c.do {
+			do()
+		}
+		before := l.files()
+		starts := strings.Count(before[filepath.Join(l.root().Name(), usage)], `"start"`)
+		o, err := l.Run(context.Background(), job, second)
+		if c.ok {
+			must(t, err)
+			r, err := l.Result(o.Ref)
+			must(t, err)
+			if whole := !strings.HasPrefix(name, "interrupted"); whole != (r.CostMicros == 2600) || whole != (r.Verdict == Fail) {
+				t.Error(name, r.CostMicros, r.Verdict)
+			}
+		} else if !errors.Is(err, refs.ErrDamaged) || !maps.Equal(l.files(), before) || strings.Count(l.files()[filepath.Join(l.root().Name(), usage)], `"start"`) != starts {
+			t.Error(name, err)
+		}
+		for file := range l.files() {
+			if _, old := kept[file]; !old {
+				must(t, os.Remove(file))
+			}
+		}
+		for file, text := range kept {
+			must(t, os.WriteFile(file, []byte(text), 0o600))
+		}
+	}
+
+	// The same holds when a result is read that uses a former version.
+	o, err := l.Run(context.Background(), job, second)
+	must(t, err)
+	whole := l.files()
+	for name, c := range map[string]struct {
+		do []func()
+		ok bool
+	}{
+		"nothing":         {nil, true},
+		"rows, entries":   {[]func(){rows, late}, false},
+		"another result":  {[]func(){forged}, false},
+		"without result":  {[]func(){result}, true},
+		"another version": {[]func(){func() { l.edit(published, func(s string) string { return s + " " }) }}, false},
+	} {
+		for _, do := range c.do {
+			do()
+		}
+		if _, err = l.Result(o.Ref); (err == nil) != c.ok || err != nil && !errors.Is(err, refs.ErrDamaged) {
+			t.Error("read", name, err)
+		}
+		for file, text := range whole {
+			must(t, os.WriteFile(file, []byte(text), 0o600))
+		}
+	}
+	_, err = l.Result(one)
+	must(t, err)
+}
+
+// A version may add to the account after the next one was saved. Nothing of that
+// one starts unless all of it still fits.
+func TestAccountStillFits(t *testing.T) {
+	t.Parallel()
+	for _, open := range []bool{false, true} {
+		l, n := fresh(t), 0
+		l.arithmetic(counted(&n, 0, nil))
+		p := plan(t, "simulation.json", l.analyse(nil))
+		p.Caps.Reps = 200
+		first := l.save(p, 0)
+		p.Seed = ptr(uint64(7))
+		second := l.save(p, 1)
+		early := l.dispatch(second)
+		x, err := l.load(second)
+		must(t, err)
+		// The account is filled with lines of the first version until the second one has
+		// just enough room for its worst case, and with one more.
+		low, high := int64(0), int64(maxUsage)
+		for low < high {
+			if mid := low + (high-low+1)/2; x.fitting(second, mid, &total{}, spare/2) == nil {
+				low = mid
+			} else {
+				high = mid - 1
+			}
+		}
+		text := l.filler(first, low, open)
+		must(t, l.root().WriteFile(usageFile(study, first.ID), []byte(text), 0o600))
+		before := l.files()
+		_, err = l.Run(context.Background(), early, second)
+		field(t, err, full)
+		_, late := l.Dispatch(me, "again", second)
+		if n != 0 || l.office.opened != 0 {
+			t.Fatal("something ran", n)
+		}
+		if open {
+			// The old job is cleared and settled first, and only then the room is known.
+			if len(l.office.cleared) != 1 {
+				t.Fatal(l.office.cleared)
+			}
+			continue
+		}
+		field(t, late, full)
+		if !maps.Equal(l.files(), before) {
+			t.Fatal("something was written")
+		}
+		// One pair of lines less, and it runs to its end.
+		cut := strings.LastIndex(strings.TrimSuffix(text, "\n"), "\n") + 1
+		cut = strings.LastIndex(text[:cut-1], "\n") + 1
+		must(t, l.root().WriteFile(usageFile(study, first.ID), []byte(text[:cut]), 0o600))
+		if _, r := l.finish(second); n != 5*200 || r.Scenarios[0].Stop != stopReps {
+			t.Fatal(n, r)
+		}
+	}
+}
+
+const full = "caps.reps，模拟记录会超出可读取的大小，请减少情境数、机制与条件数、重复次数上限，或缩短名称"
+
+// filler makes an account of attempts that gave nothing. Either it is longer than
+// size by its last pair of lines, or it has that size and its last end is missing.
+func (l *lab) filler(source refs.Ref, size int64, open bool) string {
+	x, err := l.load(source)
+	must(l.t, err)
+	line := func(event, job string) string {
+		u := use{Event: event, Source: source, Binding: x.binding, Job: job, Stream: "zero", Rep: 1}
+		u.Seal = u.sealed()
+		b, err := encode(u)
+		must(l.t, err)
+		return string(b)
+	}
+	start, end := line("start", "job-1"), line("end", "")
+	pair := len(start) + len(end)
+	pairs := int(size) / pair
+	if !open {
+		return strings.Repeat(start+end, pairs+1)
+	}
+	var out strings.Builder
+	left := int(size) - (pairs-1)*pair - len(start)
+	for range pairs - 1 { // longer names of jobs take up what is left
+		more := min(left, 150)
+		left -= more
+		if more > 0 {
+			out.WriteString(line("start", "job-1"+strings.Repeat("x", more)) + end)
+		} else {
+			out.WriteString(start + end)
+		}
+	}
+	return out.String() + start
+}
+
+// A result that comes late is the one it would have been in time, also when the
+// next version is already finished and has used the same replicates.
+func TestResultAfterTheNextVersion(t *testing.T) {
+	t.Parallel()
+	results := func(late bool) (list []string) {
+		l, n := fresh(t), 0
+		l.arithmetic(counted(&n, 0, nil))
+		l.office.price = 10
+		p := plan(t, "simulation.json", l.analyse(nil))
+		p.Caps.CostMicros = 4509
+		first := l.save(p, 0)
+		job := l.dispatch(first)
+		if late {
+			l.flush = func(f *os.File) error {
+				if b, err := os.ReadFile(f.Name()); err != nil || strings.Contains(string(b), `"stop"`) {
+					return errDied
+				}
+				return nil
+			}
+			_, err := l.Run(context.Background(), job, first)
+			is(t, err, errDied)
+			l.flush = func(*os.File) error { return nil }
+		} else {
+			_, err := l.Run(context.Background(), job, first)
+			must(t, err)
+		}
+		p.Caps.CostMicros = 1_000_000
+		next, r := l.finish(l.save(p, 1))
+		if n != 2200 || r.Earlier[0].Stops["known"] != stopCost {
+			t.Fatal(n, r.Earlier)
+		}
+		o, err := l.Run(context.Background(), job, first)
+		must(t, err)
+		if n != 2200 {
+			t.Fatal("something ran", n)
+		}
+		for _, done := range []refs.Ref{o.Ref, next} {
+			_, err = l.Result(done)
+			must(t, err)
+			list = append(list, contents(t, l.Store, done))
+		}
+		return list
+	}
+	if a, b := results(false), results(true); !slices.Equal(a, b) {
+		t.Fatal(a, b)
+	}
 }

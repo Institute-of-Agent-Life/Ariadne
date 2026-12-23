@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
@@ -226,6 +228,26 @@ func TestCells(t *testing.T) {
 	if len(sum.Cells) != 8 || sum.Cells[0] != r.Cells[0].SimCell {
 		t.Fatal(sum.Cells)
 	}
+
+	// Even a change that no count shows is another set of replicates.
+	log := x.log("base/warm")
+	whole, err := l.root().ReadFile(log)
+	must(t, err)
+	l.edit(log, func(s string) string {
+		first, rest, _ := strings.Cut(s, "\n")
+		var r Rep
+		must(t, json.Unmarshal([]byte(first), &r))
+		r.Terms[0].CI[1]++
+		r.Seal = r.sealed()
+		b, err := encode(r)
+		must(t, err)
+		return string(b) + rest
+	})
+	_, err = l.Result(ref)
+	is(t, err, refs.ErrDamaged)
+	must(t, l.root().WriteFile(log, whole, 0o600))
+	_, err = l.Result(ref)
+	must(t, err)
 
 	p.Caps.Reps, p.Seed = 200, ptr(uint64(5))
 	_, r = l.finish(l.save(p, 1))
@@ -701,6 +723,12 @@ func TestScenariosHappen(t *testing.T) {
 		"an even tail":           {func(p *Plan) { p.Generator.Params.Tail, p.Generator.Params.TailZ = n("0.04"), n("201") }, ""},
 		"a part of a replicate":  {func(p *Plan) { p.Generator.Params.Tail = n("0.0475") }, "scenarios.zero.params.tail"},
 		"nearly a replicate":     {func(p *Plan) { p.Generator.Params.Tail = n("0.041") }, "scenarios.zero.params.tail"},
+		"a hair more":            {func(p *Plan) { p.Generator.Params.Tail = n("0.050000000001") }, "scenarios.zero.params.tail"},
+		"less than one":          {func(p *Plan) { p.Generator.Params.Tail = n("1e-12") }, "scenarios.zero.params.tail"},
+		"a tail, otherwise":      {func(p *Plan) { p.Generator.Params.Tail = n("5e-2") }, ""},
+		"too long for a tail":    {func(p *Plan) { *p.Generator.Params.Tail = longNumber("0.05", 40) }, "scenarios.zero.params.tail"},
+		"too long to miss":       {func(p *Plan) { p.Scenarios[2].Params.Missing = ptr(longNumber("0.25", 40)) }, "scenarios.loss.params.missing"},
+		"too long to select":     {func(p *Plan) { p.Scenarios[2].Params.Selective = ptr(longNumber("0.25", 40)) }, "scenarios.loss.params.selective"},
 		"no tail":                {func(p *Plan) { p.Generator.Params.Tail = n("0") }, ""},
 		"all in the tail":        {func(p *Plan) { p.Generator.Params.Tail = n("1") }, ""},
 		"no scale":               {func(p *Plan) { p.Generator.Params.Noise = "1e-200" }, "scenarios.zero.params.noise"},
@@ -778,7 +806,7 @@ func TestBasisIsWhatIsGenerated(t *testing.T) {
 		name string
 		got  float64
 		off  func(*world)
-	}{{"dropout", b.Dropout, func(w *world) { w.selective = 0 }}, {"unusable", b.Unusable, func(w *world) { w.quality = 1 }}, {"missing", b.Missing, func(w *world) { w.missing = 0 }}}
+	}{{"dropout", b.Dropout, func(w *world) { w.selective = new(big.Rat) }}, {"unusable", b.Unusable, func(w *world) { w.quality = 1 }}, {"missing", b.Missing, func(w *world) { w.missing = 0 }}}
 	for _, o := range order { // from the last to the first
 		last := w
 		o.off(&w)
@@ -831,13 +859,36 @@ func TestLargeAndEqualNumbers(t *testing.T) {
 			t.Error(df)
 		}
 	}
+	for _, near := range []float64{0x1p-30, 0x1p-53} { // where the density is that of the middle
+		if got, want := critical(0.5-near, nil), math.Sqrt(2*math.Pi)*near; math.Abs(got/want-1) > 1e-10 {
+			t.Error("normal", got, want)
+		}
+	}
 	// The two ways meet where one takes over from the other.
-	for _, alpha := range []float64{0.4, 0.05, 0.025, 0.0005} {
+	for _, df := range []*float64{nil, ptr(0.1), ptr(3.0), ptr(1e5), ptr(1e6)} {
+		if a, b := critical(0.25, df), critical(math.Nextafter(0.25, 1), df); math.Abs(a/b-1) > 1e-10 {
+			t.Error("a quarter", a, b)
+		}
+		if critical(0.5, df) != 0 || critical(0.5+0x1p-30, df) != -critical(0.5-0x1p-30, df) {
+			t.Error("a half")
+		}
+	}
+	for _, alpha := range []float64{0.5 - 0x1p-53, 0.5 - 0x1p-30, 0.4, 0.05, 0.025, 0.0005} {
 		below, above := manyDF, math.Nextafter(manyDF, 2*manyDF)
 		near(t, "quantile", critical(alpha, &above), critical(alpha, &below))
 	}
 	// From sums of the series of the beta function in 80 digits.
 	for _, w := range [][3]float64{
+		{0.1, 0.5 - 0x1p-53, 7.49684045860277515667e-16},
+		{0.1, 0.5 - 0x1p-30, 6.28880558457589085014e-09},
+		{0.1, 0.5 - 0x1p-10, 6.59481633340986295871e-03},
+		{1, 0.5 - 0x1p-53, 3.48786849800863176352e-16},
+		{1, 0.5 - 0x1p-30, 2.92583615853431924805e-09},
+		{30, 0.5 - 0x1p-53, 2.80619996808990498707e-16},
+		{30, 0.5 - 0x1p-10, 2.46836218591687779969e-03},
+		{100000, 0.5 - 0x1p-53, 2.78292338197152526660e-16},
+		{100000, 0.5 - 0x1p-30, 2.33448533453933926236e-09},
+		{100000, 0.5 - 0x1p-10, 2.44788773885904484620e-03},
 		{0.1, 0.4, 1.512976170677863},
 		{0.1, 0.025, 1682362288745.0283},
 		{0.1, 5e-13, 1.6429319226025666e+119},
@@ -876,6 +927,25 @@ func TestLargeAndEqualNumbers(t *testing.T) {
 			t.Errorf("%+v: %q", c, got)
 		}
 	}
+	// Nor may it go below: 1.5 and 1.7 standard errors, of which 1.645 are needed.
+	const small = 0x1p-1074
+	for _, c := range []struct {
+		estimate, se float64
+		direction    string
+		bounds       *[2]float64
+		want         string
+	}{
+		{3 * small, 2 * small, "positive", nil, ""}, {17 * small, 10 * small, "positive", nil, "+"},
+		{-3 * small, 2 * small, "negative", nil, ""}, {-17 * small, 10 * small, "negative", nil, "-"},
+		{3 * small, 2 * small, "two_sided", nil, ""}, {-4 * small, 2 * small, "two_sided", nil, "-"},
+		{0, 2 * small, "positive", &[2]float64{-3 * small, 3 * small}, ""}, {0, 10 * small, "positive", &[2]float64{-17 * small, 17 * small}, "0"},
+		{critical(0.05, nil), 1, "positive", nil, "+"}, {-critical(0.025, nil), 1, "two_sided", nil, "-"},
+		{0, 10 * small, "positive", &[2]float64{-16 * small, 17 * small}, ""}, {0, 10 * small, "positive", &[2]float64{-17 * small, 16 * small}, ""},
+	} {
+		if got := (quantiles{}).classify(Term{Estimate: c.estimate, SE: c.se}, 0.05, c.direction, c.bounds); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
 
 	l := fresh(t)
 	x, err := l.load(l.save(plan(t, "simulation.json", l.analyse(nil)), 0))
@@ -907,6 +977,157 @@ func TestLargeAndEqualNumbers(t *testing.T) {
 		}
 		if o := a.outcome(stopPrecision); o.Verdict != c.verdict || !(math.Abs(*o.BiasSE-c.biasSE) <= 1e-6*c.biasSE) {
 			t.Error(name, o.Verdict, *o.Bias, *o.BiasSE)
+		}
+	}
+}
+
+// The verdict on the bias is that of exact fractions, in any order. Three standard
+// errors still pass.
+func TestBiasAtItsLimit(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x, err := l.load(l.save(plan(t, "simulation.json", l.analyse(nil)), 0))
+	must(t, err)
+	exact := func(list []float64, truth float64) bool {
+		n, sum, squares := big.NewRat(int64(len(list)), 1), new(big.Rat), new(big.Rat)
+		for _, e := range list {
+			d := new(big.Rat).SetFloat64(e)
+			d.Sub(d, new(big.Rat).SetFloat64(truth))
+			sum.Add(sum, d)
+			squares.Add(squares, d.Mul(d, d))
+		}
+		mean := new(big.Rat).Quo(sum, n)
+		square := mean.Mul(mean, mean)
+		// The variance of the mean, times nine.
+		v := squares.Sub(squares, new(big.Rat).Mul(n, square))
+		v.Quo(v, new(big.Rat).Mul(n, new(big.Rat).Sub(n, big.NewRat(1, 1))))
+		return square.Cmp(v.Mul(v, big.NewRat(9, 1))) <= 0
+	}
+	for _, c := range []struct {
+		first, scale float64
+		verdict      string
+	}{{-98 + 0x1p-34, 1, Fail}, {202, 1, Pass}, {math.Nextafter(202, 0), 1, Fail}, {math.Nextafter(202, 300), 1, Pass}, {-98, 1, Pass}, {202, 0x1p-1050, Pass}, {-98, 0x1p900, Pass}} {
+		var seen []Outcome
+		for _, at := range []int{0, 399, 123} {
+			list := make([]float64, 400)
+			for i := range list {
+				list[i] = 2 * c.scale
+			}
+			list[at] = c.first * c.scale
+			a := x.tally(x.streams[1], nil)
+			a.stream.truth = c.scale
+			for i, e := range list {
+				se := c.scale
+				if e == c.first*c.scale || i >= 380 && i != at { // the ones that do not cover it
+					se *= 0.1
+				}
+				a.add(Rep{Rep: i + 1, Outcome: Estimated, Terms: []Term{{Term: "fast", Estimate: e, SE: se, CI: [2]float64{e - 1.96*se, e + 1.96*se}}}})
+			}
+			if exact(list, c.scale) != (c.verdict == Pass) {
+				t.Fatal("the case is wrong", c)
+			}
+			seen = append(seen, a.outcome(stopPrecision))
+		}
+		for _, o := range seen {
+			if o.Verdict != c.verdict || *o.Bias != *seen[0].Bias || *o.BiasSE != *seen[0].BiasSE || *o.Coverage < .94 {
+				t.Errorf("%v: %s %v %v %v", c, o.Verdict, *o.Bias, *o.BiasSE, *o.Coverage)
+			}
+		}
+	}
+	// Numbers of any size lose nothing.
+	for _, c := range [][3]float64{{1e300, -1e300, 0x1p-1074}, {1e300, 0x1p-1074, 0}, {0.1, 0.2, 0.3}, {1, 1, 1}, {1, 1, 2}} {
+		mean, se, within := deviation(c[:2], c[2])
+		if within != exact(c[:2], c[2]) || math.IsNaN(mean+se) || math.IsInf(mean+se, 0) {
+			t.Error(c, mean, se, within)
+		}
+	}
+	// A plan has up to 1056 streams with 5000 replicates each.
+	list := make([]float64, most)
+	for i := range list {
+		list[i] = math.Sin(float64(i)) * math.Pow(10, float64(i%600-300))
+	}
+	start := time.Now()
+	deviation(list, 1)
+	t.Log("5000 estimates took", time.Since(start))
+}
+
+// Near one half the critical value is almost zero, and an estimate that is small
+// beside its error decides.
+func TestLevelNearOneHalf(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	p := plan(t, "simulation.json", l.analyse(func(a *design.Analysis) {
+		a.Primary.Sides, a.Primary.Direction = 1, "positive"
+	}))
+	p.Alpha, p.Precision.MCSEPower = "0.499999999", "0.03"
+	x, err := l.load(l.save(p, 0))
+	must(t, err)
+	want := math.Tan(math.Pi * 1e-9) // of one degree of freedom
+	if got := critical(x.alpha, ptr(1.0)); math.Abs(got/want-1) > 1e-7 {
+		t.Fatal(got, want)
+	}
+	for _, c := range []struct {
+		estimate float64
+		hits     int
+		verdict  string
+	}{{5e-9, 200, Pass}, {3.2e-9, 200, Pass}, {3.1e-9, 0, Fail}} {
+		a := x.tally(x.streams[0], nil)
+		for i := range 400 {
+			e := c.estimate
+			if i%2 == 1 {
+				e = -1
+			}
+			a.add(Rep{Rep: i + 1, Outcome: Estimated, Terms: []Term{{Term: "fast", Estimate: e, SE: 1, DF: ptr(1.0), CI: [2]float64{e - 2, e + 2}}}})
+		}
+		stop := a.ended()
+		if o := a.outcome(stop); stop != stopPrecision || a.hits != c.hits || o.Verdict != c.verdict || *o.CI != interval(c.hits, 400) {
+			t.Error(c, stop, a.hits, o.Verdict, *o.CI)
+		}
+	}
+}
+
+// The numbers of replicates in the tail and of people who are gone are those of the
+// decimal numbers in the plan.
+func TestSharesComeOutWhole(t *testing.T) {
+	t.Parallel()
+	n := func(s string) *json.Number { return ptr(json.Number(s)) }
+	g := Generator{Kind: "team", Params: Params{Teams: 2, Members: 100, Noise: "1", TeamEffect: "0.5", TailZ: n("2.5")}}
+	groups := [2]string{"fast", "slow"}
+	for tail, far := range map[string]int{"0": 0, "0.05": 10, "5e-2": 10, "0.07": 14, "0.29": 58, "0.57": 114, "1": 200} {
+		g.Params.Tail = n(tail)
+		w, _, err := g.scenario(Setting{Effect: n("1")}, groups)
+		must(t, err)
+		for _, start := range []int{1, 201} {
+			got := 0
+			for rep := range batch {
+				if math.Abs(w.miss(42, "k", start+rep)) == 2.5 {
+					got++
+				}
+			}
+			if got != far {
+				t.Error("tail", tail, got)
+			}
+		}
+	}
+	for _, tail := range []string{"0.045", "0.050000000001", "0.05000000000000000001", "1e-12", "1e-300", "0.0499999999999999999"} {
+		g.Params.Tail = n(tail)
+		if _, _, err := g.scenario(Setting{Effect: n("1")}, groups); err == nil || err.Error() != "params.tail" {
+			t.Error(tail, err)
+		}
+	}
+	// As floats, 0.145 of 100 is less than 14.5, and 0.29 and 0.57 of it are less than 29 and 57.
+	g.Params.Tail = n("0.05")
+	for share, c := range map[string][2]int{"0.145": {15, 14}, "0.29": {29, 29}, "0.57": {57, 57}, "0.144": {14, 14}, "0.004": {0, 0}, "1e-300": {0, 0}} {
+		w, effect, err := g.scenario(Setting{Effect: n("1"), Missing: n(share)}, groups)
+		must(t, err)
+		if b := w.basis(effect, 42, "k"); b.Missing != float64(4*c[0]) {
+			t.Error("missing", share, b.Missing)
+		}
+		if w, effect, err = g.scenario(Setting{Effect: n("1"), Teams: ptr(2), Members: ptr(50), Selective: n(share)}, groups); err != nil {
+			t.Fatal(err)
+		}
+		if b := w.basis(effect, 42, "k"); b.Dropout != float64(c[1]) {
+			t.Error("dropout", share, b.Dropout)
 		}
 	}
 }

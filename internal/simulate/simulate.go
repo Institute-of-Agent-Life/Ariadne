@@ -271,7 +271,7 @@ func (s *Store) Save(study refs.Study, by refs.Actor, q PlanRequest) (refs.Objec
 			err = x.room(a.of(x.binding))
 		}
 		if err == nil {
-			err = x.fitting(refs.Ref{Study: study, Kind: planKind, ID: id, Version: n + 1}, end, a.of(x.binding))
+			err = x.fitting(refs.Ref{Study: study, Kind: planKind, ID: id, Version: n + 1}, end, a.of(x.binding), spare)
 		}
 		if err != nil {
 			return err
@@ -316,7 +316,7 @@ func (x *setup) task() Task {
 const jobKind = "simulate"
 
 // Dispatch starts the job of a plan. Only the researcher can, and only for the
-// latest version, which has no result yet.
+// latest version or for one that has stopped and still lacks its result.
 func (s *Store) Dispatch(by refs.Actor, request string, plan refs.Ref) (string, error) {
 	if !by.IsResearcher() {
 		return "", refs.ErrIdentity
@@ -328,24 +328,33 @@ func (s *Store) Dispatch(by refs.Actor, request string, plan refs.Ref) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err = s.current(plan); err != nil {
+	a, end, err := s.account(plan.Study, plan.ID)
+	if err != nil {
 		return "", err
+	}
+	used := a.of(x.binding)
+	stopped := used.stops[plan] != nil
+	if !stopped {
+		if err = s.current(plan); err != nil {
+			return "", err
+		}
 	}
 	if _, err = s.finished(plan); err == nil {
 		return "", ErrFinished
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	// What would stop the job at once is said here already.
-	a, _, err := s.account(plan.Study, plan.ID)
-	if err == nil {
-		err = x.room(a.of(x.binding))
-	}
-	if err != nil {
-		return "", err
-	}
-	if _, err = s.scripts(x); err != nil {
-		return "", err
+	if !stopped {
+		// What would stop the job at once is said here already.
+		if err = x.room(used); err == nil {
+			err = x.fitting(plan, end, used, spare/2)
+		}
+		if err == nil {
+			_, err = s.scripts(x)
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 	return s.Jobs.Dispatch(by, request, x.task())
 }

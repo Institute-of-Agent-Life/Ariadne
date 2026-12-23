@@ -2,6 +2,7 @@ package simulate
 
 import (
 	"math"
+	"math/big"
 )
 
 // beta is the regularized incomplete beta function, by the continued fraction of
@@ -89,8 +90,7 @@ func (q quantiles) critical(alpha float64, df *float64) float64 {
 // Critical values are worked out for fewDF degrees of freedom and more, and for
 // tails of at least minAlpha/2. There they were compared with sums of the series
 // of the beta function in 80 digits, for 18 numbers of degrees of freedom and
-// tails up to 0.499. All agree to within 1e-9, and those for tails up to 0.4 to
-// 1e-10 of their size.
+// tails up to the last number below 0.5. All agree to within 1e-10 of their size.
 //
 // With fewer degrees of freedom a critical value soon has more than 150 digits
 // before the point, and its square is no number any more: for 0.009 the one of 0.025
@@ -109,27 +109,38 @@ func critical(alpha float64, df *float64) float64 {
 	if alpha > 0.5 {
 		return -critical(1-alpha, df)
 	}
+	if alpha == 0.5 {
+		return 0
+	}
 	if df != nil && *df > manyDF {
 		z := critical(alpha, nil)
 		return z + z*(z*z+1)/(4**df) + z*((5*z*z+16)*z*z+3)/(96**df**df)
 	}
-	tail := func(t float64) float64 { return math.Erfc(t/math.Sqrt2) / 2 }
+	reach, target := func(t float64) float64 { return -math.Erfc(t/math.Sqrt2) / 2 }, -alpha
 	if df != nil {
-		tail = func(t float64) float64 { return beta(*df/2, 0.5, *df/(*df+t*t)) / 2 }
+		reach = func(t float64) float64 { return -beta(*df/2, 0.5, *df/(*df+t*t)) / 2 }
+	}
+	// Near one half a tail says little about a value, but what lies between the value
+	// and its negative does.
+	if alpha > 0.25 {
+		reach, target = func(t float64) float64 { return math.Erf(t / math.Sqrt2) }, 1-2*alpha
+		if df != nil {
+			reach = func(t float64) float64 { return beta(0.5, *df/2, t*t/(*df+t*t)) }
+		}
 	}
 	high := 1.0
-	for tail(high) > alpha {
+	for reach(high) < target {
 		high *= 2
 	}
-	return root(func(t float64) float64 { return -tail(t) }, -alpha, 0, high)
+	return root(reach, target, 0, high)
 }
 
 // classify gives the sign of an estimate, and nothing when it is undecided.
 // Within the bounds of equivalence it is zero, whatever else it is.
 func (q quantiles) classify(t Term, alpha float64, direction string, bounds *[2]float64) string {
 	if bounds != nil {
-		z := q.critical(alpha, t.DF) * t.SE
-		if t.Estimate-bounds[0] >= z && bounds[1]-t.Estimate >= z {
+		z := q.critical(alpha, t.DF)
+		if reaches(t.Estimate, bounds[0], z, t.SE) && reaches(-t.Estimate, -bounds[1], z, t.SE) {
 			return "0"
 		}
 	}
@@ -139,12 +150,12 @@ func (q quantiles) classify(t Term, alpha float64, direction string, bounds *[2]
 		if direction == "negative" {
 			sign, side = "-", -1
 		}
-		if side*t.Estimate >= q.critical(alpha, t.DF)*t.SE {
+		if reaches(side*t.Estimate, 0, q.critical(alpha, t.DF), t.SE) {
 			return sign
 		}
 		return ""
 	}
-	if math.Abs(t.Estimate) < q.critical(alpha/2, t.DF)*t.SE {
+	if !reaches(math.Abs(t.Estimate), 0, q.critical(alpha/2, t.DF), t.SE) {
 		return ""
 	}
 	if t.Estimate > 0 {
@@ -153,24 +164,35 @@ func (q quantiles) classify(t Term, alpha float64, direction string, bounds *[2]
 	return "-"
 }
 
-// spread gives the mean of numbers and its standard error. It works with the
-// distances from the first number, so that equal ones have none, and in units of
-// the largest distance, so that no square is too large or too small for a number.
-func spread(list []float64) (mean, se float64) {
-	first, unit := list[0], 0.0
-	for _, x := range list {
-		unit = max(unit, math.Abs(x-first))
+// whole takes a number into arithmetic that rounds nothing. The bits suffice for
+// the square of a sum of all estimates, whatever numbers these are.
+func whole(x float64) *big.Float { return new(big.Float).SetPrec(5000).SetFloat64(x) }
+
+// reaches reports whether an estimate lies at least so many standard errors above
+// a bound. Their product may be too small for a float.
+func reaches(estimate, bound, errors, se float64) bool {
+	z := whole(errors)
+	return whole(estimate).Cmp(z.Add(z.Mul(z, whole(se)), whole(bound))) >= 0
+}
+
+// deviation gives the mean difference of two or more estimates from the truth with
+// its standard error, and whether it is within three of them. The answer and both
+// numbers are the same in any order of the estimates.
+func deviation(estimates []float64, truth float64) (mean, se float64, within bool) {
+	n, sum, squares := whole(float64(len(estimates))), whole(0), whole(0)
+	for _, e := range estimates {
+		d := whole(e)
+		d.Sub(d, whole(truth))
+		sum.Add(sum, d)
+		squares.Add(squares, d.Mul(d, d))
 	}
-	if unit == 0 {
-		return first, 0
-	}
-	n, centre, squares := float64(len(list)), 0.0, 0.0
-	for _, x := range list {
-		centre += (x - first) / unit / n
-	}
-	for _, x := range list {
-		d := (x-first)/unit - centre
-		squares += d * d
-	}
-	return first + centre*unit, math.Sqrt(squares/(n-1)/n) * unit
+	less := whole(float64(len(estimates) - 1))
+	square := whole(0).Mul(sum, sum)
+	spread := squares.Sub(squares.Mul(squares, n), square) // of the mean, by n²(n-1)
+	within = square.Mul(square, less).Cmp(whole(0).Mul(spread, whole(9))) <= 0
+	short := func() *big.Float { return new(big.Float).SetPrec(100) }
+	mean, _ = short().Quo(sum, n).Float64()
+	variance := short().Quo(spread, less.Mul(less, n.Mul(n, n)))
+	se, _ = variance.Sqrt(variance).Float64()
+	return mean, se, within
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -82,10 +83,12 @@ type world struct {
 	teams   [2]int
 	members int
 
-	noise, team, tailZ                             float64
-	far                                            int // replicates of a batch in the tail
-	layered                                        bool
-	missing, quality, careless, misread, selective float64
+	noise, team, tailZ                  float64
+	far                                 int // replicates of a batch in the tail
+	lost                                int // people of each team who do not answer, with layers
+	layered                             bool
+	missing, quality, careless, misread float64
+	selective                           *big.Rat
 }
 
 const answer = "y"
@@ -121,7 +124,7 @@ const maxCounted = 400_000
 
 func (w world) basis(effect float64, seed uint64, key string) Basis {
 	b := Basis{Effect: effect, Teams: w.teams, Members: w.members, Counted: min(batch, max(1, maxCounted/((w.teams[0]+w.teams[1])*w.members)))}
-	if w.selective == 0 {
+	if w.selective.Sign() == 0 {
 		// Whoever misreads answers for the other group, and the careless for neither.
 		expected := effect * (1 - 2*w.misread - (1-w.misread)*w.careless)
 		b.Expected = &expected
@@ -246,6 +249,7 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 	}
 	scale := func(x float64) bool { return x == 0 || x >= 1e-100 && x <= 1e100 } // its square is a number too
 	zero, whole := json.Number("0"), json.Number("1")
+	var selective float64
 	for _, n := range []struct {
 		name  string
 		value json.Number
@@ -258,23 +262,50 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 		{"quality", first(s.Quality, &whole), portion, &w.quality},
 		{"careless", first(s.Careless, &zero), portion, &w.careless},
 		{"misread", first(s.Misread, &zero), portion, &w.misread},
-		{"selective", first(s.Selective, &zero), func(x float64) bool { return x >= 0 && x < 1 }, &w.selective},
+		{"selective", first(s.Selective, &zero), func(x float64) bool { return x >= 0 && x < 1 }, &selective},
 	} {
 		var ok bool
 		if *n.to, ok = number(n.value, n.ok); !ok {
 			return w, errors.New("params." + n.name)
 		}
 	}
+	var ok bool
+	if w.selective, ok = exact(first(s.Selective, &zero)); !ok {
+		return w, errors.New("params.selective")
+	}
+	missing, ok := exact(first(s.Missing, &zero))
+	if !ok {
+		return w, errors.New("params.missing")
+	}
+	w.lost = (part(missing, 2*w.members) + 1) / 2 // rounded to the nearest
 	if w.layered {
-		tail, a := number(first(p.Tail), portion)
+		_, a := number(first(p.Tail), portion)
 		var b bool
-		w.tailZ, b = number(first(p.TailZ), scale)
-		w.far = int(math.Round(batch * tail))
-		if !a || !b || w.far%2 != 0 || math.Abs(batch*tail-float64(w.far)) > 1e-9 {
+		if w.tailZ, b = number(first(p.TailZ), scale); !a || !b {
 			return w, errors.New("params.tail")
 		}
+		tail, ok := exact(first(p.Tail))
+		if !ok || !tail.Mul(tail, big.NewRat(batch/2, 1)).IsInt() {
+			return w, errors.New("params.tail")
+		}
+		w.far = 2 * int(tail.Num().Int64())
 	}
 	return w, nil
+}
+
+// exact reads a number as it is written, for shares that have to come out in whole
+// people or replicates. Its range was checked before, or it could take any space.
+func exact(n json.Number) (*big.Rat, bool) {
+	if len(n) > 40 {
+		return nil, false
+	}
+	return new(big.Rat).SetString(n.String())
+}
+
+// part is a share of a number, rounded down.
+func part(share *big.Rat, of int) int {
+	x := new(big.Int).Mul(share.Num(), big.NewInt(int64(of)))
+	return int(x.Quo(x, share.Denom()).Int64())
 }
 
 // name lists the columns. All mechanisms have to say something about each.
@@ -389,7 +420,7 @@ func (w world) gone(r *rand.Rand, teams int, n *counts) []bool {
 	out := make([]bool, teams*w.members)
 	for t := range teams {
 		if w.layered {
-			for _, i := range r.Perm(w.members)[:int(math.Round(w.missing*float64(w.members)))] {
+			for _, i := range r.Perm(w.members)[:w.lost] {
 				out[t*w.members+i] = true
 			}
 		}
@@ -521,7 +552,7 @@ func (w world) dropout(group []int, gone []bool, answers []float64, n *counts) {
 		}
 		return 0
 	})
-	for _, i := range left[:int(w.selective*float64(len(left)))] {
+	for _, i := range left[:part(w.selective, len(left))] {
 		gone[i] = true
 		n.dropout++
 	}

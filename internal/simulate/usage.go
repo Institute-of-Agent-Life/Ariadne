@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -15,7 +16,9 @@ import (
 
 // use is one line of the account of a plan. A start is written before anything
 // runs and names the job that has to be cleared if no end follows. An end is
-// settled when the replicate was stored. A stop tells how a version ended.
+// settled when the replicate was stored. A stop tells how a version ended, with
+// all that was used and stored until then. Seal is the digest of the rest, as for
+// a replicate.
 type use struct {
 	Event       string            `json:"event"`
 	Source      refs.Ref          `json:"source"`
@@ -28,7 +31,29 @@ type use struct {
 	LimitMS     int64             `json:"limit_ms,omitempty"`
 	MS          int64             `json:"ms,omitempty"`
 	Settled     bool              `json:"settled,omitempty"`
-	Stops       map[string]string `json:"stops,omitempty"`
+	Stops       map[string]ending `json:"stops,omitempty"`
+	Seal        string            `json:"seal"`
+}
+
+func (u use) sealed() string {
+	u.Seal = ""
+	return fs.Digest(u)
+}
+
+// ending tells how a stream stopped and which replicates it had by then.
+type ending struct {
+	Stop   string `json:"stop"`
+	Reps   int    `json:"reps"`
+	SHA256 string `json:"sha256"`
+}
+
+// digests sums up replicates by their seals, in their order.
+func digests(reps map[int]Rep) string {
+	var all strings.Builder
+	for _, rep := range slices.Sorted(maps.Keys(reps)) {
+		all.WriteString(reps[rep].Seal + "\n")
+	}
+	return fs.Hash([]byte(all.String()))
 }
 
 const (
@@ -45,7 +70,7 @@ type total struct {
 	ms     int64
 	by     map[refs.Ref]int64 // the time of each version
 	prices map[string]map[int]price
-	stops  map[refs.Ref]map[string]string
+	stops  map[refs.Ref]map[string]ending
 }
 
 // price is what a stored replicate cost, and the version that ran it.
@@ -61,7 +86,7 @@ type account struct {
 
 func (a *account) of(binding string) *total {
 	if a.totals[binding] == nil {
-		a.totals[binding] = &total{by: map[refs.Ref]int64{}, prices: map[string]map[int]price{}, stops: map[refs.Ref]map[string]string{}}
+		a.totals[binding] = &total{by: map[refs.Ref]int64{}, prices: map[string]map[int]price{}, stops: map[refs.Ref]map[string]ending{}}
 	}
 	return a.totals[binding]
 }
@@ -101,6 +126,15 @@ func (a *account) enter(u use) error {
 		}
 		a.open = nil
 	case "stop":
+		// Lines that were taken away since do not add up to this.
+		if u.PriceMicros != t.cost || u.MS != t.ms {
+			return refs.ErrDamaged
+		}
+		for key, e := range u.Stops {
+			if len(t.prices[key]) != e.Reps {
+				return refs.ErrDamaged
+			}
+		}
 		t.stops[u.Source] = u.Stops
 	default:
 		return refs.ErrDamaged
@@ -119,6 +153,9 @@ func (s *Store) account(study refs.Study, id string) (*account, int64, error) {
 	}
 	a, known := &account{totals: map[string]*total{}}, map[refs.Ref]content{}
 	end, err := lines(s, usageFile(study, id), maxUse, maxUsage, func(u use) error {
+		if u.Seal != u.sealed() {
+			return refs.ErrDamaged
+		}
 		c, ok := known[u.Source]
 		if !ok {
 			p, binding, err := s.origin(study, id, u.Source)
@@ -131,7 +168,7 @@ func (s *Store) account(study refs.Study, id string) (*account, int64, error) {
 		right := slices.Contains(c.keys, u.Stream)
 		if u.Event == "stop" {
 			right = len(u.Stops) == len(c.keys) && !slices.ContainsFunc(c.keys, func(key string) bool {
-				return !one(u.Stops[key], stopPrecision, stopFixed, stopInvalid, stopReps, stopCost, stopMinutes)
+				return !one(u.Stops[key].Stop, stopPrecision, stopFixed, stopInvalid, stopReps, stopCost, stopMinutes)
 			})
 		}
 		if !right || u.Binding != c.binding {
@@ -181,7 +218,58 @@ func (s *Store) history(x *setup) (h history, err error) {
 			return h, refs.ErrDamaged
 		}
 	}
-	return h, nil
+	for n := 1; n < x.ref.Version && err == nil; n++ {
+		err = s.former(x, h, n)
+	}
+	return h, err
+}
+
+// until leaves out what versions after this one ran.
+func (h history) until(version int) map[string]map[int]Rep {
+	out := map[string]map[int]Rep{}
+	for key, reps := range h.logs {
+		out[key] = maps.Clone(reps)
+		maps.DeleteFunc(out[key], func(_ int, r Rep) bool { return r.Source.Version > version })
+	}
+	return out
+}
+
+// former works out again how a version ended whose replicates this one uses, and
+// what it published. One that was interrupted has no stop and no result.
+func (s *Store) former(x *setup, h history, n int) error {
+	o, err := s.version(x.ref.Study, x.ref.ID, n)
+	if err != nil {
+		return err
+	}
+	y := *x
+	y.ref = o.Ref
+	if y.plan, err = refs.Read[Plan](o); err != nil {
+		return err
+	}
+	if binding, err := y.plan.binding(); err != nil || binding != x.binding {
+		return err
+	}
+	done, err := s.finished(y.ref)
+	published := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	used := h.account.of(x.binding)
+	stops := used.stops[y.ref]
+	if stops == nil {
+		if published {
+			return refs.ErrDamaged
+		}
+		return nil
+	}
+	if err = y.numbers(); err != nil {
+		return err
+	}
+	r, err := y.conclude(h.until(n), used, halted(stops))
+	if err == nil && published && resultRef(y.ref, fs.Digest(r)) != done.Ref {
+		err = refs.ErrDamaged
+	}
+	return err
 }
 
 // room refuses caps below what was used already. All of that counts, so a lower
@@ -205,18 +293,19 @@ func (x *setup) room(t *total) error {
 	return nil
 }
 
-// fitting works out how long the account can become, in the worst case, before a
-// version is saved. What it leaves free is for runs that are interrupted.
-func (x *setup) fitting(ref refs.Ref, end int64, used *total) error {
+// fitting works out how long the account can become, in the worst case, and
+// refuses what would not leave that much free. A version is saved only with room
+// for runs that are interrupted, and one that starts may have used some of it.
+func (x *setup) fitting(ref refs.Ref, end int64, used *total, free int64) error {
 	ref.SHA256 = strings.Repeat("0", 64)
-	u := use{Source: ref, Binding: x.binding, Rep: most}
+	u := use{Source: ref, Binding: x.binding, Rep: most, Seal: ref.SHA256}
 	size := func(u use) int64 {
 		b, _ := encode(u)
 		return int64(len(b))
 	}
-	stops := map[string]string{}
+	stops := map[string]ending{}
 	for _, st := range x.streams {
-		stops[st.key] = stopPrecision // the longest
+		stops[st.key] = ending{stopPrecision, most, ref.SHA256} // the longest
 		reps := min(most, x.plan.Caps.Reps)
 		if st.scenario != nil && st.scenario.Expected.Mode != "estimates" {
 			reps = min(fixed, reps)
@@ -227,8 +316,8 @@ func (x *setup) fitting(ref refs.Ref, end int64, used *total) error {
 		stop.Event, stop.Stream, stop.MS, stop.Settled = "end", st.key, maxMS, true
 		end += int64(max(0, reps-len(used.prices[st.key]))) * (size(start) + size(stop))
 	}
-	u.Event, u.Rep, u.Stops = "stop", 0, stops
-	if last := size(u); last > maxUse || end+last+spare > maxUsage {
+	u.Event, u.Rep, u.Stops, u.PriceMicros, u.MS = "stop", 0, stops, math.MaxInt64, maxMS
+	if last := size(u); last > maxUse || end+last+free > maxUsage {
 		return invalid("caps.reps，模拟记录会超出可读取的大小，请减少情境数、机制与条件数、重复次数上限，或缩短名称")
 	}
 	return nil
@@ -240,6 +329,7 @@ func (w *work) note(u use) error {
 }
 
 func (w *work) enter(u use) error {
+	u.Seal = u.sealed()
 	if err := w.account.enter(u); err != nil {
 		return err
 	}

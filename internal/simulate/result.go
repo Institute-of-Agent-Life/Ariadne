@@ -262,11 +262,7 @@ func (t *tally) judge(o *Outcome) {
 	n := float64(t.valid)
 	power := float64(t.hits) / n
 	mcse := math.Sqrt(power * (1 - power) / n)
-	off := make([]float64, len(t.estimates))
-	for i, e := range t.estimates {
-		off[i] = e - t.stream.truth
-	}
-	bias, biasSE := spread(off)
+	bias, biasSE, unbiased := deviation(t.estimates, t.stream.truth)
 	coverage := float64(t.covered) / n
 	o.Power, o.MCSE, o.Bias, o.BiasSE, o.Coverage = &power, &mcse, &bias, &biasSE, &coverage
 	var ci [2]float64
@@ -277,7 +273,7 @@ func (t *tally) judge(o *Outcome) {
 		good = ci[0] <= t.x.alpha && (t.x.bounds != nil || t.x.alpha <= ci[1])
 	} else {
 		ci = interval(t.covered, t.valid)
-		good = ci[0] <= t.x.level && t.x.level <= ci[1] && math.Abs(bias) <= 3*biasSE
+		good = ci[0] <= t.x.level && t.x.level <= ci[1] && unbiased
 	}
 	o.CI, o.Verdict = &ci, Fail
 	if good && float64(t.reps-t.valid)/float64(t.reps) <= t.x.invalid {
@@ -347,7 +343,9 @@ func (x *setup) conclude(logs map[string]map[int]Rep, used *total, halt string) 
 			if v := r.Source.Version; r.Source != x.ref {
 				if former[v] == nil {
 					former[v] = &Earlier{Plan: r.Source, Reps: map[string]int{}, Stops: map[string]string{}}
-					maps.Copy(former[v].Stops, used.stops[r.Source])
+					for key, e := range used.stops[r.Source] {
+						former[v].Stops[key] = e.Stop
+					}
 				}
 				former[v].Reps[st.key]++
 				former[v].CostMicros += price.micros
@@ -366,7 +364,7 @@ func (x *setup) conclude(logs map[string]map[int]Rep, used *total, halt string) 
 			out.Cells = append(out.Cells, t.cell(stop))
 		}
 	}
-	if stops := used.stops[x.ref]; stops != nil && !maps.Equal(stops, out.stops()) {
+	if stops := used.stops[x.ref]; stops != nil && !maps.Equal(stops, out.stops(logs)) {
 		return out, refs.ErrDamaged
 	}
 	for _, v := range slices.Sorted(maps.Keys(former)) {
@@ -376,23 +374,24 @@ func (x *setup) conclude(logs map[string]map[int]Rep, used *total, halt string) 
 	return out, nil
 }
 
-// stops lists how each stream ended.
-func (r Result) stops() map[string]string {
-	out := map[string]string{}
+// stops lists how each stream ended, with its replicates.
+func (r Result) stops(logs map[string]map[int]Rep) map[string]ending {
+	out := map[string]ending{}
 	for _, o := range r.Scenarios {
-		out[o.ID] = o.Stop
+		out[o.ID] = ending{o.Stop, o.Reps, digests(logs[o.ID])}
 	}
 	for _, c := range r.Cells {
-		out[c.Condition+"/"+c.Mechanism] = c.Stop
+		key := c.Condition + "/" + c.Mechanism
+		out[key] = ending{c.Stop, c.Reps, digests(logs[key])}
 	}
 	return out
 }
 
 // halted finds the cap that ended a whole plan.
-func halted(stops map[string]string) string {
-	for _, stop := range stops {
-		if one(stop, stopCost, stopMinutes) {
-			return stop
+func halted(stops map[string]ending) string {
+	for _, e := range stops {
+		if one(e.Stop, stopCost, stopMinutes) {
+			return e.Stop
 		}
 	}
 	return ""
