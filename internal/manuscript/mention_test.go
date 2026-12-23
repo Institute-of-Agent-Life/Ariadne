@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
@@ -655,23 +656,55 @@ func TestMentionsAreRepeatable(t *testing.T) {
 }
 
 func TestOtherCandidatesAskAgain(t *testing.T) {
+	first, se, n := at("old", "speed", "estimate"), at("old", "speed", "se"), at("old", "speed", "n")
 	for name, x := range map[string]struct {
 		now  []ResultLoc
 		asks bool
 	}{
-		"fewer": {[]ResultLoc{at("old", "speed", "estimate")}, true}, "another": {[]ResultLoc{at("old", "speed", "estimate"), at("old", "speed", "n")}, true},
-		"more": {[]ResultLoc{at("old", "speed", "estimate"), at("old", "speed", "se"), at("old", "speed", "n")}, true}, "turned": {[]ResultLoc{at("old", "speed", "se"), at("old", "speed", "estimate")}, false},
+		"fewer": {[]ResultLoc{first}, true}, "another": {[]ResultLoc{first, n}, true}, "other": {[]ResultLoc{se}, true},
+		"more": {[]ResultLoc{first, se, n}, true}, "turned": {[]ResultLoc{se, first}, false},
 	} {
-		l := newLab(t)
-		q := l.mentions()
-		q.Results = append(q.Results, at("old", "speed", "se"))
-		l.settles(mentionOf(l.scan(q)[0]), 1, l.desked().claims[0].Ref, q.Results[0])
-		text := script(t).Evidence.Mentions[0].Text
-		equal(t, slices.Contains(l.holds(text), "mention_unresolved"), false)
-		q.Results = x.now
-		got := len(l.scan(q))
-		if (got == 1) != x.asks || slices.Contains(l.holds(text), "mention_unresolved") != x.asks {
-			t.Error(name, got, l.holds(text))
+		for _, tied := range []bool{false, true} {
+			l := newLab(t)
+			q := l.mentions()
+			q.Results = []ResultLoc{first, se}
+			text := script(t).Evidence.Mentions[0].Text
+			id, claim := mentionOf(l.scan(q)[0]), l.desked().claims[0].Ref
+			l.settles(id, 1, claim, first)
+			if tied {
+				l.claim("more", text, says("0", text, text, measured(se, Supports)))
+			}
+			// What each of the outlets tells about the answer.
+			told := func(state string) {
+				t.Helper()
+				open, err := l.Open(home, l.paper, "")
+				must(t, err)
+				uses, err := l.Uses(home, []refs.Ref{first.Ref})
+				must(t, err)
+				sentence := open[0].Now[0]
+				bound := slices.ContainsFunc(l.search(q).Bound, func(b BoundPlace) bool { return b.By == "mention" })
+				used := slices.ContainsFunc(uses, func(u library.Use) bool { return u.User == sentence && u.Element == "0" })
+				equal(t, []any{name, tied, len(open), open[0].State, open[0].Bound != nil, bound, used, slices.Contains(l.holds(text), "mention_unresolved")},
+					[]any{name, tied, 1, state, state == Settled, state == Settled, state == Settled || tied, state == Unresolved})
+			}
+			told(Settled)
+			was := q.Results
+			q.Results = x.now
+			got := len(l.scan(q))
+			q.Results = was
+			if !x.asks {
+				equal(t, got, 0)
+				told(Settled)
+				continue
+			}
+			equal(t, got, 1)
+			told(Unresolved)
+			// The first question again needs another look too, and then holds.
+			equal(t, len(l.scan(q)), 1)
+			told(Unresolved)
+			equal(t, len(l.scan(q)), 0)
+			l.settles(id, 4, claim, first)
+			told(Settled)
 		}
 	}
 }

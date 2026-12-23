@@ -3,6 +3,8 @@ package manuscript
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"io"
 	"maps"
@@ -27,7 +29,7 @@ const (
 	mostNodes   = 1 << 20
 )
 
-const converter = "ariadne.docx/3"
+const converter = "ariadne.docx/4"
 
 // Run is a piece of a text node, or a break or a tab, which has no node.
 type Run struct {
@@ -53,8 +55,10 @@ type Extract struct {
 }
 
 type Picture struct {
-	Name  string `json:"name"`
+	Name  string `json:"name"`  // the digest of its file, or empty when that is not known
 	Place int    `json:"place"` // how many blocks came before
+
+	odd bool // something else is drawn there
 }
 
 // Extracted is what was read from a DOCX. The base of the version is made from
@@ -100,13 +104,70 @@ func readDocx(data []byte) (*Extracted, error) {
 			if err != nil {
 				return nil, err
 			}
-			r = &office{Extracted: x, part: name, tables: r.tables, places: r.places}
+			r = &office{Extracted: x, part: name, tables: r.tables, places: r.places, images: images(parts, name)}
 			if err = r.read(text); err != nil {
 				return nil, err
 			}
 		}
 	}
+	for i, p := range x.Pictures {
+		if p.odd {
+			x.Pictures[i].Name = ""
+		}
+	}
 	return x, nil
+}
+
+// images gives the digests of the pictures that a part of the archive shows, by the
+// names that it has for them. One whose file cannot be read has none.
+func images(parts map[string]*zip.File, part string) map[string]string {
+	out := map[string]string{}
+	f := parts["word/_rels/"+part+".xml.rels"]
+	if f == nil {
+		return out
+	}
+	text, err := unpack(f)
+	var x struct {
+		Relationship []struct {
+			ID         string `xml:"Id,attr"`
+			Type       string `xml:",attr"`
+			Target     string `xml:",attr"`
+			TargetMode string `xml:",attr"`
+		}
+	}
+	if err != nil || xml.Unmarshal(text, &x) != nil {
+		return out
+	}
+	digests := map[string]string{}
+	for _, r := range x.Relationship {
+		name := path.Join("word", r.Target)
+		if strings.HasPrefix(r.Target, "/") {
+			name = path.Clean(r.Target[1:])
+		}
+		f := parts[name]
+		if _, twice := out[r.ID]; twice || f == nil || !strings.HasSuffix(r.Type, "/image") || r.TargetMode == "External" {
+			out[r.ID] = ""
+			continue
+		}
+		if _, ok := digests[name]; !ok {
+			digests[name] = pictureDigest(f)
+		}
+		out[r.ID] = digests[name]
+	}
+	return out
+}
+
+func pictureDigest(f *zip.File) string {
+	r, err := f.Open()
+	if err != nil {
+		return ""
+	}
+	defer r.Close()
+	h := sha256.New()
+	if n, err := io.Copy(h, io.LimitReader(r, mostPart+1)); err != nil || n > mostPart {
+		return ""
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 func unpack(f *zip.File) ([]byte, error) {
@@ -164,6 +225,7 @@ func longTag(b []byte) bool {
 type office struct {
 	*Extracted
 	part   string
+	images map[string]string
 	nodes  int
 	node   *strings.Builder // the text node that is being read
 	inRun  bool
@@ -309,6 +371,22 @@ func (r *office) text(x Run) {
 	r.open[n].Runs = append(r.open[n].Runs, x)
 }
 
+// picture names a picture by its file. The name that a program shows for it says
+// nothing about which one it is.
+func (r *office) picture(e xml.StartElement) {
+	n, sha := len(r.Pictures)-1, ""
+	for _, a := range e.Attr {
+		if strings.HasSuffix(a.Name.Space, "/relationships") && one(a.Name.Local, "embed", "id") {
+			sha = r.images[a.Value]
+		}
+	}
+	if n < 0 {
+		return
+	}
+	p := &r.Pictures[n]
+	p.Name, p.odd = strings.TrimPrefix(p.Name+" "+sha, " "), p.odd || sha == ""
+}
+
 // start handles the beginning of an element, and says whether to pass over it.
 func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 	name := e.Name.Local
@@ -319,10 +397,12 @@ func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 		case "oMath":
 			r.unread("math")
 			return true, nil
-		case "docPr":
-			if n := len(r.Pictures) - 1; n >= 0 && r.Pictures[n].Name == "" {
-				r.Pictures[n].Name = attribute(e, "name")
+		case "graphicData":
+			if n := len(r.Pictures) - 1; n >= 0 && !strings.HasSuffix(attribute(e, "uri"), "/picture") {
+				r.Pictures[n].odd = true
 			}
+		case "blip", "svgBlip", "imagedata":
+			r.picture(e)
 		}
 		return false, nil
 	}

@@ -119,13 +119,16 @@ func (s *Store) Received(study refs.Study, paper, document string) (*Inbox, erro
 // edits lists the old sentences that the version changed, with all that became
 // of each.
 func (t *text) edits() map[string]Edit {
-	out := map[string]Edit{}
+	out, runes := map[string]Edit{}, map[string][]rune{}
 	for _, p := range t.since().Pairs {
 		if p.How == Same {
 			continue
 		}
+		if runes[p.New] == nil {
+			runes[p.New] = []rune(t.said(p.New))
+		}
 		e, ok := out[p.Old]
-		if part := cut(t.said(p.New), p.Target); ok {
+		if part := string(runes[p.New][p.Target[0]:p.Target[1]]); ok {
 			e.Text += part
 		} else {
 			e = Edit{t.ref, p.New, part}
@@ -140,10 +143,13 @@ func (t *text) edits() map[string]Edit {
 
 func (d *desk) receive(t, old *text) (Received, error) {
 	r := Received{Document: t.ref, Ancestor: old.ref, Latest: d.head(old.ref) == old.ref, NoRun: []NewNumber{}, Renumbered: []NewNumber{}}
-	was, parts := map[string][]string{}, map[string][]string{}
+	was, parts, read := map[string][]string{}, map[string][]meaning{}, map[string]reading{}
 	for _, p := range t.since().Pairs {
+		if _, ok := read[p.Old]; !ok {
+			read[p.Old] = readingOf(old.said(p.Old))
+		}
 		was[p.New] = append(was[p.New], old.said(p.Old))
-		parts[p.New] = append(parts[p.New], cut(old.said(p.Old), p.Source))
+		parts[p.New] = append(parts[p.New], read[p.Old].in(p.Source)...)
 	}
 	checked, err := d.numbersOf(t, &[]Written{})
 	if err != nil {
@@ -180,11 +186,11 @@ func (d *desk) receive(t, old *text) (Received, error) {
 
 // changed lists the numbers of a sentence that are not what the old one says of
 // the same thing.
-func changed(old []string, now string) []Number {
-	_, is := apart(strings.Join(old, "。"), now)
-	at := map[Span]bool{}
+func changed(old []meaning, now string) []Number {
+	r, at := readingOf(now), map[Span]bool{}
+	_, is := contrast(old, r.in(r.whole()))
 	for _, w := range is {
 		at[w.Span] = true
 	}
-	return slices.DeleteFunc(numbers(now), func(n Number) bool { return !at[n.Span] })
+	return slices.DeleteFunc(r.numbers, func(n Number) bool { return !at[n.all()] })
 }

@@ -148,7 +148,17 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 			says := func(from, to int) bool {
 				return slices.ContainsFunc(text[from:to], func(r rune) bool { return !unicode.IsSpace(r) && !unicode.IsPunct(r) })
 			}
-			last := len(take) - 1
+			last, all := len(take)-1, numbers(whole.text)
+			// The sign, the unit and the comparison of a number go with its digits.
+			belongs := func(from, to int, ahead bool) Span {
+				i, _ := slices.BinarySearchFunc(all, from, func(n Number, at int) int { return cmp.Compare(n.Span[1], at+1) })
+				for ; i < len(all) && all[i].lead < to; i++ {
+					if n := all[i]; ahead && n.digits[0] >= to || !ahead && n.digits[1] <= from {
+						return n.all()
+					}
+				}
+				return Span{to, from}
+			}
 			for k := range take {
 				from, next := 0, &take[k]
 				if k > 0 {
@@ -166,10 +176,16 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 				if says(cut, next.from) {
 					next.from = cut
 				}
+				if k > 0 {
+					take[k-1].to = max(take[k-1].to, min(next.from, belongs(from, next.from, false)[1]))
+					from = take[k-1].to
+				}
+				next.from = min(next.from, max(from, belongs(from, next.from, true)[0]))
 			}
 			if says(take[last].to, len(text)) {
 				take[last].to = len(text)
 			}
+			take[last].to = max(take[last].to, belongs(take[last].to, len(text), false)[1])
 			for _, p := range take {
 				found(i, p.piece, Span{whole.at[p.from][0], whole.at[p.to-1][1]})
 			}

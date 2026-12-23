@@ -1,7 +1,6 @@
 package manuscript
 
 import (
-	"cmp"
 	"errors"
 	"maps"
 	"slices"
@@ -206,11 +205,7 @@ func (s *Store) Card(study refs.Study, id string) (*CardNow, error) {
 	}); err != nil {
 		return nil, err
 	}
-	of, err := s.cites(o)
-	if err == nil {
-		err = s.permitted(append(of, o.Ref)...)
-	}
-	if err != nil {
+	if err := s.permitted(o.Ref); err != nil {
 		return nil, err
 	}
 	c, err := refs.Read[Card](o)
@@ -221,27 +216,37 @@ func (s *Store) Card(study refs.Study, id string) (*CardNow, error) {
 	return &CardNow{o.Ref, c, now}, err
 }
 
+// card writes the next version of a card. It is made before the lock is taken,
+// because the runs and the rights are asked for it. The version that it is made
+// from is the one that has to be the last.
 func (s *Store) card(study refs.Study, by refs.Actor, h library.Head, body any, change func(*Card) error) (refs.Object, error) {
-	// The runs are asked before the lock is taken. The version that they are asked for
-	// is the one that has to be the last.
-	var parts map[string]Part
-	b, no := s.disk().read(refs.Ref{Study: study, Kind: "figure_card", ID: h.ID, Version: h.BaseVersion})
-	if no == nil {
-		c, err := refs.Read[Card](refs.Object{Content: b})
-		if no = err; err == nil {
-			parts, no = c.now(s)
-		}
-	}
-	return s.put(study, by, h, "figure_card", h.ID, body, func(tx *refs.Tx) (any, error) {
-		o, err := tx.Latest("figure_card", h.ID)
-		if err = cmp.Or(err, no); err != nil {
-			return nil, err
-		}
-		c, err := refs.Read[Card](o)
+	next := func() (c Card, err error) {
+		base := refs.Ref{Study: study, Kind: "figure_card", ID: h.ID, Version: h.BaseVersion}
+		b, err := s.disk().read(base)
 		if err != nil {
-			return nil, err
+			return c, err
 		}
-		c.Supplied = parts
-		return c, change(&c)
-	})
+		base.SHA256 = fs.Hash(b)
+		if err = s.based(base); err != nil {
+			return c, err
+		}
+		if c, err = refs.Read[Card](refs.Object{Content: b}); err != nil {
+			return c, err
+		}
+		if c.Supplied, err = c.now(s); err != nil {
+			return c, err
+		}
+		if err = change(&c); err != nil {
+			return c, err
+		}
+		of := []refs.Ref{} // what stays on the card
+		for _, p := range c.Supplied {
+			if p.Run != nil {
+				of = append(of, *p.Run)
+			}
+		}
+		return c, s.permitted(of...)
+	}
+	c, no := next()
+	return s.put(study, by, h, "figure_card", h.ID, body, func(*refs.Tx) (any, error) { return c, no })
 }

@@ -337,8 +337,9 @@ func alike(a, b string) bool { return norm(a) == norm(b) }
 
 // bound lists the places that a claim, a number, a margin or a settled mention
 // ties to the result. It returns the sentences about which nothing is left to ask:
-// an answer was given for the results that were asked about then, and a new one
-// asks again. What another list keeps back about a claim or an answer is no place here.
+// an answer was given for the results that were asked about then, and others ask
+// again, also about a sentence that something else ties. What another list keeps
+// back about a claim or an answer is no place here.
 func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 	tied, err := map[refs.Ref]bool{}, error(nil)
 	add := func(by string, settled bool, a Anchor, l ResultLoc) {
@@ -364,8 +365,11 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 			}
 		}
 	}
-	shows := func(a Anchor, of ...refs.Ref) bool {
+	shows := func(own refs.Ref, a Anchor, of ...refs.Ref) bool {
 		state, e := d.closed(a.Document)
+		if e == nil && state == open {
+			state, e = d.itself(own)
+		}
 		if e == nil && state == open {
 			state, e = d.hides(of...)
 		}
@@ -373,7 +377,7 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 		return e == nil && state == open
 	}
 	for _, c := range d.claims {
-		if c.Is.Result != nil && shows(c.Is.Anchor, c.Is.refs()...) {
+		if c.Is.Result != nil && shows(c.Ref, c.Is.Anchor, c.Is.refs()...) {
 			add("claim", true, c.Is.Anchor, *c.Is.Result)
 		}
 		for _, a := range c.Is.Assertions {
@@ -381,7 +385,7 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 			if c.Is.Result != nil {
 				of = append(of, c.Is.Result.Ref)
 			}
-			if !shows(c.Is.Anchor, of...) {
+			if !shows(c.Ref, c.Is.Anchor, of...) {
 				continue
 			}
 			for _, e := range a.Evidence {
@@ -392,9 +396,9 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 		}
 	}
 	for _, id := range sortedKeys(d.notes) {
-		n := d.notes[id].Is
+		n, own := d.notes[id].Is, d.notes[id].Ref
 		for _, b := range n.Numbers {
-			if !shows(b.Anchor, b.Value.refs()...) {
+			if !shows(own, b.Anchor, b.Value.refs()...) {
 				continue
 			}
 			for _, l := range b.Value.places() {
@@ -402,7 +406,7 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 			}
 		}
 		for _, m := range n.Margins {
-			if !shows(m.Anchor, m.refs()...) {
+			if !shows(own, m.Anchor, m.refs()...) {
 				continue
 			}
 			list, e := d.meant(m)
@@ -412,14 +416,25 @@ func (d *desk) bound(q Query, out *Mentions) (map[refs.Ref]bool, error) {
 			}
 		}
 	}
+	again := []refs.Ref{}
 	for _, m := range d.mentions {
-		state, a, _, e := d.mention(m)
+		state, a, places, e := d.mention(m)
 		if err = errors.Join(err, e); err != nil {
 			return nil, err
 		}
-		if state == Settled && shows(a, m.Is.refs()...) {
-			add("mention", sameResults(m.Is.Candidates, q.Results), a, m.Is.Bound.Result)
+		if !shows(m.Ref, a, m.Is.refs()...) {
+			continue
 		}
+		same := sameResults(m.Is.Candidates, q.Results)
+		if state == Settled {
+			add("mention", same, a, m.Is.Bound.Result)
+		}
+		if !same && slices.ContainsFunc(m.Is.Candidates, func(l ResultLoc) bool { return slices.ContainsFunc(q.Results, l.same) }) {
+			again = append(again, d.texts[d.head(a.Document)].sentences(places)...)
+		}
+	}
+	for _, ref := range again {
+		delete(tied, ref)
 	}
 	return tied, err
 }
@@ -476,7 +491,8 @@ type ScanRequest struct {
 }
 
 // Scan searches and keeps every guess as a mention, which then has to be bound or
-// dismissed. One that was already answered for the same words stays answered.
+// dismissed. One that was already answered for the same words and the same results
+// stays answered. For others it is asked again, and the old answer is history.
 func (s *Store) Scan(study refs.Study, by refs.Actor, q ScanRequest) ([]refs.Object, error) {
 	if !by.IsResearcher() {
 		return nil, refs.ErrIdentity
@@ -486,34 +502,57 @@ func (s *Store) Scan(study refs.Study, by refs.Actor, q ScanRequest) ([]refs.Obj
 		if err != nil {
 			return nil, err
 		}
-		return d.keep(q, found), nil
+		return d.keep(q, found)
 	})
 	return r.Outputs, err
 }
 
-// keep writes a mention for every guess that nobody was asked about.
-func (d *desk) keep(q ScanRequest, found *Mentions) func(*refs.Tx) error {
+// keep writes a mention for every guess that nobody was asked about. A mention that
+// stands alone on the sentence is asked anew, so that a place has one answer.
+func (d *desk) keep(q ScanRequest, found *Mentions) (func(*refs.Tx) error, error) {
+	here := map[refs.Ref][]kept[Mention]{}
+	for _, m := range d.mentions {
+		_, a, places, err := d.mention(m)
+		if err != nil {
+			return nil, err
+		}
+		if len(places) == 1 && places[0].Figure == "" {
+			ref := d.texts[d.head(a.Document)].ofSentence(places[0].Sentence)
+			here[ref] = append(here[ref], m)
+		}
+	}
+	type put struct {
+		id   string
+		base int
+		is   Mention
+	}
+	puts, seen := []put{}, map[refs.Ref]bool{}
+	for i, c := range append(slices.Clone(found.Candidates), found.Scope...) {
+		if seen[c.Sentence] {
+			continue
+		}
+		seen[c.Sentence] = true
+		is := Mention{Schema: "ariadne.mention/v1", Sentence: c.Sentence, Span: Span{0, len([]rune(c.Text))}, TextSHA256: c.Sentence.SHA256, Candidates: q.Query.Results, Words: c.Words,
+			Confidence: "low", State: Unresolved}
+		if len(here[c.Sentence]) == 0 {
+			puts = append(puts, put{q.Paper + "/" + mentionID(q.RequestID, i), 0, is})
+		}
+		for _, m := range here[c.Sentence] {
+			if state, err := d.itself(m.Ref); err != nil {
+				return nil, err
+			} else if state == open && (m.Is.TextSHA256 != is.TextSHA256 || m.Is.Span != is.Span || !sameResults(m.Is.Candidates, is.Candidates)) {
+				puts = append(puts, put{m.Ref.ID, m.Ref.Version, is})
+			}
+		}
+	}
 	return func(tx *refs.Tx) error {
-		fresh := []refs.Output{}
-		for i, c := range append(slices.Clone(found.Candidates), found.Scope...) {
-			at := Span{0, len([]rune(c.Text))}
-			same := func(m kept[Mention]) bool {
-				return m.Is.TextSHA256 == c.Sentence.SHA256 && m.Is.Span == at && m.Is.Sentence.ID == c.Sentence.ID &&
-					sameResults(m.Is.Candidates, q.Query.Results)
-			}
-			if slices.ContainsFunc(d.mentions, same) || slices.ContainsFunc(fresh, func(o refs.Output) bool { return o.ID == c.Sentence.ID }) {
-				continue
-			}
-			m := Mention{Schema: "ariadne.mention/v1", Sentence: c.Sentence, Span: at, TextSHA256: c.Sentence.SHA256, Candidates: q.Query.Results, Words: c.Words,
-				Confidence: "low", State: Unresolved}
-			fresh = append(fresh, refs.Output{ID: c.Sentence.ID})
-			id := q.Paper + "/" + mentionID(q.RequestID, i)
-			if _, err := tx.Put("mention", id, 0, m); err != nil {
+		for _, p := range puts {
+			if _, err := tx.Put("mention", p.id, p.base, p.is); err != nil {
 				return err
 			}
 		}
 		return nil
-	}
+	}, nil
 }
 
 // sameResults compares two lists of candidates, whatever their order.
@@ -585,6 +624,9 @@ func (d *desk) reply(q AnswerRequest) (m Mention, rest []Mention, err error) {
 		return m, nil, err
 	}
 	was := d.mentions[i].Is
+	if err = d.based(d.mentions[i].Ref); err != nil {
+		return m, nil, err
+	}
 	document, _, _ := cutSentence(was.Sentence)
 	if err = d.writable(document); err != nil {
 		return m, nil, err
@@ -679,9 +721,13 @@ func (s *Store) Open(study refs.Study, paper, state string) ([]Asked, error) {
 	out := []Asked{}
 	for _, m := range d.mentions {
 		document, _, _ := cutSentence(m.Is.Sentence)
+		own, err := d.itself(m.Ref)
+		if err != nil {
+			return nil, err
+		}
 		if closed, err := d.closed(document); err != nil {
 			return nil, err
-		} else if closed != open {
+		} else if closed = worse(own, closed); closed != open {
 			if m.Ref.SHA256 = ""; one(state, "", Restricted) {
 				out = append(out, Asked{m.Ref, Restricted, []refs.Ref{}, Mention{Schema: m.Is.Schema, State: Restricted, Reason: hidden(closed)}})
 			}
@@ -754,7 +800,7 @@ func (s *Store) Holds(study refs.Study, sentence refs.Ref) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		hides, err := d.hides(m.Is.refs()...)
+		hides, err := d.hides(m.Ref)
 		if err != nil {
 			return nil, err
 		}
@@ -772,7 +818,7 @@ func (s *Store) Holds(study refs.Study, sentence refs.Ref) ([]string, error) {
 		return nil, err
 	}
 	for _, c := range all.Claims {
-		if c.Anchor.Document.ID != document.ID {
+		if c.document.ID != document.ID {
 			continue
 		}
 		for _, a := range c.Assertions {

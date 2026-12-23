@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -242,7 +243,17 @@ func (d *desk) compare(c *Checked, b Binding, text string, upTo []Number) error 
 			c.unproven(q, b)
 		}
 	}()
-	sign, clear := n.direction(b.Value.wordsFor(text, upTo))
+	digits := n.decimals()
+	if b.Digits != nil {
+		digits = *b.Digits
+	}
+	words, aside := b.Value.wordsFor(text, upTo)
+	sign, clear := n.direction(words)
+	if aside {
+		sign, clear = n.aside(words)
+		// A size and a value with its sign are written the same way there.
+		clear = clear && (sign >= 0 || !n.holds(x, digits))
+	}
 	if !clear {
 		c.State, c.Note = Unclear, "看不清变化的方向"
 		return nil
@@ -250,20 +261,10 @@ func (d *desk) compare(c *Checked, b Binding, text string, upTo []Number) error 
 	if sign < 0 {
 		x = new(big.Rat).Neg(x)
 	}
-	written := n.rat()
-	if n.Kind == Bound {
-		c.State = Mismatch
-		if d := x.Cmp(written); strings.ContainsRune("<＜", n.bound) && d < 0 || strings.ContainsRune(">＞", n.bound) && d > 0 || n.bound == '≤' && d <= 0 || n.bound == '≥' && d >= 0 {
-			c.State = Agrees
-		}
-		return nil
+	if n.Kind != Bound {
+		c.Expected = rounded(x, digits)
 	}
-	digits := n.decimals()
-	if b.Digits != nil {
-		digits = *b.Digits
-	}
-	c.Expected, c.State = rounded(x, digits), Mismatch
-	if n.decimals() == digits && decimal(c.Expected).Cmp(written) == 0 {
+	if c.State = Mismatch; n.holds(x, digits) {
 		c.State = Agrees
 	}
 	return nil
@@ -327,7 +328,7 @@ func clause(runes []rune, upTo []Number) string {
 	if len(upTo) > 1 {
 		from = upTo[len(upTo)-2].Span[1]
 	}
-	before, after := string(runes[min(from, n.Span[0]):n.Span[0]]), behind(runes, n).Text
+	before, after := string(runes[min(from, n.lead):n.lead]), behind(runes, n).Text
 	if i := strings.LastIndexAny(before, marksOfClauses); i >= 0 {
 		_, size := utf8.DecodeRuneInString(before[i:])
 		if near := before[i+size:] + " " + after; len(turns(near)) > 0 {
@@ -355,13 +356,14 @@ var closely = regexp.MustCompile(`^(?:\P{Latin}{0,4}|\s*(?:\p{Latin}+\s+){0,3})$
 
 // wordsFor gives the words that tell the direction of a number. A change has them
 // anywhere in its clause, and so has any other value with such a word beside it.
-// Without one only a denial of the number itself counts.
-func (f Formula) wordsFor(text string, upTo []Number) string {
+// Without one only a denial of the number itself counts, or for a number that stands
+// aside the words that it is added to.
+func (f Formula) wordsFor(text string, upTo []Number) (words string, aside bool) {
 	field, runes, n := f.places()[0].field(), []rune(text), upTo[len(upTo)-1]
 	if one(f.Op, "diff", "percent") || f.Loc != nil && field == "delta" {
-		return clause(runes, upTo)
+		return clause(runes, upTo), false
 	}
-	before := string(runes[:n.Span[0]])
+	before := string(runes[:n.lead])
 	before = before[max(0, strings.LastIndexAny(before, marksOfClauses)):]
 	before = before[:filler.FindStringIndex(before)[0]]
 	last, rest := Word{}, ""
@@ -371,13 +373,72 @@ func (f Formula) wordsFor(text string, upTo []Number) string {
 	}
 	switch {
 	case last.Kind == negation && closely.MatchString(rest+" "):
-		return last.Text
+		return last.Text, false
 	case f.Op == "ratio" || one(field, "n", "groups", "se"):
-		return ""
+		return "", false
 	case one(last.Kind, up, down) && rest == "", one(behind(runes, n).Kind, up, down):
-		return clause(runes, upTo)
+		return clause(runes, upTo), false
+	case last.Kind != "" || one(field, "ci.lo", "ci.hi", "interval.lo", "interval.hi") || field == "" && chance.MatchString(before):
+		return "", false
+	}
+	return outside(runes[max(0, n.lead-longestBracket):n.lead]), true
+}
+
+var (
+	chance      = regexp.MustCompile(`(?i)\bp\b`)
+	significant = regexp.MustCompile(`(?i)(?:` + denials + `)\P{P}{0,8}?(?:[显顯]著|\bsignifican\w+)`)
+)
+
+// outside gives the clause that the innermost bracket or colon around the end of a
+// text is added to, if it tells a direction or denies one.
+func outside(text []rune) string {
+	const opening, closing = "(（[", ")）]"
+	deep, own, after := 0, true, false // whether no other clause was passed yet, and a bracket was
+	for i := len(text) - 1; i >= 0; i-- {
+		r := text[i]
+		switch {
+		case strings.ContainsRune(closing, r):
+			deep++
+			continue
+		case strings.ContainsRune(opening, r) && deep > 0:
+			deep--
+			continue
+		case deep > 0 || after && unicode.IsSpace(r):
+			continue
+		case strings.ContainsRune(opening, r) || own && strings.ContainsRune("：:", r):
+			after = true // the words that it is added to may have other brackets
+			continue
+		case !after:
+			own = own && !strings.ContainsRune(marksOfClauses, r)
+			continue
+		}
+		before := string(text[:i+1])
+		if j := strings.LastIndexAny(before, marksOfClauses); j >= 0 {
+			_, size := utf8.DecodeRuneInString(before[j:])
+			before = before[j+size:]
+		}
+		if len(turns(before)) > 0 {
+			return before
+		}
+		after, own = false, false
 	}
 	return ""
+}
+
+// aside is the direction of a number that stands beside the words, as in a bracket.
+// It can have its own sign then. That something is not significant denies nothing.
+func (n Number) aside(words string) (sign int, clear bool) {
+	ways := func(w Word) bool { return w.Kind != negation }
+	if !slices.ContainsFunc(turns(words), ways) {
+		words = significant.ReplaceAllString(words, "")
+	}
+	negative := n.negative
+	n.negative = false
+	sign, clear = n.direction(words)
+	if negative {
+		return 0, clear && sign <= 0
+	}
+	return sign, clear
 }
 
 // direction says which way a number goes by the words around it: 1 for up, -1 for
@@ -403,7 +464,7 @@ func shares(ref refs.Ref, text string) []Share {
 	out, all, runes := []Share{}, numbers(text), []rune(text)
 	bad := func(x Share, n Number, problem string) { x.Number, x.Problem = n, problem; out = append(out, x) }
 	between := func(a, b int) string { return string(runes[a:b]) }
-	begins := func(n Number) bool { return starts.MatchString(between(max(0, n.Span[0]-20), n.Span[0])) }
+	begins := func(n Number) bool { return starts.MatchString(between(max(0, n.lead-20), n.lead)) }
 	for i := 0; i+1 < len(all); i++ {
 		a, b := all[i], all[i+1]
 		if a.Unit != Percent && (a.Unit != "" || b.Unit != Percent) || b.Unit != Percent || a.Kind != Value || b.Kind != Value ||
@@ -427,9 +488,9 @@ func shares(ref refs.Ref, text string) []Share {
 		}
 		last := b.Span[1]
 		for j, c := range all[i+2:] {
-			said, words := between(last, c.Span[0]), clause(runes, all[:i+j+3])
+			said, words := between(last, max(last, c.lead)), clause(runes, all[:i+j+3])
 			last = c.Span[1]
-			if c.Unit == "" || c.Kind != Value || begins(c) || !changing.MatchString(said+words) {
+			if c.Unit == "" || c.Kind != Value && c.Kind != Bound || begins(c) || !changing.MatchString(said+words) {
 				break
 			}
 			want := points
@@ -458,7 +519,7 @@ func (n Number) fits(x *big.Rat, way int) bool {
 	} else if way < 0 {
 		x = new(big.Rat).Neg(x)
 	}
-	return decimal(rounded(x, n.decimals())).Cmp(n.rat()) == 0
+	return n.holds(x, n.decimals())
 }
 
 // causal finds the words that claim a cause where no reviewed evidence for the
@@ -475,6 +536,10 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 		if c.Is.Anchor.Document.ID != t.ref.ID {
 			continue
 		}
+		own, err := d.itself(c.Ref)
+		if err != nil {
+			return nil, err
+		}
 		for _, a := range c.Is.Assertions {
 			places, err := d.now(c.Is.at(a))
 			if err != nil {
@@ -484,7 +549,7 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 				if p.State != Confirmed {
 					continue // the evidence was given for other words
 				}
-				said = append(said, words{sentence: p.Sentence, at: p.Span})
+				said = append(said, words{sentence: p.Sentence, at: p.Span, hidden: own != open})
 				for _, e := range a.Evidence {
 					all, of = append(all, e), append(of, len(said)-1)
 				}

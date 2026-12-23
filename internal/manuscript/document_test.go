@@ -399,6 +399,23 @@ func TestIncomingNumberWithARun(t *testing.T) {
 		i := slices.IndexFunc(list, func(n NewNumber) bool { return n.Check != nil })
 		return []string{list[i].Note, list[i].Check.State, list[i].Check.Note}
 	}
+	// What a letter says of a number is read in the same way.
+	for sentence, want := range map[string]string{"样本量超过 4 人。": Mismatch, "样本量少于 4 人。": Mismatch, "样本量至少 4 人。": "", "意愿未增加（0.215）。": Unclear, "意愿增加（0.215）。": "", "占 0.215 percent。": Unconfirmed} {
+		m := newLab(t)
+		x := m.write("先前的一句话。\n")
+		from := m.receive("l", 0, x.ref, "先前的一句话。\n\n"+sentence+"\n")
+		letter, field := m.open(from), "estimate"
+		if strings.Contains(sentence, "4") {
+			field = "n"
+		}
+		_, err := m.Annotate(home, me, NotesRequest{Head: m.head("body@l", 0), Paper: m.paper, Marks: Marks{Numbers: []Binding{{ID: "n", Anchor: letter.whole(letter.Structure.idOf(t, sentence)), Value: Formula{Loc: new(at("new", "speed", field))}}}}})
+		must(t, err)
+		in, err := m.Received(home, m.paper, "body")
+		must(t, err)
+		if got := in.Received[0].NoRun; len(got) == 0 && want != "" || len(got) > 0 && got[0].Check.State != want {
+			t.Error(sentence, got, want)
+		}
+	}
 	good := at("right", "speed", "estimate")
 	l.runs["right"] = report("speed", "0.25", "0.04", 4)
 	equal(t, len(gaps(good)), 1)
@@ -427,9 +444,12 @@ func TestChangedNumbers(t *testing.T) {
 		{"依次为 0.1、0.2。", "依次为 0.2、0.1。", []string{"0.2", "0.1"}},
 		{"占 5%。", "占 5。", []string{"5"}},
 		{"p < 0.05。", "p > 0.05。", []string{"0.05"}},
+		{"共 4 人。", "超过 4 人。", []string{"4"}}, {"不超过 4 人。", "超过 4 人。", []string{"4"}}, {"不超过 4 人。", "至多 4 人。", nil}, {"N ≠ 4。", "N 为 4。", []string{"4"}},
+		{"占 5%。", "占 5 percent。", nil}, {"占 5%。", "占 5‰。", []string{"5‰"}}, {"占 5 percent。", "占 5 percentage points。", []string{"5 percentage points"}},
 	} {
 		got := []string{}
-		for _, n := range changed([]string{x.old}, x.now) {
+		old := readingOf(x.old)
+		for _, n := range changed(old.in(old.whole()), x.now) {
 			got = append(got, n.Text)
 		}
 		equal(t, got, list(x.want))

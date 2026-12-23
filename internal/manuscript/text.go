@@ -274,14 +274,17 @@ type meaning struct {
 	of string
 }
 
-// meanings lists them in their order. Those that lead to nothing else, or to two
-// things, have no name.
-func meanings(text string) []meaning {
-	all, runes := turns(text), []rune(text)
-	for _, n := range numbers(text) {
-		all = append(all, Word{n.says(), n.Span, n.Text})
-	}
-	at := counter(text)
+// reading is a sentence with the words and numbers that give it its sense. It is
+// read once and as a whole, so that no part of it loses what belongs to a number.
+type reading struct {
+	runes   []rune
+	numbers []Number
+	words   []Word
+}
+
+func readingOf(text string) reading {
+	r := reading{runes: []rune(text), numbers: numbers(text)}
+	all, at := turns(text), counter(text)
 	for _, m := range comparing.FindAllStringSubmatchIndex(text, -1) {
 		for i, kind := range []string{"≤", "≥", "<", ">"} {
 			if m[2*i+2] >= 0 {
@@ -290,9 +293,38 @@ func meanings(text string) []meaning {
 		}
 	}
 	slices.SortStableFunc(all, func(a, b Word) int { return a.Span[0] - b.Span[0] })
-	out, times, last := []meaning{}, map[string]int{}, 0
+	k := 0
 	for _, w := range all {
-		lead := runes[max(min(last, w.Span[0]), w.Span[0]-around):w.Span[0]]
+		for k < len(r.numbers) && r.numbers[k].Span[1] <= w.Span[0] {
+			k++
+		}
+		if k == len(r.numbers) || !meets(w.Span, r.numbers[k].all()) { // the number says it
+			r.words = append(r.words, w)
+		}
+	}
+	for _, n := range r.numbers {
+		r.words = append(r.words, Word{n.says(), n.all(), string(r.runes[n.lead:n.Span[1]])})
+	}
+	slices.SortStableFunc(r.words, func(a, b Word) int { return a.Span[0] - b.Span[0] })
+	return r
+}
+
+func (r reading) whole() Span { return Span{0, len(r.runes)} }
+
+// in lists the words and numbers of a range in their order, by their places in it.
+// One that the range cuts belongs to it.
+func (r reading) in(s Span) []meaning {
+	first, _ := slices.BinarySearchFunc(r.words, s[0], func(w Word, at int) int { return w.Span[0] - at })
+	for first > 0 && r.words[first-1].Span[1] > s[0] {
+		first--
+	}
+	out, last := []meaning{}, s[0]
+	for _, w := range r.words[first:] {
+		if w.Span[0] >= s[1] {
+			break
+		}
+		from := max(w.Span[0], s[0])
+		lead := r.runes[max(min(last, from), from-around):from]
 		for i := len(lead) - 1; i >= 0; i-- {
 			if strings.ContainsRune(marksOfClauses, lead[i]) {
 				lead = lead[i+1:]
@@ -306,16 +338,12 @@ func meanings(text string) []meaning {
 		of := strings.TrimFunc(norm(string(lead)), func(r rune) bool { return !unicode.IsLetter(r) })
 		if of != "" {
 			of = class + " " + of
-			times[of]++
 		}
-		if out = append(out, meaning{w, of}); w.Kind != negation {
+		if w.Kind != negation {
 			last = w.Span[1]
 		}
-	}
-	for i, m := range out {
-		if times[m.of] > 1 {
-			out[i].of = ""
-		}
+		to := min(w.Span[1], s[1])
+		out = append(out, meaning{Word{w.Kind, Span{from - s[0], to - s[0]}, string(r.runes[from:to])}, of})
 	}
 	return out
 }
@@ -323,12 +351,23 @@ func meanings(text string) []meaning {
 // mostPaired is how many words of two sentences are set against each other.
 const mostPaired = 1 << 16
 
-// apart lists the words and numbers with a meaning that only one of two texts has.
+// contrast lists the words and numbers with a meaning that only one of two texts has.
 // First what is said of the same thing belongs together, wherever it stands. The
 // rest says the same if it does so place by place. Otherwise only words that say it
-// of nothing by name are paired, in their order.
-func apart(a, b string) (was, is []Word) {
-	x, y := meanings(a), meanings(b)
+// of nothing by name are paired, in their order. Those that lead to nothing else, or
+// to two things, have no name.
+func contrast(x, y []meaning) (was, is []Word) {
+	for _, list := range [][]meaning{x, y} {
+		times := map[string]int{}
+		for _, m := range list {
+			times[m.of]++
+		}
+		for i, m := range list {
+			if times[m.of] > 1 {
+				list[i].of = ""
+			}
+		}
+	}
 	named := func(list []meaning) map[string]string {
 		out := map[string]string{}
 		for _, m := range list {
@@ -380,12 +419,6 @@ func apart(a, b string) (was, is []Word) {
 		}
 	}
 	return was, is
-}
-
-// differ says whether two similar texts say different things.
-func differ(a, b string) bool {
-	was, is := apart(a, b)
-	return len(was)+len(is) > 0
 }
 
 // language tells Chinese from other text by most of its letters.

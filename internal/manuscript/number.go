@@ -1,8 +1,10 @@
 package manuscript
 
 import (
+	"cmp"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -21,8 +23,12 @@ type Number struct {
 	plain    string
 	negative bool
 	relative bool // the clause says that it is a relative change
-	bound    rune
+	relation string
+	lead     int // where the words of the relation begin, or the number
 }
+
+// all is the range of a number with the words or the sign of comparison before it.
+func (n Number) all() Span { return Span{n.lead, n.Span[1]} }
 
 const (
 	Value   = "value"
@@ -37,12 +43,15 @@ const (
 
 var (
 	numeral  = regexp.MustCompile(`[0-9０-９]+(?:(?:,|\{,\})[0-9０-９]{3})*(?:[.．][0-9０-９]+)?|[.．][0-9０-９]+|\p{Nd}+|百分之[零〇一二三四五六七八九十百点點两兩]+|[一二三四五六七八九两兩]成`)
-	unit     = regexp.MustCompile(`^\s*(?:(\\?%|％|﹪)|([个個]?百分[点點]|percentage[- ]points?\b|pct\.? points?\b|pp\b))`)
+	unit     = regexp.MustCompile(`(?i)^\s*(?:([个個]?百分[点點]|per ?cent(?:age)?[- ]points?\b|pct\.? points?\b|pp\b)|(\\?%|％|﹪|per ?cent\b|pct\b\.?)|(‰|‱|per mille?\b|basis points?\b|bps?\b|[个個]?基[点點]))`)
 	counting = regexp.MustCompile(`(?i)(?:表|图|圖|式|附[录錄]|第|[节節]|章|假[设設]|模型|研究|步[骤驟]|版本|\b(?:tables?|figures?|figs?\.|eqs?\.|equations?|sections?|appendix|models?|study|studies|hypothes[ie]s|panels?|chapters?|columns?|steps?|version))\s*$`)
 	calendar = regexp.MustCompile(`^\s*[年月日号號]`)
 	relation = regexp.MustCompile(`(?i)相[对對]|\brelative(?:ly)?\b`)
 	isoDate  = regexp.MustCompile(`\b(?:19|20)[0-9]{2}[-/.][0-9]{1,2}[-/.][0-9]{1,2}\b`)
-	outOf    = regexp.MustCompile(`百分之\s*$`)
+	outOf    = regexp.MustCompile(`([百千万萬])分之\s*$`)
+
+	// What comes right after a number and makes it the end of a range.
+	ranging = regexp.MustCompile(`(?i)^\s*(?:[+＋]|[^\p{P}\s]{0,2}\s*(?:[及或]?以[上下内內]|或更[多少高低大小])|(?:[a-z]+\s+){0,2}or (?:more|less|fewer|higher|lower|greater|above|below|over|under)\b)`)
 )
 
 const (
@@ -53,7 +62,7 @@ const (
 func plain(digits string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r >= '０' && r <= '９' || strings.ContainsRune("．＜＞", r):
+		case r >= '０' && r <= '９' || r == '．':
 			return r - 0xfee0
 		case strings.ContainsRune(",{}", r):
 			return -1
@@ -121,8 +130,13 @@ func numbers(text string) []Number {
 		}
 		if u := unit.FindStringSubmatchIndex(text[m[1]:]); u != nil {
 			n.Span[1] = at(m[1] + u[1])
-			if n.Unit = Percent; u[2] < 0 {
+			switch {
+			case u[2] >= 0:
 				n.Unit = Point
+			case u[4] >= 0:
+				n.Unit = Percent
+			default:
+				n.Kind = Unclear
 			}
 		} else if letter(after) {
 			n.Kind = Unclear
@@ -130,9 +144,12 @@ func numbers(text string) []Number {
 		head := lastBytes(text[:m[0]])
 		if p := outOf.FindStringIndex(head[max(0, len(head)-around/4):]); p != nil && n.Unit == "" {
 			p[0] += max(0, len(head)-around/4)
-			n.Unit, n.Span[0] = Percent, a-len([]rune(head[p[0]:]))
+			if n.Unit, n.Span[0] = Percent, a-len([]rune(head[p[0]:])); !strings.HasPrefix(head[p[0]:], "百") {
+				n.Unit, n.Kind = "", Unclear
+			}
 		}
-		n.context(head, text[m[1]:min(len(text), m[1]+around)], near)
+		n.lead = n.Span[0]
+		n.context(head, text[m[1]:min(len(text), m[1]+around)])
 		for len(dates) > 0 && dates[0][1] <= n.digits[0] {
 			dates = dates[1:]
 		}
@@ -145,6 +162,9 @@ func numbers(text string) []Number {
 			if from := near(skip(i - 1)); strings.ContainsRune(minuses+dashes, near(i)) && !digit(from) && !strings.ContainsRune("%％", from) {
 				n.Kind = Unclear
 			}
+		}
+		if n.Kind == Value {
+			n.compares(string(runes[max(0, n.lead-farthest):n.lead]), string(runes[n.Span[1]:min(len(runes), n.Span[1]+farthest)]))
 		}
 		n.Text = string(runes[n.Span[0]:n.Span[1]])
 		out = append(out, n)
@@ -165,9 +185,9 @@ func lastBytes(s string) string {
 	return s
 }
 
-// context tells the numbers that count tables, name years or bound a value from
-// those that state a result.
-func (n *Number) context(head, tail string, near func(int) rune) {
+// context tells the numbers that count tables or name years from those that state a
+// result.
+func (n *Number) context(head, tail string) {
 	clause := head[strings.LastIndexAny(head, "，,。；;：:！？!?、")+1:]
 	n.relative = (strings.Contains(clause, "相") || strings.Contains(strings.ToLower(clause), "relative")) && relation.MatchString(clause)
 	integer := !strings.Contains(n.plain, ".") && n.Unit == "" && n.Span[0] == n.digits[0]
@@ -180,13 +200,114 @@ func (n *Number) context(head, tail string, near func(int) rune) {
 	if integer && (calendar.MatchString(tail) || year >= 1900 && year < 2100 && len(n.plain) == 4 && inBrackets && yearEnd.MatchString(tail)) {
 		n.Kind = Date
 	}
-	i := n.Span[0] - 1
-	for near(i) == ' ' && i > 0 {
-		i--
+}
+
+const farthest = 50 // code points that the words of a comparison take up
+
+// The words right before a number that compare something with it, and their denials.
+// They are written with the characters that likely gives. Nobody can tell what those
+// with a question mark say.
+var (
+	relations = wordsOf(map[string]string{
+		"≠": `≠|!=|<>|\ne|\neq|不等于|不同于|not equal to|unequal to|different from|differ from|differs from`,
+		"≤": `≤|⩽|<=|\le|\leq|\leqslant|小于等于|小于或等于|等于或小于|至多|最多|at most|less than or equal to|fewer than or equal to|lower than or equal to|smaller than or equal to|equal to or less than`,
+		"≥": `≥|⩾|>=|\ge|\geq|\geqslant|大于等于|大于或等于|等于或大于|至少|最少|at least|more than or equal to|greater than or equal to|higher than or equal to|larger than or equal to|equal to or more than|equal to or greater than`,
+		"<": `<|＜|小于|低于|少于|不足|不到|不及|未满|less than|fewer than|lower than|smaller than|below`,
+		">": `>|＞|大于|高于|多于|超过|超出|逾|more than|greater than|higher than|larger than|above|exceed|exceeds|exceeded|exceeding`,
+		"?": `over|under|up to|未达|未达到`,
+	})
+	opposite = map[string]string{"≠": "?", "≤": ">", "≥": "<", "<": "≥", ">": "≤", "?": "?"}
+	denying  = wordsOf(map[string]string{"": "不|未|没|没有|not|no|never|cannot|n't"})
+	fillers  = wordsOf(map[string]string{"": `了|约|大约|about|around|approximately|roughly|$|{|}|~|\,|\;|\:|\!`})
+)
+
+// listed is a word with what it stands for.
+type listed struct{ word, says string }
+
+// wordsOf puts lists of words in one, the longest first, by their last byte.
+func wordsOf(lists map[string]string) map[byte][]listed {
+	out := map[byte][]listed{}
+	for says, list := range lists {
+		for _, w := range strings.Split(list, "|") {
+			out[w[len(w)-1]] = append(out[w[len(w)-1]], listed{w, says})
+		}
 	}
-	if r := near(i); strings.ContainsRune("<>≤≥＜＞", r) && n.Kind == Value {
-		n.Kind, n.bound = Bound, r
+	for _, list := range out {
+		slices.SortFunc(list, func(a, b listed) int { return cmp.Or(len(b.word)-len(a.word), strings.Compare(a.word, b.word)) })
 	}
+	return out
+}
+
+// likely writes a character as the lists of words have it.
+func likely(r rune) rune {
+	switch {
+	case r >= 'A' && r <= 'Z':
+		return r + 'a' - 'A'
+	case unicode.IsSpace(r):
+		return ' '
+	}
+	if i := slices.Index([]rune("於過達滿約沒"), r); i >= 0 {
+		return []rune("于过达满约没")[i]
+	}
+	return r
+}
+
+// ending takes the longest of some words from the end of a text.
+func ending(text string, words map[byte][]listed) (rest, says string, ok bool) {
+	if text = strings.TrimRight(text, " "); text == "" {
+		return text, "", false
+	}
+	for _, w := range words[text[len(text)-1]] {
+		if rest, ok = strings.CutSuffix(text, w.word); ok && !(w.word[0] >= 'a' && w.word[0] <= 'z' && w.word != "n't" && rest != "" && rest[len(rest)-1] >= 'a' && rest[len(rest)-1] <= 'z') {
+			return rest, w.says, true
+		}
+	}
+	return text, "", false
+}
+
+// compares reads how a value is compared with a number, by the words beside it.
+func (n *Number) compares(head, tail string) {
+	if ranging.MatchString(tail) {
+		n.Kind = Unclear
+	}
+	rest, found := strings.Map(likely, head), true
+	for found {
+		rest, _, found = ending(rest, fillers)
+	}
+	rest, says, ok := ending(rest, relations)
+	if !ok {
+		return
+	}
+	if more, _, denied := ending(rest, denying); denied {
+		rest, says = more, opposite[says]
+	}
+	if n.Kind == Value {
+		n.Kind = Bound
+	}
+	if says == "?" {
+		n.Kind = Unclear
+		return
+	}
+	n.relation, n.lead = says, n.lead-(utf8.RuneCountInString(head)-utf8.RuneCountInString(rest))
+}
+
+// holds says whether a value is what the number says of it, with so many decimals
+// if it is stated.
+func (n Number) holds(x *big.Rat, decimals int) bool {
+	order := x.Cmp(n.rat())
+	switch n.relation {
+	case "<":
+		return order < 0
+	case ">":
+		return order > 0
+	case "≤":
+		return order <= 0
+	case "≥":
+		return order >= 0
+	case "≠":
+		return order != 0
+	}
+	return n.decimals() == decimals && decimal(rounded(x, decimals)).Cmp(n.rat()) == 0
 }
 
 var (
@@ -217,10 +338,8 @@ func (n Number) says() string {
 	switch n.Kind {
 	case Label, Date:
 		return n.Kind + ":" + n.key()
-	case Bound:
-		return "number:" + plain(string(n.bound)) + n.key()
 	}
-	return "number:" + n.key()
+	return "number:" + n.relation + n.key()
 }
 
 func (n Number) decimals() int {

@@ -449,7 +449,11 @@ func TestComparisonValues(t *testing.T) {
 		equal(t, []string{q.Number, q.Reason}, []string{x.want, x.reason})
 	}
 	is(t, cell(ref, "total", "x", "delta").check(), refs.ErrInvalid)
-	x := Comparison{Output: json.RawMessage(`{"schema":"` + specdiff.SequenceSchema + `","steps":[{"from":"A","to":"B","kind":"sample","delta":0.1,"interval":{"status":"estimated","ci":[-0.1,0.3]}}],"total":0.4}`)}
+	filled := func(cell, run string) string {
+		return `{"cell":"` + cell + `","run":"` + run + `","run_sha256":"` + runRef(run).SHA256 + `","status":"ok","estimate":1}`
+	}
+	x := Comparison{Request: ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}, Output: json.RawMessage(`{"schema":"` + specdiff.SequenceSchema + `","cells":[` +
+		filled("A", "old") + "," + filled("B", "old") + "," + filled("C", "new") + `],"steps":[{"from":"A","to":"B","kind":"sample","delta":0.1,"interval":{"status":"estimated","ci":[-0.1,0.3]}}],"total":0.4}`)}
 	for field, want := range map[string]string{"delta": "0.1", "interval.lo": "-0.1", "interval.hi": "0.3"} {
 		q, err := x.value(ComparisonAt{"steps", "A>B:sample", field})
 		must(t, err)
@@ -1064,6 +1068,8 @@ func TestUnitThatNobodyNamed(t *testing.T) {
 		for _, x := range []struct{ sentence, words, unit, want string }{
 			{"占 21.5%。", "21.5%", Fraction, Unconfirmed}, {"占 0.215%。", "0.215%", Percent, Unconfirmed}, {"高 0.215 个百分点。", "0.215 个百分点", Point, Unconfirmed},
 			{"占 21.5%。", "21.5%", "", Unconfirmed}, {"系数为 0.215。", "0.215", "", Agrees},
+			{"占 0.215 percent。", "0.215 percent", "", Unconfirmed}, {"占 0.215 per cent。", "0.215 per cent", Percent, Unconfirmed}, {"占 21.5 pct。", "21.5 pct", Fraction, Unconfirmed},
+			{"占 0.215‰。", "0.215‰", "", Unclear}, {"差 0.215 basis points。", "0.215 basis points", "", Unclear}, {"占千分之 0.215。", "千分之 0.215", "", Unclear},
 			{"占 23.5%。", "23.5%", Fraction, Mismatch}, {"高 21.5 个百分点。", "21.5 个百分点", Fraction, UnitMismatch}, {"系数为 0.235。", "0.235", "", Mismatch},
 		} {
 			if c := l.number(x.sentence, x.words, Binding{Value: Formula{Loc: &r}, Unit: x.unit}); c.State != x.want {
@@ -1076,6 +1082,8 @@ func TestUnitThatNobodyNamed(t *testing.T) {
 		for _, sentence := range []string{"占 21.5%。", "占 0.215%。", "高 0.215 个百分点。"} {
 			c := l.number(sentence, numbers(sentence)[0].Text, Binding{Value: Formula{Loc: new(measuredAt("sun"))}, Unit: unit})
 			equal(t, []any{sentence, c.State == Agrees}, []any{sentence, sentence == want})
+			words := strings.NewReplacer("%", " percent", "个百分点", "percentage points").Replace(sentence)
+			equal(t, l.number(words, numbers(words)[0].Text, Binding{Value: Formula{Loc: new(measuredAt("sun"))}, Unit: unit}).State, c.State)
 		}
 	}
 }
@@ -1098,11 +1106,66 @@ func TestDeniedNumber(t *testing.T) {
 			t.Errorf("%s %s", x.sentence, c.State)
 		}
 	}
-	denied := []string{}
-	for _, x := range shares(refs.Ref{}, "从20%到21%，没有变化1个百分点。") {
-		denied = append(denied, x.Problem)
+	for text, want := range map[string][]string{
+		"从20%到21%，没有变化1个百分点。": {"ambiguous"}, "从20%到21%，增加超过2个百分点。": {Mismatch}, "从20%到21%，增加不超过2个百分点。": nil, "from 20 percent to 21 percent, by 2 percentage points": {Mismatch},
+	} {
+		got := []string{}
+		for _, x := range shares(refs.Ref{}, text) {
+			got = append(got, x.Problem)
+		}
+		equal(t, got, list(want))
 	}
-	equal(t, denied, []string{"ambiguous"})
+}
+
+// Words that compare something with a number are checked as they compare.
+func TestComparedNumber(t *testing.T) {
+	l := newLab(t)
+	size := Binding{Value: Formula{Loc: new(at("new", "speed", "n"))}} // it is 4
+	for want, sentences := range map[string][]string{
+		Agrees: {"样本量超过 3 人。", "样本量超過了 3 人。", "样本量少于 5 人。", "样本量不到 5 人。", "N ≠ 5。", "样本量不等于 5。", "样本量至少 4 人。", "样本量至多 4 人。", "样本量不超过 4 人。", "样本量不少于 4 人。",
+			"样本量大于等于 4。", "N <= 4。", `N $\geq 4$。`, "N > 3。", "There are more than 3 groups.", "There are not more than 4 groups.", "There are at least 4 groups.", "N is less than or equal to 4.",
+			"The count does not exceed 4.", "The count doesn't exceed 4.", "样本量为 4 人。", "样本量约 4 人。"},
+		Mismatch: {"样本量超过 4 人。", "样本量少于 4 人。", "样本量不足 4 人。", "N ≠ 4。", "N != 4。", "样本量不等于 4。", "样本量至少 5 人。", "样本量至多 3 人。", "样本量不超过 3 人。", "样本量不少于 5 人。",
+			"N < 4。", "N > 4。", "There are more than 4 groups.", "There are fewer than 4 groups.", "There are at most 3 groups.", "样本量为 5 人。"},
+		Unclear: {"样本量有 4 人以上。", "样本量有 4 或更多。", "There are 4 or more groups.", "There are over 4 groups.", "样本量未达到 5 人。", "样本量并没有真的超过 3 人。"},
+	} {
+		for _, sentence := range sentences {
+			c := l.number(sentence, numbers(sentence)[0].Text, size)
+			if c.State != want {
+				t.Error(sentence, c.State, want)
+			}
+		}
+	}
+	l.runs["less"] = report("speed", "-0.215", "0.04", 4)
+	for sentence, want := range map[string]string{"意愿下降超过 0.2。": Agrees, "意愿下降超过 0.3。": Mismatch, "意愿增加超过 0.2。": Mismatch, "意愿未下降超过 0.2。": Unclear, "Goodwill fell by more than 0.2.": Agrees} {
+		if c := l.number(sentence, numbers(sentence)[0].Text, Binding{Value: Formula{Loc: new(at("less", "speed", "estimate"))}}); c.State != want {
+			t.Error(sentence, c.State, want)
+		}
+	}
+}
+
+// A number in brackets is said of the words before them.
+func TestNumberBesideItsWords(t *testing.T) {
+	l := newLab(t)
+	l.runs["less"] = report("speed", "-0.215", "0.04", 4)
+	of := func(run, field string) Binding { return Binding{Value: Formula{Loc: new(at(run, "speed", field))}} }
+	for _, x := range []struct {
+		sentence string
+		b        Binding
+		want     string
+	}{
+		{"意愿未增加（0.215）。", of("new", "estimate"), Unclear}, {"意愿增加（0.215）。", of("new", "estimate"), Agrees}, {"意愿增加（0.215）。", of("less", "estimate"), Mismatch},
+		{"意愿下降（0.215）。", of("less", "estimate"), Agrees}, {"意愿下降（−0.215）。", of("less", "estimate"), Agrees}, {"意愿下降（0.215）。", of("new", "estimate"), Unclear}, {"意愿增加（−0.215）。", of("less", "estimate"), Unclear},
+		{"意愿没有变化（0.215）。", of("new", "estimate"), Unclear}, {"效果不显著（0.215）。", of("new", "estimate"), Agrees}, {"效果未达到显著水平（0.215）。", of("new", "estimate"), Agrees}, {"意愿未显著增加（0.215）。", of("new", "estimate"), Unclear},
+		{"意愿未增加（系数为 0.215）。", of("new", "estimate"), Unclear}, {"意愿未增加（甲组，系数为 0.215）。", of("new", "estimate"), Unclear}, {"意愿未增加（见附录（0.215））。", of("new", "estimate"), Unclear},
+		{"意愿未增加（甲组）（0.215）。", of("new", "estimate"), Unclear}, {"意愿未增加（甲组） （0.215）。", of("new", "estimate"), Unclear}, {"意愿未增加：0.215。", of("new", "estimate"), Unclear}, {"意愿未增加——0.215。", of("new", "estimate"), Unclear}, {"意愿未增加，乙组的系数（0.215）。", of("new", "estimate"), Agrees},
+		{"意愿没有增加（见附录），乙组的系数为 0.215。", of("new", "estimate"), Agrees}, {"Goodwill did not increase (0.215).", of("new", "estimate"), Unclear}, {"Goodwill increased (0.215).", of("new", "estimate"), Agrees},
+		{"意愿未增加（n = 4）。", of("new", "n"), Agrees}, {"意愿未增加（区间下限 0.1）。", of("new", "ci.lo"), Agrees},
+	} {
+		if c := l.number(x.sentence, numbers(x.sentence)[0].Text, x.b); c.State != x.want {
+			t.Error(x.sentence, c.State, x.want)
+		}
+	}
 }
 
 func TestRunsOfASavedTable(t *testing.T) {
@@ -1173,4 +1236,51 @@ func TestCardAsItIsToday(t *testing.T) {
 	l.revoked[runRef("new")] = true
 	_, err = l.Card(home, "card")
 	refused(t, err, Revoked)
+}
+
+// A change between two cells needs a value in both, whatever is stated of it.
+func TestStepsNeedTheirCells(t *testing.T) {
+	q := ComparisonRequest{OriginalOld: runRef("old"), CommonOld: runRef("old"), CommonNew: runRef("new")}
+	good := func(cell, run string) map[string]any {
+		return map[string]any{"cell": cell, "run": run, "run_sha256": runRef(run).SHA256, "status": "ok", "estimate": 1}
+	}
+	a, b, c := good("A", "old"), good("B", "old"), good("C", "new")
+	none, blank := map[string]any{"cell": "A", "status": "not_estimable"}, good("A", "old")
+	delete(blank, "estimate")
+	interval := map[string]any{"from": "A", "to": "B", "kind": "sample", "interval": map[string]any{"status": "estimated", "ci": []int{1, 2}}}
+	delta := map[string]any{"from": "A", "to": "B", "kind": "sample", "delta": 0, "interval": map[string]any{"status": "not_estimated"}}
+	nothing := map[string]any{"from": "A", "to": "B", "kind": "sample", "interval": map[string]any{"status": "not_estimated"}}
+	for name, x := range map[string]struct {
+		cells []any
+		step  map[string]any
+		total any
+		field string
+		ok    bool
+	}{
+		"interval": {[]any{a, b}, interval, nil, "interval.lo", true}, "delta": {[]any{a, b}, delta, nil, "delta", true}, "total": {[]any{a, c}, nothing, 0, "total", true},
+		"nothing stated": {[]any{none}, nothing, nil, "", true}, "end missing": {[]any{a}, interval, nil, "interval.lo", false}, "no estimate": {[]any{none, b}, interval, nil, "interval.hi", false},
+		"empty estimate": {[]any{blank, b}, interval, nil, "interval.lo", false}, "end twice": {[]any{a, a, b}, interval, nil, "interval.lo", false}, "delta twice": {[]any{a, b, b}, delta, nil, "delta", false},
+		"total twice": {[]any{a, c, c}, nothing, 0, "total", false}, "total missing": {[]any{a}, nothing, map[string]any{"delta": 1}, "total", false},
+	} {
+		l := newLab(t)
+		output := map[string]any{"schema": specdiff.SequenceSchema, "cells": x.cells, "steps": []any{x.step}, "total": x.total}
+		l.Compare = func(specdiff.SequenceRequest) (any, error) { return output, nil }
+		if _, err := l.SaveComparison(home, me, SaveComparisonRequest{RequestID: "x", Paper: l.paper, ComparisonRequest: q}); (err == nil) != x.ok || err != nil && !errors.Is(err, refs.ErrDamaged) {
+			t.Error(name, err)
+		}
+		if x.field == "" {
+			continue
+		}
+		// One that was stored before is asked the same.
+		raw, err := json.Marshal(output)
+		must(t, err)
+		at := ComparisonAt{"steps", "A>B:sample", x.field}
+		if x.field == "total" {
+			at = ComparisonAt{"total", "", "delta"}
+		}
+		v, err := Comparison{"ariadne.comparison/v1", q, raw}.value(at)
+		if (v.rat != nil) != x.ok || (err == nil) != x.ok {
+			t.Error(name, v, err)
+		}
+	}
 }

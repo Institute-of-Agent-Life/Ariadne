@@ -72,7 +72,8 @@ type weighed struct {
 	works   []string // the independent works that it comes from
 	early   []refs.Ref
 	carries []refs.Ref // everything that stands behind it
-	told    int        // how often the library said something about its sources
+	told    int        // how often the library said something about its sources, and those behind it
+	under   []refs.Ref // the sentences that it leads to, with itself
 }
 
 // backs says whether the evidence speaks for the words, or for a part of them.
@@ -240,8 +241,10 @@ type Judged struct {
 type Assessed struct {
 	Claim      refs.Ref `json:"claim"`
 	Anchor     Anchor   `json:"anchor"`
-	Places     []Place  `json:"places"` // in the newest version, empty when the sentence is gone
-	Assertions []Judged `json:"assertions"`
+	Places     []Place  `json:"places"`     // in the newest version, empty when the sentence is gone
+	Assertions []Judged `json:"assertions"` // one without a name if the claim itself may not be shown
+
+	document refs.Ref
 }
 
 // Tombstone keeps a sentence that was deleted although it held the only finding
@@ -300,14 +303,27 @@ func (d *desk) assess() (*Assessment, error) {
 	next := 0
 	for _, c := range d.claims {
 		first, gone := len(out.Narrow), len(out.Tombstones)
-		x := Assessed{Claim: c.Ref, Anchor: c.Is.Anchor, Places: []Place{}, Assertions: []Judged{}}
-		if state, err := d.closed(c.Is.Anchor.Document); err != nil {
+		x := Assessed{Claim: c.Ref, Anchor: c.Is.Anchor, Places: []Place{}, Assertions: []Judged{}, document: c.Is.Anchor.Document}
+		own, err := d.itself(c.Ref)
+		if err != nil {
 			return nil, err
-		} else if state != open {
+		}
+		state, err := d.closed(c.Is.Anchor.Document)
+		if err != nil {
+			return nil, err
+		}
+		if state = worse(own, state); state != open {
 			x.Claim.SHA256, x.Anchor = "", Anchor{}
 			for _, a := range c.Is.Assertions {
 				next += len(a.Evidence)
 				x.Assertions = append(x.Assertions, Judged{ID: a.ID, Restricted: hidden(state)})
+			}
+			if own != open {
+				places, err := d.now(c.Is.Anchor)
+				if err != nil {
+					return nil, err
+				}
+				x.Assertions = []Judged{{Restricted: hidden(state), places: places}}
 			}
 			out.Claims = append(out.Claims, x)
 			continue
@@ -371,6 +387,16 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, all *Assess
 			continue
 		}
 		before = append(before, e)
+		// That a finding was deleted waits for the researcher, whatever becomes of the
+		// finding itself.
+		deleted := false
+		if e.vote() == "C" {
+			if deleted, err = d.deleted(e.Ref); err != nil {
+				return j, err
+			} else if deleted {
+				gone = append(gone, e)
+			}
+		}
 		if len(e.fallen) > 0 {
 			j.Fallen = append(j.Fallen, Fallen{e.Ref, e.fallen})
 			continue
@@ -379,14 +405,7 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, all *Assess
 		if e.backs() {
 			j.backed = append(j.backed, e.Ref)
 		}
-		if e.vote() != "C" {
-			continue
-		}
-		if deleted, err := d.deleted(e.Ref); err != nil {
-			return j, err
-		} else if deleted {
-			gone = append(gone, e)
-		} else {
+		if e.vote() == "C" && !deleted {
 			counter++
 		}
 	}
@@ -571,15 +590,7 @@ func (d *desk) narrow(all *Assessment, c kept[Claim], a Assertion, j Judged, rea
 // seenAs is the digest of all that a decision on an assertion was made on. It
 // also holds what only grows, so that a state which comes back is another one.
 func (d *desk) seenAs(c kept[Claim], a Assertion, j Judged, evidence []weighed, bound []ResultLoc) (string, error) {
-	type stand struct{ Sentence, State string }
-	stands := func(list []Place) []stand {
-		out := []stand{}
-		for _, p := range list {
-			out = append(out, stand{p.Sentence, p.State})
-		}
-		return out
-	}
-	turns, err := d.marked(c.Is.at(a), a)
+	turns, err := d.marked(c.Is.at(a), a.Evidence)
 	if err != nil {
 		return "", err
 	}
@@ -590,42 +601,66 @@ func (d *desk) seenAs(c kept[Claim], a Assertion, j Judged, evidence []weighed, 
 	told, cited := []int{}, []any{was}
 	for _, e := range evidence {
 		told = append(told, e.told)
-		if e.Ref.Kind != "sentence" || e.Ref.Study != d.study {
-			continue
-		}
-		at, ok, err := d.whole(e.Ref)
-		if err != nil {
-			return "", err
-		}
-		if ok {
-			places, turns, err := d.presence(at)
+		for _, ref := range e.under {
+			past, err := d.became(ref)
 			if err != nil {
 				return "", err
 			}
-			cited = append(cited, stands(places), turns)
-			for _, x := range d.claims {
-				for _, y := range x.Is.Assertions {
-					if here, err := d.meet(x.Is.at(y), at); err != nil {
-						return "", err
-					} else if here == "" {
-						continue
-					}
-					was, err := d.wrote(x, y.ID)
-					if err != nil {
-						return "", err
-					}
-					cited = append(cited, was)
-				}
-			}
+			cited = append(cited, past)
 		}
 	}
 	return refs.Digest([]any{a, c.Is.Anchor, c.Is.Result, stands(j.places), j.State, j.Flags, j.Frozen, j.Beyond, j.Groups, j.Remaining, j.Fallen, bound, turns, told, cited})
 }
 
-// wrote tells how an assertion, its place and the result of its claim changed from
-// version to version. What was decided on it since is no such change.
-func (d *desk) wrote(c kept[Claim], assertion string) ([]string, error) {
-	out, last, ref := []string{}, "", c.Ref
+type stand struct{ Sentence, State string }
+
+func stands(list []Place) []stand {
+	out := []stand{}
+	for _, p := range list {
+		out = append(out, stand{p.Sentence, p.State})
+	}
+	return out
+}
+
+// became tells where a sentence that is cited stands, and in which versions
+// anything changed that it is judged by.
+func (d *desk) became(sentence refs.Ref) ([]any, error) {
+	d, err := d.of(sentence)
+	if err != nil {
+		return nil, err
+	}
+	at, ok, err := d.whole(sentence)
+	if err != nil || !ok {
+		return nil, err
+	}
+	places, turns, err := d.presence(at)
+	if err != nil {
+		return nil, err
+	}
+	out, all := []any{sentence, stands(places), turns}, []Support{}
+	for _, c := range d.claims {
+		for _, a := range c.Is.Assertions {
+			if here, err := d.meet(c.Is.at(a), at); err != nil {
+				return nil, err
+			} else if here == "" {
+				continue
+			}
+			was, err := d.wrote(c, a.ID)
+			if err != nil {
+				return nil, err
+			}
+			out, all = append(out, was), append(all, a.Evidence...)
+		}
+	}
+	marks, err := d.marked(at, all)
+	return append(out, marks), err
+}
+
+// wrote lists the versions in which an assertion, its place or the result of its
+// claim changed, and tells nothing of what stood there. What was decided on it since
+// is no such change.
+func (d *desk) wrote(c kept[Claim], assertion string) ([]int, error) {
+	out, last, ref := []int{}, "", c.Ref
 	for ref.Version = 1; ref.Version <= c.Ref.Version; ref.Version++ {
 		b, err := d.disk().read(ref)
 		if err != nil {
@@ -640,18 +675,23 @@ func (d *desk) wrote(c kept[Claim], assertion string) ([]string, error) {
 			return nil, err
 		}
 		if now != last {
-			out, last = append(out, now), now
+			out, last = append(out, ref.Version), now
 		}
 	}
 	return out, nil
 }
 
-// marked tells how the marks on an assertion changed from version to version: the
-// numbers bound in its words, and the reasons for deleting its evidence.
-func (d *desk) marked(at Anchor, a Assertion) ([]string, error) {
-	out := []string{}
+// marked lists the versions in which the marks on some words changed: the numbers
+// bound in them, and the reasons for deleting their evidence.
+func (d *desk) marked(at Anchor, evidence []Support) ([]refs.Ref, error) {
+	out := []refs.Ref{}
 	for _, id := range sortedKeys(d.notes) {
 		ref := d.notes[id].Ref
+		if state, err := d.shown(Derived, ref); err != nil {
+			return nil, err
+		} else if state != open {
+			continue
+		}
 		last, err := refs.Digest([]any{[]Binding{}, []Deletion{}})
 		for ref.Version = 1; err == nil && ref.Version <= d.notes[id].Ref.Version; ref.Version++ {
 			b, e := d.disk().read(ref)
@@ -673,13 +713,13 @@ func (d *desk) marked(at Anchor, a Assertion) ([]string, error) {
 				}
 			}
 			for _, x := range x.Deletions {
-				if slices.ContainsFunc(a.Evidence, func(e Support) bool { return e.Ref == x.Sentence }) {
+				if slices.ContainsFunc(evidence, func(e Support) bool { return e.Ref == x.Sentence }) {
 					deletions = append(deletions, x)
 				}
 			}
 			now, e := refs.Digest([]any{numbers, deletions})
 			if err = e; now != last {
-				out, last = append(out, now), now
+				out, last = append(out, refs.Ref{ID: ref.ID, Version: ref.Version}), now
 			}
 		}
 		if err != nil {
@@ -741,8 +781,11 @@ func (d *desk) deleted(ref refs.Ref) (bool, error) {
 		return false, err
 	}
 	for _, n := range d.notes {
-		if slices.ContainsFunc(n.Is.Deletions, func(x Deletion) bool { return x.Sentence == ref }) {
-			return false, nil
+		if !slices.ContainsFunc(n.Is.Deletions, func(x Deletion) bool { return x.Sentence == ref }) {
+			continue
+		}
+		if state, err := d.shown(Derived, n.Ref); err != nil || state == open {
+			return false, err
 		}
 	}
 	return true, nil
@@ -812,6 +855,15 @@ func (d *desk) boundIn(a Anchor, places []Place) ([]ResultLoc, string, error) {
 	return out, state, nil
 }
 
+// of gives the desk of the paper that a sentence stands in.
+func (d *desk) of(sentence refs.Ref) (*desk, error) {
+	paper, _, _ := strings.Cut(sentence.ID, "/")
+	if sentence.Study == d.study && paper == d.id {
+		return d, nil
+	}
+	return d.Store.paper(sentence.Study, paper)
+}
+
 // footing is what a sentence of a paper rests on: the evidence of each of its
 // assertions, and the results that are named for its words.
 type footing struct {
@@ -820,11 +872,8 @@ type footing struct {
 }
 
 func (d *desk) footing(sentence refs.Ref) (f footing, err error) {
-	paper, _, _ := strings.Cut(sentence.ID, "/")
-	if sentence.Study != d.study || paper != d.id {
-		if d, err = d.Store.paper(sentence.Study, paper); err != nil {
-			return f, err
-		}
+	if d, err = d.of(sentence); err != nil {
+		return f, err
 	}
 	at, ok, err := d.whole(sentence)
 	if err != nil || !ok {
@@ -878,9 +927,9 @@ func (d *desk) beneath(all []Support) ([]Support, map[refs.Ref]footing, error) {
 	return flat, of, nil
 }
 
-// weigh finds out about all evidence at once. A sentence is none any more when one
-// of its assertions lost everything that it rested on, over however many other
-// sentences. Those that only lean on each other rest on nothing.
+// weigh finds out about all evidence at once. A sentence is none when one of its
+// assertions lost everything that it rested on, over however many other sentences,
+// or when nothing but such sentences was ever behind it.
 func (d *desk) weigh(all []Support) ([]weighed, error) {
 	flat, of, err := d.beneath(all)
 	if err != nil {
@@ -939,13 +988,30 @@ func (d *desk) weigh(all []Support) ([]weighed, error) {
 	}
 	grow(had, func(e weighed) bool { return e.Ref.Kind != "sentence" || stood(e.Ref) })
 	grow(has, func(e weighed) bool { return len(e.fallen) == 0 && (e.Ref.Kind != "sentence" || stands(e.Ref)) })
-	out = out[:len(all)]
-	for i, e := range out {
-		if e.Ref.Kind == "sentence" && e.hidden == open && len(e.fallen) == 0 && stood(e.Ref) && !stands(e.Ref) {
+	for i := range all {
+		e := &out[i]
+		if e.Ref.Kind != "sentence" {
+			continue
+		}
+		e.under = []refs.Ref{e.Ref}
+		for k := 0; k < len(e.under); k++ {
+			from := at[e.under[k]]
+			for _, p := range of[e.under[k]].parts {
+				for _, x := range out[from : from+len(p)] {
+					if e.told += x.told; x.Ref.Kind == "sentence" && !slices.Contains(e.under, x.Ref) {
+						e.under = append(e.under, x.Ref)
+					}
+				}
+				from += len(p)
+			}
+		}
+	}
+	for i, e := range out[:len(all)] {
+		if e.Ref.Kind == "sentence" && e.hidden == open && len(e.fallen) == 0 && !stands(e.Ref) {
 			out[i].fallen = []string{"basis_lost"}
 		}
 	}
-	return out, nil
+	return out[:len(all)], nil
 }
 
 // each looks at every piece of evidence by itself, so that the library of a study

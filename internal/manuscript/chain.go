@@ -12,7 +12,7 @@ import (
 // Link is one step from a sentence to what it rests on. Every step names a fixed
 // version.
 type Link struct {
-	Kind      string     `json:"kind"` // sentence, run, comparison, measurement, claim, passage, source, sample, model, or evidence of a blinded plan
+	Kind      string     `json:"kind"` // sentence, run, comparison, measurement, claim, passage, source, sample, model, or evidence that nothing else may be said about
 	Ref       refs.Ref   `json:"ref"`
 	Assertion string     `json:"assertion,omitempty"`
 	Result    *ResultLoc `json:"result,omitempty"`
@@ -127,6 +127,16 @@ func (d *desk) basis(sentence refs.Ref) ([]Link, error) {
 	}
 	all, of, out := []Support{}, []string{}, []Link{}
 	for _, c := range d.claims {
+		if state, err := d.itself(c.Ref); err != nil {
+			return nil, err
+		} else if state != open {
+			if here, err := d.meet(c.Is.Anchor, at); err != nil {
+				return nil, err
+			} else if here == Confirmed {
+				out = append(out, Link{Kind: "evidence", Hidden: hidden(state)})
+			}
+			continue
+		}
 		for _, a := range c.Is.Assertions {
 			here, err := d.meet(c.Is.at(a), at)
 			if err != nil {
@@ -183,8 +193,8 @@ type Reversal struct {
 	NewText  string     `json:"new_text"`
 	Was      []Word     `json:"was"` // the words that only the old one has
 	Is       []Word     `json:"is"`
-	Evidence []refs.Ref `json:"evidence"` // that supports the new one
-	Gap      bool       `json:"gap"`      // nothing supports it
+	Evidence []refs.Ref `json:"evidence"` // that supports the new one, or a part of it
+	Gap      bool       `json:"gap"`      // nothing supports a part of what it says differently
 }
 
 // Reversals lists what the newest version of a document says differently from the
@@ -207,43 +217,117 @@ func (s *Store) Reversals(study refs.Study, paper, document string) ([]Reversal,
 	if err != nil {
 		return nil, err
 	}
+	was, is := map[string]reading{}, map[string]reading{}
+	read := func(memory map[string]reading, x *text, id string) reading {
+		r, ok := memory[id]
+		if !ok {
+			r = readingOf(x.said(id))
+			memory[id] = r
+		}
+		return r
+	}
 	for _, p := range t.Alignment.Pairs {
 		if !p.MeaningChanged {
 			continue
 		}
-		r := Reversal{Old: old.ofSentence(p.Old), New: t.ofSentence(p.New), OldText: cut(old.said(p.Old), p.Source), NewText: cut(t.said(p.New), p.Target), Evidence: []refs.Ref{}}
-		r.Was, r.Is = apart(r.OldText, r.NewText)
+		a, b := read(was, old, p.Old), read(is, t, p.New)
+		before, after := a.runes[p.Source[0]:p.Source[1]], b.runes[p.Target[0]:p.Target[1]]
+		r := Reversal{Old: old.ofSentence(p.Old), New: t.ofSentence(p.New), OldText: string(before), NewText: string(after), Evidence: []refs.Ref{}}
+		r.Was, r.Is = contrast(a.in(p.Source), b.in(p.Target))
+		needs := changedAt(before, after, r.Was, r.Is)
+		held := make([]bool, len(needs))
 		for _, c := range all.Claims {
 			for _, a := range c.Assertions {
-				covers := func(x Place) bool { return x.Sentence == p.New && x.State == Confirmed && r.covered(p, x.Span) }
-				if c.Anchor.Document.ID == t.ref.ID && a.Restricted == "" && a.State == Supported && slices.ContainsFunc(a.places, covers) {
+				if c.document.ID != t.ref.ID || a.Restricted != "" || a.State != Supported {
+					continue
+				}
+				holds := false
+				for _, x := range a.places {
+					for i, w := range needs {
+						if x.Sentence == p.New && x.State == Confirmed && inside(Span{p.Target[0] + w[0], p.Target[0] + w[1]}, x.Span) {
+							held[i], holds = true, true
+						}
+					}
+				}
+				if holds {
 					r.Evidence = append(r.Evidence, a.backed...)
 				}
 			}
 		}
-		r.Gap = len(r.Evidence) == 0
+		r.Gap = slices.Contains(held, false)
 		out = append(out, r)
 	}
 	return out, nil
 }
 
-// covered says whether some words of the new sentence hold everything that it says
-// differently. If it only lost a word they have to hold all that is left.
-func (r Reversal) covered(p Pair, at Span) bool {
-	for _, w := range r.Is {
-		if !inside(Span{p.Target[0] + w.Span[0], p.Target[0] + w.Span[1]}, at) {
-			return false
+// changedAt lists the ranges of the new text that say what the old one did not:
+// every new word, and for one that is only gone the clause that it is gone from. If
+// nobody can tell which that is, these are all clauses that are left.
+func changedAt(old, now []rune, was, is []Word) []Span {
+	type part struct {
+		Span
+		said string
+		at   map[int]bool // how much of what is said stands before each of the words
+	}
+	clauses := func(text []rune, words []Word) (out []part) {
+		x, said, end := part{at: map[int]bool{}}, []rune{}, 0
+		add := func() {
+			if x.said = norm(string(said)); x.Span[1] > 0 {
+				out = append(out, x)
+			}
+			x, said = part{at: map[int]bool{}}, nil
+		}
+		for i, r := range text {
+			for len(words) > 0 && words[0].Span[0] <= i {
+				x.at[len(said)], end, words = true, max(end, words[0].Span[1]), words[1:]
+			}
+			if i >= end && strings.ContainsRune(marksOfClauses+sentenceEnds, r) {
+				add()
+				continue
+			}
+			if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+				continue
+			}
+			if x.Span[1] == 0 {
+				x.Span[0] = i
+			}
+			if x.Span[1] = i + 1; i >= end {
+				said = append(said, r)
+			}
+		}
+		add()
+		return out
+	}
+	out := []Span{}
+	for _, w := range is {
+		out = append(out, w.Span)
+	}
+	before, after := clauses(old, was), clauses(now, is)
+	times := [2]map[string]int{{}, {}}
+	for i, list := range [][]part{before, after} {
+		for _, x := range list {
+			times[i][x.said]++
 		}
 	}
-	if len(r.Is) > 0 {
-		return true
-	}
-	for i, c := range []rune(r.NewText) {
-		if i += p.Target[0]; (i < at[0] || i >= at[1]) && (unicode.IsLetter(c) || unicode.IsNumber(c)) {
-			return false
+	for _, x := range before {
+		if len(x.at) == 0 {
+			continue
+		}
+		i := slices.IndexFunc(after, func(y part) bool { return y.said == x.said })
+		if i < 0 || times[0][x.said] > 1 || times[1][x.said] > 1 {
+			for _, y := range after {
+				out = append(out, y.Span)
+			}
+			break
+		}
+		for at := range x.at {
+			if !after[i].at[at] {
+				out = append(out, after[i].Span)
+				break
+			}
 		}
 	}
-	return true
+	return out
 }
 
 // Changed lists the fields that differ between a result and its next version.

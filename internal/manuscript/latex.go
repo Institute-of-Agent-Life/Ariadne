@@ -1,6 +1,7 @@
 package manuscript
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,11 +90,14 @@ func given(text string, at int) int {
 		}
 		switch text[i] {
 		case '[':
-			n := strings.IndexAny(text[i:min(len(text), i+500)], "]\n")
-			if n < 0 || text[i+n] != ']' {
-				return at
+			n := option(text, i)
+			if n < 0 { // nobody can tell what else belongs to it
+				if at = len(text); breaking.MatchString(text[i:]) {
+					at = i + breaking.FindStringIndex(text[i:])[0]
+				}
+				return i + len(strings.TrimRight(text[i:at], " \t\r\n"))
 			}
-			at = i + n + 1
+			at = n + 1
 		case '{':
 			depth := 0
 			for at = i; at < len(text); at++ {
@@ -112,6 +116,33 @@ func given(text string, at int) int {
 			return at
 		}
 	}
+}
+
+// breaking ends a paragraph, whatever is still open in it.
+var breaking = regexp.MustCompile(`\n[ \t\r]*\n|\\(?:begin|end|item|par|part|chapter|(?:sub)*section|(?:sub)?paragraph)\b`)
+
+// option finds the end of the [option] that begins at a place, if it ends soon and
+// in the same paragraph.
+func option(s string, at int) int {
+	deep, blank := 0, false
+	for i := at + 1; i < min(len(s), at+500); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case c == '{':
+			deep++
+		case c == '}' && deep == 0:
+			return -1
+		case c == '}':
+			deep--
+		case c == ']' && deep == 0:
+			return i
+		case c == '\n' && blank:
+			return -1
+		}
+		blank = i < len(s) && (s[i] == '\n' || blank && strings.IndexByte(" \t\r", s[i]) >= 0)
+	}
+	return -1
 }
 
 // deepest is how far one part of a text is read inside another.
@@ -171,9 +202,7 @@ func groups(s string) []int32 {
 				out[open[n]], open = int32(i), open[:n]
 			}
 		case '[':
-			if n := strings.IndexAny(s[i+1:min(len(s), i+500)], "]\n"); n >= 0 && s[i+1+n] == ']' {
-				out[i] = int32(i + 1 + n)
-			}
+			out[i] = int32(max(0, option(s, i)))
 		}
 	}
 	return out

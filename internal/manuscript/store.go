@@ -40,7 +40,7 @@ type Store struct {
 // memory keeps what is looked up again and again for one answer: the runs, whose
 // files are all read each time, and the papers whose sentences are cited. Lost
 // names what is to be taken as if it could not be used any more, and words is what
-// was answered about the words of a document.
+// was answered about the words of a document, or about an object by itself.
 type memory struct {
 	runs   map[refs.Ref]func() (*Result, error)
 	papers map[string]*desk
@@ -341,7 +341,8 @@ func (s *Store) cites(o refs.Object) ([]refs.Ref, error) {
 		return out, err
 	case "paper_claim":
 		x, err := refs.Read[Claim](o)
-		return x.refs(), err
+		same, e := s.repeated(o)
+		return append(x.refs(), same...), errors.Join(err, e)
 	case "annotation":
 		x, err := refs.Read[Notes](o)
 		for _, b := range x.Numbers {
@@ -364,7 +365,8 @@ func (s *Store) cites(o refs.Object) ([]refs.Ref, error) {
 			return nil, err
 		}
 		document, err := s.documentOf(x.Sentence)
-		return append(x.refs(), document), err
+		same, e := s.repeated(o)
+		return append(append(x.refs(), document), same...), errors.Join(err, e)
 	case "comparison":
 		x, err := refs.Read[Comparison](o)
 		return x.Request.runs(), err
@@ -375,9 +377,89 @@ func (s *Store) cites(o refs.Object) ([]refs.Ref, error) {
 				out = append(out, *r)
 			}
 		}
-		return out, err
+		same, e := s.repeated(o)
+		return append(out, same...), errors.Join(err, e)
 	}
 	return out, nil
+}
+
+// repeated lists the versions right before one that say the same, but for what was
+// decided on it since. Who may not see those may not see this one.
+func (s *Store) repeated(o refs.Object) ([]refs.Ref, error) {
+	says := func(o refs.Object) (string, error) {
+		var out any
+		var err error
+		switch o.Ref.Kind {
+		case "paper_claim":
+			var x Claim
+			x, err = refs.Read[Claim](o)
+			out = []any{x.Anchor, x.Assertions, x.Result}
+		case "mention":
+			var x Mention
+			x, err = refs.Read[Mention](o)
+			out = []any{x.Sentence, x.Span, x.TextSHA256, x.Candidates, x.Words}
+		case "figure_card":
+			var x Card
+			x, err = refs.Read[Card](o)
+			out = []any{x.Title, x.File, x.Media, x.Visible, x.Claimed, x.Numbers}
+		}
+		sha, e := refs.Digest(out)
+		return sha, errors.Join(err, e)
+	}
+	now, err := says(o)
+	out := []refs.Ref{}
+	for err == nil && o.Ref.Version > 1 {
+		o.Ref.Version--
+		if o.Content, err = s.disk().read(o.Ref); err != nil {
+			break
+		}
+		var was string
+		if was, err = says(o); err != nil || was != now {
+			break
+		}
+		o.Ref.SHA256 = fs.Hash(o.Content)
+		out = append(out, o.Ref)
+	}
+	return out, err
+}
+
+// itself says why nothing may be told that a stored object says, whatever may be
+// shown of its sources.
+func (s *Store) itself(ref refs.Ref) (string, error) {
+	s = s.remembering()
+	if state, ok := s.memory.words[ref]; ok {
+		return state, nil
+	}
+	o, err := s.disk().Resolve(ref)
+	if err != nil {
+		return open, err
+	}
+	list, err := s.repeated(o)
+	if err != nil {
+		return open, err
+	}
+	out := open
+	for _, r := range append(list, ref) {
+		state, err := s.shown(Derived, r)
+		if err != nil {
+			return open, err
+		}
+		out = worse(out, state)
+	}
+	s.memory.words[ref] = out
+	return out, nil
+}
+
+// based refuses to make the next version from one that may not be shown.
+func (s *Store) based(on refs.Ref) error {
+	if on.ID == "" {
+		return nil
+	}
+	state, err := s.itself(on)
+	if err == nil && state != open {
+		err = refuse(state)
+	}
+	return err
 }
 
 var errMoved = errors.New("the paper changed meanwhile")
@@ -618,9 +700,12 @@ func (s *Store) hides(list ...refs.Ref) (string, error) {
 // behind lists what an object was made from.
 func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
 	switch ref.Kind {
-	case "comparison":
-		x, err := load[Comparison](s.disk(), "comparison", ref)
-		return x.Request.runs(), err
+	case "comparison", "paper_claim", "mention", "figure_card":
+		o, err := s.disk().Resolve(ref)
+		if err != nil {
+			return nil, err
+		}
+		return s.cites(o)
 	case "claim":
 		x, err := load[library.Claim](s.disk(), "claim", ref)
 		out := []refs.Ref{}
@@ -631,9 +716,6 @@ func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
 	case "passage":
 		x, err := load[library.Passage](s.disk(), "passage", ref)
 		return []refs.Ref{x.Source}, err
-	case "paper_claim":
-		x, err := load[Claim](s.disk(), "paper_claim", ref)
-		return x.refs(), err
 	case "document":
 		paper, _, _ := strings.Cut(ref.ID, "/")
 		d, err := s.remembering().paper(ref.Study, paper)

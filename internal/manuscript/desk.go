@@ -93,17 +93,27 @@ func (s *Store) desk(study refs.Study, paper string) (*desk, error) {
 
 // closed says why the words of a document may not be shown now, or is empty. It
 // asks about the newest version and all before it, because what is said about one
-// depends on the others.
+// depends on the others, and about the marks, which every answer about it uses.
 func (d *desk) closed(document refs.Ref) (string, error) {
 	head := d.head(document)
 	if state, ok := d.shut[head]; ok || head.ID == "" {
 		return state, nil
 	}
 	state, err := d.hides(head)
+	if marks := d.marks(head); err == nil && marks.ID != "" {
+		var more string
+		more, err = d.shown(Derived, marks)
+		state = worse(state, more)
+	}
 	if err == nil {
 		d.shut[head] = state
 	}
 	return state, err
+}
+
+// marks names the marks that belong to a document.
+func (d *desk) marks(document refs.Ref) refs.Ref {
+	return d.notes[strings.TrimPrefix(document.ID, d.id+"/")].Ref
 }
 
 // writable refuses to compare a request with words that may not be shown.
@@ -434,8 +444,8 @@ func (c Claim) at(a Assertion) Anchor {
 	return Anchor{Document: c.Anchor.Document, Sentence: c.Anchor.Sentence, Span: a.Span, Text: a.Text}
 }
 
-// under lists the evidence and the results of a sentence of this paper, by the
-// newest marks.
+// under lists the evidence and the results of a sentence of this paper, with the
+// claims and the marks that name them.
 func (d *desk) under(sentence refs.Ref) ([]refs.Ref, error) {
 	at, ok, err := d.whole(sentence)
 	if err != nil || !ok {
@@ -448,12 +458,15 @@ func (d *desk) under(sentence refs.Ref) ([]refs.Ref, error) {
 			out = append(out, list...)
 		}
 	}
+	if marks := d.marks(at.Document); marks.ID != "" {
+		out = append(out, marks)
+	}
 	for _, c := range d.claims {
 		if c.Is.Result != nil {
-			add(c.Is.Anchor, []refs.Ref{c.Is.Result.Ref})
+			add(c.Is.Anchor, []refs.Ref{c.Ref, c.Is.Result.Ref})
 		}
 		for _, a := range c.Is.Assertions {
-			add(c.Is.at(a), a.refs())
+			add(c.Is.at(a), append(a.refs(), c.Ref))
 		}
 	}
 	for _, id := range sortedKeys(d.notes) {

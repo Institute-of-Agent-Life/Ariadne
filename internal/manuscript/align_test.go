@@ -420,6 +420,32 @@ func TestShiftsHaveALimit(t *testing.T) {
 	}
 }
 
+// Many short sentences that point somewhere, and one that is made of them.
+func TestPointersOfOneLongSentence(t *testing.T) {
+	quick(t)
+	short, long := strings.Builder{}, strings.Builder{}
+	short.WriteString("# 甲\n\n正文。\n\n# 乙\n\n")
+	long.WriteString("# 甲\n\n正文。\n\n# 乙\n\n")
+	for i := range 10000 {
+		fmt.Fprintf(&short, "%08d前文\n\n", 10000000+i)
+		fmt.Fprintf(&long, "%08d前文", 10000000+i)
+	}
+	long.WriteString("\n")
+	for _, x := range [][2]string{{short.String(), long.String()}, {long.String(), short.String()}} {
+		began, before := spent(t), allocated()
+		_, _, a := next(t, Markdown, x[0], x[1])
+		took, used := spent(t)-began, allocated()-before
+		t.Log(len(a.Pairs), took, used>>20)
+		equal(t, []any{len(a.Pairs), a.Partial, len(a.Shifted)}, []any{10001, false, 0})
+		if took > 10*time.Second || used > 1<<30 {
+			t.Error(took, used)
+		}
+	}
+	many := "# 甲\n\n正文。\n\n# 乙\n\n" + strings.Repeat("前文", mostPointed+1)
+	_, _, a := next(t, Markdown, many+"。\n", many+"。\n")
+	equal(t, []any{len(a.Pairs), a.Partial, len(a.Shifted)}, []any{2, true, 0})
+}
+
 // A pair that the researcher names is made, or refused in words.
 func TestTiesAreKeptOrRefused(t *testing.T) {
 	twin, words := "同一句话写在此处。", "The same words here."
@@ -537,6 +563,83 @@ func TestLongTextsAreCompared(t *testing.T) {
 	}
 }
 
+// Every place that says something else needs evidence of its own.
+func TestReversedAtEachPlace(t *testing.T) {
+	for _, x := range []struct {
+		old, now string
+		holds    [][]string // which assertions together leave no gap
+		not      [][]string
+	}{
+		{"甲組效果不顯著，乙組意願下降。", "甲組效果顯著，乙組意願上升。", [][]string{{"甲組效果顯著", "乙組意願上升"}, {"甲組效果顯著，乙組意願上升"}}, [][]string{{"甲組效果顯著"}, {"乙組意願上升"}, {"顯著", "乙組意願上升"}}},
+		{"甲組不顯著且乙組下降。", "甲組顯著且乙組上升。", [][]string{{"甲組顯著且乙組上升"}}, [][]string{{"乙組上升"}, {"上升"}}},
+		{"甲組的意願不下降，乙組持平。", "甲組的意願上升，乙組持平。", [][]string{{"上升"}, {"甲組的意願上升"}}, [][]string{{"乙組持平"}}},
+		{"甲組效果不顯著，乙組意願持平。", "乙組意願持平，甲組效果顯著。", [][]string{{"甲組效果顯著"}}, [][]string{{"乙組意願持平"}}},
+		{"甲組在早先的樣本裡效果不顯著，乙組意願持平。", "甲組效果顯著，乙組意願持平。", [][]string{{"甲組效果顯著", "乙組意願持平"}}, [][]string{{"甲組效果顯著"}, {"乙組意願持平"}}},
+	} {
+		l := newLab(t)
+		y := l.write(x.old + "\n")
+		l.write(x.now+"\n", Tie{y.Structure.idOf(t, x.old), x.now})
+		for i, sets := range [][][]string{x.holds, x.not} {
+			for _, set := range sets {
+				list := []Assertion{}
+				for k, words := range set {
+					list = append(list, says(fmt.Sprint(k), x.now, words, measured(at("new", "speed", "estimate"), Supports)))
+				}
+				l.claim("c", x.now, list...)
+				r, err := l.Reversals(home, l.paper, "body")
+				must(t, err)
+				equal(t, []any{x.now, set, len(r), r[0].Gap}, []any{x.now, set, 1, i == 1})
+			}
+		}
+	}
+}
+
+// What belongs to a number stays with it where a sentence is divided.
+func TestNumberAtACut(t *testing.T) {
+	first, second, bare := "第一組的迴歸係數為", "0.215且達到顯著水準。", "第一組的迴歸係數為0.215且達到顯著水準。"
+	whole := "第一組的迴歸係數為-0.215且達到顯著水準。"
+	for _, x := range []struct {
+		old, now string
+		number   int // the pair that has it
+		source   Span
+		target   Span
+	}{
+		{whole, first + "\n\n" + second, 1, Span{9, 23}, Span{0, 13}}, {first + "\n\n" + second, whole, 1, Span{0, 13}, Span{9, 23}},
+		{"第一組的樣本比重為 20%，其餘都在第二組。", "第一組的樣本比重為 20\n\n其餘都在第二組。", 0, Span{0, 13}, Span{0, 12}},
+		{"第一組都在北方的學校，樣本比重一共是20%。", "第一組都在北方的學校\n\n樣本比重一共是20", 1, Span{11, 21}, Span{0, 9}},
+		{"第一組的樣本量超過4人且都來自北方。", "第一組的樣本量超過\n\n4人且都來自北方。", 1, Span{9, 18}, Span{0, 9}},
+	} {
+		_, _, a := next(t, Markdown, x.old+"\n", x.now+"\n")
+		equal(t, len(a.Pairs), 2)
+		p := a.Pairs[x.number]
+		equal(t, []any{x.now, p.MeaningChanged, p.Source, p.Target}, []any{x.now, true, x.source, x.target})
+	}
+	half := readingOf("樣本量超過4人").in(Span{5, 7})
+	equal(t, []any{len(half), half[0].Kind, half[0].Text, half[0].Span}, []any{1, "number:>4", "4", Span{0, 1}})
+	_, _, a := next(t, Markdown, bare+"\n", first+"\n\n"+second+"\n")
+	equal(t, []bool{a.Pairs[0].MeaningChanged, a.Pairs[1].MeaningChanged}, []bool{false, false})
+	for old, now := range map[string]string{whole: first + "\n\n" + second, first + "\n\n" + second: whole} {
+		l := newLab(t)
+		x := l.write(old + "\n")
+		sentence, number := whole, "-0.215"
+		if old != whole {
+			sentence, number = second, "0.215"
+		}
+		bound := l.words(sentence, number)
+		l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: bound, Value: Formula{Loc: new(at("new", "speed", "estimate"))}}}})
+		l.receive("l", 0, x.ref, now+"\n")
+		in, err := l.Received(home, l.paper, "body")
+		must(t, err)
+		equal(t, len(in.Received[0].NoRun), 1)
+		l.write(now + "\n")
+		r, err := l.Reversals(home, l.paper, "body")
+		must(t, err)
+		equal(t, []any{len(r), len(r[0].Is), r[0].Gap}, []any{1, 1, true})
+		places := l.follow2(bound)
+		equal(t, []any{len(places), places[0].State}, []any{1, Pending})
+	}
+}
+
 func TestReversedAtItsPlace(t *testing.T) {
 	first, second := "甲組的意願下降，乙組的意願上升。", "甲組的意願上升，乙組的意願上升。"
 	l := newLab(t)
@@ -645,6 +748,22 @@ func TestCaptionsGoWithTheirPictures(t *testing.T) {
 		pending[c.Binding] = c.Pending
 	}
 	equal(t, pending, map[string]bool{"a.png": false, "b.png": true})
+	// The names of two files can look alike.
+	k := newLab(t)
+	wide := strings.Replace(first, "a.png", "Ａ.png", 1)
+	x = k.write("正文一句話。\n\n" + first + "\n\n" + wide + "\n")
+	was = ids(x)
+	k.mark(Marks{Numbers: []Binding{bind("a.png", "old")}})
+	equal(t, ids(k.write("正文一句話。\n\n"+wide+"\n\n"+first+"\n")), was)
+	equal(t, k.report().Numbers[1].Pending, false)
+	k.write("正文一句話。\n\n" + wide + "\n")
+	for _, c := range k.report().Numbers {
+		equal(t, c.Binding == "" || c.Pending, true)
+	}
+	k.write("正文一句話。\n\n" + strings.Replace(first, "a.png", "A.png", 1) + "\n")
+	for _, c := range k.report().Numbers {
+		equal(t, c.Binding == "" || c.Pending, true)
+	}
 	// The same for two tables with one title.
 	m := newLab(t)
 	table := func(group string) string {
@@ -691,5 +810,55 @@ func TestSizeOfWhatIsStored(t *testing.T) {
 	few, many := table(long, 40)-table("a", 40), table(long, 300)-table("a", 300)
 	if many > few*3/2 {
 		t.Error(few, many)
+	}
+}
+
+// drawn is a DOCX with a caption under a picture, which every program calls
+// Picture 1.
+func drawn(t testing.TB, inner, rels string, media ...[2]string) []byte {
+	t.Helper()
+	const space = ` xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml"`
+	body := `<w:p><w:r><w:t>正文一句話。</w:t></w:r></w:p><w:p><w:r><w:drawing><x:docPr xmlns:x="urn:x" name="Picture 1"/><a:graphic` + space + `>` + inner +
+		`</a:graphic></w:drawing></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>图 1 估计为 0.20</w:t></w:r></w:p>`
+	return zipped(t, append([][2]string{{"[Content_Types].xml", "<Types/>"}, {"word/document.xml", word("document", "<w:body>"+body+"</w:body>")},
+		{"word/_rels/document.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + rels + `</Relationships>`}}, media...)...)
+}
+
+func TestPictureOfADocx(t *testing.T) {
+	const image = `Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"`
+	shows, rel := `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><a:blip r:embed="rId1"/></a:graphicData>`, `<Relationship Id="rId1" `+image+` Target="media/image1.png"/>`
+	file := func(name, data string) [2]string { return [2]string{"word/media/" + name, data} }
+	first := drawn(t, shows, rel, file("image1.png", "one"))
+	for name, x := range map[string]struct {
+		was, now []byte
+		same     bool
+	}{
+		"same file":     {first, drawn(t, shows, rel+" ", file("image1.png", "one")), true},
+		"renamed file":  {first, drawn(t, shows, `<Relationship Id="rId1" `+image+` Target="/word/media/image7.png"/>`, file("image7.png", "one")), true},
+		"another file":  {first, drawn(t, shows, rel, file("image1.png", "two")), false},
+		"no file":       {drawn(t, shows, rel), drawn(t, shows, rel+" "), false},
+		"linked":        {drawn(t, shows, strings.Replace(rel, "/>", ` TargetMode="External"/>`, 1), file("image1.png", "one")), drawn(t, shows, strings.Replace(rel, "/>", ` TargetMode="External" />`, 1), file("image1.png", "one")), false},
+		"named twice":   {drawn(t, shows, rel+rel, file("image1.png", "one")), drawn(t, shows, rel+" "+rel, file("image1.png", "one")), false},
+		"chart as well": {drawn(t, `<a:graphicData uri="urn:chart"/>`+shows, rel, file("image1.png", "one")), drawn(t, `<a:graphicData uri="urn:chart"/>`+shows, rel+" ", file("image1.png", "one")), false},
+		"older drawing": {drawn(t, `<v:imagedata r:id="rId1"/>`, rel, file("image1.png", "one")), drawn(t, `<v:imagedata r:id="rId1"/>`, rel+" ", file("image1.png", "one")), true},
+	} {
+		l := newLab(t)
+		save := func(i int, data []byte) *text {
+			q := l.asksImport(i, "")
+			q.Format, q.Data = Docx, data
+			o, err := l.Import(home, me, q)
+			must(t, err)
+			l.doc = o.Ref
+			return l.open(o.Ref)
+		}
+		y := save(0, x.was)
+		r, caption := at("old", "speed", "estimate"), y.paragraph(y.Figures[0].Caption).Sentences[0].ID
+		l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words("图 1 估计为 0.20", "0.20"), Value: Formula{Loc: &r}}}, Margins: []Margin{{ID: "m", Anchor: Anchor{Document: l.doc, Figure: y.Figures[0].ID}, Result: &r}}})
+		z := save(1, x.now)
+		n := l.report().Numbers
+		equal(t, []any{name, len(n), n[0].Pending, z.paragraph(z.Figures[0].Caption).Sentences[0].ID == caption}, []any{name, 1, !x.same, x.same})
+		for _, b := range l.search(Query{Results: []ResultLoc{r}}).Bound {
+			equal(t, []any{name, b.By, b.State}, []any{name, b.By, map[bool]string{true: Confirmed, false: Pending}[x.same]})
+		}
 	}
 }

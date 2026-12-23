@@ -467,19 +467,27 @@ func (x Comparison) table() (comparedTable, error) {
 
 // founded refuses a change that is stated between cells without a value.
 func (t comparedTable) founded() error {
-	ok := map[string]bool{}
-	for _, c := range t.Cells {
-		ok[c.Cell] = c.Status == "ok"
-	}
 	for _, x := range t.Steps {
-		if x.Delta != "" && !(ok[x.From] && ok[x.To]) {
+		if (x.Delta != "" || x.Interval.Status == estimated) && !t.between(x.From, x.To) {
 			return refs.ErrDamaged
 		}
 	}
-	if t.total() != "" && !(ok["A"] && ok["C"]) {
+	if t.total() != "" && !t.between("A", "C") {
 		return refs.ErrDamaged
 	}
 	return nil
+}
+
+const estimated = "estimated"
+
+// between says whether each of two cells is there one time and has a value.
+func (t comparedTable) between(from, to string) bool {
+	times, has := map[string]int{}, map[string]bool{}
+	for _, c := range t.Cells {
+		times[c.Cell]++
+		has[c.Cell] = c.Status == "ok" && decimal(c.Estimate.String()) != nil
+	}
+	return times[from] == 1 && times[to] == 1 && has[from] && has[to]
 }
 
 // total is stated as a number, or as a step without a name.
@@ -499,10 +507,13 @@ func (x Comparison) value(at ComparisonAt) (Quantity, error) {
 	if err != nil {
 		return Quantity{}, err
 	}
-	interval := func(delta json.Number, status string, ci []json.Number) Quantity {
+	interval := func(from, to string, delta json.Number, status string, ci []json.Number) Quantity {
 		v := map[string]string{"delta": delta.String()}
-		if at.Field != "delta" && status != "estimated" {
+		if at.Field != "delta" && status != estimated {
 			return Quantity{Reason: status}
+		}
+		if (delta != "" || status == estimated) && !t.between(from, to) {
+			err = refs.ErrDamaged // it was stored before anybody asked
 		}
 		if len(ci) == 2 {
 			v["interval.lo"], v["interval.hi"] = ci[0].String(), ci[1].String()
@@ -525,11 +536,14 @@ func (x Comparison) value(at ComparisonAt) (Quantity, error) {
 	case "steps":
 		for _, c := range t.Steps {
 			if c.From+">"+c.To+":"+c.Kind == at.Key {
-				found = append(found, interval(c.Delta, c.Interval.Status, c.Interval.CI))
+				found = append(found, interval(c.From, c.To, c.Delta, c.Interval.Status, c.Interval.CI))
 			}
 		}
 	case "total":
-		found = append(found, interval(t.total(), "not_estimated", nil))
+		found = append(found, interval("A", "C", t.total(), "not_estimated", nil))
+	}
+	if err != nil {
+		return Quantity{}, err
 	}
 	if len(found) != 1 {
 		return Quantity{Reason: "missing"}, nil

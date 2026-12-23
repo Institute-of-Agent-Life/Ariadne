@@ -180,9 +180,14 @@ type stage struct {
 	first, sentence refs.Ref // the first version, and the newest version of the sentence
 	file            File
 	mention         string
+	supply          SupplyRequest
+	verify          VerifyRequest
 }
 
-func staged(t *testing.T, secret, estimate string) stage {
+// staged writes a paper with one of everything. What other names, a claim, a
+// mention, the marks or a card, says something else.
+func staged(t *testing.T, secret, estimate, other string) stage {
+	own := func(what string) string { return map[bool]string{false: "丙", true: "丁"}[what == other] }
 	l := newLab(t)
 	l.runs["new"] = report("speed", estimate, "0.04", 4)
 	line, turned := "其中"+secret+"回覆速度提升意願 0.215。", "对照"+secret+"的成绩提升得比较明显。"
@@ -190,22 +195,35 @@ func staged(t *testing.T, secret, estimate string) stage {
 	l.receive("k", 0, x.ref, "公開的第一句話。\n\n"+strings.Replace(line, "0.215", "0.315", 1)+"\n")
 	new := at("new", "speed", "estimate")
 	found := l.scan(Query{Results: []ResultLoc{new}, Names: []string{"回覆速度"}, Direction: up})
-	l.claim("c", line, says("0", line, line, measured(new, Supports)))
-	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.215"), Value: Formula{Loc: &new}}}})
+	e, value, state := measured(new, Supports), new, Dismissed
+	switch e.Note = own("claim"); other {
+	case "claim":
+		e.Relation = Contradicts
+	case "marks":
+		value = at("old", "speed", "estimate")
+	case "mention":
+		state = Unresolved
+	}
+	l.claim("c", line, says("0", line, line, e))
+	l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(line, "0.215"), Value: Formula{Loc: &value}}}, Margins: []Margin{{ID: "m", Anchor: l.words(line, "其中"), Text: own("marks")}}})
+	_, err := l.Answer(home, me, AnswerRequest{Head: l.head(mentionOf(found[0]), 1), Paper: l.paper, State: state, Reason: own("mention")})
+	must(t, err)
 	l.Compare = func(specdiff.SequenceRequest) (any, error) {
 		return map[string]any{"schema": specdiff.SequenceSchema, "cells": []any{map[string]any{"cell": "C", "run": "new", "run_sha256": runRef("new").SHA256, "status": "ok", "estimate": json.Number(estimate)}}}, nil
 	}
-	_, err := l.SaveComparison(home, me, l.table("table"))
+	_, err = l.SaveComparison(home, me, l.table("table"))
 	must(t, err)
-	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "圖", Media: "image/png", Data: []byte("plot")})
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "圖" + own("card"), Media: "image/png", Data: []byte("plot")})
 	must(t, err)
-	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "data", Source: "檔案", SHA256: fs.Hash([]byte("data"))})
+	supply := SupplyRequest{Head: l.head("card", 1), Part: "data", Source: "檔案", SHA256: fs.Hash([]byte("data"))}
+	_, err = l.Supply(home, me, supply)
 	must(t, err)
 	run := runRef("new")
-	_, err = l.Verify(home, me, VerifyRequest{Head: l.head("card", 2), Part: "data", Run: &run})
+	verify := VerifyRequest{Head: l.head("card", 2), Part: "data", Run: &run}
+	_, err = l.Verify(home, me, verify)
 	must(t, err)
 	y := l.write("新的開頭。\n\n公開的第一句話。\n\n" + line + "\n\n" + strings.Replace(turned, "提升", "下降", 1) + "\n\n最後的一句話。\n")
-	return stage{l, x.ref, y.ofSentence(y.Structure.idOf(t, line)), y.Source, mentionOf(found[0])}
+	return stage{l, x.ref, y.ofSentence(y.Structure.idOf(t, line)), y.Source, mentionOf(found[0]), supply, verify}
 }
 
 func (l *lab) table(id string) SaveComparisonRequest {
@@ -274,12 +292,20 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 			run := runRef("new")
 			return l.Verify(home, me, VerifyRequest{Head: l.head("card", 3), Part: "data", Run: &run})
 		},
+		"Supply again": func(l stage) (any, error) { return l.Supply(home, me, l.supply) },
+		"Supply stale": func(l stage) (any, error) {
+			return l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "code", Source: "檔案"})
+		},
+		"Verify again":         func(l stage) (any, error) { return l.Verify(home, me, l.verify) },
 		"SaveComparison":       func(l stage) (any, error) { return l.SaveComparison(home, me, l.table("other")) },
 		"SaveComparison again": func(l stage) (any, error) { return l.SaveComparison(home, me, l.table("table")) },
 		"Scan": func(l stage) (any, error) {
 			return l.Scan(home, me, ScanRequest{RequestID: "scan", Paper: l.paper, Query: Query{Results: []ResultLoc{new}, Names: []string{"成绩"}, Direction: down}})
 		},
 		"Answer": func(l stage) (any, error) {
+			return l.Answer(home, me, AnswerRequest{Head: l.head(l.mention, 2), Paper: l.paper, State: Dismissed, Reason: "合成"})
+		},
+		"Answer stale": func(l stage) (any, error) {
 			return l.Answer(home, me, AnswerRequest{Head: l.head(l.mention, 1), Paper: l.paper, State: Dismissed, Reason: "合成"})
 		},
 		"Assess":      func(l stage) (any, error) { return l.Assess(home, l.paper) },
@@ -350,6 +376,10 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 		"paper blinded":         func(l stage) { l.blinded[l.desked().paper.Ref] = true },
 		"document not to quote": func(l stage) { l.Access = refusing{l.shelf, Fragment, l.first} },
 		"sentence not to quote": func(l stage) { l.Access = refusing{l.shelf, Fragment, l.sentence} },
+		"claim blinded":         func(l stage) { l.blinded[l.desked().claims[0].Ref] = true },
+		"mention revoked":       func(l stage) { l.revoked[l.desked().mentions[0].Ref] = true },
+		"marks blinded":         func(l stage) { l.blinded[l.desked().notes["body"].Ref] = true },
+		"card revoked":          func(l stage) { l.revoked[l.version("figure_card", "card", 1)] = true },
 		"document not to copy":  func(l stage) { l.Access = refusing{l.shelf, Copy, l.doc} },
 		"document blinded":      func(l stage) { l.blinded[l.first] = true },
 		"document revoked":      func(l stage) { l.revoked[l.first] = true },
@@ -359,8 +389,8 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 		"run revoked":           func(l stage) { l.revoked[runRef("new")] = true },
 	}
 	// All are asked one after the other, those that could change something at the end.
-	run := func(how, secret, estimate string) map[string]string {
-		l, out := staged(t, secret, estimate), map[string]string{}
+	run := func(how, secret, estimate, other string) map[string]string {
+		l, out := staged(t, secret, estimate, other), map[string]string{}
 		if f := hide[how]; f != nil {
 			f(l)
 		}
@@ -375,17 +405,36 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 		return out
 	}
 	// These say nothing about the text when it is open either.
-	silent := []string{"SavePaper", "NewCard", "Supply", "Verify", "Card", "SaveComparison", "SaveComparison again", "Differences", "Unfreeze", "Annotate", "SaveClaim", "Holds", "Holds guess", "Bytes guess"}
-	a, b := run("", "甲", "0.215"), run("", "乙", "0.215")
-	for name := range a {
-		if (a[name] == b[name]) != slices.Contains(silent, name) {
-			t.Error(name, a[name], b[name])
+	silent := []string{"SavePaper", "NewCard", "Supply", "Supply again", "Supply stale", "Verify", "Verify again", "Card", "SaveComparison", "SaveComparison again", "Differences", "Unfreeze", "Annotate", "SaveClaim", "Holds", "Holds guess", "Bytes guess"}
+	open, other := run("", "甲", "0.215", ""), run("", "乙", "0.215", "")
+	for name := range open {
+		if (open[name] == other[name]) != slices.Contains(silent, name) {
+			t.Error(name, open[name], other[name])
 		}
 	}
+	// The answers that tell something of an object by itself.
+	told := map[string][]string{
+		"claim":   {"SaveClaim stale", "Assess", "Assess lost"},
+		"mention": {"Open", "Holds"},
+		"marks":   {"Annotate stale", "Check"},
+		"card":    {"Supply", "Supply again", "Supply stale", "Verify", "Verify again", "Card"},
+	}
 	for how := range hide {
-		a, b := run(how, "甲", "0.215"), run(how, "甲", "0.415")
-		if !strings.HasPrefix(how, "run") {
-			b = run(how, "乙", "0.215")
+		b := map[string]string{}
+		a := run(how, "甲", "0.215", "")
+		switch what, _, _ := strings.Cut(how, " "); what {
+		case "run":
+			b = run(how, "甲", "0.415", "")
+		case "claim", "mention", "marks", "card":
+			b = run(how, "甲", "0.215", what)
+			shown := run("", "甲", "0.215", what)
+			for _, name := range told[what] {
+				if open[name] == shown[name] {
+					t.Error(how, name, open[name])
+				}
+			}
+		default:
+			b = run(how, "乙", "0.215", "")
 		}
 		if how == "document not to copy" { // which only one of them does
 			equal(t, []bool{a["Bytes"] == b["Bytes"], a["Check"] == b["Check"]}, []bool{true, false})
@@ -397,7 +446,7 @@ func TestNoAnswerTellsWhatIsHidden(t *testing.T) {
 			}
 		}
 	}
-	for name, a := range run("not wired", "甲", "0.215") {
+	for name, a := range run("not wired", "甲", "0.215", "") {
 		if strings.Contains(a, "甲") || strings.Contains(a, "0.215") {
 			t.Errorf("%s, not wired:\n%s", name, a)
 		}
@@ -468,4 +517,157 @@ func TestSameRequestSameDecision(t *testing.T) {
 	table.OriginalNew = new(runRef("old"))
 	_, err = l.SaveComparison(home, me, table)
 	is(t, err, refs.ErrConflict)
+}
+
+// version names a stored version with its digest.
+func (l *lab) version(kind, id string, version int) refs.Ref {
+	l.t.Helper()
+	ref := refs.Ref{Study: home, Kind: kind, ID: id, Version: version}
+	b, err := l.disk().read(ref)
+	must(l.t, err)
+	ref.SHA256 = fs.Hash(b)
+	return ref
+}
+
+// What an old version said that may not be shown now changes nothing that is told
+// about the newest one.
+func TestOldVersionTellsNothing(t *testing.T) {
+	told := func(note string) string {
+		l := newLab(t)
+		l.write(plainLine + "\n")
+		save := func(note string) {
+			e := measured(at("old", "speed", "estimate"), Contradicts) // the library stores the hour with its objects
+			e.Note = note
+			l.claim("c", plainLine, says("0", plainLine, plainLine, measured(at("new", "speed", "estimate"), Supports), e))
+		}
+		save(note)
+		save("現在的備註")
+		l.blinded[l.version("paper_claim", "paper/c", 1)] = true
+		links, err := l.Chain(home, l.open(l.doc).ofSentence("s2"), "model")
+		must(t, err)
+		all := l.assess()
+		equal(t, []any{all.Claims[0].Assertions[0].State, len(all.Claims[0].Assertions[0].StateSHA256)}, []any{Conflict, 64})
+		return encoded(t, []any{all, l.holds(plainLine), links, l.report()})
+	}
+	equal(t, told("甲"), told("乙"))
+}
+
+// An answer needs the question that it is given to.
+func TestAnswerToAHiddenQuestion(t *testing.T) {
+	l := newLab(t)
+	id := mentionOf(l.scan(l.mentions())[0])
+	answer := func(base int) error {
+		_, err := l.Answer(home, me, AnswerRequest{Head: l.head(id, base), Paper: l.paper, State: Dismissed, Reason: "说的是另一件事"})
+		return err
+	}
+	first := l.version("mention", "paper/"+id, 1)
+	l.revoked[first] = true
+	refused(t, answer(1), Revoked)
+	delete(l.revoked, first)
+	must(t, answer(1))
+	// The second has the same words as the first.
+	l.blinded[first] = true
+	refused(t, answer(2), Protected)
+	open, err := l.Open(home, l.paper, "")
+	must(t, err)
+	equal(t, []string{open[0].State, open[0].TextSHA256, open[0].Reason}, []string{Restricted, "", hidden(Protected)})
+}
+
+// A version that repeats another one is shown to those who may see both.
+func TestRepeatedVersions(t *testing.T) {
+	l := newLab(t)
+	l.write(plainLine + "\n")
+	l.judge(l.of("a", nil), l.of("d", nil))
+	must(t, l.thaw(l.first().StateSHA256))
+	first := l.version("paper_claim", "paper/c", 1)
+	equal(t, l.first().Restricted, "")
+	l.revoked[first] = true
+	equal(t, l.first().Restricted, revokedText)
+	equal(t, l.holds(plainLine), []string{Restricted})
+	is := func(err error) {
+		t.Helper()
+		refused(t, err, Revoked)
+	}
+	_, err := l.SaveClaim(home, me, l.asks("c", plainLine, says("0", plainLine, plainLine)))
+	is(err)
+	_, err = l.Unfreeze(home, me, ThawRequest{Head: l.head("c", 2), Paper: l.paper, Thaw: Thaw{"0", "x", "合成"}})
+	is(err)
+	delete(l.revoked, first)
+	l.claim("c", plainLine, says("0", plainLine, plainLine, l.of("a", nil)))
+	l.revoked[first] = true // the third says something else
+	equal(t, l.first().Restricted, "")
+
+	_, err = l.NewCard(home, me, CardRequest{Head: l.head("card", 0), Title: "原題", Media: "image/png", Data: []byte("x")})
+	must(t, err)
+	supply := SupplyRequest{Head: l.head("card", 1), Part: "code", Source: "作者来信", SHA256: fs.Hash([]byte("code"))}
+	_, err = l.Supply(home, me, supply)
+	must(t, err)
+	for _, hide := range []map[refs.Ref]bool{l.revoked, l.blinded} {
+		first := l.version("figure_card", "card", 1)
+		hide[first] = true
+		reason := map[bool]string{true: Revoked, false: Protected}[l.revoked[first]]
+		_, err = l.Card(home, "card")
+		refused(t, err, reason)
+		o, err := l.Supply(home, me, supply)
+		must(t, err)
+		equal(t, []any{o.Ref.SHA256, strings.Contains(string(o.Content), "原題")}, []any{"", false})
+		_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 2), Part: "data", Source: "作者来信"})
+		refused(t, err, reason)
+		_, err = l.Verify(home, me, VerifyRequest{Head: l.head("card", 2), Part: "code", Run: new(runRef("new"))})
+		refused(t, err, reason)
+		var stale *refs.Stale
+		_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 1), Part: "data", Source: "作者来信"})
+		if !errors.As(err, &stale) || strings.Contains(string(stale.Latest.Content), "原題") {
+			t.Error(err)
+		}
+		delete(hide, first)
+	}
+	_, err = l.Supply(home, me, SupplyRequest{Head: l.head("card", 2), Part: "data", Source: "作者来信"})
+	must(t, err)
+}
+
+// An object that may not be shown says nothing in the answers about others.
+func TestHiddenByItself(t *testing.T) {
+	l := newLab(t)
+	line, against := "快覆促進溫暖。", "唯一反證是另一組的反向訪談。"
+	x := l.write(line + "\n\n" + against + "\n")
+	first := at("new", "speed", "estimate")
+	l.claim("a", against, says("0", against, against, measured(first, Supports)))
+	l.claim("c", line, says("0", line, line, measured(first, Supports), x.inferred(t, against, Contradicts)))
+	told := func() []any {
+		links, err := l.Chain(home, l.open(l.doc).ofSentence(l.open(l.doc).Structure.idOf(t, line)), "model")
+		must(t, err)
+		names := []string{}
+		for _, x := range links[1:] {
+			names = append(names, x.Kind+" "+x.Assertion+" "+x.Hidden)
+		}
+		return []any{len(l.report().Causal), len(l.search(Query{Results: []ResultLoc{first}}).Bound), names[0]}
+	}
+	equal(t, told(), []any{1, 2, "run 0 "})
+	claim := l.desked().claims[1].Ref
+	l.revoked[claim] = true
+	equal(t, told(), []any{0, 1, "evidence  " + revokedText})
+	delete(l.revoked, claim)
+	// The reason for a deletion, in the marks of another document.
+	o, err := l.Import(home, me, ImportRequest{Head: l.head("talk", 0), Paper: l.paper, Format: Markdown, Data: []byte("一句。\n")})
+	must(t, err)
+	gone := x.ofSentence(x.Structure.idOf(t, against))
+	l.write(line + "\n")
+	removed := func() bool { return slices.Contains(l.holds(line), CounterRemoved) }
+	equal(t, removed(), true)
+	_, err = l.Annotate(home, me, NotesRequest{Head: l.head("talk", 0), Paper: l.paper, Marks: Marks{Deletions: []Deletion{{Sentence: gone, Reason: "合成"}}}})
+	must(t, err)
+	equal(t, []any{removed(), o.Ref.Version}, []any{false, 1})
+	l.blinded[l.version("annotation", "paper/talk", 1)] = true
+	equal(t, removed(), true)
+
+	// A question that may not be shown is not asked in other words.
+	m := newLab(t)
+	q := m.mentions()
+	id := mentionOf(m.scan(q)[0])
+	q.Results = append(q.Results, at("old", "speed", "se"))
+	m.blinded[m.version("mention", "paper/"+id, 1)] = true
+	equal(t, len(m.scan(q)), 0)
+	clear(m.blinded)
+	equal(t, len(m.scan(q)), 1)
 }

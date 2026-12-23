@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -118,6 +119,20 @@ type succession struct {
 	// The old tables and figures that are certainly the ones they are paired with.
 	sameTables, sameFigures map[int]bool
 	whole                   bool
+	read                    [2]map[int]reading // old and new sentences, once each
+}
+
+// reads gives an old sentence, or a new one, with the words that count in it.
+func (s *succession) reads(side, i int) reading {
+	if s.read[side] == nil {
+		s.read[side] = map[int]reading{}
+	}
+	r, ok := s.read[side][i]
+	if !ok {
+		r = readingOf([][]spot{s.from, s.to}[side][i].text)
+		s.read[side][i] = r
+	}
+	return r
 }
 
 // Tie says that a new sentence, which is named by its words, puts an old one in
@@ -263,7 +278,10 @@ func (s *succession) partners() {
 		sections, tables, titles, tableLabels, pictures, files, figures, figureLabels, notes, noteLabels []string
 	}
 	names := func(x *Structure) side {
-		text := x.texts()
+		text, files := x.texts(), []string{}
+		for _, f := range x.Figures {
+			files = append(files, f.File) // as it is written: a.png and A.png are two files
+		}
 		return side{
 			called(x.Sections, func(x Section) string { return x.Title }),
 			called(x.Tables, func(x Table) string {
@@ -279,14 +297,21 @@ func (s *succession) partners() {
 				if x.File == "" {
 					return ""
 				}
-				return x.File + "\n" + text[x.Caption]
+				return text[x.Caption]
 			}),
-			called(x.Figures, func(x Figure) string { return x.File }), called(x.Figures, func(x Figure) string { return text[x.Caption] }),
+			files, called(x.Figures, func(x Figure) string { return text[x.Caption] }),
 			called(x.Figures, func(x Figure) string { return x.Label }),
 			called(x.Footnotes, func(x Footnote) string { return text[x.Paragraph] }), called(x.Footnotes, func(x Footnote) string { return x.Label }),
 		}
 	}
 	a, b := names(s.old), names(s.new)
+	for _, x := range []side{a, b} {
+		for i, file := range x.files {
+			if file != "" {
+				x.pictures[i] = file + "\n" + x.pictures[i]
+			}
+		}
+	}
 	s.sections, _ = partner(0, [2][]string{a.sections, b.sections})
 	if len(a.sections) > 0 && len(b.sections) > 0 && a.sections[0] == "" && b.sections[0] == "" {
 		s.sections[0] = 0 // what stands before the first title
@@ -590,9 +615,11 @@ func (s *succession) alignment(against refs.Ref) *Alignment {
 	left, right := make([]bool, len(s.from)), make([]bool, len(s.to))
 	for _, m := range s.pairs {
 		p := Pair{Old: s.old.at(s.from[m.old]).ID, New: s.new.at(s.to[m.new]).ID, Source: m.source, Target: m.target, How: m.how, Decision: Reconfirm}
-		p.MeaningChanged = m.how != Same && differ(cut(s.from[m.old].text, m.source), cut(s.to[m.new].text, m.target))
 		if m.how == Same {
 			p.Decision = Inherited
+		} else {
+			was, is := contrast(s.reads(0, m.old).in(m.source), s.reads(1, m.new).in(m.target))
+			p.MeaningChanged = len(was)+len(is) > 0
 		}
 		out.Pairs, left[m.old], right[m.new] = append(out.Pairs, p), true, true
 		became[p.Old] = append(became[p.Old], p)
@@ -683,7 +710,7 @@ func (s *succession) kept() map[int]bool {
 }
 
 // letters counts what is no white space.
-func letters(s string) int { return len([]rune(strings.Join(strings.Fields(s), ""))) }
+func letters(s string) int { return utf8.RuneCountInString(strings.Join(strings.Fields(s), "")) }
 
 // moves derives what became of the paragraphs from what became of their
 // sentences.
@@ -709,9 +736,14 @@ func (s *succession) moves() []Moves {
 		}
 		at, ok := s.sections[a.section]
 		f.moved = f.moved || !order[i] || a.section >= 0 && (!ok || at != b.section)
-		f.edited = f.edited || m.how == Edited || m.how == Rewritten || m.how != Same && norm(cut(a.text, m.source)) != norm(cut(b.text, m.target))
 		seen[m.new] = true
-		covered[m.old] += letters(cut(a.text, m.source))
+		if m.how == Same {
+			covered[m.old] = letters(a.text)
+			continue
+		}
+		was, is := string(s.reads(0, m.old).runes[m.source[0]:m.source[1]]), string(s.reads(1, m.new).runes[m.target[0]:m.target[1]])
+		f.edited = f.edited || m.how == Edited || m.how == Rewritten || norm(was) != norm(is)
+		covered[m.old] += letters(was)
 	}
 	partly, more := map[int]bool{}, map[int]bool{}
 	for i, x := range s.from {
@@ -761,6 +793,9 @@ func (s *succession) moves() []Moves {
 	return out
 }
 
+// mostPointed is how many words that point somewhere are looked at in all pairs.
+const mostPointed = 1 << 16
+
 // shifts finds the sentences that point at the section before or after them,
 // where that is not the same section any more.
 func (s *succession) shifts(out *Alignment) {
@@ -774,21 +809,36 @@ func (s *succession) shifts(out *Alignment) {
 		}
 		return x.Sections[i].Title
 	}
+	found, steps := map[int][]Word{}, 0
 	for _, m := range s.pairs {
 		a, b := s.from[m.old], s.to[m.new]
 		if a.section < 0 || b.section < 0 {
 			continue
 		}
-		at := counter(b.text)
-		for _, w := range pointing.FindAllStringSubmatchIndex(b.text, -1) {
-			word := Word{"pointer", Span{at(w[0]), at(w[1])}, b.text[w[0]:w[1]]}
-			if !meets(word.Span, m.target) {
-				continue // it came from another sentence
+		words, ok := found[m.new]
+		if !ok {
+			at := counter(b.text)
+			for _, w := range pointing.FindAllStringSubmatchIndex(b.text, -1) {
+				kind := "previous"
+				if w[2] < 0 {
+					kind = "next"
+				}
+				words = append(words, Word{kind, Span{at(w[0]), at(w[1])}, b.text[w[0]:w[1]]})
 			}
-			step := -1
-			if w[2] < 0 {
-				step = 1
+			found[m.new] = words
+		}
+		// Only those that came from this sentence.
+		from, _ := slices.BinarySearchFunc(words, m.target[0], func(w Word, at int) int { return cmp.Compare(w.Span[1], at+1) })
+		for _, word := range words[from:] {
+			if word.Span[0] >= m.target[1] {
+				break
 			}
+			if steps++; steps > mostPointed {
+				out.Partial = true
+				return
+			}
+			step := map[string]int{"previous": -1, "next": 1}[word.Kind]
+			word.Kind = "pointer"
 			was, now := a.section+step, b.section+step
 			target, ok := s.sections[was]
 			if was < 0 || was >= len(s.old.Sections) {

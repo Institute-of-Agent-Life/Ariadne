@@ -85,7 +85,7 @@ func TestSigns(t *testing.T) {
 		{"非常明显。", "明显。", true},
 		{"It holds.", "It does not hold.", false},
 		{"p < 0.05。", "p > 0.05。", false}, {"p < 0.05。", "p ＜ 0.05。", true}, {"p < 0.05。", "p = 0.05。", false}, {"p ≤ 0.05。", "p ≥ 0.05。", false},
-		{"p 小于 0.05。", "p 大于 0.05。", false}, {"p 小于 0.05。", "p 低于 0.05。", true}, {"至少 5 人。", "至多 5 人。", false}, {`p \leq 0.05.`, `p \geq 0.05.`, false},
+		{"p 小于 0.05。", "p 大于 0.05。", false}, {"p 小于 0.05。", "p 低于 0.05。", true}, {"至少 5 人。", "至多 5 人。", false}, {"不超过 5 人。", "至多 5 人。", true}, {"超过 5 人。", "多于 5 人。", true}, {"超过 5 人。", "不少于 5 人。", false}, {`p \leq 0.05.`, `p \geq 0.05.`, false},
 		{"甲组下降，乙组上升。", "乙组下降，甲组上升。", false}, {"甲组下降，乙组上升。", "在甲组中下降，在乙组中上升。", true},
 		{"甲组为 0.20，乙组为 0.21。", "甲组为 0.21，乙组为 0.20。", false}, {"甲组下降，乙组上升。", "甲组下降，乙组下降。", false},
 	} {
@@ -113,6 +113,8 @@ func TestNumbersBesideUnknownCommands(t *testing.T) {
 	for text, want := range map[string][]string{
 		`提升 5\pct。`: {"5 unclear"}, `提升 \neg 5%。`: {"5% unclear"}, `提升 \textbf{5}%。`: {"5 value"}, `提升 5\%。`: {`5\% value`}, `提升 5\pm 1。`: {"5 value", "1 value"},
 		`\foo{甲。乙 7}提升，共 5 个。`: {"5 value"}, `\foo[3]{4} {5}，共 6 个。`: {"6 value"}, `\foo{5`: {}, `\foo，共 6 个。`: {"6 value"},
+		"\\foo[opt,\nmore]{42}，共 6 个。": {"6 value"}, "\\foo[a={x]y},\n b]{42}，共 6 个。": {"6 value"}, `\foo[` + strings.Repeat("长", 200) + `]{42}，共 6 个。`: {}, `共 6 个\foo[opt{42}，共 7 个。`: {"6 value"},
+		"\\foo[opt,\n\n共 6 个。": {"6 value"},
 	} {
 		got := []string{}
 		for _, n := range numbers(text) {
@@ -125,4 +127,15 @@ func TestNumbersBesideUnknownCommands(t *testing.T) {
 	// A change of what nobody can read is a change of the sentence.
 	_, _, x := next(t, Latex, `说明 \foo{5} 的句子在这里。`, `说明 \foo{6} 的句子在这里。`)
 	equal(t, x.Pairs[0].How, Edited)
+}
+
+// apart compares two whole texts.
+func apart(a, b string) (was, is []Word) {
+	x, y := readingOf(a), readingOf(b)
+	return contrast(x.in(x.whole()), y.in(y.whole()))
+}
+
+func differ(a, b string) bool {
+	was, is := apart(a, b)
+	return len(was)+len(is) > 0
 }

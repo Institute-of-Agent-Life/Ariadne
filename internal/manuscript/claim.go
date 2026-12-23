@@ -141,6 +141,9 @@ func (s *Store) SaveClaim(study refs.Study, by refs.Actor, q ClaimRequest) (refs
 	id := name(q.Head, "claim")
 	return s.change(study, by, q.Head, "paper_claim", q.Paper, id, q, func(d *desk) (any, error) {
 		c, old := Claim{"ariadne.paper-claim/v1", q.Anchor, slices.Clone(q.Assertions), q.Result, []Thaw{}}, d.claim(id)
+		if err := d.based(old.Ref); err != nil {
+			return nil, err
+		}
 		c.Thaws = append(c.Thaws, old.Is.Thaws...)
 		if err := d.checkClaim(&c, old.Is); err != nil {
 			return nil, err
@@ -180,6 +183,14 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 	stays, err := d.stays(old.Anchor, c.Anchor)
 	if err != nil {
 		return err
+	}
+	// The result of a claim with one assertion is for the words of that one.
+	if x, y := old.Assertions, c.Assertions; stays && (len(x) == 1 || len(y) == 1) {
+		if stays = len(x) == len(y); stays {
+			if stays, err = d.stays(old.at(x[0]), c.at(y[0])); err != nil {
+				return err
+			}
+		}
 	}
 	if c.Result != nil && !(stays && old.Result != nil && old.Result.same(*c.Result)) {
 		if err := d.usable(d.study, Formula{Loc: c.Result}); err != nil {
@@ -340,6 +351,9 @@ func (s *Store) Unfreeze(study refs.Study, by refs.Actor, q ThawRequest) (refs.O
 	}
 	return s.change(study, by, q.Head, "paper_claim", q.Paper, q.ID, q, func(d *desk) (any, error) {
 		c := d.claim(q.ID)
+		if err := d.based(c.Ref); err != nil {
+			return nil, err
+		}
 		if err := d.writable(c.Is.Anchor.Document); err != nil {
 			return nil, err
 		}

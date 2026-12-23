@@ -536,6 +536,24 @@ func TestMacrosNobodyKnows(t *testing.T) {
 	equal(t, p.unread(t), []string{`foo \foo{5}`})
 	all := numbers(p.said()[0])
 	equal(t, []any{len(all), all[0].Text}, []any{1, "7"})
+	for text, want := range map[string]string{
+		"Kept 7 \\foo[opt,\nmore]{42} and 8.\n\nThen 9.":                             "7 8 9 | foo \\foo[opt,\nmore]{42}",
+		"Kept 7 \\foo[" + strings.Repeat("x", 90) + "\n{42} and 8.\n\nThen 9.":       "7 9 | foo \\foo[" + strings.Repeat("x", 90) + "\n{42} and 8.",
+		"Kept 7 \\foo[opt{42} and 8.\n\\begin{itemize}\\item Then 9.\\end{itemize}":  "7 9 | foo \\foo[opt{42} and 8.",
+		"Kept 7 \\label[a,\n42]{x} and 8.\n\nThen 9.":                                "7 8 9 | ",
+		"Kept 7.\n\\includegraphics[width=42,\nheight=43]{a.png}\n\nThen 9 [1,\n2].": "7 9 1 2 | ",
+	} {
+		q := read(t, Latex, text)
+		got := []string{}
+		for _, x := range q.Paragraphs {
+			for _, n := range numbers(x.Text) {
+				got = append(got, n.Text)
+			}
+		}
+		equal(t, strings.Join(got, " ")+" | "+strings.Join(q.unread(t), ";"), want)
+	}
+	long := read(t, Latex, "Kept 7 \\foo["+strings.Repeat("x", 600)+"]{42} and 8.\n\nThen 9.")
+	equal(t, []any{len(long.said()), len(numbers(long.said()[0])), len(long.Unparsed), len(numbers(long.said()[1]))}, []any{2, 1, 1, 1})
 	where := map[string][2]int{}
 	for _, c := range p.Tables[0].Cells {
 		where[p.paragraph(c.Paragraph).Text] = [2]int{c.Row, c.Col}

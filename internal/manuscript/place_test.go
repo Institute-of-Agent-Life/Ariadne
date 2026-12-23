@@ -578,3 +578,37 @@ func TestHiddenEvidenceMovesNowhere(t *testing.T) {
 		}
 	}
 }
+
+// The result of a claim with one assertion is for the words of that assertion.
+func TestResultStaysWithItsAssertion(t *testing.T) {
+	line := "甲組升高，乙組升高，其後的差距仍然存在。"
+	part := func(from int) Assertion {
+		return Assertion{ID: "0", Span: Span{from, from + 2}, Text: "升高", Kind: "effect"}
+	}
+	for name, x := range map[string]struct {
+		was, now []Assertion
+		ok       bool
+	}{
+		"same": {[]Assertion{part(2)}, []Assertion{part(2)}, true}, "other place": {[]Assertion{part(2)}, []Assertion{part(7)}, false},
+		"now of nobody":  {[]Assertion{part(2)}, []Assertion{part(2), says("1", line, "差距")}, false},
+		"now of one":     {[]Assertion{part(2), says("1", line, "差距")}, []Assertion{part(2)}, false},
+		"still nobody's": {[]Assertion{part(2), says("1", line, "差距")}, []Assertion{part(7), says("1", line, "差距")}, true},
+	} {
+		for _, hide := range []string{"revoked", "blinded"} {
+			l := newLab(t)
+			l.write(line + "\n")
+			save := func(list []Assertion) error {
+				q := l.asks("c", line, list...)
+				q.Result = new(at("new", "speed", "estimate"))
+				_, err := l.SaveClaim(home, me, q)
+				return err
+			}
+			must(t, save(x.was))
+			l.write("前面多了一段。\n\n" + line + "\n")
+			map[string]map[refs.Ref]bool{"revoked": l.revoked, "blinded": l.blinded}[hide][runRef("new")] = true
+			if err := save(x.now); (err == nil) != x.ok {
+				t.Error(name, hide, err)
+			}
+		}
+	}
+}

@@ -666,3 +666,116 @@ func TestBasisBehindASentence(t *testing.T) {
 	equal(t, state(runRef("new")), []string{Missing, Missing, Missing})
 	equal(t, users(runRef("new")), all)
 }
+
+// inferred is evidence from another sentence of the same version.
+func (x *text_) inferred(t testing.TB, sentence, relation string) Support {
+	return Support{Ref: x.ofSentence(x.Structure.idOf(t, sentence)), Aspect: "inference", Relation: relation, Reviewed: true}
+}
+
+func TestCircleWithoutGround(t *testing.T) {
+	a, b, c := "甲句說明結果。", "乙句相反。", "丙句引用乙句。"
+	l := newLab(t)
+	x := l.write(a + "\n\n" + b + "\n\n" + c + "\n")
+	state := func(lost ...refs.Ref) (out []string) {
+		all := l.assess(lost...)
+		for i := range all.Claims {
+			out = append(out, all.states(i)[0])
+		}
+		return out
+	}
+	l.claim("a", a, says("0", a, a, x.inferred(t, b, Contradicts)))
+	l.claim("b", b, says("0", b, b, x.inferred(t, a, Contradicts)))
+	equal(t, state(), []string{Missing, Missing})
+	first := measured(at("new", "speed", "estimate"), Supports)
+	l.claim("a", a, says("0", a, a, x.inferred(t, b, Contradicts), first))
+	equal(t, state(), []string{Conflict, Refuted})
+	equal(t, state(runRef("new")), []string{Missing, Missing})
+	l.claim("a", a, says("0", a, a, x.inferred(t, b, Supports)))
+	l.claim("b", b, says("0", b, b, x.inferred(t, c, Supports)))
+	l.claim("c", c, says("0", c, c, x.inferred(t, a, Supports)))
+	equal(t, state(), []string{Missing, Missing, Missing})
+	l.claim("c", c, says("0", c, c, x.inferred(t, a, Supports), first))
+	equal(t, state(), []string{Pending, Pending, Supported})
+	equal(t, state(runRef("new")), []string{Missing, Missing, Missing})
+}
+
+// A deletion is settled by the researcher, or by the finding itself, and never by
+// what becomes of its basis.
+func TestLostBasisSettlesNoDeletion(t *testing.T) {
+	against := "唯一反證是另一組的反向訪談。"
+	l := newLab(t)
+	x := l.write(plainLine + "\n\n" + against + "\n")
+	l.claim("a", against, says("0", against, against, measured(at("new", "speed", "estimate"), Supports)))
+	l.claim("c", plainLine, says("0", plainLine, plainLine, l.of("a", nil), x.inferred(t, against, Contradicts)))
+	l.write(plainLine + "\n")
+	of := func(lost ...refs.Ref) []any {
+		all := l.assess(lost...)
+		return []any{all.Claims[1].Assertions[0].Frozen, len(all.Tombstones)}
+	}
+	held := func() bool { return slices.Contains(l.holds(plainLine), CounterRemoved) }
+	frozen := of()
+	equal(t, []any{slices.Contains(frozen[0].([]string), CounterRemoved), frozen[1], held()}, []any{true, 1, true})
+	equal(t, of(runRef("new")), []any{[]string{CounterRemoved}, 1})
+	l.untrusted["new"] = true
+	equal(t, append(of(), held()), []any{[]string{CounterRemoved}, 1, true})
+	// It is put back.
+	l.write(plainLine + "\n\n" + against + "\n")
+	equal(t, append(of(), held()), []any{nil, 0, false})
+	l.write(plainLine + "\n")
+	equal(t, held(), true)
+	// Another finding against the words stands beside it.
+	l.claim("c", plainLine, says("0", plainLine, plainLine, l.of("a", nil), x.inferred(t, against, Contradicts), l.of("d", nil)))
+	equal(t, of(), []any{[]string{Conflict}, 0})
+	l.claim("c", plainLine, says("0", plainLine, plainLine, l.of("a", nil), x.inferred(t, against, Contradicts)))
+	equal(t, of(), []any{[]string{CounterRemoved}, 1})
+	// The researcher decides.
+	a := l.assess().Claims[1].Assertions[0]
+	_, err := l.Unfreeze(home, me, ThawRequest{Head: l.head("c", 3), Paper: l.paper, Thaw: Thaw{"0", a.StateSHA256, "合成"}})
+	must(t, err)
+	equal(t, held(), false)
+}
+
+func TestThawEndsWithWhatIsBehind(t *testing.T) {
+	first, second, third := "甲句說明結果 0.215。", "乙句引用甲句。", "丙句引用乙句。"
+	for name, turn := range map[string]func(*lab){
+		"source": func(l *lab) {
+			src := l.behindClaim("e")
+			l.retract(src)
+			equal(t, l.first().State, Supported)
+			_, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: src.ID, Status: library.Active, Reason: "合成", Affected: library.Affected{All: true}})
+			must(t, err)
+			_, err = l.Library.Settle(home, me, library.ReviewRequest{RequestID: l.head("", 0).RequestID, Target: l.lit["e"], BaseSeq: 1, Settles: []int{1}, State: library.Kept, Keep: library.Parts{Passages: []int{0}}, Reason: "重读原文"})
+			must(t, err)
+		},
+		"number": func(l *lab) {
+			for _, run := range []string{"old", "new"} {
+				l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(first, "0.215"), Value: Formula{Loc: new(at(run, "speed", "estimate"))}}}})
+			}
+		},
+		"evidence": func(l *lab) {
+			l.claim("a", first, says("0", first, first, l.of("a", nil)))
+			l.claim("a", first, says("0", first, first, l.support(item{Ref: struct{ ID string }{"e"}, Relation: Supports, Primary: true, Reviewed: true})))
+		},
+		"nothing": func(l *lab) {
+			l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(first, "0.215"), Value: Formula{Loc: new(at("new", "speed", "estimate"))}}}, CausalWords: []string{"帶來"}})
+		},
+	} {
+		l := newLab(t)
+		x := l.write(plainLine + "\n\n" + first + "\n\n" + second + "\n\n" + third + "\n")
+		l.claim("a", first, says("0", first, first, l.support(item{Ref: struct{ ID string }{"e"}, Relation: Supports, Primary: true, Reviewed: true})))
+		l.claim("b", second, says("0", second, second, x.inferred(t, first, Supports)))
+		l.mark(Marks{Numbers: []Binding{{ID: "n", Anchor: l.words(first, "0.215"), Value: Formula{Loc: new(at("new", "speed", "estimate"))}}}})
+		l.claim("0", plainLine, says("0", plainLine, plainLine, l.of("a", nil), x.inferred(t, second, Contradicts)))
+		equal(t, l.first().Frozen, []string{Conflict})
+		was := l.first().StateSHA256
+		_, err := l.Unfreeze(home, me, ThawRequest{Head: l.head("0", 1), Paper: l.paper, Thaw: Thaw{"0", was, "合成"}})
+		must(t, err)
+		equal(t, l.first().Frozen, nil)
+		turn(l)
+		if got := l.first(); got.State != Conflict || (len(got.Frozen) > 0) != (name != "nothing") {
+			t.Error(name, got.State, got.Frozen)
+		}
+		_, err = l.Unfreeze(home, me, ThawRequest{Head: l.head("0", 2), Paper: l.paper, Thaw: Thaw{"0", was, "合成"}})
+		refused(t, err, map[bool]string{true: "not_frozen", false: "state_changed"}[name == "nothing"])
+	}
+}
