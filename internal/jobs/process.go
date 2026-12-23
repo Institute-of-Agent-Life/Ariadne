@@ -43,11 +43,9 @@ func ExecutionEnvironment(job, execution string) []string {
 }
 
 // Keep identity lookups independent of the supervised group and its
-// deadline. A stalled helper must not hold the supervisor's pipes open. A busy
-// machine needs seconds to answer, and a run without an answer is given up, so
-// the limit is far above that.
-func queryPS(args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+// deadline. A stalled helper must not hold the supervisor's pipes open.
+func queryPS(limit time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
@@ -56,8 +54,11 @@ func queryPS(args ...string) ([]byte, error) {
 	cmd.WaitDelay = 100 * time.Millisecond
 	return cmd.Output()
 }
+
+// processStart waits long, because a run whose holder nobody can name is given up
+// before it began, and a busy machine needs seconds to answer.
 func processStart(pid int) string {
-	b, e := queryPS("-o", "lstart=", "-p", strconv.Itoa(pid))
+	b, e := queryPS(20*time.Second, "-o", "lstart=", "-p", strconv.Itoa(pid))
 	if e != nil {
 		return ""
 	}
@@ -189,7 +190,8 @@ func (s *Store) leader(j *Job) (Stage, error) {
 	return st, nil
 }
 func groupMembers(pg int) map[int]string {
-	b, e := queryPS("-o", "pid=,stat=", "-g", strconv.Itoa(pg))
+	// To stop a run may not take long, whatever the system says.
+	b, e := queryPS(2*time.Second, "-o", "pid=,stat=", "-g", strconv.Itoa(pg))
 	if e != nil {
 		return nil
 	}
