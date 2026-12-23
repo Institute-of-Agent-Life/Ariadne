@@ -762,7 +762,7 @@ test('V340-2 对不上的回执由研究者核实：对方仍有工作时不能�
   const { jobs } = await study.request<{ jobs: Job[] }>('jobs?task=' + task)
   expect(jobs).toHaveLength(1)
   const [{ job_id }] = jobs
-  const books = async () => ({ job: await study.request<Job>('jobs/' + job_id), budget: await study.request<object>('budget?study=t01') })
+  const books = async () => ({ job: await study.request<Job>('jobs/' + job_id), budget: await study.request<object>('budget?study=t01&synthetic=true') })
   const settled = await books()
   const charge = { usage: 3, provider_id: bill, reason: '按对方账单' }
   expect(settled).toMatchObject({ job: { outcome: 'succeeded', cost: 3, cost_state: 'settled', resolution: charge },

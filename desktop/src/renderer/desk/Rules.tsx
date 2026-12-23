@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import { actions, inexact, levels, reads, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
+import { about, actions, inexact, levels, reads, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Place, type Policy } from '../../desk'
 import { Amount, Choice, lost, Picked, placeKey, Problem, Study } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
@@ -27,8 +27,8 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
   const change = (next: (old: Policy) => Partial<Policy>) => setEdit(old => old && { ...old, ...next(old) })
   const load = () => run(async () => {
     setNow(undefined) // nothing old can be published while it is read again
-    const p = await api<Policy>('policy/' + encodeURIComponent(place.study))
-    if (p.study && p.study !== place.study) throw Error('读到的策略属于另一个研究 · ' + p.study)
+    const p = await api<Policy>('policy/' + encodeURIComponent(place.study) + '?synthetic=' + !!place.synthetic)
+    if (p.study && !about(p, place)) throw Error('读到的策略属于另一个研究 · ' + p.study)
     setNow(p)
     setEdit(p)
   })
@@ -92,10 +92,10 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
       <p>有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。</p>
       <button className="primary" data-testid="policy-publish" disabled={busy || odd.length > 0} onClick={() => run(async () => {
         const next = await decide<Policy>('policy/' + place.study, { base_version: now.version,
-          policy: { ...edit, study: place.study } }) // the first one has no study yet
+          policy: { ...edit, study: place.study, synthetic: !!place.synthetic } }) // the first one has no study yet
         setNow(next)
         // What was changed while this was published is not published yet.
-        setEdit(old => old === edit ? next : old && { ...old, schema: next.schema, study: next.study, version: next.version, always_ask: next.always_ask })
+        setEdit(old => old === edit ? next : old && { ...old, schema: next.schema, study: next.study, synthetic: next.synthetic, version: next.version, always_ask: next.always_ask })
         await after?.()
       })}>确认并发布策略</button>
       <button onClick={() => setEdit(now)}>放弃修改</button>
@@ -122,7 +122,7 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
     const o = await api<GrantObject>('grant-objects/' + encodeURIComponent(place.run) + '?study=' +
       encodeURIComponent(place.study) + (selection && '&selection=' + encodeURIComponent(selection)))
     if (!here.current) return // the run or the executor on screen is another one
-    if (o.study !== place.study) throw Error('读到的对象属于另一个研究 · ' + o.study)
+    if (!about(o, place)) throw Error('读到的对象属于另一个研究 · ' + o.study)
     const expires_at = new Date(Date.now() + hours! * hour).toISOString()
     add(picked.map(action => ({
       id: 'grant-' + newID(), executor_fingerprint: executor, action, limits, expires_at,
@@ -162,9 +162,10 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const { busy, error, run } = useAction()
   const load = () => run(async () => {
     setNow(undefined)
-    const b = await api<Budget>('budget?study=' + encodeURIComponent(place.study))
+    const b = await api<Budget>('budget?study=' + encodeURIComponent(place.study) + '&synthetic=' + !!place.synthetic)
+    if (!b.name) throw Error('读到的额度没有写明属于哪个研究')
     setNow(b)
-    setStudy(Object.fromEntries(Object.entries(b.config.studies?.[place.study] ?? {}).map(([k, v]) => [k, String(v)])))
+    setStudy(Object.fromEntries(Object.entries(b.config.studies?.[b.name] ?? {}).map(([k, v]) => [k, String(v)])))
     setPrices(Object.fromEntries(Object.entries(b.config.prices ?? {}).map(([k, v]) => [k, String(v)])))
   })
   useEffect(() => { if (place.study) void load() }, [])
@@ -178,6 +179,9 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const wrong = (from: Record<string, string>, least: number) => Object.values(from).some(v => Number.isNaN(whole(v, least)))
   const bad = wrong(study, 1) || wrong(prices, 0)
   const odd = inexact(now.config)
+  // An earlier limit names only the id. It holds until this study gets its own,
+  // so a form that was left empty does not take it away.
+  const own = Object.keys(numbers(study)).length || now.config.studies?.[now.name] ? { [now.name]: numbers(study) } : {}
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>版本 {now.config.version}</small></h2>
     <Study place={place} />
@@ -194,7 +198,7 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
     <Inexact id="budget-inexact" what="额度" list={odd} />
     <button className="primary" data-testid="budget-publish" disabled={busy || bad || odd.length > 0} onClick={() => run(async () => {
       await decide('budget', { base_version: now.config.version, config: { ...now.config,
-        studies: { ...now.config.studies, [place.study]: numbers(study) }, prices: numbers(prices) } })
+        studies: { ...now.config.studies, ...own }, prices: numbers(prices) } })
       await load()
     })}>确认并发布额度</button>
     <button disabled={busy} onClick={load}>重新读取</button>

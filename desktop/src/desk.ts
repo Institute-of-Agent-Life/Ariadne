@@ -17,7 +17,7 @@ export interface Job {
 }
 export interface Layer { name: string; state: 'present' | 'missing'; evidence: string[]; missing?: string }
 export interface Task {
-  task: { task_id: string; study: string; branch: string; selection: string; goal: string; channel: string; by: string
+  task: { task_id: string; study: string; synthetic?: boolean; branch: string; selection: string; goal: string; channel: string; by: string
     continues_from?: string }
   agent: {
     // The columns keep the names of the core here.
@@ -55,7 +55,7 @@ export interface Takeover { takeover_id: string; by: string; at: string; jobs: s
 export interface Item { passed: boolean; at?: string; version?: string; command?: string; request_id?: string; detail?: string; without: string }
 export const steps = { found: '发现程序或端点', handshake: '握手', authenticated: '登录', authorized: '策略授予', sample_passed: '样例通过' }
 export interface Access extends Record<keyof typeof steps, Item> {
-  executor: string; study: string; steps?: { name: string; passed: boolean; detail: string }[]
+  executor: string; study: string; synthetic?: boolean; steps?: { name: string; passed: boolean; detail: string }[]
 }
 export interface Channel {
   id: string; provider: string; endpoint: string; problem: string; access: Access | null
@@ -80,15 +80,16 @@ export function tooLow(action: string, level = 'suggest') {
 export interface Limits { cost?: number; seconds?: number; processes?: number; count?: number }
 export interface Grant {
   id: string; executor_fingerprint: string; action: string; limits: Limits; expires_at: string
-  object: { study: string; base_run_sha256: string; selection: string; selection_version: number
+  object: { study: string; synthetic?: boolean; base_run_sha256: string; selection: string; selection_version: number
     selection_sha256?: string; scopes: string[] | null; scripts: string[] | null; wall_seconds?: number; excerpt?: boolean
     code_change_sha256?: string }
 }
 export interface Policy {
-  schema: string; study: string; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]
+  schema: string; study: string; synthetic?: boolean; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]
   channels: Record<string, { executor_fingerprint: string; autonomy: string; egress: string }> | null
 }
 export interface Budget {
+  name: string // what the limits of the study are listed under
   config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
     prices: Record<string, number> | null }
   status: Status
@@ -123,6 +124,11 @@ export interface Place {
   study: string; synthetic?: boolean; question?: string; run: string; selections: { id: string; note: string; units: string[] }[]
   studyOf?: (run: string) => string | undefined // a proposal names only its run
 }
+
+// A real study and a synthetic one can have the same id. What does not say which
+// of the two it is about belongs to neither.
+export const about = (x: { study: string; synthetic?: boolean } | null | undefined, place: Place) =>
+  !!x && x.study === place.study && x.synthetic === !!place.synthetic
 
 // An amount as it was typed. Blank is undefined and sets no limit. NaN stands
 // for everything that is not a whole number, or that a number cannot hold.

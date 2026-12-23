@@ -141,14 +141,17 @@ test('任务、通道和草稿的读写路径逐项放行', async () => {
   const send = vi.fn().mockImplementation(async () => new Response('{}'))
   vi.stubGlobal('fetch', send)
   const reads = ['core', 'tasks', 'tasks/agent-1', 'jobs', 'jobs?task=agent-1', 'jobs/job-1', 'events?after=0', 'drafts', 'ideas',
-    'channels', 'acceptance', 'egress/e-1', 'policy/t01', 'budget?study=t01', 'grant-objects/r1?study=t01&selection=sel-1']
+    'channels', 'acceptance', 'egress/e-1', 'policy/t01?synthetic=true', 'policy/t01?synthetic=false',
+    'budget?study=t01&synthetic=true', 'budget?study=t01&synthetic=false&channel=local', 'grant-objects/r1?study=t01&selection=sel-1']
   const writes = ['tasks', 'delegations', 'drafts', 'tasks/a/inputs', 'tasks/a/pause', 'tasks/a/resume', 'tasks/a/stop',
     'tasks/a/takeover', 'tasks/a/handback', 'jobs/j/stop', 'jobs/j/pause', 'jobs/j/resolve', 'jobs/j/review', 'channels/c/probe',
     'channels/c/capability', 'channels/c/ideas']
   for (const path of reads) await requestCore(address, 'GET', '/v1/' + path)
   for (const path of writes) await requestCore(address, 'POST', '/v1/' + path, {})
   expect(send).toHaveBeenCalledTimes(reads.length + writes.length)
-  for (const path of ['events/stream', 'tasks/../core', 'jobs?task=a&x=1', 'tasks/a/inputs', 'grant-objects/r1']) {
+  for (const path of ['events/stream', 'tasks/../core', 'jobs?task=a&x=1', 'tasks/a/inputs', 'grant-objects/r1',
+    'policy/t01', 'policy/t01?synthetic=', 'policy/t01?synthetic=1', 'policy/t01?synthetic=true&x=1', 'policy/t01?synthetic=true&synthetic=false',
+    'budget?study=t01', 'budget?study=t01&synthetic=yes', 'budget?synthetic=true', 'tasks/a?synthetic=true']) {
     await expect(requestCore(address, 'GET', '/v1/' + path)).rejects.toThrow()
   }
   for (const path of ['core', 'jobs', 'channels', 'tasks/a', 'ideas']) {
@@ -222,7 +225,7 @@ const jobRecord = { schema: 'ariadne.job/v1', job_id: 'job-1', request_id: 'r', 
   waiting: null, stop_requested: false, cost_state: 'unknown', cost: 0, accepted: 'event-1', pausable: false, background: false, risk: null, verdict: null,
   runs: secret, args: { path: secret }, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
   receipt: { run: 'run-1', run_sha256: 'a', scripts: { [secret]: 'b' } }, resolution: { outcome: 'succeeded', reason: '电话核对', provider_id: '', usage: null, exit_evidence: secret } }
-const taskRecord = { task: { task_id: 'agent-1', study: 't01', branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
+const taskRecord = { task: { task_id: 'agent-1', study: 't01', synthetic: false, branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
   agent: { task: {}, stopped: false, turns: [{ n: 1, job_id: 'job-1', text: '好', calls: [{ call_id: 'c', tool: 'preview', outcome: 'succeeded', run: 'run-1' }] }], inputs: [],
     evidence: [{ name: 'plan', state: 'present', evidence: ['prop-1'] }], usage: { settled: 1, held: 0, unverified: 0 },
     spec: { kind: 'task', request_id: 'asked-1', base_run: 'r1', fields: { Key: 'id' }, limits: { turns: 8 },
@@ -240,7 +243,7 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
     'POST /v1/jobs/job-1/stop': jobRecord, 'CONFIRM /v1/budget/confirm': jobRecord,
     'GET /v1/events?after=0': { events: [{ seq: 7, task_id: 'agent-1', type: 'exited', data: jobRecord }] },
     'GET /v1/channels': { channels: [{ id: 'local', provider: 'assist', problem: '', endpoint: '', model: { name: 'm' },
-      access: { executor: 'fp', study: 't01', found: { passed: true, detail: '有' }, identity: { executor: { tool: { path: secret } } } } }] },
+      access: { executor: 'fp', study: 't01', synthetic: true, found: { passed: true, detail: '有' }, identity: { executor: { tool: { path: secret } } } } }] },
     'POST /v1/channels/local/probe': { executor: 'fp', identity: { path: secret } },
     'GET /v1/egress/e1': { record: { path: secret }, content: '发出的原文' }
   }
@@ -259,12 +262,12 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
   expect(got['GET /v1/events?after=0']).toEqual({ events: [{ seq: 7, task_id: 'agent-1', job_id: undefined, type: 'exited' }] })
   expect(got['GET /v1/egress/e1']).toEqual({ content: '发出的原文' })
   const task = got['GET /v1/tasks'].tasks[0]
-  expect(task).toMatchObject({ task: { goal: '核对' }, agent: { spec: { request_id: 'asked-1', base_run: 'r1', limits: { turns: 8 } }, turns: [{ text: '好', calls: [{ run: 'run-1' }] }],
+  expect(task).toMatchObject({ task: { goal: '核对', synthetic: false }, agent: { spec: { request_id: 'asked-1', base_run: 'r1', limits: { turns: 8 } }, turns: [{ text: '好', calls: [{ run: 'run-1' }] }],
     evidence: [{ evidence: ['prop-1'] }] }, delegation: { confirmed: true }, state: { state: 'completed' },
     jobs: [{ job_id: 'job-1', parent: 'job-0', accepted: 'event-1', receipt: { run: 'run-1' }, resolution: { reason: '电话核对' } }] })
   expect(got['GET /v1/tasks/agent-1']).toEqual(task)
   expect(got['POST /v1/tasks/agent-1/takeover']).toMatchObject({ takeover: { branch: 'base' }, cost: 3, drafts: [] })
-  expect(got['GET /v1/channels'].channels[0].access.found.detail).toBe('有')
+  expect(got['GET /v1/channels'].channels[0].access).toMatchObject({ synthetic: true, found: { detail: '有' } })
   // An answer without the usual fields and a refusal arrive as they are.
   reply = { error: { code: 'conflict', message: '冲突', run: null } }
   expect(await core.request('GET', '/v1/tasks')).toEqual(reply)
@@ -345,7 +348,7 @@ test('核心原文里超出精确范围的整数，读进来后认得出来', as
   const text = (n: string) => '{"config":{"version":1,"studies":{"t02":{"cost":' + n + '}}}}'
   const read = async (n: string) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(text(n))))
-    return inexact(await requestCore(address, 'GET', '/v1/budget?study=t01'))
+    return inexact(await requestCore(address, 'GET', '/v1/budget?study=t01&synthetic=true'))
   }
   expect(await read('9007199254740991')).toEqual([])
   for (const n of ['9007199254740992', '9007199254740993', '9007199254740995', '9223372036854775807', '-9007199254740993']) {
