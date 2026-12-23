@@ -42,7 +42,7 @@ func unchanged(t *testing.T, s *Store, before map[string][]byte) {
 	}
 }
 func sessionPath(s *Store, p string) string {
-	return filepath.Join(s.Workspace, "sessions", s.Study, p)
+	return filepath.Join(s.Workspace, "sessions", s.Study.Dir(), p)
 }
 func snapshotCopy(t *testing.T, s *Store) *Store {
 	other := fresh(t)
@@ -133,7 +133,7 @@ func TestHistoryIntegrity(t *testing.T) {
 						} else {
 							e.Pos.Filters["kept"] = json.RawMessage("false")
 						}
-						if !e.valid("t01") {
+						if !e.valid(t01) {
 							t.Fatal("mutation must remain a valid event")
 						}
 						rows[0] = marshal(t, e)

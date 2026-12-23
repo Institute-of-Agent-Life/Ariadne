@@ -10,7 +10,7 @@ import (
 // The first cause of a stop or of a refusal stays, whatever is decided later.
 func TestFirstCause(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"})
 	want := map[string]string{}
 	check := func(when string) {
 		t.Helper()
@@ -94,7 +94,7 @@ func TestFirstCause(t *testing.T) {
 // researcher did, who may ask before there is anything to stop.
 func TestCauseOfAStop(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 	s.started(t, "by-hand")
 	must(t, s.Stop("enough", "task", ID("by-hand")))
 	s.started(t, "undone")

@@ -296,7 +296,7 @@ func (f *Frame) verify() (*Verification, error) {
 	if !s.signed(target) {
 		return nil, &Error{Code: "sign_undetermined", Fields: []string{f.Term}}
 	}
-	if df, ok := rational(inf.DF.String()); !ok || df.Cmp(big.NewRat(int64(s.df), 1)) != 0 {
+	if df, ok := rational(string(inf.DF)); !ok || df.Cmp(big.NewRat(int64(s.df), 1)) != 0 {
 		v.differ("df", "recalculated", "report", s.df, inf.DF)
 	}
 	compared := func(quantity int, truth float64) ([]reading, error) {
@@ -435,7 +435,7 @@ func (v *Verification) stated(w *written) {
 	if m.cluster != nil && (inf.Groups == nil || *inf.Groups != m.cluster.count) {
 		v.differ("groups", "recalculated", "report", m.cluster.count, "different")
 	}
-	df, ok := rational(inf.DF.String())
+	df, ok := rational(string(inf.DF))
 	if !ok || df.Sign() <= 0 {
 		v.differ("df", "report", "model", inf.DF, "not positive")
 	}

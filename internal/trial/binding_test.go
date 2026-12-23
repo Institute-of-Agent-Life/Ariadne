@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 )
 
@@ -23,6 +24,10 @@ func TestBinding(t *testing.T) {
 	wrong.Kind = Run
 	expect(t, s.VerifyEvidence("s", x, wrong), WrongKind, "kind")
 	t04.Must(t, s.VerifyEvidence("s", x, *ref))
+	// What it rests on is found by the core, and not said by whoever binds it.
+	told, e := s.Evidence("told", "told", Evidence{Kind: SessionKind, Session: "s", Study: s.Study, Target: to, Files: []Target{*to}})
+	t04.Must(t, e)
+	t04.Must(t, s.VerifyEvidence("s", x, *told))
 	extra, e := s.Evidence("query", "query", Evidence{Kind: SessionKind, Session: "s", Study: s.Study, Target: to, Response: json.RawMessage(`{"confirmed":true}`)})
 	t04.Must(t, e)
 	expect(t, s.VerifyEvidence("s", x, *extra), ReplayUnavailable, "response")
@@ -39,15 +44,15 @@ func TestBinding(t *testing.T) {
 
 func TestViewBeforeBinding(t *testing.T) {
 	t.Parallel()
-	v := objectRef{"proposal", "p", 1}
-	w := &proof{at: "2025-09-01T09:00:00Z", decision: p05{FromPoint: v}, binding: Evidence{RecordedAt: "2025-09-02T09:30:00Z"}}
-	view := &proof{object: v, at: "2025-09-02T09:15:00Z"}
+	v := record.Ref{Kind: "run", ID: "r"}
+	w := &proof{at: "2025-09-01T09:00:00Z", back: v, binding: Evidence{RecordedAt: "2025-09-02T09:30:00Z"}}
+	view := &proof{run: v, at: "2025-09-02T09:15:00Z"}
 	proofs := map[Kind]*proof{Withdraw: w, View: view}
 	end := &End{AdoptedAt: "2025-09-02T09:40:00Z"}
 	if reason := assess(OldVersion, end, proofs); reason != "" {
 		t.Fatal("later binding invalidated in-session view", reason)
 	}
-	view.object.Version++
+	view.run.ID = "other"
 	if reason := assess(OldVersion, end, proofs); reason != WrongVersion {
 		t.Fatal(reason)
 	}

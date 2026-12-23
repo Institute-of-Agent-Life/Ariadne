@@ -29,7 +29,7 @@ func (tx *transaction) loadHistory(id string) error {
 	if _, ok := tx.versions[id]; ok {
 		return nil
 	}
-	dir, err := fs.Dir(tx.root, false, "sessions", tx.Study, "breakpoints", id)
+	dir, err := fs.Dir(tx.root, false, "sessions", tx.Study.Dir(), "breakpoints", id)
 	if errors.Is(err, os.ErrNotExist) {
 		tx.versions[id] = nil
 		return nil
@@ -38,7 +38,7 @@ func (tx *transaction) loadHistory(id string) error {
 		return err
 	}
 	vs, err := fs.History(tx.root, dir, func(v Version, n int) string {
-		if v.BPID != id || v.Version != n || v.SHA256 != v.digest() || !v.Breakpoint.valid(tx.Study, n) {
+		if v.BPID != id || v.Version != n || v.SHA256 != v.digest() || !v.valid(tx.Study) {
 			return ""
 		}
 		return v.RequestID
@@ -51,7 +51,7 @@ func (tx *transaction) loadHistory(id string) error {
 }
 
 func (tx *transaction) loadAll() error {
-	dir, err := fs.Dir(tx.root, false, "sessions", tx.Study, "breakpoints")
+	dir, err := fs.Dir(tx.root, false, "sessions", tx.Study.Dir(), "breakpoints")
 	if err == nil {
 		ids, err := fs.Names(tx.root, dir)
 		if err != nil {
@@ -125,7 +125,7 @@ func (tx *transaction) conflicts(id string) (*fs.Conflicts[Version], error) {
 		return c, nil
 	}
 	c, err := fs.ReadConflicts(tx.root, path.Join(tx.dir, "breakpoints", id), func(v Version) bool {
-		return v.BPID == id && v.Version > 0 && fs.ID(v.RequestID) && v.SHA256 == v.digest() && v.Breakpoint.valid(tx.Study, v.Version)
+		return v.BPID == id && v.Version > 0 && fs.ID(v.RequestID) && v.SHA256 == v.digest() && v.valid(tx.Study)
 	})
 	if err != nil {
 		return nil, err
@@ -170,7 +170,7 @@ func (tx *transaction) planPending() ([]pending, error) {
 			return nil, ErrDamaged
 		}
 		previous = e.Seq
-		if !fs.ID(v.BPID) || v.Version < 1 || !v.Breakpoint.valid(tx.Study, v.Version) || v.SHA256 != v.digest() {
+		if !fs.ID(v.BPID) || v.Version < 1 || !v.valid(tx.Study) || v.SHA256 != v.digest() {
 			return nil, ErrDamaged
 		}
 		if _, err := time.Parse(time.RFC3339Nano, e.At); err != nil || !e.valid(tx.Study) {
@@ -284,7 +284,7 @@ func (tx *transaction) startRepair() (string, error) {
 
 func (tx *transaction) finishRepair(id string) error {
 	if _, exists := tx.requests[id]; !exists {
-		e := tx.stamp(Event{Actor: "system", Type: "log_repaired", RequestID: id})
+		e := tx.stamp(Event{Actor: "system", Type: "log_repaired", RequestID: id, Study: tx.Study})
 		if err := tx.appendLine(e); err != nil {
 			return err
 		}

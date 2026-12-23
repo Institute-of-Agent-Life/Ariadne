@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
@@ -31,6 +35,9 @@ type terminal struct {
 }
 
 var synthetic = refs.Study{ID: "p10-literature", Synthetic: true}
+
+// archived is the study of the runs that the command tests make.
+var archived = refs.Study{ID: "t01", Synthetic: true}
 
 func newTerminal(t *testing.T) *terminal {
 	x := &terminal{t, filepath.Join(t.TempDir(), "runs"), t.TempDir(), filepath.Join(t.TempDir(), "in.json")}
@@ -361,14 +368,131 @@ func TestSuggestionCommands(t *testing.T) {
 	}
 }
 
-func TestSearchCommand(t *testing.T) {
+// A command prints no result that nobody wrote down. What it did is done, and the
+// same command says so once the log can be written again.
+func TestCommandsQuoteResult(t *testing.T) {
 	x := newTerminal(t)
-	x.check(os.Mkdir(filepath.Join(x.work, "library-scripts"), 0700))
-	x.check(os.WriteFile(filepath.Join(x.work, "library-scripts", "one.json"), []byte(`{"schema":"ariadne.library-script/v1","about":{"id":"one","disciplines":["psychology"],"lookup":true,"price":3},"answers":{"reply speed":{"hits":[{"title":"合成文章","doi":"10.1/a","access":"abstract"}],"usage":{"requests":1},"provider_request_id":"p-1"},"lost":{"hits":[],"usage":{"requests":1},"provider_request_id":"p-2"}},"lose":["lost"]}`), 0600))
-	ask := func(id string) string {
-		return x.file(object{"request_id": id, "library": "one", "discipline": "psychology", "query": "reply speed", "filters": object{}})
+	line, code, e := baseline.Run("../../examples/p10-literature/full.manifest.json", x.runs)
+	if e != nil || code != 0 {
+		t.Fatal(line, e)
 	}
-	x.refuse("", "library search", "-in", ask("early"))
+	c, e := lineage.Open(filepath.Join(x.runs, strings.Fields(line)[1])).Coefficient()
+	x.check(e)
+	n, e := strconv.ParseFloat(c.Estimate, 64)
+	x.check(e)
+	said := strconv.FormatFloat(n, 'f', 4, 64)
+	article := filepath.Join(t.TempDir(), "a.txt")
+	x.check(os.WriteFile(article, []byte("回覆越慢，拥有感越低。"), 0600))
+	source := x.do("library import", "-file", article, "-in", x.file(object{"id": "a", "title": "合成文章", "edition": "published"}))["ref"]
+	passage := x.do("library passages", "-in", x.file(object{"id": "p", "source": source, "loc": object{"page": 1, "paragraph": 1}, "quote": "回覆越慢", "span": []int{0, 4}}))["ref"]
+	content, e := json.Marshal(object{"passages": []object{}, "claims": []object{{"text": "系数约为 " + said, "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+		"passages": []object{{"passage": passage, "role": "support"}}, "statistics": []object{}}}})
+	x.check(e)
+	var id string
+	_, e = onBench(x.runs, x.work, io.Discard, func(b *serve.Bench) (any, error) {
+		o, e := b.Suggestions.Submit(synthetic, refs.Assistant("job-1", "main"), suggest.Submission{RequestID: "s-1", Tool: "extract_claims", Kind: "claim", Content: content})
+		id = o.Ref.ID
+		return nil, e
+	})
+	x.check(e)
+	choice := object{"selection": object{"claims": []int{0}}}
+	shown := x.do("suggestion preview", "-id", id, "-in", x.file(choice))
+	adopt := with(choice, object{"request_id": "adopt", "suggestion_sha256": shown["suggestion"].(object)["sha256"], "preview_sha256": shown["preview_sha256"], "reason": "看过原文"})
+
+	nodes := []object{}
+	for _, name := range []string{"speed", "resp"} {
+		nodes = append(nodes, object{"id": name, "construct": x.do("model construct", "-in", x.file(object{"id": name, "name": name}))["ref"]})
+	}
+	x.do("model create", "-in", x.file(object{"id": "m", "nodes": nodes, "edges": []object{{"id": "speed-resp", "from": "speed", "to": "resp", "expected": "+", "rationale": "系数约为 " + said}}}))
+
+	kept := filepath.Join(x.work, "sessions", synthetic.Dir())
+	x.check(os.RemoveAll(kept))
+	x.check(os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
+	quiet := func(words string, more ...string) {
+		t.Helper()
+		code, out, log := x.run(words, more...)
+		if code == 0 || out != "" || strings.Contains(log, said) || !strings.Contains(log, "活动日志写不进") {
+			t.Errorf("%s: exit %d %s %s", words, code, out, log)
+		}
+	}
+	quiet("suggestion preview", "-id", id, "-in", x.file(choice))
+	for range 2 {
+		quiet("suggestion adopt", "-id", id, "-in", x.file(adopt))
+	}
+	quiet("suggestion list")
+	quiet("library claims")
+	quiet("model show", "-id", "m")
+	x.check(os.RemoveAll(kept))
+	x.do("suggestion adopt", "-id", id, "-in", x.file(adopt))
+	x.do("model show", "-id", "m")
+	claims := x.do("library claims")["claims"].([]any)
+	if len(claims) != 1 || claims[0].(object)["ref"].(object)["version"] != 1.0 {
+		t.Fatal(claims)
+	}
+	seen, e := (&session.Store{Workspace: x.work, Study: synthetic}).Events()
+	x.check(e)
+	if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
+		t.Fatal("nobody wrote down that it was shown")
+	}
+}
+
+// The older commands print what somebody wrote about a study as well.
+func TestOlderCommandsQuoteResult(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	c, e := lineage.Open(filepath.Join(f.runs, f.base)).Coefficient()
+	require(t, e)
+	n, e := strconv.ParseFloat(c.Estimate, 64)
+	require(t, e)
+	said := strconv.FormatFloat(n, 'f', 4, 64)
+	f.qualify(t)
+	plain, asks := f.create(t, f.input("plain", "看看这些评论")), f.create(t, f.input("asks", "为什么系数是 "+said))
+	p := f.write(t, "p.json", branch.Input{Base: branch.Base{Run: f.base}, RequestID: "quoting", Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}}, Label: "batch", Purpose: "test", Reason: "系数约为 " + said, CreatedBy: "tester"})
+	propose := []string{"branch", "propose", "-in", p}
+	show, list := []string{"task", "show", "-task", asks}, []string{"task", "list"}
+	kept := filepath.Join(f.work, "sessions", archived.Dir())
+	require(t, os.RemoveAll(kept))
+	require(t, os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
+	run := func(args []string) (string, string, error) {
+		var out, log bytes.Buffer
+		c := f.command(args...)
+		c.Stdout, c.Stderr = &out, &log
+		e := c.Run()
+		return out.String(), log.String(), e
+	}
+	if out, log, e := run([]string{"task", "show", "-task", plain}); e != nil || !strings.Contains(out, plain) {
+		t.Fatal("a task that quotes nothing: ", out, log, e)
+	}
+	// What was asked for is kept, and the same request gives it later.
+	for _, args := range [][]string{propose, propose, show, list} {
+		if out, log, e := run(args); e == nil || out != "" || strings.Contains(log, said) || !strings.Contains(log, "活动日志写不进") {
+			t.Errorf("%s: %v %s %s", args[:2], e, out, log)
+		}
+	}
+	require(t, os.RemoveAll(kept))
+	for _, args := range [][]string{propose, show, list} {
+		require(t, os.RemoveAll(kept))
+		if out, log, e := run(args); e != nil || !strings.Contains(out, said) {
+			t.Fatal(args[:2], out, log, e)
+		}
+		seen, e := (&session.Store{Workspace: f.work, Study: archived}).Events()
+		require(t, e)
+		if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
+			t.Fatal("nobody wrote down what this showed: ", args[:2])
+		}
+	}
+}
+
+// script puts a database there that loses one answer, and may tell later what it was.
+func (x *terminal) script(lookup bool) {
+	x.Helper()
+	x.check(os.Mkdir(filepath.Join(x.work, "library-scripts"), 0700))
+	x.check(os.WriteFile(filepath.Join(x.work, "library-scripts", "one.json"), fmt.Appendf(nil, `{"schema":"ariadne.library-script/v1","about":{"id":"one","disciplines":["psychology"],"lookup":%t,"price":3},"answers":{"reply speed":{"hits":[{"title":"合成文章","doi":"10.1/a","access":"abstract"}],"usage":{"requests":1},"provider_request_id":"p-1"},"lost":{"hits":[],"usage":{"requests":1},"provider_request_id":"p-2"}},"lose":["lost"]}`, lookup), 0600))
+}
+
+// allow lets the researcher search it.
+func (x *terminal) allow() {
+	x.Helper()
 	d, e := branch.Open(x.runs, x.work)
 	x.check(e)
 	raw, e := json.Marshal(object{"study": synthetic, "run": nil, "libraries": []object{{"id": "one", "disciplines": []string{"psychology"}}}})
@@ -377,6 +501,56 @@ func TestSearchCommand(t *testing.T) {
 		Object: policy.Object{Study: synthetic.ID, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 	x.check(budget.Publish(d.Jobs(), budget.Config{Prices: map[string]int64{"local/search_library": 3}}, true, 0))
 	d.Close()
+}
+
+// Why somebody closed a search is printed with it, and may quote a result.
+func TestJobCommandsQuoteResult(t *testing.T) {
+	x := newTerminal(t)
+	line, code, e := baseline.Run("../../examples/p10-literature/full.manifest.json", x.runs)
+	if e != nil || code != 0 {
+		t.Fatal(line, e)
+	}
+	c, e := lineage.Open(filepath.Join(x.runs, strings.Fields(line)[1])).Coefficient()
+	x.check(e)
+	n, e := strconv.ParseFloat(c.Estimate, 64)
+	x.check(e)
+	said := strconv.FormatFloat(n, 'f', 4, 64)
+	x.script(false)
+	x.allow()
+	x.do("library search", "-in", x.file(object{"request_id": "lost", "library": "one", "discipline": "psychology", "query": "lost", "filters": object{}}))
+	job := func(op string, more ...string) (int, string, string) {
+		var out, log bytes.Buffer
+		code := run(append([]string{"job", op, "-job", jobs.ID("lost"), "-workspace", x.work, "-runs", x.runs}, more...), &out, &log)
+		return code, out.String(), log.String()
+	}
+	kept := filepath.Join(x.work, "sessions", synthetic.Dir())
+	x.check(os.RemoveAll(kept))
+	x.check(os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
+	reason := x.file(object{"outcome": "succeeded", "provider_id": "p-2", "usage": 3, "confirm_usage": true, "reason": "对过账单，系数约为 " + said})
+	for _, words := range [][]string{{"resolve", "-in", reason}, {"show"}} {
+		if code, out, log := job(words[0], words[1:]...); code == 0 || out != "" || strings.Contains(log, said) || !strings.Contains(log, "活动日志写不进") {
+			t.Errorf("job %s: exit %d %s %s", words[0], code, out, log)
+		}
+	}
+	x.check(os.RemoveAll(kept))
+	if code, out, log := job("show"); code != 0 || !strings.Contains(out, said) || !strings.Contains(out, `"cost":3`) {
+		t.Fatal(code, out, log)
+	}
+	seen, e := (&session.Store{Workspace: x.work, Study: synthetic}).Events()
+	x.check(e)
+	if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
+		t.Fatal("nobody wrote down that it was shown")
+	}
+}
+
+func TestSearchCommand(t *testing.T) {
+	x := newTerminal(t)
+	x.script(true)
+	ask := func(id string) string {
+		return x.file(object{"request_id": id, "library": "one", "discipline": "psychology", "query": "reply speed", "filters": object{}})
+	}
+	x.refuse("", "library search", "-in", ask("early"))
+	x.allow()
 	x.do("library search", "-in", ask("first"))
 
 	// The answer is lost. The same command again finds out what became of it.
@@ -427,13 +601,13 @@ func TestContrastIsNoted(t *testing.T) {
 	if code, out, log := contrast(x.work); code != 0 || !strings.Contains(out, "estimate") {
 		t.Fatal(code, out, log)
 	}
-	log, e := (&session.Store{Workspace: x.work, Study: "t01"}).Events()
+	log, e := (&session.Store{Workspace: x.work, Study: archived}).Events()
 	x.check(e)
 	if len(log) != 2 || log[1].Surface != "command" || log[1].Shown.Run != id {
 		t.Fatal(fmt.Sprintf("%+v", log))
 	}
 	broken := t.TempDir()
-	x.check(os.MkdirAll(filepath.Join(broken, "sessions", "t01", "activity.jsonl"), 0700))
+	x.check(os.MkdirAll(filepath.Join(broken, "sessions", archived.Dir(), "activity.jsonl"), 0700))
 	if code, out, log := contrast(broken); code == 0 || out != "" || !strings.Contains(log, "活动日志") {
 		t.Fatal(code, out, log)
 	}

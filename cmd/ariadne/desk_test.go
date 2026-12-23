@@ -246,7 +246,7 @@ func TestDesk(t *testing.T) {
 	}
 	// A result counts as seen once somebody reads the delivery that has it.
 	noted := func() bool {
-		log, e := os.ReadFile(filepath.Join(f.work, "sessions", x.Study, "activity.jsonl"))
+		log, e := os.ReadFile(filepath.Join(f.work, "sessions", x.Study+"@synthetic", "activity.jsonl"))
 		return e == nil && strings.Contains(string(log), `"surface":"task"`)
 	}
 	if noted() {
@@ -650,7 +650,7 @@ func (f *taskFixture) quoted(t *testing.T) string {
 // surfaces are the places where a result was shown.
 func (f *taskFixture) surfaces(t *testing.T) (out []string) {
 	t.Helper()
-	log, e := (&session.Store{Workspace: f.work, Study: "t01"}).Events()
+	log, e := (&session.Store{Workspace: f.work, Study: archived}).Events()
 	require(t, e)
 	for _, x := range log {
 		if x.Type == session.ResultShown {
@@ -680,7 +680,7 @@ func TestTaskQuotesResult(t *testing.T) {
 		t.Fatal("nobody read the reply yet:", got)
 	}
 
-	log := filepath.Join(f.work, "sessions", "t01")
+	log := filepath.Join(f.work, "sessions", archived.Dir())
 	stop := func() {
 		t.Helper()
 		var core serve.Core

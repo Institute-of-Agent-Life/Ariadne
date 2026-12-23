@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type message struct{ task, id, text string }
@@ -143,11 +144,12 @@ func sequence(log, want []Event) bool {
 		return false
 	}
 	for i, ev := range log {
-		if _, err := time.Parse(time.RFC3339Nano, ev.At); err != nil || ev.Seq != int64(i+1) {
+		if _, err := time.Parse(time.RFC3339Nano, ev.At); err != nil || ev.Seq != int64(i+1) || ev.Study != t01 {
 			return false
 		}
 		ev.At = ""
 		ev.Seq = 0
+		ev.Study = refs.Study{}
 		if !reflect.DeepEqual(ev, want[i]) {
 			return false
 		}

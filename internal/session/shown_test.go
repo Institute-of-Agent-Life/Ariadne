@@ -6,14 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestShownResults(t *testing.T) {
 	work := t.TempDir()
-	s := &Store{Workspace: work, Study: "study"}
+	of := refs.Study{ID: "study", Synthetic: true}
+	s := &Store{Workspace: work, Study: of}
 	// A log from before these events is read as it is, and goes on.
-	old := `{"seq":1,"at":"2026-10-01T12:00:00Z","actor":"researcher","type":"open_study","request_id":"old"}` + "\n"
-	dir := filepath.Join(work, "sessions", "study")
+	old := `{"seq":1,"at":"2026-10-01T12:00:00Z","actor":"researcher","type":"open_study","study":{"id":"study","synthetic":true},"request_id":"old"}` + "\n"
+	dir := filepath.Join(work, "sessions", of.Dir())
 	if e := errors.Join(os.MkdirAll(dir, 0700), os.WriteFile(filepath.Join(dir, "activity.jsonl"), []byte(old), 0600)); e != nil {
 		t.Fatal(e)
 	}
@@ -44,7 +47,7 @@ func TestShownResults(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	all, err := (&Store{Workspace: work, Study: "study"}).Events()
+	all, err := (&Store{Workspace: work, Study: of}).Events()
 	if err != nil || len(all) != 3 || all[0].Type != "open_study" || !all[1].Shown.Older || all[2].Shown.Run != "r1" || all[2].Seq != 3 {
 		t.Fatal(all, err)
 	}

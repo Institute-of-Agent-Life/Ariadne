@@ -167,7 +167,7 @@ func setup(t *testing.T, body string) *fixture {
 	f.publish(true)
 	must(t, budget.Publish(f.s, budget.Config{Prices: map[string]int64{"fake/assist_code": 5}}, true, 0))
 	must(t, f.s.Locked(func() error {
-		return f.s.Task(jobs.Task{ID: "task", Study: "t01", Channel: "fake", By: "synthetic"})
+		return f.s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "fake", By: "synthetic"})
 	}))
 	f.access = egress.Access{Recipient: f.fp, Study: "t01", Channel: "fake", Level: "summary", PolicyVersion: 1}
 	f.binding = f.stage("request")

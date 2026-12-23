@@ -82,11 +82,12 @@ func exact(r *os.Root, dir, name string) error {
 }
 
 // Dir validates each component before looking up its child, including on
-// case-sensitive hosts where Lstat alone would allow a second spelling.
+// case-sensitive hosts where Lstat alone would allow a second spelling. A
+// component is an identifier or the name of a study.
 func Dir(r *os.Root, create bool, parts ...string) (string, error) {
 	dir := "."
 	for _, name := range parts {
-		if !ID(name) {
+		if _, _, study := ParseStudy(name); !study && !ID(name) {
 			return "", Invalid
 		}
 		if e := exact(r, dir, name); e != nil {
@@ -155,12 +156,26 @@ func File(r *os.Root, p string, flags int) (*os.File, error) {
 	return f, nil
 }
 func Lock(r *os.Root, p string) (*os.File, error) {
-	f, e := File(r, p, os.O_CREATE|os.O_RDWR)
+	return flock(r, p, os.O_CREATE|os.O_RDWR, syscall.LOCK_EX)
+}
+
+// Share takes an existing lock for a reader. It excludes writers only.
+func Share(r *os.Root, p string) (*os.File, error) {
+	return flock(r, p, os.O_RDONLY, syscall.LOCK_SH)
+}
+
+// Unlock gives a lock back. Closing the file is not enough while a child process
+// that was just started still has it open.
+func Unlock(f *os.File) error {
+	return errors.Join(syscall.Flock(int(f.Fd()), syscall.LOCK_UN), f.Close())
+}
+func flock(r *os.Root, p string, flags, how int) (*os.File, error) {
+	f, e := File(r, p, flags)
 	if e != nil {
 		return nil, e
 	}
 	for {
-		e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		e = syscall.Flock(int(f.Fd()), how)
 		if e != syscall.EINTR {
 			break
 		}

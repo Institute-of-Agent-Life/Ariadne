@@ -254,15 +254,22 @@ func (l *lab) call(path string, body any) (int, []byte) {
 	return w.Code, w.Body.Bytes()
 }
 
-// ask sends a request that has to succeed. While the core cannot tell yet whether
-// the work was taken, it says to ask again.
-func (l *lab) ask(path string, body, out any) {
+// settled sends a request until its answer is known. While the core cannot tell
+// yet whether the work was taken, it says to ask again.
+func (l *lab) settled(path string, body any) (int, []byte) {
 	l.Helper()
 	code, got := l.call(path, body)
 	for end := time.Now().Add(2 * time.Minute); code == 409 && strings.Contains(string(got), pending) && time.Now().Before(end); {
 		time.Sleep(50 * time.Millisecond)
 		code, got = l.call(path, body)
 	}
+	return code, got
+}
+
+// ask sends a request that has to succeed.
+func (l *lab) ask(path string, body, out any) {
+	l.Helper()
+	code, got := l.settled(path, body)
 	if code != 200 {
 		l.Fatalf("%s: %d %s", path, code, got)
 	}
@@ -379,7 +386,7 @@ func TestDelegationIsShownFirst(t *testing.T) {
 		// Once it was shown, the same confirmation counts.
 		delete(in, "content_sha256")
 		l.shown(in)
-		if log, e := os.ReadFile(l.work + "/sessions/" + in["study"].(string) + "/activity.jsonl"); strings.Contains(string(log), `"result_shown"`) {
+		if log, e := os.ReadFile(l.work + "/sessions/" + in["study"].(string) + "@synthetic/activity.jsonl"); strings.Contains(string(log), `"result_shown"`) {
 			t.Fatal("only names and digests were shown, and a result was written down", e)
 		}
 		l.ask("delegations", in, nil)
@@ -1415,6 +1422,66 @@ func TestRepeatedRequestSaysHowItStands(t *testing.T) {
 	}
 }
 
+// The task of a delegation from before the kind of a study was recorded lacks it.
+// The same request finds that task again, whether it was confirmed by then or
+// not, and leaves it as it is.
+func TestEarlierDelegation(t *testing.T) {
+	t.Parallel()
+	for _, confirmed := range []bool{true, false} {
+		l := newLab(t)
+		in := l.want("work", "yuki", "核對產品月的規則。")
+		made := l.shown(in)
+		if confirmed {
+			l.ask("delegations", in, &made)
+			l.reaches(made.Task, "completed")
+		}
+		l.shut(l.api)
+		file, log := l.work+"/tasks/"+made.Task+"/task.json", l.work+"/events.jsonl"
+		whole := contents(t, file)
+		earlier := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
+		if n := bytes.Count(contents(t, log), whole); n != 1 || bytes.Equal(earlier, whole) {
+			t.Fatal(n, string(whole))
+		}
+		must(t, os.WriteFile(log, bytes.Replace(contents(t, log), whole, earlier, 1), 0600))
+		must(t, os.WriteFile(file, earlier, 0600))
+		l.open()
+		if !confirmed {
+			// What was shown then is the digest of a task without the kind.
+			w, e := l.desk.workerFor(made.Task)
+			must(t, e)
+			content, e := w.stage()
+			must(t, e)
+			sum, e := w.seal(content)
+			must(t, e)
+			shown := l.work + "/" + shownFile(made.Task)
+			text := bytes.Replace(contents(t, shown), []byte(made.SHA256), []byte(sum), 1)
+			if sum == made.SHA256 || !bytes.Contains(text, []byte(sum)) {
+				t.Fatal(string(text))
+			}
+			must(t, os.WriteFile(shown, text, 0600))
+			delete(in, "content_sha256")
+			if l.shown(in).SHA256 != sum {
+				t.Fatal(in)
+			}
+		}
+		for range 2 {
+			var again labAnswer
+			l.ask("delegations", in, &again)
+			if again.Task != made.Task || confirmed && again.Job != made.Job || !again.Created {
+				t.Fatal(made, again)
+			}
+		}
+		l.reaches(made.Task, "completed")
+		if l.yuki.posts() != 1 || !bytes.Equal(contents(t, file), earlier) {
+			t.Fatal(l.yuki.posts(), string(contents(t, file)))
+		}
+		in["goal"] = "另一個目標。"
+		if code, got := l.call("delegations", in); code != 409 {
+			t.Fatal(code, string(got))
+		}
+	}
+}
+
 // reviewer sets up a channel that may look at a delegation, for a known price.
 // What it returns counts its calls in the present core.
 func (l *lab) reviewer(calls *atomic.Int32, edit func(int32, *model.Response) error) func() {
@@ -1582,7 +1649,7 @@ func TestChannelSwitched(t *testing.T) {
 			made := l.shown(in)
 			n := 0
 			var act func() (int, []byte)
-			switch act = func() (int, []byte) { return l.call("delegations", in) }; way {
+			switch act = func() (int, []byte) { return l.settled("delegations", in) }; way {
 			case "sent later":
 				l.at("delegation-confirmed", func() error { return errors.New("cut") })
 				act()
@@ -1595,14 +1662,14 @@ func TestChannelSwitched(t *testing.T) {
 				l.ask("delegations", in, &made)
 				act = func() (int, []byte) {
 					n++
-					return l.call("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
+					return l.settled("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
 				}
 			case "risk":
 				l.ask("delegations", in, &made)
 				l.ask("jobs/"+made.Job+"/review", object{"request_id": "ask", "body": object{"channel": "peer"}}, nil)
 				act = func() (int, []byte) {
 					n++
-					return l.call("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
+					return l.settled("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
 				}
 			}
 			mixed := func(key string) object {
@@ -1753,9 +1820,9 @@ func TestAlteredJob(t *testing.T) {
 				act := func() (int, []byte) {
 					n++
 					if way == "cost" {
-						return l.call("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
+						return l.settled("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
 					}
-					return l.call("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
+					return l.settled("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
 				}
 				file := l.work + "/jobs/" + made.Job + "/job.json"
 				whole := contents(t, file)
@@ -1883,7 +1950,7 @@ func TestStopOfOtherServiceWork(t *testing.T) {
 	l := newLab(t)
 	s := &jobs.Store{Root: l.desk.s.Root}
 	must(t, s.Locked(func() error {
-		return s.Task(jobs.Task{ID: "elsewhere", Study: "t01", Goal: "goal", Channel: "yuki", By: "tester"})
+		return s.Task(jobs.Task{ID: "elsewhere", Study: "t01", Synthetic: jobs.Synthetic, Goal: "goal", Channel: "yuki", By: "tester"})
 	}))
 	j, e := s.ExecuteExternal(jobs.Binding{RequestID: "earlier", Kind: "yuki", TaskID: "elsewhere", StepKey: "step", OriginStep: "step", Executor: l.fps["yuki"],
 		Yuki: &jobs.YukiBinding{Origin: "https://service.invalid", Operation: "message", PayloadHash: "x"}}, func(j *jobs.Job) error { return s.Accept(j.ID, "p") })
@@ -1925,6 +1992,8 @@ func TestSealCoversEverything(t *testing.T) {
 				v.SetBool(!v.Bool())
 			case reflect.Int, reflect.Int64:
 				v.SetInt(v.Int() + 1)
+			case reflect.Uint8: // jobs.StudyKind
+				v.SetUint(v.Uint() ^ uint64(jobs.Real^jobs.Synthetic))
 			case reflect.Slice:
 				v.Set(reflect.Append(v.Slice3(0, v.Len(), v.Len()), reflect.New(v.Type().Elem()).Elem()))
 			default:

@@ -1,28 +1,40 @@
 package trial
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
+	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
-// The decision suite needs one real run and no derived one.
 func TestDecision(t *testing.T) {
 	t.Parallel()
-	f := t04.New(t)
-	f.Load(t, "A")
+	f := study.New(t, false)
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T, *bench)
 	}{
-		{"Flow", decisionFlow}, {"Shape", decisionShape}, {"Withdrawals", withdrawals}, {"Basis", decisionBasis},
+		{"Flow", decisionFlow}, {"Refusals", refusals}, {"Interrupted", interrupted}, {"Versions", versions}, {"Views", views}, {"Damage", damage}, {"Basis", decisionBasis},
 		{"CitedOnce", citedOnce}, {"MetClaims", metClaims}, {"Unreplayable", unreplayable}, {"ChangesGap", changesGap},
 	} {
-		t.Run(tc.name, func(t *testing.T) { t.Parallel(); tc.run(t, newBench(t, f.Runs, f.Work, f.IDs["A"])) })
+		t.Run(tc.name, func(t *testing.T) { t.Parallel(); tc.run(t, newBench(t, f)) })
 	}
 }
 
@@ -87,100 +99,379 @@ func decisionFlow(t *testing.T, s *bench) {
 	t04.Must(t, e)
 }
 
-func decisionShape(t *testing.T, b *bench) {
-	b.begin(t, "retell", Retell, nil)
-	end := b.complete(t, "retell", Retell)
-	n := 0
-	verify := func(kind string, edit fields) error {
-		n++
-		id := "d" + string(rune('a'+n/26)) + string(rune('a'+n%26))
-		k := DecisionKind
-		if kind == "withdraw" {
-			k = Withdraw
-			b.decide(t, "adopted-"+id, "adopt_exception", b.now, fields{"outputs": []objectRef{b.proposal}})
-			linked := fields{"target_decision": "adopted-" + id, "from_point": b.proposal}
-			maps.Copy(linked, edit)
-			edit = linked
-		}
-		ref := bind(t, b.Store, "retell", id, k, b.decide(t, id, kind, b.now, edit))
-		return b.VerifyEvidence("retell", end, *ref)
-	}
-	for kind, special := range map[string][]string{
-		"defer":    {"target", "claim_sha256", "reopen_condition", "impact"},
-		"reject":   {"target", "claim_sha256", "reopen_condition", "impact"},
-		"withdraw": {"target_decision", "from_point", "carried", "not_carried"},
-	} {
-		t04.Must(t, verify(kind, nil))
-		for _, field := range append(special, "proposed_by", "executed_by", "decided_by", "inputs", "reason", "evidence", "seen", "preview_sha256", "entry", "at", "outputs") {
-			expect(t, verify(kind, fields{field: nil}), Invalid, field)
-		}
-	}
+// refusals looks for the reason of a refusal in each kind of decision.
+func refusals(t *testing.T, b *bench) {
+	var x *record.Decision
+	b.other = map[Kind]func() *Target{DecisionKind: func() *Target { return b.cite(t, x) }}
 	for _, tc := range []struct {
-		field string
-		value any
+		id     string
+		make   func() *record.Decision
+		reason Reason
 	}{
-		{"decided_by", " "}, {"decided_by", t04.SHA([]byte("executor"))}, {"target", objectRef{"proposal", "p", 0}},
-		{"claim_sha256", "synthetic"}, {"preview_sha256", "synthetic"}, {"entry", "tree"}, {"impact", ""}, {"at", "yesterday"},
+		{"deferred", func() *record.Decision { return b.hold(t, record.Defer) }, ""},
+		{"rejected", func() *record.Decision { return b.hold(t, record.Reject) }, ""},
+		{"adopted", func() *record.Decision { return b.adopt(t) }, AnswerMismatch},
 	} {
-		expect(t, verify("reject", fields{tc.field: tc.value}), Invalid, tc.field)
+		x = tc.make()
+		b.session(t, tc.id, Retell, nil, nil)
+		end := End{EndedAt: b.after}
+		t04.Must(t, b.VerifyEvidence(tc.id, end, *b.refs[tc.id][DecisionKind]))
+		if tc.reason == "" {
+			b.passed(t, tc.id)
+		} else {
+			b.failed(t, tc.id, Refusal, tc.reason)
+		}
+		undone := b.withdraw(t, x)
+		b.failed(t, tc.id, Refusal, Invalid)
+		for k, x := range map[Kind]*record.Decision{Withdraw: x, DecisionKind: undone} {
+			expect(t, b.VerifyEvidence(tc.id, end, *bind(t, b.Store, tc.id, tc.id+"-as-"+string(k), k, b.cite(t, x))), WrongKind, "decision")
+		}
 	}
-	expect(t, verify("reject", fields{"kind": "refuse"}), WrongKind, "decision")
-	expect(t, verify("reject", fields{"schema": "ariadne.decision/v2"}), WrongKind, "decision")
-	expect(t, verify("reject", fields{"study": Study{ID: "t04"}}), WrongStudy, "decision")
-	// Records older than the decision entry carry explicit nulls.
-	t04.Must(t, verify("reject", fields{"entry": "legacy", "preview_sha256": rawNull}))
-	t04.Must(t, verify("reject", fields{"entry": "migrated", "preview_sha256": rawNull, "seen": rawNull}))
-	expect(t, verify("reject", fields{"preview_sha256": rawNull}), Invalid, "preview_sha256")
-	expect(t, verify("reject", fields{"entry": "legacy", "seen": rawNull}), Invalid, "seen")
-	b.end(t, "retell", end)
-	b.passed(t, "retell")
-	// The target digest is pinned, so an incomplete refusal cannot replace it.
-	disturb(t, b.Workspace+"/decisions/retell.json", set(t, "decided_by", nil), func() { b.failed(t, "retell", Refusal, WrongDigest) })
-	b.passed(t, "retell")
+	// One that was withdrawn after the session is still what was found in it.
+	x = b.hold(t, record.Defer)
+	b.session(t, "early", Retell, nil, func(x *End) { x.AdoptedAt = stamp(time.Now()); x.EndedAt = x.AdoptedAt })
+	b.withdraw(t, x)
+	b.passed(t, "early")
+	expect(t, b.VerifyEvidence("early", End{EndedAt: stamp(b.now)}, *b.refs["early"][DecisionKind]), WrongTime, "target")
+
+	// The same name stands for another study without the synthetic mark.
+	twin := b.Store
+	twin.Study.Synthetic = false
+	first(t, twin)
+	end := window(t, twin, "twin", b.before, b.after, Retell)
+	expect(t, twin.VerifyEvidence("twin", end, *bind(t, twin, "twin", "foreign", DecisionKind, b.cite(t, x))), WrongStudy, "decision")
 }
 
-func withdrawals(t *testing.T, b *bench) {
-	b.session(t, "next", NextDay, nil, nil)
-	b.session(t, "retell", Retell, nil, nil)
-	b.passed(t, "next")
+// interrupted cuts off the withdrawal of a cited decision. Until somebody completes
+// it nobody can tell whether that decision still stood, and looking changes nothing.
+func interrupted(t *testing.T, b *bench) {
+	x := b.hold(t, record.Reject)
+	b.other = map[Kind]func() *Target{DecisionKind: func() *Target { return b.cite(t, x) }}
+	of := b.session(t, "retell", Retell, nil, nil)
 	b.passed(t, "retell")
-	dir := b.Workspace + "/decisions/"
-	// The withdrawn decision is not pinned by the evidence. Its loss must show.
-	for field, reason := range map[string]Reason{"decided_by": Invalid, "inputs": Invalid, "outputs": Invalid} {
-		disturb(t, dir+"adopted-next.json", set(t, field, nil), func() { b.failed(t, "next", OldVersion, reason) })
+	end, ref := End{EndedAt: b.after}, *b.refs["retell"][DecisionKind]
+	keep := func(id string) error {
+		var v Decision
+		study.Load(t, "decisions/incomplete", &v)
+		var start Start
+		t04.Must(t, b.Read("sessions/retell/start.json", &start))
+		v.Criteria, v.Outcome, v.Retest = start.CriteriaLock, Continue, nil
+		v.PerCriterion = []Assessment{{v.PerCriterion[0].ID, true, []SessionRef{of}}}
+		_, e := b.Decision(id, id, v)
+		return e
 	}
-	disturb(t, dir+"adopted-next.json", set(t, "kind", "refuse"), func() { b.failed(t, "next", OldVersion, Invalid) })
-	disturb(t, dir+"adopted-next.json", set(t, "outputs", []objectRef{{"proposal", "p", 2}}), func() { b.failed(t, "next", OldVersion, WrongVersion) })
-	disturb(t, dir+"adopted-next.json", set(t, "outputs", []objectRef{{"proposal", "other", 1}}), func() { b.failed(t, "next", OldVersion, WrongVersion) })
-	b.passed(t, "next")
+	t04.Must(t, keep("whole"))
 
-	// An incomplete withdrawal leaves the refusal in force. A complete one ends it.
-	from := fields{"target_decision": "retell", "from_point": objectRef{"proposal", "p", 1}}
-	at := b.now.Add(time.Minute)
-	for _, edit := range []fields{{"decided_by": nil}, {"carried": nil}, {"from_point": objectRef{"proposal", "p", 2}}, {"from_point": objectRef{"proposal", "other", 1}}, {"at": stamp(b.now.Add(-time.Minute))}} {
-		bad := maps.Clone(from)
-		maps.Copy(bad, edit)
-		b.decide(t, "undo", "withdraw", at, bad)
-		b.passed(t, "retell")
+	stop := errors.New("cut")
+	d, e := branch.Open(b.Runs, b.Workspace)
+	t04.Must(t, e)
+	defer d.Close()
+	d.Configure = func(s *jobs.Store) {
+		s.Fault = func(stage string) error {
+			if stage == "decision-intent" {
+				return stop
+			}
+			return nil
+		}
 	}
-	b.decide(t, "undo", "withdraw", at, from)
+	r := decision.Request{RequestID: "cut", Study: record.Study(b.Study), Kind: record.Withdraw, By: "observer", Reason: "synthetic", Withdraw: &decision.Withdraw{TargetDecision: x.ID}}
+	p, e := decision.Examine(d, r)
+	t04.Must(t, e)
+	r.PreviewSHA256 = p.SHA256
+	if _, e = decision.Decide(d, r); !errors.Is(e, stop) {
+		t.Fatal(e)
+	}
+	before := tree(t, b.Workspace+"/decisions")
+	expect(t, b.VerifyEvidence("retell", end, ref), ReplayUnavailable, "decision")
+	b.failed(t, "retell", Refusal, ReplayUnavailable)
+	if m := b.metrics(t, "retell"); m.Checks[Refusal] != Unverified {
+		t.Fatal(m)
+	}
+	expect(t, keep("early"), ReplayUnavailable, "per_criterion")
+	if !reflect.DeepEqual(before, tree(t, b.Workspace+"/decisions")) {
+		t.Fatal("looking completed the withdrawal")
+	}
+
+	root, e := os.OpenRoot(b.Workspace)
+	t04.Must(t, e)
+	defer root.Close()
+	t04.Must(t, record.Reconcile(root, nil))
+	expect(t, b.VerifyEvidence("retell", end, ref), Invalid, "withdrawn")
 	b.failed(t, "retell", Refusal, Invalid)
-	b.decide(t, "undo", "withdraw", instant(b.after).Add(time.Minute), from)
-	b.passed(t, "retell")
+}
 
-	// The first withdrawal stays valid when it is repeated. The repeat is not.
+// versions compares what was opened on the next day with the version that the
+// withdrawal of the day before points to.
+func versions(t *testing.T, b *bench) {
+	exception := func() *record.Decision { return b.withdraw(t, b.adopt(t)) }
+	line := 0 // versions of the mainline so far
+	mainline := func() *record.Decision {
+		x := b.withdraw(t, b.choose(t, b.derived, line), 1)
+		line = x.Output("mainline").Version
+		return x
+	}
+	// Until the researcher chose, the newest run was the mainline.
+	first := b.ids["C"]
+	seen := b.at("record", "n0008", "")
+	for _, tc := range []struct {
+		id     string
+		from   func() *record.Decision
+		view   string
+		on     func(*session.Event) // what was opened there, if not the run
+		reason Reason
+	}{
+		{"exception", exception, b.derived, nil, ""},
+		{"exception-base", exception, b.run, nil, WrongVersion},
+		{"exception-record", exception, b.derived, seen, ""},
+		{"exception-other", exception, b.derived, b.at("run", b.run, ""), ReplayMismatch},
+		{"mainline", mainline, first, nil, ""},
+		{"mainline-left", mainline, b.derived, nil, WrongVersion},
+		{"mainline-record", mainline, first, seen, ""},
+		{"mainline-other", mainline, first, b.at("run", b.derived, ""), ReplayMismatch},
+		{"mainline-branch", mainline, first, b.at("record", "n0008", "aside"), ReplayMismatch},
+		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, b.derived, nil, WrongKind},
+		{"text", func() *record.Decision { return b.withdraw(t, b.quote(t), 0) }, b.derived, nil, WrongKind},
+	} {
+		b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }, View: func() *Target { return b.look(t, tc.view, tc.on) }}
+		if tc.reason == ReplayMismatch { // such a view is no evidence at all
+			b.begin(t, tc.id, NextDay, nil)
+			_, e := b.End("end-"+tc.id, tc.id, b.complete(t, tc.id, NextDay))
+			expect(t, e, ReplayMismatch, "view.place")
+			continue
+		}
+		b.session(t, tc.id, NextDay, nil, nil)
+		if tc.reason == "" {
+			b.passed(t, tc.id)
+		} else {
+			b.failed(t, tc.id, OldVersion, tc.reason)
+		}
+	}
+	// What was withdrawn on the same day is not found again on the next one.
+	b.begin(t, "same-day", NextDay, func(x *Start) { x.StartedAt = stamp(b.now.Add(-time.Hour)) })
+	ref := bind(t, b.Store, "same-day", "today", Withdraw, b.cite(t, exception()))
+	expect(t, b.VerifyEvidence("same-day", End{EndedAt: b.after}, *ref), WrongTime, "target")
+}
+
+// views accepts only a line that records what the researcher opened, and that the
+// session itself counts.
+func views(t *testing.T, b *bench) {
+	b.begin(t, "next", NextDay, nil)
 	end := End{EndedAt: b.after}
-	day := instant(b.before).AddDate(0, 0, -1)
-	again := fields{"target_decision": "adopted-next", "from_point": b.proposal}
-	repeat := bind(t, b.Store, "next", "repeat", Withdraw, b.decide(t, "repeat", "withdraw", day.Add(time.Nanosecond), again))
-	expect(t, b.VerifyEvidence("next", end, *repeat), Invalid, "withdrawn")
-	b.passed(t, "next")
+	log := "sessions/" + refs.Study(b.Study).Dir() + "/activity.jsonl"
+	same := func(*session.Event) {}
+	var picked struct{ ID string }
+	pair := b.selected(t, b.run)
+	t04.Must(t, json.Unmarshal(t04.Read(t, pair), &picked))
+	last := "" // the request of the line before
+	for i, tc := range []struct {
+		change func(*session.Event)
+		file   func([]byte) []byte
+		reason Reason
+		field  string
+	}{
+		{same, nil, "", ""},
+		{func(ev *session.Event) { ev.Pos, ev.Type = nil, "open_study" }, nil, Invalid, "view"},
+		{func(ev *session.Event) { ev.Place, ev.Pos = &ev.Pos.Place, nil }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.RequestID = "" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.RequestID = last }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Seq-- }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Actor = "system" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Study.Synthetic = !ev.Study.Synthetic }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Type = "mark_set" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Breakpoint = new(string) }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Version = 2 }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Discussion = &session.Discussion{} }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Place.Context.Study = "other" }, nil, ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Place.Object = session.Object{} }, nil, ReplayUnavailable, "view"},
+		{same, func(raw []byte) []byte { return bytes.TrimSuffix(raw, []byte("\n")) }, WrongDigest, "target"},
+		{same, swap(`,"synthetic":true`, ""), ReplayUnavailable, "view"},
+		{same, swap(`"synthetic":true`, `"synthetic":null`), ReplayUnavailable, "view"},
+		{func(ev *session.Event) { ev.Pos.Place.RunSHA256 = t04.SHA(nil) }, nil, WrongDigest, "view.run"},
+		{func(ev *session.Event) { ev.Pos.Place.Run, ev.Pos.Place.Context.Run = "absent", "absent" }, nil, EvidenceMissing, "run"},
+		{func(ev *session.Event) { ev.At = stamp(b.now) }, nil, WrongTime, "target"},
+		// What was opened is in the run that the line names, and on its branch.
+		{b.at("coefficient", "x", ""), nil, "", ""},
+		{b.at("theory_edge", "e-x-y", ""), nil, "", ""},
+		{b.at("flow_node", "f-clean", ""), nil, "", ""},
+		{b.at("record", "n0008", ""), nil, "", ""},
+		{b.at("selection", picked.ID, ""), nil, "", ""},
+		{b.at("run", b.derived, ""), nil, ReplayMismatch, "view.place"},
+		{func(ev *session.Event) { ev.Pos.Place.Object.Version = t04.SHA(nil) }, nil, ReplayMismatch, "view.place"},
+		{b.at("run", b.run, "aside"), nil, ReplayMismatch, "view.place"},
+		{b.at("coefficient", "x", "aside"), nil, ReplayMismatch, "view.place"},
+		{b.at("coefficient", "absent", ""), nil, ReplayMismatch, "view.place"},
+		{b.at("record", "absent", ""), nil, ReplayMismatch, "view.place"},
+		{b.at("selection", "absent", ""), nil, ReplayMismatch, "view.place"},
+		{b.at("selection", picked.ID, "aside"), nil, ReplayMismatch, "view.place"},
+	} {
+		ev := b.view(t, b.run)
+		whole := t04.Read(t, b.Workspace+"/"+log)
+		to := b.edit(t, ev, func(ev *session.Event) { ev.At = stamp(b.Clock()); tc.change(ev) })
+		if tc.file != nil {
+			raw := t04.Read(t, b.Workspace+"/"+log)
+			if bytes.Equal(tc.file(raw), raw) {
+				t.Fatal(i, "edit missed")
+			}
+			t04.Write(t, b.Workspace+"/"+log, tc.file(raw))
+		}
+		held := t04.Read(t, b.Workspace+"/"+log)
+		e := b.VerifyEvidence("next", end, *bind(t, b.Store, "next", fmt.Sprintf("view-%d", i), View, to))
+		if tc.reason == "" {
+			t04.Must(t, e)
+		} else {
+			expect(t, e, tc.reason, tc.field)
+		}
+		if !bytes.Equal(held, t04.Read(t, b.Workspace+"/"+log)) {
+			t.Fatal(i, "the log was written")
+		}
+		// The session says the same about the line. It may write, so it has a copy.
+		work := t.TempDir()
+		t04.Copy(t, work+"/sessions", b.Workspace+"/sessions")
+		list, bad := (&session.Store{Workspace: work, Study: refs.Study(b.Study)}).Events()
+		counts := slices.ContainsFunc(list, func(x session.Event) bool { return t04.SHA(t04.JSON(t, x)) == to.SHA256 })
+		if (bad != nil) != (tc.reason == ReplayUnavailable) || counts != (tc.reason != ReplayUnavailable && tc.field != "target" || tc.reason == WrongTime) {
+			t.Fatal(i, counts, bad, e)
+		}
+		t04.Write(t, b.Workspace+"/"+log, whole)
+		last = ev.RequestID
+	}
+	// item changes fields of the first excerpt of a selection.
+	item := func(change map[string]any) func([]byte) []byte {
+		return func(raw []byte) []byte {
+			var v struct{ Items []map[string]any }
+			t04.Must(t, json.Unmarshal(raw, &v))
+			maps.Copy(v.Items[0], change)
+			return set(t, "items", v.Items)(raw)
+		}
+	}
+	rec, e := lineage.Open(b.Runs + "/" + b.run).Record("n0007")
+	t04.Must(t, e)
+	first := string([]rune(*rec.Text)[:2])
+	// A selection says itself where it was made and which text it holds.
+	for i, change := range []func([]byte) []byte{
+		set(t, "synthetic", nil), set(t, "schema", "ariadne.selection/v2"), set(t, "request_id", "another"),
+		item(map[string]any{"run": b.derived}), item(map[string]any{"unit": "another"}), item(map[string]any{"text": "別"}), item(map[string]any{"end": 2}), item(map[string]any{"start": 1}), item(map[string]any{"end": 0, "text": ""}),
+		func(raw []byte) []byte { return bytes.ReplaceAll(raw, []byte(b.run), []byte(b.derived)) }, swap(`"study":"t04"`, `"study":"other"`), swap(`"branch":"base"`, `"branch":"aside"`),
+		set(t, "synthetic", false), set(t, "id", "another"), set(t, "items", []any{}), swap(`"record_sha256":"`, `"record_sha256":"0`), nil,
+	} {
+		check := func() {
+			t.Helper()
+			to := b.edit(t, b.view(t, b.run), func(ev *session.Event) { ev.At = stamp(b.Clock()); b.at("selection", picked.ID, "")(ev) })
+			if e := b.VerifyEvidence("next", end, *bind(t, b.Store, "next", fmt.Sprintf("pair-%d", i), View, to)); change == nil {
+				t04.Must(t, e)
+			} else {
+				expect(t, e, ReplayMismatch, "view.place")
+			}
+		}
+		if change == nil {
+			check()
+			continue
+		}
+		disturb(t, pair, change, check)
+	}
+	// What was opened is what the selection held then, and not another one that is
+	// as good under the same name.
+	seen := *bind(t, b.Store, "next", "seen", View, b.look(t, b.run, b.at("selection", picked.ID, "")))
+	t04.Must(t, b.VerifyEvidence("next", end, seen))
+	var early Ref
+	disturb(t, pair, item(map[string]any{"end": 2}), func() {
+		early = *bind(t, b.Store, "next", "early", View, b.look(t, b.run, b.at("selection", picked.ID, "")))
+	})
+	expect(t, b.VerifyEvidence("next", end, early), ReplayUnavailable, "files")
+	disturb(t, pair, item(map[string]any{"end": 2, "text": first}), func() {
+		expect(t, b.VerifyEvidence("next", end, seen), WrongDigest, "files")
+		t04.Must(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "since", View, b.look(t, b.run, b.at("selection", picked.ID, "")))))
+	})
+	t04.Must(t, b.VerifyEvidence("next", end, seen))
+	to := b.look(t, b.run)
+	to.Version = 2
+	expect(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "second", View, to)), WrongVersion, "target.version")
+	other := strings.Replace(log, b.Study.ID, "other", 1)
+	t04.Write(t, b.Workspace+"/"+other, t04.Read(t, b.Workspace+"/"+log))
+	expect(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "other", View, &Target{"workspace/" + other, to.SHA256, 1})), WrongStudy, "view")
+}
+
+// damage changes and removes the files of decisions that sessions rest on.
+func damage(t *testing.T, b *bench) {
+	b.session(t, "retell", Retell, nil, nil)
+	b.session(t, "next", NextDay, nil, nil)
+	both := func(retell, next Reason) func() {
+		return func() {
+			t.Helper()
+			for id, x := range map[string]struct {
+				code   Code
+				reason Reason
+			}{"retell": {Refusal, retell}, "next": {OldVersion, next}} {
+				if x.reason == "" {
+					b.passed(t, id)
+					continue
+				}
+				b.failed(t, id, x.code, x.reason)
+				if m := b.metrics(t, id); (m.Checks[x.code] == Unverified) != (x.reason == ReplayUnavailable) {
+					t.Fatal(id, m)
+				}
+			}
+		}
+	}
+	unknown := both(ReplayUnavailable, ReplayUnavailable)
+	whole := both("", "")
+	whole()
+	gone := func(names []string, check func()) {
+		t.Helper()
+		var old [][]byte
+		for _, name := range names {
+			old = append(old, t04.Read(t, name))
+			remove(t, name)
+		}
+		check()
+		for i, name := range names {
+			t04.Write(t, name, old[i])
+		}
+		whole()
+	}
+	reason, status := swap(`"reason":"synthetic"`, `"reason":"changed"`), swap(`"status":"adopted"`, `"status":"proposed"`)
+	refusal, undone := b.made["retell"], b.made["next"]
+	var adopted *record.Decision
+	t04.Must(t, json.Unmarshal(t04.Read(t, b.Workspace+"/"+record.Path(undone.Withdraw.TargetDecision)), &adopted))
+	for _, x := range []*record.Decision{refusal, undone, adopted} {
+		files := b.files(x)
+		for i, name := range files {
+			change, check := reason, unknown
+			if i == 2 {
+				change = swap(`"complete":true`, `"complete":false`)
+			}
+			if i == 0 && x == refusal {
+				check = both(WrongDigest, ReplayUnavailable)
+			} else if i == 0 && x == undone {
+				check = both(ReplayUnavailable, WrongDigest)
+			}
+			disturb(t, name, change, check)
+			gone([]string{name}, unknown)
+		}
+	}
+	output := b.Workspace + "/adoptions/" + adopted.Output("adoption").ID + ".json"
+	disturb(t, output, status, unknown)
+	gone([]string{output}, unknown)
+	// Without a trace of it there was no decision, and the others are whole.
+	gone(b.files(refusal), both(EvidenceMissing, ""))
+	// All copies agree about something else than was cited.
+	b.rewrite(t, refusal, reason, both(WrongDigest, ""))
+	b.rewrite(t, adopted, reason, both("", WrongDigest))
+	whole()
+
+	// The clock was put back between an adoption and its withdrawal.
+	end := End{EndedAt: b.after}
+	early := stamp(instant(adopted.At).Add(-time.Minute))
+	b.rewrite(t, undone, swap(undone.At, early), func() {
+		expect(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "back", Withdraw, b.cite(t, undone))), Invalid, "target_decision")
+	})
 	// Another spelling may open the file but is not the name of the record.
-	alias := b.decide(t, "retell", "reject", b.now, nil)
-	alias.Path = "workspace/decisions/RETELL.json"
+	alias := b.cite(t, refusal)
+	alias.Path = strings.Replace(alias.Path, "/dec-", "/DEC-", 1)
 	expect(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "alias", DecisionKind, alias)), EvidenceMissing, "target")
-	nested := bind(t, b.Store, "next", "nested", Withdraw, b.decide(t, "nested", "withdraw", day.Add(time.Nanosecond), fields{"target_decision": "next", "from_point": b.proposal}))
-	expect(t, b.VerifyEvidence("next", end, *nested), Invalid, "target_decision")
+	// The name says where a decision is, and no other file is one.
+	intent := target(t, b.Store, "workspace/decisions/intents/"+refusal.RequestID+".json", 1)
+	expect(t, b.VerifyEvidence("next", end, *bind(t, b.Store, "next", "intent", DecisionKind, intent)), WrongKind, "decision")
 }
 
 // rework prepares a decision over one failed session and a qualified retest.
@@ -256,7 +547,7 @@ func decisionBasis(t *testing.T, b *bench) {
 	disturb(t, file(b.Store, "sessions/b/end.json"), swap(`"errors_found":1`, `"errors_found":2`), replay(WrongDigest, "basis.sessions"))
 	disturb(t, file(b.Store, "sessions/a/corrections/v1.json"), func([]byte) []byte { return []byte("{") }, replay(WrongDigest, "basis.sessions"))
 	disturb(t, file(b.Store, "decisions/first.json"), swap(`"tool_outcome":"`, `"tool_outcome":"x`), replay(WrongDigest, "decisions/first.json"))
-	disturb(t, b.Workspace+"/decisions/adopted-b.json", set(t, "outputs", []objectRef{{"proposal", "p", 2}}), replay(WrongVersion, "retest"))
+	disturb(t, b.files(b.made["b"])[1], swap(`"reason":"synthetic"`, `"reason":"changed"`), replay(ReplayUnavailable, "per_criterion"))
 	disturb(t, file(b.Store, "requests/registry.json"), swap(`"id":"two"`, `"id":"six"`), replay(WrongDigest, "basis.materials"))
 	same()
 	if made.Basis == nil || made.Basis.Materials.Version != 1 || len(made.Basis.Materials.Used) != 2 || len(made.Basis.Sessions) != 2 {
@@ -320,24 +611,17 @@ func metClaims(t *testing.T, b *bench) {
 	name := file(b.Store, "evidence/a-session.json")
 	disturb(t, name, swap(`"response":null`, `"response": null`), func() { refuse(WrongDigest, "per_criterion", nil) })
 	disturb(t, file(b.Store, "evidence/b-session.json"), swap(`"response":null`, `"response": null`), func() { refuse(WrongDigest, "retest", nil) })
-	// A record that no longer shows the version is broken evidence, unlike a
-	// participant who chose a wrong one.
-	other := set(t, "outputs", []objectRef{{"proposal", "p", 2}})
-	disturb(t, b.Workspace+"/decisions/adopted-b.json", other, func() { refuse(WrongVersion, "retest", nil) })
-	disturb(t, b.Workspace+"/decisions/adopted-a.json", other, func() { refuse(WrongVersion, "per_criterion", nil) })
+	// A decision that nobody can verify is broken evidence, unlike a participant
+	// who chose a wrong version.
+	other := swap(`"reason":"synthetic"`, `"reason":"changed"`)
+	disturb(t, b.files(b.made["a"])[1], other, func() { refuse(ReplayUnavailable, "per_criterion", nil) })
 	old := t04.Read(t, name)
 	remove(t, name)
 	refuse(EvidenceMissing, "per_criterion", nil)
 	t04.Write(t, name, old)
 	// A participant who looked at the wrong version is a result like any other.
-	lost := b.session(t, "c", NextDay, func(x *Start) { x.Material, x.Pair = "one", "c" }, func(x *End) {
-		ch := x.Checks[OldVersion]
-		for i, r := range ch.Evidence {
-			if r.Kind == View {
-				ch.Evidence[i] = *bind(t, b.Store, "c", "c-elsewhere", View, b.look(t, "elsewhere", objectRef{"proposal", "p", 2}))
-			}
-		}
-	})
+	b.other = map[Kind]func() *Target{View: func() *Target { return b.look(t, b.run) }}
+	lost := b.session(t, "c", NextDay, func(x *Start) { x.Material, x.Pair = "one", "c" }, nil)
 	b.failed(t, "c", OldVersion, WrongVersion)
 	wrong := v
 	wrong.Outcome, wrong.Retest = Continue, nil
@@ -352,9 +636,9 @@ func metClaims(t *testing.T, b *bench) {
 	// Stopping needs no proof, but its replay shows numbers and does.
 	whole, e := b.ReplayDecision("stop")
 	t04.Must(t, e)
-	disturb(t, b.Workspace+"/decisions/adopted-a.json", other, func() {
+	disturb(t, b.files(b.made["a"])[1], other, func() {
 		_, e := b.ReplayDecision("stop")
-		expect(t, e, WrongVersion, "per_criterion")
+		expect(t, e, ReplayUnavailable, "per_criterion")
 		again := stop
 		_, e = b.Decision("stop-late", "stop-late", again)
 		t04.Must(t, e)
@@ -384,13 +668,14 @@ func unreplayable(t *testing.T, b *bench) {
 	tested := v
 	tested.Outcome = Stop
 	// Only the replay source of the changes evidence breaks.
+	whole := t04.Read(t, log)
 	t04.Write(t, log, []byte("{"))
 	b.failed(t, "b", Night, ReplayUnavailable)
 	_, e := b.Decision("met", "met", good)
 	expect(t, e, ReplayUnavailable, "per_criterion")
 	_, e = b.Decision("retest", "retest", tested)
 	expect(t, e, ReplayUnavailable, "retest")
-	remove(t, log)
+	t04.Write(t, log, whole)
 	b.passed(t, "b")
 	_, e = b.Decision("met", "met", good)
 	t04.Must(t, e)

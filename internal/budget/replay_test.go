@@ -118,7 +118,7 @@ func TestBrokenCommitment(t *testing.T) {
 			s := openBudget(t)
 			wire(s, req)
 			check(t, Publish(s, config(6), true, 0))
-			check(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "t", Study: "s", Channel: "c"}) }))
+			check(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "t", Study: "s", Synthetic: jobs.Synthetic, Channel: "c"}) }))
 			j, e := s.Dispatch(model("first"))
 			check(t, e)
 			v, e := lookup(s, j.ID)
@@ -361,7 +361,7 @@ func TestPricePublication(t *testing.T) {
 func TestThousandCommitments(t *testing.T) {
 	s := openBudget(t)
 	check(t, Initialize(s))
-	check(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "t", Study: "s", Channel: "c"}) }))
+	check(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "t", Study: "s", Synthetic: jobs.Synthetic, Channel: "c"}) }))
 	for i := range 1000 {
 		b := model(fmt.Sprintf("history-%03d", i))
 		id := jobs.ID(b.RequestID)

@@ -196,7 +196,7 @@ func TestConcurrentJobs(t *testing.T) {
 	if pgA == pgB || syscall.Kill(-pgA, 0) != nil {
 		t.Fatal("jobs did not overlap")
 	}
-	s := httptest.NewServer(f.Jobs().Handler())
+	s := httptest.NewServer(f.Jobs().Handler(func([]jobs.Event) error { return nil }))
 	defer s.Close()
 	r, e := s.Client().Get(s.URL + "/v1/events/stream?after=0")
 	require(t, e)

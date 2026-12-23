@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -186,6 +187,30 @@ func TestOnlyItsOwnRecordTells(t *testing.T) {
 			t.Fatalf("%d %d %+v", used, held, x.job("lost"))
 		}
 	})
+	// The request arrived, and what it was told is not there any more. That is not
+	// the same as a request that never came.
+	for _, reopened := range []bool{false, true} {
+		t.Run(fmt.Sprint("only its reply is gone, reopened ", reopened), func(t *testing.T) {
+			x := newSearching(t)
+			_, e := x.ask("lost", "one", "lost")
+			must(t, e)
+			if x.requests("one") != 1 {
+				t.Fatal(x.requests("one"))
+			}
+			must(t, os.Remove(filepath.Join(folder(x, "one"), hashed([]byte(jobs.ID("lost")))+".json")))
+			b := x.Bench
+			if reopened {
+				b = openBench(t, t.TempDir(), x.work)
+			}
+			must(t, b.Reconcile(t.Context()))
+			if used, held := x.spent(); x.job("lost").Exec != "unverified" || used != 0 || held != 3 {
+				t.Fatalf("%d %d %+v", used, held, x.job("lost"))
+			}
+			if out, e := b.Ask(t.Context(), v86, asking("again", "one", "lost")); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal("it may be paid for twice:", out, e)
+			}
+		})
+	}
 	// No name is not the same name.
 	t.Run("without a name both times", func(t *testing.T) {
 		x := newSearching(t)
@@ -325,6 +350,25 @@ func TestOneEndOfASearch(t *testing.T) {
 			t.Fatalf("%v %+v", e, j)
 		}
 	})
+	// Somebody asks for it again while the database is being asked. The search was
+	// called lost by then, and nobody can say that it is on its way.
+	t.Run("asked again meanwhile", func(t *testing.T) {
+		x := newSearching(t)
+		_, e := x.ask("lost", "one", "lost")
+		must(t, e)
+		scripted := x.adapters["one"]
+		h := halting{scripted, make(chan struct{}, 9), make(chan struct{})}
+		x.adapters["one"] = h
+		done := make(chan error, 1)
+		go func() { done <- x.Reconcile(context.Background()) }()
+		<-h.on
+		out, e := x.ask("lost", "one", "lost")
+		close(h.off)
+		must(t, <-done)
+		if e != nil || out.State != library.Unverified || out.Record != nil || len(h.on) != 0 || scripted.(*library.Scripted).Requests() != 1 {
+			t.Fatal(out, e, len(h.on))
+		}
+	})
 	t.Run("researcher first", func(t *testing.T) {
 		x := newSearching(t)
 		_, e := x.ask("lost", "one", "lost")
@@ -389,6 +433,53 @@ func TestSearchAtTheDeclaredPrice(t *testing.T) {
 			t.Fatal(out, e, x.requests("one"), used, held)
 		}
 	})
+	// The database asks for something else while the search waits. It is the same
+	// search at another price, and an earlier word does not cover that.
+	for name, c := range map[string]struct {
+		price    int64
+		limit    int64
+		accepted bool // the first price
+	}{
+		"it asks for less by now":                {1, 1, false},
+		"for less than was accepted":             {1, 9, true},
+		"for more than was accepted":             {5, 9, true},
+		"for more":                               {5, 9, false},
+		"for nothing":                            {0, 9, false},
+		"for nothing, and the first is accepted": {0, 9, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t) // each request costs 3
+			prices(x, 1, c.limit, 1)
+			job := jobs.ID("first")
+			if out, e := x.ask("first", "one", "reply speed"); !errors.Is(e, jobs.ErrBudget) {
+				t.Fatal(out, e)
+			}
+			if c.accepted {
+				must(t, budget.Confirm(x.s, job, 3, true))
+			}
+			scripted := x.adapters["one"].(*library.Scripted)
+			scripted.About.Price = c.price
+			for range 2 {
+				if out, e := x.ask("first", "one", "reply speed"); !errors.Is(e, jobs.ErrBudget) || scripted.Requests() != 0 {
+					t.Fatal("sent at a price that nobody accepted:", out, e)
+				}
+			}
+			if j := x.job("first"); j.Exec != "registered" || j.Waiting != "budget_confirm" {
+				t.Fatalf("%+v", j)
+			}
+			if n, ok := x.job("first").Asked(); !ok || n != c.price {
+				t.Fatal("the search still has the old price:", n)
+			}
+			if e := budget.Confirm(x.s, job, 3, true); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("this is not its price any more:", e)
+			}
+			must(t, budget.Confirm(x.s, job, c.price, true))
+			out, e := x.ask("first", "one", "reply speed")
+			if used, held := x.spent(); e != nil || out.Job != job || out.State != library.Finished || scripted.Requests() != 1 || used != c.price || held != 0 {
+				t.Fatal(out, e, scripted.Requests(), used, held)
+			}
+		})
+	}
 	// The price rises after the money was set aside and before anything left.
 	t.Run("at the last moment", func(t *testing.T) {
 		x := newSearching(t)
@@ -712,6 +803,37 @@ func TestStoredResultsComeFirst(t *testing.T) {
 		}
 		settled(x)
 	})
+	// The one who sent it still has it when the researcher speaks, and is gone before
+	// that is written down. The results are stored by then.
+	t.Run("the researcher, meanwhile", func(t *testing.T) {
+		x := newSearching(t)
+		root, e := os.OpenRoot(x.work)
+		must(t, e)
+		defer root.Close()
+		held, free, said := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		cut := x.Search()
+		cut.Ledger = watched{ledger: ledger{x.Bench, x.s}, finish: func() error {
+			go x.s.Locked(func() error { close(held); <-free; return nil })
+			<-held
+			go func() { said <- ResolveJob(root, x.s, jobs.ID("first"), paid("p-2", 7)) }()
+			time.Sleep(100 * time.Millisecond) // it asked who has the search by now
+			return errors.New("cut")
+		}}
+		if _, e := cut.Run(t.Context(), v86, refs.Researcher(), asking("first", "one", "reply speed")); e == nil {
+			t.Fatal("nothing was cut off")
+		}
+		close(free)
+		if e := <-said; !errors.Is(e, jobs.ErrConflict) {
+			t.Errorf("%v %+v", e, x.job("first"))
+		}
+		if e := ResolveJob(root, x.s, jobs.ID("first"), paid("p-2", 7)); !errors.Is(e, jobs.ErrConflict) {
+			t.Error(e)
+		}
+		settled(x)
+		if used, held := x.spent(); used != 3 || held != 0 {
+			t.Fatal(used, held)
+		}
+	})
 	// Whoever restarts the core can still settle it if the record of what left is gone.
 	t.Run("no record of what left", func(t *testing.T) {
 		x := stored(t)
@@ -845,5 +967,30 @@ func TestSearchCancelledInTheQueue(t *testing.T) {
 	}
 	if used, held := x.spent(); used != 3 || held != 0 || x.requests("one") != 1 {
 		t.Fatal(used, held)
+	}
+
+	// It gives up while they run, and they find something wrong as well. Nobody is
+	// asked to agree to a price for that.
+	scripted := x.adapters["one"].(*library.Scripted)
+	for name, change := range map[string]func(){
+		"fourth": func() { scripted.About.Price = 4 },
+		"fifth":  func() { scripted.About.Disciplines = nil },
+	} {
+		about := scripted.About
+		job, _, e = l.Register(t.Context(), x.task(name, "one", "reply speed"))
+		must(t, e)
+		ctx, cancel := context.WithCancel(t.Context())
+		release, e := x.s.SendSearch(ctx, job, func(j *jobs.Job) error {
+			change()
+			defer cancel()
+			return l.ready(j)
+		})
+		if j = x.job(name); release != nil || !errors.Is(e, context.Canceled) || errors.Is(e, jobs.ErrBudget) || !j.NeverRan() || j.Waiting != "" || j.Cause == nil || j.Cause.Kind != jobs.CauseStopped {
+			t.Errorf("%s: %v %v %+v", name, release != nil, e, j)
+		}
+		if used, held := x.spent(); used != 3 || held != 0 || x.requests("one") != 1 {
+			t.Errorf("%s: %d %d", name, used, held)
+		}
+		scripted.About = about
 	}
 }

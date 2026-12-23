@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -45,9 +46,23 @@ const (
 // says that there was none.
 const Unknown = "unknown"
 
-type Study struct {
-	ID        string `json:"id"`
-	Synthetic bool   `json:"synthetic"`
+type Study = refs.Study
+
+// StudyOf reads the name that the directory of a study has.
+func StudyOf(dir string) (Study, bool) {
+	id, synthetic, ok := fs.ParseStudy(dir)
+	return Study{ID: id, Synthetic: synthetic}, ok
+}
+
+// MainlineFile is where one version of the mainline of a study lies. A real
+// study and a synthetic one can have the same id, and each has its own.
+func MainlineFile(s Study, version int) string {
+	return fs.Name(path.Join("mainline", s.Dir()), version)
+}
+
+// NoteFile is where one version of a note lies.
+func NoteFile(s Study, branch, node string, version int) string {
+	return fs.Name(path.Join("notes", s.Dir(), branch, node), version)
 }
 
 // Ref names one version of a record. Notes and mainlines have no identifier of
@@ -63,33 +78,51 @@ type Ref struct {
 	State string `json:"state,omitempty"`
 }
 
+// files says for each kind of reference where the record lies. The two that name
+// their file have nothing here.
+var files = map[string]string{
+	"run": "runs/{id}/run.json", "proposal": "proposals/{id}/proposal.json", "preview": "proposals/{id}/previews/{version}/preview.json",
+	"selection": "selections/{id}/selection.json", "judgment": "judgments/{id}/v{version}.json", "sweep": "sweeps/{id}/sweep.json",
+	"adoption": "adoptions/{id}.json", "decision": "decisions/{id}.json", "authorization": "authorizations/{id}/authorization.json",
+	"job": "jobs/{id}/job.json", "task": "tasks/{id}/task.json", "comparison": "comparisons/{id}.json",
+	"note": "", "mainline": "",
+}
+
+// Kinds lists everything that a reference can name. Whoever follows references
+// has to know them all.
+func Kinds() []string { return slices.Sorted(maps.Keys(files)) }
+
 // Path returns the file that a reference pins. The one of a run lies beside the
 // workspace, in the archive.
 func (r Ref) Path() (string, error) {
-	if r.File != "" {
-		dir, _, _ := strings.Cut(r.File, "/")
-		if r.ID != "" || r.Version < 1 || path.Clean(r.File) != r.File || !map[string]bool{"note/notes": true, "mainline/mainline": true}[r.Kind+"/"+dir] || path.Base(r.File) != "v"+strconv.Itoa(r.Version)+".json" {
+	file, known := files[r.Kind]
+	if !known {
+		return "", ErrInvalid
+	}
+	if file == "" {
+		at := strings.Split(r.File, "/")
+		if r.ID != "" || r.Version < 1 || len(at) < 2 {
+			return "", ErrInvalid
+		}
+		s, known := StudyOf(at[1])
+		switch {
+		case !known:
+		case r.Kind == "mainline":
+			known = r.File == MainlineFile(s, r.Version)
+		case r.Kind == "note" && len(at) == 5:
+			known = fs.ID(at[2]) && fs.ID(at[3]) && r.File == NoteFile(s, at[2], at[3], r.Version)
+		default:
+			known = false
+		}
+		if !known {
 			return "", ErrInvalid
 		}
 		return r.File, nil
 	}
-	n := strconv.Itoa(r.Version)
-	file, versioned := map[string]string{
-		"run": "runs/" + r.ID + "/run.json", "proposal": "proposals/" + r.ID + "/proposal.json",
-		"selection": "selections/" + r.ID + "/selection.json", "sweep": "sweeps/" + r.ID + "/sweep.json",
-		"adoption": "adoptions/" + r.ID + ".json", "decision": "decisions/" + r.ID + ".json",
-		"authorization": "authorizations/" + r.ID + "/authorization.json", "job": "jobs/" + r.ID + "/job.json",
-		"task": "tasks/" + r.ID + "/task.json", "comparison": "comparisons/" + r.ID + ".json",
-	}[r.Kind], false
-	if file == "" {
-		file, versioned = map[string]string{
-			"preview": "proposals/" + r.ID + "/previews/" + n + "/preview.json", "judgment": "judgments/" + r.ID + "/v" + n + ".json",
-		}[r.Kind], true
-	}
-	if file == "" || !fs.ID(r.ID) || versioned != (r.Version > 0) {
+	if !fs.ID(r.ID) || r.File != "" || strings.Contains(file, "{version}") != (r.Version > 0) {
 		return "", ErrInvalid
 	}
-	return file, nil
+	return strings.NewReplacer("{id}", r.ID, "{version}", strconv.Itoa(r.Version)).Replace(file), nil
 }
 
 type Object struct {

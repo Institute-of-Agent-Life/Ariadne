@@ -12,6 +12,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -40,7 +41,7 @@ func (t *draft) exception() error {
 }
 
 func (t *draft) key(k record.NoteKey) notes.Key {
-	return notes.Key{Study: t.r.Study.ID, Branch: k.Branch, Node: k.Node}
+	return notes.Key{Study: refs.Study(t.r.Study), Branch: k.Branch, Node: k.Node}
 }
 
 func noteRef(k notes.Key, version int) record.Ref {
@@ -161,7 +162,7 @@ func (t *draft) write(m Mainline) {
 	m.At, m.DecisionRequestID = t.x.At, t.r.RequestID
 	m.SHA256 = m.digest()
 	data, _ := json.Marshal(m)
-	name := mainlineFile(m.Study.ID, m.Version)
+	name := record.MainlineFile(m.Study, m.Version)
 	t.add(record.Ref{Kind: "mainline", File: name, Version: m.Version}, name, data)
 }
 
@@ -217,8 +218,10 @@ func (t *draft) reach(p *branch.Proposal, at record.Impact) error {
 	case "task":
 		var of jobs.Task
 		raw, e := t.Workspace().ReadFile("tasks/" + at.ID + "/task.json")
-		if fs.ID(at.ID) && e == nil && json.Unmarshal(raw, &of) == nil && of.Study == t.r.Study.ID {
-			return nil
+		if fs.ID(at.ID) && e == nil && json.Unmarshal(raw, &of) == nil {
+			if same, e := of.SameStudy(jobs.Task{Study: t.r.Study.ID, Synthetic: jobs.KindOf(t.r.Study.Synthetic)}); same || e != nil {
+				return e
+			}
 		}
 	}
 	return fmt.Errorf("%w：影响范围", branch.ErrInvalid)
@@ -418,7 +421,7 @@ func (t *draft) revertMainline(target *record.Decision) error {
 	}
 	w := t.x.Withdraw
 	for _, m := range t.line[point-1:] {
-		ref, e := t.Pin(record.Ref{Kind: "mainline", File: mainlineFile(m.Study.ID, m.Version), Version: m.Version})
+		ref, e := t.Pin(record.Ref{Kind: "mainline", File: record.MainlineFile(m.Study, m.Version), Version: m.Version})
 		if e != nil {
 			return e
 		}

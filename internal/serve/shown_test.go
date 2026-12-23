@@ -83,7 +83,7 @@ func TestP10_Q5777_Seen(t *testing.T) {
 			if got := w.rule(); got != "after" {
 				t.Fatal(got)
 			}
-			log, e := (&session.Store{Workspace: w.work, Study: ofP10.ID}).Events()
+			log, e := (&session.Store{Workspace: w.work, Study: ofP10}).Events()
 			must(t, e)
 			if len(log) != 2 || log[0].Type != session.CoverageStarted || log[0].Shown.Older || log[1].Surface != name || log[1].Shown.Run != id {
 				t.Fatalf("%+v", log)
@@ -124,7 +124,7 @@ func TestP10_Q5777_Seen(t *testing.T) {
 		w := open(t)
 		w.send("starts", begin)
 		w.put(made)
-		log, e := os.OpenFile(filepath.Join(w.work, "sessions", ofP10.ID, "activity.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+		log, e := os.OpenFile(filepath.Join(w.work, "sessions", ofP10.Dir(), "activity.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
 		must(t, e)
 		_, e = log.WriteString(`{"seq":2,"type":"result_sh`)
 		must(t, e)
@@ -192,7 +192,7 @@ func TestP10_Q5777_Seen(t *testing.T) {
 			w.send("starts", begin)
 			w.put(made)
 			w.get("tree")
-			file := filepath.Join(w.work, "sessions", ofP10.ID, "activity.jsonl")
+			file := filepath.Join(w.work, "sessions", ofP10.Dir(), "activity.jsonl")
 			whole, e := os.ReadFile(file)
 			must(t, e)
 			lines := strings.SplitAfter(string(whole), "\n")
@@ -216,7 +216,7 @@ func TestP10_Q5777_Seen(t *testing.T) {
 			}
 			// The log itself is no less strict: no estimate is shown that it cannot take.
 			w.ask("GET", "tree", nil, 503, "unrecorded")
-			if _, e := (&session.Store{Workspace: w.work, Study: ofP10.ID}).Events(); !errors.Is(e, session.ErrDamaged) {
+			if _, e := (&session.Store{Workspace: w.work, Study: ofP10}).Events(); !errors.Is(e, session.ErrDamaged) {
 				t.Error(e)
 			}
 			if after, e := os.ReadFile(file); e != nil || string(after) != lines[0]+third {
@@ -235,7 +235,7 @@ func digits(f figures, form byte, n int) string {
 }
 
 // surfaces are the places where results of a study were shown.
-func (w *window) surfaces(study string) []string {
+func (w *window) surfaces(study refs.Study) []string {
 	w.Helper()
 	log, e := (&session.Store{Workspace: w.work, Study: study}).Events()
 	must(w.T, e)
@@ -246,6 +246,15 @@ func (w *window) surfaces(study string) []string {
 		}
 	}
 	return out
+}
+
+// A digest has digits that mean nothing.
+func TestDigestsAreNoResults(t *testing.T) {
+	_, words, e := estimates([]byte(`{"sha256":"`+strings.Repeat("0", 58)+`1235e0","text":"1235","at":"2026-10-01T12:01:00.1235Z"}`), false)
+	must(t, e)
+	if got := strings.Join(words, " "); strings.Contains(got, "1235e0") || strings.Contains(got, "T12") || !strings.Contains(got, "1235") {
+		t.Fatal(got)
+	}
 }
 
 // Both ways to write a number are rounded alike, to the digits that are there.
@@ -284,7 +293,7 @@ func TestNothingShownUnrecorded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWindow(t, runs)
-			log := filepath.Join(w.work, "sessions", "v86")
+			log := filepath.Join(w.work, "sessions", v86.Dir())
 			must(t, os.MkdirAll(log, 0700))
 			spoil(log)
 			estimate := unpack[map[string]any](t, call(setup(t, runs, t.TempDir()), "GET", "/v1/runs/"+id+"/coefficient", nil).Body.Bytes())["estimate"].(string)
@@ -317,7 +326,7 @@ func TestNothingShownUnrecorded(t *testing.T) {
 	if got := call(w.a, "POST", "/v1/contrast", raw(t, object{"base": id, "against": []string{id}, "ref": "", "focus": "", "sweep": "", "grid": []string{}, "trace": ""})); got.Code != 200 {
 		t.Fatal(got.Code, got.Body.String())
 	}
-	log, e := (&session.Store{Workspace: w.work, Study: "v86"}).Events()
+	log, e := (&session.Store{Workspace: w.work, Study: v86}).Events()
 	must(t, e)
 	surfaces := []string{}
 	for _, x := range log {

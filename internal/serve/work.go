@@ -303,6 +303,57 @@ type route struct {
 	run          func(*visit) (any, error)
 }
 
+// answer is the only way out of a route. What it says about one study is searched
+// for results here. The other routes do that themselves, for each study in their
+// answer, or have nothing that anybody wrote.
+func (x route) answer(c *visit) (any, error) {
+	if e := Named(c.body); e != nil {
+		return nil, e
+	}
+	v, e := x.run(c)
+	if study, one := c.about(); one {
+		return c.bench.Shown.Said("task", study, v, e)
+	}
+	return v, e
+}
+
+// about finds the study of a request: the one that it names, or that of its task.
+func (c *visit) about() (study string, one bool) {
+	if q := c.r.URL.Query(); q.Has("study") {
+		return q.Get("study"), true
+	}
+	if study = studyIn(c.body); study != "" {
+		return study, true
+	}
+	if strings.HasPrefix(c.path, "tasks/") {
+		return c.studyOf(c.id), true
+	}
+	return "", false
+}
+
+// studyIn reads the study that a document names, by its id or as a whole.
+func studyIn(raw []byte) string {
+	var x struct {
+		Study json.RawMessage `json:"study"`
+	}
+	var study refs.Study
+	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(x.Study, &study.ID) != nil && json.Unmarshal(x.Study, &study) != nil {
+		return ""
+	}
+	return study.ID
+}
+
+// studyOf names the study of a task, or none if nobody can tell.
+func (d *desk) studyOf(task string) string { return TaskStudy(d.work, task) }
+
+func TaskStudy(work *os.Root, task string) string {
+	raw, e := work.ReadFile("tasks/" + task + "/task.json")
+	if e != nil {
+		return ""
+	}
+	return studyIn(raw)
+}
+
 type visit struct {
 	*desk
 	r    *http.Request
@@ -419,7 +470,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(d.ending, cancel)()
-		d.s.Handler().ServeHTTP(w, r.WithContext(ctx))
+		d.s.Handler(func(rows []jobs.Event) error { return d.bench.Shown.NoteReply("task", "", rows) }).ServeHTTP(w, r.WithContext(ctx))
 		return true
 	}
 	for _, x := range routes {
@@ -427,11 +478,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		var v any
-		e := Named(body)
-		if e == nil {
-			v, e = x.run(&visit{d, r, strings.Join(path, "/"), id, body})
-		}
+		v, e := x.answer(&visit{d, r, strings.Join(path, "/"), id, body})
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):
@@ -965,24 +1012,17 @@ func (c *visit) jobs() (any, error) {
 	return map[string]any{"jobs": out}, nil
 }
 
-// views also has what a reviewer said, so the results in that are written down.
+// views also has what a reviewer said, and why somebody decided what, so the
+// results in that are written down.
 func (c *visit) views(list []*jobs.Job) ([]jobView, error) {
 	out, of := []jobView{}, map[string][]jobView{}
 	for _, j := range list {
 		v := c.view(j)
 		out = append(out, v)
-		if v.Verdict == nil {
-			continue
-		}
-		var t jobs.Task
-		raw, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
-		if e != nil || json.Unmarshal(raw, &t) != nil {
-			return nil, errors.Join(errUnrecorded, e) // nobody can tell whose results they are
-		}
-		of[t.Study] = append(of[t.Study], v)
+		of[j.TaskID] = append(of[j.TaskID], v)
 	}
-	for study, list := range of {
-		if e := c.bench.Shown.NoteReply("task", study, list); e != nil {
+	for task, list := range of {
+		if e := c.bench.Shown.NoteReply("task", c.studyOf(task), list); e != nil {
 			return nil, e
 		}
 	}
@@ -1390,7 +1430,7 @@ func (c *visit) codeChange() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil
+	return c.bench.Shown.Said("task", "", map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil)
 }
 
 // codeGrant says what a permission has to name before this machine may run the
@@ -1414,7 +1454,7 @@ func (c *visit) codeGrant() (any, error) {
 func (c *visit) sent() (any, error) {
 	if strings.HasPrefix(c.id, "search-") {
 		record, e := c.document(outgoingFile(c.id), "id", c.id)
-		return map[string]any{"record": record, "content": nil}, e
+		return c.bench.Shown.Said("task", studyIn(record), map[string]any{"record": record, "content": nil}, e)
 	}
 	record, e := c.document("egress/"+c.id+".json", "id", c.id)
 	if e != nil {
@@ -1500,7 +1540,15 @@ func (c *visit) draftsOf(task string) ([]draftView, error) {
 func (c *visit) drafts() (any, error) {
 	var out []draftView
 	e := c.s.Locked(func() (e error) { out, e = c.draftsOf(c.r.URL.Query().Get("task")); return e })
-	return map[string]any{"drafts": out}, e
+	if e != nil {
+		return nil, e
+	}
+	for _, x := range out {
+		if e = c.bench.Shown.NoteReply("task", c.studyOf(x.TaskID), x); e != nil {
+			return nil, e
+		}
+	}
+	return map[string]any{"drafts": out}, nil
 }
 
 func (c *visit) draft() (any, error) {
@@ -1512,7 +1560,7 @@ func (c *visit) draft() (any, error) {
 		}
 		return e
 	})
-	return map[string]any{"latest": v, "versions": all}, e
+	return c.bench.Shown.Said("task", c.studyOf(v.TaskID), map[string]any{"latest": v, "versions": all}, e)
 }
 
 // saveDraft leaves it to the store whether the edit belongs to a takeover.
@@ -1523,7 +1571,8 @@ func (c *visit) saveDraft(request string, in struct {
 	By      string                     `json:"by"`
 	Content map[string]json.RawMessage `json:"content"`
 }) (any, error) {
-	return c.s.SaveDraft(jobs.Draft{ID: in.ID, RequestID: request, TaskID: in.Task, By: in.By, Base: in.Base, Content: in.Content})
+	d, e := c.s.SaveDraft(jobs.Draft{ID: in.ID, RequestID: request, TaskID: in.Task, By: in.By, Base: in.Base, Content: in.Content})
+	return c.bench.Shown.Said("task", c.studyOf(in.Task), d, e)
 }
 
 func (c *visit) ideas() (any, error) {
@@ -1533,6 +1582,11 @@ func (c *visit) ideas() (any, error) {
 	drafts, e := ideas.Drafts(c.s)
 	if e != nil {
 		return nil, e
+	}
+	for _, x := range drafts {
+		if e = c.bench.Shown.NoteReply("task", x.Target.Study, x); e != nil {
+			return nil, e
+		}
 	}
 	queries, e := ideas.Queries(c.s)
 	return map[string]any{"drafts": drafts, "queries": queries}, e

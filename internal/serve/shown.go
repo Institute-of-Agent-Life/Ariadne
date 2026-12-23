@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -124,17 +125,21 @@ type estimated struct {
 
 // estimated lists the runs of a study that can be used, with their results. A
 // delivery does not say whether its study is synthetic, so it may be of either.
+// Without a study these are the runs of all.
 func (c *census) estimated(study string) (out []estimated, e error) {
-	for _, synthetic := range []bool{true, false} {
-		runs, e := c.of(refs.Study{ID: study, Synthetic: synthetic})
-		if e != nil {
-			return nil, e
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dirs, e := os.ReadDir(c.runs)
+	if e != nil {
+		return nil, e
+	}
+	for _, d := range dirs {
+		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
+			continue
 		}
-		c.mu.Lock()
-		for _, id := range runs.whole {
-			out = append(out, estimated{id, c.known[id].result})
+		if s, usable := c.owner(d.Name()); usable && (study == "" || s.ID == study) {
+			out = append(out, estimated{d.Name(), c.known[d.Name()].result})
 		}
-		c.mu.Unlock()
 	}
 	return out, nil
 }
@@ -165,7 +170,7 @@ func OpenShownLog(runs, workspace string) *ShownLog {
 }
 
 func (l *ShownLog) store(study refs.Study) *session.Store {
-	return &session.Store{Workspace: l.workspace, Study: study.ID}
+	return &session.Store{Workspace: l.workspace, Study: study}
 }
 
 // Cover notes that from now on every result of a study is written down. Whoever
@@ -327,23 +332,57 @@ func (a *api) shown(w http.ResponseWriter, surface string, runs ...string) bool 
 	return true
 }
 
-// shownIn looks for estimates in what the older routes return.
-func (d *desk) shownIn(value any) error {
+// Quoted looks for estimates in what the older routes and commands return: in the
+// tables, and in the words of proposals and of what was decided about them. On the
+// desk each has a surface of its own, and then none is given.
+func (l *ShownLog) Quoted(surface string, value any) error {
 	switch v := value.(type) {
 	case *contrast.Table:
-		return d.bench.Shown.Note("contrast", SeenIn(v)...)
+		return l.Note(cmp.Or(surface, "contrast"), SeenIn(v)...)
 	case *branch.SweepState:
 		if v.Summary != nil {
-			return d.shownIn(v.Summary)
+			return l.Quoted(surface, v.Summary)
 		}
 	case *branch.Summary:
-		runs, e := d.bench.Shown.SeenInSweep(v)
+		runs, e := l.SeenInSweep(v)
 		if e != nil {
 			return e
 		}
-		return d.bench.Shown.Note("sweep", runs...)
+		return l.Note(cmp.Or(surface, "sweep"), runs...)
+	case *branch.Proposal:
+		return l.NoteReply(cmp.Or(surface, "task"), l.studyOf(v.Base.Run), v)
+	case *branch.ProposalState:
+		return l.NoteReply(cmp.Or(surface, "task"), l.studyOf(v.Proposal.Base.Run), v)
+	case *branch.Adoption:
+		return l.NoteReply(cmp.Or(surface, "task"), v.Study, v)
+	case *branch.Judgment, []branch.Judgment, []branch.Refusal:
+		return l.NoteReply(cmp.Or(surface, "task"), "", v)
+	case []branch.ProposalState:
+		for i := range v {
+			if e := l.Quoted(surface, &v[i]); e != nil {
+				return e
+			}
+		}
+	case []branch.Adoption:
+		for i := range v {
+			if e := l.Quoted(surface, &v[i]); e != nil {
+				return e
+			}
+		}
+	case map[string]any:
+		for _, x := range v {
+			if e := l.Quoted(surface, x); e != nil {
+				return e
+			}
+		}
 	}
 	return nil
+}
+
+// studyOf names the study of a run that can be used, or none.
+func (l *ShownLog) studyOf(run string) string {
+	x, _ := l.Archived(run)
+	return x.Study.ID
 }
 
 // withBound adds the model that a derived run was proposed for. Any other run
