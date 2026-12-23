@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -142,9 +145,48 @@ func TestAdoptCommand(t *testing.T) {
 			t.Fatal(entry, string(out), said)
 		}
 	}
+	// Neither does it at the entry that is not the command line.
+	x := all[slices.IndexFunc(all, func(x record.Decision) bool { return x.Entry == record.EntryCLI })]
+	same := decision.Request{RequestID: x.RequestID, Study: x.Study, Kind: x.Kind, By: x.DecidedBy, Reason: x.Reason, PreviewSHA256: *x.PreviewSHA256, Exception: x.Exception}
+	if got, e := decision.Decide(f.Dispatcher, same); !errors.Is(e, branch.ErrConflict) || !slices.Equal(written(), before) {
+		t.Fatal(got, e)
+	}
 	// Nobody could finish an adoption whose id was not shown.
 	if _, e := branchAction([]string{"adopt", "-runs", f.runs, "-workspace", f.work, "-proposal", p.ID, "-run", r.Run, "-by", "tester"}, broken{}); !errors.Is(e, errBroken) || !slices.Equal(written(), before) {
 		t.Fatal(e)
+	}
+}
+
+// The command starts no preview of a new batch while the decisions cannot be read.
+func TestUnreadableAdopt(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "starts")
+	f := jobSetup(t, func(_ *baseline.Manifest, src string) {
+		file, first := filepath.Join(src, "scripts/pipeline.py"), []byte("import subprocess\nimport sys\n")
+		mark := fmt.Appendf(bytes.Clone(first), "if '--with-batch' in sys.argv: open(%q, 'a').write('x')\n", log)
+		require(t, os.WriteFile(file, bytes.Replace(data(t, file), first, mark, 1), 0600))
+	})
+	p := f.record(t)
+	a := f.authorize(t, p)
+	r, e := f.Run(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "formal", RequestedBy: "tester"})
+	require(t, e)
+	adopt := func(request string) (string, error) {
+		c := f.command("branch", "adopt", "-proposal", p.ID, "-run", r.Run, "-by", "tester", "-request-id", request)
+		c.Stderr = nil
+		out, e := c.CombinedOutput()
+		return string(out), e
+	}
+	out, e := adopt("first")
+	require(t, e)
+	intent := filepath.Join(f.work, "decisions/intents/first.json")
+	whole := data(t, intent)
+	require(t, os.WriteFile(intent, whole[:len(whole)/2], 0600))
+	if out, e = adopt("second"); e == nil || !strings.Contains(out, record.ErrDamaged.Error()) || string(data(t, log)) != "xx" {
+		t.Fatal(e, out, string(data(t, log)))
+	}
+	require(t, os.WriteFile(intent, whole, 0600))
+	if out, e = adopt("second"); e != nil || string(data(t, log)) != "xxxx" {
+		t.Fatal(e, out, string(data(t, log)))
 	}
 }
 

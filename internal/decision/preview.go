@@ -55,9 +55,11 @@ type Versions struct {
 	Next  *Line          `json:"next_mainline,omitempty"`
 	// Latest are the newest notes of the two branches, by branch and node. A
 	// mainline pins those of its time, and the researcher may have gone on.
-	Latest    map[string]map[string]int `json:"latest_notes,omitempty"`
-	Previews  []record.Ref              `json:"previews"`  // of proposals, as far as they were read
-	Decisions []string                  `json:"decisions"` // those in force
+	Latest   map[string]map[string]int `json:"latest_notes,omitempty"`
+	Previews []record.Ref              `json:"previews"` // of proposals, as far as they were read
+	// Working is the unfinished work of the tasks given as evidence.
+	Working   []record.Ref `json:"evidence_work,omitempty"`
+	Decisions []string     `json:"decisions"` // those in force
 }
 
 // Line is what a mainline is made of.
@@ -158,6 +160,7 @@ func (t *draft) seal() {
 		p.Versions.Notes, p.Versions.Next = t.current.Notes, &Line{n.Branch, n.Run, n.RunSHA256, n.Notes}
 		p.Versions.Latest = t.latest
 	}
+	p.Versions.Working = slices.SortedFunc(slices.Values(t.working), func(a, b record.Ref) int { return strings.Compare(a.ID, b.ID) })
 	for _, d := range t.log.Effective() {
 		p.Versions.Decisions = append(p.Versions.Decisions, d.ID)
 	}
@@ -204,7 +207,7 @@ func (t *draft) proposed(ref record.Ref, leaves bool) error {
 	}
 	var v *branch.Preview
 	if len(versions) > 0 {
-		if v, e = t.ReadPreview(p.ID, slices.Max(versions)); e != nil {
+		if v, e = t.PreviewOf(p, slices.Max(versions), ""); e != nil {
 			return e
 		}
 	}
@@ -343,7 +346,7 @@ func (t *draft) wording(target notes.Key, op, before, after string) error {
 }
 
 // turn compares two mainlines: the changes that only one of the runs has, the
-// notes, and the work on the new branch.
+// notes, and the work on the two branches.
 func (t *draft) turn(next Mainline) error {
 	t.next, t.latest = &next, map[string]map[string]int{}
 	come, e := t.ancestry(next)
@@ -384,6 +387,11 @@ func (t *draft) turn(next Mainline) error {
 		from, to := t.current.Notes[node], next.Notes[node]
 		if t.current.Branch != next.Branch || from != to {
 			t.p.Notes = append(t.p.Notes, NoteVersion{node, from, to})
+		}
+	}
+	if t.current.Branch != "" {
+		if e = t.work(record.Impact{Scope: "branch", ID: t.current.Branch}, ""); e != nil {
+			return e
 		}
 	}
 	return t.work(record.Impact{Scope: "branch", ID: next.Branch}, "")

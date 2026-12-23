@@ -71,6 +71,52 @@ func TestInterruptedAdoption(t *testing.T) {
 	}
 }
 
+// The same content with the same id through the other of the two entries that take
+// a preview is another request, however far the first one got.
+func TestOtherEntry(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, run := f.result(t, f.base, "group", restore)
+	for i, stage := range []string{"indexed", "decision-intent", "decision-indexed", ""} {
+		for _, entries := range [][2]string{{record.EntryDecision, record.EntryCLI}, {record.EntryCLI, record.EntryDecision}} {
+			r := f.adoption(p, run)
+			r.PreviewSHA256, r.Entry = f.examine(t, r).SHA256, entries[0]
+			other := r
+			other.Entry = entries[1]
+			index := f.work + "/" + record.IndexFile("decision", r.RequestID)
+			if f.cut(stage); stage == "indexed" {
+				f.cut("decision-intent")
+			}
+			if _, e := Decide(f.Dispatcher, r); stage != "" && !errors.Is(e, errCut) || stage == "" && e != nil {
+				t.Fatal(stage, e)
+			}
+			f.open(t)
+			if stage == "indexed" { // nothing but the index was written yet
+				must(t, os.Remove(f.work+"/decisions/intents/"+r.RequestID+".json"))
+				must(t, os.Remove(f.work+"/decisions/.tmp-open"))
+			}
+			before := read(t, index)
+			for range 2 {
+				if _, e := Decide(f.Dispatcher, other); !errors.Is(e, branch.ErrConflict) || errors.As(e, new(*Stale)) {
+					t.Error(stage, entries, e)
+				}
+			}
+			if stage == "indexed" && !bytes.Equal(read(t, index), before) {
+				t.Error(entries, "the index was changed")
+			}
+			x, e := Decide(f.Dispatcher, r)
+			must(t, e)
+			if x.Entry != entries[0] || x.ID != record.ID(r.RequestID) {
+				t.Errorf("%s %v %+v", stage, entries, x)
+			}
+			f.decide(t, f.withdrawal(x.ID))
+		}
+		if n := len(f.log(t)); n != 4*(i+1) {
+			t.Fatal(stage, n)
+		}
+	}
+}
+
 func TestMalformed(t *testing.T) {
 	f := &fixture{}
 	for name, change := range map[string]func(*Request){
@@ -207,6 +253,36 @@ func TestWithdrawException(t *testing.T) {
 	f.decide(t, f.adoption(p, run))
 	if a, e = f.Adoptions(); e != nil || len(a) != 1 || a[0].ID == all[0].ID {
 		t.Fatal("not adopted again", a, e)
+	}
+}
+
+// Work on the proposal that came since the preview of a withdrawal is news. It
+// goes on beside the withdrawal once the researcher has seen it.
+func TestWithdrawUnderWork(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, run := f.result(t, f.base, "group", restore)
+	x := f.decide(t, f.adoption(p, run))
+	r := f.withdrawal(x.ID)
+	r.PreviewSHA256 = f.examine(t, r).SHA256
+	child := f.start(t, order{Op: "preview", Stage: "before-lock", Run: branch.Request{RequestID: "queued", Proposal: p.ID}})
+	child.ready(t)
+	var stale *Stale
+	if _, e := Decide(f.Dispatcher, r); !errors.Is(e, branch.ErrConflict) || !errors.As(e, &stale) {
+		t.Fatal(e)
+	}
+	if w := stale.Preview.Work; len(w) != 1 || w[0].Job != jobs.ID("queued") || w[0].Effect != "continue" {
+		t.Fatalf("%+v", w)
+	}
+	if a, e := f.Adoptions(); e != nil || len(a) != 1 || len(f.log(t)) != 1 {
+		t.Fatal("withdrawn", a, e)
+	}
+	r.PreviewSHA256 = stale.Preview.SHA256
+	_, e := Decide(f.Dispatcher, r)
+	must(t, e)
+	child.proceed(t)
+	if line := child.says(t); line != "done" {
+		t.Fatal(line)
 	}
 }
 
@@ -355,10 +431,10 @@ func TestLostRecords(t *testing.T) {
 				must(t, os.RemoveAll(f.work+x))
 			}
 		}, "proposer", record.Unknown},
-		"the run": {func(t *testing.T) { earlier(t, same); must(t, os.RemoveAll(f.runs+"/"+run)) }, "proposer", record.Unknown},
+		"the run": {func(t *testing.T) { earlier(t, same); must(t, os.RemoveAll(f.runs+"/"+run)) }, record.Unknown, record.Unknown},
 		// The names are there, but they are of something else.
 		"another proposal": {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.Reason += "。" }) }, record.Unknown, policy.Local()},
-		"another run":      {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = strings.Repeat("0", 64) }) }, "proposer", record.Unknown},
+		"another run":      {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = strings.Repeat("0", 64) }) }, record.Unknown, record.Unknown},
 		"who adopted":      {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.By = "" }) }, "", ""},
 		"which content":    {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = "" }) }, "", ""},
 		"when":             {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.At = "earlier" }) }, "", ""},
@@ -442,8 +518,14 @@ func TestLostRecords(t *testing.T) {
 			if e != nil || h[len(h)-1].Object.ID != x.ID || h[len(h)-1].ProposedBy != c.by || (h[0].Action == "unverified") != (name == "the proposal") {
 				t.Fatal(h, e)
 			}
-			if h, e = History(f.Dispatcher, "proposal:"+p.ID); e != nil || (h[len(h)-1].Object.ID == x.ID) == (name == "another proposal") {
+			// Without its run nobody can tell which proposal of that name it was.
+			if h, e = History(f.Dispatcher, "proposal:"+p.ID); e != nil || (h[len(h)-1].Object.ID == x.ID) == (c.by == record.Unknown && name != "the proposal") {
 				t.Fatal(h, e)
+			}
+			if name != "the run" {
+				if h, e = History(f.Dispatcher, "run:"+run); e != nil || (h[len(h)-1].Object.ID == x.ID) == (name == "another run") {
+					t.Fatal(h, e)
+				}
 			}
 			f.decide(t, f.withdrawal(x.ID))
 			if list, e := f.Adoptions(); e != nil || len(list) != 0 {

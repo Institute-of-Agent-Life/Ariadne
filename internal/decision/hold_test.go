@@ -178,6 +178,16 @@ func TestUnreadableDecisions(t *testing.T) {
 			f.decide(t, f.withdrawal(x.ID))
 		}
 	}
+	// The last review comes before any process of the work.
+	child := f.start(t, order{Op: "preview", Stage: "before-lock", Run: branch.Request{RequestID: "unread", Proposal: p.ID}})
+	child.ready(t)
+	x := f.decide(t, f.deferral(away))
+	must(t, os.WriteFile(f.work+"/decisions/intents/"+x.RequestID+".json", []byte("{"), 0600))
+	child.proceed(t)
+	child.says(t)
+	if j := f.job(t, "unread"); !j.NeverRan() || j.StopRequested || j.Cause == nil || j.Cause.Kind != jobs.CauseRefused {
+		t.Errorf("%+v", j)
+	}
 }
 
 // A request to a channel is not known to have ended, or ends after the
@@ -302,6 +312,73 @@ func TestInterruptedHold(t *testing.T) {
 	}
 	if _, e := f.Preview(p.ID); e != nil {
 		t.Fatal("work outside the scope", e)
+	}
+}
+
+// The process that defers is killed once the decision is written, and then its file
+// is changed. The work stops as long as both copies still name the same scope.
+// Nothing new starts either way.
+func TestChangedHold(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.channel(t)
+	p := f.propose(t, f.base, "group", restore)
+	whole := f.work
+	for name, c := range map[string]struct {
+		old, next string
+		stops     int
+	}{
+		"another reason": {`"reason":"合成理由"`, `"reason":"另一理由"`, 1},
+		"another scope":  {`"impact":{"scope":"task","id":"task"}`, `"impact":{"scope":"task","id":"elsewhere"}`, 0},
+		"withdrawn":      {`"reason":"合成理由"`, `"reason":"另一理由"`, 0},
+	} {
+		f.work = t.TempDir()
+		must(t, os.CopyFS(f.work, os.DirFS(whole)))
+		f.open(t)
+		s := calls(f.Dispatcher)
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: "task", Study: "t01", Branch: "base", Channel: "synthetic"})
+		}))
+		r := f.deferral(p)
+		r.Hold.Impact = record.Impact{Scope: "task", ID: "task"}
+		if name == "withdrawn" {
+			f.decide(t, f.withdrawal(f.decide(t, r).ID))
+		}
+		call := f.start(t, order{Op: "call", Task: "task", Run: branch.Request{RequestID: "call"}})
+		call.ready(t)
+		if name != "withdrawn" {
+			r.PreviewSHA256 = f.examine(t, r).SHA256
+			cut := f.start(t, order{Op: "decide", Request: r, Kill: "decision-recorded"})
+			if line := cut.says(t); line != "" {
+				t.Fatal(name, line)
+			}
+			cut.Wait()
+		}
+		file := f.work + "/" + record.Path(record.ID(r.RequestID))
+		text := string(read(t, file))
+		if !strings.Contains(text, c.old) {
+			t.Fatal("nothing to change", text)
+		}
+		must(t, os.WriteFile(file, []byte(strings.Replace(text, c.old, c.next, 1)), 0600))
+		for range 2 {
+			must(t, s.Recover())
+		}
+		if n := f.stops(t, jobs.ID("call")); n != c.stops {
+			t.Error(name, n, "requests to stop")
+		}
+		if _, e := s.ExecuteExternal(turn(t, s, "next", "task"), func(*jobs.Job) error { t.Error("started"); return nil }); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error(name, e)
+		}
+		call.proceed(t)
+		if line := call.says(t); line != "done" {
+			t.Error(name, line)
+		}
+		for range 2 {
+			must(t, s.Settle(jobs.ID("call"), "provider", 7))
+		}
+		if j := f.job(t, "call"); j.Cost != 7 || j.CostState != "settled" || j.StopRequested != (c.stops > 0) {
+			t.Errorf("%s: %+v", name, j)
+		}
 	}
 }
 
@@ -548,6 +625,51 @@ func TestHoldAgent(t *testing.T) {
 	if _, e = f.AgentPreview(step(look, "third"), "third", p.ID); e != nil {
 		t.Fatal("still held", e)
 	}
+	// The refused request still says why.
+	if _, e = f.AgentRun(goes, approved); !errors.Is(e, jobs.ErrHeld) {
+		t.Fatal(e)
+	}
+}
+
+// Work was asked to stop by a deferral that the researcher took back before the
+// work came to its last check. It does not go on by itself, and still says why.
+func TestHeldThenReopened(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	a := f.agent(t)
+	s := calls(f.Dispatcher)
+	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "work", Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+	p := f.propose(t, f.base, "batch", global)
+	look := f.call(t, a, "work", "look", "preview", p.ID)
+	a.Step = &branch.Step{TaskID: "work", Parent: look.ID, StepKey: "seen", OriginStep: look.OriginStep}
+	child := f.start(t, order{Op: "preview", Stage: "before-lock", Agent: &a, Run: branch.Request{RequestID: "seen", Proposal: p.ID}})
+	child.ready(t)
+	x := f.decide(t, f.deferral(p))
+	f.decide(t, f.withdrawal(x.ID))
+	child.proceed(t)
+	if line := child.says(t); !strings.HasPrefix(line, "refused ") || !strings.Contains(line, jobs.ErrHeld.Error()) {
+		t.Error(line)
+	}
+	for range 2 {
+		must(t, s.Recover())
+		if _, e := f.AgentPreview(a, "seen", p.ID); !errors.Is(e, jobs.ErrHeld) {
+			t.Error("the same request again", e)
+		}
+	}
+	if j := f.job(t, "seen"); j.Outcome != "abandoned" || j.Executed || f.stops(t, j.ID) != 1 {
+		t.Errorf("%+v", j)
+	}
+	list, e := f.Refusals()
+	must(t, e)
+	for _, r := range list {
+		if r.RequestID != "seen" || r.Reason != "held" {
+			t.Errorf("%+v", r)
+		}
+	}
+	a.Step.StepKey = "next"
+	if _, e := f.AgentPreview(a, "next", p.ID); e != nil {
+		t.Error("another request", e)
+	}
 }
 
 // Two deferrals hold the same work. Ending one of them leaves it to the other,
@@ -595,9 +717,22 @@ func TestHeldTwice(t *testing.T) {
 	second.Hold = &Hold{Proposal: p.ID, Impact: record.Impact{Scope: "task", ID: "work"}}
 	ids := []string{f.decide(t, first).ID, f.decide(t, second).ID}
 	want(turn, ids, map[string]string{"asked": "block", "mine": "stop", "theirs": "stop"})
-	for _, c := range []*process{mine, theirs} {
+	// Each of the two says why it did not start.
+	for name, c := range map[string]*process{"mine": mine, "theirs": theirs} {
 		c.proceed(t)
-		c.says(t)
+		if line := c.says(t); !strings.HasPrefix(line, "refused ") || strings.Contains(line, jobs.ErrHeld.Error()) != (name == "theirs") {
+			t.Error(name, line)
+		}
+	}
+	list, e := f.Refusals()
+	must(t, e)
+	for _, r := range list {
+		if (r.Reason == "held") != (r.RequestID == "theirs") {
+			t.Errorf("%+v", r)
+		}
+	}
+	if len(list) != 1 {
+		t.Errorf("%+v", list)
 	}
 	must(t, s.Recover())
 	for i := range ids {

@@ -163,20 +163,27 @@ func (d *Dispatcher) adoptionRecord(a *Adoption, digest, request, entry string) 
 		return e != nil && entry == decisions.EntryMigrated && (errors.Is(e, os.ErrNotExist) || !errors.As(e, &io))
 	}
 	by := ""
+	var made *baseline.Derivation
 	_, e := d.Pin(x.Inputs[0])
 	if e == nil {
 		by, e = d.Executor(a.Run)
+	}
+	if e == nil {
+		made, _, e = d.origin(a.Run)
 	}
 	if e != nil && !lost(e) {
 		return x, e
 	}
 	x.ExecutedBy = cmp.Or(by, decisions.Unknown)
-	p, e := d.Proposal(a.Proposal)
-	if lost(e) || e == nil && (p.Reason != a.Reason || p.Scope != a.Scope || !reflect.DeepEqual(p.Changes, a.Changes)) {
-		return x, nil // another proposal of that name is not the one adopted
+	if made == nil || made.Proposal != a.Proposal {
+		return x, nil // only the run tells which proposal of that name it was
 	}
-	if e != nil {
+	p, _, e := d.Source(made)
+	if e != nil && !lost(e) {
 		return x, e
+	}
+	if p == nil || p.Reason != a.Reason || p.Scope != a.Scope || !reflect.DeepEqual(p.Changes, a.Changes) {
+		return x, nil // another proposal of that name is not the one adopted
 	}
 	x.ProposedBy, x.Evidence = p.CreatedBy, []decisions.Ref{}
 	refs := []*Reference{p.Selection, p.Judgment}
@@ -457,11 +464,18 @@ func (d *Dispatcher) Source(x *baseline.Derivation) (*Proposal, *Preview, error)
 	if e != nil {
 		return nil, nil, e
 	}
-	v, e := d.ReadPreview(p.ID, x.Preview.Version)
-	if errors.Is(e, os.ErrNotExist) || e == nil && hash(encode(v)) != x.Preview.SHA256 {
-		return p, nil, nil
-	}
+	v, e := d.PreviewOf(p, x.Preview.Version, x.Preview.SHA256)
 	return p, v, e
+}
+
+// PreviewOf returns a preview that was made of this very proposal, or nil if this
+// workspace has none under that version. If a digest is on record it has to match.
+func (d *Dispatcher) PreviewOf(p *Proposal, version int, digest string) (*Preview, error) {
+	v, e := d.ReadPreview(p.ID, version)
+	if errors.Is(e, os.ErrNotExist) || e == nil && (v.ContentSHA256 != p.ContentSHA256 || digest != "" && hash(encode(v)) != digest) {
+		return nil, nil
+	}
+	return v, e
 }
 
 // Fit reports whether new work may start from a run.

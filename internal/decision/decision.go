@@ -4,6 +4,7 @@
 package decision
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -34,6 +34,15 @@ type Request struct {
 	Withdraw      *Withdraw         `json:"withdraw,omitempty"`
 	// Entry is set by the command line only.
 	Entry string `json:"-"`
+}
+
+func (r Request) entry() string { return cmp.Or(r.Entry, record.EntryDecision) }
+
+// asked is what a request id stands for: the same content that comes in through
+// another entry is another request.
+type asked struct {
+	Request
+	Entry string `json:"entry"`
 }
 
 // Hold defers or rejects what a proposal claims.
@@ -103,7 +112,7 @@ func Decide(d *branch.Dispatcher, r Request) (*record.Decision, error) {
 	if !digest.MatchString(r.PreviewSHA256) {
 		return nil, fmt.Errorf("%w：缺少预览摘要", branch.ErrInvalid)
 	}
-	return d.Decide(r.RequestID, r, func(d *branch.Dispatcher) (*record.Intent, error) {
+	return d.Decide(r.RequestID, asked{r, r.entry()}, func(d *branch.Dispatcher) (*record.Intent, error) {
 		p, in, e := plan(d, r)
 		if errors.Is(e, branch.ErrInvalid) {
 			// What was previewed was possible, so this is something else.
@@ -149,6 +158,7 @@ type draft struct {
 	next    *Mainline                 // what the decision makes the mainline
 	latest  map[string]map[string]int // the newest notes of that branch and of the one before
 	read    []record.Ref              // the computed previews of proposals
+	working []record.Ref              // what the tasks given as evidence are doing
 	x       record.Decision
 	p       *Preview
 	files   []record.File
@@ -164,10 +174,6 @@ func plan(d *branch.Dispatcher, r Request) (*Preview, *record.Intent, error) {
 	if t.line, t.current, e = line(d, t.log, r.Study, t.Baseline); e != nil {
 		return nil, nil, e
 	}
-	entry := r.Entry
-	if entry == "" {
-		entry = record.EntryDecision
-	}
 	t.x = record.Decision{RequestID: r.RequestID, Kind: r.Kind, Study: r.Study, At: time.Now().UTC().Format(time.RFC3339Nano), ProposedBy: r.By, DecidedBy: r.By, Reason: r.Reason, Evidence: []record.Ref{}}
 	for _, ref := range r.Evidence {
 		if ref, e = t.evidence(ref); e != nil {
@@ -182,7 +188,7 @@ func plan(d *branch.Dispatcher, r Request) (*Preview, *record.Intent, error) {
 	if t.x.Seen, e = record.See(d.Workspace(), r.Study.ID); e != nil {
 		return nil, nil, e
 	}
-	t.x.Entry = entry
+	t.x.Entry = r.entry()
 	t.seal()
 	t.x.PreviewSHA256 = &t.p.SHA256
 	in := record.NewIntent(t.x)
@@ -250,16 +256,21 @@ func (t *draft) evidence(ref record.Ref) (record.Ref, error) {
 	return ref, e
 }
 
-// standing says whether a task was stopped for good, or has work under way.
+// standing says whether a task was stopped for good, or has work under way. The
+// preview lists that work: a task can go on running with something else.
 func (t *draft) standing(task string) (string, error) {
 	if ended, e := t.Jobs().Ended(task); ended || e != nil {
 		return "stopped", e
 	}
 	list, e := t.Jobs().Active()
-	if slices.ContainsFunc(list, func(j *jobs.Job) bool { return j.TaskID == task && !j.Terminal() }) {
-		return "running", e
+	now := "idle"
+	for _, j := range list {
+		if j.TaskID == task && !j.Terminal() {
+			now = "running"
+			t.working = merge(t.working, record.Ref{Kind: "job", ID: j.ID, State: state(j)})
+		}
 	}
-	return "idle", e
+	return now, e
 }
 
 // input pins a version that the decision rests on.

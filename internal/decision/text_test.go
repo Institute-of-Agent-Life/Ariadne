@@ -2,6 +2,7 @@ package decision
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"testing"
@@ -106,6 +107,55 @@ func TestAdoptTextConflict(t *testing.T) {
 	f.decide(t, n)
 	if got := f.note(t, "base", "fresh", 1); got != "新的" {
 		t.Fatal(got)
+	}
+}
+
+// The process that adopts a passage is killed once the note is written, and then
+// the intent is lost. Whoever takes the lock first, nobody takes the note for an
+// ordinary one or goes on without the decision.
+func TestLostPassage(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(t, "user", "idea", "甲乙丙丁", 0)
+	f.save(t, "base", "idea", "一二三", 0)
+	p := f.propose(t, f.base, "group", restore)
+	r := f.passage("insert", 1, [2]int{0, 1}, [2]int{0, 0})
+	r.PreviewSHA256 = f.examine(t, r).SHA256
+	whole, key := f.work, notes.Key{Study: "t01", Branch: "base", Node: "idea"}
+	for _, first := range []string{"a reader", "a writer", "the same request"} {
+		for _, lost := range []bool{false, true} {
+			f.work = t.TempDir()
+			must(t, os.CopyFS(f.work, os.DirFS(whole)))
+			f.open(t)
+			cut := f.start(t, order{Op: "decide", Request: r, Kill: "decision-output"})
+			if line := cut.says(t); line != "" {
+				t.Fatal(line)
+			}
+			cut.Wait()
+			if lost {
+				must(t, os.Remove(f.work+"/decisions/intents/"+r.RequestID+".json"))
+			}
+			before := files(t, f.work+"/decisions", f.work+"/notes", f.work+"/http-requests")
+			var e error
+			switch first {
+			case "a reader":
+				_, e = notes.Read(f.work, key, 0)
+			case "a writer":
+				_, e = notes.Save(f.work, notes.Write{Key: key, BaseVersion: 2, Note: notes.Note{Text: "续写", RequestID: "edit"}})
+			}
+			if first != "the same request" && errors.Is(e, record.ErrDamaged) != lost {
+				t.Error(first, lost, e)
+			}
+			if x, e := Decide(f.Dispatcher, r); errors.Is(e, record.ErrDamaged) != lost || (x == nil) != lost {
+				t.Error(first, lost, "sent again", x, e)
+			}
+			if _, e = f.Preview(p.ID); errors.Is(e, jobs.ErrUnverified) != lost || !lost && e != nil {
+				t.Error(first, lost, "new work", e)
+			}
+			if after := files(t, f.work+"/decisions", f.work+"/notes", f.work+"/http-requests"); lost && !maps.Equal(before, after) {
+				t.Error(first, "the evidence was changed", len(before), len(after))
+			}
+		}
 	}
 }
 
@@ -338,7 +388,7 @@ func TestUnseenChange(t *testing.T) {
 	f := setup(t)
 	f.channel(t)
 	s := calls(f.Dispatcher)
-	for _, id := range []string{"task", "ended"} {
+	for _, id := range []string{"task", "ended", "busy"} {
 		must(t, s.Locked(func() error {
 			return s.Task(jobs.Task{ID: id, Study: "t01", Branch: "elsewhere", Channel: "synthetic"})
 		}))
@@ -346,6 +396,10 @@ func TestUnseenChange(t *testing.T) {
 	f.save(t, "base", "idea", "初稿", 0)
 	call := f.start(t, order{Op: "call", Task: "task", Run: branch.Request{RequestID: "evidence"}})
 	call.ready(t)
+	busy := f.start(t, order{Op: "call", Task: "busy", Run: branch.Request{RequestID: "busy-before"}})
+	busy.ready(t)
+	left, next := f.result(t, f.base, "group", restore) // from the branch that is the mainline
+	var queued *process
 	p := f.propose(t, f.base, "batch", global)
 	_, e := f.Preview(p.ID)
 	must(t, e)
@@ -371,6 +425,18 @@ func TestUnseenChange(t *testing.T) {
 		"a task": {cite(record.Ref{Kind: "task", ID: "ended"}), func() {
 			must(t, s.Locked(func() error { return s.CreateLocked("tasks/ended/stopped.json", map[string]string{"at": "now"}) }))
 		}},
+		"other work of a task that goes on": {cite(record.Ref{Kind: "task", ID: "busy"}), func() {
+			busy.proceed(t)
+			if line := busy.says(t); line != "done" {
+				t.Fatal(line)
+			}
+			busy = f.start(t, order{Op: "call", Task: "busy", Run: branch.Request{RequestID: "busy-after"}})
+			busy.ready(t)
+		}},
+		"work on the branch that is left": {f.choice(f.user, 0), func() {
+			queued = f.start(t, order{Op: "preview", Stage: "before-lock", Run: branch.Request{RequestID: "queued", Proposal: left.ID}})
+			queued.ready(t)
+		}},
 	} {
 		v := f.examine(t, c.r)
 		if again := f.examine(t, c.r); again.SHA256 != v.SHA256 {
@@ -389,7 +455,27 @@ func TestUnseenChange(t *testing.T) {
 	if _, e = os.Stat(f.work + "/mainline"); !errors.Is(e, os.ErrNotExist) || len(f.log(t)) != 0 {
 		t.Fatal("something was decided", e)
 	}
-	v := f.examine(t, f.choice(f.user, 0)).Versions
+	seen := f.examine(t, cite(record.Ref{Kind: "task", ID: "busy"}))
+	if w := seen.Versions.Working; len(w) != 1 || w[0] != (record.Ref{Kind: "job", ID: jobs.ID("busy-after"), State: "started"}) || seen.Content.Evidence[0].State != "running" {
+		t.Fatalf("%+v", w)
+	}
+	if len(seen.Work) != 1 || seen.Work[0].Job != jobs.ID("queued") || seen.Work[0].Effect != "continue" {
+		t.Fatalf("%+v", seen.Work)
+	}
+	// Work from the one branch that leads to the other is listed once.
+	if both := f.examine(t, f.choice(next, 0)); len(both.Work) != 1 || both.Work[0].Job != jobs.ID("queued") {
+		t.Fatalf("%+v", both.Work)
+	}
+	for _, child := range []*process{busy, queued} {
+		child.proceed(t)
+		if line := child.says(t); line != "done" {
+			t.Fatal(line)
+		}
+	}
+	if seen = f.examine(t, f.choice(f.user, 0)); len(seen.Work) != 0 || seen.Versions.Working != nil {
+		t.Fatalf("%+v", seen)
+	}
+	v := seen.Versions
 	if v.Notes["idea"] != n || v.Next.Run != f.user || len(v.Next.Notes) != 0 || len(v.Next.RunSHA256) != 64 {
 		t.Fatalf("%+v", v)
 	}

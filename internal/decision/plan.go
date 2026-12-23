@@ -248,14 +248,18 @@ func state(j *jobs.Job) string {
 	return s
 }
 
-// work lists what has not ended in a scope and what a decision does to it.
+// work lists what has not ended in a scope and what a decision does to it. Two
+// scopes can have the same work, which is listed once.
 func (t *draft) work(at record.Impact, effect string) error {
+	listed := func(j *jobs.Job) bool {
+		return slices.ContainsFunc(t.p.Work, func(w Work) bool { return w.Job == j.ID })
+	}
 	scope := record.Decision{Study: t.r.Study, Hold: &record.Hold{Impact: at}}
 	list, e := t.Jobs().HeldLocked(scope)
 	if e != nil {
 		return e
 	}
-	for _, j := range list {
+	for _, j := range slices.DeleteFunc(list, listed) {
 		w := Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, State: state(j), Effect: "continue"}
 		switch {
 		case j.Exec == "unverified":
@@ -274,7 +278,7 @@ func (t *draft) work(at record.Impact, effect string) error {
 	if list, e = t.Jobs().AwaitingLocked(scope); e != nil {
 		return e
 	}
-	for _, j := range list {
+	for _, j := range slices.DeleteFunc(list, listed) {
 		w := Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, State: Awaiting, Effect: "continue"}
 		if effect != "" {
 			w.Effect = "block"
@@ -337,6 +341,9 @@ func (t *draft) withdraw() error {
 		return t.proposed(target.Hold.Target, true)
 	}
 	t.x.Withdraw.NotCarried = append(t.x.Withdraw.NotCarried, record.Item{Ref: *target.Output("adoption")})
+	if e := t.work(record.Impact{Scope: "proposal", ID: target.Exception.Proposal}, ""); e != nil {
+		return e
+	}
 	f, e := t.onRecord(target.Input("run"))
 	if e != nil {
 		return e
@@ -473,8 +480,8 @@ func (t *draft) resume(target *record.Decision) error {
 }
 
 // after tells what is left of a job once nothing holds it any more. Only work that
-// a deferral cut short or refused can be taken up again, and not what somebody had
-// stopped before.
+// a deferral cut short or refused can be taken up again, and not what ended for
+// another cause or for one that nobody can tell.
 func (t *draft) after(j *jobs.Job, state string) (string, error) {
 	switch {
 	case j.Exec == "unverified":
@@ -485,20 +492,11 @@ func (t *draft) after(j *jobs.Job, state string) (string, error) {
 		return "stop", nil // the request to stop stands
 	}
 	ended, e := t.Jobs().Ended(j.TaskID)
-	held := slices.ContainsFunc(t.log, func(x record.Decision) bool { return x.Hold != nil && cut(x, j) })
+	held := j.Cause != nil && j.Cause.Kind == jobs.CauseHeld
 	if ended || j.Terminal() && (!held || j.Resolution != nil || j.Outcome == "succeeded") {
 		return "ended", e
 	}
 	return "resume", e
-}
-
-// cut reports whether a deferral stopped or refused a job. It lists what it found,
-// and it stopped only what had passed the last check and nobody had stopped yet.
-func cut(x record.Decision, j *jobs.Job) bool {
-	return strings.Contains(j.Note, x.ID) || slices.ContainsFunc(x.Outputs, func(r record.Ref) bool {
-		exec, rest, _ := strings.Cut(r.State, ":")
-		return r.ID == j.ID && slices.Contains([]string{"reserved", "intent", "started"}, exec) && !strings.Contains(rest, "stop_requested")
-	})
 }
 
 // later lists the decisions since the target, and those whose version is not

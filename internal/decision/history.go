@@ -20,7 +20,8 @@ import (
 type Entry struct {
 	At string `json:"at"`
 	// Action is proposed, previewed, authorized, ran, reused, requested for work
-	// that never ran, unverified, or the kind of a decision.
+	// that never ran, unverified for what the records cannot show, or the kind of
+	// a decision.
 	Action     string       `json:"action"`
 	Object     record.Ref   `json:"object"`
 	ProposedBy string       `json:"proposed_by"`
@@ -48,6 +49,7 @@ type subject struct {
 	facts    *branch.Facts // of the run, if the archive has that very one
 	self     record.Ref    // the proposal, if this workspace has that very one
 	refs     []record.Ref  // that name the object itself
+	preview  record.Ref    // that the run was made with, if this workspace does not have that very one
 }
 
 // History joins the records about one object, oldest first. The object is
@@ -126,7 +128,7 @@ func find(d *branch.Dispatcher, log record.Log, kind, id string) (subject, error
 		if e != nil {
 			return s, e
 		}
-		s.run = ref
+		s.run, s.refs = ref, nil // another run can have had its name
 	case "proposal":
 		s.proposal = s.refs[0]
 		s.refs = nil
@@ -138,11 +140,15 @@ func find(d *branch.Dispatcher, log record.Log, kind, id string) (subject, error
 		s.run = record.Ref{Kind: "run", ID: a.Run, SHA256: a.RunSHA256}
 		made(log.Made(kind, id))
 	case "job":
-		j, e := d.Jobs().Get(id)
+		j, e := records(d).Get(id)
 		if e != nil {
 			return s, e
 		}
-		if s.proposal = (record.Ref{Kind: "proposal", ID: j.Proposal}); j.Receipt != nil && j.Receipt.Run != "" {
+		p, e := d.Proposal(j.Proposal)
+		if e != nil || j.ContentSHA256 == "" || j.ContentSHA256 == p.ContentSHA256 {
+			s.proposal = record.Ref{Kind: "proposal", ID: j.Proposal}
+		}
+		if j.Receipt != nil && j.Receipt.Run != "" && (j.ReuseFrom == "" || reused(d, j)) {
 			s.run = record.Ref{Kind: "run", ID: j.Receipt.Run, SHA256: j.Receipt.RunSHA256}
 		}
 	case "decision":
@@ -172,12 +178,16 @@ func find(d *branch.Dispatcher, log record.Log, kind, id string) (subject, error
 		}
 	}
 	if s.facts != nil && s.facts.Origin != nil {
-		p, _, e := d.Source(s.facts.Origin)
+		x := s.facts.Origin
+		p, v, e := d.Source(x)
 		if e != nil {
 			return s, e
 		}
 		if s.proposal = (record.Ref{}); p != nil {
 			s.proposal = record.Ref{Kind: "proposal", ID: p.ID}
+			if v == nil {
+				s.preview = record.Ref{Kind: "preview", ID: p.ID, Version: x.Preview.Version, SHA256: x.Preview.SHA256}
+			}
 		}
 	}
 	if s.proposal.ID != "" {
@@ -254,7 +264,7 @@ func work(d *branch.Dispatcher, s subject) ([]Entry, error) {
 		}
 		return r.Run == s.run.ID && r.RunSHA256 == s.run.SHA256
 	}
-	list, e := d.Jobs().Jobs("")
+	list, e := records(d).Jobs("")
 	if e != nil {
 		return nil, e
 	}
@@ -267,12 +277,16 @@ func work(d *branch.Dispatcher, s subject) ([]Entry, error) {
 		last[x.JobID] = x.At
 	}
 	for _, j := range list {
-		if j.Proposal != p.ID || j.Kind != "preview" && j.Kind != "run" || !mine(j) {
+		if j.Proposal != p.ID || j.ContentSHA256 != p.ContentSHA256 || j.Kind != "preview" && j.Kind != "run" || !mine(j) {
 			continue
 		}
-		x := ran(j, self)
+		x := ran(d, j, self)
 		x.At = cmp.Or(x.At, last[j.ID])
 		out = append(out, x)
+	}
+	if s.preview.ID != "" {
+		out = append(out, Entry{At: p.CreatedAt, Action: "unverified", Object: s.preview, Inputs: []record.Ref{self}, Status: record.Unknown,
+			Reason: fmt.Sprintf("来源未知：本工作区没有运行所记的预览 %d，或同号预览的内容不同", s.preview.Version)})
 	}
 	status := &branch.ProposalState{}
 	if s.run.ID == "" || origin.Authorization != "" {
@@ -323,18 +337,36 @@ func foreign(d *branch.Dispatcher, s subject) ([]Entry, error) {
 		Reason: fmt.Sprintf("来源未知：本工作区没有运行所记的提案 %s，或同名提案的内容不同", x.Proposal)}}, e
 }
 
-// ran tells what became of a job. Work that never started was only asked for, and
-// a result that was used again was computed by the job that it came from.
-func ran(j *jobs.Job, proposal record.Ref) Entry {
+// records reads the jobs as they are on record. A result that was used again and
+// cannot be checked any more is for the reader to judge, and hides nothing else.
+func records(d *branch.Dispatcher) *jobs.Store { return &jobs.Store{Root: d.Workspace()} }
+
+// reused reports whether a job took a result that can still be checked against
+// the job that computed it.
+func reused(d *branch.Dispatcher, j *jobs.Job) bool {
+	if j.Exec != "exited" || j.Outcome != "succeeded" || j.Receipt == nil {
+		return false
+	}
+	_, e := d.Jobs().Get(j.ID)
+	return e == nil
+}
+
+// ran tells what became of a job, as far as there is evidence. Work that never
+// started was only asked for, and a result that was used again was computed by the
+// job that it came from. Of anything else nobody is said to have done it.
+func ran(d *branch.Dispatcher, j *jobs.Job, proposal record.Ref) Entry {
 	x := Entry{At: cmp.Or(j.Ended, j.Began), Object: record.Ref{Kind: "job", ID: j.ID}, JobID: j.ID, Status: cmp.Or(j.Outcome, state(j)), Reason: j.Note, Inputs: []record.Ref{proposal}}
 	switch {
 	case j.NeverRan() || j.Unstarted() || j.Exec == "intent":
 		x.Action = "requested"
 		return x
-	case j.ReuseFrom != "":
+	case j.ReuseFrom != "" && reused(d, j):
 		x.Action, x.ReusedFrom = "reused", j.ReuseFrom
-	default:
+	case j.ReuseFrom == "" && (j.Executed || j.Receipt != nil):
 		x.Action, x.ExecutedBy = map[string]string{"preview": "previewed", "run": "ran"}[j.Kind], j.Executor
+	default:
+		x.Action, x.Reason = "unverified", cmp.Or(j.Note, "没有证据表明它执行过，或重用的结果已无法核对")
+		return x
 	}
 	if r := j.Receipt; r != nil && r.Run != "" {
 		x.Run = r.Run

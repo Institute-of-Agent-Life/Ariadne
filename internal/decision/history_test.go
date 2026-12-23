@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -263,7 +264,7 @@ func TestSameName(t *testing.T) {
 	theirs := send("theirs", global)
 	res, e := f.Run(f.authorize(t, theirs))
 	must(t, e)
-	first := f.work
+	first, previewed := f.work, ""
 	check := func(want string) {
 		t.Helper()
 		g := f.examine(t, f.choice(res.Run, 0)).Groups
@@ -281,9 +282,10 @@ func TestSameName(t *testing.T) {
 		if len(g) != 1 || g[0].Untraceable || !g[0].Previewed || g[0].Cause.New != want || len(g[0].Computed) == 0 {
 			t.Errorf("%+v", g)
 		}
-		if len(h) != 4 || h[0].ProposedBy != "theirs" {
-			t.Errorf("%+v", h)
+		if len(h) != 4 || h[0].ProposedBy != "theirs" || h[1].Action != "previewed" {
+			t.Fatalf("%+v", h)
 		}
+		previewed = h[1].Outputs[0].SHA256
 	}
 	check("all")
 	f.work = t.TempDir()
@@ -304,21 +306,144 @@ func TestSameName(t *testing.T) {
 	f.open(t)
 	_, e = f.Preview(send("theirs", global).ID)
 	must(t, e)
-	if g := f.examine(t, f.choice(res.Run, 0)).Groups; len(g) != 1 || !g[0].Previewed {
-		t.Errorf("%+v", g)
-	}
 	v, e := f.ReadPreview(theirs.ID, 1)
 	must(t, e)
-	v.UnchangedCount++
-	dir := f.work + "/proposals/" + theirs.ID + "/previews/1/"
-	must(t, os.WriteFile(dir+"preview.json", encode(v), 0600))
-	must(t, os.WriteFile(dir+"complete", []byte(versionfs.Hash(encode(v))), 0600))
-	if g := f.examine(t, f.choice(res.Run, 0)).Groups; len(g) != 1 || g[0].Cause.New != "all" || g[0].Previewed || len(g[0].Computed) != 0 {
-		t.Errorf("borrowed a preview: %+v", g)
+	replace := func() {
+		dir := f.work + "/proposals/" + theirs.ID + "/previews/1/"
+		must(t, os.WriteFile(dir+"preview.json", encode(v), 0600))
+		must(t, os.WriteFile(dir+"complete", []byte(versionfs.Hash(encode(v))), 0600))
 	}
+	actions := func() (out []string) {
+		h, e := History(f.Dispatcher, "run:"+res.Run)
+		must(t, e)
+		for _, x := range h {
+			if out = append(out, x.Action); x.Action == "unverified" && (x.Object != record.Ref{Kind: "preview", ID: theirs.ID, Version: 1, SHA256: previewed} || x.Status != record.Unknown || len(x.Outputs) != 0) {
+				t.Errorf("%+v", x)
+			}
+		}
+		return out
+	}
+	groups := func(r Request, own bool) {
+		t.Helper()
+		if g := f.examine(t, r).Groups; len(g) != 1 || g[0].Cause.New != "all" || g[0].Previewed != own || (len(g[0].Computed) > 0) != own {
+			t.Errorf("own %v: %+v", own, g)
+		}
+	}
+	groups(f.choice(res.Run, 0), true)
+	if got := actions(); !slices.Equal(got, []string{"proposed", "previewed"}) {
+		t.Error(got)
+	}
+	v.UnchangedCount++
+	replace()
+	groups(f.choice(res.Run, 0), false)
+	// The job tells that this workspace had computed the one of the run, too.
+	if got := actions(); !slices.Equal(got, []string{"proposed", "unverified", "previewed"}) {
+		t.Error("borrowed a preview", got)
+	}
+	// It still is a preview of this proposal, until it is one of another.
+	groups(f.deferral(theirs), true)
+	v.ContentSHA256 = ours.ContentSHA256
+	replace()
+	groups(f.deferral(theirs), false)
 	f.work = first
 	f.open(t)
 	check("all")
+}
+
+// An earlier adoption came along with the archive into a workspace that has a
+// proposal with the same name, reason and changes. Somebody else made that one.
+func TestMigratedName(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	in := branch.Input{RequestID: "shared", Base: branch.Base{Run: f.base}, Selection: &branch.Reference{ID: f.selection(t, f.base, "c00650")}, Scope: "group", Changes: []branch.Change{restore}, Reason: "同一个理由", Label: "合成", Purpose: "核对", CreatedBy: "theirs"}
+	theirs, e := f.Propose(in)
+	must(t, e)
+	res, e := f.Run(f.authorize(t, theirs))
+	must(t, e)
+	a, e := f.Adopt(theirs.ID, res.Run, "earlier")
+	must(t, e)
+	a.DecisionRequestID = ""
+	selections := os.DirFS(f.work + "/selections")
+	for _, by := range []string{"theirs", "ours"} {
+		f.work = t.TempDir()
+		must(t, os.CopyFS(f.work+"/selections", selections))
+		f.open(t)
+		in.CreatedBy = by
+		p, e := f.Propose(in)
+		must(t, e)
+		if p.ID != theirs.ID || p.Reason != a.Reason || (p.ContentSHA256 == theirs.ContentSHA256) != (by == "theirs") {
+			t.Fatal(by, p)
+		}
+		must(t, os.MkdirAll(f.work+"/adoptions", 0700))
+		must(t, os.WriteFile(f.work+"/adoptions/"+a.ID+".json", encode(a), 0600))
+		must(t, f.Transact(func(*branch.Dispatcher) error { return nil }))
+		log := f.log(t)
+		if len(log) != 1 {
+			t.Fatal(by, log)
+		}
+		x, known := log[0], by == "theirs"
+		if (x.ProposedBy == "theirs") != known || (x.ProposedBy == record.Unknown) == known || (x.Evidence != nil) != known || (x.Input("proposal").ID != "") != known || x.DecidedBy != "earlier" {
+			t.Errorf("%s: %+v", by, x)
+		}
+		h, e := History(f.Dispatcher, "proposal:"+p.ID)
+		must(t, e)
+		if slices.ContainsFunc(h, func(y Entry) bool { return y.Object.ID == x.ID }) != known {
+			t.Errorf("%s: %+v", by, h)
+		}
+	}
+}
+
+// Work was cut off after its grant was used up. Unless something shows that it
+// started, nobody is said to have done it.
+func TestUnprovenWork(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p := f.propose(t, f.base, "group", restore)
+	for stage, proven := range map[string]bool{"consumed": false, "after-holder": true} {
+		for _, op := range []string{"preview", "run"} {
+			r := branch.Request{RequestID: f.id(op), Proposal: p.ID}
+			if op == "run" {
+				r = f.authorize(t, p)
+			}
+			c := f.start(t, order{Op: op, Kill: stage, Run: r})
+			if line := c.says(t); line != "" {
+				t.Fatal(stage, op, line)
+			}
+			c.Wait()
+			var j *jobs.Job
+			for end := time.Now().Add(60 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				must(t, f.Jobs().Recover())
+				if j = f.job(t, r.RequestID); j.Terminal() {
+					break
+				} else if time.Now().After(end) {
+					t.Fatalf("%+v", j)
+				}
+			}
+			if j.Exec != "unverified" || j.Executed != proven || j.Receipt != nil {
+				t.Fatalf("%s %s %+v", stage, op, j)
+			}
+			tell := func(want string) {
+				t.Helper()
+				for _, object := range []string{"proposal:" + p.ID, "job:" + j.ID} {
+					h, e := History(f.Dispatcher, object)
+					must(t, e)
+					h = slices.DeleteFunc(h, func(x Entry) bool { return x.JobID != j.ID })
+					if len(h) != 1 || h[0].Action != want || (h[0].ExecutedBy != "") != proven || len(h[0].Outputs) != 0 || h[0].Run != "" || h[0].ReusedFrom != "" {
+						t.Errorf("%s %s, %s: %+v", stage, op, object, h)
+					}
+				}
+			}
+			if proven {
+				tell(map[string]string{"preview": "previewed", "run": "ran"}[op])
+				continue
+			}
+			tell("unverified")
+			if op == "run" {
+				must(t, f.Jobs().Resolve(j.ID, jobs.Resolution{Outcome: "abandoned"}))
+				tell("requested") // by now it is known that it never ran
+			}
+		}
+	}
 }
 
 // A result that is used again was computed once. What never ran is no run.
@@ -382,4 +507,28 @@ func TestReusedRun(t *testing.T) {
 	if second.Run == first.Run || n != 2 {
 		t.Fatal(second, n)
 	}
+	// Nobody can check any more what was used again, and then the job names a run
+	// that it had nothing to do with.
+	unproven := func(when string) {
+		for _, object := range []string{"proposal:" + p.ID, "job:" + again.JobID} {
+			h, e := History(f.Dispatcher, object)
+			must(t, e)
+			if len(h) == 0 || h[0].Action != "proposed" || h[0].Object.ID != p.ID || slices.ContainsFunc(h, func(x Entry) bool { return x.Action == record.Mainline }) {
+				t.Errorf("%s, %s: %+v", when, object, h)
+			}
+			h = slices.DeleteFunc(h, func(x Entry) bool { return x.JobID != again.JobID })
+			if len(h) != 1 || h[0].Action != "unverified" || h[0].ReusedFrom != "" || h[0].Run != "" || len(h[0].Outputs) != 0 || h[0].ExecutedBy != "" {
+				t.Errorf("%s, %s: %+v", when, object, h)
+			}
+		}
+	}
+	j := f.job(t, r.RequestID)
+	f.decide(t, f.choice(f.user, 0))
+	must(t, os.RemoveAll(f.runs+"/"+first.Run))
+	unproven("the run is gone")
+	wrong, e := f.Pin(record.Ref{Kind: "run", ID: f.user})
+	must(t, e)
+	j.Receipt.Run, j.Receipt.RunSHA256 = wrong.ID, wrong.SHA256
+	must(t, os.WriteFile(f.work+"/jobs/"+j.ID+"/job.json", encode(j), 0600))
+	unproven("another run")
 }
