@@ -224,8 +224,9 @@ func (s *Store) Card(study refs.Study, id string) (*CardNow, error) {
 func (s *Store) card(study refs.Study, by refs.Actor, h library.Head, body any, change func(*Card) error) (refs.Object, error) {
 	// The runs are asked before the lock is taken. The version that they are asked for
 	// is the one that has to be the last.
-	parts, no := map[string]Part(nil), error(nil)
-	if b, err := s.disk().read(refs.Ref{Study: study, Kind: "figure_card", ID: h.ID, Version: h.BaseVersion}); err == nil {
+	var parts map[string]Part
+	b, no := s.disk().read(refs.Ref{Study: study, Kind: "figure_card", ID: h.ID, Version: h.BaseVersion})
+	if no == nil {
 		c, err := refs.Read[Card](refs.Object{Content: b})
 		if no = err; err == nil {
 			parts, no = c.now(s)
