@@ -186,6 +186,19 @@ func TestOnlyItsOwnRecordTells(t *testing.T) {
 			t.Fatalf("%d %d %+v", used, held, x.job("lost"))
 		}
 	})
+	// No name is not the same name.
+	t.Run("without a name both times", func(t *testing.T) {
+		x := newSearching(t)
+		_, e := x.ask("lost", "offline", "lost")
+		must(t, e)
+		lookup(x, "offline")
+		b := openBench(t, t.TempDir(), x.work)
+		b.adapters["offline"] = emptied{b.adapters["offline"].(*library.Scripted), func() { must(t, os.RemoveAll(folder(x, "offline"))) }}
+		must(t, b.Reconcile(t.Context()))
+		if used, held := x.spent(); x.job("lost").Exec != "unverified" || used != 0 || held != 3 {
+			t.Fatalf("%d %d %+v", used, held, x.job("lost"))
+		}
+	})
 	// One that began to be asked later tells of what is sent from then on.
 	t.Run("its own record", func(t *testing.T) {
 		x := newSearching(t)

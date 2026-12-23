@@ -129,7 +129,10 @@ func TestSearchJobs(t *testing.T) {
 	if release, e := s.SendSearch(t.Context(), j.ID, ready); release != nil || !errors.Is(e, jobs.ErrBudget) {
 		t.Fatal(release != nil, e)
 	}
-	requireOK(t, budget.Confirm(s, j.ID, 3, true))
+	if e = budget.Confirm(s, j.ID, 3, true); !errors.Is(e, jobs.ErrConflict) {
+		t.Fatal("the database asks for another price:", e)
+	}
+	requireOK(t, budget.Confirm(s, j.ID, 2, true))
 	j, e = s.ResumeSearch(j.ID)
 	requireOK(t, e)
 	if j.Exec != "intent" {
