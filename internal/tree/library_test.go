@@ -1,0 +1,133 @@
+package tree
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	papers "github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+func (v *View) tells(record string) bool {
+	return slices.ContainsFunc(v.Problems, func(p Problem) bool { return strings.HasPrefix(p.Record, record) && p.Reason != "" })
+}
+
+// away takes a file or a folder out of the workspace until it is put back.
+func (d *desk) away(t *testing.T, name string) (back func()) {
+	t.Helper()
+	at := t.TempDir() + "/gone"
+	must(t, os.Rename(name, at))
+	return func() { must(t, os.Rename(at, name)) }
+}
+
+// everything has the name of every folder and lock file as well.
+func everything(t *testing.T, dir string) []string {
+	t.Helper()
+	files := hashes(t, dir)
+	out := []string{}
+	must(t, filepath.WalkDir(dir, func(p string, _ os.DirEntry, e error) error {
+		out = append(out, p+" "+files[p])
+		return e
+	}))
+	return out
+}
+
+// A change that a crash cut short is not for the tree to finish or to take back.
+func TestInterruptedWriter(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"marked", "committed", "published"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			d := setup(t)
+			me := refs.Researcher()
+			_, e := d.from.Library.SaveStart(t01, me, papers.StartRequest{RequestID: "a", Kind: "question", Original: "第一版"})
+			must(t, e)
+			func() {
+				defer func() { recover() }()
+				w := &papers.Store{Journal: &refs.Journal{Root: d.Workspace(), Fault: func(now string) {
+					if now == at {
+						panic(at)
+					}
+				}}}
+				_, e = w.SaveStart(t01, me, papers.StartRequest{RequestID: "b", BaseVersion: 1, Kind: "question", Original: "第一版", Question: &papers.Question{}})
+				t.Error("was not cut short", e)
+			}()
+			before := everything(t, d.work)
+			v := d.see(t, t01)
+			v.Graph()
+			v.Pending()
+			_, e = v.Search(Query{Text: "第一版"})
+			must(t, e)
+			if now := everything(t, d.work); !slices.Equal(now, before) {
+				t.Errorf("the tree changed files\n%v\n%v", now, before)
+			}
+			s := v.Sources[slices.IndexFunc(v.Sources, func(s SourceState) bool { return s.Name == Library })]
+			if at == "published" {
+				if n := v.nodes[Key{Start, refs.Sole}]; s.State != Connected || n == nil || n.Evidence[0].Version != 2 {
+					t.Errorf("%+v %+v", s, n)
+				}
+			} else if s.State != Unreadable || !strings.Contains(s.Reason, "重新打开") || v.nodes[Key{Run, d.base}] == nil {
+				t.Errorf("%+v", s)
+			}
+		})
+	}
+}
+
+// Each record of the library stands for itself.
+func TestDamagedLibrary(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	l, me := d.from.Library, refs.Researcher()
+	start, e := l.SaveStart(t01, me, papers.StartRequest{RequestID: "s", Kind: "phenomenon", Original: "起点的问题", Phenomenon: &papers.Observed{Scene: "页面", Falsifiers: []string{"相反的观察"}}})
+	must(t, e)
+	last := map[string]refs.Object{}
+	for i, id := range []string{"d1", "d1", "d2"} {
+		plan := papers.Plan{Phenomenon: start.Ref, StopWhen: "够了", Searched: []papers.RefOrText{{Text: "合成检索"}}, NextTest: papers.NextTest{What: "再看一次"}, Explanations: []papers.Explanation{{ID: "a", Text: "解释" + id}}}
+		o, e := l.SaveDirection(t01, me, papers.DirectionRequest{Head: papers.Head{RequestID: d.id("d"), ID: id, BaseVersion: i % 2}, Plan: plan})
+		must(t, e)
+		last[id] = o
+	}
+	for _, id := range []string{"i1", "i2"} {
+		_, e = l.SaveIdea(t01, me, papers.IdeaRequest{Head: papers.Head{RequestID: id, ID: id}, Idea: papers.Idea{Text: "念头" + id, Anchor: last["d2"].Ref, Kind: "note"}})
+		must(t, e)
+	}
+	root, d1, d2 := Key{Start, refs.Sole}, Key{Direction, "d1"}, Key{Direction, "d2"}
+	finds := func(v *View, text string) bool {
+		f, e := v.Search(Query{Text: text})
+		must(t, e)
+		return len(f.Hits) == 1
+	}
+	if v := d.see(t, t01); len(v.Problems) != 0 || !finds(v, "念头i1") || !finds(v, "念头i2") {
+		t.Fatalf("%+v", v.Problems)
+	}
+	in := func(dir string) string { return d.work + "/" + dir + "/" + t01.Dir() }
+
+	back := d.away(t, in("directions")+"/d1/v1.json")
+	v := d.see(t, t01)
+	if v.nodes[d1] == nil || v.nodes[d1].Problem == "" || v.nodes[d2] == nil || v.nodes[d2].Problem != "" || v.nodes[root].Problem != "" || !v.tells("direction/d1") || !finds(v, "念头i1") {
+		t.Errorf("one direction has a gap: %+v", v.Problems)
+	}
+	back()
+	back = d.away(t, in("ideas")+"/i1/v1.json")
+	if v = d.see(t, t01); !v.tells("idea/i1") || !finds(v, "念头i2") || v.nodes[d2].Problem != "" {
+		t.Errorf("one idea is empty: %+v", v.Problems)
+	}
+	back()
+	back = d.away(t, in("starts"))
+	v = d.see(t, t01)
+	if n := v.nodes[root]; n == nil || n.Problem == "" || !v.tells("starts") || v.nodes[d1] == nil || v.nodes[d1].Label != "解释d1" || v.nodes[d2] == nil || !finds(v, "念头i1") {
+		t.Errorf("the start is gone: %+v", v.Problems)
+	}
+	back()
+	back = d.away(t, in("directions")+"/d2")
+	if v = d.see(t, t01); !v.tells("direction/d2") || v.nodes[d1].Problem != "" {
+		t.Errorf("an idea names a direction that is gone: %+v", v.Problems)
+	}
+	back()
+	if v = d.see(t, refs.Study{ID: "t02"}); len(v.nodes) != 0 || len(v.Problems) != 0 {
+		t.Errorf("a study without a start: %+v", v.Problems)
+	}
+}

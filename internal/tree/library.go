@@ -10,9 +10,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-// Reading the library completes what an interrupted writer left. That is not for
-// the tree to do, so it waits for a writer that is still at work, and otherwise
-// leaves the library to its next user.
+// An interrupted write is not for the tree to finish. It waits for a writer that
+// is still at work, and otherwise leaves the library to its next user.
 const (
 	writerPause = 10 * time.Millisecond
 	writerTries = 20
@@ -31,42 +30,41 @@ func patiently(read func() error) (e error) {
 	return e
 }
 
+const unfinished = "有一次写入还没有完成，起点与方向暂时读不到，内容没有丢失。重新打开软件时会自动收尾，然后就能看到"
+
 func (x *reading) libraryPart() Part {
-	p := Part{Source: Library}
-	all, e := x.Library.Journal.Studies("start")
-	if e != nil {
-		p.Unreadable = e.Error()
-		return p
-	}
-	if !slices.Contains(all, x.study) {
-		return p
-	}
-	if e = patiently(func() error {
-		open, e := x.Library.Journal.Unpublished(x.study)
-		if e == nil && len(open) == 0 {
-			return nil
+	var p Part
+	var e error
+	busy := patiently(func() error {
+		p = Part{Source: Library}
+		e = x.Library.Journal.Observe(x.study, func(v *refs.View) error { x.libraryParts(&p, x.Library.At(v)); return nil })
+		if errors.Is(e, refs.ErrBusy) {
+			return e
 		}
-		return errors.Join(errors.New("有一次写入还没有完成"), e)
-	}); e != nil {
-		p.Unreadable = e.Error()
-		return p
-	}
-	if e = x.Library.Read(x.study, func(r *library.Reader) error { x.libraryParts(&p, r); return nil }); e != nil {
-		p.Unreadable = e.Error()
+		return nil
+	})
+	if busy != nil {
+		return Part{Source: Library, Unreadable: unfinished}
+	} else if e != nil {
+		return Part{Source: Library, Unreadable: e.Error()}
 	}
 	return p
 }
 
+// folders are where the kinds lie that the tree lists. A version that is missing
+// makes an object unreadable, and the others are listed all the same.
+var folders = map[string]string{Direction: "directions", "idea": "ideas"}
+
 func (x *reading) libraryParts(p *Part, r *library.Reader) {
 	root := Key{Start, refs.Sole}
-	if o, s, e := latest[library.Start](r, Start, refs.Sole); e != nil {
-		p.damaged("starts", &root, e)
-		p.Facts = append(p.Facts, Fact{Key: root, Problem: e.Error()})
-	} else {
+	o, s, bad := latest[library.Start](r, Start, refs.Sole)
+	if bad == nil {
 		p.Facts = append(p.Facts, Fact{Key: root, Label: startLabel(s), Question: s.Original, Testing: s.Original, Standing: NoEvidence, Evidence: []refs.Ref{o.Ref}})
 		p.Moments = append(p.Moments, written(root, o))
 	}
-	x.each(p, r, Direction, func(k Key, id string) error {
+	begun := !errors.Is(bad, refs.ErrNotFound)
+	x.each(p, Direction, func(k Key, id string) error {
+		begun = true
 		o, d, e := latest[library.Direction](r, Direction, id)
 		if e != nil {
 			p.Facts = append(p.Facts, Fact{Key: k, Label: id, Problem: e.Error()})
@@ -76,18 +74,28 @@ func (x *reading) libraryParts(p *Part, r *library.Reader) {
 		x.direction(p, r, k, o, d)
 		return nil
 	})
-	x.each(p, r, "idea", func(_ Key, id string) error {
+	x.each(p, "idea", func(_ Key, id string) error {
 		_, i, e := latest[library.Idea](r, "idea", id)
 		if e != nil {
 			return e
 		}
+		begun = begun || i.Anchor.Kind == Start
 		at := root
 		if i.Anchor.Kind == Direction {
 			at = Key{Direction, i.Anchor.ID}
+			if !slices.ContainsFunc(p.Facts, func(f Fact) bool { return f.Key == at }) {
+				p.damaged("direction/"+at.ID, &at, ErrNotFound)
+				p.Facts = append(p.Facts, Fact{Key: at, Label: at.ID, Problem: ErrNotFound.Error()})
+			}
 		}
 		p.Texts = append(p.Texts, Text{Node: at, Field: InText, Value: i.Text})
 		return nil
 	})
+	// A study that nobody began has no start, and that is no damage.
+	if bad != nil && begun {
+		p.damaged("starts", &root, bad)
+		p.Facts = append(p.Facts, Fact{Key: root, Problem: bad.Error()})
+	}
 }
 
 func latest[T any](r *library.Reader, kind, id string) (refs.Object, T, error) {
@@ -100,12 +108,11 @@ func latest[T any](r *library.Reader, kind, id string) (refs.Object, T, error) {
 }
 
 // each reads all objects of a kind. One that cannot be read is said to be so.
-func (x *reading) each(p *Part, r *library.Reader, kind string, fn func(Key, string) error) {
-	ids, e := r.IDs(kind)
+func (x *reading) each(p *Part, kind string, fn func(Key, string) error) {
+	ids, e := x.names(folders[kind] + "/" + x.study.Dir())
 	if e != nil {
 		p.damaged(kind, nil, e)
 	}
-	slices.Sort(ids)
 	for _, id := range ids {
 		k := Key{kind, id}
 		if e := fn(k, id); e != nil {
