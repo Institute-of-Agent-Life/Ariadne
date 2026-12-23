@@ -375,7 +375,10 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 		return Access{}, e
 	}
 	p, e := r.d.Proposal(q.Proposal)
-	if e != nil || p.Base.Run != q.Base {
+	if e != nil {
+		return Access{}, e // what cannot be read now is not an invalid request
+	}
+	if p.Base.Run != q.Base {
 		return Access{}, fmt.Errorf("%w：能力測試需要一個以同一基準建立的方案供預覽", ErrInvalid)
 	}
 	q.Goal, q.Limits = sampleGoal, Limits{Turns: len(sampleSteps)}

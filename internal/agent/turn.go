@@ -705,6 +705,7 @@ type TurnView struct {
 	Egress    string           `json:"egress_id"`
 	SHA256    string           `json:"context_sha256"`
 	Reply     string           `json:"reply_sha256,omitempty"`
+	Text      string           `json:"text,omitempty"` // what the model says, which is no evidence
 	Requested string           `json:"model_requested,omitempty"`
 	Reported  string           `json:"model_reported,omitempty"`
 	Redacted  []jobs.Redaction `json:"redacted,omitempty"`
@@ -737,6 +738,7 @@ func (r *Runner) Turns(task string) ([]TurnView, error) {
 		v := TurnView{N: x.n, JobID: j.ID, RequestID: j.RequestID, Exec: j.Exec, Outcome: j.Outcome, Waiting: j.Waiting, CostState: j.CostState, Cost: j.Cost, Egress: j.ContextID, SHA256: j.ContextSHA256, Inputs: x.inputs(), Calls: []CallView{}}
 		if x.turn != nil {
 			v.Usage, v.Reply, v.Redacted = x.turn.Usage, j.Receipt.ReplySHA256, x.turn.Redacted
+			v.Text = x.turn.Response.Text
 			v.Requested, v.Reported = x.turn.Model.Requested, x.turn.Model.Reported
 		}
 		for _, c := range x.calls {

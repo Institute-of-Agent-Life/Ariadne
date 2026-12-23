@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { unselected, type GrantState } from './sweepGrant'
 import { api, unwrap } from '../api'
+import { persist } from './persist'
 import type { Intent, Proposal, ProposalInput, Result, Sweep } from '../branch'
 
 export type Choice = { sweep: Sweep } | { proposals: { proposal: Proposal; version: number }[] }
@@ -26,7 +27,8 @@ function request(op: Operation): [string, object] {
 }
 
 // One renderer session spans run changes and dialog/desk remounts. Keep the
-// serialized request as well as the bindings needed to display a retry.
+// serialized request as well as the bindings needed to display a retry. What
+// has no answer yet also outlives the window, and waits there for a person.
 type Receipt = { id: string; operation: Operation } & (
   { value: unknown } | { error: unknown; retry: boolean }
 )
@@ -34,10 +36,18 @@ interface Write {
   receipt?: Receipt
   path: string; body: string; run: string; id: string; operation?: Operation; sending: boolean
 }
+const box = 'ariadne.branch.unanswered'
+function stored(): Write[] {
+  try { return JSON.parse(localStorage.getItem(box) ?? '[]') } catch { return [] }
+}
+function store(writes: Write[]) {
+  const open = writes.filter(w => !w.receipt || 'error' in w.receipt && w.receipt.retry)
+  persist(box, open.map(w => ({ ...w, receipt: undefined, sending: false })))
+}
 const sessions = new WeakMap<Window['ariadne'], ReturnType<typeof createSession>>()
 
 function createSession(bridge: Window['ariadne']) {
-  let writes: Write[] = []
+  let writes = stored()
   const grants = new Map<string, GrantState>()
   function setGrant(run: string, state: GrantState) {
     grants.set(run, state)
@@ -51,6 +61,8 @@ function createSession(bridge: Window['ariadne']) {
   function update(id: string, next?: Write) {
     writes = writes.filter(w => w.id !== id)
     if (next) writes.push(next)
+    // A request that stays by mistake is sent again as it was.
+    try { store(writes) } catch { /* no room */ }
     listeners.forEach(notify => notify())
   }
 
@@ -62,12 +74,17 @@ function createSession(bridge: Window['ariadne']) {
 
   function send<T>(run: string, path: string, fields: object): Promise<T>
   function send(run: string, path: string, fields: object, operation: Operation): Promise<void>
-  async function send(run: string, path: string, fields: object, operation?: Operation) {
+  // Throws at once if the request cannot be stored.
+  function send(run: string, path: string, fields: object, operation?: Operation) {
     const body = JSON.stringify(fields)
     const previous = writes.find(w => w.run === run && w.path === path && w.body === body)
     if (previous?.sending || previous?.receipt) throw Error('正在等待原请求回执')
-    const write = previous ?? { path, body, run, id: crypto.randomUUID().replaceAll('-', ''), operation }
+    const write = previous ?? { path, body, run, id: crypto.randomUUID().replaceAll('-', ''), operation, sending: false }
+    if (!previous) store([...writes, write])
     update(write.id, { ...write, sending: true })
+    return settle(write, path, operation)
+  }
+  async function settle(write: Write, path: string, operation?: Operation) {
     try {
       const payload = JSON.parse(write.body)
       const value = path === 'AUTHORIZE'

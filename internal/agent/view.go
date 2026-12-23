@@ -88,7 +88,8 @@ func (r *Runner) layers(spec Spec, t jobs.Task, hist []turnState) ([]Layer, erro
 					add("artifacts", child.Receipt.Run)
 				}
 				for _, a := range adopted {
-					if a.Run == child.Receipt.Run && a.RunSHA256 == child.Receipt.RunSHA256 {
+					// An undetermined one met an opposite decision and decides nothing.
+					if a.Status == "adopted" && a.Run == child.Receipt.Run && a.RunSHA256 == child.Receipt.RunSHA256 {
 						add("adoption", a.ID)
 					}
 				}

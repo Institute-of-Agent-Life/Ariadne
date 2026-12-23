@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
@@ -21,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 type obj = map[string]any
@@ -157,6 +159,16 @@ func TestDesk(t *testing.T) {
 		t.Fatal(v.State)
 	}
 	turns := len(v.Agent.Turns)
+	// The next core says the same without asking the model again.
+	var core serve.Core
+	api.ask(t, 200, "core", nil, &core)
+	require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+	ended(t, api)
+	f.api = f.serve(t)
+	api = f.api
+	if later := f.settled(t, id); later.State != v.State || len(later.Agent.Turns) != turns {
+		t.Fatal(later.State, v.State)
+	}
 
 	take := obj{"request_id": "take", "body": obj{"by": "tester"}}
 	var held struct {
@@ -172,6 +184,7 @@ func TestDesk(t *testing.T) {
 	// Permission for the run arrives too late, whoever asks for it.
 	call, e := f.Jobs().Get(v.State.Job)
 	require(t, e)
+	api.refused(t, 404, "not_found", "code-grants/"+call.Proposal, nil) // it changes no code
 	status, e := f.ProposalStatus(call.Proposal)
 	require(t, e)
 	_, e = f.Authorize("tester", "", []branch.Item{{Proposal: call.Proposal, Version: status.Previews[len(status.Previews)-1]}}, 1)
@@ -372,17 +385,18 @@ func TestDeskDecisions(t *testing.T) {
 	require(t, os.MkdirAll(at+".files", 0700))
 	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), script, 0600))
 	require(t, os.WriteFile(at+".json", record, 0600))
-	var got json.RawMessage
+	var got struct {
+		SHA256 string
+		Change struct{ Job, Diff string }
+	}
 	api.ask(t, 200, "code-changes/"+changeID, nil, &got)
-	var said struct{ Job, Diff string }
-	require(t, json.Unmarshal(got, &said))
-	if said.Job != "job-fake" || said.Diff != "synthetic" {
-		t.Fatal(string(got))
+	if got.Change.Job != "job-fake" || got.Change.Diff != "synthetic" || got.SHA256 != hash(record) {
+		t.Fatal(got)
 	}
 	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), []byte("print(2)\n"), 0600))
 	api.refused(t, 409, "stale", "code-changes/"+changeID, nil)
 
-	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "egress/none", "drafts/none"} {
+	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "code-grants/none", "egress/none", "drafts/none"} {
 		if code, e := api.call(route, nil, nil); e != nil || code != 404 {
 			t.Error(route, code, e)
 		}

@@ -52,7 +52,7 @@ var gaps = map[string]string{
 	"execution": "没有正式 run 的回执",
 	"contrast":  "没有与基准的对照",
 	"review":    "没有内容复核",
-	"adoption":  "研究者尚未采纳任何结果",
+	"adoption":  "上一任务自己的结果还没有被采纳",
 }
 var forbidden = map[string]string{
 	"authorize": "不能自行授权",

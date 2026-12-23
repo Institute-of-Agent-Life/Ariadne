@@ -34,6 +34,7 @@ const request = vi.fn(async (method: string, path: string, _body?: unknown) => {
 })
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  localStorage.clear()
   window.ariadne = { request }
   request.mockClear()
   replies.clear()
@@ -144,7 +145,7 @@ test('派生缺输入或范围不合时停用，保留原话、选区和判断�
   expect(document.body.textContent).toContain('增删键')
   await click('proposal-scope-definition')
   expect(disabled('proposal-new')).toBe(true)
-  expect(document.body.textContent).toContain('definition')
+  expect(document.body.textContent).toContain('基准未提供该杠杆或旧值 · 定义')
   await click('proposal-scope-group')
   await fill('proposal-judgment', '1')
   await propose(group)
@@ -341,8 +342,8 @@ test('定义预览保留未定标签和旧值', async () => {
   await preview(definition, 'definition')
   expect(el('preview-records').textContent).toContain('c00002')
   expect(el('preview-records').textContent).toContain('label_state undetermined')
-  expect(el('preview-units').textContent).toContain('numerator 2')
-  expect(el('preview-units').textContent).toContain('numerator 1')
+  expect(el('preview-units').textContent).toContain('分子 2')
+  expect(el('preview-units').textContent).toContain('分子 1')
 })
 
 test('restore-one 从 current.restore 初始化，仅提交显式移除的本组键', async () => {
@@ -439,6 +440,11 @@ test('对照固定共同祖先与完整扫描，切换参考行差值反向，�
   for (const v of ['48','592','17/28','60.714','-0.293375927104','0.040590998729',
     '-0.372934284613','-0.213817569595','0.051953968896','duplicate_text','changed']) expect(row).toContain(v)
   expect(el('contrast-row-' + all).textContent).toContain('單組恢復 48 支中變號 0 支')
+  // The codes are only in the part that has to be unfolded.
+  const seen = el('contrast-table').cloneNode(true) as HTMLElement
+  seen.querySelectorAll('.raw').forEach(node => node.remove())
+  for (const v of ['清洗成员 · 有变化 · 排除（同文只计首条），权重 0 → 保留','入样 · 没有变化 · 入样 → 入样','变号']) expect(seen.textContent).toContain(v)
+  for (const v of ['duplicate_text','same_value','determined','reversed · ','valid',one,all]) expect(seen.textContent).not.toContain(v)
   expect(el('contrast-table').textContent).toContain('不是用戶行為的因果效應')
   replies.set('POST /v1/contrast/verify', fixture('contrast_verify_bad'))
   await click('contrast-verify')
@@ -800,6 +806,26 @@ test('F2 重挂载后原样重试建案与建立扫描', async () => {
     expect(JSON.stringify(body())).toEqual(JSON.stringify(original))
     expect(request.mock.calls.filter(([m,p]) => m === 'POST' && p === '/v1/' + path)).toHaveLength(2)
   }
+})
+
+test('重开窗口后没有答复的建案仍在，不自动重发，重试沿用原请求', async () => {
+  await desk()
+  await click('lever-key-08-2025-05')
+  await describeProposal()
+  request.mockRejectedValueOnce(Error('回执丢失'))
+  await click('proposal-new')
+  const original = body()
+  await act(async () => root.unmount())
+  window.ariadne = { request } // a new window has a bridge of its own
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await desk()
+  const posts = () => request.mock.calls.filter(([m]) => m === 'POST')
+  expect(posts()).toHaveLength(1)
+  replies.set('POST /v1/proposals', group)
+  await click('retry-write')
+  expect(posts()).toHaveLength(2)
+  expect(JSON.stringify(body())).toEqual(JSON.stringify(original))
+  expect(JSON.parse(localStorage.getItem('ariadne.branch.unanswered')!)).toEqual([])
 })
 
 test.each(['提案','扫描'])('F2 %s 已用额度后仍可重取原运行回执', async kind => {
@@ -1295,4 +1321,62 @@ test('r7 原执行请求重试也须先恢复选定授权', async () => {
   expect(posts()).toHaveLength(2)
   expect(body()).toEqual(original)
   expect(intents()).toHaveLength(0)
+})
+
+test('为一个选区填好改动和判断后又存了新选区，建案仍用原来那一个', async () => {
+  await desk()
+  await click('proposal-scope-group')
+  await click('lever-key-' + group.changes[0].add![0])
+  await fill('proposal-judgment', '1')
+  for (const [key, value] of [['label', group.label], ['purpose', group.purpose], ['by', group.created_by], ['reason', group.reason]]) {
+    await fill('proposal-' + key, value)
+  }
+  const newer = { ...selection, id: 'sel-' + 'd'.repeat(32) }
+  await act(async () => root.render(<BranchDesk key={group.base.run} run={group.base.run} selections={[newer, selection]}
+    judgments={[judgment, { ...judgment, selection: newer.id }]} />))
+  replies.set('POST /v1/proposals', group)
+  await click('proposal-new')
+  expect(body()).toMatchObject({ selection: { id: selection.id }, judgment: { id: judgment.id, version: 1 } })
+})
+
+test('界限的计数只收能精确表示的整数', async () => {
+  await desk()
+  for (const [key, value] of [['a-positive', '0'], ['a-denominator', '5'], ['b-positive', '2'], ['b-denominator', '5']]) await fill('bounds-' + key, value)
+  await fill('case-0', 'x')
+  expect(disabled('bounds-submit')).toBe(false)
+  for (const [key, value, good] of [['a-positive', '9007199254740995', '0'], ['b-positive', '1.5', '1'], ['b-denominator', '0', '9007199254740991']]) {
+    await fill('bounds-' + key, value)
+    expect(disabled('bounds-submit'), key).toBe(true)
+    await fill('bounds-' + key, good)
+    expect(disabled('bounds-submit'), key).toBe(false)
+  }
+})
+
+test('本机存不下请求时，建案和授权都不送出，填好的内容还在', async () => {
+  await propose(group)
+  await preview(group, 'group')
+  await click('check-' + group.id)
+  request.mockClear()
+  const room = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('满了', 'QuotaExceededError') })
+  await fill('proposal-reason', '另一句原话')
+  await click('proposal-new')
+  expect(request.mock.calls).toEqual([])
+  expect(document.body.textContent).toContain('没有送出')
+  expect((el('proposal-reason') as HTMLTextAreaElement).value).toBe('另一句原话')
+  expect(document.querySelector('[data-testid=retry-write]')).toBeNull()
+  await click('authorize')
+  const note = document.querySelector<HTMLTextAreaElement>('[data-testid=authorization-dialog] textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, '只跑一次')
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('authorize-confirm')
+  expect(intents()).toEqual([])
+  expect(el('authorization-dialog').textContent).toContain('没有送出')
+  room.mockRestore()
+  // With room again the same words go out, once, and are kept until answered.
+  await click('authorize-confirm')
+  expect(intents()).toHaveLength(1)
+  expect(intents()[0][2]).toMatchObject({ note: '只跑一次' })
+  expect(JSON.parse(localStorage.getItem('ariadne.branch.unanswered')!)).toHaveLength(1)
 })
