@@ -204,6 +204,9 @@ func (f source) record() (ref, bool) {
 	switch f.via {
 	case "saved", "saving":
 		return ref{"table", f.id}, true
+	case "intent":
+		// It holds all that the decision wrote, so neither goes without the other.
+		return ref{"decision", decisions.ID(f.id)}, true
 	case "run", "selection", "judgment", "proposal", "auth", "request", "sweep", "adoption", "job", "task", "table", "decision":
 		return ref{f.via, f.id}, true
 	}

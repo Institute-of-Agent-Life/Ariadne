@@ -68,7 +68,7 @@ var sources = []rule{
 	at(`workspace/pending/([^/]+)\.json`, Pending, "job"),
 	at(`workspace/events\.jsonl`, Event, "lines"),
 	at(`workspace/decisions/([^/]+)\.json`, DecisionFile, "decision", "decision"),
-	at(`workspace/decisions/intents/[^/]+\.json`, DecisionFile, "study"),
+	at(`workspace/decisions/intents/([^/]+)\.json`, DecisionFile, "intent"),
 	at(`workspace/sessions/([^/]+)/pending\.json`, Session, "pending"),
 	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "key"),
 	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "key"),

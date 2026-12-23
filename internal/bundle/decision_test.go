@@ -3,14 +3,18 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -116,6 +120,203 @@ func (d *desk) visit(t *testing.T, work, run string, seq int64) {
 	t04.Must(t, e)
 	_, e = s.Append(session.Event{Actor: "researcher", Type: "leave", RequestID: "leave", EventsSeq: &seq})
 	t04.Must(t, e)
+}
+
+// interruptedTest exports after a decision was cut off, once for every point at
+// which it can be.
+func interruptedTest(t *testing.T, f *study.Fixture, q Request) {
+	stop := errors.New("cut")
+	kinds := map[string]func(*decision.Request){
+		decisions.Mainline:       choice(f.Derived, 0),
+		decisions.Defer:          deferral(f.Proposal),
+		decisions.AdoptException: func(r *decision.Request) { r.Exception = &decisions.Exception{Proposal: f.Proposal, Run: f.Derived} },
+	}
+	// cut decides up to one stage, counted from one, and returns those passed.
+	cut := func(t *testing.T, w, kind string, at int) (request string, stages []string) {
+		t.Helper()
+		d := openDesk(t, f.Runs, w, q.Study)
+		r := d.ask(t, kind, kinds[kind])
+		d.Configure = func(s *jobs.Store) {
+			s.Fault = func(stage string) error {
+				if !strings.HasPrefix(stage, "decision-") {
+					return nil
+				}
+				if stages = append(stages, stage); len(stages) == at {
+					return stop
+				}
+				return nil
+			}
+		}
+		if _, e := decision.Decide(d.Dispatcher, r); errors.Is(e, stop) != (at > 0) || at == 0 && e != nil {
+			t.Fatal(at, stages, e)
+		}
+		return r.RequestID, stages
+	}
+	open := func(t *testing.T, w string) string {
+		t.Helper()
+		r, e := os.OpenRoot(w)
+		t04.Must(t, e)
+		defer r.Close()
+		request, e := decisions.Unfinished(r)
+		t04.Must(t, e)
+		return request
+	}
+	intent := func(request string) string { return "/decisions/intents/" + request + ".json" }
+	const marker = "/decisions/.tmp-open"
+	for kind, outputs := range map[string]int{decisions.Mainline: 2, decisions.Defer: 0, decisions.AdoptException: 1} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			_, stages := cut(t, copyWork(t, f), kind, 0)
+			if want := slices.Concat([]string{"decision-intent"}, slices.Repeat([]string{"decision-output"}, outputs), []string{"decision-recorded", "decision-indexed"}); !slices.Equal(stages, want) {
+				t.Fatal(stages)
+			}
+			for i := range stages {
+				w := copyWork(t, f)
+				request, _ := cut(t, w, kind, i+1)
+				if open(t, w) != request {
+					t.Fatal("not cut off")
+				}
+				file, _ := emit(t, f.Runs, w, q, "whole")
+				if got := decided(t, file); !slices.Equal(got, []string{decisions.ID(request)}) {
+					t.Fatal(stages[:i+1], got)
+				}
+				// Only the job store can ask work to stop, so that is left to it.
+				if left := open(t, w); (left == request) != (kind == decisions.Defer) {
+					t.Fatal("left open", left)
+				}
+				d := openDesk(t, f.Runs, w, q.Study)
+				t04.Must(t, d.Transact(func(*branch.Dispatcher) error { return nil }))
+				if open(t, w) != "" {
+					t.Fatal("still open")
+				}
+			}
+		})
+	}
+	t.Run("before", func(t *testing.T) {
+		t.Parallel()
+		// The request has its identity, but the decision was not promised yet.
+		for _, marked := range []bool{true, false} {
+			w := copyWork(t, f)
+			request, _ := cut(t, w, decisions.Mainline, 1)
+			t04.Must(t, os.Remove(w+intent(request)))
+			if !marked {
+				t04.Must(t, os.Remove(w+marker))
+			}
+			_, e := Preview(f.Runs, w, q)
+			refused(t, e, Unclassified, "workspace/http-requests/decision/"+request+".json")
+		}
+	})
+	t.Run("damaged", func(t *testing.T) {
+		t.Parallel()
+		// Nobody can complete what is no longer what was promised.
+		w := copyWork(t, f)
+		request, _ := cut(t, w, decisions.Mainline, 4)
+		edit(t, w+intent(request), func(v object) { v["study"].(object)["id"] = "t05" })
+		_, e := Preview(f.Runs, w, q)
+		refused(t, e, Unclassified, "workspace/decisions")
+		_, e = Export(f.Runs, w, ExportRequest{q, "damaged", strings.Repeat("0", 64)})
+		refused(t, e, Unclassified, "workspace/decisions")
+	})
+	t.Run("alone", func(t *testing.T) {
+		t.Parallel()
+		// Whoever completes a decision is the only holder of the lock.
+		w := copyWork(t, f)
+		cut(t, w, decisions.Mainline, 4)
+		r, e := os.OpenRoot(w)
+		t04.Must(t, e)
+		defer r.Close()
+		reader, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
+		t04.Must(t, e)
+		done := make(chan error)
+		go func() { _, e := Preview(f.Runs, w, q); done <- e }()
+		select {
+		case <-done:
+			t.Error("completed beside a reader")
+			reader.Close()
+		case <-time.After(3 * time.Second):
+			reader.Close()
+			t04.Must(t, <-done)
+		}
+	})
+}
+
+// gapsTest refuses a log of decisions that nobody could read afterwards.
+func gapsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	x := openDesk(t, f.Runs, w, q.Study).decide(t, decisions.Mainline, choice(f.Derived, 0))
+	other := openDesk(t, f.Runs, w, Study{"t01", true}).decide(t, decisions.Reject, deferral(f.Other))
+	files := func(x *decisions.Decision) []string {
+		out := []string{decisions.Path(x.ID), "decisions/intents/" + x.RequestID + ".json", decisions.IndexFile("decision", x.RequestID)}
+		for _, ref := range x.Outputs {
+			out = append(out, ref.File)
+		}
+		return out
+	}
+	for _, name := range files(x) {
+		name = w + "/" + name
+		whole := t04.Read(t, name)
+		changed := append(slices.Clone(whole), ' ')
+		if strings.Contains(name, "/intents/") { // it is not compared byte by byte
+			changed = bytes.ReplaceAll(whole, []byte(`"all"`), []byte(`"one"`))
+		}
+		for _, broken := range [][]byte{nil, changed} {
+			if broken == nil {
+				t04.Must(t, os.Remove(name))
+			} else {
+				t04.Write(t, name, broken)
+			}
+			_, e := Preview(f.Runs, w, q)
+			refused(t, e, Unclassified, "workspace/decisions")
+			_, e = Export(f.Runs, w, ExportRequest{q, "gap", strings.Repeat("0", 64)})
+			refused(t, e, Unclassified, "workspace/decisions")
+		}
+		t04.Write(t, name, whole)
+	}
+	// The other study is damaged, and this one is not.
+	t04.Must(t, os.Remove(w+"/"+files(other)[2]))
+	if _, e := log(t, w); !errors.Is(e, decisions.ErrDamaged) {
+		t.Fatal(e)
+	}
+	file, _ := emit(t, f.Runs, w, q, "whole")
+	if got := decided(t, file); !slices.Equal(got, []string{x.ID}) {
+		t.Fatal(got)
+	}
+	// While that one waits to be completed, nobody can say what it still writes.
+	t04.Write(t, w+"/decisions/.tmp-open", t04.JSON(t, object{"request_id": other.RequestID, "intent_sha256": strings.Repeat("0", 64)}))
+	_, e := Preview(f.Runs, w, q)
+	refused(t, e, Unclassified, "workspace/decisions")
+}
+
+// partsTest withholds the shared decisions of a study with all that they wrote.
+func partsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	d := openDesk(t, f.Runs, w, q.Study)
+	first := d.decide(t, decisions.Mainline, choice(f.Derived, 0, decisions.Ref{Kind: "run", ID: f.IDs["t01"]}))
+	next := d.decide(t, decisions.Mainline, choice(f.IDs["A"], 2))
+	// The second mainline applies again, and with it what it rested on.
+	d.decide(t, decisions.Withdraw, withdrawal(next, 2))
+	_, e := Preview(f.Runs, w, q)
+	refused(t, e, Shared, "workspace/decisions/intents/decide-"+q.Study.Key()+"-1.json")
+	q.Settings.ExcludeShared = true
+	file, a := emit(t, f.Runs, w, q, "parts")
+	if got := decided(t, file); !slices.Equal(got, []string{next.ID}) {
+		t.Fatal(got)
+	}
+	for p, data := range a.members {
+		if strings.Contains(string(data), f.IDs["t01"]) {
+			t.Fatal("foreign run in", p)
+		}
+	}
+	// Damage to what stays behind does not matter to the recipient.
+	index := w + "/" + decisions.IndexFile("decision", first.RequestID)
+	t04.Write(t, index, append(t04.Read(t, index), ' '))
+	if _, e = log(t, w); !errors.Is(e, decisions.ErrDamaged) {
+		t.Fatal(e)
+	}
+	file, _ = emit(t, f.Runs, w, q, "left")
+	if got := decided(t, file); !slices.Equal(got, []string{next.ID}) {
+		t.Fatal(got)
+	}
 }
 
 // evidenceTest follows every record that a decision names, and every decision

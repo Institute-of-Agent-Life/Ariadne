@@ -17,6 +17,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
@@ -71,6 +72,61 @@ func ShareProjection(runs, workspace string, q Request) (map[string]json.RawMess
 	return p.Documents, nil
 }
 
+// undecided refuses to export a log of decisions that has a gap.
+func undecided() error { return fail(Unclassified, "workspace/decisions") }
+
+// hold keeps every writer out. A decision that was cut off has to be completed
+// first, as by any other holder, and only one of them at a time may do that.
+func hold(r *os.Root) (*os.File, error) {
+	l, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
+	if e != nil {
+		return nil, e
+	}
+	if open, e := decisions.Unfinished(r); e == nil && open == "" {
+		return l, nil
+	}
+	l.Close()
+	if l, e = storage.Lock(r, "dispatch.lock", syscall.LOCK_EX); e != nil {
+		return nil, e
+	}
+	if decisions.Reconcile(r, nil) != nil {
+		l.Close()
+		return nil, undecided()
+	}
+	return l, nil
+}
+
+// readable reads the decisions of the study the way that whoever opens the
+// bundle will. Damage to those of another study does not matter here.
+func (c *catalog) readable(withheld map[string]Reason) error {
+	dir, e := os.MkdirTemp("", "ariadne-decisions-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(dir)
+	r, e := os.OpenRoot(dir)
+	if e != nil {
+		return e
+	}
+	defer r.Close()
+	for p, f := range c.files {
+		name, _ := strings.CutPrefix(p, "workspace/")
+		if withheld[p] != "" || f.via != "http" && !slices.Contains([]Class{DecisionFile, Adoption, Note, Mainline}, f.class) {
+			continue
+		}
+		if e = storage.Parents(r, name, true); e == nil {
+			e = r.WriteFile(name, f.data, 0600)
+		}
+		if e != nil {
+			return e
+		}
+	}
+	if _, e = decisions.All(r); e != nil {
+		return undecided()
+	}
+	return nil
+}
+
 func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	if q.Profile != Share && q.Profile != Handoff || q.Profile == Share && (q.Settings.SmallCellK < 5 || strings.TrimSpace(q.Question) == "") {
 		return nil, fail(Invalid, "settings")
@@ -82,7 +138,7 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	defer r.Close()
 	// Nothing writes to an opened handoff, so a preview of it needs no lock file.
 	if e = jobs.Received(r); stage != "" || !errors.Is(e, jobs.ErrReceived) {
-		l, e := storage.Lock(r, "dispatch.lock", syscall.LOCK_SH)
+		l, e := hold(r)
 		if e != nil {
 			return nil, e
 		}
@@ -94,6 +150,9 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	}
 	withheld, e := c.filter(q)
 	if e != nil {
+		return nil, e
+	}
+	if e = c.readable(withheld); e != nil {
 		return nil, e
 	}
 	s := &snapshot{members: map[string][]byte{}}
