@@ -367,7 +367,7 @@ func (s *Store) ExecuteExternal(b Binding, run func(*Job) error) (*Job, error) {
 }
 func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 	var j *Job
-	var lease *os.File
+	var lease *leased
 	err := s.Locked(func() error {
 		if e := s.RecoverLocked(); e != nil {
 			return e

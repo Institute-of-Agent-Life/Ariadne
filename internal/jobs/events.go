@@ -154,7 +154,17 @@ func Received(work *os.Root) error {
 	return nil
 }
 
-func (s *Store) lock(name string, nb bool) (*os.File, error) {
+// leased is a locked file. Closing it ends the lock explicitly: a process that is
+// being started can hold a copy of the file for a moment, and closing ours would
+// leave the lock with it. Then recovery would pass over a job that nobody runs.
+type leased struct{ *os.File }
+
+func (l leased) Close() error {
+	syscall.Flock(int(l.Fd()), syscall.LOCK_UN)
+	return l.File.Close()
+}
+
+func (s *Store) lock(name string, nb bool) (*leased, error) {
 	if e := Received(s.Root); e != nil {
 		return nil, e
 	}
@@ -181,7 +191,7 @@ func (s *Store) lock(name string, nb bool) (*os.File, error) {
 		f.Close()
 		return nil, e
 	}
-	return f, nil
+	return &leased{f}, nil
 }
 func (s *Store) Locked(fn func() error) error {
 	l, e := s.lock("dispatch.lock", false)
