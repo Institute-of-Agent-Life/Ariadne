@@ -18,7 +18,20 @@ type View struct {
 	Study   Study
 	journal *Journal
 	locks   []Lock
+	beside  []Study
 	planned []Stored
+}
+
+// Beside shows the library of another study that the operation named before it
+// took its locks, or of its own.
+func (v *View) Beside(s Study) (*View, error) {
+	if s == v.Study {
+		return v, nil
+	}
+	if !slices.Contains(v.beside, s) {
+		return nil, errUnlocked
+	}
+	return &View{Study: s, journal: v.journal, locks: []Lock{Library}}, nil
 }
 
 func missing(err error) error {
