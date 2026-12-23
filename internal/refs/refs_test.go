@@ -430,3 +430,16 @@ func TestArchive(t *testing.T) {
 	_, err = a.Resolve(other)
 	is(t, err, ErrNotFound)
 }
+
+func TestCoverageKind(t *testing.T) {
+	t.Parallel()
+	j := fresh(t)
+	o, err := put(j, "r1", "coverage", "c", 0, text{"甲"})
+	must(t, err)
+	if got, err := j.Resolve(o.Ref); err != nil || got.Ref != o.Ref || kinds["coverage"].lock != Models {
+		t.Fatal(got, err)
+	}
+	if name := kinds["coverage"].file(study, "c", 1); name != "coverage/"+study.Dir()+"/c/v1.json" {
+		t.Fatal(name)
+	}
+}
