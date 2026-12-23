@@ -94,6 +94,7 @@ type source struct {
 type catalog struct {
 	study           Study
 	files           map[string]source
+	aside           map[string]source // the notes of other studies, which a shared decision may quote
 	nodes           map[ref]*node
 	found           bool // whether the study has any run
 	undeclared      map[string]bool
@@ -107,7 +108,7 @@ type catalog struct {
 }
 
 func newCatalog(s Study) *catalog {
-	return &catalog{study: s, files: map[string]source{}, nodes: map[ref]*node{}, undeclared: map[string]bool{},
+	return &catalog{study: s, files: map[string]source{}, aside: map[string]source{}, nodes: map[ref]*node{}, undeclared: map[string]bool{},
 		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}}
 }
 
@@ -325,6 +326,9 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	for _, p := range slices.Sorted(maps.Keys(owners)) {
 		f, o := c.files[p], owners[p]
 		if o == foreign {
+			if f.class == Note {
+				c.aside[p] = f
+			}
 			delete(c.files, p)
 			continue
 		}

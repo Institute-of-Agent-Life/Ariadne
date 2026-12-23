@@ -3,6 +3,7 @@ package trial
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -77,15 +78,20 @@ func (d *db) withdrawal(p *proof, log record.Log, old *record.Decision) error {
 		m := line[version-1]
 		return record.Ref{Kind: "run", ID: m.Run, SHA256: m.RunSHA256}
 	}
+	// One run can be chosen again for more, or with other notes.
+	alike := func(a, b decision.Mainline) bool {
+		return a.Branch == b.Branch && a.Run == b.Run && a.RunSHA256 == b.RunSHA256 && a.Scope == b.Scope && maps.Equal(a.Notes, b.Notes)
+	}
 	run, e := d.taken(old)
 	if e != nil {
 		return e
 	}
 	p.back, p.restored = run, true
 	if out := old.Output("mainline"); out != nil {
-		p.back = chosen(x.Output("mainline").Version)
+		again := x.Output("mainline").Version
+		p.back = chosen(again)
 		// The first choice also wrote what applied before it, if anything did.
-		p.restored = out.Version > 1 && p.back == chosen(out.Version-1)
+		p.restored = out.Version > 1 && alike(line[again-1], line[out.Version-2])
 	}
 	// Until then another decision can have put the same run in force.
 	then := log[:slices.IndexFunc(log, func(y record.Decision) bool { return y.ID == x.ID })+1]

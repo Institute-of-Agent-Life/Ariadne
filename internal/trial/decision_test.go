@@ -210,20 +210,33 @@ func versions(t *testing.T, b *bench) {
 	}
 	// Until the researcher chose, the newest run was the mainline.
 	first := b.ids["C"]
+	seen := b.at("record", "n0008", "")
 	for _, tc := range []struct {
 		id     string
 		from   func() *record.Decision
 		view   string
+		on     func(*session.Event) // what was opened there, if not the run
 		reason Reason
 	}{
-		{"exception", exception, b.derived, ""},
-		{"exception-base", exception, b.run, WrongVersion},
-		{"mainline", mainline, first, ""},
-		{"mainline-left", mainline, b.derived, WrongVersion},
-		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, b.derived, WrongKind},
-		{"text", func() *record.Decision { return b.withdraw(t, b.quote(t), 0) }, b.derived, WrongKind},
+		{"exception", exception, b.derived, nil, ""},
+		{"exception-base", exception, b.run, nil, WrongVersion},
+		{"exception-record", exception, b.derived, seen, ""},
+		{"exception-other", exception, b.derived, b.at("run", b.run, ""), ReplayMismatch},
+		{"mainline", mainline, first, nil, ""},
+		{"mainline-left", mainline, b.derived, nil, WrongVersion},
+		{"mainline-record", mainline, first, seen, ""},
+		{"mainline-other", mainline, first, b.at("run", b.derived, ""), ReplayMismatch},
+		{"mainline-branch", mainline, first, b.at("record", "n0008", "aside"), ReplayMismatch},
+		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, b.derived, nil, WrongKind},
+		{"text", func() *record.Decision { return b.withdraw(t, b.quote(t), 0) }, b.derived, nil, WrongKind},
 	} {
-		b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }, View: func() *Target { return b.look(t, tc.view) }}
+		b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }, View: func() *Target { return b.look(t, tc.view, tc.on) }}
+		if tc.reason == ReplayMismatch { // such a view is no evidence at all
+			b.begin(t, tc.id, NextDay, nil)
+			_, e := b.End("end-"+tc.id, tc.id, b.complete(t, tc.id, NextDay))
+			expect(t, e, ReplayMismatch, "view.place")
+			continue
+		}
 		b.session(t, tc.id, NextDay, nil, nil)
 		if tc.reason == "" {
 			b.passed(t, tc.id)
@@ -244,6 +257,9 @@ func views(t *testing.T, b *bench) {
 	end := End{EndedAt: b.after}
 	log := "sessions/" + refs.Study(b.Study).Dir() + "/activity.jsonl"
 	same := func(*session.Event) {}
+	var picked struct{ ID string }
+	pair := b.selected(t, b.run)
+	t04.Must(t, json.Unmarshal(t04.Read(t, pair), &picked))
 	last := "" // the request of the line before
 	for i, tc := range []struct {
 		change func(*session.Event)
@@ -271,6 +287,20 @@ func views(t *testing.T, b *bench) {
 		{func(ev *session.Event) { ev.Pos.Place.RunSHA256 = t04.SHA(nil) }, nil, WrongDigest, "view.run"},
 		{func(ev *session.Event) { ev.Pos.Place.Run, ev.Pos.Place.Context.Run = "absent", "absent" }, nil, EvidenceMissing, "run"},
 		{func(ev *session.Event) { ev.At = stamp(b.now) }, nil, WrongTime, "target"},
+		// What was opened is in the run that the line names, and on its branch.
+		{b.at("coefficient", "x", ""), nil, "", ""},
+		{b.at("theory_edge", "e-x-y", ""), nil, "", ""},
+		{b.at("flow_node", "f-clean", ""), nil, "", ""},
+		{b.at("record", "n0008", ""), nil, "", ""},
+		{b.at("selection", picked.ID, ""), nil, "", ""},
+		{b.at("run", b.derived, ""), nil, ReplayMismatch, "view.place"},
+		{func(ev *session.Event) { ev.Pos.Place.Object.Version = t04.SHA(nil) }, nil, ReplayMismatch, "view.place"},
+		{b.at("run", b.run, "aside"), nil, ReplayMismatch, "view.place"},
+		{b.at("coefficient", "x", "aside"), nil, ReplayMismatch, "view.place"},
+		{b.at("coefficient", "absent", ""), nil, ReplayMismatch, "view.place"},
+		{b.at("record", "absent", ""), nil, ReplayMismatch, "view.place"},
+		{b.at("selection", "absent", ""), nil, ReplayMismatch, "view.place"},
+		{b.at("selection", picked.ID, "aside"), nil, ReplayMismatch, "view.place"},
 	} {
 		ev := b.view(t, b.run)
 		whole := t04.Read(t, b.Workspace+"/"+log)
@@ -302,6 +332,26 @@ func views(t *testing.T, b *bench) {
 		}
 		t04.Write(t, b.Workspace+"/"+log, whole)
 		last = ev.RequestID
+	}
+	// A selection says itself where it was made and which text it holds.
+	for i, change := range []func([]byte) []byte{
+		func(raw []byte) []byte { return bytes.ReplaceAll(raw, []byte(b.run), []byte(b.derived)) }, swap(`"study":"t04"`, `"study":"other"`), swap(`"branch":"base"`, `"branch":"aside"`),
+		set(t, "synthetic", false), set(t, "id", "another"), set(t, "items", []any{}), swap(`"record_sha256":"`, `"record_sha256":"0`), nil,
+	} {
+		check := func() {
+			t.Helper()
+			to := b.edit(t, b.view(t, b.run), func(ev *session.Event) { ev.At = stamp(b.Clock()); b.at("selection", picked.ID, "")(ev) })
+			if e := b.VerifyEvidence("next", end, *bind(t, b.Store, "next", fmt.Sprintf("pair-%d", i), View, to)); change == nil {
+				t04.Must(t, e)
+			} else {
+				expect(t, e, ReplayMismatch, "view.place")
+			}
+		}
+		if change == nil {
+			check()
+			continue
+		}
+		disturb(t, pair, change, check)
 	}
 	to := b.look(t, b.run)
 	to.Version = 2

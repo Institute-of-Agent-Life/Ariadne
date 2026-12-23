@@ -152,6 +152,7 @@ func TestWhoDisagrees(t *testing.T) {
 	for what, change := range map[string]func(*Frame){
 		"df":     func(f *Frame) { f.report.Inference.DF = "4" },
 		"df ":    func(f *Frame) { f.report.Inference.DF = "5.0000000000000001" },
+		" df":    func(f *Frame) { f.report.Inference.DF = estmodel.Normal },
 		"groups": func(f *Frame) { n := 5; f.report.Inference.Groups = &n },
 	} {
 		f := m.frame(t).reported(t)
