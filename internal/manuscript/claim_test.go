@@ -501,18 +501,20 @@ func TestCounterevidenceThatWasReworded(t *testing.T) {
 	}
 }
 
-// What has to be narrowed is named where it stands now, and by the old text once
-// that was rewritten.
+// What has to be narrowed is named where it stands now, and waits to be confirmed
+// once the sentence was rewritten.
 func TestNarrowedSentenceIsTheNewest(t *testing.T) {
 	l := newLab(t)
 	first := "快覆提升溫暖，兩組都是如此。"
-	x := l.write(first + "\n")
+	l.write(first + "\n")
 	l.claim("c", first, says("0", first, "快覆提升溫暖", l.of("a", nil)))
-	old := x.ofSentence(x.Structure.idOf(t, first))
 	y := l.write("新加的一段放在前面。\n\n" + first + "\n")
-	equal(t, l.assess(l.lit["a"]).Narrow[0].Sentence, y.ofSentence(y.Structure.idOf(t, first)))
-	l.write("快覆提升溫暖，只有一組如此。\n", Tie{y.Structure.idOf(t, first), "快覆提升溫暖，只有一組如此。"})
-	equal(t, l.assess(l.lit["a"]).Narrow[0].Sentence, old)
+	n := l.assess(l.lit["a"]).Narrow[0]
+	equal(t, []any{n.Sentence, n.State}, []any{y.ofSentence(y.Structure.idOf(t, first)), Confirmed})
+	second := "只有一組說快覆提升溫暖。"
+	z := l.write(second+"\n", Tie{y.Structure.idOf(t, first), second})
+	n = l.assess(l.lit["a"]).Narrow[0]
+	equal(t, []any{n.Sentence, n.Span, n.Text, n.State}, []any{z.ofSentence(z.Structure.idOf(t, second)), Span{5, 11}, "快覆提升溫暖", Pending})
 	l.write("新加的一段放在前面。\n")
 	equal(t, l.assess(l.lit["a"]).Narrow, []Narrowed{})
 }

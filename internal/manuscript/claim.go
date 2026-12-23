@@ -108,12 +108,18 @@ func (c Claim) refs() []refs.Ref {
 		out = append(out, c.Result.Ref)
 	}
 	for _, a := range c.Assertions {
-		for _, e := range a.Evidence {
-			out = append(out, e.Ref)
-		}
-		if a.Hypothesis != nil {
-			out = append(out, *a.Hypothesis)
-		}
+		out = append(out, a.refs()...)
+	}
+	return out
+}
+
+func (a Assertion) refs() []refs.Ref {
+	out := []refs.Ref{}
+	for _, e := range a.Evidence {
+		out = append(out, e.Ref)
+	}
+	if a.Hypothesis != nil {
+		out = append(out, *a.Hypothesis)
 	}
 	return out
 }
@@ -134,9 +140,23 @@ func (s *Store) SaveClaim(study refs.Study, by refs.Actor, q ClaimRequest) (refs
 	id := name(q.Head, "claim")
 	return s.change(study, by, q.Head, "paper_claim", q.Paper, id, q, func(d *desk) (any, error) {
 		c, old := Claim{"ariadne.paper-claim/v1", q.Anchor, slices.Clone(q.Assertions), q.Result, []Thaw{}}, d.claim(id)
-		c.Thaws = list(old.Is.Thaws)
-		return c, d.checkClaim(&c, old.Is)
+		c.Thaws = append(c.Thaws, old.Is.Thaws...)
+		if err := d.checkClaim(&c, old.Is); err != nil {
+			return nil, err
+		}
+		// What was decided on an assertion ends when anything of it is changed.
+		c.Thaws = slices.DeleteFunc(c.Thaws, func(t Thaw) bool {
+			return c.Anchor != old.Is.Anchor || !reflect.DeepEqual(c.assertion(t.Assertion), old.Is.assertion(t.Assertion))
+		})
+		return c, nil
 	})
+}
+
+func (c Claim) assertion(id string) Assertion {
+	if i := slices.IndexFunc(c.Assertions, func(a Assertion) bool { return a.ID == id }); i >= 0 {
+		return c.Assertions[i]
+	}
+	return Assertion{}
 }
 
 // claim is the newest version of a claim of the paper, or an empty one.
@@ -160,7 +180,7 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 	if err != nil {
 		return err
 	}
-	if c.Result != nil && !(stays && old.Result != nil && old.Result.same(*c.Result)) {
+	if c.Result != nil && !(stays != "" && old.Result != nil && old.Result.same(*c.Result)) {
 		if err := d.usable(d.study, Formula{Loc: c.Result}); err != nil {
 			return err
 		}
@@ -204,7 +224,7 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 		}
 		had := []Support{}
 		for _, x := range old.Assertions {
-			if stays && x.ID == a.ID && x.Text == a.Text {
+			if stays != "" && x.ID == a.ID && x.Text == a.Text {
 				had = x.Evidence
 			}
 		}
@@ -325,10 +345,12 @@ func (s *Store) Unfreeze(study refs.Study, by refs.Actor, q ThawRequest) (refs.O
 			for _, a := range all.Claims[i].Assertions {
 				switch {
 				case a.ID != q.Assertion:
-				case a.StateSHA256 == "" || a.StateSHA256 != q.StateSHA256:
-					return nil, refuse("state_changed")
 				case len(a.Frozen) == 0:
 					return nil, refuse("not_frozen")
+				case a.StateSHA256 != q.StateSHA256:
+					return nil, refuse("state_changed")
+				case len(a.Frozen) == 1 && a.Frozen[0] == PostHoc: // a decision does not make it any older
+					return nil, refuse(PostHoc)
 				default:
 					c.Is.Thaws = append(slices.DeleteFunc(slices.Clone(c.Is.Thaws), func(t Thaw) bool { return t.Assertion == q.Assertion }), q.Thaw)
 					return c.Is, nil

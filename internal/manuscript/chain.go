@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -17,6 +18,8 @@ type Link struct {
 	Result    *ResultLoc `json:"result,omitempty"`
 	Label     string     `json:"label,omitempty"`
 	Hidden    string     `json:"hidden,omitempty"`
+
+	parts []int // the passages of a claim in the library that were used
 }
 
 // Chain finds the shortest way from a sentence to the sample or the model of a
@@ -54,7 +57,7 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 		if last.Kind == to {
 			return path, nil
 		}
-		key, err := refs.Digest([]any{last.Kind, last.Ref, last.Result})
+		key, err := refs.Digest([]any{last.Kind, last.Ref, last.Result, last.parts})
 		if err != nil {
 			return nil, err
 		}
@@ -95,6 +98,16 @@ func (d *desk) links(at Link) ([]Link, error) {
 		return []Link{{Kind: "sample", Ref: at.Ref, Label: r.Report.Sample}, {Kind: "model", Ref: at.Ref, Label: r.ModelSHA256}}, nil
 	case "comparison", "claim", "passage":
 		more, err := d.behind(at.Ref)
+		if at.Result != nil {
+			more, err = d.runsOf(*at.Result)
+		}
+		if at.Kind == "claim" {
+			used := []refs.Ref{}
+			for _, i := range at.parts {
+				used = append(used, more[i])
+			}
+			more = used
+		}
 		out := []Link{}
 		for _, r := range more {
 			out = append(out, Link{Kind: r.Kind, Ref: r})
@@ -104,51 +117,52 @@ func (d *desk) links(at Link) ([]Link, error) {
 	return nil, nil
 }
 
-// basis lists the evidence of a sentence, from the claims that stand on it.
+// basis lists the evidence of a sentence, from the assertions that stand on it.
+// What fell away or was not looked at is none.
 func (d *desk) basis(sentence refs.Ref) ([]Link, error) {
-	document, id, _ := cutSentence(sentence)
-	to, ok := d.version(document)
-	if !ok {
-		return nil, nil
+	at, ok, err := d.whole(sentence)
+	if err != nil || !ok {
+		return nil, err
 	}
-	out := []Link{}
+	all, of := []Support{}, []string{}
 	for _, c := range d.claims {
-		places, err := d.follow(c.Is.Anchor, to)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.ContainsFunc(places, func(p Place) bool { return p.Sentence == id && p.State == Confirmed }) {
-			continue
-		}
 		for _, a := range c.Is.Assertions {
+			here, err := d.meet(c.Is.at(a), at)
+			if err != nil {
+				return nil, err
+			}
 			for _, e := range a.Evidence {
-				if e.Relation == DoesNotAddress {
-					continue
+				if here == Confirmed {
+					all, of = append(all, e), append(of, a.ID)
 				}
-				x := Link{Kind: e.Ref.Kind, Ref: e.Ref, Assertion: a.ID}
-				if x.Hidden, err = d.hiddenText(e.Ref); err != nil {
-					return nil, err
-				}
-				if x.Hidden != "" {
-					x.Ref = refs.Ref{}
-				} else if e.Locator != nil {
-					l := e.loc()
-					x.Result = &l
-				} else if e.Ref.Kind == "sentence" {
-					if x.Label, err = d.reads(e.Ref); err != nil {
-						return nil, err
-					}
-				}
-				out = append(out, x)
 			}
 		}
 	}
+	list, err := d.weigh(all)
+	if err != nil {
+		return nil, err
+	}
+	out := []Link{}
+	for i, e := range list {
+		x := Link{Kind: e.Ref.Kind, Ref: e.Ref, Assertion: of[i], Hidden: hidden(e.hidden), parts: e.Parts.Passages}
+		switch {
+		case e.vote() == "":
+			continue
+		case x.Hidden != "":
+			x.Ref = refs.Ref{}
+		case len(e.fallen) > 0 || e.vote() == "U":
+			continue
+		case e.Locator != nil:
+			l := e.loc()
+			x.Result = &l
+		case e.Ref.Kind == "sentence":
+			if x.Label, err = d.reads(e.Ref); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, x)
+	}
 	return out, nil
-}
-
-func (d *desk) hiddenText(ref refs.Ref) (string, error) {
-	state, err := d.hides(ref)
-	return hidden(state), err
 }
 
 // Reversal is a sentence whose new version says something else because a word of
@@ -195,12 +209,10 @@ func (s *Store) Reversals(study refs.Study, paper, document string) ([]Reversal,
 		r := Reversal{Old: old.ofSentence(p.Old), New: t.ofSentence(p.New), OldText: cut(old.said(p.Old), p.Source), NewText: cut(t.said(p.New), p.Target), Evidence: []refs.Ref{}}
 		r.Was, r.Is = apart(r.OldText, r.NewText)
 		for _, c := range all.Claims {
-			if !slices.ContainsFunc(c.Places, func(x Place) bool { return x.Sentence == p.New && x.State == Confirmed }) {
-				continue
-			}
 			for _, a := range c.Assertions {
-				if a.Restricted == "" && a.State == Supported {
-					r.Evidence = append(r.Evidence, a.Remaining...)
+				covers := func(x Place) bool { return x.Sentence == p.New && x.State == Confirmed && r.covered(p, x.Span) }
+				if c.Anchor.Document.ID == t.ref.ID && a.Restricted == "" && a.State == Supported && slices.ContainsFunc(a.places, covers) {
+					r.Evidence = append(r.Evidence, a.backed...)
 				}
 			}
 		}
@@ -208,6 +220,25 @@ func (s *Store) Reversals(study refs.Study, paper, document string) ([]Reversal,
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// covered says whether some words of the new sentence hold everything that it says
+// differently. If it only lost a word they have to hold all that is left.
+func (r Reversal) covered(p Pair, at Span) bool {
+	for _, w := range r.Is {
+		if !inside(Span{p.Target[0] + w.Span[0], p.Target[0] + w.Span[1]}, at) {
+			return false
+		}
+	}
+	if len(r.Is) > 0 {
+		return true
+	}
+	for i, c := range []rune(r.NewText) {
+		if i += p.Target[0]; (i < at[0] || i >= at[1]) && (unicode.IsLetter(c) || unicode.IsNumber(c)) {
+			return false
+		}
+	}
+	return true
 }
 
 // apart lists the words and numbers with a meaning that only one of two texts has.

@@ -2,7 +2,9 @@ package manuscript
 
 import (
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -24,7 +26,8 @@ type Clash struct {
 	Versions []Edit   `json:"versions"`
 }
 
-// Received lists the numbers that a co-author changed.
+// Received lists the numbers that a co-author changed. One is no gap any more
+// when it agrees with a result that it is bound to.
 type Received struct {
 	Document   refs.Ref    `json:"document"`
 	Ancestor   refs.Ref    `json:"ancestor"`
@@ -38,9 +41,14 @@ type NewNumber struct {
 	Was      string `json:"was"` // the words before, or empty in a new sentence
 	Number   Number `json:"number"`
 	Note     string `json:"note,omitempty"`
+	// Check is what became of the number at the result that it was bound to.
+	Check *Checked `json:"check,omitempty"`
 }
 
-const noRunText = "找不到运行来源"
+const (
+	noRunText    = "找不到运行来源"
+	notShownText = "绑定的结果没有证实这个数字"
+)
 
 type Inbox struct {
 	Received  []Received `json:"received"`
@@ -121,45 +129,71 @@ func (t *text) edits() map[string]Edit {
 
 func (d *desk) receive(t, old *text) (Received, error) {
 	r := Received{Document: t.ref, Ancestor: old.ref, Latest: d.head(old.ref) == old.ref, NoRun: []NewNumber{}, Renumbered: []NewNumber{}}
-	was := map[string][]string{}
+	was, parts := map[string][]string{}, map[string][]string{}
 	for _, p := range t.since().Pairs {
 		was[p.New] = append(was[p.New], old.said(p.Old))
+		parts[p.New] = append(parts[p.New], cut(old.said(p.Old), p.Source))
 	}
-	bound := map[string][]Span{}
-	for _, b := range d.notes[strings.TrimPrefix(t.ref.ID, d.id+"/")].Is.Numbers {
-		places, err := d.follow(b.Anchor, t.ref)
-		if err != nil {
-			return r, err
-		}
-		for _, p := range places {
-			if p.State == Confirmed {
-				bound[p.Sentence] = append(bound[p.Sentence], p.Span)
-			}
-		}
+	checked, err := d.numbersOf(t, &[]Written{})
+	if err != nil {
+		return r, err
 	}
 	for _, x := range t.spots() {
 		id := t.Document.at(x).ID
 		before := strings.Join(was[id], " ")
-		had := map[string]int{}
-		for _, text := range was[id] {
-			for _, n := range numbers(text) {
-				had[n.Kind+n.key()]++
-			}
-		}
-		for _, n := range numbers(x.text) {
-			if key := n.Kind + n.key(); had[key] > 0 {
-				had[key]--
-				continue
-			}
+		for _, n := range changed(parts[id], x.text) {
+			i := slices.IndexFunc(checked, func(c Checked) bool { return c.Sentence == t.ofSentence(id) && c.Number.Span == n.Span })
 			switch {
 			case n.Kind == Label:
 				if before != "" {
 					r.Renumbered = append(r.Renumbered, NewNumber{Sentence: id, Was: before, Number: n})
 				}
-			case n.Kind != Date && !slices.ContainsFunc(bound[id], func(s Span) bool { return meets(s, n.Span) }):
-				r.NoRun = append(r.NoRun, NewNumber{id, before, n, noRunText})
+			case i < 0: // a date
+			case checked[i].State == Unsourced:
+				r.NoRun = append(r.NoRun, NewNumber{Sentence: id, Was: before, Number: n, Note: noRunText})
+			case checked[i].State != Agrees || checked[i].Pending:
+				r.NoRun = append(r.NoRun, NewNumber{id, before, n, notShownText, &checked[i]})
 			}
 		}
 	}
 	return r, nil
+}
+
+// changed lists the numbers of a sentence that are not what the old one says of
+// the same thing. A thing is known by the words before its number. Those with new
+// words are compared in their order.
+func changed(old []string, now string) []Number {
+	type named struct {
+		name string
+		Number
+	}
+	read := func(texts ...string) []named {
+		out, times := []named{}, map[string]int{}
+		for _, text := range texts {
+			last, runes := 0, []rune(text)
+			for _, n := range numbers(text) {
+				name := norm(strings.TrimFunc(string(runes[last:n.Span[0]]), func(c rune) bool { return !unicode.IsLetter(c) }))
+				times[name]++
+				out, last = append(out, named{name + "\n" + strconv.Itoa(times[name]), n}), n.Span[1]
+			}
+		}
+		return out
+	}
+	has := func(list []named, name string) bool {
+		return slices.ContainsFunc(list, func(x named) bool { return x.name == name })
+	}
+	was, is, out := read(old...), read(now), []Number{}
+	left := slices.DeleteFunc(slices.Clone(was), func(x named) bool { return has(is, x.name) })
+	for _, n := range is {
+		from := slices.IndexFunc(was, func(x named) bool { return x.name == n.name })
+		list := was
+		if from < 0 {
+			from, list = 0, left
+			left = left[min(1, len(left)):]
+		}
+		if from >= len(list) || list[from].Kind != n.Kind || list[from].bound != n.bound || list[from].key() != n.key() {
+			out = append(out, n.Number)
+		}
+	}
+	return out
 }

@@ -137,7 +137,11 @@ func TestAnsweredMentions(t *testing.T) {
 	}
 	l.write(text("回覆越快，意願越高，這點已多次出現。"), Tie{l.open(l.doc).Structure.idOf(t, first), "回覆越快，意願越高，這點已多次出現。"})
 	equal(t, l.holds("回覆越快，意願越高，這點已多次出現。"), []string{"mention_unresolved"})
-	must(t, answer(2, AnswerRequest{State: Dismissed, Reason: "说的是另一件事"}))
+	refused(t, answer(2, AnswerRequest{State: Dismissed, Reason: "说的是另一件事"}), "text_changed")
+	open, err = l.Open(home, l.paper, Unresolved)
+	must(t, err)
+	equal(t, []any{len(open[0].Now), open[0].Reason}, []any{1, ""})
+	must(t, answer(2, AnswerRequest{State: Dismissed, Reason: "说的是另一件事", Sentence: &open[0].Now[0]}))
 	must(t, answer(3, AnswerRequest{State: Unresolved}))
 	equal(t, l.holds("回覆越快，意願越高，這點已多次出現。"), []string{"mention_unresolved"})
 	// With the sentence the question goes too.

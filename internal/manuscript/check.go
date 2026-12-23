@@ -106,17 +106,18 @@ func (s *Store) Check(study refs.Study, paper, document string) (*Report, error)
 
 // numbersOf checks the numbers of one version, and files each under its result.
 func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
-	bindings := map[string][]Binding{}
-	stands := map[string]Span{}
-	pending := map[string]bool{}
+	type stand struct {
+		Binding
+		Place
+	}
+	bindings := map[string][]stand{}
 	for _, b := range d.notes[strings.TrimPrefix(t.ref.ID, d.id+"/")].Is.Numbers {
 		places, err := d.now(b.Anchor)
 		if err != nil {
 			return nil, err
 		}
 		for _, p := range places {
-			bindings[p.Sentence] = append(bindings[p.Sentence], b)
-			stands[b.ID+"\n"+p.Sentence], pending[b.ID+"\n"+p.Sentence] = p.Span, p.State == Pending
+			bindings[p.Sentence] = append(bindings[p.Sentence], stand{b, p})
 		}
 	}
 	out := []Checked{}
@@ -129,13 +130,12 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 			c := Checked{Sentence: t.ofSentence(id), Number: n, State: Unsourced, Note: unsourcedText}
 			means := []Binding{}
 			for _, b := range bindings[id] {
-				key := b.ID + "\n" + id
-				if !meets(n.Span, stands[key]) || pending[key] && !inside(stands[key], n.Span) {
+				if !meets(n.Span, b.Span) || b.State == Pending && !inside(b.Span, n.Span) {
 					continue // the words were rewritten, and the number is not known in them
 				}
-				c.Pending = c.Pending || pending[key]
+				c.Pending = c.Pending || b.State == Pending
 				if !slices.ContainsFunc(means, b.means) {
-					means = append(means, b)
+					means = append(means, b.Binding)
 				}
 			}
 			if err := d.settled(&c, means); err != nil {
@@ -341,18 +341,19 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 		if c.Is.Anchor.Document.ID != t.ref.ID {
 			continue
 		}
-		places, err := d.now(c.Is.Anchor)
-		if err != nil {
-			return nil, err
-		}
-		if len(places) == 0 || places[0].State != Confirmed {
-			continue // the evidence was given for other words
-		}
-		here := places[0].Sentence
 		for _, a := range c.Is.Assertions {
-			said = append(said, words{sentence: here, at: carried(d.sentenceOf(c.Is.Anchor), t.said(here), a.Span)})
-			for _, e := range a.Evidence {
-				all, of = append(all, e), append(of, len(said)-1)
+			places, err := d.now(c.Is.at(a))
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range places {
+				if p.State != Confirmed {
+					continue // the evidence was given for other words
+				}
+				said = append(said, words{sentence: p.Sentence, at: p.Span})
+				for _, e := range a.Evidence {
+					all, of = append(all, e), append(of, len(said)-1)
+				}
 			}
 		}
 	}

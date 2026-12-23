@@ -23,12 +23,13 @@ type Anchor struct {
 }
 
 // Place is where an anchor stands in another version. It is pending when the
-// words around it changed, and nobody looked at it since.
+// words around it or the picture changed, and nobody looked at it since.
 type Place struct {
 	Sentence string `json:"sentence"`
 	Span     Span   `json:"span"`
 	Text     string `json:"text"`
 	State    string `json:"state"`
+	Figure   string `json:"figure,omitempty"`
 }
 
 const (
@@ -41,7 +42,7 @@ type text struct {
 	Document
 	ref  refs.Ref
 	at   map[string]spot
-	born map[string][]string // the sentences that were made from one
+	went map[string][]Pair // by the old sentence
 }
 
 func (t *text) said(sentence string) string { return t.at[sentence].text }
@@ -147,15 +148,14 @@ func (d *desk) text(ref refs.Ref) (*text, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &text{x, ref, map[string]spot{}, map[string][]string{}}
-	for _, y := range x.spots() {
-		s := x.at(y)
-		t.at[s.ID] = y
-		for _, o := range s.From {
-			if list := t.born[o.Sentence]; len(list) == 0 || list[len(list)-1] != s.ID {
-				t.born[o.Sentence] = append(list, s.ID)
-			}
+	t := &text{x, ref, map[string]spot{}, map[string][]Pair{}}
+	if x.Alignment != nil {
+		for _, p := range x.Alignment.Pairs {
+			t.went[p.Old] = append(t.went[p.Old], p)
 		}
+	}
+	for _, y := range x.spots() {
+		t.at[x.at(y).ID] = y
 	}
 	d.texts[ref] = t
 	return t, nil
@@ -201,18 +201,19 @@ func (d *desk) checkAnchor(a Anchor) error {
 	return quoted(t.said(a.Sentence), a.Span, a.Text)
 }
 
-// follow finds the words of an anchor in another version. A sentence that was
-// divided can be in several places, and one that was deleted is in none.
+// follow finds the words of an anchor in another version, and is the only way
+// from one version to the next. Words that were divided are in several places,
+// and what was deleted is in none.
 func (d *desk) follow(a Anchor, to refs.Ref) ([]Place, error) {
 	chain, err := d.chain(to)
 	if err != nil {
 		return nil, err
 	}
 	i := slices.IndexFunc(chain, func(t *text) bool { return t.ref == a.Document })
-	if i < 0 || a.Figure != "" {
+	if i < 0 {
 		return []Place{}, nil
 	}
-	out := []Place{{a.Sentence, a.Span, a.Text, Confirmed}}
+	out := []Place{{a.Sentence, a.Span, a.Text, Confirmed, a.Figure}}
 	for ; i+1 < len(chain); i++ {
 		next := []Place{}
 		for _, p := range out {
@@ -224,49 +225,83 @@ func (d *desk) follow(a Anchor, to refs.Ref) ([]Place, error) {
 }
 
 func (p Place) step(from, to *text) []Place {
-	if at, ok := to.at[p.Sentence]; ok {
-		p.Span = carried(from.said(p.Sentence), at.text, p.Span)
-		p.Text = cut(at.text, p.Span)
-		return []Place{p}
+	if p.Figure != "" {
+		return p.picture(from, to)
 	}
 	out := []Place{}
-	for _, id := range to.born[p.Sentence] {
-		s := to.Document.at(to.at[id])
-		if !slices.ContainsFunc(s.From, func(o Origin) bool { return o.Sentence == p.Sentence && meets(o.Span, p.Span) }) {
+	for _, x := range to.went[p.Sentence] {
+		if !meets(x.Source, p.Span) {
 			continue
 		}
-		q := Place{id, Span{0, s.Span[1] - s.Span[0]}, to.said(id), Pending}
-		// The same words may still stand there once. Else it is the whole sentence.
-		if i := strings.Index(q.Text, p.Text); i >= 0 && !strings.Contains(q.Text[i+1:], p.Text) {
-			from := counter(q.Text)
-			q.Span = Span{from(i), from(i + len(p.Text))}
-			q.Text = p.Text
+		q := Place{Sentence: x.New, Span: x.Target, State: Pending}
+		old, now := cut(from.said(x.Old), x.Source), cut(to.said(x.New), x.Target)
+		if x.How == Same {
+			q.State = p.State
 		}
+		if norm(old) == norm(now) {
+			at, ok := carried(old, now, Span{max(p.Span[0], x.Source[0]) - x.Source[0], min(p.Span[1], x.Source[1]) - x.Source[0]})
+			if !ok {
+				continue // white space between the parts
+			}
+			q.Span = Span{x.Target[0] + at[0], x.Target[0] + at[1]}
+		} else if at, ok := once(now, p.Text); ok && strings.Count(old, p.Text) == 1 {
+			q.Span = Span{x.Target[0] + at[0], x.Target[0] + at[1]}
+		}
+		q.Text = cut(to.said(x.New), q.Span)
 		out = append(out, q)
 	}
 	return out
 }
 
+// picture follows a figure, which is another one when another file stands there.
+func (p Place) picture(from, to *text) []Place {
+	find := func(t *text) int {
+		return slices.IndexFunc(t.Figures, func(f Figure) bool { return f.ID == p.Figure })
+	}
+	i, j := find(from), find(to)
+	if i < 0 || j < 0 {
+		return nil
+	}
+	if from.Figures[i].File != to.Figures[j].File {
+		p.State = Pending
+	}
+	return []Place{p}
+}
+
+// once finds words that stand in a text one time, and not as a part of a number.
+func once(text, words string) (Span, bool) {
+	i := strings.Index(text, words)
+	if i < 0 || strings.Contains(text[i+1:], words) {
+		return Span{}, false
+	}
+	at := counter(text)
+	s := Span{at(i), at(i + len(words))}
+	return s, quoted(text, s, words) == nil
+}
+
 // carried moves a range into a text that differs only in spaces, width or case.
-func carried(from, to string, s Span) Span {
+func carried(from, to string, s Span) (Span, bool) {
 	if from == to {
-		return s
+		return s, true
 	}
 	_, a := normalized(from)
 	_, b := normalized(to)
 	first := slices.IndexFunc(a, func(at Span) bool { return meets(at, s) })
+	if first < 0 {
+		return Span{}, false
+	}
 	last := first
 	for last+1 < len(a) && meets(a[last+1], s) {
 		last++
 	}
-	return Span{b[first][0], b[last][1]}
+	return Span{b[first][0], b[last][1]}, true
 }
 
-// meet says whether two anchors stand in the same sentence, in the later of
-// their versions.
-func (d *desk) meet(a, b Anchor) (bool, error) {
+// meet says whether two anchors share words or a figure, in the later of their
+// versions. It is pending when one of them is, and empty when they do not.
+func (d *desk) meet(a, b Anchor) (string, error) {
 	if a.Document.Study != b.Document.Study || a.Document.ID != b.Document.ID {
-		return false, nil
+		return "", nil
 	}
 	to := a.Document
 	if b.Document.Version > to.Version {
@@ -274,12 +309,26 @@ func (d *desk) meet(a, b Anchor) (bool, error) {
 	}
 	x, err := d.follow(a, to)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	y, err := d.follow(b, to)
-	return slices.ContainsFunc(x, func(p Place) bool {
-		return slices.ContainsFunc(y, func(q Place) bool { return p.Sentence == q.Sentence })
-	}), err
+	return together(x, y), err
+}
+
+func together(a, b []Place) string {
+	out := ""
+	for _, p := range a {
+		for _, q := range b {
+			if p.Sentence != q.Sentence || p.Figure != q.Figure || p.Figure == "" && !meets(p.Span, q.Span) {
+				continue
+			}
+			if p.State == Confirmed && q.State == Confirmed {
+				return Confirmed
+			}
+			out = Pending
+		}
+	}
+	return out
 }
 
 // whole anchors all words of a sentence of this paper.
@@ -293,8 +342,17 @@ func (d *desk) whole(sentence refs.Ref) (Anchor, bool, error) {
 	if err != nil {
 		return Anchor{}, false, err
 	}
+	return t.whole(id), t.said(id) != "", nil
+}
+
+func (t *text) whole(id string) Anchor {
 	text := t.said(id)
-	return Anchor{Document: at, Sentence: id, Span: Span{0, len([]rune(text))}, Text: text}, text != "", nil
+	return Anchor{Document: t.ref, Sentence: id, Span: Span{0, len([]rune(text))}, Text: text}
+}
+
+// at anchors the words of one assertion.
+func (c Claim) at(a Assertion) Anchor {
+	return Anchor{Document: c.Anchor.Document, Sentence: c.Anchor.Sentence, Span: a.Span, Text: a.Text}
 }
 
 // under lists the evidence and the results of a sentence of this paper, by the
@@ -307,12 +365,17 @@ func (d *desk) under(sentence refs.Ref) ([]refs.Ref, error) {
 	out := []refs.Ref{}
 	add := func(a Anchor, list []refs.Ref) {
 		here, e := d.meet(a, at)
-		if err = errors.Join(err, e); here {
+		if err = errors.Join(err, e); here != "" {
 			out = append(out, list...)
 		}
 	}
 	for _, c := range d.claims {
-		add(c.Is.Anchor, c.Is.refs())
+		if c.Is.Result != nil {
+			add(c.Is.Anchor, []refs.Ref{c.Is.Result.Ref})
+		}
+		for _, a := range c.Is.Assertions {
+			add(c.Is.at(a), a.refs())
+		}
 	}
 	for _, id := range sortedKeys(d.notes) {
 		for _, b := range d.notes[id].Is.Numbers {

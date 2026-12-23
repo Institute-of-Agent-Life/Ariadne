@@ -355,18 +355,68 @@ func TestLetterThatDividesASentence(t *testing.T) {
 	equal(t, places, []Place{})
 }
 
+// Only a result that agrees with the number closes the gap.
 func TestIncomingNumberWithARun(t *testing.T) {
 	l := newLab(t)
 	in := l.received(nil)
 	from := in.Received[0].Document
-	x := l.open(from)
-	id := x.Structure.idOf(t, "见表 2，估计为 0.25。")
-	_, err := l.Annotate(home, me, NotesRequest{Head: l.head("body@l", 0), Paper: l.paper, Marks: Marks{Numbers: []Binding{{ID: "n", Anchor: Anchor{Document: from, Sentence: id, Span: Span{9, 13}, Text: "0.25"},
-		Value: Formula{Loc: new(at("new", "speed", "estimate"))}}}}})
+	id := l.open(from).Structure.idOf(t, "见表 2，估计为 0.25。")
+	comparison := l.compared("comparison-0.0001.json")
+	version := 0
+	gaps := func(value ResultLoc) []NewNumber {
+		_, err := l.Annotate(home, me, NotesRequest{Head: l.head("body@l", version), Paper: l.paper, Marks: Marks{Numbers: []Binding{{ID: "n", Anchor: Anchor{Document: from, Sentence: id, Span: Span{9, 13}, Text: "0.25"}, Value: Formula{Loc: &value}}}}})
+		must(t, err)
+		version++
+		in, err := l.Received(home, l.paper, "body")
+		must(t, err)
+		return in.Received[0].NoRun
+	}
+	told := func(list []NewNumber) []string {
+		equal(t, len(list), 2)
+		i := slices.IndexFunc(list, func(n NewNumber) bool { return n.Check != nil })
+		return []string{list[i].Note, list[i].Check.State, list[i].Check.Note}
+	}
+	good := at("right", "speed", "estimate")
+	l.runs["right"] = report("speed", "0.25", "0.04", 4)
+	equal(t, len(gaps(good)), 1)
+	equal(t, told(gaps(at("new", "speed", "estimate"))), []string{notShownText, Mismatch, ""})
+	equal(t, told(gaps(cell(comparison, "cells", "D", "estimate"))), []string{notShownText, NoValue, "not_estimable"})
+	equal(t, len(gaps(good)), 1)
+	l.untrusted["right"] = true
+	equal(t, told(gaps(good)), []string{notShownText, NoValue, "result_unusable"})
+	delete(l.untrusted, "right")
+	l.blinded[good.Ref] = true
+	equal(t, told(gaps(good)), []string{notShownText, Restricted, protectedText})
+}
+
+// Numbers are compared by what they are said of.
+func TestChangedNumbers(t *testing.T) {
+	for _, x := range []struct {
+		old, now string
+		want     []string
+	}{
+		{"甲组为 0.2，乙组为 0.3。", "甲组为 0.2，乙组为 0.3。", nil},
+		{"甲组为 0.2，乙组为 0.3。", "甲组为 0.3，乙组为 0.2。", []string{"0.3", "0.2"}},
+		{"甲组为 0.2，乙组为 0.3。", "乙组为 0.3，甲组为 0.2。", nil},
+		{"甲组为 0.2，乙组为 0.3。", "丙组为 0.3，丁组为 0.2。", []string{"0.3", "0.2"}},
+		{"甲组为 0.2，乙组为 0.3。", "甲组这次为 0.2，乙组为 0.3。", nil},
+		{"甲组为 0.2。", "甲组为 0.2，乙组为 0.2。", []string{"0.2"}},
+		{"依次为 0.1、0.2。", "依次为 0.2、0.1。", []string{"0.2", "0.1"}},
+		{"占 5%。", "占 5。", []string{"5"}},
+		{"p < 0.05。", "p > 0.05。", []string{"0.05"}},
+	} {
+		got := []string{}
+		for _, n := range changed([]string{x.old}, x.now) {
+			got = append(got, n.Text)
+		}
+		equal(t, got, list(x.want))
+	}
+	l := newLab(t)
+	x := l.write("甲组为 0.2，乙组为 0.3。\n")
+	l.receive("l", 0, x.ref, "甲组为 0.3，乙组为 0.2。\n")
+	in, err := l.Received(home, l.paper, "body")
 	must(t, err)
-	in, err = l.Received(home, l.paper, "body")
-	must(t, err)
-	equal(t, len(in.Received[0].NoRun), 1)
+	equal(t, len(in.Received[0].NoRun), 2)
 }
 
 func TestP13_C17_two_incoming_same_base(t *testing.T) {
@@ -456,7 +506,7 @@ func TestAnchorsFollowTheirWords(t *testing.T) {
 	b := l.words(first, "仍需另行核对原始记录")
 	// Only white space changed: the words are the same, at another place.
 	l.write(strings.Replace(first, "回复 比较快", "回复\n  比较快", 1) + "\n")
-	equal(t, l.follow2(a), []Place{{"s2", Span{12, 20}, "系数为 0.21", Confirmed}})
+	equal(t, l.follow2(a), []Place{{"s2", Span{12, 20}, "系数为 0.21", Confirmed, ""}})
 	// Divided: each anchor goes with its own half, and has to be looked at.
 	half := strings.Index(first, "乙组")
 	y := l.write(first[half:] + "\n\n" + first[:half] + "\n")

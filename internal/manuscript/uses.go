@@ -99,13 +99,23 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 			if !slices.Contains(rests, x) {
 				continue
 			}
-			if places, err := d.now(a); err != nil {
+			places, err := d.now(a)
+			if err != nil {
 				return err
-			} else if len(places) > 0 {
-				user = d.texts[d.head(a.Document)].ofSentence(places[0].Sentence)
 			}
-			if u := (library.Use{User: user, Element: element, Of: x}); !slices.Contains(*out, u) {
-				*out = append(*out, u)
+			users := []refs.Ref{}
+			for _, p := range places {
+				if p.Figure == "" {
+					users = append(users, d.texts[d.head(a.Document)].ofSentence(p.Sentence))
+				}
+			}
+			if len(users) == 0 {
+				users = append(users, user) // it stands in no sentence now
+			}
+			for _, by := range users {
+				if u := (library.Use{User: by, Element: element, Of: x}); !slices.Contains(*out, u) {
+					*out = append(*out, u)
+				}
 			}
 		}
 		return nil
@@ -123,12 +133,12 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 		for _, a := range c.Is.Assertions {
 			for _, e := range a.Evidence {
 				rests, err := d.needs(e)
-				if err = add(c.Is.Anchor, c.Ref, a.ID, rests, err); err != nil {
+				if err = add(c.Is.at(a), c.Ref, a.ID, rests, err); err != nil {
 					return err
 				}
 			}
 			if a.Hypothesis != nil {
-				if err := result(c.Is.Anchor, c.Ref, a.ID, *a.Hypothesis); err != nil {
+				if err := result(c.Is.at(a), c.Ref, a.ID, *a.Hypothesis); err != nil {
 					return err
 				}
 			}
@@ -147,10 +157,30 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 					return err
 				}
 			}
+			if m.Claim == nil {
+				continue
+			}
+			c, err := load[Claim](d.disk(), "paper_claim", *m.Claim)
+			if err != nil {
+				return err
+			}
+			if c.Result != nil {
+				if err := result(m.Anchor, n.Ref, m.ID, c.Result.Ref); err != nil {
+					return err
+				}
+			}
+			for _, a := range c.Assertions {
+				for _, e := range a.Evidence {
+					rests, err := d.needs(e)
+					if err = add(m.Anchor, n.Ref, m.ID, rests, err); err != nil {
+						return err
+					}
+				}
+			}
 		}
 	}
 	for _, m := range d.mentions {
-		state, a, err := d.mention(m)
+		state, a, _, err := d.mention(m)
 		if err != nil {
 			return err
 		}

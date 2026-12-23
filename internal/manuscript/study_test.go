@@ -173,7 +173,7 @@ func TestSecondLetterKeepsItsNames(t *testing.T) {
 	changed := strings.Replace(kept, "0.20", "0.25", 1)
 	b := l.open(l.receive("l", 1, x.ref, changed+"\n\n"+added+"\n"))
 	equal(t, b.idOf(t, added), a.idOf(t, added))
-	equal(t, l.follow2(mark), []Place{{a.idOf(t, added), Span{0, 2}, "来稿", Confirmed}})
+	equal(t, l.follow2(mark), []Place{{a.idOf(t, added), Span{0, 2}, "来稿", Confirmed, ""}})
 	held, err := l.Holds(home, b.ofSentence(b.idOf(t, added)))
 	must(t, err)
 	equal(t, held, []string{"handwritten"})
