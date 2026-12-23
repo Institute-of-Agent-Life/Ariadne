@@ -320,6 +320,9 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	if e := c.history(); e != nil {
 		return nil, e
 	}
+	if e := c.replaced(owners); e != nil && (q.Profile == Share || !q.Settings.IncludeRaw) {
+		return nil, e
+	}
 	var sharedLine, unknownLine error
 	for _, p := range slices.Sorted(maps.Keys(owners)) {
 		f, o := c.files[p], owners[p]
