@@ -28,16 +28,17 @@ type census struct {
 	studies map[string]refs.Study
 }
 
-// of finds the runs of a study that can be used. Doubt says that another run may
-// belong to it too.
-func (c *census) of(study refs.Study) (out []string, doubt bool, e error) {
+// counted are the runs that matter to a study: those of it that can be used, those
+// of it that cannot, and those that do not even say whose they are.
+type counted struct{ whole, damaged, unknown []string }
+
+func (c *census) of(study refs.Study) (out counted, e error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	dirs, e := os.ReadDir(c.runs)
 	if e != nil {
-		return nil, false, e
+		return out, e
 	}
-	out = []string{}
 	for _, d := range dirs {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
@@ -49,16 +50,20 @@ func (c *census) of(study refs.Study) (out []string, doubt bool, e error) {
 				s = refs.Study{ID: r.Declaration.Study.ID, Synthetic: r.Declaration.Synthetic}
 			}
 			if !r.Eligibility.OK() {
-				doubt = doubt || r.Declaration == nil || s == study
+				if r.Declaration == nil {
+					out.unknown = append(out.unknown, d.Name())
+				} else if s == study {
+					out.damaged = append(out.damaged, d.Name())
+				}
 				continue
 			}
 			c.studies[d.Name()] = s
 		}
 		if s == study {
-			out = append(out, d.Name())
+			out.whole = append(out.whole, d.Name())
 		}
 	}
-	return out, doubt, nil
+	return out, nil
 }
 
 // Seen is a run whose estimate the researcher is about to see.
@@ -110,12 +115,12 @@ func (l *ShownLog) Cover(study refs.Study) error {
 		return e
 	}
 	if !done {
-		mine, doubt, e := l.of(study)
+		runs, e := l.of(study)
 		if e != nil {
 			return e
 		}
 		_, e = l.store(study).Append(session.Event{Actor: "researcher", Type: session.CoverageStarted, RequestID: "coverage-" + hashed([]byte(study.Dir()))[:32],
-			Shown: &session.Shown{Synthetic: study.Synthetic, Older: len(mine) > 0 || doubt}})
+			Shown: &session.Shown{Synthetic: study.Synthetic, Older: len(runs.whole)+len(runs.damaged)+len(runs.unknown) > 0}})
 		// Another process may have been first, with another answer about the runs.
 		if e != nil {
 			if done, _ := started(); !done {

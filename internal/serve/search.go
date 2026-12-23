@@ -111,11 +111,14 @@ func (b *Bench) clean(study refs.Study, q library.Query) error {
 	if e != nil {
 		return e
 	}
-	runs, e := b.runsOf(study)
+	runs, e := b.Shown.of(study)
 	if e != nil {
 		return e
 	}
-	for _, id := range runs {
+	if doubt := slices.Concat(runs.damaged, runs.unknown); len(doubt) > 0 {
+		return fmt.Errorf("%w：运行 %s 无法核验，不能确认检索式里没有它的记录原文", egress.ErrRestricted, strings.Join(doubt, "、"))
+	}
+	for _, id := range runs.whole {
 		c, e := b.catalog(id)
 		if e != nil {
 			return fmt.Errorf("%w：运行 %s 没有声明完整的记录栏位，无法核对检索式", egress.ErrRestricted, id)

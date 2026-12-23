@@ -68,14 +68,11 @@ func (b *Bench) Close() {
 // Recover finishes what an earlier process left.
 func (b *Bench) Recover() error { return b.Journal.Recover() }
 
+// hasRuns counts a damaged run too. One of an unknown study is not said to be of
+// this one, because it would be counted for every study.
 func (b *Bench) hasRuns(study refs.Study) (bool, error) {
-	runs, err := b.runsOf(study)
-	return len(runs) > 0, err
-}
-
-func (b *Bench) runsOf(study refs.Study) ([]string, error) {
-	runs, _, err := b.Shown.of(study)
-	return runs, err
+	runs, err := b.Shown.of(study)
+	return len(runs.whole)+len(runs.damaged) > 0, err
 }
 
 // Begin saves a start. The log of what was shown begins with it, before there can

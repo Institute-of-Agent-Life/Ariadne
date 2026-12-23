@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -232,11 +233,79 @@ func TestSearchNeedsRecordFields(t *testing.T) {
 	q := library.Query{Library: "one", Discipline: "psychology", Query: "reply speed"}
 	must(t, b.clean(v86, q))
 	b = openBench(t, runs, work)
-	_, e := b.runsOf(v86)
+	_, e := b.Shown.of(v86)
 	must(t, e)
 	must(t, os.Remove(filepath.Join(runs, id, "run.json")))
 	if e := b.clean(v86, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
 		t.Fatal(e)
+	}
+}
+
+// What cannot be verified may hold any text, also in a process that never saw it
+// whole. A run of another study does not matter.
+func TestSearchNeedsVerifiedRuns(t *testing.T) {
+	runs, id := fixture(t)
+	work := t.TempDir()
+	databases(t, work)
+	quote := library.Query{Library: "one", Discipline: "psychology", Query: "自动保存覆盖了草稿，我只好重写"}
+	plain := library.Query{Library: "one", Discipline: "psychology", Query: "reply speed"}
+	other := refs.Study{ID: "other", Synthetic: true}
+	clean := func(study refs.Study, q library.Query) error { return openBench(t, runs, work).clean(study, q) }
+	refused := func(id string, study refs.Study) {
+		t.Helper()
+		for _, q := range []library.Query{quote, plain} {
+			if e := clean(study, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
+				t.Errorf("%s, %s: %v", id, q.Query, e)
+			}
+		}
+	}
+	has := func(study refs.Study, want bool) {
+		t.Helper()
+		if got, e := openBench(t, runs, work).hasRuns(study); e != nil || got != want {
+			t.Errorf("%+v has runs: %v %v", study, got, e)
+		}
+	}
+	must(t, clean(v86, plain))
+	if e := clean(v86, quote); !errors.Is(e, egress.ErrRestricted) {
+		t.Fatal(e)
+	}
+
+	// A run that failed after its results still says whose it is.
+	src := filepath.Join(t.TempDir(), "v86")
+	must(t, os.CopyFS(src, os.DirFS("../../examples/p02-three-maps/v86")))
+	manifest := filepath.Join(src, "merge.manifest.json")
+	text, e := os.ReadFile(manifest)
+	must(t, e)
+	var m baseline.Manifest
+	must(t, json.Unmarshal(text, &m))
+	m.Steps = append(m.Steps, baseline.Step{Name: "check", Role: "adapter", Workdir: ".", Pipeline: [][]string{{"/usr/bin/false"}}, Outputs: []string{}, TimeoutSeconds: 5})
+	saveJSON(t, manifest, m)
+	whole := runs
+	runs = filepath.Join(t.TempDir(), "runs")
+	line, code, e := baseline.Run(manifest, runs)
+	must(t, e)
+	if code == 0 {
+		t.Fatal("it did not fail:", line)
+	}
+	failed := strings.Fields(line)[1]
+	if r := lineage.Open(filepath.Join(runs, failed)); r.Eligibility.OK() || r.Declaration == nil {
+		t.Fatalf("%+v", r.Eligibility)
+	}
+	refused(failed, v86)
+	has(v86, true)
+	must(t, clean(other, quote))
+	has(other, false)
+
+	// One without its record may be of any study.
+	for name, spoil := range map[string]func(string) error{"missing": os.Remove, "damaged": func(file string) error { return os.WriteFile(file, []byte("{"), 0600) }} {
+		runs = filepath.Join(t.TempDir(), "runs")
+		must(t, os.CopyFS(runs, os.DirFS(whole)))
+		must(t, spoil(filepath.Join(runs, id, "run.json")))
+		t.Log(name)
+		for _, study := range []refs.Study{v86, other} {
+			refused(id, study)
+			has(study, false)
+		}
 	}
 }
 
