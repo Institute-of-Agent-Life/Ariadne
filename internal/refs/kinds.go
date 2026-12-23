@@ -74,6 +74,7 @@ var kinds = map[string]place{
 	"link":       {lock: Models, top: "models", tail: "links.jsonl", shape: lines},
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
+	"coverage":   {lock: Models, top: "coverage"},
 
 	"design":        {lock: Protocols, top: "designs"},
 	"material":      {lock: Protocols, top: "materials"},

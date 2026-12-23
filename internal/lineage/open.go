@@ -67,20 +67,23 @@ func Open(dir string) *Run {
 		return r
 	}
 	defer v.Close()
-	if err = r.load(v); err != nil {
+	if err = r.load(v, false); err != nil {
 		r.Eligibility.Archive = fail(err.Error())
 		r.Declaration = nil
 	}
 	return r
 }
 
-func (r *Run) load(v *baseline.VerifiedRun) error {
+// load reads the run. For a diagnosis it goes on without a coefficient, and from
+// a run that failed with its evidence intact.
+func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
+	lenient := diagnosis && NoEstimate(v)
 	q := &r.Eligibility
 	q.Archive = Check{OK: true}
 	rec, m := v.Record, v.Manifest
 	q.Run.Status = rec.Status
 	var reasons []string
-	if rec.Status != "succeeded" {
+	if rec.Status != "succeeded" && !(lenient && rec.Status == "failed") {
 		reasons = append(reasons, "运行状态 "+rec.Status)
 	}
 	if len(rec.EvidenceChanged) > 0 {
@@ -119,10 +122,14 @@ func (r *Run) load(v *baseline.VerifiedRun) error {
 		}
 	}
 	n, err := strconv.Atoi(v.N.Raw)
+	if lenient && v.N.Reason != "" {
+		n, err = v.Sample.Rows, nil
+	}
+	unread := v.Estimate.Reason != "" || v.SE.Reason != "" || v.N.Reason != ""
 	switch {
 	case sample == "":
 		q.Extract = fail("缺少 extract.sample")
-	case v.Estimate.Reason != "" || v.SE.Reason != "" || v.N.Reason != "" || err != nil:
+	case unread && !lenient || err != nil:
 		q.Extract = fail(fmt.Sprintf("目标项抽取失败 estimate=%s se=%s n=%s", v.Estimate.Reason, v.SE.Reason, v.N.Reason))
 	case v.Sample.Reason != "":
 		q.Extract = fail(v.Sample.Reason)
@@ -161,6 +168,9 @@ func (r *Run) load(v *baseline.VerifiedRun) error {
 		return nil
 	}
 	r.coefficient = Coefficient{Term: d.Coefficient.Term, Label: d.Coefficient.Label, Estimate: v.Estimate.Raw, SE: v.SE.Raw, N: n}
+	if diagnosis {
+		r.coefficient.Estimate, r.coefficient.SE = "", ""
+	}
 	for _, item := range []struct {
 		name string
 		dst  **table
