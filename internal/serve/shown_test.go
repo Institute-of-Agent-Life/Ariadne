@@ -345,7 +345,8 @@ func TestNothingShownUnrecorded(t *testing.T) {
 	w.ask("POST", "locate", object{"context": at, "to": "flow", "theory": "drawn"}, 400, "bad_request")
 }
 
-// A synthetic study and a real one of the same name have nothing in common.
+// A synthetic study and a real one of the same name have nothing in common: each has
+// a log of its own.
 func TestShownStudiesApart(t *testing.T) {
 	runs, id := fixture(t)
 	l := OpenShownLog(runs, t.TempDir())
@@ -355,7 +356,7 @@ func TestShownStudiesApart(t *testing.T) {
 	must(t, l.Note("tree", x))
 	real := refs.Study{ID: x.Study.ID}
 	must(t, l.Cover(real))
-	for study, want := range map[refs.Study]string{x.Study: "[coverage_started result_shown other]", real: "[other other coverage_started]"} {
+	for study, want := range map[refs.Study]string{x.Study: "[coverage_started result_shown]", real: "[coverage_started]"} {
 		log, whole, e := l.Events(study)
 		must(t, e)
 		kinds := []string{}
