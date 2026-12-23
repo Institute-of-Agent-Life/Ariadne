@@ -25,9 +25,12 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 )
 
@@ -47,6 +50,8 @@ type desk struct {
 
 	mu    sync.Mutex
 	turns map[string]*sync.Mutex // one per request id
+
+	uploads sync.Mutex
 }
 
 func openDesk(ctx context.Context, a *api) (*desk, error) {
@@ -97,7 +102,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -106,17 +111,24 @@ func describe(e error) string {
 }
 
 func status(e error) (int, string) {
+	if code := detailed(e); code != "" {
+		return 409, code
+	}
 	for _, x := range []struct {
 		error
 		status int
 		code   string
 	}{
+		{lineage.ErrIneligible, 409, "ineligible"},
 		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {agent.ErrAccess, 409, "access"}, {branch.ErrInvalid, 400, "bad_request"}, {branch.ErrStale, 409, "stale"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
 		{yuki.ErrOffline, 503, "offline"}, {assist.ErrSandbox, 409, "sandbox"}, {assist.ErrCopy, 409, "stale"},
 		{lineage.ErrNotFound, 404, "not_found"}, {os.ErrNotExist, 404, "not_found"},
 		{jobs.ErrTaken, 409, "taken_over"}, {jobs.ErrRisk, 409, "risk"}, {jobs.ErrBudget, 409, "budget"}, {budget.ErrLimit, 409, "limit"},
 		{policy.ErrDenied, 403, "unauthorized"}, {egress.ErrRestricted, 403, "restricted"},
 		{jobs.ErrUnverified, 409, "unverified"}, {jobs.ErrConflict, 409, "conflict"},
+		{refs.ErrNotFound, 404, "not_found"}, {refs.ErrInvalid, 400, "bad_request"}, {refs.ErrIdentity, 403, "unauthorized"}, {refs.ErrConflict, 409, "conflict"},
+		{refs.ErrDigest, 409, "digest"}, {refs.ErrStudy, 409, "study"}, {refs.ErrKind, 409, "unsupported"}, {refs.ErrDecision, 409, "stale"},
+		{library.ErrFile, 400, "file"}, {library.ErrTooLarge, 413, "payload_too_large"}, {suggest.ErrNotSupported, 409, "unsupported"}, {suggest.ErrAssistant, 403, "unauthorized"},
 	} {
 		if errors.Is(e, x.error) {
 			return x.status, x.code
@@ -133,6 +145,11 @@ func refuse(w http.ResponseWriter, e error) {
 		text = "請求內容無效"
 	case "not_found":
 		text = "找不到請求的對象"
+	}
+	if said, more := detail(e); said != "" {
+		more["error"] = problem{Code: code, Message: said}
+		reply(w, status, more)
+		return
 	}
 	reject(w, status, code, text, nil)
 }
@@ -343,7 +360,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = []route{
+var routes = slices.Concat(libraryRoutes, modelRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},
@@ -375,10 +392,9 @@ var routes = []route{
 	{"GET", "drafts", (*visit).drafts},
 	{"GET", "drafts/*", (*visit).draft},
 	{"POST", "drafts", write((*visit).saveDraft)},
-	{"GET", "ideas", (*visit).ideas},
 	{"GET", "egress/*", (*visit).sent},
 	{"GET", "acceptance", (*visit).acceptance},
-}
+})
 
 // match returns what stands in place of the star.
 func match(pattern string, path []string) (string, bool) {
@@ -1400,6 +1416,9 @@ func (c *visit) saveDraft(request string, in struct {
 }
 
 func (c *visit) ideas() (any, error) {
+	if c.r.URL.Query().Has("study") {
+		return c.objects("idea")
+	}
 	drafts, e := ideas.Drafts(c.s)
 	if e != nil {
 		return nil, e

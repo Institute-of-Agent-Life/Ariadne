@@ -1,0 +1,564 @@
+package serve
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
+)
+
+// window is what the researcher uses: the routes of a running core.
+type window struct {
+	*testing.T
+	a    *api
+	work string
+	n    int
+}
+
+const ofV86 = "?study=v86&synthetic=true"
+
+func newWindow(t *testing.T, runs string) *window {
+	t.Helper()
+	w := &window{T: t, work: t.TempDir()}
+	databases(t, w.work)
+	w.a = setup(t, runs, w.work)
+	var e error
+	w.a.desk, e = openDesk(t.Context(), w.a)
+	must(t, e)
+	t.Cleanup(w.a.desk.Close)
+	return w
+}
+
+// ask makes one request and checks how it is answered.
+func (w *window) ask(method, path string, body object, status int, code string) object {
+	w.Helper()
+	var data []byte
+	if body != nil {
+		data = raw(w.T, body)
+	}
+	got := call(w.a, method, "/v1/"+path, data)
+	out := unpack[object](w.T, got.Body.Bytes())
+	said, _ := out["error"].(object)
+	if got.Code != status || code != "" && said["code"] != code || status >= 400 && said["message"] == "" {
+		w.Fatalf("%s %s: want %d %s, got %d %.900s", method, path, status, code, got.Code, got.Body.String())
+	}
+	return out
+}
+
+func (w *window) get(path string) object { w.Helper(); return w.ask("GET", path, nil, 200, "") }
+
+// send makes a write of the study, twice: the second time changes nothing.
+func (w *window) send(path string, body object) object {
+	w.Helper()
+	w.n++
+	body = with(body, object{"study": v86, "request_id": fmt.Sprint("r-", w.n)})
+	first := w.ask("POST", path, body, 200, "")
+	if again := w.ask("POST", path, body, 200, ""); string(raw(w.T, again)) != string(raw(w.T, first)) {
+		w.Fatalf("%s: a repeated request got another answer: %s", path, raw(w.T, again))
+	}
+	return first
+}
+
+func (w *window) refuse(path string, body object, status int, code string) object {
+	w.Helper()
+	w.n++
+	return w.ask("POST", path, with(object{"study": v86, "request_id": fmt.Sprint("r-", w.n)}, body), status, code)
+}
+
+func with(a, b object) object {
+	out := maps.Clone(a)
+	maps.Copy(out, b)
+	return out
+}
+
+func list(t *testing.T, of object, name string) []any {
+	t.Helper()
+	out, ok := of[name].([]any)
+	if !ok {
+		t.Fatalf("no list %s in %v", name, of)
+	}
+	return out
+}
+
+const articleText = "第一段说明样本。\n回覆越慢，感受到的拥有感越低，系数 -0.42。\n另一段写明测量用三题量表。"
+
+// brought puts a source with one passage and one claim into the library.
+func (w *window) brought() (source, passage, claim object) {
+	w.Helper()
+	text := []byte(articleText)
+	up := w.send("library/uploads", object{"name": "a.txt", "size": len(text), "sha256": hashed(text)})
+	id := up["upload_id"].(string)
+	w.ask("POST", "library/uploads/"+id+"/chunks", object{"index": 0, "data": text}, 200, "")
+	w.ask("POST", "library/uploads/"+id+"/finish", nil, 200, "")
+	source = w.send("library/sources", object{"id": "a", "title": "合成文章", "authors": []string{"合成作者"}, "edition": "published", "file": object{"sha256": hashed(text), "kind": "text"}})["ref"].(object)
+	quote := []rune("系数 -0.42")
+	at := strings.Index(string([]rune(strings.Split(articleText, "\n")[1])), string(quote))
+	start := len([]rune(strings.Split(articleText, "\n")[1][:at]))
+	passage = w.send("library/passages", object{"id": "p", "source": source, "loc": object{"page": 1, "paragraph": 2}, "quote": string(quote), "span": []int{start, start + len(quote)}})["ref"].(object)
+	claim = w.send("library/claims", object{"id": "c", "text": "回覆慢时拥有感较低", "relation": "association", "scope": object{"design": "survey"}, "strength": "moderate", "measurable": "pending",
+		"passages": []object{{"ref": passage, "role": "support"}}})["ref"].(object)
+	return source, passage, claim
+}
+
+// The researcher gets from a sentence to an adopted claim, and is told what is
+// wrong at every step.
+func TestLiteratureRoutes(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	start := w.send("starts", object{"kind": "question", "original": "回覆慢会不会影响拥有感？"})["ref"].(object)
+	if got := list(t, w.get("starts"), "studies"); len(got) != 1 || got[0].(object)["has_runs"] != false {
+		t.Fatal(got)
+	}
+	w.refuse("starts", object{"kind": "question", "original": "别的话"}, 409, "stale")
+	latest := w.refuse("starts", object{"kind": "guess", "original": "别的话"}, 400, "bad_request")
+	if !strings.Contains(latest["error"].(object)["message"].(string), "kind") {
+		t.Fatal(latest)
+	}
+	w.send("starts/v86/files", object{"base_version": 1, "files": []object{{"name": "a.csv", "bytes": 3, "sha256": strings.Repeat("a", 64)}}})
+	stale := w.refuse("starts/v86/files", object{"base_version": 1, "files": []object{{"name": "b.csv", "bytes": 3, "sha256": strings.Repeat("a", 64)}}}, 409, "stale")
+	if stale["latest"].(object)["ref"].(object)["version"] != 2.0 {
+		t.Fatal("the present version is missing:", stale)
+	}
+	w.refuse("starts/other/files", object{"base_version": 2, "files": []object{{"name": "b.csv", "bytes": 3, "sha256": strings.Repeat("a", 64)}}}, 400, "bad_request")
+	if root := list(t, w.get("starts"+ofV86+"&id=start&version=1"), "objects"); fmt.Sprint(root[0].(object)["ref"]) != fmt.Sprint(start) {
+		t.Fatal("the root changed:", root)
+	}
+
+	w.send("ideas", object{"id": "i", "text": "是不是价格导致的", "anchor": start, "node": "", "kind": ""})
+	w.refuse("ideas", object{"text": " ", "anchor": start}, 400, "bad_request")
+	if got := list(t, w.get("ideas"+ofV86), "objects"); len(got) != 1 {
+		t.Fatal(got)
+	}
+	w.get("ideas") // of a remote assistant, as before
+
+	source, passage, claim := w.brought()
+	w.refuse("library/passages", object{"source": with(source, object{"id": "none"}), "loc": object{"page": 1, "paragraph": 1}, "quote": "无", "span": []int{0, 1}}, 404, "not_found")
+	w.refuse("library/sources", object{"id": "b", "title": "没有文件", "edition": "published", "file": object{"sha256": strings.Repeat("b", 64), "kind": "text"}}, 404, "not_found")
+	wrong := w.send("library/passages", object{"id": "q", "source": source, "loc": object{"page": 1, "paragraph": 1}, "quote": "没有这句", "span": []int{0, 4}})["ref"].(object)
+	if got := list(t, w.get("library/passages"+ofV86+"&id=q"), "passages")[0].(object)["usable"].(object); got["ok"] != false {
+		t.Fatal(got)
+	}
+	if page := w.get("library/sources/a/pages/1" + ofV86 + "&part=text"); len(page["page"].(object)["paragraphs"].([]any)) != 3 {
+		t.Fatal(page)
+	}
+	w.ask("GET", "library/sources/a/pages/2"+ofV86+"&part=text", nil, 404, "not_found")
+	w.ask("GET", "library/sources/a/pages/1"+ofV86+"&part=image", nil, 404, "not_found")
+	w.ask("GET", "library/sources/a/pages/1"+ofV86, nil, 400, "bad_request")
+
+	said := object{"text": "引文不符的主张", "relation": "causal", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending"}
+	w.send("library/claims", with(said, object{"id": "d", "passages": []object{{"ref": wrong, "role": "support"}}}))
+	w.refuse("library/claims", with(said, object{"passages": []object{{"ref": with(passage, object{"sha256": strings.Repeat("0", 64)}), "role": "support"}}}), 409, "digest")
+	no := w.refuse("library/claims/d/adopt", object{"base_version": 1, "reason": "看过原文"}, 409, "refused")
+	if message := no["error"].(object)["message"]; message != "引文与原文不符" || fmt.Sprint(no["reasons"]) != "[quote_mismatch]" {
+		t.Fatal(no)
+	}
+	adopted := w.send("library/claims/c/adopt", object{"base_version": 1, "reason": "看过原文"})["ref"].(object)
+	if got := list(t, w.get("library/claims"+ofV86+"&id=c"), "claims")[0].(object); got["direction"] != "unverified" || got["usable"].(object)["ok"] != true {
+		t.Fatal(got)
+	}
+	if got := list(t, w.get("research-decisions"+ofV86), "decisions"); len(got) != 1 || got[0].(object)["by"] != "researcher" {
+		t.Fatal(got)
+	}
+	for _, field := range []string{"by", "decided_by", "set_at"} {
+		no = w.refuse("library/claims/c/adopt", object{"base_version": 2, "reason": "x", field: "researcher"}, 400, "bad_request")
+		if fmt.Sprint(no["fields"]) != "["+field+"]" {
+			t.Fatal(no)
+		}
+	}
+
+	w.refuse("library/claims/c/adopt", object{"id": "d", "base_version": 2, "reason": "x"}, 400, "bad_request")
+	w.refuse("library/claims/c/adopt", object{"study": object{"id": "v86", "synthetic": true, "x": 1}, "base_version": 2, "reason": "x"}, 400, "bad_request")
+	w.ask("POST", "library/claims/c/adopt", object{"request_id": "no-study", "base_version": 2, "reason": "x"}, 400, "bad_request")
+
+	measurable := w.send("library/claims/c/measurable", object{"base_version": 2, "measure": "三题量表", "measurable": "yes"})["ref"].(object)
+	w.refuse("library/claims/c/measurable", object{"base_version": 3, "measurable": "maybe"}, 400, "bad_request")
+	second := w.send("library/claims", with(said, object{"id": "e", "passages": []object{{"ref": passage, "role": "support"}}}))["ref"].(object)
+	cell := func(claim object, state string) object {
+		return object{"claim": claim, "text": "相同样本", "state": state, "passages": []object{passage}}
+	}
+	rows := []object{}
+	for _, name := range []string{"population", "definition", "time", "design", "statistic", "proposition"} {
+		rows = append(rows, object{"dimension": name, "cells": []object{cell(measurable, "same"), cell(second, "same")}})
+	}
+	w.send("library/alignments", object{"id": "x", "claims": []object{measurable, second}, "rows": rows, "conflicts": []object{}})
+	w.refuse("library/alignments", object{"claims": []object{measurable}}, 400, "bad_request")
+	if got := list(t, w.get("library/alignments"+ofV86), "objects"); len(got) != 1 {
+		t.Fatal(got)
+	}
+	_, _ = claim, adopted
+
+	// A correction opens a review, and says what it touched.
+	line := w.send("library/sources/a/status", object{"status": "corrected", "reason": "系数更正", "affected": object{"passages": []object{passage}}})
+	if len(list(t, line["impact"].(object), "claims")) == 0 {
+		t.Fatal(line)
+	}
+	w.refuse("library/sources/a/status", object{"status": "lost", "reason": "x", "affected": "all"}, 400, "bad_request")
+	if got := list(t, w.get("library/sources"+ofV86), "sources")[0].(object); len(list(t, got, "status")) != 1 {
+		t.Fatal(got)
+	}
+	open := list(t, w.get("library/reviews"+ofV86), "reviews")
+	w.refuse("library/reviews", object{"target": measurable, "base_seq": len(open), "settles": []int{1}, "state": "kept", "keep": object{"passages": []int{0}}, "reason": "仍然成立"}, 409, "refused")
+	w.send("library/reviews", object{"target": open[0].(object)["target"], "base_seq": len(open), "settles": []any{open[0].(object)["seq"]}, "state": "revised", "keep": object{}, "reason": "要改写"})
+
+	// The same text as another edition has no differences to show.
+	w.send("library/sources", object{"id": "b", "title": "预印本", "edition": "preprint", "file": object{"sha256": hashed([]byte(articleText)), "kind": "text"}, "relations": []object{{"kind": "preprint_of", "source": source}}})
+	if got := w.get("library/sources" + ofV86)["works"].(object); got["articles"] != 2.0 || got["independent"] != 1.0 {
+		t.Fatal(got)
+	}
+	if got := w.get("library/sources/b/changes" + ofV86 + "&from=a"); len(list(t, got, "paragraphs")) != 0 {
+		t.Fatal(got)
+	}
+	w.ask("GET", "library/sources/b/changes"+ofV86, nil, 400, "bad_request")
+	w.ask("GET", "library/sources/b/changes"+ofV86+"&from=none", nil, 404, "not_found")
+	for _, query := range []string{"", "?study=v86", "?study=v86&synthetic=1", "?study=v86&study=x&synthetic=true", ofV86 + "&synthetic=false"} {
+		w.ask("GET", "library/claims"+query, nil, 400, "bad_request")
+	}
+	if got := list(t, w.get("library/claims?study=v86&synthetic=false"), "claims"); len(got) != 0 {
+		t.Fatal("a real study shows a synthetic claim")
+	}
+}
+
+func TestDirectionRoutes(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	start := w.send("starts", object{"kind": "phenomenon", "original": "有人抱怨", "phenomenon": object{"scene": "选择页", "observation": "有人抱怨被代选", "falsifiers": []string{"自行选择也抱怨"}}})["ref"].(object)
+	_, _, _ = w.brought()
+	adopted := w.send("library/claims/c/adopt", object{"base_version": 1, "reason": "看过原文"})["ref"].(object)
+	predicts := func(id, sign string) object {
+		return object{"id": id, "text": id, "mechanism": "机制", "predictions": []object{{"observation": "o", "expected": sign}}}
+	}
+	plan := object{"id": "d", "phenomenon": start, "explanations": []object{predicts("自主", "+"), predicts("隐私", "-")}, "observations": []object{{"id": "o", "text": "恢复选择后抱怨减少", "measurable": "yes"}},
+		"next_test": object{"what": "恢复选择", "cost": "低", "observations": []string{"o"}}, "stop_when": "没有纪录", "searched": []string{"合成数据库"}}
+	w.send("directions", plan)
+	if got := list(t, w.get("directions"+ofV86), "directions")[0].(object)["outlook"].(object); got["undecided"] != true || got["competing"] != true {
+		t.Fatal(got)
+	}
+	w.refuse("directions", with(plan, object{"id": "e", "searched": []string{}}), 409, "refused")
+	w.send("directions/d/evidence", object{"base_version": 1, "observation": "o", "ref": adopted, "parts": object{"passages": []int{0}}, "favors": "自主", "reason": "引文支持"})
+	w.refuse("directions/d/evidence", object{"base_version": 1, "observation": "o", "ref": adopted, "parts": object{"passages": []int{0}}, "favors": "自主", "reason": "引文支持"}, 409, "stale")
+}
+
+// A file of 20 MiB comes in chunks, in any order.
+func TestUpload(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	data := bytes.Repeat([]byte("合成原文，每一行都一样。\n"), 20<<20/37+1)[:20<<20]
+	begin := object{"name": "big.txt", "size": len(data), "sha256": hashed(data)}
+	id := w.send("library/uploads", begin)["upload_id"].(string)
+	w.refuse("library/uploads", with(begin, object{"request_id": "r-1", "size": 5}), 409, "conflict")
+	w.refuse("library/uploads", with(begin, object{"size": 129 << 20}), 413, "payload_too_large")
+	w.refuse("library/uploads", with(begin, object{"sha256": "x"}), 400, "bad_request")
+	chunk := func(i int, data []byte, status int, code string) object {
+		t.Helper()
+		return w.ask("POST", "library/uploads/"+id+"/chunks", object{"index": i, "data": data}, status, code)
+	}
+	chunk(0, data[:maxChunk+1], 400, "bad_request")
+	parts := slices.Collect(slices.Chunk(data, maxChunk))
+	for _, i := range []int{4, 0, 1, 3} {
+		chunk(i, parts[i], 200, "")
+	}
+	no := w.ask("POST", "library/uploads/"+id+"/finish", nil, 409, "incomplete")
+	if fmt.Sprint(no["missing"]) != "[2]" {
+		t.Fatal(no)
+	}
+	chunk(0, parts[0], 200, "")
+	chunk(0, parts[2], 409, "conflict")
+	chunk(2, append(slices.Clone(parts[2]), 'x'), 400, "bad_request")
+	chunk(5, nil, 400, "bad_request")
+	spoiled := slices.Clone(parts[2])
+	spoiled[7] ^= 1
+	chunk(2, spoiled, 200, "")
+	chunk(5, []byte("more"), 400, "bad_request") // than was announced
+	w.ask("POST", "library/uploads/"+id+"/finish", nil, 409, "digest")
+	if got := chunk(0, parts[0], 200, ""); len(list(t, got, "received")) != 1 {
+		t.Fatal("chunks of the wrong file were kept:", got)
+	}
+	w.ask("POST", "library/uploads/"+id+"/finish", nil, 409, "incomplete")
+	for i, part := range parts {
+		chunk(i, part, 200, "")
+	}
+	for range 2 {
+		if got := w.ask("POST", "library/uploads/"+id+"/finish", object{}, 200, ""); got["sha256"] != hashed(data) {
+			t.Fatal(got)
+		}
+	}
+	kept, e := w.a.desk.bench.Journal.Kept(v86, "files/"+hashed(data))
+	must(t, e)
+	left, e := entriesOf(w.a.desk.work, uploadDir(id))
+	must(t, e)
+	if !bytes.Equal(kept, data) || len(left) != 1 {
+		t.Fatal(len(kept), left)
+	}
+
+	// All the bytes are there, and yet one chunk is missing.
+	id = w.send("library/uploads", object{"name": "gap.txt", "size": 2, "sha256": hashed([]byte("ab"))})["upload_id"].(string)
+	chunk(0, []byte("a"), 200, "")
+	chunk(2, []byte("b"), 200, "")
+	if no := w.ask("POST", "library/uploads/"+id+"/finish", nil, 409, "incomplete"); fmt.Sprint(no["missing"]) != "[1]" {
+		t.Fatal(no)
+	}
+	w.ask("POST", "library/uploads/upload-none/finish", nil, 404, "not_found")
+	w.ask("POST", "library/uploads/upload-none/chunks", object{"index": 0, "data": []byte("x")}, 404, "not_found")
+}
+
+func TestSearchRoutes(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	words := func(q string) object {
+		return object{"library": "one", "discipline": "psychology", "query": q, "filters": object{}}
+	}
+	w.refuse("library/searches", words("reply speed"), 403, "unauthorized")
+	allow(t, w.a.desk.s, v86)
+	found := w.send("library/searches", words("reply speed"))
+	job := found["job"].(string)
+	w.refuse("library/searches", with(words("reply speed"), object{"discipline": "law"}), 409, "refused")
+
+	// The answer is lost. Asking again finds out what became of it.
+	w.n++
+	lost := with(words("lost"), object{"study": v86, "request_id": fmt.Sprint("r-", w.n)})
+	if got := w.ask("POST", "library/searches", lost, 200, ""); got["state"] != "unverified" {
+		t.Fatal(got)
+	}
+	if got := list(t, w.get("library/searches"+ofV86), "searches"); len(got) != 2 || got[1].(object)["state"] != "unverified" {
+		t.Fatal(got)
+	}
+	if got := w.ask("POST", "library/searches", lost, 200, ""); got["state"] != "finished" {
+		t.Fatal(got)
+	}
+	if n := w.a.desk.bench.adapters["one"].(*library.Scripted).Requests(); n != 2 {
+		t.Fatal("searched again:", n)
+	}
+	w.send("library/searches/"+job+"/screening", object{"results": []object{{"result": 0, "decision": "include", "reason": "相关"}}})
+	w.refuse("library/searches/"+job+"/screening", object{"base_version": 1, "results": []object{{"result": 9, "decision": "include", "reason": "相关"}}}, 400, "bad_request")
+	seen := 0
+	for _, x := range list(t, w.get("library/searches"+ofV86), "searches") {
+		if x := x.(object); x["job"] == job {
+			seen++
+			if x["screening"] == nil || fmt.Sprint(x["labels"]) != "[仅摘要]" {
+				t.Fatal(x)
+			}
+		}
+	}
+	if seen != 1 {
+		t.Fatal(seen)
+	}
+}
+
+// The researcher draws a model, sees what a change touches, makes it and writes
+// the draft of an experiment.
+func TestModelRoutes(t *testing.T) {
+	runs, id := fixture(t)
+	w := newWindow(t, runs)
+	record, e := os.ReadFile(filepath.Join(runs, id, "run.json"))
+	must(t, e)
+	run := object{"study": v86, "kind": "run", "id": id, "version": 0, "sha256": hashed(record)}
+	column := object{"run": run, "file": "data/units.csv", "column": "y"}
+	preview := func(q object) object { return with(object{"study": v86}, q) }
+	w.ask("POST", "dictionary/preview-column", preview(column), 200, "")
+	w.ask("POST", "dictionary/preview-column", preview(with(column, object{"column": "none"})), 400, "bad_request")
+
+	nodes := []object{}
+	for _, name := range []string{"speed", "trust", "own", "price"} {
+		c := w.send("dictionary/constructs", object{"id": name, "name": name})
+		nodes = append(nodes, object{"id": name, "construct": c["ref"]})
+	}
+	w.refuse("dictionary/constructs", object{"name": ""}, 400, "bad_request")
+	w.send("dictionary/measures", object{"id": "own-y", "construct": nodes[2]["construct"], "kind": "column", "column": object{"run": run, "file": "data/units.csv", "column": "y", "variable": ""}})
+	w.refuse("dictionary/measures", object{"construct": nodes[2]["construct"], "kind": "guess"}, 400, "bad_request")
+	if got := list(t, w.get("dictionary/constructs"+ofV86), "constructs"); len(got) != 4 {
+		t.Fatal(got)
+	}
+	if got := list(t, w.get("dictionary/measures"+ofV86), "objects"); len(got) != 1 {
+		t.Fatal(got)
+	}
+	_, passage, _ := w.brought()
+	w.send("dictionary/variables", object{"name": "拥有感", "definition": object{"text": "系数 -0.42", "passage": passage}})
+	w.refuse("dictionary/variables", object{"name": "没有出处"}, 400, "bad_request")
+
+	edge := func(from, to string) object {
+		return object{"id": from + "-" + to, "from": from, "to": to, "expected": "-"}
+	}
+	first := w.send("models", object{"id": "m", "nodes": nodes[:3], "edges": []object{edge("speed", "own"), edge("speed", "trust"), edge("trust", "own")}})
+	w.refuse("models", object{"id": "n", "nodes": nodes[:1], "edges": []object{edge("speed", "own")}}, 400, "bad_request")
+	w.refuse("models", object{"id": "m", "nodes": nodes[:3], "edges": []object{}}, 409, "stale")
+
+	op := object{"kind": "add_moderation", "node": nodes[3], "edge": "speed-own", "question": "价格高时会不会减弱？"}
+	shown := w.ask("POST", "models/m/preview", preview(object{"base_version": 1, "op": op}), 200, "")
+	w.ask("POST", "models/m/preview", preview(object{"base_version": 1, "op": with(op, object{"edge": "none"})}), 409, "refused")
+	confirm := object{"base_version": 1, "op": op, "preview_sha256": shown["preview_sha256"], "rerun": []string{}, "reason": "加入价格"}
+	changed := w.refuse("models/m/apply", with(confirm, object{"preview_sha256": strings.Repeat("0", 64)}), 409, "preview_stale")
+	if changed["now"].(object)["preview_sha256"] != shown["preview_sha256"] {
+		t.Fatal(changed)
+	}
+	w.send("models/m/apply", confirm)
+	if got := w.refuse("models/m/apply", confirm, 409, "stale"); got["latest"].(object)["ref"].(object)["version"] != 2.0 {
+		t.Fatal(got)
+	}
+	now := w.get("models/m" + ofV86)
+	if now["latest"] != 2.0 || len(list(t, now["model"].(object), "moderations")) != 1 || now["layout"] != nil {
+		t.Fatal(now)
+	}
+	if old := w.get("models/m" + ofV86 + "&version=1"); fmt.Sprint(old["ref"]) != fmt.Sprint(first["ref"]) || old["latest"] != 2.0 {
+		t.Fatal(old)
+	}
+	w.ask("GET", "models/none"+ofV86, nil, 404, "not_found")
+	w.ask("GET", "models/m"+ofV86+"&version=9", nil, 404, "not_found")
+	if got := list(t, w.get("models/m/equations"+ofV86), "equations"); len(got) == 0 {
+		t.Fatal(got)
+	}
+	if got := list(t, w.get("models"+ofV86), "objects"); len(got) != 1 {
+		t.Fatal(got)
+	}
+
+	places := object{"speed": object{"x": 0, "y": 0}, "own": object{"x": 100, "y": 0}, "trust": object{"x": 50, "y": 80}, "price": object{"x": 50, "y": -80}}
+	w.send("models/m/layout", object{"positions": places})
+	w.refuse("models/m/layout", object{"positions": places}, 409, "stale")
+	near := func(x, y float64) object {
+		return w.ask("POST", "models/m/hit", preview(object{"at": object{"x": x, "y": y}, "threshold": 10}), 200, "")
+	}
+	if got := near(50, 3); got["state"] != "edge" || fmt.Sprint(got["edges"]) != "[speed-own]" {
+		t.Fatal(got)
+	}
+	if got := near(100, 1); got["state"] != "node" {
+		t.Fatal(got)
+	}
+	w.ask("POST", "models/m/hit", preview(object{"at": object{"x": 1, "y": 1}, "threshold": 0}), 400, "bad_request")
+
+	if got := list(t, w.get("models/m/links"+ofV86), "links"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	w.refuse("models/m/links", object{"base_version": 2, "kind": "run", "elements": []string{"speed-own"}, "ref": run, "equation": "none"}, 400, "bad_request")
+	w.refuse("models/m/links", object{"base_version": 2, "kind": "hypothesis", "elements": []string{"speed-own"}, "ref": with(run, object{"kind": "hypothesis"})}, 409, "unsupported")
+
+	model := now["ref"].(object)
+	draft := w.send("experiments", object{"id": "x", "model": model, "edges": []string{"speed-own"}, "judgment_rule": object{"text": "先查区分效度与时序", "test": "两因素相关"}, "factors": []object{{"node": "speed", "kind": "manipulated", "levels": []object{{"id": "slow", "operation": "一天后回覆", "element": "speed"}, {"id": "fast", "operation": "立即回覆", "element": "speed"}}}}})
+	w.refuse("experiments", object{"model": with(model, object{"id": "none"})}, 404, "not_found")
+	w.send("experiments/x/sample", object{"base_version": 1, "n": 312, "reason": "按预算"})
+	w.refuse("experiments/x/sample", object{"base_version": 1, "n": 312, "reason": "按预算"}, 409, "stale")
+	w.refuse("experiments/x/sample", object{"base_version": 2, "n": 0, "reason": "按预算"}, 400, "bad_request")
+	w.send("experiments/x/verdict", object{"base_version": 2, "matter": "discriminant", "judgment": "untested", "reason": "还没有检验"})
+	w.refuse("experiments/x/verdict", object{"base_version": 3, "matter": "discriminant", "judgment": "maybe", "reason": "x"}, 400, "bad_request")
+	if got := list(t, w.get("experiments"+ofV86), "experiments")[0].(object); draft["ref"] == nil || got["experiment"].(object)["sample"] == nil {
+		t.Fatal(got)
+	}
+}
+
+func TestForkRoutes(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	nodes := []object{}
+	for _, name := range []string{"x", "warm", "worth", "y"} {
+		nodes = append(nodes, object{"id": name, "construct": w.send("dictionary/constructs", object{"id": name, "name": name})["ref"]})
+	}
+	w.send("models", object{"id": "m", "nodes": []object{nodes[0], nodes[3]}, "edges": []object{{"id": "x-y", "from": "x", "to": "y", "expected": "+"}}})
+	op := object{"kind": "fork_order", "edge": "x-y", "mediators": nodes[1:3], "keep_direct": true}
+	shown := w.ask("POST", "models/m/preview", object{"study": v86, "base_version": 1, "op": op}, 200, "")
+	w.send("models/m/apply", object{"base_version": 1, "op": op, "preview_sha256": shown["preview_sha256"], "reason": "两个中介次序未定"})
+	forks := list(t, w.get("forks"+ofV86), "forks")
+	if len(forks) != 1 || len(list(t, forks[0].(object), "judgments")) != 3 {
+		t.Fatal(forks)
+	}
+	fork := unpack[refs.Object](t, raw(t, forks[0]))
+	content, e := refs.Read[causal.Fork](fork)
+	must(t, e)
+	order := object{"id": fork.Ref.ID, "base_version": 1, "branch": content.Branches[0].ID, "order_basis": "undetermined", "predictions": []string{"先变的是温度"}, "limits": "没有时点", "reason": "没有可查的次序"}
+	w.send("forks", order)
+	w.refuse("forks", order, 409, "stale")
+	w.refuse("forks", with(order, object{"base_version": 2, "order_basis": "p_value"}), 400, "bad_request")
+}
+
+func TestSuggestionRoutes(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	_, passage, _ := w.brought()
+	content := object{"passages": []object{}, "claims": []object{{"text": "助手摘出的主张", "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+		"passages": []object{{"passage": passage, "role": "support"}}, "statistics": []object{}}}}
+	submit := func(request string) string {
+		t.Helper()
+		o, e := w.a.desk.bench.Suggestions.Submit(v86, refs.Assistant("job-1", "main"), suggest.Submission{RequestID: request, Tool: "extract_claims", Kind: "claim", Content: raw(t, content)})
+		must(t, e)
+		return o.Ref.ID
+	}
+	id, other := submit("s-1"), submit("s-2")
+	all := w.get("suggestions" + ofV86)
+	if len(list(t, all, "suggestions")) != 2 || all["board"] == nil {
+		t.Fatal(all)
+	}
+	choice := object{"selection": object{"claims": []int{0}}}
+	shown := w.ask("POST", "suggestions/"+id+"/preview", with(choice, object{"study": v86}), 200, "")
+	w.ask("POST", "suggestions/none/preview", with(choice, object{"study": v86}), 404, "not_found")
+	adopt := with(choice, object{"suggestion_sha256": shown["suggestion"].(object)["sha256"], "preview_sha256": shown["preview_sha256"], "reason": "看过原文"})
+	if no := w.refuse("suggestions/"+id+"/adopt", with(adopt, object{"preview_sha256": strings.Repeat("0", 64)}), 409, "preview_stale"); no["now"] == nil {
+		t.Fatal(no)
+	}
+	if got := w.send("suggestions/"+id+"/adopt", adopt); len(list(t, got, "outputs")) != 1 || len(list(t, got, "decisions")) != 1 {
+		t.Fatal(got)
+	}
+	var sha string
+	for _, x := range list(t, all, "suggestions") {
+		if ref := x.(object)["ref"].(object); ref["id"] == other {
+			sha = ref["sha256"].(string)
+		}
+	}
+	w.send("suggestions/"+other+"/reject", object{"suggestion_sha256": sha, "reason": "与现有主张重复"})
+	w.refuse("suggestions/"+other+"/reject", object{"suggestion_sha256": strings.Repeat("0", 64), "reason": "x"}, 409, "")
+}
+
+// Only the window of the researcher gets anywhere. Another caller, such as an
+// assistant, is stopped before the route is looked up, and nothing changes.
+func TestBenchRoutesNeedTheWindow(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	before := snapshot(t, w.work)
+	for _, x := range slices.Concat(libraryRoutes, modelRoutes) {
+		path := "/v1/" + strings.ReplaceAll(x.path, "*", "a")
+		for _, auth := range []string{"", "Bearer wrong"} {
+			q := httptest.NewRequest(x.method, path, strings.NewReader(`{}`))
+			q.Host = host
+			if auth != "" {
+				q.Header.Set("Authorization", auth)
+			}
+			got := httptest.NewRecorder()
+			w.a.ServeHTTP(got, q)
+			if got.Code != 401 {
+				t.Errorf("%s %s with %q: %d", x.method, path, auth, got.Code)
+			}
+		}
+		// With the token it is there.
+		if got := call(w.a, x.method, path, nil); got.Code == 401 || strings.Contains(got.Body.String(), "internal") {
+			t.Errorf("%s %s: %d %s", x.method, path, got.Code, got.Body.String())
+		}
+	}
+	if !maps.Equal(before, snapshot(t, w.work)) {
+		t.Fatal("a refused request changed the workspace")
+	}
+}
+
+// Every code that a researcher may be shown has words.
+func TestEveryRefusalHasWords(t *testing.T) {
+	code := regexp.MustCompile(`refuse\("([a-z_]+)"|refs\.Refusal\{Reason: "([a-z_]+)"`)
+	for _, dir := range []string{"library", "causal", "suggest", "branch"} {
+		files, e := filepath.Glob("../" + dir + "/*.go")
+		must(t, e)
+		for _, file := range files {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			text, e := os.ReadFile(file)
+			must(t, e)
+			for _, m := range code.FindAllSubmatch(text, -1) {
+				name := string(m[1]) + string(m[2])
+				if reasons[name] == "" && reasons[name+"corrected"] == "" {
+					t.Errorf("%s: %s", file, name)
+				}
+			}
+		}
+	}
+	if text, more := detail(&library.Refused{Reasons: []string{"withheld_text:a:1:2"}}); !strings.Contains(text, "a:1:2") || more["reasons"] == nil {
+		t.Error(text, more)
+	}
+}
