@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -241,72 +242,147 @@ func TestSearchNeedsRecordFields(t *testing.T) {
 	}
 }
 
+// rerun archives the example once more, after a change to its folder.
+func rerun(t *testing.T, runs string, change func(dir string, m *baseline.Manifest)) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "v86")
+	must(t, os.CopyFS(dir, os.DirFS("../../examples/p02-three-maps/v86")))
+	file := filepath.Join(dir, "merge.manifest.json")
+	raw, e := os.ReadFile(file)
+	must(t, e)
+	var m baseline.Manifest
+	must(t, json.Unmarshal(raw, &m))
+	change(dir, &m)
+	saveJSON(t, file, m)
+	line, _, e := baseline.Run(file, runs)
+	must(t, e)
+	return strings.Fields(line)[1]
+}
+
 // What cannot be verified may hold any text, also in a process that never saw it
-// whole. A run of another study does not matter.
+// whole. It only matters to its own study, if it says which one that is.
 func TestSearchNeedsVerifiedRuns(t *testing.T) {
-	runs, id := fixture(t)
+	whole, id := fixture(t)
 	work := t.TempDir()
 	databases(t, work)
 	quote := library.Query{Library: "one", Discipline: "psychology", Query: "自动保存覆盖了草稿，我只好重写"}
 	plain := library.Query{Library: "one", Discipline: "psychology", Query: "reply speed"}
 	other := refs.Study{ID: "other", Synthetic: true}
-	clean := func(study refs.Study, q library.Query) error { return openBench(t, runs, work).clean(study, q) }
-	refused := func(id string, study refs.Study) {
+	copied := func(t *testing.T) string {
+		runs := filepath.Join(t.TempDir(), "runs")
+		must(t, os.CopyFS(runs, os.DirFS(whole)))
+		return runs
+	}
+	// passes says that only text of the records is refused.
+	passes := func(t *testing.T, runs string) {
+		t.Helper()
+		b := openBench(t, runs, work)
+		if e := errors.Join(b.clean(v86, plain), b.clean(other, quote)); e != nil {
+			t.Error(e)
+		}
+		if e := b.clean(v86, quote); !errors.Is(e, egress.ErrRestricted) {
+			t.Error("records of a whole run may leave:", e)
+		}
+	}
+	refused := func(t *testing.T, runs, id string, study refs.Study) {
 		t.Helper()
 		for _, q := range []library.Query{quote, plain} {
-			if e := clean(study, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
-				t.Errorf("%s, %s: %v", id, q.Query, e)
+			e := openBench(t, runs, work).clean(study, q)
+			text, more := detail(e)
+			if code, name := status(e); code != 403 || name != "restricted" || !strings.Contains(text, id) || !reflect.DeepEqual(more["runs"], []string{id}) {
+				t.Errorf("%s: %v, told: %s", q.Query, e, text)
 			}
 		}
 	}
-	has := func(study refs.Study, want bool) {
+	// runsOf says what the starts and the log of shown results take from the runs.
+	runsOf := func(t *testing.T, runs string, study refs.Study, has, older bool) {
 		t.Helper()
-		if got, e := openBench(t, runs, work).hasRuns(study); e != nil || got != want {
+		if got, e := openBench(t, runs, work).hasRuns(study); e != nil || got != has {
 			t.Errorf("%+v has runs: %v %v", study, got, e)
 		}
-	}
-	must(t, clean(v86, plain))
-	if e := clean(v86, quote); !errors.Is(e, egress.ErrRestricted) {
-		t.Fatal(e)
-	}
-
-	// A run that failed after its results still says whose it is.
-	src := filepath.Join(t.TempDir(), "v86")
-	must(t, os.CopyFS(src, os.DirFS("../../examples/p02-three-maps/v86")))
-	manifest := filepath.Join(src, "merge.manifest.json")
-	text, e := os.ReadFile(manifest)
-	must(t, e)
-	var m baseline.Manifest
-	must(t, json.Unmarshal(text, &m))
-	m.Steps = append(m.Steps, baseline.Step{Name: "check", Role: "adapter", Workdir: ".", Pipeline: [][]string{{"/usr/bin/false"}}, Outputs: []string{}, TimeoutSeconds: 5})
-	saveJSON(t, manifest, m)
-	whole := runs
-	runs = filepath.Join(t.TempDir(), "runs")
-	line, code, e := baseline.Run(manifest, runs)
-	must(t, e)
-	if code == 0 {
-		t.Fatal("it did not fail:", line)
-	}
-	failed := strings.Fields(line)[1]
-	if r := lineage.Open(filepath.Join(runs, failed)); r.Eligibility.OK() || r.Declaration == nil {
-		t.Fatalf("%+v", r.Eligibility)
-	}
-	refused(failed, v86)
-	has(v86, true)
-	must(t, clean(other, quote))
-	has(other, false)
-
-	// One without its record may be of any study.
-	for name, spoil := range map[string]func(string) error{"missing": os.Remove, "damaged": func(file string) error { return os.WriteFile(file, []byte("{"), 0600) }} {
-		runs = filepath.Join(t.TempDir(), "runs")
-		must(t, os.CopyFS(runs, os.DirFS(whole)))
-		must(t, spoil(filepath.Join(runs, id, "run.json")))
-		t.Log(name)
-		for _, study := range []refs.Study{v86, other} {
-			refused(id, study)
-			has(study, false)
+		log, _, e := OpenShownLog(runs, t.TempDir()).Events(study)
+		if e != nil || len(log) != 1 || log[0].Older != older {
+			t.Errorf("%+v had runs before: %+v %v", study, log, e)
 		}
 	}
+	passes(t, whole)
+
+	edit := func(dir string, m *baseline.Manifest, change func(string) string) {
+		file := filepath.Join(dir, "merge.lineage.json")
+		raw, e := os.ReadFile(file)
+		must(t, e)
+		text := change(string(raw))
+		if text == string(raw) {
+			t.Fatal("nothing changed")
+		}
+		must(t, os.WriteFile(file, []byte(text), 0600))
+		for i := range m.Files {
+			if m.Files[i].Path == "merge.lineage.json" {
+				m.Files[i].SHA256 = hashed([]byte(text))
+			}
+		}
+	}
+	ends := baseline.Step{Name: "check", Role: "adapter", Workdir: ".", Pipeline: [][]string{{"/usr/bin/false"}}, Outputs: []string{}, TimeoutSeconds: 5}
+	for name, x := range map[string]struct {
+		status string
+		change func(string, *baseline.Manifest)
+	}{
+		"failed before its results": {"failed", func(_ string, m *baseline.Manifest) { m.Steps[0].Pipeline = ends.Pipeline }},
+		"failed after its results":  {"failed", func(_ string, m *baseline.Manifest) { m.Steps = append(m.Steps, ends) }},
+		"refused": {"refused", func(dir string, _ *baseline.Manifest) {
+			must(t, os.WriteFile(filepath.Join(dir, "data/units.csv"), []byte("unit\n"), 0600))
+		}},
+		"declares an output that is missing": {"succeeded", func(dir string, m *baseline.Manifest) {
+			edit(dir, m, func(s string) string {
+				return strings.Replace(s, "outputs/out/membership.csv", "outputs/out/none.csv", 1)
+			})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs := filepath.Join(t.TempDir(), "runs")
+			bad := rerun(t, runs, x.change)
+			if q := lineage.Open(filepath.Join(runs, bad)).Eligibility; q.OK() || q.Run.Status != x.status {
+				t.Fatalf("%+v", q)
+			}
+			refused(t, runs, bad, v86)
+			runsOf(t, runs, v86, true, true)
+			if e := openBench(t, runs, work).clean(other, quote); e != nil {
+				t.Error("a run of another study:", e)
+			}
+			runsOf(t, runs, other, false, false)
+		})
+	}
+
+	// Whose run it is nobody can say, so it matters to every study.
+	for name, spoil := range map[string]func(string) error{"no record": os.Remove, "damaged record": func(file string) error { return os.WriteFile(file, []byte("{"), 0600) },
+		"changed evidence": func(file string) error {
+			return os.WriteFile(filepath.Join(filepath.Dir(file), "evidence/files/data/comments.csv"), nil, 0600)
+		}} {
+		t.Run(name, func(t *testing.T) {
+			runs := copied(t)
+			must(t, spoil(filepath.Join(runs, id, "run.json")))
+			for _, study := range []refs.Study{v86, other} {
+				refused(t, runs, id, study)
+				runsOf(t, runs, study, false, true)
+			}
+		})
+	}
+
+	// What the refusal advises is enough, and nothing less is.
+	t.Run("way out", func(t *testing.T) {
+		runs := filepath.Join(t.TempDir(), "runs")
+		undeclared := rerun(t, runs, func(_ string, m *baseline.Manifest) {
+			m.Files = slices.DeleteFunc(m.Files, func(f baseline.Source) bool { return f.Path == "merge.lineage.json" })
+		})
+		refused(t, runs, undeclared, other)
+		again := rerun(t, runs, func(string, *baseline.Manifest) {})
+		refused(t, runs, undeclared, v86)
+		must(t, os.Rename(filepath.Join(runs, undeclared), filepath.Join(t.TempDir(), undeclared)))
+		passes(t, runs)
+		if !lineage.Open(filepath.Join(runs, again)).Eligibility.OK() {
+			t.Fatal("the other run suffered")
+		}
+	})
 }
 
 // onTheWay is a database that a request reaches only after a while.

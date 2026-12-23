@@ -116,12 +116,12 @@ func (b *Bench) clean(study refs.Study, q library.Query) error {
 		return e
 	}
 	if doubt := slices.Concat(runs.damaged, runs.unknown); len(doubt) > 0 {
-		return fmt.Errorf("%w：运行 %s 无法核验，不能确认检索式里没有它的记录原文", egress.ErrRestricted, strings.Join(doubt, "、"))
+		return &unchecked{doubt, "无法核验，不能确认检索式里没有它的记录原文。请把它的文件夹移出运行目录；要用它的结果，就改正清单或来源声明后重新运行，旧的仍要移出"}
 	}
 	for _, id := range runs.whole {
 		c, e := b.catalog(id)
 		if e != nil {
-			return fmt.Errorf("%w：运行 %s 没有声明完整的记录栏位，无法核对检索式", egress.ErrRestricted, id)
+			return &unchecked{[]string{id}, "没有声明完整的记录栏位，无法核对检索式"}
 		}
 		if c.Log([]byte(text)) == "" {
 			return egress.ErrRestricted

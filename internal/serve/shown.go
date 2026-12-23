@@ -45,18 +45,18 @@ func (c *census) of(study refs.Study) (out counted, e error) {
 		}
 		s, known := c.studies[d.Name()]
 		if !known {
-			r := lineage.Open(c.runs + "/" + d.Name())
-			if r.Declaration != nil {
-				s = refs.Study{ID: r.Declaration.Study.ID, Synthetic: r.Declaration.Synthetic}
-			}
+			dir := c.runs + "/" + d.Name()
+			r := lineage.Open(dir)
 			if !r.Eligibility.OK() {
-				if r.Declaration == nil {
+				id, synthetic, e := lineage.Owner(dir)
+				if e != nil {
 					out.unknown = append(out.unknown, d.Name())
-				} else if s == study {
+				} else if (refs.Study{ID: id, Synthetic: synthetic}) == study {
 					out.damaged = append(out.damaged, d.Name())
 				}
 				continue
 			}
+			s = refs.Study{ID: r.Declaration.Study.ID, Synthetic: r.Declaration.Synthetic}
 			c.studies[d.Name()] = s
 		}
 		if s == study {

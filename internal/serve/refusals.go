@@ -2,9 +2,11 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
@@ -74,6 +76,18 @@ var reasons = map[string]string{
 	"graph":                      "运行的模型图与声明不符",
 }
 
+// unchecked names the runs that keep a query from leaving, because nobody can tell
+// whether it holds text of their records.
+type unchecked struct {
+	runs []string
+	why  string
+}
+
+func (u *unchecked) Error() string {
+	return fmt.Sprintf("%v：运行 %s %s", egress.ErrRestricted, strings.Join(u.runs, "、"), u.why)
+}
+func (u *unchecked) Unwrap() error { return egress.ErrRestricted }
+
 // detail returns what a refusal lets the researcher do next: what is wrong, and
 // what there is now where somebody was faster.
 func detail(e error) (text string, more map[string]any) {
@@ -85,6 +99,7 @@ func detail(e error) (text string, more map[string]any) {
 		changed   *suggest.Changed
 		field     *refs.FieldError
 		uploading *incomplete
+		runs      *unchecked
 	)
 	switch {
 	case errors.As(e, &no):
@@ -105,6 +120,8 @@ func detail(e error) (text string, more map[string]any) {
 		return field.Error(), map[string]any{"fields": field.Fields}
 	case errors.As(e, &uploading):
 		return uploading.Error(), map[string]any{"upload": uploading.State, "missing": uploading.Missing}
+	case errors.As(e, &runs):
+		return runs.Error(), map[string]any{"runs": runs.runs}
 	case errors.Is(e, refs.ErrInvalid):
 		return e.Error(), map[string]any{} // names the field
 	}
