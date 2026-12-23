@@ -3,6 +3,8 @@ package lineage
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
@@ -42,6 +44,24 @@ func OpenData(v *baseline.VerifiedRun) (*DataRun, error) {
 func (d *DataRun) Declaration() *Declaration         { return d.run.Declaration }
 func (d *DataRun) Unit(id string) (*Unit, error)     { return d.run.Unit(id) }
 func (d *DataRun) Record(id string) (*Record, error) { return d.run.Record(id) }
+
+// unitChecks compare the unit table with itself, with the sample and with the sums
+// of its members. The panel can come from another source than the members.
+var unitChecks = []string{"in_sample", "numerator", "denominator", "status", "value"}
+
+// MemberConflicts lists where the members contradict their rule, their records or
+// each other, over all units in order. They do not refuse the run here.
+func (d *DataRun) MemberConflicts() []Conflict {
+	out := []Conflict{}
+	for _, id := range slices.Sorted(maps.Keys(d.run.states)) {
+		for _, c := range d.run.states[id].conflicts {
+			if !slices.Contains(unitChecks, c.Check) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
 
 var ErrNoTable = errors.New("缺少可核对的来源表")
 

@@ -2,6 +2,7 @@ package lineage
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,6 +71,40 @@ func TestEntriesAreComplete(t *testing.T) {
 		check(t, err)
 		if list, err := d.Entries(); err == nil {
 			t.Fatal(name, list)
+		}
+	}
+}
+
+// What is wrong with the members is told apart from a unit table that does not
+// agree with them, which can come from another source.
+func TestMemberConflicts(t *testing.T) {
+	kept := func(e *example) {
+		e.members = strings.Replace(e.members, second, "r2,A,1,kept,保留,1,1,A/g01,r1,text,v1,L\n", 1)
+	}
+	for name, c := range map[string]struct {
+		change func(*example)
+		all    int
+		want   []string
+	}{
+		"right": {func(*example) {}, 0, []string{}},
+		"panel": {func(e *example) { e.units = strings.Replace(e.units, "50,1,2,", "50,2,4,", 1) }, 2, []string{}},
+		"kept":  {kept, 4, []string{"kept", "reason_code"}},
+	} {
+		e := standard()
+		c.change(&e)
+		v, err := baseline.OpenVerified(e.run(t))
+		check(t, err)
+		defer v.Close()
+		d, err := OpenData(v)
+		check(t, err)
+		u, err := d.Unit("A")
+		check(t, err)
+		got := []string{}
+		for _, x := range d.MemberConflicts() {
+			got = append(got, x.Check)
+		}
+		if len(u.Conflicts) != c.all || !slices.Equal(got, c.want) {
+			t.Fatal(name, u.Conflicts, got)
 		}
 	}
 }
