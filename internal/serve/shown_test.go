@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -132,6 +133,107 @@ func TestP10_Q5777_Seen(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
+	// A delivery to an assistant has what it has, whatever its task was based on.
+	estimate := func(w *ruled) figures {
+		c, e := lineage.Open(filepath.Join(w.runs, id)).Coefficient()
+		must(w.T, e)
+		return figures{c.Estimate, c.SE, c.N}
+	}
+	for name, c := range map[string]struct {
+		content func(figures) string
+		want    string
+	}{
+		"a report": {func(f figures) string {
+			return fmt.Sprintf(`["说明",{"coefficient":%s,"n":%d,"se":%s,"units":[]}]`, f.estimate, f.n, f.se)
+		}, "after"},
+		"inside a list": {func(f figures) string {
+			return fmt.Sprintf(`["说明",[{"text":"","result":{"coefficient":%s,"n":%d,"se":%s}}]]`, f.estimate, f.n, f.se)
+		}, "after"},
+		"an answer":        {func(f figures) string { return fmt.Sprintf(`["说明",{"text":"系数约为 %s。"}]`, rounded(f)) }, "after"},
+		"no estimate":      {func(figures) string { return `["只有说明",{"units":["01"],"n":34}]` }, "before"},
+		"another estimate": {func(figures) string { return `["说明",{"text":"系数约为 0.7771。"}]` }, "before"},
+	} {
+		t.Run("delivery with "+name, func(t *testing.T) {
+			w := open(t)
+			w.send("starts", begin)
+			w.put(made)
+			delivered(t, w.work, "e-1", ofP10.ID, c.content(estimate(w)))
+			got := w.get("egress/e-1")
+			if got["content"] != c.content(estimate(w)) {
+				t.Fatal(got)
+			}
+			w.get("egress/e-1")
+			if got := w.rule(); got != c.want {
+				t.Fatal(got)
+			}
+		})
+	}
+	t.Run("delivery that is not shown", func(t *testing.T) {
+		w := open(t)
+		w.send("starts", begin)
+		w.put(made)
+		delivered(t, w.work, "e-1", ofP10.ID, `[{"coefficient":0.5,"n":9,"se":0.1}]`)
+		if got := w.ask("GET", "egress/e-1", nil, 503, "unrecorded"); strings.Contains(string(raw(t, got)), "coefficient") {
+			t.Fatal(got)
+		}
+		if got := w.rule(); got != "before" {
+			t.Fatal(got)
+		}
+	})
+
+	// A line is missing. What is left cannot show that a rule came first, but it can
+	// show that it did not.
+	for name, c := range map[string]struct{ kind, want string }{"nothing seen": {"gap", "unknown"}, "seen": {"shown", "after"}} {
+		t.Run("missing line, "+name, func(t *testing.T) {
+			w := open(t)
+			w.send("starts", begin)
+			w.put(made)
+			w.get("tree")
+			file := filepath.Join(w.work, "sessions", ofP10.ID, "activity.jsonl")
+			whole, e := os.ReadFile(file)
+			must(t, e)
+			lines := strings.SplitAfter(string(whole), "\n")
+			if len(lines) != 3 {
+				t.Fatal(lines)
+			}
+			third := strings.Replace(lines[1], `"seq":2`, `"seq":3`, 1)
+			if c.kind == "gap" {
+				third = strings.Replace(lines[0], `"seq":1`, `"seq":3`, 1)
+				third = strings.Replace(third, `"request_id":"`, `"request_id":"x`, 1)
+			}
+			must(t, os.WriteFile(file, []byte(lines[0]+third), 0600))
+			w.a.desk.bench.Shown = OpenShownLog(w.runs, w.work)
+			w.a.desk.bench.Models.Activity = w.a.desk.bench.Shown
+			if got := w.rule(); got != c.want {
+				t.Error(got)
+			}
+			seen := list(t, w.get("experiments?study=p10-literature&synthetic=true"), "experiments")[0].(object)["experiment"].(object)["judgment_rule"].(object)["seen"].(object)
+			if seen["state"] != "gap" || seen["to_seq"] != 3.0 || (len(list(t, seen, "runs")) == 1) != (c.kind == "shown") {
+				t.Error(seen)
+			}
+			// The log itself is no less strict: no estimate is shown that it cannot take.
+			w.ask("GET", "tree", nil, 503, "unrecorded")
+			if _, e := (&session.Store{Workspace: w.work, Study: ofP10.ID}).Events(); !errors.Is(e, session.ErrDamaged) {
+				t.Error(e)
+			}
+			if after, e := os.ReadFile(file); e != nil || string(after) != lines[0]+third {
+				t.Error("somebody wrote to a damaged log", e)
+			}
+		})
+	}
+}
+
+// rounded is how anybody would write an estimate in a sentence.
+func rounded(f figures) string {
+	x, _ := strconv.ParseFloat(f.estimate, 64)
+	return strconv.FormatFloat(x, 'f', 4, 64)
+}
+
+func delivered(t *testing.T, work, id, study, content string) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Join(work, "egress", id), 0700))
+	saveJSON(t, filepath.Join(work, "egress", id+".json"), object{"id": id, "study": study})
+	must(t, os.WriteFile(filepath.Join(work, "egress", id, "content.json"), []byte(content), 0600))
 }
 
 // If nobody can write down that an estimate was shown, it is not shown.
@@ -158,7 +260,15 @@ func TestNothingShownUnrecorded(t *testing.T) {
 					t.Errorf("%s: %d %.300s", x[1], got.Code, got.Body.String())
 				}
 			}
+			c, e := lineage.Open(filepath.Join(runs, id)).Coefficient()
+			must(t, e)
+			delivered(t, w.work, "e-1", "v86", fmt.Sprintf(`[{"coefficient":%s,"n":%d,"se":%s}]`, c.Estimate, c.N, c.SE))
+			delivered(t, w.work, "e-2", "v86", `["说明"]`)
+			if got := w.ask("GET", "egress/e-1", nil, 503, "unrecorded"); strings.Contains(string(raw(t, got)), c.Estimate) {
+				t.Error(got)
+			}
 			// What has no estimate is still there.
+			w.get("egress/e-2")
 			w.get("runs/" + id + "/maps")
 			w.get("starts")
 		})

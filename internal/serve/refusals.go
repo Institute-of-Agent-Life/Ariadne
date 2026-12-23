@@ -7,6 +7,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
@@ -100,6 +101,7 @@ func detail(e error) (text string, more map[string]any) {
 		field     *refs.FieldError
 		uploading *incomplete
 		runs      *unchecked
+		open      *jobs.OpenSearch
 	)
 	switch {
 	case errors.As(e, &no):
@@ -122,6 +124,10 @@ func detail(e error) (text string, more map[string]any) {
 		return uploading.Error(), map[string]any{"upload": uploading.State, "missing": uploading.Missing}
 	case errors.As(e, &runs):
 		return runs.Error(), map[string]any{"runs": runs.runs}
+	case errors.As(e, &open):
+		return open.Error(), map[string]any{"open_job": open.Job}
+	case errors.Is(e, errWhoseStudy):
+		return "请写明研究的编号，以及它是不是合成研究", map[string]any{}
 	case errors.Is(e, refs.ErrInvalid):
 		return e.Error(), map[string]any{} // names the field
 	}

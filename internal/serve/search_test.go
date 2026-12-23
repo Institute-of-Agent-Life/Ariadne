@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -233,13 +234,187 @@ func TestSearchNeedsRecordFields(t *testing.T) {
 	b := openBench(t, runs, work)
 	q := library.Query{Library: "one", Discipline: "psychology", Query: "reply speed"}
 	must(t, b.clean(v86, q))
-	b = openBench(t, runs, work)
-	_, e := b.Shown.of(v86)
-	must(t, e)
-	must(t, os.Remove(filepath.Join(runs, id, "run.json")))
-	if e := b.clean(v86, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
-		t.Fatal(e)
+	// The same process has read the run by now, and looks again.
+	for name, spoil := range map[string]func(string) error{"run.json": os.Remove, "../RECEIPTS.jsonl": func(file string) error { return os.WriteFile(file, nil, 0600) },
+		"evidence/files/data/comments.csv": func(file string) error {
+			raw, e := os.ReadFile(file)
+			at, bad := os.Stat(file)
+			if e = errors.Join(e, bad); e != nil {
+				return e
+			}
+			raw[len(raw)/2]++ // as long as before, and as old
+			return errors.Join(os.WriteFile(file, raw, 0600), os.Chtimes(file, at.ModTime(), at.ModTime()))
+		}} {
+		file := filepath.Join(runs, id, name)
+		whole, e := os.ReadFile(file)
+		must(t, e)
+		must(t, os.Chmod(file, 0600))
+		must(t, spoil(file))
+		if e := b.clean(v86, q); !errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), id) {
+			t.Error(name, e)
+		}
+		if _, e := b.catalog(id); e == nil {
+			t.Error(name, "the records are still read from memory")
+		}
+		must(t, os.WriteFile(file, whole, 0600))
+		must(t, b.clean(v86, q))
 	}
+}
+
+// A study without runs has no records to protect, and still tells no secrets.
+func TestSearchWithoutRuns(t *testing.T) {
+	x := newSearching(t)
+	for i, words := range []string{"api_key=x", "Bearer abc"} {
+		if _, e := x.ask(fmt.Sprint("words-", i), "one", words); !errors.Is(e, egress.ErrRestricted) {
+			t.Error(words, e)
+		}
+		q := asking(fmt.Sprint("filter-", i), "one", "reply speed")
+		q.Filters = map[string]string{"note": words}
+		if _, e := x.Ask(t.Context(), v86, q); !errors.Is(e, egress.ErrRestricted) {
+			t.Error("in a filter:", words, e)
+		}
+	}
+	left, e := entriesOf(x.root, "search-egress")
+	must(t, e)
+	if x.requests("one") != 0 || len(left) != 0 {
+		t.Fatal(x.requests("one"), left)
+	}
+	if out, e := x.ask("plain", "one", "reply speed"); e != nil || out.State != library.Finished {
+		t.Fatal(out, e)
+	}
+}
+
+// What a search went by when it was registered may not hold when it leaves.
+func TestSearchIsCheckedAsItLeaves(t *testing.T) {
+	words := "原文不能随检索式离开这台电脑"
+	add := func(x searching, text string) {
+		sha, e := x.Library.AddFile(v86, refs.Researcher(), []byte(text))
+		must(x.T, e)
+		_, e = x.Library.AddSource(v86, refs.Researcher(), library.SourceRequest{Head: library.Head{RequestID: "source-a", ID: "a"},
+			Article: library.Article{Title: "合成标题", Edition: "published", File: library.File{SHA256: sha, Kind: "text"}}})
+		must(x.T, e)
+	}
+	record := func(x searching) string {
+		return filepath.Join(x.work, outgoingFile(x.task("first", "one", words).Egress))
+	}
+	for name, c := range map[string]struct {
+		between func(searching)
+		want    error // nil if it may leave
+	}{
+		"nothing new":      {func(searching) {}, nil},
+		"other literature": {func(x searching) { add(x, "这是另一篇完全无关的合成文章，谈的是别的事情。") }, nil},
+		"its text is ours": {func(x searching) {
+			add(x, "只有这一句原文不能随检索式离开这台电脑，标题可以。")
+		}, new(library.Refused)},
+		"a doubtful run":   {func(x searching) { must(x.T, os.Mkdir(filepath.Join(x.runs, "broken"), 0700)) }, egress.ErrRestricted},
+		"no such database": {func(x searching) { delete(x.adapters, "one") }, new(library.Refused)},
+		"no record":        {func(x searching) { must(x.T, os.Remove(record(x))) }, jobs.ErrUnverified},
+		"grant withdrawn":  {func(x searching) { must(x.T, policy.Publish(x.s, policy.Policy{Study: v86.ID}, true, 1)) }, jobs.ErrStopped},
+		"record of another": {func(x searching) {
+			o, e := ledger{x.Bench, x.s}.outgoing(x.task("first", "one", words).Egress)
+			must(x.T, e)
+			o.Query.Query = "reply speed"
+			saveJSON(x.T, record(x), o)
+		}, jobs.ErrUnverified},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			scripted := x.adapters["one"].(*library.Scripted)
+			l := ledger{x.Bench, x.s}
+			job, state, e := l.Register(t.Context(), x.task("first", "one", words))
+			if e != nil || state != library.Prepared {
+				t.Fatal(state, e)
+			}
+			c.between(x)
+			release, e := l.Send(t.Context(), job)
+			j := x.job("first")
+			if c.want == nil {
+				if e != nil || release == nil || j.Exec != "started" {
+					t.Fatalf("%v %+v", e, j)
+				}
+				release()
+				return
+			}
+			refused := errors.Is(e, c.want)
+			if no := (*library.Refused)(nil); errors.As(c.want, &no) {
+				refused = errors.As(e, &no)
+			}
+			if release != nil || !refused || !j.NeverRan() || j.Cause == nil || scripted.Requests() != 0 {
+				t.Fatalf("%v %+v", e, j)
+			}
+			if used, held := x.spent(); used != 0 || held != 0 {
+				t.Fatal(used, held)
+			}
+		})
+	}
+}
+
+// Two studies have an open search, and the record of what left for one is
+// damaged. The other goes on.
+func TestOneDamagedRecord(t *testing.T) {
+	other := refs.Study{ID: "other", Synthetic: true}
+	for name, spoil := range map[string]func(t *testing.T, file string){
+		"missing": func(t *testing.T, file string) { must(t, os.Remove(file)) },
+		"cut off": func(t *testing.T, file string) { must(t, os.WriteFile(file, []byte(`{"schema"`), 0600)) },
+		"another query": func(t *testing.T, file string) {
+			tamper(t, file, func(o *outgoing) { o.Query.Query = "reply speed" })
+		},
+		"another filter": func(t *testing.T, file string) {
+			tamper(t, file, func(o *outgoing) { o.Query.Filters = map[string]string{"year": "2026"} })
+		},
+		"the other study": func(t *testing.T, file string) { tamper(t, file, func(o *outgoing) { o.Study = other }) },
+		"the real study":  func(t *testing.T, file string) { tamper(t, file, func(o *outgoing) { o.Study.Synthetic = false }) },
+		"another request": func(t *testing.T, file string) { tamper(t, file, func(o *outgoing) { o.RequestID = "x" }) },
+		"an assistant":    func(t *testing.T, file string) { tamper(t, file, func(o *outgoing) { o.Job = "job-x" }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			raw, e := json.Marshal(map[string]any{"study": other, "run": nil, "libraries": []any{map[string]any{"id": "one", "disciplines": []string{"psychology"}}}})
+			must(t, e)
+			must(t, policy.Publish(x.s, policy.Policy{Study: other.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+				Object: policy.Object{Study: other.ID, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+			for _, study := range []refs.Study{v86, other} {
+				if out, e := x.Ask(t.Context(), study, asking("lost-"+study.ID, "one", "lost")); e != nil || out.State != library.Unverified {
+					t.Fatal(out, e)
+				}
+			}
+			j := x.job("lost-v86")
+			bound, e := j.Search()
+			must(t, e)
+			spoil(t, filepath.Join(x.work, outgoingFile(bound.Egress)))
+			if list, e := x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Unverified || list[0].Problem == "" || list[0].Query.Query != "" {
+				t.Errorf("%+v %v", list, e)
+			}
+			if list, e := x.Searches(other); e != nil || len(list) != 1 || list[0].Problem != "" || list[0].Query.Query != "lost" {
+				t.Errorf("%+v %v", list, e)
+			}
+			if e := x.Reconcile(t.Context()); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), j.ID) {
+				t.Error("nobody hears of it:", e)
+			}
+			if j := x.job("lost-other"); j.Cost != 3 || j.CostState != "settled" {
+				t.Errorf("%+v", j)
+			}
+			if list, e := x.Searches(other); e != nil || len(list) != 1 || list[0].State != library.Finished {
+				t.Errorf("%+v %v", list, e)
+			}
+			list, e := x.Searches(v86)
+			if j := x.job("lost-v86"); e != nil || len(list) != 1 || list[0].Record != nil || j.Exec != "unverified" {
+				t.Errorf("it has a result now: %+v %+v %v", list, j, e)
+			}
+			// The researcher can still settle it.
+			must(t, x.s.Resolve(j.ID, paid("p-1", 3)))
+		})
+	}
+}
+
+func tamper(t *testing.T, file string, f func(*outgoing)) {
+	t.Helper()
+	raw, e := os.ReadFile(file)
+	must(t, e)
+	var o outgoing
+	must(t, json.Unmarshal(raw, &o))
+	f(&o)
+	saveJSON(t, file, o)
 }
 
 // rerun archives the example once more, after a change to its folder.

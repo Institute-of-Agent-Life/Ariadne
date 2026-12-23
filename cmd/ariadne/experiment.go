@@ -11,7 +11,8 @@ var experimentActions = map[string]action{
 
 func experimentShow(flags *flag.FlagSet) func(study) (any, error) {
 	id := flags.String("id", "", "草案编号")
-	return func(s study) (any, error) { return s.get("experiments", "id", *id) }
+	version := flags.String("version", "", "草案版本，默认最新")
+	return func(s study) (any, error) { return s.get("experiments", "id", *id, "version", *version) }
 }
 
 // experimentSample records how many people the researcher will recruit. Nothing

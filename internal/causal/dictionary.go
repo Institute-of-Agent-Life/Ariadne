@@ -416,25 +416,66 @@ func (s *Store) Dictionary(study refs.Study) (out []Entry, err error) {
 			if err != nil {
 				return err
 			}
-			c, err := refs.Read[Construct](o)
+			e, err := described(o, measures[id])
 			if err != nil {
 				return err
-			}
-			e := Entry{o.Ref, c, list(measures[id]), []string{}}
-			if c.Definition == nil {
-				e.Gaps = append(e.Gaps, "no_definition")
-			}
-			if len(c.Theories) == 0 {
-				e.Gaps = append(e.Gaps, "no_theory")
-			}
-			if len(e.Measures) == 0 {
-				e.Gaps = append(e.Gaps, "no_measure")
 			}
 			out = append(out, e)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// Entry reads one version of a construct, with the last version of each measure
+// that was made for just that one.
+func (s *Store) Entry(ref refs.Ref) (e Entry, err error) {
+	err = s.read(ref.Study, func(r *reader) error {
+		o, err := r.Resolve(ref)
+		if err != nil {
+			return err
+		}
+		ids, err := r.IDs("measure")
+		if err != nil {
+			return err
+		}
+		measures := []refs.Object{}
+		for _, id := range ids {
+			m, err := r.Latest("measure", id)
+			if err != nil {
+				return err
+			}
+			for n := m.Ref.Version; n > 0; n-- {
+				if m, err = r.Version("measure", id, n); err != nil {
+					return err
+				}
+				if x, err := refs.Read[Measure](m); err != nil {
+					return err
+				} else if x.Construct == ref {
+					measures = append(measures, m)
+					break
+				}
+			}
+		}
+		e, err = described(o, measures)
+		return err
+	})
+	return e, err
+}
+
+func described(o refs.Object, measures []refs.Object) (Entry, error) {
+	c, err := refs.Read[Construct](o)
+	e := Entry{o.Ref, c, list(measures), []string{}}
+	if c.Definition == nil {
+		e.Gaps = append(e.Gaps, "no_definition")
+	}
+	if len(c.Theories) == 0 {
+		e.Gaps = append(e.Gaps, "no_theory")
+	}
+	if len(e.Measures) == 0 {
+		e.Gaps = append(e.Gaps, "no_measure")
+	}
+	return e, err
 }
 
 // aliases maps every name of the latest constructs to their ids.

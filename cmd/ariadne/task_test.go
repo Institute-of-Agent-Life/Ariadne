@@ -140,8 +140,8 @@ func (f *taskFixture) create(t *testing.T, x taskInput) string {
 	}
 	t.Logf("visible copy %s", encodeTest(shown))
 	log, e := os.ReadFile(filepath.Join(f.work, "sessions", "t01", "activity.jsonl"))
-	if e != nil || !bytes.Contains(log, []byte(`"surface":"command"`)) {
-		t.Fatal("the results in the copy were shown and not written down", e)
+	if bytes.Contains(log, []byte("result_shown")) || e != nil && !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("only the digest of the copy was shown, and a result was written down", e)
 	}
 	// Two processes send the same request.
 	outs := f.both(t, "create", "-channel", f.channel, "-in", in, "-copy", shown.Copy.SHA256)

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,7 +72,7 @@ func studyCommand(args []string, out, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	value, e := onBench(*runs, *workspace, func(b *serve.Bench) (any, error) {
+	value, e := onBench(*runs, *workspace, stderr, func(b *serve.Bench) (any, error) {
 		return run(study{ctx, b, refs.Study{ID: *id, Synthetic: *synthetic}})
 	})
 	if e == nil {
@@ -84,8 +85,10 @@ func studyCommand(args []string, out, stderr io.Writer) int {
 	return 0
 }
 
-// onBench opens the stores and first finishes what was interrupted.
-func onBench(runs, workspace string, f func(*serve.Bench) (any, error)) (any, error) {
+// onBench opens the stores and first finishes what was interrupted. What cannot be
+// finished is told, as the core does when it starts. It only keeps its own study
+// from being used.
+func onBench(runs, workspace string, stderr io.Writer, f func(*serve.Bench) (any, error)) (any, error) {
 	d, e := branch.Open(runs, workspace)
 	if e != nil {
 		return nil, e
@@ -97,7 +100,7 @@ func onBench(runs, workspace string, f func(*serve.Bench) (any, error)) (any, er
 	}
 	defer b.Close()
 	if e = b.Recover(); e != nil {
-		return nil, e
+		fmt.Fprintln(stderr, "未能补完全部中断的写入：", serve.Explain(e))
 	}
 	return f(b)
 }
@@ -137,8 +140,9 @@ func (s study) ask(path string, body map[string]any) (any, error) {
 	return s.Do(s.Context, http.MethodPost, path, nil, raw)
 }
 
-// body reads the JSON object of a request from a file.
-func body(file string) (map[string]any, error) {
+// body reads the JSON object of a request from a file. If it names a study, that
+// has to be the one of the command.
+func (s study) body(file string) (map[string]any, error) {
 	raw, e := os.ReadFile(file)
 	if e != nil {
 		return nil, e
@@ -149,10 +153,15 @@ func body(file string) (map[string]any, error) {
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.UseNumber()
 	var out map[string]any
-	if e = d.Decode(&out); e == nil && out == nil {
-		e = errors.New("输入文件必须是一个 JSON 对象")
+	if e = d.Decode(&out); e != nil || out == nil {
+		return nil, errors.Join(errors.New("输入文件必须是一个 JSON 对象"), e)
 	}
-	return out, e
+	if named, there := out["study"]; there {
+		if !reflect.DeepEqual(named, map[string]any{"id": s.ID, "synthetic": s.Synthetic}) {
+			return nil, errors.New("输入文件写明的研究与 -study、-synthetic 不同，或没有写明是否合成研究")
+		}
+	}
+	return out, nil
 }
 
 // listOr lists a kind of object, or writes one when there is an input file.
@@ -165,7 +174,7 @@ func listOr(path string) action {
 			if *in == "" {
 				return s.get(path, "id", *id, "version", *version)
 			}
-			q, e := body(*in)
+			q, e := s.body(*in)
 			if e != nil {
 				return nil, e
 			}
@@ -180,7 +189,7 @@ func onOne(before, after string, send func(study, string, map[string]any) (any, 
 		id := flags.String("id", "", "对象编号")
 		in := flags.String("in", "", "请求的 JSON 文件")
 		return func(s study) (any, error) {
-			q, e := body(*in)
+			q, e := s.body(*in)
 			if e != nil {
 				return nil, e
 			}
@@ -207,7 +216,7 @@ func startAction(flags *flag.FlagSet) func(study) (any, error) {
 func startFiles(flags *flag.FlagSet) func(study) (any, error) {
 	in := flags.String("in", "", "文件清单的 JSON 文件")
 	return func(s study) (any, error) {
-		q, e := body(*in)
+		q, e := s.body(*in)
 		if e != nil {
 			return nil, e
 		}
@@ -223,7 +232,7 @@ func ideaAction(flags *flag.FlagSet) func(study) (any, error) {
 		if *text == "" {
 			return rest(s)
 		}
-		start, e := s.latest("start", refs.Sole)
+		start, e := s.object("start", refs.Sole, "")
 		if e != nil {
 			return nil, e
 		}
@@ -231,10 +240,44 @@ func ideaAction(flags *flag.FlagSet) func(study) (any, error) {
 	}
 }
 
-func (s study) latest(kind, id string) (o refs.Object, e error) {
-	e = s.Journal.Read(s.Study, []refs.Lock{refs.Library, refs.Models}, func(v *refs.View) error {
-		o, e = v.Latest(kind, id)
+// object reads a version of something, or the latest one.
+func (s study) object(kind, id, version string) (o refs.Object, e error) {
+	n, e := s.number(version)
+	if e != nil {
+		return o, e
+	}
+	e = s.Journal.Read(s.Study, []refs.Lock{refs.Library, refs.Models}, func(v *refs.View) (e error) {
+		if n > 0 {
+			o, e = v.Version(kind, id, n)
+		} else {
+			o, e = v.Latest(kind, id)
+		}
 		return e
 	})
 	return o, e
+}
+
+func (study) number(version string) (int, error) {
+	if version == "" {
+		return 0, nil
+	}
+	n, e := strconv.Atoi(version)
+	if e != nil || n < 1 {
+		return 0, refs.ErrInvalid
+	}
+	return n, nil
+}
+
+// reads takes a request apart as its route does.
+func (s study) reads(q map[string]any, out any) error {
+	q = maps.Clone(q)
+	delete(q, "study")
+	raw, e := json.Marshal(q)
+	if e == nil {
+		e = serve.Named(raw)
+	}
+	if e != nil {
+		return e
+	}
+	return refs.Parse(raw, out)
 }

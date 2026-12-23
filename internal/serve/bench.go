@@ -28,7 +28,12 @@ type Bench struct {
 	taken    []*os.Root // where the scripted databases remember their requests
 
 	mu       sync.Mutex
-	catalogs map[string]*egress.Catalog
+	catalogs map[string]catalog
+}
+
+type catalog struct {
+	records *egress.Catalog
+	print   string // of the archive that they are from
 }
 
 // OpenBench does not take over the dispatcher, which has to stay open as long.
@@ -43,7 +48,7 @@ func OpenBench(d *branch.Dispatcher, runs, workspace string) (*Bench, error) {
 		return nil, err
 	}
 	archive.Close()
-	b := &Bench{d: d, root: work, runs: archive.Name(), Shown: OpenShownLog(archive.Name(), work.Name()), catalogs: map[string]*egress.Catalog{}}
+	b := &Bench{d: d, root: work, runs: archive.Name(), Shown: OpenShownLog(archive.Name(), work.Name()), catalogs: map[string]catalog{}}
 	if b.adapters, b.taken, err = scripted(work); err != nil {
 		b.Close()
 		return nil, err

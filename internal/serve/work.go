@@ -102,7 +102,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errUnrecorded, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
+	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -426,7 +426,11 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		v, e := x.run(&visit{d, r, strings.Join(path, "/"), id, body})
+		var v any
+		e := Named(body)
+		if e == nil {
+			v, e = x.run(&visit{d, r, strings.Join(path, "/"), id, body})
+		}
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):
@@ -489,9 +493,6 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 		id, e = c.Continue(in.From, q)
 	case in.Copy == "":
 		shown, e := c.Preview(q)
-		if e == nil {
-			e = c.seen(in.Base)
-		}
 		if e != nil {
 			return nil, e
 		}
@@ -1331,7 +1332,19 @@ func (c *visit) sent() (any, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return map[string]any{"record": record, "content": nil}, nil
 	}
-	return map[string]any{"record": record, "content": string(content)}, e
+	if e != nil {
+		return nil, e
+	}
+	var of struct {
+		Study string `json:"study"`
+	}
+	if e = json.Unmarshal(record, &of); e == nil {
+		e = c.bench.Shown.noteDelivery(of.Study, content)
+	}
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"record": record, "content": string(content)}, nil
 }
 
 type draftView struct {

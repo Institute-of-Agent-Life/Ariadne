@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -202,7 +203,23 @@ func TestStudyCommands(t *testing.T) {
 	if got := first(x, x.do("experiment show", "-id", "x"), "experiments")["experiment"].(object)["sample"].(object); got["n"] != 312.0 {
 		t.Fatal(got)
 	}
+	for version, n := range map[string]any{"1": nil, "2": 312.0} {
+		got := first(x, x.do("experiment show", "-id", "x", "-version", version), "experiments")
+		if got["ref"].(object)["version"] != map[string]any{"1": 1.0, "2": 2.0}[version] || got["experiment"].(object)["sample"].(object)["n"] != n {
+			t.Fatal(version, got)
+		}
+	}
+	x.refuse("", "experiment show", "-id", "x", "-version", "3")
 	x.refuse("", "experiment show", "-id", "none")
+	if got := x.do("library impact", "-kind", "claim", "-id", "c", "-version", "1"); got["ref"].(object)["version"] != 1.0 {
+		t.Fatal(got)
+	}
+	x.refuse("", "library impact", "-kind", "claim", "-id", "c", "-version", "9")
+	if got := first(x, x.do("library status", "-id", "a", "-version", "1"), "sources"); got["ref"].(object)["version"] != 1.0 {
+		t.Fatal(got)
+	}
+	x.refuse("", "library status", "-id", "a", "-version", "2")
+	x.refuse("", "library reviews", "-id", "x")
 
 	if got := x.do("library impact", "-id", "p"); got["ref"] == nil || got["uses"] == nil {
 		t.Fatal(got)
@@ -213,6 +230,71 @@ func TestStudyCommands(t *testing.T) {
 	if got := first(x, x.do("library status"), "sources"); len(got["status"].([]any)) != 1 {
 		t.Fatal(got)
 	}
+}
+
+// A study whose write was cut off and cannot be read keeps no other study from
+// being used. It is told, and its own commands fail.
+func TestCommandsBesideADamagedStudy(t *testing.T) {
+	x := newTerminal(t)
+	x.do("start", "-question", "回覆会影响录用吗？")
+	other := filepath.Join(x.work, "intents", refs.Study{ID: "other", Synthetic: true}.Dir())
+	name := "i-" + strings.Repeat("0", 40) + ".json"
+	x.check(os.MkdirAll(filepath.Join(other, "open"), 0700))
+	x.check(os.WriteFile(filepath.Join(other, "open", name), nil, 0600))
+	x.check(os.WriteFile(filepath.Join(other, name), []byte("{"), 0600))
+
+	for _, words := range []string{"start", "idea -text 想到的一句", "library search", "experiment draft"} {
+		if code, out, log := x.run(words); code != 0 || out == "" || !strings.Contains(log, "未能补完") {
+			t.Errorf("%s: exit %d, out %s, log %s", words, code, out, log)
+		}
+	}
+	for _, words := range []string{"start -question 问题", "idea", "library search"} {
+		var out, log bytes.Buffer
+		if code := run(append(strings.Fields(words), "-runs", x.runs, "-workspace", x.work, "-study", "other", "-synthetic"), &out, &log); code == 0 || out.Len() > 0 {
+			t.Errorf("%s: exit %d, out %s", words, code, out.String())
+		}
+	}
+}
+
+// A file that names another study than the command is not about this one, and
+// nothing is kept of a request that is refused.
+func TestCommandNamesAnotherStudy(t *testing.T) {
+	x := newTerminal(t)
+	x.do("start", "-question", "合成问题")
+	article := filepath.Join(t.TempDir(), "a.txt")
+	x.check(os.WriteFile(article, []byte("合成原文。"), 0600))
+	about := object{"id": "a", "title": "合成文章", "edition": "published"}
+	files := func() string {
+		all := []string{}
+		x.check(filepath.WalkDir(x.work, func(file string, d os.DirEntry, e error) error {
+			if e == nil && !d.IsDir() {
+				all = append(all, file)
+			}
+			return e
+		}))
+		return strings.Join(all, "\n")
+	}
+	before := files()
+	real := object{"id": synthetic.ID, "synthetic": false}
+	for _, study := range []any{real, object{"id": "other", "synthetic": true}, object{"id": synthetic.ID}, object{"id": synthetic.ID, "synthetic": nil}, nil, synthetic.ID} {
+		in := x.file(with(about, object{"study": study}))
+		for _, words := range []string{"library import -file " + article, "library passages", "library claims", "library search", "library status -id a", "library adopt -id a", "start", "start files", "idea", "model create", "model construct", "model apply -id m", "model preview -id m", "model links -id m", "experiment draft", "suggestion adopt -id s", "suggestion preview -id s"} {
+			x.refuse("研究", words, "-in", in)
+		}
+	}
+	// The same words with the flags of the real study.
+	var out, log bytes.Buffer
+	if code := run([]string{"library", "import", "-file", article, "-in", x.file(with(about, object{"study": synthetic})), "-runs", x.runs, "-workspace", x.work, "-study", synthetic.ID}, &out, &log); code == 0 {
+		t.Error("written to the real study", out.String())
+	}
+	for _, bad := range []object{with(about, object{"title": " "}), with(about, object{"edition": "none"}), with(about, object{"by": "x"}), with(about, object{"extra": 1}),
+		with(about, object{"relations": []object{{"kind": "corrects", "source": object{"study": synthetic, "kind": "source", "id": "none", "version": 1, "sha256": strings.Repeat("0", 64)}}}})} {
+		x.refuse("", "library import", "-file", article, "-in", x.file(bad))
+	}
+	if after := files(); after != before {
+		t.Fatalf("something was written:\n%s\n%s", before, after)
+	}
+	x.do("library import", "-file", article, "-in", x.file(with(about, object{"study": synthetic})))
 }
 
 // What an assistant suggests is decided on by the researcher.
@@ -226,7 +308,7 @@ func TestSuggestionCommands(t *testing.T) {
 		"passages": []object{{"passage": passage, "role": "support"}}, "statistics": []object{}}}})
 	x.check(e)
 	ids := []string{}
-	_, e = onBench(x.runs, x.work, func(b *serve.Bench) (any, error) {
+	_, e = onBench(x.runs, x.work, io.Discard, func(b *serve.Bench) (any, error) {
 		for _, request := range []string{"s-1", "s-2"} {
 			o, e := b.Suggestions.Submit(synthetic, refs.Assistant("job-1", "main"), suggest.Submission{RequestID: request, Tool: "extract_claims", Kind: "claim", Content: content})
 			if e != nil {

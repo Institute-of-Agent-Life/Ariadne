@@ -390,6 +390,9 @@ func (c *Catalog) standing(s *jobs.Store, id, sha string) (r Record, sel selecti
 // Base is the digest of the archived run that every delivery is made from.
 func (c *Catalog) Base() string { return c.base }
 
+// Plain makes the checks that need no records, for text that has no run.
+func Plain(text string) error { return (&Catalog{}).inspect(selection{}, text, false) }
+
 // Log returns text that may be written to a log, or nothing.
 func (c *Catalog) Log(data []byte) string {
 	if c.inspect(selection{}, string(data), false) != nil {

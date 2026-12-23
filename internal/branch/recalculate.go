@@ -13,7 +13,8 @@ import (
 )
 
 // ProposeIf makes the proposal of a published change of a model. A request that
-// was answered gets the same receipt again, whatever cond would say now.
+// was answered gets the same receipt again, whatever cond would say now. Under
+// the same id, another input is a conflict.
 func (d *Dispatcher) ProposeIf(input json.RawMessage, requestID string, cond func() error) (refs.Receipt, error) {
 	var in Input
 	if json.Unmarshal(input, &in) != nil || in.RequestID != "" {
@@ -21,8 +22,13 @@ func (d *Dispatcher) ProposeIf(input json.RawMessage, requestID string, cond fun
 	}
 	in.RequestID = requestID
 	p, e := locked(d, func() (*Proposal, error) {
-		if p, e := d.Proposal(proposalID(in.Base.Run, requestID)); !errors.Is(e, os.ErrNotExist) {
-			return p, e
+		if p, e := d.Proposal(proposalID(in.Base.Run, requestID)); e == nil {
+			if !p.asked(in) {
+				return nil, ErrConflict
+			}
+			return p, nil
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return nil, e
 		}
 		if e := cond(); e != nil {
 			return nil, e

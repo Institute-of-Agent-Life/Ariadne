@@ -228,6 +228,26 @@ func TestDesk(t *testing.T) {
 	if v = f.settled(t, id); v.State.State != "completed" || len(v.Agent.Turns) != 8 || v.Agent.Usage.Settled != 1032 {
 		t.Fatal(string(encodeTest(v)))
 	}
+	// A result counts as seen once somebody reads the delivery that has it.
+	noted := func() bool {
+		log, e := os.ReadFile(filepath.Join(f.work, "sessions", x.Study, "activity.jsonl"))
+		return e == nil && strings.Contains(string(log), `"surface":"task"`)
+	}
+	if noted() {
+		t.Fatal("nobody read a result, and it was written down")
+	}
+	records, e := filepath.Glob(filepath.Join(f.work, "egress", "*.json"))
+	require(t, e)
+	with := 0
+	for _, file := range records {
+		api.ask(t, 200, "egress/"+strings.TrimSuffix(filepath.Base(file), ".json"), nil, &sent)
+		if strings.Contains(sent.Content, `"coefficient":`) {
+			with++
+		}
+	}
+	if with == 0 || !noted() {
+		t.Fatal("deliveries with a result:", with, "written down:", noted())
+	}
 	// Late copies of earlier requests change nothing.
 	api.ask(t, 200, "tasks/"+id+"/pause", obj{"request_id": "pause"}, nil)
 	api.ask(t, 200, "tasks/"+id+"/takeover", take, nil)

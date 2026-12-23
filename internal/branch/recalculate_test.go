@@ -52,6 +52,31 @@ func TestProposeIf(t *testing.T) {
 	if again != made || asked != 2 {
 		t.Fatal(again, asked)
 	}
+	// Another input under the same id is another request, also one that the
+	// condition would let through.
+	for name, change := range map[string]func(*Input){"reason": func(x *Input) { x.Reason = "另一个理由" },
+		"lever": func(x *Input) { x.Changes = []Change{{Lever: "definition", Old: "a", New: "b"}} },
+		"set": func(x *Input) {
+			x.Changes = []Change{{Lever: "restore", Base: []string{}, Add: []string{focus, "c00001"}, Remove: []string{}}}
+		},
+		"base":      func(x *Input) { x.Base.RunSHA256 = strings.Repeat("0", 64) },
+		"selection": func(x *Input) { x.Selection = nil }} {
+		other := in
+		change(&other)
+		raw, e := json.Marshal(other)
+		must(t, e)
+		if got, e := f.ProposeIf(raw, "child-1", allow); !errors.Is(e, ErrConflict) || got != (refs.Receipt{}) {
+			t.Errorf("another %s: %v %v", name, got, e)
+		}
+	}
+	// The whole name of the same base is no difference.
+	same := in
+	same.Base = p.Base
+	whole, e := json.Marshal(same)
+	must(t, e)
+	if again, e = f.ProposeIf(whole, "child-1", refuse); e != nil || again != made || asked != 2 {
+		t.Fatal(again, e, asked)
+	}
 	if name, e := f.Request(made.ID); e != nil || name != "child-1" {
 		t.Fatal(name, e)
 	}

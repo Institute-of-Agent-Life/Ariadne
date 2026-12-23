@@ -2,7 +2,6 @@ package main
 
 import (
 	"flag"
-	"fmt"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
@@ -56,7 +55,7 @@ func modelLinks(flags *flag.FlagSet) func(study) (any, error) {
 		if *in == "" {
 			return s.get("models/" + *id + "/links")
 		}
-		q, e := body(*in)
+		q, e := s.body(*in)
 		if e != nil {
 			return nil, e
 		}
@@ -82,11 +81,9 @@ func modelMatch(flags *flag.FlagSet) func(study) (any, error) {
 }
 
 func (s study) model(id, version string) (m serve.ModelView, e error) {
-	n := 0
-	if version != "" {
-		if _, e = fmt.Sscan(version, &n); e != nil || n < 1 {
-			return m, refs.ErrInvalid
-		}
+	n, e := s.number(version)
+	if e != nil {
+		return m, e
 	}
 	return s.Model(s.Study, id, n)
 }

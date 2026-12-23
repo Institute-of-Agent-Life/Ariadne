@@ -28,6 +28,13 @@ type upload struct {
 	SHA256 string     `json:"sha256"`
 }
 
+// uploadReceipt says that an upload came to its end, and what its chunks were.
+// They are gone by then.
+type uploadReceipt struct {
+	SHA256 string   `json:"sha256"`
+	Chunks []string `json:"chunks"` // the digest of each, in order
+}
+
 type uploadRequest struct {
 	RequestID string `json:"request_id"`
 	Name      string `json:"name"`
@@ -84,6 +91,22 @@ func (c *visit) startUpload(study refs.Study, q uploadRequest) (any, error) {
 	return c.uploaded(id, want)
 }
 
+func receiptFile(id string) string { return uploadDir(id) + "/done.json" }
+
+// finished reads the receipt of an upload, or returns nil. Another upload of the
+// same file is no proof of this one.
+func (d *desk) finished(id string, u upload) (*uploadReceipt, error) {
+	raw, e := d.work.ReadFile(receiptFile(id))
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	var r uploadReceipt
+	if e == nil && (json.Unmarshal(raw, &r) != nil || r.SHA256 != u.SHA256 || len(r.Chunks) == 0) {
+		e = refs.ErrDamaged
+	}
+	return &r, e
+}
+
 func uploadDir(id string) string { return "library-uploads/" + id }
 
 // place replaces a file as a whole. It need not survive a crash: an upload is
@@ -106,6 +129,17 @@ func (d *desk) upload(id string) (u upload, e error) {
 
 func (d *desk) uploaded(id string, u upload) (uploadState, error) {
 	s := uploadState{ID: id, Received: []int{}, Size: u.Size}
+	done, e := d.finished(id, u)
+	if e != nil {
+		return s, e
+	}
+	if done != nil {
+		for i := range done.Chunks {
+			s.Received = append(s.Received, i)
+		}
+		s.Bytes = u.Size
+		return s, nil
+	}
 	names, e := entriesOf(d.work, uploadDir(id))
 	for _, name := range names {
 		n, bad := strconv.Atoi(name)
@@ -144,6 +178,16 @@ func (c *visit) addChunk() (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	done, e := c.finished(c.id, u)
+	if e != nil {
+		return nil, e
+	}
+	if done != nil {
+		if *q.Index >= len(done.Chunks) || done.Chunks[*q.Index] != hashed(q.Data) {
+			return nil, refs.ErrConflict
+		}
+		return s, nil
+	}
 	name := strconv.Itoa(*q.Index)
 	if slices.Contains(s.Received, *q.Index) {
 		old, e := c.work.ReadFile(uploadDir(c.id) + "/" + name)
@@ -179,12 +223,11 @@ func (c *visit) finishUpload() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	done := map[string]any{"sha256": u.SHA256, "name": u.Name}
-	if _, e = c.bench.Journal.Kept(u.Study, "files/"+u.SHA256); !errors.Is(e, refs.ErrNotFound) {
-		if e != nil {
-			return nil, e
-		}
-		return done, c.drop(s)
+	answer := map[string]any{"sha256": u.SHA256, "name": u.Name}
+	if done, e := c.finished(c.id, u); e != nil {
+		return nil, e
+	} else if done != nil {
+		return answer, c.drop(c.id, len(done.Chunks)) // unless that was cut off
 	}
 	missing := []int{}
 	if n := len(s.Received); n > 0 {
@@ -197,26 +240,32 @@ func (c *visit) finishUpload() (any, error) {
 	if s.Bytes < u.Size || len(missing) > 0 {
 		return nil, &incomplete{s, missing}
 	}
-	data := make([]byte, 0, u.Size)
+	data, done := make([]byte, 0, u.Size), uploadReceipt{SHA256: u.SHA256}
 	for _, i := range s.Received {
 		part, e := c.work.ReadFile(uploadDir(c.id) + "/" + strconv.Itoa(i))
 		if e != nil {
 			return nil, e
 		}
-		data = append(data, part...)
+		data, done.Chunks = append(data, part...), append(done.Chunks, hashed(part))
 	}
 	if hashed(data) != u.SHA256 {
-		return nil, errors.Join(refs.ErrDigest, c.drop(s))
+		return nil, errors.Join(refs.ErrDigest, c.drop(c.id, len(s.Received)))
 	}
 	if _, e = c.bench.Library.AddFile(u.Study, refs.Researcher(), data); e != nil {
 		return nil, e
 	}
-	return done, c.drop(s)
+	// The receipt is there for good before the chunks go.
+	if e = c.s.Locked(func() error { return c.s.SaveLocked(receiptFile(c.id), done) }); e != nil {
+		return nil, e
+	}
+	return answer, c.drop(c.id, len(done.Chunks))
 }
 
-func (d *desk) drop(s uploadState) (e error) {
-	for _, i := range s.Received {
-		e = errors.Join(e, d.work.Remove(uploadDir(s.ID)+"/"+strconv.Itoa(i)))
+func (d *desk) drop(id string, chunks int) (e error) {
+	for i := range chunks {
+		if x := d.work.Remove(uploadDir(id) + "/" + strconv.Itoa(i)); !errors.Is(x, os.ErrNotExist) {
+			e = errors.Join(e, x)
+		}
 	}
 	return e
 }

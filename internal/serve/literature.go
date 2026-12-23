@@ -69,8 +69,11 @@ func changed[T any](c *visit, member string, f func(*visit, refs.Study, T) (any,
 	}
 	var parts map[string]json.RawMessage
 	var study refs.Study
-	if json.Unmarshal(c.body, &parts) != nil || refs.Parse(parts["study"], &study) != nil {
+	if json.Unmarshal(c.body, &parts) != nil {
 		return nil, lineage.ErrBadRequest
+	}
+	if refs.Parse(parts["study"], &study) != nil || study.ID == "" {
+		return nil, errWhoseStudy
 	}
 	delete(parts, "study")
 	if member != "" {
@@ -141,24 +144,46 @@ func number(text string) (int, error) {
 	return n, nil
 }
 
-// wanted finds the latest version of each object of a kind, or the one that the
-// query names.
-func wanted(r *library.Reader, kind string, q url.Values) ([]refs.Object, error) {
-	ids := []string{q.Get("id")}
-	n, e := number(q.Get("version"))
-	if e == nil && ids[0] == "" {
-		n = 0
-		ids, e = r.IDs(kind)
+// whole refuses to answer about one object, or one version, with a list of all.
+func (c *visit) whole() error {
+	if q := c.r.URL.Query(); q.Get("id") != "" || q.Get("version") != "" {
+		return lineage.ErrBadRequest
 	}
+	return nil
+}
+
+// version finds the version that a query asks for, or the latest one.
+func version(r *library.Reader, kind, id, wanted string) (refs.Object, error) {
+	n, e := number(wanted)
+	if e != nil {
+		return refs.Object{}, e
+	}
+	if n > 0 {
+		return r.Version(kind, id, n)
+	}
+	return r.Latest(kind, id)
+}
+
+// wanted finds the latest version of each object of a kind, or the one that the
+// query names. A version of no object in particular is no question.
+func wanted(r *library.Reader, kind string, q url.Values) ([]refs.Object, error) {
+	if id := q.Get("id"); id != "" {
+		o, e := version(r, kind, id, q.Get("version"))
+		if e != nil {
+			return nil, e
+		}
+		return []refs.Object{o}, nil
+	}
+	if q.Get("version") != "" {
+		return nil, lineage.ErrBadRequest
+	}
+	ids, e := r.IDs(kind)
 	if e != nil {
 		return nil, e
 	}
 	out := []refs.Object{}
 	for _, id := range ids {
 		o, e := r.Latest(kind, id)
-		if n > 0 && e == nil {
-			o, e = r.Version(kind, id, n)
-		}
 		if e != nil {
 			return nil, e
 		}
@@ -203,6 +228,9 @@ func (c *visit) objects(kind string) (any, error) {
 func (c *visit) starts() (any, error) {
 	if c.r.URL.Query().Has("study") {
 		return c.objects("start")
+	}
+	if e := c.whole(); e != nil {
+		return nil, e
 	}
 	list, e := c.bench.Library.Starts()
 	if list == nil {
@@ -257,16 +285,17 @@ func (c *visit) sources() (any, error) {
 // editions compares a source with an earlier one, such as its preprint.
 func (c *visit) editions() (any, error) {
 	var out library.Changes
-	from := c.r.URL.Query().Get("from")
+	q := c.r.URL.Query()
+	from := q.Get("from")
 	if from == "" {
 		return nil, lineage.ErrBadRequest
 	}
 	e := c.look(func(r *library.Reader) error {
-		old, e := r.Latest("source", from)
+		old, e := version(r, "source", from, q.Get("from_version"))
 		if e != nil {
 			return e
 		}
-		now, e := r.Latest("source", c.id)
+		now, e := version(r, "source", c.id, q.Get("version"))
 		if e == nil {
 			out, e = r.Changes(old.Ref, now.Ref)
 		}
@@ -282,7 +311,7 @@ func (c *visit) page(study refs.Study) (any, error) {
 	}
 	var file library.File
 	e = c.look(func(r *library.Reader) error {
-		o, e := r.Latest("source", strings.Split(c.path, "/")[2])
+		o, e := version(r, "source", strings.Split(c.path, "/")[2], c.r.URL.Query().Get("version"))
 		if e != nil {
 			return e
 		}
@@ -358,6 +387,9 @@ func (c *visit) claims() (any, error) {
 }
 
 func (c *visit) reviews() (any, error) {
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
 	list := []library.ReviewLine{}
 	e := c.look(func(r *library.Reader) error {
 		got, e := r.Reviews()
@@ -368,6 +400,9 @@ func (c *visit) reviews() (any, error) {
 }
 
 func (c *visit) decisions() (any, error) {
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
 	study, e := c.study()
 	if e != nil {
 		return nil, e
@@ -396,7 +431,7 @@ func (b *Bench) Ask(ctx context.Context, study refs.Study, q library.SearchReque
 		return library.Outcome{}, e
 	}
 	out, e := s.Run(ctx, study, refs.Researcher(), q)
-	if e != nil || before == nil || out.State != library.Unverified && out.State != library.Sent {
+	if e != nil || before == nil || !slices.Contains([]string{library.Unverified, library.Sent, library.Unsettled}, out.State) {
 		return out, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -418,10 +453,12 @@ type SearchView struct {
 	Labels    []string        `json:"labels"` // how much there is of each result
 	Empty     string          `json:"empty"`
 	Screening *refs.Object    `json:"screening"`
+	// Problem says why nobody can tell what an open search asked for.
+	Problem string `json:"problem"`
 }
 
 func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
-	out, done := []SearchView{}, map[string]bool{}
+	out := []SearchView{}
 	e := b.look(study, func(r *library.Reader) error {
 		list, e := wanted(r, "search", nil)
 		if e != nil {
@@ -442,28 +479,32 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
 			} else if !errors.Is(e, refs.ErrNotFound) {
 				return e
 			}
-			out, done[v.Job] = append(out, v), true
+			out = append(out, v)
 		}
 		return nil
 	})
 	if e != nil {
 		return nil, e
 	}
-	open, e := ledger{b, b.d.Jobs()}.pending()
-	for _, p := range open {
-		if p.Study != study || done[p.Job] {
+	list, e := ledger{b, b.d.Jobs()}.pending()
+	for _, p := range list {
+		if p.Study != study {
 			continue
 		}
-		j, e := b.d.Jobs().Get(p.Job)
-		if e != nil {
-			return nil, e
-		}
-		v := SearchView{Job: p.Job, State: library.Unverified, Query: p.Query, Labels: []string{}}
-		if state(j) == library.Sent {
-			v.State = library.Sent
-			if b.adapters[p.Query.Library] == nil {
-				v.State = library.AwaitingAdapter
+		v := SearchView{Job: p.Job, State: state(p.job), Query: p.Query, Labels: []string{}}
+		if i := slices.IndexFunc(out, func(x SearchView) bool { return x.Job == p.Job }); i >= 0 {
+			// The results are here, whatever is still to be settled.
+			if v.State != library.Finished {
+				out[i].State = library.Unsettled
 			}
+			continue
+		}
+		switch {
+		case p.problem != nil:
+			v.Query.Filters = map[string]string{}
+			v.Problem = "外发记录缺失、损坏或与工作不符，无法核对这次检索"
+		case v.State == library.Sent && b.adapters[p.Query.Library] == nil:
+			v.State = library.AwaitingAdapter
 		}
 		out = append(out, v)
 	}
@@ -471,6 +512,15 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
 }
 
 func (c *visit) searches(study refs.Study) (any, error) {
+	q := c.r.URL.Query()
+	if q.Get("version") != "" {
+		return nil, lineage.ErrBadRequest // a search has none
+	}
 	list, e := c.bench.Searches(study)
+	if id := q.Get("id"); id != "" && e == nil {
+		if list = slices.DeleteFunc(list, func(x SearchView) bool { return x.Job != id }); len(list) == 0 {
+			e = refs.ErrNotFound
+		}
+	}
 	return map[string]any{"searches": list}, e
 }

@@ -46,7 +46,7 @@ func (b *book) find(x Task) (string, string, error) {
 	}
 	return job, b.states[job], nil
 }
-func (b *book) Register(x Task) (string, string, error) {
+func (b *book) Register(_ context.Context, x Task) (string, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.refuse != nil {
@@ -60,7 +60,7 @@ func (b *book) Register(x Task) (string, string, error) {
 	b.tasks[job], b.states[job] = x, Prepared
 	return job, Prepared, nil
 }
-func (b *book) Send(job string) (func(), error) {
+func (b *book) Send(_ context.Context, job string) (func(), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.states[job] != Prepared {
@@ -69,13 +69,17 @@ func (b *book) Send(job string) (func(), error) {
 	b.states[job] = Sent
 	return b.hold(job), nil
 }
-func (b *book) Hold(job string) (func(), error) {
+func (b *book) Hold(job string) (func(), string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.held[job] {
-		return nil, nil
+		return nil, "", nil
 	}
-	return b.hold(job), nil
+	state := b.states[job]
+	if state == "" {
+		state = Sent // under an earlier book
+	}
+	return b.hold(job), state, nil
 }
 func (b *book) hold(job string) func() {
 	b.held[job] = true
@@ -99,11 +103,11 @@ func (b *book) move(job, state string, keep func()) error {
 	}
 	return nil
 }
-func (b *book) Finish(job string, r Receipt) error {
+func (b *book) Finish(job string, r Receipt) (string, error) {
 	if b.fail {
-		return errors.New("stopped")
+		return "", errors.New("stopped")
 	}
-	return b.move(job, Finished, func() { b.receipts[job] = r })
+	return Finished, b.move(job, Finished, func() { b.receipts[job] = r })
 }
 func (b *book) Lost(job string) error { return b.move(job, Unverified, func() {}) }
 func (b *book) NotRun(job string, e LookupNotFound) error {
@@ -317,7 +321,7 @@ func TestSearchFields(t *testing.T) {
 // raced is a ledger where another caller claimed the job just before.
 type raced struct{ *book }
 
-func (raced) Send(string) (func(), error) { return nil, nil }
+func (raced) Send(context.Context, string) (func(), error) { return nil, nil }
 
 func TestSearchRace(t *testing.T) {
 	t.Parallel()
@@ -383,9 +387,9 @@ func TestLedgerOnce(t *testing.T) {
 		var wait sync.WaitGroup
 		for range 2 {
 			wait.Go(func() {
-				job, state, err := b.Register(x)
+				job, state, err := b.Register(t.Context(), x)
 				if err == nil && state == Prepared {
-					if release, _ := b.Send(job); release != nil {
+					if release, _ := b.Send(t.Context(), job); release != nil {
 						sent.Add(1)
 					}
 				}
@@ -499,7 +503,7 @@ func TestReconcileOnTheWay(t *testing.T) {
 
 	// Once that process is gone, the answer of the database counts.
 	b.tasks["job-two"], b.states["job-two"] = Task{RequestID: "two"}, Prepared
-	_, err = b.Send("job-two")
+	_, err = b.Send(t.Context(), "job-two")
 	must(t, err)
 	p := Pending{"job-two", study, me, q}
 	for _, want := range []string{Sent, NotRun} {
@@ -599,15 +603,15 @@ func (s *stopping) stop(at string) error {
 	}
 	return nil
 }
-func (s *stopping) Register(x Task) (string, string, error) {
-	job, state, err := s.book.Register(x)
+func (s *stopping) Register(ctx context.Context, x Task) (string, string, error) {
+	job, state, err := s.book.Register(ctx, x)
 	return job, state, errors.Join(err, s.stop("registered"))
 }
-func (s *stopping) Send(job string) (func(), error) {
+func (s *stopping) Send(ctx context.Context, job string) (func(), error) {
 	if err := s.stop("unsent"); err != nil {
 		return nil, err
 	}
-	release, err := s.book.Send(job)
+	release, err := s.book.Send(ctx, job)
 	if x := s.stop("sent"); x != nil {
 		s.gone(job)
 		return nil, x

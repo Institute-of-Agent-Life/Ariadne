@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -45,8 +46,24 @@ func drawn[Q, V any](f func(*causal.Store, refs.Study, refs.Actor, Q) (V, error)
 	}
 }
 
+// dictionary lists the constructs, or shows the one that the query names.
 func (c *visit) dictionary(study refs.Study) (any, error) {
+	if q := c.r.URL.Query(); q.Get("id") != "" {
+		found, e := c.bench.wanted(study, "construct", q)
+		if e != nil {
+			return nil, e
+		}
+		if q.Get("version") != "" {
+			x, e := c.bench.Models.Entry(found[0].Ref)
+			return map[string]any{"constructs": []causal.Entry{x}}, e
+		}
+	} else if e := c.whole(); e != nil {
+		return nil, e
+	}
 	list, e := c.bench.Models.Dictionary(study)
+	if id := c.r.URL.Query().Get("id"); id != "" {
+		list = slices.DeleteFunc(list, func(x causal.Entry) bool { return x.Ref.ID != id })
+	}
 	if list == nil {
 		list = []causal.Entry{}
 	}
@@ -143,6 +160,9 @@ func Notes(r refs.Result) []string {
 }
 
 func (c *visit) links(study refs.Study) (any, error) {
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
 	list, e := c.bench.Models.Links(study, c.id)
 	return map[string]any{"links": list}, e
 }
@@ -181,7 +201,7 @@ func (b *Bench) Forks(study refs.Study, q map[string][]string) ([]ForkView, erro
 	out := []ForkView{}
 	list, e := b.wanted(study, "fork", q)
 	for _, o := range list {
-		j, e := b.Models.JudgeFork(study, o.Ref.ID)
+		j, e := b.Models.JudgeFork(o.Ref)
 		if e != nil {
 			return nil, e
 		}
@@ -199,7 +219,7 @@ func (b *Bench) Drafts(study refs.Study, q map[string][]string) ([]causal.Draft,
 	out := []causal.Draft{}
 	list, e := b.wanted(study, "experiment", q)
 	for _, o := range list {
-		d, e := b.Models.Draft(study, o.Ref.ID)
+		d, e := b.Models.Draft(o.Ref)
 		if e != nil {
 			return nil, e
 		}
@@ -214,6 +234,9 @@ func (c *visit) experiments(study refs.Study) (any, error) {
 }
 
 func (c *visit) suggestions(study refs.Study) (any, error) {
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
 	list, e := c.bench.Suggestions.List(study)
 	if e != nil {
 		return nil, e

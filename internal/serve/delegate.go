@@ -835,7 +835,7 @@ func (c *visit) errandFrom(in errandRequest) (any, error) {
 		return nil, e
 	}
 	if in.Content == "" {
-		if e = errors.Join(w.say(shownFile(w.Task), sum), c.seen(in.Base)); e != nil {
+		if e = w.say(shownFile(w.Task), sum); e != nil {
 			return nil, e
 		}
 		return map[string]any{"created": false, "task_id": w.Task, "content": content, "content_sha256": sum}, nil

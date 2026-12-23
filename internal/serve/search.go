@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -101,6 +102,9 @@ func (b *Bench) clean(study refs.Study, q library.Query) error {
 		words = append(words, k, v)
 	}
 	text := strings.Join(words, "\n")
+	if e := egress.Plain(text); e != nil {
+		return e
+	}
 	e := b.Library.Read(study, func(r *library.Reader) error {
 		covers, e := covered(r)
 		if e != nil {
@@ -151,13 +155,18 @@ func covered(r *library.Reader) ([]library.Visible, error) {
 	return out, nil
 }
 
-// catalog reads the records of a run once. An archive does not change.
+// catalog reads the records of a run once, as long as its archive stays as it is.
 func (b *Bench) catalog(id string) (*egress.Catalog, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if c := b.catalogs[id]; c != nil {
-		return c, nil
+	print, e := fingerprint(b.runs, id)
+	if e != nil {
+		return nil, e
 	}
+	if old := b.catalogs[id]; old.print == print {
+		return old.records, nil
+	}
+	delete(b.catalogs, id)
 	r := lineage.Open(b.runs + "/" + id)
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
@@ -181,7 +190,7 @@ func (b *Bench) catalog(id string) (*egress.Catalog, error) {
 	}
 	c, e := egress.Open(b.runs, id, fields)
 	if e == nil {
-		b.catalogs[id] = c
+		b.catalogs[id] = catalog{c, print}
 	}
 	return c, e
 }
@@ -196,6 +205,8 @@ func binding(t library.Task) jobs.SearchBinding {
 // researcher.
 func state(j *jobs.Job) string {
 	switch {
+	case j.Exec == "exited" && j.Receipt != nil && j.CostState != "settled":
+		return library.Unsettled
 	case j.Exec == "exited" && j.Receipt != nil:
 		return library.Finished
 	case j.Exec == "abandoned" || j.Exec == "exited" && j.Outcome == "blocked":
@@ -204,6 +215,8 @@ func state(j *jobs.Job) string {
 		return library.Sent
 	case j.Exec == "registered" || j.Exec == "reserved" || j.Exec == "intent":
 		return library.Prepared
+	case j.Exec == "exited":
+		return library.Closed
 	}
 	return library.Unverified
 }
@@ -222,21 +235,22 @@ func (l ledger) Find(t library.Task) (string, string, error) {
 	return j.ID, state(j), nil
 }
 
-func (l ledger) Register(t library.Task) (string, string, error) {
+func (l ledger) Register(ctx context.Context, t library.Task) (string, string, error) {
 	b, task, e := l.bind(t)
 	if e != nil {
 		return "", "", e
 	}
-	j, e := l.s.PrepareSearch(b, task)
+	j, e := l.s.PrepareSearch(ctx, b, task)
 	if e != nil {
-		return "", "", e
+		return "", "", unsent(e)
 	}
 	// Another caller may have been first.
 	if id, _, e := l.Find(t); e != nil || id != j.ID {
 		return "", "", errors.Join(refs.ErrConflict, e)
 	}
 	if j.Waiting == "budget_confirm" {
-		if n, e := budget.Confirmed(l.s, j.ID); e != nil || n == 0 {
+		price, _ := j.Asked()
+		if n, e := budget.Confirmed(l.s, j.ID); e != nil || n == 0 || n < price {
 			return "", "", errors.Join(jobs.ErrBudget, e)
 		}
 		if j, e = l.s.ResumeSearch(j.ID); e != nil {
@@ -283,30 +297,102 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 	return b, task, nil
 }
 
-// Send needs no check of the query: every request that is not sent yet goes
-// through the guard first.
-func (l ledger) Send(job string) (func(), error) { return l.s.SendSearch(job) }
-func (l ledger) Hold(job string) (func(), error) { return l.s.HoldSearch(job) }
+// unsent is what a caller hears who gave up before anything left.
+func unsent(e error) error {
+	if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+		return errors.Join(errNotSent, e)
+	}
+	return e
+}
+
+func (l ledger) Send(ctx context.Context, job string) (func(), error) {
+	release, e := l.s.SendSearch(ctx, job, l.ready)
+	return release, unsent(e)
+}
+
+// ready checks again what the guard and the registration went by. Another process
+// may have changed the library, the runs or the databases since. The caller holds
+// dispatch.lock, which comes before the locks of a study.
+func (l ledger) ready(j *jobs.Job) error {
+	o, e := l.left(j)
+	if e != nil {
+		return e
+	}
+	a := l.adapters[o.Query.Library]
+	if a == nil || !slices.Contains(a.Describe().Disciplines, o.Query.Discipline) {
+		return &library.Refused{Reasons: []string{"out_of_scope"}}
+	}
+	if price := a.Describe().Price; price < 0 {
+		return jobs.ErrUnverified
+	} else if old, _ := j.Asked(); price != old {
+		j.Price = &price
+	}
+	return l.clean(o.Study, o.Query)
+}
+
+// left reads the record of what a job sends, and proves that it is about that job.
+func (l ledger) left(j *jobs.Job) (outgoing, error) {
+	x, e := j.Search()
+	if e != nil {
+		return outgoing{}, e
+	}
+	o, e := l.outgoing(x.Egress)
+	if e != nil {
+		return o, errors.Join(jobs.ErrUnverified, e)
+	}
+	query, e := refs.Digest(o.Query.Query)
+	filters, bad := refs.Digest(o.Query.Filters)
+	if e = errors.Join(e, bad); e != nil {
+		return o, e
+	}
+	task := library.Task{RequestID: o.RequestID, Study: o.Study, Parent: o.Job, Library: o.Query.Library, QuerySHA256: query, FiltersSHA256: filters, Disciplines: []string{o.Query.Discipline}, Egress: o.ID}
+	want := binding(task)
+	want.Price = x.Price
+	if o.RequestID != j.RequestID || o.Job != j.Parent || !same(x, want) {
+		return o, jobs.ErrUnverified
+	}
+	return o, nil
+}
+
+// Hold says how the job stands once nobody else can work on it.
+func (l ledger) Hold(job string) (func(), string, error) {
+	release, e := l.s.HoldSearch(job)
+	if e != nil || release == nil {
+		return nil, "", e
+	}
+	j, e := l.s.Get(job)
+	if e != nil {
+		release()
+		return nil, "", e
+	}
+	return release, state(j), nil
+}
 
 // Finish charges what the database asks for each request that it counted. If
 // that is not known, the cost stays open for the researcher.
-func (l ledger) Finish(job string, r library.Receipt) error {
+func (l ledger) Finish(job string, r library.Receipt) (string, error) {
 	j, e := l.s.Get(job)
 	if e != nil {
-		return e
+		return "", e
 	}
-	x, e := j.Search()
-	if e != nil {
-		return e
+	price, ok := j.Asked()
+	if !ok {
+		return "", jobs.ErrUnverified
 	}
 	var amount *int64
-	if n, ok := r.Usage["cost"]; ok {
+	if n, ok := r.Usage["cost"]; ok && n >= 0 {
 		amount = &n
-	} else if n, ok := r.Usage["requests"]; ok {
-		n *= x.Price
+	} else if n, asked := r.Usage["requests"]; asked && !ok && n >= 0 && (price == 0 || n <= math.MaxInt64/price) {
+		n *= price
 		amount = &n
 	}
-	return l.s.FinishSearch(job, r.ResultsSHA256, r.ProviderRequestID, amount)
+	if e = l.s.FinishSearch(job, r.ResultsSHA256, r.ProviderRequestID, amount); e != nil {
+		return "", e
+	}
+	if j, e = l.s.Get(job); e != nil {
+		return "", e
+	}
+	return state(j), nil
 }
 func (l ledger) Lost(job string) error { return l.s.LoseSearch(job) }
 func (l ledger) NotRun(job string, e library.LookupNotFound) error {
@@ -321,23 +407,34 @@ func (l ledger) NotRun(job string, e library.LookupNotFound) error {
 	return l.s.VoidSearch(job, e)
 }
 
-// pending lists the searches whose outcome or receipt is still open.
-func (l ledger) pending() ([]library.Pending, error) {
+// open is a search whose outcome or cost is not known yet. If the record of what
+// left does not belong to it, there is a problem and no query.
+type open struct {
+	library.Pending
+	job     *jobs.Job
+	problem error
+}
+
+// pending lists the open searches. One with a damaged record says so and keeps
+// none of the others from being listed.
+func (l ledger) pending() ([]open, error) {
 	list, e := l.s.Active()
 	if e != nil {
 		return nil, e
 	}
-	out := []library.Pending{}
+	out := []open{}
 	for _, j := range list {
 		x, e := j.Search()
 		if e != nil || state(j) == library.Prepared {
 			continue
 		}
-		o, e := l.outgoing(x.Egress)
-		if e != nil {
-			return nil, e
+		p := open{Pending: library.Pending{Job: j.ID, Study: refs.Study{ID: x.Study.ID, Synthetic: x.Study.Synthetic}}, job: j}
+		if o, e := l.left(j); e != nil {
+			p.problem = e
+		} else {
+			p.By, p.Query = o.by(), o.Query
 		}
-		out = append(out, library.Pending{Job: j.ID, Study: o.Study, By: o.by(), Query: o.Query})
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -348,8 +445,12 @@ func (b *Bench) Reconcile(ctx context.Context) error {
 	s := b.Search()
 	list, e := s.Ledger.(ledger).pending()
 	for _, p := range list {
+		if p.problem != nil {
+			e = errors.Join(e, fmt.Errorf("检索 %s 的外发记录无法核验：%w", p.Job, p.problem))
+			continue
+		}
 		one, cancel := context.WithTimeout(ctx, time.Minute)
-		_, x := s.Reconcile(one, p)
+		_, x := s.Reconcile(one, p.Pending)
 		cancel()
 		e = errors.Join(e, x)
 	}

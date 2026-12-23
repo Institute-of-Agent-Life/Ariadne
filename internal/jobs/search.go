@@ -1,9 +1,13 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"syscall"
 )
 
@@ -31,6 +35,49 @@ func (b Binding) searches() bool {
 	var x SearchBinding
 	return json.Unmarshal(b.Args, &x) == nil && b.ArgumentsSHA256 == sum(b.Args) && x.Study.ID != "" && x.Library != "" &&
 		x.QuerySHA256 != "" && x.FiltersSHA256 != "" && len(x.Disciplines) > 0 && x.Egress != ""
+}
+
+// same says that two searches ask for the same, whatever their requests are called.
+func (x SearchBinding) same(y SearchBinding) bool {
+	return x.Study == y.Study && x.Library == y.Library && x.QuerySHA256 == y.QuerySHA256 && x.FiltersSHA256 == y.FiltersSHA256
+}
+
+// OpenSearch refuses a search while nobody knows what became of an earlier one
+// for the same. Sending it again could be paid for twice.
+type OpenSearch struct{ Job string }
+
+func (o *OpenSearch) Error() string {
+	return fmt.Sprintf("同样的检索还有一笔没有查清（%s）。请先补上供应方的请求编号与用量，或接受重复执行与重复付费的风险", o.Job)
+}
+func (o *OpenSearch) Unwrap() error { return ErrUnverified }
+
+// openSearch looks for that earlier one. The caller holds dispatch.lock.
+func (s *Store) openSearch(id string, x SearchBinding) error {
+	list, e := s.Active()
+	if e != nil {
+		return e
+	}
+	for _, j := range list {
+		if j.ID == id || j.Kind != LibrarySearch || j.Exec != "started" && j.Exec != "unverified" {
+			continue
+		}
+		if y, e := j.Search(); e != nil || x.same(y) {
+			return errors.Join(&OpenSearch{j.ID}, e)
+		}
+	}
+	return nil
+}
+
+// Asked is the price of one request to a database, as the database said last.
+func (j *Job) Asked() (price int64, ok bool) {
+	x, e := j.Search()
+	if e != nil {
+		return 0, false
+	}
+	if j.Price != nil {
+		return *j.Price, true
+	}
+	return x.Price, true
 }
 
 // Search reads the binding of a literature search.
@@ -71,10 +118,21 @@ func (s *Store) searched(request string) (*Job, error) {
 }
 
 // PrepareSearch registers a search and reserves what it may use. Whoever comes
-// second gets the job of the first.
-func (s *Store) PrepareSearch(b Binding, t Task) (j *Job, e error) {
+// second gets the job of the first. Nothing is registered for a caller who gave
+// up while it waited for the lock.
+func (s *Store) PrepareSearch(ctx context.Context, b Binding, t Task) (j *Job, e error) {
 	e = s.Locked(func() (e error) {
 		if j, e = s.searched(b.RequestID); e != nil || j != nil {
+			return e
+		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		x, e := (&Job{Binding: b}).Search()
+		if e != nil {
+			return e
+		}
+		if e = s.openSearch(ID(b.RequestID), x); e != nil {
 			return e
 		}
 		j, _, e = s.Begin(b, t, "", 0, nil)
@@ -113,20 +171,23 @@ func (s *Store) HoldSearch(id string) (release func(), e error) {
 	return func() { l.Close() }, nil
 }
 
-// SendSearch lets one caller send a prepared search. The grant and the
-// limits are asked again at the last moment. What they refuse stays prepared,
-// and nothing has left. The caller holds the search until the answer is kept, so
-// that nobody takes it for lost. Everybody else gets nil.
-func (s *Store) SendSearch(id string) (release func(), e error) {
+// SendSearch lets one caller send a prepared search. Everything is asked again at
+// the last moment, under the lock that starts work: whether the caller still
+// wants it, whether the same is on its way already, the grant and the limits. So
+// is ready, which may set the price of the job. A price that nobody agreed to
+// takes the search back to where it waits for the researcher, and any other
+// refusal ends it. The caller holds the search until the answer is kept, so that
+// nobody takes it for lost. Everybody else gets nil.
+func (s *Store) SendSearch(ctx context.Context, id string, ready func(*Job) error) (release func(), e error) {
 	e = s.changeSearch(id, func(j *Job) error {
 		if j.Exec != "intent" {
 			return nil
 		}
-		if e := s.StoppedLocked(j); e != nil {
+		if e := s.sendable(ctx, j, ready); errors.Is(e, ErrBudget) {
+			return errors.Join(e, s.askAgain(j))
+		} else if e != nil {
+			j.because(causeOf(e))
 			return errors.Join(e, s.cancelUnstarted(j, true))
-		}
-		if e := s.review(j); e != nil {
-			return e
 		}
 		if release, e = s.HoldSearch(id); e != nil {
 			return e
@@ -134,7 +195,7 @@ func (s *Store) SendSearch(id string) (release func(), e error) {
 		if release == nil {
 			return ErrConflict // nobody has a reason to hold what was not sent
 		}
-		return s.accept(j, j.ID)
+		return s.start(j, "", now())
 	})
 	if e != nil && release != nil {
 		release()
@@ -143,17 +204,60 @@ func (s *Store) SendSearch(id string) (release func(), e error) {
 	return release, e
 }
 
+func (s *Store) sendable(ctx context.Context, j *Job, ready func(*Job) error) error {
+	if e := s.StoppedLocked(j); e != nil {
+		return e
+	}
+	if e := ctx.Err(); e != nil {
+		j.because(Cause{Kind: CauseStopped})
+		return e
+	}
+	x, e := j.Search()
+	if e != nil {
+		return e
+	}
+	if e = s.openSearch(j.ID, x); e != nil {
+		return e
+	}
+	if e = ready(j); e != nil {
+		return e
+	}
+	return s.review(j)
+}
+
+// askAgain lets the researcher confirm the cost of work that was about to start.
+// What was reserved stays so.
+func (s *Store) askAgain(j *Job) error {
+	var g Grant
+	if e := s.load(j.dir()+"grant.json", &g); e != nil || !g.matches(j) {
+		return errors.Join(ErrUnverified, e)
+	}
+	if e := s.write(j.dir()+"pending-nonce.json", g.Nonce, false); e != nil {
+		return e
+	}
+	j.Exec, j.Waiting = "registered", "budget_confirm"
+	return s.save(j, "waiting")
+}
+
 // FinishSearch records the stored results of a search. Without an amount its
-// cost stays open.
+// cost stays open. The receipt has the amount, so whoever comes next can settle
+// what this process does not get to.
 func (s *Store) FinishSearch(id, results, provider string, amount *int64) error {
+	if provider == "" || amount != nil && *amount < 0 {
+		return ErrConflict
+	}
 	return s.changeSearch(id, func(j *Job) error {
 		switch {
 		case j.Exec == "exited" && j.Receipt != nil && j.Receipt.ReplySHA256 == results:
+			if j.Accepted != provider {
+				return ErrConflict
+			}
 		case j.Exec == "started" || j.Exec == "unverified":
 			if j.Ended == "" {
 				j.Ended = now()
 			}
-			if e := s.finish(j, &Receipt{JobID: id, Outcome: "succeeded", ReplySHA256: results}); e != nil {
+			j.Accepted = provider
+			if e := s.finish(j, &Receipt{JobID: id, Outcome: "succeeded", ReplySHA256: results, Amount: amount}); e != nil {
 				return e
 			}
 		default:
@@ -164,6 +268,40 @@ func (s *Store) FinishSearch(id, results, provider string, amount *int64) error 
 		}
 		return s.settle(j, provider, *amount)
 	})
+}
+
+// closing lets the researcher end a search that nobody works on. That takes the
+// id and the usage that the provider has for it, or the word that it may run and
+// be paid for twice. Whoever asks the database holds the search too, so only one
+// of the two decides.
+func (s *Store) closing(j *Job, r Resolution) (release func(), e error) {
+	paid := r.ProviderID != "" || r.Usage != nil
+	switch {
+	case !slices.Contains([]string{"started", "unverified", "exited"}, j.Exec):
+		return nil, ErrConflict
+	case strings.TrimSpace(r.Reason) == "" || paid && !r.ConfirmUsage || !paid && !r.AcceptRisk:
+		return nil, ErrUnverified
+	case r.NotFound || r.ExitEvidence != "" || r.Artifact != "":
+		return nil, ErrUnverified
+	}
+	release, e = s.HoldSearch(j.ID)
+	if e == nil && release == nil {
+		e = ErrConflict
+	}
+	if e == nil && j.Exec == "started" {
+		// Whoever sent it is gone.
+		j.Exec, j.CostState, j.Ended, j.Executed = "unverified", "unknown", now(), true
+	}
+	return release, e
+}
+
+// called says whether a provider knows the job by this id. A search that was lost
+// has none yet, and its own id is not one.
+func (j *Job) called(provider string) bool {
+	if j.Kind == LibrarySearch && j.Accepted == "" {
+		return strings.TrimSpace(provider) != "" && provider != j.ID
+	}
+	return provider != "" && provider == j.Accepted
 }
 
 // LoseSearch marks a search without an answer. One that came to its end in the

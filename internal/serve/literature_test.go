@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -295,9 +297,60 @@ func TestUpload(t *testing.T) {
 	must(t, e)
 	left, e := entriesOf(w.a.desk.work, uploadDir(id))
 	must(t, e)
-	if !bytes.Equal(kept, data) || len(left) != 1 {
+	if !bytes.Equal(kept, data) || !slices.Equal(left, []string{"done.json", "upload.json"}) {
 		t.Fatal(len(kept), left)
 	}
+
+	// Each upload answers for itself, whatever is in the library by now.
+	finish := func(id string, status int, code string) object {
+		t.Helper()
+		return w.ask("POST", "library/uploads/"+id+"/finish", nil, status, code)
+	}
+	done, small := id, []byte("一篇很短的合成文章")
+	begin = object{"name": "small.txt", "size": len(small), "sha256": hashed(small)}
+	uploads := [3]string{}
+	for i := range uploads {
+		uploads[i] = w.send("library/uploads", begin)["upload_id"].(string)
+	}
+	id = uploads[0]
+	chunk(0, small[:5], 200, "")
+	chunk(1, small[5:], 200, "")
+	finish(id, 200, "")
+	id = uploads[1]
+	chunk(0, small[:5], 200, "")
+	finish(id, 409, "incomplete")
+	chunk(1, small[5:], 200, "")
+	finish(id, 200, "")
+	id = uploads[2]
+	other := slices.Clone(small)
+	other[3] ^= 1
+	chunk(0, other, 200, "")
+	finish(id, 409, "digest")
+	finish(id, 409, "incomplete")
+	// Another core knows what the first one took.
+	w.a.desk.Close()
+	w.a.desk, e = openDesk(t.Context(), w.a)
+	must(t, e)
+	t.Cleanup(w.a.desk.Close)
+	finish(done, 200, "")
+	id = uploads[0]
+	finish(id, 200, "")
+	if got := chunk(0, small[:5], 200, ""); fmt.Sprint(got["received"], got["bytes"]) != fmt.Sprint("[0 1] ", len(small)) {
+		t.Fatal(got)
+	}
+	chunk(0, small[:4], 409, "conflict")
+	chunk(1, other[5:4+5], 409, "conflict")
+	chunk(2, small[5:], 409, "conflict")
+	finish(id, 200, "")
+	finish(uploads[2], 409, "incomplete")
+	// It was cut off after the receipt.
+	must(t, w.a.desk.place(id, "0", small[:5]))
+	finish(id, 200, "")
+	if left, e := entriesOf(w.a.desk.work, uploadDir(id)); e != nil || len(left) != 2 {
+		t.Fatal(left, e)
+	}
+	must(t, os.WriteFile(filepath.Join(w.work, receiptFile(id)), []byte("{}"), 0600))
+	finish(id, 500, "")
 
 	// All the bytes are there, and yet one chunk is missing.
 	id = w.send("library/uploads", object{"name": "gap.txt", "size": 2, "sha256": hashed([]byte("ab"))})["upload_id"].(string)
@@ -562,4 +615,146 @@ func TestEveryRefusalHasWords(t *testing.T) {
 	if text, more := detail(&library.Refused{Reasons: []string{"withheld_text:a:1:2"}}); !strings.Contains(text, "a:1:2") || more["reasons"] == nil {
 		t.Error(text, more)
 	}
+}
+
+// Whoever names a version gets that one, with what the core says about it, and
+// nobody gets another one instead.
+func TestVersionsRead(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	first := func(path, member string) object {
+		w.Helper()
+		got := list(t, w.get(path), member)
+		if len(got) != 1 {
+			t.Fatal(path, got)
+		}
+		return got[0].(object)
+	}
+	version := func(x object) any { return x["ref"].(object)["version"] }
+
+	// Sources, their pages and their differences.
+	ref := object{}
+	for i, text := range []string{"第一段旧文。\n第二段。", "第一段新文。\n第二段。\n第三段。"} {
+		id := w.send("library/uploads", object{"name": "a.txt", "size": len(text), "sha256": hashed([]byte(text))})["upload_id"].(string)
+		w.ask("POST", "library/uploads/"+id+"/chunks", object{"index": 0, "data": []byte(text)}, 200, "")
+		w.ask("POST", "library/uploads/"+id+"/finish", nil, 200, "")
+		ref = w.send("library/sources", object{"id": "a", "base_version": i, "title": fmt.Sprint("第", i+1, "版"), "edition": "published", "file": object{"sha256": hashed([]byte(text)), "kind": "text"}})["ref"].(object)
+	}
+	for v, want := range map[string]object{"": {"v": 2.0, "title": "第2版", "paragraphs": 3}, "&version=1": {"v": 1.0, "title": "第1版", "paragraphs": 2}, "&version=2": {"v": 2.0, "title": "第2版", "paragraphs": 3}} {
+		if got := first("library/sources"+ofV86+"&id=a"+v, "sources"); version(got) != want["v"] || got["content"].(object)["title"] != want["title"] {
+			t.Error(v, got)
+		}
+		if got := w.get("library/sources/a/pages/1" + ofV86 + "&part=text" + v)["page"].(object); len(list(t, got, "paragraphs")) != want["paragraphs"] {
+			t.Error(v, got)
+		}
+	}
+	if got := w.get("library/sources/a/changes" + ofV86 + "&from=a&from_version=1"); len(list(t, got, "paragraphs")) == 0 {
+		t.Error("two versions without a difference:", got)
+	}
+	for _, same := range []string{"&from=a", "&from=a&from_version=1&version=1"} {
+		if got := w.get("library/sources/a/changes" + ofV86 + same); len(list(t, got, "paragraphs")) != 0 {
+			t.Error(same, got)
+		}
+	}
+	for _, none := range []string{"library/sources" + ofV86 + "&id=a&version=3", "library/sources/a/pages/1" + ofV86 + "&part=text&version=3", "library/sources/a/changes" + ofV86 + "&from=a&from_version=3", "library/sources/a/changes" + ofV86 + "&from=a&version=3"} {
+		w.ask("GET", none, nil, 404, "not_found")
+	}
+
+	// A construct with the measures of each version.
+	node := object{}
+	for i, name := range []string{"旧名", "新名"} {
+		node = w.send("dictionary/constructs", object{"id": "speed", "name": name, "base_version": i, "definition": object{"text": name + "的定义"}})["ref"].(object)
+		w.send("dictionary/measures", object{"id": fmt.Sprint("scale-", i+1), "construct": node, "kind": "scale", "scale": object{"name": fmt.Sprint("量表", i+1), "items": []string{"题项"}}})
+	}
+	for v, want := range map[string]object{"": {"v": 2.0, "name": "新名", "n": 2}, "&version=1": {"v": 1.0, "name": "旧名", "n": 1}, "&version=2": {"v": 2.0, "name": "新名", "n": 1}} {
+		got := first("dictionary/constructs"+ofV86+"&id=speed"+v, "constructs")
+		if version(got) != want["v"] || got["construct"].(object)["name"] != want["name"] || len(list(t, got, "measures")) != want["n"] {
+			t.Error(v, got)
+		}
+	}
+	w.ask("GET", "dictionary/constructs"+ofV86+"&id=speed&version=3", nil, 404, "not_found")
+	w.ask("GET", "dictionary/constructs"+ofV86+"&id=none", nil, 404, "not_found")
+
+	// Forks with their judgments, and drafts with what they lack.
+	nodes := []object{{"id": "speed", "construct": node}}
+	for _, name := range []string{"warm", "worth", "own"} {
+		nodes = append(nodes, object{"id": name, "construct": w.send("dictionary/constructs", object{"id": name, "name": name})["ref"]})
+	}
+	model := w.send("models", object{"id": "m", "nodes": []object{nodes[0], nodes[3]}, "edges": []object{{"id": "speed-own", "from": "speed", "to": "own", "expected": "+"}}})["ref"]
+	op := object{"kind": "fork_order", "edge": "speed-own", "mediators": nodes[1:3], "keep_direct": true}
+	shown := w.ask("POST", "models/m/preview", object{"study": v86, "base_version": 1, "op": op}, 200, "")
+	w.send("models/m/apply", object{"base_version": 1, "op": op, "preview_sha256": shown["preview_sha256"], "reason": "次序未定"})
+	passage := w.send("library/passages", object{"id": "p", "source": ref, "loc": object{"page": 1, "paragraph": 1}, "quote": "第一段新文", "span": []int{0, 5}})["ref"]
+	fork := unpack[refs.Object](t, raw(t, first("forks"+ofV86, "forks")))
+	content, e := refs.Read[causal.Fork](fork)
+	must(t, e)
+	id := "&id=" + url.QueryEscape(fork.Ref.ID)
+	w.send("forks", object{"id": fork.Ref.ID, "base_version": 1, "branch": content.Branches[1].ID, "order_basis": "timed_measurement", "passage": passage, "judgment": "sufficient", "predictions": []string{"先变的是温度"}, "limits": "", "reason": "测了三次"})
+	for v, want := range map[string][2]any{"": {2.0, "supported"}, "&version=1": {1.0, "undetermined"}, "&version=2": {2.0, "supported"}} {
+		got := first("forks"+ofV86+id+v, "forks")
+		if at := list(t, got, "judgments")[1].(object); version(got) != want[0] || at["order"] != want[1] {
+			t.Error(v, version(got), at["order"])
+		}
+	}
+	w.ask("GET", "forks"+ofV86+id+"&version=3", nil, 404, "not_found")
+	draft := object{"id": "x", "model": model, "edges": []string{"speed-own"}, "judgment_rule": object{"text": "先查时序", "test": "比较"}}
+	w.send("experiments", draft)
+	w.send("experiments", with(draft, object{"base_version": 1, "judgment_rule": object{"text": "改过的规则", "test": "比较"}, "planned_contrasts": []object{{"id": "main", "elements": []string{"speed-own"}, "failure": "没有差异", "weights": object{}}}}))
+	for v, want := range map[string]object{"": {"v": 2.0, "rule": "改过的规则"}, "&version=1": {"v": 1.0, "rule": "先查时序"}, "&version=2": {"v": 2.0, "rule": "改过的规则"}} {
+		got := first("experiments"+ofV86+"&id=x"+v, "experiments")
+		lacks := strings.Contains(string(raw(t, got["incomplete"])), "no_contrast")
+		if version(got) != want["v"] || got["experiment"].(object)["judgment_rule"].(object)["text"] != want["rule"] || lacks != (want["v"] == 1.0) {
+			t.Error(v, got)
+		}
+	}
+	w.ask("GET", "experiments"+ofV86+"&id=x&version=3", nil, 404, "not_found")
+
+	// What has no versions, or is no single object, does not pretend to.
+	for _, path := range []string{"library/reviews", "research-decisions", "suggestions", "models/m/links"} {
+		w.get(path + ofV86)
+		w.ask("GET", path+ofV86+"&id=x&version=1", nil, 400, "bad_request")
+	}
+	for _, path := range []string{"library/searches", "library/sources", "library/claims", "dictionary/constructs", "dictionary/measures", "models", "forks", "experiments", "directions", "library/alignments"} {
+		w.ask("GET", path+ofV86+"&version=1", nil, 400, "bad_request")
+	}
+	w.ask("GET", "library/searches"+ofV86+"&id=none", nil, 404, "not_found")
+}
+
+// A synthetic study and a real one may have the same name. A request that does
+// not say which one it means changes neither.
+func TestStudyIsNamedInFull(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	real := object{"id": "v86", "synthetic": false}
+	begin := object{"kind": "question", "original": "合成问题"}
+	start := w.send("starts", begin)["ref"].(object)
+	w.ask("POST", "starts", with(begin, object{"study": real, "request_id": "real"}), 200, "")
+	before := snapshot(t, w.work)
+	unclear := []any{nil, object{"id": "v86"}, object{"id": "v86", "synthetic": nil}, object{"id": "v86", "synthetic": "false"}, object{"synthetic": true}, object{"id": "", "synthetic": true}, "v86"}
+	for _, x := range libraryRoutes {
+		if x.method != "POST" || strings.HasPrefix(x.path, "library/uploads/") {
+			continue
+		}
+		for _, study := range unclear {
+			w.ask("POST", strings.Replace(x.path, "*", "v86", 1), with(begin, object{"study": study, "request_id": "unclear"}), 400, "bad_request")
+		}
+	}
+	for _, x := range modelRoutes {
+		if x.method == "POST" {
+			for _, study := range unclear {
+				w.ask("POST", strings.Replace(x.path, "*", "v86", 1), object{"study": study, "request_id": "unclear"}, 400, "bad_request")
+			}
+		}
+	}
+	// So does one that it only refers to.
+	anchor := func(study any) object {
+		return object{"study": real, "request_id": "idea", "text": "想到的一句", "anchor": with(start, object{"study": study}), "node": "", "kind": ""}
+	}
+	for _, study := range []any{object{"id": "v86"}, object{"id": "v86", "synthetic": nil}} {
+		w.ask("POST", "ideas", anchor(study), 400, "bad_request")
+	}
+	grant := object{"study": "v86", "grants": []object{{"id": "g", "object": object{"study": "v86", "runless": object{"study": object{"id": "v86"}, "run": nil, "libraries": []any{}}}}}}
+	w.ask("POST", "policy/v86", object{"request_id": "grant", "body": object{"base_version": 0, "confirm": confirmPolicy, "policy": grant}}, 400, "bad_request")
+	if after := snapshot(t, w.work); !reflect.DeepEqual(before, after) {
+		t.Fatal("something was written")
+	}
+	w.ask("POST", "ideas", with(anchor(v86), object{"study": v86}), 200, "")
 }

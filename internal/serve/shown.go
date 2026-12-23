@@ -1,13 +1,20 @@
 package serve
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
@@ -19,13 +26,65 @@ import (
 
 var errUnrecorded = errors.New("活动日志写不进，所以不显示估计值")
 
-// census knows which run belongs to which study. A verified archive does not
-// change its study, so each is read once.
+// census knows which run belongs to which study. Each archive is read once, as
+// long as none of its files changes.
 type census struct {
 	runs string
 
-	mu      sync.Mutex
-	studies map[string]refs.Study
+	mu    sync.Mutex
+	known map[string]owned
+}
+
+type owned struct {
+	study  refs.Study
+	print  string
+	result figures
+}
+
+// fingerprint changes when anybody touches a file of an archive, or what the
+// receipts say about it. That takes no reading of the files.
+func fingerprint(runs, id string) (string, error) {
+	h := sha256.New()
+	e := filepath.WalkDir(filepath.Join(runs, id), func(file string, _ fs.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		var s syscall.Stat_t
+		if e = syscall.Lstat(file, &s); e == nil {
+			fmt.Fprintf(h, "%q %d %d %v %v\n", file, s.Mode, s.Size, s.Mtimespec, s.Ctimespec)
+		}
+		return e
+	})
+	raw, bad := os.ReadFile(filepath.Join(runs, "RECEIPTS.jsonl"))
+	if e = errors.Join(e, bad); e != nil {
+		return "", e
+	}
+	for line := range bytes.Lines(raw) {
+		if bytes.Contains(line, []byte(id)) {
+			h.Write(line)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// owner says which study a usable run belongs to. The caller holds the lock.
+func (l *census) owner(id string) (refs.Study, bool) {
+	print, e := fingerprint(l.runs, id)
+	if old := l.known[id]; e == nil && old.print == print {
+		return old.study, true
+	}
+	delete(l.known, id)
+	r := lineage.Open(l.runs + "/" + id)
+	if e != nil || !r.Eligibility.OK() {
+		return refs.Study{}, false
+	}
+	c, e := r.Coefficient()
+	if e != nil {
+		return refs.Study{}, false
+	}
+	x := owned{refs.Study{ID: r.Declaration.Study.ID, Synthetic: r.Declaration.Synthetic}, print, figures{c.Estimate, c.SE, c.N}}
+	l.known[id] = x
+	return x.study, true
 }
 
 // counted are the runs that matter to a study: those of it that can be used, those
@@ -43,25 +102,39 @@ func (c *census) of(study refs.Study) (out counted, e error) {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
 		}
-		s, known := c.studies[d.Name()]
-		if !known {
-			dir := c.runs + "/" + d.Name()
-			r := lineage.Open(dir)
-			if !r.Eligibility.OK() {
-				id, synthetic, e := lineage.Owner(dir)
-				if e != nil {
-					out.unknown = append(out.unknown, d.Name())
-				} else if (refs.Study{ID: id, Synthetic: synthetic}) == study {
-					out.damaged = append(out.damaged, d.Name())
-				}
-				continue
+		s, usable := c.owner(d.Name())
+		if !usable {
+			id, synthetic, e := lineage.Owner(c.runs + "/" + d.Name())
+			if e != nil {
+				out.unknown = append(out.unknown, d.Name())
+			} else if (refs.Study{ID: id, Synthetic: synthetic}) == study {
+				out.damaged = append(out.damaged, d.Name())
 			}
-			s = refs.Study{ID: r.Declaration.Study.ID, Synthetic: r.Declaration.Synthetic}
-			c.studies[d.Name()] = s
-		}
-		if s == study {
+		} else if s == study {
 			out.whole = append(out.whole, d.Name())
 		}
+	}
+	return out, nil
+}
+
+type estimated struct {
+	run    string
+	result figures
+}
+
+// estimated lists the runs of a study that can be used, with their results. A
+// delivery does not say whether its study is synthetic, so it may be of either.
+func (c *census) estimated(study string) (out []estimated, e error) {
+	for _, synthetic := range []bool{true, false} {
+		runs, e := c.of(refs.Study{ID: study, Synthetic: synthetic})
+		if e != nil {
+			return nil, e
+		}
+		c.mu.Lock()
+		for _, id := range runs.whole {
+			out = append(out, estimated{id, c.known[id].result})
+		}
+		c.mu.Unlock()
 	}
 	return out, nil
 }
@@ -88,7 +161,7 @@ func (x Seen) ref() refs.Ref {
 }
 
 func OpenShownLog(runs, workspace string) *ShownLog {
-	return &ShownLog{census: &census{runs: runs, studies: map[string]refs.Study{}}, workspace: workspace, process: rand.Text()}
+	return &ShownLog{census: &census{runs: runs, known: map[string]owned{}}, workspace: workspace, process: rand.Text()}
 }
 
 func (l *ShownLog) store(study refs.Study) *session.Store {
@@ -156,14 +229,21 @@ func (l *ShownLog) Note(surface string, runs ...Seen) error {
 // Events tells the models what was seen. The coverage starts here at the latest,
 // so a rule that is written before there is any run is known to be.
 func (l *ShownLog) Events(study refs.Study) ([]causal.Event, bool, error) {
-	if e := l.Cover(study); e != nil {
-		return nil, false, e
+	out, whole := []causal.Event{}, true
+	e := l.Cover(study)
+	var log []session.Event
+	if e == nil {
+		log, e = l.store(study).Events()
 	}
-	log, e := l.store(study).Events()
+	if errors.Is(e, session.ErrDamaged) {
+		// What can still be read may show that a result came first. Nothing can
+		// show any more that it did not.
+		log, _, e = l.store(study).Legible()
+		whole = false
+	}
 	if e != nil {
 		return nil, false, e
 	}
-	out, whole := []causal.Event{}, true
 	for _, x := range log {
 		one := causal.Event{Seq: int(x.Seq), Kind: "other"}
 		if x.Type == "log_repaired" {
@@ -221,14 +301,9 @@ func (l *ShownLog) Archived(id string) (Seen, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s, known := l.studies[id]
-	if !known {
-		r := lineage.Open(l.runs + "/" + id)
-		if !r.Eligibility.OK() {
-			return Seen{}, lineage.ErrIneligible
-		}
-		s = refs.Study{ID: r.Declaration.Study.ID, Synthetic: r.Declaration.Synthetic}
-		l.studies[id] = s
+	s, usable := l.owner(id)
+	if !usable {
+		return Seen{}, lineage.ErrIneligible
 	}
 	return Seen{s, id, hashed(raw)}, nil
 }
@@ -250,15 +325,6 @@ func (a *api) shown(w http.ResponseWriter, surface string, runs ...string) bool 
 		}
 	}
 	return true
-}
-
-// seen is for a task, whose material has the results of its base run.
-func (d *desk) seen(run string) error {
-	x, e := d.bench.Shown.Archived(run)
-	if e != nil {
-		return e
-	}
-	return d.bench.Shown.Note("task", x)
 }
 
 // shownIn looks for estimates in what the older routes return.

@@ -14,7 +14,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 // taskInput is the file that describes a task or a capability test.
@@ -134,13 +133,6 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 	case "create":
 		if q.Copy == "" {
 			shown, e := r.Preview(q)
-			if e == nil {
-				// The copy has the results of the base run.
-				e = noteShown(*runs, *workspace, func(l *serve.ShownLog) ([]serve.Seen, error) {
-					x, e := l.Archived(q.Base)
-					return []serve.Seen{x}, e
-				})
-			}
 			if e != nil {
 				return nil, e
 			}

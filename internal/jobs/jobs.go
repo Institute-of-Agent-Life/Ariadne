@@ -93,6 +93,7 @@ type Job struct {
 	Note          string            `json:"note,omitempty"`
 	Cause         *Cause            `json:"cause,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
+	Price         *int64            `json:"price,omitempty"` // of a search, if the database raised or lowered it since
 	Resolution    *Resolution       `json:"resolution,omitempty"`
 	// Wall time is charged from these two marks. An empty end means that
 	// nothing recorded when the work stopped.
@@ -113,6 +114,7 @@ type Receipt struct {
 	Reason        string            `json:"reason,omitempty"`
 	Keys          []string          `json:"keys,omitempty"`
 	Ended         string            `json:"ended_at,omitempty"`
+	Amount        *int64            `json:"amount,omitempty"` // what a search costs, until it is settled
 	// Evidence says for a remote job which layers were proven. Without it the
 	// end of the job counts as proof, as it does for a local process.
 	Evidence map[string]string `json:"evidence,omitempty"`
@@ -748,7 +750,15 @@ func (s *Store) Enter(id, name string) error {
 }
 func (s *Store) accept(j *Job, provider string) error { return s.acceptAt(j, provider, now()) }
 func (s *Store) acceptAt(j *Job, provider, at string) error {
-	if provider == "" || j.script() || j.Exec != "intent" {
+	if provider == "" {
+		return ErrConflict
+	}
+	return s.start(j, provider, at)
+}
+
+// start records that work left. What the provider calls it may not be known yet.
+func (s *Store) start(j *Job, provider, at string) error {
+	if j.script() || j.Exec != "intent" {
 		return ErrConflict
 	}
 	j.Accepted = provider
@@ -1015,6 +1025,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 				return ErrUnverified
 			}
 			for _, name := range []string{"grant.json", "started"} {
+				if name == "grant.json" && j.Kind == LibrarySearch {
+					continue // it had one when its price changed, and only its start says that it left
+				}
 				if _, err := s.Root.Lstat(j.dir() + name); !errors.Is(err, os.ErrNotExist) {
 					return ErrUnverified
 				}
@@ -1028,9 +1041,16 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			j.Exec, j.Outcome, j.Waiting, j.CostState = "abandoned", "abandoned", "", "settled"
 			return s.save(j, "abandoned")
 		}
+		if j.Kind == LibrarySearch {
+			release, e := s.closing(j, r)
+			if e != nil {
+				return e
+			}
+			defer release()
+		}
 		if j.Exec == "exited" && j.CostState == "unknown" && !j.script() {
 			// The job has ended and only its cost is open.
-			if r.Usage == nil || *r.Usage < 0 || r.ProviderID == "" || r.ProviderID != j.Accepted || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
+			if r.Usage == nil || *r.Usage < 0 || !j.called(r.ProviderID) || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
 				return ErrUnverified
 			}
 			if r != (Resolution{ConfirmUsage: true, Outcome: j.Outcome, ProviderID: r.ProviderID, Usage: r.Usage, Reason: r.Reason}) {
@@ -1044,7 +1064,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			}
 			// The decision is kept before the charge. A charge that is found later
 			// then still says why.
-			j.Resolution = &r
+			j.Resolution, j.Accepted = &r, r.ProviderID
 			if e := s.save(j, "resolved"); e != nil {
 				return e
 			}
@@ -1058,7 +1078,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 		}
 		proof := false
 		if r.Usage != nil || r.ProviderID != "" {
-			if j.script() || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || j.Accepted != r.ProviderID {
+			if j.script() || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || !j.called(r.ProviderID) {
 				return ErrUnverified
 			}
 			if len(j.Usage) > 0 {
@@ -1125,7 +1145,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			// Resolve the origin only. The reservation remains outstanding.
 			proof = true
 		}
-		if !j.script() && (r.Outcome == "failed" || r.Outcome == "stopped") {
+		if !j.script() && j.Kind != LibrarySearch && (r.Outcome == "failed" || r.Outcome == "stopped") {
 			proof = true
 		}
 		if !proof && !r.AcceptRisk {
@@ -1138,6 +1158,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 				return e
 			}
 			return s.finish(j, verified)
+		}
+		if j.Kind == LibrarySearch {
+			j.Accepted = r.ProviderID
 		}
 		j.Exec = "exited"
 		j.Outcome = r.Outcome

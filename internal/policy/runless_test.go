@@ -33,10 +33,13 @@ func granted(action, runless string) Policy {
 }
 
 func searching(id string) (jobs.Binding, jobs.Task) {
-	args := `{"study":{"id":"s","synthetic":true},"library":"one","query_sha256":"q","filters_sha256":"f","disciplines":["psychology"],"egress":"search-1","price":2}`
+	args := `{"study":{"id":"s","synthetic":true},"library":"one","query_sha256":"q-` + id + `","filters_sha256":"f","disciplines":["psychology"],"egress":"search-1","price":2}`
 	return jobs.Binding{RequestID: id, Kind: jobs.LibrarySearch, TaskID: "search-" + id, StepKey: "search", OriginStep: "search-" + id, Executor: Local(),
 		GrantIDs: []string{"g"}, PolicyVersion: 1, Args: json.RawMessage(args), ArgumentsSHA256: digest([]byte(args))}, jobs.Task{ID: "search-" + id, Study: "s"}
 }
+
+// ready finds nothing against a search at the last moment.
+func ready(*jobs.Job) error { return nil }
 
 func searches(t *testing.T) *jobs.Store {
 	t.Helper()
@@ -109,7 +112,7 @@ func TestSearchJobs(t *testing.T) {
 	exact(t)
 	s := searches(t)
 	b, task := searching("early")
-	if _, e := s.PrepareSearch(b, task); !errors.Is(e, ErrDenied) {
+	if _, e := s.PrepareSearch(t.Context(), b, task); !errors.Is(e, ErrDenied) {
 		t.Fatal("no policy", e)
 	}
 	limited := granted("search_library", libraries)
@@ -118,12 +121,12 @@ func TestSearchJobs(t *testing.T) {
 
 	// An unknown price waits for the researcher, and nothing can leave.
 	b, task = searching("priced")
-	j, e := s.PrepareSearch(b, task)
+	j, e := s.PrepareSearch(t.Context(), b, task)
 	requireOK(t, e)
 	if j.Waiting != "budget_confirm" {
 		t.Fatal(j.Exec, j.Waiting)
 	}
-	if release, e := s.SendSearch(j.ID); release != nil || e != nil {
+	if release, e := s.SendSearch(t.Context(), j.ID, ready); release != nil || e != nil {
 		t.Fatal(release != nil, e)
 	}
 	requireOK(t, budget.Confirm(s, j.ID, 3, true))
@@ -137,7 +140,7 @@ func TestSearchJobs(t *testing.T) {
 	prepare := func(id string) string {
 		t.Helper()
 		b, task := searching(id)
-		j, e := s.PrepareSearch(b, task)
+		j, e := s.PrepareSearch(t.Context(), b, task)
 		requireOK(t, e)
 		if j.Exec != "intent" {
 			t.Fatal(id, j.Exec, j.Waiting)
@@ -157,7 +160,7 @@ func TestSearchJobs(t *testing.T) {
 		t.Fatal(j.Exec)
 	}
 	for _, want := range []bool{true, false} {
-		if release, e := s.SendSearch(first); (release != nil) != want || e != nil {
+		if release, e := s.SendSearch(t.Context(), first, ready); (release != nil) != want || e != nil {
 			t.Fatal(release != nil, e)
 		}
 	}
@@ -179,7 +182,7 @@ func TestSearchJobs(t *testing.T) {
 
 	// A lost one keeps its reservation until the database says that it never came.
 	second := prepare("second")
-	_, e = s.SendSearch(second)
+	_, e = s.SendSearch(t.Context(), second, ready)
 	requireOK(t, e)
 	requireOK(t, s.LoseSearch(second))
 	if j := state(second); j.Exec != "unverified" || j.CostState != "unknown" {
@@ -199,7 +202,7 @@ func TestSearchJobs(t *testing.T) {
 	// Stopping it before it leaves ends it.
 	third := prepare("third")
 	requireOK(t, s.Control(third, "stop"))
-	if release, e := s.SendSearch(third); release != nil || e == nil {
+	if release, e := s.SendSearch(t.Context(), third, ready); release != nil || e == nil {
 		t.Fatal(release != nil, e)
 	}
 	if j := state(third); !j.NeverRan() {
@@ -212,7 +215,7 @@ func TestSearchJobs(t *testing.T) {
 		t.Fatalf("%+v", j)
 	}
 	b, task = searching("fifth")
-	if _, e = s.PrepareSearch(b, task); !errors.Is(e, ErrDenied) {
+	if _, e = s.PrepareSearch(t.Context(), b, task); !errors.Is(e, ErrDenied) {
 		t.Fatal(e)
 	}
 }
@@ -224,17 +227,17 @@ func TestSearchLimit(t *testing.T) {
 	p := granted("search_library", libraries)
 	p.Grants[0].Limits.Count = 1
 	requireOK(t, Publish(s, p, true, 0))
-	requireOK(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"local/search_library": 0}}, true, 0))
+	requireOK(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"local/search_library": 2}}, true, 0))
 	b, task := searching("one")
-	j, e := s.PrepareSearch(b, task)
+	j, e := s.PrepareSearch(t.Context(), b, task)
 	requireOK(t, e)
-	again, e := s.PrepareSearch(b, task)
+	again, e := s.PrepareSearch(t.Context(), b, task)
 	requireOK(t, e)
 	if again.ID != j.ID {
 		t.Fatal(again.ID)
 	}
 	b, task = searching("two")
-	if _, e = s.PrepareSearch(b, task); !errors.Is(e, budget.ErrLimit) {
+	if _, e = s.PrepareSearch(t.Context(), b, task); !errors.Is(e, budget.ErrLimit) {
 		t.Fatal(e)
 	}
 }

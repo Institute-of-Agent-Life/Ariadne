@@ -1,11 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -26,7 +29,7 @@ func importAction(flags *flag.FlagSet) func(study) (any, error) {
 	file := flags.String("file", "", "原文文件：PDF、HTML 或纯文本")
 	in := flags.String("in", "", "题目、作者、版本等的 JSON 文件")
 	return func(s study) (any, error) {
-		q, e := body(*in)
+		q, e := s.body(*in)
 		if e != nil {
 			return nil, e
 		}
@@ -34,15 +37,21 @@ func importAction(flags *flag.FlagSet) func(study) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		sha, e := s.Library.AddFile(s.Study, refs.Researcher(), data)
-		if e != nil {
-			return nil, e
-		}
 		kind := map[string]string{".pdf": "pdf", ".html": "html", ".htm": "html"}[strings.ToLower(filepath.Ext(*file))]
 		if kind == "" {
 			kind = "text"
 		}
-		q["file"] = map[string]any{"sha256": sha, "kind": kind}
+		q["file"] = map[string]any{"sha256": fmt.Sprintf("%x", sha256.Sum256(data)), "kind": kind}
+		var asked library.SourceRequest
+		if e = s.reads(q, &asked); e == nil {
+			e = s.Library.CheckSource(s.Study, asked)
+		}
+		if e == nil {
+			_, e = s.Library.AddFile(s.Study, refs.Researcher(), data)
+		}
+		if e != nil {
+			return nil, e
+		}
 		return s.post("library/sources", q)
 	}
 }
@@ -51,12 +60,13 @@ func importAction(flags *flag.FlagSet) func(study) (any, error) {
 // what became of them.
 func statusAction(flags *flag.FlagSet) func(study) (any, error) {
 	id := flags.String("id", "", "文献编号")
+	version := flags.String("version", "", "列出这一版")
 	in := flags.String("in", "", "状态、理由与受影响部分的 JSON 文件；不给则列出")
 	return func(s study) (any, error) {
 		if *in == "" {
-			return s.get("library/sources", "id", *id)
+			return s.get("library/sources", "id", *id, "version", *version)
 		}
-		q, e := body(*in)
+		q, e := s.body(*in)
 		if e != nil {
 			return nil, e
 		}
@@ -68,11 +78,12 @@ func statusAction(flags *flag.FlagSet) func(study) (any, error) {
 func impactAction(flags *flag.FlagSet) func(study) (any, error) {
 	kind := flags.String("kind", "passage", "passage 或 claim")
 	id := flags.String("id", "", "段落或主张的编号")
+	version := flags.String("version", "", "段落或主张的版本，默认最新")
 	return func(s study) (any, error) {
 		if *kind != "passage" && *kind != "claim" {
 			return nil, refs.ErrKind
 		}
-		o, e := s.latest(*kind, *id)
+		o, e := s.object(*kind, *id, *version)
 		if e != nil {
 			return nil, e
 		}

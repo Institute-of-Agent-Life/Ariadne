@@ -641,3 +641,49 @@ func TestUnverifiedStages(t *testing.T) {
 		}
 	}
 }
+
+// A search that was registered before the deferral does not leave after it, also
+// when nobody asked it to stop yet, and says which decision it was.
+func TestHeldSearch(t *testing.T) {
+	for name, stopped := range map[string]bool{"asked to stop": true, "not asked yet": false} {
+		t.Run(name, func(t *testing.T) {
+			s := setup(t)
+			task := func(id string) Task {
+				return Task{ID: id, Study: "study", Branch: "main", Goal: "goal", Channel: "local", By: "r"}
+			}
+			s.tasks(t, task("task"), task("other"))
+			prepare := func(request, id string) (*Job, error) {
+				args := raw(map[string]any{"study": map[string]any{"id": "study", "synthetic": true}, "library": "one", "query_sha256": request, "filters_sha256": "f", "disciplines": []string{"d"}, "egress": "e", "price": 0})
+				return s.PrepareSearch(t.Context(), Binding{Kind: LibrarySearch, RequestID: request, TaskID: id, StepKey: request, OriginStep: request, Executor: "researcher", Args: args, ArgumentsSHA256: sum(args)}, task(id))
+			}
+			held, e := prepare("held", "task")
+			must(t, e)
+			free, e := prepare("free", "other")
+			must(t, e)
+			id := s.hold(t, "defer", "task", "task")
+			if stopped {
+				must(t, s.Locked(s.StopHeldLocked))
+			}
+			for range 2 {
+				release, e := s.SendSearch(t.Context(), held.ID, func(*Job) error { return nil })
+				if release != nil {
+					t.Fatal("it was sent", e)
+				}
+				j, e := s.Get(held.ID)
+				must(t, e)
+				if !j.NeverRan() || j.Executed || j.Cause == nil || j.Cause.Kind != CauseHeld || !slices.Equal(j.Cause.Decisions, []string{id}) {
+					t.Fatalf("%+v %+v", j, j.Cause)
+				}
+			}
+			release, e := s.SendSearch(t.Context(), free.ID, func(*Job) error { return nil })
+			if e != nil || release == nil {
+				t.Fatal("another direction was held too", e)
+			}
+			release()
+			j, e := prepare("later", "task")
+			if j != nil && j.Exec == "intent" {
+				t.Fatal("registered in a deferred direction", j, e)
+			}
+		})
+	}
+}

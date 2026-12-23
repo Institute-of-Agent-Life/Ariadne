@@ -94,6 +94,10 @@ const (
 	// AwaitingAdapter marks a search whose adapter is not installed now. Its
 	// reservation stands, and it is not called lost.
 	AwaitingAdapter = "awaiting_adapter"
+	// Unsettled marks a search whose results are stored and whose cost is open.
+	Unsettled = "unsettled"
+	// Closed marks a search that the researcher ended. Its results never came.
+	Closed = "closed"
 )
 
 type Receipt struct {
@@ -123,15 +127,18 @@ type Ledger interface {
 	// Register checks the grant, reserves the limits and returns the job. The
 	// same task gets the same job, and another one under its request id is a
 	// conflict. It looks for the job under the same lock under which it makes one,
-	// because two callers may both have had nothing from Find.
-	Register(Task) (job, state string, err error)
+	// because two callers may both have had nothing from Find. While the outcome of
+	// an earlier search for the same is open, it refuses.
+	Register(context.Context, Task) (job, state string, err error)
 	// Send claims a prepared job. Only one caller ever gets a release, and holds the
-	// job until it calls it or its process ends.
-	Send(job string) (release func(), err error)
-	// Hold takes a job that was sent. It returns nil while somebody else has it:
-	// that request is still on its way.
-	Hold(job string) (release func(), err error)
-	Finish(job string, r Receipt) error
+	// job until it calls it or its process ends. Everything that let the job be
+	// registered has to hold still.
+	Send(ctx context.Context, job string) (release func(), err error)
+	// Hold takes a job that was sent, and says how it stands once it is held. The
+	// release is nil while somebody else has it: that request is still on its way.
+	Hold(job string) (release func(), state string, err error)
+	// Finish returns Finished, or Unsettled if the receipt does not tell the cost.
+	Finish(job string, r Receipt) (state string, err error)
 	// Lost marks a request that has no answer yet. An answer may have come in the
 	// meantime, and then it does nothing.
 	Lost(job string) error
@@ -209,7 +216,10 @@ func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q Sea
 	if err = refs.Reserved(raw, nil); err != nil {
 		return Outcome{}, err
 	}
-	out, release, err := s.claim(study, by, q)
+	if q.Filters == nil {
+		q.Filters = map[string]string{} // the same search as one with none
+	}
+	out, release, err := s.claim(ctx, study, by, q)
 	if err != nil || release == nil {
 		return out, err
 	}
@@ -225,7 +235,7 @@ func (s *Search) Run(ctx context.Context, study refs.Study, by refs.Actor, q Sea
 // claim finds the job of a request, or makes it. Only a caller that gets a release
 // has to send it. What is checked and recorded before a query leaves says nothing
 // about one that left already, so a repeat goes by the ledger alone.
-func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Outcome, release func(), err error) {
+func (s *Search) claim(ctx context.Context, study refs.Study, by refs.Actor, q SearchRequest) (out Outcome, release func(), err error) {
 	query, err := refs.Digest(q.Query.Query)
 	if err != nil {
 		return out, nil, err
@@ -252,7 +262,7 @@ func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Ou
 		if task.Egress, err = s.Guard(study, by, q.RequestID, q.Query); err != nil {
 			return out, nil, err
 		}
-		if out.Job, out.State, err = s.Ledger.Register(task); err != nil {
+		if out.Job, out.State, err = s.Ledger.Register(ctx, task); err != nil {
 			return out, nil, err
 		}
 	}
@@ -260,7 +270,7 @@ func (s *Search) claim(study refs.Study, by refs.Actor, q SearchRequest) (out Ou
 		out, err = s.stored(study, out)
 		return out, nil, err
 	}
-	release, err = s.Ledger.Send(out.Job)
+	release, err = s.Ledger.Send(ctx, out.Job)
 	out.State = Sent
 	return out, release, err
 }
@@ -305,11 +315,12 @@ func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, f
 
 func (s *Search) settle(out Outcome) (Outcome, error) {
 	rec, err := refs.Read[Record](*out.Record)
-	if err == nil {
-		err = s.Ledger.Finish(out.Job, Receipt{out.Record.Ref.SHA256, rec.Usage, rec.ProviderRequestID})
+	if err != nil {
+		return out, err
 	}
+	state, err := s.Ledger.Finish(out.Job, Receipt{out.Record.Ref.SHA256, rec.Usage, rec.ProviderRequestID})
 	if err == nil {
-		out.State = Finished
+		out.State = state
 	}
 	return out, err
 }
@@ -357,17 +368,19 @@ type Pending struct {
 // Reconcile finds out what became of a request that was sent, and never sends
 // it again. Without lookup it stays unverified until the researcher supplies
 // evidence from the provider. A request that somebody still works on is left to
-// them: the database may not have it yet, and would say that it never came.
+// them: the database may not have it yet, and would say that it never came. One
+// that came to its end before it could be held keeps that end.
 func (s *Search) Reconcile(ctx context.Context, p Pending) (Outcome, error) {
-	release, err := s.Ledger.Hold(p.Job)
+	release, state, err := s.Ledger.Hold(p.Job)
 	if err != nil || release == nil {
 		return Outcome{Job: p.Job, State: Sent}, err
 	}
 	defer release()
-	out, err := s.stored(p.Study, Outcome{Job: p.Job, State: Unverified})
-	if err != nil {
-		return out, err
+	out, err := s.stored(p.Study, Outcome{Job: p.Job, State: state})
+	if err != nil || !one(state, Sent, Unverified, Unsettled) {
+		return out, err // somebody else was first
 	}
+	out.State = Unverified
 	if out.Record != nil {
 		// The results arrived and only the receipt is missing.
 		return s.settle(out)
@@ -380,15 +393,15 @@ func (s *Search) Reconcile(ctx context.Context, p Pending) (Outcome, error) {
 	if err = s.Ledger.Lost(p.Job); err != nil || !a.Describe().Lookup {
 		return out, err
 	}
-	state, found, err := a.Lookup(ctx, p.Job)
+	known, found, err := a.Lookup(ctx, p.Job)
 	if err != nil {
 		return out, nil // no answer is no evidence either way
 	}
-	switch state {
+	switch known {
 	case Found:
 		return s.finish(p.Study, p.By, out, p.Query, found)
 	case NotAccepted:
-		sha, err := refs.Digest(map[string]any{"state": state, "results": found})
+		sha, err := refs.Digest(map[string]any{"state": known, "results": found})
 		if err != nil {
 			return out, err
 		}

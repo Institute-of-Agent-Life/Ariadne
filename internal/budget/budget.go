@@ -375,6 +375,10 @@ func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 		return 0, err
 	}
 	price, known := c.Prices[r.Price]
+	if asked, ok := j.Asked(); ok {
+		// A table that says something else was not agreed to for this price.
+		known, price = known && price == asked, asked
+	}
 	if j.Exec == "intent" || j.Exec == "started" {
 		v, err := lookup(s, j.ID)
 		if err != nil || v.State != Reserved || v.Study != r.Study || v.Channel != r.Channel || v.Grant != r.Grant || v.Local != r.Local || v.Price != r.Price {
