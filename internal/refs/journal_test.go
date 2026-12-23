@@ -267,7 +267,8 @@ func TestInterruptedLine(t *testing.T) {
 		{first + strings.Repeat("\x00", 99), first + second, nil}, {first + strings.Repeat("\x00", 99) + "\n", first + second, nil},
 		{first + `{"seq":3}` + "\n", "", ErrDamaged}, {first + "{\n{\n", "", ErrDamaged},
 		{first + "{\n{", "", ErrDamaged}, {first + "{\n" + `{"seq":3}`, "", ErrDamaged}, {first + "{\n" + `{"seq":3}` + "\n", "", ErrDamaged},
-		{"{\n", "{\n" + second, nil}, {first + second + second, first + second + second, nil}, // for the reader of the log to find
+		{"{\n{\n", "", ErrDamaged}, {`{"seq":1` + "\n" + `"seq":2}` + "\n", "", ErrDamaged}, {"{\n", "", ErrDamaged}, {"{\n" + `{"se`, "", ErrDamaged},
+		{first + second + second, first + second + second, nil}, {first + second + "{\n", first + second + "{\n", nil}, // for the reader of the log to find
 	} {
 		try(c, true)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -47,6 +48,32 @@ func put(j *Journal, request, kind, id string, base int, content any) (Object, e
 		return Object{}, err
 	}
 	return r.Outputs[0], nil
+}
+
+// No kind has a version below zero, whichever file it would lead to.
+func TestNegativeVersions(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	for _, kind := range []string{"dataset", "coding_suggestion", "definition"} {
+		o, err := put(j, kind, kind, "x", 0, text{"一"})
+		must(t, err)
+		must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+			for _, version := range []int{0, -1, math.MinInt} {
+				ref := o.Ref
+				ref.Version += version
+				if ref.Version > 0 || version == 0 {
+					_, err := v.Resolve(ref)
+					must(t, err)
+					continue
+				}
+				_, err := v.Resolve(ref)
+				is(t, err, ErrNotFound)
+				_, err = v.Version(kind, "x", ref.Version)
+				is(t, err, ErrNotFound)
+			}
+			return nil
+		}))
+	}
 }
 
 func TestVersions(t *testing.T) {

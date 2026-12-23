@@ -115,17 +115,17 @@ func split(data []byte) ([][]byte, int) {
 
 // Whole says where the last whole line of a log ends. What follows is a part of
 // one line that was interrupted: without its end or, since the disk can keep the
-// end of a long line and not the start, without that. If two such parts follow,
-// nobody knows what they were.
+// end of a long line and not the start, without that. If there is another such
+// part before it, nobody knows what they were.
 func Whole(data []byte) (int, error) {
 	list, end := split(data)
-	if end == 0 || json.Valid(list[len(list)-1]) {
-		return end, nil
+	if n := len(list); end == len(data) && n > 0 && !json.Valid(list[n-1]) {
+		list, end = list[:n-1], end-len(list[n-1])-1
 	}
-	if end < len(data) {
+	if end < len(data) && slices.ContainsFunc(list, func(line []byte) bool { return !json.Valid(line) }) {
 		return 0, ErrDamaged
 	}
-	return end - len(list[len(list)-1]) - 1, nil
+	return end, nil
 }
 
 // publishLine adds line number seq unless it is there already. A part of a line
@@ -140,6 +140,9 @@ func publishLine(r *os.Root, name string, seq int, line []byte) error {
 		return err
 	}
 	old, end := split(data)
+	if whole < end && len(old) < seq {
+		return ErrDamaged // the part is in the place of a line before this one
+	}
 	if len(old) == seq {
 		old, end = split(data[:whole])
 	}
