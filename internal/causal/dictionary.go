@@ -392,23 +392,12 @@ type Entry struct {
 func (s *Store) Dictionary(study refs.Study) (out []Entry, err error) {
 	out = []Entry{}
 	err = s.read(study, func(r *reader) error {
-		ids, err := r.IDs("measure")
+		measures, err := r.measures()
 		if err != nil {
 			return err
 		}
-		measures := map[string][]refs.Object{}
-		for _, id := range ids {
-			o, err := r.Latest("measure", id)
-			if err != nil {
-				return err
-			}
-			m, err := refs.Read[Measure](o)
-			if err != nil {
-				return err
-			}
-			measures[m.Construct.ID] = append(measures[m.Construct.ID], o)
-		}
-		if ids, err = r.IDs("construct"); err != nil {
+		ids, err := r.IDs("construct")
+		if err != nil {
 			return err
 		}
 		for _, id := range ids {
@@ -416,7 +405,7 @@ func (s *Store) Dictionary(study refs.Study) (out []Entry, err error) {
 			if err != nil {
 				return err
 			}
-			e, err := described(o, measures[id])
+			e, err := described(o, measures[o.Ref])
 			if err != nil {
 				return err
 			}
@@ -427,40 +416,52 @@ func (s *Store) Dictionary(study refs.Study) (out []Entry, err error) {
 	return out, err
 }
 
-// Entry reads one version of a construct, with the last version of each measure
-// that was made for just that one.
+// Entry reads one version of a construct.
 func (s *Store) Entry(ref refs.Ref) (e Entry, err error) {
 	err = s.read(ref.Study, func(r *reader) error {
 		o, err := r.Resolve(ref)
 		if err != nil {
 			return err
 		}
-		ids, err := r.IDs("measure")
+		measures, err := r.measures()
 		if err != nil {
 			return err
 		}
-		measures := []refs.Object{}
-		for _, id := range ids {
-			m, err := r.Latest("measure", id)
-			if err != nil {
-				return err
-			}
-			for n := m.Ref.Version; n > 0; n-- {
-				if m, err = r.Version("measure", id, n); err != nil {
-					return err
-				}
-				if x, err := refs.Read[Measure](m); err != nil {
-					return err
-				} else if x.Construct == ref {
-					measures = append(measures, m)
-					break
-				}
-			}
-		}
-		e, err = described(o, measures)
+		e, err = described(o, measures[ref])
 		return err
 	})
 	return e, err
+}
+
+// measures finds the last version of each measure that was made for each version
+// of a construct. A new definition needs a measure of its own.
+func (r *reader) measures() (map[refs.Ref][]refs.Object, error) {
+	ids, err := r.IDs("measure")
+	if err != nil {
+		return nil, err
+	}
+	out := map[refs.Ref][]refs.Object{}
+	for _, id := range ids {
+		o, err := r.Latest("measure", id)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[refs.Ref]bool{}
+		for n := o.Ref.Version; n > 0; n-- {
+			if o, err = r.Version("measure", id, n); err != nil {
+				return nil, err
+			}
+			m, err := refs.Read[Measure](o)
+			if err != nil {
+				return nil, err
+			}
+			if !seen[m.Construct] {
+				seen[m.Construct] = true
+				out[m.Construct] = append(out[m.Construct], o)
+			}
+		}
+	}
+	return out, nil
 }
 
 func described(o refs.Object, measures []refs.Object) (Entry, error) {

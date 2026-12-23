@@ -14,7 +14,7 @@ import (
 
 // ProposeIf makes the proposal of a published change of a model. A request that
 // was answered gets the same receipt again, whatever cond would say now. Under
-// the same id, another input is a conflict.
+// the same id, another input is a conflict, also one about another base run.
 func (d *Dispatcher) ProposeIf(input json.RawMessage, requestID string, cond func() error) (refs.Receipt, error) {
 	var in Input
 	if json.Unmarshal(input, &in) != nil || in.RequestID != "" {
@@ -22,13 +22,13 @@ func (d *Dispatcher) ProposeIf(input json.RawMessage, requestID string, cond fun
 	}
 	in.RequestID = requestID
 	p, e := locked(d, func() (*Proposal, error) {
-		if p, e := d.Proposal(proposalID(in.Base.Run, requestID)); e == nil {
+		if p, e := d.answer(requestID, in.Base.Run); e != nil {
+			return nil, e
+		} else if p != nil {
 			if !p.asked(in) {
 				return nil, ErrConflict
 			}
 			return p, nil
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return nil, e
 		}
 		if e := cond(); e != nil {
 			return nil, e
@@ -43,6 +43,21 @@ func (d *Dispatcher) ProposeIf(input json.RawMessage, requestID string, cond fun
 		return refs.Receipt{}, e
 	}
 	return refs.Receipt{ID: p.ID, ContentSHA256: p.ContentSHA256}, nil
+}
+
+// answer finds the proposal that a request led to, or nil. Its id has the base run
+// in it, so all of them have to be looked at if the same one has none.
+func (d *Dispatcher) answer(request, base string) (*Proposal, error) {
+	if p, e := d.Proposal(proposalID(base, request)); !errors.Is(e, os.ErrNotExist) {
+		return p, e
+	}
+	all, e := d.Proposals()
+	for _, p := range all {
+		if p.RequestID == request && !p.Generated {
+			return &p, nil
+		}
+	}
+	return nil, e
 }
 
 // Request names the request that made a proposal. It is empty for one that was

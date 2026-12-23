@@ -69,6 +69,32 @@ func TestProposeIf(t *testing.T) {
 			t.Errorf("another %s: %v %v", name, got, e)
 		}
 	}
+	// Neither does another base run make it another request, even one that the
+	// condition refuses. Without the id it would be a proposal of its own.
+	first := f.base
+	f.generate(t, t.TempDir(), "t01", "interaction", nil)
+	elsewhere := in
+	elsewhere.Base, elsewhere.Selection = Base{Run: f.base}, &Reference{ID: f.selection(t, "c00650")}
+	f.base = first
+	nowhere := in
+	nowhere.Base = Base{Run: "run-none"}
+	for name, other := range map[string]Input{"a run that is there": elsewhere, "a run that is not": nowhere} {
+		raw, e := json.Marshal(other)
+		must(t, e)
+		for _, cond := range []func() error{refuse, allow} {
+			if got, e := f.ProposeIf(raw, "child-1", cond); !errors.Is(e, ErrConflict) || got != (refs.Receipt{}) || asked != 2 {
+				t.Errorf("%s: %v %v %d", name, got, e, asked)
+			}
+		}
+	}
+	if all, e := f.Proposals(); e != nil || len(all) != 1 {
+		t.Fatal(len(all), e)
+	}
+	fromSecond, e := json.Marshal(elsewhere)
+	must(t, e)
+	if got, e := f.ProposeIf(fromSecond, "child-other", func() error { return nil }); e != nil || got == made {
+		t.Fatal("the other run is no base at all:", got, e)
+	}
 	// The whole name of the same base is no difference.
 	same := in
 	same.Base = p.Base
