@@ -113,28 +113,15 @@ func (b *baseData) replaceable(name string) (*baseline.Source, error) {
 	if control {
 		return nil, fmt.Errorf("%w: %q 是控制档，不能替换", ErrScope, name)
 	}
-	_, declared := b.keyOf(name)
-	data := f.Rows != nil || declared || isSidecar(name)
+	declared, _, e := b.described(name)
+	if e != nil {
+		return nil, e
+	}
+	data := f.Rows != nil || len(declared) > 0 || isSidecar(name)
 	if data && f.Role != "input" || !data && f.Role != "script" {
 		return nil, fmt.Errorf("%w: %q 没有登记为资料或脚本", ErrScope, name)
 	}
 	return f, nil
-}
-
-// keyOf finds the key column of a registered file that the declaration reads.
-func (b *baseData) keyOf(name string) (key string, declared bool) {
-	file := "evidence/files/" + name
-	for _, l := range b.decl.Levels {
-		if l.File == file {
-			return l.Key, true
-		}
-	}
-	for _, n := range b.decl.Flow.Nodes {
-		if n.File == file {
-			key, declared = n.Key, true
-		}
-	}
-	return key, declared
 }
 
 // exchanged states the change by the digests of the list of files, so that every

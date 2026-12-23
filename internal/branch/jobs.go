@@ -739,17 +739,25 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		if e != nil {
 			return nil, e
 		}
-		old, e := parseCSV(preview, spec.Key)
+		shown, e := readSheet(preview, []string{spec.Key})
 		if e != nil {
 			return nil, e
 		}
+		old := shown.table
 		if level == "sample" {
 			sample = len(old)
 		}
-		t, e := parseCSV(formal, spec.Key)
+		s, e := readSheet(formal, []string{spec.Key})
 		if e != nil {
 			diff[spec.File] = true
 			continue
+		}
+		t := s.table
+		if p.Scope == scopeInputs {
+			// A table without rows would hide them.
+			for _, c := range columnChanges("", shown.columns, s.columns) {
+				diff[level+"."+c.Key] = true
+			}
 		}
 		next[level] = t
 		for _, k := range union(old, t) {

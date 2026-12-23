@@ -81,6 +81,41 @@ func TestReplaceScript(t *testing.T) {
 	if !strings.Contains(change.Diff, "-    value = number(100") || !strings.Contains(change.Diff, "+    value = number(50") {
 		t.Fatal(change.Diff)
 	}
+	// A repeated run can stand for a new request, and is read back from what is kept.
+	opt := RunOptions{Deterministic: true, Random: "none"}
+	only, e := f.Proposal(proposalID(f.base, "script-upload"))
+	must(t, e)
+	for _, p := range []*Proposal{only, p} {
+		f.allowAll(t, p)
+		v, e := f.Preview(p.ID)
+		must(t, e)
+		a, e := f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 2)
+		must(t, e)
+		req := Request{Proposal: p.ID, Authorization: a.ID, RequestID: "repeat-" + p.RequestID, RequestedBy: "tester"}
+		first, e := f.RunWithOptions(req, opt)
+		must(t, e)
+		if first.Status != "succeeded" {
+			t.Fatal(first)
+		}
+		before := requestSnapshot(t, f.runs, filepath.Join(f.work, "authorizations"))
+		again := opt
+		again.ReuseFrom, req.RequestID = jobs.ID(req.RequestID), "again-"+p.RequestID
+		for range 2 {
+			r, e := f.RunWithOptions(req, again)
+			if e != nil || r.Run != first.Run || r.RunSHA256 != first.RunSHA256 || r.ReuseFrom != again.ReuseFrom {
+				t.Fatal(p.RequestID, r, e)
+			}
+			f.reopen(t)
+		}
+		j, e := f.Jobs().Get(jobs.ID(req.RequestID))
+		must(t, e)
+		if j.Outcome != "succeeded" || j.Receipt.Run != first.Run || j.Cost != 0 || len(j.Usage) != 0 {
+			t.Fatal(j)
+		}
+		if !maps.Equal(before, requestSnapshot(t, f.runs, filepath.Join(f.work, "authorizations"))) {
+			t.Fatal("a reuse ran or cost something")
+		}
+	}
 	// The grant is for these bytes only.
 	third := next + "# again\n"
 	q := f.propose(t, f.input("third", f.put(t, cleaner, upload(third), []byte(third))))
@@ -155,6 +190,170 @@ func TestReplacePreviewRefused(t *testing.T) {
 		p := f.propose(t, f.input("good", f.put(t, comments, f.output("good"), label("c00650"))))
 		if v, e := f.Preview(p.ID); e != nil || !v.InScope || v.Note != noEstimate {
 			t.Fatal(v, e)
+		}
+	})
+}
+
+// What moves the estimate is listed by the keys that the study declares, also if
+// the three tables of the run stay as they were.
+func TestReplaceDeclaredKeys(t *testing.T) {
+	t.Parallel()
+	const activity, month, products = "data/activity.csv", "data/exports/2025-01.csv", "data/products.csv"
+	f := modelledBy(t, "python-C.manifest.json", nil)
+	edit := func(name, old, next string) []byte {
+		raw := f.original(t, name)
+		if strings.Count(raw, old) != 1 {
+			t.Fatal("fixture mismatch", name)
+		}
+		return []byte(strings.Replace(raw, old, next, 1))
+	}
+	// A column can have a name in the language of the study.
+	lines := strings.Split(strings.TrimSuffix(string(edit(activity, "a01,2025-01,59.94861\n", "a01,2025-01,69.94861\n")), "\n"), "\n")
+	for i := range lines {
+		lines[i] += map[bool]string{true: ",备注", false: ",合成私语"}[i == 0]
+	}
+	next := []byte(strings.Join(lines, "\n") + "\n")
+	p := f.propose(t, f.input("activity",
+		f.put(t, activity, f.output("a"), next),
+		f.put(t, month, f.output("m"), edit(month, "a01,59.94861\n", "a01,69.94861\n")),
+		f.put(t, products, f.output("p"), edit(products, strings.Split(f.original(t, products), "\n")[1], strings.Split(f.original(t, products), "\n")[1]+" "))))
+	req := f.authorize(t, p)
+	v, e := f.ReadPreview(p.ID, 1)
+	must(t, e)
+	for _, x := range []struct {
+		file, key string
+		columns   []string
+	}{{activity, `["a01","2025-01"]`, []string{"active", "备注"}}, {month, "a01", []string{"active"}}} {
+		if c := find(v.DataChanges, "input", x.file, x.key); c == nil || c.Change != "changed" || !slices.Equal(c.Columns, x.columns) || c.Fields != nil {
+			t.Errorf("%s: %+v", x.file, c)
+		}
+	}
+	if find(v.DataChanges, "column", activity, "备注") == nil {
+		t.Error("new column not listed")
+	}
+	if !slices.ContainsFunc(v.DataChanges, func(c DataChange) bool { return c.Level == "input" && c.File == products && c.Key != "" }) {
+		t.Error("no key for the products")
+	}
+	for _, cell := range []string{"69.94861", "59.94861", "合成私语"} {
+		if strings.Contains(string(encode(v)), cell) {
+			t.Error("the preview holds a cell", cell)
+		}
+	}
+	if len(v.Units)+len(v.Records)+len(v.Sample.Added)+len(v.Sample.Removed) != 0 {
+		t.Error("the tables were meant to stay")
+	}
+	res := f.execute(t, req, 0)
+	value := func(run string) string {
+		c, e := lineage.Open(filepath.Join(f.runs, run)).Coefficient()
+		must(t, e)
+		return c.Estimate
+	}
+	if value(res.Run) == value(f.base) {
+		t.Error("the estimate was meant to move")
+	}
+	if _, e = f.Dispatcher.base(res.Run); e != nil {
+		t.Error("no base", e)
+	}
+	for name, tc := range map[string]struct {
+		data []byte
+		says string
+	}{
+		"key twice":     {append(slices.Clone(next), "a01,2025-01,1,\n"...), "无法读取"},
+		"no key column": {[]byte(strings.Replace(f.original(t, activity), "month", "when", 1)), "month"},
+		"no value":      {[]byte(strings.Replace(f.original(t, activity), "active", "live", 1)), "active"},
+		"column twice":  {[]byte(strings.Replace(f.original(t, activity), "active", "month", 1)), "无法读取"},
+		"no name":       {[]byte(strings.Replace(f.original(t, activity), "active", " ", 1)), "无法读取"},
+	} {
+		v := f.failsPreview(t, f.input("bad-"+sum([]byte(name))[:8], f.put(t, activity, f.output(name), tc.data)))
+		if v.ExitCode != -1 || !strings.Contains(v.Error, tc.says) {
+			t.Error(name, v.ExitCode, v.Error)
+		}
+	}
+}
+
+// A result that no later work could start from is refused before anyone allows it.
+func TestReplaceIncoherent(t *testing.T) {
+	t.Parallel()
+	const pipeline = "scripts/pipeline.py"
+	f := modelled(t, nil)
+	alters := func(name, from, to string) string {
+		return fmt.Sprintf("    p = OUT/%q; q = p.read_text(); assert %q in q; p.write_text(q.replace(%q, %q, 1))\n", name, from, from, to)
+	}
+	for name, tc := range map[string]struct{ file, from, to, says, hides string }{
+		"unit gone":   {"", "", "", "成员 n0001 的单位", ""},
+		"flag":        {"product_month.csv", ",computable,1", ",computable,perhaps", "outputs/out/product_month.csv 第 1 行 列 in_sample：无效的入样标志或状态", "perhaps"},
+		"number":      {"membership.csv", "同月首次通报,1", "同月首次通报,heavy", "outputs/out/membership.csv 第 1 行 列 weight：无效的保留标志、分子标志或权重", "heavy"},
+		"rule":        {"membership.csv", "n0001,text", "n0001,unheard", "outputs/out/membership.csv 第 1 行 列 rule：未定义的规则", "unheard"},
+		"no unit":     {"product_month.csv", "a01-2025-02,", "a01-2030-02,", "的单位不在单位表", "a01-20"},
+		"sample only": {"sample.csv", "a01-2025-01", "a01-2030-01", "样本单位 a01-2030-01", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var in Input
+			if name == "unit gone" {
+				raw := f.original(t, panel)
+				line := strings.Split(raw, "\n")[1] + "\n"
+				data := []byte(strings.Replace(raw, line, "", 1))
+				in = f.input("gone", f.pair(t, panel, 2, data)...)
+			} else {
+				next := strings.Replace(f.original(t, pipeline), "    if args.preview:\n", alters(tc.file, tc.from, tc.to)+"    if args.preview:\n", 1)
+				in = f.input("i-"+sum([]byte(name))[:8], f.put(t, pipeline, upload(next), []byte(next)))
+			}
+			p := f.propose(t, in)
+			if p.Code != nil {
+				f.allowStudy(t, p)
+			}
+			v, e := f.Preview(p.ID)
+			must(t, e)
+			if v.Status != "failed" || v.InScope || !strings.Contains(v.Error, tc.says) || tc.hides != "" && strings.Contains(v.Error, tc.hides) {
+				t.Fatal(v.Status, v.Error)
+			}
+			if _, e = f.Authorize("tester", "", []Item{{Proposal: p.ID, Version: v.Version}}, 1); !errors.Is(e, ErrStale) {
+				t.Fatal("authorized", e)
+			}
+		})
+	}
+	// Without a row there is nothing to compare but the columns.
+	t.Run("columns of an empty table", func(t *testing.T) {
+		empty := `    p = OUT/"membership.csv"; p.write_text(p.read_text().split("\n")[0] + %s + "\n")` + "\n"
+		for i, name := range []string{`("" if args.preview else ",extra")`, `",extra"`} {
+			next := strings.Replace(f.original(t, pipeline), "    if args.preview:\n", fmt.Sprintf(empty, name)+"    if args.preview:\n", 1)
+			p := f.propose(t, f.input(fmt.Sprint("columns-", i), f.put(t, pipeline, upload(next), []byte(next))))
+			f.allowStudy(t, p)
+			req := f.authorize(t, p)
+			v, e := f.ReadPreview(p.ID, 1)
+			must(t, e)
+			if shown := find(v.DataChanges, "column", "out/membership.csv", "extra") != nil; shown != (i == 1) {
+				t.Error("listed", shown, i)
+			}
+			res, e := f.Run(req)
+			must(t, e)
+			if i == 0 && (res.Reason != "preview_mismatch" || res.Differences != "membership.extra") || i == 1 && res.Status != "succeeded" {
+				t.Error(res)
+			}
+		}
+	})
+	t.Run("batch", func(t *testing.T) {
+		f := inputs(t, nil)
+		b, e := f.Dispatcher.base(f.base)
+		must(t, e)
+		if !slices.Contains(b.commands.Batch.Units, "01-2025-07") {
+			t.Fatal("fixture mismatch")
+		}
+		raw := f.original(t, units)
+		last := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+		add := func(unit string) []byte {
+			cells := strings.Split(last[len(last)-1], ",")
+			cells[0] = unit
+			for i, name := range strings.Split(last[0], ",") {
+				if name == "month" {
+					cells[i] = unit[len(unit)-7:]
+				}
+			}
+			return []byte(raw + strings.Join(cells, ",") + "\n")
+		}
+		v := f.failsPreview(t, f.input("clash", f.pair(t, units, 2, add("01-2025-07"))...))
+		if !strings.Contains(v.Error, "01-2025-07") || !strings.Contains(v.Error, "批次") {
+			t.Fatal(v.Error)
 		}
 	})
 }

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -145,6 +145,18 @@ func (d *Dispatcher) confine(p *Proposal, b *baseData, dir string, files map[str
 			v.Outside = append(v.Outside, name)
 		}
 	}
+	columns, e := d.resultColumns(b, dir, v)
+	if e == nil {
+		e = b.coherent(t)
+	}
+	if e != nil {
+		v.Error = e.Error()
+	}
+	for _, level := range results {
+		if columns[level] != nil {
+			v.DataChanges = append(v.DataChanges, columnChanges(b.result(level), b.columns[level], columns[level])...)
+		}
+	}
 	v.DataChanges = append(v.DataChanges, b.outputChanges(v.Outputs, t)...)
 	for _, x := range b.decl.Exceptions {
 		if t["membership"][x.Key] == nil {
@@ -160,35 +172,57 @@ func (d *Dispatcher) confine(p *Proposal, b *baseData, dir string, files map[str
 	return nil
 }
 
-type sheet struct {
-	columns []string
-	rows    int
-	table   table // nil without a declared key
+// results are the levels that a preview computes.
+var results = []string{"membership", "unit", "sample"}
+
+func (b *baseData) result(level string) string {
+	return strings.TrimPrefix(b.decl.Levels[level].File, "outputs/")
 }
 
-func readSheet(raw []byte, key string) (*sheet, error) {
-	r := baseline.NewCSVReader(raw)
-	if r == nil {
-		return nil, ErrInvalid
-	}
-	s := &sheet{}
-	var e error
-	if s.columns, e = r.Read(); e != nil {
-		return nil, e
-	}
-	for {
-		if _, e = r.Read(); e == io.EOF {
-			break
+// resultColumns reads the kept tables of a preview once more. It refuses what a
+// later reader of the run would refuse in them, and returns their columns.
+func (d *Dispatcher) resultColumns(b *baseData, dir string, v *Preview) (map[string][]string, error) {
+	out := map[string][]string{}
+	var bad error
+	for _, level := range results {
+		file := b.result(level)
+		if v.Outputs[file] == "" {
+			continue
 		}
+		raw, e := readFile(d.work, dir+"/"+file)
+		if e != nil || hash(raw) != v.Outputs[file] {
+			return nil, fmt.Errorf("%w: 预览产物 %s", ErrStale, file)
+		}
+		s, e := readSheet(raw, nil)
 		if e != nil {
 			return nil, e
 		}
-		s.rows++
+		out[level] = s.columns
+		if e = lineage.CheckTable(raw, level, b.decl.Levels[level], b.decl.Rules); e != nil && bad == nil {
+			bad = fmt.Errorf("%w: 预览产物 %w", ErrInvalid, e)
+		}
 	}
-	if key != "" {
-		s.table, e = parseCSV(raw, key)
+	return out, bad
+}
+
+// coherent refuses tables that together could not serve as a base.
+func (b *baseData) coherent(t tables) error {
+	for _, k := range sorted(t["membership"]) {
+		if t["unit"][b.get(t, "membership", k, "unit")] == nil {
+			return fmt.Errorf("%w: 成员 %s 的单位不在单位表", ErrInvalid, k)
+		}
 	}
-	return s, e
+	for _, k := range sorted(t["sample"]) {
+		if t["unit"][k] == nil {
+			return fmt.Errorf("%w: 样本单位 %s 不在单位表", ErrInvalid, k)
+		}
+	}
+	if x := b.commands.Batch; x != nil {
+		if k := x.overlaps(t["unit"]); k != "" {
+			return fmt.Errorf("%w: 单位 %s 与保留的批次声明重叠", ErrInvalid, k)
+		}
+	}
+	return nil
 }
 
 // inputChanges lists the replaced files and, for tables, what differs in them.
@@ -201,26 +235,32 @@ func (b *baseData) inputChanges(p *Proposal) (out []DataChange, _ error) {
 		if r.Role != "input" || isSidecar(r.Path) {
 			continue
 		}
-		key, declared := b.keyOf(r.Path)
-		i := slices.IndexFunc(b.manifest.Files, func(f baseline.Source) bool { return f.Path == r.Path })
-		if !declared && b.manifest.Files[i].Rows == nil {
-			continue
+		key, columns, e := b.described(r.Path)
+		if e != nil {
+			return out, e
 		}
 		old, e := readSheet(b.files[r.Path], key)
 		if e != nil {
 			// The base never had to be readable as a keyed table.
-			if old, e = readSheet(b.files[r.Path], ""); e != nil {
+			if old, e = readSheet(b.files[r.Path], nil); e != nil {
 				continue
 			}
-			key = ""
+			key = nil
 		}
 		next, e := readSheet(p.inputs[r.Path], key)
 		if e != nil {
 			return out, fmt.Errorf("新资料 %q 无法读取: %w", r.Path, e)
 		}
-		for _, name := range b.columnsOf(r.Path) {
+		for _, name := range columns {
 			if slices.Contains(old.columns, name) && !slices.Contains(next.columns, name) {
 				return out, fmt.Errorf("%w: 新资料 %q 缺少声明的列 %s", ErrInvalid, r.Path, name)
+			}
+		}
+		for name, l := range b.decl.Levels {
+			if l.File == "evidence/files/"+r.Path {
+				if e := lineage.CheckTable(p.inputs[r.Path], name, l, b.decl.Rules); e != nil {
+					return out, fmt.Errorf("%w: 新资料 %w", ErrInvalid, e)
+				}
 			}
 		}
 		out = append(out, rowCount(r.Path, old.rows, next.rows)...)
@@ -242,24 +282,106 @@ func (b *baseData) inputChanges(p *Proposal) (out []DataChange, _ error) {
 	return out, nil
 }
 
-// columnsOf names the columns of a registered file that the declaration reads.
-func (b *baseData) columnsOf(name string) (out []string) {
-	file := "evidence/files/" + name
-	for _, l := range b.decl.Levels {
-		if l.File == file {
-			out = append(out, l.Key, l.Unit)
-			for _, c := range l.Columns {
-				out = append(out, c)
+// described finds the key of a registered table and the columns that the study
+// says it has. The lineage comes first, then the audit, then the model.
+func (b *baseData) described(name string) (key, columns []string, _ error) {
+	add := func(table string, by []string, more ...string) {
+		if table != name {
+			return
+		}
+		if len(key) == 0 {
+			key = by
+		}
+		for _, c := range slices.Concat(by, more) {
+			if c != "" && !slices.Contains(columns, c) {
+				columns = append(columns, c)
 			}
 		}
 	}
+	for _, level := range sorted(b.decl.Levels) {
+		l := b.decl.Levels[level]
+		add(strings.TrimPrefix(l.File, "evidence/files/"), []string{l.Key}, append(slices.Sorted(maps.Values(l.Columns)), l.Unit)...)
+	}
 	for _, n := range b.decl.Flow.Nodes {
-		if n.File == file {
-			out = append(out, n.Key)
+		add(strings.TrimPrefix(n.File, "evidence/files/"), []string{n.Key})
+	}
+	var audited struct {
+		Schema     string `json:"schema"`
+		Candidates struct {
+			Table  string `json:"table"`
+			Key    string `json:"key"`
+			Entity string `json:"entity"`
+			Time   string `json:"time"`
+		} `json:"candidates"`
+		Sources []struct {
+			ID     string            `json:"id"`
+			Table  string            `json:"table"`
+			Key    []string          `json:"key"`
+			Values []string          `json:"values,omitempty"`
+			Label  map[string]string `json:"label,omitempty"`
+			From   *struct {
+				By     string            `json:"by"`
+				Files  map[string]string `json:"files"`
+				Key    []string          `json:"key"`
+				Values []string          `json:"values,omitempty"`
+			} `json:"from,omitempty"`
+		} `json:"sources"`
+	}
+	tables := map[string]string{}
+	if raw, ok := b.files["audit.json"]; ok {
+		if exact(raw, &audited) != nil || audited.Schema != "ariadne.audit/v1" {
+			return nil, nil, fmt.Errorf("%w: 核对声明 audit.json 无法读取，不能确定资料的键", ErrInvalid)
+		}
+		c := audited.Candidates
+		add(c.Table, []string{c.Key}, c.Entity, c.Time)
+		for _, s := range audited.Sources {
+			tables[s.ID] = s.Table
+			add(s.Table, s.Key, append(slices.Sorted(maps.Values(s.Label)), s.Values...)...)
+			if s.From != nil {
+				add(s.Table, s.Key, s.From.By)
+				for _, file := range s.From.Files {
+					add(file, s.From.Key, s.From.Values...)
+				}
+			}
 		}
 	}
-	slices.Sort(out)
-	return out
+	var model struct {
+		Products *struct {
+			Table string `json:"table"`
+			Key   string `json:"key"`
+			Lists map[string]struct {
+				Column string `json:"column,omitempty"`
+				Rank   string `json:"rank_by,omitempty"`
+			} `json:"lists,omitempty"`
+		} `json:"products,omitempty"`
+		Variables map[string]struct {
+			Source string `json:"source,omitempty"`
+			Column string `json:"column,omitempty"`
+			Lag    *struct {
+				Source string `json:"source"`
+				Value  string `json:"value"`
+			} `json:"lag,omitempty"`
+		} `json:"variables,omitempty"`
+	}
+	if raw, ok := b.files["model.json"]; ok {
+		if exact(raw, &model) != nil {
+			return nil, nil, fmt.Errorf("%w: 模型声明 model.json 无法读取，不能确定资料的键", ErrInvalid)
+		}
+		if x := model.Products; x != nil {
+			add(x.Table, []string{x.Key})
+			for _, l := range x.Lists {
+				add(x.Table, nil, l.Column, l.Rank)
+			}
+		}
+		for _, v := range model.Variables {
+			add(tables[v.Source], nil, v.Column)
+			if v.Lag != nil {
+				add(tables[v.Lag.Source], nil, v.Lag.Value)
+			}
+		}
+	}
+	slices.Sort(columns)
+	return key, columns, nil
 }
 
 func rowCount(file string, old, next int) []DataChange {
@@ -318,8 +440,8 @@ func rowChange(level, file, key string, old, next row) (DataChange, bool) {
 // column, and the other files that a preview produces.
 func (b *baseData) outputChanges(outputs map[string]string, t tables) (out []DataChange) {
 	listed := map[string]bool{}
-	for _, level := range []string{"membership", "unit", "sample"} {
-		file := strings.TrimPrefix(b.decl.Levels[level].File, "outputs/")
+	for _, level := range results {
+		file := b.result(level)
 		listed[file] = true
 		out = append(out, rowCount(file, len(b.data[level]), len(t[level]))...)
 		for _, k := range union(b.data[level], t[level]) {
@@ -362,9 +484,10 @@ func (b *baseData) reachedBy(p *Proposal) []Reached {
 	}
 	files, all := map[string]bool{}, false
 	for _, r := range p.Replace {
-		_, declared := b.keyOf(r.Path)
-		files["evidence/files/"+r.Path] = true
-		all = all || !declared && !isSidecar(r.Path)
+		file := "evidence/files/" + r.Path
+		files[file] = true
+		placed := slices.ContainsFunc(b.decl.Flow.Nodes, func(n lineage.FlowNode) bool { return cmp.Or(n.File, b.decl.Levels[n.Level].File) == file })
+		all = all || !placed && !isSidecar(r.Path)
 	}
 	raw := func(kind string) bool { return kind == "source" || kind == "input" }
 	out := b.downstream(func(n lineage.FlowNode) bool {
