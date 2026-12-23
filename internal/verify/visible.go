@@ -1,0 +1,153 @@
+package verify
+
+import (
+	"slices"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// Seals is asked about what other packages keep closed: judgments whose round is
+// not opened, and sets that nobody may see yet. Code is sealed_round or
+// sealed_set, and empty for what is open.
+type Seals interface {
+	Sealed(identity string, object refs.Ref) (code string, err error)
+}
+
+// Origins lists everything that an object was made from, down to the first.
+type Origins interface {
+	Of(object refs.Ref) ([]refs.Ref, error)
+}
+
+const (
+	Full    = "full"
+	Neutral = "neutral"
+	Sealed  = "sealed"
+)
+
+// Scope is how much of an object somebody may see. By says who decided that, and
+// Confirm how the researcher can see it all the same.
+type Scope struct {
+	Mode    string   `json:"mode"`
+	By      []string `json:"by"`
+	Confirm *string  `json:"confirm"`
+}
+
+// Visibility decides by the object and never by the page that asks for it.
+func (s *Store) Visibility(study refs.Study, by refs.Actor, object refs.Ref) (Scope, error) {
+	out := Scope{Mode: Full, By: []string{}}
+	if s.Seals == nil || s.Origins == nil {
+		return Scope{Mode: Sealed, By: []string{"not_wired"}}, design.ErrNotWired
+	}
+	err := s.read(study, func(o *op) error {
+		code, err := s.Seals.Sealed(identity(by), object)
+		if err != nil {
+			return err
+		}
+		if code != "" {
+			out = Scope{Mode: Sealed, By: []string{code}}
+			return nil
+		}
+		if out.By, err = o.closed(identity(by), object); err != nil || len(out.By) == 0 {
+			return err
+		}
+		out.Mode = Sealed
+		if by.IsResearcher() {
+			peek := "peek"
+			out.Mode, out.Confirm = Neutral, &peek
+		}
+		return nil
+	})
+	if err != nil {
+		return Scope{Mode: Sealed, By: []string{}}, err
+	}
+	return out, nil
+}
+
+func object(r refs.Ref) refs.Ref { r.SHA256 = ""; return r }
+
+// lineage is an object with all that it was made from. A digest may be missing or
+// stand in for another, so it does not count.
+func (o *op) lineage(r refs.Ref) ([]refs.Ref, error) {
+	list, err := o.store.Origins.Of(r)
+	out := []refs.Ref{object(r)}
+	for _, x := range list {
+		out = append(out, object(x))
+	}
+	return out, err
+}
+
+func meet(a, b []refs.Ref) bool {
+	return slices.ContainsFunc(a, func(r refs.Ref) bool { return slices.Contains(b, r) })
+}
+
+// closed names what keeps an object from one person: protocols that are not
+// revealed, and snapshots that no protocol has opened.
+func (o *op) closed(who string, r refs.Ref) ([]string, error) {
+	mine, err := o.lineage(r)
+	if err != nil {
+		return nil, err
+	}
+	h, err := o.history()
+	if err != nil {
+		return nil, err
+	}
+	looked := func(is func(Content) bool) bool {
+		return slices.ContainsFunc(h.exposures, func(e Exposure) bool { return e.Identity == who && is(e.Content) })
+	}
+	out, opened, held := []string{}, map[string]bool{}, map[string]bool{}
+	err = o.each(func(x *state) error {
+		if x.p.Data.Snapshot == nil {
+			return nil
+		}
+		snapshot := x.p.Data.Snapshot.ID
+		opened[snapshot] = opened[snapshot] || slices.ContainsFunc(x.events, func(e Event) bool { return e.Op == "reveal" })
+		held[snapshot] = held[snapshot] || x.secret()
+		if !x.secret() {
+			return nil
+		}
+		for _, a := range x.arms {
+			for _, u := range a.uses {
+				made := []refs.Ref{{Study: o.Study, Kind: "job", ID: u.Job}}
+				if u.Run != "" {
+					made = append(made, refs.Ref{Study: o.Study, Kind: "run", ID: u.Run})
+				}
+				seen := looked(func(c Content) bool { return u.Run != "" && slices.Contains(c.Runs, u.Run) })
+				if meet(mine, made) && !seen {
+					out = append(out, "protocol."+x.id)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	ids, err := o.IDs("snapshot")
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if opened[id] && !held[id] {
+			continue
+		}
+		v, err := o.Version("snapshot", id, 0)
+		if err != nil {
+			return nil, err
+		}
+		x, err := refs.Read[Snapshot](v)
+		if err != nil {
+			return nil, err
+		}
+		theirs, err := o.lineage(x.Source)
+		if err != nil {
+			return nil, err
+		}
+		seen := looked(func(c Content) bool { return c.Everything && c.Snapshot != nil && c.Snapshot.ID == id })
+		if meet(mine, append(theirs, object(v.Ref))) && !seen {
+			out = append(out, "snapshot."+id)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}

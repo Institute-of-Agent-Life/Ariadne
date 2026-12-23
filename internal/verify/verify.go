@@ -1,0 +1,330 @@
+// Package verify keeps exploring apart from confirming. A protocol says before
+// the data are opened what will be tested and what would change the conclusion.
+// The core keeps its own record of who saw what and when, and of every use of
+// the data, so nothing depends on what anybody says about it afterwards.
+package verify
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/clock"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+// Refusal is an error with the code that a client goes by.
+type Refusal struct {
+	Code string `json:"code"`
+	Text string `json:"text"`
+}
+
+func (e *Refusal) Error() string { return e.Text }
+
+var (
+	ErrNotYet      = &Refusal{"not_yet", "还没有到公布时间"}
+	ErrProtected   = &Refusal{"status_protected", "执行状态在揭晓前受保护"}
+	ErrEligibility = &Refusal{"eligibility_changed", "验证资格已变化，须由研究者重新确认"}
+	ErrStale       = &Refusal{"authorization_stale", "授权已失效"}
+	ErrExhausted   = &Refusal{"attempts_exhausted", "授权的次数已用完"}
+	ErrConflict    = &Refusal{"request_conflict", "同一请求编号已有不同内容"}
+	ErrReconciling = &Refusal{"reconciling", "有一次预留正在核对"}
+	ErrChanged     = &Refusal{"binding_changed", "所绑定的内容已改变"}
+	ErrVersion     = &Refusal{"version_changed", "方案已有新版本"}
+	ErrPhase       = &Refusal{"phase", "当前阶段不允许这一操作"}
+	ErrClock       = &Refusal{"clock", "无法确定现在的时间"}
+	ErrSealedRound = &Refusal{"sealed_round", "这一轮判断还没有展开"}
+	ErrSealedSet   = &Refusal{"sealed_set", "所涉的核对集还没有揭开"}
+	ErrReveal      = &Refusal{"reveal_not_met", "揭晓条件还没有满足"}
+)
+
+// Clock is the clock of the workspace.
+type Clock interface {
+	Effective() (clock.Reading, error)
+}
+
+// Store keeps the protocols of a workspace. What other packages know comes in
+// through the interfaces. All of them are called with locks of the study held
+// and must take none, except for Sources.
+type Store struct {
+	Design    *design.Store
+	Clock     Clock
+	Sources   Sources
+	Logs      []Log
+	Rounds    Rounds
+	Seals     Seals
+	Origins   Origins
+	Rules     Rules
+	Work      Work
+	Reports   Reports
+	Materials Materials
+	Rand      io.Reader // crypto/rand without one
+}
+
+func (s *Store) journal() *refs.Journal { return s.Design.Journal }
+func (s *Store) root() *os.Root         { return s.Design.Journal.Root }
+
+// point lets a test end the process between two steps.
+func (s *Store) point(at string) {
+	if s.journal().Fault != nil {
+		s.journal().Fault(at)
+	}
+}
+
+func (s *Store) token() (string, error) {
+	b, from := make([]byte, 16), s.Rand
+	if from == nil {
+		from = rand.Reader
+	}
+	_, err := io.ReadFull(from, b)
+	return hex.EncodeToString(b), err
+}
+
+// Moment is when something was written. At is the time to go by, and Wall what
+// the system said.
+type Moment struct {
+	At      time.Time `json:"at"`
+	Wall    time.Time `json:"wall"`
+	Trusted bool      `json:"clock_trusted"`
+}
+
+func (s *Store) now() (Moment, error) {
+	if s.Clock == nil {
+		return Moment{}, design.ErrNotWired
+	}
+	r, err := s.Clock.Effective()
+	if err != nil || r.Lost {
+		return Moment{}, errors.Join(ErrClock, err)
+	}
+	return Moment{r.At.UTC(), r.Wall.UTC(), r.Trusted}, nil
+}
+
+func refuse(reasons ...string) error { return &design.Refused{Reasons: reasons} }
+func invalid(field string) error     { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
+func blank(s string) bool            { return strings.TrimSpace(s) == "" }
+
+// digest covers what a client sees. All that goes into one was marshalled before.
+func digest(v any) (string, error) { return refs.Digest(v) }
+
+func same(a, b any) bool {
+	x, err := refs.Canonical(a)
+	y, other := refs.Canonical(b)
+	return err == nil && other == nil && string(x) == string(y)
+}
+
+// op is one operation on a study while its locks are held. It reads each log and
+// each protocol once.
+type op struct {
+	*design.Reader
+	store  *Store
+	tx     *refs.Tx // nil in a reading operation
+	now    Moment
+	past   *history
+	states map[string]*state
+	units  map[string]*index
+	read   map[refs.Ref]design.Analysis
+	used   map[string][]Use
+}
+
+func (s *Store) at(v *refs.View, tx *refs.Tx) (*op, error) {
+	now, err := s.now()
+	return &op{Reader: s.Design.At(v), store: s, tx: tx, now: now, states: map[string]*state{}, units: map[string]*index{},
+		read: map[refs.Ref]design.Analysis{}, used: map[string][]Use{}}, err
+}
+
+var (
+	own = []refs.Lock{refs.Protocols}
+	// A source of data and a rule of exclusion belong to the library, and a
+	// hypothesis to the models.
+	every = []refs.Lock{refs.Library, refs.Models, refs.Protocols}
+)
+
+func (s *Store) read(study refs.Study, fn func(*op) error) error { return s.under(own, study, fn) }
+
+func (s *Store) under(locks []refs.Lock, study refs.Study, fn func(*op) error) error {
+	return s.journal().Read(study, locks, func(v *refs.View) error {
+		o, err := s.at(v, nil)
+		if err != nil {
+			return err
+		}
+		return fn(o)
+	})
+}
+
+func request(study refs.Study, by refs.Actor, id, name string, body any) refs.Request {
+	return refs.Request{Study: study, ID: id, Op: "verify." + name, Body: body, By: by, Locks: every}
+}
+
+// write runs a change that only the researcher may make. All that was seen until
+// now goes on record before it, in the same change.
+func (s *Store) write(study refs.Study, by refs.Actor, id, name string, body any, fn func(*op) error) (refs.Result, error) {
+	if !by.IsResearcher() {
+		return refs.Result{}, refs.ErrIdentity
+	}
+	return s.journal().Write(request(study, by, id, name, body), func(tx *refs.Tx) error {
+		o, err := s.at(&tx.View, tx)
+		if err == nil {
+			err = o.sync()
+		}
+		if err != nil {
+			return err
+		}
+		return fn(o)
+	})
+}
+
+// core is who writes what follows from the logs and not from a request.
+var core = refs.Assistant("core", "core")
+
+// direct runs a change outside of the journal, which the job layer commits. What
+// was seen has to be on record before it as well, so it starts over when there
+// was something new.
+func (s *Store) direct(study refs.Study, fn func(*op) error) error {
+	for {
+		pending := false
+		err := s.read(study, func(o *op) error {
+			h, err := o.history()
+			if err != nil {
+				return err
+			}
+			if pending = len(h.lines) > 0; pending {
+				return nil
+			}
+			return fn(o)
+		})
+		if err != nil || !pending {
+			return err
+		}
+		id, err := s.token()
+		if err != nil {
+			return err
+		}
+		q := refs.Request{Study: study, ID: "sync-" + id, Op: "verify.sync", By: core, Locks: own, Empty: true}
+		if _, err = s.journal().Write(q, func(tx *refs.Tx) error {
+			o, err := s.at(&tx.View, tx)
+			if err != nil {
+				return err
+			}
+			return o.sync()
+		}); err != nil {
+			return err
+		}
+	}
+}
+
+// output finds the one thing of a kind that a request wrote.
+func output[T any](r refs.Result, kind string) (T, refs.Ref, error) {
+	var none T
+	for _, o := range r.Outputs {
+		if o.Ref.Kind == kind {
+			x, err := refs.Read[T](o)
+			return x, o.Ref, err
+		}
+	}
+	return none, refs.Ref{}, refs.ErrDamaged
+}
+
+func load[T any](o *op, kind string, ref refs.Ref) (T, error) {
+	var none T
+	if ref.Kind != kind {
+		return none, refs.ErrKind
+	}
+	x, err := o.Resolve(ref)
+	if err != nil {
+		return none, err
+	}
+	return refs.Read[T](x)
+}
+
+func (o *op) put(kind, id string, base int, content any) (refs.Ref, error) {
+	x, err := o.tx.Put(kind, id, base, content)
+	return x.Ref, err
+}
+
+func identity(by refs.Actor) string {
+	if by.IsResearcher() {
+		return "researcher"
+	}
+	_, seat := by.Seat()
+	return seat
+}
+
+func versioned(id string, version int) string { return fmt.Sprintf("%s/v%d", id, version) }
+
+var (
+	// A protocol gives its name to folders and to the names of what belongs to it.
+	protocolID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,79}$`)
+	// The name of a criterion is made of both, with a dot between them.
+	partID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+)
+
+// replace writes a file of the ledger. The caller holds the lock, so a temporary
+// file is what a crash left.
+func (s *Store) replace(name string, content any) error {
+	b, err := json.Marshal(content)
+	if err != nil {
+		return refs.ErrInvalid
+	}
+	if err = s.folder(path.Dir(name)); err != nil {
+		return err
+	}
+	tmp := path.Join(path.Dir(name), ".tmp-"+path.Base(name))
+	f, err := s.root().OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	s.point("written")
+	if err = s.root().Rename(tmp, name); err != nil {
+		return err
+	}
+	return fs.Sync(s.root(), path.Dir(name))
+}
+
+// folder makes a folder and refuses a link on the way.
+func (s *Store) folder(dir string) error {
+	at := "."
+	for part := range strings.SplitSeq(dir, "/") {
+		parent := at
+		at = path.Join(at, part)
+		err := s.root().Mkdir(at, 0700)
+		if err == nil {
+			err = fs.Sync(s.root(), parent)
+		}
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if i, err := s.root().Lstat(at); err != nil {
+			return err
+		} else if !i.IsDir() {
+			return refs.ErrDamaged
+		}
+	}
+	return nil
+}
+
+// names lists a folder, which is empty when it is missing.
+func (s *Store) names(dir string) ([]string, error) {
+	list, err := fs.Names(s.root(), dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	list = slices.DeleteFunc(list, func(n string) bool { return strings.HasPrefix(n, ".") })
+	slices.Sort(list)
+	return list, err
+}
