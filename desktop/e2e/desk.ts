@@ -95,6 +95,10 @@ type Service = Awaited<ReturnType<typeof model>>
 
 interface Order { path: string; body: string; status: number; reply: unknown }
 
+// The core reads the whole base run again before it shows what would leave. The
+// window itself gives up on that after a minute.
+export const shows = 70_000
+
 export class DeskStudy extends Study {
   service!: Service
   yuki!: Awaited<ReturnType<typeof yuki>>
@@ -255,7 +259,7 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     await this.id('task-new-by').fill('synthetic-test')
     if (trial) await this.id('task-new-trial').check()
     await this.id('task-new-look').click()
-    await this.id('task-new-start').click({ timeout: 30_000 })
+    await this.id('task-new-start').click({ timeout: shows })
     const state = this.page.locator('.canvas [data-testid^="task-state-"]')
     await expect(this.id('desk').locator('.canvas h2').first()).toHaveText(goal)
     return (await state.getAttribute('data-testid'))!.slice('task-state-'.length)

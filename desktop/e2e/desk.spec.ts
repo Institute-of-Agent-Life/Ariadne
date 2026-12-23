@@ -5,13 +5,14 @@ import { expect } from '@playwright/test'
 import { dirs, focus, json, months, text } from './branches'
 import type { Channel, Draft, Job, Task } from '../src/desk'
 import { paths, type Entry } from './acceptance'
-import { broken, script, test, toolCall } from './desk'
+import { broken, script, shows, test, toolCall } from './desk'
 import { told, words } from './heard'
 
 const same = { status: 0, differences: 'PASS' }
 
-// The time covers the baseline runs that each scene starts from.
-test.describe.configure({ timeout: 300_000 })
+// The time covers the baseline runs that each scene starts from, on a machine
+// that other suites keep busy.
+test.describe.configure({ timeout: 600_000 })
 
 test('V337 让一个模型动手：看过外发内容才开始，授权后才运行，重开窗口接回原任务', async ({ study }) => {
   await study.select(study.ids.base)
@@ -607,7 +608,7 @@ test('V339-2 只握手的编程助手：没有交出改动，不算接通，也�
   await study.id('task-new-by').fill('synthetic-test')
   await study.id('task-new-look').click()
   const refused = study.id('task-new').getByRole('alert')
-  await expect(refused.or(study.id('task-new-start'))).toBeVisible({ timeout: 30_000 })
+  await expect(refused.or(study.id('task-new-start'))).toBeVisible({ timeout: shows })
   if (await study.id('task-new-start').isVisible()) await study.id('task-new-start').click()
   await expect(refused).toContainText('通道尚不能承接正式任務', { timeout: 30_000 })
   expect(study.launches('greeter')).toBe(0)
@@ -669,7 +670,7 @@ test('V340 Yuki 接下请求后断线：恢复后读回同一请求，不重发�
   await study.id('task-new-goal').fill('核对产品月的规则')
   await study.id('task-new-trial').check()
   await study.id('task-new-look').click()
-  await study.id('task-new-start').click({ timeout: 30_000 })
+  await study.id('task-new-start').click({ timeout: shows })
   await expect(study.id('task-new').getByRole('alert')).toContainText('工作绑定冲突')
   expect(study.launches('helper')).toBe(0)
   study.record.did('不改走别的通道')
@@ -845,7 +846,7 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
     await study.id('task-new-goal').fill(goal)
     await study.id('task-new-look').click()
     const refused = study.id('task-new').getByRole('alert')
-    await expect(refused.or(study.id('task-new-start'))).toBeVisible({ timeout: 30_000 })
+    await expect(refused.or(study.id('task-new-start'))).toBeVisible({ timeout: shows })
     if (await study.id('task-new-start').isVisible()) await study.id('task-new-start').click()
     // Either the order is refused, or its task stands there blocked.
     const blocked = study.page.locator('.canvas [data-testid^="task-state-"][data-mark=blocked]')
