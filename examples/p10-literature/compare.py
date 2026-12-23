@@ -13,7 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-from check import equal, need, read, sha
+from check import canonical, equal, need, read, sha
 from live import baseline
 
 STUDY = {"id": "p10-literature", "synthetic": True}
@@ -23,6 +23,24 @@ BRANCHES = ["parallel", "serial_a", "serial_b"]
 # of that equation. In these steps it is another one than that of the run, so the
 # core has to answer as in a step that leaves the equation of the run the same.
 ELSEWHERE = {"linear": "intent", "blank": "intent", "scale": "intent"}
+# What the runs of the example can be repeated with.
+LEVERS, SPECS = read(ROOT/"levers.json"), read(ROOT/"model.json")["flags"]
+
+
+def only(rows, path):
+    """The one row of an answer that should have no other."""
+    rows = [*rows]
+    need(len(rows) == 1, f"{path}: {len(rows)} instead of one")
+    return rows[0]
+
+
+def by(rows, key, path):
+    """The rows by name. A second one of a name would hide the first."""
+    out = {}
+    for row in rows:
+        need(key(row) not in out, f"{path}: {key(row)} twice")
+        out[key(row)] = row
+    return out
 
 
 class Core:
@@ -122,7 +140,7 @@ def literature(core, doc, wanted):
         said = core.post("library/claims", id=name, text="合成主張 "+name, relation=c["relation"], scope={"design": "survey"},
                          strength="unclear", measurable="pending", passages=cited, statistics=[stat] if name == "survey" else [])
         if name == "survey":
-            equal(said["content"]["statistics"][0]["check"], wanted["statistic"], "literature.statistic")
+            equal(only(said["content"]["statistics"], "statistics")["check"], wanted["statistic"], "literature.statistic")
         claims[name] = core.post(f"library/claims/{name}/adopt", base_version=1, reason="讀過原文")["ref"]
     ids = {json.dumps(ref, sort_keys=True): name for name, ref in [*claims.items(), *passages.items()]}
     named = lambda ref: ids[json.dumps(ref, sort_keys=True)]
@@ -131,14 +149,15 @@ def literature(core, doc, wanted):
         affected = {"by_diff": sources[c["by_diff"]]} if "by_diff" in c else {"passages": [passages[p] for p in c["passages"]]}
         impact = core.post(f"library/sources/{c['source']}/status", status=c.get("status", "corrected"),
                            reason=c["reason"], affected=affected)["impact"]
-        states = dict.fromkeys(claims, "unchanged") | {named(x["claim"]): x["state"] for x in impact["claims"]}
+        touched = by(impact["claims"], lambda x: named(x["claim"]), "claims")
+        states = dict.fromkeys(claims, "unchanged") | {name: x["state"] for name, x in touched.items()}
         want = wanted["changes"][i]
         equal(sorted(map(named, impact["passages"])), want["passages"], f"literature.changes[{i}].passages")
         equal(states, want["status"], f"literature.changes[{i}].status")
         equal([named(x["claim"]) for x in impact["claims"] if x["hint"]], want["hints"], f"literature.changes[{i}].hints")
 
     # Each correction opened a review of its own, and one is settled at a time.
-    mixed = lambda: core.get("library/claims", QUERY+"&id=mixed")["claims"][0]["usable"]
+    mixed = lambda: only(core.get("library/claims", QUERY+"&id=mixed")["claims"], "mixed")["usable"]
     for i, review in enumerate(doc["reviews"]):
         need("review_open" in mixed()["reasons"], "mixed is under review")
         equal(reviewed(core, claims["mixed"], doc["claims"]["mixed"]["support"], review), wanted["changes"][i]["kept"],
@@ -159,7 +178,9 @@ def reviewed(core, claim, support, review):
     line = now[-1]
     equal([line[k] for k in ("kind", "target", "state", "settles")], ["settled", claim, "kept", settles], "review")
     need(not line["keep"]["statistics"], "no statistic was kept")
-    return [support[n] for n in line["keep"]["passages"]]
+    kept = line["keep"]["passages"]
+    need(all(type(n) is int and 0 <= n < len(support) for n in kept) and len({*kept}) == len(kept), f"kept passages {kept} of {len(support)}")
+    return [support[n] for n in kept]
 
 
 def dictionary(core, graph, run):
@@ -228,9 +249,9 @@ class Models:
         made = self.core.post(f"models/{at['id']}/apply", base_version=at["version"], op=done,
                               preview_sha256=p["preview_sha256"], reason="合成劇本")
         if op["kind"] != "fork_order":
-            return next(o["ref"] for o in made["outputs"] if o["ref"]["kind"] == "model")
-        fork = next(o for o in made["outputs"] if o["ref"]["kind"] == "fork")
-        return fork["content"]["branches"][BRANCHES.index(op.get("branch", "parallel"))]["model"]
+            return only((o["ref"] for o in made["outputs"] if o["ref"]["kind"] == "model"), "models made")
+        fork = only((o for o in made["outputs"] if o["ref"]["kind"] == "fork"), "forks made")
+        return branch(fork["content"]["branches"], op)["model"]
 
     def reach(self, step, name):
         """Draw a model of its own up to one step."""
@@ -240,23 +261,61 @@ class Models:
         return self.apply(self.reach(s["parent"], name), s["op"])
 
 
+def branch(rows, op):
+    """The answer about one branch. Only a fork of the order has more than one."""
+    if op["kind"] != "fork_order":
+        return only(rows, op["kind"])
+    need(len(rows) == len(BRANCHES), f"{len(rows)} branches")
+    return rows[BRANCHES.index(op.get("branch", "parallel"))]
+
+
+def told(option, rerun, terms):
+    """What a run could be repeated with, once all that the option says about that agrees."""
+    lever, mapping, argv = option["lever"], option["mapping"], option["argv_diff"]
+    declared = only((x for x in LEVERS["levers"] if x["kind"] == "model"), "levers")
+    old = declared["default"]
+    equal(lever, {"lever": declared["id"], "flag": declared["flag"], "old": old, "value": lever["value"]}, "option.lever")
+    need(lever["value"] != old and lever["value"] in declared["values"], f"option.lever.value {lever['value']}")
+    equal([mapping[k] for k in ("equation", "lever")], [rerun["equation"], lever], "option.mapping")
+    equal(mapping["outcome"]["node"], rerun["equation"], "option.mapping.outcome")
+    wanted = sorted(":".join(sorted(t.split(":"))) for t in SPECS[declared["flag"]][lever["value"]]["terms"])
+    for name, got in (("equation", terms), ("terms", option["terms"]), ("mapping.terms", [t["term"] for t in mapping["terms"]])):
+        equal(sorted(got), wanted, "option."+name)
+    given = lambda value: [declared["flag"], *declared["values"][value]["argv"]]
+    words = argv["before"]
+    at = words.index(declared["flag"])
+    equal(words[at:at+len(given(old))], given(old), "option.argv_diff.before")
+    equal(argv["after"], [*words[:at], *given(lever["value"]), *words[at+len(given(old)):]], "option.argv_diff.after")
+    equal(option["id"], canonical({"run": rerun["run"], "equation": rerun["equation"], "mapping": mapping, "lever": lever}), "option.id")
+    return lever["value"]
+
+
 def judged(effect):
     """Write a previewed change with the names of the script, and as the core gave it."""
-    changes = lambda kind: sorted(c["element"]["id"] for c in effect["changes"] if c["kind"] == kind and c["element"]["kind"] != "node")
-    equations, stopped = {}, {}
-    for e in effect["equations"]:
-        equations[e["outcome"]["node"]] = sorted(t["term"] for t in e["terms"])
-        stopped[e["outcome"]["node"]] = {*e["blocked"], *(b for t in e["terms"] for b in t["blocked"]),
-                                         *{"collinear"}.intersection((e.get("estimable") or {}).get("reasons", []))}
+    model = effect["model"]
+    held = {kind: by(model[kind+"s"], lambda x: x["id"], "model."+kind) for kind in ("edge", "moderation", "joint", "control")}
+    def changes(kind):
+        rows = [c["element"] for c in effect["changes"] if c["kind"] == kind and c["element"]["kind"] != "node"]
+        for x in rows:  # what the change says about an element, the model that comes with it says too
+            need((x["id"] in held[x["kind"]]) == (kind != "removed"), f"{x['kind']} {x['id']} was {kind}")
+        return sorted(by(rows, lambda x: x["id"], kind))
+    pending = sorted(({k: x[k] for k in ("id", "moderator", "target", "was", "status")} for x in held["moderation"].values() if x["status"] != "active"),
+                     key=lambda x: x["id"])
+    for x in held["moderation"].values():
+        need((x["target"] in held["edge"]) == (x["status"] == "active"), f"target of {x['id']}")
+    equal(changes("pending"), [x["id"] for x in pending], "changes.pending")
+    equations = by(effect["equations"], lambda e: e["outcome"]["node"], "equations")
+    stopped = {name: {*e["blocked"], *(b for t in e["terms"] for b in t["blocked"]),
+                      *{"collinear"}.intersection((e.get("estimable") or {}).get("reasons", []))} for name, e in equations.items()}
+    equations = {name: sorted(t["term"] for t in e["terms"]) for name, e in equations.items()}
     roles = {role: sorted(n for n, held in effect["roles"].items() if role in held) for role in ("mediator", "moderator", "control")}
-    sample = next(s for s in effect["sample"] if s["outcome"] == "resp")
-    equal(len(effect["reruns"]), 1, "reruns")
-    rerun = effect["reruns"][0]
+    sample = only((s for s in effect["sample"] if s["outcome"] == "resp"), "sample")
+    rerun = only(effect["reruns"], "reruns")
     gap = rerun["gap"] and {k: sorted(rerun["gap"][k] or []) for k in ("missing_terms", "extra_terms")}
-    return {"added": changes("added"), "removed": changes("removed"), "pending": changes("pending"), "equations": equations, "roles": roles,
+    return {"added": changes("added"), "removed": changes("removed"), "pending": pending, "equations": equations, "roles": roles,
             "blocked": sorted(set().union(*stopped.values())), "stopped": sorted(k for k, why in stopped.items() if why),
             "equation": rerun["equation"], "retime": sorted(effect["retime"]), "proposal": rerun["state"],
-            "options": sorted(o["lever"]["value"] for o in rerun["options"] or []), "gap": gap, "before": sample["before"], "after": sample["after"],
+            "options": sorted(told(o, rerun, equations.get(rerun["equation"], [])) for o in rerun["options"] or []), "gap": gap, "before": sample["before"], "after": sample["after"],
             "excluded": sorted(x["key"] for x in sample["excluded"]), "readmitted": sorted(sample["readmitted"])}
 
 
@@ -273,7 +332,7 @@ def expected(wanted, step, focal):
         for w in same:
             equal([w[k] for k in ("proposal", "options", "gap")], [same[0][k] for k in ("proposal", "options", "gap")], step)
         want.update({k: same[0][k] for k in ("proposal", "options", "gap")})
-    want["pending"] = sorted(x["id"] for x in want["pending"])
+    want["pending"] = sorted(want["pending"], key=lambda x: x["id"])
     for key in ("added", "removed", "blocked", "retime", "options", "excluded", "readmitted"):
         want[key] = sorted(want[key])
     want["gap"] = want["gap"] and {k: sorted(v) for k, v in want["gap"].items()}
@@ -294,7 +353,7 @@ def models(core, m, wanted):
     for i, step in enumerate(m.graph["steps"]):
         at = m.reach(step["parent"], f"step-{i}")
         _, p = m.preview(at, step["op"])
-        compared(p["after"][BRANCHES.index(step["op"].get("branch", "parallel"))], wanted, step["id"], m.graph["focal"])
+        compared(branch(p["after"], step["op"]), wanted, step["id"], m.graph["focal"])
 
 
 def independent(core, m, wanted):
@@ -305,7 +364,8 @@ def independent(core, m, wanted):
             m.apply(at, m.steps["parallel"]["op"])
         finally:
             m.measures["ability"] = own
-        fork = next(f for f in core.get("forks")["forks"] if f["content"]["base"]["id"] == at["id"])
+        fork = only((f for f in core.get("forks")["forks"] if f["content"]["base"]["id"] == at["id"]), "forks of pair-"+name)
+        need(len(fork["judgments"]) == len(BRANCHES), "a judgment for each branch")
         equal(fork["judgments"][0]["independent"]["state"], want, "independent."+name)
 
 
@@ -332,10 +392,9 @@ def searches(core, story, wanted):
             need(code == 200, f"{q['id']}: {out}")
             got.append({"finished": "recovered"}.get(out["state"], out["state"]))
             continue
-        shown = next(s for s in core.get("library/searches")["searches"] if s["job"] == out["job"])
+        shown = only((s for s in core.get("library/searches")["searches"] if s["job"] == out["job"]), q["id"])
         got.append([{"仅摘要": "僅摘要"}.get(x, x) for x in shown["labels"]] or "not_found")
     equal(got, wanted["search"], "story.search")
-
 
 
 def beginnings(core, story, sources, wanted):
@@ -366,7 +425,7 @@ def direction(core, story, wanted):
               explanations=[{"id": f"e{i}", "text": text, "predictions": [{"observation": "o", "expected": signs[i]}]} for i, text in enumerate(d["explanations"])],
               observations=[{"id": "o", "text": [*d["predictions"]][0], "measurable": "pending"}],
               next_test={"what": d["next_test"], "observations": ["o"]})
-    view = core.get("directions", "?study=direction&synthetic=true")["directions"][0]["outlook"]
+    view = only(core.get("directions", "?study=direction&synthetic=true")["directions"], "directions")["outlook"]
     outlook(view, wanted)
 
 
@@ -393,7 +452,7 @@ def drafts(core, m, story, wanted):
         if "remove_group" in edit:
             asked["dropped"] = [edit["remove_group"]]
         core.post("experiments", id=d["id"], base_version=version, **asked)
-        x = core.get("experiments", QUERY+"&id="+d["id"])["experiments"][0]
+        x = only(core.get("experiments", QUERY+"&id="+d["id"])["experiments"], "experiments")
         need(x["experiment"]["sample"]["n"] is None, "nobody chose a sample size")
         equal(x["order"], wanted["order"], "story.order")
         got.append({"groups": x["experiment"]["groups"], "missing": x["missing_contrasts"], "incomplete_factorial": x["incomplete_factorial"]})
@@ -419,7 +478,7 @@ def timing(cli, tmp, archive, run, graph, wanted):
                       judgment_rule={"text": "快速組較高才成立", "test": ""})
             for surface in after:
                 core.get(look[surface], "")
-            equal(core.get("experiments")["experiments"][0]["timing"], wanted[name], "story.timing."+name)
+            equal(only(core.get("experiments")["experiments"], "experiments")["timing"], wanted[name], "story.timing."+name)
 
 
 def play(cli, tmp):
