@@ -24,6 +24,9 @@ func run(args []string, out, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "task" {
 		return taskCommand(args[1:], out, stderr)
 	}
+	if len(args) > 0 && studyCommands[args[0]] != nil {
+		return studyCommand(args, out, stderr)
+	}
 	if len(args) > 0 && args[0] == "serve" {
 		return serveCommand(args[1:], out, stderr)
 	}
@@ -31,7 +34,7 @@ func run(args []string, out, stderr io.Writer) int {
 		return review(args[1:], out, stderr)
 	}
 	if len(args) < 2 || args[0] != "baseline" || args[1] != "run" && args[1] != "digest" {
-		fmt.Fprintln(stderr, "usage: ariadne baseline {run|digest|compare|accept} ...")
+		fmt.Fprintln(stderr, "usage: ariadne {baseline|branch|contrast|bounds|task|serve|start|idea|library|model|experiment|suggestion} ...")
 		return 2
 	}
 	flags := flag.NewFlagSet(args[1], flag.ContinueOnError)
