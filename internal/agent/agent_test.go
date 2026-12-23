@@ -22,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 const (
@@ -155,9 +156,10 @@ var actions = []string{"model_call", "read_summary", "propose", "preview", "run_
 func (f *fixture) permit(level string, list []string, channels ...model.Settings) {
 	t := f.t
 	t.Helper()
-	old, e := policy.Current(f.s, "t01")
+	study := refs.Study{ID: "t01", Synthetic: !f.real}
+	old, e := policy.Current(f.s, study)
 	must(t, e)
-	next := policy.Policy{Study: "t01", Channels: map[string]policy.Channel{}}
+	next := policy.Policy{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Channels: map[string]policy.Channel{}}
 	var scripts []string
 	v, e := baseline.OpenVerified(f.runs + "/" + f.base)
 	must(t, e)
@@ -173,7 +175,7 @@ func (f *fixture) permit(level string, list []string, channels ...model.Settings
 		must(t, policy.ConfirmExecutor(f.s, x, true))
 		fp := x.Fingerprint()
 		next.Channels[s.ID] = policy.Channel{Fingerprint: fp, Autonomy: "trial", Egress: level}
-		wide := policy.Object{Study: "t01", BaseRunSHA256: f.digest, Scopes: []string{"group", "batch"}, Scripts: scripts}
+		wide := policy.Object{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), BaseRunSHA256: f.digest, Scopes: []string{"group", "batch"}, Scripts: scripts}
 		chosen := wide
 		chosen.Selection, chosen.SelectionSHA256 = f.selection, f.selDigest
 		for _, a := range list {

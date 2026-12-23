@@ -294,7 +294,7 @@ func (r *Runner) turnBinding(spec Spec, t jobs.Task, n int, origin string) (jobs
 	if b.RequestID, e = r.turnName(spec, n); e != nil {
 		return b, e
 	}
-	b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "model_call")
+	b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "model_call")
 	return b, e
 }
 
@@ -364,7 +364,7 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if e != nil {
 			return e
 		}
-		if sent.Study != t.Study || sent.Channel != t.Channel || sent.Recipient != now.Executor {
+		if sent.Study != t.Study || sent.Synthetic != t.Synthetic || sent.Channel != t.Channel || sent.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
 		for _, x := range b.Reads {

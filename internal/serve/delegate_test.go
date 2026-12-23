@@ -27,6 +27,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
 
@@ -215,13 +216,13 @@ func (l *lab) prices(p map[string]int64) {
 }
 func (l *lab) publish(edit func(*policy.Policy)) {
 	l.Helper()
-	p, e := policy.Current(l.desk.s, "t01")
+	p, e := policy.Current(l.desk.s, refs.Study{ID: "t01", Synthetic: true})
 	must(l.T, e)
-	p.Study = "t01"
+	p.Study, p.Synthetic = "t01", jobs.Synthetic
 	p.Channels, p.Grants = map[string]policy.Channel{}, nil
 	for id, action := range map[string]string{"helper": "assist_code", "yuki": "yuki_delegate"} {
 		p.Channels[id] = policy.Channel{Fingerprint: l.fps[id], Autonomy: "explore", Egress: "summary"}
-		p.Grants = append(p.Grants, policy.Grant{ID: id, Fingerprint: l.fps[id], Action: action, Object: policy.Object{Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 60}, ExpiresAt: time.Now().Add(time.Hour)})
+		p.Grants = append(p.Grants, policy.Grant{ID: id, Fingerprint: l.fps[id], Action: action, Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha, WallSeconds: 60}, ExpiresAt: time.Now().Add(time.Hour)})
 	}
 	if edit != nil {
 		edit(&p)
@@ -290,7 +291,7 @@ func (l *lab) refused(status int, code, path string, body any) {
 func (l *lab) probe(id string) string {
 	l.Helper()
 	var a struct{ Executor string }
-	l.ask("channels/"+id+"/probe", object{"request_id": "probe-" + id + "-" + fmt.Sprint(time.Now().UnixNano()), "body": object{"study": "t01"}}, &a)
+	l.ask("channels/"+id+"/probe", object{"request_id": "probe-" + id + "-" + fmt.Sprint(time.Now().UnixNano()), "body": object{"study": "t01", "synthetic": true}}, &a)
 	if a.Executor == "" {
 		l.Fatal(id)
 	}
@@ -996,8 +997,8 @@ func TestBackgroundNamesItsObject(t *testing.T) {
 		l.reaches(tasks[name], "running")
 	}
 	allow := func(edit func(*policy.Object)) {
-		o := policy.Object{Study: "t01", BaseRunSHA256: l.sha}
-		p, e := policy.Current(l.desk.s, "t01")
+		o := policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha}
+		p, e := policy.Current(l.desk.s, refs.Study{ID: "t01", Synthetic: true})
 		must(t, e)
 		p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "background" })
 		if edit != nil {
@@ -1498,7 +1499,7 @@ func (l *lab) reviewer(calls *atomic.Int32, edit func(int32, *model.Response) er
 			g.ID, g.Action = g.ID+"-on", "resume_after_risk"
 			p.Grants = append(p.Grants, g)
 		}
-		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: l.fps["peer"], Action: "model_call", Object: policy.Object{Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
+		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: l.fps["peer"], Action: "model_call", Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
 	})
 	return attach
 }
@@ -1743,6 +1744,7 @@ func TestAlteredDelegation(t *testing.T) {
 				"time":      func(x, _ object) { x["limit_seconds"] = 59 },
 				"fields":    func(x, _ object) { x["fields"].(object)["relations"] = []string{"unit"} },
 				"level":     func(_, access object) { access["level"] = "full" },
+				"kind":      func(_, access object) { access["synthetic"] = false },
 				"recipient": func(_, access object) {
 					access["recipient"] = l.fps[map[string]string{"yuki": "helper", "helper": "yuki"}[channel]]
 				},

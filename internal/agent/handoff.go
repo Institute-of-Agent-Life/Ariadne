@@ -414,7 +414,7 @@ func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Repo
 		b := jobs.Binding{RequestID: request, Kind: "tool_call", TaskID: t.ID, StepKey: "handoff-" + name, OriginStep: "step-" + Letters(request), Executor: spec.Executor, Tool: "describe_run"}
 		b.Args, _ = json.Marshal(toolArgs{Run: report.Run})
 		b.CallID, b.ArgumentsSHA256 = b.StepKey, hash(b.Args)
-		if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary"); e != nil {
+		if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "read_summary"); e != nil {
 			return Result{}, e
 		}
 		_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error {

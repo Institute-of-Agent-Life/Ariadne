@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 var ErrLimit = errors.New("超过额度上限")
@@ -27,6 +29,8 @@ type Limits struct {
 	Count     int   `json:"count,omitempty"`
 }
 
+// Config names a study by its directory name, as in "study@real", and a channel
+// of it as "study@real/channel".
 type Config struct {
 	Schema   string            `json:"schema"`
 	Version  int               `json:"version"`
@@ -36,13 +40,26 @@ type Config struct {
 }
 
 type Request struct {
-	Study   string `json:"study"`
-	Channel string `json:"channel"`
-	Grant   string `json:"grant"`
-	Limits  Limits `json:"limits"`
-	Price   string `json:"price"`
-	Local   bool   `json:"local"`
-	Seconds int64  `json:"seconds"`
+	Study string `json:"study"`
+	// Commitments from before this was written say nothing here.
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
+	Channel   string         `json:"channel"`
+	Grant     string         `json:"grant"`
+	Limits    Limits         `json:"limits"`
+	Price     string         `json:"price"`
+	Local     bool           `json:"local"`
+	Seconds   int64          `json:"seconds"`
+}
+
+func (r Request) owner() refs.Study {
+	return refs.Study{ID: r.Study, Synthetic: r.Synthetic == jobs.Synthetic}
+}
+
+// identify takes the kind that a request does not say from its task.
+func (r *Request) identify(t jobs.Task) {
+	if r.Synthetic == jobs.Unsaid && r.Study == t.Study {
+		r.Synthetic = t.Synthetic
+	}
 }
 
 type Summary struct {
@@ -137,10 +154,18 @@ func Publish(s *jobs.Store, c Config, confirmed bool, base int) error {
 				return ErrLimit
 			}
 		}
-		for _, m := range []map[string]Limits{c.Studies, c.Channels} {
-			for _, l := range m {
+		for _, m := range [][2]map[string]Limits{{c.Studies, old.Studies}, {c.Channels, old.Channels}} {
+			for key, l := range m[0] {
 				if l.Cost < 0 || l.Seconds < 0 || l.Processes < 0 || l.Count < 0 {
 					return ErrLimit
+				}
+				// What was there before stays until the researcher takes it out.
+				if was, ok := m[1][key]; ok && was == l {
+					continue
+				}
+				study, _, _ := strings.Cut(key, "/")
+				if _, _, ok := versionfs.ParseStudy(study); !ok {
+					return &jobs.UnsaidError{Record: "額度上限 " + key, Study: study}
 				}
 			}
 		}
@@ -218,6 +243,11 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 		if e = read(s, "queue/"+id, &r); e != nil {
 			return e
 		}
+		t := taskOf(s, j)
+		r.identify(t)
+		if _, e = jobs.Owner("budget/queue/"+id+".json", r.Study, r.Synthetic); e != nil {
+			return e
+		}
 		c, e := currentLocked(s)
 		if e != nil {
 			return e
@@ -226,7 +256,7 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
-		if held.JobID != "" && (held.State != Reserved || held.Request != r || n < held.Amount) {
+		if held.identify(t); held.JobID != "" && (held.State != Reserved || held.Request != r || n < held.Amount) {
 			return jobs.ErrConflict
 		}
 		if err := fits(s, c, id, r, n); err != nil {
@@ -295,36 +325,61 @@ func (a Summary) exceeded(l Limits) string {
 	return ""
 }
 
-// Totals include the study, its channel, and all uses of the selected grant.
+// limit finds what applies to a study or to a channel of it. A limit from before
+// says only the id. It may be meant for the other study with that id, and it is
+// replaced as soon as this one has its own.
+func limit(m map[string]Limits, r Request, rest string) (l Limits, sure bool) {
+	if l, sure = m[versionfs.StudyName(r.Study, r.Synthetic == jobs.Synthetic)+rest]; sure {
+		return l, true
+	}
+	l, old := m[r.Study+rest]
+	return l, !old
+}
+
+// doubt is a use that says the id of the study and not whether it is synthetic.
+type doubt struct {
+	name string
+	in   [3]bool
+	add  func(*Summary) error
+}
+
+// totals include the study, its channel, and all uses of the selected grant.
 // Callers hold dispatch.lock, including across the subsequent publication.
-func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, error) {
-	var out [3]Summary
-	e := scan(s, r.Study, except, func(c Commitment, j *jobs.Job) error {
-		v := projection(c)
-		if v.Study != r.Study {
+func totals(s *jobs.Store, r Request, except string, display bool) (out [3]Summary, unsure []doubt, e error) {
+	count := func(name string, v Request, add func(*Summary) error) error {
+		if v.Study != r.Study || v.Synthetic != r.Synthetic && v.Synthetic != jobs.Unsaid {
 			return nil
 		}
+		in := [3]bool{true, v.Channel == r.Channel, v.Grant == r.Grant}
+		if v.Synthetic == jobs.Unsaid {
+			unsure = append(unsure, doubt{name, in, add})
+			return nil
+		}
+		for i := range out {
+			if in[i] {
+				if e := add(&out[i]); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	}
+	e = scan(s, r.owner(), except, func(c Commitment, j *jobs.Job) error {
+		v := projection(c)
 		ended := len(v.Usage) > 0
 		if j != nil {
 			ended = j.Exec == "exited" || j.Exec == "abandoned"
 		}
 		unknown := display && j != nil && (j.CostState == "unknown" || j.Exec == "unverified")
-		for i, ok := range []bool{true, v.Channel == r.Channel, v.Grant == r.Grant} {
-			if ok {
-				if err := out[i].include(v, unknown, ended); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return count(authority(c.JobID), v.Request, func(a *Summary) error { return a.include(v, unknown, ended) })
 	})
 	if e != nil {
-		return out, e
+		return out, nil, e
 	}
 	// A confirmed job waiting for Continue already has a queue estimate.
 	pending, e := s.Active()
 	if e != nil {
-		return out, e
+		return out, nil, e
 	}
 	for _, j := range pending {
 		if j.ID == except || j.Waiting != "budget_confirm" && j.Waiting != "paused" {
@@ -339,31 +394,29 @@ func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, 
 			continue
 		}
 		if e != nil {
-			return out, e
+			return out, nil, e
 		}
 		if e = read(s, "queue/"+j.ID, &q); e != nil {
-			return out, e
+			return out, nil, e
 		}
-		if q.Study != r.Study {
-			continue
-		}
-		for i, ok := range []bool{true, q.Channel == r.Channel, q.Grant == r.Grant} {
-			if !ok {
-				continue
-			}
-			out[i].Count++
+		q.identify(taskOf(s, j))
+		if e = count("budget/queue/"+j.ID+".json", q, func(a *Summary) error {
+			a.Count++
 			if q.Local {
-				out[i].Processes++
+				a.Processes++
 			}
-			if add(&out[i].Queued, n) != nil || add(&out[i].Seconds, q.Seconds) != nil {
-				return out, ErrLimit
-			}
+			return errors.Join(add(&a.Queued, n), add(&a.Seconds, q.Seconds))
+		}); e != nil {
+			return out, nil, e
 		}
 	}
-	return out, nil
+	return out, unsure, nil
 }
 
 func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
+	if _, e := jobs.Owner("工作 "+j.ID, r.Study, r.Synthetic); e != nil {
+		return 0, e
+	}
 	c, e := currentLocked(s)
 	if e != nil {
 		return 0, e
@@ -377,7 +430,9 @@ func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 	price, known := c.Prices[r.Price]
 	if j.Exec == "intent" || j.Exec == "started" {
 		v, err := lookup(s, j.ID)
-		if err != nil || v.State != Reserved || v.Study != r.Study || v.Channel != r.Channel || v.Grant != r.Grant || v.Local != r.Local || v.Price != r.Price {
+		held := v.Request
+		held.identify(taskOf(s, j))
+		if err != nil || v.State != Reserved || held.Study != r.Study || held.Synthetic != r.Synthetic || v.Channel != r.Channel || v.Grant != r.Grant || v.Local != r.Local || v.Price != r.Price {
 			return 0, fmt.Errorf("%s: %w", authority(j.ID), jobs.ErrUnverified)
 		}
 		if err = project(s, v); err != nil {
@@ -399,16 +454,31 @@ func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 }
 
 func fits(s *jobs.Store, c Config, id string, r Request, cost int64) error {
-	a, e := totals(s, r, id, false)
+	a, unsure, e := totals(s, r, id, false)
 	if e != nil {
 		return e
 	}
-	for i, l := range []Limits{c.Studies[r.Study], c.Channels[r.Study+"/"+r.Channel], r.Limits} {
+	study, sure := limit(c.Studies, r, "")
+	channel, surely := limit(c.Channels, r, "/"+r.Channel)
+	for i, x := range []struct {
+		Limits
+		sure bool
+	}{{study, sure}, {channel, surely}, {r.Limits, true}} {
 		if err := a[i].include(reservation{Request: r, Amount: cost}, false, false); err != nil {
 			return err
 		}
-		if what := a[i].exceeded(l); what != "" {
+		what := a[i].exceeded(x.Limits)
+		if what != "" && x.sure {
 			return fmt.Errorf("%w（%s的%s）", ErrLimit, [...]string{"研究", "通道", "授予"}[i], what)
+		}
+		if what != "" {
+			return &jobs.UnsaidError{Record: fmt.Sprintf("budget/v%d.json 的上限", c.Version), Study: r.Study}
+		}
+		// What is in doubt matters only if the limit does not hold with it.
+		for _, d := range unsure {
+			if d.in[i] && (d.add(&a[i]) != nil || a[i].exceeded(x.Limits) != "") {
+				return &jobs.UnsaidError{Record: d.name, Study: r.Study}
+			}
 		}
 	}
 	return nil
@@ -430,7 +500,7 @@ func Reserve(s *jobs.Store, j *jobs.Job, r Request) error {
 		v = Commitment{Schema: "ariadne.commitment/v1", JobID: j.ID, Request: r, Start: time.Now().UTC(), Amount: cost, State: Reserved}
 	} else if e != nil {
 		return e
-	} else if v.State != Reserved || v.Request != r {
+	} else if v.identify(taskOf(s, j)); v.State != Reserved || v.Request != r {
 		return jobs.ErrConflict
 	}
 	v.Amount = max(v.Amount, cost)
@@ -448,7 +518,7 @@ func Release(s *jobs.Store, j *jobs.Job) error {
 			return err
 		}
 		if slices.Contains(m.Legacy, j.ID) {
-			if v, err = legacy(s, j.ID, j, taskOf(s, j).Study); err != nil {
+			if v, err = legacy(s, j.ID, j, taskOf(s, j)); err != nil {
 				return err
 			}
 			if v.Schema == "" && (j.Kind == "run" || j.Kind == "preview") && len(j.GrantIDs) == 0 {
@@ -521,21 +591,26 @@ func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
 	return persist(s, v)
 }
 
-func Status(s *jobs.Store, study, channel string) (result Summary, err error) {
+// Status counts what certainly belongs to the study.
+func Status(s *jobs.Store, study refs.Study, channel string) (result Summary, err error) {
 	err = s.Locked(func() error {
 		c, e := currentLocked(s)
 		if e != nil {
 			return e
 		}
-		a, e := totals(s, Request{Study: study, Channel: channel}, "", true)
+		r := Request{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Channel: channel}
+		a, _, e := totals(s, r, "", true)
 		if e != nil {
 			return e
 		}
 		result = a[0]
-		result.Limits = c.Studies[study]
+		l, sure := limit(c.Studies, r, "")
 		if channel != "" {
 			result = a[1]
-			result.Limits = c.Channels[study+"/"+channel]
+			l, sure = limit(c.Channels, r, "/"+channel)
+		}
+		if sure {
+			result.Limits = l
 		}
 		return nil
 	})

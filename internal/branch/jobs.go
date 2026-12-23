@@ -979,7 +979,7 @@ func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Ob
 	if p.Code != nil && (j.CodeChange != p.Code.ID || p.change == nil) {
 		return policy.Object{}, ErrStale
 	}
-	o := policy.Object{Study: b.commands.Study, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
+	o := policy.Object{Study: b.commands.Study, Synthetic: jobs.KindOf(b.decl.Synthetic), BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
 	for _, step := range b.manifest.Steps {
 		o.WallSeconds += int64(step.TimeoutSeconds)
 		if j.Kind == "preview" {

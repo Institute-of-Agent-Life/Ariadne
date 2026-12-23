@@ -151,12 +151,16 @@ func (r *Runner) authorized(b jobs.Binding, a egress.Access) error {
 	if e = json.Unmarshal(raw, &o); e != nil {
 		return e
 	}
-	p, e := policy.Current(r.Store, o.Study)
+	study, e := o.Owner("工作 " + j.ID)
+	if e != nil {
+		return e
+	}
+	p, e := policy.Current(r.Store, study)
 	if e != nil {
 		return e
 	}
 	q, e := p.Authorize(j, o, policy.Action(j, false))
-	if e == nil && (q.Study != a.Study || q.Channel != a.Channel) {
+	if e == nil && (q.Study != a.Study || q.Synthetic != a.Synthetic || q.Channel != a.Channel) {
 		e = fmt.Errorf("%w: 授予與外發內容不屬於同一研究或通道", policy.ErrDenied)
 	}
 	return e

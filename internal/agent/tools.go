@@ -379,11 +379,11 @@ func (r *Runner) authorized(p *branch.Proposal) (string, error) {
 func (r *Runner) runnable(spec Spec, t jobs.Task, p *branch.Proposal) (jobs.Binding, bool, error) {
 	b := jobs.Binding{Kind: "run", TaskID: t.ID, RequestID: "run-" + p.ID, Proposal: p.ID, ContentSHA256: p.ContentSHA256, Executor: spec.Executor}
 	var e error
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "run_derived"); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "run_derived"); e != nil {
 		return b, false, e
 	}
 	ok := false
-	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t.Study, b, r.affordable); return e })
+	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t, b, r.affordable); return e })
 	return b, ok, e
 }
 
@@ -553,7 +553,7 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 	if tool == "describe_unit" {
 		wanted = append(wanted, "read_excerpt")
 	}
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, wanted...); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, wanted...); e != nil {
 		return e
 	}
 	if x.reason == "" && (x.Scope != "" || x.run != "") {

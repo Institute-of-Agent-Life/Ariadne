@@ -135,7 +135,7 @@ func TestPendingWithdrawal(t *testing.T) {
 	if !passed() {
 		t.Fatal("control refused")
 	}
-	p, e := policy.Current(s, a.Study)
+	p, e := policy.Current(s, a.owner())
 	must(t, e)
 	p.Grants = nil
 	s.Fault = func(at string) error {

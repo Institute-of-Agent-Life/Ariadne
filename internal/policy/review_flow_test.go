@@ -15,6 +15,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func requireOK(t *testing.T, e error) {
@@ -46,7 +47,7 @@ func flowStore(t *testing.T, dir string) *jobs.Store {
 }
 
 func flowObject() Object {
-	return Object{Study: "study", BaseRunSHA256: "inputs", WallSeconds: 60, Excerpt: true}
+	return Object{Study: "study", Synthetic: jobs.Synthetic, BaseRunSHA256: "inputs", WallSeconds: 60, Excerpt: true}
 }
 
 func flowChecks(s *jobs.Store) Checks {
@@ -62,7 +63,7 @@ func setupFlow(t *testing.T, kind string) (*jobs.Store, jobs.Binding, string) {
 	s := flowStore(t, t.TempDir())
 	a := testIdentity(t, s, Executor{Model: Model{Vendor: "one", Name: "a"}}).Fingerprint()
 	b := testIdentity(t, s, Executor{Model: Model{Vendor: "two", Name: "b"}}).Fingerprint()
-	p := Policy{Study: "study", Risks: []string{"assist_code"}, Channels: map[string]Channel{"a": {a, "trial", "summary"}, "b": {b, "trial", "summary"}}}
+	p := Policy{Study: "study", Synthetic: jobs.Synthetic, Risks: []string{"assist_code"}, Channels: map[string]Channel{"a": {a, "trial", "summary"}, "b": {b, "trial", "summary"}}}
 	if kind == "review-risk" || kind == "review-reject" || kind == "missing-grant" {
 		p.Risks = append(p.Risks, "model_call")
 	}
@@ -339,7 +340,7 @@ func TestReviewFlow(t *testing.T) {
 						t.Fatal("stale identity")
 					}
 					other := testIdentity(t, s, Executor{Model: Model{Vendor: "another", Name: "replacement"}}).Fingerprint()
-					pol, e := Current(s, "study")
+					pol, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 					requireOK(t, e)
 					ch := pol.Channels["b"]
 					ch.Fingerprint = other
@@ -480,6 +481,18 @@ func TestReviewTask(t *testing.T) {
 		raw, e := s.Root.ReadFile("tasks/task/task.json")
 		requireOK(t, e)
 		requireOK(t, s.Root.WriteFile("tasks/task/task.json", []byte(strings.Replace(string(raw), `"synthetic":true,`, said, 1)), 0600))
+		if want == jobs.Real { // the policy and the object are those of the real study then
+			p, e := Current(s, practice)
+			requireOK(t, e)
+			p.Synthetic = jobs.Real
+			for i := range p.Grants {
+				p.Grants[i].Object.Synthetic = jobs.Real
+			}
+			requireOK(t, Publish(s, p, true, 0))
+			o := flowObject()
+			o.Synthetic = jobs.Real
+			Attach(s, func(*jobs.Job) (Object, error) { return o, nil })
+		}
 		calls, reviews := 0, 0
 		j, e := s.ExecuteExternal(b, flowRun(s, &calls))
 		requireOK(t, e)
@@ -546,7 +559,7 @@ func TestPreIssuePrice(t *testing.T) {
 				}
 				got, e := s.Get(j.ID)
 				requireOK(t, e)
-				st, e := budget.Status(s, "study", "a")
+				st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, "a")
 				requireOK(t, e)
 				if got.Exec != "abandoned" || st.Count != 0 || got.Resolution == nil || got.Resolution.Reason != "withdrawn" || calls != 0 {
 					t.Fatal(got.Exec, st.Count, calls)

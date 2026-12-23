@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // taskInput is the file that describes a task or a capability test.
@@ -67,11 +68,12 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 		return v
 	}
 	runs, workspace := text("runs", "published runs directory"), text("workspace", "workspace directory")
-	var channel, in, task, study, sample, request, words *string
+	var channel, in, task, study, synthetic, sample, request, words *string
 	var seen string
 	switch action {
 	case "probe":
 		channel, study = text("channel", "channel settings file"), text("study", "study id")
+		synthetic = text("synthetic", "true for a synthetic study, false for a real one")
 	case "capability":
 		channel, in, sample = text("channel", "channel settings file"), text("in", "JSON request path"), text("sample", "sample records file")
 	case "create":
@@ -95,7 +97,7 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 			return nil, fmt.Errorf("%w：缺 -%s", usage, name)
 		}
 	}
-	if flags.NArg() != 0 {
+	if flags.NArg() != 0 || synthetic != nil && *synthetic != "true" && *synthetic != "false" {
 		return nil, usage
 	}
 	var q agent.Request
@@ -122,7 +124,7 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 	defer cancel()
 	switch action {
 	case "probe":
-		return r.Probe(ctx, q.Settings, *study)
+		return r.Probe(ctx, q.Settings, refs.Study{ID: *study, Synthetic: *synthetic == "true"})
 	case "capability":
 		raw, e := os.ReadFile(*sample)
 		if e != nil {

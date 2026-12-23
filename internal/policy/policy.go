@@ -17,6 +17,8 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -39,6 +41,13 @@ type Object struct {
 	Scopes           []string `json:"scopes"`
 	Scripts          []string `json:"scripts"`
 	ChangeSHA256     string   `json:"code_change_sha256,omitempty"`
+	// Records from before this was written say nothing here.
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
+}
+
+// Owner is the study of the object that a record holds.
+func (o Object) Owner(record string) (refs.Study, error) {
+	return jobs.Owner(record, o.Study, o.Synthetic)
 }
 
 type Grant struct {
@@ -63,6 +72,7 @@ type Policy struct {
 	Grants    []Grant            `json:"grants"`
 	AlwaysAsk []string           `json:"always_ask"`
 	Risks     []string           `json:"risks,omitempty"`
+	Synthetic jobs.StudyKind     `json:"synthetic,omitzero"`
 }
 
 var safe = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$")
@@ -79,9 +89,9 @@ func load(s *jobs.Store, name string, x any) error {
 // Current refuses to answer while a publication is unfinished. The previous
 // version may hold a grant which the pending one withdraws. Stores with the
 // policy hooks finish it on their next locked operation.
-func Current(s *jobs.Store, study string) (Policy, error) {
+func Current(s *jobs.Store, study refs.Study) (Policy, error) {
 	var m Change
-	if e := load(s, pendingFile, &m); e == nil && m.Policy.Study == study {
+	if e := load(s, pendingFile, &m); e == nil && m.Policy.Study == study.ID && m.Policy.Synthetic != other(study) {
 		return Policy{}, fmt.Errorf("策略發布未完成: %w", jobs.ErrUnverified)
 	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return Policy{}, jobs.ErrUnverified
@@ -89,12 +99,22 @@ func Current(s *jobs.Store, study string) (Policy, error) {
 	return published(s, study)
 }
 
-func published(s *jobs.Store, study string) (Policy, error) {
+// other is the kind of the study that has the same id as this one.
+func other(study refs.Study) jobs.StudyKind { return jobs.KindOf(!study.Synthetic) }
+
+func versionFile(study refs.Study, n int) string {
+	return fmt.Sprintf("policy/%s/v%d.json", study.Dir(), n)
+}
+
+func published(s *jobs.Store, study refs.Study) (Policy, error) {
 	var p Policy
-	if !safe.MatchString(study) {
+	if !safe.MatchString(study.ID) {
 		return p, ErrDenied
 	}
-	dir := "policy/" + study
+	if _, e := versionfs.Studies(s.Root, "policy", "pending.json", "volumes.json", "risks", "waiting", "reviews", "answers", "executors"); e != nil {
+		return p, errors.Join(jobs.ErrUnverified, e)
+	}
+	dir := "policy/" + study.Dir()
 	files, e := fs.ReadDir(s.Root.FS(), dir)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return p, e
@@ -116,16 +136,26 @@ func published(s *jobs.Store, study string) (Policy, error) {
 }
 
 // Version reads one publication, which never changes.
-func Version(s *jobs.Store, study string, n int) (Policy, error) {
+func Version(s *jobs.Store, study refs.Study, n int) (Policy, error) {
 	var p Policy
-	if !safe.MatchString(study) {
+	if !safe.MatchString(study.ID) {
 		return p, ErrDenied
 	}
-	e := load(s, fmt.Sprintf("policy/%s/v%d.json", study, n), &p)
+	e := load(s, versionFile(study, n), &p)
 	if errors.Is(e, os.ErrNotExist) {
 		return p, e
 	}
-	if e != nil || p.Study != study || p.Version != n || p.Schema != "ariadne.policy/v1" {
+	// An earlier version does not say the kind. Its directory does.
+	kind := jobs.KindOf(study.Synthetic)
+	if p.Synthetic == jobs.Unsaid {
+		p.Synthetic = kind
+		for i := range p.Grants {
+			if o := &p.Grants[i].Object; o.Synthetic == jobs.Unsaid {
+				o.Synthetic = kind
+			}
+		}
+	}
+	if e != nil || p.Study != study.ID || p.Synthetic != kind || p.Version != n || p.Schema != "ariadne.policy/v1" {
 		return p, ErrDenied
 	}
 	return p, nil
@@ -139,7 +169,11 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 		if e := replay(s); e != nil {
 			return e
 		}
-		old, e := published(s, p.Study)
+		study, e := jobs.Owner("策略", p.Study, p.Synthetic)
+		if e != nil {
+			return e
+		}
+		old, e := published(s, study)
 		if e != nil {
 			return e
 		}
@@ -161,7 +195,10 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 		}
 		ids := map[string]bool{}
 		for _, g := range p.Grants {
-			if !safe.MatchString(g.ID) || ids[g.ID] || g.Fingerprint == "" || g.Object.Study != p.Study || g.Limits.Count < 0 || g.Limits.Cost < 0 || g.Limits.Seconds < 0 || g.Limits.Processes < 0 {
+			if _, e := g.Object.Owner("授予 " + g.ID); e != nil {
+				return e
+			}
+			if !safe.MatchString(g.ID) || ids[g.ID] || g.Fingerprint == "" || g.Object.Study != p.Study || g.Object.Synthetic != p.Synthetic || g.Limits.Count < 0 || g.Limits.Cost < 0 || g.Limits.Seconds < 0 || g.Limits.Processes < 0 {
 				return ErrDenied
 			}
 			if !seen[g.Fingerprint] && g.Fingerprint != Local() {
@@ -196,11 +233,15 @@ func replay(s *jobs.Store) error {
 	if m.Version != p.Version || p.Version < 1 || digest(data) != m.SHA256 || p.Schema != "ariadne.policy/v1" {
 		return jobs.ErrUnverified
 	}
-	old, e := published(s, p.Study)
+	study, e := jobs.Owner(pendingFile, p.Study, p.Synthetic)
 	if e != nil {
 		return e
 	}
-	name := fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version)
+	old, e := published(s, study)
+	if e != nil {
+		return e
+	}
+	name := versionFile(study, p.Version)
 	if old.Version == p.Version-1 {
 		if e = s.SaveLocked(name, p); e != nil {
 			return e
@@ -223,11 +264,12 @@ func replay(s *jobs.Store) error {
 		if e = load(s, "tasks/"+j.TaskID+"/task.json", &t); e != nil {
 			return e
 		}
-		if t.Study != "" && t.Study != p.Study {
+		// Work that does not say its kind may lose its grant here.
+		if t.Study != "" && (t.Study != p.Study || t.Synthetic == other(study)) {
 			continue
 		}
 		var r budget.Commitment
-		if load(s, "jobs/"+j.ID+"/commitment.json", &r) == nil && r.Study != p.Study {
+		if load(s, "jobs/"+j.ID+"/commitment.json", &r) == nil && (r.Study != p.Study || r.Synthetic == other(study)) {
 			continue
 		}
 		if t.Study == "" && r.Study == "" {
@@ -250,8 +292,8 @@ func replay(s *jobs.Store) error {
 	return s.RemoveLocked(pendingFile)
 }
 func retained(s *jobs.Store, j *jobs.Job, p Policy, grant string) bool {
-	var before Policy
-	if load(s, fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version-1), &before) != nil {
+	before, e := Version(s, refs.Study{ID: p.Study, Synthetic: p.Synthetic == jobs.Synthetic}, p.Version-1)
+	if e != nil {
 		return false
 	}
 	for _, g := range before.Grants {
@@ -345,11 +387,11 @@ func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request,
 }
 func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (budget.Request, error) {
 	var r budget.Request
-	if action == "" || slices.Contains(p.AlwaysAsk, action) || j.Executor == "" || p.Study != o.Study || j.PolicyVersion > p.Version {
+	if action == "" || slices.Contains(p.AlwaysAsk, action) || j.Executor == "" || p.Study != o.Study || p.Synthetic != o.Synthetic || j.PolicyVersion > p.Version {
 		return r, ErrDenied
 	}
 	local := j.Kind == "preview" || j.Kind == "run"
-	r.Study = o.Study
+	r.Study, r.Synthetic = o.Study, o.Synthetic
 	r.Local = budget.LocalProcess(j.Kind)
 	if j.Executor == Local() && local {
 		r.Channel = "local"
@@ -381,7 +423,7 @@ func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (
 		if o.SelectionSHA256 != "" && a.SelectionSHA256 != o.SelectionSHA256 || action == "read_excerpt" && (o.SelectionSHA256 == "" || o.Selection == "" || o.SelectionVersion != 0) {
 			continue
 		}
-		if a.Study != o.Study || a.BaseRunSHA256 != o.BaseRunSHA256 || a.Selection != o.Selection || a.SelectionVersion != o.SelectionVersion || !covers(a.Scopes, o.Scopes) || !covers(a.Scripts, o.Scripts) {
+		if a.Study != o.Study || a.Synthetic != o.Synthetic || a.BaseRunSHA256 != o.BaseRunSHA256 || a.Selection != o.Selection || a.SelectionVersion != o.SelectionVersion || !covers(a.Scopes, o.Scopes) || !covers(a.Scripts, o.Scripts) {
 			continue
 		}
 		if j.CodeChange != "" && (len(o.Scripts) == 0 || action == "preview" && (o.ChangeSHA256 == "" || a.ChangeSHA256 != o.ChangeSHA256)) {
@@ -401,21 +443,21 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 	s.InitializeMetering = func() error { return budget.Initialize(s) }
 	s.RepairMetering = func() error { return budget.Repair(s) }
 	s.RepairCharge = func(j *jobs.Job) error { return budget.RepairCharge(s, j) }
-	s.CheckAllocation = func(j *jobs.Job, study, channel, grant string) error {
+	s.CheckAllocation = func(j *jobs.Job, study refs.Study, channel, grant string) error {
 		if exempt(j) {
 			if channel != "local" || grant != "" {
 				return jobs.ErrUnverified
 			}
 			return nil
 		}
-		if !safe.MatchString(study) || grant == "" {
+		if !safe.MatchString(study.ID) || grant == "" {
 			return jobs.ErrUnverified
 		}
 		// A proposal's default task can also be used by the researcher,
 		// so its channel alone does not identify the bound agent.
 		if j.Executor != Local() {
-			var p Policy
-			if load(s, fmt.Sprintf("policy/%s/v%d.json", study, j.PolicyVersion), &p) != nil || p.Study != study || p.Version != j.PolicyVersion || p.Channels[channel].Fingerprint != j.Executor {
+			p, e := Version(s, study, j.PolicyVersion)
+			if e != nil || p.Channels[channel].Fingerprint != j.Executor {
 				return jobs.ErrUnverified
 			}
 			for _, g := range p.Grants {
@@ -481,9 +523,13 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 			return budget.Request{}, e
 		}
 		if exempt(j) {
-			return budget.Request{Study: o.Study, Channel: "local", Local: true, Seconds: max(1, o.WallSeconds)}, nil
+			return budget.Request{Study: o.Study, Synthetic: o.Synthetic, Channel: "local", Local: true, Seconds: max(1, o.WallSeconds)}, nil
 		}
-		p, e := Current(s, o.Study)
+		study, e := o.Owner("工作 " + j.ID)
+		if e != nil {
+			return budget.Request{}, e
+		}
+		p, e := Current(s, study)
 		if e != nil {
 			return budget.Request{}, e
 		}
@@ -580,7 +626,7 @@ var sha = regexp.MustCompile("^[0-9a-f]{64}$")
 
 // Withdrawn returns latest cost and data references for jobs interrupted
 // by revocation. Republishing a grant never starts these jobs again.
-func Withdrawn(s *jobs.Store, study string) ([]*jobs.Job, error) {
+func Withdrawn(s *jobs.Store, study refs.Study) ([]*jobs.Job, error) {
 	events, err := s.Read(&jobs.Cursor{})
 	if err != nil {
 		return nil, err
@@ -601,7 +647,7 @@ func Withdrawn(s *jobs.Store, study string) ([]*jobs.Job, error) {
 		if err = load(s, "tasks/"+ev.TaskID+"/task.json", &task); err != nil {
 			return nil, err
 		}
-		if task.Study == study {
+		if task.Study == study.ID && task.Synthetic != other(study) {
 			x, e := s.Get(ev.JobID)
 			if e != nil {
 				return nil, e

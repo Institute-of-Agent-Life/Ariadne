@@ -42,11 +42,20 @@ func (k *StudyKind) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// UnsaidError names a record of a study that does not say whether it is
+// synthetic. Both names are Ariadne's own, so the researcher may read them.
+type UnsaidError struct{ Record, Study string }
+
+func (e *UnsaidError) Error() string {
+	return fmt.Sprintf("%v：%s 没有写明研究 %s 是真实还是合成（synthetic）", ErrUnverified, e.Record, e.Study)
+}
+func (e *UnsaidError) Unwrap() error { return ErrUnverified }
+
 // Owner is the study that a record names. Without the kind that can be either of
-// two studies, and the error says which record it is.
+// two studies.
 func Owner(record, study string, kind StudyKind) (refs.Study, error) {
 	if study != "" && kind == Unsaid {
-		return refs.Study{}, fmt.Errorf("%w：%s 没有写明研究 %s 是真实还是合成（synthetic）", ErrUnverified, record, study)
+		return refs.Study{}, &UnsaidError{record, study}
 	}
 	return refs.Study{ID: study, Synthetic: kind == Synthetic}, nil
 }

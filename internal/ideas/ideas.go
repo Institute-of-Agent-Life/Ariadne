@@ -107,13 +107,17 @@ var pending = regexp.MustCompile(`^#ariadne pending ` + name + `\s*$`)
 // permitted runs under dispatch.lock, before each page and before its result
 // is stored. Reading needs the same grant as a delegation.
 func (c *Connector) permitted() error {
-	p, e := policy.Current(c.Store, c.Object.Study)
+	study, e := c.Object.Owner("想法的通道 " + c.Access.Channel)
+	if e != nil {
+		return e
+	}
+	p, e := policy.Current(c.Store, study)
 	if e != nil {
 		return e
 	}
 	j := &jobs.Job{Binding: jobs.Binding{Kind: "yuki", Executor: c.Access.Recipient, GrantIDs: c.GrantIDs, PolicyVersion: c.Access.PolicyVersion}}
 	r, e := p.Authorize(j, c.Object, policy.Action(j, false))
-	if e != nil || r.Study != c.Access.Study || r.Channel != c.Access.Channel {
+	if e != nil || r.Study != c.Access.Study || r.Synthetic != c.Access.Synthetic || r.Channel != c.Access.Channel {
 		return policy.ErrDenied
 	}
 	return nil

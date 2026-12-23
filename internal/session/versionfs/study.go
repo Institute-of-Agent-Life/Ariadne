@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -34,8 +35,9 @@ func ParseStudy(name string) (id string, isSynthetic, ok bool) {
 
 // Studies lists the directories of the studies in dir. Nobody can tell whose a
 // directory is that does not say which kind of study it is for, as those from
-// before the two were kept apart. A dir that is not there has no studies.
-func Studies(r *os.Root, dir string) ([]string, error) {
+// before the two were kept apart. A dir that is not there has no studies. The
+// others are what else belongs in it.
+func Studies(r *os.Root, dir string, others ...string) ([]string, error) {
 	names, e := Names(r, dir)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
@@ -47,7 +49,7 @@ func Studies(r *os.Root, dir string) ([]string, error) {
 	for _, name := range names {
 		if _, _, ok := ParseStudy(name); ok {
 			out = append(out, name)
-		} else if !strings.HasPrefix(name, ".") {
+		} else if !strings.HasPrefix(name, ".") && !slices.Contains(others, name) {
 			return nil, fmt.Errorf("%w：目录 %s 没有标明真实还是合成", Damaged, path.Join(dir, name))
 		}
 	}

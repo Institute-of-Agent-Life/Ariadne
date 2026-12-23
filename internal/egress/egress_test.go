@@ -94,7 +94,7 @@ func workspace(t *testing.T) *jobs.Store {
 	for _, name := range []string{"agent", "other"} {
 		must(t, policy.ConfirmExecutor(s, syntheticExecutor(name), true))
 	}
-	must(t, policy.Publish(s, policy.Policy{Study: "t01", Channels: map[string]policy.Channel{
+	must(t, policy.Publish(s, policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{
 		summary.Channel: {Fingerprint: summary.Recipient, Autonomy: "trial", Egress: "full"},
 		other.Channel:   {Fingerprint: other.Recipient, Autonomy: "trial", Egress: "summary"},
 	}}, true, 0))
@@ -147,11 +147,11 @@ func selectText(t *testing.T, s *jobs.Store, c *Catalog, picks ...pick) Access {
 }
 func grant(t *testing.T, s *jobs.Store, c *Catalog, a Access, n int) {
 	t.Helper()
-	p, e := policy.Current(s, a.Study)
+	p, e := policy.Current(s, a.owner())
 	must(t, e)
 	sel, e := c.selection(s, a.Selection)
 	must(t, e)
-	p.Grants = []policy.Grant{{ID: a.GrantID, Fingerprint: a.Recipient, Action: "read_excerpt", Limits: budget.Limits{Count: n}, ExpiresAt: time.Now().Add(time.Hour), Object: policy.Object{Study: a.Study, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}}}
+	p.Grants = []policy.Grant{{ID: a.GrantID, Fingerprint: a.Recipient, Action: "read_excerpt", Limits: budget.Limits{Count: n}, ExpiresAt: time.Now().Add(time.Hour), Object: policy.Object{Study: a.Study, Synthetic: a.Synthetic, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}}}
 	must(t, policy.Publish(s, p, true, p.Version))
 }
 

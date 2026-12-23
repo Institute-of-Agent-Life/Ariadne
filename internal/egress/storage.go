@@ -234,8 +234,11 @@ type build func(*state, selection) ([]byte, []aggregate, error)
 
 func (c *Catalog) deliver(s *jobs.Store, id string, a Access, kind string, refs any, compose build) (Record, error) {
 	var r Record
-	if !a.valid() || !validID(id) || !c.own(a) || c.text(selection{}, id+" "+a.Channel+" "+a.GrantID, false) != nil {
+	if !a.valid() || !validID(id) || c.text(selection{}, id+" "+a.Channel+" "+a.GrantID, false) != nil {
 		return r, ErrRestricted
+	}
+	if e := c.own(a); e != nil {
+		return r, e
 	}
 	b, e := json.Marshal(refs)
 	if e != nil {

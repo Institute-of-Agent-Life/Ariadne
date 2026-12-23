@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func authority(id string) string { return "jobs/" + id + "/commitment.json" }
@@ -134,11 +135,11 @@ func meter(s *jobs.Store, except string) (Metering, error) {
 	return m, nil
 }
 
-func legacy(s *jobs.Store, id string, j *jobs.Job, study string) (Commitment, error) {
+func legacy(s *jobs.Store, id string, j *jobs.Job, t jobs.Task) (Commitment, error) {
 	v, e := existing(s, id)
 	if errors.Is(e, os.ErrNotExist) {
 		if j != nil && (j.Kind == "run" || j.Kind == "preview") && (j.Exec == "intent" || j.Exec == "started" || j.Exec == "unverified") {
-			return Commitment{JobID: id, Request: Request{Local: true, Study: study, Channel: "local"}, State: Reserved}, nil
+			return Commitment{JobID: id, Request: Request{Local: true, Study: t.Study, Synthetic: t.Synthetic, Channel: "local"}, State: Reserved}, nil
 		}
 		return Commitment{}, nil
 	}
@@ -181,7 +182,7 @@ func ungranted(j *jobs.Job, t jobs.Task) bool {
 	return j.Executor == "" && t.ID == j.TaskID && t.Study == "" && j.Kind == "model_turn"
 }
 
-func scan(s *jobs.Store, study, except string, visit func(Commitment, *jobs.Job) error) error {
+func scan(s *jobs.Store, study refs.Study, except string, visit func(Commitment, *jobs.Job) error) error {
 	m, e := meter(s, except)
 	if e != nil {
 		return e
@@ -245,7 +246,7 @@ func RepairCharge(s *jobs.Store, j *jobs.Job) error {
 }
 
 func Repair(s *jobs.Store) error {
-	return scan(s, "", "", func(v Commitment, j *jobs.Job) error {
+	return scan(s, refs.Study{}, "", func(v Commitment, j *jobs.Job) error {
 		if j == nil || v.State != Settled {
 			return nil
 		}
@@ -253,7 +254,12 @@ func Repair(s *jobs.Store) error {
 	})
 }
 
-func readEntry(s *jobs.Store, study string, m Metering, id string) (Commitment, *jobs.Job, error) {
+// elsewhere reports a record that certainly belongs to another study.
+func elsewhere(study refs.Study, id string, kind jobs.StudyKind) bool {
+	return id != study.ID || kind != jobs.Unsaid && kind != jobs.KindOf(study.Synthetic)
+}
+
+func readEntry(s *jobs.Store, study refs.Study, m Metering, id string) (Commitment, *jobs.Job, error) {
 	c, err := lookup(s, id)
 	var j jobs.Job
 	var job *jobs.Job
@@ -267,12 +273,12 @@ func readEntry(s *jobs.Store, study string, m Metering, id string) (Commitment, 
 		return Commitment{}, nil, je
 	}
 	t := taskOf(s, job)
-	if study != "" && t.Study != "" && t.Study != study && c.Study != study {
+	if study.ID != "" && t.Study != "" && elsewhere(study, t.Study, t.Synthetic) && elsewhere(study, c.Study, c.Synthetic) {
 		return Commitment{}, nil, nil
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		if slices.Contains(m.Legacy, id) {
-			c, err = legacy(s, id, job, t.Study)
+			c, err = legacy(s, id, job, t)
 			if err != nil {
 				return Commitment{}, nil, err
 			}
@@ -298,6 +304,7 @@ func readEntry(s *jobs.Store, study string, m Metering, id string) (Commitment, 
 			return Commitment{}, nil, e
 		}
 	}
+	c.identify(t)
 	return c, job, nil
 }
 
@@ -306,15 +313,25 @@ func validate(s *jobs.Store, c Commitment, j *jobs.Job, t jobs.Task) error {
 		return nil
 	}
 	invalid := func() error { return fmt.Errorf("%s: %w", authority(j.ID), jobs.ErrUnverified) }
-	if t.ID != j.TaskID || t.Study != "" && c.Study != t.Study || t.Channel != "" && t.Channel != "local" && c.Channel != t.Channel {
+	c.identify(t)
+	if t.ID != j.TaskID || t.Study != "" && (c.Study != t.Study || t.Synthetic != jobs.Unsaid && c.Synthetic != t.Synthetic) || t.Channel != "" && t.Channel != "local" && c.Channel != t.Channel {
 		return invalid()
 	}
 	if j.Executor != "" {
 		if c.Grant != "" && !slices.Contains(j.GrantIDs, c.Grant) || c.Grant == "" && len(j.GrantIDs) > 0 || c.Local != LocalProcess(j.Kind) {
 			return invalid()
 		}
-		if s.CheckAllocation != nil && s.CheckAllocation(j, c.Study, c.Channel, c.Grant) != nil {
-			return invalid()
+		if s.CheckAllocation != nil {
+			// A record that does not say its kind has to hold for one of the two.
+			kinds := []jobs.StudyKind{c.Synthetic}
+			if c.Synthetic == jobs.Unsaid {
+				kinds = []jobs.StudyKind{jobs.Real, jobs.Synthetic}
+			}
+			if !slices.ContainsFunc(kinds, func(k jobs.StudyKind) bool {
+				return s.CheckAllocation(j, refs.Study{ID: c.Study, Synthetic: k == jobs.Synthetic}, c.Channel, c.Grant) == nil
+			}) {
+				return invalid()
+			}
 		}
 	}
 	if c.State == Released && expected(j) && j.Exec != "unverified" {

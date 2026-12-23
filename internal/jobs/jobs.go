@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Task struct {
@@ -142,7 +144,7 @@ type Store struct {
 	ResourceObject               func(*Job) (json.RawMessage, error)
 	InitializeMetering           func() error
 	RepairCharge                 func(*Job) error
-	CheckAllocation              func(*Job, string, string, string) error
+	CheckAllocation              func(j *Job, study refs.Study, channel, grant string) error
 	CheckPrice                   func(*Job) error
 	// Hooks run under dispatch.lock. Reserve and release are keyed by job;
 	// charging is keyed by (job, usage source) even across a process crash.

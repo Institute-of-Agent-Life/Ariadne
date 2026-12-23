@@ -21,6 +21,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // at runs do once when the store reaches a named boundary.
@@ -48,7 +49,7 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 		t := f.T
 		point, how, _ := strings.Cut(name, " ")
 		f.body("agent edit_pipeline")
-		before, e := budget.Status(f.s, "t01", "")
+		before, e := budget.Status(f.s, refs.Study{ID: "t01", Synthetic: true}, "")
 		must(t, e)
 		ending, check := false, f.s.Check
 		f.s.Check = func(j *jobs.Job) error {
@@ -124,7 +125,7 @@ func TestWithdrawnBeforeStart(t *testing.T) {
 			}
 			return
 		}
-		st, err := budget.Status(f.s, "t01", "")
+		st, err := budget.Status(f.s, refs.Study{ID: "t01", Synthetic: true}, "")
 		must(t, err)
 		if !errors.Is(e, ErrStopped) || j.Exec != "abandoned" || !j.StopRequested || j.Accepted != "" || len(f.lines("launches")) != 0 || st.Count != before.Count {
 			t.Fatal(e, j.Exec, j.Accepted, f.lines("launches"), st)
@@ -187,7 +188,7 @@ func TestStopRunning(t *testing.T) {
 							defer root.Close()
 							other := attached(root)
 							var p policy.Policy
-							if p, e = policy.Current(other, "t01"); e == nil {
+							if p, e = policy.Current(other, refs.Study{ID: "t01", Synthetic: true}); e == nil {
 								p.Grants = nil
 								e = policy.Publish(other, p, true, p.Version)
 							}
@@ -311,7 +312,7 @@ func TestEndDecides(t *testing.T) {
 func TestLostSlot(t *testing.T) {
 	t.Parallel()
 	f := setup(t, "agent edit_pipeline")
-	p, e := policy.Current(f.s, "t01")
+	p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	p.Grants[0].Limits.Processes = 1
 	must(t, policy.Publish(f.s, p, true, p.Version))
@@ -332,7 +333,7 @@ func TestLostSlot(t *testing.T) {
 		t.Fatal(j.Exec)
 	}
 	must(t, f.s.Settle(j.ID, "late", 3))
-	if st, e := budget.Status(f.s, "t01", ""); e != nil || st.Processes != 1 || st.Consumed != 3 || st.Committed != 0 {
+	if st, e := budget.Status(f.s, refs.Study{ID: "t01", Synthetic: true}, ""); e != nil || st.Processes != 1 || st.Consumed != 3 || st.Committed != 0 {
 		t.Fatal(e, st)
 	}
 	// The first one may have been stopped before it could leave a line.
@@ -341,7 +342,7 @@ func TestLostSlot(t *testing.T) {
 		t.Fatal(e, j)
 	}
 	must(t, f.s.Resolve(j.ID, jobs.Resolution{Outcome: "failed", Reason: "已確認結束"}))
-	if st, e := budget.Status(f.s, "t01", ""); e != nil || st.Processes != 0 {
+	if st, e := budget.Status(f.s, refs.Study{ID: "t01", Synthetic: true}, ""); e != nil || st.Processes != 0 {
 		t.Fatal(e, st)
 	}
 	third := f.stage("third")
@@ -355,7 +356,7 @@ func TestLostSlot(t *testing.T) {
 func TestProcessSlots(t *testing.T) {
 	t.Parallel()
 	f := setup(t, `echo up >"$T/up"; while [ ! -e "$T/go" ]; do sleep 0.02; done`)
-	p, e := policy.Current(f.s, "t01")
+	p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	p.Grants[0].Limits.Processes = 1
 	must(t, policy.Publish(f.s, p, true, p.Version))
@@ -395,7 +396,7 @@ func TestNarrowedDisclosure(t *testing.T) {
 		point, how, _ := strings.Cut(name, " ")
 		id := strings.ReplaceAll(name, " ", "-")
 		narrow := func(level string, grants ...policy.Grant) {
-			p, e := policy.Current(f.s, "t01")
+			p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			p.Channels["fake"] = policy.Channel{Fingerprint: f.fp, Autonomy: "explore", Egress: level}
 			p.Grants = append([]policy.Grant{{ID: "edit", Fingerprint: f.fp, Action: "assist_code", Object: object(), ExpiresAt: time.Now().Add(time.Hour)}}, grants...)
@@ -451,23 +452,27 @@ func (f *fixture) excerpt() policy.Grant {
 	must(f.T, f.s.Root.MkdirAll("selections/"+id, 0700))
 	must(f.T, f.s.Root.WriteFile("selections/"+id+"/selection.json", file, 0600))
 	return policy.Grant{ID: "read-" + fmt.Sprint(f.round), Fingerprint: f.fp, Action: "read_excerpt", Limits: budget.Limits{Count: 2}, ExpiresAt: time.Now().Add(time.Hour),
-		Object: policy.Object{Study: "t01", BaseRunSHA256: study.sha, Selection: id, SelectionSHA256: digest(file)}}
+		Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: study.sha, Selection: id, SelectionSHA256: digest(file)}}
 }
 
 // The deliveries were made for one study and channel, the grant for another.
 func TestOtherGrant(t *testing.T) {
 	t.Parallel()
-	want := map[string]error{"study": ErrCopy, "channel": ErrWithdrawn}
-	for name, edit := range map[string]func(*fixture) policy.Policy{
-		"study": func(f *fixture) policy.Policy {
+	want := map[string]error{"study": ErrCopy, "same id": ErrCopy, "channel": ErrWithdrawn}
+	granted := func(id string, kind jobs.StudyKind) func(*fixture) policy.Policy {
+		return func(f *fixture) policy.Policy {
 			o := object()
-			o.Study = "t02"
+			o.Study, o.Synthetic = id, kind
 			f.s.ResourceObject = func(*jobs.Job) (json.RawMessage, error) { return json.Marshal(o) }
-			return policy.Policy{Study: "t02", Channels: map[string]policy.Channel{"fake": {Fingerprint: f.fp, Autonomy: "explore", Egress: "summary"}},
+			return policy.Policy{Study: id, Synthetic: kind, Channels: map[string]policy.Channel{"fake": {Fingerprint: f.fp, Autonomy: "explore", Egress: "summary"}},
 				Grants: []policy.Grant{{ID: "edit", Fingerprint: f.fp, Action: "assist_code", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}
-		},
+		}
+	}
+	for name, edit := range map[string]func(*fixture) policy.Policy{
+		"study":   granted("t02", jobs.Synthetic),
+		"same id": granted("t01", jobs.Real),
 		"channel": func(f *fixture) policy.Policy {
-			p, e := policy.Current(f.s, "t01")
+			p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 			must(f.T, e)
 			p.Channels["other"] = p.Channels["fake"]
 			delete(p.Channels, "fake")
@@ -714,7 +719,7 @@ func TestCoreDies(t *testing.T) {
 			f.r = newRunner(f.s)
 			j, e := f.r.Start(f.binding)
 			must(t, e)
-			held, e := budget.Status(f.s, "t01", "")
+			held, e := budget.Status(f.s, refs.Study{ID: "t01", Synthetic: true}, "")
 			must(t, e)
 			if len(f.lines("launches")) != launches {
 				t.Fatal("started again", f.lines("launches"))

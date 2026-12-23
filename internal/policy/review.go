@@ -149,7 +149,11 @@ func (r *Risk) refresh(s *jobs.Store) error {
 	}
 	if j.Waiting == "paused" {
 		if nested, err := RiskState(s, j.ID); r.Status == AwaitingApproval && err == nil && nested.ReviewOf == r.Job {
-			p, err := Current(s, r.Object.Study)
+			study, err := r.study()
+			if err != nil {
+				return err
+			}
+			p, err := Current(s, study)
 			if err != nil {
 				return err
 			}
@@ -253,7 +257,11 @@ func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(job
 		if e = load(s, "tasks/"+j.TaskID+"/task.json", &of); e != nil {
 			return e
 		}
-		p, e := Current(s, r.Object.Study)
+		study, e := r.study()
+		if e != nil {
+			return e
+		}
+		p, e := Current(s, study)
 		if e != nil {
 			return e
 		}
@@ -339,7 +347,7 @@ func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(job
 		if e = s.Boundary("review-bound"); e != nil {
 			return e
 		}
-		return s.Task(jobs.Task{ID: b.TaskID, Study: p.Study, Synthetic: of.Synthetic, Channel: req.Channel, By: r.Author, Goal: "複核 " + id})
+		return s.Task(jobs.Task{ID: b.TaskID, Study: p.Study, Synthetic: p.Synthetic, Channel: req.Channel, By: r.Author, Goal: "複核 " + id})
 	})
 	if e != nil {
 		return e

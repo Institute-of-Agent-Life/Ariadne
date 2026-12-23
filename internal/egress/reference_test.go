@@ -198,7 +198,7 @@ func TestReferences(t *testing.T) {
 		grant(t, s, c, diff, 0)
 		deny(id+"different", diff, ref)
 		grant(t, s, c, ex, 0)
-		p, e := policy.Current(s, ex.Study)
+		p, e := policy.Current(s, ex.owner())
 		must(t, e)
 		p.Grants[0].ExpiresAt = time.Now().Add(-time.Hour)
 		must(t, policy.Publish(s, p, true, p.Version))

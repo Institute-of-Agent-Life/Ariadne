@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // Rule 4: requests outside the task are blocked with a reason, one by one.
@@ -282,7 +283,7 @@ func TestRevoked(t *testing.T) {
 			id := f.task("revoked", "model/normal.json")
 			f.edit = func(n int, _ *model.Response) {
 				if n == 2 {
-					p, e := policy.Current(f.s, "t01")
+					p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 					must(t, e)
 					withdraw(&p)
 					must(t, policy.Publish(f.s, p, true, p.Version))
@@ -400,7 +401,7 @@ func TestWithdrawnLaunch(t *testing.T) {
 
 func (f *fixture) republish(edit func(*policy.Policy)) {
 	f.t.Helper()
-	p, e := policy.Current(f.s, "t01")
+	p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 	must(f.t, e)
 	edit(&p)
 	must(f.t, policy.Publish(f.s, p, true, p.Version))

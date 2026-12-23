@@ -17,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
@@ -109,7 +110,7 @@ func converse(t testing.TB) *conversation {
 	return c
 }
 
-var resource = policy.Object{Study: "t01"}
+var resource = policy.Object{Study: "t01", Synthetic: jobs.Synthetic}
 
 func openStore(t testing.TB, dir string) *jobs.Store {
 	root, e := os.OpenRoot(dir)
@@ -129,7 +130,7 @@ func connector(t testing.TB, dir, url, conversation string, grant bool) *Connect
 	fp := x.Executor.Fingerprint()
 	if grant {
 		must(t, policy.ConfirmExecutor(s, x.Executor, true))
-		must(t, policy.Publish(s, policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"yuki": {Fingerprint: fp, Autonomy: "explore", Egress: "summary"}},
+		must(t, policy.Publish(s, policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"yuki": {Fingerprint: fp, Autonomy: "explore", Egress: "summary"}},
 			Grants: []policy.Grant{{ID: "read", Fingerprint: fp, Action: "yuki_delegate", Object: resource, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 	}
 	return &Connector{Store: s, Client: c, Catalog: catalog, Conversation: conversation, Object: resource, GrantIDs: []string{"read"},
@@ -341,7 +342,7 @@ func TestRevokedPull(t *testing.T) {
 		}
 		svc.set(list...)
 		revoke := func() {
-			p, e := policy.Current(c.Store, "t01")
+			p, e := policy.Current(c.Store, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			p.Grants = nil
 			must(t, policy.Publish(c.Store, p, true, p.Version))

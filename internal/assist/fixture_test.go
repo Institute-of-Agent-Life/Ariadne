@@ -20,6 +20,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 const secretName, secretValue = "ARIADNE_TEST_TOKEN", "synthetic-credential-7Q2x"
@@ -131,7 +132,7 @@ type fixture struct {
 }
 
 func object() policy.Object {
-	return policy.Object{Study: "t01", BaseRunSHA256: study.sha, WallSeconds: 60}
+	return policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: study.sha, WallSeconds: 60}
 }
 
 func attached(root *os.Root) *jobs.Store {
@@ -177,9 +178,9 @@ func setup(t *testing.T, body string) *fixture {
 // publish writes the next policy version, with or without the grant.
 func (f *fixture) publish(granted bool) {
 	f.Helper()
-	p, e := policy.Current(f.s, "t01")
+	p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 	must(f.T, e)
-	p.Study = "t01"
+	p.Study, p.Synthetic = "t01", jobs.Synthetic
 	p.Channels = map[string]policy.Channel{"fake": {Fingerprint: f.fp, Autonomy: "explore", Egress: "summary"}}
 	p.Grants = nil
 	if granted {

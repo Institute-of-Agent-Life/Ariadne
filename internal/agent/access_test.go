@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func (f *fixture) capability(id, script string) Request {
@@ -39,7 +42,7 @@ func TestCapability(t *testing.T) {
 	f := setup(t)
 	q := f.capability("sample", "capability/model_pass.json")
 	// Each item needs its own evidence. A policy adds nothing else.
-	a, e := f.Probe(context.Background(), q.Settings, "t01")
+	a, e := f.Probe(context.Background(), q.Settings, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	if passedItems(a) != "found handshake authenticated" {
 		t.Fatal(passedItems(a))
@@ -49,7 +52,7 @@ func TestCapability(t *testing.T) {
 		t.Fatal(e)
 	}
 	f.permit("summary", actions, q.Settings)
-	a, e = f.Probe(context.Background(), q.Settings, "t01")
+	a, e = f.Probe(context.Background(), q.Settings, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	if passedItems(a) != "found handshake authenticated authorized" {
 		t.Fatal(passedItems(a))
@@ -91,6 +94,49 @@ func TestCapability(t *testing.T) {
 	other.Settings.Model.Version = "2"
 	if _, e := f.Create(other); !errors.Is(e, ErrAccess) || !strings.Contains(e.Error(), stepFound) {
 		t.Fatal(e)
+	}
+}
+
+// What was found out about a channel in a synthetic study is not taken for the
+// real study with the same id.
+func TestTwinAccess(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q := f.capability("sample", "capability/model_pass.json")
+	f.permit("summary", actions, q.Settings)
+	_, e := f.Capability(t.Context(), q)
+	must(t, e)
+	const all, none = "found handshake authenticated authorized sample_passed", "found handshake authenticated"
+	probe := func(synthetic bool, want string) {
+		t.Helper()
+		a, e := f.Probe(t.Context(), q.Settings, refs.Study{ID: "t01", Synthetic: synthetic})
+		if must(t, e); passedItems(a) != want || a.Synthetic != jobs.KindOf(synthetic) {
+			t.Fatal(string(encode(a)))
+		}
+	}
+	probe(true, all)
+	probe(false, none)
+	// A record from before does not say which of the two it is about.
+	probe(true, none+" authorized")
+	a, e := f.Evidence(q.Settings)
+	must(t, e)
+	must(t, PassTrial(f.s, a.Channel, a.Executor, "job", "合成樣例"))
+	probe(true, all)
+	file := f.work + "/" + accessFile(a.Channel, a.Executor)
+	old := bytes.Replace(read(t, file), []byte(`"synthetic":true,`), nil, 1)
+	must(t, os.WriteFile(file, old, 0600))
+	probe(true, none+" authorized")
+
+	// The same holds for a channel that something else probes.
+	keep := func(synthetic bool) bool {
+		x, e := Keep(f.s, NewAccess("peer", refs.Study{ID: "t01", Synthetic: synthetic}, a.Executor))
+		must(t, e)
+		return x.SamplePassed.Passed
+	}
+	keep(true)
+	must(t, PassTrial(f.s, "peer", a.Executor, "job", "合成樣例"))
+	if !keep(true) || keep(false) {
+		t.Fatal("a sample counts only in the study that it was passed in")
 	}
 }
 
@@ -214,7 +260,7 @@ func TestAccessIdentity(t *testing.T) {
 	if e = f.s.ValidateIdentity(x.Fingerprint()); !errors.Is(e, errIdentity) {
 		t.Fatal(e)
 	}
-	a, e := f.Probe(context.Background(), q.Settings, "t01")
+	a, e := f.Probe(context.Background(), q.Settings, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	if a.SamplePassed.Passed || a.Identity != nil || f.s.ValidateIdentity(x.Fingerprint()) != nil {
 		t.Fatal(string(encode(a)))

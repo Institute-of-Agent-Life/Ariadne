@@ -135,11 +135,8 @@ func (d *desk) evidence(t tool) (*agent.Access, error) {
 }
 
 // probeTool checks a channel without giving it work.
-func (d *desk) probeTool(t tool, study string) (agent.Access, error) {
+func (d *desk) probeTool(t tool, study refs.Study) (agent.Access, error) {
 	a := agent.NewAccess(t.ID, study, "")
-	if !plainID.MatchString(study) {
-		return a, lineage.ErrBadRequest
-	}
 	steps := map[string]*agent.Item{"found": &a.Found, "handshake": &a.Handshake, "authenticated": &a.Authenticated}
 	var x policy.Executor
 	if t.Provider == "assist" {
@@ -210,8 +207,8 @@ func errandFile(task string) string { return "tasks/" + task + "/delegation.json
 func shownFile(task string) string  { return "tasks/" + task + "/shown.json" }
 func sentFile(task string) string   { return "tasks/" + task + "/confirmed.json" }
 func (x errand) job() string        { return jobs.ID(x.RequestID) }
-func (x errand) object(t jobs.Task) policy.Object {
-	return policy.Object{Study: t.Study, BaseRunSHA256: x.BaseSHA256, Selection: t.Selection, SelectionSHA256: x.SelectionSHA256, WallSeconds: x.Seconds}
+func (x errand) object(t jobs.Task, study refs.Study) policy.Object {
+	return policy.Object{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), BaseRunSHA256: x.BaseSHA256, Selection: t.Selection, SelectionSHA256: x.SelectionSHA256, WallSeconds: x.Seconds}
 }
 
 var (
@@ -242,7 +239,7 @@ func (d *desk) errand(task string) (errand, jobs.Task, error) {
 			return x, t, jobs.ErrUnverified
 		}
 	}
-	if x.Schema != "ariadne.delegation/v1" || x.Task != task || t.ID != task || task != errands+agent.Letters(x.RequestID) || x.Access.Study != t.Study || x.Access.Channel != t.Channel || x.Channel != t.Channel {
+	if x.Schema != "ariadne.delegation/v1" || x.Task != task || t.ID != task || task != errands+agent.Letters(x.RequestID) || x.Access.Study != t.Study || x.Access.Synthetic != jobs.Unsaid && x.Access.Synthetic != t.Synthetic || x.Access.Channel != t.Channel || x.Channel != t.Channel {
 		return x, t, jobs.ErrUnverified
 	}
 	return x, t, nil
@@ -268,6 +265,7 @@ func (d *desk) jobIn(task string) (string, error) {
 type worker struct {
 	errand
 	task    jobs.Task
+	study   refs.Study
 	tool    tool
 	known   func(fp string) bool
 	s       *jobs.Store
@@ -284,7 +282,11 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	if e != nil {
 		return nil, e
 	}
-	w := &worker{errand: x, task: task, tool: t, s: d.branches.Jobs()}
+	study, e := d.owner(task, x.Base)
+	if e != nil {
+		return nil, e
+	}
+	w := &worker{errand: x, task: task, study: study, tool: t, s: d.branches.Jobs()}
 	w.s.Fault = d.s.Boundary // one place can interrupt both
 	if w.known, e = d.known(t); e != nil {
 		return nil, e
@@ -295,7 +297,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	other := d.s.ResourceObject
 	policy.Attach(w.s, func(j *jobs.Job) (o policy.Object, e error) {
 		if j.TaskID == x.Task {
-			return x.object(task), nil
+			return x.object(task, study), nil
 		}
 		raw, e := other(j)
 		if e == nil {
@@ -324,6 +326,14 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 		return ask(j)
 	}
 	return w, nil
+}
+
+// terms are those of the record. One from before the kind was written keeps its
+// bytes, because the researcher confirmed their digest.
+func (w *worker) terms() egress.Access {
+	a := w.Access
+	a.Synthetic = jobs.KindOf(w.study.Synthetic)
+	return a
 }
 
 // limit adds to the final review, under the lock that starts work, that nothing
@@ -389,7 +399,7 @@ type part struct {
 
 // request names the content by reference only.
 func (w *worker) request() yuki.Request {
-	return yuki.Request{ID: w.RequestID, TaskID: w.Task, StepKey: "delegate", OriginStep: w.origin(w.task.Goal), Access: w.Access, Work: w.Work,
+	return yuki.Request{ID: w.RequestID, TaskID: w.Task, StepKey: "delegate", OriginStep: w.origin(w.task.Goal), Access: w.terms(), Work: w.Work,
 		References: []egress.Reference{{Kind: "input", TaskID: w.Task, ID: w.Input}}, InputVersion: agent.Letters(w.BaseSHA256)}
 }
 
@@ -401,7 +411,7 @@ func (w *worker) stage() ([]part, error) {
 		r, e := w.yuki.Prepare(q)
 		return []part{{r.ID, r.SHA256}}, e
 	}
-	files, text, e := w.assist.Prepare(q.ID, w.Access, w.Task, q.References)
+	files, text, e := w.assist.Prepare(q.ID, q.Access, w.Task, q.References)
 	copied, said := assist.Deliveries(q.ID)
 	return []part{{copied, files}, {said, text}}, e
 }
@@ -539,7 +549,7 @@ func (w *worker) send(ctx context.Context) (*jobs.Job, error) {
 	if ctx.Err() != nil {
 		return nil, errClosing // before anything is registered, so it can be sent later
 	}
-	p, e := policy.Current(w.s, w.task.Study)
+	p, e := policy.Current(w.s, w.study)
 	if e != nil {
 		return nil, e
 	}
@@ -936,7 +946,7 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 		fp = who.Fingerprint()
 	} else {
 		// Only the service can say who it is. The last delivery check compares.
-		p, e := policy.Current(c.s, in.Study)
+		p, e := policy.Current(c.s, studyOf(run))
 		if e != nil {
 			return nil, e
 		}
@@ -1120,11 +1130,12 @@ func (c *visit) pullIdeas(_ string, in struct {
 	if t.Provider != "yuki" || t.Conversation == "" || !plainID.MatchString(in.Study) || !plainID.MatchString(in.Base) || in.Selection != "" && !plainID.MatchString(in.Selection) {
 		return nil, model.ErrSettings
 	}
-	o := policy.Object{Study: in.Study, Selection: in.Selection}
 	run := c.runOf(in.Base, in.Study)
 	if run == nil {
 		return nil, agent.ErrInvalid
 	}
+	study := studyOf(run)
+	o := policy.Object{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Selection: in.Selection}
 	if o.SelectionSHA256, e = c.picked(in.Selection, run); e != nil {
 		return nil, e
 	}
@@ -1138,7 +1149,7 @@ func (c *visit) pullIdeas(_ string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	p, e := policy.Current(c.s, in.Study)
+	p, e := policy.Current(c.s, studyOf(run))
 	if e != nil {
 		return nil, e
 	}
@@ -1160,6 +1171,16 @@ func (c *visit) pullIdeas(_ string, in struct {
 
 func studyOf(run *lineage.Run) refs.Study {
 	return refs.Study{ID: run.Declaration.Study.ID, Synthetic: run.Declaration.Synthetic}
+}
+
+// owner is the study of a task. The base run says it for an earlier task, which
+// does not tell whether its study is synthetic.
+func (d *desk) owner(t jobs.Task, base string) (refs.Study, error) {
+	study, e := t.Owner()
+	if run := d.runOf(base, t.Study); e != nil && run != nil {
+		return studyOf(run), nil
+	}
+	return study, e
 }
 
 // runOf returns a usable run of a study, or nil.

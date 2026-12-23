@@ -16,6 +16,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 var errIdentity = errors.New("實際模型未知，這個執行身份不能繼續")
@@ -36,6 +37,7 @@ type Access struct {
 	Schema        string           `json:"schema"`
 	Channel       string           `json:"channel"`
 	Study         string           `json:"study"`
+	Synthetic     jobs.StudyKind   `json:"synthetic,omitzero"`
 	Executor      string           `json:"executor"`
 	Found         Item             `json:"found"`
 	Handshake     Item             `json:"handshake"`
@@ -104,15 +106,21 @@ func (r *Runner) Evidence(s model.Settings) (*Access, error) {
 	return &a, e
 }
 
+// in says whether the record was made in this study. A record from before does
+// not say if that was the synthetic one, so it counts for neither.
+func (a Access) in(study refs.Study) bool {
+	return a.Study == study.ID && a.Synthetic == jobs.KindOf(study.Synthetic)
+}
+
 // NewAccess describes a channel of which nothing is proven yet.
-func NewAccess(channel, study, executor string) Access {
+func NewAccess(channel string, study refs.Study, executor string) Access {
 	none := func(step string) Item { return missing(step, "尚未核對") }
-	return Access{Schema: "ariadne.access/v1", Channel: channel, Study: study, Executor: executor,
+	return Access{Schema: "ariadne.access/v1", Channel: channel, Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Executor: executor,
 		Found: none(stepFound), Handshake: none(stepHandshake), Authenticated: none(stepAuthenticated), Authorized: none(stepAuthorized), SamplePassed: none(stepSample)}
 }
 
 // Granted says whether the latest policy lets an executor do something.
-func Granted(s *jobs.Store, study, channel, fp, action string) (Item, error) {
+func Granted(s *jobs.Store, study refs.Study, channel, fp, action string) (Item, error) {
 	out := missing(stepAuthorized, "策略沒有給這個執行身份有效的 "+action+" 授予")
 	p, e := policy.Current(s, study)
 	if e != nil {
@@ -121,7 +129,7 @@ func Granted(s *jobs.Store, study, channel, fp, action string) (Item, error) {
 	ch := p.Channels[channel]
 	for _, g := range p.Grants {
 		if ch.Fingerprint == fp && ch.Egress != "none" && policy.Allows(ch.Autonomy, action) && g.Fingerprint == fp && g.Action == action && g.ExpiresAt.After(time.Now()) {
-			out = Item{Passed: true, At: stamp(), Version: Version, Command: fmt.Sprintf("policy %s v%d", study, p.Version), RequestID: g.ID, Detail: "策略允許 " + action + "，級別 " + ch.Egress}
+			out = Item{Passed: true, At: stamp(), Version: Version, Command: fmt.Sprintf("policy %s v%d", study.Dir(), p.Version), RequestID: g.ID, Detail: "策略允許 " + action + "，級別 " + ch.Egress}
 		}
 	}
 	return out, nil
@@ -147,7 +155,7 @@ func PassTrial(s *jobs.Store, channel, fp, job, detail string) error {
 func Keep(s *jobs.Store, a Access) (Access, error) {
 	return a, s.Locked(func() error {
 		old, e := loadAccess(s, a.Channel, a.Executor)
-		if e == nil && old.Study == a.Study {
+		if e == nil && old.Study == a.Study && old.Synthetic == a.Synthetic {
 			a.SamplePassed = old.SamplePassed
 		} else if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
@@ -241,7 +249,7 @@ func (a *Access) items() []namedItem {
 
 // Probe checks a channel without sending content. It records the executor that
 // the researcher asked about. A changed identity starts from nothing.
-func (r *Runner) Probe(ctx context.Context, s model.Settings, study string) (Access, error) {
+func (r *Runner) Probe(ctx context.Context, s model.Settings, study refs.Study) (Access, error) {
 	x, e := r.executor(s)
 	if e != nil {
 		return Access{}, e
@@ -255,8 +263,8 @@ func (r *Runner) Probe(ctx context.Context, s model.Settings, study string) (Acc
 	// counts against the new record, and the probe cannot write over it.
 	if e = r.s.Locked(func() (e error) {
 		a, e = loadAccess(r.s, s.ID, fp)
-		if errors.Is(e, os.ErrNotExist) || e == nil && (a.Study != study || a.Identity != nil && a.Identity.Executor.Model.Name == "unknown") {
-			a = Access{Schema: "ariadne.access/v1", Channel: s.ID, Study: study, Executor: fp, SamplePassed: missing(stepSample, "尚未通過能力測試")}
+		if errors.Is(e, os.ErrNotExist) || e == nil && (!a.in(study) || a.Identity != nil && a.Identity.Executor.Model.Name == "unknown") {
+			a = Access{Schema: "ariadne.access/v1", Channel: s.ID, Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Executor: fp, SamplePassed: missing(stepSample, "尚未通過能力測試")}
 			return saveAccess(r.s, a)
 		}
 		return e
@@ -387,7 +395,7 @@ func (r *Runner) Capability(ctx context.Context, q Request) (Access, error) {
 		return Access{}, e
 	}
 	if _, e = loadAccess(r.s, q.Settings.ID, spec.Executor); errors.Is(e, os.ErrNotExist) {
-		_, e = r.Probe(ctx, q.Settings, q.Study)
+		_, e = r.Probe(ctx, q.Settings, refs.Study{ID: t.Study, Synthetic: t.Synthetic == jobs.Synthetic})
 	}
 	if e != nil {
 		return Access{}, e

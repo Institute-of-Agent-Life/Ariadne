@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 // The label of one record differs, so whoever knows the base of the same study
@@ -96,12 +97,23 @@ func TestTwinStudies(t *testing.T) {
 		denied("publish-"+name, e)
 		_, e = x.c.Stage(s, "stage-"+name, x.a, []Reference{template})
 		denied("stage-"+name, e)
-		if e = x.c.Check(s, x.a, []byte("可以")); !errors.Is(e, ErrRestricted) {
+		if e = x.c.Check(s, x.a, []byte("可以")); !errors.Is(e, ErrRestricted) || errors.Is(e, jobs.ErrUnverified) != (x.a == unsaid) {
 			t.Error(name, e)
 		}
 	}
 	must(t, c.Check(s, summary, []byte("可以")))
+	// The policy of the synthetic study lets nothing of the real one leave.
+	if e := real.Check(s, theirs, []byte("可以")); !errors.Is(e, ErrRestricted) {
+		t.Error("before it has a policy", e)
+	}
+	p, e := policy.Current(s, summary.owner())
+	must(t, e)
+	p.Synthetic = jobs.Real
+	must(t, policy.Publish(s, p, true, 0))
 	must(t, real.Check(s, theirs, []byte("可以")))
+	if e := real.Check(s, unsaid, []byte("可以")); !errors.Is(e, jobs.ErrUnverified) {
+		t.Error("terms without the kind passed as those of the real study", e)
+	}
 
 	publish(t, c, s, "ours", summary, Report{Run: c.run.ID, Units: units})
 	if b := publish(t, real, s, "theirs", theirs, Report{Run: real.run.ID, Units: units}); !strings.Contains(b, `"numerator":0`) || strings.Contains(b, "抑制") {
@@ -124,6 +136,41 @@ func TestTwinStudies(t *testing.T) {
 		denied("cited-"+name, e)
 		if _, e = real.Stage(s, "own-"+name, theirs, []Reference{ref}); e != nil {
 			t.Error("own", name, e)
+		}
+	}
+
+	// A receipt and its request that were moved to the other study do not agree
+	// with the line of the ledger.
+	for _, name := range []string{receipt("ours"), requestPath("ours")} {
+		raw := bytes.Replace(read(t, s, name), []byte(`"synthetic":true`), []byte(`"synthetic":false`), 1)
+		must(t, s.Root.WriteFile(name, raw, 0600))
+	}
+	if _, e := real.Stage(s, "moved", theirs, []Reference{template}); !errors.Is(e, ErrRestricted) || !strings.Contains(e.Error(), ledger(summary.Recipient)) {
+		t.Error("moved", e)
+	}
+}
+
+// A use of a grant counts in its own study, also if both name a grant alike.
+func TestTwinExcerpts(t *testing.T) {
+	c := fixture(t)
+	real := twin(t, c)
+	s := workspace(t)
+	p, e := policy.Current(s, summary.owner())
+	must(t, e)
+	p.Synthetic = jobs.Real
+	must(t, policy.Publish(s, p, true, 0))
+	for _, x := range []struct {
+		id   string
+		c    *Catalog
+		kind jobs.StudyKind
+	}{{"ours", c, jobs.Synthetic}, {"theirs", real, jobs.Real}} {
+		a := selectText(t, s, x.c, pick{"c00001", 2, 4})
+		a.Synthetic = x.kind
+		grant(t, s, x.c, a, 1)
+		_, e = send(x.c, s, x.id, a, false)
+		must(t, e)
+		if _, e = send(x.c, s, x.id+"-more", a, false); !errors.Is(e, ErrRestricted) {
+			t.Error(x.id, "over the limit", e)
 		}
 	}
 }
@@ -165,6 +212,12 @@ func TestEarlierDeliveries(t *testing.T) {
 	must(t, e)
 	if b := publish(t, next, s, "elsewhere", other, report); !strings.Contains(b, `"numerator":0`) {
 		t.Error("another recipient", b)
+	}
+
+	var rec Record
+	must(t, json.Unmarshal(read(t, s, receipt("old")), &rec))
+	if a, b := c.Settle(s.Root, rec), next.Settle(s.Root, rec); a.Synthetic != jobs.Synthetic || b.Synthetic != jobs.Unsaid {
+		t.Error("settled by another run", a.Synthetic, b.Synthetic)
 	}
 
 	// The researcher completes the receipt, and the same requests pass.

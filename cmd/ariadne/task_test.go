@@ -79,7 +79,7 @@ func taskSetup(t *testing.T) *taskFixture {
 	f.selection = made.ID
 
 	var a agent.Access
-	f.task(t, &a, "probe", "-channel", f.channel, "-study", "t01")
+	f.task(t, &a, "probe", "-channel", f.channel, "-study", "t01", "-synthetic", "true")
 	if !a.Found.Passed || a.Authorized.Passed || a.SamplePassed.Passed {
 		t.Fatal(string(encodeTest(a)))
 	}
@@ -87,7 +87,7 @@ func taskSetup(t *testing.T) *taskFixture {
 	v, e := baseline.OpenVerified(filepath.Join(f.runs, f.base))
 	require(t, e)
 	defer v.Close()
-	wide := policy.Object{Study: "t01", BaseRunSHA256: v.RunSHA256(), Scopes: []string{"group", "batch"}}
+	wide := policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: v.RunSHA256(), Scopes: []string{"group", "batch"}}
 	for _, x := range v.Manifest.Files {
 		if x.Role == "script" {
 			wide.Scripts = append(wide.Scripts, x.SHA256)
@@ -97,7 +97,7 @@ func taskSetup(t *testing.T) *taskFixture {
 	chosen.Selection = f.selection
 	file := data(t, filepath.Join(f.work, "selections", f.selection, "selection.json"))
 	chosen.SelectionSHA256 = fmt.Sprintf("%x", sha256.Sum256(file))
-	p := policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"local": {Fingerprint: f.fp, Autonomy: "trial", Egress: "summary"}}}
+	p := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"local": {Fingerprint: f.fp, Autonomy: "trial", Egress: "summary"}}}
 	for _, action := range []string{"model_call", "read_summary", "propose", "preview", "run_derived"} {
 		for name, o := range map[string]policy.Object{"wide": wide, "chosen": chosen} {
 			p.Grants = append(p.Grants, policy.Grant{ID: name + "-" + action, Fingerprint: f.fp, Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
@@ -324,11 +324,12 @@ func TestTaskKilled(t *testing.T) {
 
 func TestTaskArguments(t *testing.T) {
 	var out, stderr bytes.Buffer
-	for _, args := range [][]string{{}, {"adopt"}, {"authorize"}, {"list"}, {"show", "-runs", "x", "-workspace", "y"}, {"list", "-runs", "x", "-workspace", "y", "more"}} {
+	for _, args := range [][]string{{}, {"adopt"}, {"authorize"}, {"list"}, {"show", "-runs", "x", "-workspace", "y"}, {"list", "-runs", "x", "-workspace", "y", "more"},
+		{"probe", "-runs", "x", "-workspace", "y", "-channel", "c", "-study", "t01"}, {"probe", "-runs", "x", "-workspace", "y", "-channel", "c", "-study", "t01", "-synthetic", "yes"}} {
 		out.Reset()
 		stderr.Reset()
-		if code := taskCommand(args, &out, &stderr); code != 2 || out.Len() != 0 || stderr.Len() == 0 {
-			t.Error(args, code, out.String())
+		if code := taskCommand(args, &out, &stderr); code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "usage: ") {
+			t.Error(args, code, out.String(), stderr.String())
 		}
 	}
 }

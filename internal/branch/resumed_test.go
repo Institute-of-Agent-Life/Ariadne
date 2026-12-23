@@ -6,6 +6,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // A formal run that waited only for another job's risk and was interrupted
@@ -21,7 +22,7 @@ func TestInterruptedResume(t *testing.T) {
 			s := f.Jobs()
 			id := jobs.ID(req.RequestID)
 			must(t, policy.Expand(s, jobs.ID("watched"), []string{id}))
-			idle, e := budget.Status(s, "t01", "")
+			idle, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 			must(t, e)
 			f.AgentRun(a, req)
 			j, e := s.Get(id)
@@ -43,7 +44,7 @@ func TestInterruptedResume(t *testing.T) {
 			}
 			j, e = s.Get(id)
 			must(t, e)
-			st, e := budget.Status(s, "t01", "")
+			st, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 			must(t, e)
 			if j.Exec != "abandoned" || j.Waiting != "" || st != idle {
 				t.Fatal(j.Exec, j.Waiting, st, idle)

@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 const schema = "ariadne.egress/v1"
@@ -248,16 +249,29 @@ func (a Access) owns(t jobs.Task) error {
 	}
 	return nil
 }
+func (a Access) owner() refs.Study {
+	return refs.Study{ID: a.Study, Synthetic: a.Synthetic == jobs.Synthetic}
+}
 func (c *Catalog) kind() jobs.StudyKind { return jobs.KindOf(c.run.Declaration.Synthetic) }
-func (c *Catalog) own(a Access) bool {
-	return a.Study == c.run.Declaration.Study.ID && a.Synthetic == c.kind()
+func (c *Catalog) own(a Access) error {
+	study, e := jobs.Owner("外發條件", a.Study, a.Synthetic)
+	if d := c.run.Declaration; e == nil && study != (refs.Study{ID: d.Study.ID, Synthetic: d.Synthetic}) {
+		e = ErrRestricted
+	}
+	if e != nil {
+		return errors.Join(ErrRestricted, e)
+	}
+	return nil
 }
 
 func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) (selection, error) {
 	var none selection
-	p, e := policy.Current(s, a.Study)
-	if e != nil || !c.own(a) || a.PolicyVersion < 1 || a.PolicyVersion > p.Version {
-		return none, ErrRestricted
+	if e := c.own(a); e != nil {
+		return none, e
+	}
+	p, e := policy.Current(s, a.owner())
+	if e != nil || a.PolicyVersion < 1 || a.PolicyVersion > p.Version {
+		return none, errors.Join(ErrRestricted, e)
 	}
 	ch := p.Channels[a.Channel]
 	if ch.Fingerprint != a.Recipient || ch.Egress == "none" || a.Level == "full" && ch.Egress != "full" {
@@ -271,7 +285,7 @@ func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) 
 		return none, e
 	}
 	j := jobs.Job{Binding: jobs.Binding{Kind: "tool_call", Tool: "describe_unit", Executor: a.Recipient, PolicyVersion: a.PolicyVersion, GrantIDs: []string{a.GrantID}}}
-	req, e := p.Authorize(&j, policy.Object{Study: a.Study, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}, "read_excerpt")
+	req, e := p.Authorize(&j, policy.Object{Study: a.Study, Synthetic: a.Synthetic, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}, "read_excerpt")
 	if e != nil {
 		return none, ErrRestricted
 	}

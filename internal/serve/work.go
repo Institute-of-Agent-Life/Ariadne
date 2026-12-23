@@ -28,6 +28,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 )
 
@@ -352,7 +353,7 @@ var routes = []route{
 	{"POST", "jobs/*/resume", writeNow((*visit).resumeJob, (*visit).resumedJob, jobNow)},
 	{"POST", "jobs/*/review", writeNow((*visit).review, nil, (*visit).review)},
 	{"POST", "jobs/*/resolve", writeNow((*visit).resolveJob, (*visit).resolvedJob, jobNow)},
-	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
+	{"GET", "policy/*", (*visit).policy},
 	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
 	{"GET", "grant-objects/*", (*visit).object},
 	{"GET", "budget", (*visit).budget},
@@ -694,7 +695,11 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	if in.Confirm != confirmPolicy {
 		return nil, nil
 	}
-	made, e := policy.Version(c.s, c.id, in.Base+1)
+	study, e := in.owner(c.id)
+	if e != nil {
+		return nil, e
+	}
+	made, e := policy.Version(c.s, study, in.Base+1)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	} else if e != nil {
@@ -851,7 +856,17 @@ func (c *visit) handBack(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	left, e := budget.Status(c.s, v.Task.Study, "")
+	base := ""
+	if v.Agent != nil {
+		base = v.Agent.Spec.Base
+	} else if v.Errand != nil {
+		base = v.Errand.Base
+	}
+	study, e := c.owner(v.Task, base)
+	if e != nil {
+		return nil, e
+	}
+	left, e := budget.Status(c.s, study, "")
 	return map[string]any{"handback": b, "budget": left}, e
 }
 
@@ -882,13 +897,21 @@ func (c *visit) unattended(j *jobs.Job) bool {
 		if e != nil {
 			return false
 		}
-		o = x.object(t)
+		study, e := c.owner(t, x.Base)
+		if e != nil {
+			return false
+		}
+		o = x.object(t, study)
 	} else if c.s.ResourceObject == nil {
 		return false
 	} else if raw, e := c.s.ResourceObject(j); e != nil || json.Unmarshal(raw, &o) != nil {
 		return false
 	}
-	p, e := policy.Current(c.s, o.Study)
+	study, e := o.Owner("工作 " + j.ID)
+	if e != nil {
+		return false
+	}
+	p, e := policy.Current(c.s, study)
 	if e != nil {
 		return false
 	}
@@ -1017,6 +1040,7 @@ func (c *visit) object() (any, error) {
 	if run == nil {
 		return nil, lineage.ErrNotFound
 	}
+	o.Synthetic = jobs.KindOf(run.Declaration.Synthetic)
 	var e error
 	if o.SelectionSHA256, e = c.picked(o.Selection, run); e != nil {
 		return nil, e
@@ -1041,9 +1065,36 @@ type policyRequest struct {
 	Policy  policy.Policy `json:"policy"`
 }
 
+// asked reads which study a request is about. A real one and a synthetic one can
+// have the same id, so a request that does not say which is refused.
+func (c *visit) asked(id string) (refs.Study, error) {
+	kind := c.r.URL.Query()["synthetic"]
+	if !plainID.MatchString(id) || len(kind) != 1 || kind[0] != "true" && kind[0] != "false" {
+		return refs.Study{}, lineage.ErrBadRequest
+	}
+	return refs.Study{ID: id, Synthetic: kind[0] == "true"}, nil
+}
+
+func (c *visit) policy() (any, error) {
+	study, e := c.asked(c.id)
+	if e != nil {
+		return nil, e
+	}
+	return policy.Current(c.s, study)
+}
+
+// owner is the study of a policy that was sent to a route.
+func (in policyRequest) owner(id string) (refs.Study, error) {
+	if in.Policy.Study != id || in.Policy.Synthetic == jobs.Unsaid {
+		return refs.Study{}, lineage.ErrBadRequest
+	}
+	return refs.Study{ID: id, Synthetic: in.Policy.Synthetic == jobs.Synthetic}, nil
+}
+
 func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
-	if in.Policy.Study != c.id {
-		return nil, lineage.ErrBadRequest
+	study, e := in.owner(c.id)
+	if e != nil {
+		return nil, e
 	}
 	if e := policy.Publish(c.s, in.Policy, in.Confirm == confirmPolicy, in.Base); e != nil {
 		return nil, e
@@ -1051,17 +1102,22 @@ func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
 	if e := c.s.Boundary("core-published"); e != nil {
 		return nil, e
 	}
-	return policy.Version(c.s, c.id, in.Base+1) // the current one may be newer
+	return policy.Version(c.s, study, in.Base+1) // the current one may be newer
 }
 
 func (c *visit) budget() (any, error) {
 	q := c.r.URL.Query()
+	study, e := c.asked(q.Get("study"))
+	if e != nil {
+		return nil, e
+	}
 	now, e := budget.Current(c.s)
 	if e != nil {
 		return nil, e
 	}
-	used, e := budget.Status(c.s, q.Get("study"), q.Get("channel"))
-	return map[string]any{"config": now, "status": used}, e
+	used, e := budget.Status(c.s, study, q.Get("channel"))
+	// The name is what the limits of the study are listed under.
+	return map[string]any{"config": now, "status": used, "name": study.Dir()}, e
 }
 
 type budgetRequest struct {
@@ -1245,7 +1301,7 @@ func (c *visit) channels() (any, error) {
 		// The other steps are kept from the last probe. The policy may have
 		// changed since then.
 		if e == nil && v.Access != nil && v.Access.Study != "" {
-			v.Access.Authorized, e = agent.Granted(c.s, v.Access.Study, id, v.Access.Executor, action)
+			e = c.granted(v.Access, action)
 		}
 		if e != nil {
 			v.Problem = describe(e)
@@ -1255,20 +1311,37 @@ func (c *visit) channels() (any, error) {
 	return map[string]any{"channels": out}, nil
 }
 
+// granted brings up to date what the policy lets a channel do. A record from
+// before the kind was written may be about either of two studies.
+func (c *visit) granted(a *agent.Access, action string) error {
+	study, e := jobs.Owner("通道 "+a.Channel+" 的探測紀錄", a.Study, a.Synthetic)
+	if e != nil {
+		a.Authorized = agent.NewAccess(a.Channel, study, a.Executor).Authorized
+		return e
+	}
+	a.Authorized, e = agent.Granted(c.s, study, a.Channel, a.Executor, action)
+	return e
+}
+
 func (c *visit) probe(_ string, in struct {
-	Study string `json:"study"`
+	Study     string         `json:"study"`
+	Synthetic jobs.StudyKind `json:"synthetic"`
 }) (any, error) {
+	if !plainID.MatchString(in.Study) || in.Synthetic == jobs.Unsaid {
+		return nil, lineage.ErrBadRequest
+	}
+	study := refs.Study{ID: in.Study, Synthetic: in.Synthetic == jobs.Synthetic}
 	if t, e := c.tool(c.id); !errors.Is(e, errNoTool) {
 		if e != nil {
 			return nil, e
 		}
-		return c.probeTool(t, in.Study)
+		return c.probeTool(t, study)
 	}
 	s, e := c.settings(c.id)
 	if e != nil {
 		return nil, e
 	}
-	return c.Probe(c.engine.ctx, s, in.Study)
+	return c.Probe(c.engine.ctx, s, study)
 }
 
 func (c *visit) capability(request string, in struct {
