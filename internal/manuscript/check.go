@@ -99,7 +99,7 @@ func (s *Store) Check(study refs.Study, paper, document string) (*Report, error)
 	}
 	here := func(c Checked) bool { return strings.HasPrefix(c.Sentence.ID, head.ID+"#") }
 	out.Together = slices.DeleteFunc(out.Together, func(w Written) bool { return !slices.ContainsFunc(w.Numbers, here) || len(w.Numbers) < 2 })
-	for _, x := range t.spots() {
+	for _, x := range t.placed() {
 		out.Shares = append(out.Shares, shares(t.ofSentence(t.Document.at(x).ID), x.text)...)
 	}
 	out.Causal, err = d.causal(t)
@@ -123,7 +123,7 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 		}
 	}
 	out := []Checked{}
-	for _, x := range t.spots() {
+	for _, x := range t.placed() {
 		id := t.Document.at(x).ID
 		all := numbers(x.text)
 		for i, n := range all {
@@ -512,7 +512,7 @@ func (d *desk) causal(t *text) ([]Strong, error) {
 		verbs = regexp.MustCompile(`(?i)` + strings.Join(more, "|") + `|` + causes)
 	}
 	out := []Strong{}
-	for _, x := range t.spots() {
+	for _, x := range t.placed() {
 		id := t.Document.at(x).ID
 		text := []rune(x.text)
 		for _, w := range find(verbs, "causal", x.text) {

@@ -179,7 +179,8 @@ func TestP13_Q7775(t *testing.T) {
 	old := "# 方法\n\n甲句在这里说明。\n\n# 结果\n\n上一节列出同一群人的观察。\n\n# 讨论\n\n乙句在这里说明。\n"
 	swapped := "# 结果\n\n上一节列出同一群人的观察。\n\n# 方法\n\n甲句在这里说明。\n\n# 讨论\n\n乙句在这里说明。\n"
 	_, b, x := next(t, Markdown, old, swapped)
-	equal(t, x.Shifted, []Shift{{b.idOf(t, "上一节列出同一群人的观察。"), Word{"pointer", Span{0, 3}, "上一节"}, "方法", "", []string{"方法", "结果", "讨论"}}})
+	equal(t, x.Shifted, []Shift{{b.idOf(t, "上一节列出同一群人的观察。"), Word{"pointer", Span{0, 3}, "上一节"}, "方法", ""}})
+	equal(t, x.Order, []string{"方法", "结果", "讨论"})
 	_, _, x = next(t, Markdown, old, old)
 	equal(t, x.Shifted, []Shift{})
 	// A new title is still the same section.
@@ -401,19 +402,19 @@ func TestEveryPointerOfASentence(t *testing.T) {
 	equal(t, []int{len(x.Pairs), len(x.Shifted)}, []int{4, 0})
 }
 
-// A list of all sections beside every one of them has no end.
+// Long titles beside every one of many sentences have no end.
 func TestShiftsHaveALimit(t *testing.T) {
 	text := func(n int, back bool) string {
 		parts := []string{}
 		for i := range n {
-			parts = append(parts, fmt.Sprintf("# 第%d部分\n\n上一节与这里的第%d件事有关。\n\n", i, i))
+			parts = append(parts, fmt.Sprintf("# "+strings.Repeat("长", 300)+"第%d部分\n\n上一节与这里的第%d件事有关。\n\n", i, i))
 		}
 		if back {
 			slices.Reverse(parts)
 		}
 		return strings.Join(parts, "")
 	}
-	for n, whole := range map[int]bool{500: true, 1100: false} {
+	for n, whole := range map[int]bool{300: true, 1100: false} {
 		_, _, x := next(t, Markdown, text(n, false), text(n, true))
 		equal(t, []bool{!x.Partial, len(x.Shifted) == n}, []bool{whole, whole})
 	}
@@ -653,4 +654,39 @@ func TestCaptionsGoWithTheirPictures(t *testing.T) {
 	y = m.write("正文一句話。\n\n" + table("慢") + "\n\n" + table("快") + "\n")
 	places := m.follow2(a)
 	equal(t, []any{len(places), places[0].State, places[0].Sentence}, []any{1, Confirmed, y.paragraph(y.Tables[1].Caption).Sentences[0].ID})
+}
+
+func TestSizeOfWhatIsStored(t *testing.T) {
+	size := func(title string) int {
+		old, now := &strings.Builder{}, &strings.Builder{}
+		for i := range 40 {
+			old.WriteString("# " + title + string(rune('一'+i)) + "\n\n前文已经提到这一点" + string(rune('一'+i)) + "号。上文也有这一条" + string(rune('一'+i)) + "号记录。\n\n")
+		}
+		text := old.String()
+		half := strings.Index(text, "# "+title+string(rune('一'+20)))
+		now.WriteString(text[half:] + text[:half])
+		_, _, x := next(t, Markdown, text, now.String())
+		if len(x.Shifted) == 0 {
+			t.Fatal("no shifts")
+		}
+		return len(encoded(t, x))
+	}
+	if short, long := size("题"), size(strings.Repeat("题", 3000)); long-short > 4*40*3*3000 {
+		t.Error(short, long)
+	}
+	// What long headers cost does not depend on how many cells stand under them.
+	table := func(head string, rows int) uint64 {
+		text := "|" + strings.Repeat(" "+head+" |", 100) + "\n|" + strings.Repeat("---|", 100) + "\n"
+		for i := range rows {
+			text += "|" + strings.Repeat(" "+string(rune('一'+i))+" |", 100) + "\n"
+		}
+		was := allocated()
+		next(t, Markdown, "正文。\n\n"+text, "正文二。\n\n"+text)
+		return allocated() - was
+	}
+	long := strings.Repeat("a", 3000)
+	few, many := table(long, 40)-table("a", 40), table(long, 300)-table("a", 300)
+	if many > few*3/2 {
+		t.Error(few, many)
+	}
 }

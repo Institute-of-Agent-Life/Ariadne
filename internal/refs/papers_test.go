@@ -118,3 +118,25 @@ func TestUnpublished(t *testing.T) {
 		}
 	}
 }
+
+// A card may be called like a version of a paper.
+func TestCardsCalledLikeAVersion(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"v1.json", "v2.json"} {
+		j := open(t, t.TempDir())
+		for i, o := range [][2]string{{"paper", "main"}, {"figure_card", id}} {
+			_, err := put(j, "r"+string(rune('a'+i)), o[0], o[1], 0, text{"甲"})
+			must(t, err)
+		}
+		must(t, j.Read(study, []Lock{Papers}, func(v *View) error {
+			for kind, want := range map[string][]string{"paper": {"main"}, "figure_card": {id}} {
+				got, err := v.IDs(kind)
+				must(t, err)
+				if !slices.Equal(got, want) {
+					t.Fatal(kind, got)
+				}
+			}
+			return nil
+		}))
+	}
+}

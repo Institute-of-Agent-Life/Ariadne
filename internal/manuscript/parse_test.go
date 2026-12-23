@@ -185,7 +185,7 @@ ignored`)
 		what = append(what, g.What)
 	}
 	// Nothing was expanded, and the file that \input names was not looked for.
-	equal(t, what, []string{"documentclass", "newcommand", "input", "item_label", "equation", "verbatim", "math"})
+	equal(t, what, []string{"documentclass", "newcommand", "input", "item_label", "equation", "verbatim", "math", "eff", "unclosed"})
 }
 
 // unread lists what was left out, with its words in the file.
@@ -248,7 +248,7 @@ A\footnote{In a cell.} & \input{f} \\
 	last := p.Tables[0].Cells[3]
 	equal(t, []int{last.Row, last.Col}, []int{2, 1})
 	equal(t, p.unread(t), []string{`title \title{A {title}}`, `input \input{a}`, `input \input{b}`, `input \input c`, `input \input{d}`, `input \input{e}`, `input \input{f}`,
-		`tabular \begin{tabular}{c}1 & 2\\3\end{tabular}`, `thanks \thanks{Somebody.}`, `def \def\x#1{y}`})
+		`tabular \begin{tabular}{c}1 & 2\\3\end{tabular}`, `thanks \thanks{Somebody.}`, `def \def\x#1{y}`, `foo \foo{5}`, "table_incomplete "})
 	// Each note belongs to the sentence that its mark stands in.
 	of := []string{}
 	for _, f := range p.Footnotes {
@@ -526,5 +526,58 @@ func TestTextThatBreaksOff(t *testing.T) {
 				t.Errorf("%s %q: a sentence is not where it is said to be", format, text[:i+1])
 			}
 		}
+	}
+}
+
+func TestMacrosNobodyKnows(t *testing.T) {
+	p := read(t, Latex, `Text \foo{5} and \textbf{kept 7}.
+
+\begin{tabular}{lll}Group & Estimate & Size \\ \multicolumn{2}{c}{both} & 30 \\ a & 0.2 & 9\end{tabular}`)
+	equal(t, p.unread(t), []string{`foo \foo{5}`})
+	all := numbers(p.said()[0])
+	equal(t, []any{len(all), all[0].Text}, []any{1, "7"})
+	where := map[string][2]int{}
+	for _, c := range p.Tables[0].Cells {
+		where[p.paragraph(c.Paragraph).Text] = [2]int{c.Row, c.Col}
+	}
+	equal(t, []any{where["30"], where["9"]}, []any{[2]int{1, 2}, [2]int{2, 2}})
+}
+
+func TestDocxAsAccepted(t *testing.T) {
+	cellXML := func(properties, text string) string {
+		return "<w:tc><w:tcPr>" + properties + "</w:tcPr>" + paragraphXML(text) + "</w:tc>"
+	}
+	p, got := again(t, paragraphXML("正文。")+tableXML(rowXML("", "a", "b", "c", "d"),
+		"<w:tr>"+cellXML(`<w:gridSpan w:val="2"/><w:tcPrChange><w:tcPr><w:gridSpan w:val="3"/></w:tcPr></w:tcPrChange>`, "wide")+cellXML("", "x")+"</w:tr>",
+		"<w:tr>"+cellXML("", "1")+cellXML("<w:cellDel/>", "gone")+cellXML("", "2")+"</w:tr>",
+		`<w:tr><w:trPr><w:gridBefore w:val="1"/><w:trPrChange><w:trPr><w:gridBefore w:val="2"/></w:trPr></w:trPrChange></w:trPr>`+cellXML("", "y")+"</w:tr>"), "")
+	equal(t, got[0][4:], []string{"1,0 wide", "1,2 x", "2,0 1", "2,1 2", "3,1 y"})
+	last := p.Paragraphs[len(p.Paragraphs)-1].Sentences[0].Nodes[0]
+	equal(t, last.Node, 10) // of all text nodes of the part
+}
+
+// A command that nobody knows can hold cells, or change the number beside it.
+func TestTablesThatCannotBePlaced(t *testing.T) {
+	table := func(row string) string {
+		return "正文。\n\n\\begin{tabular}{lll}甲 & 乙 & 丙 \\\\ " + row + " \\\\ b & 0.3 & 8\\end{tabular}\n"
+	}
+	for row, partial := range map[string]bool{
+		`a & 0.2 & 9`: false, `a & \textbf{0.2} & 9\sym{*}`: false, `\multicolumn{2}{c}{a 0.2} & 9`: false, `\multirow{2}{*}{a} & 0.2 & 9`: false, `\hline a & 0.2 & 9`: false,
+		`\row{a}{0.2} & 9`: true, `\multicolumn{x}{c}{a} & 9`: true, `\multicolumn{2}{c} & 9`: true, `a \multicolumn{2}{c}{0.2} & 9`: true, `\input{rows} & 0.2 & 9`: true, `a & \mark 0.2 & 9`: true,
+	} {
+		p := read(t, Latex, table(row))
+		equal(t, []any{row, p.Tables[0].Partial}, []any{row, partial})
+		equal(t, slices.ContainsFunc(p.Unparsed, func(g Gap) bool { return g.What == "table_incomplete" }), partial)
+		cells := slices.DeleteFunc(p.placed(), func(x spot) bool { return x.kind != CellText })
+		equal(t, len(cells) == 0, partial)
+		_, _, x := next(t, Latex, table(row), "新的一句。\n\n"+table(row))
+		equal(t, []bool{x.Partial, slices.ContainsFunc(x.Deleted, func(string) bool { return true })}, []bool{partial, partial})
+	}
+	merged := func(properties string) Structure {
+		p, _ := again(t, paragraphXML("正文。")+tableXML(rowXML("", "a", "b"), "<w:tr><w:tc><w:tcPr>"+properties+"</w:tcPr>"+paragraphXML("0.2")+"</w:tc><w:tc>"+paragraphXML("x")+"</w:tc></w:tr>"), "")
+		return p.Structure
+	}
+	for properties, partial := range map[string]bool{"": false, `<w:gridSpan w:val="2"/>`: false, `<w:gridSpan w:val="two"/>`: true, `<w:gridSpan w:val="-1"/>`: true, `<w:cellMerge w:vMerge="rest"/>`: true, `<w:cellIns/>`: false} {
+		equal(t, []any{properties, merged(properties).Tables[0].Partial}, []any{properties, partial})
 	}
 }

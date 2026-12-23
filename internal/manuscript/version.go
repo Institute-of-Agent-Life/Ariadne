@@ -38,16 +38,15 @@ const (
 	Kept    = "unchanged"
 )
 
-// mostTitles is how many titles all shifts together may list.
-const mostTitles = 1 << 20
+// mostShown is how many bytes of text an answer may repeat beside its parts.
+const mostShown = 1 << 20
 
 // Shift is a sentence whose "previous section" is another section now.
 type Shift struct {
-	Sentence string   `json:"sentence"`
-	Word     Word     `json:"word"`
-	Was      string   `json:"was"`
-	Now      string   `json:"now"`
-	Order    []string `json:"order"` // the titles of the old sections
+	Sentence string `json:"sentence"`
+	Word     Word   `json:"word"`
+	Was      string `json:"was"`
+	Now      string `json:"now"`
 }
 
 // Alignment compares a version with the one that it was made from.
@@ -61,6 +60,7 @@ type Alignment struct {
 	Paragraphs []Moves  `json:"paragraphs"`
 	Detached   []string `json:"footnote_detached"`
 	Shifted    []Shift  `json:"reference_shifted"`
+	Order      []string `json:"order,omitempty"`   // the titles of the old sections, if a sentence points at another one now
 	Partial    bool     `json:"partial,omitempty"` // there was too much to compare everything
 }
 
@@ -89,6 +89,18 @@ func (s *Structure) spots() []spot {
 		}
 	}
 	return out
+}
+
+// placed lists the sentences whose place is certain. The cells of a table that was
+// not read to the end may belong to other headers.
+func (s *Structure) placed() []spot {
+	loose := map[string]bool{}
+	for _, t := range s.Tables {
+		for _, c := range t.Cells {
+			loose[c.Paragraph] = t.Partial
+		}
+	}
+	return slices.DeleteFunc(s.spots(), func(x spot) bool { return loose[s.Paragraphs[x.paragraph].ID] })
 }
 
 func (s *Structure) at(x spot) *Sentence { return &s.Paragraphs[x.paragraph].Sentences[x.sentence] }
@@ -387,16 +399,21 @@ func (s *succession) cells() {
 		return index
 	}
 	from, to := list(s.old, s.from), list(s.new, s.to)
-	names := func(index map[string]int, all []spot, t Table) (map[string]int, map[[2]int]int, map[[2]int]string) {
-		text, places := map[[2]int]string{}, map[[2]int]int{}
+	words := map[string]int{"": 0} // each text once, however many cells it heads
+	names := func(index map[string]int, all []spot, t Table) (map[[2]int]int, map[[2]int]int, map[[2]int]int) {
+		text, places := map[[2]int]int{}, map[[2]int]int{}
 		for _, c := range t.Cells {
 			at := [2]int{c.Row, c.Col}
 			places[at] = index[c.Paragraph]
-			text[at] = norm(all[index[c.Paragraph]].text)
+			word := norm(all[index[c.Paragraph]].text)
+			if _, ok := words[word]; !ok {
+				words[word] = len(words)
+			}
+			text[at] = words[word]
 		}
-		named, twice := map[string]int{}, map[string]bool{}
+		named, twice := map[[2]int]int{}, map[[2]int]bool{}
 		for _, c := range t.Cells {
-			key := text[[2]int{c.Row, 0}] + "\n" + text[[2]int{0, c.Col}]
+			key := [2]int{text[[2]int{c.Row, 0}], text[[2]int{0, c.Col}]}
 			if _, twice[key] = named[key]; !twice[key] {
 				named[key] = places[[2]int{c.Row, c.Col}]
 			}
@@ -411,6 +428,10 @@ func (s *succession) cells() {
 	for i := range s.old.Tables {
 		j, ok := s.tables[i]
 		if !ok {
+			continue
+		}
+		if s.old.Tables[i].Partial || s.new.Tables[j].Partial {
+			s.whole = false
 			continue
 		}
 		a, x, was := names(from, s.from, s.old.Tables[i])
@@ -743,9 +764,9 @@ func (s *succession) moves() []Moves {
 // shifts finds the sentences that point at the section before or after them,
 // where that is not the same section any more.
 func (s *succession) shifts(out *Alignment) {
-	titles := []string{}
+	titles, size := []string{}, 0
 	for _, x := range s.old.Sections {
-		titles = append(titles, x.Title)
+		titles, size = append(titles, x.Title), size+len(x.Title)
 	}
 	title := func(x *Structure, i int) string {
 		if i < 0 || i >= len(x.Sections) {
@@ -781,11 +802,12 @@ func (s *succession) shifts(out *Alignment) {
 			if target == now {
 				continue
 			}
-			if len(out.Shifted)*len(titles) > mostTitles {
+			x := Shift{s.new.at(b).ID, word, title(s.old, was), title(s.new, now)}
+			if size += len(x.Was) + len(x.Now) + len(word.Text); size > mostShown {
 				out.Partial = true
 				return
 			}
-			out.Shifted = append(out.Shifted, Shift{s.new.at(b).ID, word, title(s.old, was), title(s.new, now), titles})
+			out.Shifted, out.Order = append(out.Shifted, x), titles
 		}
 	}
 }

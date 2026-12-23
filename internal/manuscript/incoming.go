@@ -29,9 +29,10 @@ type Clash struct {
 type Received struct {
 	Document   refs.Ref    `json:"document"`
 	Ancestor   refs.Ref    `json:"ancestor"`
-	Latest     bool        `json:"latest"`     // the ancestor is still the newest main version
-	NoRun      []NewNumber `json:"no_run"`     // stays as it was sent, and as a gap
-	Renumbered []NewNumber `json:"renumbered"` // names of tables, figures and sections
+	Latest     bool        `json:"latest"`            // the ancestor is still the newest main version
+	NoRun      []NewNumber `json:"no_run"`            // stays as it was sent, and as a gap
+	Renumbered []NewNumber `json:"renumbered"`        // names of tables, figures and sections
+	Partial    bool        `json:"partial,omitempty"` // too much for all the words before to be shown
 	Restricted string      `json:"restricted,omitempty"`
 }
 
@@ -152,10 +153,14 @@ func (d *desk) receive(t, old *text) (Received, error) {
 	for _, c := range checked {
 		of[c.Sentence.ID] = append(of[c.Sentence.ID], c)
 	}
-	for _, x := range t.spots() {
+	size := 0
+	for _, x := range t.placed() {
 		id := t.Document.at(x).ID
 		before, checked := strings.Join(was[id], " "), of[t.ofSentence(id).ID]
 		for _, n := range changed(parts[id], x.text) {
+			if size += len(before); size > mostShown && before != "" {
+				before, r.Partial = "…", true
+			}
 			i := slices.IndexFunc(checked, func(c Checked) bool { return c.Number.Span == n.Span })
 			switch {
 			case n.Kind == Label:

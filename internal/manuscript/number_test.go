@@ -108,3 +108,21 @@ func TestSigns(t *testing.T) {
 		t.Fatal()
 	}
 }
+
+func TestNumbersBesideUnknownCommands(t *testing.T) {
+	for text, want := range map[string][]string{
+		`提升 5\pct。`: {"5 unclear"}, `提升 \neg 5%。`: {"5% unclear"}, `提升 \textbf{5}%。`: {"5 value"}, `提升 5\%。`: {`5\% value`}, `提升 5\pm 1。`: {"5 value", "1 value"},
+		`\foo{甲。乙 7}提升，共 5 个。`: {"5 value"}, `\foo[3]{4} {5}，共 6 个。`: {"6 value"}, `\foo{5`: {}, `\foo，共 6 个。`: {"6 value"},
+	} {
+		got := []string{}
+		for _, n := range numbers(text) {
+			got = append(got, n.Text+" "+n.Kind)
+		}
+		equal(t, []any{text, got}, []any{text, want})
+	}
+	equal(t, len(sentences(`前文\foo{甲。乙 7}后文。第二句。`)), 2)
+	equal(t, len(sentences(`前文\emph{甲。乙 7}后文。第二句。`)), 3)
+	// A change of what nobody can read is a change of the sentence.
+	_, _, x := next(t, Latex, `说明 \foo{5} 的句子在这里。`, `说明 \foo{6} 的句子在这里。`)
+	equal(t, x.Pairs[0].How, Edited)
+}

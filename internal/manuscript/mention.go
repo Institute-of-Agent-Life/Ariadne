@@ -158,7 +158,7 @@ func (d *desk) search(q Query) (*Mentions, error) {
 			out.Unsearched = append(out.Unsearched, Unread{Document: ref, Restricted: hidden(state)})
 			continue
 		}
-		for _, x := range t.spots() {
+		for _, x := range t.placed() {
 			ref := t.ofSentence(t.Document.at(x).ID)
 			if all := find(whole, "scope", x.text); q.Narrowed != "" && len(all) > 0 {
 				out.Scope = append(out.Scope, Candidate{ref, x.text, all, lowConfidence})

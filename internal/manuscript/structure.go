@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -90,6 +91,7 @@ type Table struct {
 	Label   string `json:"label"`
 	Caption string `json:"caption"` // a paragraph
 	Cells   []Cell `json:"cells"`
+	Partial bool   `json:"partial,omitempty"` // its cells may stand in other places
 }
 
 type Figure struct {
@@ -261,6 +263,24 @@ var captioned = regexp.MustCompile(`(?i)^(?:[*_]*)((?:表|图|圖|table|figure|f
 // build makes the structure of a version. The ids are only numbers here, because
 // most of the names come from the version before.
 func (d *draft) build() (Structure, error) {
+	for _, b := range d.blocks {
+		for _, p := range b.pieces {
+			for _, at := range strange(p.text) {
+				if b.kind != Code {
+					name := p.text[at[0]+1 : at[1]]
+					if n := strings.IndexFunc(name, func(r rune) bool { return !unicode.IsLetter(r) }); n >= 0 {
+						name = name[:n]
+					}
+					d.gap(name, p.text[at[0]:at[1]], Range{p.base + at[0], p.base + at[1]})
+				}
+			}
+		}
+	}
+	for _, t := range d.tables {
+		if t.Partial {
+			d.gap("table_incomplete", "", Range{})
+		}
+	}
 	s := Structure{Sections: []Section{}, Paragraphs: []Paragraph{}, Tables: list(d.tables), Figures: list(d.figures), Footnotes: []Footnote{}, Unparsed: list(d.gaps)}
 	if len(d.blocks) > mostParagraphs {
 		return s, refuse("too_many_paragraphs")

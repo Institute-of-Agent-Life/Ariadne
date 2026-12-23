@@ -3,6 +3,7 @@ package manuscript
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	iofs "io/fs"
 	"slices"
 	"strconv"
@@ -602,4 +603,25 @@ func TestMarkRefusals(t *testing.T) {
 	// A result that fell away since does not stop another mark.
 	l.untrusted["new"] = true
 	l.mark(Marks{Numbers: []Binding{good}, CausalWords: []string{"带动"}})
+}
+
+// The words before are not written down beside every number of a long sentence.
+func TestLongSentenceOfACoauthor(t *testing.T) {
+	text := func(first int) string {
+		b := &strings.Builder{}
+		for i := range 600 {
+			fmt.Fprintf(b, "第%s項為 %d.5，", strings.Repeat("甲", 10+i%7), first+i)
+		}
+		return b.String() + "到此為止。\n"
+	}
+	l := newLab(t)
+	x := l.write(text(0))
+	l.receive("k", 0, x.ref, text(1000))
+	in, err := l.Received(home, l.paper, "body")
+	must(t, err)
+	got := in.Received[0]
+	equal(t, []any{len(got.NoRun), got.Partial, got.NoRun[0].Was != "…", got.NoRun[599].Was}, []any{600, true, true, "…"})
+	if n := len(encoded(t, in)); n > 2*mostShown {
+		t.Error(n)
+	}
 }

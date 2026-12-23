@@ -63,7 +63,7 @@ func plain(digits string) string {
 }
 
 // numbers reads every number of a text. One that cannot be read for certain is
-// listed as unclear and never guessed.
+// listed as unclear and never guessed. What is given to an unknown command is none.
 func numbers(text string) []Number {
 	out := []Number{}
 	runes, at := []rune(text), counter(text)
@@ -90,7 +90,14 @@ func numbers(text string) []Number {
 	for _, m := range isoDate.FindAllStringIndex(text, -1) {
 		dates = append(dates, Span{at(m[0]), at(m[1])})
 	}
+	hidden := strange(text)
 	for _, m := range numeral.FindAllStringIndex(text, -1) {
+		for len(hidden) > 0 && hidden[0][1] <= m[0] && strings.TrimSpace(text[hidden[0][1]:m[0]]) != "" {
+			hidden = hidden[1:]
+		}
+		if len(hidden) > 0 && hidden[0][0] <= m[0] && m[0] < hidden[0][1] {
+			continue
+		}
 		a, b := at(m[0]), at(m[1])
 		n := Number{Span: Span{a, b}, Kind: Value, digits: Span{a, b}, plain: plain(text[m[0]:m[1]])}
 		before, after := near(a-1), near(b)
@@ -105,7 +112,8 @@ func numbers(text string) []Number {
 		}
 		_, readable := new(big.Rat).SetString(n.plain)
 		switch {
-		case !readable, odd(before), odd(after), odd(near(n.Span[0] - 1)),
+		case len(hidden) > 0 && hidden[0][1] <= m[0], len(hidden) > 0 && m[1] <= hidden[0][0] && strings.TrimSpace(text[m[1]:hidden[0][0]]) == "",
+			!readable, odd(before), odd(after), odd(near(n.Span[0] - 1)),
 			strings.ContainsRune(dashes, before) && !digit(near(a-2)) && !strings.ContainsRune("%％", near(a-2)),
 			strings.ContainsRune(".．,，", after) && digit(near(b+1)) && (after != '，' || digit(near(b+2)) && digit(near(b+3)) && !digit(near(b+4))),
 			strings.ContainsRune(".．,", before) && digit(near(a-2)), n.plain[0] == '.' && digit(before):

@@ -45,7 +45,9 @@ func quoted(text string, s Span, words string) error {
 // space, plain letters and digits for full-width ones, and small ASCII letters.
 // Every character of it comes with the range of the original that it stands for.
 func normalized(text string) (out []rune, at []Span) {
-	for i, r := range []rune(text) {
+	runes := []rune(text)
+	out, at = make([]rune, 0, len(runes)), make([]Span, 0, len(runes))
+	for i, r := range runes {
 		switch {
 		case unicode.IsSpace(r):
 			if len(out) == 0 {
@@ -125,7 +127,10 @@ func brackets(text []rune) map[int]int {
 // sentences splits the text of a paragraph.
 func sentences(paragraph string) []Span {
 	text := []rune(paragraph)
-	skip := brackets(text)
+	skip, at := brackets(text), counter(paragraph)
+	for _, x := range strange(paragraph) {
+		skip[at(x[0])] = at(x[1]) - 1
+	}
 	out, start := []Span{}, 0
 	add := func(end int) {
 		s := Span{start, end}

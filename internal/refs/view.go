@@ -148,6 +148,9 @@ func (v *View) IDs(kind string) ([]string, error) {
 	out := []string{}
 	for _, name := range names {
 		ok := false
+		if p.group == "" && shared(p.top, name) {
+			continue
+		}
 		if p.shape == single {
 			name, ok = strings.CutSuffix(name, ".json")
 		} else {

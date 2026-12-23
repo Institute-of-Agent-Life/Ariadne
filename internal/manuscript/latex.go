@@ -18,13 +18,101 @@ var (
 		"verbatiminput": 1, "footnotetext": 1, "special": 1, "directlua": 1, "title": 1, "author": 1, "date": 1, "thanks": 1, "keywords": 1}
 	texSilent = map[string]int{"label": 1, "bibliographystyle": 1, "pagestyle": 1, "thispagestyle": 1, "vspace": 1, "hspace": 1, "setlength": 2, "setcounter": 2, "includegraphics": 1,
 		"cline": 1, "cmidrule": 1, "addlinespace": 0, "footnotemark": 0, "centering": 0, "noindent": 0, "maketitle": 0, "newpage": 0, "clearpage": 0, "tableofcontents": 0,
-		"bigskip": 0, "medskip": 0, "smallskip": 0, "hline": 0, "toprule": 0, "midrule": 0, "bottomrule": 0,
+		"bigskip": 0, "medskip": 0, "smallskip": 0, "hline": 0, "endhead": 0, "endfirsthead": 0, "endfoot": 0, "endlastfoot": 0, "toprule": 0, "midrule": 0, "bottomrule": 0,
 		"small": 0, "footnotesize": 0, "scriptsize": 0, "normalsize": 0, "large": 0, "raggedright": 0}
 	texMath   = []string{"equation", "align", "gather", "multline", "eqnarray", "displaymath", "math", "alignat", "flalign"}
 	texBare   = []string{"verbatim", "lstlisting", "minted", "comment", "tikzpicture", "filecontents", "thebibliography", "algorithm", "algorithmic"}
 	texTables = []string{"table", "longtable", "sidewaystable", "threeparttable"}
 	texGrids  = map[string]int{"tabular": 1, "tabular*": 2, "tabularx": 2, "tabulary": 2, "array": 1, "longtable": 1, "longtable*": 1}
 )
+
+// texKnown are the commands that leave what they are given as it is, or are signs.
+// Any other one can stand for anything, a number or a column too.
+var texKnown = known(`textbf textit emph texttt textsc textrm textsf textsl textup textmd textnormal underline mbox hbox fbox text ensuremath textsuperscript textsubscript
+	ref autoref cref Cref eqref pageref nameref vref cite citep citet citealp citealt citeauthor citeyear citeyearpar parencite textcite footcite autocite nocite url href
+	and ldots dots cdots textendash textemdash textbackslash textasciitilde textless textgreater textpercent LaTeX TeX S P quad qquad enspace thinspace newline linebreak nolinebreak
+	pagebreak bf it rm tt sc em bfseries itshape upshape mdseries rmfamily sffamily ttfamily scshape normalfont hfill hfil vfill left right big Big bigg Bigg bigl bigr Bigl Bigr
+	sym tnote makecell shortstack protect relax indent i j l o c v u H k b d r t
+	alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega
+	Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega le leq ge geq lt gt ne neq approx sim simeq equiv cong propto times cdot div pm mp ast star circ bullet
+	in notin subset subseteq cup cap land lor forall exists to rightarrow leftarrow Rightarrow Leftarrow leftrightarrow mapsto infty partial nabla sum prod int hat widehat bar overline
+	tilde widetilde vec dot ddot mathrm mathbf mathit mathsf mathcal mathbb mathtt boldsymbol bm operatorname log ln exp min max sup inf lim Pr det dim arg sin cos tan mid vert Vert
+	lvert rvert langle rangle ell prime dagger ddagger displaystyle textstyle scriptstyle limits nolimits perp parallel ll gg`)
+
+func known(names string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range strings.Fields(names) {
+		out[name] = true
+	}
+	return out
+}
+
+// strange finds the commands of a text that nobody here knows, each with all that
+// is given to it, in bytes. What they stand for cannot be told.
+func strange(text string) []Range {
+	out := []Range{}
+	for at := 0; ; {
+		n := strings.IndexByte(text[at:], '\\')
+		if n < 0 {
+			return out
+		}
+		at += n
+		end := at + 1
+		for end < len(text) && (text[end]|0x20 >= 'a' && text[end]|0x20 <= 'z') {
+			end++
+		}
+		name := text[at+1 : end]
+		if name == "" {
+			at = min(len(text), at+2)
+			continue
+		}
+		if !texKnown[name] {
+			end = given(text, end)
+			out = append(out, Range{at, end})
+		}
+		at = end
+	}
+}
+
+// given passes over the groups and the options that follow a command.
+func given(text string, at int) int {
+	if at < len(text) && text[at] == '*' {
+		at++
+	}
+	for {
+		i := at
+		for i < len(text) && strings.IndexByte(" \t\r\n", text[i]) >= 0 {
+			i++
+		}
+		if i == len(text) || strings.Count(text[at:i], "\n") > 1 {
+			return at
+		}
+		switch text[i] {
+		case '[':
+			n := strings.IndexAny(text[i:min(len(text), i+500)], "]\n")
+			if n < 0 || text[i+n] != ']' {
+				return at
+			}
+			at = i + n + 1
+		case '{':
+			depth := 0
+			for at = i; at < len(text); at++ {
+				if c := text[at]; c == '\\' {
+					at++
+				} else if c == '{' {
+					depth++
+				} else if c == '}' {
+					if depth--; depth == 0 {
+						break
+					}
+				}
+			}
+			at = min(len(text), at+1)
+		default:
+			return at
+		}
+	}
+}
 
 // deepest is how far one part of a text is read inside another.
 const deepest = 20
@@ -40,6 +128,8 @@ type latex struct {
 	from     int // the first byte that now does not have yet
 	figure   int
 	table    int
+	cells    int     // the table whose cells are being read
+	wide     int     // the columns that the cell takes besides its first
 	notes    []block // of the paragraph that is being read
 	inside   int     // how many parts are open around this one
 	appendix bool
@@ -282,7 +372,12 @@ func (r *latex) macro() {
 	next = min(next, r.end)
 	count, foreign := texForeign[name]
 	plain, silent := texSilent[name]
+	if r.cells > 0 && (foreign || len(strange(r.s[r.at:next])) > 0 && !silent && !one(name, "footnote", "caption", "begin", "end", "par", "multicolumn", "multirow")) {
+		r.tables[r.cells-1].Partial = true // it can hold columns or rows
+	}
 	switch {
+	case r.cells > 0 && one(name, "multicolumn", "multirow"):
+		r.spanned(name, next)
 	case name == "[":
 		r.until("math", `\]`, 2)
 	case name == "par":
@@ -373,9 +468,38 @@ func (r *latex) macro() {
 			next = r.options(next)
 		}
 		r.skip("", min(r.end, r.arguments(next, plain, false)), false)
-	default:
-		r.at = next // stays in the text as it is written
+	default: // stays in the text as it is written
+		if r.at = next; len(name) > 0 && !texKnown[name] && name[0]|0x20 >= 'a' && name[0]|0x20 <= 'z' {
+			r.at = given(r.s[:r.end], next)
+		}
 	}
+}
+
+// spanned reads what stands in a cell that is wider or higher than one place.
+func (r *latex) spanned(name string, at int) {
+	first, last, next, ok := r.argument(at)
+	_, _, next, second := r.argument(next)
+	from, to, next, third := r.argument(next)
+	if !ok || !second || !third {
+		r.tables[r.cells-1].Partial = true
+		r.skip("unclosed", at, false)
+		return
+	}
+	if name == "multicolumn" {
+		n, err := strconv.Atoi(strings.TrimSpace(r.s[first:last]))
+		if err != nil || n < 1 || n > 1000 || strings.TrimSpace(r.now.text()+r.s[r.from:r.at]) != "" {
+			r.tables[r.cells-1].Partial = true
+		} else {
+			r.wide += n - 1
+		}
+	}
+	r.take(r.at, next)
+	b := r.part(CellText, from, to)
+	for _, m := range b.marks {
+		r.now.marks = append(r.now.marks, mark{m.label, r.size + m.at})
+	}
+	r.now.pieces = append(r.now.pieces, b.pieces...)
+	r.size += utf8.RuneCountInString(b.text())
 }
 
 // name gives the label of a table or a figure.
@@ -469,12 +593,16 @@ func (r *latex) grid(end int) {
 	if n == 0 {
 		n = r.draft.table("")
 	}
+	r.cells = n
+	defer func() { r.cells = 0 }()
 	at := r.at
 	row, col, from := 0, 0, at
 	used := false
 	cell := func(to int) {
+		r.wide = 0
 		b := r.part(CellText, from, to)
 		b.table, b.row, b.col = n, row, col
+		col += r.wide
 		if b.trim(); len(b.pieces) > 0 {
 			r.push(b)
 			used = true

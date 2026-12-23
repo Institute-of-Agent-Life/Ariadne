@@ -27,7 +27,7 @@ const (
 	mostNodes   = 1 << 20
 )
 
-const converter = "ariadne.docx/2"
+const converter = "ariadne.docx/3"
 
 // Run is a piece of a text node, or a break or a tab, which has no node.
 type Run struct {
@@ -64,7 +64,8 @@ type Extracted struct {
 	Blocks   []Extract      `json:"blocks"`
 	Pictures []Picture      `json:"pictures"`
 	Unread   []Gap          `json:"unread"`
-	Changes  map[string]int `json:"changes"` // tracked changes that were taken as accepted
+	Changes  map[string]int `json:"changes"`           // tracked changes that were taken as accepted
+	Partial  []int          `json:"partial,omitempty"` // tables whose cells may stand in other places
 }
 
 func readDocx(data []byte) (*Extracted, error) {
@@ -182,6 +183,7 @@ type grid struct {
 	size            int
 	inRow           bool // the properties of a row are being read
 	gone            bool // the row was deleted
+	dropped         bool // the cell was deleted
 }
 
 const (
@@ -265,18 +267,31 @@ func (r *office) pass(d *xml.Decoder) error {
 		if err != nil {
 			return ErrFile
 		}
-		switch token.(type) {
+		switch t := token.(type) {
 		case xml.Directive:
 			return ErrFile
 		case xml.StartElement:
 			if r.depth++; r.depth > mostDepth {
 				return refuse("too_deep")
 			}
+			// A node that is left out counts all the same.
+			if t.Name.Local == "t" && (t.Name.Space == wordSpace || t.Name.Space == strictSpace) {
+				if r.nodes++; r.nodes > mostNodes {
+					return refuse("too_large")
+				}
+			}
 		case xml.EndElement:
 			r.depth--
 		}
 	}
 	return nil
+}
+
+// doubt marks the innermost table whose cells cannot be put in their places.
+func (r *office) doubt() {
+	if n := len(r.grids) - 1; n >= 0 && r.grids[n].table > 0 && !slices.Contains(r.Partial, r.grids[n].table) {
+		r.Partial = append(r.Partial, r.grids[n].table)
+	}
 }
 
 func (r *office) unread(what string) {
@@ -315,7 +330,25 @@ func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 	if n := len(r.open) - 1; n >= 0 {
 		now = r.open[n]
 	}
+	if strings.HasSuffix(name, "Change") {
+		return true, nil // how something was before
+	}
+	if n := len(r.grids) - 1; n >= 0 && r.grids[n].dropped && one(name, "p", "tbl") {
+		return true, nil
+	}
 	switch name {
+	case "cellDel":
+		r.Changes["deleted"]++
+		if n := len(r.grids) - 1; n >= 0 && r.grids[n].cell != nil {
+			r.grids[n].dropped = true
+		}
+		return true, nil
+	case "cellIns":
+		r.Changes["inserted"]++
+	case "cellMerge":
+		r.doubt()
+		r.unread(name)
+		return true, nil
 	case "del", "moveFrom":
 		r.Changes["deleted"]++
 		if n := len(r.grids) - 1; n >= 0 && r.grids[n].inRow {
@@ -324,9 +357,9 @@ func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 		return true, nil
 	case "ins", "moveTo":
 		r.Changes["inserted"]++
-	case "instrText", "delText", "delInstrText", "sectPr", "rPrChange", "pPrChange", "tblPr", "tblGrid":
+	case "instrText", "delText", "delInstrText", "sectPr", "tblPr", "tblGrid":
 		return true, nil
-	case "endnoteReference", "commentReference", "altChunk", "subDoc", "sym", "object", "cellDel", "cellMerge":
+	case "endnoteReference", "commentReference", "altChunk", "subDoc", "sym", "object":
 		r.unread(name)
 		return true, nil
 	case "footnote":
@@ -384,7 +417,9 @@ func (r *office) start(e xml.StartElement, word bool) (bool, error) {
 			if name == "gridSpan" {
 				span-- // its cell was counted
 			}
-			if err == nil && span > 0 && span < 1000 {
+			if err != nil || span < 0 || span >= 1000 {
+				r.doubt()
+			} else {
 				r.grids[n].col, r.places = r.grids[n].col+span, r.places+span
 			}
 		}
@@ -439,8 +474,13 @@ func (r *office) end(name string) {
 		r.emit(p)
 	case "tc", "footnote":
 		if n >= 0 && r.grids[n].cell != nil {
-			r.emit(*r.grids[n].cell)
-			r.grids[n].cell = nil
+			g := &r.grids[n]
+			if g.dropped {
+				g.col = g.cell.Col // the cells after it move up
+			} else {
+				r.emit(*g.cell)
+			}
+			g.cell, g.dropped = nil, false
 		}
 		if name == "footnote" && n >= 0 {
 			r.grids = r.grids[:n]
@@ -576,6 +616,11 @@ func (x *Extracted) convert() ([]byte, *draft) {
 	}
 	for _, p := range pictures {
 		d.figure(p.Name, "")
+	}
+	for _, n := range x.Partial {
+		if n <= len(d.tables) {
+			d.tables[n-1].Partial = true
+		}
 	}
 	if len(out) > 0 {
 		out = append(out, '\n')
