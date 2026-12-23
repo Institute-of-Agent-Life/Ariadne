@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -91,6 +92,22 @@ func (b *bench) adopt(t *testing.T) *record.Decision {
 func (b *bench) choose(t *testing.T, run string, base int) *record.Decision {
 	t.Helper()
 	return b.decide(t, record.Mainline, func(r *decision.Request) { r.Mainline = &record.Choice{Run: run, Scope: "all", BaseVersion: base} })
+}
+
+// quote takes a note of another branch into the mainline.
+func (b *bench) quote(t *testing.T) *record.Decision {
+	t.Helper()
+	d, e := branch.Open(b.Runs, b.Workspace)
+	t04.Must(t, e)
+	defer d.Close()
+	now, _, e := decision.Mainlines(d, record.Study(b.Study))
+	t04.Must(t, e)
+	from, to := record.NoteKey{Branch: "aside", Node: "idea"}, record.NoteKey{Branch: now.Branch, Node: "idea"}
+	_, e = notes.Save(b.Workspace, notes.Write{Key: notes.Key{Study: b.Study.ID, Branch: from.Branch, Node: from.Node}, Note: notes.Note{Text: "synthetic", RequestID: "aside"}})
+	t04.Must(t, e)
+	return b.decide(t, record.AdoptText, func(r *decision.Request) {
+		r.Text = &record.Text{SourceNote: from, SourceVersion: 1, SourceEnd: 9, TargetNote: to, Op: "insert"}
+	})
 }
 
 func (b *bench) withdraw(t *testing.T, x *record.Decision, point ...int) *record.Decision {

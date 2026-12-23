@@ -155,6 +155,7 @@ func versions(t *testing.T, b *bench) {
 		{"mainline", mainline, first, ""},
 		{"mainline-left", mainline, b.derived, WrongVersion},
 		{"rejection", func() *record.Decision { return b.withdraw(t, b.hold(t, record.Reject)) }, b.derived, WrongKind},
+		{"text", func() *record.Decision { return b.withdraw(t, b.quote(t), 0) }, b.derived, WrongKind},
 	} {
 		b.other = map[Kind]func() *Target{Withdraw: func() *Target { return b.cite(t, tc.from()) }, View: func() *Target { return b.look(t, tc.view) }}
 		b.session(t, tc.id, NextDay, nil, nil)
