@@ -72,6 +72,7 @@ type Event struct {
 	Breakpoint  string     `json:"breakpoint,omitempty"`
 	Classes     Classes    `json:"classes,omitempty"`
 	ClassesBase *int64     `json:"classes_base,omitempty"`
+	Shown       *Shown     `json:"shown,omitempty"`
 }
 
 type MarkStatus string

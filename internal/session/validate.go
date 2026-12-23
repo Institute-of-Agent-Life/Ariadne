@@ -264,6 +264,11 @@ func (e Event) valid(study string) bool {
 			}
 		}
 		a.Classes, a.ClassesBase = e.Classes, e.ClassesBase
+	case CoverageStarted, ResultShown:
+		if !e.Shown.valid(e.Type, e.Surface) {
+			return false
+		}
+		a.Shown, a.Surface = e.Shown, e.Surface
 	default:
 		return false
 	}
