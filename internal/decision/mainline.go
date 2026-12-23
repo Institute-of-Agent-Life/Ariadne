@@ -2,8 +2,10 @@ package decision
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -48,7 +50,7 @@ func mainlineFile(study string, version int) string {
 // line reads the chosen mainlines of a study, oldest first, and the one that
 // applies. Until the first choice this is the current baseline, as version zero.
 // A study without one has no run there.
-func line(d *branch.Dispatcher, study record.Study, baseline func(record.Study) (*branch.Facts, error)) ([]Mainline, Mainline, error) {
+func line(d *branch.Dispatcher, log record.Log, study record.Study, baseline func(record.Study) (*branch.Facts, error)) ([]Mainline, Mainline, error) {
 	r := d.Workspace()
 	var none Mainline
 	if !fs.ID(study.ID) {
@@ -57,13 +59,20 @@ func line(d *branch.Dispatcher, study record.Study, baseline func(record.Study) 
 	dir, e := fs.Dir(r, false, "mainline", study.ID)
 	if e == nil {
 		all, e := fs.History(r, dir, func(m Mainline, n int) string {
-			if m.Schema != "ariadne.mainline/v1" || m.Version != n || m.Study != study || m.SHA256 != m.digest() {
+			if m.Schema != "ariadne.mainline/v1" || m.Version != n || m.Study != study {
 				return ""
 			}
 			return path.Base(mainlineFile(study.ID, n)) // the first two share a request
 		})
 		if e != nil || len(all) == 0 {
 			return nil, none, errors.Join(record.ErrDamaged, e)
+		}
+		for _, m := range all {
+			// The log has compared each output with its decision.
+			x, name := log.Find(record.ID(m.DecisionRequestID)), mainlineFile(study.ID, m.Version)
+			if x == nil || !slices.ContainsFunc(x.Outputs, func(r record.Ref) bool { return r.File == name }) {
+				return nil, none, fmt.Errorf("%w：主线版本 %d 没有决定", record.ErrDamaged, m.Version)
+			}
 		}
 		return all, all[len(all)-1], nil
 	}
@@ -89,8 +98,11 @@ func mainline(d *branch.Dispatcher, f *branch.Facts) (Mainline, error) {
 
 // Mainlines returns the mainline that applies and all that were ever chosen.
 func Mainlines(d *branch.Dispatcher, study record.Study) (current Mainline, all []Mainline, e error) {
-	e = d.Transact(func(d *branch.Dispatcher) (e error) {
-		all, current, e = line(d, study, d.Baseline)
+	e = d.Transact(func(d *branch.Dispatcher) error {
+		log, e := record.All(d.Workspace())
+		if e == nil {
+			all, current, e = line(d, log, study, d.Baseline)
+		}
 		return e
 	})
 	return current, all, e

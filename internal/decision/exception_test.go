@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -289,6 +290,13 @@ func TestMigration(t *testing.T) {
 	if list, e := f.Adoptions(); e != nil || len(list) != 0 {
 		t.Fatal(list, e)
 	}
+	// The first one does not keep others from getting theirs.
+	old.ID = "adopt-zz"
+	must(t, os.WriteFile(f.work+"/adoptions/adopt-zz.json", encode(old), 0600))
+	must(t, f.Transact(func(*branch.Dispatcher) error { return nil }))
+	if log = f.log(t); len(log) != 3 || log.Made("adoption", old.ID) == nil {
+		t.Fatalf("%+v", log)
+	}
 }
 
 // The adoption of one place authorizes nothing in another.
@@ -347,14 +355,33 @@ func TestLostRecords(t *testing.T) {
 				must(t, os.RemoveAll(f.work+x))
 			}
 		}, "proposer", record.Unknown},
-		"the run":       {func(t *testing.T) { earlier(t, same); must(t, os.RemoveAll(f.runs+"/"+run)) }, "proposer", record.Unknown},
-		"who adopted":   {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.By = "" }) }, "", ""},
-		"which content": {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = "" }) }, "", ""},
-		"when":          {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.At = "earlier" }) }, "", ""},
-		"the decision":  {func(t *testing.T) { must(t, os.Remove(f.work+"/"+record.Path(record.ID(a.DecisionRequestID)))) }, "", ""},
-		"the adoption":  {func(t *testing.T) { must(t, os.Remove(f.work+file+a.ID+".json")) }, "", ""},
+		"the run": {func(t *testing.T) { earlier(t, same); must(t, os.RemoveAll(f.runs+"/"+run)) }, "proposer", record.Unknown},
+		// The names are there, but they are of something else.
+		"another proposal": {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.Reason += "。" }) }, record.Unknown, policy.Local()},
+		"another run":      {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = strings.Repeat("0", 64) }) }, "proposer", record.Unknown},
+		"who adopted":      {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.By = "" }) }, "", ""},
+		"which content":    {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.RunSHA256 = "" }) }, "", ""},
+		"when":             {func(t *testing.T) { earlier(t, func(x *branch.Adoption) { x.At = "earlier" }) }, "", ""},
+		"the decision":     {func(t *testing.T) { must(t, os.Remove(f.work+"/"+record.Path(record.ID(a.DecisionRequestID)))) }, "", ""},
+		"the decision and its promise": {func(t *testing.T) {
+			for _, x := range []string{record.Path(record.ID(a.DecisionRequestID)), "decisions/intents/" + a.DecisionRequestID + ".json"} {
+				must(t, os.Remove(f.work+"/"+x))
+			}
+		}, "", ""},
+		"the adoption": {func(t *testing.T) { must(t, os.Remove(f.work+file+a.ID+".json")) }, "", ""},
 		"what was adopted": {func(t *testing.T) {
 			x := *a
+			x.Reason += "。"
+			must(t, os.WriteFile(f.work+file+a.ID+".json", encode(x), 0600))
+		}, "", ""},
+		"what was adopted earlier": {func(t *testing.T) {
+			earlier(t, same)
+			d, e := branch.Open(f.runs, f.work)
+			must(t, e)
+			must(t, d.Transact(func(*branch.Dispatcher) error { return nil }))
+			d.Close()
+			x := *a
+			x.DecisionRequestID = ""
 			x.Reason += "。"
 			must(t, os.WriteFile(f.work+file+a.ID+".json", encode(x), 0600))
 		}, "", ""},
@@ -412,10 +439,10 @@ func TestLostRecords(t *testing.T) {
 				}
 			}
 			h, e := History(f.Dispatcher, "adoption:"+a.ID)
-			if e != nil || h[len(h)-1].Object.ID != x.ID || h[len(h)-1].ProposedBy != c.by {
+			if e != nil || h[len(h)-1].Object.ID != x.ID || h[len(h)-1].ProposedBy != c.by || (h[0].Action == "unverified") != (name == "the proposal") {
 				t.Fatal(h, e)
 			}
-			if h, e = History(f.Dispatcher, "proposal:"+p.ID); e != nil || h[len(h)-1].Object.ID != x.ID {
+			if h, e = History(f.Dispatcher, "proposal:"+p.ID); e != nil || (h[len(h)-1].Object.ID == x.ID) == (name == "another proposal") {
 				t.Fatal(h, e)
 			}
 			f.decide(t, f.withdrawal(x.ID))
@@ -425,6 +452,54 @@ func TestLostRecords(t *testing.T) {
 		})
 	}
 	f.work = whole
+}
+
+// An adoption that lost the name of its decision is not one from before there
+// were any. Another decision would bring back what was withdrawn.
+func TestForgottenDecision(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, run := f.result(t, f.base, "group", restore)
+	whole := f.work
+	for _, entry := range []string{"decision", "adoption"} {
+		for _, forget := range []bool{false, true} {
+			f.work = t.TempDir()
+			must(t, os.CopyFS(f.work, os.DirFS(whole)))
+			f.open(t)
+			r := f.adoption(p, run)
+			if entry == "decision" {
+				f.decide(t, r)
+			} else {
+				_, e := f.AdoptRequest(r.RequestID, p.ID, run, "decider")
+				must(t, e)
+			}
+			end := f.decide(t, f.withdrawal(record.ID(r.RequestID)))
+			all, e := f.AdoptionHistory()
+			if e != nil || len(all) != 1 || all[0].WithdrawnBy != end.ID {
+				t.Fatal(entry, all, e)
+			}
+			file := f.work + "/adoptions/" + all[0].ID + ".json"
+			if forget {
+				x := all[0].Adoption
+				x.DecisionRequestID = ""
+				must(t, os.WriteFile(file, encode(x), 0600))
+			}
+			before := files(t, f.work+"/decisions", f.work+"/adoptions")
+			for range 2 {
+				must(t, f.Transact(func(*branch.Dispatcher) error { return nil }))
+			}
+			if after := files(t, f.work+"/decisions", f.work+"/adoptions"); !maps.Equal(before, after) {
+				t.Error(entry, forget, "another decision", len(before), len(after))
+			}
+			list, e := f.Adoptions()
+			if len(list) != 0 || errors.Is(e, record.ErrDamaged) != forget {
+				t.Error(entry, forget, len(list), "in force", e)
+			}
+			if v, e := Examine(f.Dispatcher, f.adoption(p, run)); errors.Is(e, record.ErrDamaged) != forget {
+				t.Error(entry, forget, "adopted beside it", v, e)
+			}
+		}
+	}
 }
 
 // Reading needs no lock. An adoption that is being written is not there yet, and
@@ -454,5 +529,81 @@ func TestReadWhileDeciding(t *testing.T) {
 			t.Fatal(stage, list, e)
 		}
 		f.decide(t, f.withdrawal(record.ID(r.RequestID)))
+	}
+}
+
+// What was promised is completed as it was promised, or not at all. A change of
+// one record alone shows, whichever it is, and no other record is touched.
+func TestChangedPromise(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, run := f.result(t, f.base, "group", restore)
+	f.view(t, f.base)
+	whole := f.work
+	for i, entry := range []string{"decision", "adoption"} {
+		r := f.adoption(p, run)
+		r.PreviewSHA256 = f.examine(t, r).SHA256
+		send := func() error {
+			if entry == "adoption" {
+				_, e := f.AdoptRequest(r.RequestID, p.ID, run, "earlier")
+				return e
+			}
+			_, e := Decide(f.Dispatcher, r)
+			return e
+		}
+		f.cut("decision-intent")
+		if e := send(); !errors.Is(e, errCut) {
+			t.Fatal(entry, e)
+		}
+		f.open(t)
+		f.view(t, run)
+		intent, index := "/decisions/intents/"+r.RequestID+".json", "/"+record.IndexFile(entry, r.RequestID)
+		for name, c := range map[string]struct{ file, at string }{
+			"which request it was": {intent, `"content_sha256":"`},
+			"when it came":         {intent, `"at":"`},
+			"who decided":          {intent, `"decided_by":"`},
+			"who proposed":         {intent, `"proposed_by":"`},
+			"what had been seen":   {intent, `"events":`},
+			"what it rests on":     {intent, `"evidence":[{"kind":"selection","id":"`},
+			"the index":            {index, `"content_sha256":"`},
+			"when it was given":    {index, `"at":"`},
+			"nothing":              {},
+		} {
+			f.work = t.TempDir()
+			must(t, os.CopyFS(f.work, os.DirFS(whole)))
+			f.open(t)
+			changed := name != "nothing"
+			if changed {
+				raw := read(t, f.work+c.file)
+				at := bytes.LastIndex(raw, []byte(c.at)) + len(c.at)
+				if at < len(c.at) {
+					t.Fatal(name, string(raw))
+				}
+				raw[at] = map[bool]byte{true: '2', false: '1'}[raw[at] == '1']
+				must(t, os.WriteFile(f.work+c.file, raw, 0600))
+			}
+			state := func() map[string]string { return files(t, f.work+"/decisions", f.work+"/http-requests") }
+			before := state()
+			for range 2 {
+				must(t, f.Transact(func(*branch.Dispatcher) error { return nil }))
+			}
+			if maps.Equal(before, state()) != changed {
+				t.Errorf("%s, %s: completed: %v", entry, name, !changed)
+			}
+			if all, e := record.All(f.Workspace()); errors.Is(e, record.ErrDamaged) != changed {
+				t.Errorf("%s, %s: read %d %v", entry, name, len(all), e)
+			}
+			if e := send(); (e != nil) != changed {
+				t.Errorf("%s, %s: sent again: %v", entry, name, e)
+			}
+		}
+		f.work = whole
+		f.open(t)
+		for range 2 {
+			must(t, send())
+		}
+		if x := f.log(t).Find(record.ID(r.RequestID)); x == nil || x.Seen.Events != int64(i+1) {
+			t.Fatalf("%s %+v", entry, x)
+		}
 	}
 }

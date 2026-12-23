@@ -4,10 +4,13 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // The records of one result name who proposed it, who ran it and who decided,
@@ -196,10 +199,16 @@ func TestBoundHistory(t *testing.T) {
 		t.Fatal(got)
 	}
 	x := f.decide(t, f.deferral(f.propose(t, f.user, "batch", elsewhere)))
-	must(t, os.RemoveAll(f.runs+"/"+f.user))
-	g := f.examine(t, f.withdrawal(x.ID)).Groups
-	if len(g) != 1 || !g[0].Untraceable || g[0].Previewed || len(g[0].Required)+len(g[0].Candidates) != 0 || g[0].Cause.Lever != "dedupe" {
-		t.Fatalf("%+v", g)
+	file := f.runs + "/" + f.user + "/run.json"
+	must(t, os.WriteFile(file, append(read(t, file), '\n'), 0600))
+	for _, gone := range []bool{false, true} { // it is another run by now
+		if gone {
+			must(t, os.RemoveAll(f.runs+"/"+f.user))
+		}
+		g := f.examine(t, f.withdrawal(x.ID)).Groups
+		if len(g) != 1 || !g[0].Untraceable || g[0].Previewed || len(g[0].Required)+len(g[0].Candidates) != 0 || g[0].Cause.Lever != "dedupe" {
+			t.Fatalf("%+v", g)
+		}
 	}
 	f.decide(t, f.withdrawal(x.ID))
 }
@@ -220,7 +229,143 @@ func TestForeignRun(t *testing.T) {
 	if y := f.decide(t, f.choice(f.base, 2)); y.ExecutedBy != "" {
 		t.Fatalf("%+v", y)
 	}
-	if h, e := History(f.Dispatcher, "run:"+run); e != nil || len(h) != 1 || h[0].ExecutedBy != record.Unknown {
+	if h, e := History(f.Dispatcher, "run:"+run); e != nil || len(h) != 2 || h[0].Action != "unverified" || h[1].JobID != "" || h[1].ExecutedBy != record.Unknown || h[1].DecidedBy == "" {
 		t.Fatal(h, e)
+	}
+}
+
+// Two workspaces share the archive of runs, and gave proposals on the same run
+// the same request id. The run of one says nothing about the proposal of the
+// other.
+func TestSameName(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	send := func(by string, c branch.Change) *branch.Proposal {
+		t.Helper()
+		p, e := f.Propose(branch.Input{RequestID: "shared", Base: branch.Base{Run: f.base}, Scope: "batch", Changes: []branch.Change{c}, Reason: "理由 " + by, Label: "合成", Purpose: "核对", CreatedBy: by})
+		must(t, e)
+		return p
+	}
+	theirs := send("theirs", global)
+	res, e := f.Run(f.authorize(t, theirs))
+	must(t, e)
+	first := f.work
+	check := func(want string) {
+		t.Helper()
+		g := f.examine(t, f.choice(res.Run, 0)).Groups
+		h, e := History(f.Dispatcher, "run:"+res.Run)
+		must(t, e)
+		if want == "" {
+			if len(g) != 1 || !g[0].Untraceable || g[0].Previewed || g[0].Cause.New != "" || len(g[0].Computed) != 0 {
+				t.Errorf("borrowed a change: %+v", g)
+			}
+			if len(h) != 1 || h[0].Action != "unverified" || h[0].ProposedBy != record.Unknown || h[0].ExecutedBy != record.Unknown || h[0].Run != res.Run || len(h[0].Evidence) != 0 {
+				t.Errorf("borrowed a past: %+v", h)
+			}
+			return
+		}
+		if len(g) != 1 || g[0].Untraceable || !g[0].Previewed || g[0].Cause.New != want || len(g[0].Computed) == 0 {
+			t.Errorf("%+v", g)
+		}
+		if len(h) != 4 || h[0].ProposedBy != "theirs" {
+			t.Errorf("%+v", h)
+		}
+	}
+	check("all")
+	f.work = t.TempDir()
+	f.open(t)
+	check("")
+	ours := send("ours", branch.Change{Lever: "dedupe", Old: "text", New: "user"})
+	if ours.ID != theirs.ID || ours.ContentSHA256 == theirs.ContentSHA256 {
+		t.Fatal(ours.ID, theirs.ID)
+	}
+	_, e = f.Preview(ours.ID)
+	must(t, e)
+	check("")
+	// A decision about our proposal is none about their run.
+	f.decide(t, f.deferral(ours))
+	check("")
+	// The same proposal, and another preview of it.
+	f.work = t.TempDir()
+	f.open(t)
+	_, e = f.Preview(send("theirs", global).ID)
+	must(t, e)
+	if g := f.examine(t, f.choice(res.Run, 0)).Groups; len(g) != 1 || !g[0].Previewed {
+		t.Errorf("%+v", g)
+	}
+	v, e := f.ReadPreview(theirs.ID, 1)
+	must(t, e)
+	v.UnchangedCount++
+	dir := f.work + "/proposals/" + theirs.ID + "/previews/1/"
+	must(t, os.WriteFile(dir+"preview.json", encode(v), 0600))
+	must(t, os.WriteFile(dir+"complete", []byte(versionfs.Hash(encode(v))), 0600))
+	if g := f.examine(t, f.choice(res.Run, 0)).Groups; len(g) != 1 || g[0].Cause.New != "all" || g[0].Previewed || len(g[0].Computed) != 0 {
+		t.Errorf("borrowed a preview: %+v", g)
+	}
+	f.work = first
+	f.open(t)
+	check("all")
+}
+
+// A result that is used again was computed once. What never ran is no run.
+func TestReusedRun(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p := f.propose(t, f.base, "group", restore)
+	r := f.authorize(t, p)
+	opt := branch.RunOptions{Deterministic: true, Random: "none"}
+	first, e := f.RunWithOptions(r, opt)
+	must(t, e)
+	origin := f.job(t, r.RequestID)
+	r.RequestID = "again"
+	opt.ReuseFrom, opt.Expected = origin.ID, origin.Conditions
+	again, e := f.RunWithOptions(r, opt)
+	must(t, e)
+	if again.Run != first.Run || again.ReuseFrom != origin.ID {
+		t.Fatal(again)
+	}
+	x := f.decide(t, f.deferral(p))
+	if _, e = f.PreviewRequest("refused", p.ID); !errors.Is(e, jobs.ErrHeld) {
+		t.Fatal(e)
+	}
+	f.decide(t, f.withdrawal(x.ID))
+	for _, object := range []string{"run:" + first.Run, "proposal:" + p.ID, "job:" + again.JobID} {
+		h, e := History(f.Dispatcher, object)
+		must(t, e)
+		by := map[string][]Entry{}
+		for _, x := range h {
+			by[x.Action] = append(by[x.Action], x)
+		}
+		if n := by["ran"]; len(n) != 1 || n[0].JobID != origin.ID || n[0].ReusedFrom != "" || n[0].ExecutedBy == "" {
+			t.Errorf("%s ran: %+v", object, n)
+		}
+		if n := by["reused"]; len(n) != 1 || n[0].JobID != again.JobID || n[0].ReusedFrom != origin.ID || n[0].At <= by["ran"][0].At || n[0].Run != first.Run || n[0].ExecutedBy != "" {
+			t.Errorf("%s reused: %+v", object, n)
+		}
+		if n := by["authorized"]; len(n) != 1 || n[0].Status != "1/1" {
+			t.Errorf("%s authorized: %+v", object, n)
+		}
+		if n := by["previewed"]; len(n) != 1 || n[0].Status != "succeeded" {
+			t.Errorf("%s previewed: %+v", object, n)
+		}
+		if n := by["requested"]; len(n) != map[bool]int{true: 1}[strings.HasPrefix(object, "proposal")] {
+			t.Errorf("%s requested: %+v", object, n)
+		}
+	}
+	// Running it once more is another execution.
+	a, e := f.Authorize("authorizer", "合成授权", []branch.Item{{Proposal: p.ID, Version: 1}}, 1)
+	must(t, e)
+	second, e := f.RunWithOptions(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "rerun", RequestedBy: "authorizer"}, branch.RunOptions{Deterministic: true, Random: "none", Rerun: true})
+	must(t, e)
+	h, e := History(f.Dispatcher, "proposal:"+p.ID)
+	must(t, e)
+	n := 0
+	for _, x := range h {
+		if x.Action == "ran" {
+			n++
+		}
+	}
+	if second.Run == first.Run || n != 2 {
+		t.Fatal(second, n)
 	}
 }

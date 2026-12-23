@@ -146,8 +146,9 @@ type draft struct {
 	log     record.Log // of the study
 	line    []Mainline
 	current Mainline
-	next    *Mainline    // what the decision makes the mainline
-	read    []record.Ref // the computed previews of proposals
+	next    *Mainline                 // what the decision makes the mainline
+	latest  map[string]map[string]int // the newest notes of that branch and of the one before
+	read    []record.Ref              // the computed previews of proposals
 	x       record.Decision
 	p       *Preview
 	files   []record.File
@@ -160,7 +161,7 @@ func plan(d *branch.Dispatcher, r Request) (*Preview, *record.Intent, error) {
 		return nil, nil, e
 	}
 	t.log = all.Of(r.Study)
-	if t.line, t.current, e = line(d, r.Study, t.Baseline); e != nil {
+	if t.line, t.current, e = line(d, t.log, r.Study, t.Baseline); e != nil {
 		return nil, nil, e
 	}
 	entry := r.Entry

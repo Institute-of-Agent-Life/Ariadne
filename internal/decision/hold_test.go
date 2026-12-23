@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -57,6 +58,7 @@ func TestHoldWork(t *testing.T) {
 		name, stage, exec, outcome, after string
 	}{
 		{"queued", "before-lock", "abandoned", "abandoned", "resume"},
+		{"starting", "after-holder", "exited", "failed", "resume"},
 		{"running", "", "exited", "stopped", "resume"},
 		{"reporting", "receipt", "exited", "succeeded", "ended"},
 	} {
@@ -96,7 +98,9 @@ func TestHoldWork(t *testing.T) {
 		if c.stage != "" {
 			child.proceed(t)
 		}
-		child.says(t)
+		if line := child.says(t); c.name == "queued" && (!strings.HasPrefix(line, "refused ") || !strings.Contains(line, x.ID)) {
+			t.Fatal(line)
+		}
 		must(t, f.Transact(func(*branch.Dispatcher) error { return nil }))
 		if j := f.job(t, request); j.Exec != c.exec || j.Outcome != c.outcome || j.CostState != "settled" || j.Cost != 0 {
 			t.Fatalf("%s: %+v", c.name, j)
@@ -119,6 +123,19 @@ func TestHoldWork(t *testing.T) {
 			t.Fatal("went on by itself", len(list), len(after), e)
 		}
 	}
+	// An approved run in its queue does not start either, and says why.
+	p := f.propose(t, f.base, "group", restore)
+	run := f.authorize(t, p)
+	child := f.start(t, order{Op: "run", Stage: "before-lock", Run: run})
+	child.ready(t)
+	x := f.decide(t, f.deferral(p))
+	child.proceed(t)
+	if line := child.says(t); !strings.HasPrefix(line, "refused ") || !strings.Contains(line, x.ID) {
+		t.Fatal(line)
+	}
+	if j := f.job(t, run.RequestID); j.Outcome != "abandoned" || j.Executed || j.CostState != "settled" {
+		t.Fatalf("%+v", j)
+	}
 	// The other branches and proposals were never in the way.
 	if v, e := f.Preview(f.propose(t, f.user, "batch", elsewhere).ID); e != nil || v.Status != "ok" && v.ExitCode != 0 {
 		t.Fatal(v, e)
@@ -126,6 +143,42 @@ func TestHoldWork(t *testing.T) {
 }
 
 func versionOf(d *record.Decision) string { return string(encode(d)) }
+
+// The decisions cannot be read any more while a script is on its way. No process
+// of it starts, and it still ends with a receipt and its cost.
+func TestUnreadableDecisions(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	p, away := f.propose(t, f.base, "group", restore), f.propose(t, f.base, "batch", global)
+	for _, op := range []string{"preview", "run"} {
+		for _, damage := range []bool{true, false} {
+			order := order{Op: op, Stage: "after-holder", Run: branch.Request{RequestID: f.id(op), Proposal: p.ID}}
+			if op == "run" {
+				order.Run = f.authorize(t, p)
+			}
+			child := f.start(t, order)
+			child.ready(t)
+			x := f.decide(t, f.deferral(away))
+			intent := f.work + "/decisions/intents/" + x.RequestID + ".json"
+			whole := read(t, intent)
+			if damage {
+				must(t, os.WriteFile(intent, []byte("{"), 0600))
+			}
+			child.proceed(t)
+			line := child.says(t)
+			j := f.job(t, order.Run.RequestID)
+			stages := string(read(t, f.work+"/jobs/"+j.ID+"/stages.jsonl"))
+			if started := strings.Count(stages, "\n") > 1; started == damage {
+				t.Errorf("%s %v: %s %s", op, damage, line, stages)
+			}
+			if j.Exec != "exited" || (j.Outcome == "succeeded") == damage || j.Receipt == nil || j.CostState != "settled" || j.StopRequested {
+				t.Errorf("%s %v: %s %+v", op, damage, line, j)
+			}
+			must(t, os.WriteFile(intent, whole, 0600))
+			f.decide(t, f.withdrawal(x.ID))
+		}
+	}
+}
 
 // A request to a channel is not known to have ended, or ends after the
 // deferral. Its cost counts once, and in that job only.
@@ -470,8 +523,14 @@ func TestHoldAgent(t *testing.T) {
 	if j := f.job(t, "asked-run"); j.Outcome != "blocked" || j.Executed {
 		t.Fatalf("%+v", j)
 	}
-	if list, e := f.Refusals(); e != nil || len(list) != 1 || list[0].Reason != "held" {
-		t.Fatal(list, e)
+	list2, e := f.Refusals()
+	must(t, e)
+	refused := map[string]string{}
+	for _, r := range list2 {
+		refused[r.RequestID] = r.Reason
+	}
+	if len(list2) != 3 || !maps.Equal(refused, map[string]string{"seen": "held", "again": "held", "asked-run": "held"}) {
+		t.Fatal(list2)
 	}
 	if v, e := f.AgentPreview(step(look, "other"), "other", q.ID); e != nil || !v.InScope {
 		t.Fatal("work on another proposal", e)
@@ -488,5 +547,69 @@ func TestHoldAgent(t *testing.T) {
 	}
 	if _, e = f.AgentPreview(step(look, "third"), "third", p.ID); e != nil {
 		t.Fatal("still held", e)
+	}
+}
+
+// Two deferrals hold the same work. Ending one of them leaves it to the other,
+// and what the researcher had stopped before does not come back with either. Any
+// other decision about that branch shows the work as it is, too.
+func TestHeldTwice(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	a := f.agent(t)
+	s := calls(f.Dispatcher)
+	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "work", Study: "t01", Branch: "base", Channel: "synthetic"}) }))
+	p := f.propose(t, f.base, "batch", global)
+	f.call(t, a, "work", "asked", "request_run", p.ID)
+	begin := func(id string) *process {
+		look := f.call(t, a, "work", "look-"+id, "preview", p.ID)
+		b := a
+		b.Step = &branch.Step{TaskID: "work", Parent: look.ID, StepKey: id, OriginStep: look.OriginStep}
+		child := f.start(t, order{Op: "preview", Stage: "before-lock", Agent: &b, Run: branch.Request{RequestID: id, Proposal: p.ID}})
+		child.ready(t)
+		return child
+	}
+	want := func(r Request, held []string, effects map[string]string) {
+		t.Helper()
+		got := map[string]string{}
+		for _, w := range f.examine(t, r).Work {
+			for _, name := range []string{"asked", "mine", "theirs"} {
+				if w.Job == jobs.ID(name) {
+					got[name] = w.Effect
+				}
+			}
+			if w.Effect == "block" && !slices.Equal(w.HeldBy, held) || w.Effect != "block" && w.HeldBy != nil {
+				t.Errorf("%+v", w)
+			}
+		}
+		if !maps.Equal(got, effects) {
+			t.Error(got, "instead of", effects)
+		}
+	}
+	mine, theirs := begin("mine"), begin("theirs")
+	must(t, s.Control(jobs.ID("mine"), "stop"))
+	turn := f.choice(f.base, 0)
+	want(turn, nil, map[string]string{"asked": "continue", "mine": "stop", "theirs": "continue"})
+	first := f.deferral(p)
+	second := f.request(record.Reject)
+	second.Hold = &Hold{Proposal: p.ID, Impact: record.Impact{Scope: "task", ID: "work"}}
+	ids := []string{f.decide(t, first).ID, f.decide(t, second).ID}
+	want(turn, ids, map[string]string{"asked": "block", "mine": "stop", "theirs": "stop"})
+	for _, c := range []*process{mine, theirs} {
+		c.proceed(t)
+		c.says(t)
+	}
+	must(t, s.Recover())
+	for i := range ids {
+		want(f.withdrawal(ids[i]), []string{ids[1-i]}, map[string]string{"asked": "block", "theirs": "block", "mine": "ended"})
+	}
+	if t.Failed() {
+		return
+	}
+	f.decide(t, f.withdrawal(ids[0]))
+	want(turn, ids[1:], map[string]string{"asked": "block"})
+	want(f.withdrawal(ids[1]), nil, map[string]string{"asked": "resume", "theirs": "resume", "mine": "ended"})
+	if n := f.stops(t, jobs.ID("theirs")); n != 1 {
+		t.Error(n, "requests to stop")
 	}
 }

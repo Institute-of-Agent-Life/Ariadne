@@ -33,7 +33,7 @@ func (t *draft) exception() error {
 	if e != nil {
 		return e
 	}
-	if e = t.causes(c.Proposal, f.Origin.Preview.Version, false); e != nil {
+	if e = t.made(f.Origin, false); e != nil {
 		return e
 	}
 	return t.work(record.Impact{Scope: "proposal", ID: c.Proposal}, "")
@@ -190,7 +190,7 @@ func (t *draft) hold() error {
 	}
 	t.x.ProposedBy = p.CreatedBy
 	t.x.Inputs = append(t.x.Inputs, target)
-	if e = t.input(record.Ref{Kind: "run", ID: p.Base.Run}); e != nil {
+	if e = t.input(record.Ref{Kind: "run", ID: p.Base.Run, SHA256: p.Base.RunSHA256}); e != nil {
 		return e
 	}
 	t.x.Hold = &record.Hold{Target: target, ClaimSHA256: p.Claim(), ReopenCondition: c.ReopenCondition, Impact: c.Impact}
@@ -200,7 +200,7 @@ func (t *draft) hold() error {
 	for _, w := range t.p.Work {
 		t.x.Outputs = append(t.x.Outputs, record.Ref{Kind: "job", ID: w.Job, State: w.State})
 	}
-	return t.causes(p.ID, latest, false)
+	return t.proposed(target, false)
 }
 
 // reach checks that a scope belongs to the proposal or to the study.
@@ -257,14 +257,16 @@ func (t *draft) work(at record.Impact, effect string) error {
 	}
 	for _, j := range list {
 		w := Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, State: state(j), Effect: "continue"}
-		if effect != "" {
-			switch {
-			case j.Exec == "unverified":
-				w.Effect = "verify"
-			case j.Passed():
-				w.Effect = "stop"
-			default:
-				w.Effect = "block"
+		switch {
+		case j.Exec == "unverified":
+			w.Effect = "verify"
+		case effect == "" && j.StopRequested || effect != "" && j.Passed():
+			w.Effect = "stop"
+		case effect != "":
+			w.Effect = "block"
+		default:
+			if e = t.held(&w, j, ""); e != nil {
+				return e
 			}
 		}
 		t.p.Work = append(t.p.Work, w)
@@ -276,8 +278,26 @@ func (t *draft) work(at record.Impact, effect string) error {
 		w := Work{Job: j.ID, Kind: j.Kind, Task: j.TaskID, State: Awaiting, Effect: "continue"}
 		if effect != "" {
 			w.Effect = "block"
+		} else if e = t.held(&w, j, ""); e != nil {
+			return e
 		}
 		t.p.Work = append(t.p.Work, w)
+	}
+	return nil
+}
+
+// held corrects the effect on a job that another deferral or rejection than the
+// given one still holds.
+func (t *draft) held(w *Work, j *jobs.Job, but string) error {
+	ids, e := t.Jobs().HeldByLocked(j)
+	ids = slices.DeleteFunc(ids, func(id string) bool { return id == but })
+	switch {
+	case len(ids) > 0:
+		w.Effect, w.HeldBy = "block", ids
+	case errors.Is(e, jobs.ErrUnverified):
+		w.Effect = "verify"
+	default:
+		return e
 	}
 	return nil
 }
@@ -314,18 +334,22 @@ func (t *draft) withdraw() error {
 		if e := t.resume(target); e != nil {
 			return e
 		}
-		return t.causes(target.Hold.Target.ID, latest, true)
+		return t.proposed(target.Hold.Target, true)
 	}
 	t.x.Withdraw.NotCarried = append(t.x.Withdraw.NotCarried, record.Item{Ref: *target.Output("adoption")})
-	f, e := t.onRecord(target.Exception.Run)
+	f, e := t.onRecord(target.Input("run"))
 	if e != nil {
 		return e
 	}
-	version := none
 	if f != nil && f.Origin != nil {
-		version = f.Origin.Preview.Version
+		return t.made(f.Origin, true)
 	}
-	return t.causes(target.Exception.Proposal, version, true)
+	// Without the run nobody can tell which preview it was.
+	p, e := t.known(target.Input("proposal"))
+	if e != nil {
+		return e
+	}
+	return t.causes(target.Exception.Proposal, p, nil, true)
 }
 
 // revertText writes the note again as it was at an earlier version. What was
@@ -402,7 +426,7 @@ func (t *draft) revertMainline(target *record.Decision) error {
 	next.Reason, next.Evidence, next.FromVersion = t.r.Reason, merge(old.Evidence, t.x.Evidence...), point
 	next.Version, next.BaseVersion = t.number(), t.current.Version
 	t.write(next)
-	if e := t.input(record.Ref{Kind: "run", ID: old.Run}); e != nil {
+	if e := t.input(record.Ref{Kind: "run", ID: old.Run, SHA256: old.RunSHA256}); e != nil {
 		return e
 	}
 	return t.turn(next)
@@ -435,17 +459,23 @@ func (t *draft) resume(target *record.Decision) error {
 		if w.State, e = t.state(j); e != nil {
 			return e
 		}
-		if w.Effect, e = t.after(j, w.State, target.ID); e != nil {
+		if w.Effect, e = t.after(j, w.State); e != nil {
 			return e
+		}
+		if w.Effect == "resume" {
+			if e = t.held(&w, j, target.ID); e != nil {
+				return e
+			}
 		}
 		t.p.Work = append(t.p.Work, w)
 	}
 	return nil
 }
 
-// after tells what is left of a job once a deferral is withdrawn. Only work that
-// the deferral itself cut short or refused can be taken up again.
-func (t *draft) after(j *jobs.Job, state, hold string) (string, error) {
+// after tells what is left of a job once nothing holds it any more. Only work that
+// a deferral cut short or refused can be taken up again, and not what somebody had
+// stopped before.
+func (t *draft) after(j *jobs.Job, state string) (string, error) {
 	switch {
 	case j.Exec == "unverified":
 		return "verify", nil
@@ -455,11 +485,20 @@ func (t *draft) after(j *jobs.Job, state, hold string) (string, error) {
 		return "stop", nil // the request to stop stands
 	}
 	ended, e := t.Jobs().Ended(j.TaskID)
-	held := j.StopRequested || strings.Contains(j.Note, hold)
-	if ended || j.Terminal() && (!held || j.Resolution != nil || !slices.Contains([]string{"stopped", "abandoned", "blocked"}, j.Outcome)) {
+	held := slices.ContainsFunc(t.log, func(x record.Decision) bool { return x.Hold != nil && cut(x, j) })
+	if ended || j.Terminal() && (!held || j.Resolution != nil || j.Outcome == "succeeded") {
 		return "ended", e
 	}
 	return "resume", e
+}
+
+// cut reports whether a deferral stopped or refused a job. It lists what it found,
+// and it stopped only what had passed the last check and nobody had stopped yet.
+func cut(x record.Decision, j *jobs.Job) bool {
+	return strings.Contains(j.Note, x.ID) || slices.ContainsFunc(x.Outputs, func(r record.Ref) bool {
+		exec, rest, _ := strings.Cut(r.State, ":")
+		return r.ID == j.ID && slices.Contains([]string{"reserved", "intent", "started"}, exec) && !strings.Contains(rest, "stop_requested")
+	})
 }
 
 // later lists the decisions since the target, and those whose version is not

@@ -76,6 +76,8 @@ func TestChild(t *testing.T) {
 		} else {
 			_, e = d.PreviewRequest(o.Run.RequestID, o.Run.Proposal)
 		}
+	case "run":
+		_, e = d.Run(o.Run)
 	case "call": // a request to a channel whose reply takes its time
 		s := calls(d)
 		_, e = s.ExecuteExternal(turn(t, s, o.Run.RequestID, o.Task), func(j *jobs.Job) error {
@@ -274,6 +276,43 @@ func TestMainlineHistory(t *testing.T) {
 	}
 }
 
+// A mainline pins the notes of its time. What was written on both branches since
+// is shown too, and a preview that does not have the latest of it is stale.
+func TestMainlineEdits(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(t, "base", "idea", "基准初稿", 0)
+	f.save(t, "user", "idea", "支线初稿", 0)
+	x := f.decide(t, f.choice(f.user, 0))
+	at := map[string]int{"base": 1, "user": 1, "side": 0}
+	for _, r := range []Request{f.withdrawal(x.ID, 1), f.choice(f.base, 2)} {
+		for _, name := range []string{"base", "user"} {
+			r.PreviewSHA256 = f.examine(t, r).SHA256
+			f.save(t, name, "idea", name+"预览之后的编辑", at[name])
+			at[name]++
+			var stale *Stale
+			if _, e := Decide(f.Dispatcher, r); !errors.As(e, &stale) {
+				t.Fatal(r.Kind, name, "an edit was not shown", e)
+			}
+			if latest := stale.Preview.Versions.Latest; latest["base"]["idea"] != at["base"] || latest["user"]["idea"] != at["user"] || len(latest) != 2 {
+				t.Fatal(r.Kind, name, latest)
+			}
+			if _, all, e := Mainlines(f.Dispatcher, study); e != nil || len(all) != 2 {
+				t.Fatal(len(all), e)
+			}
+		}
+	}
+	r := f.withdrawal(x.ID, 1)
+	r.PreviewSHA256 = f.examine(t, r).SHA256
+	f.save(t, "side", "idea", "第三支的编辑", 0) // neither of the two
+	_, e := Decide(f.Dispatcher, r)
+	must(t, e)
+	now, all, e := Mainlines(f.Dispatcher, study)
+	if e != nil || len(all) != 3 || now.Notes["idea"] != 1 || f.note(t, "base", "idea", now.Notes["idea"]) != "基准初稿" || f.note(t, "base", "idea", 0) != "base预览之后的编辑" || f.note(t, "user", "idea", 0) != "user预览之后的编辑" {
+		t.Fatal(now, len(all), e)
+	}
+}
+
 // A mainline that is cut off while it is written keeps its first point.
 func TestInterruptedMainline(t *testing.T) {
 	t.Parallel()
@@ -354,7 +393,7 @@ func TestMainlineRefusals(t *testing.T) {
 		t.Fatal(e)
 	}
 	first := f.decide(t, f.choice(f.user, 0))
-	f.decide(t, f.choice(f.base, 2))
+	second := f.decide(t, f.choice(f.base, 2))
 	back := f.withdrawal(first.ID, 1)
 	f.examine(t, back)
 	facts, e := f.Facts(f.base)
@@ -380,6 +419,25 @@ func TestMainlineRefusals(t *testing.T) {
 		t.Fatal(e)
 	}
 	if _, e = Examine(f.Dispatcher, f.choice(f.user, 3)); !errors.Is(e, record.ErrDamaged) {
+		t.Fatal(e)
+	}
+	must(t, os.WriteFile(name, raw, 0600))
+	_, _, e = Mainlines(f.Dispatcher, study)
+	must(t, e)
+	// A version that no decision made, and one whose decision is gone.
+	var m Mainline
+	must(t, json.Unmarshal(raw, &m))
+	m.Version = 4
+	extra := f.work + "/mainline/t01/v4.json"
+	must(t, os.WriteFile(extra, encode(m), 0600))
+	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
+		t.Fatal(e)
+	}
+	must(t, os.Remove(extra))
+	for _, lost := range []string{record.Path(second.ID), "decisions/intents/" + second.RequestID + ".json"} {
+		must(t, os.Remove(f.work+"/"+lost))
+	}
+	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
 		t.Fatal(e)
 	}
 }

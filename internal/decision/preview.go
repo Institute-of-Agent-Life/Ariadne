@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
@@ -50,10 +51,13 @@ type Versions struct {
 	Run      string       `json:"mainline_run"`
 	// Notes are the versions that the mainline has now. They and Next are only
 	// set if the decision is about the mainline.
-	Notes     map[string]int `json:"mainline_notes,omitempty"`
-	Next      *Line          `json:"next_mainline,omitempty"`
-	Previews  []record.Ref   `json:"previews"`  // of proposals, as far as they were read
-	Decisions []string       `json:"decisions"` // those in force
+	Notes map[string]int `json:"mainline_notes,omitempty"`
+	Next  *Line          `json:"next_mainline,omitempty"`
+	// Latest are the newest notes of the two branches, by branch and node. A
+	// mainline pins those of its time, and the researcher may have gone on.
+	Latest    map[string]map[string]int `json:"latest_notes,omitempty"`
+	Previews  []record.Ref              `json:"previews"`  // of proposals, as far as they were read
+	Decisions []string                  `json:"decisions"` // those in force
 }
 
 // Line is what a mainline is made of.
@@ -126,6 +130,9 @@ type Work struct {
 	// Effect is stop, block, verify or continue, and after a withdrawal also
 	// resume or ended.
 	Effect string `json:"effect"`
+	// HeldBy are the decisions already made, or still in force after a withdrawal,
+	// that hold the work.
+	HeldBy []string `json:"held_by,omitempty"`
 }
 
 // Later is a decision that still holds beside the one that is withdrawn.
@@ -149,6 +156,7 @@ func (t *draft) seal() {
 	p.Versions = Versions{Inputs: append([]record.Ref{}, x.Inputs...), Mainline: t.current.Version, Run: t.current.Run, Previews: append([]record.Ref{}, t.read...), Decisions: []string{}}
 	if n := t.next; n != nil {
 		p.Versions.Notes, p.Versions.Next = t.current.Notes, &Line{n.Branch, n.Run, n.RunSHA256, n.Notes}
+		p.Versions.Latest = t.latest
 	}
 	for _, d := range t.log.Effective() {
 		p.Versions.Decisions = append(p.Versions.Decisions, d.ID)
@@ -157,64 +165,70 @@ func (t *draft) seal() {
 	p.SHA256 = fs.Digest(p)
 }
 
-// Which preview of a proposal counts, if not a version of it.
-const latest, none = 0, -1
-
 // onRecord loads a run that an earlier decision or a proposal names. It returns
-// nothing if the run is gone from the archive.
-func (t *draft) onRecord(run string) (*branch.Facts, error) {
-	if _, e := t.Pin(record.Ref{Kind: "run", ID: run}); errors.Is(e, os.ErrNotExist) {
+// nothing if the archive does not have that very run.
+func (t *draft) onRecord(ref record.Ref) (*branch.Facts, error) {
+	if _, e := t.Pin(ref); errors.Is(e, os.ErrNotExist) || errors.Is(e, branch.ErrStale) {
 		return nil, nil
 	}
-	return t.Facts(run)
+	return t.Facts(ref.ID)
 }
 
-// computed reads a preview of a proposal and notes that the decision used it.
-func (t *draft) computed(id string, version int) (*branch.Preview, error) {
-	if version == latest {
-		versions, e := t.PreviewVersions(id)
-		if e != nil {
-			return nil, e
-		}
-		if len(versions) == 0 {
-			return nil, nil
-		}
-		version = slices.Max(versions)
-	}
-	if version == none {
+// known returns the proposal that a decision names, or nothing if this workspace
+// does not have that very one.
+func (t *draft) known(ref record.Ref) (*branch.Proposal, error) {
+	if _, e := t.Pin(ref); ref.ID == "" || errors.Is(e, os.ErrNotExist) || errors.Is(e, branch.ErrStale) {
 		return nil, nil
 	}
-	v, e := t.ReadPreview(id, version)
+	return t.Proposal(ref.ID)
+}
+
+// made groups the changes that a run was made with.
+func (t *draft) made(x *baseline.Derivation, leaves bool) error {
+	p, v, e := t.Source(x)
 	if e != nil {
-		return nil, e
+		return e
 	}
-	ref, e := t.Pin(record.Ref{Kind: "preview", ID: id, Version: version})
-	t.read = merge(t.read, ref)
-	return v, e
+	return t.causes(x.Proposal, p, v, leaves)
+}
+
+// proposed groups the changes of a proposal by its newest preview.
+func (t *draft) proposed(ref record.Ref, leaves bool) error {
+	p, e := t.known(ref)
+	if e != nil || p == nil {
+		return errors.Join(e, t.causes(ref.ID, nil, nil, leaves))
+	}
+	versions, e := t.PreviewVersions(p.ID)
+	if e != nil {
+		return e
+	}
+	var v *branch.Preview
+	if len(versions) > 0 {
+		if v, e = t.ReadPreview(p.ID, slices.Max(versions)); e != nil {
+			return e
+		}
+	}
+	return t.causes(p.ID, p, v, leaves)
 }
 
 // causes groups the computed preview of a proposal by what causes each change.
-// Without one it still tells what depends on the change.
-func (t *draft) causes(id string, version int, leaves bool) error {
-	p, e := t.Proposal(id)
-	if errors.Is(e, os.ErrNotExist) {
-		// The run came from another workspace, without its proposal.
+// Without a preview it still tells what depends on the change, and without the
+// proposal only that there was one.
+func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves bool) error {
+	if p == nil {
 		t.p.Groups = append(t.p.Groups, Group{Cause: Cause{Kind: "change", Proposal: id, Leaves: leaves}, Untraceable: true, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}})
 		return nil
-	}
-	if e != nil {
-		return e
-	}
-	v, e := t.computed(id, version)
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return e
 	}
 	detail := "未重算"
 	previewed := v != nil
 	if !previewed {
 		v, detail = &branch.Preview{}, "未计算"
+	} else if ref, e := t.Pin(record.Ref{Kind: "preview", ID: id, Version: v.Version}); e != nil {
+		return e
+	} else {
+		t.read = merge(t.read, ref) // the decision rests on it
 	}
-	f, e := t.onRecord(p.Base.Run)
+	f, e := t.onRecord(record.Ref{Kind: "run", ID: p.Base.Run, SHA256: p.Base.RunSHA256})
 	if e != nil {
 		return e
 	}
@@ -331,24 +345,30 @@ func (t *draft) wording(target notes.Key, op, before, after string) error {
 // turn compares two mainlines: the changes that only one of the runs has, the
 // notes, and the work on the new branch.
 func (t *draft) turn(next Mainline) error {
-	t.next = &next
-	come, e := t.ancestry(next.Run)
+	t.next, t.latest = &next, map[string]map[string]int{}
+	come, e := t.ancestry(next)
 	if e != nil {
 		return e
 	}
 	var leave []ancestor
 	if t.current.Run != "" {
-		if leave, e = t.ancestry(t.current.Run); e != nil {
+		if leave, e = t.ancestry(t.current); e != nil {
 			return e
 		}
+		if t.latest[t.current.Branch], e = notes.LatestLocked(t.Workspace(), t.r.Study.ID, t.current.Branch); e != nil {
+			return e
+		}
+	}
+	if t.latest[next.Branch], e = notes.LatestLocked(t.Workspace(), t.r.Study.ID, next.Branch); e != nil {
+		return e
 	}
 	for i, runs := range [][]ancestor{come, leave} {
 		other := [][]ancestor{leave, come}[i]
 		for _, a := range runs {
-			if a.proposal == "" || slices.Contains(other, a) {
+			if a.origin == nil || slices.ContainsFunc(other, func(b ancestor) bool { return a.run == b.run }) {
 				continue
 			}
-			if e = t.causes(a.proposal, a.preview, i == 1); e != nil {
+			if e = t.made(a.origin, i == 1); e != nil {
 				return e
 			}
 		}
@@ -370,26 +390,22 @@ func (t *draft) turn(next Mainline) error {
 }
 
 type ancestor struct {
-	run, proposal string
-	preview       int
+	run    string
+	origin *baseline.Derivation
 }
 
-// ancestry follows a run to the one that nobody derived, or as far as the archive
-// goes.
-func (t *draft) ancestry(run string) ([]ancestor, error) {
-	var out []ancestor
-	for {
-		f, e := t.onRecord(run)
-		if e != nil {
-			return nil, e
+// ancestry follows a mainline to the run that nobody derived, or as far as the
+// archive goes.
+func (t *draft) ancestry(m Mainline) (out []ancestor, e error) {
+	for ref := (record.Ref{Kind: "run", ID: m.Run, SHA256: m.RunSHA256}); ; {
+		f, e := t.onRecord(ref)
+		if e != nil || f == nil {
+			return out, e
 		}
-		if f == nil {
+		out = append(out, ancestor{ref.ID, f.Origin})
+		if f.Origin == nil {
 			return out, nil
 		}
-		if f.Origin == nil {
-			return append(out, ancestor{run: run}), nil
-		}
-		out = append(out, ancestor{run, f.Origin.Proposal, f.Origin.Preview.Version})
-		run = f.Origin.BaseRun
+		ref.ID, ref.SHA256 = f.Origin.BaseRun, f.Origin.BaseRunSHA256
 	}
 }
