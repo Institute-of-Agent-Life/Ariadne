@@ -946,7 +946,7 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 	v.Close()
 	x := errand{Schema: "ariadne.delegation/v1", Task: errands + agent.Letters(in.RequestID), RequestID: in.RequestID, Channel: t.ID, Provider: t.Provider,
 		Base: in.Base, BaseSHA256: base, Fields: in.Fields, SelectionSHA256: selection, Seconds: t.Seconds, Work: in.Work, Trial: in.Trial}
-	task := jobs.Task{ID: x.Task, Study: in.Study, Branch: run.Declaration.Branch.ID, Selection: in.Selection, Goal: in.Goal, Channel: t.ID, By: in.By, Request: in.RequestID}
+	task := jobs.Task{ID: x.Task, Study: in.Study, Synthetic: jobs.KindOf(run.Declaration.Synthetic), Branch: run.Declaration.Branch.ID, Selection: in.Selection, Goal: in.Goal, Channel: t.ID, By: in.By, Request: in.RequestID}
 	if w, e := c.registered(x, task); !errors.Is(e, os.ErrNotExist) {
 		return w, e
 	}
@@ -1002,7 +1002,7 @@ func (d *desk) registered(x errand, task jobs.Task) (*worker, error) {
 		return nil, e
 	}
 	x.Seconds, x.Access, x.Input = old.Seconds, old.Access, old.Input
-	if !same(x, old) || !same(task, was) {
+	if !same(x, old) || !task.Repeats(was) {
 		return nil, jobs.ErrConflict
 	}
 	return d.worker(old, was)

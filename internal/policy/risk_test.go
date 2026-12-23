@@ -63,7 +63,9 @@ func TestRiskResume(t *testing.T) {
 			must(Publish(s, p, true, 0))
 			prices := budget.Config{Prices: map[string]int64{"author/assist_code": 4, "peer/model_call": 0}}
 			must(budget.Publish(s, prices, true, 0))
-			must(s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "study", Channel: "author"}) }))
+			must(s.Locked(func() error {
+				return s.Task(jobs.Task{ID: "task", Study: "study", Synthetic: jobs.Synthetic, Channel: "author"})
+			}))
 			request := jobs.Binding{Kind: "assist", RequestID: "a", TaskID: "task", Executor: a, PolicyVersion: 1, GrantIDs: []string{"make", "resume"}, OriginStep: "step", StepKey: "step", InstructionSHA256: "checkpoint", CopySHA256: "inputs"}
 			j, e := s.Dispatch(request)
 			must(e)

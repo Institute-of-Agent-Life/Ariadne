@@ -145,7 +145,7 @@ func (l *talks) plainTask(in object) string {
 	}
 	l.ask("tasks", in, &made)
 	in["copy_sha256"] = made.Copy.SHA256
-	l.ask("tasks", in, nil)
+	l.ask("tasks", in, &made)
 	return made.Task
 }
 

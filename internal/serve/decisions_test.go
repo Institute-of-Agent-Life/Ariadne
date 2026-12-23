@@ -64,7 +64,7 @@ func mainlineOf(run string, base int) object {
 }
 
 // mainlineObject names the mainline of the synthetic study in its history.
-const mainlineObject = "mainline:t01"
+const mainlineObject = "mainline:t01@synthetic"
 const line = "mainline?study=t01&synthetic=true"
 
 // The researcher looks at a decision, confirms it, asks again after a lost answer,

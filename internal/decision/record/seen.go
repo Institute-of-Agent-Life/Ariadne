@@ -14,12 +14,15 @@ import (
 // See lists what the researcher had opened in a study, each object with its last
 // view. It reads the lines of the session log that are complete, and so needs
 // neither the lock nor the repair that the session itself does.
-func See(r *os.Root, study string) (*Seen, error) {
+func See(r *os.Root, study Study) (*Seen, error) {
 	out := &Seen{Objects: []Viewed{}}
-	if !fs.ID(study) {
+	if !fs.ID(study.ID) {
 		return nil, ErrInvalid
 	}
-	f, e := fs.File(r, "sessions/"+study+"/activity.jsonl", os.O_RDONLY)
+	if _, e := fs.Studies(r, "sessions"); e != nil {
+		return nil, e
+	}
+	f, e := fs.File(r, "sessions/"+study.Dir()+"/activity.jsonl", os.O_RDONLY)
 	if errors.Is(e, os.ErrNotExist) {
 		return out, nil
 	}
@@ -39,11 +42,12 @@ func See(r *os.Root, study string) (*Seen, error) {
 		}
 		data = rest
 		var ev struct {
-			Seq  int64
-			Type string
-			Pos  *struct{ Place Viewed }
+			Seq   int64
+			Type  string
+			Study Study
+			Pos   *struct{ Place Viewed }
 		}
-		if json.Unmarshal(line, &ev) != nil || ev.Seq != out.Events+1 {
+		if json.Unmarshal(line, &ev) != nil || ev.Seq != out.Events+1 || ev.Study != study {
 			return nil, ErrDamaged
 		}
 		out.Events = ev.Seq

@@ -474,7 +474,7 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	if spec.TaskID, e = r.name(spec, "agent-"+Letters(q.RequestID)); e != nil {
 		return none(e)
 	}
-	t := jobs.Task{ID: spec.TaskID, Study: q.Study, Branch: run.Declaration.Branch.ID, Selection: q.Selection, Goal: q.Goal, Channel: q.Settings.ID, By: q.By, ContinuesFrom: from}
+	t := jobs.Task{ID: spec.TaskID, Study: q.Study, Synthetic: jobs.KindOf(run.Declaration.Synthetic), Branch: run.Declaration.Branch.ID, Selection: q.Selection, Goal: q.Goal, Channel: q.Settings.ID, By: q.By, ContinuesFrom: from}
 	return spec, t, nil
 }
 

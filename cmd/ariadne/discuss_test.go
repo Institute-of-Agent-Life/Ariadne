@@ -13,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -35,7 +36,7 @@ type talkView struct {
 func (f *jobFixture) sends(t *testing.T) []session.Event {
 	t.Helper()
 	out := []session.Event{}
-	log, e := (&session.Store{Workspace: f.work, Study: "t01"}).Events()
+	log, e := (&session.Store{Workspace: f.work, Study: refs.Study{ID: "t01", Synthetic: true}}).Events()
 	require(t, e)
 	for _, x := range log {
 		if x.Type == "discuss_send" {

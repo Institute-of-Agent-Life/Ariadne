@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Object struct {
@@ -53,11 +54,14 @@ const (
 
 type Classes map[string]Class
 type Event struct {
-	Seq         int64      `json:"seq"`
-	At          string     `json:"at"`
-	Actor       string     `json:"actor"`
-	Type        string     `json:"type"`
-	RequestID   string     `json:"request_id"`
+	Seq       int64  `json:"seq"`
+	At        string `json:"at"`
+	Actor     string `json:"actor"`
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	// Study is written by the store. A place has only the id, which a real study
+	// and a synthetic one can share.
+	Study       refs.Study `json:"study,omitzero"`
 	Pos         *Position  `json:"pos,omitempty"`
 	Surface     string     `json:"surface,omitempty"`
 	Place       *Place     `json:"place,omitempty"`
@@ -174,10 +178,11 @@ type Write struct {
 	Event *Event `json:"event,omitempty"`
 }
 type Version struct {
-	BPID      string `json:"bp_id"`
-	RequestID string `json:"request_id"`
-	Version   int    `json:"version"`
-	SHA256    string `json:"sha256"`
+	BPID      string     `json:"bp_id"`
+	RequestID string     `json:"request_id"`
+	Study     refs.Study `json:"study"`
+	Version   int        `json:"version"`
+	SHA256    string     `json:"sha256"`
 	Breakpoint
 	EventSHA256 string `json:"event_sha256,omitempty"`
 }
@@ -192,6 +197,6 @@ type Conflict struct {
 // and completes interrupted publications before returning a snapshot.
 type Store struct {
 	Workspace string
-	Study     string
+	Study     refs.Study
 	stage     func(string)
 }

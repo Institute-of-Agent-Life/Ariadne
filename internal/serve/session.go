@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -102,11 +103,11 @@ func (d *desk) placed(s record.Study, places ...*session.Place) error {
 }
 
 func (d *desk) site(s record.Study) *session.Store {
-	return &session.Store{Workspace: d.work.Name(), Study: s.ID}
+	return &session.Store{Workspace: d.work.Name(), Study: refs.Study(s)}
 }
 
 func noteOf(s record.Study, branch, node string) notes.Key {
-	return notes.Key{Study: s.ID, Branch: branch, Node: node}
+	return notes.Key{Study: refs.Study(s), Branch: branch, Node: node}
 }
 
 type sceneView struct {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
 func pointing(id string, place object) jobs.ToolCall {
@@ -265,6 +267,78 @@ func TestTaskWithoutHints(t *testing.T) {
 		}
 		if c := l.look(task).Agent.Turns[0].Calls[0]; !hints && c.Reason != "tool" {
 			t.Fatal(string(encoded(c)))
+		}
+	}
+}
+
+// Two studies of one name each have a discussion with a hint, and neither shows in
+// the other. What an old task does not say is not guessed.
+func TestTalksOfOneName(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	run := genuine(t, l.runs)
+	id := l.pick(run, "base")
+	theirs := session.Selection{ID: id, SHA256: digest(string(contents(t, l.work+"/selections/"+id+"/selection.json")))}
+	grants := func(p *policy.Policy) {
+		p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "explore", Egress: "summary"}
+		for i, o := range []policy.Object{{BaseRunSHA256: l.sha, Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256}, {BaseRunSHA256: runDigest(t, l.runs, run), Selection: theirs.ID, SelectionSHA256: theirs.SHA256}} {
+			o.Study, o.WallSeconds = "t01", 600
+			for _, action := range []string{"model_call", "read_summary", "propose"} {
+				p.Grants = append(p.Grants, policy.Grant{ID: action + strconv.Itoa(i), Fingerprint: l.fps["talk"], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+			}
+		}
+	}
+	l.publish(grants)
+	tasks := map[string]string{}
+	for kind, in := range map[string]object{"true": l.topic("ours", "哪里要再看？"), "false": l.topic("theirs", "哪里要再看？")} {
+		if kind == "false" {
+			m := l.about("coefficient", "x")
+			m.Run, m.RunSHA256 = run, runDigest(t, l.runs, run)
+			in["selection"], in["materials"] = theirs, []agent.Material{m}
+		}
+		first := len(l.partner.sent()) + 1
+		one := int64(1)
+		l.partner.says = func(n int, _ model.Request) (model.Response, error) {
+			r := model.Response{Text: "好的。", Model: "partner", RequestID: "synthetic", Usage: &one}
+			if n == first {
+				r.ToolCalls = []jobs.ToolCall{pointing("one", coefficient)}
+			}
+			return r, nil
+		}
+		tasks[kind] = l.talk("discussions", in).Discussion.TaskID
+		l.answered(tasks[kind])
+	}
+	type seen struct {
+		Changes []happening
+		Error   string `json:"changes_error"`
+	}
+	look := func(kind string) (hints []hintView, x seen, scene sceneView) {
+		t.Helper()
+		l.ask("session/t01?synthetic="+kind, nil, &scene)
+		l.ask("changes?study=t01&after_seq=0&synthetic="+kind, nil, &x)
+		return scene.Hints, x, scene
+	}
+	for kind, task := range tasks {
+		var list struct{ Discussions []discussionLine }
+		l.ask("discussions?study=t01&synthetic="+kind, nil, &list)
+		hints, x, scene := look(kind)
+		if len(list.Discussions) != 1 || list.Discussions[0].TaskID != task || len(hints) != 1 || hints[0].Task != task || scene.HintsError != "" || x.Error != "" || len(x.Changes) == 0 || len(scene.Breakpoints) != 1 || scene.Breakpoints[0].BPID != task {
+			t.Fatal(kind, string(encoded(list)), string(encoded(scene)), string(encoded(x)))
+		}
+		for _, y := range x.Changes {
+			if y.Task != task {
+				t.Fatal(kind, string(encoded(x)))
+			}
+		}
+	}
+	file := l.work + "/tasks/" + tasks["false"] + "/task.json"
+	old := unpack[object](t, contents(t, file))
+	delete(old, "synthetic")
+	must(t, os.WriteFile(file, raw(t, old), 0600))
+	for kind, n := range map[string]int{"true": 1, "false": 0} {
+		hints, x, scene := look(kind)
+		if len(hints) != n || !strings.Contains(scene.HintsError, "没有写明") || !strings.Contains(x.Error, "没有写明") || (len(x.Changes) > 0) != (n > 0) {
+			t.Fatal(kind, string(encoded(scene)), string(encoded(x)))
 		}
 	}
 }

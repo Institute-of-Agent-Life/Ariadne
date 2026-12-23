@@ -12,11 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
 )
@@ -24,11 +26,12 @@ import (
 type object = map[string]any
 type restrictions struct {
 	long, short map[string]bool
+	phrases     map[string]bool // normalized
 	suppress    bool
 }
 
 func newRestrictions() *restrictions {
-	return &restrictions{long: map[string]bool{}, short: map[string]bool{}}
+	return &restrictions{long: map[string]bool{}, short: map[string]bool{}, phrases: map[string]bool{}}
 }
 
 func (r *restrictions) add(s string) {
@@ -42,11 +45,64 @@ func (r *restrictions) add(s string) {
 	}
 }
 
+// say restricts what a person wrote. Numbers and dates among it are values like
+// any other.
+func (r *restrictions) say(s string) {
+	r.add(s)
+	if _, e := strconv.ParseFloat(s, 64); e != nil && strings.ContainsFunc(s, unicode.IsLetter) {
+		r.phrases[normalize(s)] = true
+	}
+}
+
+// fold maps the wide form of a character and its capital to the common one.
+func fold(c rune) rune {
+	if c >= 0xff01 && c <= 0xff5e {
+		c -= 0xfee0
+	}
+	return unicode.ToLower(c)
+}
+
+func normalize(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsSpace(c) || unicode.IsPunct(c) || unicode.Is(unicode.Cf, c) {
+			return -1
+		}
+		return fold(c)
+	}, s)
+}
+
+// said finds a phrase of two or more characters anywhere in a text. One of a
+// single character has to be the whole text, or else a "是" among the reasons
+// would stop every release. A Latin one of up to three letters has to be a word,
+// so that "ok" is not found in "token".
+func (r *restrictions) said(v string) bool {
+	text := normalize(v)
+	words := strings.FieldsFunc(strings.Map(fold, v), func(c rune) bool { return c > unicode.MaxASCII || !unicode.IsLetter(c) && !unicode.IsDigit(c) })
+	for p := range r.phrases {
+		switch n := utf8.RuneCountInString(p); {
+		case n == 1:
+			if text == p {
+				return true
+			}
+		case n == len(p) && n <= 3:
+			if slices.Contains(words, p) {
+				return true
+			}
+		case strings.Contains(text, p):
+			return true
+		}
+	}
+	return false
+}
+
 func (r *restrictions) leak(field, v string) bool {
 	for token := range r.long {
 		if strings.Contains(v, token) {
 			return true
 		}
+	}
+	if field != "" && r.said(v) {
+		return true
 	}
 	switch field {
 	case "script":
@@ -369,9 +425,12 @@ func (r *restrictions) messages(data []byte) {
 		case object:
 			for field, item := range x {
 				switch field {
-				case "reason", "error", "message":
-					if text, ok := item.(string); ok {
-						r.add(text)
+				case "reason", "error", "message", "reopen_condition":
+					r.say(text(item))
+				case "edit": // the passages of a note in a withdrawal
+					if x, ok := item.(object); ok {
+						r.say(text(x["removed"]))
+						r.say(text(x["added"]))
 					}
 				}
 				visit(item)
@@ -392,6 +451,34 @@ func (r *restrictions) messages(data []byte) {
 	}
 }
 
+// passages restricts what a decision took over from a note and what it replaced.
+// Both are only in the notes until somebody withdraws the decision.
+func (r *restrictions) passages(c *catalog, data []byte) error {
+	var x decisions.Decision
+	if json.Unmarshal(data, &x) != nil || x.Text == nil {
+		return nil
+	}
+	cut := func(k decisions.NoteKey, version, start, end int) error {
+		if start == end {
+			return nil
+		}
+		p := "workspace/" + decisions.NoteFile(x.Study, k.Branch, k.Node, version)
+		var note struct{ Text string }
+		json.Unmarshal(c.files[p].data, &note)
+		text := []rune(note.Text)
+		if start < 0 || end < start || end > len(text) {
+			return fail(Unclassified, p)
+		}
+		r.say(string(text[start:end]))
+		return nil
+	}
+	t := x.Text
+	if e := cut(t.SourceNote, t.SourceVersion, t.SourceStart, t.SourceEnd); e != nil {
+		return e
+	}
+	return cut(t.TargetNote, t.TargetBaseVersion, t.TargetStart, t.TargetEnd)
+}
+
 // The verified models and comparison bytes are immutable. Computing
 // disclosure policy below requires no file access or execution.
 func (s *snapshot) share(c *catalog, models []checked, q Request) error {
@@ -400,7 +487,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 	settings := q.Settings
 	var tables [][]byte
 	pending := map[string]int{}
-	var decisions []object
+	var made []object
 	for _, p := range slices.Sorted(maps.Keys(c.files)) {
 		f := c.files[p]
 		if !settings.FileNames && f.via != "generated" {
@@ -415,6 +502,11 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			}
 		case Note, Refusal, Job, Unknown, DecisionFile, Session, Discussion, Adoption, Judgment, Event:
 			r.messages(f.data)
+		}
+		if f.via == "decision" {
+			if e := r.passages(c, f.data); e != nil {
+				return e
+			}
 		}
 		switch f.class {
 		case Comparison:
@@ -434,15 +526,14 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			if f.schema == "" {
 				continue
 			}
-			var v struct{ Kind, At, Reason string }
+			var v struct{ Kind, At string }
 			if json.Unmarshal(f.data, &v) != nil || !slices.Contains([]string{"adopt_exception", "adopt_text", "mainline", "defer", "reject", "withdraw"}, v.Kind) {
 				return fail(Invalid, "decision")
 			}
 			if _, e := time.Parse(time.RFC3339Nano, v.At); e != nil {
 				return fail(Invalid, "decision.at")
 			}
-			r.add(v.Reason)
-			decisions = append(decisions, object{"kind": v.Kind, "at": v.At})
+			made = append(made, object{"kind": v.Kind, "at": v.At})
 		case Pending:
 			pending["authorization"]++
 		}
@@ -565,7 +656,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 	if settings.Scripts {
 		released = append(released, Script)
 	}
-	doc := object{"question": q.Question, "decisions": decisions}
+	doc := object{"question": q.Question, "decisions": made}
 	if !r.suppress {
 		doc["pending"] = pending
 	}

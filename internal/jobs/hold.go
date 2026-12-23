@@ -88,15 +88,13 @@ func (s *Store) holds() (record.Log, error) {
 // continues it.
 func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 	at := d.Hold.Impact
-	started := false // the proposal of this job starts from the branch
+	started := false // the proposal of this job is the branch or starts from it
 	switch at.Scope {
 	case "proposal":
 		return j.Proposal == at.ID, nil
 	case "branch":
-		if j.Proposal == at.ID {
-			return true, nil // a result of the proposal is its branch
-		}
-		if j.Proposal != "" {
+		started = j.Proposal == at.ID // a result of the proposal is its branch
+		if j.Proposal != "" && !started {
 			var p struct{ Base struct{ Branch string } }
 			if e := s.load("proposals/"+j.Proposal+"/proposal.json", &p); e != nil {
 				return false, ErrUnverified
@@ -120,8 +118,10 @@ func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 		if e != nil || of.ID != id {
 			return false, ErrUnverified
 		}
-		if at.Scope == "branch" && of.Study == d.Study.ID && (of.Branch == at.ID || started) {
-			return true, nil
+		if at.Scope == "branch" && (of.Branch == at.ID || started) {
+			if same, e := of.SameStudy(Task{Study: d.Study.ID, Synthetic: KindOf(d.Study.Synthetic)}); same || e != nil {
+				return same, e
+			}
 		}
 		seen[id], started = true, false
 		id = of.ContinuesFrom

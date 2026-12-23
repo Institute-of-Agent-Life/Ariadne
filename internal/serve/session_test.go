@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -238,6 +239,23 @@ func TestStudiesOfOneName(t *testing.T) {
 	if after := snapshot(t, l.work+"/sessions"); !reflect.DeepEqual(before, after) {
 		t.Fatal("something was written")
 	}
+	// The same ids in the real one are other drafts and other notes.
+	theirs = draft("w1", "bp", 0, theirs.Place, "乙", 1)
+	l.ask(drafts+"false", theirs, nil)
+	note := func(synthetic bool, text string) object {
+		return object{"request_id": "n1", "study": object{"id": "t01", "synthetic": synthetic}, "branch": "base", "node": "n1", "base_version": 0, "text": text}
+	}
+	l.ask("notes", note(true, "甲"), nil)
+	l.ask("notes", note(false, "乙"), nil)
+	for kind, text := range map[string]string{"true": "甲", "false": "乙"} {
+		var at struct{ Breakpoints []session.Version }
+		var kept struct{ Note *notes.Version }
+		l.ask("session/t01?synthetic="+kind, nil, &at)
+		l.ask("notes?study=t01&branch=base&node=n1&synthetic="+kind, nil, &kept)
+		if len(at.Breakpoints) != 1 || string(at.Breakpoints[0].Editor.Fields["text"]) != `"`+text+`"` || kept.Note.Text != text {
+			t.Fatalf("%s: %+v %+v", kind, at, kept.Note)
+		}
+	}
 	for _, x := range []object{{"id": "t01"}, {"id": "", "synthetic": true}, {"id": "../t01", "synthetic": true}} {
 		l.refused(400, "bad_request", "notes", object{"request_id": "n1", "study": x, "branch": "base", "node": "n1", "base_version": 0, "text": "定义"})
 	}
@@ -356,7 +374,7 @@ func TestAnchorRoutes(t *testing.T) {
 	anonymous := ask("r5", 2, anchor(2))
 	anonymous["by"] = " "
 	l.refused(400, "bad_request", link, anonymous)
-	old, e := (&session.Store{Workspace: l.work, Study: "t01"}).ReadBreakpoint("bp", 1)
+	old, e := (&session.Store{Workspace: l.work, Study: refs.Study{ID: "t01", Synthetic: true}}).ReadBreakpoint("bp", 1)
 	if must(t, e); old.Anchors[0] != anchor(2) || old.Relinks != nil {
 		t.Fatalf("%+v", old)
 	}

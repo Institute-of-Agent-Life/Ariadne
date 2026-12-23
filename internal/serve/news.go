@@ -24,8 +24,6 @@ type entry struct {
 	Waiting  jobs.Wait `json:"waiting"` // what it waits for
 	Required []string  `json:"required,omitempty"`
 	Run      string    `json:"run,omitempty"`
-
-	proposal string
 }
 
 // news keeps what was read of the journal, so that a request reads only the rest.
@@ -62,7 +60,7 @@ func (n *news) take(ev jobs.Event) {
 	}
 	was := n.was[j.ID]
 	n.was[j.ID] = jobs.Job{Exec: j.Exec, Waiting: j.Waiting}
-	x := entry{Seq: ev.Seq, At: ev.At, Task: j.TaskID, Job: j.ID, Work: j.Kind, Outcome: j.Outcome, Waiting: j.Waiting, Required: j.Required, proposal: j.Proposal}
+	x := entry{Seq: ev.Seq, At: ev.At, Task: j.TaskID, Job: j.ID, Work: j.Kind, Outcome: j.Outcome, Waiting: j.Waiting, Required: j.Required}
 	if j.Receipt != nil {
 		x.Run = j.Receipt.Run
 	}
@@ -94,33 +92,22 @@ func (n *news) take(ev jobs.Event) {
 	n.list = append(n.list, x)
 }
 
-// about reports whether a task works in a study. The run that it started from says
-// whether that is the synthetic one. If the run is gone only the name is known, and
-// the task shows in both rather than in neither.
-func (d *desk) about(s record.Study, x entry) (bool, error) {
+// about reports whether a task works in a study. For an old task that does not say
+// whether that is the synthetic one, nobody can tell.
+func (d *desk) about(s record.Study, task string) (bool, error) {
 	var t jobs.Task
-	if e := d.stored("tasks/"+x.Task+"/task.json", &t); errors.Is(e, os.ErrNotExist) {
+	e := d.stored("tasks/"+task+"/task.json", &t)
+	if errors.Is(e, os.ErrNotExist) {
 		return false, nil
-	} else if e != nil || t.Study != s.ID {
+	}
+	if e != nil {
 		return false, e
 	}
-	var from struct {
-		Base string `json:"base_run"`
+	mine, e := t.SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)})
+	if e != nil {
+		return false, &told{e, 409, "unverified", "有旧任务没有写明属于真实研究还是合成研究，无法核实，所以它的提醒和变化没有列出。请到“工作”里逐项查看", nil}
 	}
-	for _, name := range []string{"agent", "delegation"} {
-		if e := d.stored("tasks/"+x.Task+"/"+name+".json", &from); e != nil && !errors.Is(e, os.ErrNotExist) {
-			return false, e
-		}
-	}
-	if from.Base == "" && x.proposal != "" {
-		p, e := d.branches.Proposal(x.proposal)
-		if e != nil {
-			return false, e
-		}
-		from.Base = p.Base.Run
-	}
-	of := d.owner(from.Base)
-	return of == nil || *of == s, nil
+	return mine, nil
 }
 
 func (d *desk) stored(name string, x any) error {
@@ -131,15 +118,17 @@ func (d *desk) stored(name string, x any) error {
 	return e
 }
 
-// of keeps the news of one study.
+// of keeps the news of one study. What an error is about is left out, and the rest
+// still counts.
 func (d *desk) of(s record.Study, list []entry) ([]entry, error) {
+	var bad error
 	out, known := []entry{}, map[string]bool{}
 	for _, x := range list {
 		mine, seen := known[x.Task]
 		if !seen {
 			var e error
-			if mine, e = d.about(s, x); e != nil {
-				return nil, e
+			if mine, e = d.about(s, x.Task); bad == nil {
+				bad = e
 			}
 			known[x.Task] = mine
 		}
@@ -147,7 +136,7 @@ func (d *desk) of(s record.Study, list []entry) ([]entry, error) {
 			out = append(out, x)
 		}
 	}
-	return out, nil
+	return out, bad
 }
 
 // hintView is a hint of a model. Damaged says that its content cannot be proven

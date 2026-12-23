@@ -34,9 +34,7 @@ func (c *visit) changes() (any, error) {
 	for len(list) > 0 && list[0].Seq <= after {
 		list = list[1:]
 	}
-	if list, e = c.of(s, list); e != nil {
-		return nil, e
-	}
+	list, bad := c.of(s, list)
 	out := []happening{}
 	for _, x := range list {
 		v := happening{hintView: hintView{entry: x}}
@@ -51,7 +49,11 @@ func (c *visit) changes() (any, error) {
 		}
 		out = append(out, v)
 	}
-	return map[string]any{"study": s, "after_seq": after, "last_seq": last, "changes": out}, nil
+	all := map[string]any{"study": s, "after_seq": after, "last_seq": last, "changes": out}
+	if bad != nil {
+		all["changes_error"] = describe(bad) // the list may lack some
+	}
+	return all, nil
 }
 
 func (d *desk) stillOpen(x entry) (bool, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -324,7 +325,7 @@ func near(f *branch.Facts, scope string, c Cause, key string) bool {
 func (t *draft) wording(target notes.Key, op, before, after string) error {
 	g := Group{Cause: Cause{Kind: "text", Key: target.Node, Old: before, New: after, Leaves: op == "withdraw"}, Previewed: true, Required: []Affected{}, Candidates: []Affected{},
 		Computed: []Affected{{"note", target.Branch + "/" + target.Node, op}}}
-	branches, e := fs.Names(t.Workspace(), "notes/"+target.Study)
+	branches, e := fs.Names(t.Workspace(), "notes/"+target.Study.Dir())
 	if e != nil {
 		return e
 	}
@@ -358,11 +359,11 @@ func (t *draft) turn(next Mainline) error {
 		if leave, e = t.ancestry(t.current); e != nil {
 			return e
 		}
-		if t.latest[t.current.Branch], e = notes.LatestLocked(t.Workspace(), t.r.Study.ID, t.current.Branch); e != nil {
+		if t.latest[t.current.Branch], e = notes.LatestLocked(t.Workspace(), refs.Study(t.r.Study), t.current.Branch); e != nil {
 			return e
 		}
 	}
-	if t.latest[next.Branch], e = notes.LatestLocked(t.Workspace(), t.r.Study.ID, next.Branch); e != nil {
+	if t.latest[next.Branch], e = notes.LatestLocked(t.Workspace(), refs.Study(t.r.Study), next.Branch); e != nil {
 		return e
 	}
 	for i, runs := range [][]ancestor{come, leave} {
