@@ -535,7 +535,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 		return ErrConflict
 	}
 	if u.Result != nil {
-		if *u.Result != *v {
+		if !u.Result.same(*v) {
 			return ErrConflict
 		}
 		return nil

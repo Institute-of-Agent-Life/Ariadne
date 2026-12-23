@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
 import type { ProposalState, Summary } from '../branch'
+import { Raw, short, traced, word, Word } from './words'
 
 interface Request {
   base: string; against: string[]; ref: string; focus: string; trace: string; sweep: string; grid: string[]
@@ -29,16 +30,15 @@ const list = (keys: string[] | null) => keys?.join('、') || '无'
 function Comparison({ row: r, reference, select }: { row: Row; reference: string; select: () => void }) {
   return <article data-testid={'contrast-row-' + r.run}>
     <h3>{r.branch_label} · {r.term}</h3>
-    <small>{r.run} · {r.run_sha256}</small>
-    <p>{Object.entries(r.levers ?? {}).map(([k,v]) => k + ' [' + v.join('、') + ']').join(' · ')}</p>
+    <p>{Object.entries(r.levers ?? {}).map(([k,v]) => word(k) + ' ' + (v.join('、') || '无')).join(' · ')}</p>
     <button data-testid={'contrast-ref-' + r.run} aria-pressed={reference === r.run}
       disabled={reference === r.run || r.estimate === null} onClick={select}>
       {reference === r.run ? '当前差值基准' : '设为差值基准'}</button>
     <p>N {r.n ?? '—'} · 参与计数 {r.participants ?? '—'}</p>
     {r.focus && <p>焦点单位 {r.focus.numerator}/{r.focus.denominator} · {r.focus.value == null ? '不可计算' : r.focus.value + '%'}</p>}
-    <p>估计 {r.estimate ?? '—'} · 标准误 {r.se ?? '—'}</p>
+    <p className="value-line">估计 <b>{r.estimate ?? '—'}</b> · 标准误 {r.se ?? '—'}</p>
     <p>95% 区间 {r.interval ? '[' + r.interval.low + ', ' + r.interval.high + ']' : '—'}</p>
-    <p>差值 {r.delta ?? '—'} {r.direction} · {list(r.status)}</p>
+    <p>差值 {r.delta ?? '—'} {word(r.direction)} · {list(r.status.map(word))}</p>
     {r.gap && <p>退出码 {r.exit_code} · {r.gap}</p>}
     {!!r.reasons?.length && <p className="warning">{list(r.reasons)}</p>}
     {r.attribution && <p>{r.attribution}</p>}
@@ -51,14 +51,15 @@ function Comparison({ row: r, reference, select }: { row: Row; reference: string
     </details>
     <details><summary>差异、输入与命令</summary>
       {(Object.keys(categories) as (keyof typeof categories)[]).map(k =>
-        <p key={k}>{categories[k]} · {list(r.differences[k])}</p>)}
+        <p key={k}>{categories[k]} · {list(r.differences[k]?.map(line => line.split(', ').map(word).join('、')))}</p>)}
       <p>{r.model} · 估计（15 位有效数字）{r.estimate_15 || '—'}</p>
       {Object.entries(r.inputs ?? {}).map(([file, digest]) => <p key={file}>{file} · {digest}</p>)}
       {r.commands?.map((cmd,i) => <p key={i}>{JSON.stringify(cmd)}</p>)}
     </details>
     {!!r.trace?.length && <details open><summary>逐节点追踪</summary>
-      {r.trace.map(t => <p key={t.node}>{t.node} · {t.status} · {t.before} → {t.after}</p>)}
+      {r.trace.map(t => <p key={t.node}>{word(t.node)} · {word(t.status)} · {traced(t.node, t.before)} → {traced(t.node, t.after)}</p>)}
     </details>}
+    <Raw lines={[r.run + ' · ' + r.run_sha256, r.status.join('、'), ...r.trace?.map(t => t.node + ' · ' + t.status + ' · ' + t.before + ' → ' + t.after) ?? []]} />
   </article>
 }
 
@@ -94,12 +95,12 @@ export function ContrastPanel({ base, states, summary }: { base: string; states:
     return <label key={run.id} className="run-choice">
       <input type="checkbox" data-testid={'against-' + run.id} checked={against.includes(run.id)}
         onChange={e => setAgainst(e.target.checked ? [...against, run.id] : against.filter(id => id !== run.id))} />
-      {run.label} · {run.id}
+      <span title={run.id}>{run.label} · 运行 {short(run.id)}</span>
     </label>
   }
   return <fieldset disabled={busy}>
     <h2>运行对照</h2>
-    <small>共同祖先 · {base}</small>
+    <small title={base}>共同祖先 · 运行 {short(base)}</small>
     <div onChange={() => { setTable(undefined); setVerification(undefined); setError('') }}>
       {runs.filter(r => !r.generated).map(option)}
       {runs.some(r => r.generated) && <details><summary>扫描各支</summary>{runs.filter(r => r.generated).map(option)}</details>}
@@ -108,7 +109,7 @@ export function ContrastPanel({ base, states, summary }: { base: string; states:
       <label>追踪记录<input data-testid="contrast-trace" value={trace} onChange={e => setTrace(e.target.value)} /></label>
       <label>固定扫描（扫描 ID:摘要版本）<input data-testid="contrast-sweep" value={sweep}
         onChange={e => setSweep(e.target.value)} /></label>
-      {pin && <button onClick={() => { setSweep(pin); setTable(undefined) }}>使用摘要 {pin}</button>}
+      {pin && <button title={pin} onClick={() => { setSweep(pin); setTable(undefined) }}>使用摘要 v{summary.version}</button>}
       <label>四格（依次填写 a、b、ab 的运行 ID，用逗号分隔）
         <input data-testid="contrast-grid" value={grid} onChange={e => setGrid(e.target.value)} />
       </label>
@@ -117,10 +118,10 @@ export function ContrastPanel({ base, states, summary }: { base: string; states:
       onClick={() => calculate({ base, against, ref: base, focus, trace, sweep, grid: ids(grid) })}>生成对照表</button>
     {busy && <p role="status">正在核对运行…</p>}
     {error && <p role="alert" className="warning">{error}</p>}
-    {table && <div data-testid="contrast-table">
+    {table && <div className="compare" data-testid="contrast-table">
       <p>{table.notice}</p>
-      <p>差值为各行减去 {table.request.ref}</p>
-      {table.sweep && <p>扫描 {table.sweep.id} v{table.sweep.version} · {table.sweep.status} · 完成 {table.sweep.completed}
+      <p title={table.request.ref}>差值为各行减去 {table.rows.find(r => r.run === table.request.ref)?.branch_label}</p>
+      {table.sweep && <p title={table.sweep.id}>逐组恢复扫描 v{table.sweep.version} · <Word of={table.sweep.status} /> · 完成 {table.sweep.completed}
         {' '}· 变号 {table.sweep.reversed} {table.sweep.issues?.join('、')}</p>}
       {table.grid && <article data-testid="contrast-grid-result">
         <h3>四格 · 交互偏离 {table.grid.interaction ?? '—'} {table.grid.reason}</h3>

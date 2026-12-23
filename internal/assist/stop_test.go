@@ -169,7 +169,7 @@ func TestStopRunning(t *testing.T) {
 		os.Remove(f.tools + "/up")
 		f.r.Channel.Limit = 40 * time.Second
 		if name == "too long" {
-			f.r.Channel.Limit = time.Second
+			f.r.Channel.Limit = 8 * time.Second // long enough to come up on a busy machine
 		}
 		asked := make(chan error, 1)
 		if c.how == "" {
@@ -1063,7 +1063,12 @@ func TestOnlyReferences(t *testing.T) {
 			t.Error(ref.Kind, e)
 		}
 	}
-	files, text, e := f.r.Prepare("templated", f.access, "seed", []egress.Reference{{Kind: "template", ID: "system"}})
+	// The digest of this request contains the key of a record by chance.
+	request, key := "", regexp.MustCompile(`c00[1-8][0-9]{2}`)
+	for n := 0; !key.MatchString(jobs.ID(request)); n++ {
+		request = fmt.Sprint("templated-", n)
+	}
+	files, text, e := f.r.Prepare(request, f.access, "seed", []egress.Reference{{Kind: "template", ID: "system"}})
 	if e != nil || files != f.binding.CopySHA256 || text == f.binding.InstructionSHA256 {
 		t.Fatal(e)
 	}

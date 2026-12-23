@@ -118,26 +118,38 @@ func Dir(r *os.Root, create bool, parts ...string) (string, error) {
 	return dir, nil
 }
 func regular(i os.FileInfo) bool { return i.Mode().IsRegular() && i.Sys().(*syscall.Stat_t).Nlink == 1 }
+
+// replaced says that a file has no name any more, because a writer put another in
+// its place since it was looked up.
+func replaced(i os.FileInfo) bool { return i.Sys().(*syscall.Stat_t).Nlink == 0 }
+
+// File opens a regular file with one name. Whoever does not hold the lock of its
+// writer gets the old file or the new one.
 func File(r *os.Root, p string, flags int) (*os.File, error) {
 	if e := exact(r, path.Dir(p), path.Base(p)); e != nil {
 		return nil, e
 	}
 	if i, e := r.Lstat(p); e == nil {
-		if !regular(i) {
+		if !regular(i) && !replaced(i) {
 			return nil, Damaged
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
-	flags |= syscall.O_NOFOLLOW | syscall.O_NONBLOCK
-	f, e := r.OpenFile(p, flags, 0600)
-	if errors.Is(e, os.ErrNotExist) && flags&os.O_CREATE != 0 {
-		f, e = r.OpenFile(p, flags&^os.O_CREATE, 0600)
+	open := flags | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	f, e := r.OpenFile(p, open, 0600)
+	if errors.Is(e, os.ErrNotExist) && open&os.O_CREATE != 0 {
+		f, e = r.OpenFile(p, open&^os.O_CREATE, 0600)
 	}
 	if e != nil {
 		return nil, e
 	}
-	if i, err := f.Stat(); err != nil || !regular(i) {
+	i, e := f.Stat()
+	if e == nil && replaced(i) {
+		f.Close()
+		return File(r, p, flags)
+	}
+	if e != nil || !regular(i) {
 		f.Close()
 		return nil, Damaged
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/assist"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -255,7 +256,8 @@ func (f *errandFixture) reaches(t *testing.T, task, state string) (v errandTask)
 	return v
 }
 
-func (f *errandFixture) passed(t *testing.T, id string) bool {
+// shown is what the window sees without asking the channel anything.
+func (f *errandFixture) shown(t *testing.T, id string) agent.Access {
 	t.Helper()
 	var v struct {
 		Channels []struct {
@@ -266,11 +268,14 @@ func (f *errandFixture) passed(t *testing.T, id string) bool {
 	f.api.ask(t, 200, "channels", nil, &v)
 	for _, c := range v.Channels {
 		if c.ID == id && c.Access != nil {
-			return c.Access.SamplePassed.Passed
+			return *c.Access
 		}
 	}
 	t.Fatal(string(encodeTest(v)))
-	return false
+	return agent.Access{}
+}
+func (f *errandFixture) passed(t *testing.T, id string) bool {
+	return f.shown(t, id).SamplePassed.Passed
 }
 
 // An assistant works only on content that was shown and confirmed. A channel
@@ -278,6 +283,17 @@ func (f *errandFixture) passed(t *testing.T, id string) bool {
 func TestErrandAssistant(t *testing.T) {
 	t.Parallel()
 	f := errandSetup(t)
+	// The permission came after the last probe, and it can go again.
+	for _, id := range []string{"helper", "yuki"} {
+		if a := f.shown(t, id); !a.Authorized.Passed {
+			t.Fatal(string(encodeTest(a)))
+		}
+	}
+	f.publish(t, func(now *policy.Policy) { now.Grants = nil })
+	if a := f.shown(t, "helper"); a.Authorized.Passed || !a.Authenticated.Passed {
+		t.Fatal(string(encodeTest(a)))
+	}
+	f.publish(t, func(*policy.Policy) {})
 	if a := f.probe(t, "helper", "after"); !a.Authorized.Passed {
 		t.Fatal(string(encodeTest(a)))
 	}
@@ -345,7 +361,32 @@ func TestErrandAssistant(t *testing.T) {
 	if len(v.Jobs) != 1 || v.Work.Result == nil || v.Work.Result.CodeChange == "" || f.launches() != 3 || !f.passed(t, "helper") {
 		t.Fatal(f.launches(), string(encodeTest(v)))
 	}
-	f.api.ask(t, 200, "code-changes/"+v.Work.Result.CodeChange, nil, nil)
+	// The delivered scripts run here only as a proposal, and only once the
+	// policy names exactly this change.
+	var change struct{ SHA256 string }
+	f.api.ask(t, 200, "code-changes/"+v.Work.Result.CodeChange, nil, &change)
+	var p branch.Proposal
+	f.api.ask(t, 200, "proposals", obj{"request_id": "changed", "base": obj{"run": f.base}, "scope": "code", "changes": []any{}, "label": "l", "purpose": "p", "reason": "r", "created_by": "tester",
+		"code": obj{"id": v.Work.Result.CodeChange, "sha256": change.SHA256, "impact": obj{"scope": "batch", "keys": []string{}}}}, &p)
+	var need struct {
+		Executor string `json:"executor_fingerprint"`
+		Object   policy.Object
+	}
+	f.api.ask(t, 200, "code-grants/"+p.ID, nil, &need)
+	if need.Executor != policy.Local() || need.Object.ChangeSHA256 == "" {
+		t.Fatal(need)
+	}
+	if code, e := f.api.call("proposals/"+p.ID+"/previews", obj{"request_id": "early-preview"}, nil); e != nil || code != 403 {
+		t.Fatal(code, e)
+	}
+	f.publish(t, func(now *policy.Policy) {
+		now.Grants = append(now.Grants, policy.Grant{ID: "changed", Fingerprint: need.Executor, Action: "preview", Object: need.Object, ExpiresAt: time.Now().Add(time.Hour)})
+	})
+	var seen branch.Preview
+	f.api.ask(t, 200, "proposals/"+p.ID+"/previews", obj{"request_id": "preview"}, &seen)
+	if seen.Status != "succeeded" || !seen.InScope {
+		t.Fatal(seen.Status, seen.Error)
+	}
 
 	f.api.ask(t, 200, "delegations", formal, &first)
 	f.reaches(t, first.Task, "completed")

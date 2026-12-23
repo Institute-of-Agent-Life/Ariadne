@@ -17,16 +17,25 @@ import (
 
 func regular(i os.FileInfo) bool { return i.Mode().IsRegular() && i.Sys().(*syscall.Stat_t).Nlink == 1 }
 
+// read gives the whole content of a file. One without any name was replaced after
+// it was opened, by a writer that holds another lock, and is opened again.
 func read(r *os.Root, name string) ([]byte, error) {
-	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
+	for {
+		f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return nil, err
+		}
+		i, err := f.Stat()
+		if err == nil && i.Sys().(*syscall.Stat_t).Nlink == 0 {
+			f.Close()
+			continue
+		}
+		defer f.Close()
+		if err != nil || !regular(i) {
+			return nil, ErrDamaged
+		}
+		return io.ReadAll(f)
 	}
-	defer f.Close()
-	if i, err := f.Stat(); err != nil || !regular(i) {
-		return nil, ErrDamaged
-	}
-	return io.ReadAll(f)
 }
 
 // list names the entries of a folder. A missing folder is empty.

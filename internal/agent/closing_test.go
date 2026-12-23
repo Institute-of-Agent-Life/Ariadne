@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -414,6 +415,24 @@ func TestInputKeptOut(t *testing.T) {
 			if got := f.everywhere(secret); len(got) != 0 {
 				t.Error(name, got)
 			}
+		}
+	}
+}
+
+// The name of a task is made of its request, and one in 256 ends in "sk". Such a
+// task starts like any other, also with a goal that has words like this in it.
+func TestNameLikeAKey(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	q := f.request("", "")
+	q.Goal += " (risk-averse users)"
+	f.permit("summary", actions, q.Settings)
+	f.trust(q.Settings)
+	for _, n := range []int{0, 58, 248} {
+		q.RequestID = fmt.Sprintf("%032x", n)
+		id := f.start(q)
+		if strings.HasSuffix(id, "sk") != (n != 0) {
+			t.Fatal("this request makes another name now", id)
 		}
 	}
 }

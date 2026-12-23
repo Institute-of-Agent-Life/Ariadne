@@ -116,7 +116,7 @@ async function scan(d: Study, group:string) {
   expect(dirs(uses).sort()).toEqual(s.expected.map(k => k+'.json').sort())
   await summary.locator('summary').first().click()
   await d.shot('12-complete',summary.locator('h3'))
-  await d.page.getByRole('button',{name:'使用摘要 '+s.id+':1'}).click()
+  await d.page.getByRole('button',{name:'使用摘要 v1'}).click()
   return s.id
 }
 
@@ -132,8 +132,8 @@ test('T01 步骤 2–4：本组与全局、拦截、48 支扫描及列表失败�
   const unit = d.id('preview-units').locator('div')
   await expect(unit).toHaveCount(1)
   await expect(unit).toContainText(focus)
-  await expect(unit.locator('p').first()).toContainText('denominator 12')
-  await expect(unit.locator('p').last()).toContainText('denominator 28')
+  await expect(unit.locator('p').first()).toContainText('分母 12')
+  await expect(unit.locator('p').last()).toContainText('分母 28')
   await expect(d.id('preview-downstream')).toContainText('f-est · 未重算')
   await d.shot('03-entered',d.id('preview-records'))
   await d.shot('04-denominator',d.id('preview-units'))
@@ -149,7 +149,7 @@ test('T01 步骤 2–4：本组与全局、拦截、48 支扫描及列表失败�
   const sweep = await scan(d,group)
   await d.contrast([localRun,globalRun])
   await checkThree(d,localRun,globalRun)
-  await expect(d.id('contrast-table')).toContainText('扫描 '+sweep+' v1 · complete · 完成 48 · 变号 0')
+  await expect(d.id('contrast-table').getByTitle(sweep)).toContainText('逐组恢复扫描 v1 · 完整 · 完成 48 · 变号 0')
   await expect(d.row(globalRun)).toContainText('單組恢復 48 支中變號 0 支')
   await d.shot('13-version',d.id('contrast-verify'))
   await d.shot('14-attribution',d.row(globalRun).getByText("單組恢復 48 支中變號 0 支",{exact:true}))
@@ -181,7 +181,7 @@ async function additions(row:Locator) {
 test('R10.03 与 V170：四个范围、增量、逐节点追踪与单条采纳', async ({study:d}) => {
   await d.select(d.ids.base)
   const record = await d.propose('record','恢复单条',['c00650'])
-  await expect(d.id('preview-records').locator('summary')).toHaveText(['c00650 · entered'])
+  await expect(d.id('preview-records').locator('summary')).toHaveText(['c00650 · 进入'])
   const group = await d.propose('group','恢复本组',[focus])
   const same = await d.propose('class','恢复同类',months)
   await expect(d.id('preview-units').locator('b')).toHaveText(months)
@@ -200,10 +200,10 @@ test('R10.03 与 V170：四个范围、增量、逐节点追踪与单条采纳',
   await expect(d.row(product)).toContainText('估计 -0.211353936377')
   const trace = d.row(single).locator('details[open] p')
   await expect(trace).toHaveText([
-    'label · same_value · determined true → determined true',
-    'membership · changed · false duplicate_text 0 → true exception_restore 1',
-    'unit · changed · 1/12 → 2/13','sample · same_value · true → true',
-    /^coefficient · changed · -0.345329896000 → -?\d+\.\d{12}$/
+    '标签 · 没有变化 · 已定，计入分子 → 已定，计入分子',
+    '清洗成员 · 有变化 · 排除（同文只计首条），权重 0 → 保留（例外恢复），权重 1',
+    '单位 · 有变化 · 1/12 → 2/13','入样 · 没有变化 · 入样 → 入样',
+    /^系数 · 有变化 · -0.345329896000 → -?\d+\.\d{12}$/
   ])
   await d.shot('02-trace',trace.first())
   const first = (await d.row(single).innerText()).match(/估计 (-?\d+\.\d+)/)![1]
@@ -238,7 +238,7 @@ test('R10.03 与 V170：四个范围、增量、逐节点追踪与单条采纳',
 test('V170：交互项只恢复 c00650，沿 x:nc 回查产品月与评论', async ({study:d}) => {
   await d.select(d.ids.interaction)
   const id = await d.propose('record','交互项单条',['c00650'])
-  await expect(d.id('preview-records').locator('summary')).toHaveText(['c00650 · entered'])
+  await expect(d.id('preview-records').locator('summary')).toHaveText(['c00650 · 进入'])
   await expect(d.id('preview-downstream')).toContainText('x:nc · 未重算')
   await d.authorize([id])
   const run = await d.run(id)
