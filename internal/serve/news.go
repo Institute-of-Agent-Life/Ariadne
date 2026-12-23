@@ -43,6 +43,11 @@ func (d *desk) entries() ([]entry, int64, error) {
 	for _, ev := range log {
 		n.take(ev)
 	}
+	if e == nil {
+		// The journal tells of a change before the job says it. Who writes both holds
+		// the lock, so after it the job is as new as the list.
+		e = d.s.Locked(func() error { return nil })
+	}
 	return n.list[:len(n.list):len(n.list)], n.at.Seq, e
 }
 

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,9 +147,32 @@ func TestChangesInWork(t *testing.T) {
 			{ID: "v", Name: "preview", Arguments: args(object{"proposal": id})}, {ID: "r", Name: "request_run", Arguments: args(object{"proposal": id})}}
 		return r, e
 	}
+	// Somebody looks when the journal has the request already and the job is not
+	// written yet.
+	early := make(chan happenings, 1)
+	var once sync.Once
+	l.desk.s.Fault = func(at string) error {
+		if !strings.HasSuffix(at, "-synced") {
+			return nil
+		}
+		log, e := os.ReadFile(l.work + "/events.jsonl")
+		if e != nil {
+			return e
+		}
+		log = log[bytes.LastIndexByte(log[:len(log)-1], '\n')+1:]
+		if j := unpack[jobs.Job](t, unpack[jobs.Event](t, log).Data); j.Tool == "request_run" && j.Outcome == "blocked" {
+			once.Do(func() {
+				go func() { early <- l.changes(0) }()
+				time.Sleep(300 * time.Millisecond)
+			})
+		}
+		return nil
+	}
 	l.talk("discussions", l.topic("d1", "换一种去重？"))
-	l.until("the request", func() bool { return len(l.changes(0).of("pending")) > 0 })
-	x := l.changes(0)
+	x := <-early
+	if p := x.of("pending"); len(p) != 1 || !p[0].Open {
+		t.Fatal("not settled", string(encoded(x)))
+	}
 	if p := x.of("pending")[0]; !p.Open || p.Work != "tool_call" || len(p.Required) == 0 || len(x.of("hint")) != 0 {
 		t.Fatal(string(encoded(x)))
 	}
