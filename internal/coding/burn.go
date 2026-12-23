@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -59,21 +60,18 @@ func (r *Reader) burn(tx *refs.Tx, u *used, fresh []origin, cause refs.Ref, acce
 	if err != nil {
 		return err
 	}
-	// A set was drawn with what development had used before in mind, and may have
-	// cases on both sides of it.
-	before := map[use]bool{}
-	for _, o := range slices.Concat(u.origins, u.own) {
-		if o.by == nil || o.by.set.Role != Check {
-			before[o.use] = true
+	recent := map[*drawn]moments{}
+	for _, d := range checks {
+		if d.Time.Rule == "disjoint" {
+			recent[d] = u.anew(fresh, d)
 		}
 	}
-	recent := slices.DeleteFunc(slices.Clone(fresh), func(o origin) bool { return before[o.use] })
 	// What a set loses because of its time is development too from now on, and what
 	// is related to it goes along. Of a closed set only that set may learn this.
 	taught := g.having(fresh)
 	moved, own := maps.Clone(taught), map[*drawn]map[int]bool{}
 	for _, d := range checks {
-		own[d] = g.having(d.from(d.loss(g, taught, recent, cause).Items))
+		own[d] = g.having(d.from(d.loss(g, taught, recent[d], cause).Items))
 		if d.opened > 0 {
 			maps.Copy(moved, own[d])
 		}
@@ -81,7 +79,7 @@ func (r *Reader) burn(tx *refs.Tx, u *used, fresh []origin, cause refs.Ref, acce
 	lost := map[*drawn]Loss{}
 	for _, d := range checks {
 		maps.Copy(own[d], moved)
-		if x := d.loss(g, own[d], recent, cause); x.Time || len(x.Items) > 0 {
+		if x := d.loss(g, own[d], recent[d], cause); x.Time || len(x.Items) > 0 {
 			lost[d] = x
 		}
 	}
@@ -90,8 +88,7 @@ func (r *Reader) burn(tx *refs.Tx, u *used, fresh []origin, cause refs.Ref, acce
 	}
 	if !accept {
 		reasons := []string{"check_set_independence"}
-		if slices.ContainsFunc(checks, func(d *drawn) bool { return d.Time.Rule == "disjoint" }) &&
-			slices.ContainsFunc(recent, func(o origin) bool { return o.at == nil }) {
+		if slices.ContainsFunc(checks, func(d *drawn) bool { return recent[d].unknown }) {
 			reasons = append(reasons, timeMissing) // which counts as too close to everything
 		}
 		return refuse(reasons...)
@@ -101,7 +98,7 @@ func (r *Reader) burn(tx *refs.Tx, u *used, fresh []origin, cause refs.Ref, acce
 	}
 	for _, d := range checks {
 		if x := lost[d]; d.opened > 0 && len(x.Items) > 0 {
-			if err = r.handOver(tx, d, x.Items); err != nil {
+			if err = r.handOver(tx, d, x.Items, nil); err != nil {
 				return err
 			}
 		}
@@ -119,21 +116,13 @@ func (d *drawn) from(items []string) []origin {
 }
 
 // loss finds the cases that are in a group which taught somebody something,
-// without those that were lost before. Of the recent records the time counts
-// too.
-func (d *drawn) loss(g *groups, taught map[int]bool, recent []origin, cause refs.Ref) Loss {
-	out := Loss{Cause: cause, Items: []string{}}
-	if d.Time.Rule != "disjoint" {
-		recent = nil
-	}
-	whole := d.span()
-	for _, o := range recent {
-		out.Time = out.Time || d.isolated && whole.touches(o.at, d.Time.GapDays)
-	}
+// without those that were lost before, and those that are too close to recent
+// times.
+func (d *drawn) loss(g *groups, taught map[int]bool, recent moments, cause refs.Ref) Loss {
+	out := Loss{Cause: cause, Items: []string{}, Time: d.isolated && recent.touch(d.span(), d.Time.GapDays)}
 	for _, c := range d.Items {
 		x := d.frame.at[c.Item]
-		close := func(o origin) bool { return spanOf(o.at).touches(x.EventAt, d.Time.GapDays) }
-		if !d.burned[c.Item] && (taught[g.of(x.Record)] || slices.ContainsFunc(recent, close)) {
+		if !d.burned[c.Item] && (taught[g.of(x.Record)] || recent.touch(spanOf(x.EventAt), d.Time.GapDays)) {
 			out.Items = append(out.Items, c.Item)
 		}
 	}
@@ -161,13 +150,17 @@ func (r *Reader) take(tx *refs.Tx, from []*drawn, lost map[*drawn]Loss) error {
 	return nil
 }
 
-// handOver makes the cases that an opened check set lost a set for development.
-func (r *Reader) handOver(tx *refs.Tx, from *drawn, items []string) error {
-	x := &Draw{Time: TimeRule{Rule: "none"}, Strata: []Sized{}, Excluded: []Exclusion{}, Items: []Chosen{}, Against: []string{}, Beside: []Making{}, Cells: []Cell{},
+// handOver makes the cases that an opened check set lost a set for development,
+// those that it only has in common with another one apart.
+func (r *Reader) handOver(tx *refs.Tx, from *drawn, burned, overlap []string) error {
+	x := &Draw{Datasets: []string{}, Time: TimeRule{Rule: "none"}, Strata: []Sized{}, Excluded: []Exclusion{}, Items: []Chosen{}, Against: []string{}, Beside: []Making{}, Cells: []Cell{},
 		Seed: r.store.random(), OrderSeed: r.store.random()}
-	for _, item := range items {
-		x.Items = append(x.Items, Chosen{Item: item, Matched: []string{}, Via: Burned})
+	for via, items := range map[string][]string{Burned: burned, Overlap: overlap} {
+		for _, item := range items {
+			x.Items = append(x.Items, Chosen{Item: item, Matched: []string{}, Via: via})
+		}
 	}
+	slices.SortFunc(x.Items, func(a, b Chosen) int { return strings.Compare(a.Item, b.Item) })
 	l, err := r.log(from.set.Dataset)
 	if err != nil {
 		return err
@@ -182,38 +175,50 @@ func (r *Reader) handOver(tx *refs.Tx, from *drawn, items []string) error {
 
 // recheck compares a check set with development once more before it is opened,
 // since records that came later can connect the two. Then it hands over what the
-// set has lost until now, in earlier draws too. The cases of a check set that is
-// still closed are left out: nobody has learned from them yet, and a loss would
-// tell which it has. It loses what the two have in common when it is opened
-// itself. An opened one loses at once what is related to what is handed over.
+// set has lost until now, in earlier draws too, and an opened check set loses at
+// once what is related to that. Nobody has learned anything yet from a check set
+// that is still closed, and a loss would tell what it has. So nothing of it
+// counts until it is opened itself. Of two check sets that turn out to be
+// related the one that is opened later loses the cases, and the other one stays
+// as it is.
 func (r *Reader) recheck(tx *refs.Tx, d *drawn) error {
 	u, err := r.used(d.id)
 	if err != nil {
 		return err
 	}
 	others := slices.DeleteFunc(u.origins, func(o origin) bool {
-		return o.by != nil && o.by.set.Role == Check && o.by.opened == 0 && !o.lost
+		return o.by != nil && o.by != d && o.by.set.Role == Check && o.by.opened == 0
 	})
 	g, err := r.groups(others, d.frame)
 	if err != nil {
 		return err
 	}
-	lost, over := map[*drawn]Loss{}, map[*drawn][]string{}
-	x := d.loss(g, g.having(others), nil, d.ref)
-	if over[d] = slices.Concat(x.Items, slices.Collect(maps.Keys(d.burned))); len(x.Items) > 0 {
+	lost, from := map[*drawn]Loss{}, []*drawn{d}
+	x := d.loss(g, g.having(others), moments{}, d.ref)
+	if len(x.Items) > 0 {
 		lost[d] = x
 	}
+	taught := g.having(slices.DeleteFunc(others, func(o origin) bool {
+		return o.overlap || o.by != nil && o.by != d && o.by.set.Role == Check
+	}))
+	burned, overlap := slices.Collect(maps.Keys(d.burned)), []string{}
 	for _, x := range d.given {
-		over[d] = append(over[d], x.ID)
+		burned = append(burned, x.ID)
 	}
-	moved := g.having(d.from(over[d]))
-	from := []*drawn{d}
+	for _, item := range x.Items {
+		if taught[g.of(d.frame.at[item].Record)] {
+			burned = append(burned, item)
+		} else {
+			overlap = append(overlap, item)
+		}
+	}
+	moved := g.having(d.from(burned))
 	for _, e := range u.sets {
 		if e.set.Role != Check || e.opened == 0 {
 			continue
 		}
-		if x := e.loss(g, moved, nil, d.ref); len(x.Items) > 0 {
-			from, lost[e], over[e] = append(from, e), x, x.Items
+		if x := e.loss(g, moved, moments{}, d.ref); len(x.Items) > 0 {
+			from, lost[e] = append(from, e), x
 		}
 	}
 	if len(lost) > 0 {
@@ -221,12 +226,14 @@ func (r *Reader) recheck(tx *refs.Tx, d *drawn) error {
 			return err
 		}
 	}
-	for _, e := range from {
-		if items := over[e]; len(items) > 0 {
-			slices.Sort(items)
-			if err = r.handOver(tx, e, slices.Compact(items)); err != nil {
-				return err
-			}
+	if len(burned)+len(overlap) > 0 {
+		if err = r.handOver(tx, d, burned, overlap); err != nil {
+			return err
+		}
+	}
+	for _, e := range from[1:] {
+		if err = r.handOver(tx, e, lost[e].Items, nil); err != nil {
+			return err
 		}
 	}
 	return nil

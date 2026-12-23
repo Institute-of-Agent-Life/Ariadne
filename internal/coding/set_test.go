@@ -385,10 +385,14 @@ func (l *lab) uses(way string, dataset refs.Ref, item string, accept bool) (caus
 		o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: dataset, Selection: Selection{Purposive: l.ids(item)}, AcceptBurn: accept})
 		return o.Ref, err
 	}
-	from := l.item(dataset, item).Capture
 	if way == "record" {
-		from = l.record(dataset, item)
+		return l.burn(l.record(dataset, item), accept)
 	}
+	return l.burn(l.item(dataset, item).Capture, accept)
+}
+
+// burn makes a rule from something.
+func (l *lab) burn(from refs.Ref, accept bool) (cause refs.Ref, err error) {
 	_, err = l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "test", By: me, Locks: locks}, func(tx *refs.Tx) error {
 		o, err := tx.Put("window", "w"+l.next(), 0, map[string]any{})
 		if cause = o.Ref; err != nil {
@@ -594,8 +598,62 @@ func TestUsedBefore(t *testing.T) {
 		must(t, err)
 	}
 
-	// A draft for development that is drawn anew uses its cases once.
+	// A rule had used what the datasets showed when the set was drawn. A capture or
+	// a reading that came later is new, for the same rule by its time alone.
+	for _, name := range []string{"record", "capture"} {
+		for _, way := range []string{"rule", "example", "purposive"} {
+			l := fresh(t)
+			table := "id,text,date,when\nx,昨天更新后一直闪退,2025-05-01,2025-05-10\na,一切都好,2025-04-20,2025-04-20\nb,找不到入口,2025-05-10,2025-05-10\nc,客服态度很好,2025-05-20,2025-05-20\n"
+			first, one := l.enter("store", "2025-06-01", table, nil)
+			old := l.pick([]refs.Ref{first}, []refs.Ref{one})
+			rule := map[string]refs.Ref{"record": l.record(old, "x"), "capture": l.item(old, "x").Capture}[name]
+			l.rules.list = []refs.Ref{rule}
+			set := l.rare(old, apart, "a", "b", "c")
+			again := func(accept bool) error { _, err := l.burn(rule, accept); return err }
+			must(t, again(false))
+			second, two := l.enter("store", "2025-07-01", table, &first) // the same words from the same time
+			now := l.pick([]refs.Ref{second}, []refs.Ref{two})
+			must(t, again(false))
+			_, err := l.uses("example", now, "x", false)
+			refused(t, err, "check_set_independence") // which is another use
+
+			if name == "record" {
+				second, two = l.enter("store", "2025-08-01", strings.Replace(table, "2025-05-01", "2025-05-10", 1), &second)
+				now = l.pick([]refs.Ref{second}, []refs.Ref{two})
+			} else {
+				read := reading(table)
+				read.Columns["when"], read.Roles.EventAt = rawdata.Field{Type: "date", Format: "YYYY-MM-DD", TZ: "UTC"}, "when"
+				later, err := l.Raw.Confirm(study, me, rawdata.FieldsRequest{RequestID: l.next(), Batch: first.ID, BaseVersion: 1, Reading: read})
+				must(t, err)
+				now = l.pick([]refs.Ref{first}, []refs.Ref{later.Fields.Ref})
+			}
+			use := func(accept bool) error {
+				if way == "rule" {
+					return again(accept)
+				}
+				_, err := l.uses(way, now, "x", accept)
+				return err
+			}
+			refused(t, use(false), "check_set_independence")
+			must(t, use(true))
+			must(t, use(false)) // there is nothing left to lose
+			d := l.view(l.opened(set).ID).Details
+			l.learn(old)
+			equal(t, []any{d.Isolated, len(d.Burned), l.short(d.Burned[0].Items)}, []any{false, 1, "b"})
+		}
+	}
+
+	// What only a check set has was not used before.
 	l := fresh(t)
+	table := l.data("id,text,date\na,一切都好,2025-05-01\nb,找不到入口,2025-06-01\nx,昨天更新后一直闪退,2025-05-10\n")
+	set := l.rare(table, apart, "a", "b")
+	l.opened(l.rare(table, anyTime, "x"))
+	_, err := l.uses("example", table, "x", true)
+	must(t, err)
+	equal(t, l.view(l.opened(set).ID).Details.Isolated, false)
+
+	// A draft for development that is drawn anew uses its cases once.
+	l = fresh(t)
 	dataset := l.data(spread(16, "", nothing))
 	dev := func(h library.Head, items ...string) (refs.Ref, error) {
 		o, err := l.SaveSet(study, me, SetRequest{Head: h, Role: Dev, Dataset: dataset, Selection: Selection{Purposive: l.ids(items...)}})
@@ -746,8 +804,11 @@ func TestLossSpreads(t *testing.T) {
 			list, err := r.Sets()
 			for _, x := range list {
 				if x.Role == Dev {
-					equal(t, len(x.Details.Items), 1)
-					out[x.Origin.ID] += l.short([]string{x.Details.Items[0].Item})
+					items := []string{}
+					for _, c := range x.Details.Items {
+						items = append(items, c.Item)
+					}
+					out[x.Origin.ID] += l.short(items)
 				}
 			}
 			return err
@@ -815,18 +876,67 @@ func TestLossSpreads(t *testing.T) {
 		equal(t, handed(l), map[string]string{closed.ID: "i10", opened.ID: "i25"})
 	}
 
-	// While its set is closed, what an earlier draw of it lost is development for
-	// another check set that is opened.
-	l := fresh(t)
-	dataset := l.data("id,text,date,account\na,这次更新很慢。请尽快修复这个问题。,2025-05-01,p\nb,客服态度很好。请尽快修复这个问题。,2025-06-01,q\nc,找不到入口了,2025-07-01,r\nd,一切都还可以的样子,2025-08-01,s\ne,客服找了三次都没有回音,2025-05-02,t\n")
-	draft := l.draft(l.head("", 0), dataset, apart, "a")
-	other := l.rare(dataset, anyTime, "b", "d")
-	_, err := l.uses("example", dataset, "e", true)
-	must(t, err)
-	l.draft(l.head(draft.ID, 1), dataset, apart, "c")
-	_, err = l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset, Accounts: 2})
-	must(t, err)
-	equal(t, l.short(l.view(l.opened(other).ID).Details.Burned[0].Items), "b")
+	// A case that a set lost because of its time alone is development, and so is
+	// what later turns out to be related to it, in the same draw or the next one.
+	for _, again := range []bool{false, true} {
+		l := fresh(t)
+		dataset := l.data("id,text,date,account\na,这次更新很慢。请尽快修复这个问题。,2025-05-01,p\nb,客服态度很好。请尽快修复这个问题。,2025-06-01,q\nd,一切都还可以的样子,2025-08-01,s\ne,客服找了三次都没有回音,2025-05-02,t\n")
+		set := l.draft(l.head("", 0), dataset, apart, "a", "b", "d")
+		_, err := l.uses("example", dataset, "e", true)
+		must(t, err)
+		lost := "a"
+		if again {
+			set, lost = l.draft(l.head(set.ID, 1), dataset, apart, "b", "d"), ""
+		}
+		closed := l.sealed(set)
+		_, err = l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset, Accounts: 2})
+		must(t, err)
+		got := ""
+		for _, x := range l.view(l.opened(closed).ID).Details.Burned {
+			got += l.short(x.Items) + " "
+		}
+		equal(t, got, strings.TrimLeft(lost+" b ", " "))
+		equal(t, handed(l), map[string]string{closed.ID: "a b"})
+	}
+
+	// What an earlier draw of a closed set lost, nobody knows before that set is
+	// opened. Then it is development for the other check set, whichever of the two
+	// is opened first.
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		l := fresh(t)
+		dataset := l.data("id,text,date,account\na,这次更新很慢。请尽快修复这个问题。,2025-05-01,p\nb,客服态度很好。请尽快修复这个问题。,2025-06-01,q\nc,找不到入口了,2025-07-01,r\nd,一切都还可以的样子,2025-08-01,s\ne,客服找了三次都没有回音,2025-05-02,t\n")
+		definition := l.define(tone())
+		draft := l.draft(l.head("", 0), dataset, apart, "a")
+		other := l.rare(dataset, anyTime, "b", "d")
+		_, err := l.uses("example", dataset, "e", true)
+		must(t, err)
+		sets := []refs.Ref{other, l.sealed(l.draft(l.head(draft.ID, 1), dataset, apart, "c"))}
+		_, err = l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset, Accounts: 2})
+		must(t, err)
+		l.opened(sets[order[0]])
+		if order[0] == 0 {
+			equal(t, l.standings(sets[0], definition), map[string]string{"b": Independent, "d": Independent})
+			equal(t, handed(l), map[string]string{})
+		}
+		l.opened(sets[order[1]])
+		equal(t, l.standings(sets[0], definition), map[string]string{"b": Development, "d": Independent})
+		equal(t, l.standings(sets[1], definition), map[string]string{"c": Independent})
+		equal(t, handed(l), map[string]string{sets[0].ID: "b", sets[1].ID: "a"})
+	}
+}
+
+// standings says of what use the cases of an opened set are for a measurement.
+func (l *lab) standings(set, definition refs.Ref) map[string]string {
+	l.t.Helper()
+	out := map[string]string{}
+	l.read(func(r *Reader) error {
+		list, err := r.References(l.last(r, set.ID), definition)
+		for _, x := range list {
+			out[l.short([]string{x.Item})] = x.Standing
+		}
+		return err
+	})
+	return out
 }
 
 // It makes no difference in which way a rule names where it came from.
@@ -948,35 +1058,64 @@ func TestEarlierDrafts(t *testing.T) {
 }
 
 // Of two check sets that turn out to be related, the one that is opened later is
-// not independent of the other one. What it loses is development from then on, so
-// the first one loses what is related to that as well.
+// not independent of the other one, which stays as it is. What was lost in this
+// way is no reason for any other loss. What development really has is one.
 func TestRelatedCheckSets(t *testing.T) {
 	t.Parallel()
-	for _, order := range [][]int{{0, 1}, {1, 0}} {
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
 		l := fresh(t)
-		dataset := l.data("id,text,account\na,这次更新很慢。请尽快修复这个问题。,p\nb,客服态度很好。请尽快修复这个问题。,q\nc,找不到入口了。请尽快修复这个问题。,r\nd,一切都还可以的样子,s\ne,客服找了三次都没有回音,t\n")
+		dataset := l.data("id,text,account\na,这次更新很慢。请尽快修复这个问题。,p\nb,客服态度很好。请尽快修复这个问题。,q\nc,找不到入口了。请尽快修复这个问题。,r\nx,完全不知道怎么办。请尽快修复这个问题。,s\nd,一切都还可以的样子,t\ne,客服找了三次都没有回音,u\nf,界面比以前清楚多了,v\n")
 		definition := l.define(tone())
-		cases := [][]string{{"a", "e"}, {"b", "d"}}
-		sets := []refs.Ref{l.rare(dataset, anyTime, cases[0]...), l.rare(dataset, anyTime, cases[1]...)}
+		cases := [][]string{{"a", "d"}, {"b", "e"}, {"c", "f"}}
+		sets := []refs.Ref{}
+		for _, items := range cases {
+			sets = append(sets, l.rare(dataset, anyTime, items...))
+		}
 		_, err := l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset})
 		must(t, err)
+		want := map[int]map[string]string{}
 		for i, k := range order {
 			l.opened(sets[k])
-			for _, k := range order[:i+1] {
-				want := map[string]string{cases[k][0]: Independent, cases[k][1]: Independent}
-				if i == 1 {
-					want[cases[k][0]] = Development // which has the template in common
-				}
-				got := map[string]string{}
-				l.read(func(r *Reader) error {
-					list, err := r.References(sets[k], definition)
-					for _, x := range list {
-						got[l.short([]string{x.Item})] = x.Standing
-					}
-					return err
-				})
-				equal(t, got, want)
+			want[k] = map[string]string{cases[k][0]: Independent, cases[k][1]: Independent}
+			if i > 0 {
+				want[k][cases[k][0]] = Development // which has the template in common with the first one
+			}
+			for k, want := range want {
+				equal(t, l.standings(sets[k], definition), want)
 			}
 		}
+		l.read(func(r *Reader) error {
+			list, err := r.Sets()
+			for _, x := range list {
+				if x.Role == Dev {
+					equal(t, []any{len(x.Details.Items), x.Details.Items[0].Via}, []any{1, Overlap})
+				}
+			}
+			equal(t, len(list), 5)
+			return err
+		})
+
+		_, err = l.uses("example", dataset, "x", false)
+		refused(t, err, "check_set_independence")
+		_, err = l.uses("example", dataset, "x", true)
+		must(t, err)
+		first := order[0]
+		equal(t, l.standings(sets[first], definition), map[string]string{cases[first][0]: Development, cases[first][1]: Independent})
+	}
+
+	// It is the same if development has the template too, before the sets are opened.
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		l := fresh(t)
+		dataset := l.data("id,text,account\na,这次更新很慢。请尽快修复这个问题。,p\nb,客服态度很好。请尽快修复这个问题。,q\nx,完全不知道怎么办。请尽快修复这个问题。,s\nd,一切都还可以的样子,t\ne,客服找了三次都没有回音,u\n")
+		definition := l.define(tone())
+		sets := []refs.Ref{l.rare(dataset, anyTime, "a", "d"), l.rare(dataset, anyTime, "b", "e")}
+		_, err := l.uses("example", dataset, "x", false)
+		must(t, err)
+		l.opened(sets[order[0]])
+		_, err = l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset})
+		must(t, err)
+		l.opened(sets[order[1]])
+		equal(t, l.standings(sets[0], definition), map[string]string{"a": Development, "d": Independent})
+		equal(t, l.standings(sets[1], definition), map[string]string{"b": Development, "e": Independent})
 	}
 }

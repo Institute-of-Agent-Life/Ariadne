@@ -15,35 +15,41 @@ type Making struct {
 	DrawSHA256 string `json:"draw_sha256"`
 }
 
-// Cell is a part of what could be drawn. Items are in one cell if they stand
-// alike in this draw and in the draw of every set that was closed then: they
-// belong to the same strata, or the dataset of that set lacks both. How they
-// stood in that draw depends on the sets that were closed at that time, so
-// these count as well.
+// Cell is a part of the records that could be drawn. Two of them are in one cell
+// if they stand alike in this draw and in the draw of every set that was closed
+// then: as many of their items belong to each stratum, or the dataset of that
+// set lacks both. How they stood in that draw depends on the sets that were
+// closed at that time, so these count as well.
 type Cell struct {
-	Stratum string     `json:"stratum"`
-	Beside  [][]string `json:"beside"` // the strata of their records in each draw beside this one
-	Size    int        `json:"size"`
-	Kept    string     `json:"kept"` // the item that was set aside
+	Strata []string   `json:"strata"` // those of the items of one record, in order
+	Beside [][]string `json:"beside"` // the same in each draw beside this one
+	Size   int        `json:"size"`   // in records
+	Kept   []string   `json:"kept"`   // the items of the record that was set aside
 }
 
-// keep sets one item of each cell aside before anything is drawn. A closed case
-// could change places with the item that was kept of its cell, and everything
-// that anybody can see would be the same. So no result tells that the case is a
+// keep sets one record of each cell aside before anything is drawn. A closed one
+// could change places with the record that was kept of its cell, and everything
+// that anybody can see would be the same. So no result tells that a record is a
 // closed one, not even to somebody who knows the strata of all sets. A cell of
-// which closed cases left nothing has no such item, and the draw is refused.
+// which closed cases left nothing has no such record, and the draw is refused.
 // Cases that were certain to be drawn do not count as lacking: the names and
 // numbers of the strata and the dataset told as much when their set was sealed.
 //
-// There are three limits. A refusal tells that a closed set has to do with it.
-// Nobody adds up what several draws tell together. And who knows besides which
-// items are of one account, alike or close in time can conclude more.
+// There are four limits. A refusal tells that a closed set has to do with it.
+// Nobody adds up what several draws tell together. Who knows besides which items
+// are of one account, alike or close in time can conclude more. And a request
+// that names items tells of each, whether it succeeds or not, if it has to do
+// with a closed set, and with that perhaps something of the items it leaves out.
 func (d *Draw) keep(free, lacking []*Item, home func(*Item) string, beside []func(*Item) []string) (map[string]*Cell, error) {
-	cells, in := map[string]*Cell{}, map[string][]*Item{}
-	key := func(x *Item) string {
-		c := Cell{Stratum: home(x), Beside: [][]string{}}
+	cells, in := map[string]*Cell{}, map[string][][]*Item{}
+	key := func(record []*Item) string {
+		c := Cell{Strata: []string{}, Beside: [][]string{}}
+		for _, x := range record {
+			c.Strata = append(c.Strata, home(x))
+		}
+		slices.Sort(c.Strata)
 		for _, strata := range beside {
-			c.Beside = append(c.Beside, strata(x))
+			c.Beside = append(c.Beside, strata(record[0]))
 		}
 		k := string(body(c))
 		if cells[k] == nil {
@@ -51,11 +57,11 @@ func (d *Draw) keep(free, lacking []*Item, home func(*Item) string, beside []fun
 		}
 		return k
 	}
-	for _, x := range free {
+	for _, x := range byRecord(free) {
 		k := key(x)
 		in[k] = append(in[k], x)
 	}
-	for _, x := range lacking {
+	for _, x := range byRecord(lacking) {
 		if len(in[key(x)]) == 0 {
 			return nil, refuse(tooFew)
 		}
@@ -64,13 +70,30 @@ func (d *Draw) keep(free, lacking []*Item, home func(*Item) string, beside []fun
 	for n, k := range slices.Sorted(maps.Keys(cells)) {
 		c := cells[k]
 		c.Size = len(in[k])
-		c.Kept = in[k][permutation(d.Seed, -1-n, c.Size)[0]].ID
+		for _, x := range in[k][permutation(d.Seed, -1-n, c.Size)[0]] {
+			c.Kept = append(c.Kept, x.ID)
+		}
 		d.Cells = append(d.Cells, *c)
-		for _, x := range in[k] {
+		for _, x := range slices.Concat(in[k]...) {
 			of[x.ID] = c
 		}
 	}
 	return of, nil
+}
+
+// byRecord puts the items of each record together. A dataset can have several
+// captures of it.
+func byRecord(items []*Item) [][]*Item {
+	out, at := [][]*Item{}, map[string]int{}
+	for _, x := range items {
+		i, ok := at[x.Record]
+		if !ok {
+			i, at[x.Record] = len(out), len(out)
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], x)
+	}
+	return out
 }
 
 // beside lists the draws that closed sets come from, and those that were beside

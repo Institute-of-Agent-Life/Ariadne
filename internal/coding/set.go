@@ -35,6 +35,10 @@ const (
 	Both       = "both"
 	Purposive  = "purposive"
 	Burned     = "burned" // taken over from a check set
+	// Overlap is a case that was taken over from a check set only because another
+	// check set, which was opened before, has a related one. It costs no other
+	// check set anything.
+	Overlap = "overlap"
 )
 
 // other is the stratum of the items that fit no other one.
@@ -114,6 +118,9 @@ type Draw struct {
 	Seed      uint64      `json:"seed,string"` // a number of this size is not exact in every reader of JSON
 	OrderSeed uint64      `json:"order_seed,string"`
 	Items     []Chosen    `json:"items"`
+	// Datasets are all that there were. What a rule had used by then is what
+	// these show of it.
+	Datasets []string `json:"datasets"`
 	// Against are the sets that nobody had opened then. As long as one of them is
 	// closed, the numbers above would tell how much it holds.
 	Against []string `json:"against"`

@@ -167,8 +167,20 @@ func reading(table string) rawdata.Reading {
 // pick makes a dataset of what some batches last showed.
 func (l *lab) pick(batches, schemas []refs.Ref) refs.Ref {
 	l.t.Helper()
+	return l.choose(rawdata.Latest, batches, schemas)
+}
+
+// captures makes one of all that they showed. A name is that of the last item of
+// its record.
+func (l *lab) captures(batches, schemas []refs.Ref) refs.Ref {
+	l.t.Helper()
+	return l.choose(rawdata.PerCapture, batches, schemas)
+}
+
+func (l *lab) choose(basis string, batches, schemas []refs.Ref) refs.Ref {
+	l.t.Helper()
 	o, err := l.Raw.CreateDataset(study, me, rawdata.DatasetRequest{RequestID: l.next(), Selection: rawdata.Selection{
-		Batches: batches, Schemas: schemas, AsOf: time.Now().Add(time.Hour), CountBasis: rawdata.Latest, Deleted: "exclude"}})
+		Batches: batches, Schemas: schemas, AsOf: time.Now().Add(time.Hour), CountBasis: basis, Deleted: "exclude"}})
 	must(l.t, err)
 	l.learn(o.Ref)
 	return o.Ref

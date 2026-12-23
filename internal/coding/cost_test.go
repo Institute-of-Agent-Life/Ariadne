@@ -2,9 +2,12 @@ package coding
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -103,6 +106,56 @@ func TestCosts(t *testing.T) {
 		}
 	}
 
+	// A rule names a record with many captures, or each of them. Half of them do not
+	// say when they were.
+	allocated := func(f func()) float64 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		f()
+		runtime.ReadMemStats(&after)
+		return float64(after.TotalAlloc - before.TotalAlloc)
+	}
+	captures := func(n int) (out []float64) {
+		f := &Frame{Dataset: refs.Ref{ID: "d"}, of: map[string][]*Item{}}
+		for i := range n {
+			x := &Item{Record: "x", Version: 1, Capture: refs.Ref{Kind: "capture", ID: fmt.Sprint(i)}}
+			if i%2 == 0 {
+				x.EventAt = new(day("2025-05-01").Add(time.Duration(i) * time.Minute))
+			}
+			f.of["x"] = append(f.of["x"], x)
+		}
+		for _, each := range []bool{false, true} {
+			d := &drawn{Draw: Draw{Datasets: []string{}}}
+			out = append(out, allocated(func() {
+				v := look([]*Frame{f}, edition{"x", 1})
+				u, named := &used{frames: []*Frame{f}}, []refs.Ref{{}}
+				if each {
+					named = slices.Collect(maps.Keys(v.captures))
+				}
+				for _, capture := range named {
+					o := origin{edition: edition{"x", 1}, capture: capture, shown: v}
+					o.frames, o.when = v.of(capture)
+					u.origins = append(u.origins, o)
+				}
+				near, err := u.near(&SetRequest{Role: Check, Selection: Selection{Time: TimeRule{Rule: "disjoint"}}})
+				must(t, err)
+				at := day("2025-05-01")
+				equal(t, near(&at, false), true)
+				equal(t, len(u.anew(u.origins, d).list), (n+1)/2) // since that set knew no dataset
+				d.Datasets = []string{"d"}
+				equal(t, len(u.anew(u.origins, d).list), 0)
+			}))
+		}
+		return out
+	}
+	one, more := captures(1000), captures(4000)
+	for i := range one {
+		if more[i] > 5*one[i] {
+			t.Error("many captures", one, more)
+		}
+	}
+
 	// Labels that all come together, or one after another, in whichever order they
 	// are written down.
 	check := func(n int, kind, order string, wrong bool) (int, error) {
@@ -134,7 +187,9 @@ func TestCosts(t *testing.T) {
 	}
 	for _, kind := range []string{"co_occur", "chain"} {
 		for _, n := range []int{250, 1000, 10000} {
+			space := []float64{}
 			for _, order := range []string{"forward", "reversed", "shuffled"} {
+				space = append(space, allocated(func() { check(n, kind, order, false) }))
 				steps, err := check(n, kind, order, true)
 				names(t, err, "constraints")
 				if steps > 3*n {
@@ -146,6 +201,33 @@ func TestCosts(t *testing.T) {
 					t.Error(kind, order, n, steps)
 				}
 			}
+			if slices.Max(space) > 1.2*slices.Min(space) || slices.Max(space) > 3000*float64(n) {
+				t.Error(kind, n, space)
+			}
 		}
 	}
+
+	// Beyond the limit it takes no more space for the labels that are left. What
+	// the list of constraints takes by itself is not counted.
+	rest := func(n int) float64 {
+		m, group := &Meaning{}, []string{}
+		for i := range 2000 {
+			m.Constraints = append(m.Constraints, Constraint{"implies", []string{fmt.Sprint(i), fmt.Sprint(i + 1)}})
+		}
+		for i := range n {
+			group = append(group, fmt.Sprint("z", i))
+		}
+		m.Constraints = append(m.Constraints, Constraint{"co_occur", group})
+		list := allocated(func() { m.clash() })
+		for i := range 499 {
+			m.Constraints = append(m.Constraints, Constraint{"exclusive", []string{"2000", fmt.Sprint("x", i)}})
+		}
+		m.Constraints = append(m.Constraints, Constraint{"exclusive", []string{"0", "z0"}})
+		return allocated(func() { equal(t, first(m.clash()), longest+1) }) - list
+	}
+	if a, b := rest(100000), rest(400000); b > 1.1*a {
+		t.Error("beyond the limit", a, b)
+	}
 }
+
+func first[T any](x T, _ bool) T { return x }

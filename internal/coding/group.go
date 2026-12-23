@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -58,15 +57,20 @@ func (g *groups) of(record string) int {
 // that they are from, and of one more. A link through any other dataset is not
 // found.
 func (r *Reader) groups(from []origin, more *Frame) (*groups, error) {
-	frames := []*Frame{}
-	for _, o := range append(slices.Clone(from), origin{frame: more}) {
-		if o.frame != nil && !slices.Contains(frames, o.frame) {
-			frames = append(frames, o.frame)
-		}
-	}
 	g := &groups{node: map[string]int{}}
 	if len(from) == 0 {
 		return g, nil // nothing to be related to
+	}
+	frames := []*Frame{}
+	if more != nil {
+		frames = append(frames, more)
+	}
+	for _, o := range from {
+		for _, f := range o.frames {
+			if !slices.Contains(frames, f) {
+				frames = append(frames, f)
+			}
+		}
 	}
 	texts := map[string]string{} // one of each that differ after normalizing
 	write := func(record, text string) {
@@ -184,30 +188,17 @@ func (g *groups) having(from []origin) map[int]bool {
 	return out
 }
 
-// use is what was used of a record: one capture of one version, at the time that
-// it has in its dataset. The same record from another time is something new.
-type use struct {
-	record  string
-	version int
-	capture refs.Ref
-	time    string
-}
-
 // origin is a record that something in the study was made from.
 type origin struct {
-	use
-	at     *time.Time
-	text   string
-	frame  *Frame // nil when a rule names a record without a dataset
-	reason string
-	by     *drawn // the set that has it
-	lost   bool   // by that set, which makes it development
-}
-
-func (o *origin) timed(at *time.Time) {
-	if o.at, o.time = at, ""; at != nil {
-		o.time = at.UTC().Format(time.RFC3339Nano)
-	}
+	edition
+	capture refs.Ref // empty when a rule names a version, which is every capture of it
+	when    []moment // never empty, and not only of this origin
+	frames  []*Frame // the datasets that show it
+	shown   *view    // all that they show of the version, if a rule names it
+	text    string   // when no dataset has to show it
+	reason  string
+	by      *drawn // the set that has it
+	overlap bool   // see Overlap
 }
 
 func (o origin) dark() bool { return o.by != nil && o.by.dark() }
@@ -226,15 +217,15 @@ const (
 // used is everything in a study that a new set must not share records with.
 type used struct {
 	origins []origin
+	frames  []*Frame // of all datasets, if a rule names something
 	sets    []*drawn
 	own     []origin        // the cases of the set that is left out
 	certain map[string]bool // the records that a set was certain to draw
 }
 
 func (u *used) add(f *Frame, x *Item, o origin) {
-	o.use = use{record: x.Record, version: x.Version, capture: x.Capture}
-	o.timed(x.EventAt)
-	o.frame = f
+	o.edition, o.capture = edition{x.Record, x.Version}, x.Capture
+	o.when, o.frames = []moment{momentOf(x.EventAt)}, []*Frame{f}
 	u.origins = append(u.origins, o)
 }
 
@@ -304,11 +295,12 @@ func (r *Reader) used(except string) (*used, error) {
 				out.certain[record] = true
 			}
 			for _, x := range d.ever {
-				out.add(d.frame, x, origin{reason: inOtherSet, by: d})
+				c, _ := d.chosen(x.ID)
+				out.add(d.frame, x, origin{reason: inOtherSet, by: d, overlap: c.Via == Overlap})
 			}
 		}
 		for _, x := range given {
-			out.add(d.frame, x, origin{reason: inOtherSet, by: d, lost: true})
+			out.add(d.frame, x, origin{reason: inOtherSet, by: d})
 		}
 	}
 	return out, nil
@@ -367,7 +359,7 @@ func (r *Reader) cases(d *drawn) (sure []string, err error) {
 // pointed adds the records behind references to judgments or raw data. What the
 // datasets show of them says more than their words: when it was, and whose.
 func (r *Reader) pointed(list []refs.Ref, out *used) error {
-	var frames []*Frame
+	views := map[edition]*view{}
 	for _, ref := range list {
 		o := origin{reason: usedByRule}
 		switch ref.Kind {
@@ -385,33 +377,32 @@ func (r *Reader) pointed(list []refs.Ref, out *used) error {
 			if err != nil {
 				return err
 			}
-			o.use, o.text = use{record: t.Record, version: t.Version}, t.Text
+			o.edition, o.text = edition{t.Record, t.Version}, t.Text
 		case "capture":
 			c, err := load[rawdata.Capture](r, "capture", ref)
 			if err != nil {
 				return err
 			}
-			o.use = use{record: c.Record, version: c.Version, capture: ref}
+			o.edition, o.capture = edition{c.Record, c.Version}, ref
 		default:
 			return refs.ErrKind
 		}
-		if frames == nil {
-			var err error
-			if frames, err = r.frames(); err != nil {
+		var err error
+		if out.frames == nil {
+			if out.frames, err = r.frames(); err != nil {
 				return err
 			}
 		}
-		list := shown(frames, o)
-		if list[0].frame == nil && ref.Kind == "capture" {
-			text, err := r.textOf(ref)
-			if err != nil {
+		if views[o.edition] == nil {
+			views[o.edition] = look(out.frames, o.edition)
+		}
+		o.shown = views[o.edition]
+		if o.frames, o.when = o.shown.of(o.capture); len(o.frames) == 0 && ref.Kind == "capture" {
+			if o.text, err = r.textOf(ref); err != nil {
 				return err
 			}
-			for i := range list {
-				list[i].text = text
-			}
 		}
-		out.origins = append(out.origins, list...)
+		out.origins = append(out.origins, o)
 	}
 	return nil
 }
@@ -443,45 +434,4 @@ func (r *Reader) frames() ([]*Frame, error) {
 		return err
 	})
 	return out, err
-}
-
-// shown completes what a rule names by every dataset that has it, each with the
-// relations that it shows. A capture is only itself, a version all captures of
-// it. When none of them says when that was, other captures of the same version
-// may, and say nothing else.
-func shown(frames []*Frame, o origin) []origin {
-	found, times, others := &used{}, []*time.Time{}, []*time.Time{}
-	for _, f := range frames {
-		for _, x := range f.of[o.record] {
-			if x.Version != o.version {
-				continue
-			}
-			to := &others
-			if o.capture == (refs.Ref{}) || o.capture == x.Capture {
-				found.add(f, x, o)
-				to = &times
-			}
-			if x.EventAt != nil && !slices.ContainsFunc(*to, func(at *time.Time) bool { return at.Equal(*x.EventAt) }) {
-				*to = append(*to, x.EventAt)
-			}
-		}
-	}
-	if len(found.origins) == 0 {
-		found.origins = []origin{o}
-	}
-	if len(times) == 0 {
-		times = others
-	}
-	out := []origin{}
-	for _, x := range found.origins {
-		if x.at != nil || len(times) == 0 {
-			out = append(out, x)
-			continue
-		}
-		for _, at := range times {
-			x.timed(at)
-			out = append(out, x)
-		}
-	}
-	return out
 }

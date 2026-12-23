@@ -381,6 +381,50 @@ func TestParseExcerpts(t *testing.T) {
 }
 
 // Only the granted fields of the granted items go out, and no word of others.
+// The object of a grant is looked at in the same way wherever one is used, and
+// nothing comes of one that is wrong.
+func TestGrantsThatAreNone(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data("id,text,account\na,很慢,张三\nb,不错,李四\n")
+	definition := l.define(tone())
+	set := l.dev(dataset, "a")
+	files := tree(t, l.dir)
+	for name, c := range map[string]struct {
+		change func(*Excerpts)
+		want   error
+	}{
+		"study": {func(g *Excerpts) { g.Study.ID = "p12" }, refs.ErrStudy}, "set of another study": {func(g *Excerpts) { x := set; x.Study.ID = "p12"; g.Set = &x }, refs.ErrStudy},
+		"set": {func(g *Excerpts) { g.Set = &dataset }, refs.ErrKind}, "dataset": {func(g *Excerpts) { g.Dataset = set }, refs.ErrKind},
+		"version": {func(g *Excerpts) { g.Dataset.Version = -1 }, refs.ErrNotFound}, "version of the set": {func(g *Excerpts) { x := set; x.Version = 0; g.Set = &x }, refs.ErrNotFound},
+		"run": {func(g *Excerpts) { g.Run = &set }, refs.ErrInvalid}, "field": {func(g *Excerpts) { g.Fields = []string{"text", "account"} }, refs.ErrInvalid},
+		"no field": {func(g *Excerpts) { g.Fields = nil }, refs.ErrInvalid}, "field twice": {func(g *Excerpts) { g.Fields = []string{"text", "text"} }, refs.ErrInvalid},
+		"item twice": {func(g *Excerpts) { g.Items = append(g.Items, g.Items[0]) }, refs.ErrInvalid}, "no item": {func(g *Excerpts) { g.Items = nil }, refs.ErrInvalid},
+		"nothing wrong": {func(*Excerpts) {}, nil},
+	} {
+		g := l.grant(dataset, nil, "a")
+		c.change(&g)
+		var x Released
+		err := l.Read(study, func(r *Reader) (err error) { x, err = r.Release(g, definition, "full"); return err })
+		if !errors.Is(err, c.want) || err != nil && len(x.Items) > 0 {
+			t.Error(name, "release", err, x)
+		}
+		_, err = ParseExcerpts(body(g))
+		if (err == nil) != (c.want == nil) {
+			t.Error(name, "parse", err)
+		}
+		if c.want == nil {
+			continue
+		}
+		q := SuggestionRequest{RequestID: l.next(), Tool: SuggestLabel, Dataset: g.Dataset, Set: g.Set, Definition: definition,
+			Proposals: []Proposal{{Item: l.ids("a")[0], Labels: l.says(dataset, "a", "bad"), Confidence: "0.9", Reason: "慢", Quote: "很慢"}}}
+		if _, err = l.Submit(study, bot, g, q); err == nil || name != "study" && !errors.Is(err, c.want) {
+			t.Error(name, "submit", err)
+		}
+	}
+	equal(t, tree(t, l.dir), files)
+}
+
 func TestRelease(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)

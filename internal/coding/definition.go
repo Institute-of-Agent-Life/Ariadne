@@ -286,6 +286,7 @@ func (m *Meaning) clash() (steps int, found bool) {
 			}
 		}
 	}
+	over := func() bool { steps++; return steps > longest }
 	for _, c := range m.Constraints {
 		if c.Kind != "exclusive" {
 			continue
@@ -297,7 +298,7 @@ func (m *Meaning) clash() (steps int, found bool) {
 		for i := 0; i < len(list); i++ {
 			to := leads[list[i]]
 			for _, k := range asks[list[i]] {
-				if steps++; steps > longest {
+				if over() {
 					return steps, false
 				}
 				if was, ok := done[k]; ok {
@@ -312,7 +313,9 @@ func (m *Meaning) clash() (steps int, found bool) {
 					from = from[:1]
 				}
 				for _, l := range from {
-					steps++
+					if over() {
+						return steps, false
+					}
 					if was, ok := leads[l]; !ok {
 						leads[l], list = to, append(list, l)
 					} else if was != to {

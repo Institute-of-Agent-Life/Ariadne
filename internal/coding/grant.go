@@ -32,20 +32,39 @@ func ParseExcerpts(raw []byte) (Excerpts, error) {
 		!slices.Equal(slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want))) {
 		return Excerpts{}, invalid("object")
 	}
-	foreign := func(r *refs.Ref, kind string) bool {
-		return r != nil && (proper(kind, *r) != nil || r.Study != x.Study)
-	}
-	strange := func(f string) bool { return !slices.Contains(fields, f) }
-	if x.Study.ID == "" || x.Run != nil || foreign(&x.Dataset, "dataset") || foreign(x.Set, "coding_set") ||
-		len(x.Items) == 0 || twice(x.Items) || len(x.Fields) == 0 || twice(x.Fields) || slices.ContainsFunc(x.Fields, strange) {
+	if x.check() != nil {
 		return Excerpts{}, invalid("object")
 	}
 	return x, nil
 }
 
+// check finds what is wrong with the object of a grant by itself, whoever made
+// it.
+func (x *Excerpts) check() error {
+	set := x.Dataset
+	if x.Set != nil {
+		set = *x.Set
+	}
+	strange := func(f string) bool { return !slices.Contains(fields, f) }
+	switch {
+	case x.Dataset.Kind != "dataset" || x.Set != nil && set.Kind != "coding_set":
+		return refs.ErrKind
+	case x.Dataset.Study != x.Study || set.Study != x.Study:
+		return refs.ErrStudy
+	case x.Dataset.Version != 0 || x.Set != nil && set.Version < 1:
+		return refs.ErrNotFound
+	case x.Study.ID == "" || x.Run != nil || len(x.Items) == 0 || twice(x.Items) || len(x.Fields) == 0 || twice(x.Fields) || slices.ContainsFunc(x.Fields, strange):
+		return invalid("object")
+	}
+	return nil
+}
+
 // granted finds what a grant is about, as things are now. Why an item may not be
 // read would tell something about a closed set, so all reasons have one name.
 func (r *Reader) granted(g Excerpts) (place, error) {
+	if err := g.check(); err != nil {
+		return place{}, err
+	}
 	p, err := r.place(g.Dataset, g.Set)
 	if err != nil {
 		return p, err

@@ -50,10 +50,10 @@ func TestEstimate(t *testing.T) {
 
 	// The only item of a cell was set aside, so nothing stands for it.
 	clear(known)
-	d.Cells = []Cell{{Stratum: "x", Size: 2}, {Stratum: "x", Size: 2}, {Stratum: other, Size: 5}}
+	d.Cells = []Cell{{Strata: []string{"x"}, Size: 2}, {Strata: []string{"x"}, Size: 2}, {Strata: []string{other}, Size: 5}}
 	equal(t, text(d.estimate(say("yyy"), known, false)), "1 1 1")
-	d.Cells = []Cell{{Stratum: "x", Size: 3}, {Stratum: "x", Size: 1}, {Stratum: other, Size: 5}}
-	equal(t, text(d.estimate(say("yyy"), known, false)), "- - - strata_missing x")
+	d.Cells = []Cell{{Strata: []string{"x"}, Size: 3}, {Strata: []string{other, "x"}, Size: 1}, {Strata: []string{other}, Size: 4}}
+	equal(t, text(d.estimate(say("yyy"), known, false)), "- - - strata_missing x other")
 
 	// A stratum without items lacks nothing.
 	d.Cells, d.RandomN, d.Items = nil, 0, d.Items[:2]

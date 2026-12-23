@@ -250,11 +250,29 @@ func TestTooManyConstraints(t *testing.T) {
 	})
 	q := many(2000, 5000)
 	steps, _ := q.Meaning.clash() // which gives up, whatever is left to look at
-	equal(t, steps > longest && steps < longest+10, true)
+	equal(t, steps, longest+1)
 	q = many(2000, 499)
-	first, err := l.SaveDefinition(study, me, q)
+	first, _ := q.Meaning.clash()
+	equal(t, first < longest, true)
+	saved, err := l.SaveDefinition(study, me, q)
 	must(t, err)
 	again, err := l.SaveDefinition(study, me, q)
 	must(t, err)
-	equal(t, again.Ref, first.Ref)
+	equal(t, again.Ref, saved.Ref)
+
+	// Close to the limit one constraint can have more labels than steps are left.
+	q = many(2000, 499)
+	group := []string{}
+	for i := range 100000 {
+		group = append(group, fmt.Sprint("z", i))
+		q.Meaning.Labels = append(q.Meaning.Labels, Label{ID: group[i], Role: Topic})
+	}
+	q.Meaning.Constraints = append(q.Meaning.Constraints, Constraint{"co_occur", group}, Constraint{"exclusive", []string{"0", "z0"}})
+	steps, _ = q.Meaning.clash()
+	equal(t, steps, longest+1)
+	l.read(func(*Reader) error {
+		_, err := l.SaveDefinition(study, me, q)
+		refused(t, err, "constraints_too_many")
+		return nil
+	})
 }

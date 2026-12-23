@@ -35,9 +35,10 @@ func spanOf(times ...*time.Time) span {
 // touches says whether something is not isolated from the span. What has no time
 // cannot be shown to be.
 func (s span) touches(at *time.Time, days int) bool {
-	gap := time.Duration(days) * 24 * time.Hour
-	return !s.known || at == nil || !at.Before(s.from.Add(-gap)) && !at.After(s.to.Add(gap))
+	return !s.known || at == nil || !at.Before(s.from.Add(-gap(days))) && !at.After(s.to.Add(gap(days)))
 }
+
+func gap(days int) time.Duration { return time.Duration(days) * 24 * time.Hour }
 
 func (d *drawn) span() span {
 	times := []*time.Time{}
@@ -54,34 +55,41 @@ type window struct {
 	days int
 }
 
-// windows lists the times that the cases of a new set must keep away from.
-func (u *used) windows(q *SetRequest) ([]window, error) {
-	out := []window{}
+// near returns what says whether something is too close in time to be a case of
+// a new set: to a closed set, or to anything else.
+func (u *used) near(q *SetRequest) (func(at *time.Time, dark bool) bool, error) {
+	windows, times := []window{}, map[moment]bool{}
 	if q.Role != Check { // a check set keeps its distance from later development too
 		for _, d := range u.sets {
 			if d.set.Role == Check && d.Time.Rule == "disjoint" && len(d.ever) > 0 {
-				out = append(out, window{d.span(), d.Time.GapDays})
+				windows = append(windows, window{d.span(), d.Time.GapDays})
 			}
 		}
-		return out, nil
-	}
-	if q.Time.Rule != "disjoint" {
-		return out, nil
-	}
-	for _, d := range u.sets {
-		if d.set.Role != Check && len(d.ever) > 0 {
-			out = append(out, window{d.span(), q.Time.GapDays})
+	} else if q.Time.Rule == "disjoint" {
+		for _, d := range u.sets {
+			if d.set.Role != Check && len(d.ever) > 0 {
+				windows = append(windows, window{d.span(), q.Time.GapDays})
+			}
+		}
+		done := map[*moment]bool{}
+		for _, o := range u.origins {
+			if o.by != nil || done[&o.when[0]] {
+				continue
+			}
+			done[&o.when[0]] = true
+			for _, m := range o.when {
+				times[m] = true
+			}
+		}
+		if times[moment{}] || slices.ContainsFunc(windows, func(w window) bool { return !w.known }) {
+			return nil, refuse("time_unverifiable")
 		}
 	}
-	for _, o := range u.origins {
-		if o.by == nil {
-			out = append(out, window{spanOf(o.at), q.Time.GapDays})
-		}
-	}
-	if slices.ContainsFunc(out, func(w window) bool { return !w.known }) {
-		return nil, refuse("time_unverifiable")
-	}
-	return out, nil
+	points := inOrder(times)
+	return func(at *time.Time, dark bool) bool {
+		return !dark && points.touch(spanOf(at), q.Time.GapDays) ||
+			slices.ContainsFunc(windows, func(w window) bool { return w.dark == dark && w.touches(at, w.days) })
+	}, nil
 }
 
 // tooFew refuses a draw. It is the same for every stratum, since a closed set
@@ -90,7 +98,7 @@ const tooFew = "not_enough_items"
 
 // sample finds what can be drawn and draws from it.
 func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
-	windows, err := u.windows(&q)
+	near, err := u.near(&q)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +108,9 @@ func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 	}
 	d := &Draw{Time: q.Time, RandomN: q.RandomN, Excluded: []Exclusion{}, Items: []Chosen{}, Against: []string{}, Beside: []Making{},
 		Seed: r.store.random(), OrderSeed: r.store.random()}
+	if d.Datasets, err = r.IDs("dataset"); err != nil {
+		return nil, err
+	}
 	for _, x := range u.sets {
 		if x.opened == 0 {
 			d.Against = append(d.Against, x.id)
@@ -118,12 +129,13 @@ func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 			beside = append(beside, strata)
 		}
 	}
-	why := u.reasons(g, windows)
-	free, lacking, purposive := []*Item{}, []*Item{}, map[string]bool{}
+	why := u.reasons(g, near)
+	free, lacking, purposive, closed := []*Item{}, []*Item{}, map[string]bool{}, map[string]bool{}
 	for _, item := range q.Purposive {
 		purposive[item] = true
 	}
-	for _, x := range f.Items {
+	list := make([]Exclusion, len(f.Items))
+	for i, x := range f.Items {
 		out := Exclusion{Item: x.ID, Reason: x.judgeable()}
 		if out.Reason == "" && q.Time.Rule == "disjoint" && x.EventAt == nil {
 			out.Reason = timeMissing // nothing could show that it is isolated
@@ -131,10 +143,18 @@ func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 		if out.Reason == "" {
 			out = why(x)
 		}
+		closed[x.Record] = closed[x.Record] || out.Reason == reserved
 		if purposive[x.ID] && out.Reason != "" && (q.Role == Check || x.judgeable() != "") {
 			return nil, refuse("purposive_not_independent")
 		} else if purposive[x.ID] {
 			out = Exclusion{Item: x.ID, Reason: Purposive}
+		}
+		list[i] = out
+	}
+	for i, x := range f.Items {
+		out := list[i]
+		if out.Reason == "" && closed[x.Record] {
+			out.Reason = reserved // what is left of a record would tell about the rest
 		}
 		if out.Reason == "" {
 			free = append(free, x)
@@ -150,7 +170,7 @@ func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 
 // reasons returns why an item is not independent of what was used. A closed set
 // comes last and is not named.
-func (u *used) reasons(g *groups, windows []window) func(*Item) Exclusion {
+func (u *used) reasons(g *groups, near func(at *time.Time, dark bool) bool) func(*Item) Exclusion {
 	direct, shared, dark := map[string]origin{}, map[int]bool{}, map[int]bool{}
 	for _, o := range u.origins {
 		if o.dark() {
@@ -161,9 +181,6 @@ func (u *used) reasons(g *groups, windows []window) func(*Item) Exclusion {
 			direct[o.record] = o
 		}
 		shared[g.of(o.record)] = true
-	}
-	near := func(at *time.Time, dark bool) bool {
-		return slices.ContainsFunc(windows, func(w window) bool { return w.dark == dark && w.touches(at, w.days) })
 	}
 	return func(x *Item) Exclusion {
 		out := Exclusion{Item: x.ID}
@@ -218,7 +235,7 @@ func (d *Draw) pick(q SetRequest, free, lacking []*Item, beside []func(*Item) []
 		}
 	}
 	left := func(list []*Item) []*Item {
-		return slices.DeleteFunc(slices.Clone(list), func(x *Item) bool { return cells[x.ID] != nil && cells[x.ID].Kept == x.ID })
+		return slices.DeleteFunc(slices.Clone(list), func(x *Item) bool { return cells[x.ID] != nil && slices.Contains(cells[x.ID].Kept, x.ID) })
 	}
 	all := left(free)
 	few := q.RandomN > len(all)
@@ -265,13 +282,17 @@ func permutation(seed uint64, stream, n int) []int {
 	return rand.New(rand.NewPCG(seed, uint64(stream))).Perm(n)
 }
 
-// chance is how likely an item of a stratum was to be a case. One item of each
-// cell was not there to be drawn, and this one may have been the one.
+// chance is how likely an item of a stratum was to be a case. One record of each
+// cell was not there to be drawn, and that of this item may have been the one.
+// Whichever it was, it took as many items out of each stratum.
 func (d *Draw) chance(s Sized, c *Cell) *big.Rat {
-	size, all := s.Size, d.Eligible-len(d.Cells)
+	size, all := s.Size, d.Eligible
 	for _, x := range d.Cells {
-		if x.Stratum == s.ID {
-			size--
+		all -= len(x.Strata)
+		for _, id := range x.Strata {
+			if id == s.ID {
+				size--
+			}
 		}
 	}
 	p := probability(s.N, size, d.RandomN, all)
@@ -298,5 +319,5 @@ func (d *Draw) covered(s Sized) bool {
 	if len(d.Cells) == 0 {
 		return s.Size == 0 || d.chance(s, nil).Sign() > 0
 	}
-	return !slices.ContainsFunc(d.Cells, func(c Cell) bool { return c.Stratum == s.ID && d.chance(s, &c).Sign() == 0 })
+	return !slices.ContainsFunc(d.Cells, func(c Cell) bool { return slices.Contains(c.Strata, s.ID) && d.chance(s, &c).Sign() == 0 })
 }

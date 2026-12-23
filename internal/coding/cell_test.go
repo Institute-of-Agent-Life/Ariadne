@@ -2,6 +2,7 @@ package coding
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"math/bits"
 	"slices"
@@ -25,7 +26,7 @@ func subsets(set, n int) []int {
 	}
 }
 
-// small lists the frames of n items, each of which is of some kind.
+// small lists the choices of n things, each of which is of some kind.
 func small(n, kinds int) (out [][]int) {
 	if n == 0 {
 		return [][]int{{}}
@@ -40,191 +41,362 @@ func small(n, kinds int) (out [][]int) {
 	return out
 }
 
-func thing(i int) *Item { return &Item{ID: fmt.Sprint(i), Version: i} }
+// shape is a record of which this dataset has some items and that of a closed
+// set has some. The numbers are the strata of these items, and zero is the one
+// that something is drawn from.
+type shape struct{ here, there []int }
 
-func things(set int) (out []*Item) {
-	for i := range bits.Len(uint(set)) {
-		if set>>i&1 == 1 {
-			out = append(out, thing(i))
+func shapes(here, there [][]int) (out []shape) {
+	for _, a := range here {
+		for _, b := range there {
+			out = append(out, shape{a, b})
 		}
 	}
 	return out
 }
 
-// wants asks for n items of one stratum and some of all.
-func wants(stratum []int, n, random int) SetRequest {
-	q := SetRequest{Selection: Selection{RandomN: random}}
-	if len(stratum) > 0 {
-		ids := []string{}
-		for _, i := range stratum {
-			ids = append(ids, fmt.Sprint(i))
+// frames lists the choices of n records of some shapes.
+func frames(n int, kinds []shape) (out [][]shape) {
+	for _, choice := range small(n, len(kinds)) {
+		list := []shape{}
+		for _, k := range choice {
+			list = append(list, kinds[k])
 		}
-		q.Strata = []Stratum{{"s", "rare", Rule{Items: ids}, n}}
+		out = append(out, list)
+	}
+	return out
+}
+
+// table numbers the items of some records. Sets of items are bits.
+type table struct {
+	items      []*Item
+	all, named int   // of the stratum
+	of         []int // a record
+	list       []shape
+}
+
+func tabled(list []shape) table {
+	f := table{list: list}
+	for r, s := range list {
+		of := 0
+		for i, h := range s.here {
+			k := 1 << len(f.items)
+			f.items = append(f.items, &Item{ID: fmt.Sprintf("%d%c", r, 'a'+i), Record: fmt.Sprint(r)})
+			if f.all, of = f.all|k, of|k; h == 0 {
+				f.named |= k
+			}
+		}
+		f.of = append(f.of, of)
+	}
+	return f
+}
+
+func (f table) at(set int) (out []*Item) {
+	for i, x := range f.items {
+		if set>>i&1 == 1 {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func (f table) bits(d *Draw) (out int) {
+	for _, c := range d.Items {
+		out |= 1 << slices.IndexFunc(f.items, func(x *Item) bool { return x.ID == c.Item })
+	}
+	return out
+}
+
+func (f table) wants(n, random int) SetRequest {
+	q := SetRequest{Selection: Selection{RandomN: random}}
+	if f.named != 0 {
+		q.Strata = []Stratum{{"s", "rare", Rule{}, n}}
+		for _, x := range f.at(f.named) {
+			q.Strata[0].Rule.Items = append(q.Strata[0].Rule.Items, x.ID)
+		}
 	}
 	return q
 }
 
-var numbers = [][2]int{{0, 1}, {1, 0}, {1, 1}, {2, 0}, {0, 2}} // from the stratum and from all
+// beside is where a record stood in the draw of the closed set.
+func (f table) beside(x *Item) []string {
+	r, _ := strconv.Atoi(x.Record)
+	return []string{fmt.Sprint(f.list[r].there)}
+}
+
+// can is how likely an item was to be a case by what the draw says of itself.
+func (f table) can(d *Draw, i int) *big.Rat {
+	names := func(set int) (out []string) {
+		for _, x := range f.at(set) {
+			if slices.Contains(f.at(f.named), x) {
+				out = append(out, "s")
+			} else {
+				out = append(out, other)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	r, _ := strconv.Atoi(f.items[i].Record)
+	s := d.Strata[slices.IndexFunc(d.Strata, func(s Sized) bool { return s.ID == names(1 << i)[0] })]
+	c := slices.IndexFunc(d.Cells, func(c Cell) bool {
+		return slices.Equal(c.Strata, names(f.of[r])) && slices.Equal(c.Beside[0], f.beside(f.items[i]))
+	})
+	if c < 0 {
+		return d.chance(s, nil)
+	}
+	return d.chance(s, &d.Cells[c])
+}
+
+var (
+	numbers = [][2]int{{0, 1}, {1, 0}, {1, 1}, {2, 0}, {0, 2}} // from the stratum and from all
+	either  = [][]int{{0}, {1}}
+)
 
 // Every course of a draw that is as likely as another counts once. An item is a
 // case in as many of them as its probability says.
 func TestProbability(t *testing.T) {
 	t.Parallel()
-	const n = 4
 	designs := 0
-	for _, kinds := range small(n, 6) { // two strata here, three in a closed set
-		for _, number := range numbers {
-			for _, closed := range []bool{false, true} {
-				stratum, in, parts := []int{}, 0, map[int]int{}
-				for i, k := range kinds {
-					if k < 3 {
-						stratum, in = append(stratum, i), in|1<<i
+	for _, c := range []struct {
+		n     int
+		kinds []shape
+	}{
+		{4, shapes(either, [][]int{{0}, {1}, {2}})},
+		{3, shapes([][]int{{0}, {1}, {0, 0}, {0, 1}, {1, 0}, {1, 1}}, either)}, // records with two captures
+	} {
+		for _, list := range frames(c.n, c.kinds) {
+			f := tabled(list)
+			for _, number := range append(slices.Clone(numbers), [2]int{2, 1}, [2]int{0, 3}) {
+				for _, closed := range []bool{false, true} {
+					if f.named == 0 && number[0] > 0 {
+						continue
 					}
-					parts[k] |= 1 << i
-				}
-				q := wants(stratum, number[0], number[1])
-				if len(stratum) == 0 && number[0] > 0 {
-					continue
-				}
-				beside := []func(*Item) []string{}
-				kept := []int{0}
-				if closed {
-					beside = append(beside, func(x *Item) []string { return []string{fmt.Sprint(kinds[x.Version] % 3)} })
-					for _, part := range parts {
-						next := []int{}
-						for _, one := range subsets(part, 1) {
-							for _, k := range kept {
-								next = append(next, k|one)
-							}
+					beside, kept := []func(*Item) []string{}, []int{0}
+					if closed {
+						beside = append(beside, f.beside)
+						parts := map[string][]int{}
+						for r, s := range list {
+							k := fmt.Sprint(slices.Sorted(slices.Values(s.here)), s.there)
+							parts[k] = append(parts[k], f.of[r])
 						}
-						kept = next
-					}
-				}
-				found, all := make([]int, n), 0
-				for _, k := range kept {
-					left := (1<<n - 1) &^ k
-					for _, a := range subsets(left&in, number[0]) {
-						for _, b := range subsets(left, number[1]) {
-							all++
-							for i := range n {
-								found[i] += (a | b) >> i & 1
+						for _, part := range parts {
+							next := []int{}
+							for _, one := range part {
+								for _, k := range kept {
+									next = append(next, k|one)
+								}
 							}
+							kept = next
 						}
 					}
-				}
-				d := Draw{RandomN: number[1]}
-				err := d.pick(q, things(1<<n-1), nil, beside)
-				if all == 0 {
-					refused(t, err, "not_enough_items")
-					continue
-				}
-				must(t, err)
-				designs++
-				for i, k := range kinds {
-					s := d.Strata[len(d.Strata)-1]
-					if k < 3 {
-						s = d.Strata[0]
+					found, all := make([]int, len(f.items)), 0
+					for _, k := range kept {
+						for _, a := range subsets(f.named&^k, number[0]) {
+							for _, b := range subsets(f.all&^k, number[1]) {
+								all++
+								for i := range found {
+									found[i] += (a | b) >> i & 1
+								}
+							}
+						}
 					}
-					if got, want := d.chance(s, d.at(s.ID, fmt.Sprint(k%3))), big.NewRat(int64(found[i]), int64(all)); got.Cmp(want) != 0 {
-						t.Fatal(kinds, number, closed, i, got, want)
+					d := Draw{RandomN: number[1]}
+					err := d.pick(f.wants(number[0], number[1]), f.at(f.all), nil, beside)
+					if all == 0 {
+						refused(t, err, "not_enough_items")
+						continue
 					}
-				}
-				for _, c := range d.Items {
-					i := c.Item[0] - '0'
-					equal(t, c.Prob, big.NewRat(int64(found[i]), int64(all)).RatString())
+					must(t, err)
+					designs++
+					got := f.bits(&d)
+					for i, x := range f.items {
+						want := big.NewRat(int64(found[i]), int64(all))
+						if got := f.can(&d, i); got.Cmp(want) != 0 {
+							t.Fatal(list, number, closed, x.ID, got, want)
+						}
+						if got>>i&1 == 1 {
+							c, _ := d.chosen(x.ID)
+							equal(t, c.Prob, want.RatString())
+						}
+					}
 				}
 			}
 		}
 	}
-	if designs < 500 {
+	if designs < 2000 {
 		t.Fatal("a weak test", designs)
 	}
 }
 
-// at finds the cell of an item.
-func (d *Draw) at(stratum string, beside ...string) *Cell {
-	for i, c := range d.Cells {
-		if c.Stratum == stratum && slices.Equal(c.Beside[0], beside) {
-			return &d.Cells[i]
-		}
-	}
-	return nil
-}
-
-// In every small design with one closed set, no result tells a case of it to
+// In every small design with one closed set, no result tells a record of it to
 // somebody who knows its strata and numbers. What was certain to be drawn was
-// known before. The two counts for each size come from a separate count.
+// known before. The numbers of designs, and of those that are not refused, come
+// from a separate count.
 func TestNoResultNamesACase(t *testing.T) {
 	t.Parallel()
-	for n, want := range map[int][2]int{3: {410, 32}, 4: {760, 182}} {
-		designs, accepted, all := 0, 0, 1<<n-1
-		for _, kinds := range small(n, 4) { // two strata in the closed set, two here
-			there, here := 0, []int{}
-			for i, k := range kinds {
-				if k < 2 {
-					there |= 1 << i
-				}
-				if k%2 == 0 {
-					here = append(here, i)
-				}
+	for _, c := range []struct {
+		n     int
+		kinds []shape
+		seeds uint64
+		want  [2]int
+	}{
+		{3, shapes(either, either), 150, [2]int{410, 32}}, {4, shapes(either, either), 150, [2]int{760, 182}},
+		{3, shapes([][]int{{0}, {0, 0}, {0, 1}}, [][]int{{0}, {0, 1}}), 600, [2]int{1400, 84}},
+	} {
+		designs, accepted := 0, 0
+		for _, list := range frames(c.n, c.kinds) {
+			f, there := tabled(list), []shape{}
+			for _, s := range list {
+				there = append(there, shape{here: s.there})
 			}
-			beside := func(x *Item) []string { return []string{fmt.Sprint(there >> x.Version & 1)} }
+			then, all := tabled(there), 1<<c.n-1 // here a bit is a record
+			records := func(f table, set int) (out int) {
+				for r, of := range f.of {
+					if of&set != 0 {
+						out |= 1 << r
+					}
+				}
+				return out
+			}
+			items := func(records int) (out int) {
+				for r, of := range f.of {
+					if records>>r&1 == 1 {
+						out |= of
+					}
+				}
+				return out
+			}
 			for _, before := range numbers {
-				worlds, sure := map[int]bool{}, all
-				for _, a := range subsets(there, before[0]) {
-					for _, b := range subsets(all, before[1]) {
-						worlds[a|b], sure = true, sure&(a|b)
+				worlds, known, sure := map[int]bool{}, all, then.all
+				for _, a := range subsets(then.named, before[0]) {
+					for _, b := range subsets(then.all, before[1]) {
+						w := records(then, a|b)
+						worlds[w], known, sure = true, known&w, sure&(a|b)
 					}
 				}
 				for _, number := range numbers {
 					if len(worlds) == 0 {
 						continue
 					}
-					if designs++; len(here) < number[0] {
+					if designs++; f.named == 0 && number[0] > 0 {
 						continue
 					}
-					told := map[int]int{} // the cases that are closed whenever a result is seen
+					told := map[int]int{} // the records that are closed whenever a result is seen
 					for world := range worlds {
 						seen, d := 0, Draw{}
-						for seed := range uint64(150) {
+						for seed := range c.seeds {
 							d = Draw{Seed: seed, RandomN: number[1]}
-							if err := d.pick(wants(here, number[0], number[1]), things(all&^world), things(world&^sure), []func(*Item) []string{beside}); err != nil {
+							lacking := f.at(items(world &^ records(then, sure)))
+							if err := d.pick(f.wants(number[0], number[1]), f.at(f.all&^items(world)), lacking, []func(*Item) []string{f.beside}); err != nil {
 								refused(t, err, "not_enough_items")
 								equal(t, seen, 0) // and not by chance
 								break
 							}
-							result := 0
-							for _, c := range d.Items {
-								result |= 1 << (c.Item[0] - '0')
-							}
+							result := f.bits(&d)
 							if _, ok := told[result]; !ok {
 								told[result] = all
 							}
 							told[result], seen = told[result]&world, seen|result
 						}
-						for _, x := range things(all &^ world) {
-							s := d.Strata[len(d.Strata)-1]
-							if slices.Contains(here, x.Version) {
-								s = d.Strata[0]
+						for i := range f.items {
+							if seen == 0 || items(world)>>i&1 == 1 {
+								continue
 							}
-							if can := seen > 0 && d.chance(s, d.at(s.ID, beside(x)...)).Sign() > 0; can != (seen>>x.Version&1 == 1) {
-								t.Error(kinds, before, number, world, x.ID, "can be drawn:", can)
+							if can := f.can(&d, i).Sign() > 0; can != (seen>>i&1 == 1) {
+								t.Error(list, before, number, world, i, "can be drawn:", can)
 							}
 						}
 					}
 					if len(told) > 0 {
 						accepted++
 					}
-					for result, cases := range told {
-						if cases&^sure != 0 {
-							t.Errorf("%v %v %v: %b tells %b", kinds, before, number, result, cases)
+					for result, records := range told {
+						if records&^known != 0 {
+							t.Errorf("%v %v %v: %b tells %b", list, before, number, result, records)
 						}
 					}
 				}
 			}
 		}
-		equal(t, [2]int{designs, accepted}, want)
+		equal(t, [2]int{designs, accepted}, c.want)
 	}
+}
+
+// The captures of a record are closed, drawn and set aside together. Otherwise
+// all that is left of the others would say which one is missing.
+func TestCapturesOfARecord(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]string{1: "A: b c, B: a c, C: a b", 2: "A: bb cc, B: aa cc, C: aa bb", 3: "A: refused, B: refused, C: refused"} {
+		got := map[string]map[string]bool{}
+		for seed := uint64(1); len(got) < 3 && seed < 40; seed++ {
+			l := fresh(t)
+			l.seed = func() uint64 { return seed }
+			may, one := l.enter("store", "2025-05-01", "id,text\na,很慢\nb,不错\nc,找不到入口\n", nil)
+			june, two := l.enter("store", "2025-06-01", "id,text\na,卡顿了\nb,好用\nc,闪退两次\n", &may)
+			set, err := l.check(l.pick([]refs.Ref{may}, []refs.Ref{one}), 1, anyTime)
+			must(t, err)
+			world := strings.ToUpper(l.cases(set))
+			if got[world] != nil {
+				continue
+			}
+			got[world] = map[string]bool{}
+			l.sealed(set)
+			now := l.captures([]refs.Ref{may, june}, []refs.Ref{one, two})
+			for seed := range uint64(30) {
+				l.seed = func() uint64 { return seed }
+				l.read(func(r *Reader) error {
+					f, err := r.Frame(now)
+					must(t, err)
+					u, err := r.used("")
+					must(t, err)
+					d, err := r.sample(SetRequest{Role: Dev, Dataset: now, Selection: Selection{RandomN: n}}, f, u)
+					if err != nil {
+						refused(t, err, "not_enough_items")
+						got[world]["refused"] = true
+						return nil
+					}
+					records := ""
+					for _, c := range d.Items {
+						records += f.at[c.Item].Record[len("store:"):]
+						equal(t, c.Prob, big.NewRat(int64(n), 4).RatString()) // of its own record, one of two, and n of two items
+					}
+					got[world][records] = true
+					return nil
+				})
+			}
+		}
+		out := []string{}
+		for _, world := range slices.Sorted(maps.Keys(got)) {
+			out = append(out, world+": "+strings.Join(slices.Sorted(maps.Keys(got[world])), " "))
+		}
+		equal(t, strings.Join(out, ", "), want)
+	}
+
+	// One capture is too close in time to a closed set, so the other one is not
+	// there to be drawn either. What is known to be close is another matter.
+	l := fresh(t)
+	may, one := l.enter("store", "2025-05-01", "id,text,date\na,很慢,2025-04-01\nb,不错,2025-04-02\nc,找不到入口,2025-04-20\nd,没有回音,2025-04-21\ne,一切都好,2025-01-10\nf,界面清楚,2025-02-10\n", nil)
+	june, two := l.enter("store", "2025-06-01", "id,text,date\na,卡顿了,2025-05-20\nb,好用,2025-05-21\nc,闪退两次,2025-05-22\nd,还算可以,2025-05-23\ne,没有变化,2025-05-24\nf,比较满意,2025-05-25\n", &may)
+	now := l.captures([]refs.Ref{may, june}, []refs.Ref{one, two})
+	set := l.rare(l.pick([]refs.Ref{may}, []refs.Ref{one}), TimeRule{Rule: "disjoint", GapDays: 1}, "a", "c")
+	o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: now, Selection: Selection{RandomN: 1}})
+	must(t, err)
+	l.opened(o.Ref)
+	equal(t, l.view(o.Ref.ID).Details.Withheld, true)
+	l.opened(set)
+	reasons := map[string]string{}
+	l.read(func(r *Reader) error {
+		f, err := r.Frame(now)
+		must(t, err)
+		v, err := r.Set(o.Ref.ID)
+		for _, x := range v.Details.Excluded {
+			reasons[f.at[x.Item].Record[len("store:"):]] += x.Reason + " "
+		}
+		equal(t, []any{*v.Details.Eligible, len(v.Details.Cells), v.Details.Cells[0].Size, len(v.Details.Cells[0].Kept)}, []any{4, 1, 2, 2})
+		return err
+	})
+	equal(t, reasons, map[string]string{"a": "reserved reserved ", "b": "reserved reserved ", "c": "reserved reserved ", "d": "reserved reserved "})
 }
 
 func (l *lab) stratum(n int, items ...string) Stratum {
@@ -441,9 +613,9 @@ func TestDrawAgain(t *testing.T) {
 	must(t, err)
 	left := slices.Clone(free)
 	for n, c := range d.Cells {
-		items := slices.DeleteFunc(slices.Clone(free), func(i string) bool { return in(mine, i) != c.Stratum || in(there, i) != c.Beside[0][0] })
-		equal(t, []any{c.Size, c.Kept}, []any{len(items), items[permutation(seed, -1-n, len(items))[0]]})
-		left = slices.DeleteFunc(left, func(i string) bool { return i == c.Kept })
+		items := slices.DeleteFunc(slices.Clone(free), func(i string) bool { return in(mine, i) != c.Strata[0] || in(there, i) != c.Beside[0][0] })
+		equal(t, []any{c.Size, c.Kept}, []any{len(items), []string{items[permutation(seed, -1-n, len(items))[0]]}})
+		left = slices.DeleteFunc(left, func(i string) bool { return i == c.Kept[0] })
 	}
 	equal(t, []int{len(d.Cells), *d.Eligible}, []int{4, len(free)})
 	got := []string{}
