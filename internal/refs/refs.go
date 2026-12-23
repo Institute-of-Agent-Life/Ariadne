@@ -166,10 +166,19 @@ func (e *FieldError) Error() string {
 }
 func (e *FieldError) Is(target error) bool { return target == ErrInvalid }
 
-// coreOnly are the members that the core writes, whoever asks for something: who
-// did it, and references to decisions.
+// core are the members that the core writes, whoever asks for something.
+var core = []string{"by", "proposed_by", "decided_by", "pass", "sufficient", "set_at", "set_seq", "seen"}
+
+// coreOnly also covers a reference to a decision, and a member that anybody may
+// have as long as it does not hold a judgment.
 func coreOnly(name string, value any) bool {
-	return slices.Contains([]string{"by", "proposed_by", "decided_by"}, name) || name == "kind" && (value == decisionKind || value == "decision")
+	switch name {
+	case "kind":
+		return value == decisionKind || value == "decision"
+	case "state", "verdict", "discriminant", "order_evidence":
+		return value == "pass" || value == "fail" || value == "sufficient" || value == "insufficient"
+	}
+	return slices.Contains(core, name)
 }
 
 // Reserved finds the members that only the core writes, at any depth, and names

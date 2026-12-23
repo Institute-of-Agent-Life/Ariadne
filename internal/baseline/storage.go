@@ -182,6 +182,19 @@ func syncedStat(f *os.File) (os.FileInfo, error) {
 	return f.Stat()
 }
 
+// settledStat is syncedStat for a file that is only read. Its identity settles
+// once its writes left the page cache. The drive need not empty its own cache,
+// which takes tens of milliseconds for every file on a busy external disk.
+func settledStat(f *os.File) (os.FileInfo, error) {
+	for {
+		if err := syscall.Fsync(int(f.Fd())); err == nil {
+			return f.Stat()
+		} else if err != syscall.EINTR {
+			return nil, &os.PathError{Op: "fsync", Path: f.Name(), Err: err}
+		}
+	}
+}
+
 func openRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	return openRegularChecked(root, name, nil)
 }
@@ -204,7 +217,7 @@ func openRegularChecked(root *os.Root, name string, beforeOpen func()) (*os.File
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := syncedStat(f)
+	st, err := settledStat(f)
 	if err == nil {
 		entry, statErr := root.Lstat(name)
 		if statErr != nil {

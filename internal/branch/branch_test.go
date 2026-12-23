@@ -321,6 +321,33 @@ func TestExistingRestore(t *testing.T) {
 	in.Changes[0].Remove = nil
 	f.execute(t, f.authorize(t, f.propose(t, in)), 613)
 }
+
+// A run that could not start says which program is missing.
+func TestMissingProgram(t *testing.T) {
+	f := setup(t, "v86", "merge", nil)
+	req := f.authorize(t, f.propose(t, input(f.base, "batch", "", Change{Lever: "dedupe", Old: "merge", New: "keep"})))
+	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin") // without the folder that holds R
+	r, e := f.Run(req)
+	must(t, e)
+	if r.Status != "refused" || r.Refusal != "missing_program Rscript" {
+		t.Fatal(r)
+	}
+	states, e := f.ProposalStatuses()
+	must(t, e)
+	kept := states[0].Authorizations[0].Runs[0].Result
+	if *kept != *r {
+		t.Fatal("read back", kept)
+	}
+	// A result that was stored without the reason still counts.
+	slot := filepath.Join(f.work, states[0].Authorizations[0].Runs[0].use())
+	must(t, os.WriteFile(slot, bytes.Replace(read(t, slot), []byte(`,"refusal":"`+r.Refusal+`"`), nil, 1), 0o600))
+	states, e = f.ProposalStatuses()
+	must(t, e)
+	if len(states[0].Authorizations[0].Runs) != 1 {
+		t.Fatal(states)
+	}
+}
+
 func TestDefinitionAndGap(t *testing.T) {
 	t.Parallel()
 	f := setup(t, "v86", "merge", nil)

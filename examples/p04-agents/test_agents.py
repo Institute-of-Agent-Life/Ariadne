@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -207,6 +208,37 @@ class Oracle(Copies):
                     self.assertGreater(abs(x - oracle["coef"]["x"]), 1e-6)
                     self.assertIn("coef x", report)
                     self.assertIn("delta=", report)
+
+    def test_compare_names_each_shifted_key(self):
+        out = pipeline(self.copy(), "text")
+        oracle = self.oracle("text")
+        self.compare(oracle, out)
+        path = out / "estimate.txt"
+        original = path.read_text(encoding="utf-8")
+        for name in ("(Intercept)", "x", "a"):
+            for shift, code in (("2e-9", 1), ("5e-10", 0)):
+                with self.subTest(name=name, shift=shift):
+                    lines = [line.split(" ") for line in original.splitlines()]
+                    row, = [line for line in lines if line[0] == name]
+                    row[1] = str(Decimal(str(oracle["coef"][name])) + Decimal(shift))
+                    path.write_text("\n".join(map(" ".join, lines)) + "\n", encoding="utf-8")
+                    report = self.compare(oracle, out, code)
+                    self.assertEqual(re.findall(r"^coef (\S+) delta=", report, re.M), [name] if code else [])
+        path.write_text(original.replace("(Intercept) ", "constant "), encoding="utf-8")
+        self.assertEqual(self.compare(oracle, out, 1), "coef (Intercept): missing or ambiguous\n")
+
+    def test_compare_saves_what_the_run_said(self):
+        out = pipeline(self.copy(), "text")
+        path = out / "estimate.txt"
+        path.write_text(path.read_text(encoding="utf-8").replace("\nx ", "\nx 999 "), encoding="utf-8")
+        spec, saved = self.root / "oracle.json", self.root / "run.json"
+        spec.write_text(json.dumps(self.oracle("text")), encoding="utf-8")
+        result = subprocess.run([PYTHON, "-I", ROOT / "compare.py", "--oracle", spec, "--run", out,
+                                 "--save", saved], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        run = read(saved)
+        self.assertEqual(run["coef"]["x"], "999")
+        self.assertEqual((run["N"], len(run["members"]), len(run["units"])), ("48", 576, 48))
 
     def test_compare_archive_failure_and_recovery(self):
         work = self.copy()

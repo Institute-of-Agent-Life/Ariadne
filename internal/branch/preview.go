@@ -324,6 +324,36 @@ func (b *baseData) valuesFor(data tables, level, id string, fields ...string) ro
 	}
 	return out
 }
+
+// Reached is something that a change can alter: a node of the declared flow, or
+// the coefficient at the end of it.
+type Reached struct{ Kind, ID string }
+
+// reaches follows the declared flow from the nodes that a change acts on. Every
+// lever and every change of code acts on the cleaning, as derive does.
+func (b *baseData) reaches() (out []Reached) {
+	reachable := map[string]bool{}
+	for _, n := range b.decl.Flow.Nodes {
+		if n.Kind == "cleaning" {
+			reachable[n.ID] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, e := range b.decl.Flow.Edges {
+			if reachable[e.From] && !reachable[e.To] {
+				reachable[e.To] = true
+				changed = true
+			}
+		}
+	}
+	for _, n := range b.decl.Flow.Nodes {
+		if reachable[n.ID] && n.Kind != "cleaning" {
+			out = append(out, Reached{n.Kind, n.ID})
+		}
+	}
+	return append(out, Reached{"coefficient", b.decl.Coefficient.Term})
+}
 func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	outside := map[string]bool{}
 	for _, key := range union(b.data["membership"], t["membership"]) {
@@ -376,27 +406,9 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	}
 	v.Outside = sorted(outside)
 	v.InScope = len(outside) == 0
-	reachable := map[string]bool{}
-	for _, n := range b.decl.Flow.Nodes {
-		if n.Kind == "cleaning" {
-			reachable[n.ID] = true
-		}
+	for _, x := range b.reaches() {
+		v.Downstream = append(v.Downstream, Downstream{x.ID, "未重算"})
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, e := range b.decl.Flow.Edges {
-			if reachable[e.From] && !reachable[e.To] {
-				reachable[e.To] = true
-				changed = true
-			}
-		}
-	}
-	for _, n := range b.decl.Flow.Nodes {
-		if reachable[n.ID] && n.Kind != "cleaning" {
-			v.Downstream = append(v.Downstream, Downstream{n.ID, "未重算"})
-		}
-	}
-	v.Downstream = append(v.Downstream, Downstream{b.decl.Coefficient.Term, "未重算"})
 	scope, delta := p.reach()
 	near := map[string]string{}
 	switch scope {

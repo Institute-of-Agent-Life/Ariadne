@@ -4,30 +4,34 @@ import (
 	"cmp"
 	"html"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
 var (
-	tag       = regexp.MustCompile(`^<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^'">])*)>`)
-	opening   = regexp.MustCompile(`^</?[a-zA-Z]`)
-	attribute = regexp.MustCompile(`(?i)\b(colspan|rowspan)\s*=\s*["']?\s*([0-9]+)`)
-	blocks    = strings.Fields("p div h1 h2 h3 h4 h5 h6 li dt dd blockquote pre figcaption caption section article header footer main aside ul ol dl body table")
-	opaque    = strings.Fields("script style textarea title template noscript")
+	blocks = strings.Fields("p div h1 h2 h3 h4 h5 h6 li dt dd blockquote pre figcaption caption section article header footer main aside ul ol dl body table")
+	groups = strings.Fields("thead tbody tfoot")
+	opaque = strings.Fields("script style textarea title template noscript")
+	spans  = [2]string{"rowspan", "colspan"}
 )
+
+// space separates the parts of a tag.
+const space = " \t\n\f\r"
 
 // mostSpan is far beyond any table that somebody reads. To take a longer span
 // for a shorter one would put the cells after it under other headers.
 const mostSpan = 999
 
-// table collects one table. grid repeats a cell that spans several places.
+// table collects one table. grid repeats a cell that spans several places. It is
+// unsure when the page does not say clearly where the cells are.
 type table struct {
-	number   int
-	grid     map[[2]int]placed
-	row, col int
-	cell     bool
+	number       int
+	grid         map[[2]int]placed
+	row, col     int
+	deepest      int  // the last row that a cell reaches
+	span         Span // of the cell that is open
+	cell, unsure bool
 }
 
 type placed struct {
@@ -42,18 +46,52 @@ type htmlReader struct {
 	count      int
 	limits     *limits
 	err        error // the first limit that was passed
-	text       strings.Builder
+
+	line   strings.Builder // the source of the last line
+	text   strings.Builder // the words of the lines before it
+	breaks int             // the lines that ended since the last word
+	lines  int             // the line breaks in the text
 }
 
-// flush ends the text collected so far. Runs of white space are one space, as
-// a browser shows them, and only <br> breaks a line.
-func (h *htmlReader) flush() string {
-	lines := strings.Split(h.text.String(), "\x00")
-	h.text.Reset()
-	for i, l := range lines {
-		lines[i] = strings.Join(strings.Fields(html.UnescapeString(l)), " ")
+// endLine adds the words of the last line to the text. Runs of white space are
+// one space, as a browser shows them, and only <br> breaks a line. Breaks are
+// written once a word follows them, and nothing is written past a limit.
+func (h *htmlReader) endLine() {
+	for word := range strings.FieldsSeq(html.UnescapeString(h.line.String())) {
+		gap, sep := 0, byte(' ')
+		if h.text.Len() == 0 {
+			h.breaks = 0
+		} else if gap = max(h.breaks, 1); h.breaks > 0 {
+			sep = '\n'
+		}
+		h.lines += h.breaks
+		if h.inner() == nil && h.lines >= h.limits.parts || int64(h.text.Len()+gap+len(word)) > h.limits.text {
+			h.err = ErrTooLarge
+			return
+		}
+		for range gap {
+			h.text.WriteByte(sep)
+		}
+		h.text.WriteString(word)
+		h.breaks = 0
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	h.line.Reset()
+	h.breaks++
+}
+
+// drop forgets text that belongs to nothing.
+func (h *htmlReader) drop() {
+	h.line.Reset()
+	h.text.Reset()
+	h.breaks, h.lines = 0, 0
+}
+
+// flush ends the text collected so far.
+func (h *htmlReader) flush() string {
+	h.endLine()
+	text := h.text.String()
+	h.drop()
+	return text
 }
 
 func (h *htmlReader) paragraph() {
@@ -70,8 +108,8 @@ func (h *htmlReader) may(parts, text int) bool {
 }
 
 // place counts all that the cell will take in the result before it takes any.
-func (h *htmlReader) place(t *table, span Span, text string) {
-	rows, cols := max(span[0], 1), max(span[1], 1)
+func (h *htmlReader) place(t *table, text string) {
+	rows, cols := t.span[0], t.span[1]
 	if !h.may(rows*cols, rows*cols*len(text)) {
 		return
 	}
@@ -84,16 +122,22 @@ func (h *htmlReader) place(t *table, span Span, text string) {
 	x := placed{text, [2]int{t.row, t.col}}
 	for r := range rows {
 		for c := range cols {
-			t.grid[[2]int{t.row + r, x.start[1] + c}] = x
+			at := [2]int{t.row + r, x.start[1] + c}
+			if _, taken := t.grid[at]; taken {
+				t.unsure = true
+			}
+			t.grid[at] = x
 		}
 	}
 	t.col += cols
+	t.deepest = max(t.deepest, t.row+rows-1)
 }
 
-func (h *htmlReader) endCell(span Span) {
+func (h *htmlReader) endCell() {
 	if t := h.inner(); t != nil && t.cell {
+		text := h.flush()
 		t.cell = false
-		h.place(t, span, h.flush())
+		h.place(t, text)
 	}
 }
 func (h *htmlReader) inner() *table {
@@ -103,18 +147,93 @@ func (h *htmlReader) inner() *table {
 	return h.tables[len(h.tables)-1]
 }
 
+// htmlTag is what matters in a tag.
+type htmlTag struct {
+	name    string
+	closing bool
+	given   [2]bool // of the spans
+	span    [2]string
+	quote   bool // one stands in a name, where it cannot be
+	size    int
+}
+
+// readTag takes the tag at the start of src apart as a browser does, which opens
+// quotes only after "=" and goes by the first of two attributes with one name. It
+// is not ok if the tag never ends.
+func readTag(src string) (x htmlTag, ok bool) {
+	s, closing := strings.CutPrefix(src[1:], "/")
+	n := strings.IndexAny(s, space+"/>")
+	if n < 0 {
+		return x, false
+	}
+	x.name, x.closing, x.quote = strings.ToLower(s[:n]), closing, strings.ContainsAny(s[:n], `"'`)
+	for s = strings.TrimLeft(s[n:], space+"/"); s != "" && s[0] != '>'; s = strings.TrimLeft(s, space+"/") {
+		n = strings.IndexAny(s[1:], space+"/=>") + 1
+		if n == 0 {
+			return x, false
+		}
+		name, value := s[:n], ""
+		x.quote = x.quote || strings.ContainsAny(name, `"'`)
+		s = strings.TrimLeft(s[n:], space)
+		if rest, given := strings.CutPrefix(s, "="); given {
+			if value, s, ok = cutValue(strings.TrimLeft(rest, space)); !ok {
+				return x, false
+			}
+		}
+		for i, span := range spans {
+			if !x.given[i] && len(name) == len(span) && strings.EqualFold(name, span) {
+				x.given[i], x.span[i] = true, value
+			}
+		}
+	}
+	x.size = len(src) - len(s) + 1
+	return x, s != ""
+}
+
+func cutValue(s string) (value, rest string, ok bool) {
+	if s != "" && (s[0] == '"' || s[0] == '\'') {
+		return strings.Cut(s[1:], s[:1])
+	}
+	n := strings.IndexAny(s, space+">")
+	if n < 0 {
+		return "", "", false
+	}
+	return s[:n], s[n:], true
+}
+
+// span reads how many rows and columns a cell takes. If that is no plain number,
+// nobody can tell where the cells after it stand.
+func (h *htmlReader) span(t *table, x htmlTag) Span {
+	out := Span{1, 1}
+	for i, given := range x.given {
+		if !given {
+			continue
+		}
+		digits := strings.Trim(html.UnescapeString(x.span[i]), space)
+		n, err := strconv.Atoi(digits)
+		switch {
+		case strings.Trim(digits, "0123456789") != "", n == 0:
+			t.unsure = true
+		case err != nil, n > mostSpan:
+			h.err = ErrTooLarge
+		default:
+			out[i] = n
+		}
+	}
+	return out
+}
+
 // parseHTML reads the paragraphs and the table cells of a page. It has no
 // other effect, so the page cannot load anything or run a script. It passes over
 // the page once, however the page is made.
 func parseHTML(src string, m *limits) ([]string, []Cell, error) {
 	h := &htmlReader{limits: m}
-	var span Span
 	for len(src) > 0 && h.err == nil {
 		i := strings.IndexByte(src, '<')
 		if i < 0 {
 			i = len(src)
 		}
-		h.text.WriteString(src[:i])
+		h.line.WriteString(src[:i])
 		if src = src[i:]; src == "" {
 			break
 		}
@@ -126,26 +245,33 @@ func parseHTML(src string, m *limits) ([]string, []Cell, error) {
 			_, src, _ = strings.Cut(src, ">")
 			continue
 		}
-		m := tag.FindStringSubmatch(src)
-		if m == nil && opening.MatchString(src) {
-			// This tag never ends, so there is no other one behind it.
-			h.text.WriteString(html.EscapeString(src))
-			break
-		}
-		if m == nil {
-			h.text.WriteString("&lt;")
+		if name := strings.TrimPrefix(src[1:], "/"); name == "" || (name[0]|0x20) < 'a' || (name[0]|0x20) > 'z' {
+			h.line.WriteString("&lt;")
 			src = src[1:]
 			continue
 		}
-		src = src[len(m[0]):]
-		name, closing := strings.ToLower(m[2]), m[1] != ""
-		if !closing && slices.Contains(opaque, name) {
-			src = src[ending(src, name):]
-			continue
+		x, ok := readTag(src)
+		if !ok {
+			// This tag never ends, so there is no other one behind it.
+			h.line.WriteString(html.EscapeString(src))
+			break
 		}
-		h.element(name, closing, m[3], &span)
+		source := src[:x.size]
+		src = src[x.size:]
+		switch {
+		case x.quote:
+			// These are words, or a tag that somebody got wrong.
+			h.line.WriteString(html.EscapeString(source))
+			for _, t := range h.tables {
+				t.unsure = true
+			}
+		case !x.closing && slices.Contains(opaque, x.name):
+			src = src[ending(src, x.name):]
+		default:
+			h.element(x)
+		}
 	}
-	h.endCell(span)
+	h.endCell()
 	h.paragraph()
 	cells := h.cells()
 	if h.err != nil {
@@ -168,47 +294,46 @@ func ending(src, name string) int {
 	}
 }
 
-func (h *htmlReader) element(name string, closing bool, attributes string, span *Span) {
-	t := h.inner()
+func (h *htmlReader) element(x htmlTag) {
+	t, name := h.inner(), x.name
 	switch {
 	case name == "br":
-		h.text.WriteByte(0)
-	case name == "table" && !closing:
+		h.endLine()
+	case name == "table" && !x.closing:
 		if t == nil {
 			h.paragraph()
 		} else {
-			h.flush() // the text before a nested table is not a cell of its own
+			h.drop() // the text before a nested table is not a cell of its own
 		}
 		if h.count++; len(h.tables) >= h.limits.tables {
 			h.err = ErrTooLarge
 		}
-		h.tables = append(h.tables, &table{number: h.count, grid: map[[2]int]placed{}, row: -1})
+		if h.may(1, 0) {
+			h.tables = append(h.tables, &table{number: h.count, grid: map[[2]int]placed{}, row: -1, deepest: -1})
+		}
 	case name == "table" && t != nil:
-		h.endCell(*span)
+		h.endCell()
 		h.done, h.tables = append(h.done, t), h.tables[:len(h.tables)-1]
-		h.flush()
+		h.drop()
+	case t != nil && slices.Contains(groups, name):
+		// No cell reaches from one group of rows into the next.
+		if h.endCell(); t.deepest > t.row {
+			t.unsure = true
+		}
 	case t != nil && (name == "tr" || name == "td" || name == "th"):
-		h.endCell(*span)
-		h.flush()
-		if closing {
+		h.endCell()
+		h.drop()
+		if x.closing {
 			return
 		}
 		if name == "tr" || t.row < 0 {
 			t.row, t.col = t.row+1, 0
 		}
 		if name != "tr" {
-			t.cell, *span = true, Span{1, 1}
-			for _, a := range attribute.FindAllStringSubmatch(attributes, -1) {
-				n, err := strconv.Atoi(a[2])
-				if err != nil || n > mostSpan {
-					h.err = ErrTooLarge
-					return
-				}
-				span[map[bool]int{true: 1, false: 0}[strings.EqualFold(a[1], "colspan")]] = n
-			}
+			t.cell, t.span = true, h.span(t, x)
 		}
 	case t != nil && t.cell && slices.Contains(blocks, name):
-		h.text.WriteByte(0)
+		h.endLine()
 	case t == nil && slices.Contains(blocks, name):
 		h.paragraph()
 	}
@@ -229,7 +354,7 @@ func (h *htmlReader) cells() []Cell {
 			if !h.may(0, len(row)+len(col)) {
 				return nil
 			}
-			out = append(out, Cell{t.number, p[0], p[1], x.start, row, col, x.text})
+			out = append(out, Cell{t.number, p[0], p[1], x.start, row, col, x.text, t.unsure})
 		}
 	}
 	return out

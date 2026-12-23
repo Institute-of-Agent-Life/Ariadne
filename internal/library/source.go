@@ -241,7 +241,7 @@ func (t *Text) place(x Excerpt, kind string) (at Position, around []rune, ok boo
 		}
 		return at, around, true
 	case c != nil && kind == "html":
-		i := slices.IndexFunc(t.Cells, func(x Cell) bool { return x.Table == c.Table && x.Row == c.Row && x.Col == c.Col })
+		i := slices.IndexFunc(t.Cells, func(x Cell) bool { return x.at(*c) })
 		if i < 0 {
 			return at, nil, false
 		}
@@ -254,18 +254,17 @@ func (t *Text) place(x Excerpt, kind string) (at Position, around []rune, ok boo
 	return at, []rune(page.Paragraphs[at.Paragraph-1].Text), true
 }
 
-// table compares the headers. Only HTML has cells. In other text the label of
-// the row has to be on the line of the number, and nobody but the researcher
-// can tell the column.
+// table compares the headers. Only HTML has cells, and not every table there says
+// clearly under which headers they are. In other text the label of the row has to
+// be on the line of the number, and nobody but the researcher can tell the column.
 func (p *Passage) table(t *Text, around []rune) {
 	at := p.Loc.Table
 	if p.Place.Cell != [3]int{} {
-		same := slices.ContainsFunc(t.Cells, func(x Cell) bool {
-			return x.Table == at.Table && x.Row == at.Row && x.Col == at.Col && x.RowHeader == at.RowHeader && x.ColHeader == at.ColHeader && x.Text == p.Quote
-		})
-		if *p.TableCheck = OK; !same {
+		x := t.Cells[slices.IndexFunc(t.Cells, func(x Cell) bool { return x.at(*at) })]
+		if x.Text != p.Quote || !x.Unsure && (x.RowHeader != at.RowHeader || x.ColHeader != at.ColHeader) {
 			p.Check = QuoteMismatch
-			*p.TableCheck = Unverifiable
+		} else if !x.Unsure {
+			*p.TableCheck = OK
 		}
 		return
 	}

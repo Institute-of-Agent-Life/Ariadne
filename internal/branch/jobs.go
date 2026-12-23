@@ -386,13 +386,19 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 		return nil, e
 	}
 	j, nonce, e := s.Begin(binding, t, d.runs.Name(), n, nil)
+	if errors.Is(e, jobs.ErrHeld) {
+		return nil, fmt.Errorf("%w: %w", ErrConflict, e)
+	}
+	if errors.Is(e, jobs.ErrConflict) {
+		return nil, ErrConflict
+	}
 	if e != nil {
-		if errors.Is(e, jobs.ErrConflict) {
-			return nil, ErrConflict
-		}
 		return nil, e
 	}
 	j, e = d.deliver(s, j, nonce)
+	if e == nil {
+		e = withheld(j)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -435,6 +441,9 @@ func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest st
 		return nil, e
 	}
 	j, nonce, e := s.Begin(binding, t, d.runs.Name(), x.Preview.Version, register)
+	if errors.Is(e, jobs.ErrHeld) {
+		return nil, fmt.Errorf("%w: %w", ErrConflict, e)
+	}
 	if errors.Is(e, jobs.ErrConflict) {
 		return nil, ErrConflict
 	}
@@ -445,10 +454,22 @@ func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest st
 		return d.reuseResult(j)
 	}
 	j, e = d.deliver(s, j, nonce)
+	if e == nil {
+		e = withheld(j)
+	}
 	if e != nil {
 		return nil, e
 	}
 	return d.jobResult(j, x, b)
+}
+
+// withheld returns ErrHeld for work that a deferral kept from starting, whatever
+// was decided since.
+func withheld(j *jobs.Job) error {
+	if e := j.HeldBy(); e != nil {
+		return fmt.Errorf("%w: %w", ErrConflict, e)
+	}
+	return nil
 }
 func (d *Dispatcher) joinRun(x Binding, b *baseData) (*Result, error) {
 	d.unlock()
@@ -514,7 +535,7 @@ func (d *Dispatcher) commitJob(j *jobs.Job, r *jobs.Receipt) error {
 		return ErrConflict
 	}
 	if u.Result != nil {
-		if *u.Result != *v {
+		if !u.Result.same(*v) {
 			return ErrConflict
 		}
 		return nil

@@ -298,6 +298,16 @@ func TestSubmit(t *testing.T) {
 			t.Errorf("%s is not named: %v", field, err)
 		}
 	}
+	// The rules for every request hold here too, however deep a member is, and more
+	// of them for an assistant.
+	for member, value := range map[string]any{"decision": "d", "origin": nil, "supersedes": nil, "status": "adopted", "check": "ok", "checks": nil, "table_check": "ok",
+		"timing": "before", "favors": "a", "pass": true, "sufficient": true, "state": "pass", "verdict": "sufficient", "set_at": "2026-10-01", "set_seq": 1,
+		"seen": nil, "proposed_by": "researcher", "kind": "decision", "Kind": "research_decision"} {
+		_, err := l.propose(t, "experiment", raw(t, map[string]any{"rule": []any{map[string]any{"text": "a", member: value}}}))
+		if fields := (*refs.FieldError)(nil); !errors.As(err, &fields) || !slices.Equal(fields.Fields, []string{"rule." + member}) {
+			t.Error(member, err)
+		}
+	}
 	if left := l.formal(t, "suggestion"); len(left) != 1 {
 		t.Error("refused suggestions were stored:", left)
 	}
@@ -315,7 +325,7 @@ func TestSubmit(t *testing.T) {
 	_, err = l.Submit(study, bot, Submission{l.request(), "extract_claims", "model", raw(t, l.claims())})
 	is(t, err, ErrNotSupported)
 	// An empty number of participants is what a draft should have.
-	draft := l.submit(t, "experiment", map[string]any{"sample": map[string]any{"n": nil}, "rule": map[string]any{"discriminant": "untested"}})
+	draft := l.submit(t, "experiment", map[string]any{"sample": map[string]any{"n": nil}, "rule": map[string]any{"discriminant": "untested", "state": "untested", "verdict": "unreviewed"}})
 	_, err = l.Preview(study, Choice{ID: draft.Ref.ID})
 	is(t, err, ErrNotSupported)
 }

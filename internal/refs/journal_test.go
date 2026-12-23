@@ -154,15 +154,17 @@ func TestDecisionLocks(t *testing.T) {
 				is(t, err, errUnlocked)
 				return nil
 			}))
-			if _, err = count("", "", l); !errors.Is(err, errUnlocked) {
-				t.Error("one lock cannot list all decisions", err)
+			for _, locks := range [][]Lock{{l}, {Library, Models}, {l, Protocols}} {
+				if _, err = count("", "", locks...); !errors.Is(err, errUnlocked) {
+					t.Error("all decisions without every lock", locks, err)
+				}
 			}
 			for _, locks := range [][]Lock{{l}, {Library, Models}} {
 				if n, err := count(kind, "o", locks...); err != nil || n != 2 {
 					t.Error(locks, n, err)
 				}
 			}
-			if n, err := count("", "", Library, Models); err != nil || n != 2 {
+			if n, err := count("", "", levels...); err != nil || n != 2 {
 				t.Error("all", n, err)
 			}
 			// A decision of the other lock does not stand in the way.
@@ -231,6 +233,61 @@ func (p picky) ProposeIf(input json.RawMessage, request string, cond func() erro
 		return Receipt{}, io.ErrUnexpectedEOF
 	}
 	return p.Proposer.ProposeIf(input, request, cond)
+}
+
+// A power cut in the middle of a line can leave any part of it. The write is
+// decided, so whoever comes next finishes it. Another line in its place is not
+// a part of it.
+func TestInterruptedLine(t *testing.T) {
+	t.Parallel()
+	first, second := `{"seq":1}`+"\n", `{"seq":2}`+"\n"
+	type state struct {
+		left, then string
+		want       error
+	}
+	try := func(c state, before bool) {
+		dir := t.TempDir()
+		j := open(t, dir)
+		add := func(id string) error {
+			_, err := j.Write(Request{Study: study, ID: id, Op: "log", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+				_, err := tx.Append("coding_log", "d", func(seq int) any { return map[string]any{"seq": seq} })
+				return err
+			})
+			return err
+		}
+		if before {
+			must(t, add("one"))
+		}
+		interrupted(t, j, "committed", func() error { return add("two") })
+		file := dir + "/coding/t01@synthetic/datasets/d/events.jsonl"
+		must(t, os.MkdirAll(filepath.Dir(file), 0700))
+		must(t, os.WriteFile(file, []byte(c.left), 0600))
+		is(t, open(t, dir).Read(study, []Lock{Library}, func(*View) error { return nil }), c.want)
+		b, err := os.ReadFile(file)
+		must(t, err)
+		if c.want != nil {
+			c.then = c.left
+		}
+		if string(b) != c.then {
+			t.Errorf("of %q the log is %q", c.left, b)
+		}
+	}
+	for _, c := range []state{
+		{first, first + second, nil}, {first + second, first + second, nil}, {first + `{"se`, first + second, nil}, {first + `"seq":2}` + "\n", first + second, nil},
+		{first + strings.Repeat("\x00", 99), first + second, nil}, {first + strings.Repeat("\x00", 99) + "\n", first + second, nil},
+		{first + `{"seq":3}` + "\n", "", ErrDamaged}, {first + "{\n{\n", "", ErrDamaged},
+		{first + "{\n{", "", ErrDamaged}, {first + "{\n" + `{"seq":3}`, "", ErrDamaged}, {first + "{\n" + `{"seq":3}` + "\n", "", ErrDamaged},
+		{"{\n{\n", "", ErrDamaged}, {`{"seq":1` + "\n" + `"seq":2}` + "\n", "", ErrDamaged}, {"{\n", "", ErrDamaged}, {"{\n" + `{"se`, "", ErrDamaged},
+		{first + second + second, first + second + second, nil}, {first + second + "{\n", first + second + "{\n", nil}, // for the reader of the log to find
+	} {
+		try(c, true)
+	}
+	for _, c := range []state{ // with nothing before it
+		{"", first, nil}, {"{", first, nil}, {`"seq":1}` + "\n", first, nil},
+		{"{\n{", "", ErrDamaged}, {"{\n" + `{"seq":3}`, "", ErrDamaged}, {`{"seq":3}` + "\n", "", ErrDamaged},
+	} {
+		try(c, false)
+	}
 }
 
 // Whatever a write reports can be looked up again, a line of a log as well.
@@ -348,6 +405,78 @@ func TestSharedLog(t *testing.T) {
 	}))
 }
 
+// A line that carries a number carries its own. The logs that others refer to by
+// that number have to carry it.
+func TestNumbers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	j := open(t, dir)
+	both := []Lock{Library, Models}
+	writes := 0
+	write := func(kind, object string, contents ...string) error {
+		writes++
+		_, err := j.Write(Request{Study: study, ID: fmt.Sprint("w", writes), By: Researcher(), Locks: both}, func(tx *Tx) error {
+			for _, c := range contents {
+				if _, err := tx.Append(kind, object, func(int) any { return json.RawMessage(c) }); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		return err
+	}
+	lines := func(j *Journal, kind, object string) (n int, err error) {
+		err = j.Read(study, both, func(v *View) error {
+			all, err := v.Lines(kind, object)
+			n = len(all)
+			return err
+		})
+		return n, err
+	}
+	for _, c := range []struct {
+		name     string
+		contents []string
+		logs     []string // the kinds that refuse it
+	}{
+		{"repeated", []string{`{"seq":1}`, `{"seq":1}`}, []string{"review", "status", "link"}},
+		{"moved", []string{`{"seq":2}`}, []string{"review", "status", "link"}},
+		{"swapped", []string{`{"seq":2}`, `{"seq":1}`}, []string{"review", "status", "link"}},
+		{"text", []string{`{"seq":"1"}`}, []string{"review", "status", "link"}},
+		{"missing", []string{`{"seq":1}`, `{"kind":"opened"}`}, []string{"review", "status"}},
+		{"other case", []string{`{"Seq":1}`}, []string{"review", "status"}},
+		{"inside", []string{`{"of":{"seq":1}}`}, []string{"review", "status"}},
+	} {
+		for _, kind := range []string{"review", "status", "link"} {
+			object := map[string]string{"review": Sole}[kind]
+			if object == "" {
+				object = "x"
+			}
+			err := write(kind, object, c.contents...)
+			if !slices.Contains(c.logs, kind) {
+				must(t, err)
+				continue
+			}
+			is(t, err, ErrDamaged)
+			if n, err := lines(j, kind, object); err != nil || kind != "link" && n != 0 {
+				t.Errorf("%s: %d lines of %s, %v", c.name, n, kind, err)
+			}
+		}
+	}
+	must(t, write("review", Sole, `{"seq":1}`, `{"seq":2}`))
+	must(t, write("review", Sole, `{"seq":3}`))
+	if n, err := lines(j, "review", Sole); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	// What another program wrote is not read with wrong numbers either.
+	file := dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	for second, want := range map[string]error{`{"seq":1}`: ErrDamaged, `{}`: ErrDamaged, `{"seq":2}`: nil} {
+		must(t, os.WriteFile(file, []byte(`{"seq":1}`+"\n"+second+"\n"), 0600))
+		_, err := lines(open(t, dir), "review", Sole)
+		is(t, err, want)
+		is(t, write("review", Sole, `{"seq":3}`), want)
+	}
+}
+
 // Two changes never share a proposal, whatever their requests have in common.
 func TestChildren(t *testing.T) {
 	t.Parallel()
@@ -445,16 +574,42 @@ func TestSettlers(t *testing.T) {
 			t.Fatalf("%d proposals, and the change says %+v", count(), p)
 		}
 	})
-	t.Run("made meanwhile", func(t *testing.T) {
+	// The dispatcher says so itself, without the condition. By the time that it is
+	// heard, another process may have got the proposal and ended before the binding.
+	t.Run("closed meanwhile", func(t *testing.T) {
 		t.Parallel()
 		dir, count := waiting(t)
 		one, d, _ := linked(t, dir)
 		d.err = &Refusal{"closed"}
 		two, _, _ := linked(t, dir)
+		one.Proposer = hooked{one.Proposer, nil, func() { two.Fault = fault("answered"); try(func() { two.Settle(study) }) }}
+		if err := one.Settle(study); !errors.Is(err, d.err) || state(t, dir).State != Pending {
+			t.Error("a refusal that nobody could write down:", err, state(t, dir))
+		}
+		j, _, _ := linked(t, dir)
+		must(t, j.Recover())
+		p := state(t, dir)
+		if p.State != Proposed || p.Proposal == nil || p.Reason != "" || count() != 1 {
+			t.Fatalf("%d proposals, and the change says %+v", count(), p)
+		}
+		must(t, j.Read(study, []Lock{Models}, func(v *View) error {
+			b, wait, err := v.Binding("m", *p.Proposal, p.ChildRequestID)
+			if wait != "" || !strings.Contains(string(b), p.Proposal.ID) {
+				t.Errorf("bound to %s %s", b, wait)
+			}
+			return err
+		}))
+	})
+	t.Run("made meanwhile", func(t *testing.T) {
+		t.Parallel()
+		dir, count := waiting(t)
+		one, _, base := linked(t, dir)
+		base.levers = "new"
+		two, _, _ := linked(t, dir)
 		two.Proposer = hooked{two.Proposer, nil, func() {
 			must(t, os.Remove(dir+"/proposal-"+childOf("r", 0)))
 			must(t, one.Settle(study))
-			if p := state(t, dir); p.State != Failed || p.Reason != "closed" {
+			if p := state(t, dir); p.State != Failed || p.Reason != "levers_changed" {
 				t.Errorf("%+v", p)
 			}
 			must(t, os.WriteFile(dir+"/proposal-"+childOf("r", 0), []byte(`{"spec":"full"}`), 0600))

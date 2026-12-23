@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,7 @@ func (v *View) readable(kind, id string) (place, error) {
 		return p, ErrKind
 	case p.lock != "" && !v.holds(p.lock):
 		return p, errUnlocked
-	case p.sole && id != Sole && p.shape != lines, !objectID.MatchString(id):
+	case p.sole && id != Sole && p.shape != lines, !p.named(id):
 		return p, ErrNotFound
 	}
 	return p, nil
@@ -52,7 +53,7 @@ func (v *View) decided(kind string) bool {
 	if p, ok := kinds[kind]; ok {
 		return v.holds(p.lock)
 	}
-	return v.holds(Library) && v.holds(Models)
+	return !slices.ContainsFunc(levels, func(l Lock) bool { return !v.holds(l) })
 }
 
 // Resolve checks that the stored version is the one that was referred to.
@@ -91,7 +92,7 @@ func (v *View) Version(kind, id string, version int) (Object, error) {
 			return s.object(v.Study), nil
 		}
 	}
-	if (p.shape == versioned) != (version > 0) {
+	if version < 0 || (p.shape == versioned) != (version > 0) {
 		return Object{}, ErrNotFound
 	}
 	b, err := read(v.journal.Root, p.file(v.Study, id, version))
@@ -153,9 +154,12 @@ func (v *View) Latest(kind, id string) (Object, error) {
 
 // IDs lists the stored objects of a kind in order.
 func (v *View) IDs(kind string) ([]string, error) {
-	p, err := v.readable(kind, Sole)
-	if err != nil {
-		return nil, err
+	p, ok := placeOf(kind)
+	if !ok {
+		return nil, ErrKind
+	}
+	if p.lock != "" && !v.holds(p.lock) {
+		return nil, errUnlocked
 	}
 	if p.shape == lines {
 		return nil, ErrKind // a log has lines and no objects
@@ -164,6 +168,9 @@ func (v *View) IDs(kind string) ([]string, error) {
 		return nil, errUnlocked
 	}
 	r := v.journal.Root
+	if p.owned {
+		return p.members(r, v.Study)
+	}
 	if p.sole {
 		n, err := latest(r, p.dir(v.Study, Sole))
 		if n == 0 || err != nil {
@@ -178,6 +185,9 @@ func (v *View) IDs(kind string) ([]string, error) {
 	out := []string{}
 	for _, name := range names {
 		ok := false
+		if p.group == "" && shared(p.top, name) {
+			continue
+		}
 		if p.shape == single {
 			name, ok = strings.CutSuffix(name, ".json")
 		} else {
@@ -194,7 +204,60 @@ func (v *View) IDs(kind string) ([]string, error) {
 	return out, nil
 }
 
-// Lines reads the log of an object. The number of a line is its place.
+// shared says whether a folder beside the owners holds a kind of its own. A
+// figure card may have the name of a group, and is no paper with such a group.
+func shared(top, folder string) bool {
+	for _, p := range kinds {
+		if p.top == top && !p.owned && p.group == folder {
+			return true
+		}
+	}
+	return false
+}
+
+// members lists the objects of a kind in every paper.
+func (p place) members(r *os.Root, s Study) ([]string, error) {
+	out := []string{}
+	add := func(id string) error {
+		n, err := latest(r, p.dir(s, id))
+		if n > 0 {
+			out = append(out, id)
+		}
+		return err
+	}
+	owners, err := list(r, path.Join(p.top, s.Dir()))
+	if err != nil {
+		return nil, err
+	}
+	for _, owner := range owners {
+		if shared(p.top, owner) {
+			continue
+		}
+		names, err := list(r, path.Join(p.top, s.Dir(), owner, p.group))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if p.shape == single {
+				out = append(out, owner+"/"+strings.TrimSuffix(name, ".json"))
+				continue
+			}
+			sent, err := list(r, path.Join(p.top, s.Dir(), owner, p.group, name, "incoming"))
+			if err = errors.Join(err, add(owner+"/"+name)); err != nil {
+				return nil, err
+			}
+			for _, x := range sent {
+				if err = add(owner + "/" + name + "@" + x); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// Lines reads the log of an object. The number of a line is its place, and a line
+// that says otherwise is damage.
 func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	p, err := v.readable(kind, id)
 	if err != nil {
@@ -219,6 +282,11 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 			out = append(out, s.Content)
 		}
 	}
+	for i, line := range out {
+		if !p.numbered(line, i+1) {
+			return nil, ErrDamaged
+		}
+	}
 	return out, nil
 }
 
@@ -228,7 +296,7 @@ func (v *View) plan(o Output) (Stored, error) {
 	if !ok || p.shape == lines {
 		return Stored{}, ErrKind
 	}
-	if !objectID.MatchString(o.ID) || p.sole && o.ID != Sole {
+	if !p.named(o.ID) || p.sole && o.ID != Sole {
 		return Stored{}, ErrInvalid
 	}
 	if slices.ContainsFunc(v.planned, func(s Stored) bool { return s.Kind == o.Kind && s.ID == o.ID }) {
@@ -294,10 +362,11 @@ var matters = map[string]string{
 	"claim_adopt": "claim_adopt", "suggestion_adopt": "suggestion", "suggestion_reject": "suggestion",
 	"sample_n": "sample_n", "discriminant": "discriminant", "order_evidence": "order_evidence",
 	"focal": "focal", "review": "review",
+	"unit_domain_confirmed": "unit_domain_confirmed", "overlap_accepted": "overlap_accepted", "recruit": "recruit", "pay": "pay",
 }
 
 // Decisions lists the decisions about an object, whichever version they name.
-// An empty kind and id list all of the study, which needs both locks.
+// An empty kind and id list all of the study, which needs every lock.
 func (v *View) Decisions(kind, id string) ([]Decided, error) {
 	if !v.decided(kind) {
 		return nil, errUnlocked

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -318,4 +319,69 @@ func TestDamage(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(names[0], []byte(strings.Replace(string(b), "主张", "改动", 1)), 0600))
 	is(t, open(t, dir).Read(study, []Lock{Library}, func(*View) error { return nil }), ErrDamaged)
+}
+
+// The third lock guards kinds of its own. What a crash cut short under it is
+// finished by the next start, and by whoever takes one of its locks.
+func TestProtocolsLock(t *testing.T) {
+	t.Parallel()
+	write := func(j *Journal, request string, locks ...Lock) error {
+		_, err := j.Write(Request{Study: study, ID: request, Op: "plan", By: Researcher(), Locks: locks}, func(tx *Tx) error {
+			o, err := tx.Put("launch", "l", 0, text{"清单"})
+			if err != nil {
+				return err
+			}
+			_, err = tx.Decide(Decision{Kind: "recruit", Target: o.Ref, Value: json.RawMessage(`{}`)}, nil)
+			return err
+		})
+		return err
+	}
+	for name, finish := range map[string]func(*Journal) error{
+		"start": (*Journal).Recover,
+		"writer": func(j *Journal) error {
+			_, err := put(j, "next", "idea", "i", 0, text{"想法"})
+			return err
+		},
+	} {
+		dir := t.TempDir()
+		func() {
+			defer func() { recover() }()
+			j := open(t, dir)
+			j.Fault = func(at string) {
+				if at == "committed" {
+					panic(at)
+				}
+			}
+			write(j, "r", Protocols, Library)
+			t.Error(name, "was not cut short")
+		}()
+		j := open(t, dir)
+		must(t, finish(j))
+		for _, file := range []string{"launch/t01@synthetic/l/v1.json", "protocols/t01@synthetic/.lock"} {
+			if _, err := j.Root.Stat(file); err != nil {
+				t.Error(name, err)
+			}
+		}
+		must(t, j.Read(study, []Lock{Protocols}, func(v *View) error {
+			o, err := v.Latest("launch", "l")
+			must(t, err)
+			d, err := v.Standing("recruit", o.Ref, nil)
+			must(t, err)
+			if d == nil {
+				t.Error(name, "decision lost")
+			}
+			if d, err = v.Standing("pay", o.Ref, nil); d != nil || err != nil {
+				t.Error("one decision brought the other", d, err)
+			}
+			return nil
+		}))
+	}
+	if write(fresh(t), "r", Library, Models) == nil {
+		t.Fatal("written without its lock")
+	}
+	for _, list := range [][]Lock{{Protocols, Models, Library}, {Library, Protocols, Models}} {
+		if got, ok := ordered(list); !ok || !slices.Equal(got, []Lock{Library, Models, Protocols}) {
+			t.Fatal("order", got)
+		}
+	}
 }

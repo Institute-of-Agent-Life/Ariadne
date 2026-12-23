@@ -31,7 +31,12 @@ func main() {
 	if p.CreatedBy != "synthetic-fixture" {
 		panic("synthetic only")
 	}
-	s := d.Jobs()
+	// The product refuses a turn that nobody granted. This store only writes the
+	// records of such work, so it carries none of the policy.
+	dir, e := os.OpenRoot(work)
+	must(e)
+	defer dir.Close()
+	s := &jobs.Store{Root: dir}
 	context, e := json.Marshal(p)
 	must(e)
 	b := jobs.Binding{RequestID: "synthetic-turn", Kind: "model_turn", TaskID: "synthetic", StepKey: "turn", OriginStep: jobs.ID("synthetic-turn"), Executor: hash([]byte("synthetic local")), ContextID: p.ID, ContextSHA256: hash(context), Args: context}

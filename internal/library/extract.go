@@ -93,9 +93,11 @@ type Cell struct {
 	RowHeader string `json:"row_header"`
 	ColHeader string `json:"col_header"`
 	Text      string `json:"text"`
+	Unsure    bool   `json:"unsure,omitempty"` // the page does not say clearly that it is here
 }
 
-func (c Cell) place() [3]int { return [3]int{c.Table, c.Start[0], c.Start[1]} }
+func (c Cell) at(x CellAt) bool { return c.Table == x.Table && c.Row == x.Row && c.Col == x.Col }
+func (c Cell) place() [3]int    { return [3]int{c.Table, c.Start[0], c.Start[1]} }
 
 func paragraph(text string) Paragraph {
 	return Paragraph{text, fs.Hash([]byte(text)), lines(text)}

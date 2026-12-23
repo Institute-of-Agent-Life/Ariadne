@@ -18,7 +18,8 @@ type panel struct {
 	sources map[string]*source
 	listed  map[string]bool
 	decl    estmodel.Declaration
-	paths   *lineage.Run
+	unit    func(string) (*lineage.Unit, error) // nil without an eligible lineage
+	column  string                              // declared as the value of a unit
 }
 
 func selectProducts(d estmodel.Products, name string, rows []row) (map[string]bool, error) {
@@ -65,10 +66,10 @@ func selectProducts(d estmodel.Products, name string, rows []row) (map[string]bo
 
 func (p *panel) value(u unit, v estmodel.Variable) (string, string) {
 	if v.Unit != "" {
-		if p.paths == nil || !p.paths.Eligibility.OK() || p.paths.Declaration.Levels["unit"].Columns["value"] != v.Unit || v.Scale == 0 {
+		if p.unit == nil || p.column != v.Unit || v.Scale == 0 {
 			return "", "invalid_unit"
 		}
-		x, e := p.paths.Unit(u.Key)
+		x, e := p.unit(u.Key)
 		if e != nil || x.Status != "verified" || x.Product == nil || x.Time == nil || *x.Product != u.Product || *x.Time != u.Month {
 			return "", "invalid_unit"
 		}

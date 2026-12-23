@@ -1,0 +1,133 @@
+.stage { display: flex; flex-direction: column; overflow: hidden; padding: 0 }
+.stage > :is(section, .warning) { flex: none; margin: 0 16px 10px; max-height: 45%; overflow: auto }
+.stage > section[data-testid=candidates] button { margin: 4px 6px 4px 0 }
+.field, .chart { container-type: inline-size }
+.field { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column }
+.view { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; cursor: grab; touch-action: none; user-select: none }
+.view:active { cursor: grabbing }
+.view:has(button:active) { cursor: default }
+.world { position: relative; transform-origin: 0 0 }
+.links { position: absolute; inset: 0; overflow: visible; pointer-events: none; fill: none }
+.links path { stroke: var(--mint) }
+.links .line { stroke-width: 1.8; opacity: .55 }
+.links .halo { stroke-width: 7; opacity: .07 }
+.links [data-lit=true] .line { opacity: 1; stroke-width: 2.2 }
+.links [data-lit=true] .halo { opacity: .17 }
+.links [data-dashed=true] path { stroke: #7d96b6; stroke-dasharray: 5 7 }
+.links [data-dashed=true] .halo { display: none }
+.links .flow { stroke: #c9fff4; stroke-width: 2.4; stroke-dasharray: 2 32; stroke-linecap: round; animation: run var(--drift) linear infinite }
+@keyframes run { from { stroke-dashoffset: 136 } }
+.band { position: absolute; margin: 0; color: var(--soft); font-size: 13px }
+
+.spot, .mark { --hue: var(--mint) }
+.spot { position: absolute; width: 160px; margin: -34px 0 0 -80px; padding: 0; border: 0; background: none;
+  text-align: center; scroll-margin: 40px 30px 84px }
+.spot[data-kind=run] { width: 168px; margin: -28px 0 0 -84px }
+.spot:not([data-kind=run]) { scroll-margin-right: 210px }
+.spot[data-kind=study], [data-mark=trial] { --hue: var(--blue) }
+:is(.spot, .mark):is([data-mark=adopted], [data-mark=undetermined]) { --hue: var(--gold) }
+:is(.spot, .mark):is([data-mark=failed], [data-mark=quarantined], [data-mark=broken]) { --hue: var(--red) }
+:is(.spot, .mark)[data-mark=unread], .spot[data-dashed=true] { --hue: #93abc9 }
+.spot[data-selected=true]:not(g), .spot[data-highlighted=true]:not(g) { box-shadow: none; background: none; color: inherit }
+.shape { display: flex; flex-direction: column; align-items: center; width: 100%; padding: 0; border: 0; background: none; text-align: center }
+.shape:hover:not(:disabled) { background: none }
+.shape:focus-visible { outline: none }
+.shape b, .shape small { max-width: 100%; text-shadow: 0 1px 6px var(--sky), 0 0 2px var(--sky) }
+.shape b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; margin-top: 3px; font-size: calc(14.5px * var(--up, 1)) }
+.shape small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px }
+.gem { width: 68px; height: 68px; overflow: visible; color: var(--hue); filter: drop-shadow(0 0 9px color-mix(in srgb, var(--hue) 34%, transparent));
+  transition: filter var(--ease), transform var(--ease) }
+.spot[data-kind=run] .gem { width: 54px; height: 54px }
+.gem > path, .gem circle { fill: none; stroke: currentColor }
+.gem .outer { fill: #0b1728; stroke-width: 1.8 }
+.gem .inner { fill: currentColor; fill-opacity: .1; stroke-opacity: .34 }
+.gem .light { fill: currentColor; stroke: none; opacity: .24 }
+.gem .ring { opacity: 0; transform-origin: 39px 39px }
+.gem .icon { width: 24px; height: 24px }
+.spot[data-dashed=true] .outer { stroke-dasharray: 4 4 }
+.spot[data-dashed=true] .gem { filter: none }
+.spot[data-dashed=true] :is(.inner, .light) { opacity: .4 }
+.shape:hover .gem, .shape:focus-visible .gem { filter: drop-shadow(0 0 16px color-mix(in srgb, var(--hue) 70%, transparent)); transform: scale(1.05) }
+.shape:focus-visible .outer { stroke-width: 4 }
+.spot[data-current=true] .gem { filter: drop-shadow(0 0 18px color-mix(in srgb, var(--hue) 62%, transparent)) }
+.spot[data-current=true] .ring { opacity: 1; animation: turn var(--turn) linear infinite }
+.spot[data-current=true] .inner { fill-opacity: .2 }
+.spot[data-current=true] .shape b { color: var(--hue) }
+@keyframes turn { to { transform: rotate(360deg) } }
+
+.mark { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px 0 6px; border-radius: 999px;
+  font-size: 12px; line-height: 19px; color: var(--hue); background: #0d1a2ae6; border: 1px solid color-mix(in srgb, var(--hue) 45%, transparent); white-space: nowrap }
+.mark[data-mark=proposal] { --hue: var(--gold) }
+.mark .icon { width: 13px; height: 13px; stroke-width: 2 }
+.spot > .mark { position: relative; margin-top: -6px }
+.spot > .shape + .mark { margin-top: 2px }
+.spot[data-kind=run] > .mark { margin-top: -7px }
+.value { display: block; width: 100%; padding: 1px 1px 3px; border-color: transparent; background: none; text-align: center }
+.value b { display: block; font: 600 14.5px/1.45 ui-monospace, Menlo, monospace; color: var(--ink); text-shadow: 0 0 5px var(--sky) }
+.value span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.8px; line-height: 1.35; color: var(--soft); text-shadow: 0 0 5px var(--sky) }
+/* Twelve decimals and the sample size need most of the 204 px between two columns. */
+.value small { display: block; margin: 0 -17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.3px; line-height: 1.4; color: var(--soft); text-shadow: 0 0 5px var(--sky) }
+.value[data-selected=true] { background: #10283acc }
+.value[data-highlighted=true] :is(b, span, small) { color: inherit; text-shadow: none }
+.problem { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 3px 0 0; font-size: 12px; line-height: 1.35; color: var(--red); text-shadow: 0 0 5px var(--sky) }
+/* Seen from far away the second lines cannot be read, so names and values use their room. */
+[data-far=true] .spot { width: 200px; margin-left: -100px }
+[data-far=true] .shape b { line-height: 1.2 }
+[data-far=true] .value b { white-space: nowrap; font-size: calc(14.5px * min(var(--up), 1.4)) }
+[data-far=true] :is(.shape small, .value :is(span, small), .spot > .mark:not([data-mark=broken])) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+.overlay { position: relative; height: 0 }
+.hint, .zoom { position: absolute; bottom: 12px; margin: 0 }
+.hint { left: 12px; padding: 3px 10px; border-radius: 9px; background: #0a1423c9; color: var(--soft); font-size: 12.5px; text-shadow: 0 0 6px var(--sky); display: flex; align-items: center; gap: 6px }
+.hint button { padding: 2px 9px }
+.zoom { right: 16px; display: flex; align-items: center; background: #0e1a2aeb; border: 1px solid var(--line); border-radius: 12px; padding: 3px }
+.zoom button { border-color: transparent; background: none; padding: 5px 8px; line-height: 0 }
+.zoom output { width: 46px; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums }
+
+.dock { flex: none; max-height: 44%; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 28px; align-content: start;
+  padding: 12px 18px 14px; border-top: 1px solid #334b66; background: linear-gradient(100deg, #12263ae8, #0f1b2df2); box-shadow: 0 -10px 34px #02081152 }
+.dock .title { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px }
+.dock h2 { margin: 0; min-width: 0 }
+.dock p { margin: 3px 0 }
+.dock .warning { margin: 4px 0; padding: 6px 10px }
+.dock blockquote { margin: 5px 0; padding: 6px 12px }
+.dock .id { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; user-select: text }
+.side { color: #d3dfec }
+@container (max-width: 640px) {
+  .hint { bottom: 62px }
+  .dock { grid-template-columns: minmax(0, 1fr) }
+  .dock .id { display: none }
+}
+.estimate { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px }
+.estimate b { color: var(--mint); font: 600 19px/1.4 ui-monospace, Menlo, monospace }
+/* What can be done next stays in reach however long the description is. */
+.acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin: 2px -18px -14px; padding: 8px 18px 14px;
+  position: sticky; bottom: -14px; background: #101f31 }
+.acts button { display: inline-flex; align-items: center; gap: 7px }
+.link { padding: 1px 7px; margin: 1px 4px 1px 0; border-radius: 6px; color: var(--mint) }
+.shoal { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 7px }
+.shoal article { margin: 0; padding: 7px 8px; font-size: 13px }
+.shoal .value { padding: 2px 0 0; text-align: left }
+.shoal .value small { margin: 0; white-space: normal }
+
+.tools ~ * { scroll-margin-top: 46px }
+.derive :is(fieldset, article, button), .compare { scroll-margin-top: 52px }
+.tools { display: flex; justify-content: flex-end; gap: 6px; position: sticky; top: 0; z-index: 1; margin: 0 -16px; padding: 6px 16px; background: #0b1625 }
+.tools button, .unfold { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12.5px }
+.tools [aria-pressed=true] { color: var(--mint) }
+.tools .icon, .unfold .icon { width: 14px; height: 14px }
+.unfold { position: absolute; right: 16px; top: 14px; z-index: 2 }
+aside[data-wide=true] { width: 62vw }
+main { position: relative }
+
+.outline { width: min(520px, 70%); margin: auto auto 26px; fill: #0b1728; stroke: #5f7da0; stroke-width: 1.6; stroke-dasharray: 5 6; animation: breathe 2.2s ease-in-out infinite }
+@keyframes breathe { 50% { opacity: .45 } }
+.busy[data-first=true] { position: static; margin: 0 auto auto; transform: none }
+.stage > .warning[data-first=true] { margin: auto; max-width: 560px; padding: 22px 26px; text-align: center }
+.warning[data-first=true] > button { display: block; margin: 14px auto 0 }
+
+.blank { margin: auto; padding: 0 24px 8vh; text-align: center; color: var(--soft) }
+.blank > .icon { width: 74px; height: 74px; padding: 19px; color: #93abc9; border: 1.5px dashed #6e88a8; border-radius: 24px; transform: rotate(0) }
+.blank h2 { color: var(--ink); margin-top: 18px }
+.blank button { margin-top: 8px }

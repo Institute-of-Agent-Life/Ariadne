@@ -212,14 +212,22 @@ func (r *Runner) join(spec Spec, x turnState) error {
 // Advance moves a task until it needs the researcher, ends, or meets a limit.
 // One call retries a turn that failed or never ran at most once.
 func (r *Runner) Advance(ctx context.Context, task string) (State, error) {
-	return r.proceed(ctx, task, nil)
+	return r.advance(ctx, task, nil)
 }
 
 // Proceed is Advance for requests that may arrive twice. A turn that failed or
 // waits for its price is tried again only if it is one of those that the
 // researcher had seen so.
 func (r *Runner) Proceed(ctx context.Context, task string, seen []string) (State, error) {
-	return r.proceed(ctx, task, append([]string{}, seen...))
+	return r.advance(ctx, task, append([]string{}, seen...))
+}
+
+func (r *Runner) advance(ctx context.Context, task string, seen []string) (State, error) {
+	st, e := r.proceed(ctx, task, seen)
+	if e != nil {
+		return st, e
+	}
+	return st, r.remember(task, st)
 }
 
 // proceed takes nil for whichever turn comes last.
@@ -342,6 +350,9 @@ func (r *Runner) Stuck(task string) (string, error) {
 func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	if e == nil {
 		return State{}, nil
+	}
+	if r.stopped(t.ID) {
+		return State{State: "stopped"}, nil
 	}
 	if errors.Is(e, jobs.ErrTaken) {
 		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil

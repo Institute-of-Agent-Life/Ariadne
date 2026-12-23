@@ -101,12 +101,6 @@ type StatusLine struct {
 	At       time.Time  `json:"at"`
 }
 
-// about reports whether the line is about a version of its source: one that it
-// was written for, or a later one that still has a file which it names.
-func (l StatusLine) about(version int, f File) bool {
-	return version <= l.Through || slices.ContainsFunc(l.Affected, func(p Position) bool { return p.File == f })
-}
-
 func decodeLines[T any](r *Reader, kind, id string) ([]T, error) {
 	raw, err := r.Lines(kind, id)
 	if err != nil {
@@ -131,7 +125,8 @@ func worse(old, new string) string {
 }
 
 // standing is the state of one version of a source: the worst of its places that
-// nobody restored yet.
+// nobody restored yet. A line is about every version up to Through. A later one
+// takes from it the places of its own file only.
 func (r *Reader) standing(ref refs.Ref) (string, error) {
 	s, err := r.Source(ref)
 	if err != nil {
@@ -142,7 +137,7 @@ func (r *Reader) standing(ref refs.Ref) (string, error) {
 	for _, l := range list {
 		for _, p := range l.Affected {
 			switch {
-			case l.Status != Active && l.about(ref.Version, s.File):
+			case l.Status != Active && (ref.Version <= l.Through || p.File == s.File):
 				places[p] = worse(places[p], l.Status)
 			case l.Status == Active && p.Page > 0:
 				delete(places, p)

@@ -1,19 +1,26 @@
 package refs
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 )
 
-// Lock names one of the two locks of a study.
+// Lock names one of the locks of a study.
 type Lock string
 
 const (
-	Library Lock = "library"
-	Models  Lock = "models"
+	Library   Lock = "library"
+	Models    Lock = "models"
+	Protocols Lock = "protocols"
+	Papers    Lock = "papers"
 )
+
+// levels are all locks in the only order in which they may be taken.
+var levels = []Lock{Library, Models, Protocols, Papers}
 
 type shape int
 
@@ -31,18 +38,20 @@ type place struct {
 	tail  string // after the object
 	shape shape
 	sole  bool // one object a study, not named in the path
+	owned bool // the id is <paper>/<id>, and the group is inside the paper
+	seq   bool // others refer to its lines by their seq, so each has to carry it
 }
 
 // Every kind of the shared layout is listed here, whichever package writes it.
 var kinds = map[string]place{
 	"source":     {lock: Library, top: "library", group: "sources"},
-	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines},
+	"status":     {lock: Library, top: "library", group: "sources", tail: "status.jsonl", shape: lines, seq: true},
 	"passage":    {lock: Library, top: "library", group: "passages"},
 	"claim":      {lock: Library, top: "library", group: "claims"},
 	"alignment":  {lock: Library, top: "library", group: "alignments"},
 	"search":     {lock: Library, top: "library", group: "searches", shape: single},
 	"screening":  {lock: Library, top: "library", group: "searches", tail: "screening"},
-	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true},
+	"review":     {lock: Library, top: "library", tail: "reviews.jsonl", shape: lines, sole: true, seq: true},
 	"start":      {lock: Library, top: "starts", sole: true},
 	"idea":       {lock: Library, top: "ideas"},
 	"direction":  {lock: Library, top: "directions"},
@@ -51,6 +60,28 @@ var kinds = map[string]place{
 	"oldtable":   {lock: Library, top: "oldtables"},
 	"script_map": {lock: Library, top: "script-map", sole: true},
 
+	// The rawdata package keeps captures, record versions and deletions itself:
+	// they are too many for an intent.
+	"import":      {lock: Library, top: "raw", group: "imports", shape: single},
+	"batch":       {lock: Library, top: "raw", group: "batches", shape: single},
+	"schema":      {lock: Library, top: "raw", group: "schemas"},
+	"row_meaning": {lock: Library, top: "raw", group: "row-meanings"},
+	"dataset":     {lock: Library, top: "datasets", shape: single},
+	"product":     {lock: Library, top: "products"},
+	"join":        {lock: Library, top: "joins"},
+	"window":      {lock: Library, top: "windows"},
+	"issue":       {lock: Library, top: "issues"},
+	"template":    {lock: Library, top: "templates"},
+
+	// What the coding package seals lies beside these, in files that no
+	// reference, result or event shows.
+	"definition":        {lock: Library, top: "coding", group: "definitions"},
+	"coding_set":        {lock: Library, top: "coding", group: "sets"},
+	"coding_log":        {lock: Library, top: "coding", group: "datasets", tail: "events.jsonl", shape: lines},
+	"coding_suggestion": {lock: Library, top: "coding", group: "suggestions", shape: single},
+	"identity":          {lock: Library, top: "coding", group: "identities"},
+	"identity_judgment": {lock: Library, top: "coding", group: "identity-judgments"},
+
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
 	"model":      {lock: Models, top: "models"},
@@ -58,6 +89,25 @@ var kinds = map[string]place{
 	"link":       {lock: Models, top: "models", tail: "links.jsonl", shape: lines},
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
+	"coverage":   {lock: Models, top: "coverage"},
+
+	"design":        {lock: Protocols, top: "designs"},
+	"material":      {lock: Protocols, top: "materials"},
+	"analysis":      {lock: Protocols, top: "analyses"},
+	"pilot":         {lock: Protocols, top: "pilots"},
+	"unit_domain":   {lock: Protocols, top: "unit-domains"},
+	"launch":        {lock: Protocols, top: "launch"},
+	"received":      {lock: Protocols, top: "exposures"},
+	"alignment_map": {lock: Protocols, top: "alignments"},
+
+	"paper":       {lock: Papers, top: "papers"},
+	"document":    {lock: Papers, top: "papers", group: "documents", owned: true},
+	"annotation":  {lock: Papers, top: "papers", group: "annotations", owned: true},
+	"paper_claim": {lock: Papers, top: "papers", group: "claims", owned: true},
+	"mention":     {lock: Papers, top: "papers", group: "mentions", owned: true},
+	"paper_file":  {lock: Papers, top: "papers", group: "files", owned: true, shape: single},
+	"comparison":  {lock: Papers, top: "papers", group: "comparisons", shape: single},
+	"figure_card": {lock: Papers, top: "papers", group: "figure-cards"},
 }
 
 const decisionKind = "research_decision"
@@ -79,27 +129,53 @@ func (p place) dir(s Study, id string) string {
 	if p.sole {
 		id = ""
 	}
+	if p.owned {
+		// What a co-author sent back, <doc>@<name>, stands beside its versions.
+		owner, name, _ := strings.Cut(id, "/")
+		return path.Join(p.top, s.Dir(), owner, p.group, strings.Replace(name, "@", "/incoming/", 1))
+	}
 	return path.Join(p.parent(s), id, p.tail)
+}
+
+// named says whether an id fits the kind. Every part becomes a folder.
+func (p place) named(id string) bool {
+	if p.owned {
+		owner, name, ok := strings.Cut(id, "/")
+		name, incoming, sent := strings.Cut(name, "@")
+		return ok && objectID.MatchString(owner) && objectID.MatchString(name) && (!sent || objectID.MatchString(incoming))
+	}
+	return objectID.MatchString(id)
 }
 func (p place) file(s Study, id string, version int) string {
 	switch p.shape {
 	case single:
-		return path.Join(p.parent(s), id+".json")
+		return p.dir(s, id) + ".json"
 	case lines:
 		return p.dir(s, id)
 	}
 	return path.Join(p.dir(s, id), fmt.Sprintf("v%d.json", version))
 }
 
-// ordered puts the locks in the only order in which they may be taken.
+// ordered puts the locks in the order of levels.
 func ordered(list []Lock) ([]Lock, bool) {
 	out := []Lock{}
-	for _, l := range []Lock{Library, Models} {
+	for _, l := range levels {
 		if slices.Contains(list, l) {
 			out = append(out, l)
 		}
 	}
 	return out, len(out) > 0 && !slices.ContainsFunc(list, func(l Lock) bool { return !slices.Contains(out, l) })
+}
+
+// numbered reports whether a line may stand at a place of its log. The number in
+// it is what others go by, so it has to be the number of the place.
+func (p place) numbered(line []byte, n int) bool {
+	var x map[string]json.RawMessage
+	if json.Unmarshal(line, &x) != nil {
+		return false
+	}
+	seq, ok := x["seq"]
+	return !ok && !p.seq || string(seq) == strconv.Itoa(n)
 }
 
 // Sole is the id of the one object of a kind such as "start".

@@ -257,3 +257,107 @@ func TestEveryState(t *testing.T) {
 	l.play(t, func(tx *refs.Tx) { step(*tx, model{}, "imported", 4) })
 	t.Log(states, "states")
 }
+
+// One request may withdraw places of several editions, which have several files.
+// An edition that came later has only the faults of its own file, as if there had
+// been a request for each place. The editions of that time have them all.
+func TestEveryEdition(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	texts := map[byte]string{'A': "甲\n乙\n", 'B': "丙\n丁\n", 'C': "戊\n己\n"}
+	const files = "ABBAC" // the file of each edition
+	editions := []refs.Ref{}
+	cite := map[string]Claim{} // a draft for each edition, by its number and paragraph
+	for i, f := range []byte(files) {
+		ref := l.write(t, "s", i, []byte(texts[f]), "text", "other")
+		editions = append(editions, ref)
+		for n := range 2 {
+			name := fmt.Sprintf("%d%d", i+1, n+1)
+			l.quote(t, name, Excerpt{Source: ref, Loc: Loc{Page: 1, Paragraph: n + 1}, Quote: string([]rune(texts[f])[2*n]), Span: Span{0, 1}})
+			l.draft(t, "c"+name, 0, statement("association", l.cite("support", name)...))
+			must(t, l.Read(study, func(r *Reader) (err error) { cite[name], err = r.Claim(l.claim["c"+name]); return err }))
+		}
+	}
+	// Each place is named after the first passage that was quoted there.
+	places := []string{"11", "21"}
+	file := func(place string) byte { return files[place[0]-'1'] }
+	requests := [][]int{{0}, {1}, {0, 1}}
+	type model struct {
+		void [2]bool
+		of   [len(files)][2]string // what was said about each place, as it counts for an edition
+	}
+	states := 0
+	check := func(r *Reader, m model, said string) {
+		states++
+		for i, ref := range editions {
+			want := Active
+			for _, s := range []string{Amended, Retracted} {
+				if slices.Contains(m.of[i][:], s) {
+					want = s
+				}
+			}
+			got, err := r.States(study, []refs.Ref{ref})
+			if err != nil || got[ref] != want {
+				t.Fatalf("%s: edition %d is %s %v, want %s", said, i+1, got[ref], err, want)
+			}
+			if _, err = r.Visible([]Allowed{{Source: ref, Level: "metadata"}}, "excerpt"); (err == nil) != (want != Retracted) {
+				t.Fatalf("%s: edition %d is %s, and to send it gives %v", said, i+1, want, err)
+			}
+			for n := range 2 {
+				name, void := fmt.Sprintf("%d%d", i+1, n+1), false
+				for k, place := range places {
+					void = void || m.void[k] && file(place) == files[i] && place[1] == name[1]
+				}
+				v, err := r.Admissible(l.passage[name], "", Parts{})
+				if err != nil || v.OK == void {
+					t.Fatalf("%s: passage %s is %+v %v", said, name, v, err)
+				}
+				_, err = r.Visible([]Allowed{{ref, "passages", []refs.Ref{l.passage[name]}}}, "excerpt")
+				if (err == nil) != (want != Retracted && !void) {
+					t.Fatalf("%s: to send passage %s gives %v", said, name, err)
+				}
+				reasons := []string{}
+				if void {
+					reasons = append(reasons, "passage_affected")
+				}
+				if want != Active {
+					reasons = append(reasons, "source_"+want)
+				}
+				if got, err := r.Unadoptable(cite[name]); err != nil || !slices.Equal(got, reasons) {
+					t.Fatalf("%s: against a claim from %s there is %v %v, want %v", said, name, got, err, reasons)
+				}
+			}
+		}
+	}
+	var step func(tx refs.Tx, m model, said string, depth int)
+	step = func(tx refs.Tx, m model, said string, depth int) {
+		check(l.At(&tx.View), m, said)
+		if depth == 0 {
+			return
+		}
+		for _, status := range []string{Active, Amended, Retracted} {
+			for _, request := range requests {
+				next, now, a := tx, m, Affected{}
+				through := 0
+				for _, k := range request {
+					a.Passages = append(a.Passages, l.passage[places[k]])
+					through = max(through, int(places[k][0]-'0'))
+				}
+				must(t, l.At(&next.View).mark(&next, StatusRequest{ID: "s", Status: status, Reason: "理由", Affected: a}))
+				for _, k := range request {
+					now.void[k] = status != Active
+					for i := range now.of {
+						if status == Active {
+							now.of[i][k] = ""
+						} else if (i < through || files[i] == file(places[k])) && now.of[i][k] != Retracted {
+							now.of[i][k] = status
+						}
+					}
+				}
+				step(next, now, fmt.Sprintf("%s; %s %v", said, status, request), depth-1)
+			}
+		}
+	}
+	l.play(t, func(tx *refs.Tx) { step(*tx, model{}, "imported", 3) })
+	t.Log(states, "states")
+}

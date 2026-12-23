@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 )
 
 // Recover replays the authoritative log before accepting new traffic.
@@ -145,6 +147,11 @@ func (s *Store) RepairDirtyLocked() error {
 	if e := s.repairDirty(); e != nil {
 		return e
 	}
+	// A decision that cannot be completed keeps new work from starting, at the
+	// last check. It must not keep finished work from being settled.
+	if e := s.completeDecision(); e != nil && !errors.Is(e, record.ErrDamaged) {
+		return e
+	}
 	if s.ReplayPolicy != nil {
 		return s.ReplayPolicy()
 	}
@@ -205,11 +212,17 @@ func (s *Store) recoverLocked(report bool) error {
 	if e := s.stopTaken(); e != nil && !errors.Is(e, ErrUnverified) {
 		return e
 	}
+	if e := s.StopHeldLocked(); e != nil && !errors.Is(e, ErrUnverified) {
+		return e
+	}
 	list, e := s.Active()
 	if e != nil {
 		return e
 	}
 	for _, j := range list {
+		if e = s.finishStop(j); e != nil {
+			return e
+		}
 		if e = s.recoverOne(j); e != nil {
 			return e
 		}

@@ -373,6 +373,9 @@ func transaction[T any](original *Dispatcher, fn func(*Dispatcher, conflicts) (*
 	if e != nil {
 		return nil, e
 	}
+	if e = d.migrate(); e != nil {
+		return nil, e
+	}
 	return fn(d, blocked)
 }
 
@@ -405,6 +408,7 @@ func (d *Dispatcher) refuse(req Request, scope string, cause error) error {
 			req.Authorization = opaque(req.Authorization)
 		}
 		reason = "invalid"
+		held := errors.Is(cause, jobs.ErrHeld)
 		for _, v := range []struct {
 			err  error
 			code string
@@ -417,6 +421,10 @@ func (d *Dispatcher) refuse(req Request, scope string, cause error) error {
 		}
 		if reason == "invalid" && d.interrupt == nil {
 			cause = ErrInvalid
+		}
+		if held {
+			// The agent is told that it was a decision, but not which.
+			cause, reason = fmt.Errorf("%w: %w", cause, jobs.ErrHeld), "held"
 		}
 	}
 	if i, e := d.work.Lstat(p); e == nil && !i.Mode().IsRegular() {

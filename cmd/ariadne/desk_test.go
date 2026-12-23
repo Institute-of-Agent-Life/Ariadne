@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
@@ -21,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 type obj = map[string]any
@@ -157,6 +159,16 @@ func TestDesk(t *testing.T) {
 		t.Fatal(v.State)
 	}
 	turns := len(v.Agent.Turns)
+	// The next core says the same without asking the model again.
+	var core serve.Core
+	api.ask(t, 200, "core", nil, &core)
+	require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+	ended(t, api)
+	f.api = f.serve(t)
+	api = f.api
+	if later := f.settled(t, id); later.State != v.State || len(later.Agent.Turns) != turns {
+		t.Fatal(later.State, v.State)
+	}
 
 	take := obj{"request_id": "take", "body": obj{"by": "tester"}}
 	var held struct {
@@ -172,6 +184,7 @@ func TestDesk(t *testing.T) {
 	// Permission for the run arrives too late, whoever asks for it.
 	call, e := f.Jobs().Get(v.State.Job)
 	require(t, e)
+	api.refused(t, 404, "not_found", "code-grants/"+call.Proposal, nil) // it changes no code
 	status, e := f.ProposalStatus(call.Proposal)
 	require(t, e)
 	_, e = f.Authorize("tester", "", []branch.Item{{Proposal: call.Proposal, Version: status.Previews[len(status.Previews)-1]}}, 1)
@@ -372,17 +385,18 @@ func TestDeskDecisions(t *testing.T) {
 	require(t, os.MkdirAll(at+".files", 0700))
 	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), script, 0600))
 	require(t, os.WriteFile(at+".json", record, 0600))
-	var got json.RawMessage
+	var got struct {
+		SHA256 string
+		Change struct{ Job, Diff string }
+	}
 	api.ask(t, 200, "code-changes/"+changeID, nil, &got)
-	var said struct{ Job, Diff string }
-	require(t, json.Unmarshal(got, &said))
-	if said.Job != "job-fake" || said.Diff != "synthetic" {
-		t.Fatal(string(got))
+	if got.Change.Job != "job-fake" || got.Change.Diff != "synthetic" || got.SHA256 != hash(record) {
+		t.Fatal(got)
 	}
 	require(t, os.WriteFile(filepath.Join(at+".files", hash(script)), []byte("print(2)\n"), 0600))
 	api.refused(t, 409, "stale", "code-changes/"+changeID, nil)
 
-	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "egress/none", "drafts/none"} {
+	for _, route := range []string{"jobs/none", "tasks/agent-none", "code-changes/none", "code-grants/none", "egress/none", "drafts/none"} {
 		if code, e := api.call(route, nil, nil); e != nil || code != 404 {
 			t.Error(route, code, e)
 		}
@@ -401,6 +415,59 @@ func TestDeskDecisions(t *testing.T) {
 	for _, route := range []string{"tasks", "events", "policy/t01", "channels"} {
 		if code, e := without.call(route, nil, nil); e != nil || code != 401 {
 			t.Error(route, code, e)
+		}
+	}
+}
+
+// A task goes on without a window only where the grant names the base and the
+// selection that it works on.
+func TestDeskBackground(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	s := f.Jobs()
+	publish := func(edit func(*policy.Policy)) {
+		t.Helper()
+		p, e := policy.Current(s, "t01")
+		require(t, e)
+		edit(&p)
+		require(t, policy.Publish(s, p, true, p.Version))
+	}
+	publish(func(p *policy.Policy) { p.Risks = []string{"model_call"} })
+	id := f.create(t, f.input("background", "核对规则。"))
+	f.api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
+	job := f.settled(t, id).State.Job
+	for _, x := range []struct {
+		name string
+		edit func(*policy.Object)
+		want bool
+	}{
+		{"its own", func(*policy.Object) {}, true},
+		{"another base", func(o *policy.Object) { o.BaseRunSHA256 = strings.Repeat("0", 64) }, false},
+		{"another selection", func(o *policy.Object) { o.Selection, o.SelectionSHA256 = "sel-other", strings.Repeat("0", 64) }, false},
+		{"no selection", func(o *policy.Object) { o.Selection, o.SelectionSHA256 = "", "" }, false},
+	} {
+		publish(func(p *policy.Policy) {
+			ch := p.Channels["local"]
+			ch.Autonomy = "explore"
+			p.Channels["local"] = ch
+			p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "background" })
+			i := slices.IndexFunc(p.Grants, func(g policy.Grant) bool {
+				return g.Action == "model_call" && g.Fingerprint == ch.Fingerprint && g.Object.Selection == f.selection
+			})
+			g := p.Grants[i]
+			g.ID, g.Action = "alone", "background"
+			x.edit(&g.Object)
+			p.Grants = append(p.Grants, g)
+		})
+		var task, step struct {
+			Background bool `json:"background"`
+		}
+		f.api.ask(t, 200, "tasks/"+id, nil, &task)
+		f.api.ask(t, 200, "jobs/"+job, nil, &step)
+		if task.Background != x.want || step.Background != x.want {
+			t.Error(x.name, task, step)
 		}
 	}
 }

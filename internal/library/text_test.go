@@ -2,6 +2,8 @@ package library
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -111,11 +114,11 @@ func TestHTML(t *testing.T) {
 <table><tr><th>期</th><th colspan=2>值</th></tr><tr><th rowspan="2">短</th><td>1</td><td></td></tr><tr><td>2</td><td><p>3</p></td></tr></table><p>末`, new(standard))
 	must(t, err)
 	equal(t, paragraphs, []string{"题 & 目", "甲\n乙 丙", "1 < 2", "末"})
-	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "短", "值", "1"}, {1, 1, 2, Span{1, 2}, "短", "值", ""}, {1, 2, 1, Span{2, 1}, "短", "值", "2"}, {1, 2, 2, Span{2, 2}, "短", "值", "3"}})
+	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "短", "值", "1", false}, {1, 1, 2, Span{1, 2}, "短", "值", "", false}, {1, 2, 1, Span{2, 1}, "短", "值", "2", false}, {1, 2, 2, Span{2, 2}, "短", "值", "3", false}})
 	// A cell that spans several places starts at one of them.
 	_, cells, err = parseHTML("<table><tr><td>x<td>a<td>b<tr><td>r<td colspan=2 rowspan=2>5<tr><td>s</table>", new(standard))
 	must(t, err)
-	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "r", "a", "5"}, {1, 1, 2, Span{1, 1}, "r", "b", "5"}, {1, 2, 1, Span{1, 1}, "s", "a", "5"}, {1, 2, 2, Span{1, 1}, "s", "b", "5"}})
+	equal(t, cells, []Cell{{1, 1, 1, Span{1, 1}, "r", "a", "5", false}, {1, 1, 2, Span{1, 1}, "r", "b", "5", false}, {1, 2, 1, Span{1, 1}, "s", "a", "5", false}, {1, 2, 2, Span{1, 1}, "s", "b", "5", false}})
 	// A tag that never ends is text, like the rest of the page after it.
 	paragraphs, _, err = parseHTML(`<p>1 <b and "2 > 1`, new(standard))
 	must(t, err)
@@ -136,6 +139,71 @@ func TestHTML(t *testing.T) {
 		if _, _, err := parseHTML(src, new(standard)); err != nil || time.Since(start) > 3*time.Minute {
 			t.Error(name, err, time.Since(start))
 		}
+	}
+}
+
+// Where a cell stands follows from its own spans, as a browser reads them. A table
+// that does not say clearly what they are is marked.
+func TestSpans(t *testing.T) {
+	t.Parallel()
+	read := func(body string) (cells string, unsure bool) {
+		_, list, err := parseHTML("<table><tr><td>项目<td>A<td>B<td>C"+body+"</table>", new(standard))
+		must(t, err)
+		b, err := json.Marshal(list)
+		must(t, err)
+		out := []string{}
+		for _, c := range list {
+			out = append(out, c.RowHeader+c.ColHeader+"="+c.Text)
+		}
+		if n := strings.Count(string(b), `"unsure":true`); n != 0 && n != len(list) {
+			t.Errorf("%s: only a part of the table is unsure: %s", body, b)
+		}
+		return strings.Join(out, " "), strings.Contains(string(b), `"unsure":true`)
+	}
+	for body, want := range map[string]string{
+		`<tr><td>r<td colspan="2">5<td>7`:                         "rA=5 rB=5 rC=7",
+		`<tr><td>r<td COLSPAN = '2'title=x>5<td>7`:                "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan=" 2 ">5<td>7`:                       "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan="&#50;">5<td>7`:                     "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan=&#x32;>5<td>7`:                      "rA=5 rB=5 rC=7",
+		`<tr><td>r<td colspan=2 colspan=1>5<td>7`:                 "rA=5 rB=5 rC=7",
+		`<tr><td>r<td title="colspan" x/colspan=2>5<td>7`:         "rA=5 rB=5 rC=7",
+		`<tr><td>r<td title=5" colspan=2>5<td title=6">7`:         "rA=5 rB=5 rC=7",
+		`<tr><td>r<td title="a>b" colspan=2>5<td>7`:               "rA=5 rB=5 rC=7",
+		`<tr><td>r<td data-colspan="2">5<td>7`:                    "rA=5 rB=7",
+		`<tr><td>r<td title="colspan=2">5<td>7`:                   "rA=5 rB=7",
+		`<tr><td>r<td title='x colspan=2 rowspan=2'>5<td>7`:       "rA=5 rB=7",
+		`<tr><td>r<td title=colspan=2>5<td>7`:                     "rA=5 rB=7",
+		`<tr><td>r<td colspan=1 colspan=2>5<td>7`:                 "rA=5 rB=7",
+		`<tr><td>r<td colspans=2 xcolspan=2>5<td>7`:               "rA=5 rB=7",
+		`<tr><td>r<td colspan=2><table><tr><td>x</table>5<td>7`:   "rA=5 rB=5 rC=7",
+		`<tr><td>r<td><table><tr><td colspan=2>x</table>5<td>7`:   "rA=5 rB=7",
+		`<tr><td>r<td-note colspan=2>5<td>7`:                      "r5A=7",
+		`<tr><td>r<td rowspan="&#50;">5<td>7<tr><td>s<td>8`:       "rA=5 rB=7 sA=5 sB=8",
+		`<tr><td>r<td data-rowspan="2">5<td>7<tr><td>s<td>8`:      "rA=5 rB=7 sA=8",
+		`<tbody><tr><td>r<td rowspan=2>5<tr><td>s</tbody><tbody>`: "rA=5 sA=5",
+	} {
+		if got, unsure := read(body); got != want || unsure {
+			t.Errorf("%s gives %s, want %s; unsure: %v", body, got, want, unsure)
+		}
+	}
+	for _, body := range []string{
+		`<tr><td>r<td colspan>5<td>7`, `<tr><td>r<td colspan="">5<td>7`, `<tr><td>r<td colspan=two>5<td>7`, `<tr><td>r<td colspan="-1">5<td>7`,
+		`<tr><td>r<td colspan=0>5<td>7`, `<tr><td>r<td rowspan=0>5<td>7`, `<tr><td>r<td colspan=1.5>5<td>7`, `<tr><td>r<td colspan="2 2">5<td>7`,
+		`<tr><td>r<td colspan="&two;">5<td>7`, `<tr><td>r<td colspan=two colspan=2>5<td>7`,
+		`<tr><td>r<td x"y" colspan=2>5<td>7`,                           // a quote where no browser expects one
+		`<tr><td>r<td>1<td rowspan=2>5<tr><td>s<td colspan=2>7`,        // two cells at one place
+		`<tbody><tr><td rowspan=2>r<td>5</tbody><tbody><tr><td>s<td>7`, // a cell that would leave its group
+	} {
+		if got, unsure := read(body); !unsure {
+			t.Errorf("%s is taken for %s", body, got)
+		}
+	}
+	// The next table has nothing to do with it, whatever groups it has.
+	_, cells, err := parseHTML("<table><tr><td><td>A<tr><td>r<td colspan=x>5</table><table><thead><tr><td><td>A</thead><tbody><tr><td>r<td>5</tbody></table>", new(standard))
+	must(t, err)
+	if b, _ := json.Marshal(cells); strings.Count(string(b), `"unsure":true`) != 1 || len(cells) != 2 {
+		t.Errorf("%s", b)
 	}
 }
 
@@ -180,6 +248,8 @@ func TestLimits(t *testing.T) {
 		data  []byte
 		lower func(*limits)
 	}{
+		"breaks":        {"html", []byte("<p>甲" + strings.Repeat("<br>", 99) + "乙"), func(m *limits) { m.parts = 99 }},
+		"empty tables":  {"html", bytes.Repeat(page(""), 99), func(m *limits) { m.parts = 98 }},
 		"text file":     {"text", []byte("甲乙丙"), func(m *limits) { m.file = 8 }},
 		"html file":     {"html", []byte("<p>甲</p>"), func(m *limits) { m.file = 8 }},
 		"pdf file":      {"pdf", three, func(m *limits) { m.file = 8 }},
@@ -302,6 +372,44 @@ func TestWideCell(t *testing.T) {
 	is(t, err, ErrTooLarge)
 	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
 		t.Errorf("refused after %d bytes", used)
+	}
+}
+
+// Nothing grows with a page past what the page may cost. This runs alone too.
+func TestCosts(t *testing.T) {
+	const many = 1 << 18
+	page := func(cell string) string { return "<table><tr><td>x<td>a<tr><td>r" + cell + "</table>" }
+	for _, c := range []struct {
+		name, src string
+		lower     func(*limits)
+		want      error
+	}{
+		{"breaks", "<p>A" + strings.Repeat("<br>", many) + "B", func(m *limits) { m.parts = many }, ErrTooLarge},
+		{"breaks at the end", "<p>A" + strings.Repeat("<br>", many), func(m *limits) { m.parts = 1 }, nil},
+		{"breaks in a cell", page("<td>A" + strings.Repeat("<br>", many) + "B"), func(m *limits) { m.text = many }, ErrTooLarge},
+		{"tables", strings.Repeat("<table></table>", many), func(m *limits) { m.parts = 100 }, ErrTooLarge},
+		{"attributes", page("<td " + strings.Repeat("colspan=9 ", many) + ">1"), func(m *limits) { m.parts = 12 }, ErrTooLarge},
+		{"other attributes", page("<td " + strings.Repeat("rowspan=1 ", many) + ">1"), func(m *limits) { m.parts = 5 }, nil},
+		{"one part less", page("<td>1"), func(m *limits) { m.parts = 4 }, ErrTooLarge},
+		{"lines of a cell", page("<td>1<br>2<br>3"), func(m *limits) { m.parts = 5 }, nil},
+		{"breaks before", "<p><br><br>A", func(m *limits) { m.parts = 1 }, nil},
+		{"lines", "<p>A<br><br>B<p>C", func(m *limits) { m.parts = 4 }, nil},
+		{"one line less", "<p>A<br><br>B<p>C", func(m *limits) { m.parts = 3 }, ErrTooLarge},
+		{"text", "<p>A<br><br>B<p>C D", func(m *limits) { m.text = 7 }, nil},
+		{"one letter less", "<p>A<br><br>B<p>C D", func(m *limits) { m.text = 6 }, ErrTooLarge},
+	} {
+		m := standard
+		c.lower(&m)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, _, err := parseHTML(c.src, &m)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+		if used := after.TotalAlloc - before.TotalAlloc; used > 1<<18 {
+			t.Errorf("%s: %d bytes for %d of the page", c.name, used, len(c.src))
+		}
 	}
 }
 
@@ -478,10 +586,53 @@ func TestTables(t *testing.T) {
 		"column": at(func(x *Excerpt) { x.Loc.Table.ColHeader = "期間" }),
 		"place":  at(func(x *Excerpt) { x.Loc.Table.Row = 2 }),
 		"none":   at(func(x *Excerpt) { x.Loc.Table.Row = 9 }),
+		"part":   at(func(x *Excerpt) { x.Quote, x.Span = string([]rune(cell.Text)[:4]), Span{0, 4} }),
 	} {
 		if p := l.quote(t, "cell-"+name, x); p.Check != QuoteMismatch {
 			t.Error(name, p.Check)
 		}
+	}
+
+	// Only a real span puts a number under two headers. Without a readable one the
+	// words still stand, and no number does.
+	for name, c := range map[string]struct {
+		open   string
+		checks [3]string // of 5 under A, 5 under B and 7 under B
+	}{
+		"span":  {`<td colspan="2">`, [3]string{OK, OK, QuoteMismatch}},
+		"code":  {`<td colspan="&#50;">`, [3]string{OK, OK, QuoteMismatch}},
+		"data":  {`<td data-colspan="2">`, [3]string{OK, QuoteMismatch, OK}},
+		"title": {`<td title="colspan=2">`, [3]string{OK, QuoteMismatch, OK}},
+		"twice": {`<td colspan=1 colspan=2>`, [3]string{OK, QuoteMismatch, OK}},
+		"words": {`<td colspan=two>`, [3]string{Unverifiable, QuoteMismatch, Unverifiable}},
+	} {
+		page := l.write(t, name, 0, []byte("<table><tr><td>项目<td>A<td>B<td>C<tr><td>r"+c.open+"5<td>7</table>"), "html", "other")
+		for i, want := range c.checks {
+			text, col := []string{"5", "5", "7"}[i], []int{1, 2, 2}[i]
+			id := fmt.Sprint(name, "-", i)
+			p := l.quote(t, id, Excerpt{Source: page, Loc: Loc{Page: 1, Table: &CellAt{1, 1, col, "r", "ABC"[col-1 : col]}}, Quote: text, Span: Span{0, 1}})
+			if got := map[bool]string{true: *p.TableCheck, false: p.Check}[p.Check == OK]; got != want {
+				t.Errorf("%s: %s under %d is %s, want %s", name, text, col, got, want)
+				continue
+			}
+			l.draft(t, id, 0, statement("association", l.cite("support", id)...), Statistic{Kind: "coef", Value: text, Unit: "raw", Passage: l.passage[id], ValueSpan: Span{0, 1}})
+			if want == QuoteMismatch {
+				_, err := l.AdoptClaim(study, me, AdoptRequest{l.head(id, 1), "理由"})
+				if no := (*Refused)(nil); !errors.As(err, &no) || !slices.Contains(no.Reasons, QuoteMismatch) {
+					t.Error(id, err)
+				}
+				continue
+			}
+			l.adopt(t, id)
+			equal(t, l.admit(t, l.claim[id], "support", Parts{[]int{0}, []int{0}}), map[string][]string{OK: {}, Unverifiable: {"table_unverified"}}[want])
+			equal(t, l.admit(t, l.claim[id], "support", Parts{[]int{0}, nil}), []string{})
+		}
+	}
+
+	// There the headers are what somebody read, and nothing speaks against them.
+	x := Excerpt{Source: l.source["words"], Loc: Loc{Page: 1, Table: &CellAt{1, 1, 2, "r", "C"}}, Quote: "7", Span: Span{0, 1}}
+	if p := l.quote(t, "read", x); p.Check != OK || *p.TableCheck != Unverifiable {
+		t.Error(p.Check, *p.TableCheck)
 	}
 
 	// Plain text has no cells. The label must share the line of the number, and

@@ -2,7 +2,9 @@ package library
 
 import (
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -113,6 +115,44 @@ func TestNumberWithoutPassage(t *testing.T) {
 	})
 	must(t, err)
 	equal(t, l.admit(t, number, "support", Parts{[]int{2}, []int{0}}), []string{"not_kept"})
+}
+
+// Two reviews with one number could be settled at once, so nobody settles or uses
+// anything while a log is numbered like that.
+func TestMisnumbered(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	number, _ := l.number(t)
+	l.draft(t, "other", 0, statement("association", l.cite("support", "p0", "p2")...))
+	l.adopt(t, "other")
+	l.amend(t, "paper", "p0")
+	reviews := l.reviews(t)
+	if len(reviews) != 2 {
+		t.Fatalf("%+v", reviews)
+	}
+	settle := func(target refs.Ref, seq int) error {
+		_, err := l.Settle(study, me, ReviewRequest{l.head("", 0).RequestID, target, 2, []int{seq}, Kept, Parts{Passages: []int{map[bool]int{true: 2, false: 1}[target == number]}}, "重读原文"})
+		return err
+	}
+	admit := func(target refs.Ref) error {
+		return l.Read(study, func(r *Reader) error {
+			_, err := r.Admissible(target, "support", Parts{Passages: []int{0}})
+			return err
+		})
+	}
+	file := l.dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	good, err := os.ReadFile(file)
+	must(t, err)
+	for _, bad := range []string{`"seq":1`, `"seq":3`, `"place":2`} {
+		must(t, os.WriteFile(file, []byte(strings.Replace(string(good), `"seq":2`, bad, 1)), 0600))
+		for _, x := range reviews {
+			is(t, settle(x.Target, 1), refs.ErrDamaged)
+			is(t, admit(x.Target), refs.ErrDamaged)
+		}
+	}
+	must(t, os.WriteFile(file, good, 0600))
+	must(t, settle(reviews[0].Target, 1))
+	equal(t, l.admit(t, reviews[1].Target, "support", Parts{Passages: []int{1}}), []string{"review_open"})
 }
 
 // A review that keeps a number also has to know its row.

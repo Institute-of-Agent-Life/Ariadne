@@ -155,7 +155,7 @@ func (j *Journal) save(it *intent) error {
 }
 
 func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
-	for _, top := range []Lock{Library, Models} {
+	for _, top := range levels {
 		names, err := list(j.Root, string(top))
 		if err != nil {
 			return nil, err
@@ -221,6 +221,22 @@ func (j *Journal) open(s Study) ([]*intent, error) {
 		out = append(out, it)
 	}
 	return out, nil
+}
+
+// Unpublished names the files of the changes that are decided and not yet there
+// as a whole. It takes no lock, for a reader that may hold any of them.
+func (j *Journal) Unpublished(s Study) (map[string]bool, error) {
+	all, err := j.open(s)
+	out := map[string]bool{}
+	for _, it := range all {
+		if it.State != committed {
+			continue
+		}
+		for _, f := range it.files() {
+			out[f.Path] = true
+		}
+	}
+	return out, err
 }
 
 // recover finishes the open intents that the held locks guard. It returns the
@@ -337,8 +353,8 @@ func (j *Journal) alone(s Study, fn func() error) error {
 }
 
 // check reads the intent back and confirms that every place is still free, and
-// that each line follows the one before it. Once a change is committed it has to
-// succeed, or nobody could get past it.
+// that each line follows the one before it and carries that number. Once a change
+// is committed it has to succeed, or nobody could get past it.
 func (j *Journal) check(name string) error {
 	it, err := j.load(name)
 	if err != nil {
@@ -353,7 +369,7 @@ func (j *Journal) check(name string) error {
 			if err != nil {
 				return err
 			}
-			free = s.Version == len(old)+planned[s.Path]+1
+			free = s.Version == len(old)+planned[s.Path]+1 && kinds[s.Kind].numbered(s.Content, s.Version)
 		}
 		if !free {
 			return ErrDamaged
@@ -372,6 +388,9 @@ type Request struct {
 	Body  any
 	By    Actor
 	Locks []Lock
+	// Empty says that a plan may leave nothing to publish. The request is kept all
+	// the same, so that it has the same end when it is sent again.
+	Empty bool
 }
 
 // Read runs fn on the published state of a study.
@@ -384,25 +403,11 @@ func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
 // plan. Proposals follow after the locks are released, which takes dispatch.lock:
 // those of this change, and those that an earlier one could not make.
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
-	if !fs.ID(r.ID) {
-		return Result{}, ErrInvalid
-	}
-	body, err := json.Marshal(r.Body)
-	if err != nil {
-		return Result{}, ErrInvalid
-	}
-	// Whoever calls a package directly has not been through Parse.
-	if err = Reserved(body, nil); err != nil {
-		return Result{}, err
-	}
-	locks, _ := ordered(r.Locks)
-	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
+	it, err := r.intent()
 	if err != nil {
 		return Result{}, err
 	}
-	it := &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
-		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}
-	err = j.hold(r.Study, locks, func() error {
+	err = j.hold(r.Study, it.Locks, func() error {
 		if old, err := j.claimed(it); err != nil {
 			return err
 		} else if old != nil {
@@ -410,9 +415,12 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 			return nil
 		}
 		it.At = time.Now().UTC()
-		tx := &Tx{View{Study: r.Study, journal: j, locks: locks}, it}
+		tx := &Tx{View{Study: r.Study, journal: j, locks: it.Locks}, it}
 		if err := plan(tx); err != nil {
 			return err
+		}
+		if len(it.files()) == 0 && !r.Empty {
+			return ErrInvalid
 		}
 		return j.commit(it)
 	})
@@ -428,10 +436,44 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	return it.result(), nil
 }
 
-func (j *Journal) commit(it *intent) error {
-	if len(it.files()) == 0 {
-		return ErrInvalid
+// intent is the change that a request begins with.
+func (r Request) intent() (*intent, error) {
+	if !fs.ID(r.ID) {
+		return nil, ErrInvalid
 	}
+	body, err := json.Marshal(r.Body)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	// Whoever calls a package directly has not been through Parse.
+	if err = Reserved(body, nil); err != nil {
+		return nil, err
+	}
+	locks, _ := ordered(r.Locks)
+	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
+	return &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
+		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}, err
+}
+
+// Answered gives the result of a request that was already carried out. A caller
+// asks before it checks what can have changed since.
+func (j *Journal) Answered(r Request) (Result, bool, error) {
+	it, err := r.intent()
+	if err != nil {
+		return Result{}, false, err
+	}
+	var old *intent
+	err = j.hold(r.Study, it.Locks, func() (err error) {
+		old, err = j.claimed(it)
+		return err
+	})
+	if err != nil || old == nil {
+		return Result{}, false, err
+	}
+	return old.result(), true, nil
+}
+
+func (j *Journal) commit(it *intent) error {
 	if err := j.begin(it); err != nil {
 		return err
 	}
@@ -456,7 +498,7 @@ func (j *Journal) commit(it *intent) error {
 // proposals.
 func (j *Journal) Status(s Study, request string) (Result, error) {
 	var out Result
-	err := j.hold(s, []Lock{Library, Models}, func() error {
+	err := j.hold(s, levels, func() error {
 		it, err := j.load(intentName(s, request))
 		if errors.Is(err, os.ErrNotExist) || err == nil && it.State != published {
 			return ErrNotFound
@@ -500,7 +542,7 @@ func (j *Journal) Recover() error {
 		return err
 	}
 	for _, s := range all {
-		err = errors.Join(err, j.hold(s, []Lock{Library, Models}, func() error { return nil }), j.Settle(s))
+		err = errors.Join(err, j.hold(s, levels, func() error { return nil }), j.Settle(s))
 	}
 	return err
 }
@@ -529,7 +571,7 @@ func (j *Journal) Kept(s Study, name string) ([]byte, error) {
 
 // Resolve reads a reference from outside any lock.
 func (j *Journal) Resolve(r Ref) (Object, error) {
-	locks := []Lock{Library, Models}
+	locks := levels
 	if p, ok := placeOf(r.Kind); !ok {
 		return Object{}, ErrKind
 	} else if p.lock != "" {

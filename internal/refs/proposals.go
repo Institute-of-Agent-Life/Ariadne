@@ -29,12 +29,18 @@ type Receipt struct {
 // proposal that a request id already made, and otherwise calls cond and makes one
 // if that allows it, both before it releases the lock. An error of cond comes
 // back so that errors.As still finds it.
+//
+// Only what cond refuses is final, because cond writes it down before the lock is
+// released. A refusal that does not come from cond leaves the proposal pending,
+// and it is asked for again. A dispatcher with a lasting reason of its own calls
+// cond all the same and gives the reason through its Baseline.
 type Proposer interface {
 	ProposeIf(input json.RawMessage, requestID string, cond func() error) (Receipt, error)
 }
 
 // Baseline reads what a recalculation starts from. It is called under
-// dispatch.lock. A quarantined run is a Refusal.
+// dispatch.lock, by the condition of ProposeIf. A quarantined run is a Refusal,
+// and so is every other lasting reason of the dispatcher against a proposal.
 type Baseline interface {
 	Declarations(run Ref) (levers, model string, err error)
 }
@@ -133,7 +139,8 @@ func (v *View) Binding(model string, proposal Receipt, request string) (json.Raw
 }
 
 // Settle asks the dispatcher for every proposal that is still pending. An error
-// that may pass leaves its proposal pending.
+// that may pass leaves its proposal pending. So does a refusal that was not
+// written down under dispatch.lock: somebody may have got the proposal since.
 func (j *Journal) Settle(s Study) error {
 	if j.Proposer == nil {
 		return nil
@@ -153,13 +160,13 @@ func (j *Journal) Settle(s Study) error {
 			if p.State != Pending {
 				continue
 			}
-			receipt, err := j.Proposer.ProposeIf(p.Input, p.ChildRequestID, func() error { return j.stands(it, i) })
-			var no *Refusal
-			if errors.As(err, &no) {
-				err = j.fail(it, i, no)
-			} else if err == nil {
+			refused := false
+			receipt, err := j.Proposer.ProposeIf(p.Input, p.ChildRequestID, func() (err error) { refused, err = j.stands(it, i); return err })
+			if err == nil {
 				j.point("answered")
 				err = j.bind(it, i, receipt)
+			} else if refused {
+				err = nil
 			}
 			failed = errors.Join(failed, err)
 		}
@@ -170,14 +177,15 @@ func (j *Journal) Settle(s Study) error {
 // stands decides under dispatch.lock whether a proposal may still be made. It
 // writes a refusal down before that lock is released. Afterwards somebody else
 // could still get the proposal, which the change would then not know of.
-func (j *Journal) stands(it *intent, i int) error {
-	err := j.due(it.name(), i)
+func (j *Journal) stands(it *intent, i int) (refused bool, err error) {
+	err = j.due(it.name(), i)
 	if no := (*Refusal)(nil); errors.As(err, &no) {
 		if e := j.fail(it, i, no); e != nil {
-			return e
+			return false, e
 		}
+		refused = true
 	}
-	return err
+	return refused, err
 }
 
 // due compares the change and its base run with what they were. The intent is
