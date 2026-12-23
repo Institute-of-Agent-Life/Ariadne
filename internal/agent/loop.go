@@ -18,6 +18,9 @@ type State struct {
 	Waiting string `json:"waiting,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 	Job     string `json:"job_id,omitempty"`
+	// Decision is the deferral or rejection that holds the task up. If there are
+	// others, they show once this one is withdrawn.
+	Decision string `json:"decision_id,omitempty"`
 }
 
 // send registers the turn, lets the final review decide, and delivers it.
@@ -264,6 +267,8 @@ func (r *Runner) proceed(ctx context.Context, task string, seen []string) (State
 			return r.s.TakenLocked(&jobs.Job{Binding: jobs.Binding{TaskID: task, Executor: spec.Executor}})
 		}); errors.Is(e, jobs.ErrTaken) {
 			return State{State: "taken_over", Detail: e.Error()}, nil
+		} else if st, held := r.refusedHold(e); held {
+			return st, nil
 		} else if e != nil {
 			return State{}, e
 		}
@@ -282,6 +287,9 @@ func (r *Runner) proceed(ctx context.Context, task string, seen []string) (State
 		}
 		retry := first && (seen == nil || len(hist) > 0 && slices.Contains(seen, hist[len(hist)-1].job.ID))
 		st, e := r.move(ctx, spec, t, hist, retry)
+		if now, held := r.refusedHold(e); held {
+			return now, nil
+		}
 		if e != nil {
 			return State{}, e
 		}
@@ -356,6 +364,9 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	}
 	if errors.Is(e, jobs.ErrTaken) {
 		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil
+	}
+	if st, held := r.refusedHold(e); held {
+		return st, nil
 	}
 	if errors.Is(e, errHalted) {
 		return State{State: "halted", Detail: errHalted.Error()}, nil
@@ -450,12 +461,17 @@ func (r *Runner) unfinished(ctx context.Context, spec Spec, t jobs.Task, hist []
 		return State{}, true, nil
 	}
 	detail := j.Note
-	if j.Receipt != nil {
+	if j.HeldBy() != nil {
+		detail = "这一步曾被暂缓或否决拦下，没有送出。那个决定已撤回，可以让任务继续"
+	} else if j.Receipt != nil {
 		detail = j.Receipt.Reason
 	}
 	state := j.Outcome
 	if j.Exec == "abandoned" {
 		state = "stopped"
+	}
+	if j.HeldBy() != nil {
+		state = "blocked"
 	}
 	return State{State: state, Detail: detail, Job: j.ID}, false, nil
 }

@@ -1,0 +1,238 @@
+package serve
+
+import (
+	"errors"
+	"os"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	decided "github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+)
+
+// What the researcher decides. A decision keeps its own request, so a repeated one
+// gets the same decision, and what became of it since.
+var decisionRoutes = []route{
+	{"POST", "decisions/preview", (*visit).previewDecision},
+	{"POST", "decisions", (*visit).decide},
+	{"GET", "decisions", (*visit).decisions},
+	{"GET", "history", (*visit).history},
+	{"GET", "mainline", (*visit).mainline},
+}
+
+// deciding gives f a dispatcher of its own. It holds dispatch.lock for a whole
+// decision, and other requests go on meanwhile.
+func (d *desk) deciding(f func(*branch.Dispatcher) error) error {
+	b, e := branch.Open(d.runs, d.work.Name())
+	if e != nil {
+		return e
+	}
+	defer b.Close()
+	return f(b)
+}
+
+func (c *visit) decisionAsked() (in decided.Request, e error) {
+	if !input(c.body, &in) {
+		return in, lineage.ErrBadRequest
+	}
+	return in, stated(c.body)
+}
+
+func (c *visit) previewDecision() (any, error) {
+	in, e := c.decisionAsked()
+	if e != nil {
+		return nil, e
+	}
+	var p *decided.Preview
+	e = c.deciding(func(b *branch.Dispatcher) (e error) {
+		p, e = decided.Examine(b, in)
+		return undecided(b, in, e)
+	})
+	return p, e
+}
+
+func (c *visit) decide() (any, error) {
+	in, e := c.decisionAsked()
+	if e != nil {
+		return nil, e
+	}
+	var made decided.State
+	e = c.deciding(func(b *branch.Dispatcher) error {
+		x, e := decided.Decide(b, in)
+		if e != nil {
+			return undecided(b, in, e)
+		}
+		made.Decision = *x
+		log, e := record.All(b.Workspace())
+		made.WithdrawnBy = log.WithdrawnBy(x.ID)
+		return e
+	})
+	if e != nil {
+		return nil, e
+	}
+	if made.Hold != nil && made.WithdrawnBy == "" {
+		c.recall(made.Decision)
+	}
+	return map[string]any{"decision": made}, nil
+}
+
+// recall tells the services about their work that a deferral asked to stop.
+func (c *visit) recall(x record.Decision) {
+	for _, ref := range x.Outputs {
+		if ref.Kind != "job" {
+			continue
+		}
+		if j, e := c.s.Get(ref.ID); e == nil && j.Kind == "yuki" && delegated(j.TaskID) {
+			c.callOff(j, x.RequestID)
+		}
+	}
+}
+
+// undecided puts a refusal of the decision package into words.
+func undecided(b *branch.Dispatcher, in decided.Request, e error) error {
+	var (
+		stale *decided.Stale
+		moved *decided.Moved
+		note  *notes.Conflict
+	)
+	no := func(status int, code, text string, more map[string]any) error {
+		return &told{e, status, code, text, more}
+	}
+	switch {
+	case e == nil:
+		return nil
+	case errors.As(e, &stale):
+		return no(409, "preview_stale", "预览之后情况变了，还没有作出决定。请核对新的预览，再确认一次", map[string]any{"preview": stale.Preview})
+	case errors.As(e, &moved):
+		return no(409, "moved", "主线在这期间已经改变，还没有作出决定。请先看现在的主线，再重新预览", map[string]any{"latest": moved.Latest})
+	case errors.As(e, &note):
+		return no(409, "conflict", "目标笔记已有更新的版本，还没有作出决定。请在现在的版本里重新选择位置，再预览", map[string]any{"latest": note.Latest})
+	case errors.Is(e, jobs.ErrHeld), errors.Is(e, record.ErrDamaged):
+		return e
+	case errors.Is(e, decided.ErrFinal):
+		return no(409, "final", "撤回本身不能再撤回。要恢复原来的决定，请照常预览并另作一份新的决定", nil)
+	case errors.Is(e, branch.ErrConflict) && errors.Is(e, branch.ErrInvalid):
+		return no(409, "preview_stale", "预览之后情况变了，这个决定已不能照原样成立。请重新选择并预览", nil)
+	case errors.Is(e, branch.ErrConflict):
+		if in.Withdraw != nil {
+			log, bad := record.All(b.Workspace())
+			if by := log.WithdrawnBy(in.Withdraw.TargetDecision); bad == nil && by != "" && by != record.ID(in.RequestID) {
+				return no(409, "withdrawn", "这个决定已经撤回过，不需要再撤回一次", map[string]any{"withdrawn_by": by})
+			}
+		}
+		return no(409, "conflict", "这个请求编号已用于另一份内容，或已从另一个入口送出。请用新的请求编号重新提交", nil)
+	case errors.Is(e, branch.ErrInvalid):
+		// Only the part that the package wrote itself: what it met may name files.
+		if parts := strings.Split(e.Error(), "："); len(parts) > 1 {
+			return no(400, "bad_request", "请求内容无效："+parts[1], nil)
+		}
+	}
+	return e
+}
+
+func (c *visit) decisions() (any, error) {
+	s, e := c.studyAsked(c.r.URL.Query().Get("study"))
+	if e != nil {
+		return nil, e
+	}
+	var list []decided.State
+	e = c.deciding(func(b *branch.Dispatcher) (e error) {
+		list, e = decided.List(b, s)
+		return e
+	})
+	return map[string]any{"decisions": list}, e
+}
+
+func (c *visit) history() (any, error) {
+	object := c.r.URL.Query().Get("object")
+	entries := []decided.Entry{}
+	e := c.deciding(func(b *branch.Dispatcher) error {
+		list, e := decided.History(b, object)
+		entries = append(entries, list...)
+		return undecided(b, decided.Request{}, e)
+	})
+	return map[string]any{"object": object, "entries": entries}, e
+}
+
+func (c *visit) mainline() (any, error) {
+	s, e := c.studyAsked(c.r.URL.Query().Get("study"))
+	if e != nil {
+		return nil, e
+	}
+	var current *decided.Mainline
+	versions := []decided.Mainline{}
+	e = c.deciding(func(b *branch.Dispatcher) error {
+		now, all, e := decided.Mainlines(b, s)
+		if now.Run != "" {
+			current = &now
+		}
+		versions = append(versions, all...)
+		return e
+	})
+	return map[string]any{"current": current, "versions": versions}, e
+}
+
+type holding struct {
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	Reason          string `json:"reason"`
+	ReopenCondition string `json:"reopen_condition"`
+	DecidedBy       string `json:"decided_by"`
+	At              string `json:"at"`
+	WithdrawnBy     string `json:"withdrawn_by,omitempty"`
+}
+
+// because adds to a refusal by a deferral or a rejection which one it was and why.
+func because(work *os.Root, e error) error {
+	var by *jobs.Held
+	if !errors.As(e, &by) {
+		return e
+	}
+	list, open := []holding{}, false
+	log, bad := record.All(work)
+	for _, id := range by.Decisions {
+		x := log.Find(id)
+		if bad != nil || x == nil || x.Hold == nil {
+			list = append(list, holding{ID: id})
+			open = true
+			continue
+		}
+		h := holding{x.ID, x.Kind, x.Reason, x.Hold.ReopenCondition, x.DecidedBy, x.At, log.WithdrawnBy(id)}
+		open = open || h.WithdrawnBy == ""
+		list = append(list, h)
+	}
+	text := "这个请求提出时，它的方向正被暂缓或否决，所以没有执行。那个决定已经撤回，请用新的请求编号重新提出"
+	if open {
+		text = map[string]string{record.Defer: "研究者已暂缓这个方向", record.Reject: "研究者已否决这个方向"}[list[0].Kind]
+		if text == "" {
+			text = "研究者已暂缓或否决这个方向"
+		} else {
+			text += "，理由：" + list[0].Reason
+		}
+		text += "。要继续，请先撤回这个决定，再用新的请求编号重新提出"
+	}
+	return &told{e, 409, "held", text, map[string]any{"decisions": list}}
+}
+
+// onHold lets a deferral show in a task as soon as it is made, and no longer than
+// it is in force.
+func (c *visit) onHold(task string, st agent.State) agent.State {
+	switch st.State {
+	case "running", "stopped", "taken_over", "completed", "unverified":
+		return st
+	}
+	now, e := c.Held(task)
+	switch {
+	case e != nil && explain(e) != nil:
+		return agent.State{State: "blocked", Detail: describe(e)}
+	case now.State != "":
+		return now
+	case st.State == "held":
+		return agent.State{State: "idle", Detail: "暂缓或否决已撤回。需要时可以让任务继续，它不会自动重新开始"}
+	}
+	return st
+}

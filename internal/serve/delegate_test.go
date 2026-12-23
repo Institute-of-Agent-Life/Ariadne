@@ -1338,6 +1338,7 @@ func TestSlowApproval(t *testing.T) {
 	in := l.want("risky", "helper", "核對產品月的規則。")
 	made := l.shown(in)
 	l.ask("delegations", in, &made)
+	l.refused(409, "executor_changed", "jobs/"+made.Job+"/review", object{"request_id": "other", "body": object{"channel": "peer", "executor": strings.Repeat("0", 64)}})
 	l.ask("jobs/"+made.Job+"/review", object{"request_id": "look", "body": object{"channel": "peer"}}, nil)
 	free := make(chan struct{})
 	l.at("assist-ready", func() error { <-free; return nil })

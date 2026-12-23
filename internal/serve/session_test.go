@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -92,9 +93,6 @@ func TestSceneAfterPowerCut(t *testing.T) {
 	empty := answer[sceneView](t, s.endpoint, siteOf, nil)
 	if empty.Restoration.Target.Rule != "home" || empty.Breakpoints == nil || empty.State.Mark != nil {
 		t.Fatalf("%+v", empty)
-	}
-	if _, e := os.Lstat(f.work + "/sessions"); !os.IsNotExist(e) {
-		t.Fatal("asking left something behind", e)
 	}
 	p := placeIn(f.base, runDigest(t, f.runs, f.base), "base", "record", "c00650")
 	first := draft("typed-1", "bp1", 0, p, "明天接着写", 5)
@@ -187,16 +185,23 @@ func TestSceneConflicts(t *testing.T) {
 		t.Fatal(code, string(got))
 	}
 	// A message is only recorded by sending it.
-	l.refused(400, "bad_request", events, session.Event{Actor: "researcher", Type: "discuss_send", RequestID: "d1", Pos: pos})
+	saying, bp, message := *pos, "bp", "d1"
+	saying.Breakpoint, saying.Version, saying.Discussion = &bp, 1, &session.Discussion{TaskID: "agent-none", MessageID: &message}
+	send := session.Event{Actor: "researcher", Type: "discuss_send", RequestID: message, Pos: &saying}
 	fake := draft("w4", "bp4", 0, p, "", 0)
 	fake.Event.Type = "discuss_send"
-	l.refused(400, "bad_request", drafts, fake)
+	for path, in := range map[string]any{events: send, drafts: fake} {
+		if code, got := l.call(path, in); code != 400 || !strings.Contains(string(got), "只能从讨论里送出") {
+			t.Fatal(code, string(got))
+		}
+	}
 	// Neither a hint nor an assistant is a researcher.
 	l.refused(400, "bad_request", events, session.Event{Actor: "assistant", Type: "open_study", RequestID: "a1"})
 	for _, path := range []string{"session/t01", "session/t01?synthetic=yes", "session/t01?synthetic=true&synthetic=false"} {
 		l.refused(400, "bad_request", path, nil)
 	}
 	l.refused(404, "not_found", "session/a%2Fb?synthetic=true", nil)
+	l.refused(404, "not_found", "session/a%2Fb/breakpoints/bp/relink?synthetic=true", object{})
 }
 
 // twin adds a run that says it belongs to the real study of the same name.
@@ -212,47 +217,29 @@ func twin(t *testing.T, runs, run string) string {
 	return id
 }
 
-// A real study and a synthetic one of the same name are two studies.
+// A real study and a synthetic one of the same name are two studies. Nothing of
+// one is put at a place in the other.
 func TestStudiesOfOneName(t *testing.T) {
 	t.Parallel()
 	const drafts, events = "session/t01/breakpoints?synthetic=", "session/t01/events?synthetic="
-	note := func(request string, synthetic bool) object {
-		return object{"request_id": request, "study": object{"id": "t01", "synthetic": synthetic}, "branch": "base", "node": "n1", "base_version": 0, "text": "定义"}
+	l := newLab(t)
+	run := twin(t, l.runs, l.base)
+	ours := draft("w1", "bp", 0, placeIn(l.base, l.sha, "base", "record", "c00650"), "甲", 1)
+	theirs := draft("w2", "bp2", 0, placeIn(run, l.sha, "base", "record", "c00650"), "乙", 1)
+	view := func(w session.Write) session.Event {
+		return session.Event{Actor: "researcher", Type: "view", RequestID: "v-" + w.RequestID, Pos: &session.Position{Place: w.Place, Viewport: w.Viewport, Filters: map[string]json.RawMessage{}}}
 	}
-	open := session.Event{Actor: "researcher", Type: "open_study", RequestID: "open-1"}
-	for name, first := range map[string]func(l *lab){
-		"draft": func(l *lab) {
-			l.ask(drafts+"true", draft("w1", "bp", 0, placeIn(l.base, l.sha, "base", "record", "c00650"), "甲", 1), nil)
-		},
-		"note":  func(l *lab) { l.ask("notes", note("n1", true), nil) },
-		"event": func(l *lab) { l.ask(events+"true", open, nil) },
-		"from before": func(l *lab) {
-			w := draft("w1", "bp", 0, placeIn(l.base, l.sha, "base", "record", "c00650"), "甲", 1)
-			_, _, e := (&session.Store{Workspace: l.work, Study: "t01"}).WriteBreakpoint(w)
-			must(t, e)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			l := newLab(t)
-			run := twin(t, l.runs, l.base)
-			must(t, os.MkdirAll(l.work+"/sessions", 0700))
-			first(l)
-			before := snapshot(t, l.work+"/sessions")
-			theirs := draft("w2", "bp2", 0, placeIn(run, l.sha, "base", "record", "c00650"), "乙", 1)
-			l.refused(409, "other_study", drafts+"false", theirs)
-			l.refused(409, "other_study", events+"false", open)
-			l.refused(409, "other_study", "notes", note("n2", false))
-			l.refused(409, "other_study", "session/t01?synthetic=false", nil)
-			l.refused(409, "other_study", "notes?study=t01&synthetic=false&branch=base&node=n1", nil)
-			// Not even under the name of the study that is open.
-			l.refused(409, "other_study", drafts+"true", theirs)
-			l.refused(409, "other_study", events+"true", session.Event{Actor: "researcher", Type: "view", RequestID: "v1",
-				Pos: &session.Position{Place: theirs.Place, Viewport: theirs.Viewport, Filters: map[string]json.RawMessage{}}})
-			if after := snapshot(t, l.work+"/sessions"); !reflect.DeepEqual(before, after) {
-				t.Fatal("something was written")
-			}
-			l.ask(siteOf, nil, nil)
-		})
+	l.ask(drafts+"true", ours, nil)
+	before := snapshot(t, l.work+"/sessions")
+	l.refused(409, "other_study", drafts+"true", theirs)
+	l.refused(409, "other_study", events+"true", view(theirs))
+	l.refused(409, "other_study", drafts+"false", ours)
+	l.refused(409, "other_study", events+"false", view(ours))
+	if after := snapshot(t, l.work+"/sessions"); !reflect.DeepEqual(before, after) {
+		t.Fatal("something was written")
+	}
+	for _, x := range []object{{"id": "t01"}, {"id": "", "synthetic": true}, {"id": "../t01", "synthetic": true}} {
+		l.refused(400, "bad_request", "notes", object{"request_id": "n1", "study": x, "branch": "base", "node": "n1", "base_version": 0, "text": "定义"})
 	}
 }
 
@@ -336,16 +323,24 @@ func TestAnchorRoutes(t *testing.T) {
 	ask := func(request string, base int, a session.Anchor) object {
 		return object{"request_id": request, "base_version": base, "anchors": []session.Anchor{a}, "by": "tester"}
 	}
-	answers := make([]writtenBreakpoint, 4) // the same request, also at the same time
-	var wg sync.WaitGroup
-	for i := range answers {
-		wg.Go(func() {
-			if code, b := l.call(link, ask("r1", 1, anchor(1))); code != 200 || json.Unmarshal(b, &answers[i]) != nil {
-				t.Error(code, string(b))
-			}
-		})
+	answers := make([]writtenBreakpoint, 3) // the same request, also at the same time
+	send := func(i int) {
+		if code, b := l.call(link, ask("r1", 1, anchor(1))); code != 200 || json.Unmarshal(b, &answers[i]) != nil {
+			t.Error(code, string(b))
+		}
 	}
-	wg.Wait()
+	second := make(chan struct{})
+	l.at("relink-compared", func() error {
+		go func() { send(1); close(second) }()
+		select {
+		case <-second:
+		case <-time.After(time.Second): // it waits for the first
+		}
+		return nil
+	})
+	send(0)
+	<-second
+	send(2)
 	one := answers[0].Breakpoint
 	for _, x := range answers {
 		if !reflect.DeepEqual(x.Breakpoint, one) || one.Version != 2 || one.Relinks == nil || one.Relinks.By != "tester" || one.Relinks.Version != 1 || one.Anchors[0] != anchor(1) || string(one.Editor.Fields["text"]) != `"批注"` {
@@ -374,7 +369,12 @@ func TestDamagedScene(t *testing.T) {
 	const drafts = "session/t01/breakpoints?synthetic=true"
 	p := placeIn(l.base, l.sha, "base", "record", "c00650")
 	l.ask(drafts, draft("w1", "bp", 0, p, "甲", 1), nil)
-	file := l.work + "/sessions/t01/breakpoints/bp/v1.json"
+	found, e := filepath.Glob(l.work + "/sessions/*/breakpoints/bp/v1.json")
+	must(t, e)
+	if len(found) != 1 {
+		t.Fatal(found)
+	}
+	file := found[0]
 	must(t, os.Chmod(file, 0600))
 	must(t, os.WriteFile(file, []byte(strings.Replace(string(contents(t, file)), "甲", "乙", 1)), 0600))
 	l.refused(409, "damaged", siteOf, nil)

@@ -36,7 +36,7 @@ func (r *Runner) basis(task string) (string, error) {
 
 func (r *Runner) remember(task string, st State) error {
 	switch st.State {
-	case "running", "halted", "paused", "stopped", "taken_over":
+	case "running", "halted", "paused", "stopped", "taken_over", "held":
 		return nil // these are read from what they come from
 	}
 	basis, e := r.basis(task)

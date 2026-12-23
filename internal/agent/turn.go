@@ -355,7 +355,7 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 			return policy.ErrDenied
 		}
 		if e = r.s.StoppedLocked(now); e != nil {
-			return fmt.Errorf("%w: %v", policy.ErrDenied, e)
+			return fmt.Errorf("%w: %w", policy.ErrDenied, e)
 		}
 		if e = errors.Join(r.s.TakenLocked(now), r.waits(spec), known(r.s, now.Executor)); e != nil {
 			return e

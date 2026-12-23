@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
@@ -50,6 +52,10 @@ func explain(e error) *told {
 	case errors.As(e, &note):
 		return &told{e, 409, "conflict", "这份笔记已有更新的版本，这次没有覆盖它；没写进去的内容已另存一份。请先看现在的版本，再决定用哪一份",
 			map[string]any{"latest": note.Latest}}
+	case errors.Is(e, jobs.ErrHeld):
+		return &told{e, 409, "held", "研究者已暂缓或否决这个方向。要继续，请先撤回那个决定，再用新的请求编号重新提出", nil}
+	case errors.Is(e, agent.ErrExecutor):
+		return &told{e, 409, "executor_changed", agent.ErrExecutor.Error(), nil}
 	case errors.Is(e, session.ErrInvalid):
 		text, more := "请求内容无效", map[string]any(nil)
 		if _, field, _ := strings.Cut(e.Error(), ": "); fieldName.MatchString(field) {

@@ -28,6 +28,10 @@ import (
 var ErrInvalid = errors.New("任務請求無效")
 var ErrRefused = errors.New("工具請求被攔下")
 var errStopped = errors.New("任務已停止")
+
+// ErrExecutor refuses what was confirmed for another program.
+var ErrExecutor = errors.New("这个通道的执行程序和你确认时看到的不同，所以没有送出。请重新查看通道，核对后再确认一次")
+
 var errMoved = errors.New("執行程式與任務登記的不同，請先為現在的程式重做能力測試，再續接任務")
 
 // Version is part of the executor identity.
@@ -66,6 +70,9 @@ type Request struct {
 	Limits    Limits
 	// Copy is the digest of the visible copy that the researcher has seen.
 	Copy string
+	// Executor is the program that the researcher saw behind the channel. Older
+	// windows do not say it.
+	Executor string
 	// Sample and Proposal belong to a capability test only.
 	Sample, Proposal string
 }
@@ -428,6 +435,9 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	x, e := r.executor(q.Settings)
 	if e != nil {
 		return none(e)
+	}
+	if q.Executor != "" && q.Executor != x.Fingerprint() {
+		return none(ErrExecutor)
 	}
 	run := lineage.Open(filepath.Join(r.runs, q.Base))
 	if !run.Eligibility.OK() || run.Declaration.Study.ID != q.Study {

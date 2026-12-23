@@ -35,13 +35,14 @@ import (
 // token of the window. Nothing that a model can reach calls them.
 type desk struct {
 	*agent.Runner
-	s        *jobs.Store
-	branches *branch.Dispatcher // for the stores of delegated tasks
-	picks    *store
-	runs     string
-	work     *os.Root
-	engine   *engine
-	ending   context.Context // ends the event streams
+	s         *jobs.Store
+	branches  *branch.Dispatcher // for the stores of delegated tasks
+	picks     *store
+	runs      string
+	work      *os.Root
+	engine    *engine
+	ending    context.Context // ends the event streams
+	relinking sync.Mutex
 
 	mu    sync.Mutex
 	turns map[string]*sync.Mutex // one per request id
@@ -343,7 +344,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = slices.Concat(sceneRoutes, []route{
+var routes = slices.Concat(sceneRoutes, decisionRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},
@@ -419,7 +420,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		case errors.As(e, &c):
 			reply(w, 409, map[string]any{"error": problem{Code: "draft_conflict", Message: c.Error()}, "start": c.Start, "theirs": c.Theirs, "yours": c.Yours, "fields": c.Fields})
 		case e != nil:
-			refuse(w, e)
+			refuse(w, because(d.work, e))
 		default:
 			reply(w, 200, v)
 		}
@@ -449,6 +450,7 @@ type taskRequest struct {
 	Limits    agent.Limits `json:"limits"`
 	Copy      string       `json:"copy_sha256"`
 	From      string       `json:"continues_from"`
+	Executor  string       `json:"executor"` // as the researcher saw it behind the channel
 }
 
 // newTask shows the visible copy first. Only its digest creates the task. The
@@ -469,7 +471,7 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	q := agent.Request{RequestID: in.RequestID, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, Goal: in.Goal, By: in.By, Limits: in.Limits, Copy: in.Copy}
+	q := agent.Request{RequestID: in.RequestID, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, Goal: in.Goal, By: in.By, Limits: in.Limits, Copy: in.Copy, Executor: in.Executor}
 	var id string
 	switch {
 	case in.From != "":
@@ -538,6 +540,7 @@ func (c *visit) task(id string) (*taskView, error) {
 			v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: v.Errand.Provider, TaskID: id, Executor: v.Errand.Access.Recipient}})
 		}
 	}
+	v.State = c.onHold(id, v.State)
 	if v.Takeover, e = c.held(id); e != nil {
 		return nil, e
 	}
@@ -767,6 +770,11 @@ func (c *visit) resumeTask(request string, _ nothing) (any, error) {
 		return nil, e
 	} else if t != nil {
 		return nil, jobs.ErrTaken
+	}
+	if st, e := c.Held(c.id); e != nil {
+		return nil, e
+	} else if st.State != "" {
+		return nil, &jobs.Held{Decisions: []string{st.Decision}}
 	}
 	if !delegated(c.id) {
 		if e := c.Unpause(c.id); e != nil {
@@ -1136,7 +1144,8 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 // review asks another model about a step that a risk stopped. The same request
 // again finds the review that it led to, also when that failed.
 func (c *visit) review(request string, in struct {
-	Channel string `json:"channel"`
+	Channel  string `json:"channel"`
+	Executor string `json:"executor"`
 }) (any, error) {
 	j, e := c.s.Get(c.id)
 	if e != nil {
@@ -1154,6 +1163,7 @@ func (c *visit) review(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
+	q.Executor = in.Executor
 	if e = c.Review(c.engine.ctx, request, j.ID, q); e != nil {
 		return nil, e
 	}
@@ -1291,12 +1301,13 @@ func (c *visit) capability(request string, in struct {
 	By        string `json:"by"`
 	Proposal  string `json:"proposal"`
 	Sample    string `json:"sample"`
+	Executor  string `json:"executor"`
 }) (any, error) {
 	s, e := c.settings(c.id)
 	if e != nil {
 		return nil, e
 	}
-	return c.Capability(c.engine.ctx, agent.Request{RequestID: request, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, By: in.By, Proposal: in.Proposal, Sample: in.Sample})
+	return c.Capability(c.engine.ctx, agent.Request{RequestID: request, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, By: in.By, Proposal: in.Proposal, Sample: in.Sample, Executor: in.Executor})
 }
 
 // document returns a stored record as it is, once it is proven to be the one

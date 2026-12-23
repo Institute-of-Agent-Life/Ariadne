@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -643,6 +644,9 @@ func standing(j *jobs.Job) agent.State {
 		st.State = "stopped"
 	case j.NeverRan():
 		st.State = "blocked"
+		if j.HeldBy() != nil {
+			st.Detail = "这项委派曾被暂缓或否决拦下，没有送出。那个决定撤回之后，请重新提出委派"
+		}
 	default:
 		st.State = "failed"
 	}
@@ -875,7 +879,8 @@ func (d *desk) receipt(x errand) (any, error) {
 	case e != nil:
 		return nil, e
 	case j.NeverRan():
-		return nil, jobs.ErrConflict // it stays refused, a new try is a new request
+		// It stays refused, and a new try is a new request.
+		return nil, cmp.Or(j.HeldBy(), jobs.ErrConflict)
 	case j.Accepted == "" && j.Waiting == "" && j.Exec != "exited":
 		return nil, errPending
 	}
@@ -1028,8 +1033,9 @@ func (c *visit) errandView(id string) (*errandView, agent.State, error) {
 	}
 	if st.State == "idle" || st.State != "running" && j.Terminal() {
 		detail := st.Detail
-		st = standing(j)
-		st.Detail = detail
+		if st = standing(j); detail != "" {
+			st.Detail = detail
+		}
 	}
 	if x.Provider == "yuki" {
 		s, e := yuki.Read(c.s, j.ID)
@@ -1057,16 +1063,24 @@ func (c *visit) halt(request, task, id string) error {
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
 	}
-	if e != nil || j.Kind != "yuki" || j.Unstarted() || j.Terminal() {
+	if e != nil || j.Kind != "yuki" {
 		return e
 	}
+	c.callOff(j, request)
+	return nil
+}
+
+// callOff passes a request to stop on to the service that has the work. The
+// request stays on record, and the task shows why it does not get further.
+// Otherwise the follower sends it if this try does not get so far.
+func (c *visit) callOff(j *jobs.Job, request string) {
+	if j.Unstarted() || j.Terminal() {
+		return
+	}
 	c.engine.drive(j.TaskID, "")
-	// The request to stop stays, and the task shows why it does not get further.
-	// Otherwise the follower sends it if this try does not get so far.
 	if w, e := c.workerFor(j.TaskID); e == nil {
 		w.yuki.Cancel(c.engine.remote, j.ID, request)
 	}
-	return nil
 }
 
 // approve continues a job that a risk stopped, after its review.
