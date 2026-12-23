@@ -73,8 +73,7 @@ func studyCommand(args []string, out, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	value, e := onBench(*runs, *workspace, stderr, func(b *serve.Bench) (any, error) {
-		v, e := run(study{ctx, b, refs.Study{ID: *id, Synthetic: *synthetic}})
-		return b.Shown.Said("task", *id, v, e) // some of them read the stores themselves
+		return run(study{ctx, b, refs.Study{ID: *id, Synthetic: *synthetic}})
 	})
 	if e == nil {
 		e = json.NewEncoder(out).Encode(value)
