@@ -278,10 +278,14 @@ func gapsTest(t *testing.T, f *study.Fixture, q Request) {
 			} else {
 				t04.Write(t, name, broken)
 			}
+			why, at := Unclassified, "workspace/decisions"
+			if broken == nil {
+				why, at = Interrupted, "workspace"+strings.TrimPrefix(name, w)
+			}
 			_, e := Preview(f.Runs, w, q)
-			refused(t, e, Unclassified, "workspace/decisions")
+			refused(t, e, why, at)
 			_, e = Export(f.Runs, w, ExportRequest{q, "gap", strings.Repeat("0", 64)})
-			refused(t, e, Unclassified, "workspace/decisions")
+			refused(t, e, why, at)
 		}
 		t04.Write(t, name, whole)
 	}
@@ -516,7 +520,7 @@ func sessionsTest(t *testing.T, f *study.Fixture, q Request) {
 		text []byte
 		ok   bool
 	}{
-		{whole, true}, {slices.Concat(view, []byte("\n\n"), leave), true}, {view[:len(view)-1], false},
+		{whole, true}, {slices.Concat(view, []byte("\n\n"), leave), false}, {view[:len(view)-1], false},
 		{bytes.Replace(whole, []byte(`,"at"`), []byte(",\n\"at\""), 1), false}, {slices.Concat(view, []byte(" "), leave), false},
 	} {
 		t04.Write(t, log, tc.text)

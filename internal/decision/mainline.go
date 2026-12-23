@@ -1,13 +1,16 @@
 package decision
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
@@ -80,24 +83,57 @@ func Chosen(r *os.Root, log record.Log, study record.Study) ([]Mainline, error) 
 }
 
 // line is Chosen with the mainline that applies. Until the first choice this is
-// the current baseline, as version zero. A study without one has no run there.
-func line(d *branch.Dispatcher, log record.Log, study record.Study, baseline func(record.Study) (*branch.Facts, error)) ([]Mainline, Mainline, error) {
-	var none Mainline
+// the one that first returns, as version zero.
+func line(d *branch.Dispatcher, log record.Log, study record.Study, first func() (Mainline, error)) ([]Mainline, Mainline, error) {
 	all, e := Chosen(d.Workspace(), log, study)
 	if e != nil {
-		return nil, none, e
+		return nil, Mainline{}, e
 	} else if len(all) > 0 {
 		return all, all[len(all)-1], nil
 	}
+	m, e := first()
+	return nil, m, e
+}
+
+// implicit is the current baseline. A study without one has no run there.
+func implicit(d *branch.Dispatcher, study record.Study, baseline func(record.Study) (*branch.Facts, error)) (Mainline, error) {
 	f, e := baseline(study)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil, Mainline{Study: study, Notes: map[string]int{}, Evidence: []record.Ref{}}, nil
+		return Mainline{Study: study, Notes: map[string]int{}, Evidence: []record.Ref{}}, nil
 	} else if e != nil {
-		return nil, none, e
+		return Mainline{}, e
 	}
 	m, e := mainline(d, f)
 	m.Reason = "隐含的初始主线"
-	return nil, m, e
+	return m, e
+}
+
+// Implicit returns what applies to a study before the first choice. The caller
+// keeps writers out.
+func Implicit(d *branch.Dispatcher, study record.Study) (Mainline, error) {
+	return implicit(d, study, d.Baseline)
+}
+
+// told is Implicit in an opened handoff, where what applied at the sender's is on
+// record. Not everything that it follows from has to be here, and then it says so.
+func told(d *branch.Dispatcher, study record.Study) (Mainline, error) {
+	raw, e := os.ReadFile(filepath.Join(d.Workspace().Name(), "..", "bundle.json"))
+	var x struct {
+		Study    record.Study
+		Mainline *Mainline
+		Seal     string `json:"preview_sha256"`
+	}
+	if e != nil || json.Unmarshal(raw, &x) != nil || storage.Seal(raw) != x.Seal {
+		return Mainline{}, fmt.Errorf("%w：收到的包的清单 bundle.json 缺失或改变", record.ErrDamaged)
+	}
+	own, e := Implicit(d, study)
+	if e != nil || x.Study != study || x.Mainline == nil {
+		return own, e
+	}
+	if sent := x.Mainline; sent.Run != "" && (own.Run != sent.Run || own.RunSHA256 != sent.RunSHA256) {
+		sent.Reason += "（依寄件端记录，原件未附）"
+	}
+	return *x.Mainline, nil
 }
 
 // mainline describes a run as a mainline of now.
@@ -108,18 +144,20 @@ func mainline(d *branch.Dispatcher, f *branch.Facts) (Mainline, error) {
 
 // Mainlines returns the mainline that applies and all that were ever chosen.
 func Mainlines(d *branch.Dispatcher, study record.Study) (current Mainline, all []Mainline, e error) {
-	read := func(d *branch.Dispatcher) error {
-		log, e := record.All(d.Workspace())
-		if e == nil {
-			all, current, e = line(d, log, study, d.Baseline)
+	read := func(first func(*branch.Dispatcher, record.Study) (Mainline, error)) func(*branch.Dispatcher) error {
+		return func(d *branch.Dispatcher) error {
+			log, e := record.All(d.Workspace())
+			if e == nil {
+				all, current, e = line(d, log, study, func() (Mainline, error) { return first(d, study) })
+			}
+			return e
 		}
-		return e
 	}
 	// Nothing writes to an opened handoff, so there is no lock to take.
 	if errors.Is(jobs.Received(d.Workspace()), jobs.ErrReceived) {
-		e = read(d)
+		e = read(told)(d)
 	} else {
-		e = d.Transact(read)
+		e = d.Transact(read(Implicit))
 	}
 	return current, all, e
 }

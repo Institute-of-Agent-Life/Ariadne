@@ -17,11 +17,9 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type roots struct {
@@ -34,15 +32,7 @@ type snapshot struct {
 	restrictions *restrictions
 }
 
-func digest(i Index) string {
-	var tree any
-	d := json.NewDecoder(bytes.NewReader(storage.JSON(i)))
-	d.UseNumber()
-	if d.Decode(&tree) != nil {
-		return ""
-	}
-	return estmodel.SHA(storage.JSON(tree))
-}
+func digest(i Index) string { return storage.Seal(storage.JSON(i)) }
 
 func clean(e error) error {
 	if e == nil {
@@ -74,9 +64,6 @@ func ShareProjection(runs, workspace string, q Request) (map[string]json.RawMess
 	return p.Documents, nil
 }
 
-// undecided refuses to export a log of decisions that has a gap.
-func undecided() error { return fail(Unclassified, "workspace/decisions") }
-
 // hold keeps every writer out. A decision that was cut off has to be completed
 // first, as by any other holder, and only one of them at a time may do that.
 func hold(r *os.Root) (*os.File, error) {
@@ -96,69 +83,6 @@ func hold(r *os.Root) (*os.File, error) {
 		return nil, undecided()
 	}
 	return l, nil
-}
-
-// followed refuses a handoff that keeps part of the mainline back. Its versions
-// build on each other and the last one applies, so the recipient would find the
-// history damaged or take an earlier choice for the present one. The error names
-// everything that is kept back.
-func (c *catalog) followed(r *os.Root, log decisions.Log, withheld map[string]Reason) error {
-	missing := map[string]bool{}
-	for p, f := range c.files {
-		if f.class != Mainline {
-			continue
-		}
-		var m decision.Mainline
-		json.Unmarshal(f.data, &m) // damage shows when the history is read
-		for _, p := range []string{p, "workspace/" + decisions.Path(decisions.ID(m.DecisionRequestID))} {
-			if withheld[p] != "" {
-				missing[p] = true
-			}
-		}
-	}
-	if len(missing) > 0 {
-		return fail(Interrupted, slices.Sorted(maps.Keys(missing))...)
-	}
-	if _, e := decision.Chosen(r, log, decisions.Study(c.study)); e != nil {
-		return fail(Unclassified, "workspace/mainline/"+refs.Study(c.study).Dir())
-	}
-	return nil
-}
-
-// readable reads the decisions of the study, and its mainline if that goes along,
-// the way that whoever opens the bundle will. Damage to those of another study
-// does not matter here.
-func (c *catalog) readable(withheld map[string]Reason, profile Profile) error {
-	dir, e := os.MkdirTemp("", "ariadne-decisions-")
-	if e != nil {
-		return e
-	}
-	defer os.RemoveAll(dir)
-	r, e := os.OpenRoot(dir)
-	if e != nil {
-		return e
-	}
-	defer r.Close()
-	for p, f := range c.files {
-		name, _ := strings.CutPrefix(p, "workspace/")
-		if withheld[p] != "" || f.via != "http" && !slices.Contains([]Class{DecisionFile, Adoption, Note, Mainline}, f.class) {
-			continue
-		}
-		if e = storage.Parents(r, name, true); e == nil {
-			e = r.WriteFile(name, f.data, 0600)
-		}
-		if e != nil {
-			return e
-		}
-	}
-	log, e := decisions.All(r)
-	if e != nil {
-		return undecided()
-	}
-	if profile == Share {
-		return nil // it says when something was decided, and not what
-	}
-	return c.followed(r, log, withheld)
 }
 
 func capture(runs, work string, q Request, stage string) (*snapshot, error) {
@@ -182,9 +106,21 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 	if e != nil {
 		return nil, e
 	}
+	// What the mainline lacks is told first. Whatever names it is unresolved too.
+	if q.Profile == Handoff {
+		if e = c.followed(nil); e != nil {
+			return nil, e
+		}
+	}
 	withheld, e := c.filter(q)
 	if e != nil {
 		return nil, e
+	}
+	c.complete(withheld, q.Profile)
+	if q.Profile == Handoff {
+		if e = c.followed(withheld); e != nil {
+			return nil, e
+		}
 	}
 	if e = c.readable(withheld, q.Profile); e != nil {
 		return nil, e
@@ -204,6 +140,9 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 			return nil, e
 		}
 	} else {
+		if s.Mainline, e = c.implicit(runs, work); e != nil {
+			return nil, e
+		}
 		a, e := filepath.Abs(runs)
 		if e != nil {
 			return nil, e

@@ -171,7 +171,7 @@ func plan(d *branch.Dispatcher, r Request) (*Preview, *record.Intent, error) {
 		return nil, nil, e
 	}
 	t.log = all.Of(r.Study)
-	if t.line, t.current, e = line(d, t.log, r.Study, t.Baseline); e != nil {
+	if t.line, t.current, e = line(d, t.log, r.Study, func() (Mainline, error) { return implicit(d, r.Study, t.Baseline) }); e != nil {
 		return nil, nil, e
 	}
 	t.x = record.Decision{RequestID: r.RequestID, Kind: r.Kind, Study: r.Study, At: time.Now().UTC().Format(time.RFC3339Nano), ProposedBy: r.By, DecidedBy: r.By, Reason: r.Reason, Evidence: []record.Ref{}}

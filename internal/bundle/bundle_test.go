@@ -30,7 +30,8 @@ func TestBundle(t *testing.T) {
 	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Handoff": handoff, "Raw": rawTest, "Shared": sharedTest, "Pending": pendingTest, "Processes": processes,
 		"Ownership": ownershipTest, "Edges": edgesTest, "Contrast": contrastTest, "Steps": stepsTest, "Words": wordsTest, "Absent": absentTest, "Runs": runsTest, "History": historyTest, "Idle": idleTest,
 		"Holes": holesTest, "Sources": sourcesTest, "Boundaries": boundariesTest, "Damage": damageTest, "Lean": leanTest, "Received": receivedTest, "Spelling": spellingTest,
-		"Gaps": gapsTest, "Earlier": earlierTest, "Parts": partsTest, "Twins": twinsTest, "Evidence": evidenceTest} {
+		"Gaps": gapsTest, "Earlier": earlierTest, "Parts": partsTest, "Twins": twinsTest, "Evidence": evidenceTest,
+		"Chained": chainedTest, "Cited": citedTest, "Drafts": draftsTest, "First": firstTest, "BrokenLine": brokenLineTest} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, f, q) })
 	}
 	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Interrupted": interruptedTest, "Restricted": restrictedTest, "Sessions": sessionsTest} {

@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -100,8 +101,9 @@ type catalog struct {
 	decl            map[string]*lineage.Declaration
 	inputs, scripts map[string]bool
 	busy            []string
-	imported        bool            // whether the workspace is an opened handoff
-	omitted         map[string]Item // raw data that this handoff was made without
+	imported        bool               // whether the workspace is an opened handoff
+	omitted         map[string]Item    // raw data that this handoff was made without
+	told            *decision.Mainline // what its sender had without a choice
 }
 
 func newCatalog(s Study) *catalog {
@@ -246,7 +248,7 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 		if e != nil {
 			return nil, e
 		}
-		c.omitted = map[string]Item{}
+		c.omitted, c.told = map[string]Item{}, m.Mainline
 		for _, it := range m.Items {
 			if it.Decision == Withhold && it.Reason == ExcludedRaw {
 				c.omitted[it.Path] = it

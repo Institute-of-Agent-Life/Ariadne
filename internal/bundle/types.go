@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -178,6 +179,9 @@ type Index struct {
 	Settings Settings   `json:"settings"`
 	Items    []Item     `json:"items"`
 	Boundary []Boundary `json:"boundary"`
+	// Mainline is the one that applies at the sender's although nobody chose it.
+	// The recipient cannot always derive it. A share does not tell it.
+	Mainline *decision.Mainline `json:"mainline,omitempty"`
 }
 type Manifest struct {
 	Index

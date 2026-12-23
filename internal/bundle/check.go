@@ -103,7 +103,7 @@ func place(zip, target string, step func(string) error) error {
 func manifest(r *os.Root) (*Manifest, error) {
 	b, e := storage.Read(r, "bundle.json")
 	var m Manifest
-	if e != nil || json.Unmarshal(b, &m) != nil || m.Schema != "ariadne.bundle/v1" || m.Profile != Handoff || digest(m.Index) != m.PreviewSHA256 {
+	if e != nil || json.Unmarshal(b, &m) != nil || m.Schema != "ariadne.bundle/v1" || m.Profile != Handoff || storage.Seal(b) != m.PreviewSHA256 {
 		return nil, fail(Invalid, "bundle.json")
 	}
 	return &m, nil
