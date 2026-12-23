@@ -3,6 +3,7 @@ package manuscript
 import (
 	"bytes"
 	"errors"
+	iofs "io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -353,6 +354,27 @@ func TestLetterThatDividesASentence(t *testing.T) {
 	places, err := l.desked().follow(Anchor{Document: letter.ref, Sentence: letter.Structure.idOf(t, b), Span: Span{0, 2}, Text: "乙组"}, l.doc)
 	must(t, err)
 	equal(t, places, []Place{})
+}
+
+// A text that is too long leaves nothing behind.
+func TestTooLongATextIsNotKept(t *testing.T) {
+	l := newLab(t)
+	l.write("第一句话在此处。\n")
+	files := func() int {
+		n := 0
+		must(t, iofs.WalkDir(l.Journal.Root.FS(), ".", func(_ string, f iofs.DirEntry, err error) error {
+			if !f.IsDir() {
+				n++
+			}
+			return err
+		}))
+		return n
+	}
+	before := files()
+	_, err := l.Import(home, me, l.asksImport(1, strings.Repeat("甲。", mostSentences+1)))
+	refused(t, err, "too_many_sentences")
+	equal(t, files(), before)
+	equal(t, l.desked().heads["body"], l.doc)
 }
 
 // Only a result that agrees with the number closes the gap.

@@ -27,24 +27,27 @@ type match struct {
 }
 
 const (
-	shortestPart = 8    // code points of a part of a split sentence
-	coverage     = 80   // percent of the sentence that its parts have to make up
-	likeness     = 60   // percent of the runs that two versions of a sentence share
-	mostCompared = 4000 // sentences without a partner that are compared with each other
+	shortestPart = 8       // code points of a part of a split sentence
+	coverage     = 80      // percent of the sentence that its parts have to make up
+	likeness     = 60      // percent of the runs that two versions of a sentence share
+	mostCompared = 4000    // sentences without a partner that are compared with each other
+	mostAlike    = 1 << 21 // pairs that are alike enough to be put in order
+	mostSteps    = 1 << 28 // of looking for parts and for likeness, each
 )
 
 type compared struct {
-	text string // normalized
-	at   []Span
-	size int
-	lang string
+	text  string // normalized
+	runes []rune
+	at    []Span
+	size  int
+	lang  string
 }
 
 func compare(list []string) []compared {
 	out := []compared{}
 	for _, s := range list {
 		text, at := normalized(s)
-		out = append(out, compared{string(text), at, len([]rune(s)), language(s)})
+		out = append(out, compared{string(text), text, at, len([]rune(s)), language(s)})
 	}
 	return out
 }
@@ -61,10 +64,18 @@ func align(before, after []string, tied [][2]int) (out []match, whole bool) {
 	for j, x := range now {
 		at[x.text] = append(at[x.text], j)
 	}
-	for i, x := range old {
-		if list := at[x.text]; len(list) > 0 && x.text != "" {
-			a.pair(i, list[0], Same)
-			at[x.text] = list[1:]
+	// Of several equal sentences the one that the researcher tied to other words
+	// comes last.
+	apart := map[int]bool{}
+	for _, t := range tied {
+		apart[t[0]] = old[t[0]].text != now[t[1]].text
+	}
+	for _, last := range []bool{false, true} {
+		for i, x := range old {
+			if list := at[x.text]; apart[i] == last && len(list) > 0 && x.text != "" {
+				a.pair(i, list[0], Same)
+				at[x.text] = list[1:]
+			}
 		}
 	}
 	a.parts(old, now, a.left, a.right, func(whole, part int, s Span) { a.add(match{whole, part, s, now[part].whole(), Split}) })
@@ -102,7 +113,7 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 	heads := map[string][]int{} // by the shortest part that can begin with them
 	for j, x := range pieces {
 		if !taken[j] && len(x.at) >= shortestPart {
-			head := string([]rune(x.text)[:shortestPart])
+			head := string(x.runes[:shortestPart])
 			heads[head] = append(heads[head], j)
 		}
 	}
@@ -110,18 +121,24 @@ func (a *aligner) parts(wholes, pieces []compared, used, taken []bool, found fun
 		piece int
 		at    Span
 	}
+	steps, of := 0, make([]int, len(pieces)) // the last sentence that a piece was found in, from one
 	for i, whole := range wholes {
 		if used[i] {
 			continue
 		}
-		text := []rune(whole.text)
+		text := whole.runes
 		take, covered := []part{}, 0
 		for at := 0; at+shortestPart <= len(text); at++ {
 			for _, j := range heads[string(text[at:at+shortestPart])] {
 				n := len(pieces[j].at)
-				if taken[j] || at+n > len(text) || string(text[at:at+n]) != pieces[j].text || slices.ContainsFunc(take, func(p part) bool { return p.piece == j }) {
+				if steps += n; steps > mostSteps {
+					a.cut = true
+					return
+				}
+				if taken[j] || of[j] == i+1 || at+n > len(text) || !slices.Equal(text[at:at+n], pieces[j].runes) {
 					continue
 				}
+				of[j] = i + 1
 				take, covered = append(take, part{j, Span{whole.at[at][0], whole.at[at+n-1][1]}}), covered+n
 				at += n - 1
 				break
@@ -158,13 +175,14 @@ func (a *aligner) numbered() {
 }
 
 // alike pairs what is left by the runs of five characters that two sentences
-// share, the most alike first.
+// share, the most alike first. A translation is never found this way, although it
+// can share all its numbers.
 func (a *aligner) alike() {
 	type pair struct {
-		both, all int // of the runs
-		i, j      int
+		both, all int32 // of the runs
+		i, j      int32
 	}
-	holds, sizes := map[string][]int{}, map[int]int{}
+	holds, sizes := map[string][]int32{}, make([]int, len(a.new))
 	n := 0
 	for j, x := range a.new {
 		if a.right[j] {
@@ -177,36 +195,47 @@ func (a *aligner) alike() {
 		g := grams(x.text)
 		n, sizes[j] = n+1, len(g)
 		for k := range g {
-			holds[k] = append(holds[k], j)
+			holds[k] = append(holds[k], int32(j))
 		}
 	}
-	list := []pair{}
+	list, steps := []pair{}, 0
+	both, met := make([]int, len(a.new)), []int32{}
 	n = 0
 	for i, x := range a.old {
 		if a.left[i] {
 			continue
 		}
-		if n == mostCompared {
+		g := grams(x.text)
+		for k := range g {
+			steps += len(holds[k])
+		}
+		if n == mostCompared || steps > mostSteps || len(list) > mostAlike {
 			a.cut = true
 			break
 		}
 		n++
-		g, both := grams(x.text), map[int]int{}
+		met = met[:0]
 		for k := range g {
 			for _, j := range holds[k] {
-				both[j]++
+				if both[j]++; both[j] == 1 {
+					met = append(met, j)
+				}
 			}
 		}
-		for j, k := range both {
-			if all := len(g) + sizes[j] - k; k*100 >= likeness*all {
-				list = append(list, pair{k, all, i, j})
+		for _, j := range met {
+			k := both[j]
+			both[j] = 0
+			if all := len(g) + sizes[j] - k; k*100 >= likeness*all && x.lang == a.new[j].lang {
+				list = append(list, pair{int32(k), int32(all), int32(i), j})
 			}
 		}
 	}
-	slices.SortFunc(list, func(x, y pair) int { return cmp.Or(y.both*x.all-x.both*y.all, x.i+x.j-y.i-y.j, x.i-y.i) })
+	slices.SortFunc(list, func(x, y pair) int {
+		return cmp.Or(cmp.Compare(int64(y.both)*int64(x.all), int64(x.both)*int64(y.all)), cmp.Compare(x.i+x.j, y.i+y.j), cmp.Compare(x.i, y.i))
+	})
 	for _, p := range list {
 		if !a.left[p.i] && !a.right[p.j] {
-			a.pair(p.i, p.j, Edited)
+			a.pair(int(p.i), int(p.j), Edited)
 		}
 	}
 }

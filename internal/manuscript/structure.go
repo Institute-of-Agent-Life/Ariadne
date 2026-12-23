@@ -285,14 +285,14 @@ func (d *draft) build() (Structure, error) {
 		if len(s.Sections) == 0 {
 			s.Sections = append(s.Sections, Section{Kind: other, Paragraphs: []string{}})
 		}
-		p := b.paragraph()
+		p, fits := b.paragraph(mostSentences - total)
+		if !fits {
+			return s, refuse("too_many_sentences")
+		}
 		p.ID = strconv.Itoa(len(s.Paragraphs))
 		for i := range p.Sentences {
 			p.Sentences[i].ID = strconv.Itoa(total)
 			total++
-		}
-		if total > mostSentences {
-			return s, refuse("too_many_sentences")
 		}
 		s.Paragraphs = append(s.Paragraphs, p)
 		for _, m := range b.marks {
@@ -392,7 +392,8 @@ func (s *Structure) captions(places, figures []int) {
 	}
 }
 
-func (b *block) paragraph() Paragraph {
+// paragraph finds the sentences of a block, unless there are more than most.
+func (b *block) paragraph(most int) (Paragraph, bool) {
 	text := b.text()
 	p := Paragraph{Kind: b.kind, Text: text, SHA256: fs.Hash([]byte(text)), Sentences: []Sentence{}}
 	bytes := []int{}
@@ -402,9 +403,12 @@ func (b *block) paragraph() Paragraph {
 	bytes = append(bytes, len(text))
 	spans := []Span{{0, len(bytes) - 1}}
 	if b.kind == Code {
-		return p
+		return p, true
 	} else if b.kind != CellText {
 		spans = sentences(text)
+	}
+	if len(spans) > most {
+		return p, false
 	}
 	// Both lists run in the order of the text, so no piece is looked at twice
 	// but for the ones that two sentences share.
@@ -436,5 +440,5 @@ func (b *block) paragraph() Paragraph {
 		}
 		p.Sentences = append(p.Sentences, x)
 	}
-	return p
+	return p, true
 }

@@ -2,6 +2,7 @@ package manuscript
 
 import (
 	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -35,6 +36,9 @@ const (
 	Deleted = "deleted"
 	Kept    = "unchanged"
 )
+
+// mostTitles is how many titles all shifts together may list.
+const mostTitles = 1 << 20
 
 // Shift is a sentence whose "previous section" is another section now.
 type Shift struct {
@@ -141,6 +145,11 @@ func succeed(old, now *Structure, ties []Tie) (*succession, error) {
 	}
 	s.cells()
 	s.captions()
+	for _, t := range tied {
+		if !slices.ContainsFunc(s.pairs, func(m match) bool { return m.old == t[0] && m.new == t[1] }) {
+			return nil, refuse("anchor_conflict")
+		}
+	}
 	slices.SortFunc(s.pairs, func(x, y match) int { return cmp.Or(x.old-y.old, x.new-y.new) })
 	s.renamed()
 	s.wholes()
@@ -239,18 +248,9 @@ func (s *succession) renamed() {
 	for _, m := range s.pairs {
 		votes[[2]int{s.from[m.old].section, s.to[m.new].section}]++
 	}
-	for i := range s.old.Sections {
-		if _, done := s.sections[i]; done {
-			continue
-		}
-		best := -1
-		for j := range s.new.Sections {
-			if n := votes[[2]int{i, j}]; !taken[j] && n > 0 && (best < 0 || n > votes[[2]int{i, best}]) {
-				best = j
-			}
-		}
-		if best >= 0 {
-			s.sections[i], taken[best] = best, true
+	for _, v := range slices.SortedFunc(maps.Keys(votes), func(x, y [2]int) int { return cmp.Or(x[0]-y[0], votes[y]-votes[x], x[1]-y[1]) }) {
+		if _, done := s.sections[v[0]]; !done && !taken[v[1]] && v[0] >= 0 && v[1] >= 0 {
+			s.sections[v[0]], taken[v[1]] = v[1], true
 		}
 	}
 }
@@ -262,17 +262,22 @@ func (s *succession) captions() {
 	for _, m := range s.pairs {
 		paired[0][m.old], paired[1][m.new] = true, true
 	}
-	only := func(x *Structure, all []spot, paragraph string) int {
-		of := func(p spot) bool { return x.Paragraphs[p.paragraph].ID == paragraph }
-		i := slices.IndexFunc(all, of)
-		if i >= 0 && slices.ContainsFunc(all[i+1:], of) {
-			return -1
+	only := func(x *Structure, all []spot) map[string]int {
+		out := map[string]int{}
+		for i, p := range all {
+			id := x.Paragraphs[p.paragraph].ID
+			if _, twice := out[id]; twice {
+				i = -1
+			}
+			out[id] = i
 		}
-		return i
+		return out
 	}
+	from, to := only(s.old, s.from), only(s.new, s.to)
 	add := func(old, now string) {
-		i, j := only(s.old, s.from, old), only(s.new, s.to, now)
-		if i >= 0 && j >= 0 && !paired[0][i] && !paired[1][j] {
+		i, one := from[old]
+		j, other := to[now]
+		if one && other && i >= 0 && j >= 0 && !paired[0][i] && !paired[1][j] {
 			s.pairs = append(s.pairs, match{i, j, Span{0, len([]rune(s.from[i].text))}, Span{0, len([]rune(s.to[j].text))}, Edited})
 		}
 	}
@@ -289,15 +294,20 @@ func (s *succession) captions() {
 }
 
 // cells pairs the cells of a table by their headers, because the same number
-// stands in many places. Without telling headers the place decides.
+// stands in many places. Without telling headers the place decides, but a number
+// is only the same one under the same headers.
 func (s *succession) cells() {
-	names := func(x *Structure, all []spot, t Table) (map[string]int, map[[2]int]int) {
+	list := func(x *Structure, all []spot) map[string]int {
 		index := map[string]int{}
 		for i, p := range all {
 			if p.kind == CellText {
 				index[x.Paragraphs[p.paragraph].ID] = i
 			}
 		}
+		return index
+	}
+	from, to := list(s.old, s.from), list(s.new, s.to)
+	names := func(index map[string]int, all []spot, t Table) (map[string]int, map[[2]int]int, map[[2]int]string) {
 		text, places := map[[2]int]string{}, map[[2]int]int{}
 		for _, c := range t.Cells {
 			at := [2]int{c.Row, c.Col}
@@ -316,36 +326,37 @@ func (s *succession) cells() {
 				delete(named, key)
 			}
 		}
-		return named, places
+		return named, places, text
 	}
 	for i := range s.old.Tables {
 		j, ok := s.tables[i]
 		if !ok {
 			continue
 		}
-		a, x := names(s.old, s.from, s.old.Tables[i])
-		b, y := names(s.new, s.to, s.new.Tables[j])
+		a, x, was := names(from, s.from, s.old.Tables[i])
+		b, y, is := names(to, s.to, s.new.Tables[j])
 		used, done := map[int]bool{}, map[int]bool{}
-		add := func(i, j int) {
+		add := func(i, j int, headers bool) {
 			if used[j] || done[i] {
 				return
 			}
 			used[j], done[i] = true, true
 			how := Edited
-			if norm(s.from[i].text) == norm(s.to[j].text) {
+			if headers && norm(s.from[i].text) == norm(s.to[j].text) {
 				how = Same
 			}
 			s.pairs = append(s.pairs, match{i, j, Span{0, len([]rune(s.from[i].text))}, Span{0, len([]rune(s.to[j].text))}, how})
 		}
 		for key, i := range a {
 			if j, ok := b[key]; ok {
-				add(i, j)
+				add(i, j, true)
 			}
 		}
 		if len(x) == len(y) {
 			for at, i := range x {
+				row, column := [2]int{at[0], 0}, [2]int{0, at[1]}
 				if j, ok := y[at]; ok {
-					add(i, j)
+					add(i, j, at[0] == 0 || at[1] == 0 || was[row] == is[row] && was[column] == is[column])
 				}
 			}
 		}
@@ -514,11 +525,19 @@ func (s *succession) alignment(against refs.Ref) *Alignment {
 			}
 		}
 	}
+	start := map[string]int{}
+	for _, p := range s.old.Paragraphs {
+		for _, x := range p.Sentences {
+			start[x.ID] = x.Span[0]
+		}
+	}
 	for i, j := range s.footnotes {
-		// The part of the sentence that the mark stood at has to hold it still.
+		// The part of the sentence that the mark stood at has to hold it still. The
+		// parts may stand in another order now.
 		from, to, at := s.old.Footnotes[i], s.new.Footnotes[j], ""
-		for _, p := range became[from.Sentence] {
-			if at == "" || p.Source[0] < from.At-s.old.start(from.Sentence) {
+		parts := slices.SortedFunc(slices.Values(became[from.Sentence]), func(x, y Pair) int { return x.Source[0] - y.Source[0] })
+		for _, p := range parts {
+			if at == "" || p.Source[0] < from.At-start[from.Sentence] {
 				at = p.New
 			}
 		}
@@ -655,43 +674,39 @@ func (s *succession) shifts(out *Alignment) {
 	}
 	for _, m := range s.pairs {
 		a, b := s.from[m.old], s.to[m.new]
-		w := pointing.FindStringSubmatchIndex(b.text)
-		if w == nil || a.section < 0 || b.section < 0 {
-			continue
-		}
-		step := -1
-		if w[2] < 0 {
-			step = 1
-		}
-		was, now := a.section+step, b.section+step
-		target, ok := s.sections[was]
-		if was < 0 || was >= len(s.old.Sections) {
-			target = -1 // it pointed at nothing before
-		} else if !ok {
-			target = -2 // the section is gone
-		}
-		if now < 0 || now >= len(s.new.Sections) {
-			now = -1
-		}
-		if target == now {
+		if a.section < 0 || b.section < 0 {
 			continue
 		}
 		at := counter(b.text)
-		out.Shifted = append(out.Shifted, Shift{s.new.at(b).ID, Word{"pointer", Span{at(w[0]), at(w[1])}, b.text[w[0]:w[1]]},
-			title(s.old, was), title(s.new, now), titles})
-	}
-}
-
-// start is the place of a sentence in its paragraph.
-func (s *Structure) start(sentence string) int {
-	for _, p := range s.Paragraphs {
-		for _, x := range p.Sentences {
-			if x.ID == sentence {
-				return x.Span[0]
+		for _, w := range pointing.FindAllStringSubmatchIndex(b.text, -1) {
+			word := Word{"pointer", Span{at(w[0]), at(w[1])}, b.text[w[0]:w[1]]}
+			if !meets(word.Span, m.target) {
+				continue // it came from another sentence
 			}
+			step := -1
+			if w[2] < 0 {
+				step = 1
+			}
+			was, now := a.section+step, b.section+step
+			target, ok := s.sections[was]
+			if was < 0 || was >= len(s.old.Sections) {
+				target = -1 // it pointed at nothing before
+			} else if !ok {
+				target = -2 // the section is gone
+			}
+			if now < 0 || now >= len(s.new.Sections) {
+				now = -1
+			}
+			if target == now {
+				continue
+			}
+			if len(out.Shifted)*len(titles) > mostTitles {
+				out.Partial = true
+				return
+			}
+			out.Shifted = append(out.Shifted, Shift{s.new.at(b).ID, word, title(s.old, was), title(s.new, now), titles})
 		}
 	}
-	return 0
 }
 
 func (s *Structure) paragraph(id string) *Paragraph {

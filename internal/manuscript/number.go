@@ -3,7 +3,6 @@ package manuscript
 import (
 	"math/big"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -126,7 +125,10 @@ func numbers(text string) []Number {
 			n.Unit, n.Span[0] = Percent, a-len([]rune(head[p[0]:]))
 		}
 		n.context(head, text[m[1]:min(len(text), m[1]+around)], near)
-		if slices.ContainsFunc(dates, func(d Span) bool { return inside(n.digits, d) }) {
+		for len(dates) > 0 && dates[0][1] <= n.digits[0] {
+			dates = dates[1:]
+		}
+		if len(dates) > 0 && inside(n.digits, dates[0]) {
 			n.Kind = Date
 		}
 		if n.Kind == Value && n.Span[0] == n.digits[0] && unicode.IsSpace(before) {

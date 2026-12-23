@@ -138,11 +138,15 @@ func (d *desk) receive(t, old *text) (Received, error) {
 	if err != nil {
 		return r, err
 	}
+	of := map[string][]Checked{}
+	for _, c := range checked {
+		of[c.Sentence.ID] = append(of[c.Sentence.ID], c)
+	}
 	for _, x := range t.spots() {
 		id := t.Document.at(x).ID
-		before := strings.Join(was[id], " ")
+		before, checked := strings.Join(was[id], " "), of[t.ofSentence(id).ID]
 		for _, n := range changed(parts[id], x.text) {
-			i := slices.IndexFunc(checked, func(c Checked) bool { return c.Sentence == t.ofSentence(id) && c.Number.Span == n.Span })
+			i := slices.IndexFunc(checked, func(c Checked) bool { return c.Number.Span == n.Span })
 			switch {
 			case n.Kind == Label:
 				if before != "" {

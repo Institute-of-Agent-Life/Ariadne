@@ -2,9 +2,12 @@ package manuscript
 
 import (
 	"encoding/json"
+	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -323,5 +326,212 @@ func TestSameInputSameAlignment(t *testing.T) {
 		} else if got != first {
 			t.Fatal("another result for the same input")
 		}
+	}
+}
+
+// A translation can share every number with its original.
+func TestTwoLanguagesAreNotPaired(t *testing.T) {
+	n := "0.1234567 0.2345678 0.3456789 0.4567891 0.5678912 0.6789123 0.7891234"
+	pairs, whole := align([]string{"结果为" + n}, []string{"Results: " + n}, nil)
+	equal(t, []any{len(pairs), whole}, []any{0, true})
+	pairs, _ = align([]string{"结果为" + n}, []string{"估计为" + n}, nil)
+	equal(t, []any{len(pairs), pairs[0].how}, []any{1, Edited})
+	pairs, _ = align([]string{"结果为" + n}, []string{"Results: " + n}, [][2]int{{0, 0}})
+	equal(t, []any{len(pairs), pairs[0].how}, []any{1, Edited})
+	_, _, x := next(t, Markdown, "结果为"+n+"\n", "Results: "+n+"\n")
+	equal(t, []int{len(x.Pairs), len(x.Pending), len(x.PendingOld)}, []int{0, 1, 1})
+}
+
+// A number under another header is another number.
+func TestCellsUnderAnotherHeader(t *testing.T) {
+	table := func(column, row string) string {
+		return "表 1 估计\n\n| 组 | " + column + " | 人数 |\n|---|---|---|\n| " + row + " | 0.20 | 30 |\n| 慢 | 0.10 | 40 |\n"
+	}
+	how := func(now string) string {
+		a, _, x := next(t, Markdown, table("均值", "快"), now)
+		out := []string{}
+		for _, text := range []string{"0.20", "30", "0.10", "40"} {
+			i := slices.IndexFunc(x.Pairs, func(p Pair) bool { return p.Old == a.idOf(t, text) })
+			out = append(out, x.Pairs[i].How)
+		}
+		return strings.Join(out, " ")
+	}
+	equal(t, how(table("均值", "快")), "same same same same")
+	equal(t, how(table("标准差", "快")), "edited same edited same")
+	equal(t, how(table("均值", "中")), "edited edited same same")
+	equal(t, how("前面加一段。\n\n"+table("均值", "快")), "same same same same")
+}
+
+// The parts of a sentence that was cut in two can change places.
+func TestFootnoteOfAReversedSplit(t *testing.T) {
+	one, two, note := "合成研究的回覆速度和意願在兩組之中相關，", "但實際錄用的情形仍待查證", "\n\n[^a]: 只適用於錄用。"
+	old := one + two + "[^a]。" + note
+	_, _, x := next(t, Markdown, old, two+"[^a]。\n\n"+one+note)
+	equal(t, x.Pairs[0].How+x.Pairs[1].How, Split+Split)
+	equal(t, x.Detached, []string{})
+	_, b, x := next(t, Markdown, old, two+"。\n\n"+one+"[^a]"+note)
+	equal(t, x.Detached, []string{b.Footnotes[0].ID})
+	// It stood at the first part here.
+	old = one + "[^a]" + two + "。" + note
+	_, _, x = next(t, Markdown, old, two+"。\n\n"+one+"[^a]"+note)
+	equal(t, x.Detached, []string{})
+	_, b, x = next(t, Markdown, old, two+"[^a]。\n\n"+one+note)
+	equal(t, x.Detached, []string{b.Footnotes[0].ID})
+}
+
+func TestEveryPointerOfASentence(t *testing.T) {
+	line := "如上一节所述，下一节再谈。"
+	old := "# 甲\n\n第一句在此处。\n\n# 乙\n\n" + line + "\n\n# 丙\n\n第三句在此处。\n"
+	words := func(now string) []string {
+		_, _, x := next(t, Markdown, old, now)
+		out := []string{}
+		for _, s := range x.Shifted {
+			out = append(out, s.Word.Text+" "+s.Was+">"+s.Now)
+		}
+		return out
+	}
+	more := "# 丁\n\n新加的句子在此处。\n\n"
+	equal(t, words(old), []string{})
+	equal(t, words(strings.Replace(old, "# 丙", more+"# 丙", 1)), []string{"下一节 丙>丁"})
+	equal(t, words(strings.Replace(old, "# 乙", more+"# 乙", 1)), []string{"上一节 甲>丁"})
+	equal(t, words(more+"# 乙\n\n"+line+"\n\n"+more), []string{"上一节 甲>丁", "下一节 丙>丁"})
+	// Of two joined sentences only the one with the words points anywhere.
+	first, second, frame := "这是在甲节里写下的前半句话，", "而上一节已经说明了后半句话。", "# 甲\n\n第一句在此处。\n\n%s# 乙\n\n第二句在此处。\n\n# 丙\n\n%s\n"
+	_, _, x := next(t, Markdown, fmt.Sprintf(frame, first+"\n\n", second), fmt.Sprintf(frame, "", first+second))
+	equal(t, []int{len(x.Pairs), len(x.Shifted)}, []int{4, 0})
+}
+
+// A list of all sections beside every one of them has no end.
+func TestShiftsHaveALimit(t *testing.T) {
+	text := func(n int, back bool) string {
+		parts := []string{}
+		for i := range n {
+			parts = append(parts, fmt.Sprintf("# 第%d部分\n\n上一节与这里的第%d件事有关。\n\n", i, i))
+		}
+		if back {
+			slices.Reverse(parts)
+		}
+		return strings.Join(parts, "")
+	}
+	for n, whole := range map[int]bool{500: true, 1100: false} {
+		_, _, x := next(t, Markdown, text(n, false), text(n, true))
+		equal(t, []bool{!x.Partial, len(x.Shifted) == n}, []bool{whole, whole})
+	}
+}
+
+// A pair that the researcher names is made, or refused in words.
+func TestTiesAreKeptOrRefused(t *testing.T) {
+	twin, words := "同一句话写在此处。", "The same words here."
+	try := func(old, now string, which int, text string) ([]string, error) {
+		a, b := read(t, Markdown, old), read(t, Markdown, now)
+		n := a.name(nil, 0)
+		s, err := succeed(&a.Structure, &b.Structure, []Tie{{a.Structure.at(a.spots()[which]).ID, text}})
+		if err != nil {
+			return nil, err
+		}
+		b.name(s, n)
+		out := []string{}
+		for _, p := range s.alignment(refs.Ref{}).Pairs {
+			out = append(out, p.How+" "+p.Old+" "+b.Structure.sentence(p.New))
+		}
+		return out, nil
+	}
+	two := twin + "\n\n" + twin + "\n"
+	got, err := try(two, twin+"\n\n"+words+"\n", 0, words)
+	must(t, err)
+	equal(t, got, []string{Edited + " s3 " + words, Same + " s4 " + twin})
+	got, err = try(two, twin+"\n\n"+words+"\n", 1, words)
+	must(t, err)
+	equal(t, got, []string{Same + " s3 " + twin, Edited + " s4 " + words})
+	got, err = try(two, two, 0, twin)
+	is(t, err, refs.ErrInvalid) // there are two of them
+	// The sentence is still there, or the other one belongs to another sentence.
+	_, err = try(two, two+"\n"+words+"\n", 0, words)
+	refused(t, err, "anchor_conflict")
+	_, err = try(twin+"\n\n另外一句话在此处。\n", "另外一句话在此处。\n", 0, "另外一句话在此处。")
+	refused(t, err, "anchor_conflict")
+	_, err = try(twin+"\n", "```\nx\n```\n\n表 1 "+words+"\n\n| a |\n|---|\n| b |\n", 0, "b")
+	refused(t, err, "anchor_conflict")
+	equal(t, len(got), 0)
+}
+
+// many writes sentences that are almost the same.
+func many(n int, last string) []string {
+	out := []string{}
+	for i := range n {
+		tail := []rune{}
+		for k := i; len(tail) < 4; k /= 10 {
+			tail = append(tail, []rune("甲乙丙丁戊己庚辛壬癸")[k%10])
+		}
+		out = append(out, "这一句话和其他所有句子几乎完全一样只差最后几个字而已这里还有更多相同的字"+string(tail)+last)
+	}
+	return out
+}
+
+// What takes too long is left out and said to be, in the same way every time.
+func TestAlignmentHasALimit(t *testing.T) {
+	quick(t)
+	pairs, whole := align(many(600, "旧"), many(600, "新"), nil)
+	equal(t, []any{len(pairs), whole}, []any{600, true})
+	for i, m := range pairs {
+		equal(t, []any{m.old, m.new, m.how}, []any{i, i, Edited})
+	}
+	for name, x := range map[string][2][]string{
+		"alike": {many(mostCompared, "旧"), many(mostCompared, "新")},
+		"parts": {{strings.Repeat("甲乙丙丁戊己庚辛", 90000)}, slices.Repeat([]string{strings.Repeat("甲乙丙丁戊己庚辛", 100)}, 900)},
+	} {
+		began, before := spent(t), allocated()
+		pairs, whole := align(x[0], x[1], nil)
+		took, used := spent(t)-began, allocated()-before
+		t.Log(name, len(pairs), took, used>>20, "MB")
+		if whole || took > 20*time.Second || used > 1<<30 {
+			t.Error(name, whole, took, used)
+		}
+		again, _ := align(x[0], x[1], nil)
+		if !slices.Equal(again, pairs) {
+			t.Error(name, "another result")
+		}
+	}
+}
+
+// allocated counts all bytes that were ever asked for.
+func allocated() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.TotalAlloc
+}
+
+func TestLongTextsAreCompared(t *testing.T) {
+	quick(t)
+	pictures := []rune("春夏秋冬山川日月风云花鸟鱼虫松竹梅兰")
+	line := func(i int) string {
+		out := []rune{}
+		for k := i*7919 + 13; len(out) < 24; k = k*31 + 17 {
+			out = append(out, pictures[(k>>8&0xffff)%len(pictures)])
+		}
+		return string(out) + "。\n\n"
+	}
+	var old, now, tables, other strings.Builder
+	for i := range 9000 {
+		old.WriteString("# 第" + line(i) + line(i+100000))
+		now.WriteString("# 第" + line(i+200000) + line(i+100000))
+	}
+	for i := range 6000 {
+		tables.WriteString("| a | b |\n|---|---|\n| 2024-05-01 | 1 |\n\n" + line(i))
+		other.WriteString("| a | b |\n|---|---|\n| 2024-05-01 | 2 |\n\n" + line(i))
+	}
+	for name, x := range map[string][2]string{"sections": {old.String(), now.String()}, "tables": {tables.String(), other.String()}} {
+		began := spent(t)
+		_, _, a := next(t, Markdown, x[0], x[1])
+		took := spent(t) - began
+		t.Log(name, len(a.Pairs), a.Partial, took)
+		if took > 20*time.Second || len(a.Pairs) < 6000 {
+			t.Error(name, took, len(a.Pairs))
+		}
+	}
+	began := spent(t)
+	all := numbers(strings.Repeat("2024-05-01 0.21 ", 30000))
+	if took := spent(t) - began; took > 2*time.Second || len(all) != 120000 || all[len(all)-2].Kind != Date || all[len(all)-1].Kind != Value {
+		t.Error(took, len(all))
 	}
 }
