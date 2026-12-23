@@ -149,12 +149,15 @@ type Text struct {
 }
 
 // Problem is a record that could not be read, or an assignment that is not
-// certain. Without a node nobody can tell which one it concerns.
+// certain. Without a node nobody can tell which one it concerns. One about an
+// original names it, and only who may see the original is told.
 type Problem struct {
 	Source string `json:"source"`
 	Record string `json:"record"`
 	Reason string `json:"reason"`
 	Node   *Key   `json:"node"`
+
+	Of *refs.Ref `json:"-"`
 }
 
 // Part is what one source has about one study.
@@ -179,7 +182,7 @@ type Part struct {
 }
 
 func (p *Part) damaged(record string, node *Key, e error) {
-	p.Problems = append(p.Problems, Problem{p.Source, record, e.Error(), node})
+	p.Problems = append(p.Problems, Problem{Source: p.Source, Record: record, Reason: e.Error(), Node: node})
 }
 
 // Source reads the parts of one study without changing anything. A part that a
@@ -253,6 +256,7 @@ type View struct {
 	Basis
 	now     time.Time
 	access  Access
+	allowed map[refs.Ref]bool // what was asked of access
 	state   state
 	nodes   map[Key]*node
 	order   []Key
@@ -293,13 +297,13 @@ func (t *Tree) Open(study refs.Study) (*View, error) {
 	s, e := t.load(study)
 	v := t.view(study, s)
 	if e != nil {
-		v.Problems = append(v.Problems, Problem{stateDir, stateFile(study), e.Error(), nil})
+		v.Problems = append(v.Problems, Problem{Source: stateDir, Record: stateFile(study), Reason: e.Error()})
 	}
 	return v, nil
 }
 
 func (t *Tree) view(study refs.Study, s state) *View {
-	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, state: s, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
+	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, allowed: map[refs.Ref]bool{}, state: s, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
 	have := map[string]*Part{}
 	for _, s := range t.Sources {
 		for _, p := range s.Read(study) {
@@ -377,7 +381,11 @@ func (v *View) add(p *Part) {
 		v.cited[r] = true
 	}
 	v.texts = append(v.texts, p.Texts...)
-	v.Problems = append(v.Problems, p.Problems...)
+	for _, x := range p.Problems {
+		if x.Of == nil || v.maySee(x.Of) {
+			v.Problems = append(v.Problems, x)
+		}
+	}
 }
 
 func (v *View) nodesOf(list []Key) {

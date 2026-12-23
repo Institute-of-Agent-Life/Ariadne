@@ -169,9 +169,8 @@ func (v *View) searchable() map[Key][]Text {
 			add(k, InText, n.verdict.Reason)
 		}
 	}
-	may := map[refs.Ref]bool{}
 	for _, x := range v.texts {
-		if (x.Field == InSentence || x.Of != nil) && !v.maySee(x.Of, may) {
+		if (x.Field == InSentence || x.Of != nil) && !v.maySee(x.Of) {
 			continue
 		}
 		out[x.Node] = append(out[x.Node], x)
@@ -179,14 +178,14 @@ func (v *View) searchable() map[Key][]Text {
 	return out
 }
 
-func (v *View) maySee(of *refs.Ref, known map[refs.Ref]bool) bool {
+func (v *View) maySee(of *refs.Ref) bool {
 	if v.access == nil || of == nil {
 		return false
 	}
-	ok, asked := known[*of]
+	ok, asked := v.allowed[*of]
 	if !asked {
 		ok = v.access.Check(v.Study, "original", *of) == nil
-		known[*of] = ok
+		v.allowed[*of] = ok
 	}
 	return ok
 }

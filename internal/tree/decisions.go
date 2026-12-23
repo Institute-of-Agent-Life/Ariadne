@@ -177,7 +177,7 @@ func (x *reading) mainline(p *Part, log record.Log) {
 	}
 	if runs[now] == "" {
 		// The first version was never chosen, and only its own file names the run.
-		p.Problems = append(p.Problems, Problem{Decisions, "mainline", "决定记录没有写明现在的主线是哪个运行", &Key{Kind: "mainline"}})
+		p.Problems = append(p.Problems, Problem{Source: Decisions, Record: "mainline", Reason: "决定记录没有写明现在的主线是哪个运行", Node: &Key{Kind: "mainline"}})
 		return
 	}
 	k := Key{Run, runs[now]}

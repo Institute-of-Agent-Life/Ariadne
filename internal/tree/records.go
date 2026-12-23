@@ -279,7 +279,7 @@ func (x *reading) runParts(p *Part) {
 			continue
 		}
 		if a.problem != "" {
-			p.Problems = append(p.Problems, Problem{Runs, "runs/" + a.id, a.problem, &k})
+			p.Problems = append(p.Problems, Problem{Source: Runs, Record: "runs/" + a.id, Reason: a.problem, Node: &k})
 			if known {
 				p.Facts = append(p.Facts, Fact{Key: k, Label: a.id, Problem: a.problem})
 			}

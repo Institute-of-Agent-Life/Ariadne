@@ -18,6 +18,19 @@ const (
 	writerTries = 20
 )
 
+// patiently gives a writer the time to finish.
+func patiently(read func() error) (e error) {
+	for try := range writerTries {
+		if try > 0 {
+			time.Sleep(writerPause)
+		}
+		if e = read(); e == nil {
+			return nil
+		}
+	}
+	return e
+}
+
 func (x *reading) libraryPart() Part {
 	p := Part{Source: Library}
 	all, e := x.Library.Journal.Studies("start")
@@ -28,16 +41,15 @@ func (x *reading) libraryPart() Part {
 	if !slices.Contains(all, x.study) {
 		return p
 	}
-	for try := 0; ; try++ {
+	if e = patiently(func() error {
 		open, e := x.Library.Journal.Unpublished(x.study)
 		if e == nil && len(open) == 0 {
-			break
+			return nil
 		}
-		if try == writerTries {
-			p.Unreadable = errors.Join(errors.New("有一次写入还没有完成"), e).Error()
-			return p
-		}
-		time.Sleep(writerPause)
+		return errors.Join(errors.New("有一次写入还没有完成"), e)
+	}); e != nil {
+		p.Unreadable = e.Error()
+		return p
 	}
 	if e = x.Library.Read(x.study, func(r *library.Reader) error { x.libraryParts(&p, r); return nil }); e != nil {
 		p.Unreadable = e.Error()
@@ -160,7 +172,7 @@ func (x *reading) quotes(p *Part, r *library.Reader, k Key, cites []library.Cite
 		}
 		q, e := r.Passage(ref)
 		if e != nil {
-			p.damaged("passage/"+ref.ID, &k, e)
+			p.Problems = append(p.Problems, Problem{Source: Library, Record: "passage/" + ref.ID, Reason: e.Error(), Node: &k, Of: &ref})
 			continue
 		}
 		p.Texts = append(p.Texts, Text{Node: k, Field: InSentence, Value: q.Quote, Of: &ref})

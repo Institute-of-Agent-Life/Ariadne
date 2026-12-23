@@ -44,7 +44,7 @@ func TestStates(t *testing.T) {
 	}
 
 	// One decision that cannot be read may be about any node.
-	g[Decisions].Problems = []Problem{{Decisions, "decisions/d1", "损坏", nil}}
+	g[Decisions].Problems = []Problem{{Source: Decisions, Record: "decisions/d1", Reason: "损坏"}}
 	v := view(t, x).Graph()
 	if v.Nodes[0].State != Open || v.Nodes[1].State != Rejected || v.Nodes[1].Unverified == "" || v.Nodes[2].State != Unknown {
 		t.Errorf("%+v", v.Nodes)
