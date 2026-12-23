@@ -112,7 +112,18 @@ func handed(t *testing.T, runs, work string, q Request, id string) (sent, got st
 	if !reflect.DeepEqual(here, there) {
 		t.Fatalf("mainline %+v, not %+v", there, here)
 	}
+	resolved(t, q.Study, there, got.notes)
 	return sent, got, a
+}
+
+// resolved looks up every note that a mainline names.
+func resolved(t *testing.T, s Study, m decision.Mainline, have map[string][]notes.Version) {
+	t.Helper()
+	for node, n := range m.Notes {
+		if vs := have[decisions.NoteFile(decisions.Study(s), m.Branch, node, 1)]; len(vs) < n {
+			t.Fatalf("the mainline names version %d of %s, and there are %d", n, node, len(vs))
+		}
+	}
 }
 
 func agree[T any](t *testing.T, a *archive, kept map[string]bool, sent, got map[string]T) {
@@ -209,12 +220,60 @@ func chainedTest(t *testing.T, f *study.Fixture, q Request) {
 			d.decide(t, decisions.AdoptText, cite(func(r *decision.Request) {
 				r.Text = &decisions.Text{SourceNote: decisions.NoteKey{Branch: "aside", Node: "node"}, SourceVersion: 1, SourceStart: 0, SourceEnd: 2, TargetNote: decisions.NoteKey{Branch: now.Branch, Node: "node"}, TargetBaseVersion: 1, Op: "insert"}
 			}, evidence...))
-			sent, got, _ := handed(t, f.Runs, w, q, "handed")
-			// The passage would be there without the decision that took it over.
-			if len(sent.notes) != 2 || len(got.notes) != 2-len(evidence) {
-				t.Fatal(sent.notes, got.notes)
+			if evidence == nil {
+				if sent, got, _ := handed(t, f.Runs, w, q, "handed"); len(sent.notes) != 2 || len(got.notes) != 2 {
+					t.Fatal(sent.notes, got.notes)
+				}
+				return
 			}
+			// The passage would be there without the decision that took it over. The
+			// note stays behind with it, and what applies cannot be read without it.
+			_, e = Preview(f.Runs, w, q)
+			want := []string{"workspace/" + decisions.NoteFile(d.study, now.Branch, "node", 2)}
+			if why := refused(t, e, Interrupted, want[0]); !slices.Equal(why.Paths, want) {
+				t.Error(why.Paths)
+			}
+			_, e = Export(f.Runs, w, ExportRequest{q, "handed", strings.Repeat("0", 64)})
+			refused(t, e, Interrupted, want[0])
+			share := sharing(0)
+			share.Study, share.Settings.ExcludeShared = q.Study, true
+			emit(t, f.Runs, w, share, "share")
 		})
+	}
+}
+
+// restedTest keeps a note back that another decision rests on. That one stays
+// behind too, and the chosen mainline, which names neither, goes along.
+func restedTest(t *testing.T, f *study.Fixture, q Request) {
+	q.Settings.ExcludeShared = true
+	w := copyWork(t, f)
+	d := openDesk(t, f.Runs, w, q.Study)
+	d.note(t, w, "node", "合成笔记")
+	line := d.decide(t, decisions.Mainline, choice(f.Derived, 0))
+	now, _, e := decision.Mainlines(d.Dispatcher, d.study)
+	t04.Must(t, e)
+	into := decisions.NoteKey{Branch: now.Branch, Node: "node"}
+	taken := d.decide(t, decisions.AdoptText, func(r *decision.Request) {
+		r.Evidence = []decisions.Ref{{Kind: "run", ID: f.IDs["twin"]}}
+		r.Text = &decisions.Text{SourceNote: decisions.NoteKey{Branch: "base", Node: "node"}, SourceVersion: 1, SourceEnd: 2, TargetNote: into, Op: "insert"}
+	})
+	note := decisions.Ref{Kind: "note", File: decisions.NoteFile(d.study, into.Branch, into.Node, 1), Version: 1}
+	rests := d.decide(t, decisions.Defer, deferral(f.Proposal, note))
+	last := d.decide(t, decisions.Reject, deferral(f.Proposal))
+	_, got, a := handed(t, f.Runs, w, q, "handed")
+	gone := withheldPaths(a)
+	for _, p := range slices.Concat(parts(taken), parts(rests), []string{"workspace/" + note.File}) {
+		if !slices.Contains(gone, p) {
+			t.Error("not kept back", p)
+		}
+	}
+	for _, p := range slices.Concat(parts(line), parts(last)) {
+		if slices.Contains(gone, p) {
+			t.Error("kept back", p)
+		}
+	}
+	if !slices.Equal(got.holds, []string{last.ID}) || got.mainline.Version != 2 {
+		t.Error(got.holds, got.mainline)
 	}
 }
 
@@ -356,6 +415,16 @@ func firstTest(t *testing.T, f *study.Fixture, q Request) {
 		if !reflect.DeepEqual(next.Mainline, a.m.Mainline) {
 			t.Errorf("%+v", next.Mainline)
 		}
+		// A package that lost the note tells the next one nothing whole.
+		note := decisions.NoteFile(decisions.Study(q.Study), "base", "node", 1)
+		if !slices.ContainsFunc(next.Items, func(it Item) bool { return it.Path == "workspace/"+note && it.Decision != Withhold }) {
+			t.Error("the note is not in", name)
+		}
+		held := t04.Read(t, target+"/workspace/"+note)
+		t04.Must(t, os.Remove(target+"/workspace/"+note))
+		_, e = Preview(target+"/runs", target+"/workspace", q)
+		refused(t, e, Interrupted, "workspace/"+note)
+		t04.Write(t, target+"/workspace/"+note, held)
 		// Nobody says what applied there if the list is changed or lost.
 		list := target + "/bundle.json"
 		whole := t04.Read(t, list)
@@ -368,6 +437,10 @@ func firstTest(t *testing.T, f *study.Fixture, q Request) {
 			d := openDesk(t, target+"/runs", target+"/workspace", q.Study)
 			if _, _, e := decision.Mainlines(d.Dispatcher, d.study); !errors.Is(e, decisions.ErrDamaged) {
 				t.Error(name, e)
+			}
+			if _, gone := os.Stat(list); gone == nil { // without it, it is no package
+				_, e := Preview(target+"/runs", target+"/workspace", q)
+				refused(t, e, Unavailable, journal)
 			}
 			t04.Write(t, list, whole)
 		}
@@ -390,6 +463,97 @@ func firstTest(t *testing.T, f *study.Fixture, q Request) {
 	}
 }
 
+// undecidedTest removes both copies of a decision and leaves its index and what it
+// wrote. These say whose it was. That study is refused and the other one is not. If
+// they do not say it, both are.
+func undecidedTest(t *testing.T, f *study.Fixture, q Request) {
+	both := []Study{q.Study, {q.Study.ID, !q.Study.Synthetic}}
+	runs := map[Study]string{both[0]: f.Derived, both[1]: f.TwinDerived}
+	if !both[0].Synthetic {
+		t.Fatal("the fixture is of the synthetic study")
+	}
+	start := copyWork(t, f)
+	made := map[Study]*decisions.Decision{}
+	for _, s := range both {
+		made[s] = openDesk(t, f.Runs, start, s).decide(t, decisions.Mainline, choice(runs[s], 0))
+	}
+	twin := openDesk(t, f.Runs, start, both[1])
+	twin.n = 10
+	held := twin.decide(t, decisions.Defer, deferral(f.Twin))
+	twin.note(t, start, "node", "合成笔记")
+	now, _, e := decision.Mainlines(twin.Dispatcher, twin.study)
+	t04.Must(t, e)
+	from := decisions.NoteKey{Branch: "base", Node: "node"}
+	into := decisions.NoteKey{Branch: now.Branch, Node: "node"}
+	merged := twin.decide(t, decisions.AdoptText, func(r *decision.Request) {
+		r.Text = &decisions.Text{SourceNote: from, SourceVersion: 1, SourceEnd: 2, TargetNote: into, Op: "insert"}
+	})
+	ask := func(s Study) Request { q := q; q.Study, q.Settings.ExcludeShared = s, true; return q }
+	copied := func(t *testing.T, gone ...string) string {
+		w := t.TempDir()
+		t04.Copy(t, w, start)
+		for _, p := range gone {
+			t04.Must(t, os.Remove(w+strings.TrimPrefix(p, "workspace")))
+		}
+		return w
+	}
+	for i, s := range both {
+		t.Run(s.Key(), func(t *testing.T) {
+			t.Parallel()
+			other, gone := both[1-i], parts(made[s])[:2]
+			w := copied(t, gone...)
+			want := slices.Sorted(slices.Values(gone))
+			_, e := Preview(f.Runs, w, ask(s))
+			if why := refused(t, e, Interrupted, want[0]); !slices.Equal(why.Paths, want) {
+				t.Error(why.Paths, want)
+			}
+			handed(t, f.Runs, copied(t), ask(other), "whole")
+			file, _ := emit(t, f.Runs, w, ask(other), "handed")
+			if got := decided(t, file); !slices.Contains(got, made[other].ID) || slices.Contains(got, made[s].ID) {
+				t.Error(got)
+			}
+			share := sharing(0)
+			share.Settings.ExcludeShared = true
+			share.Study = other
+			emit(t, f.Runs, w, share, "share")
+			share.Study = s
+			_, e = Preview(f.Runs, w, share)
+			refused(t, e, Unclassified, "workspace/decisions")
+		})
+	}
+	// The files of the twin tell less and less.
+	of := made[both[1]]
+	index := "workspace/" + decisions.IndexFile("decision", of.RequestID)
+	line := func(n int) string { return "workspace/" + decisions.MainlineFile(of.Study, n) }
+	for name, tc := range map[string]struct {
+		gone []string
+		edit func(object)
+	}{
+		"no-version":    {append(parts(of)[:2:2], line(1), line(2)), nil},
+		"last-version":  {append(parts(of)[:2:2], line(2)), nil},
+		"open":          {parts(of)[:2], func(v object) { v["complete"] = false }},
+		"other-request": {parts(of)[:2], func(v object) { v["request_id"], v["id"] = "another", decisions.ID("another") }},
+		"other-id":      {parts(of)[:2], func(v object) { v["id"] = decisions.ID("another") }},
+		"unknown-file":  {parts(of)[:2], func(v object) { v["planned"] = append(v["planned"].([]any), "strange/file.json") }},
+		"without-files": {parts(held)[:2], nil},
+		"note":          {parts(merged)[:2], nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := copied(t, tc.gone...)
+			if tc.edit != nil {
+				edit(t, w+strings.TrimPrefix(index, "workspace"), tc.edit)
+			}
+			for _, s := range both {
+				var why *Error
+				if _, e := Preview(f.Runs, w, ask(s)); !errors.As(e, &why) || why.Code != Unclassified && why.Code != Interrupted || len(why.Paths) == 0 {
+					t.Errorf("%s: %+v", s.Key(), e)
+				}
+			}
+		})
+	}
+}
+
 // brokenLineTest removes parts of the mainline. The study is refused with the one
 // reason for it, and the other study of the same id is not.
 func brokenLineTest(t *testing.T, f *study.Fixture, q Request) {
@@ -398,7 +562,7 @@ func brokenLineTest(t *testing.T, f *study.Fixture, q Request) {
 	own, other := openDesk(t, f.Runs, start, q.Study), openDesk(t, f.Runs, start, real)
 	q.Settings.ExcludeShared = true
 	// The other one's mainline rests on a run of this study.
-	other.decide(t, decisions.Mainline, choice(f.TwinDerived, 0, decisions.Ref{Kind: "run", ID: f.Derived}))
+	apart := other.decide(t, decisions.Mainline, choice(f.TwinDerived, 0, decisions.Ref{Kind: "run", ID: f.Derived}))
 	own.note(t, start, "node", "合成笔记")
 	first := own.decide(t, decisions.Mainline, choice(f.Derived, 0))
 	second := own.decide(t, decisions.Mainline, choice(f.IDs["A"], 2))
@@ -408,7 +572,7 @@ func brokenLineTest(t *testing.T, f *study.Fixture, q Request) {
 	for name, gone := range map[string][]string{
 		"first version": {line(1)}, "middle version": {line(3)}, "last version": {line(4)}, "all versions": {line(1), line(2), line(3), line(4)},
 		"decision": parts(second)[:1], "intent": parts(second)[1:2], "index": parts(second)[2:], "withdrawal": parts(back)[:1],
-		"copies": parts(first)[:2], "note": {"workspace/" + decisions.NoteFile(own.study, "base", "node", 1)},
+		"copies": parts(first)[:2], "last decision": append(parts(back)[:2:2], line(4)), "note": {"workspace/" + decisions.NoteFile(own.study, "base", "node", 1)},
 	} {
 		t.Run(strings.ReplaceAll(name, " ", "-"), func(t *testing.T) {
 			t.Parallel()
@@ -449,9 +613,30 @@ func brokenLineTest(t *testing.T, f *study.Fixture, q Request) {
 		t04.Copy(t, w, start)
 		t04.Must(t, os.Remove(w+"/"+decisions.MainlineFile(other.study, 2)))
 		emit(t, f.Runs, w, q, "other")
-		q := q
-		q.Study = real
-		_, e := Preview(f.Runs, w, q)
+		theirs := q
+		theirs.Study = real
+		_, e := Preview(f.Runs, w, theirs)
 		refused(t, e, Interrupted, "workspace/"+decisions.MainlineFile(other.study, 2))
+		// Without the decision its versions still say whose it is, and that it rests
+		// on a run of this study.
+		w = t.TempDir()
+		t04.Copy(t, w, start)
+		gone := parts(apart)[:2]
+		for _, p := range gone {
+			t04.Must(t, os.Remove(w+strings.TrimPrefix(p, "workspace")))
+		}
+		file, _ := emit(t, f.Runs, w, q, "undecided")
+		if got := decided(t, file); !slices.Contains(got, back.ID) || slices.Contains(got, apart.ID) {
+			t.Error(got)
+		}
+		mixed := q
+		mixed.Settings.ExcludeShared = false
+		_, e = Preview(f.Runs, w, mixed)
+		refused(t, e, Shared, parts(apart)[2])
+		_, e = Preview(f.Runs, w, theirs)
+		slices.Sort(gone)
+		if why := refused(t, e, Interrupted, gone[0]); !slices.Equal(why.Paths, gone) {
+			t.Error(why.Paths, gone)
+		}
 	})
 }

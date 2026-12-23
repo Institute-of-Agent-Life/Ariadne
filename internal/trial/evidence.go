@@ -437,6 +437,52 @@ func (d *db) exited(p *proof, kind, id string) (string, error) {
 	return at, nil
 }
 
+// shows reports whether what a view names lies in the run around it, and on the
+// branch of that run.
+func (d *db) shows(at session.Place) bool {
+	if at.Object.Kind == "run" && at.Object.Version != at.RunSHA256 {
+		return false
+	}
+	run := lineage.Open(filepath.Join(d.Runs, at.Run))
+	var picked []string
+	if at.Object.Kind == "selection" {
+		if picked = d.picked(run, at.Object.ID); picked == nil {
+			return false
+		}
+	}
+	_, e := run.Locate(at.Context, at.Map, picked)
+	return e == nil
+}
+
+// picked returns the records of a selection that was made in a run, or nothing if
+// it was made elsewhere or one of them is not what it was.
+func (d *db) picked(run *lineage.Run, id string) (keys []string) {
+	var s struct {
+		ID        string
+		Synthetic bool
+		Context   struct{ Run, Study, Branch string }
+		Items     []struct {
+			Record string
+			SHA256 string `json:"record_sha256"`
+		}
+	}
+	raw, e := storage.Read(d.root, "selections/"+id+"/selection.json")
+	if e != nil || json.Unmarshal(raw, &s) != nil || !run.Eligibility.OK() {
+		return nil
+	}
+	of := run.Declaration
+	if s.ID != id || s.Synthetic != of.Synthetic || s.Context.Run != run.ID || s.Context.Study != of.Study.ID || s.Context.Branch != of.Branch.ID {
+		return nil
+	}
+	for _, x := range s.Items {
+		if rec, e := run.Record(x.Record); e != nil || rec.Text == nil || estmodel.SHA([]byte(*rec.Text)) != x.SHA256 {
+			return nil
+		}
+		keys = append(keys, x.Record)
+	}
+	return keys
+}
+
 // view finds the event of a line in the log of the researcher. The session itself
 // says which lines count.
 func (d *db) view(p *proof) error {
@@ -468,6 +514,9 @@ func (d *db) view(p *proof) error {
 	defer v.Close()
 	if v.RunSHA256() != place.RunSHA256 {
 		return reject(WrongDigest, "view.run")
+	}
+	if !d.shows(place) {
+		return reject(ReplayMismatch, "view.place")
 	}
 	p.at = ev.At
 	p.run = record.Ref{Kind: "run", ID: place.Run, SHA256: place.RunSHA256}

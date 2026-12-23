@@ -140,7 +140,7 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 			return nil, e
 		}
 	} else {
-		if s.Mainline, e = c.implicit(runs, work); e != nil {
+		if s.Mainline, e = c.unchosen(runs, work, withheld); e != nil {
 			return nil, e
 		}
 		a, e := filepath.Abs(runs)

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,12 +27,12 @@ import (
 type object = map[string]any
 type restrictions struct {
 	long, short map[string]bool
-	phrases     map[string]bool // normalized
+	phrases     map[string]phrase
 	suppress    bool
 }
 
 func newRestrictions() *restrictions {
-	return &restrictions{long: map[string]bool{}, short: map[string]bool{}, phrases: map[string]bool{}}
+	return &restrictions{long: map[string]bool{}, short: map[string]bool{}, phrases: map[string]phrase{}}
 }
 
 func (r *restrictions) add(s string) {
@@ -45,14 +46,39 @@ func (r *restrictions) add(s string) {
 	}
 }
 
+// phrase is what a person wrote, in the forms in which it is looked for.
+type phrase struct {
+	plain  string         // without spaces and punctuation
+	signed string         // with the punctuation that is not only around it, as in "C#"
+	word   *regexp.Regexp // of a short Latin word
+}
+
 // say restricts what a person wrote. Numbers and dates among it are values like
 // any other.
 func (r *restrictions) say(s string) {
 	r.add(s)
-	if _, e := strconv.ParseFloat(s, 64); e != nil && strings.ContainsFunc(s, unicode.IsLetter) {
-		r.phrases[normalize(s)] = true
+	whole := squeeze(s)
+	p := phrase{plain: normalize(s), signed: whole}
+	_, e := strconv.ParseFloat(s, 64)
+	number := strings.ContainsFunc(s, unicode.IsDigit) && (e == nil || strings.TrimFunc(p.plain, unicode.IsDigit) == "")
+	if number || whole == "" {
+		return
 	}
+	if p.plain != "" {
+		p.signed = strings.TrimFunc(p.signed, func(c rune) bool { return strings.ContainsRune(stops, c) })
+	}
+	if shortWord.MatchString(p.plain) {
+		letters := strings.Split(p.plain, "")
+		p.word = regexp.MustCompile(`(^|[^\p{Latin}\p{Nd}])` + strings.Join(letters, `[\s\p{Z}\p{P}\p{Cf}]*`) + `([^\p{Latin}\p{Nd}]|$)`)
+	}
+	r.phrases[whole] = p
 }
+
+// stops are the signs that end, part or quote a sentence. Around a phrase they are
+// not a part of it.
+const stops = ".,;:!?'\"()[]{}。，、；：…—「」『』“”‘’《》〈〉【】"
+
+var shortWord = regexp.MustCompile(`^\p{Latin}{2,3}$`)
 
 // fold maps the wide form of a character and its capital to the common one.
 func fold(c rune) rune {
@@ -62,33 +88,41 @@ func fold(c rune) rune {
 	return unicode.ToLower(c)
 }
 
-func normalize(s string) string {
+func squeeze(s string) string {
 	return strings.Map(func(c rune) rune {
-		if unicode.IsSpace(c) || unicode.IsPunct(c) || unicode.Is(unicode.Cf, c) {
+		if unicode.IsSpace(c) || unicode.Is(unicode.Cf, c) {
 			return -1
 		}
 		return fold(c)
 	}, s)
 }
 
+func normalize(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsPunct(c) {
+			return -1
+		}
+		return c
+	}, squeeze(s))
+}
+
 // said finds a phrase of two or more characters anywhere in a text. One of a
 // single character has to be the whole text, or else a "是" among the reasons
-// would stop every release. A Latin one of up to three letters has to be a word,
-// so that "ok" is not found in "token".
+// would stop every release. One of up to three Latin letters has to be a word, so
+// that "ok" is not found in "token". Signs count where little else is left.
 func (r *restrictions) said(v string) bool {
-	text := normalize(v)
-	words := strings.FieldsFunc(strings.Map(fold, v), func(c rune) bool { return c > unicode.MaxASCII || !unicode.IsLetter(c) && !unicode.IsDigit(c) })
-	for p := range r.phrases {
-		switch n := utf8.RuneCountInString(p); {
-		case n == 1:
-			if text == p {
-				return true
-			}
-		case n == len(p) && n <= 3:
-			if slices.Contains(words, p) {
-				return true
-			}
-		case strings.Contains(text, p):
+	plain, signed, folded := normalize(v), squeeze(v), strings.Map(fold, v)
+	for _, p := range r.phrases {
+		found := plain == p.plain && plain != "" || signed == p.signed
+		switch {
+		case p.word != nil:
+			found = p.word.MatchString(folded)
+		case utf8.RuneCountInString(p.plain) > 1:
+			found = strings.Contains(plain, p.plain)
+		case utf8.RuneCountInString(p.signed) > 1:
+			found = found || strings.Contains(signed, p.signed)
+		}
+		if found {
 			return true
 		}
 	}
@@ -452,22 +486,37 @@ func (r *restrictions) messages(data []byte) {
 }
 
 // passages restricts what a decision took over from a note and what it replaced.
-// Both are only in the notes until somebody withdraws the decision.
-func (r *restrictions) passages(c *catalog, data []byte) error {
-	var x decisions.Decision
-	if json.Unmarshal(data, &x) != nil || x.Text == nil {
+// Both are only in the notes until somebody withdraws the decision. That holds for
+// one that stays behind too, whichever of its copies is there.
+func (r *restrictions) passages(c *catalog, f source) error {
+	var in decisions.Intent
+	if f.via == "intent" {
+		json.Unmarshal(f.data, &in)
+	} else {
+		json.Unmarshal(f.data, &in.Decision)
+	}
+	x := in.Decision
+	if x.Text == nil {
 		return nil
 	}
 	cut := func(k decisions.NoteKey, version, start, end int) error {
 		if start == end {
 			return nil
 		}
-		p := "workspace/" + decisions.NoteFile(x.Study, k.Branch, k.Node, version)
+		name := decisions.NoteFile(x.Study, k.Branch, k.Node, version)
+		f, there := c.files["workspace/"+name]
+		if !there {
+			f = c.aside["workspace/"+name]
+		}
 		var note struct{ Text string }
-		json.Unmarshal(c.files[p].data, &note)
+		json.Unmarshal(f.data, &note)
 		text := []rune(note.Text)
-		if start < 0 || end < start || end > len(text) {
-			return fail(Unclassified, p)
+		// Another text than the one that the decision was made from hides the words.
+		same := slices.ContainsFunc(x.Inputs, func(r decisions.Ref) bool {
+			return r.Kind == "note" && r.File == name && r.SHA256 == estmodel.SHA(f.data)
+		})
+		if !same || start < 0 || end < start || end > len(text) {
+			return fail(Unclassified, "workspace/"+name)
 		}
 		r.say(string(text[start:end]))
 		return nil
@@ -503,8 +552,8 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 		case Note, Refusal, Job, Unknown, DecisionFile, Session, Discussion, Adoption, Judgment, Event:
 			r.messages(f.data)
 		}
-		if f.via == "decision" {
-			if e := r.passages(c, f.data); e != nil {
+		if f.via == "decision" || f.via == "intent" {
+			if e := r.passages(c, f); e != nil {
 				return e
 			}
 		}
