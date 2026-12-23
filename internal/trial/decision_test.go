@@ -350,7 +350,7 @@ func views(t *testing.T, b *bench) {
 	// A selection says itself where it was made and which text it holds.
 	for i, change := range []func([]byte) []byte{
 		set(t, "synthetic", nil), set(t, "schema", "ariadne.selection/v2"), set(t, "request_id", "another"),
-		item(map[string]any{"run": b.derived}), item(map[string]any{"unit": "another"}), item(map[string]any{"text": "別"}), item(map[string]any{"end": 2}), item(map[string]any{"start": 1}),
+		item(map[string]any{"run": b.derived}), item(map[string]any{"unit": "another"}), item(map[string]any{"text": "別"}), item(map[string]any{"end": 2}), item(map[string]any{"start": 1}), item(map[string]any{"end": 0, "text": ""}),
 		func(raw []byte) []byte { return bytes.ReplaceAll(raw, []byte(b.run), []byte(b.derived)) }, swap(`"study":"t04"`, `"study":"other"`), swap(`"branch":"base"`, `"branch":"aside"`),
 		set(t, "synthetic", false), set(t, "id", "another"), set(t, "items", []any{}), swap(`"record_sha256":"`, `"record_sha256":"0`), nil,
 	} {
