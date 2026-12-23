@@ -32,8 +32,9 @@ type Generator struct {
 //
 // With Tail and TailZ the error of the difference is not drawn. In each batch of
 // 200 that share of the replicates misses the truth by TailZ standard errors and
-// the rest by one. This checks what a script computes with few replicates. It
-// says nothing about how real samples scatter.
+// the rest by one, as many above as below. So the share has to be an even number
+// of replicates, or the errors would not add up to zero. This checks what a script
+// computes with few replicates. It says nothing about how real samples scatter.
 //
 // Mechanisms give the effect on each column of answers, by the id of the model.
 type Params struct {
@@ -81,7 +82,8 @@ type world struct {
 	teams   [2]int
 	members int
 
-	noise, team, tail, tailZ                       float64
+	noise, team, tailZ                             float64
+	far                                            int // replicates of a batch in the tail
 	layered                                        bool
 	missing, quality, careless, misread, selective float64
 }
@@ -91,16 +93,18 @@ const answer = "y"
 // maxInput is the size of the files of one replicate.
 const maxInput = 64 << 20
 
-// Basis is what the generator makes of a scenario, worked out from its settings
-// and not from what the plan claims. Effect is the difference that the condition
-// makes, and Expected the one that the answers show on average. Nobody can say it
-// beforehand when people drop out because of their answers. The others are the
-// numbers of people to expect.
+// Basis is what the generator makes of a scenario, and not what the plan claims.
+// Effect is the difference that the condition makes, and Expected the one that the
+// answers show on average. Nobody can say it beforehand when people drop out
+// because of their answers. The others are numbers of people, on average over the
+// first Counted replicates. Each person counts for the first thing that changed
+// what the analysis gets to read, and for nothing if that is the same as without.
 type Basis struct {
 	Effect   float64  `json:"effect"`
 	Expected *float64 `json:"expected"`
 	Teams    [2]int   `json:"teams"`
 	Members  int      `json:"members"`
+	Counted  int      `json:"counted"`
 	Missing  float64  `json:"missing"`
 	Unusable float64  `json:"unusable"`
 	Careless float64  `json:"careless"`
@@ -108,33 +112,41 @@ type Basis struct {
 	Dropout  float64  `json:"dropout"`
 }
 
-func (w world) basis(effect float64) Basis {
-	people := float64((w.teams[0] + w.teams[1]) * w.members)
-	gone := w.missing
-	if w.layered {
-		gone = math.Round(w.missing*float64(w.members)) / float64(w.members)
-	}
-	b := Basis{Effect: effect, Teams: w.teams, Members: w.members, Missing: people * gone, Unusable: people * (1 - w.quality),
-		Careless: people * (1 - w.misread) * w.careless, Misread: people * w.misread,
-		Dropout: float64(w.teams[0]*w.members) * (1 - gone) * w.quality * w.selective}
+// counts are the people of one replicate for a Basis.
+type counts struct{ missing, unusable, careless, misread, dropout int }
+
+// maxCounted is how many people are generated to count them. In large groups a
+// few replicates show the same as a whole batch.
+const maxCounted = 400_000
+
+func (w world) basis(effect float64, seed uint64, key string) Basis {
+	b := Basis{Effect: effect, Teams: w.teams, Members: w.members, Counted: min(batch, max(1, maxCounted/((w.teams[0]+w.teams[1])*w.members)))}
 	if w.selective == 0 {
 		// Whoever misreads answers for the other group, and the careless for neither.
 		expected := effect * (1 - 2*w.misread - (1-w.misread)*w.careless)
 		b.Expected = &expected
 	}
+	var sum counts
+	for rep := range b.Counted {
+		_, _, _, n := w.data(seed, key, rep+1)
+		sum.missing, sum.unusable, sum.dropout = sum.missing+n.missing, sum.unusable+n.unusable, sum.dropout+n.dropout
+		sum.careless, sum.misread = sum.careless+n.careless, sum.misread+n.misread
+	}
+	mean := func(n int) float64 { return float64(n) / float64(b.Counted) }
+	b.Missing, b.Unusable, b.Dropout = mean(sum.missing), mean(sum.unusable), mean(sum.dropout)
+	b.Careless, b.Misread = mean(sum.careless), mean(sum.misread)
 	return b
 }
 
-// shows checks that the data have what the kind of the scenario is about. Answers
-// can only be moved where the condition makes a difference.
+// shows checks that the data have what the kind of the scenario is about.
 func (b Basis) shows(kind string) bool {
 	switch kind {
 	case "missing":
 		return b.Missing >= 1 || b.Dropout >= 1
 	case "low_quality":
-		return b.Unusable >= 1 || b.Careless >= 1 && b.Effect != 0
+		return b.Unusable >= 1 || b.Careless >= 1
 	case "misunderstood":
-		return b.Misread >= 1 && b.Effect != 0
+		return b.Misread >= 1
 	case "imbalance":
 		return b.Teams[0] != b.Teams[1]
 	}
@@ -232,7 +244,7 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 		}
 		return ""
 	}
-	scale := func(x float64) bool { return x >= 0 && finite(x) }
+	scale := func(x float64) bool { return x == 0 || x >= 1e-100 && x <= 1e100 } // its square is a number too
 	zero, whole := json.Number("0"), json.Number("1")
 	for _, n := range []struct {
 		name  string
@@ -254,10 +266,11 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 		}
 	}
 	if w.layered {
-		var a, b bool
-		w.tail, a = number(first(p.Tail), portion)
+		tail, a := number(first(p.Tail), portion)
+		var b bool
 		w.tailZ, b = number(first(p.TailZ), scale)
-		if !a || !b {
+		w.far = int(math.Round(batch * tail))
+		if !a || !b || w.far%2 != 0 || math.Abs(batch*tail-float64(w.far)) > 1e-9 {
 			return w, errors.New("params.tail")
 		}
 	}
@@ -318,7 +331,7 @@ func (w world) miss(seed uint64, key string, rep int) float64 {
 		}
 	}
 	z := 1.0
-	if float64(rank) < batch*w.tail {
+	if rank < w.far {
 		z = w.tailZ
 	}
 	if rank%2 == 0 {
@@ -329,17 +342,24 @@ func (w world) miss(seed uint64, key string, rep int) float64 {
 
 // generate gives the files of one replicate.
 func (w world) generate(seed uint64, key string, rep int) map[string][]byte {
+	group, gone, answers, _ := w.data(seed, key, rep)
+	return w.write(group, gone, answers)
+}
+
+// data draws one replicate: the group of each team, who gave no usable answer and
+// the answers by column. It counts whom the disturbances have reached.
+func (w world) data(seed uint64, key string, rep int) (group []int, gone []bool, answers [][]float64, n counts) {
 	r := rand.New(random(seed, key, rep))
 	teams := w.teams[0] + w.teams[1]
 	// Which team gets which condition is drawn, as in the real experiment.
-	group := make([]int, teams)
+	group = make([]int, teams)
 	for i, t := range r.Perm(teams) {
 		if i >= w.teams[0] {
 			group[t] = 1
 		}
 	}
-	gone := w.gone(r, teams)
-	answers := make([][]float64, len(w.columns))
+	gone = w.gone(r, teams, &n)
+	answers = make([][]float64, len(w.columns))
 	for c := range w.columns {
 		if w.layered {
 			at := key
@@ -351,14 +371,21 @@ func (w world) generate(seed uint64, key string, rep int) map[string][]byte {
 			answers[c] = w.draw(r, group, w.effects[c])
 		}
 	}
-	w.disturb(r, group, answers)
-	w.dropout(group, gone, answers[0])
-	return w.write(group, gone, answers)
+	moved := w.disturb(r, group, answers)
+	w.dropout(group, gone, answers[0], &n)
+	for i, how := range moved {
+		if !gone[i] && how == byMisreading {
+			n.misread++
+		} else if !gone[i] && how == byCarelessness {
+			n.careless++
+		}
+	}
+	return group, gone, answers, n
 }
 
 // gone marks who gives no usable answer. With layers the same number is missing
 // in each team, so that the standard error is known.
-func (w world) gone(r *rand.Rand, teams int) []bool {
+func (w world) gone(r *rand.Rand, teams int, n *counts) []bool {
 	out := make([]bool, teams*w.members)
 	for t := range teams {
 		if w.layered {
@@ -368,7 +395,13 @@ func (w world) gone(r *rand.Rand, teams int) []bool {
 		}
 		for i := range w.members {
 			lost, unusable := r.Float64() < w.missing, r.Float64() >= w.quality
-			out[t*w.members+i] = out[t*w.members+i] || lost && !w.layered || unusable
+			if at := t*w.members + i; out[at] || lost && !w.layered {
+				out[at] = true
+				n.missing++
+			} else if unusable {
+				out[at] = true
+				n.unusable++
+			}
 		}
 	}
 	return out
@@ -440,24 +473,39 @@ func center(list []float64, sd float64) {
 	}
 }
 
-// disturb moves the answers of those who did not take in what they were shown.
-func (w world) disturb(r *rand.Rand, group []int, answers [][]float64) {
+// What changed the answers of a person.
+const (
+	byCarelessness = iota + 1
+	byMisreading
+)
+
+// disturb moves the answers of those who did not take in what they were shown,
+// and tells whose answers are others now.
+func (w world) disturb(r *rand.Rand, group []int, answers [][]float64) []int {
+	moved := make([]int, len(answers[0]))
 	for i := range answers[0] {
 		careless, misread := r.Float64() < w.careless, r.Float64() < w.misread
 		for c, effect := range w.effects {
 			if group[i/w.members] == 1 {
 				effect = -effect
 			}
+			old, how := answers[c][i], 0
 			if misread {
 				answers[c][i] -= effect
+				how = byMisreading
 			} else if careless {
 				answers[c][i] -= effect / 2
+				how = byCarelessness
+			}
+			if answers[c][i] != old {
+				moved[i] = how
 			}
 		}
 	}
+	return moved
 }
 
-func (w world) dropout(group []int, gone []bool, answers []float64) {
+func (w world) dropout(group []int, gone []bool, answers []float64, n *counts) {
 	left := []int{}
 	for i := range answers {
 		if group[i/w.members] == 0 && !gone[i] {
@@ -475,6 +523,7 @@ func (w world) dropout(group []int, gone []bool, answers []float64) {
 	})
 	for _, i := range left[:int(w.selective*float64(len(left)))] {
 		gone[i] = true
+		n.dropout++
 	}
 }
 

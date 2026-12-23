@@ -86,23 +86,28 @@ func (q quantiles) critical(alpha float64, df *float64) float64 {
 	return v
 }
 
-// manyDF is where Student's t is taken from the normal distribution. The beta
-// function loses digits from there on, while the terms in 1/df and 1/df² of the
-// expansion of Cornish and Fisher leave out less than 1e-10.
-const manyDF = 1e5
-
-// fewDF is where the tail is too long for a number to reach its end. No estimate
-// decides anything below it.
-const fewDF = 0.01
+// Critical values are worked out for fewDF degrees of freedom and more, and for
+// tails of at least minAlpha/2. There they were compared with sums of the series
+// of the beta function in 80 digits, for 18 numbers of degrees of freedom and
+// tails up to 0.499. All agree to within 1e-9, and those for tails up to 0.4 to
+// 1e-10 of their size.
+//
+// With fewer degrees of freedom a critical value soon has more than 150 digits
+// before the point, and its square is no number any more: for 0.009 the one of 0.025
+// is 1.7e143. Such a replicate gives no estimate, and a plan with a smaller level
+// is refused. Above manyDF the beta function loses digits, while the terms in 1/df
+// and 1/df² of the expansion of Cornish and Fisher leave out less than 1e-10.
+const (
+	minAlpha = 1e-12
+	fewDF    = 0.1
+	manyDF   = 1e5
+)
 
 // critical is the value that a statistic exceeds with probability alpha. No
 // degrees of freedom mean the normal distribution.
 func critical(alpha float64, df *float64) float64 {
 	if alpha > 0.5 {
 		return -critical(1-alpha, df)
-	}
-	if df != nil && *df < fewDF {
-		return math.Inf(1)
 	}
 	if df != nil && *df > manyDF {
 		z := critical(alpha, nil)
@@ -120,30 +125,52 @@ func critical(alpha float64, df *float64) float64 {
 }
 
 // classify gives the sign of an estimate, and nothing when it is undecided.
-// Within the bounds of equivalence it is zero, whatever else it is.
+// Within the bounds of equivalence it is zero, whatever else it is. It compares
+// quotients, since a product with a large critical value may be no number.
 func (q quantiles) classify(t Term, alpha float64, direction string, bounds *[2]float64) string {
-	if bounds != nil {
-		z := q.critical(alpha, t.DF) * t.SE
-		if t.Estimate-bounds[0] >= z && bounds[1]-t.Estimate >= z {
-			return "0"
+	one := q.critical(alpha, t.DF)
+	if bounds != nil && (t.Estimate-bounds[0])/t.SE >= one && (bounds[1]-t.Estimate)/t.SE >= one {
+		return "0"
+	}
+	switch statistic := t.Estimate / t.SE; direction {
+	case "positive":
+		if statistic >= one {
+			return "+"
 		}
-	}
-	switch direction {
-	case "positive", "negative":
-		sign, side := "+", 1.0
-		if direction == "negative" {
-			sign, side = "-", -1
+	case "negative":
+		if -statistic >= one {
+			return "-"
 		}
-		if side*t.Estimate >= q.critical(alpha, t.DF)*t.SE {
-			return sign
+	default:
+		if math.Abs(statistic) < q.critical(alpha/2, t.DF) {
+			return ""
 		}
-		return ""
+		if statistic > 0 {
+			return "+"
+		}
+		return "-"
 	}
-	if math.Abs(t.Estimate) < q.critical(alpha/2, t.DF)*t.SE {
-		return ""
+	return ""
+}
+
+// spread gives the mean of numbers and its standard error. It works with the
+// distances from the first number, so that equal ones have none, and in units of
+// the largest distance, so that no square is too large or too small for a number.
+func spread(list []float64) (mean, se float64) {
+	first, unit := list[0], 0.0
+	for _, x := range list {
+		unit = max(unit, math.Abs(x-first))
 	}
-	if t.Estimate > 0 {
-		return "+"
+	if unit == 0 {
+		return first, 0
 	}
-	return "-"
+	n, centre, squares := float64(len(list)), 0.0, 0.0
+	for _, x := range list {
+		centre += (x - first) / unit / n
+	}
+	for _, x := range list {
+		d := (x-first)/unit - centre
+		squares += d * d
+	}
+	return first + centre*unit, math.Sqrt(squares/(n-1)/n) * unit
 }

@@ -102,17 +102,23 @@ func TestResume(t *testing.T) {
 // spent enters time that an attempt used which gave nothing.
 func (l *lab) spent(plan refs.Ref, ms int64) {
 	l.t.Helper()
+	l.enters(plan, use{Event: "start", Job: "job-0", Stream: "zero", Rep: most}, use{Event: "end", Stream: "zero", Rep: most, MS: ms})
+}
+
+// enters adds lines to the account of a plan.
+func (l *lab) enters(plan refs.Ref, list ...use) {
+	l.t.Helper()
 	x, err := l.load(plan)
 	must(l.t, err)
 	w := &work{setup: x, store: l.Store}
-	var end int64
-	w.account, end, err = l.account(plan.Study, plan.ID)
+	w.account, w.end, err = l.account(plan.Study, plan.ID)
 	must(l.t, err)
-	w.ledger, err = l.open(usageFile(plan.Study, plan.ID), end, maxUse, maxUsage)
+	w.ledger, err = l.open(usageFile(plan.Study, plan.ID), w.end, maxUse, maxUsage)
 	must(l.t, err)
 	defer w.ledger.Close()
-	must(l.t, w.note(use{Event: "start", Job: "job-0", Stream: x.streams[0].key, Rep: most}))
-	must(l.t, w.note(use{Event: "end", Stream: x.streams[0].key, Rep: most, MS: ms}))
+	for _, u := range list {
+		must(l.t, w.note(u))
+	}
 }
 
 // Replicates serve another version only when nothing changed but how many there

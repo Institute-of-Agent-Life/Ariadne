@@ -35,16 +35,22 @@ type work struct {
 	store   *Store
 	job     string
 	scripts map[string][]byte
-	logs    map[string]map[int]Rep
-	ends    map[string]int64
-	account *account
-	ledger  *writer
-	price   int64
+	history
+	ledger *writer
+	price  int64
 }
 
 // folder is where the commands run. It lies within what the lock of the plan
 // covers, so no other plan can use or clear it.
 func (w *work) folder() string { return path.Join(home(w.ref.Study, w.ref.ID), "work") }
+
+// empty removes the folder, but nothing that a link on the way to it leads to.
+func (w *work) empty() error {
+	if err := w.store.folder(home(w.ref.Study, w.ref.ID), false); err != nil {
+		return err
+	}
+	return w.store.root().RemoveAll(w.folder())
+}
 
 // Run carries out the plan of a job and publishes its result. When ctx ends it
 // returns without one, and the next call for the plan adds only what is missing.
@@ -52,11 +58,14 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 	if s.Jobs == nil {
 		return refs.Object{}, design.ErrNotWired
 	}
+	if !vfs.ID(job) {
+		return refs.Object{}, invalid("job")
+	}
 	x, err := s.load(plan)
 	if err != nil {
 		return refs.Object{}, err
 	}
-	if err = s.folder(path.Join(home(plan.Study, plan.ID), "results")); err != nil {
+	if err = s.folder(path.Join(home(plan.Study, plan.ID), "results"), true); err != nil {
 		return refs.Object{}, err
 	}
 	l, err := vfs.Lock(s.root(), path.Join(home(plan.Study, plan.ID), ".run.lock"))
@@ -83,25 +92,37 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 		return refs.Object{}, err
 	}
 	defer w.ledger.Close()
-	halt := ""
-	for _, st := range x.streams {
-		if halt, err = w.fill(ctx, st); err != nil {
-			return refs.Object{}, err
-		}
-		if halt != "" {
-			break
+	used := w.account.of(x.binding)
+	stops := used.stops[plan]
+	halt := halted(stops)
+	if stops == nil {
+		for _, st := range x.streams {
+			if halt, err = w.fill(ctx, st); err != nil {
+				return refs.Object{}, err
+			}
+			if halt != "" {
+				break
+			}
 		}
 	}
-	// Nothing is published without a grant, even when nothing had to run.
-	if err = w.authorize(); err != nil {
-		return refs.Object{}, err
+	// Nothing is published without a grant or after a cancellation, even when
+	// nothing had to run.
+	if err = w.authorize(); err == nil {
+		err = ctx.Err()
 	}
-	r, err := x.conclude(w.logs, w.account.of(x.binding), halt)
 	if err != nil {
 		return refs.Object{}, err
 	}
-	if err = w.note(use{Event: "stop", Stops: r.stops()}); err != nil {
+	r, err := x.conclude(w.logs, used, halt)
+	if err != nil {
 		return refs.Object{}, err
+	}
+	// Once this is written, it decides the result. A process that goes on from
+	// here only publishes it, whatever a replicate may cost by then.
+	if stops == nil {
+		if err = w.note(use{Event: "stop", Stops: r.stops()}); err != nil {
+			return refs.Object{}, err
+		}
 	}
 	if err = s.publish(resultFile(plan.Study, plan.ID, plan.Version), r); err != nil {
 		return refs.Object{}, err
@@ -119,24 +140,25 @@ func (w *work) prepare() error {
 	if w.scripts, err = s.scripts(w.setup); err != nil {
 		return err
 	}
-	var end int64
-	if w.account, end, err = s.account(w.ref.Study, w.ref.ID); err != nil {
+	// All that is there is read and checked before any of it is touched.
+	if w.history, err = s.history(w.setup); err != nil {
 		return err
 	}
-	if w.ledger, err = s.open(usageFile(w.ref.Study, w.ref.ID), end, maxUse, maxUsage); err != nil {
-		return err
-	}
-	if err = w.recover(); err == nil {
-		err = w.room(w.account.of(w.binding))
-	}
-	w.logs, w.ends = map[string]map[int]Rep{}, map[string]int64{}
-	for _, st := range w.streams {
-		if err == nil {
-			w.logs[st.key], w.ends[st.key], err = s.reps(w.setup, st)
+	then := w.history
+	if u := w.account.open; u != nil && u.Binding != w.binding {
+		x, err := s.load(u.Source)
+		if err != nil {
+			return err
+		}
+		if then, err = s.history(x); err != nil {
+			return err
 		}
 	}
-	if err == nil {
-		err = w.whole()
+	if w.ledger, err = s.open(usageFile(w.ref.Study, w.ref.ID), w.end, maxUse, maxUsage); err != nil {
+		return err
+	}
+	if err = w.recover(then); err == nil {
+		err = w.room(w.account.of(w.binding))
 	}
 	if err != nil {
 		w.ledger.Close()
@@ -181,6 +203,9 @@ func (w *work) fill(ctx context.Context, st stream) (string, error) {
 
 // next runs one replicate within what is left of the caps and stores it.
 func (w *work) next(ctx context.Context, log *writer, st stream, rep int) (r Rep, halt string, err error) {
+	if err = ctx.Err(); err != nil {
+		return r, "", err
+	}
 	used := w.account.of(w.binding)
 	left := int64(w.plan.Caps.Minutes)*60_000 - used.ms
 	if w.price > w.plan.Caps.CostMicros-used.cost {
@@ -189,14 +214,11 @@ func (w *work) next(ctx context.Context, log *writer, st stream, rep int) (r Rep
 	if left <= 0 {
 		return r, stopMinutes, nil
 	}
-	if err = ctx.Err(); err != nil {
-		return r, "", err
-	}
 	digest, err := w.store.digest(w.setup, w.ref, st, rep)
 	if err != nil {
 		return r, "", err
 	}
-	if w.ledger.end+4*maxUse > w.ledger.limit {
+	if w.ledger.end+spare/2 > w.ledger.limit { // the entries of this one, and the stop
 		return r, "", errFull
 	}
 	start := time.Now()
@@ -261,6 +283,9 @@ func (s *Store) scripts(x *setup) (map[string][]byte, error) {
 	}
 	decl, given := out[declaration]
 	if !given {
+		if int64(len(x.analysis.Decl)) > left {
+			return nil, invalid("analysis.files." + declaration)
+		}
 		out[declaration] = x.analysis.Decl
 		return out, nil
 	}
@@ -340,7 +365,7 @@ func mark(r refs.Ref, st stream, rep int) baseline.Simulation {
 // make it again.
 func (w *work) replicate(ctx context.Context, st stream, rep int) (out Rep, err error) {
 	root, dir := w.store.root(), w.folder()
-	if err = root.RemoveAll(dir); err != nil {
+	if err = w.empty(); err != nil {
 		return out, err
 	}
 	inputs := st.world.generate(*w.plan.Seed, st.key, rep)
@@ -369,7 +394,7 @@ func (w *work) replicate(ctx context.Context, st stream, rep int) (out Rep, err 
 		if e := finish(); e != nil {
 			err = errors.Join(err, e)
 		} else {
-			err = errors.Join(err, root.RemoveAll(dir))
+			err = errors.Join(err, w.empty())
 		}
 	}()
 	for _, part := range []map[string][]byte{inputs, w.scripts, {"manifest.json": manifest}} {

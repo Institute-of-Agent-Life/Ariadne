@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -58,10 +59,21 @@ if case==32: first["estimate"] = 7e999
 if case==33: out["extra"] = 1
 if case==34: inf["df"] = -1
 if case==37: out["schema"] = "x"
+if case==38: first["df"] = "12"
+if case==39: first["df"] = None
+if case==40: del first["df"]
+if case==41: first["df"] = .0999
+if case==42: first["df"] = .1
+if case==43: inf["df"] = "12"
+if case==44: inf["df"] = .009
+if case==45: inf["df"] = None
 text = json.dumps(report)
 if case==35: text = text.replace('"df"','"df":1,"df"')
+if case==46: text = text.replace('"df": '+json.dumps(inf["df"]),'"df": "n'+chr(92)+'u006frmal"')
 Path("out/model.json").write_text(text)
-Path("out/terms.json").write_text(json.dumps(out))
+text = json.dumps(out)
+if case==46: text = text.replace('normal','n'+chr(92)+'u006frmal')
+Path("out/terms.json").write_text(text)
 if case==36: Path("out/terms.json").write_text(" "*(65<<20))
 `
 
@@ -116,16 +128,23 @@ func TestUnclearReports(t *testing.T) {
 	mechanisms(&p)
 	want := map[int]string{10: "", 11: "terms.converged", 12: "terms.converged", 13: "not_converged", 14: "terms.missing", 15: "terms.repeated", 16: "terms.term",
 		17: "terms.estimate", 18: "terms.estimate", 19: "terms.se", 20: "terms.df", 21: "terms.level", 22: "terms.ci", 23: "terms.repeated", 24: "terms", 25: "not_converged",
-		26: "report.inference.df", 27: "report.inference.se", 28: "", 29: "report.term", 30: "terms.level", 31: "report.sample", 32: "terms", 33: "terms", 34: "terms.df", 35: "report", 36: "output_size", 37: "terms"}
-	last := p.Scenarios[4]
+		26: "report.inference.df", 27: "report.inference.se", 28: "", 29: "report.term", 30: "terms.level", 31: "report.sample", 32: "terms", 33: "terms", 34: "terms.df", 35: "report", 36: "output_size", 37: "terms",
+		38: "terms.df", 39: "terms.df", 40: "terms.df", 41: "terms.df_range", 42: "", 43: "report.inference.df", 44: "terms.df_range", 45: "report.inference.df", 46: ""}
+	last, version, w := p.Scenarios[4], 0, (*work)(nil)
 	p.Scenarios = p.Scenarios[:4]
-	for i := range want {
-		s := last
-		s.ID, s.Kind, s.Params = fmt.Sprint("case", i), "custom", Setting{Effect: s.Params.Effect, Teams: ptr(i)}
-		p.Scenarios = append(p.Scenarios, s)
-	}
-	w := l.begin(l.save(p, 0))
-	for i, class := range want {
+	numbers := slices.Sorted(maps.Keys(want))
+	for at, i := range numbers {
+		class := want[i]
+		if at%20 == 0 { // a plan has room for so many
+			p.Scenarios = p.Scenarios[:4]
+			for _, i := range numbers[at:min(at+20, len(numbers))] {
+				s := last
+				s.ID, s.Kind, s.Params = fmt.Sprint("case", i), "custom", Setting{Effect: s.Params.Effect, Teams: ptr(i)}
+				p.Scenarios = append(p.Scenarios, s)
+			}
+			w = l.begin(l.save(p, version))
+			version++
+		}
 		key := fmt.Sprint("case", i)
 		r, err := w.replicate(context.Background(), w.at(key), 1)
 		must(t, err)
@@ -141,6 +160,9 @@ func TestUnclearReports(t *testing.T) {
 				j := slices.IndexFunc(g.Terms, func(x Term) bool { return x.Term == m.Term })
 				near(t, m.Term, m.Estimate, g.Terms[j].Estimate)
 				near(t, m.Term, m.SE, g.Terms[j].SE)
+			}
+			if i == 46 && (r.Terms[0].DF != nil || r.Terms[1].DF != nil) {
+				t.Fatal(r.Terms)
 			}
 			if i == 28 && (r.Terms[0].DF == nil || *r.Terms[0].DF != 12.5) {
 				t.Fatal(r.Terms[0])
@@ -174,6 +196,7 @@ func TestTermsReport(t *testing.T) {
 		outcome, class         string
 		flags                  int
 	}{
+		"quoted":           {fmt.Sprintf(again, `r["inference"]["df"]="12"`), "", "", NoEstimate, "report.inference.df", 0},
 		"plain":            {writes(none), "out/terms.json", "", NoEstimate, "not_converged", 1},
 		"spelled":          {writes(none), "./out//terms.json", "", NoEstimate, "not_converged", 1},
 		"printed":          {main, "", "out/terms.json", NoEstimate, "not_converged", 1},
@@ -215,5 +238,83 @@ func TestTermsReport(t *testing.T) {
 		if r.Outcome != c.outcome || r.Class != c.class || len(r.Flags) != c.flags {
 			t.Errorf("%s: %+v", name, r)
 		}
+	}
+}
+
+// A declared report of the terms is read, or the plan is refused.
+func TestTermsReportHasOnePlace(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	for i, c := range []struct {
+		outputs []string
+		stdout  string
+		refused string
+	}{
+		{nil, "", ""},
+		{[]string{"out/terms.json"}, "", ""},
+		{[]string{"out/terms.json.txt", "out/my-terms.json"}, "", ""},
+		{[]string{"reports/terms.json"}, "", "reports/terms.json"},
+		{[]string{"terms.json"}, "", "terms.json"},
+		{[]string{"out/deep/terms.json"}, "", "out/deep/terms.json"},
+		{[]string{"out/Terms.json"}, "", "out/Terms.json"},
+		{nil, "reports/terms.json", "reports/terms.json"},
+		{[]string{"out/terms.json"}, "reports/terms.json", "reports/terms.json"},
+		{[]string{"out/terms.json", "reports/terms.json"}, "", "reports/terms.json"},
+		{[]string{"reports/terms.json", "out/terms.json"}, "", "reports/terms.json"},
+	} {
+		a := analysis(t)
+		a.Manifest = edit(t, a.Manifest, append([]string{"out/sample.csv", "out/population.csv", "out/model.json"}, c.outputs...), "steps", 0, "outputs")
+		if c.stdout != "" {
+			var m struct{ Steps []any }
+			must(t, json.Unmarshal(a.Manifest, &m))
+			a.Manifest = edit(t, a.Manifest, append(m.Steps, map[string]any{"name": "terms", "role": "adapter", "workdir": ".", "timeout_seconds": 9,
+				"pipeline": []any{[]string{"/bin/echo", "x"}}, "stdout": c.stdout, "outputs": []string{}}), "steps")
+		}
+		o, err := l.Design.SaveAnalysis(study, me, design.AnalysisRequest{Head: l.head("", 0), Analysis: a})
+		must(t, err)
+		_, err = l.Save(study, me, PlanRequest{l.head(fmt.Sprint("plan", i), 0), plan(t, "simulation.json", o.Ref)})
+		if c.refused == "" {
+			must(t, err)
+		} else {
+			field(t, err, "analysis.manifest.outputs."+c.refused)
+		}
+	}
+}
+
+// With a design the groups are levels of the factor that has the main term.
+func TestGroupsAreThoseOfTheDesign(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	o, err := l.Design.SaveAnalysis(study, me, design.AnalysisRequest{Head: l.head("", 0), Analysis: l.experiment(nil)})
+	must(t, err)
+	for i, c := range []struct {
+		groups []string
+		ok     bool
+	}{{[]string{"fast", "slow"}, true}, {nil, true}, {[]string{"slow", "fast"}, false}, {[]string{"fast", "high"}, false}, {[]string{"low", "high"}, false}, {[]string{"red", "blue"}, false}, {[]string{"fast"}, false}} {
+		p := plan(t, "simulation.json", o.Ref)
+		p.Generator.Params.Groups = c.groups
+		o, err := l.Save(study, me, PlanRequest{l.head(fmt.Sprint("plan", i), 0), p})
+		if !c.ok {
+			field(t, err, "generator.params.groups")
+			continue
+		}
+		must(t, err)
+		x, err := l.load(o.Ref)
+		must(t, err)
+		if got := x.streams[0].world.groups; got != [2]string{"fast", "slow"} {
+			t.Fatal(got)
+		}
+	}
+	// A script that has the groups the wrong way round does not pass.
+	l.arithmetic(func(x *setup, s stream, rep int) (Rep, error) {
+		r, err := team(0)(x, s, rep)
+		for i, m := range r.Terms {
+			r.Terms[i].Estimate, r.Terms[i].CI = -m.Estimate, [2]float64{-m.CI[1], -m.CI[0]}
+		}
+		return r, err
+	})
+	p := plan(t, "simulation.json", l.analyse(nil))
+	if _, r := l.finish(l.save(p, 0)); r.Verdict != Fail || scenario(r, "known").Verdict != Fail || scenario(r, "zero").Verdict != Pass {
+		t.Fatal(r)
 	}
 }

@@ -129,13 +129,17 @@ func (s *Store) Resolve(r refs.Ref) (refs.Object, error) {
 	return o, nil
 }
 
-// read refuses a file that is larger than anything written here.
-func (s *Store) read(name string, limit int64) ([]byte, error) {
-	return readFile(s.root(), name, limit)
+// file opens a file of this store for reading.
+func (s *Store) file(name string) (*os.File, error) {
+	if err := s.folder(path.Dir(name), false); err != nil {
+		return nil, err
+	}
+	return fs.File(s.root(), name, os.O_RDONLY)
 }
 
-func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
-	f, err := fs.File(root, name, os.O_RDONLY)
+// read refuses a file that is larger than anything written here.
+func (s *Store) read(name string, limit int64) ([]byte, error) {
+	f, err := s.file(name)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +164,7 @@ func (s *Store) publish(name string, content any) error {
 		return invalid("size")
 	}
 	dir := path.Dir(name)
-	if err := s.folder(dir); err != nil {
+	if err := s.folder(dir, true); err != nil {
 		return err
 	}
 	if err := s.root().Remove(path.Join(dir, ".tmp-"+path.Base(name))); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -169,13 +173,27 @@ func (s *Store) publish(name string, content any) error {
 	return fs.Publish(s.root(), name, content, nil)
 }
 
-func (s *Store) folder(dir string) error {
-	if err := s.root().MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	for ; dir != "."; dir = path.Dir(dir) {
-		if err := fs.Sync(s.root(), path.Dir(dir)); err != nil {
+// folder goes down to a folder from the root. Nothing on the way may be a link,
+// or what is written or cleared here could be somebody else's.
+func (s *Store) folder(dir string, create bool) error {
+	at := "."
+	for part := range strings.SplitSeq(dir, "/") {
+		parent := at
+		at = path.Join(at, part)
+		if create {
+			if err := s.root().Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if err := fs.Sync(s.root(), parent); err != nil {
+				return err
+			}
+		}
+		i, err := s.root().Lstat(at)
+		if err != nil {
 			return err
+		}
+		if !i.IsDir() {
+			return refs.ErrDamaged
 		}
 	}
 	return nil
@@ -248,7 +266,14 @@ func (s *Store) Save(study refs.Study, by refs.Actor, q PlanRequest) (refs.Objec
 		if n > q.BaseVersion {
 			return &refs.Stale{Latest: out}
 		}
-		if err = s.room(x, study, id); err != nil {
+		a, end, err := s.account(study, id)
+		if err == nil {
+			err = x.room(a.of(x.binding))
+		}
+		if err == nil {
+			err = x.fitting(refs.Ref{Study: study, Kind: planKind, ID: id, Version: n + 1}, end, a.of(x.binding))
+		}
+		if err != nil {
 			return err
 		}
 		if err = s.publish(planFile(study, id, n+1), q.Plan); err == nil {
@@ -256,15 +281,6 @@ func (s *Store) Save(study refs.Study, by refs.Actor, q PlanRequest) (refs.Objec
 		}
 		return err
 	})
-}
-
-// room checks the caps of a plan against what was used so far.
-func (s *Store) room(x *setup, study refs.Study, id string) error {
-	a, _, err := s.account(study, id)
-	if err != nil {
-		return err
-	}
-	return x.room(a.of(x.binding))
 }
 
 // load reads a plan and checks it again with everything it refers to.
@@ -321,7 +337,11 @@ func (s *Store) Dispatch(by refs.Actor, request string, plan refs.Ref) (string, 
 		return "", err
 	}
 	// What would stop the job at once is said here already.
-	if err = s.room(x, plan.Study, plan.ID); err != nil {
+	a, _, err := s.account(plan.Study, plan.ID)
+	if err == nil {
+		err = x.room(a.of(x.binding))
+	}
+	if err != nil {
 		return "", err
 	}
 	if _, err = s.scripts(x); err != nil {

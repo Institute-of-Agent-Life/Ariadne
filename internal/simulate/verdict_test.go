@@ -639,6 +639,42 @@ func TestScenariosHappen(t *testing.T) {
 		"misread, but unsaid":   {misunderstood("1", "0.25", "1"), "scenarios.swap.truth"},
 		"nobody misreads":       {misunderstood("1", "0", "1"), "scenarios.swap.params"},
 		"nothing to misread":    {misunderstood("0", "0.25", "0"), "scenarios.swap.params"},
+		"all are gone": {func(p *Plan) {
+			p.Scenarios[3].Params, p.Scenarios[3].Truth = Setting{Effect: n("1"), Missing: n("0.99"), Careless: n("1")}, "1"
+		}, "scenarios.bad.params"},
+		"too small to show": {func(p *Plan) {
+			p.Scenarios[3].Params, p.Scenarios[3].Truth = Setting{Effect: n("1e-30"), Careless: n("1")}, "1e-30"
+		}, "scenarios.bad.params"},
+		"two people, one drops out": {func(p *Plan) {
+			drawn(p)
+			p.Scenarios[2].Params = Setting{Effect: n("1"), Teams: ptr(2), Members: ptr(1), Quality: n("0.6"), Selective: n("0.9")}
+		}, "scenarios.loss.params"},
+		"four people, one drops out": {func(p *Plan) {
+			drawn(p)
+			p.Scenarios[2].Params = Setting{Effect: n("1"), Teams: ptr(2), Members: ptr(1), Selective: n("0.9")}
+		}, ""},
+		"zero, but not quite":    {func(p *Plan) { p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "0", n("5e-10") }, "scenarios.known.truth"},
+		"not quite zero":         {func(p *Plan) { p.Scenarios[0].Truth, p.Scenarios[0].Params.Effect = "5e-10", n("0") }, "scenarios.zero.truth"},
+		"no effect, but a tiny":  {func(p *Plan) { p.Scenarios[0].Truth, p.Scenarios[0].Params.Effect = "5e-10", n("5e-10") }, "scenarios.zero"},
+		"another sign":           {func(p *Plan) { p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "-4e-10", n("4e-10") }, "scenarios.known.truth"},
+		"a tiny effect":          {func(p *Plan) { p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "5e-10", n("5e-10") }, ""},
+		"written otherwise":      {func(p *Plan) { p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "3.5e-1", n("0.35") }, ""},
+		"nearly the effect":      {func(p *Plan) { p.Scenarios[1].Truth = "1.0000000001" }, "scenarios.known.truth"},
+		"smaller than a number":  {func(p *Plan) { p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "1e-400", n("1e-400") }, "scenarios.known.truth"},
+		"zero, with an exponent": {func(p *Plan) { p.Scenarios[0].Truth, p.Scenarios[0].Params.Effect = "0.0e5", n("0e-9") }, ""},
+		"half are misread":       {misunderstood("1", "0.5", "0"), ""},
+		"half, but unsaid":       {misunderstood("1", "0.5", "1e-12"), "scenarios.swap.truth"},
+		"an odd tail":            {func(p *Plan) { p.Generator.Params.Tail, p.Generator.Params.TailZ = n("0.045"), n("201") }, "scenarios.zero.params.tail"},
+		"an even tail":           {func(p *Plan) { p.Generator.Params.Tail, p.Generator.Params.TailZ = n("0.04"), n("201") }, ""},
+		"a part of a replicate":  {func(p *Plan) { p.Generator.Params.Tail = n("0.0475") }, "scenarios.zero.params.tail"},
+		"nearly a replicate":     {func(p *Plan) { p.Generator.Params.Tail = n("0.041") }, "scenarios.zero.params.tail"},
+		"no tail":                {func(p *Plan) { p.Generator.Params.Tail = n("0") }, ""},
+		"all in the tail":        {func(p *Plan) { p.Generator.Params.Tail = n("1") }, ""},
+		"no scale":               {func(p *Plan) { p.Generator.Params.Noise = "1e-200" }, "scenarios.zero.params.noise"},
+		"no level":               {func(p *Plan) { p.Alpha = "1e-13" }, "alpha"},
+		"a small level":          {func(p *Plan) { p.Alpha = "1e-12" }, ""},
+		"turned around":          {func(p *Plan) { p.Generator.Params.Groups = []string{"slow", "fast"} }, "generator.params.groups"},
+		"unknown groups":         {func(p *Plan) { p.Generator.Params.Groups = []string{"red", "blue"} }, "generator.params.groups"},
 	} {
 		p := plan(t, "simulation.json", l.analyse(nil))
 		p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "1", n("1")
@@ -660,15 +696,85 @@ func TestScenariosHappen(t *testing.T) {
 	page, err := l.Page(ref)
 	must(t, err)
 	b := scenario(page.Result, "swap").Basis
-	people := float64(2 * b.Teams[0] * b.Members)
+	swap := func() world {
+		x, err := l.load(page.Result.Plan)
+		must(t, err)
+		return x.at("swap").world
+	}()
 	if b.Effect != 1 || b.Expected == nil || b.Teams[0] != p.Generator.Params.Teams || b.Members != p.Generator.Params.Members {
 		t.Fatalf("%+v", b)
 	}
 	near(t, "expected", *b.Expected, 0.35)
-	near(t, "misread", b.Misread, people/4)
-	near(t, "careless", b.Careless, people*0.15)
+	misread, both := differing(swap, "swap", func(w *world) { w.misread = 0 }), differing(swap, "swap", func(w *world) { w.misread, w.careless = 0, 0 })
+	if b.Counted != batch || misread < 9000 || misread > 11000 {
+		t.Fatal(b.Counted, misread)
+	}
+	near(t, "misread", b.Misread*batch, float64(misread))
+	near(t, "careless", b.Careless*batch, float64(both-misread))
 	if b = scenario(page.Result, "loss").Basis; b.Missing < 1 {
 		t.Fatalf("%+v", b)
+	}
+}
+
+// differing counts the people of a batch whose line would be another one without a
+// disturbance.
+func differing(w world, key string, without func(*world)) int {
+	plain, n := w, 0
+	without(&plain)
+	for rep := range batch {
+		a, b := table(w.generate(42, key, rep+1)["input.csv"]), table(plain.generate(42, key, rep+1)["input.csv"])
+		for i := range a {
+			if !slices.Equal(a[i], b[i]) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// The counts and the mean difference are those of the files.
+func TestBasisIsWhatIsGenerated(t *testing.T) {
+	t.Parallel()
+	g := Generator{Kind: "team", Params: Params{Teams: 12, Members: 4, Noise: "1", TeamEffect: "0.5"}}
+	n := func(s string) *json.Number { return ptr(json.Number(s)) }
+	groups := [2]string{"fast", "slow"}
+	w, effect, err := g.scenario(Setting{Effect: n("1"), Missing: n("0.2"), Quality: n("0.7"), Careless: n("0.3"), Misread: n("0.2"), Selective: n("0.35")}, groups)
+	must(t, err)
+	b := w.basis(effect, 42, "k")
+	order := []struct {
+		name string
+		got  float64
+		off  func(*world)
+	}{{"dropout", b.Dropout, func(w *world) { w.selective = 0 }}, {"unusable", b.Unusable, func(w *world) { w.quality = 1 }}, {"missing", b.Missing, func(w *world) { w.missing = 0 }}}
+	for _, o := range order { // from the last to the first
+		last := w
+		o.off(&w)
+		near(t, o.name, o.got*batch, float64(differing(last, "k", func(x *world) { *x = w })))
+		if o.got < 1 {
+			t.Fatal(o.name, o.got)
+		}
+	}
+	// With two people in a group, one drops out if both have answered.
+	w, effect, err = g.scenario(Setting{Effect: n("1"), Teams: ptr(2), Members: ptr(1), Quality: n("0.6"), Selective: n("0.9")}, groups)
+	must(t, err)
+	if b = w.basis(effect, 42, "k"); math.Abs(b.Dropout-0.36) > 0.1 || b.Expected != nil {
+		t.Fatal(b)
+	}
+
+	for _, c := range [][4]string{{"0.05", "2.5", "0", "0"}, {"0.04", "201", "0", "0"}, {"0", "9", "0", "0"}, {"1", "0.5", "0", "0"}, {"0.05", "2.5", "1", "0"}, {"0.05", "2.5", "0", "1"}} {
+		g.Params.Tail, g.Params.TailZ = n(c[0]), n(c[1])
+		w, effect, err := g.scenario(Setting{Effect: n("1"), Misread: n(c[2]), Careless: n(c[3])}, groups)
+		must(t, err)
+		x := &setup{plan: Plan{Seed: ptr(uint64(42))}}
+		mean := 0.0
+		for rep := range batch {
+			r, err := team(0)(x, stream{key: "k", world: w}, rep+1)
+			must(t, err)
+			mean += r.Terms[0].Estimate / batch
+		}
+		if want := *w.basis(effect, 42, "k").Expected; math.Abs(mean-want) > 1e-9 {
+			t.Error(c, mean, want)
+		}
 	}
 }
 
@@ -691,9 +797,44 @@ func TestLargeAndEqualNumbers(t *testing.T) {
 		below, above := manyDF, math.Nextafter(manyDF, 2*manyDF)
 		near(t, "quantile", critical(alpha, &above), critical(alpha, &below))
 	}
-	for _, df := range []float64{1e-3, 1e-300, math.SmallestNonzeroFloat64} {
-		if got := (quantiles{}).classify(Term{Estimate: 1e200, SE: 1, DF: &df}, 0.05, "two_sided", nil); got != "" {
-			t.Error(df, got)
+	// From sums of the series of the beta function in 80 digits.
+	for _, w := range [][3]float64{
+		{0.1, 0.4, 1.512976170677863},
+		{0.1, 0.025, 1682362288745.0283},
+		{0.1, 5e-13, 1.6429319226025666e+119},
+		{0.11, 5e-13, 2.1319027993211084e+108},
+		{0.25, 0.0001, 170469333084264.72},
+		{0.5, 5e-13, 4.11396462526536e+23},
+		{1, 5e-13, 636619772367.5813},
+		{1.5, 1e-8, 112450.05997355733},
+		{3, 5e-13, 13016.380799879968},
+		{10, 0.4, 0.2601848294920802},
+		{30, 5e-13, 11.722008426303951},
+		{1000, 1e-8, 5.657912337679106},
+		{20000, 5e-13, 7.13513033734729},
+		{100000, 0.4, 0.25334777715717993},
+		{100000, 5e-13, 7.1314311375235775},
+	} {
+		if got := critical(w[1], &w[0]); math.Abs(got/w[2]-1) > 1e-9 {
+			t.Error(w, got)
+		}
+	}
+	// A comparison may go beyond what a number holds, but not the answer.
+	least := fewDF
+	at := critical(minAlpha/2, &least)
+	for _, c := range []struct {
+		estimate, se float64
+		direction    string
+		bounds       *[2]float64
+		want         string
+	}{
+		{at * 1.001 * 1e100, 1e100, "two_sided", nil, "+"}, {-at * 1.001 * 1e100, 1e100, "two_sided", nil, "-"},
+		{at * .999 * 1e100, 1e100, "two_sided", nil, ""}, {1e300, 1e290, "positive", nil, ""}, {1e300, 1e-300, "positive", nil, "+"},
+		{1e300, 1e-300, "negative", nil, ""}, {-1e300, 1e-300, "negative", nil, "-"},
+		{0, 1e-300, "positive", &[2]float64{-1e300, 1e300}, "0"}, {0, 1e200, "positive", &[2]float64{-1e300, 1e300}, ""},
+	} {
+		if got := (quantiles{}).classify(Term{Estimate: c.estimate, SE: c.se, DF: &least}, minAlpha, c.direction, c.bounds); got != c.want {
+			t.Errorf("%+v: %q", c, got)
 		}
 	}
 
@@ -710,16 +851,22 @@ func TestLargeAndEqualNumbers(t *testing.T) {
 		"equal and off":  {func(int) float64 { return 1.0000001 }, 0, Fail},
 		"nearly equal":   {func(i int) float64 { return 1 + float64(i%2*2-1)*0x1p-40 }, 0x1p-40 / math.Sqrt(399), Pass},
 		"large and near": {func(i int) float64 { return 0x1p40 + float64(i%2*2-1) }, 1 / math.Sqrt(399), Pass},
+		"tiny":           {func(i int) float64 { return []float64{2e-200, 1e-201}[i%2] }, 4.755949e-202, Fail},
+		"tiny and right": {func(i int) float64 { return float64(i%2*2-1) * 1e-200 }, 1e-200 / math.Sqrt(399), Pass},
+		"huge":           {func(i int) float64 { return float64(i%2*2-1) * 1e300 }, 1e300 / math.Sqrt(399), Pass},
+		"huge, once":     {func(i int) float64 { return float64(max(0, 1-i)) * 1e300 }, 1e300 / 400, Pass},
 	} {
 		a := x.tally(x.streams[1], nil)
 		if name == "large and near" {
 			a.stream.truth = 0x1p40
+		} else if strings.HasPrefix(name, "tiny") || strings.HasPrefix(name, "huge") {
+			a.stream.truth = 0
 		}
 		for i := range 400 {
 			e := c.at(i)
-			a.add(Rep{Rep: i + 1, Outcome: Estimated, Terms: []Term{{Term: "fast", Estimate: e, SE: .1, CI: [2]float64{e - 2, e + 2}}}})
+			a.add(Rep{Rep: i + 1, Outcome: Estimated, Terms: []Term{{Term: "fast", Estimate: e, SE: .1, CI: [2]float64{e - 2 - math.Abs(e), e + 2 + math.Abs(e)}}}})
 		}
-		if o := a.outcome(stopPrecision); o.Verdict != c.verdict || math.Abs(*o.BiasSE-c.biasSE) > 1e-6*c.biasSE {
+		if o := a.outcome(stopPrecision); o.Verdict != c.verdict || !(math.Abs(*o.BiasSE-c.biasSE) <= 1e-6*c.biasSE) {
 			t.Error(name, o.Verdict, *o.Bias, *o.BiasSE)
 		}
 	}

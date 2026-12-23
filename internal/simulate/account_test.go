@@ -3,8 +3,10 @@ package simulate
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -312,6 +314,9 @@ func TestAccountRules(t *testing.T) {
 	other.Stream = "known"
 	version, content := end(1, 1, true), end(1, 1, true)
 	version.Source.Version, content.Binding = 2, "x"
+	stop := use{Event: "stop", Source: source, Stops: map[string]string{"zero": stopReps}}
+	later := start(1, 5)
+	later.Source.Version = 2
 	for name, c := range map[string]struct {
 		list []use
 		ok   bool
@@ -333,6 +338,10 @@ func TestAccountRules(t *testing.T) {
 		"rep zero":         {[]use{start(0, 5)}, false},
 		"stopped while":    {[]use{start(1, 5), {Event: "stop", Source: source}}, false},
 		"stopped":          {[]use{start(1, 5), end(1, 1, true), {Event: "stop", Source: source}}, true},
+		"stopped twice":    {[]use{stop, stop}, false},
+		"on after a stop":  {[]use{stop, start(1, 5)}, false},
+		"on, but later":    {[]use{stop, later}, true},
+		"no name of a job": {[]use{{Event: "start", Source: source, Job: "a b", Stream: "zero", Rep: 1}}, false},
 		"unknown":          {[]use{{Event: "pause", Source: source}}, false},
 		"no job":           {[]use{{Event: "start", Source: source, Stream: "zero", Rep: 1}}, false},
 		"rep out of range": {[]use{start(most+1, 5)}, false},
@@ -478,7 +487,7 @@ func TestSizes(t *testing.T) {
 	is(t, w.append("123"), errFull)
 	must(t, w.append("12"))
 	read := func(line int, size int64) (list []string, err error) {
-		_, err = lines(l.root(), "a/small.jsonl", line, size, func(s string) error { list = append(list, s); return nil })
+		_, err = lines(l.Store, "a/small.jsonl", line, size, func(s string) error { list = append(list, s); return nil })
 		return list, err
 	}
 	// A reader takes at least 16 bytes at a time, so its limit is that of the file.
@@ -516,7 +525,7 @@ func TestSizes(t *testing.T) {
 
 	// Nothing starts that could not be entered to its end.
 	v := l.begin(o.Ref)
-	v.account, v.ledger = &account{totals: map[string]*total{}}, &writer{end: 1, limit: 4 * maxUse}
+	v.account, v.ledger = &account{totals: map[string]*total{}}, &writer{end: 1, limit: spare / 2}
 	_, _, err = v.next(context.Background(), nil, v.streams[0], 1)
 	is(t, err, errFull)
 	if v.account.open != nil {
@@ -565,24 +574,489 @@ func TestScriptsTogether(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-}
-
-func TestAccountIsWhole(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		logs map[string]map[int]Rep
-		ok   bool
-	}{
-		"same":           {map[string]map[int]Rep{"zero": {1: {}, 2: {}}, "known": {}}, true},
-		"another rep":    {map[string]map[int]Rep{"zero": {1: {}, 3: {}}}, false},
-		"another stream": {map[string]map[int]Rep{"known": {1: {}, 2: {}}}, false},
-		"one less":       {map[string]map[int]Rep{"zero": {1: {}}}, false},
-		"one more":       {map[string]map[int]Rep{"zero": {1: {}, 2: {}}, "known": {1: {}}}, false},
-	} {
-		w := &work{setup: &setup{}, logs: c.logs, account: &account{totals: map[string]*total{}}}
-		w.account.of("").prices["zero"] = map[int]int64{1: 5, 2: 5}
-		if err := w.whole(); (err == nil) != c.ok {
-			t.Error(name, err)
+	// The declaration is a file of the analysis too, though the plan adds it.
+	for _, over := range []int{0, 1} {
+		decl := 0
+		change := func(last int) func(*design.Analysis) {
+			return func(a *design.Analysis) {
+				list, left := []any{}, maxScripts-last
+				for i := range 4 {
+					name, size := "part"+string(rune('0'+i))+".txt", min(maxScript, left)
+					left -= size
+					list = append(list, map[string]string{"path": name, "role": "support", "sha256": l.script(name, strings.Repeat(string(rune('a'+i)), size))})
+				}
+				l.support(a, list...)
+			}
+		}
+		b, err := os.ReadFile(examples + "analyze.py")
+		must(t, err)
+		x, err := l.load(l.save(plan(t, "simulation.json", l.analyse(nil)), 2+2*over))
+		must(t, err)
+		decl = len(x.analysis.Decl)
+		ref := l.save(plan(t, "simulation.json", l.analyse(change(len(b)+decl-over))), 3+2*over)
+		_, err = l.Dispatch(me, "whole"+string(rune('0'+over)), ref)
+		if over == 0 {
+			must(t, err)
+		} else {
+			field(t, err, "analysis.files.model.json")
 		}
 	}
+}
+
+// files lists what is stored, but for the locks and what only a run adds.
+func (l *lab) files() map[string]string {
+	l.t.Helper()
+	out := map[string]string{}
+	must(l.t, filepath.WalkDir(filepath.Join(l.root().Name(), "simulations"), func(p string, e os.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() && e.Name() != ".run.lock" {
+			var b []byte
+			b, err = os.ReadFile(p)
+			out[p] = string(b)
+		}
+		return err
+	}))
+	return out
+}
+
+func (l *lab) edit(name string, change func(string) string) {
+	l.t.Helper()
+	b, err := l.root().ReadFile(name)
+	must(l.t, err)
+	must(l.t, l.root().WriteFile(name, []byte(change(string(b))), 0o600))
+}
+
+// A result stands for all replicates up to its version. What a later version adds
+// does not matter to it.
+func TestResultNeedsItsReplicates(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.office.price = 1
+	l.arithmetic(but("zero", func(rep int, r *Rep) {
+		if rep > 400 {
+			r.Terms[0].Estimate = 0
+		}
+	}))
+	p := plan(t, "simulation.json", l.analyse(nil))
+	p.Precision.MCSEPower, p.Caps.CostMicros, p.Caps.Reps = "0.006", 1_000_000, 800
+	first := l.save(p, 0)
+	one, _ := l.finish(first)
+	p.Caps.Reps, p.Precision.MCSEPower = 5000, "0.005"
+	second := l.save(p, 1)
+	two, r := l.finish(second)
+	if r.Scenarios[0].Reps <= 800 {
+		t.Fatal(r.Scenarios[0])
+	}
+	fine := func(done, plan refs.Ref) {
+		t.Helper()
+		_, err := l.Result(done)
+		must(t, err)
+		_, err = l.Get(done)
+		must(t, err)
+		o, err := l.Run(context.Background(), "job-1", plan)
+		must(t, err)
+		if o.Ref != done {
+			t.Fatal(o.Ref)
+		}
+	}
+	fine(one, first)
+	fine(two, second)
+
+	x, err := l.load(second)
+	must(t, err)
+	log, usage, name := x.log("zero"), usageFile(study, second.ID), resultFile(study, second.ID, 2)
+	kept := map[string]string{}
+	for _, n := range []string{log, usage, name} {
+		b, err := l.root().ReadFile(n)
+		must(t, err)
+		kept[n] = string(b)
+	}
+	cut := strings.Join(strings.SplitAfter(kept[log], "\n")[:400], "")
+	row := strings.LastIndex(kept[usage], `"stream":"zero","rep":7,`)
+	for what, change := range map[string]map[string]string{
+		"rows":           {log: cut},
+		"rows, all":      {log: ""},
+		"an entry":       {usage: strings.Replace(kept[usage], `"stream":"zero","rep":7,`, `"stream":"zero","rep":4999,`, 2)},
+		"no price":       {usage: kept[usage][:row] + strings.Replace(kept[usage][row:], `,"settled":true`, "", 1)},
+		"no stop":        {usage: kept[usage][:strings.LastIndex(strings.TrimSuffix(kept[usage], "\n"), "\n")+1]},
+		"another stop":   {usage: strings.ReplaceAll(kept[usage], `"loss":"precision"`, `"loss":"cap"`)},
+		"not in account": {usage: ""},
+	} {
+		for n, text := range change {
+			if text == kept[n] {
+				t.Fatal(what)
+			}
+			must(t, l.root().WriteFile(n, []byte(text), 0o600))
+		}
+		// The result is worked out again from what is left, as far as that goes.
+		out := r
+		if what == "rows" {
+			logs := map[string]map[int]Rep{}
+			for _, st := range x.streams {
+				logs[st.key], _, err = l.reps(x, st)
+				must(t, err)
+			}
+			_, used := l.used(second)
+			used.stops = nil
+			out, err = x.conclude(logs, used, "")
+			must(t, err)
+			if out.Scenarios[0].Reps != 400 {
+				t.Fatal(out)
+			}
+		}
+		must(t, l.root().Remove(name))
+		must(t, l.publish(name, out))
+		o, err := l.finished(second)
+		must(t, err)
+		_, err = l.Result(o.Ref)
+		is(t, err, refs.ErrDamaged)
+		_, err = l.Get(o.Ref)
+		is(t, err, refs.ErrDamaged)
+		_, err = l.Run(context.Background(), "job-1", second)
+		is(t, err, refs.ErrDamaged)
+		for n, text := range kept {
+			must(t, l.root().WriteFile(n, []byte(text), 0o600))
+		}
+	}
+	fine(one, first)
+	fine(two, second)
+}
+
+// Each line of the account belongs to one plan. If one does not, no process is
+// ended and no file is changed.
+func TestAccountNamesItsPlan(t *testing.T) {
+	t.Parallel()
+	l, n := fresh(t), 0
+	ctx, cancel := context.WithCancel(context.Background())
+	l.arithmetic(counted(&n, 4, cancel))
+	p := plan(t, "simulation.json", l.analyse(nil))
+	ref := l.save(p, 0)
+	_, err := l.Run(ctx, l.dispatch(ref), ref)
+	is(t, err, context.Canceled)
+	other, err := l.Save(study, me, PlanRequest{l.head("other", 0), p})
+	must(t, err)
+	l.enters(other.Ref, use{Event: "start", Job: "job-9", Stream: "zero", Rep: 1})
+	theirs, err := l.root().ReadFile(usageFile(study, "other"))
+	must(t, err)
+	l.enters(ref, use{Event: "start", Job: "job-1", Stream: "zero", Rep: 4})
+
+	x, err := l.load(ref)
+	must(t, err)
+	usage, log, kept := usageFile(study, ref.ID), x.log("zero"), path.Join(home(study, ref.ID), "work", "keep")
+	must(t, l.root().MkdirAll(path.Dir(kept), 0o700))
+	must(t, l.root().WriteFile(kept, []byte("x"), 0o600))
+	half := func(s string) string { return s + `{"event":` }
+	l.edit(usage, half)
+	l.edit(log, half)
+	whole, rows := l.files(), ""
+	for name, text := range whole {
+		if strings.HasSuffix(name, log) {
+			rows = text
+		}
+	}
+	swap := func(old, new string) func(string) string {
+		return func(s string) string { return strings.ReplaceAll(s, old, new) }
+	}
+	stop := func(stops string) func(string) string {
+		return func(s string) string {
+			lines := strings.SplitAfter(s, "\n")
+			at := strings.Index(lines[0], `,"job"`)
+			return strings.Replace(lines[0][:at], `"start"`, `"stop"`, 1) + `,"stops":{` + stops + "}}\n"
+		}
+	}
+	all := `"zero":"cap","known":"cap","loss":"cap","bad":"cap","unequal":"cap"`
+	for name, c := range map[string]struct {
+		file   string
+		change func(string) string
+	}{
+		"of another plan":      {usage, func(string) string { return string(theirs) }},
+		"no binding":           {usage, swap(`"binding":"`+x.binding+`"`, `"binding":""`)},
+		"a short binding":      {usage, swap(x.binding, x.binding[:31])},
+		"another binding":      {usage, swap(x.binding, digestOf(""))},
+		"another version":      {usage, swap(`"version":1`, `"version":2`)},
+		"another digest":       {usage, swap(ref.SHA256, digestOf(""))},
+		"another study":        {usage, swap(`"synthetic":true`, `"synthetic":false`)},
+		"another kind":         {usage, swap(`"kind":"simulation"`, `"kind":"design"`)},
+		"no such scenario":     {usage, swap(`"stream":"zero"`, `"stream":"nought"`)},
+		"no such rep":          {usage, swap(`"rep":4,`, `"rep":5001,`)},
+		"a stop too few":       {usage, stop(strings.TrimSuffix(all, `,"unequal":"cap"`))},
+		"a stop too many":      {usage, stop(all + `,"x":"cap"`)},
+		"a stop of a stranger": {usage, stop(strings.Replace(all, "unequal", "x", 1))},
+		"an unknown stop":      {usage, stop(strings.Replace(all, `"cap"`, `"tired"`, 1))},
+		"a row is gone":        {log, func(s string) string { return s[strings.Index(s, "\n")+1:] }},
+		"all rows are gone":    {log, func(string) string { return "" }},
+	} {
+		l.edit(c.file, c.change)
+		before := l.files()
+		if maps.Equal(before, whole) {
+			t.Fatal("nothing changed", name)
+		}
+		if _, err = l.Run(context.Background(), "job-1", ref); !errors.Is(err, refs.ErrDamaged) {
+			t.Error(name, err)
+		}
+		if c.file == usage {
+			if _, err = l.Dispatch(me, "again", ref); !errors.Is(err, refs.ErrDamaged) {
+				t.Error("dispatch", name, err)
+			}
+			if _, err = l.Save(study, me, PlanRequest{l.head("simulation", 1), but400(p)}); !errors.Is(err, refs.ErrDamaged) {
+				t.Error("save", name, err)
+			}
+		}
+		if len(l.office.cleared) > 0 || !maps.Equal(l.files(), before) {
+			t.Fatal(name, l.office.cleared)
+		}
+		for file, text := range whole {
+			must(t, os.WriteFile(file, []byte(text), 0o600))
+		}
+	}
+	// The stops alone are fine if they are those of the plan.
+	l.edit(usage, stop(all))
+	_, _, err = l.account(study, ref.ID)
+	must(t, err)
+	for file, text := range whole {
+		must(t, os.WriteFile(file, []byte(text), 0o600))
+	}
+
+	// As it was, the run goes on and clears its own folder.
+	l.arithmetic(counted(&n, 0, nil))
+	n = 0
+	if _, r := l.finish(ref); n != 2200-3 || r.Verdict != Pass || !slices.Equal(l.office.cleared, []string{"job-1"}) || !strings.HasSuffix(rows, `"event":`) {
+		t.Fatal(n, r, l.office.cleared)
+	}
+	if _, err = l.root().Stat(kept); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+
+// but400 is another plan with the same content.
+func but400(p Plan) Plan {
+	p.Caps.Reps = 400
+	return p
+}
+
+// A version with another content settles what the one before it left open. It
+// looks at the replicates of that one as closely as at its own.
+func TestCrashOfAnotherContent(t *testing.T) {
+	t.Parallel()
+	for _, damaged := range []bool{false, true} {
+		l, writes := fresh(t), 0
+		l.arithmetic(team(0))
+		l.office.price = 5
+		l.flush = func(*os.File) error {
+			if writes++; writes == 5 { // the second row
+				return errDied
+			}
+			return nil
+		}
+		p := plan(t, "simulation.json", l.analyse(nil))
+		first := l.save(p, 0)
+		_, err := l.Run(context.Background(), l.dispatch(first), first)
+		is(t, err, errDied)
+		x, err := l.load(first)
+		must(t, err)
+		if damaged {
+			l.edit(x.log("zero"), func(s string) string { return s[strings.Index(s, "\n")+1:] })
+		}
+		p.Seed = ptr(uint64(7))
+		p.Caps.Reps = 200
+		second := l.save(p, 1)
+		before := l.files()
+		o, err := l.Run(context.Background(), l.dispatch(second), second)
+		if damaged {
+			is(t, err, refs.ErrDamaged)
+			if len(l.office.cleared) > 0 || !maps.Equal(l.files(), before) {
+				t.Fatal(l.office.cleared)
+			}
+			continue
+		}
+		must(t, err)
+		r, err := l.Result(o.Ref)
+		must(t, err)
+		if _, used := l.used(first); used.cost != 10 || r.CostMicros != 5*5*200 || len(l.office.cleared) != 1 {
+			t.Fatal(used.cost, r.CostMicros, l.office.cleared)
+		}
+	}
+}
+
+// A folder on the way to a plan may be no link, not even to another folder of the
+// same workspace.
+func TestFoldersAreNoLinks(t *testing.T) {
+	t.Parallel()
+	const folder = "simulations/speed@synthetic/simulation"
+	for _, at := range []string{"simulations", path.Dir(folder), folder, folder + "/results", folder + "/reps"} {
+		l := fresh(t)
+		l.arithmetic(team(0))
+		p := plan(t, "simulation.json", l.analyse(nil))
+		p.Caps.Reps = 200
+		ref := l.save(p, 0)
+		job := l.dispatch(ref)
+		kept := path.Join(folder, "work", "keep")
+		must(t, l.root().MkdirAll(path.Dir(kept), 0o700))
+		must(t, l.root().MkdirAll(folder+"/results", 0o700))
+		must(t, l.root().MkdirAll(folder+"/reps", 0o700))
+		must(t, l.root().WriteFile(kept, []byte("x"), 0o600))
+		must(t, l.root().Rename(at, "theirs"))
+		must(t, l.root().Symlink(strings.Repeat("../", strings.Count(at, "/"))+"theirs", at))
+		_, err := l.root().Stat(kept)
+		must(t, err)
+		_, err = l.Run(context.Background(), job, ref)
+		is(t, err, refs.ErrDamaged)
+		if strings.HasPrefix(folder, at) {
+			_, err = l.Resolve(ref)
+			is(t, err, refs.ErrDamaged)
+			_, err = l.Save(study, me, PlanRequest{l.head("simulation", 1), but400(p)})
+			is(t, err, refs.ErrDamaged)
+			if at != folder {
+				_, err = l.Save(study, me, PlanRequest{l.head("new", 0), p})
+				is(t, err, refs.ErrDamaged)
+			}
+		}
+		if _, err = l.root().Stat(kept); err != nil {
+			t.Fatal(at, err)
+		}
+		// Without the link the same run clears its folder.
+		must(t, l.root().Remove(at))
+		must(t, l.root().Rename("theirs", at))
+		_, err = l.Run(context.Background(), job, ref)
+		must(t, err)
+		if _, err = l.root().Stat(kept); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(at, err)
+		}
+	}
+	// The folder may be exchanged while something runs.
+	l := fresh(t)
+	ref := l.save(plan(t, "simulation.json", l.analyse(nil)), 0)
+	w := l.begin(ref)
+	must(t, l.root().MkdirAll("theirs/work", 0o700))
+	must(t, l.root().Rename(folder, "mine"))
+	must(t, l.root().Symlink("../../theirs", folder))
+	is(t, w.empty(), refs.ErrDamaged)
+	_, err := l.root().Stat("theirs/work")
+	must(t, err)
+}
+
+// How a version stopped is settled once it is written down.
+func TestStopIsFinal(t *testing.T) {
+	t.Parallel()
+	l, n := fresh(t), 0
+	l.arithmetic(counted(&n, 0, nil))
+	p := plan(t, "simulation.json", l.analyse(nil))
+	l.finish(l.save(p, 0))
+	p.Caps.Minutes++
+	ref := l.save(p, 1)
+	n = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := l.Run(ctx, l.dispatch(ref), ref)
+	is(t, err, context.Canceled)
+	if _, err = l.finished(ref); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if _, used := l.used(ref); len(used.stops) != 1 {
+		t.Fatal(used.stops)
+	}
+	if _, r := l.finish(ref); n != 0 || r.Verdict != Pass {
+		t.Fatal(n, r)
+	}
+
+	for _, ran := range []int{0, 3} {
+		l, n = fresh(t), 0
+		l.arithmetic(counted(&n, 0, nil))
+		l.office.price = 10
+		p = plan(t, "simulation.json", l.analyse(nil))
+		p.Caps.CostMicros = int64(10*ran + 9)
+		ref = l.save(p, 0)
+		job := l.dispatch(ref)
+		l.flush = func(f *os.File) error {
+			if b, err := os.ReadFile(f.Name()); err != nil || strings.Contains(string(b), `"stop"`) {
+				return errDied
+			}
+			return nil
+		}
+		_, err = l.Run(context.Background(), job, ref)
+		is(t, err, errDied)
+		if _, err = l.finished(ref); n != ran || !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(n, err)
+		}
+		l.flush = func(*os.File) error { return nil }
+		l.office.price = 0
+		// Without a grant it is not published, and with one nothing else is done.
+		l.office.revoked = errNoGrant
+		_, err = l.Run(context.Background(), job, ref)
+		is(t, err, errNoGrant)
+		l.office.revoked = nil
+		before := l.files()
+		_, r := l.finish(ref)
+		if n != ran || r.Scenarios[0].Stop != stopCost || r.Scenarios[4].Stop != stopCost || r.CostMicros != int64(10*ran) {
+			t.Fatal(n, r)
+		}
+		after := l.files()
+		for name, text := range before {
+			if after[name] != text {
+				t.Fatal("changed", name)
+			}
+		}
+		if len(after) != len(before)+1 {
+			t.Fatal(len(before), len(after))
+		}
+		// A new version asks for the price again.
+		p.Caps.CostMicros++
+		if _, r = l.finish(l.save(p, 1)); n != 2200 || r.Verdict != Pass {
+			t.Fatal(n, r)
+		}
+	}
+}
+
+// The account of a plan has to fit before the plan is saved.
+func TestAccountFits(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	analysis := l.analyse(nil)
+	long := strings.Repeat("p", 180)
+	const refused = "caps.reps，模拟记录会超出可读取的大小，请减少情境数、机制与条件数、重复次数上限，或缩短名称"
+	large := func(count, width, reps int, fill string) Plan {
+		p := plan(t, "simulation.json", analysis)
+		p.Precision.MCSEPower, p.Caps.Reps = "1e-9", reps
+		last := p.Scenarios[4]
+		for i := range count - 5 {
+			s := last
+			s.ID = strings.Repeat(fill, width-2) + string(rune('a'+i/26)) + string(rune('a'+i%26))
+			p.Scenarios = append(p.Scenarios, s)
+		}
+		return p
+	}
+	_, err := l.Save(study, me, PlanRequest{l.head(long, 0), large(maxNames, 200, most, `"`)})
+	field(t, err, refused)
+	for _, p := range []Plan{large(maxNames, 200, 3000, `"`), large(maxNames, 100, most, "s"), large(12, 200, most, `"`)} {
+		_, err = l.Save(study, me, PlanRequest{l.head("p"+digestOf(p.Caps.Reps * len(p.Scenarios[31%len(p.Scenarios)].ID))[:9], 0), p})
+		must(t, err)
+	}
+
+	// What is worked out is what the lines take, and what is there counts once.
+	p := large(5, 0, 200, "")
+	ref := l.save(p, 0)
+	x, err := l.load(ref)
+	must(t, err)
+	free := &total{}
+	longest := int64(maxUsage)
+	for low := int64(0); low < longest; {
+		if mid := low + (longest-low+1)/2; x.fitting(ref, mid, free) == nil {
+			low = mid
+		} else {
+			longest = mid - 1
+		}
+	}
+	need := maxUsage - spare - longest
+	l.arithmetic(team(0))
+	l.office.price = math.MaxInt64 / 2000
+	q := p
+	q.Caps.CostMicros = math.MaxInt64
+	l.finish(l.save(q, 1))
+	_, end, err := l.account(study, ref.ID)
+	must(t, err)
+	if end > need || end < need/2 {
+		t.Fatal(end, need)
+	}
+	_, used := l.used(ref)
+	must(t, x.fitting(ref, maxUsage-spare-2000, used)) // all of it ran, so only the stop is to come
+	field(t, x.fitting(ref, maxUsage-spare-2000, free), refused)
 }

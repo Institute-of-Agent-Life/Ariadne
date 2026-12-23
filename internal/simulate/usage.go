@@ -5,9 +5,12 @@ import (
 	"maps"
 	"math"
 	"path"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // use is one line of the account of a plan. A start is written before anything
@@ -31,6 +34,7 @@ type use struct {
 const (
 	maxUse   = 1 << 20
 	maxUsage = 256 << 20
+	spare    = 4 * maxUse // of the account, for what a crash adds
 	maxMS    = 2 * 366 * 24 * 60 * 60 * 1000
 )
 
@@ -40,8 +44,14 @@ type total struct {
 	cost   int64
 	ms     int64
 	by     map[refs.Ref]int64 // the time of each version
-	prices map[string]map[int]int64
+	prices map[string]map[int]price
 	stops  map[refs.Ref]map[string]string
+}
+
+// price is what a stored replicate cost, and the version that ran it.
+type price struct {
+	micros int64
+	source refs.Ref
 }
 
 type account struct {
@@ -51,7 +61,7 @@ type account struct {
 
 func (a *account) of(binding string) *total {
 	if a.totals[binding] == nil {
-		a.totals[binding] = &total{by: map[refs.Ref]int64{}, prices: map[string]map[int]int64{}, stops: map[refs.Ref]map[string]string{}}
+		a.totals[binding] = &total{by: map[refs.Ref]int64{}, prices: map[string]map[int]price{}, stops: map[refs.Ref]map[string]string{}}
 	}
 	return a.totals[binding]
 }
@@ -62,9 +72,13 @@ func (a *account) enter(u use) error {
 	if u.Event != "end" && a.open != nil || u.PriceMicros < 0 || u.LimitMS < 0 || u.MS < 0 || u.MS > maxMS {
 		return refs.ErrDamaged
 	}
+	// The stop of a version is its last word.
+	if u.Event != "end" && t.stops[u.Source] != nil {
+		return refs.ErrDamaged
+	}
 	switch u.Event {
 	case "start":
-		if _, twice := t.prices[u.Stream][u.Rep]; twice || u.Job == "" || u.Rep < 1 || u.Rep > most {
+		if _, twice := t.prices[u.Stream][u.Rep]; twice || !fs.ID(u.Job) || u.Rep < 1 || u.Rep > most {
 			return refs.ErrDamaged
 		}
 		a.open = &u
@@ -81,9 +95,9 @@ func (a *account) enter(u use) error {
 			}
 			t.cost += s.PriceMicros
 			if t.prices[u.Stream] == nil {
-				t.prices[u.Stream] = map[int]int64{}
+				t.prices[u.Stream] = map[int]price{}
 			}
-			t.prices[u.Stream][u.Rep] = s.PriceMicros
+			t.prices[u.Stream][u.Rep] = price{s.PriceMicros, s.Source}
 		}
 		a.open = nil
 	case "stop":
@@ -96,10 +110,78 @@ func (a *account) enter(u use) error {
 
 func usageFile(study refs.Study, id string) string { return path.Join(home(study, id), "usage.jsonl") }
 
+// account reads the account of a plan. Each line has to name a version of this
+// plan as it is stored, and what that version contains.
 func (s *Store) account(study refs.Study, id string) (*account, int64, error) {
-	a := &account{totals: map[string]*total{}}
-	end, err := lines(s.root(), usageFile(study, id), maxUse, maxUsage, a.enter)
+	type content struct {
+		binding string
+		keys    []string
+	}
+	a, known := &account{totals: map[string]*total{}}, map[refs.Ref]content{}
+	end, err := lines(s, usageFile(study, id), maxUse, maxUsage, func(u use) error {
+		c, ok := known[u.Source]
+		if !ok {
+			p, binding, err := s.origin(study, id, u.Source)
+			if err != nil {
+				return err
+			}
+			c = content{binding, p.keys()}
+			known[u.Source] = c
+		}
+		right := slices.Contains(c.keys, u.Stream)
+		if u.Event == "stop" {
+			right = len(u.Stops) == len(c.keys) && !slices.ContainsFunc(c.keys, func(key string) bool {
+				return !one(u.Stops[key], stopPrecision, stopFixed, stopInvalid, stopReps, stopCost, stopMinutes)
+			})
+		}
+		if !right || u.Binding != c.binding {
+			return refs.ErrDamaged
+		}
+		return a.enter(u)
+	})
 	return a, end, err
+}
+
+// history is all that is stored about the content of a plan, up to one version.
+type history struct {
+	account *account
+	end     int64 // of the account
+	logs    map[string]map[int]Rep
+	ends    map[string]int64
+}
+
+// history reads the account and the replicates and holds them to each other. It is
+// the only way to either of them, for a result as well as for a run, and changes
+// nothing. What later versions added is left out.
+func (s *Store) history(x *setup) (h history, err error) {
+	h.logs, h.ends = map[string]map[int]Rep{}, map[string]int64{}
+	if h.account, h.end, err = s.account(x.ref.Study, x.ref.ID); err != nil {
+		return h, err
+	}
+	used, open := h.account.of(x.binding), h.account.open
+	for _, st := range x.streams {
+		if h.logs[st.key], h.ends[st.key], err = s.reps(x, st); err != nil {
+			return h, err
+		}
+		left := maps.Clone(h.logs[st.key])
+		for rep, p := range used.prices[st.key] {
+			if p.source.Version > x.ref.Version {
+				continue
+			}
+			if left[rep].Source != p.source {
+				return h, refs.ErrDamaged
+			}
+			delete(left, rep)
+		}
+		// A replicate may have been stored just before its process ended.
+		if open != nil && open.Binding == x.binding && open.Stream == st.key && left[open.Rep].Source == open.Source {
+			delete(left, open.Rep)
+		}
+		if len(left) > 0 {
+			return h, refs.ErrDamaged
+		}
+	}
+	return h, nil
 }
 
 // room refuses caps below what was used already. All of that counts, so a lower
@@ -123,6 +205,35 @@ func (x *setup) room(t *total) error {
 	return nil
 }
 
+// fitting works out how long the account can become, in the worst case, before a
+// version is saved. What it leaves free is for runs that are interrupted.
+func (x *setup) fitting(ref refs.Ref, end int64, used *total) error {
+	ref.SHA256 = strings.Repeat("0", 64)
+	u := use{Source: ref, Binding: x.binding, Rep: most}
+	size := func(u use) int64 {
+		b, _ := encode(u)
+		return int64(len(b))
+	}
+	stops := map[string]string{}
+	for _, st := range x.streams {
+		stops[st.key] = stopPrecision // the longest
+		reps := min(most, x.plan.Caps.Reps)
+		if st.scenario != nil && st.scenario.Expected.Mode != "estimates" {
+			reps = min(fixed, reps)
+		}
+		start, stop := u, u
+		start.Event, start.Stream, start.Job, start.At = "start", st.key, strings.Repeat("0", 200), time.Time{}.Add(1).Format(time.RFC3339Nano)
+		start.PriceMicros, start.LimitMS = math.MaxInt64, maxMS
+		stop.Event, stop.Stream, stop.MS, stop.Settled = "end", st.key, maxMS, true
+		end += int64(max(0, reps-len(used.prices[st.key]))) * (size(start) + size(stop))
+	}
+	u.Event, u.Rep, u.Stops = "stop", 0, stops
+	if last := size(u); last > maxUse || end+last+spare > maxUsage {
+		return invalid("caps.reps，模拟记录会超出可读取的大小，请减少情境数、机制与条件数、重复次数上限，或缩短名称")
+	}
+	return nil
+}
+
 func (w *work) note(u use) error {
 	u.Source, u.Binding = w.ref, w.binding
 	return w.enter(u)
@@ -136,9 +247,10 @@ func (w *work) enter(u use) error {
 }
 
 // recover settles the replicate that an earlier process left open. Its job is
-// cleared before anything is deleted or read. Nobody saw how long it ran, so the
-// time since its start counts, up to what its commands could take.
-func (w *work) recover() error {
+// cleared before anything is changed. Nobody saw how long it ran, so the time since
+// its start counts, up to what its commands could take. Then says what is stored
+// about the content that it belongs to.
+func (w *work) recover(then history) error {
 	if u := w.account.open; u != nil {
 		if err := w.store.Jobs.Clear(u.Job); err != nil {
 			return errors.Join(ErrRunning, err)
@@ -149,17 +261,9 @@ func (w *work) recover() error {
 				ms = min(ms, passed)
 			}
 		}
-		stored := false
-		name := logFile(w.ref.Study, w.ref.ID, u.Binding, u.Stream)
-		end, err := lines(w.store.root(), name, maxLine, maxLog, func(r Rep) error {
-			stored = stored || r.Rep == u.Rep && r.Source == u.Source
-			return nil
-		})
-		if err != nil {
-			return err
-		}
+		_, stored := then.logs[u.Stream][u.Rep]
 		if stored { // the line may not be safe yet, and must be before the account says so
-			log, err := w.store.open(name, end, maxLine, maxLog)
+			log, err := w.store.open(logFile(w.ref.Study, w.ref.ID, u.Binding, u.Stream), then.ends[u.Stream], maxLine, maxLog)
 			if err != nil {
 				return err
 			}
@@ -171,7 +275,7 @@ func (w *work) recover() error {
 			return err
 		}
 	}
-	return w.store.root().RemoveAll(w.folder())
+	return w.empty()
 }
 
 // limit is the longest that the commands of one replicate can take.
@@ -185,22 +289,4 @@ func (x *setup) limit(left int64) int64 {
 		add(s.TimeoutSeconds)
 	}
 	return min(sum, left)
-}
-
-// whole checks that the replicates and the account speak of the same ones.
-func (w *work) whole() error {
-	rows := 0
-	for _, reps := range w.logs {
-		rows += len(reps)
-	}
-	for key, prices := range w.account.of(w.binding).prices {
-		if !maps.EqualFunc(prices, w.logs[key], func(int64, Rep) bool { return true }) {
-			return refs.ErrDamaged
-		}
-		rows -= len(prices)
-	}
-	if rows != 0 {
-		return refs.ErrDamaged
-	}
-	return nil
 }

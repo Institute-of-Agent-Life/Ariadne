@@ -111,14 +111,23 @@ func one[T comparable](x T, of ...T) bool { return slices.Contains(of, x) }
 
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 
+// number refuses what a float cannot tell from zero, since zero has a meaning of
+// its own here.
 func number(n json.Number, ok func(float64) bool) (float64, bool) {
 	x, err := strconv.ParseFloat(n.String(), 64)
-	return x, err == nil && !math.IsNaN(x) && ok(x)
+	digits, _, _ := strings.Cut(strings.ToLower(n.String()), "e")
+	lost := x == 0 && strings.ContainsAny(digits, "123456789")
+	return x, err == nil && !math.IsNaN(x) && !lost && ok(x)
 }
 
 func share(x float64) bool   { return x > 0 && x < 1 }
 func portion(x float64) bool { return x >= 0 && x <= 1 }
-func finite(x float64) bool  { return !math.IsInf(x, 0) }
+
+// finite leaves room for sums and differences of all numbers that it accepts.
+func finite(x float64) bool { return math.Abs(x) <= 1e300 }
+
+// level is a share that has a critical value which can be worked out.
+func level(x float64) bool { return x >= minAlpha && x <= 1-minAlpha }
 
 // clear refuses a name that does not look like what it is. Nobody could tell two
 // names apart that differ in a character without width.
@@ -180,7 +189,7 @@ func (x *setup) numbers() error {
 		ok    func(float64) bool
 		to    *float64
 	}{
-		{"alpha", p.Alpha, share, &x.alpha}, {"ci_level", p.CILevel, share, &x.level},
+		{"alpha", p.Alpha, level, &x.alpha}, {"ci_level", p.CILevel, share, &x.level},
 		{"precision.mc_se_power", p.Precision.MCSEPower, share, &x.precision},
 		{"precision.max_invalid_share", p.Precision.MaxInvalidShare, portion, &x.invalid},
 		{"discriminate_min", p.DiscriminateMin, share, &x.least},
@@ -202,22 +211,27 @@ func (x *setup) numbers() error {
 	case p.Caps.Minutes < 1 || p.Caps.Minutes > 366*24*60:
 		return invalid("caps.minutes")
 	}
-	x.bounds = limits(x.analysis.Primary.Equivalence)
+	var ok bool
+	if x.bounds, ok = limits(x.analysis.Primary.Equivalence); !ok {
+		return invalid("analysis.primary.equivalence")
+	}
 	return nil
 }
 
-func limits(n *[2]json.Number) *[2]float64 {
+// limits reads the bounds of a test of equivalence, if it is one.
+func limits(n *[2]json.Number) (*[2]float64, bool) {
 	if n == nil {
-		return nil
+		return nil, true
 	}
-	a, _ := n[0].Float64()
-	b, _ := n[1].Float64()
-	return &[2]float64{a, b}
+	a, low := number(n[0], finite)
+	b, high := number(n[1], finite)
+	return &[2]float64{a, b}, low && high && a < b
 }
 
 // outputs finds the report with the terms besides the main one, however the
-// manifest spells its path and whether a command writes it or prints it. An
-// analysis that tests several, or that is expected to warn, has to give it.
+// manifest spells its path and whether a command writes it or prints it. There
+// is at most one, next to the main report. An analysis that tests several terms,
+// or that is expected to warn, has to give it.
 func (x *setup) outputs() error {
 	var decl estmodel.Declaration
 	if json.Unmarshal(x.analysis.Decl, &decl) != nil {
@@ -229,7 +243,14 @@ func (x *setup) outputs() error {
 		if s.Stdout != nil {
 			products = append(slices.Clone(products), *s.Stdout)
 		}
-		if slices.ContainsFunc(products, func(p string) bool { return path.Clean(p) == name }) {
+		for _, p := range products {
+			if !strings.EqualFold(path.Base(path.Clean(p)), "terms.json") {
+				continue
+			}
+			// Read from one place only, or a warning elsewhere would go unheard.
+			if path.Clean(p) != name || x.terms != "" {
+				return invalid("analysis.manifest.outputs." + p)
+			}
 			x.terms = name
 		}
 	}
@@ -287,12 +308,14 @@ func (x *setup) scenarios(d *design.Design) error {
 		if err != nil {
 			return invalid(at + "." + err.Error())
 		}
-		basis := w.basis(effect)
+		basis := w.basis(effect, *x.plan.Seed, s.ID)
 		if !basis.shows(s.Kind) {
 			return invalid(at + ".params")
 		}
+		// Zero, the sign and an effect that nothing disturbs have to be exact. Only
+		// a product of shares may differ in its last digits.
 		right := basis.truth(s.Expected.Mode)
-		if math.Abs(truth-right) > 1e-9*max(1, math.Abs(right)) {
+		if truth != right && (right == basis.Effect || math.Abs(truth-right) > 1e-9*math.Abs(right)) {
 			return invalid(at + ".truth")
 		}
 		truth = right
@@ -384,6 +407,17 @@ func (x *setup) cells(d *design.Design) error {
 	for _, c := range g.Conditions {
 		conditions = append(conditions, c.ID)
 	}
+	for _, o := range x.reading.Observations {
+		at := "design.predictions." + o.Rule.ReportTerm
+		if _, ok := limits(o.Rule.Equivalence); !ok {
+			return invalid(at + ".equivalence")
+		}
+		if o.Rule.Alpha != nil {
+			if _, ok := number(*o.Rule.Alpha, level); !ok {
+				return invalid(at + ".alpha")
+			}
+		}
+	}
 	if len(ids) != len(g.Mechanisms) || !names(ids) {
 		return invalid("generator.params.mechanisms")
 	}
@@ -406,26 +440,53 @@ func (x *setup) cells(d *design.Design) error {
 	return nil
 }
 
-// groups names the two groups, the one that the main term stands for first.
+// groups names the two groups, the one that the main term stands for first. With
+// a design they are two levels of the factor that has the term. A plan may repeat
+// them but not turn them around, or its true effect would have the wrong sign.
 func (x *setup) groups(d *design.Design) ([2]string, error) {
-	given := x.plan.Generator.Params.Groups
-	if given == nil && d != nil {
-		term := x.analysis.Primary.Contrast.Term
+	term, given := x.analysis.Primary.Contrast.Term, x.plan.Generator.Params.Groups
+	refused := invalid("generator.params.groups")
+	if d != nil {
+		others := []string{}
 		for _, f := range d.Factors {
-			if len(f.Levels) != 2 {
+			at := slices.IndexFunc(f.Levels, func(l design.Level) bool { return l.ID == term })
+			if at < 0 {
 				continue
 			}
+			if len(others) > 0 {
+				return [2]string{}, refused // two factors have it
+			}
 			for i, l := range f.Levels {
-				if l.ID == term && given == nil {
-					given = []string{term, f.Levels[1-i].ID}
+				if i != at {
+					others = append(others, l.ID)
 				}
 			}
 		}
+		if given == nil && len(others) == 1 {
+			given = []string{term, others[0]}
+		}
+		if len(given) == 2 && !slices.Contains(others, given[1]) {
+			return [2]string{}, refused
+		}
 	}
-	if len(given) != 2 || !names(given) {
-		return [2]string{}, invalid("generator.params.groups")
+	if len(given) != 2 || !names(given) || given[0] != term {
+		return [2]string{}, refused
 	}
 	return [2]string{given[0], given[1]}, nil
+}
+
+// keys names the streams of a plan.
+func (p Plan) keys() []string {
+	out := []string{}
+	for _, s := range p.Scenarios {
+		out = append(out, s.ID)
+	}
+	for _, c := range p.Generator.Params.Conditions {
+		for m := range p.Generator.Params.Mechanisms {
+			out = append(out, c.ID+"/"+m)
+		}
+	}
+	return out
 }
 
 // binding sums up all that a replicate depends on. The caps and the target of the

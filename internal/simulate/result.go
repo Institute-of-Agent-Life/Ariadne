@@ -193,7 +193,8 @@ func (t *tally) recognize(r Rep) {
 			return
 		}
 		alpha, _ := o.Rule.Alpha.Float64()
-		signs[o.Members[0]] = t.x.quantiles.classify(r.Terms[i], alpha, o.Rule.Direction, limits(o.Rule.Equivalence))
+		bounds, _ := limits(o.Rule.Equivalence)
+		signs[o.Members[0]] = t.x.quantiles.classify(r.Terms[i], alpha, o.Rule.Direction, bounds)
 	}
 	switch t.x.reading.Judge(signs) {
 	case t.stream.mechanism:
@@ -262,15 +263,12 @@ func (t *tally) judge(o *Outcome) {
 	n := float64(t.valid)
 	power := float64(t.hits) / n
 	mcse := math.Sqrt(power * (1 - power) / n)
-	// Sums are taken from the first estimate, so that equal ones differ by nothing.
-	first, mean, squares := t.estimates[0], 0.0, 0.0
-	for _, e := range t.estimates {
-		mean += (e - first) / n
+	off := make([]float64, len(t.estimates))
+	for i, e := range t.estimates {
+		off[i] = e - t.stream.truth
 	}
-	for _, e := range t.estimates {
-		squares += (e - first - mean) * (e - first - mean)
-	}
-	bias, biasSE, coverage := first-t.stream.truth+mean, math.Sqrt(squares/(n-1))/math.Sqrt(n), float64(t.covered)/n
+	bias, biasSE := spread(off)
+	coverage := float64(t.covered) / n
 	o.Power, o.MCSE, o.Bias, o.BiasSE, o.Coverage = &power, &mcse, &bias, &biasSE, &coverage
 	var ci [2]float64
 	good := false
@@ -346,14 +344,14 @@ func (x *setup) conclude(logs map[string]map[int]Rep, used *total, halt string) 
 			if !ok {
 				return out, refs.ErrDamaged
 			}
-			out.CostMicros += price
+			out.CostMicros += price.micros
 			if v := r.Source.Version; r.Source != x.ref {
 				if former[v] == nil {
 					former[v] = &Earlier{Plan: r.Source, Reps: map[string]int{}, Stops: map[string]string{}}
 					maps.Copy(former[v].Stops, used.stops[r.Source])
 				}
 				former[v].Reps[st.key]++
-				former[v].CostMicros += price
+				former[v].CostMicros += price.micros
 			}
 			t.add(r)
 		}
@@ -368,6 +366,9 @@ func (x *setup) conclude(logs map[string]map[int]Rep, used *total, halt string) 
 		} else {
 			out.Cells = append(out.Cells, t.cell(stop))
 		}
+	}
+	if stops := used.stops[x.ref]; stops != nil && !maps.Equal(stops, out.stops()) {
+		return out, refs.ErrDamaged
 	}
 	for _, v := range slices.Sorted(maps.Keys(former)) {
 		out.Earlier = append(out.Earlier, *former[v])
@@ -386,6 +387,16 @@ func (r Result) stops() map[string]string {
 		out[c.Condition+"/"+c.Mechanism] = c.Stop
 	}
 	return out
+}
+
+// halted finds the cap that ended a whole plan.
+func halted(stops map[string]string) string {
+	for _, stop := range stops {
+		if one(stop, stopCost, stopMinutes) {
+			return stop
+		}
+	}
+	return ""
 }
 
 // Result reads a result and works it out again from the replicates, so that a
@@ -409,23 +420,15 @@ func (s *Store) Result(ref refs.Ref) (Result, error) {
 	if err != nil {
 		return r, err
 	}
-	halt := ""
-	for _, stop := range r.stops() {
-		if one(stop, stopCost, stopMinutes) {
-			halt = stop
-		}
-	}
-	logs := map[string]map[int]Rep{}
-	for _, st := range x.streams {
-		if logs[st.key], _, err = s.reps(x, st); err != nil {
-			return r, err
-		}
-	}
-	used, _, err := s.account(r.Plan.Study, r.Plan.ID)
+	h, err := s.history(x)
 	if err != nil {
 		return r, err
 	}
-	again, err := x.conclude(logs, used.of(x.binding), halt)
+	used := h.account.of(x.binding)
+	if used.stops[x.ref] == nil {
+		return r, refs.ErrDamaged
+	}
+	again, err := x.conclude(h.logs, used, halted(used.stops[x.ref]))
 	if err != nil {
 		return r, err
 	}

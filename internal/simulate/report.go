@@ -124,10 +124,11 @@ func (x *setup) estimates(v *baseline.VerifiedRun, out *Rep) string {
 		return problem
 	}
 	main, inf := m.Report.Term, m.Report.Inference
-	first := TermEstimate{Term: main, Estimate: json.RawMessage(inf.Estimate), SE: json.RawMessage(inf.SE), DF: json.RawMessage(inf.DF), Level: json.RawMessage(inf.Level)}
-	if inf.DF == estmodel.Normal {
-		first.DF = json.RawMessage(`"normal"`)
+	df, err := json.Marshal(inf.DF)
+	if err != nil {
+		return "report"
 	}
+	first := TermEstimate{Term: main, Estimate: json.RawMessage(inf.Estimate), SE: json.RawMessage(inf.SE), DF: df, Level: json.RawMessage(inf.Level)}
 	for _, n := range inf.CI {
 		first.CI = append(first.CI, json.RawMessage(n))
 	}
@@ -190,10 +191,17 @@ func (x *setup) usable(e TermEstimate) (Term, string) {
 	if t.SE, ok = number(json.Number(e.SE), func(v float64) bool { return v > 0 && finite(v) }); !ok {
 		return t, "se"
 	}
-	if string(e.DF) != `"normal"` {
-		df, ok := number(json.Number(e.DF), func(v float64) bool { return v > 0 && finite(v) })
+	var free estmodel.Freedom
+	if free.UnmarshalJSON(e.DF) != nil {
+		return t, "df"
+	}
+	if free != estmodel.Normal {
+		df, ok := number(json.Number(free), func(v float64) bool { return v > 0 && finite(v) })
 		if !ok {
 			return t, "df"
+		}
+		if df < fewDF {
+			return t, "df_range"
 		}
 		t.DF = &df
 	}

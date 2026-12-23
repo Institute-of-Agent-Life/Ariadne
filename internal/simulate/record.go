@@ -68,8 +68,8 @@ func (x *setup) log(key string) string {
 
 // lines reads a file of JSON lines, none longer than limit, and gives the length
 // of its complete lines. What follows the last line break was never finished.
-func lines[T any](root *os.Root, name string, limit int, size int64, each func(T) error) (int64, error) {
-	f, err := fs.File(root, name, os.O_RDONLY)
+func lines[T any](s *Store, name string, limit int, size int64, each func(T) error) (int64, error) {
+	f, err := s.file(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -112,7 +112,7 @@ func lines[T any](root *os.Root, name string, limit int, size int64, each func(T
 // order. Each is checked against the manifest that its plan gives for it.
 func (s *Store) reps(x *setup, st stream) (map[int]Rep, int64, error) {
 	out, seen, sources := map[int]Rep{}, map[int]bool{}, map[refs.Ref]bool{}
-	end, err := lines(s.root(), x.log(st.key), maxLine, maxLog, func(r Rep) error {
+	end, err := lines(s, x.log(st.key), maxLine, maxLog, func(r Rep) error {
 		if r.Stream != st.key || r.Rep < 1 || r.Rep > most || seen[r.Rep] || r.Seal != r.sealed() {
 			return refs.ErrDamaged
 		}
@@ -144,21 +144,28 @@ func (s *Store) related(x *setup, source refs.Ref) error {
 	if source == x.ref {
 		return nil
 	}
-	if source.Study != x.ref.Study || source.Kind != planKind || source.ID != x.ref.ID || source.Version >= x.ref.Version {
-		return refs.ErrDamaged
+	_, binding, err := s.origin(x.ref.Study, x.ref.ID, source)
+	if err == nil && (source.Version >= x.ref.Version || binding != x.binding) {
+		err = refs.ErrDamaged
+	}
+	return err
+}
+
+// origin finds the version of a plan that a line names, and its binding.
+func (s *Store) origin(study refs.Study, id string, source refs.Ref) (Plan, string, error) {
+	if source.Study != study || source.Kind != planKind || source.ID != id {
+		return Plan{}, "", refs.ErrDamaged
 	}
 	o, err := s.Resolve(source)
 	if err != nil {
-		return errors.Join(refs.ErrDamaged, err)
+		return Plan{}, "", errors.Join(refs.ErrDamaged, err)
 	}
 	p, err := refs.Read[Plan](o)
 	if err != nil {
-		return err
+		return p, "", errors.Join(refs.ErrDamaged, err)
 	}
-	if b, err := p.binding(); err != nil || b != x.binding {
-		return refs.ErrDamaged
-	}
-	return nil
+	binding, err := p.binding()
+	return p, binding, err
 }
 
 type material struct {
@@ -197,7 +204,7 @@ func (x *setup) composed(r Rep) bool {
 	}
 	for _, t := range r.Terms {
 		i := slices.Index(left, t.Term)
-		if i < 0 || !(t.SE > 0) || t.DF != nil && !(*t.DF > 0) || !(t.CI[0] <= t.Estimate && t.Estimate <= t.CI[1]) {
+		if i < 0 || !(t.SE > 0) || t.DF != nil && !(*t.DF >= fewDF) || !(t.CI[0] <= t.Estimate && t.Estimate <= t.CI[1]) {
 			return false
 		}
 		left = slices.Delete(left, i, i+1)
@@ -215,7 +222,7 @@ type writer struct {
 
 // open makes a file of lines ready to go on after its last complete one.
 func (s *Store) open(name string, end, line, limit int64) (*writer, error) {
-	if err := s.folder(path.Dir(name)); err != nil {
+	if err := s.folder(path.Dir(name), true); err != nil {
 		return nil, err
 	}
 	f, err := fs.File(s.root(), name, os.O_CREATE|os.O_WRONLY)
@@ -233,21 +240,27 @@ func (s *Store) open(name string, end, line, limit int64) (*writer, error) {
 	return w, nil
 }
 
+func encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	err := e.Encode(v)
+	return b.Bytes(), err
+}
+
 var errFull = errors.New("模拟记录已达到可读取的大小上限，不能继续")
 
 // append stores one line for good. It writes nothing that could not be read back.
 func (w *writer) append(v any) error {
-	var b bytes.Buffer
-	e := json.NewEncoder(&b)
-	e.SetEscapeHTML(false)
-	if err := e.Encode(v); err != nil {
+	b, err := encode(v)
+	if err != nil {
 		return err
 	}
-	size := int64(b.Len())
+	size := int64(len(b))
 	if size > w.line || w.end+size > w.limit {
 		return errFull
 	}
-	if _, err := w.WriteAt(b.Bytes(), w.end); err != nil {
+	if _, err := w.WriteAt(b, w.end); err != nil {
 		return err
 	}
 	w.end += size
