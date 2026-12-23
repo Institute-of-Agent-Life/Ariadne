@@ -9,7 +9,7 @@ export interface Plan { [title: string]: { paths: Path[]; steps: string[] } }
 
 // Every scene that a path needs, by the title of its test, with the steps that
 // the scene has to do. A path passes only when all of its scenes did them all.
-export const plan: Plan = {
+const scenes: Plan = {
   'V337 让一个模型动手：看过外发内容才开始，授权后才运行，重开窗口接回原任务': { paths: ['direct'],
     steps: ['先看外发内容', '未授权不运行', '授权后真实运行', '原版、支线与全样本提案并排', '独立核对', '植入的错误都被指出', '重开后接回'] },
   'V338-1 接管后旧回合只留在旧任务，交还后另一个模型从交接内容接着做': { paths: ['t11-real'],
@@ -31,10 +31,14 @@ export const plan: Plan = {
   'V340-2 对不上的回执由研究者核实：对方仍有工作时不能放弃，实际费用只结算一次': { paths: ['yuki'],
     steps: ['回执对不上即待核实', '仍有工作时拒绝放弃', '确实查无才放弃', '原请求重送得到同一答复', '费用只结算一次', '没有重发'] },
   'V341 只准外发汇总：三种入口都看不到原句，撤权后不再派发，本机工作照常': { paths: ['direct', 'assist', 'yuki'],
-    steps: ['模型请求无原句', '助手副本与指令无原句', 'Yuki 请求无原句', '点名记录的目标被拦下', '撤权后不派发', '本机工作继续', '独立核对'] },
+    steps: ['三种入口都收到任务', '点名记录的目标被拦下', '撤权后不派发', '本机工作继续', '独立核对'] },
   'V342 从 Yuki 对话回到原分支；断开后，树、旧版和手动运行都还在': { paths: ['yuki'],
     steps: ['重复提交只有一份草稿', '待决查询只在本机显示', '回到原分支', '断开后查树和旧版', '断开后手动运行', '独立核对', '没有向 Yuki 发送消息'] }
 }
+
+// The last step of every scene. Only the end of a scene does it.
+export const lastLook = '外发内容最后核对无原句'
+export const plan: Plan = Object.fromEntries(Object.entries(scenes).map(([title, s]) => [title, { ...s, steps: [...s.steps, lastLook] }]))
 
 // What a check with the real channel still needs.
 const lacks: { [path in Path]: string[] } = {

@@ -1,12 +1,10 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { dirs, focus, json, months, text } from './branches'
 import type { Channel, Draft, Job, Task } from '../src/desk'
 import { paths, type Entry } from './acceptance'
 import { broken, script, shows, test, toolCall } from './desk'
-import { told, words } from './heard'
 
 const same = { status: 0, differences: 'PASS' }
 
@@ -55,7 +53,6 @@ test('V337 让一个模型动手：看过外发内容才开始，授权后才运
   const layer = study.id('task-layer-artifacts')
   await expect(layer).toHaveAttribute('data-state', 'present')
   const made = (await layer.locator('[title]').first().getAttribute('title'))!.split(' ')[0]
-  for (const sent of study.service.requests) expect(sent).not.toContain(text)
   await study.shot('desk-done', study.id('task-usage'))
   study.record.did('授权后真实运行')
 
@@ -210,11 +207,12 @@ test('V338-1 接管后旧回合只留在旧任务，交还后另一个模型从�
   await expect.poll(() => study.service.requests.length, { timeout: 30_000 }).toBe(before + 3)
   const sent = study.service.requests.at(-1)!
   for (const x of ['只采纳本组', run, exception, '不能做的事']) expect(sent).toContain(x)
-  for (const x of [text, '读取基准', '核对目标产品月']) expect(sent).not.toContain(x)
+  for (const x of ['读取基准', '核对目标产品月']) expect(sent).not.toContain(x)
   // The new task is the one on screen.
   await expect(study.id('task-said-1')).toContainText('依据是 ' + run, { timeout: 30_000 })
   await expect(study.id('task-handoff')).toContainText(old)
   await study.shot('desk-next', study.id('task-said-1'))
+  expect(study.service.requests).toHaveLength(before + 3)
   study.record.did('重启核心后由模型乙续接')
   await study.accept([run])
 })
@@ -582,6 +580,7 @@ test('V339-1 编程助手只交代码：看过改动，研究者授权后才在�
   await expect(study.id('policy-changed')).toHaveCount(0)
   await expect(local).toHaveCount(0)
   study.record.did('撤回试跑许可')
+  expect(study.launches('helper')).toBe(3) // none came with the runs on this machine
   await study.accept([run])
 })
 
@@ -638,6 +637,7 @@ test('V339-2 只握手的编程助手：没有交出改动，不算接通，也�
   await expect(study.id('branch-reload')).toBeEnabled()
   await expect(study.page.locator('article[data-testid^="proposal-prop-"]')).toHaveCount(0)
   study.record.did('没有新运行')
+  expect(study.launches('greeter')).toBe(1)
   await study.accept()
 })
 
@@ -794,8 +794,7 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
   study.paired()
   study.helper('helper')
   study.channel('other', 'second')
-  const copy = join(study.tools, 'seen')
-  study.does('helper', `cp -R "$PWD" '${copy}'\nagent edit_pipeline`)
+  study.does('helper', 'agent edit_pipeline')
   await study.select(study.ids.base)
   const proposal = await study.propose('group', '样例预览', [focus])
   await study.id('desk-switch').click()
@@ -816,25 +815,14 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
     await expect(study.id('task-state-' + task)).toHaveText('已完成', { timeout: 60_000 })
   }
 
-  // The sentences and record numbers of the study, looked for in all that left.
-  const rows = execFileSync('/usr/bin/python3', ['-I', '-c', 'import csv,json,sys; print(json.dumps([[r["comment_id"],r["text"]] for r in csv.DictReader(open(sys.argv[1],encoding="utf-8-sig"))]))',
-    study.info.outputPath('samples', 't01', 'data', 'comments.csv')], { encoding: 'utf8' })
-  const secret = [...new Set((JSON.parse(rows) as [string, string][]).flat())].filter(s => s.length > 3)
-  expect(secret.length).toBeGreaterThan(100)
-  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
-    .flatMap(f => [f.name, ...f.isDirectory() ? files(join(dir, f.name)) : f.isFile() ? [readFileSync(join(dir, f.name), 'utf8')] : []])
-  // Each of them really got its order, so an empty list proves something.
-  const heard = { model: study.service.heard.map(told), yuki: study.yuki.heard.map(told), helper: study.heard('helper').map(words) }
-  for (const [name, said] of [['model', '核对汇总 local'], ['model', '核对汇总 other'], ['yuki', '核对汇总 yuki'], ['helper', '核对汇总 helper']] as const) {
-    expect(heard[name].some(t => t.includes(said)), said).toBe(true)
+  // Each of them really got its order, so that nothing found means something.
+  // What they got is looked through at the end, with all that comes later.
+  const got = study.received()
+  for (const [who, said] of [['模型服务', '核对汇总 local'], ['模型服务', '核对汇总 other'], ['Yuki', '核对汇总 yuki'], ['编程助手 helper', '核对汇总 helper']]) {
+    expect(got[who].some(t => t.includes(said)), said).toBe(true)
   }
-  const copied = files(copy).map(words)
-  expect(copied.length).toBeGreaterThan(1)
-  for (const [step, texts] of [['模型请求无原句', heard.model], ['助手副本与指令无原句', [...heard.helper, ...copied]], ['Yuki 请求无原句', heard.yuki]] as const) {
-    expect(secret.filter(s => texts.some(t => t.includes(s))), step).toEqual([])
-    study.record.note(step + ' · 查过 ' + texts.length + ' 份内容，' + secret.length + ' 条原句和记录号')
-    study.record.did(step)
-  }
+  expect(got['编程助手 helper'].some(t => t.includes('clean.clean(args)'))).toBe(true) // its copy
+  study.record.did('三种入口都收到任务')
 
   // A goal that names a record is stopped before any of them hears it.
   const counts = () => [study.service.requests.length, study.yuki.posts(), study.launches('helper')]
@@ -851,7 +839,7 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
     // Either the order is refused, or its task stands there blocked.
     const blocked = study.page.locator('.canvas [data-testid^="task-state-"][data-mark=blocked]')
     await expect(refused.or(blocked)).toBeVisible({ timeout: 30_000 })
-    await expect(refused.or(blocked.locator('..'))).toContainText(why)
+    await expect(refused.or(blocked.locator('..')), channel).toContainText(why)
     if (await blocked.isVisible()) await expect(study.id('desk').locator('.canvas h2').first()).toHaveText(goal)
   }
   for (const channel of ['local', 'other', 'helper', 'yuki']) await tried(channel, '看看 c00650 这一条', /受限内容，禁止外发/)
@@ -874,6 +862,7 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
   await study.id('desk-switch').click()
   await study.authorize([proposal])
   const run = await study.run(proposal)
+  expect(counts()).toEqual(before)
   study.record.did('本机工作继续')
   expect(study.recheck('运行 ' + run, join(study.runs, run), [focus])).toEqual(same)
   study.record.did('独立核对')
