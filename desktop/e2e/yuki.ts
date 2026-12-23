@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { hear, type Heard } from './heard'
 
 export const token = 'synthetic-yuki-0123456789'
 interface Work { state: string; revision: number; active: boolean }
@@ -11,25 +12,22 @@ interface Sent { request_id: string; text: string; attachments: unknown[]; agent
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)
   .replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))).digest('hex')
 
-// A Yuki service on this machine. It keeps what it accepted by request id and
-// lists every request that a real one would not know.
+// A Yuki service on this machine. It keeps every request that reaches it, what
+// it accepted by request id, and what a real one would not know.
 export async function yuki() {
   const accepted = new Map<string, Sent>()
-  const seen: string[] = []
-  const bodies: string[] = []
+  const heard: Heard[] = []
+  let admitted = 0
   const strange: string[] = []
   const works = new Map<string, Work>([['w1', { state: 'succeeded', revision: 2, active: false }]])
   let events: object[] = []
   let line: 'up' | 'down' | 'drops' | 'strays' = 'up'
   const content = (id: string) => 'synthetic result of ' + id + '\n'
   const server = createServer(async (request, response: ServerResponse) => {
-    let body = ''
-    for await (const part of request) body += part
+    const { body } = await hear(request, heard)
     if (line === 'down') return void request.socket.destroy()
     const url = new URL(request.url!, 'http://localhost')
     const path = url.pathname
-    seen.push(request.method + ' ' + path)
-    bodies.push(request.url + '\n' + body)
     const reply = (v: object, status = 200) => void response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(v))
     if (request.headers.authorization !== 'Bearer ' + token || request.headers['x-yuki-entry'] !== 'synthetic-entry') {
       strange.push('no credentials ' + path)
@@ -44,7 +42,10 @@ export async function yuki() {
     if (request.method === 'POST' && path === '/client/v1/messages') {
       const sent = JSON.parse(body) as Sent
       const replay = accepted.has(sent.request_id)
-      if (!replay) accepted.set(sent.request_id, sent)
+      if (!replay) {
+        accepted.set(sent.request_id, sent)
+        admitted++
+      }
       if (line === 'drops') { line = 'down'; return void request.socket.destroy() }
       const conversation_id = line === 'strays' ? 'chat-2' : 'chat-1'
       return reply({ event_id: 'event-1', conversation_id, replay })
@@ -73,10 +74,18 @@ export async function yuki() {
     reply({ error: 'not_found' }, 404)
   })
   await new Promise<void>(ready => server.listen(0, '127.0.0.1', ready))
+  const asked = '/client/v1/requests/'
+  const posts = () => heard.filter(h => h.method === 'POST')
+  const questions = () => heard.filter(h => h.method === 'GET' && h.url.startsWith(asked))
   return {
-    accepted, bodies, strange, works, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
-    posts: () => seen.filter(s => s.startsWith('POST ')).length,
-    queries: () => seen.filter(s => s.startsWith('GET /client/v1/requests/')).length,
+    accepted, heard, strange, works, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
+    posts: () => posts().length,
+    // Every try counts, also one that got no answer. The service lets a request
+    // in once, and a repeated one keeps its id.
+    sent: () => ({ attempts: posts().length, admitted, ids: new Set(posts().map(h => /"request_id":"([^"]*)"/.exec(h.body)?.[1])).size }),
+    queries: () => questions().length,
+    asked: () => [...new Set(questions().map(h => h.url.slice(asked.length)))],
+    pages: () => heard.filter(h => h.url.startsWith('/client/v1/conversations/')).length,
     // drops takes the next message and is gone before it answers. strays names
     // another conversation in its receipts.
     line(state: typeof line) { line = state },

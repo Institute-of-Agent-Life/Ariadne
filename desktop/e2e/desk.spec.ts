@@ -3,9 +3,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { dirs, focus, json, months, text } from './branches'
-import type { Channel, Draft, Job } from '../src/desk'
+import type { Channel, Draft, Job, Task } from '../src/desk'
 import { paths, type Entry } from './acceptance'
-import { broken, script, test, toolCall, words } from './desk'
+import { broken, script, test, toolCall } from './desk'
+import { told, words } from './heard'
 
 const same = { status: 0, differences: 'PASS' }
 
@@ -260,6 +261,9 @@ test('V338-2 一个留在后台，一个停止，另开一个：离开再回来�
   await expect.poll(() => sent('乙')).toBe(1)
   await study.id('task-stop').click()
   await expect(study.id('task-state-' + b)).toHaveText('正在停止')
+  const state = (task: string) => study.request<Task>('tasks/' + task)
+  const [turn] = (await state(b)).jobs
+  study.record.did('停止乙')
 
   // The policy lets both go on, so the window closes without a question. The
   // run and what follows it need no window.
@@ -269,7 +273,6 @@ test('V338-2 一个留在后台，一个停止，另开一个：离开再回来�
   await gone
   expect(sent('甲')).toBe(5)
   release()
-  gates['乙']()
   await expect.poll(() => sent('甲'), { timeout: 60_000 }).toBe(8)
   await study.launch()
   expect(await study.core()).toBe(core)
@@ -278,10 +281,6 @@ test('V338-2 一个留在后台，一个停止，另开一个：离开再回来�
   await expect(study.id('task-state-' + a)).toHaveText('已完成', { timeout: 30_000 })
   await expect(study.id('task-layer-artifacts')).toHaveAttribute('data-state', 'present')
   study.record.did('关窗期间甲继续')
-  await study.id('task-open-' + b).click()
-  await expect(study.id('task-state-' + b)).toHaveText('已停止', { timeout: 30_000 })
-  await expect(study.id('task-turn-1')).toBeVisible() // the late receipt stays with its task
-  study.record.did('停止乙，回执迟到')
 
   // A new window has no run chosen yet.
   await study.id('desk-switch').click()
@@ -289,10 +288,38 @@ test('V338-2 一个留在后台，一个停止，另开一个：离开再回来�
   await study.id('desk-switch').click()
   const c = await study.start('local', selection, '任务丙')
   await expect.poll(() => sent('丙')).toBe(1)
+  expect(new Set([a, b, c]).size).toBe(3)
+  await expect(study.id('task-state-' + c)).toHaveText('进行中')
+  const young = await state(c)
+  expect(young.jobs).toMatchObject([{ task_id: c, exec: 'intent', outcome: '' }]) // sent, and no answer yet
+  await study.id('task-open-' + b).click()
+  await expect(study.id('task-state-' + b)).toHaveText('正在停止')
+  await expect(study.id('task-said-1')).toHaveCount(0)
+  study.record.did('乙未回时丙已开始')
+
+  // Only now the answer to the stopped task arrives. The number that the
+  // service gave it tells it from every other answer.
+  const receipt = (who: string) => 'e2e-' + (study.service.requests.findIndex(r => of(r) === who) + 1)
+  gates['乙']()
+  await expect(study.id('task-state-' + b)).toHaveText('已停止', { timeout: 30_000 })
+  await expect(study.id('task-said-1')).toHaveText('任务乙的回答')
+  await expect(study.id('job-state-' + turn.job_id)).toHaveText('已完成')
+  await expect(study.id('job-' + turn.job_id)).toContainText('停止请求早于成功退出')
+  const late = await state(b)
+  expect(late.jobs).toMatchObject([{ job_id: turn.job_id, request_id: turn.request_id, task_id: b, exec: 'exited', outcome: 'succeeded', accepted: receipt('乙') }])
+  expect(late.agent!.turns).toMatchObject([{ job_id: turn.job_id, outcome: 'succeeded', text: '任务乙的回答' }])
+  study.record.did('乙的回执迟到，只归乙')
+  expect(await state(c)).toEqual(young)
+  await study.id('task-open-' + c).click()
+  await expect(study.id('task-state-' + c)).toHaveText('进行中')
+  await expect(study.id('task-said-1')).toHaveCount(0)
   gates['丙']()
   await expect(study.id('task-said-1')).toHaveText('任务丙的回答', { timeout: 30_000 })
-  expect(new Set([a, b, c]).size).toBe(3)
-  study.record.did('另开丙')
+  const ended = await state(c)
+  expect(ended.jobs.find(j => j.job_id === young.jobs[0].job_id)).toMatchObject({ task_id: c, outcome: 'succeeded', accepted: receipt('丙') })
+  expect(ended.agent!.turns[0]).toMatchObject({ job_id: young.jobs[0].job_id, text: '任务丙的回答' })
+  expect(await state(b)).toEqual(late)
+  study.record.did('丙没有被乙改动')
 
   // The same start order once more, as after a lost reply, finds the task.
   expect(await study.post('tasks', confirmed)).toMatchObject({ task_id: a })
@@ -473,8 +500,12 @@ test('V339-1 编程助手只交代码：看过改动，研究者授权后才在�
 
   // Each step of a connection is told apart, and none stands for another.
   await study.view('rules')
-  for (const [id, step] of [['absent', 'found'], ['stranger', 'authenticated']] as const) {
+  for (const [id, step, answer] of [['absent', 'found', 403], ['stranger', 'authenticated', 200]] as const) {
     await study.id('channel-probe-' + id).click()
+    // The step is missing before the probe as well. Its answer shows that the
+    // core looked.
+    await expect.poll(async () => (await study.orders('channels/' + id + '/probe')).map(o => o.status)).toEqual([answer])
+    await expect(study.id('channel-probe-' + id)).toBeEnabled()
     await expect(study.id('channel-' + id + '-' + step)).toContainText('缺')
     await expect(study.id('channel-' + id + '-sample_passed')).toHaveAttribute('data-passed', 'false')
   }
@@ -491,8 +522,8 @@ test('V339-1 编程助手只交代码：看过改动，研究者授权后才在�
   // One that breaks off hands over nothing that could be run.
   study.does('helper', 'agent crash')
   const broke = await study.start('helper', '', '中途失败的改动')
-  await expect(study.id('task-state-' + broke)).not.toHaveText('进行中', { timeout: 60_000 })
-  await expect(study.id('task-state-' + broke)).not.toHaveText('已完成')
+  await expect(study.id('task-state-' + broke)).toHaveText('失败', { timeout: 60_000 })
+  await expect(study.id('task-delegation')).toContainText('异常退出')
   await expect(study.id('code-look')).toHaveCount(0)
   study.record.did('异常退出不算完成')
 
@@ -502,7 +533,7 @@ test('V339-1 编程助手只交代码：看过改动，研究者授权后才在�
   await expect(study.id('task-state-' + task)).toHaveText('已完成', { timeout: 60_000 })
   expect(study.launches('helper')).toBe(3)
   await study.id('code-look').click()
-  await expect(study.id('code-diff')).toContainText('+')
+  await expect(study.id('code-diff')).toContainText('clean.clean(args=args)')
   await expect(study.id('code-change')).toContainText('还没有运行过')
   await study.id('code-impact').selectOption(selection)
   await study.id('code-reason').fill('核对改写后结果不变')
@@ -578,7 +609,7 @@ test('V339-2 只握手的编程助手：没有交出改动，不算接通，也�
   const refused = study.id('task-new').getByRole('alert')
   await expect(refused.or(study.id('task-new-start'))).toBeVisible({ timeout: 30_000 })
   if (await study.id('task-new-start').isVisible()) await study.id('task-new-start').click()
-  await expect(refused).toBeVisible({ timeout: 30_000 })
+  await expect(refused).toContainText('通道尚不能承接正式任務', { timeout: 30_000 })
   expect(study.launches('greeter')).toBe(0)
   study.record.did('正式任务被拒绝')
 
@@ -639,7 +670,7 @@ test('V340 Yuki 接下请求后断线：恢复后读回同一请求，不重发�
   await study.id('task-new-trial').check()
   await study.id('task-new-look').click()
   await study.id('task-new-start').click({ timeout: 30_000 })
-  await expect(study.id('task-new').getByRole('alert')).toBeVisible()
+  await expect(study.id('task-new').getByRole('alert')).toContainText('工作绑定冲突')
   expect(study.launches('helper')).toBe(0)
   study.record.did('不改走别的通道')
 
@@ -662,7 +693,8 @@ test('V340 Yuki 接下请求后断线：恢复后读回同一请求，不重发�
   await expect(study.id('task-' + task)).toContainText('费用未知，额度仍被占用')
   study.record.did('未知费用待核实')
   await study.shot('desk-yuki', study.id('task-' + task))
-  expect([yuki.posts(), yuki.accepted.size]).toEqual([1, 1])
+  expect(yuki.sent()).toEqual({ attempts: 1, admitted: 1, ids: 1 })
+  expect(yuki.asked()).toEqual([...yuki.accepted.keys()])
   expect(study.launches('helper')).toBe(0)
   study.record.did('只派发一次')
   await study.accept()
@@ -695,8 +727,10 @@ test('V340-2 对不上的回执由研究者核实：对方仍有工作时不能�
   await settle.locator('summary').click()
   await settle.getByTestId('job-settle-outcome').selectOption('not_found')
   await settle.getByTestId('job-settle-reason').fill('对方说没有这项工作')
+  const queries = yuki.queries()
   await send.click()
-  await expect(settle.getByRole('alert')).toBeVisible()
+  await expect(settle.getByRole('alert')).toContainText('无法核实工作')
+  expect(yuki.queries()).toBeGreaterThan(queries) // it asked there before it refused
   await expect(study.id('task-state-' + lost)).toHaveText('待核实')
   study.record.did('仍有工作时拒绝放弃')
   yuki.accepted.clear() // now it knows nothing of the request
@@ -724,13 +758,33 @@ test('V340-2 对不上的回执由研究者核实：对方仍有工作时不能�
   await expect(settle).toHaveCount(0)
   await expect(study.id('task-' + task)).not.toContainText('费用未知')
   expect(await spent()).toBe('已用 3 · 预留 0 · 排队 0')
-  const [{ job_id }] = (await study.request<{ jobs: Job[] }>('jobs?task=' + task)).jobs
-  await study.page.evaluate(([id, bill]) => window.ariadne.request('POST', '/v1/jobs/' + id + '/resolve', {
-    request_id: 'f'.repeat(32), confirm_usage: true, outcome: 'succeeded', provider_id: bill, usage: 3, reason: '按对方账单',
-    not_found: false, exit_evidence: '', artifact: '', accept_risk: false }), [job_id, bill])
+  const { jobs } = await study.request<{ jobs: Job[] }>('jobs?task=' + task)
+  expect(jobs).toHaveLength(1)
+  const [{ job_id }] = jobs
+  const books = async () => ({ job: await study.request<Job>('jobs/' + job_id), budget: await study.request<object>('budget?study=t01') })
+  const settled = await books()
+  const charge = { usage: 3, provider_id: bill, reason: '按对方账单' }
+  expect(settled).toMatchObject({ job: { outcome: 'succeeded', cost: 3, cost_state: 'settled', resolution: charge },
+    budget: { status: { Consumed: 3, Committed: 0 } } })
+
+  // The same request once more, as after a lost answer, is told the same.
+  const path = 'jobs/' + job_id + '/resolve'
+  const orders = await study.orders(path)
+  expect(orders).toMatchObject([{ status: 200, reply: { job_id, cost: 3, cost_state: 'settled', usage: { [bill]: 3 } } }])
+  const [first] = orders
+  const order = JSON.parse(first.body) as { request_id: string; body: object }
+  expect(order.body).toMatchObject({ ...charge, confirm_usage: true })
+  expect(await study.order(path, order)).toEqual(settled.job)
+  expect((await study.orders(path))[1]).toEqual(first)
+  expect(await books()).toEqual(settled)
+  study.record.did('原请求重送得到同一答复')
+  // A new request that is well formed gets as far as the books, which are closed.
+  expect(await study.order(path, { ...order, request_id: 'f'.repeat(32) })).toMatchObject({ error: { code: 'conflict', message: '工作绑定冲突' } })
+  expect((await study.orders(path)).map(o => o.status)).toEqual([200, 200, 409])
+  expect(await books()).toEqual(settled)
   expect(await spent()).toBe('已用 3 · 预留 0 · 排队 0')
   study.record.did('费用只结算一次')
-  expect(yuki.posts()).toBe(2)
+  expect(yuki.sent()).toEqual({ attempts: 2, admitted: 2, ids: 2 })
   study.record.did('没有重发')
   await study.accept()
 })
@@ -767,13 +821,13 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
   const secret = [...new Set((JSON.parse(rows) as [string, string][]).flat())].filter(s => s.length > 3)
   expect(secret.length).toBeGreaterThan(100)
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
-    .flatMap(f => f.isDirectory() ? files(join(dir, f.name)) : f.isFile() ? [readFileSync(join(dir, f.name), 'utf8')] : [])
+    .flatMap(f => [f.name, ...f.isDirectory() ? files(join(dir, f.name)) : f.isFile() ? [readFileSync(join(dir, f.name), 'utf8')] : []])
   // Each of them really got its order, so an empty list proves something.
-  const heard = { model: study.service.bodies.map(words), yuki: study.yuki.bodies.map(words), helper: study.heard('helper') }
+  const heard = { model: study.service.heard.map(told), yuki: study.yuki.heard.map(told), helper: study.heard('helper').map(words) }
   for (const [name, said] of [['model', '核对汇总 local'], ['model', '核对汇总 other'], ['yuki', '核对汇总 yuki'], ['helper', '核对汇总 helper']] as const) {
     expect(heard[name].some(t => t.includes(said)), said).toBe(true)
   }
-  const copied = files(copy)
+  const copied = files(copy).map(words)
   expect(copied.length).toBeGreaterThan(1)
   for (const [step, texts] of [['模型请求无原句', heard.model], ['助手副本与指令无原句', [...heard.helper, ...copied]], ['Yuki 请求无原句', heard.yuki]] as const) {
     expect(secret.filter(s => texts.some(t => t.includes(s))), step).toEqual([])
@@ -784,7 +838,7 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
   // A goal that names a record is stopped before any of them hears it.
   const counts = () => [study.service.requests.length, study.yuki.posts(), study.launches('helper')]
   const before = counts()
-  const tried = async (channel: string, goal: string) => {
+  const tried = async (channel: string, goal: string, why: RegExp) => {
     await study.view('new')
     await study.id('task-new-channel').selectOption(channel)
     await study.id('task-new-selection').selectOption('')
@@ -796,9 +850,10 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
     // Either the order is refused, or its task stands there blocked.
     const blocked = study.page.locator('.canvas [data-testid^="task-state-"][data-mark=blocked]')
     await expect(refused.or(blocked)).toBeVisible({ timeout: 30_000 })
+    await expect(refused.or(blocked.locator('..'))).toContainText(why)
     if (await blocked.isVisible()) await expect(study.id('desk').locator('.canvas h2').first()).toHaveText(goal)
   }
-  for (const channel of ['local', 'other', 'helper', 'yuki']) await tried(channel, '看看 c00650 这一条')
+  for (const channel of ['local', 'other', 'helper', 'yuki']) await tried(channel, '看看 c00650 这一条', /受限内容，禁止外发/)
   expect(counts()).toEqual(before)
   study.record.did('点名记录的目标被拦下')
 
@@ -811,7 +866,7 @@ test('V341 只准外发汇总：三种入口都看不到原句，撤权后不再
   for (const channel of ['local', 'other', 'helper', 'yuki']) {
     await expect(study.id('channel-' + channel + '-authorized')).toHaveAttribute('data-passed', 'false')
   }
-  for (const channel of ['local', 'other', 'helper', 'yuki']) await tried(channel, '撤权之后 ' + channel)
+  for (const channel of ['local', 'other', 'helper', 'yuki']) await tried(channel, '撤权之后 ' + channel, /没有有效授予|缺 authorized/)
   expect(counts()).toEqual(before)
   study.record.did('撤权后不派发')
 
@@ -840,7 +895,9 @@ test('V342 从 Yuki 对话回到原分支；断开后，树、旧版和手动运
   for (let i = 0; i < 2; i++) {
     await pull.click()
     await expect(pull).toBeEnabled()
+    expect(study.yuki.pages()).toBeGreaterThan(i)
   }
+  await expect(study.id('channel-yuki').getByRole('alert')).toHaveCount(0)
   await study.view('drafts')
   const ideas = study.id('ideas').locator('article[data-testid^="idea-"]')
   await expect(ideas.first()).toContainText('试试另一个规则')
@@ -867,7 +924,7 @@ test('V342 从 Yuki 对话回到原分支；断开后，树、旧版和手动运
   await study.view('rules')
   await study.id('channel-yuki').locator('details', { has: pull }).locator('summary').first().click()
   await pull.click()
-  await expect(study.id('channel-yuki').getByRole('alert')).toBeVisible({ timeout: 30_000 })
+  await expect(study.id('channel-yuki').getByRole('alert')).toContainText('Yuki 服務無法連接', { timeout: 30_000 })
   await study.view('drafts')
   await expect(ideas).toHaveCount(1)
   await study.id('pending-proposal-' + proposal).click()
