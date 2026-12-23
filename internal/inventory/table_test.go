@@ -225,7 +225,7 @@ func TestParseRefuses(t *testing.T) {
 	}
 	_, err = wide[0].detect("")
 	is(t, err, ErrLayout)
-	if time.Since(start) > time.Minute {
+	if time.Since(start) > 3*time.Minute { // the race detector alone makes this twenty times slower
 		t.Fatal(time.Since(start))
 	}
 }
