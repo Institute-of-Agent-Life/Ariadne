@@ -369,9 +369,12 @@ func (r *restrictions) messages(data []byte) {
 		case object:
 			for field, item := range x {
 				switch field {
-				case "reason", "error", "message":
-					if text, ok := item.(string); ok {
-						r.add(text)
+				case "reason", "error", "message", "reopen_condition":
+					r.add(text(item))
+				case "edit": // the passages of a note in a withdrawal
+					if x, ok := item.(object); ok {
+						r.add(text(x["removed"]))
+						r.add(text(x["added"]))
 					}
 				}
 				visit(item)

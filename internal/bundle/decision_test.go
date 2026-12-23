@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 )
 
 // desk decides about one study as the researcher does.
@@ -172,4 +173,40 @@ func twinsTest(t *testing.T, f *study.Fixture, q Request) {
 	t04.Copy(t, w+"/"+path.Dir(old), w+"/"+path.Dir(decisions.MainlineFile(decisions.Study(q.Study), 1)))
 	_, e = Preview(f.Runs, w, q)
 	refused(t, e, Unclassified, "workspace/"+old)
+}
+
+// restrictedTest looks for words that only a decision holds.
+func restrictedTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	d := openDesk(t, f.Runs, w, q.Study)
+	now, _, e := decision.Mainlines(d.Dispatcher, d.study)
+	t04.Must(t, e)
+	const mine, taken, condition = "甲乙丙丁戊己", "子丑寅卯辰巳", "只在重開條件裡的句子"
+	source, target := decisions.NoteKey{Branch: "aside", Node: "idea"}, decisions.NoteKey{Branch: now.Branch, Node: "idea"}
+	save := func(k decisions.NoteKey, base int, text string) {
+		t.Helper()
+		_, e := notes.Save(w, notes.Write{Key: notes.Key{Study: q.Study.ID, Branch: k.Branch, Node: k.Node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: fmt.Sprint("note-", k.Branch, base)}})
+		t04.Must(t, e)
+	}
+	save(target, 0, mine)
+	save(source, 0, taken)
+	x := d.decide(t, decisions.AdoptText, func(r *decision.Request) {
+		r.Text = &decisions.Text{SourceNote: source, SourceVersion: 1, SourceEnd: 6, TargetNote: target, TargetBaseVersion: 1, Op: "insert"}
+	})
+	save(target, 2, taken) // the researcher takes the old text out
+	x = d.decide(t, decisions.Withdraw, withdrawal(x, 1))
+	if n := x.Withdraw.NotCarried; len(n) != 2 || n[0].Edit.Added != taken || n[1].Edit.Removed != mine {
+		t.Fatalf("%+v", n)
+	}
+	d.decide(t, decisions.Defer, func(r *decision.Request) { deferral(f.Proposal)(r); r.Hold.ReopenCondition = condition })
+	for _, word := range []string{"合法 0 1", mine, taken, condition} {
+		q := sharing(0)
+		q.Question = "關於" + word
+		_, e := Preview(f.Runs, w, q)
+		if word == "合法 0 1" {
+			t04.Must(t, e)
+		} else {
+			refused(t, e, Restricted, "text")
+		}
+	}
 }
