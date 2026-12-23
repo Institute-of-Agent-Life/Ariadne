@@ -1482,6 +1482,11 @@ func TestAccountStillFits(t *testing.T) {
 		cut := strings.LastIndex(strings.TrimSuffix(text, "\n"), "\n") + 1
 		cut = strings.LastIndex(text[:cut-1], "\n") + 1
 		must(t, l.root().WriteFile(usageFile(study, first.ID), []byte(text[:cut]), 0o600))
+		// A new version needs more, since it may be interrupted as well.
+		q := p
+		q.Caps.Minutes++
+		_, err = l.Save(study, me, PlanRequest{l.head("simulation", 2), q})
+		field(t, err, full)
 		if _, r := l.finish(second); n != 5*200 || r.Scenarios[0].Stop != stopReps {
 			t.Fatal(n, r)
 		}
