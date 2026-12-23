@@ -218,8 +218,10 @@ func (t *draft) reach(p *branch.Proposal, at record.Impact) error {
 	case "task":
 		var of jobs.Task
 		raw, e := t.Workspace().ReadFile("tasks/" + at.ID + "/task.json")
-		if fs.ID(at.ID) && e == nil && json.Unmarshal(raw, &of) == nil && of.Study == t.r.Study.ID {
-			return nil
+		if fs.ID(at.ID) && e == nil && json.Unmarshal(raw, &of) == nil {
+			if same, e := of.SameStudy(jobs.Task{Study: t.r.Study.ID, Synthetic: jobs.KindOf(t.r.Study.Synthetic)}); same || e != nil {
+				return e
+			}
 		}
 	}
 	return fmt.Errorf("%w：影响范围", branch.ErrInvalid)

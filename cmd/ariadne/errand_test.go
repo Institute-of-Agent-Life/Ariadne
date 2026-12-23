@@ -283,7 +283,9 @@ func TestErrandAssistant(t *testing.T) {
 	}
 	// A request id that other work already has starts nothing.
 	taken := f.request("taken", "helper", "撞號", true)
-	require(t, f.Jobs().Locked(func() error { return f.Jobs().Task(jobs.Task{ID: "other", Study: "t01", By: "tester"}) }))
+	require(t, f.Jobs().Locked(func() error {
+		return f.Jobs().Task(jobs.Task{ID: "other", Study: "t01", Synthetic: jobs.Synthetic, By: "tester"})
+	}))
 	if _, e := f.Jobs().ExecuteExternal(jobs.Binding{Kind: "assist", RequestID: "taken", TaskID: "other", StepKey: "other", OriginStep: "other", Executor: f.fps["helper"], GrantIDs: []string{"helper-assist_code"}, PolicyVersion: 1, CopySHA256: strings.Repeat("0", 64), InstructionSHA256: strings.Repeat("0", 64)}, func(j *jobs.Job) error { return nil }); e != nil {
 		t.Log(e)
 	}

@@ -12,7 +12,7 @@ func turn(id string) Binding {
 func TestExistingTask(t *testing.T) {
 	for _, from := range []string{"", "original"} {
 		s := setup(t)
-		task := Task{ID: "task", Study: "study", Branch: "branch", Selection: "sel", Goal: "goal", Channel: "local", By: "r", ContinuesFrom: from}
+		task := Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "branch", Selection: "sel", Goal: "goal", Channel: "local", By: "r", ContinuesFrom: from}
 		must(t, s.Locked(func() error { return s.Task(task) }))
 		before, e := s.Root.ReadFile("tasks/task/task.json")
 		must(t, e)

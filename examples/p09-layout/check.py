@@ -1844,7 +1844,7 @@ def jobs_check(items, expected, ids, where, since, until, sessions, registry, pr
             require(row["task_id"] not in tasks and not job, where+".task_id")
             session = sessions[row["task_id"]]
             tasks.add(session.task)
-            for k, v in dict(study=session.sid, branch=session.key[-1], task_id=session.task,
+            for k, v in dict(study=session.sid, synthetic=True, branch=session.key[-1], task_id=session.task,
                              channel="mock", selection=session.selection["id"], goal=session.text["base"]).items():
                 equal(data[k], v, where+".task."+k)
             continue

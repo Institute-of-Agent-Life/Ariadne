@@ -120,8 +120,10 @@ func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 		if e != nil || of.ID != id {
 			return false, ErrUnverified
 		}
-		if at.Scope == "branch" && of.Study == d.Study.ID && (of.Branch == at.ID || started) {
-			return true, nil
+		if at.Scope == "branch" && (of.Branch == at.ID || started) {
+			if same, e := of.SameStudy(Task{Study: d.Study.ID, Synthetic: KindOf(d.Study.Synthetic)}); same || e != nil {
+				return same, e
+			}
 		}
 		seen[id], started = true, false
 		id = of.ContinuesFrom

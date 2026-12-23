@@ -15,15 +15,16 @@ var ErrTaken = errors.New("研究者已接管這個範圍，不再派發新工�
 // Takeover holds one task, and every other task on the same branch and
 // selection, for the researcher. It ends with a Handback.
 type Takeover struct {
-	Schema     string `json:"schema"`
-	ID         string `json:"takeover_id"`
-	RequestID  string `json:"request_id"`
-	TaskID     string `json:"task_id"`
-	Study      string `json:"study"`
-	Branch     string `json:"branch"`
-	Selection  string `json:"selection"`
-	By         string `json:"by"`
-	Researcher string `json:"researcher"` // the executor that may go on
+	Schema     string    `json:"schema"`
+	ID         string    `json:"takeover_id"`
+	RequestID  string    `json:"request_id"`
+	TaskID     string    `json:"task_id"`
+	Study      string    `json:"study"`
+	Synthetic  StudyKind `json:"synthetic,omitzero"`
+	Branch     string    `json:"branch"`
+	Selection  string    `json:"selection"`
+	By         string    `json:"by"`
+	Researcher string    `json:"researcher"` // the executor that may go on
 	// Step is the last event before the takeover. Drafts are compared with it.
 	Step int64    `json:"step"`
 	Jobs []string `json:"jobs"` // what had not ended yet
@@ -64,7 +65,7 @@ func (s *Store) TakeOver(request, task, by, researcher string) (Takeover, error)
 		if e := s.load("tasks/"+task+"/task.json", &of); e != nil {
 			return e
 		}
-		t.Study, t.Branch, t.Selection = of.Study, of.Branch, of.Selection
+		t.Study, t.Synthetic, t.Branch, t.Selection = of.Study, of.Synthetic, of.Branch, of.Selection
 		var old Takeover
 		if e := s.load(takeovers+t.ID+".json", &old); e == nil {
 			same := t
@@ -304,7 +305,7 @@ func (s *Store) Takeovers() ([]Takeover, error) {
 		}
 		// A scope that does not match its task would let work through.
 		var of Task
-		if e = s.load("tasks/"+t.TaskID+"/task.json", &of); e != nil || of.ID != t.TaskID || of.Study != t.Study || of.Branch != t.Branch || of.Selection != t.Selection {
+		if e = s.load("tasks/"+t.TaskID+"/task.json", &of); e != nil || of.ID != t.TaskID || of.Study != t.Study || of.Synthetic != t.Synthetic || of.Branch != t.Branch || of.Selection != t.Selection {
 			return nil, ErrUnverified
 		}
 		back, e := s.HandedBack(id)
@@ -369,8 +370,10 @@ func (s *Store) within(t Takeover, j *Job) (bool, error) {
 		if e := s.load("tasks/"+id+"/task.json", &of); e != nil || of.ID != id {
 			return false, ErrUnverified // whose work this is cannot be told
 		}
-		if len(seen) == 1 && of.Study == t.Study && of.Branch == t.Branch && of.Selection == t.Selection {
-			return true, nil
+		if len(seen) == 1 && of.Branch == t.Branch && of.Selection == t.Selection {
+			if same, e := of.SameStudy(Task{ID: t.TaskID, Study: t.Study, Synthetic: t.Synthetic}); same || e != nil {
+				return same, e
+			}
 		}
 		id = of.ContinuesFrom
 	}

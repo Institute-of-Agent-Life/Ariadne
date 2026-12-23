@@ -180,7 +180,7 @@ func (f *fixture) selection(t *testing.T, run string, keys ...string) string {
 		return id // it is pinned by its digest
 	}
 	must(t, os.MkdirAll(filepath.Dir(file), 0700))
-	must(t, os.WriteFile(file, encode(map[string]any{"schema": "ariadne.selection/v1", "id": id, "context": lineage.Context{Study: r.Declaration.Study.ID, Branch: r.Declaration.Branch.ID, Run: run, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": items, "synthetic": true, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()}), 0600))
+	must(t, os.WriteFile(file, encode(map[string]any{"schema": "ariadne.selection/v1", "id": id, "context": lineage.Context{Study: r.Declaration.Study.ID, Branch: r.Declaration.Branch.ID, Run: run, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": items, "synthetic": r.Declaration.Synthetic, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()}), 0600))
 	return id
 }
 

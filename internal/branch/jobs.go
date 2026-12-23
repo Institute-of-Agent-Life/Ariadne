@@ -65,7 +65,7 @@ func (b Binding) record() []byte {
 	return encode(registration{Binding: b, Parent: j.Parent, Continues: j.Continues, PolicyVersion: j.PolicyVersion, Kind: j.Kind, TaskID: j.TaskID, StepKey: j.StepKey, OriginStep: j.OriginStep, Executor: j.Executor, GrantIDs: j.GrantIDs, CodeChange: j.CodeChange})
 }
 func task(p *Proposal, b *baseData, j jobs.Binding) jobs.Task {
-	t := jobs.Task{ID: j.TaskID, Study: b.commands.Study, Branch: p.ID, Goal: p.Purpose, Channel: "local", By: p.CreatedBy}
+	t := jobs.Task{ID: j.TaskID, Study: b.commands.Study, Synthetic: jobs.KindOf(b.decl.Synthetic), Branch: p.ID, Goal: p.Purpose, Channel: "local", By: p.CreatedBy}
 	if p.Selection != nil {
 		t.Selection = p.Selection.ID
 	}
@@ -913,13 +913,12 @@ func (d *Dispatcher) agentReady(request, id string) error {
 				return ErrConflict
 			}
 		}
-		_, b, e := d.checked(id)
+		p, b, e := d.checked(id)
 		if e != nil {
 			return ErrConflict
 		}
-		task, e := readJSON[jobs.Task](d.work, "tasks/"+x.TaskID+"/task.json")
-		if e != nil || task.Study != b.commands.Study {
-			return ErrConflict
+		if _, e = d.agentTask(x.TaskID, task(p, b, jobs.Binding{})); e != nil {
+			return e
 		}
 	}
 	s := d.store()
@@ -930,19 +929,31 @@ func (d *Dispatcher) agentReady(request, id string) error {
 	}
 	return nil
 }
+
+// agentTask reads the task of an agent that asks for work on a proposal. The
+// proposal has to be of the same study.
+func (d *Dispatcher) agentTask(id string, own jobs.Task) (jobs.Task, error) {
+	t, e := readJSON[jobs.Task](d.work, "tasks/"+id+"/task.json")
+	if e != nil {
+		return own, ErrConflict
+	}
+	same, e := t.SameStudy(own)
+	if e == nil && !same {
+		e = ErrConflict
+	}
+	return *t, e
+}
 func (d *Dispatcher) boundTask(p *Proposal, b *baseData, j jobs.Binding) (jobs.Task, error) {
 	t := task(p, b, j)
 	if d.actor == nil {
 		return t, nil
 	}
 	if d.actor.Step != nil {
-		old, e := readJSON[jobs.Task](d.work, "tasks/"+j.TaskID+"/task.json")
-		if e != nil || old.Study != t.Study {
-			return t, ErrConflict
-		}
-		return *old, nil
+		return d.agentTask(j.TaskID, t)
 	}
-	if old, e := readJSON[jobs.Task](d.work, "tasks/"+j.TaskID+"/task.json"); e == nil && old.Study == t.Study {
+	// This task is named after the proposal. One from before the kind of a study
+	// was recorded is therefore still the right one.
+	if old, e := readJSON[jobs.Task](d.work, "tasks/"+j.TaskID+"/task.json"); e == nil && old.Study == t.Study && (old.Synthetic == t.Synthetic || old.Synthetic == jobs.Unsaid) {
 		return *old, nil
 	}
 	return t, nil

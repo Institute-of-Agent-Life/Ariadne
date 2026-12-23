@@ -391,7 +391,7 @@ func TestUnseenChange(t *testing.T) {
 	s := calls(f.Dispatcher)
 	for _, id := range []string{"task", "ended", "busy"} {
 		must(t, s.Locked(func() error {
-			return s.Task(jobs.Task{ID: id, Study: "t01", Branch: "elsewhere", Channel: "synthetic"})
+			return s.Task(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic, Branch: "elsewhere", Channel: "synthetic"})
 		}))
 	}
 	f.save(t, "base", "idea", "初稿", 0)

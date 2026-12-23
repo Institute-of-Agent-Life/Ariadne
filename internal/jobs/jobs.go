@@ -11,14 +11,15 @@ import (
 )
 
 type Task struct {
-	ID            string `json:"task_id"`
-	Study         string `json:"study"`
-	Branch        string `json:"branch"`
-	Selection     string `json:"selection"`
-	Goal          string `json:"goal"`
-	Channel       string `json:"channel"`
-	By            string `json:"by"`
-	ContinuesFrom string `json:"continues_from,omitempty"`
+	ID            string    `json:"task_id"`
+	Study         string    `json:"study"`
+	Synthetic     StudyKind `json:"synthetic,omitzero"`
+	Branch        string    `json:"branch"`
+	Selection     string    `json:"selection"`
+	Goal          string    `json:"goal"`
+	Channel       string    `json:"channel"`
+	By            string    `json:"by"`
+	ContinuesFrom string    `json:"continues_from,omitempty"`
 	// Request names the only job of a task that has one, from the first moment.
 	// So the job can be stopped before anything else about it is on record.
 	Request string `json:"request_id,omitempty"`
@@ -276,11 +277,14 @@ func (s *Store) Task(t Task) error {
 	var prior Task
 	file := "tasks/" + t.ID + "/task.json"
 	if e := s.load(file, &prior); e == nil {
-		if t != prior {
+		if !t.Repeats(prior) {
 			return ErrConflict
 		}
 		return nil
 	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	if e := t.Identified(); e != nil {
 		return e
 	}
 	if e := s.Emit("task", t.ID, "", t); e != nil {

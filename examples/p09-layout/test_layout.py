@@ -223,7 +223,7 @@ def probe_jobs(base, ids, mode=None):
     for key in ("jia/b", "yi/a"):
         sid, branch = key.split("/")
         ref = selection_ref(base / "workspace", ids["$run:"+key])
-        task = dict(task_id="task-"+sid, study=sid, branch=branch, selection=ref["id"],
+        task = dict(task_id="task-"+sid, study=sid, synthetic=True, branch=branch, selection=ref["id"],
                     channel="mock", goal=read(ROOT / "strings.json")["strings"]["base"]["text"])
         turns = []
         for actor in ("one", "two", "three"):

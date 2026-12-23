@@ -240,7 +240,7 @@ func TestWithdrawnLaunch(t *testing.T) {
 		"taken": func(f *fixture, id string) {
 			var of jobs.Task
 			must(f.t, load(f.s, "tasks/"+id+"/task.json", &of))
-			held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: id, Study: of.Study, Branch: of.Branch, Selection: of.Selection, By: "r", Researcher: policy.Local()}
+			held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: id, Study: of.Study, Synthetic: of.Synthetic, Branch: of.Branch, Selection: of.Selection, By: "r", Researcher: policy.Local()}
 			must(f.t, f.s.Locked(func() error { return f.s.CreateLocked("takeovers/"+held.ID+".json", held) }))
 		},
 		// Nothing announces that a grant ran out.

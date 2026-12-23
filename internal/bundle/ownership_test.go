@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +47,45 @@ func selectionOf(t *testing.T, work, proposal string) string {
 	var p struct{ Selection struct{ ID string } }
 	t04.Must(t, json.Unmarshal(t04.Read(t, work+"/proposals/"+proposal+"/proposal.json"), &p))
 	return p.Selection.ID
+}
+
+// earlierTest hands over a workspace whose tasks are from before they said which
+// kind of study they are for. The same files go along as otherwise.
+func earlierTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	before, e := Preview(f.Runs, w, q)
+	t04.Must(t, e)
+	kind := regexp.MustCompile(`"synthetic":(true|false),`)
+	tasks, e := filepath.Glob(w + "/tasks/*/task.json")
+	t04.Must(t, e)
+	for _, p := range tasks {
+		b := t04.Read(t, p)
+		if len(kind.FindAll(b, -1)) != 1 {
+			t.Fatal(string(b))
+		}
+		t04.Write(t, p, kind.ReplaceAll(b, nil))
+	}
+	lines, n := bytes.SplitAfter(t04.Read(t, w+"/events.jsonl"), []byte("\n")), 0
+	for i, b := range lines {
+		if bytes.Contains(b, []byte(`"type":"task"`)) {
+			lines[i] = kind.ReplaceAll(b, nil)
+			n++
+		}
+	}
+	if n == 0 || n != len(tasks) {
+		t.Fatal(n, len(tasks))
+	}
+	t04.Write(t, w+"/events.jsonl", bytes.Join(lines, nil))
+	_, a := emit(t, f.Runs, w, q, "earlier")
+	paths := func(items []Item) (out []string) {
+		for _, it := range items {
+			out = append(out, fmt.Sprint(it.Path, it.Class, it.Decision, it.Reason))
+		}
+		return out
+	}
+	if !slices.Equal(paths(before.Items), paths(a.m.Items)) {
+		t.Fatal(paths(before.Items), paths(a.m.Items))
+	}
 }
 
 func ownershipTest(t *testing.T, f *study.Fixture, q Request) {
@@ -248,7 +289,7 @@ func stepsTest(t *testing.T, f *study.Fixture, q Request) {
 	root, e := os.OpenRoot(w)
 	t04.Must(t, e)
 	s := &jobs.Store{Root: root}
-	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
+	task := jobs.Task{ID: "talk", Study: "t04", Synthetic: jobs.Synthetic, Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
 	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
 	turn := jobs.Binding{Kind: "model_turn", TaskID: task.ID, RequestID: "turn-one", StepKey: "think", OriginStep: "think", Executor: "fake", ContextID: "ctx", ContextSHA256: t04.SHA(nil)}
 	j, e := s.ExecuteExternal(turn, func(j *jobs.Job) error {
@@ -279,7 +320,7 @@ func wordsTest(t *testing.T, f *study.Fixture, q Request) {
 	root, e := os.OpenRoot(w)
 	t04.Must(t, e)
 	s := &jobs.Store{Root: root}
-	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
+	task := jobs.Task{ID: "talk", Study: "t04", Synthetic: jobs.Synthetic, Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
 	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
 	const draft, note = "只在草稿裡的句子", "只在交還說明裡的句子"
 	held, e := s.TakeOver("take", task.ID, "tester", "researcher")

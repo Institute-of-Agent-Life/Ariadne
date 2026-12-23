@@ -1376,6 +1376,66 @@ func TestRepeatedRequestSaysHowItStands(t *testing.T) {
 	}
 }
 
+// The task of a delegation from before the kind of a study was recorded lacks it.
+// The same request finds that task again, whether it was confirmed by then or
+// not, and leaves it as it is.
+func TestEarlierDelegation(t *testing.T) {
+	t.Parallel()
+	for _, confirmed := range []bool{true, false} {
+		l := newLab(t)
+		in := l.want("work", "yuki", "核對產品月的規則。")
+		made := l.shown(in)
+		if confirmed {
+			l.ask("delegations", in, &made)
+			l.reaches(made.Task, "completed")
+		}
+		l.shut(l.api)
+		file, log := l.work+"/tasks/"+made.Task+"/task.json", l.work+"/events.jsonl"
+		whole := contents(t, file)
+		earlier := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
+		if n := bytes.Count(contents(t, log), whole); n != 1 || bytes.Equal(earlier, whole) {
+			t.Fatal(n, string(whole))
+		}
+		must(t, os.WriteFile(log, bytes.Replace(contents(t, log), whole, earlier, 1), 0600))
+		must(t, os.WriteFile(file, earlier, 0600))
+		l.open()
+		if !confirmed {
+			// What was shown then is the digest of a task without the kind.
+			w, e := l.desk.workerFor(made.Task)
+			must(t, e)
+			content, e := w.stage()
+			must(t, e)
+			sum, e := w.seal(content)
+			must(t, e)
+			shown := l.work + "/" + shownFile(made.Task)
+			text := bytes.Replace(contents(t, shown), []byte(made.SHA256), []byte(sum), 1)
+			if sum == made.SHA256 || !bytes.Contains(text, []byte(sum)) {
+				t.Fatal(string(text))
+			}
+			must(t, os.WriteFile(shown, text, 0600))
+			delete(in, "content_sha256")
+			if l.shown(in).SHA256 != sum {
+				t.Fatal(in)
+			}
+		}
+		for range 2 {
+			var again labAnswer
+			l.ask("delegations", in, &again)
+			if again.Task != made.Task || confirmed && again.Job != made.Job || !again.Created {
+				t.Fatal(made, again)
+			}
+		}
+		l.reaches(made.Task, "completed")
+		if l.yuki.posts() != 1 || !bytes.Equal(contents(t, file), earlier) {
+			t.Fatal(l.yuki.posts(), string(contents(t, file)))
+		}
+		in["goal"] = "另一個目標。"
+		if code, got := l.call("delegations", in); code != 409 {
+			t.Fatal(code, string(got))
+		}
+	}
+}
+
 // reviewer sets up a channel that may look at a delegation, for a known price.
 // What it returns counts its calls in the present core.
 func (l *lab) reviewer(calls *atomic.Int32, edit func(int32, *model.Response) error) func() {
@@ -1844,7 +1904,7 @@ func TestStopOfOtherServiceWork(t *testing.T) {
 	l := newLab(t)
 	s := &jobs.Store{Root: l.desk.s.Root}
 	must(t, s.Locked(func() error {
-		return s.Task(jobs.Task{ID: "elsewhere", Study: "t01", Goal: "goal", Channel: "yuki", By: "tester"})
+		return s.Task(jobs.Task{ID: "elsewhere", Study: "t01", Synthetic: jobs.Synthetic, Goal: "goal", Channel: "yuki", By: "tester"})
 	}))
 	j, e := s.ExecuteExternal(jobs.Binding{RequestID: "earlier", Kind: "yuki", TaskID: "elsewhere", StepKey: "step", OriginStep: "step", Executor: l.fps["yuki"],
 		Yuki: &jobs.YukiBinding{Origin: "https://service.invalid", Operation: "message", PayloadHash: "x"}}, func(j *jobs.Job) error { return s.Accept(j.ID, "p") })
@@ -1886,6 +1946,8 @@ func TestSealCoversEverything(t *testing.T) {
 				v.SetBool(!v.Bool())
 			case reflect.Int, reflect.Int64:
 				v.SetInt(v.Int() + 1)
+			case reflect.Uint8: // jobs.StudyKind
+				v.SetUint(v.Uint() ^ uint64(jobs.Real^jobs.Synthetic))
 			case reflect.Slice:
 				v.Set(reflect.Append(v.Slice3(0, v.Len(), v.Len()), reflect.New(v.Type().Elem()).Elem()))
 			default:
