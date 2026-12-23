@@ -254,15 +254,22 @@ func (l *lab) call(path string, body any) (int, []byte) {
 	return w.Code, w.Body.Bytes()
 }
 
-// ask sends a request that has to succeed. While the core cannot tell yet whether
-// the work was taken, it says to ask again.
-func (l *lab) ask(path string, body, out any) {
+// settled sends a request until its answer is known. While the core cannot tell
+// yet whether the work was taken, it says to ask again.
+func (l *lab) settled(path string, body any) (int, []byte) {
 	l.Helper()
 	code, got := l.call(path, body)
 	for end := time.Now().Add(2 * time.Minute); code == 409 && strings.Contains(string(got), pending) && time.Now().Before(end); {
 		time.Sleep(50 * time.Millisecond)
 		code, got = l.call(path, body)
 	}
+	return code, got
+}
+
+// ask sends a request that has to succeed.
+func (l *lab) ask(path string, body, out any) {
+	l.Helper()
+	code, got := l.settled(path, body)
 	if code != 200 {
 		l.Fatalf("%s: %d %s", path, code, got)
 	}
@@ -1579,7 +1586,7 @@ func TestChannelSwitched(t *testing.T) {
 			made := l.shown(in)
 			n := 0
 			var act func() (int, []byte)
-			switch act = func() (int, []byte) { return l.call("delegations", in) }; way {
+			switch act = func() (int, []byte) { return l.settled("delegations", in) }; way {
 			case "sent later":
 				l.at("delegation-confirmed", func() error { return errors.New("cut") })
 				act()
@@ -1592,14 +1599,14 @@ func TestChannelSwitched(t *testing.T) {
 				l.ask("delegations", in, &made)
 				act = func() (int, []byte) {
 					n++
-					return l.call("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
+					return l.settled("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
 				}
 			case "risk":
 				l.ask("delegations", in, &made)
 				l.ask("jobs/"+made.Job+"/review", object{"request_id": "ask", "body": object{"channel": "peer"}}, nil)
 				act = func() (int, []byte) {
 					n++
-					return l.call("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
+					return l.settled("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
 				}
 			}
 			mixed := func(key string) object {
@@ -1750,9 +1757,9 @@ func TestAlteredJob(t *testing.T) {
 				act := func() (int, []byte) {
 					n++
 					if way == "cost" {
-						return l.call("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
+						return l.settled("budget/confirm", object{"request_id": "pay-" + fmt.Sprint(n), "body": object{"job_id": made.Job, "amount": 8, "confirm": cost}})
 					}
-					return l.call("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
+					return l.settled("jobs/"+made.Job+"/resume", object{"request_id": "ok-" + fmt.Sprint(n), "body": object{"confirm": risk, "reason": "已核對"}})
 				}
 				file := l.work + "/jobs/" + made.Job + "/job.json"
 				whole := contents(t, file)
