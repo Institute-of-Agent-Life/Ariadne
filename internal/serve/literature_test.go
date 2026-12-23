@@ -674,6 +674,7 @@ func TestAnswersQuoteResult(t *testing.T) {
 	quotes("the ideas", "ideas"+ofV86, nil, 200)
 	quotes("a start", "starts", object{"study": v86, "request_id": "start", "kind": "question", "original": words}, 200)
 	quotes("the starts", "starts"+ofV86, nil, 200)
+	quotes("the start of each study", "starts", nil, 200)
 
 	// The draft of a task may quote it too, and so may what somebody else saved first.
 	saveJSON(t, filepath.Join(w.work, "tasks", "t-1", "task.json"), object{"id": "t-1", "study": "v86"})
@@ -711,13 +712,24 @@ func TestEveryAnswerIsSearched(t *testing.T) {
 		"GET channels": "no text", "POST channels/*/probe": "no text", "POST channels/*/capability": "no text", "GET code-grants/*": "no text", "GET acceptance": "no text",
 		"GET code-changes/*": "any study", "GET drafts": "each draft", "GET drafts/*": "its task", "POST drafts": "its task", "GET egress/*": "its study",
 	}
+	work, e := os.OpenRoot(t.TempDir())
+	must(t, e)
+	defer work.Close()
+	studies := slices.Concat(libraryRoutes, modelRoutes) // these ask for the study
 	known := map[string]bool{}
 	for _, x := range routes {
 		name := x.method + " " + x.path
 		known[name] = true
-		_, one := (&visit{desk: &desk{}, r: httptest.NewRequest(x.method, "/v1/"+x.path+map[string]string{"GET": "?study=v86&synthetic=true"}[x.method], nil), path: x.path, body: []byte(map[string]string{"POST": `{"study":{"id":"v86","synthetic":true}}`}[x.method])}).about()
-		study := slices.ContainsFunc(slices.Concat(libraryRoutes, modelRoutes), func(y route) bool { return y.path == x.path && y.method == x.method }) || strings.HasPrefix(x.path, "tasks/")
-		if others[name] == "" && (!study || !one) {
+		target, body := "/v1/"+x.path, ""
+		if slices.ContainsFunc(studies, func(y route) bool { return y.path == x.path && y.method == x.method }) {
+			if x.method == "GET" {
+				target += ofV86
+			} else {
+				body = `{"study":{"id":"v86","synthetic":true}}`
+			}
+		}
+		_, one := (&visit{desk: &desk{work: work}, r: httptest.NewRequest(x.method, target, nil), path: x.path, id: "none", body: []byte(body)}).about()
+		if others[name] == "" && !one {
 			t.Errorf("nobody said what %s may quote", name)
 		}
 	}

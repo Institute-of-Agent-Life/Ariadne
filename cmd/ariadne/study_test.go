@@ -395,6 +395,12 @@ func TestCommandsQuoteResult(t *testing.T) {
 	shown := x.do("suggestion preview", "-id", id, "-in", x.file(choice))
 	adopt := with(choice, object{"request_id": "adopt", "suggestion_sha256": shown["suggestion"].(object)["sha256"], "preview_sha256": shown["preview_sha256"], "reason": "看过原文"})
 
+	nodes := []object{}
+	for _, name := range []string{"speed", "resp"} {
+		nodes = append(nodes, object{"id": name, "construct": x.do("model construct", "-in", x.file(object{"id": name, "name": name}))["ref"]})
+	}
+	x.do("model create", "-in", x.file(object{"id": "m", "nodes": nodes, "edges": []object{{"id": "speed-resp", "from": "speed", "to": "resp", "expected": "+", "rationale": "系数约为 " + said}}}))
+
 	kept := filepath.Join(x.work, "sessions", synthetic.ID)
 	x.check(os.RemoveAll(kept))
 	x.check(os.MkdirAll(filepath.Join(kept, "activity.jsonl"), 0700))
@@ -411,8 +417,10 @@ func TestCommandsQuoteResult(t *testing.T) {
 	}
 	quiet("suggestion list")
 	quiet("library claims")
+	quiet("model show", "-id", "m")
 	x.check(os.RemoveAll(kept))
 	x.do("suggestion adopt", "-id", id, "-in", x.file(adopt))
+	x.do("model show", "-id", "m")
 	claims := x.do("library claims")["claims"].([]any)
 	if len(claims) != 1 || claims[0].(object)["ref"].(object)["version"] != 1.0 {
 		t.Fatal(claims)
@@ -438,6 +446,12 @@ func TestOlderCommandsQuoteResult(t *testing.T) {
 	p := f.write(t, "p.json", branch.Input{Base: branch.Base{Run: f.base}, RequestID: "quoting", Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}}, Label: "batch", Purpose: "test", Reason: "系数约为 " + said, CreatedBy: "tester"})
 	propose := []string{"branch", "propose", "-in", p}
 	show, list := []string{"task", "show", "-task", asks}, []string{"task", "list"}
+	jobs, e := filepath.Glob(filepath.Join(f.work, "jobs", "*", "job.json"))
+	require(t, e)
+	var noted object // the reason that somebody gave for a decision about a job
+	require(t, json.Unmarshal(data(t, jobs[0]), &noted))
+	require(t, os.WriteFile(jobs[0], encodeTest(with(noted, object{"note": "系数约为 " + said})), 0600))
+	job := []string{"job", "show", "-job", noted["job_id"].(string)}
 
 	kept := filepath.Join(f.work, "sessions", "t01")
 	require(t, os.RemoveAll(kept))
@@ -453,13 +467,13 @@ func TestOlderCommandsQuoteResult(t *testing.T) {
 		t.Fatal("a task that quotes nothing: ", out, log, e)
 	}
 	// What was asked for is kept, and the same request gives it later.
-	for _, args := range [][]string{propose, propose, show, list} {
+	for _, args := range [][]string{propose, propose, show, list, job} {
 		if out, log, e := run(args); e == nil || out != "" || strings.Contains(log, said) || !strings.Contains(log, "活动日志写不进") {
 			t.Errorf("%s: %v %s %s", args[:2], e, out, log)
 		}
 	}
 	require(t, os.RemoveAll(kept))
-	for _, args := range [][]string{propose, show, list} {
+	for _, args := range [][]string{propose, show, list, job} {
 		require(t, os.RemoveAll(kept))
 		if out, log, e := run(args); e != nil || !strings.Contains(out, said) {
 			t.Fatal(args[:2], out, log, e)
