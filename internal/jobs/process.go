@@ -79,7 +79,7 @@ func (g *Group) Start(ctx context.Context, cmd *exec.Cmd) error {
 			}
 			// A takeover can have been cut off before it asked this work to stop.
 			if e = g.store.TakenLocked(j); errors.Is(e, ErrTaken) || errors.Is(e, ErrHeld) {
-				return errors.Join(context.Canceled, g.store.stopLocked(j))
+				return errors.Join(context.Canceled, g.store.stopLocked(j, causeOf(e)))
 			} else if e != nil {
 				return e
 			}
@@ -241,10 +241,11 @@ func (s *Store) takeover(j *Job) bool {
 	}
 	return false
 }
-func (s *Store) stopLocked(j *Job) error {
+func (s *Store) stopLocked(j *Job, c Cause) error {
 	if j.StopRequested {
 		return nil
 	}
+	j.because(c)
 	if j.Exec == "registered" && j.Waiting != "" {
 		return s.WithdrawLocked(j, "等待期間已停止")
 	}
@@ -257,7 +258,7 @@ func (s *Store) Control(id, op string) error {
 			return ErrConflict
 		}
 		if op == "stop" {
-			return s.stopLocked(j)
+			return s.stopLocked(j, Cause{Kind: CauseStopped})
 		}
 		if j.Exec != "started" || !j.script() || j.StopRequested {
 			return ErrConflict
@@ -428,6 +429,7 @@ func (s *Store) Supervise(id, nonce string, ready func(), run func(*Job, *Group)
 			err = s.Validate(j)
 		}
 		if err != nil {
+			j.because(causeOf(err))
 			return errors.Join(err, s.abandon(j))
 		}
 		if err = s.stage("validated"); err != nil {

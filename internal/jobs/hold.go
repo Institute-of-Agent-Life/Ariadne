@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -10,29 +9,48 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 )
 
-// ErrHeld refuses work in a direction that the researcher deferred or rejected.
-// It names the decision, so that the researcher can look it up or withdraw it.
-var ErrHeld = fmt.Errorf("%w：研究者已暂缓或否决这个范围", ErrConflict)
-
 // heldLocked returns ErrHeld for work that a deferral or a rejection covers.
 // Unlike a takeover it holds for the researcher too.
 func (s *Store) heldLocked(j *Job) error {
-	// A decision that cannot be completed may be the one that covers this work.
+	holds, e := s.decided()
+	ids, bad := s.heldBy(holds, j)
+	e = errors.Join(e, bad)
+	if len(ids) > 0 {
+		return errors.Join(&Held{ids}, e)
+	}
+	return e
+}
+
+// decided completes a decision that was cut off and returns what is in force. It
+// returns ErrUnverified if the decisions cannot all be read: one that cannot may
+// cover any work.
+func (s *Store) decided() (record.Log, error) {
 	bad := s.completeDecision()
 	if bad != nil {
 		bad = errors.Join(ErrUnverified, bad)
 	}
-	ids, e := s.HeldByLocked(j)
-	if len(ids) > 0 {
-		return errors.Join(fmt.Errorf("%w（决定 %s）", ErrHeld, ids[0]), bad, e)
-	}
-	return errors.Join(bad, e)
+	holds, e := s.holds()
+	return holds, errors.Join(bad, e)
+}
+
+// DecidedLocked is the check before a program that is not the work of a job: it
+// does not start while a decision cannot be read. The start of a job makes the
+// same check, and asks in addition whether a decision covers it. The caller holds
+// dispatch.lock.
+func (s *Store) DecidedLocked() error {
+	_, e := s.decided()
+	return e
 }
 
 // HeldByLocked names the deferrals and rejections in force that cover a job. An
 // error says that there may be others.
-func (s *Store) HeldByLocked(j *Job) (ids []string, e error) {
+func (s *Store) HeldByLocked(j *Job) ([]string, error) {
 	holds, e := s.holds()
+	ids, bad := s.heldBy(holds, j)
+	return ids, errors.Join(e, bad)
+}
+
+func (s *Store) heldBy(holds record.Log, j *Job) (ids []string, e error) {
 	for _, d := range holds {
 		in, bad := s.covers(d, j)
 		if in {
@@ -160,7 +178,7 @@ func (s *Store) stopHeld(d record.Decision) error {
 	list, bad := s.HeldLocked(d)
 	for _, j := range list {
 		if j.Passed() {
-			if e := s.stopLocked(j); e != nil {
+			if e := s.stopLocked(j, Cause{CauseHeld, []string{d.ID}}); e != nil {
 				return e
 			}
 		}

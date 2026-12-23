@@ -237,6 +237,9 @@ func (b *baseData) checkDecisions(p *Proposal, next tables, l *lineage.Run) erro
 	return nil
 }
 func (d *Dispatcher) checkBatch(b *baseData, m baseline.Manifest, files map[string][]byte) error {
+	if e := d.store().DecidedLocked(); e != nil {
+		return e
+	}
 	batch := b.commands.Batch
 	root := ".tmp-batch-" + token()
 	if e := d.work.Mkdir(root, 0700); e != nil {

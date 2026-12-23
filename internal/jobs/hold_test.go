@@ -256,10 +256,11 @@ func TestDamagedHold(t *testing.T) {
 		open   bool
 		damage func(string) string
 	}{
-		"decision": {record.Path(id), false, func(string) string { return "{" }},
-		"marker":   {"decisions/.tmp-open", false, func(string) string { return "../x" }},
-		"no id":    {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":""}`)},
-		"no scope": {record.Path(id), false, rewrite(at, `"impact":{}`)},
+		"only an index is left": {record.Path(id), false, gone},
+		"decision":              {record.Path(id), false, func(string) string { return "{" }},
+		"marker":                {"decisions/.tmp-open", false, func(string) string { return "../x" }},
+		"no id":                 {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":""}`)},
+		"no scope":              {record.Path(id), false, rewrite(at, `"impact":{}`)},
 		// Each of these is whole by itself, and only the others tell.
 		"another scope":   {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},
 		"another promise": {intent, false, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},
@@ -298,6 +299,9 @@ func TestDamagedHold(t *testing.T) {
 			must(t, s.Root.WriteFile(c.file, []byte(changed), 0600))
 		} else {
 			must(t, s.Root.Remove(c.file))
+		}
+		if name == "only an index is left" {
+			must(t, s.Root.RemoveAll("decisions"))
 		}
 		next := turn("second")
 		next.TaskID = "task"
@@ -364,17 +368,18 @@ func TestDecidedBeforeDelivery(t *testing.T) {
 		decide func(*testing.T, *Store) error
 		want   error
 		stops  int
+		cause  string
 	}{
-		"intent":   {commit("decision-intent", false), ErrConflict, 1},
-		"recorded": {commit("decision-recorded", false), ErrConflict, 1},
-		"damaged":  {commit("decision-intent", true), ErrUnverified, 0},
+		"intent":   {commit("decision-intent", false), ErrConflict, 1, CauseHeld},
+		"recorded": {commit("decision-recorded", false), ErrConflict, 1, CauseHeld},
+		"damaged":  {commit("decision-intent", true), ErrUnverified, 0, CauseRefused},
 		"takeover": {func(t *testing.T, s *Store) error {
 			s.Fault = cut("taken_over")
 			if _, e := s.TakeOver("over", "task", "tester", "researcher"); !errors.Is(e, errCut) {
 				t.Fatal(e)
 			}
 			return nil
-		}, ErrTaken, 0},
+		}, ErrTaken, 0, CauseTaken},
 	} {
 		s := setup(t)
 		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "other", Study: "study", Branch: "side"})
@@ -397,7 +402,7 @@ func TestDecidedBeforeDelivery(t *testing.T) {
 			t.Error(name, ran, e)
 		}
 		id := ID("task-call")
-		if j, e := s.Get(id); e != nil || j.Outcome != "blocked" || j.CostState != "settled" || j.Executed {
+		if j, e := s.Get(id); e != nil || j.Outcome != "blocked" || j.CostState != "settled" || j.Executed || j.Cause == nil || j.Cause.Kind != c.cause {
 			t.Error(name, j, e)
 		}
 		for range 2 {

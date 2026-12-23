@@ -239,7 +239,8 @@ type reuseProbe struct {
 	source, run, digest string
 }
 
-func (p reuseProbe) verify(d *Dispatcher, random string) error {
+func (p reuseProbe) verify(d *Dispatcher, opt RunOptions) error {
+	random := opt.Random
 	v, err := baseline.OpenVerified(filepath.Join(d.runs.Name(), p.run))
 	if err != nil {
 		return err
@@ -269,6 +270,17 @@ func (p reuseProbe) verify(d *Dispatcher, random string) error {
 			}
 		}
 	}
+	s, reuse := d.store(), p.binding.job(nil)
+	reuse.Conditions, reuse.ReuseFrom = &p.conditions, opt.ReuseFrom
+	// The request was reviewed before the lock was let go.
+	start := func(cmd *exec.Cmd) error {
+		return s.Locked(func() error {
+			if e := s.ReviewReuse(reuse); e != nil {
+				return &refused{e}
+			}
+			return cmd.Start()
+		})
+	}
 	for i, probe := range v.Manifest.EnvProbes {
 		record := v.Record.EnvProbes[i]
 		path, err := exec.LookPath(probe.Argv[0])
@@ -289,7 +301,7 @@ func (p reuseProbe) verify(d *Dispatcher, random string) error {
 				return ErrConflict
 			}
 		}
-		if err := checkProbe(ctx, record, env, stdout, stderr); err != nil {
+		if err := checkProbe(ctx, record, env, stdout, stderr, start); err != nil {
 			return err
 		}
 	}
@@ -299,7 +311,12 @@ func (p reuseProbe) verify(d *Dispatcher, random string) error {
 	return ctx.Err()
 }
 
-func checkProbe(ctx context.Context, r baseline.ProbeRecord, env []string, stdout, stderr []byte) error {
+// refused is the review of a request, as opposed to a probe that shows a change.
+type refused struct{ error }
+
+func (r *refused) Unwrap() error { return r.error }
+
+func checkProbe(ctx context.Context, r baseline.ProbeRecord, env []string, stdout, stderr []byte, start func(*exec.Cmd) error) error {
 	root, err := os.MkdirTemp("", "ariadne-probe-")
 	if err != nil {
 		return err
@@ -327,7 +344,7 @@ func checkProbe(ctx context.Context, r baseline.ProbeRecord, env []string, stdou
 	cmd.Stdout, cmd.Stderr = out, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err := cmd.Start(); err != nil {
+	if err := start(cmd); err != nil {
 		return err
 	}
 	err = cmd.Wait()

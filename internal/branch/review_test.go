@@ -255,7 +255,7 @@ root=os.environ["R_LIBS_USER"]
 if os.path.exists(root+"/lock"):
     assert not os.listdir(".")
     with open(open(root+"/lock").read()) as f:
-        fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.flock(f,fcntl.LOCK_EX)
     with open(root+"/checks","a") as f: f.write(os.getcwd()+"\n")
     if os.path.exists(root+"/fail"): sys.exit(3)
 print(open(os.path.join(root,'` + name + `')).read())`}, "timeout_seconds": 30})

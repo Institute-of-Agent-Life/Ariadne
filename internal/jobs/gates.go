@@ -90,6 +90,7 @@ func (s *Store) WithdrawLocked(j *Job, reason string) error {
 		return ErrConflict
 	}
 	if !j.StopRequested {
+		j.because(Cause{Kind: CauseWithdrawn})
 		j.StopRequested = true
 		j.Note = reason
 		if e := s.save(j, "stop_requested"); e != nil {
@@ -136,6 +137,7 @@ func (s *Store) handoff(id string) (*Job, error) {
 			if errors.Is(e, ErrHeld) {
 				j.Note = e.Error()
 			}
+			j.because(causeOf(e))
 			return errors.Join(ErrConflict, e, s.cancelUnstarted(j, true))
 		}
 		return s.write(j.handoffFile(), delivered, false)
@@ -176,8 +178,10 @@ func (s *Store) RevokeLocked(j *Job, reason string) error {
 				return s.lost(j)
 			}
 		}
+		j.because(Cause{Kind: CauseWithdrawn})
 		return s.cancelUnstarted(j, true)
 	}
+	j.because(Cause{Kind: CauseWithdrawn})
 	j.StopRequested = true
 	return s.save(j, "stop_requested")
 }

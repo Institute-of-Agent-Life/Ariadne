@@ -187,7 +187,7 @@ func (s *Store) stopFor(t Takeover) error {
 			return e
 		}
 		if !j.Terminal() {
-			if e = s.stopLocked(j); e != nil {
+			if e = s.stopLocked(j, Cause{Kind: CauseTaken}); e != nil {
 				return e
 			}
 		}
