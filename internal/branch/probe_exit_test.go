@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -55,7 +56,7 @@ func TestProbeWithUnreapedChild(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
-			err := checkProbe(context.Background(), lingeringProbe(tc.delay), os.Environ(), []byte(tc.stdout), nil)
+			err := checkProbe(context.Background(), lingeringProbe(tc.delay), os.Environ(), []byte(tc.stdout), nil, (*exec.Cmd).Start)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}

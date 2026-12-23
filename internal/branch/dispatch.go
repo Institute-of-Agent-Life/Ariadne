@@ -1,6 +1,7 @@
 package branch
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -227,7 +228,7 @@ func (d *Dispatcher) Run(req Request) (*Result, error) {
 func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error) {
 	var probe reuseProbe
 	var verified *reuseProbe
-	attempt := func() (*Result, error) {
+	attempt := func(refusal error) (*Result, error) {
 		return transaction(d, func(d *Dispatcher, blocked conflicts) (*Result, error) {
 			p, b, e := d.checked(req.Proposal)
 			scope := ""
@@ -236,6 +237,9 @@ func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error
 			}
 			if e == nil && p.Generated {
 				e = ErrScope
+			}
+			if e == nil {
+				e = refusal
 			}
 			if e == nil {
 				var res *Result
@@ -248,16 +252,19 @@ func (d *Dispatcher) RunWithOptions(req Request, opt RunOptions) (*Result, error
 			return nil, d.refuse(req, scope, e)
 		})
 	}
-	result, err := attempt()
+	result, err := attempt(nil)
 	if err != errProbeRequired {
 		return result, err
 	}
 	// No lock or execution reservation while the research probes run.
-	if err := probe.verify(d, opt.Random); err != nil {
+	var refusal *refused
+	if err := probe.verify(d, opt); errors.As(err, &refusal) {
+		return attempt(refusal.error)
+	} else if err != nil {
 		return nil, ErrConflict
 	}
 	verified = &probe
-	return attempt()
+	return attempt(nil)
 }
 func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, entry *SweepEntry, blocked conflicts, opt RunOptions, probe *reuseProbe) (*Result, error) {
 	if !valid(req.RequestID) {
@@ -318,7 +325,7 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 			return nil, err
 		}
 		if old, e := d.store().Get(jobs.ID(req.RequestID)); e == nil && old.Outcome == "blocked" {
-			return nil, policy.ErrDenied
+			return nil, cmp.Or(withheld(old), policy.ErrDenied)
 		}
 	}
 	if err := blocked.check(bind); err != nil {
