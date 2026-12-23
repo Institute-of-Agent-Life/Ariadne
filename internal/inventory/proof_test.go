@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -458,6 +459,9 @@ func TestMappedFile(t *testing.T) {
 					t.Fatal(status)
 				}
 				edit(l, dir)
+				if _, err = l.Confirm(ctx, study, me, m, dir); (name == "revoked") != errors.Is(err, errRevoked) || name != "revoked" && err != nil {
+					t.Fatal("given out again", err)
+				}
 				if status, reasons := l.now(t, o.Ref.ID, dir, "A"); status != Candidate || !slices.Equal(reasons, []string{"script_changed"}) {
 					t.Fatal(status, reasons)
 				}
@@ -487,6 +491,17 @@ func TestHeaderGroups(t *testing.T) {
 		"none.csv":   "xw , 0.682733560186 , 0.122854862095 , 64\ny , 0.1 , 0.2 , 64\n",
 		"rows.csv":   "term , A , B\nxw , 0.682733560186 , 1\n , (0.1) , 2\nx , 0.5 , 1\n , (0.122854862095) , 2\nN , 64 , 64\nStandard errors in parentheses , ,\n",
 		"spans.html": page,
+		"parts.csv":  " , 0.25 , 0.25 , 0.5 , 0.5\nterm , estimate , se , estimate , se\n" + row,
+		"under.csv":  "term , estimate , se\nmodel , A , B\nxw , 0.682733560186 , 0.122854862095\nN , 64 , -\n",
+		"both.csv":   "term , estimate , se , estimate , se\nmodel , A , A , B , B\n" + row,
+		"three.csv":  "sample , all , all , all , all\nterm , estimate , se , estimate , se\nmodel , A , A , B , B\n" + row,
+		"stack.csv":  "term , A , B\nxw , 0.682733560186 , 1.5\n , (0.122854862095) , 0.5\nN , 64 , 64\n",
+		"bare.csv":   "xw , 0.682733560186 , 1.5\n , (0.122854862095) , 0.5\nN , 64 , 64\n",
+		"empty.csv":  "term , , B\nxw , 0.682733560186 , 1.5\n , (0.122854862095) , 0.5\nN , 64 , 64\n",
+		"stack.html": "<table><tr><td>term</td><td hidden>A</td><td>B</td></tr>\n<tr><td> xw </td><td> 0.682733560186 </td><td> 1.5 </td></tr>\n<tr><td></td><td> (0.122854862095) </td><td> 0.5 </td></tr>\n<tr><td> N </td><td> 64 </td><td> 64 </td></tr></table>",
+		"seen.html":  "<table><tr><td>term</td><td>A</td><td>B</td></tr>\n<tr><td> xw </td><td> 0.682733560186 </td><td> 1.5 </td></tr>\n<tr><td></td><td> (0.122854862095) </td><td> 0.5 </td></tr>\n<tr><td> N </td><td> 64 </td><td> 64 </td></tr></table>",
+		"tall.html":  "<table><tr><td>model</td><td>A</td><td>B</td></tr>\n<tr><td rowspan=2>term</td><td rowspan=2>estimate</td><td rowspan=2>se</td></tr><tr></tr>\n<tr><td> xw </td><td> 0.682733560186 </td><td> 0.122854862095 </td></tr>\n<tr><td> N </td><td> 64 </td><td> - </td></tr></table>",
+		"tall2.html": "<table><tr><td>model</td><td colspan=2>A</td></tr>\n<tr><td rowspan=2>term</td><td rowspan=2>estimate</td><td rowspan=2>se</td></tr><tr></tr>\n<tr><td> xw </td><td> 0.682733560186 </td><td> 0.122854862095 </td></tr>\n<tr><td> N </td><td> 64 </td><td> - </td></tr></table>",
 	})
 	p, err := l.open(dir)
 	must(t, err)
@@ -510,6 +525,18 @@ func TestHeaderGroups(t *testing.T) {
 		"not called a count":   {"names.csv", Spot{2, 2}, Spot{3, 2}, Spot{4, 2}, [3]at{{2, 3}, {3, 2}, {4, 3}}, false},
 		"no groups":            {"plain.csv", Spot{2, 2}, Spot{2, 3}, Spot{2, 4}, [3]at{{2, 3}, {2, 5}, {2, 7}}, true},
 		"no header":            {"none.csv", Spot{1, 2}, Spot{1, 3}, Spot{1, 4}, [3]at{{1, 3}, {1, 5}, {1, 7}}, false},
+		"numbers as names":     {"parts.csv", Spot{3, 2}, Spot{3, 3}, Spot{4, 2}, [3]at{{3, 3}, {3, 5}, {4, 3}}, true},
+		"models below":         {"under.csv", Spot{3, 2}, Spot{3, 3}, Spot{4, 2}, [3]at{{3, 3}, {3, 5}, {4, 3}}, false},
+		"one model below":      {"both.csv", Spot{3, 2}, Spot{3, 3}, Spot{4, 2}, [3]at{{3, 3}, {3, 5}, {4, 3}}, true},
+		"error of B below":     {"both.csv", Spot{3, 2}, Spot{3, 5}, Spot{4, 2}, [3]at{{3, 3}, {3, 9}, {4, 3}}, false},
+		"above and below":      {"three.csv", Spot{4, 4}, Spot{4, 5}, Spot{5, 4}, [3]at{{4, 7}, {4, 9}, {5, 7}}, true},
+		"stack":                {"stack.csv", Spot{2, 2}, Spot{3, 2}, Spot{4, 2}, [3]at{{2, 3}, {3, 2}, {4, 3}}, true},
+		"stack without header": {"bare.csv", Spot{1, 2}, Spot{2, 2}, Spot{3, 2}, [3]at{{1, 3}, {2, 2}, {3, 3}}, false},
+		"stack without name":   {"empty.csv", Spot{2, 2}, Spot{3, 2}, Spot{4, 2}, [3]at{{2, 3}, {3, 2}, {4, 3}}, false},
+		"stack, hidden header": {"stack.html", Spot{2, 2}, Spot{3, 2}, Spot{4, 2}, [3]at{{2, 4}, {3, 2}, {4, 4}}, false},
+		"stack, seen header":   {"seen.html", Spot{2, 2}, Spot{3, 2}, Spot{4, 2}, [3]at{{2, 4}, {3, 2}, {4, 4}}, true},
+		"tall header, apart":   {"tall.html", Spot{4, 2}, Spot{4, 3}, Spot{5, 2}, [3]at{{3, 4}, {3, 6}, {4, 4}}, false},
+		"tall header":          {"tall2.html", Spot{4, 2}, Spot{4, 3}, Spot{5, 2}, [3]at{{3, 4}, {3, 6}, {4, 4}}, true},
 		"error of another row": {"rows.csv", Spot{2, 2}, Spot{5, 2}, Spot{6, 2}, [3]at{{2, 3}, {5, 2}, {6, 3}}, false},
 	} {
 		file, err := p.table(context.Background(), c.file)
@@ -527,6 +554,14 @@ func TestHeaderGroups(t *testing.T) {
 		f, _ := weigh(x, x.Columns[0], &k, ScriptMap{}, file)
 		if status, reasons := judge(f); c.reproduced != (status == Reproduced) || !c.reproduced && (status != NumericMatch || !slices.Equal(reasons, []string{"column"})) {
 			t.Errorf("%s: %s %v", name, status, reasons)
+		}
+	}
+	// A header that is far too large is not gone through, and proves nothing.
+	for _, rows := range []int{1, 30} {
+		tables, err := parse("a.csv", []byte(strings.Repeat("a"+strings.Repeat(",", 2000)+"\n", rows)+"term,estimate,se,n"+strings.Repeat(",", 1997)+"\nxw,0.5,0.1,64"+strings.Repeat(",", 1997)+"\n"), standard.cells)
+		must(t, err)
+		if at := rows + 2; tables[0].together(Spot{at, 2}, Spot{at, 3}, Spot{at, 4}) != (rows == 1) {
+			t.Error("a header of", rows)
 		}
 	}
 	// A cell that spans a group names all of it.
@@ -563,6 +598,12 @@ func TestSourceProof(t *testing.T) {
 	l := fresh(t)
 	withRuns(t, l, false)
 	o, _ := l.imported(t, sampleColumns(t)["confirmed"].request(), samples+"project")
+	in := func(old, new string) func(string) string {
+		return func(s string) string {
+			at := max(0, strings.Index(s, `"sources": [`)) * min(1, strings.Count(old, "table"))
+			return s[:at] + strings.Replace(s[at:], old, new, 1)
+		}
+	}
 	for name, c := range map[string]struct {
 		edit   func(string) string
 		status Status
@@ -572,8 +613,15 @@ func TestSourceProof(t *testing.T) {
 		"a key twice": {func(s string) string {
 			return strings.Replace(s, `"table": "panel.csv",`, `"table": "panel.csv", "table": "panel.csv",`, 2)
 		}, NumericMatch},
-		"no format": {func(s string) string { return strings.Replace(s, `"YYYY-MM"`, `"MM-YYYY"`, 1) }, NumericMatch},
-		"no key":    {func(s string) string { return strings.Replace(s, "\"app\",\n        \"month\"", "\"app\"", 1) }, NumericMatch},
+		"no format":        {func(s string) string { return strings.Replace(s, `"YYYY-MM"`, `"MM-YYYY"`, 1) }, NumericMatch},
+		"no key":           {func(s string) string { return strings.Replace(s, "\"app\",\n        \"month\"", "\"app\"", 1) }, NumericMatch},
+		"Table, table":     {in(`"table": "panel.csv",`, `"Table": "products.csv", "table": "panel.csv",`), NumericMatch},
+		"table, Table":     {in(`"table": "panel.csv",`, `"table": "panel.csv", "Table": "products.csv",`), NumericMatch},
+		"sources, Sources": {in(`"frame": {`, `"Sources": [{"id": "panel", "table": "products.csv", "key": ["app", "month"]}], "frame": {`), NumericMatch},
+		"Sources, sources": {in(`"sources": [`, `"Sources": [{"id": "panel", "table": "products.csv", "key": ["app", "month"]}], "sources": [`), NumericMatch},
+		"Range, range":     {in(`"range": [`, `"Range": ["2024-01", "2024-08"], "range": [`), NumericMatch},
+		"range, Range":     {in("\"2025-08\"\n    ]", "\"2025-08\"\n    ], \"Range\": [\"2024-01\", \"2024-08\"]"), NumericMatch},
+		"Key":              {func(s string) string { return strings.Replace(s, `"key": [`, `"Key": [`, 1) }, NumericMatch},
 	} {
 		run := l.rerun(t, func(dir string, m map[string]any) {
 			touch(t, dir, m)
@@ -623,6 +671,14 @@ func TestFitFound(t *testing.T) {
 		"late and long":       {fit + `; k = json.dumps(d["schema"]); d.pop("schema"); s = json.dumps(d)[:-1]; f = open(p, "w"); f.write(s + ", \"pad\": ["); [f.write("\"" + "x" * 1048000 + "\", ") for i in range(65)]; f.write("0], \"schema\": " + k + "}"); f.close(); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
 		"broken":              {fit + `; open(p, "w").write(s[:-1]); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
 		"cut short":           {`open(p, "w").write("{\"n\": 63, "); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
+		"behind null":         {fit + `; open(p, "w").write("null\n" + s); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
+		"behind a list":       {fit + `; open(p, "w").write("[] " + s); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
+		"a list cut short":    {fit + `; open(p, "w").write("[" + s); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
+		"a list, badly":       {fit + `; open(p, "w").write("[1 " + s + "]"); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
+		"long and then one":   {fit + `; f = open(p, "w"); f.write("["); [f.write("\"" + "x" * 1048000 + "\", ") for i in range(65)]; f.write("0]" + s); f.close(); p = "/dev/null"`, Candidate, "fit_unread:xw.n"},
+		"a list":              {`d = ["schema", d["schema"], {"schema": d["schema"], "n": 63}]`, Reproduced, ""},
+		"null":                {`d = None`, Reproduced, ""},
+		"a text":              {`d = "ariadne.fit/v1"`, Reproduced, ""},
 		"a schema of its own": {`d = {"schema": {"like": d["schema"]}, "n": 63}`, Reproduced, ""},
 		"long and not one":    {`d = {"schema": "another", "pad": ["x" * 1048000] * 65}`, Reproduced, ""},
 		"inside another":      {`d = {"schema": "another", "about": {"schema": d["schema"]}, "n": 63}`, Reproduced, ""},
@@ -636,6 +692,24 @@ func TestFitFound(t *testing.T) {
 	}
 }
 
+// What is kept of a report at one time has a limit, also when it is one text.
+func TestLongText(t *testing.T) {
+	for n, want := range map[int]bool{1 << 20: false, fitMost + 1: true} {
+		if got := maybeFit(io.MultiReader(strings.NewReader(`["`), io.LimitReader(xs{}, int64(n)), strings.NewReader(`"]`))); got != want {
+			t.Error(n, got)
+		}
+	}
+}
+
+type xs struct{}
+
+func (xs) Read(b []byte) (int, error) {
+	for i := range b {
+		b[i] = 'x'
+	}
+	return len(b), nil
+}
+
 // Two counts that differ are a gap, and a term that is only called like a count
 // is a term.
 func TestCounts(t *testing.T) {
@@ -644,10 +718,12 @@ func TestCounts(t *testing.T) {
 	dir := write(t, t.TempDir(), map[string]string{
 		"two.csv":    ",A,B\nxw,0.683,0.7\n,(0.123),(0.2)\nN,64,64\nObservations,63,64\n" + note,
 		"beside.csv": "term,estimate,se,n\nxw,0.683,0.123,64\nN,63,,\n",
+		"shared.csv": "term,estimate_A,se_A,n_A,n\nxw,0.683,0.123,64,63\n",
+		"rows.csv":   "term,estimate,se\nxw,0.683,0.123\nN,64,\nObservations,,63\n",
 		"term.csv":   ",A,B\nxw,0.683,0.7\n,(0.123),(0.2)\nn_children,0.5,0.6\n,(0.1),(0.2)\nN,64,64\n" + note,
 		"term2.csv":  "term,estimate,se\nxw,0.683,0.123\nn_children,0.5,0.1\nN,64,\n",
 	})
-	for file, c := range map[string]struct{ label, reason string }{"two.csv": {"A", "conflict:n"}, "beside.csv": {"2", "conflict:n"}, "term.csv": {"A", "n_children"}, "term2.csv": {"2", "n_children"}} {
+	for file, c := range map[string]struct{ label, reason string }{"two.csv": {"A", "conflict:n"}, "beside.csv": {"2", "conflict:n"}, "shared.csv": {"A", "conflict:n"}, "rows.csv": {"2", "conflict:n"}, "term.csv": {"A", "n_children"}, "term2.csv": {"2", "n_children"}} {
 		l := fresh(t)
 		run, _ := withRuns(t, l, false)
 		r := Import{Head: Head{RequestID: file}, File: file, Outcome: "y", Focal: "xw", Columns: []ColumnImport{{Label: c.label, Statement: sampleColumns(t)["confirmed"].statement()}}}
@@ -664,11 +740,56 @@ func TestCounts(t *testing.T) {
 		}
 	}
 	// The researcher has named one of the two.
-	for _, at := range []Spot{{2, 4}, {3, 2}} {
-		r := Import{Head: Head{RequestID: "given"}, File: "beside.csv", Focal: "xw", Columns: []ColumnImport{{Label: "A", Cells: &Layout{Terms: []TermAt{{Name: "xw", Estimate: &Spot{2, 2}, SE: &Spot{2, 3}}}, N: &at}}}}
+	for _, c := range []struct {
+		file string
+		at   Spot
+	}{{"beside.csv", Spot{2, 4}}, {"beside.csv", Spot{3, 2}}, {"shared.csv", Spot{2, 4}}, {"shared.csv", Spot{2, 5}}, {"rows.csv", Spot{3, 2}}, {"rows.csv", Spot{4, 3}}} {
+		at := c.at
+		r := Import{Head: Head{RequestID: "given"}, File: c.file, Focal: "xw", Columns: []ColumnImport{{Label: "A", Cells: &Layout{Terms: []TermAt{{Name: "xw", Estimate: &Spot{2, 2}, SE: &Spot{2, 3}}}, N: &at}}}}
 		_, x := fresh(t).imported(t, r, dir)
-		if c := x.Columns[0]; c.N != "" || len(c.Conflicts) != 2 {
-			t.Error(at, c)
+		if k := x.Columns[0]; k.N != "" || len(k.Conflicts) != 2 {
+			t.Error(c.file, at, k)
+		}
+	}
+	// Whose counts they are follows from the header, in both ways to say it.
+	for name, c := range map[string]struct {
+		text      string
+		estimate  Spot
+		n         Spot
+		conflicts int
+		auto      bool
+	}{
+		"equal":               {"term,estimate_A,se_A,n_A,n\nxw,0.683,0.123,64,64\n", Spot{2, 2}, Spot{2, 4}, 0, true},
+		"of another model":    {"term,estimate_A,se_A,n_A,estimate_B,se_B,n_B\nxw,0.683,0.123,64,0.5,0.1,63\n", Spot{2, 2}, Spot{2, 4}, 0, true},
+		"row of all":          {"term,estimate_A,se_A,n_A,estimate_B,se_B,n_B\nxw,0.683,0.123,64,0.5,0.1,63\nN,64,,,63,,\n", Spot{2, 2}, Spot{2, 4}, 0, true},
+		"one for all and row": {"term,estimate_A,se_A,estimate_B,se_B,n\nxw,0.683,0.123,0.5,0.1,63\nN,64,,64,,\n", Spot{2, 2}, Spot{3, 2}, 2, true},
+		"of another group":    {"m,A,A,A,B,B,B\nterm,estimate,se,n,estimate,se,n\nxw,0.683,0.123,64,0.5,0.1,63\n", Spot{3, 2}, Spot{3, 4}, 0, false},
+		"twice in the group":  {"m,A,A,A,A\nterm,estimate,se,n,n\nxw,0.683,0.123,64,63\n", Spot{3, 2}, Spot{3, 4}, 2, false},
+		"group with gaps":     {"m,A,,,B,,\nterm,estimate,se,n,estimate,se,n\nxw,0.683,0.123,64,0.5,0.1,63\n", Spot{3, 2}, Spot{3, 4}, 0, false},
+		"all, behind a group": {"m,A,A,B,B,\nterm,estimate,se,estimate,se,n\nxw,0.683,0.123,0.5,0.1,63\nN,64,,64,,\n", Spot{3, 2}, Spot{4, 2}, 2, false},
+		"one row above":       {"m,A,A,N\nterm,estimate,se,\nxw,0.683,0.123,63\nN,64,,\n", Spot{3, 2}, Spot{4, 2}, 2, true},
+		"group below":         {"term,estimate,se,n,estimate,se,n\nm,A,A,A,B,B,B\nxw,0.683,0.123,64,0.5,0.1,63\n", Spot{3, 2}, Spot{3, 4}, 0, false},
+		"not a number":        {"term,estimate_A,se_A,n_A,n\nxw,0.683,0.123,64,?\n", Spot{2, 2}, Spot{2, 4}, 2, true},
+		"left blank":          {"term,estimate_A,se_A,n_A,n\nxw,0.683,0.123,64,\n", Spot{2, 2}, Spot{2, 4}, 0, true},
+		"stack, one for each": {",A,N,B,N\nxw,0.683,63,0.5,60\n,(0.123),,(0.1),\nN,64,,60,\n", Spot{2, 2}, Spot{4, 2}, 2, true},
+		"two for two":         {"term,estimate_A,estimate_B,se_A,se_B,n,n\nxw,0.683,0.5,0.123,0.1,64,60\nN,64,,,,,\n", Spot{2, 2}, Spot{3, 2}, 3, true},
+		"own, further off":    {"term,estimate_A,se_A,estimate_B,se_B,n_A,n_B\nxw,0.683,0.123,0.5,0.1,63,60\nN,64,,,,,\n", Spot{2, 2}, Spot{3, 2}, 2, true},
+		"behind each":         {"term,estimate_A,se_A,n,estimate_B,se_B,n\nxw,0.683,0.123,63,0.5,0.1,60\nN,64,,,60,,\n", Spot{2, 2}, Spot{3, 2}, 2, true},
+		"one for a group":     {"m,A,A,A,A,A,B,B,B\nterm,estimate_1,se_1,estimate_2,se_2,n,estimate_3,se_3,n\nxw,0.683,0.123,0.5,0.1,63,0.4,0.1,60\nN,64,,63,,,60,,\n", Spot{3, 2}, Spot{4, 2}, 2, true},
+	} {
+		write(t, dir, map[string]string{"c.csv": c.text})
+		for _, given := range []bool{true, false} {
+			if !given && !c.auto {
+				continue
+			}
+			r := Import{Head: Head{RequestID: "whose"}, File: "c.csv", Focal: "xw"}
+			if given {
+				r.Columns = []ColumnImport{{Label: "A", Cells: &Layout{Terms: []TermAt{{Name: "xw", Estimate: &c.estimate, SE: &Spot{c.estimate[0], c.estimate[1] + 1}}}, N: &c.n}}}
+			}
+			_, x := fresh(t).imported(t, r, dir)
+			if k := x.Columns[0]; len(k.Conflicts) != c.conflicts || (k.N == "64") != (c.conflicts == 0) {
+				t.Errorf("%s %v: %q %v", name, given, k.N, k.Conflicts)
+			}
 		}
 	}
 }
@@ -715,6 +836,32 @@ func TestUsesUndecided(t *testing.T) {
 		"b.R":  "obj$ read.csv('argument.csv')\nmy.read.csv('argument3.csv')\nobj @\n read.csv('argument2.csv')\nutils :: read.csv('gone3.csv')\nread.csv(file('gone4.csv'))\nx = c(readLines('gone5.txt'))\n",
 		"c.do": "do clean.do using argument\nrun \"clean\" using argument.do\ninclude gone6 x y\nuse id using gone7\n",
 	})
+	far := strings.Repeat(" # nothing here\n", 400)
+	code := map[string]string{
+		"p.py": "Path('made1.csv'). \\\n    open('w')\nPath('need1.csv') \\\n  .open('r')\nPath('need2.csv').open(\\\n 'r')\nopen('need3.csv', \\\n 'rb')\nopen \\\n ('need4.csv')\ndef \\\n read_csv(x): pass\n(Path('made2.csv').\n" + far + "open('w'))\nopen('need5.csv')\n",
+		"m.py": "tarfile.open('t1.tar.xz', 'r:xz')\ntarfile.open('t2.tar.xz', mode='r|xz')\ntarfile.open('t3.tar', 'r:*')\ntarfile.open('t4.tar.xz', 'w:xz')\ntarfile.open('t5.tar.gz', 'x:gz')\ntarfile.open('t6.tar', 'a:')\ntarfile.open('t7.tar', 'q:xz')\ngzip.open('t8.gz', 'rt')\nopen('t9.csv', 'r+')\ntarfile.open('t10.tar', 'r:' + kind)\n",
+		"o.R":  "obj$" + strings.Repeat(" ", 100) + "read.csv('label1')\nobj$ # why\n" + far + "read.csv('label2')\nobj @" + far + "\n read.csv('label3')\nutils ::" + strings.Repeat(" ", 100) + "read.csv('need6.csv')\nx = 1 #$\n" + far + "read.csv('need7.csv')\n",
+	}
+	for _, end := range []string{"\n", "\r\n"} {
+		dir := write(t, t.TempDir(), nil)
+		for name, text := range code {
+			write(t, dir, map[string]string{name: strings.ReplaceAll(text, "\n", end)})
+		}
+		x := fresh(t).register(t, dir)
+		got := []string{}
+		for _, m := range x.Missing {
+			got = append(got, fmt.Sprint(m.In[0].Script, ":", m.In[0].Line, " ", m.Path))
+		}
+		slices.Sort(got)
+		equal(t, got, []string{"m.py:1 t1.tar.xz", "m.py:2 t2.tar.xz", "m.py:3 t3.tar", "m.py:8 t8.gz", "m.py:9 t9.csv", "o.R:1208 need7.csv", "o.R:806 need6.csv",
+			"p.py:4 need1.csv", "p.py:415 need5.csv", "p.py:5 need2.csv", "p.py:7 need3.csv", "p.py:9 need4.csv"})
+		undecided := []string{}
+		for _, u := range x.Undecided {
+			undecided = append(undecided, fmt.Sprint(u.Script, ":", u.Line, " ", u.Reason))
+		}
+		slices.Sort(undecided)
+		equal(t, undecided, []string{"m.py:10 mode", "m.py:7 mode"})
+	}
 	x := fresh(t).register(t, dir)
 	var missing []string
 	for _, m := range x.Missing {
@@ -861,6 +1008,64 @@ func TestWork(t *testing.T) {
 			t.Errorf("%s: %d and %d bytes for four times the cells", name, one, four)
 		}
 	}
+	// Each count is looked at once for a column, however the columns are given.
+	looked := func(text string, columns []ColumnImport, conflicts int) int {
+		tables, err := parse("a.csv", []byte(text), standard.cells)
+		must(t, err)
+		p := &project{path: "/none", given: "/none", limits: standard}
+		x := OldTable{Focal: "x"}
+		must(t, p.cells(&x, Import{Focal: "x", Columns: columns}, &content{tables: tables}))
+		if len(x.Columns[0].Conflicts) != conflicts || (x.Columns[0].N == "64") != (conflicts == 0) {
+			t.Fatalf("%.60q: %q %d", text, x.Columns[0].N, len(x.Columns[0].Conflicts))
+		}
+		return tables[0].looked
+	}
+	rows := func(n int, last string) string {
+		return "term,estimate,se\nx,0.5,0.1\n" + strings.Repeat("N,64,\n", n) + "N," + last + ",\n"
+	}
+	named := []ColumnImport{{Label: "A", Cells: &Layout{Terms: []TermAt{{Name: "x", Estimate: &Spot{2, 2}, SE: &Spot{2, 3}}}, N: &Spot{3, 2}}}}
+	models := func(n int) string {
+		return "t" + several(n, ",estimate_%d,se_%d") + several(n, ",n_%d,p_%d") + "\nx" + several(n, ",%d.5,%d.1") + strings.Repeat(",64,1", n) + "\n"
+	}
+	for name, look := range map[string]func(n int) int{
+		"rows given":  func(n int) int { return looked(rows(n, "64"), named, 0) },
+		"rows found":  func(n int) int { return looked(rows(n, "64"), nil, 0) },
+		"rows differ": func(n int) int { return looked(rows(n, "63"), named, n+1) },
+		"headers":     func(n int) int { return looked(models(n), nil, 0) },
+		"estimates first": func(n int) int {
+			return looked("t"+several(n, ",estimate_%d,coef_%d.")+several(n, ",se_%d,n_%d")+"\nx"+several(n, ",%d.5,%d.5")+strings.Repeat(",0.1,64", n)+"\n", nil, 0)
+		},
+	} {
+		if one, four := look(1_500), look(6_000); one < 1_500 || four > 5*one {
+			t.Errorf("%s: %d and %d looks", name, one, four)
+		}
+	}
+	looked(rows(60_000, "63"), named, 60_001)
+	// A header that is as long as the table is wide is not gone through for each.
+	const side = 40_000
+	sparse, err := parse("a.csv", []byte("t"+strings.Repeat(",n", side)+strings.Repeat("\na", side)+"\nx,5,1,64"+strings.Repeat(",", side-3)+"\n"), standard.cells)
+	must(t, err)
+	at := func(col int) *Spot { return &Spot{side + 2, col} }
+	c := Import{Focal: "x", Columns: []ColumnImport{{Label: "A", Cells: &Layout{Terms: []TermAt{{Name: "x", Estimate: at(2), SE: at(3)}}, N: at(4)}}}}
+	err = (&project{path: "/none", given: "/none", limits: standard}).cells(&OldTable{Focal: "x"}, c, &content{tables: sparse})
+	if limit := (*Limit)(nil); !errors.As(err, &limit) || sparse[0].together(*at(2), *at(3), *at(4)) {
+		t.Error(err)
+	}
+	// The same for what the notes say, which is said once in each row here.
+	notes := func(n int) uint64 {
+		lines := slices.Repeat([]string{"Standard errors in parentheses"}, n)
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		got := brackets(lines)
+		runtime.ReadMemStats(&b)
+		if got == "" {
+			t.Fatal("the notes say nothing")
+		}
+		return b.TotalAlloc - a.TotalAlloc
+	}
+	if one, four := notes(4_000), notes(16_000); four > 6*one {
+		t.Errorf("notes: %d and %d bytes", one, four)
+	}
 	// The first of several files of one name is not read again for each other.
 	read := func(others int) int64 {
 		files := map[string]string{"a/t.csv": "k\n" + strings.Repeat("0123456789\n", 200_000)}
@@ -1000,6 +1205,59 @@ func TestSeenOrNot(t *testing.T) {
 	}
 }
 
+// A table in a part of the page that is not seen is not seen either, and the one
+// beside it is.
+func TestTableInside(t *testing.T) {
+	t.Parallel()
+	const inner = "<table><caption>Standard errors in parentheses</caption><tr><td></td><td>(1)</td></tr><tr><td>x</td><td>0.5</td></tr><tr><td></td><td>(0.1)</td></tr><tr><td>N</td><td>10</td></tr></table>"
+	const deep = "<table><tr><td>" + inner + "</td></tr></table>"
+	for name, c := range map[string]struct {
+		text string
+		seen []bool // of each table with numbers
+	}{
+		"plain":                  {"<table><tr><td>" + inner + "</td><td>" + inner + "</td></tr></table>", []bool{true, true}},
+		"two in a cell":          {"<table><tr><td>" + inner + inner + "</td></tr></table>", []bool{true, true}},
+		"row":                    {"<table><tr hidden><td>" + inner + "</td></tr><tr><td>" + inner + "</td></tr></table>" + inner, []bool{false, true, true}},
+		"row without end":        {"<table><tr style='display:none'><td>" + inner + "<tr><td>" + inner + "</table>", []bool{false, true}},
+		"cell":                   {"<table><tr><td style=\"display:none\">" + inner + "</td><td>" + inner + "</td></tr></table>", []bool{false, true}},
+		"header cell":            {"<table><tr><th hidden>" + inner + inner + "<th>" + inner + "</table>", []bool{false, false, true}},
+		"cell, deeper":           {"<table><tr><td hidden>" + deep + "<b>" + inner + "</b></td><td>" + deep + "</td></tr></table>", []bool{false, false, true}},
+		"row, deeper":            {"<table><tr hidden><td>" + deep + "</td><td>" + inner + "</td></tr></table>" + deep, []bool{false, false, true}},
+		"row inside a seen cell": {"<table><tr><td><table><tr hidden><td>" + inner + "</td></tr></table>" + inner + "</td></tr></table>", []bool{false, true}},
+		"column":                 {"<table><col hidden><tr><td>" + inner + "</td></tr></table>" + inner, []bool{false, true}},
+		"caption":                {"<table><caption hidden>" + inner + "</caption><tr><td>" + inner + "</td></tr></table>", []bool{false, true}},
+		"between the cells":      {"<table><tr hidden>" + inner + "</tr></table>" + inner, []bool{false, true}},
+		"item":                   {"<ul><li hidden>" + inner + "</li><li>" + inner + "</li></ul>", []bool{false, true}},
+		"paragraph":              {"<p hidden>" + inner + "</p>" + inner, []bool{false, true}},
+		"between, deeper":        {"<table><tr hidden><td><table><tr>" + inner + "</tr></table></td></tr></table>" + inner, []bool{false, true}},
+		"section":                {"<table><tbody hidden><tr><td>" + inner + "</td></tr></tbody><tbody><tr><td>" + inner + "</td></tr></tbody></table>", []bool{false, true}},
+		"part of a cell":         {"<table><tr><td><div hidden>" + inner + "</div>" + inner + "</td></tr></table>", []bool{false, true}},
+	} {
+		tables, err := parse("a.html", []byte(c.text), 1000)
+		must(t, err)
+		var seen []bool
+		for _, x := range tables {
+			if x.Rows != 4 {
+				continue // one that only holds others
+			}
+			list, err := x.detect("")
+			if err == nil {
+				k, err := (&project{path: "/none", given: "/none"}).column(x, list[0], nil, map[Spot]bool{})
+				must(t, err)
+				seen = append(seen, k.N == "10" && k.Terms[0].Estimate == "0.5" && k.Terms[0].SE == "0.1")
+			} else {
+				seen = append(seen, false)
+			}
+			if at := len(seen) - 1; !seen[at] && (len(x.notes()) > 0 || slices.ContainsFunc(x.Cells, func(c Cell) bool { return !c.Unclear })) {
+				t.Errorf("%s: %d says something: %q", name, at, x.notes())
+			}
+		}
+		if !slices.Equal(seen, c.seen) {
+			t.Errorf("%s: %v", name, seen)
+		}
+	}
+}
+
 // A count whose name is hidden is no count, and neither is a hidden caption a note.
 func TestHiddenNames(t *testing.T) {
 	t.Parallel()
@@ -1020,6 +1278,55 @@ func TestHiddenNames(t *testing.T) {
 		must(t, err)
 		if x.N != c.n || list[0].Terms[0].guess != c.guess {
 			t.Error(name, x.N, list[0].Terms[0].guess)
+		}
+	}
+}
+
+// A number that stands alone in its row is where the header says only if the row
+// is as wide. A title or a note needs no place.
+func TestLoneNumbers(t *testing.T) {
+	t.Parallel()
+	const head, tail = "term,A,B\nx,0.5,0.6\n", "N,10,11\nStandard errors in parentheses. Data of 2019\n"
+	for row, want := range map[string]string{
+		",(0.1),": "0.1", ",(0.1)": "", ",(0.1),,": "", ",0.1": "", ",[0.1]***": "", "(0.1)": "", ",(0·1)": "", ",\"(0,1)\"": "",
+	} {
+		for name, text := range map[string]string{"a.csv": head + row + "\n" + tail, "a.tsv": strings.ReplaceAll(strings.ReplaceAll(head+row+"\n"+tail, ",", "\t"), "\"(0\t1)\"", "(0,1)")} {
+			tables, err := parse(name, []byte(text), 1000)
+			must(t, err)
+			c := Column{}
+			if list, err := tables[0].detect(""); err == nil {
+				c, err = (&project{path: "/none", given: "/none"}).column(tables[0], list[0], nil, map[Spot]bool{})
+				must(t, err)
+			}
+			if got := len(c.Terms) > 0 && c.Terms[0].SE != ""; got != (want != "") {
+				t.Errorf("%s %q: %+v", name, row, c.Terms)
+			}
+			last := tables[0].Cells[len(tables[0].Cells)-1]
+			if last.Unclear || last.Text != "Standard errors in parentheses. Data of 2019" {
+				t.Errorf("%s %q: the note is lost: %+v", name, row, last)
+			}
+			if i := slices.IndexFunc(tables[0].Cells, func(c Cell) bool { return c.At[0] == 3 && c.Text != "" }); tables[0].Cells[i].Unclear != (want == "") {
+				t.Errorf("%s %q: %+v", name, row, tables[0].Cells[i])
+			}
+		}
+	}
+	if tables, err := parse("a.csv", []byte(head+",-\n"+tail), 1000); err != nil || tables[0].at(Spot{3, 2}).Unclear {
+		t.Error("a dash is no number", err)
+	}
+	// In these formats the cells that are left out are the last ones, and a number
+	// alone in its row stays as it was.
+	if tables, err := parse("a.html", []byte("<table><tr><td>term<td>A<tr><td>x<td>0.5<tr><td><td><td>(0.1)</table>"), 1000); err != nil || tables[0].at(Spot{3, 3}).Unclear {
+		t.Error(err)
+	}
+	for name, text := range map[string]string{
+		"a.html": "<table><tr><td>term<td>A<td>B<tr><td>x<td>0.5<td>0.6<tr><td><td>(0.1)<tr><td>N<td>10<td>11<tr><td>Standard errors in parentheses</table>",
+		"a.tex":  "\\begin{tabular}{lcc} term & A & B \\\\ x & 0.5 & 0.6 \\\\ & (0.1) \\\\ N & 10 & 11 \\\\ Standard errors in parentheses \\end{tabular}",
+	} {
+		tables, err := parse(name, []byte(text), 1000)
+		must(t, err)
+		list, err := tables[0].detect("")
+		if err != nil || len(list) != 2 || list[0].Terms[0].SE == nil || list[0].Terms[0].guess {
+			t.Errorf("%s: %v %+v", name, err, list)
 		}
 	}
 }

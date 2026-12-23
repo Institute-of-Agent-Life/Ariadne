@@ -3,6 +3,7 @@ package inventory
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -66,6 +67,66 @@ func (t *Table) detect(focal string) ([]Layout, error) {
 		out[i].found = true
 	}
 	return out, nil
+}
+
+// counted are the counts beside an estimate that can be its own, by the header. The
+// ending and the groups over them must not be those of another one. One without an
+// ending counts when it is the only one, or shares a group by name, or comes before
+// the next estimate.
+func (t *Table) counted(estimate Spot) (out []Spot) {
+	end, col := t.header(estimate), estimate[1]
+	top, whose := t.heading(end, col)
+	next := col + 2
+	if top > 0 {
+		next = t.reach(top)[col]
+	}
+	heads := t.counts[whose]
+	if whose != "" {
+		heads = slices.Concat(heads, t.counts[""])
+	}
+	for i, s := range heads {
+		t.looked++
+		mine := i < len(t.counts[whose]) && whose != "" || len(t.counts[""]) == 1 || col < s[1] && s[1] < next
+		for row := 1; row < end && s[0] < end; row++ {
+			if t.at(Spot{row, s[1]}) == t.at(s) {
+				continue
+			}
+			name, _ := t.over(row, s[1])
+			group, _ := t.over(row, col)
+			if mine = mine || name != ""; name != "" && name != group {
+				mine = false
+				break
+			}
+		}
+		if mine && s[0] < end {
+			out = append(out, Spot{estimate[0], s[1]})
+		}
+	}
+	return out
+}
+
+// reach gives for every estimate of a header row the column where the next one
+// begins. Estimates side by side have what follows them in common.
+func (t *Table) reach(row int) []int {
+	if out := t.reaches[row]; out != nil {
+		return out
+	}
+	out, next := make([]int, t.Cols+2), t.Cols+1
+	for col := t.Cols; col > 0; col-- {
+		t.looked++
+		if !estimateHead.MatchString(t.seen(Spot{row, col})) {
+			continue
+		}
+		if out[col] = next; next == col+1 && next <= t.Cols {
+			out[col] = out[next]
+		}
+		next = col
+	}
+	if t.reaches == nil {
+		t.reaches = map[int][]int{}
+	}
+	t.reaches[row] = out
+	return out
 }
 
 func (t *Table) text(s Spot) string {
@@ -197,13 +258,11 @@ func (x *Layout) apart(t *Table, name string, at, by Spot) bool {
 // part of the header.
 func (t *Table) stacked() []Layout {
 	paired, sure := map[int]bool{}, false
-	first, footer := 0, t.Rows+1
-	for row := 1; row <= t.Rows; row++ {
+	first, footer := t.body, t.Rows+1
+	for row := first; row <= t.Rows; row++ {
 		name := t.text(Spot{row, 1})
-		if paired[row] = t.pair(row); first == 0 && (paired[row] || name != "" && t.decimals(row)) {
-			first = row
-		}
-		if first != 0 && footer > t.Rows && (countRow.MatchString(name) || fitHead.MatchString(name)) {
+		paired[row] = t.pair(row)
+		if footer > t.Rows && (countRow.MatchString(name) || fitHead.MatchString(name)) {
 			footer = row
 		}
 		for col := 2; col <= t.Cols && paired[row]; col++ {
@@ -246,6 +305,16 @@ func (x *Layout) stack(t *Table, at, col int, pair, terms bool) {
 	}
 }
 
+// begin is the first row with numbers, and one behind the last row without any.
+func (t *Table) begin() int {
+	for row := 1; row <= t.Rows; row++ {
+		if t.pair(row) || t.text(Spot{row, 1}) != "" && t.decimals(row) {
+			return row
+		}
+	}
+	return t.Rows + 1
+}
+
 // pair reports a named row over one with numbers in brackets. A row that numbers
 // the columns is a header.
 func (t *Table) pair(at int) bool {
@@ -254,7 +323,7 @@ func (t *Table) pair(at int) bool {
 		return false
 	}
 	found, numbers, next := false, true, 1
-	for col := 2; col <= t.Cols; col++ {
+	for col := 2; col <= t.widths[at+1]; col++ {
 		by := Spot{at + 1, col}
 		text := t.text(by)
 		if text == "" {
@@ -268,7 +337,7 @@ func (t *Table) pair(at int) bool {
 }
 
 func (t *Table) decimals(row int) bool {
-	for col := 2; col <= t.Cols; col++ {
+	for col := 2; col <= t.widths[row]; col++ {
 		if s := (Spot{row, col}); strings.Contains(t.text(s), ".") && t.read(s, fieldEstimate) == clear {
 			return true
 		}

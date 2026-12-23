@@ -452,7 +452,7 @@ func TestImport(t *testing.T) {
 	l := fresh(t)
 	run, _ := withRuns(t, l, false)
 	dir := l.project(t)
-	write(t, dir, map[string]string{"stack.csv": ",(1),(2)\nX × W,0.683***,x?\n,(0.123),(0.2)\nN,64,\"1,234\"\nNotes: standard errors in parentheses /home/someone/a b\n",
+	write(t, dir, map[string]string{"stack.csv": ",(1),(2)\nX × W,0.683***,x?\n,(0.123),(0.2)\nN,64,\"1,234\"\nNotes: standard errors in parentheses. /home/someone/a b\n",
 		"two.html": "<table><tr><td>1</td></tr></table><table><tr><td>2</td></tr></table>", "big.csv": strings.Repeat("a,b\n", 100), "secrets/t.csv": "term,estimate,se\n"})
 	r := Import{Head: Head{RequestID: "s"}, File: "stack.csv", Outcome: "y", Focal: "xw", Names: map[string]string{"X × W": "xw"}, Columns: []ColumnImport{{Label: "(1)", Statement: sampleColumns(t)["confirmed"].statement()}}}
 	o, x := l.imported(t, r, dir)

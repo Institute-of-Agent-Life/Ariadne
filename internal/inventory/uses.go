@@ -29,14 +29,16 @@ var (
 		`to_csv|to_excel|to_stata|to_parquet|to_pickle|to_json|to_feather|savetxt|savefig|chdir)\s*\(`)
 	named = regexp.MustCompile(`^\s*([A-Za-z_][\w.]*)\s*=($|[^=])`)
 	// open is a function of these modules, and a method of anything else.
-	openers   = regexp.MustCompile(`(?:^|[^\w.])(?:io|gzip|bz2|lzma|codecs|tarfile)\s*\.\s*$`)
-	openedAt  = regexp.MustCompile(`(?:^|[^\w.])(?:pathlib\s*\.\s*)?Path\s*\(([^()]*)\)\s*\.\s*$`)
-	method    = regexp.MustCompile(`\.\s*$`)
+	openers   = []string{"io", "gzip", "bz2", "lzma", "codecs", "tarfile"}
+	lineEnd   = regexp.MustCompile(`^\r?\n`)
 	openMode  = regexp.MustCompile(`^(?:[rwax][bt+]{0,2}|[bt][rwax]\+?|r?U[bt]?|[rwax][:|][a-z0-9*]*)$`)
 	pathNames = strings.Fields("file path filepath filepath_or_buffer path_or_buf excel_writer io fname con input filename")
 )
 
-const mostArguments = 4096 // bytes of one call
+const (
+	mostArguments = 4096 // bytes of one call
+	blanksOf      = " \t\r\n"
+)
 
 type literal struct {
 	from, to int
@@ -71,7 +73,7 @@ func uses(lang, text string) (out []use, moves bool) {
 	line, seen := 1, 0
 	for _, at := range calls.FindAllStringSubmatchIndex(code, -1) {
 		name := code[at[4]:at[5]]
-		if owned(lang, code[max(0, at[0]-64):at[0]]) {
+		if owned(lang, code[:at[0]]) {
 			continue
 		}
 		line += strings.Count(text[seen:at[4]], "\n")
@@ -86,13 +88,12 @@ func uses(lang, text string) (out []use, moves bool) {
 		value, plain := argument(code, args, strs, x.writes)
 		if name == "open" {
 			mode, known := 1, false
-			before := code[max(0, at[4]-mostArguments):at[4]]
-			if method.MatchString(before) && !openers.MatchString(before) {
+			on, method := strings.CutSuffix(strings.TrimRight(code[:at[4]], blanksOf), ".")
+			if method && !slices.Contains(openers, lastWord(on)) {
 				// The path is what it is called on, and the mode comes first.
 				mode, value, plain = 0, "", false
-				if m := openedAt.FindStringSubmatchIndex(before); m != nil {
-					from := at[4] - len(before)
-					value, plain = constant(code, [2]int{from + m[2], from + m[3]}, strs)
+				if inside, ok := pathOf(on); ok {
+					value, plain = constant(code, inside, strs)
 				}
 			}
 			if x.writes, known = opensToWrite(code, args, strs, mode); ok && plain && !known {
@@ -111,11 +112,35 @@ func uses(lang, text string) (out []use, moves bool) {
 // owned reports a function or a member of the script itself, by what stands
 // before its name.
 func owned(lang, before string) bool {
-	near := strings.TrimRight(before, " \t\r\n")
+	near := strings.TrimRight(before, blanksOf)
 	if lang == "python" {
 		return near != before && (near == "def" || strings.HasSuffix(near, "def") && !wordByte(near[len(near)-4]))
 	}
 	return strings.HasSuffix(before, ".") || strings.HasSuffix(near, "$") || strings.HasSuffix(near, "@")
+}
+
+// lastWord is the name at the end, with what it is a member of. This and pathOf
+// go backwards, so that a script of many calls is not read again for each.
+func lastWord(code string) string {
+	code = strings.TrimRight(code, blanksOf)
+	i := len(code)
+	for i > 0 && wordByte(code[i-1]) {
+		i--
+	}
+	return code[i:]
+}
+
+// pathOf finds what stands in the brackets of Path(...) at the end.
+func pathOf(code string) (inside [2]int, ok bool) {
+	code, ok = strings.CutSuffix(strings.TrimRight(code, blanksOf), ")")
+	open := strings.LastIndexAny(code, "()")
+	if !ok || open < 0 || code[open] == ')' {
+		return inside, false
+	}
+	before, ok := strings.CutSuffix(strings.TrimRight(code[:open], blanksOf), "Path")
+	of, member := strings.CutSuffix(strings.TrimRight(before, blanksOf), ".")
+	alone := before == "" || !wordByte(before[len(before)-1])
+	return [2]int{open + 1, len(code)}, ok && (alone || member && lastWord(of) == "pathlib")
 }
 
 func writer(name string) bool {
@@ -215,7 +240,8 @@ func opensToWrite(code string, args [][2]int, strs []literal, place int) (writes
 		if mode {
 			value, plain := constant(code, a, strs)
 			known = plain && openMode.MatchString(value)
-			return known && strings.ContainsAny(value, "wax"), known
+			what, _, _ := strings.Cut(strings.ReplaceAll(value, "|", ":"), ":") // behind it stands a compression
+			return known && strings.ContainsAny(what, "wax"), known
 		}
 	}
 	return false, true
@@ -239,6 +265,9 @@ func mask(lang, text string) (string, []literal) {
 			end := until(text, i, '\n')
 			blank(i, end)
 			i = end
+		case c == '\\' && lang == "python" && lineEnd.MatchString(text[i+1:]):
+			blank(i, i+1) // the line goes on
+			i++
 		case c == '`' && lang == "r":
 			end := min(until(text, i+1, '`')+1, len(text))
 			blank(i, end)

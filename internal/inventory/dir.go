@@ -159,11 +159,12 @@ func nearest(dir string) (at string, gone bool, err error) {
 		if _, err := os.Stat(at); err == nil {
 			return at, gone, nil
 		}
-		if _, err := os.Lstat(at); !errors.Is(err, os.ErrNotExist) {
+		at = strings.TrimRight(at, "/") // with a slash behind it a link is not looked at itself
+		up, last := path.Split(at)
+		if last == "" || last == ".." {
 			return "", false, ErrDir
 		}
-		up, last := path.Split(strings.TrimRight(at, "/"))
-		if last == "" || last == ".." {
+		if _, err := os.Lstat(at); !errors.Is(err, os.ErrNotExist) {
 			return "", false, ErrDir
 		}
 		if at = up; at == "" {

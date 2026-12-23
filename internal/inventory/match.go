@@ -25,13 +25,14 @@ type Match struct {
 	Bound       Binding    `json:"bound"`
 	ConfirmedBy refs.Actor `json:"confirmed_by"`
 	At          time.Time  `json:"at"`
+	Lapsed      bool       `json:"lapsed"` // it held no more when it was last judged, and nothing here says what the run gave
 }
 
 type Binding struct {
 	TableSHA256      string `json:"table_sha256"`
 	RunSHA256        string `json:"run_sha256"`
 	ComparisonSHA256 string `json:"comparison_sha256"` // empty when there was none
-	Script           *Proof `json:"script"`            // what shows that the stated script is the one of the run, unless their paths are the same
+	Script           *Proof `json:"script"`            // what shows that the stated script is the one of the run, unless only their paths do
 }
 
 // Proof is an entry of the script map whose file had the content that the run
@@ -241,12 +242,9 @@ func (c Column) data(e *evidence) string {
 
 func (c Column) runs(e *evidence, m ScriptMap) string {
 	files := e.files("script")
-	if slices.Contains(files, c.Script) {
-		return ""
-	}
 	p, known := e.proof(m, c.Script)
 	switch {
-	case p != nil:
+	case p != nil, !known && slices.Contains(files, c.Script): // what the researcher said goes before the name
 		return ""
 	case c.Script == "" || known || namesake(files, c.Script):
 		return "open"
@@ -350,11 +348,16 @@ func (c *Cell) covers(col int) bool { return c.At[1] <= col && col < c.At[1]+c.S
 // three numbers make up one column of results. Where they leave it open the
 // answer is no.
 func (t *Table) together(estimate, se, n Spot) bool {
-	return t.at(estimate).Span[1] == 1 && t.errorOf(estimate, se) && (t.countOf(estimate, n) || t.countBelow(estimate, se, n))
+	return t.header(estimate)*t.Cols <= mostPlaces && t.at(estimate).Span[1] == 1 && t.errorOf(estimate, se) && (t.alongside(estimate, t.at(n), countHead) || t.countBelow(estimate, se, n))
 }
 
-// errorOf accepts the cell under the estimate, before another row has a name, and
-// the one beside it under a header that makes the two a pair.
+// header is the end of the rows over an estimate that name columns: all above the
+// first one with numbers.
+func (t *Table) header(estimate Spot) int { return min(t.body, estimate[0]) }
+
+// errorOf accepts the cell under the estimate, before another row has a name and
+// under a header that names the column, and the one beside it under a header that
+// makes the two a pair.
 func (t *Table) errorOf(estimate, se Spot) bool {
 	c := t.at(se)
 	if c.Span[1] != 1 {
@@ -366,14 +369,10 @@ func (t *Table) errorOf(estimate, se Spot) bool {
 				return false
 			}
 		}
-		return c.At[0] > estimate[0]
+		names, ok := t.groups(t.header(estimate), 0, estimate[1])
+		return c.At[0] > estimate[0] && ok && strings.Join(names, "") != ""
 	}
 	return t.alongside(estimate, c, errorHead)
-}
-
-func (t *Table) countOf(estimate, n Spot) bool {
-	c := t.at(n)
-	return c != nil && t.alongside(estimate, c, countHead)
 }
 
 // countBelow accepts a count in a row of its own that is called so.
@@ -390,39 +389,42 @@ func (t *Table) alongside(estimate Spot, c *Cell, kind *regexp.Regexp) bool {
 	if c.At[0] > estimate[0] || estimate[0] >= c.At[0]+c.Span[0] || c.Span[1] != 1 {
 		return false
 	}
-	top, whose := estimate[0]-1, ""
-	for ; ; top-- {
-		if top < 1 {
-			return false
-		}
-		if m := estimateHead.FindStringSubmatch(t.seen(Spot{top, estimate[1]})); m != nil {
-			whose = m[1]
-			break
-		}
-	}
+	end := t.header(estimate)
+	top, whose := t.heading(end, estimate[1])
 	m := kind.FindStringSubmatch(t.seen(Spot{top, c.At[1]}))
 	if m == nil {
 		return false
 	}
-	mine, ok := t.groups(top, estimate[1])
+	mine, ok := t.groups(end, top, estimate[1])
 	if !ok {
 		return false
 	}
-	other, ok := t.groups(top, c.At[1])
+	other, ok := t.groups(end, top, c.At[1])
 	if ok && m[1] == whose && slices.Equal(mine, other) {
-		return t.only(top, whose, mine, kind) && t.only(top, whose, mine, estimateHead)
+		return t.only(end, top, whose, mine, kind) && t.only(end, top, whose, mine, estimateHead)
 	}
-	shared := kind == countHead && m[1] == "" && !slices.ContainsFunc(other, func(s string) bool { return s != "" })
-	return ok && shared && t.only(top, "", other, kind)
+	shared := kind == countHead && m[1] == "" && strings.Join(other, "") == ""
+	return ok && shared && t.only(end, top, "", other, kind)
+}
+
+// heading is the row of the header that calls a column an estimate, and the ending
+// that it gives it. Without one the row is zero.
+func (t *Table) heading(end, col int) (int, string) {
+	for row := end - 1; row > 0; row-- {
+		if m := estimateHead.FindStringSubmatch(t.seen(Spot{row, col})); m != nil {
+			return row, m[1]
+		}
+	}
+	return 0, ""
 }
 
 // only reports whether one single header of a kind has this ending and these
 // groups. One whose groups are not known could have them too.
-func (t *Table) only(row int, ending string, groups []string, kind *regexp.Regexp) bool {
+func (t *Table) only(end, row int, ending string, groups []string, kind *regexp.Regexp) bool {
 	found := 0
 	for col := 1; col <= t.Cols && found < 2; col++ {
 		if m := kind.FindStringSubmatch(t.seen(Spot{row, col})); m != nil && m[1] == ending {
-			if g, ok := t.groups(row, col); !ok || slices.Equal(g, groups) {
+			if g, ok := t.groups(end, row, col); !ok || slices.Equal(g, groups) {
 				found++
 			}
 		}
@@ -430,27 +432,37 @@ func (t *Table) only(row int, ending string, groups []string, kind *regexp.Regex
 	return found == 1
 }
 
-// groups are the names over a header cell, from the top. A blank to the right of a
-// name may belong to that name or to nobody, so nothing is known then.
-func (t *Table) groups(row, col int) ([]string, bool) {
+// groups are the names that the other rows of the header give to a column, from the
+// top. It does not matter whether they stand above or below that row.
+func (t *Table) groups(end, row, col int) ([]string, bool) {
 	out := []string{}
-	for above := 1; above < row; above++ {
-		c := t.at(Spot{above, col})
-		switch {
-		case c != nil && c.Unclear:
-			return nil, false
-		case c != nil && c.Text != "" && c.At[1] <= 2 && c.At[1]+c.Span[1] > t.Cols: // a title
+	for at := 1; at < end; at++ {
+		if own := t.at(Spot{row, col}); at == row || own != nil && own == t.at(Spot{at, col}) {
 			out = append(out, "")
-		case c != nil && c.Text != "":
-			out = append(out, c.Text)
-		default:
-			if first := t.firsts[above]; first > 0 && first < col {
-				return nil, false
-			}
-			out = append(out, "")
+			continue
 		}
+		name, known := t.over(at, col)
+		if !known {
+			return nil, false
+		}
+		out = append(out, name)
 	}
 	return out, true
+}
+
+// over is the name that a row of the header gives to a column. A blank to the right
+// of a name may belong to that name or to nobody, so nothing is known then.
+func (t *Table) over(row, col int) (name string, known bool) {
+	switch c := t.at(Spot{row, col}); {
+	case c != nil && c.Unclear:
+		return "", false
+	case c != nil && c.Text != "" && c.At[1] <= 2 && c.At[1]+c.Span[1] > t.Cols: // a title
+		return "", true
+	case c != nil && c.Text != "":
+		return c.Text, true
+	}
+	first := t.firsts[row]
+	return "", first == 0 || first >= col
 }
 
 func (t *Table) shows(s Spot) bool {
@@ -713,7 +725,7 @@ func (s *Store) Confirm(ctx context.Context, study refs.Study, by refs.Actor, r 
 		s.renew(study, &x, m, p.file, runs)
 		s.recount(study, &x, m, runs)
 		c := &x.Columns[i]
-		c.Match = &Match{r.Run, v.Checks, v.Bound, tx.By(), tx.At()}
+		c.Match = &Match{Run: r.Run, Checks: v.Checks, Bound: v.Bound, ConfirmedBy: tx.By(), At: tx.At()}
 		c.Status, c.Reasons = v.Status, v.Reasons
 		x.By, x.At = tx.By(), tx.At()
 		return x, nil
@@ -751,6 +763,10 @@ func (s *Store) admitted(study refs.Study, r refs.Ref) error {
 	return s.allowed(study, useTable, ofRun(r))
 }
 
+// tells reports a match that says something about its run, be it only that the
+// table states something else.
+func (m *Match) tells() bool { return m != nil && !m.Lapsed }
+
 // shown lists the runs that a table says something about.
 func (x OldTable) shown() (out []refs.Ref) {
 	seen := map[refs.Ref]bool{}
@@ -760,7 +776,7 @@ func (x OldTable) shown() (out []refs.Ref) {
 		}
 	}
 	for _, c := range x.Columns {
-		if c.Match != nil && len(c.Match.Checks) > 0 {
+		if c.Match.tells() {
 			add(c.Match.Run)
 		}
 	}
@@ -776,7 +792,7 @@ func (x OldTable) covers() (string, []Target) {
 		out = append(out, ofRun(r))
 	}
 	for _, c := range x.Columns {
-		if c.Match != nil && len(c.Match.Checks) > 0 && c.Match.Bound.Script != nil {
+		if c.Match.tells() && c.Match.Bound.Script != nil {
 			out = append(out, Target{Path: c.Match.Bound.Script.DirPath, SHA256: c.Match.Bound.Script.SHA256})
 		}
 	}
@@ -880,11 +896,11 @@ func (s *Store) renew(study refs.Study, x *OldTable, m ScriptMap, file *content,
 
 func (c *Column) lapse(f facts) {
 	c.Status, c.Reasons = judge(f)
-	if len(f.lapsed) > 0 {
-		was := *c.Match
+	was := *c.Match
+	if was.Lapsed = len(f.lapsed) > 0; was.Lapsed {
 		was.Checks = []Check{}
-		c.Match = &was
 	}
+	c.Match = &was
 }
 
 // recount names again those candidates of an older version that still hold.

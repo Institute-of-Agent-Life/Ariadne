@@ -52,7 +52,7 @@ func TestOverlap(t *testing.T) {
 		before := all(t, outer)
 		for name, enter := range entrances {
 			for _, dir := range dirs {
-				if err := enter(dir, "o"); !errors.Is(err, ErrInside) && (dir != outer+"/soon" || !errors.Is(err, ErrDir)) || strings.Contains(err.Error(), outer) {
+				if err := enter(dir, "o"); !errors.Is(err, ErrInside) && (!strings.HasPrefix(dir, outer+"/soon") || !errors.Is(err, ErrDir)) || strings.Contains(err.Error(), outer) {
 					t.Errorf("%s %s: %v", name, strings.TrimPrefix(dir, outer), err)
 				}
 			}
@@ -61,7 +61,7 @@ func TestOverlap(t *testing.T) {
 	}
 	must(t, os.Symlink(home, outer+"/link"))
 	must(t, os.Symlink("store/library", outer+"/soon")) // leads nowhere yet
-	refused(home, outer, home+"/library", outer+"/link", outer+"/soon")
+	refused(home, outer, home+"/library", outer+"/link", outer+"/soon", outer+"/soon/", outer+"/soon//", outer+"/soon/.", outer+"/soon/./", outer+"/soon/x", outer+"/soon//x/y/")
 	dir := write(t, t.TempDir(), map[string]string{"t.csv": "term,estimate,se\nx,1.5,0.5\n"})
 	first, err := l.Register(ctx, study, me, Registration{Head: Head{RequestID: "one"}}, dir)
 	must(t, err)
@@ -71,10 +71,12 @@ func TestOverlap(t *testing.T) {
 	// What was done before is answered although the directory is gone.
 	must(t, os.Remove(dir+"/t.csv"))
 	must(t, os.Remove(dir))
-	again, err := l.Register(ctx, study, me, Registration{Head: Head{RequestID: "one"}}, dir)
-	must(t, err)
-	equal(t, again.Ref, first.Ref)
-	again, err = l.Import(ctx, study, me, Import{Head: Head{RequestID: "two"}, File: "t.csv"}, dir)
+	for _, spelled := range []string{dir, dir + "/", dir + "//", dir + "/.", dir + "/sub/x/"} {
+		again, err := l.Register(ctx, study, me, Registration{Head: Head{RequestID: "one"}}, spelled)
+		must(t, err)
+		equal(t, again.Ref, first.Ref)
+	}
+	again, err := l.Import(ctx, study, me, Import{Head: Head{RequestID: "two"}, File: "t.csv"}, dir)
 	must(t, err)
 	equal(t, again.Ref, table.Ref)
 	is(t, entrances["register"](dir, "new"), ErrDir)
@@ -552,7 +554,7 @@ func TestIncompleteRows(t *testing.T) {
 		t.Fatal("a row above the first pair is lost", x.Columns)
 	}
 	_, x = l.imported(t, ask("both.csv", "2"), dir)
-	if a := x.Columns[0]; a.N != "64" || len(a.Aside) != 1 || a.Aside[0].Raw != "63" {
+	if a := x.Columns[0]; a.N != "" || len(a.Conflicts) != 2 || len(a.Aside) != 1 || a.Aside[0].Raw != "63" {
 		t.Fatal("the second count is lost", a)
 	}
 	_, err := l.Import(context.Background(), study, me, ask("loose.csv", "2"), dir)

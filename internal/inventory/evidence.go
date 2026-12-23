@@ -113,20 +113,29 @@ func (s *Store) evidence(study refs.Study, r refs.Ref, use string) (*evidence, e
 }
 
 // audit reads what the run registers about its data: the months, and which input
-// each variable of the model comes from.
+// each variable of the model comes from. The names of the fields are written out,
+// because only then a second spelling of one is refused.
 func (e *evidence) audit(v *baseline.VerifiedRun) {
 	var x struct {
-		Schema string
+		Schema string `json:"schema"`
 		Time   struct {
-			Column, Format string
-			Range          []string
-		}
-		Candidates struct{ Entity, Time string }
-		Sources    []struct {
-			ID, Table string
-			Key       []string
-			Label     struct{ Product, Month string }
-		}
+			Column string   `json:"column"`
+			Format string   `json:"format"`
+			Range  []string `json:"range"`
+		} `json:"time"`
+		Candidates struct {
+			Entity string `json:"entity"`
+			Time   string `json:"time"`
+		} `json:"candidates"`
+		Sources []struct {
+			ID    string   `json:"id"`
+			Table string   `json:"table"`
+			Key   []string `json:"key"`
+			Label struct {
+				Product string `json:"product"`
+				Month   string `json:"month"`
+			} `json:"label"`
+		} `json:"sources"`
 	}
 	b, err := estmodel.File(v, "support", "audit.json")
 	if err != nil {
@@ -304,15 +313,15 @@ func (s *Store) fit(v *baseline.VerifiedRun, name string, size int64) (fit, bool
 	return readFit(b), true, nil
 }
 
-// maybeFit reads what a JSON text says that it is. Only a text that is read to its
-// end and names something else is no report. The size of what is kept at one time
+// maybeFit reads what a JSON text says that it is. Only a text that is one whole
+// value and names something else is no report. The size of what is kept at one time
 // is bounded, and not that of the text.
 func maybeFit(r io.Reader) bool {
 	part := &io.LimitedReader{R: r}
 	d := json.NewDecoder(part)
 	d.UseNumber()
-	depth, key, is := 0, true, false
-	name := ""
+	depth, key := 0, true // key is true where the next string at depth one is a name
+	object, is, name := false, false, ""
 	for first := true; ; first = false {
 		part.N = fitMost
 		token, err := d.Token()
@@ -322,11 +331,9 @@ func maybeFit(r io.Reader) bool {
 		if err != nil || !first && depth == 0 {
 			return true
 		}
+		object = object || first && token == json.Delim('{')
 		switch x := token.(type) {
 		case json.Delim:
-			if first && x != '{' {
-				return false
-			}
 			if x == '{' || x == '[' {
 				depth++
 			} else {
@@ -339,10 +346,7 @@ func maybeFit(r io.Reader) bool {
 				name, key = x, false
 				continue
 			}
-			is = is || depth == 1 && strings.EqualFold(name, "schema") && x == fitSchema
-		}
-		if first {
-			return false
+			is = is || object && depth == 1 && strings.EqualFold(name, "schema") && x == fitSchema
 		}
 		key = depth == 1
 	}

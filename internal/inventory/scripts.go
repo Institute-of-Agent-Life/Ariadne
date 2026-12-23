@@ -312,7 +312,12 @@ func (s *Store) ScriptStatus(ctx context.Context, study refs.Study, dir string) 
 	for _, e := range a.runs {
 		targets = append(targets, ofRun(e.run))
 	}
-	if err = s.allowed(study, useScripts, targets...); err != nil {
+	for _, x := range m.Entries { // what an entry was made of counts, whatever became of the file
+		if e := a.runs[x.Run.ID]; e != nil && e.run == x.Run {
+			targets = append(targets, Target{Path: x.DirPath, SHA256: x.SHA256})
+		}
+	}
+	if err = s.clearedFor(study, useScripts, targets); err != nil {
 		return nil, err
 	}
 	return out, nil

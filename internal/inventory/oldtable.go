@@ -454,13 +454,16 @@ func (p *project) cells(x *OldTable, r Import, c *content) error {
 			return invalid("columns.label")
 		}
 	}
+	if len(layouts)*(len(t.counts[""])*min(t.body, t.Rows)+len(t.totals)) > mostPairs {
+		return &Limit{"单元格过多", ""}
+	}
 	taken := map[Spot]bool{}
 	for _, l := range layouts {
 		col, err := p.column(t, l, r.Names, taken)
 		if err != nil {
 			return err
 		}
-		col.agree(t, r.Focal, l.found)
+		col.agree(t, r.Focal)
 		for _, in := range r.Columns {
 			if in.Label == l.Label {
 				col.Statement = in.Statement
@@ -470,6 +473,10 @@ func (p *project) cells(x *OldTable, r Import, c *content) error {
 	}
 	return nil
 }
+
+// mostPairs bounds the columns times the counts that could belong to any of them,
+// each with the header over it.
+const mostPairs = 4_000_000
 
 // label gives every column its final name. It comes after cutting and hiding, which
 // can make two names the same. The first of them keeps the name.
@@ -577,8 +584,8 @@ func (t *Table) unnamed(row int) bool {
 
 // agree looks at all counts that the table gives for a column: the rows that are
 // called so, and what stands beside the focal estimate. When two differ, none of
-// them is taken. A layout that was found has looked beside the estimate already.
-func (c *Column) agree(t *Table, focal string, found bool) {
+// them is taken.
+func (c *Column) agree(t *Table, focal string) {
 	x := c.focal(focal)
 	if x == nil {
 		x = &c.Terms[0]
@@ -586,21 +593,21 @@ func (c *Column) agree(t *Table, focal string, found bool) {
 	if x.Cell == nil || c.NCell == nil {
 		return
 	}
-	places := []Spot{*c.NCell}
+	places, known := []Spot{*c.NCell}, map[Spot]bool{*c.NCell: true}
 	see := func(s Spot) {
-		if cell := t.at(s); cell != nil && !slices.Contains(places, cell.At) && t.read(s, fieldN) != blank {
-			places = append(places, cell.At)
+		t.looked++
+		if cell := t.at(s); cell != nil && !known[cell.At] && t.read(s, fieldN) != blank {
+			places, known[cell.At] = append(places, cell.At), true
 		}
 	}
-	for row := 1; row <= t.Rows; row++ {
-		if countRow.MatchString(t.seen(Spot{row, 1})) {
-			see(Spot{row, x.Cell[1]})
+	for _, row := range t.totals {
+		see(Spot{row, x.Cell[1]})
+		if x.SECell != nil {
+			see(Spot{row, x.SECell[1]})
 		}
 	}
-	for col := 1; col <= t.Cols && !found; col++ {
-		if s := (Spot{x.Cell[0], col}); t.countOf(*x.Cell, s) {
-			see(s)
-		}
+	for _, s := range t.counted(*x.Cell) {
+		see(s)
 	}
 	for _, s := range places[1:] {
 		n, how := readNumber(t.at(s).Text, fieldN)

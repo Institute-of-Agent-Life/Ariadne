@@ -23,7 +23,7 @@ var (
 	comments = regexp.MustCompile(`(?s)/\*.*?(?:\*/|$)`)
 	rule     = regexp.MustCompile(`([^{};]*)\{([^{}]*)\}`)
 	folded   = strings.Fields("details dialog datalist select object audio video canvas iframe svg math")
-	alone    = strings.Fields("tr td th br hr img input col wbr p li meta link source area embed")
+	alone    = strings.Fields("tr td th br hr img input col wbr meta link source area embed")
 	apart    = strings.Fields("br p div center")
 )
 
@@ -35,6 +35,8 @@ type htmlTable struct {
 	cell     Cell
 	text     strings.Builder
 	raised   int  // place in text where <sup> or <sub> began, or -1
+	inside   bool // the table is in a part of another one that is not shown
+	dark     bool // the cell, or the caption, is not shown
 	hidden   bool // the row is not shown
 	veiled   bool // some column is not shown
 }
@@ -211,12 +213,13 @@ func (h *htmlPage) element(name string, closing bool, attributes string, at, nex
 	t := h.inner()
 	switch {
 	case name == "table" && !closing:
+		inside := t != nil && (t.inside || t.hidden || t.open && t.dark)
 		h.doubt() // a table inside a cell is a table of its own
 		if len(h.stack) == 32 {
 			h.err = &Limit{"表格嵌套过深", ""}
 			return
 		}
-		t = &htmlTable{Table: &Table{}, raised: -1}
+		t = &htmlTable{Table: &Table{}, raised: -1, inside: inside}
 		h.stack, h.done = append(h.stack, t), append(h.done, t.Table)
 	case t == nil:
 	case (name == "col" || name == "colgroup") && !closing && conceals(name, attributesOf(attributes)):
@@ -257,7 +260,8 @@ func (h *htmlPage) element(name string, closing bool, attributes string, at, nex
 }
 
 func (h *htmlPage) start(t *htmlTable, element string, attributes map[string]string, next int) {
-	t.open, t.raised, t.cell = true, -1, Cell{Span: Spot{1, 1}, from: next, Unclear: h.depth > 0 || t.hidden || t.veiled || conceals(element, attributes)}
+	t.dark = h.depth > 0 || t.inside || t.hidden || t.veiled || conceals(element, attributes)
+	t.open, t.raised, t.cell = true, -1, Cell{Span: Spot{1, 1}, from: next, Unclear: t.dark}
 	t.text.Reset()
 	for i, name := range []string{"rowspan", "colspan"} {
 		value, given := attributes[name]

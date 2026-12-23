@@ -368,6 +368,112 @@ func TestNotes(t *testing.T) {
 	}
 }
 
+// Only a sentence that says one thing of one kind of brackets, and of the whole
+// table, is taken.
+func TestNoteSentences(t *testing.T) {
+	t.Parallel()
+	const none, round, square, both = "", "(", "[", "(["
+	for note, want := range map[string]string{
+		"Standard errors in parentheses":                                                round,
+		"Standard errors in parentheses.":                                               round,
+		"Standard errors are in parentheses":                                            round,
+		"Robust standard errors are reported in parentheses.":                           round,
+		"Notes: Standard errors clustered by firm are in parentheses.":                  round,
+		"Note: Standard errors, clustered at the firm level, are shown in parentheses.": round,
+		"Std. Err. in parentheses":                                                      round,
+		"Standard errors in square brackets":                                            square,
+		"Standard errors in brackets.":                                                  both,
+		"Parentheses contain robust standard errors.":                                   round,
+		"Numbers in parentheses are standard errors.":                                   round,
+		"The values in square brackets are clustered standard errors":                   square,
+		"Standard errors in parentheses, * p<0.1, ** p<0.05, *** p<0.01":                round,
+		"Standard errors in parentheses. * p<0.1, ** p<0.05.":                           round,
+		"Standard errors in parentheses. Firm effects are included.":                    round,
+		"Standard errors in parentheses\nRobust standard errors in parentheses":         round,
+		"Table 3. Results. Standard errors in parentheses.":                             round,
+		"括号内为标准误":                                                                       both,
+		"注：括号内为稳健标准误。":                                                                  both,
+		"圆括号内是聚类标准误":                                                                    round,
+		"方括號內為標準誤":                                                                      square,
+		"括号中的数字为标准误；*** p<0.01。":                                                        both,
+		"标准误在括号内":                                                                       both,
+		"标准误报告于圆括号内":                                                                    round,
+
+		"Standard deviations in parentheses, standard errors in square brackets.": none,
+		"Standard errors in square brackets, standard deviations in parentheses.": none,
+		"Standard errors in parentheses and square brackets":                      none,
+		"Standard errors or standard deviations in parentheses":                   none,
+		"Standard errors in parentheses, clustered standard errors in brackets":   none,
+		"Standard errors in square brackets. Standard deviations in parentheses.": none,
+		"Standard errors in parentheses\nStandard deviations in parentheses":      none,
+		"Standard deviations in parentheses\nStandard errors in parentheses":      none,
+		"Standard errors in parentheses\nThe numbers in parentheses are means.":   none,
+		"Standard errors in parentheses\nt statistics in parentheses":             none,
+		"Standard errors in parentheses\nt statistics below":                      none,
+		"Standard errors in parentheses. Really?":                                 none,
+		"Standard errors in parentheses\n() are standard deviations":              none,
+		"Standard errors in parentheses for model B":                              none,
+		"For model B, standard errors in parentheses":                             none,
+		"model B: standard errors in parentheses":                                 none,
+		"Model B only. Standard errors in parentheses.":                           none,
+		"Standard errors in parentheses. Only for model B.":                       none,
+		"Standard errors of column 2 in parentheses":                              none,
+		"Standard errors in parentheses in the last column":                       none,
+		"Standard errors clustered by firm in column 2 are in parentheses":        none,
+		"Standard errors in parentheses (model B)":                                none,
+		"Standard errors in parentheses, except in the first row":                 none,
+		"Standard errors are shown, estimates in parentheses":                     none,
+		"Standard errors in parentheses are bootstrapped in model B":              none,
+		"The mean and the standard error of y, in parentheses":                    none,
+		"Bootstrapped p values in parentheses":                                    none,
+		"Standard errors outside parentheses":                                     none,
+		"括号外为标准误，括号内为标准差。":                                                        none,
+		"括号内为标准差，括号外为标准误。":                                                        none,
+		"括号外为标准误":                                                                 none,
+		"括号内为标准误，方括号内为标准差":                                                        none,
+		"括号内为标准误或标准差":                                                             none,
+		"圆括号内为标准误。方括号内为标准差。":                                                      none,
+		"模型B括号内为标准误":                                                              none,
+		"括号内为模型B的标准误":                                                             none,
+		"第二列括号内为标准误":                                                              none,
+		"仅模型B。括号内为标准误。":                                                           none,
+		"括号内为标准误\n括号内为标准差":                                                        none,
+		"括号内为标准误（模型B）":                                                            none,
+	} {
+		if got := brackets(strings.Split(note, "\n")); strings.ContainsAny(got, "(") != strings.Contains(want, "(") || strings.Contains(got, "[") != strings.Contains(want, "[") {
+			t.Errorf("%q: %q, want %q", note, got, want)
+		}
+	}
+	// What cannot be told is unclear in every cell, and the header or the
+	// researcher can still say it.
+	const text = ",A,B\nxw,0.683,0.7\n,(0.123),(0.2)\nN,64,64\nStandard errors in parentheses for model B\n"
+	dir := write(t, t.TempDir(), map[string]string{"t.csv": text, "h.csv": "term,estimate,se\nxw,0.683,(0.123)\n(standard deviations in parentheses)\n"})
+	_, x := fresh(t).imported(t, Import{Head: Head{RequestID: "a"}, File: "t.csv", Focal: "xw"}, dir)
+	for _, c := range x.Columns {
+		if c.Terms[0].SE != "" || len(c.Unclear) != 1 || c.Unclear[0].Field != fieldSE {
+			t.Error(c.Label, c.Terms, c.Unclear)
+		}
+	}
+	given := []ColumnImport{{Label: "A", Cells: &Layout{Terms: []TermAt{{Name: "xw", Estimate: &Spot{2, 2}, SE: &Spot{3, 2}}}}}}
+	if _, x = fresh(t).imported(t, Import{Head: Head{RequestID: "a"}, File: "t.csv", Focal: "xw", Columns: given}, dir); x.Columns[0].Terms[0].SE != "0.123" {
+		t.Error("the researcher has said it", x.Columns[0])
+	}
+	if _, x = fresh(t).imported(t, Import{Head: Head{RequestID: "a"}, File: "h.csv", Focal: "xw"}, dir); x.Columns[0].Terms[0].SE != "0.123" {
+		t.Error("the header has said it", x.Columns[0])
+	}
+}
+
+// Whole numbers over others in brackets are a term, also in the first row.
+func TestWholeNumbersFirst(t *testing.T) {
+	t.Parallel()
+	tables, err := parse("a.csv", []byte("term,A,B\nw,5,6\n,(3),(4)\nx,0.5,0.6\n,(0.1),(0.2)\nN,10,11\nStandard errors in parentheses\n"), 1000)
+	must(t, err)
+	list, err := tables[0].detect("")
+	if err != nil || len(list) != 2 || len(list[0].Terms) != 2 || list[0].Label != "A" {
+		t.Fatal(err, list)
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	for _, s := range []string{`\begin{tabular}{l}a&\multicolumn{2}{c}{b}\\\end{tabular}`, "<table><tr><td>1<sup>*</sup></table>", "a,\"b\"\n", "\\begin{tabular}{\\"} {
 		f.Add(s)

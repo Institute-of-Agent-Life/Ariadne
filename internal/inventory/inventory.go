@@ -96,6 +96,10 @@ type covered interface {
 // new or was written long ago.
 func (s *Store) cleared(study refs.Study, x covered) error {
 	use, targets := x.covers()
+	return s.clearedFor(study, use, targets)
+}
+
+func (s *Store) clearedFor(study refs.Study, use string, targets []Target) error {
 	if err := s.allowed(study, use, targets...); err != nil {
 		return err
 	}
@@ -169,6 +173,9 @@ func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body a
 			return refs.Object{}, err
 		}
 		s.at("prepared")
+		if err = s.apart(dir); err != nil { // reading can take long
+			return refs.Object{}, err
+		}
 	} else if err != nil {
 		return refs.Object{}, err
 	}
@@ -185,19 +192,37 @@ func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body a
 		}
 		return err
 	})
+	var stale *refs.Stale
+	if errors.As(err, &stale) {
+		return refs.Object{}, s.newer(study, stale.Latest)
+	}
 	if err != nil {
 		return refs.Object{}, err
 	}
 	if !fresh {
-		x, err := read(out.Outputs[0])
-		if err == nil {
-			err = s.cleared(study, x)
-		}
-		if err != nil {
+		if err = s.readable(study, out.Outputs[0]); err != nil {
 			return refs.Object{}, err
 		}
 	}
 	return out.Outputs[0], nil
+}
+
+// newer says which version is the latest. What the journal gave is not passed on,
+// because it holds the content also when that may not be read any more.
+func (s *Store) newer(study refs.Study, o refs.Object) error {
+	if s.readable(study, o) != nil {
+		o.Content = nil
+	}
+	return &refs.Stale{Latest: o}
+}
+
+// readable is cleared for an object that is stored.
+func (s *Store) readable(study refs.Study, o refs.Object) error {
+	x, err := read(o)
+	if err != nil {
+		return err
+	}
+	return s.cleared(study, x)
 }
 
 // base reads the version that a request builds on.
