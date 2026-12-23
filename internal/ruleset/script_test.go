@@ -1,0 +1,309 @@
+package ruleset
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+// sandbox stands in for the jobs. Its script is a Go function, and it keeps what a
+// job got and what it left.
+type sandbox struct {
+	run  func(line inputLine) coding.Labels
+	jobs map[string]Receipt
+	sent []ScriptJob
+}
+
+func (s *sandbox) Dispatch(q ScriptJob) (string, error) {
+	for _, old := range s.sent {
+		if old.RequestID == q.RequestID {
+			return "job-" + q.RequestID, nil
+		}
+	}
+	s.sent = append(s.sent, q)
+	out := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(q.Input)), "\n") {
+		var x inputLine
+		if err := fs.Decode([]byte(line), &x); err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(map[string]any{"item": x.Item, "labels": s.run(x)})
+		if err != nil {
+			return "", err
+		}
+		out += string(b) + "\n"
+	}
+	s.jobs["job-"+q.RequestID] = Receipt{"job-" + q.RequestID, q.Grant, q.InputSHA256, fs.Hash([]byte(out)), 0, []byte(out)}
+	return "job-" + q.RequestID, nil
+}
+
+func (s *sandbox) Receipt(job string) (Receipt, error) {
+	x, ok := s.jobs[job]
+	if !ok {
+		return x, refs.ErrNotFound
+	}
+	return x, nil
+}
+
+// boxed gives a lab a sandbox with a script that labels by the text.
+func (l *lab) boxed(run func(inputLine) coding.Labels) *sandbox {
+	s := &sandbox{run, map[string]Receipt{}, nil}
+	l.Scripts = s
+	return s
+}
+
+func claims(x inputLine, labels ...string) coding.Labels {
+	out := coding.Labels{}
+	for _, label := range labels {
+		out = append(out, coding.LabelClaim{Label: label, Count: 1, Spans: []coding.Evidence{{Span: [2]int{0, len([]rune(*x.Text))}, Quote: *x.Text}}})
+	}
+	return out
+}
+
+func (l *lab) tries(ruleset, dataset refs.Ref) []string {
+	l.t.Helper()
+	jobs, err := l.Try(l.study, me, TrialRequest{l.next(), ruleset, dataset})
+	must(l.t, err)
+	return jobs
+}
+
+// A script that somebody wrote by hand decides. Editing the condition in the
+// interface makes a new version and does not replace the script, and what the two
+// come to is shown side by side.
+func TestP11_R07_14_Script(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x, want := fixture[example](t, "rules.json"), fixture[expected](t, "expected.json").Rules.Script
+	table := "id,text,score\n"
+	for _, r := range x.Rows {
+		if r.Item == "ok" || r.Item == "none" {
+			table += fmt.Sprintf("%s,%s,%d\n", r.Item, r.Text, *r.Score)
+		}
+	}
+	dataset, definition := l.data(table), l.define(tone())
+	box := l.boxed(func(x inputLine) coding.Labels { // all with a score of one or more
+		if *x.Values["score"] >= "1" {
+			return claims(x, "negative")
+		}
+		return coding.Labels{}
+	})
+	w := wording(definition, words(x.Labels[0]), "negative")
+	o, err := l.SaveRule(jia, me, RuleRequest{Head: l.head("by-hand", 0), Wording: w})
+	must(t, err)
+	source := []byte("print the items with a score of one or more\n")
+	sha, err := l.KeepScript(jia, me, source)
+	must(t, err)
+	both := w
+	both.Expr = words("别的")
+	_, err = l.SaveRule(jia, me, RuleRequest{Head: l.head("by-hand", 1), Wording: both, Authority: &Authority{sha}})
+	refusedFor(t, err, "authority_with_condition")
+	_, err = l.SaveRule(jia, me, RuleRequest{Head: l.head("by-hand", 1), Wording: w, Authority: &Authority{strings.Repeat("0", 64)}})
+	refusedFor(t, err, "script_unknown")
+	o, err = l.SaveRule(jia, me, RuleRequest{Head: l.head("by-hand", 1), Wording: w, Authority: &Authority{sha}})
+	must(t, err)
+
+	// Somebody drags a word into the condition.
+	w.Expr = words(x.Labels[0], "没有的词")
+	o, err = l.SaveRule(jia, me, RuleRequest{Head: l.head("by-hand", o.Ref.Version), Wording: w})
+	must(t, err)
+	rule, err := refs.Read[Rule](o)
+	must(t, err)
+	equal(t, rule.Authority, Authority{sha})
+
+	ruleset := l.set(definition, labelling(o.Ref))
+	q := asks(ruleset, dataset)
+	_, err = l.Preview(jia, me, q)
+	refusedFor(t, err, "script_receipt_missing:by-hand")
+	q.Jobs = l.tries(ruleset, dataset)
+	equal(t, []any{box.sent[0].Grant, string(box.sent[0].Script)}, []any{Grant{jia, nil, dataset, ruleset, sha}, string(source)})
+	p := l.preview(q)
+	hits, changed := []string{}, []string{}
+	for _, h := range p.Hits {
+		hits = append(hits, h.Item)
+	}
+	for _, d := range p.Differences {
+		changed = append(changed, d.Item)
+	}
+	equal(t, []string{l.short(dataset, hits...), l.short(dataset, changed...)}, []string{strings.Join(want.Authoritative, " "), strings.Join(want.Changed, " ")})
+	equal(t, []any{p.Differences[0].Condition.Destination, p.Differences[0].Script.Labels.IDs(), p.Authority, p.Scripts[0].OutputSHA256 != ""},
+		[]any{NoMatch, []string{"negative"}, []Authority{{sha}}, true})
+
+	l.approves(q)
+	_, err = l.runs(ruleset, dataset)
+	refusedFor(t, err, "script_receipt_missing:by-hand")
+	_, err = l.Run(jia, me, RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: dataset, Jobs: q.Jobs})
+	must(t, err)
+	equal(t, l.state(dataset, definition, "none").Rule, ruleset)
+	l.read(func(r *Reader) error { // the run names the version that ran
+		_, b, err := r.batch(ruleset, dataset)
+		equal(t, []any{b.Scripts[0].ScriptSHA256, b.Scripts[0].Job}, []any{sha, q.Jobs[0]})
+		return err
+	})
+
+	// Back to the condition is a decision of its own.
+	o, err = l.SaveRule(jia, me, RuleRequest{Head: l.head("by-hand", 3), Wording: w, Authority: &Authority{}})
+	must(t, err)
+	rule, err = refs.Read[Rule](o)
+	must(t, err)
+	equal(t, rule.Authority, Authority{})
+}
+
+// The output of a script counts only with a receipt for just this script, ruleset
+// and dataset, and only if it says something valid about every item.
+func TestReceipts(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\nb,快\nc,别的\n"), l.define(tone())
+	box := l.boxed(func(x inputLine) coding.Labels {
+		switch *x.Text {
+		case "慢":
+			return claims(x, "negative", "slow")
+		case "快":
+			return nil // it cannot tell
+		}
+		return coding.Labels{}
+	})
+	sha, err := l.KeepScript(jia, me, []byte("one"))
+	must(t, err)
+	save := func(authority *Authority) refs.Ref {
+		o, err := l.SaveRule(jia, me, RuleRequest{Head: l.head("", 0), Wording: wording(definition, words("慢"), "slow"), Authority: authority})
+		must(t, err)
+		return o.Ref
+	}
+	ruleset := l.set(definition, labelling(save(&Authority{sha})))
+	jobs := l.tries(ruleset, dataset)
+	q := asks(ruleset, dataset)
+	q.Jobs = jobs
+	p := l.preview(q)
+	equal(t, p.Destinations, map[string]int{Applied: 1, Ambiguous: 1, NoMatch: 1, Conflict: 0, Excepted: 0, Filtered: 0, Merged: 0, OutOfScope: 0})
+	equal(t, []any{p.Hits[0].New.IDs(), p.Out[0].Reasons}, []any{[]string{"negative", "slow"}, []string{"script_undetermined"}})
+
+	good := box.jobs[jobs[0]]
+	try := func(change func(*Receipt)) error {
+		x := good
+		change(&x)
+		box.jobs[jobs[0]] = x
+		defer func() { box.jobs[jobs[0]] = good }()
+		_, err := l.Preview(jia, me, q)
+		return err
+	}
+	output := func(f func(string) string) func(*Receipt) {
+		return func(x *Receipt) { x.Output = []byte(f(string(x.Output))); x.OutputSHA256 = fs.Hash(x.Output) }
+	}
+	other := l.data("id,text\na,慢\n")
+	for name, change := range map[string]func(*Receipt){
+		"study":        func(x *Receipt) { x.Study = yi },
+		"run":          func(x *Receipt) { x.Run = &dataset },
+		"dataset":      func(x *Receipt) { x.Dataset = other },
+		"ruleset":      func(x *Receipt) { x.Ruleset.Version++ },
+		"script":       func(x *Receipt) { x.ScriptSHA256 = strings.Repeat("0", 64) },
+		"input":        func(x *Receipt) { x.InputSHA256 = strings.Repeat("0", 64) },
+		"output":       func(x *Receipt) { x.Output = append([]byte("\n"), x.Output...) },
+		"output named": func(x *Receipt) { x.OutputSHA256 = strings.Repeat("0", 64) },
+	} {
+		t.Log(name)
+		refusedFor(t, try(change), "script_receipt_mismatch")
+	}
+	refusedFor(t, try(func(x *Receipt) { x.Exit = 1 }), "script_failed")
+	is(t, try(func(x *Receipt) { x.Job = "job-other" }), refs.ErrDamaged)
+	first := strings.SplitAfter(string(good.Output), "\n")[0]
+	for name, f := range map[string]func(string) string{
+		"left out": func(s string) string { return strings.TrimPrefix(s, first) },
+		"twice":    func(s string) string { return s + first },
+		"unknown":  func(s string) string { return strings.TrimPrefix(s, first) + `{"item":"nowhere","labels":[]}` + "\n" },
+		"half":     func(s string) string { return s[:len(s)-4] },
+		"no labels": func(s string) string {
+			return strings.TrimPrefix(s, first) + `{"item":"` + l.items(dataset, "a")[0] + `"}` + "\n"
+		},
+		"more": func(s string) string { return strings.Replace(s, `{"item"`, `{"note":1,"item"`, 1) },
+	} {
+		t.Log(name)
+		refusedFor(t, try(output(f)), "script_output")
+	}
+	// Its labels are checked like those of anybody, for each item by itself.
+	output(func(s string) string { return strings.Replace(s, `"slow"`, `"fast"`, 1) })(&good)
+	box.jobs[jobs[0]] = good
+	p = l.preview(q)
+	equal(t, []int{len(p.Hits), p.Destinations[Ambiguous]}, []int{0, 2})
+	equal(t, p.Out[slices.IndexFunc(p.Out, func(x Place) bool { return x.Item == l.items(dataset, "a")[0] })].Reasons, []string{"unknown_label:fast"})
+
+	_, err = l.Try(jia, me, TrialRequest{l.next(), l.set(definition, labelling(save(nil))), dataset})
+	refusedFor(t, err, "no_script")
+	_, err = l.Try(jia, bot, TrialRequest{l.next(), ruleset, dataset})
+	is(t, err, refs.ErrIdentity)
+	_, err = l.KeepScript(jia, bot, []byte("two"))
+	is(t, err, refs.ErrIdentity)
+	_, err = l.KeepScript(jia, me, []byte(" \n"))
+	names(t, err, "script")
+	l.Scripts = nil
+	_, err = l.Preview(jia, me, q)
+	refusedFor(t, err, "scripts_unavailable")
+	_, err = l.Try(jia, me, TrialRequest{l.next(), ruleset, dataset})
+	refusedFor(t, err, "scripts_unavailable")
+}
+
+// In another study the labels of a script go through the mapping, and one that it
+// leaves out is not taken for what has the same name there.
+func TestScriptElsewhere(t *testing.T) {
+	t.Parallel()
+	x := adopted(t)
+	x.a.boxed(func(line inputLine) coding.Labels {
+		if *line.Text == "又慢" {
+			return claims(line, "slow", "crash")
+		}
+		return claims(line, "slow")
+	})
+	sha, err := x.a.KeepScript(jia, me, []byte("one"))
+	must(t, err)
+	o, err := x.a.SaveRule(jia, me, RuleRequest{Head: x.a.head("", 0), Wording: wording(x.toneA, words("慢"), "slow"), Authority: &Authority{sha}})
+	must(t, err)
+	ruleset := x.a.set(x.toneA, labelling(o.Ref))
+	q := asks(ruleset, x.dataA)
+	q.Jobs = x.a.tries(ruleset, x.dataA)
+	x.a.approves(q)
+	q = asks(ruleset, x.dataB)
+	q.Jobs = x.b.tries(ruleset, x.dataB)
+	q.Mapping = &Mapping{x.toneA, x.toneB, map[string]string{"slow": "negative"}, "这里慢就是不满"}
+	p := x.b.preview(q)
+	equal(t, []any{x.b.short(x.dataB, p.Hits[0].Item), p.Hits[0].New.IDs()}, []any{"d", []string{"negative"}})
+	equal(t, []any{x.b.short(x.dataB, p.Out[0].Item), p.Out[0].Destination, p.Out[0].Reasons}, []any{"e", Ambiguous, []string{"mapping_missing:crash"}})
+	x.b.approves(q)
+	b, err := x.b.Run(yi, me, RunRequest{RequestID: x.b.next(), Ruleset: ruleset, Dataset: x.dataB, Jobs: q.Jobs})
+	must(t, err)
+	equal(t, []int{b.Counts[Applied], b.Counts[Ambiguous]}, []int{1, 1})
+}
+
+// The same request starts one job, and the input is the same each time.
+func TestTryAgain(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text,score\na,慢,\nb,NA,2\n"), l.define(tone())
+	box := l.boxed(func(x inputLine) coding.Labels { return coding.Labels{} })
+	sha, err := l.KeepScript(jia, me, []byte("one"))
+	must(t, err)
+	o, err := l.SaveRule(jia, me, RuleRequest{Head: l.head("", 0), Wording: wording(definition, words("慢"), "slow"), Authority: &Authority{sha}})
+	must(t, err)
+	q := TrialRequest{"once", l.set(definition, labelling(o.Ref)), dataset}
+	first, err := l.Try(jia, me, q)
+	must(t, err)
+	second, err := l.Try(jia, me, q)
+	must(t, err)
+	equal(t, []any{first, len(box.sent)}, []any{second, 1})
+	q.RequestID = "twice"
+	_, err = l.Try(jia, me, q)
+	must(t, err)
+	equal(t, []any{len(box.sent), string(box.sent[0].Input)}, []any{2, string(box.sent[1].Input)})
+	lines := map[string]inputLine{}
+	for _, line := range strings.Split(strings.TrimSpace(string(box.sent[0].Input)), "\n") {
+		var x inputLine
+		must(t, json.Unmarshal([]byte(line), &x))
+		lines[l.short(dataset, x.Item)] = x
+	}
+	equal(t, []any{lines["a"].Text, lines["a"].Values["score"], lines["b"].Text, lines["b"].Missing, lines["b"].Values["score"]}, []any{"慢", nil, nil, "not_collected", "2"})
+}
