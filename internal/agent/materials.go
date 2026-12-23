@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -334,7 +337,7 @@ func (r *Runner) Say(task, request, text string) (Input, error) {
 		return Input{}, e
 	}
 	if !slices.ContainsFunc(list, func(x Input) bool { return x.Said(request) }) {
-		if e = r.Sayable(task, text); e != nil {
+		if e = r.Sayable(task, text, nil); e != nil {
 			return Input{}, e
 		}
 	}
@@ -346,8 +349,34 @@ func said(request string) string { return "add " + request }
 // Said reports whether an input holds the words of a request.
 func (x Input) Said(request string) bool { return x.RequestID == said(request) }
 
-// Sayable says why words could not be sent to the model of a discussion now.
-func (r *Runner) Sayable(task, text string) error {
+// Discusses reports whether a task is a discussion.
+func (r *Runner) Discusses(task string) (bool, error) {
+	spec, _, e := r.spec(task)
+	return spec.Discussion, e
+}
+
+// Storable refuses a request that has the credential of a channel anywhere in it,
+// also if JSON spells it with escapes. It is asked before anything is written.
+func Storable(s model.Settings, body []byte) error {
+	texts := []string{string(body)}
+	d := json.NewDecoder(bytes.NewReader(body))
+	for {
+		t, e := d.Token()
+		if e == io.EOF {
+			return withoutSecret(s, texts...)
+		}
+		if e != nil {
+			return ErrInvalid
+		}
+		if text, ok := t.(string); ok {
+			texts = append(texts, text)
+		}
+	}
+}
+
+// Sayable says why words could not be sent to the model of a discussion now. They
+// are about the last materials, or about new ones that come with them.
+func (r *Runner) Sayable(task, text string, items []Kept) error {
 	spec, t, e := r.spec(task)
 	if e != nil {
 		return e
@@ -359,7 +388,10 @@ func (r *Runner) Sayable(task, text string) error {
 	if e != nil || len(list) == 0 {
 		return errors.Join(jobs.ErrUnverified, e)
 	}
-	if e = r.speakable(spec, t, text, list[len(list)-1].Items); e != nil {
+	if items == nil {
+		items = list[len(list)-1].Items
+	}
+	if e = r.speakable(spec, t, text, items); e != nil {
 		return e
 	}
 	b := jobs.Binding{Kind: "model_turn", TaskID: t.ID, RequestID: "say-" + t.ID, Executor: spec.Executor}

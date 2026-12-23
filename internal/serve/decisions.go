@@ -3,6 +3,7 @@ package serve
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
@@ -192,26 +193,23 @@ func because(work *os.Root, e error) error {
 	if !errors.As(e, &by) {
 		return e
 	}
-	list, open := []holding{}, false
+	list := []holding{}
 	log, bad := record.All(work)
 	for _, id := range by.Decisions {
-		x := log.Find(id)
-		if bad != nil || x == nil || x.Hold == nil {
-			list = append(list, holding{ID: id})
-			open = true
-			continue
+		h := holding{ID: id}
+		if x := log.Find(id); bad == nil && x != nil && x.Hold != nil {
+			h = holding{x.ID, x.Kind, x.Reason, x.Hold.ReopenCondition, x.DecidedBy, x.At, log.WithdrawnBy(id)}
 		}
-		h := holding{x.ID, x.Kind, x.Reason, x.Hold.ReopenCondition, x.DecidedBy, x.At, log.WithdrawnBy(id)}
-		open = open || h.WithdrawnBy == ""
 		list = append(list, h)
 	}
+	open := slices.IndexFunc(list, func(h holding) bool { return h.WithdrawnBy == "" })
 	text := "这个请求提出时，它的方向正被暂缓或否决，所以没有执行。那个决定已经撤回，请用新的请求编号重新提出"
-	if open {
-		text = map[string]string{record.Defer: "研究者已暂缓这个方向", record.Reject: "研究者已否决这个方向"}[list[0].Kind]
+	if open >= 0 {
+		text = map[string]string{record.Defer: "研究者已暂缓这个方向", record.Reject: "研究者已否决这个方向"}[list[open].Kind]
 		if text == "" {
 			text = "研究者已暂缓或否决这个方向"
 		} else {
-			text += "，理由：" + list[0].Reason
+			text += "，理由：" + list[open].Reason
 		}
 		text += "。要继续，请先撤回这个决定，再用新的请求编号重新提出"
 	}

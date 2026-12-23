@@ -601,10 +601,10 @@ func (c *visit) dir(name string) ([]string, error) {
 func (c *visit) addInput(request string, in struct {
 	Text string `json:"text"`
 }) (any, error) {
-	if _, e := c.remarks(c.id); e == nil {
-		return nil, tell(409, "discussion", "这是一段讨论，请从讨论里发言", nil)
-	} else if !errors.Is(e, os.ErrNotExist) {
+	if talk, e := c.Discusses(c.id); e != nil {
 		return nil, e
+	} else if talk {
+		return nil, tell(409, "discussion", "这是一段讨论，请从讨论里发言", nil)
 	}
 	x, e := c.AddInput(c.id, request, in.Text)
 	if e == nil {

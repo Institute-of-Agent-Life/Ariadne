@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptrace"
 	"os"
@@ -61,6 +62,7 @@ type talks struct {
 	*lab
 	partner   *partner
 	selection session.Selection
+	task      string
 }
 
 func newTalks(t *testing.T, level string) *talks {
@@ -132,6 +134,19 @@ func (l *talks) talk(path string, in any) (x talkAnswer) {
 	l.Helper()
 	l.ask(path, in, &x)
 	return x
+}
+
+// plainTask creates a task that is no discussion.
+func (l *talks) plainTask(in object) string {
+	l.Helper()
+	var made struct {
+		Copy agent.Copy `json:"visible_copy"`
+		Task string     `json:"task_id"`
+	}
+	l.ask("tasks", in, &made)
+	in["copy_sha256"] = made.Copy.SHA256
+	l.ask("tasks", in, nil)
+	return made.Task
 }
 
 // answered waits until the model has answered everything.
@@ -209,6 +224,12 @@ func TestDiscussion(t *testing.T) {
 	l.refused(409, "conflict", "discussions/"+task+"/messages", other)
 	l.refused(409, "conflict", "discussions", l.topic("d1", "别的问题"))
 	l.refused(409, "discussion", "tasks/"+task+"/inputs", object{"request_id": "x1", "body": object{"text": "绕过去"}})
+	// A discussion that is damaged is no reason to hold back any other task.
+	plain := object{"request_id": "t1", "channel": "talk", "study": "t01", "base_run": l.base, "goal": "核对", "by": "tester", "limits": object{"turns": 1}, "fields": in["fields"]}
+	must(t, os.WriteFile(l.work+"/discussions/requests/broken.json", []byte("{"), 0600))
+	l.ask("tasks/"+l.plainTask(plain)+"/inputs", object{"request_id": "x4", "body": object{"text": "补充"}}, nil)
+	l.refused(409, "discussion", "tasks/"+task+"/inputs", object{"request_id": "x1", "body": object{"text": "绕过去"}})
+	must(t, os.Remove(l.work+"/discussions/requests/broken.json"))
 	l.refused(404, "not_found", "discussions/agent-none/messages", say("x2"))
 	l.refused(400, "bad_request", "discussions/"+task+"/messages", object{"request_id": "x3", "text": " "})
 	if len(l.sends()) != 3 {
@@ -414,6 +435,114 @@ func TestOtherProgram(t *testing.T) {
 				t.Fatal(name, executor, string(got))
 			}
 		}
+	}
+}
+
+// The credential of the channel gets into no file, wherever in a request it is.
+func TestCredentialIsNotKept(t *testing.T) {
+	t.Parallel()
+	const key = `synthetic-"key"-0451`
+	l := newTalks(t, "summary")
+	must(t, os.WriteFile(l.tools+"/key", []byte(key+"\n"), 0600))
+	l.settings("talk", object{"provider": "openai", "endpoint": "http://127.0.0.1:9", "model": policy.Model{Vendor: "synthetic", Name: "partner", Version: "1"}, "max_tokens": 500, "credential": object{"file": l.tools + "/key"}})
+	l.fps["talk"] = l.probe("talk")
+	must(t, agent.PassTrial(l.desk.s, "talk", l.fps["talk"], "synthetic", "合成樣例"))
+	l.allow("summary", "model_call", "read_summary")
+	refuse := func(name, path string, in object) {
+		t.Helper()
+		before := snapshot(t, l.work)
+		code, got := l.call(path, in)
+		if x := unpack[talkAnswer](t, got); code != 403 || x.Error.Code != "restricted" || !strings.Contains(x.Error.Message, "凭据") {
+			t.Fatalf("%s: %d %s", name, code, got)
+		}
+		if !reflect.DeepEqual(snapshot(t, l.work), before) {
+			t.Fatal(name, "left something in the workspace")
+		}
+	}
+	labelled := l.about("coefficient", "x")
+	labelled.Label = "用 " + key
+	for name, edit := range map[string]func(object){
+		"question": func(in object) { in["question"] = key },
+		"by":       func(in object) { in["by"] = key },
+		"label":    func(in object) { in["materials"] = []agent.Material{labelled} },
+		"fields":   func(in object) { in["fields"].(object)["account"] = key },
+		"executor": func(in object) { in["executor"] = key },
+	} {
+		in := l.topic("bad", "这个系数稳不稳？")
+		edit(in)
+		refuse(name, "discussions", in)
+	}
+	task := l.talk("discussions", l.topic("d1", "这个系数稳不稳？")).Discussion.TaskID
+	l.answered(task)
+	path := "discussions/" + task + "/messages"
+	refuse("words", path, object{"request_id": "m1", "text": "用 " + key})
+	refuse("later label", path, object{"request_id": "m1", "text": "看这份", "materials": []agent.Material{labelled}, "materials_base": 1})
+
+	bp := unpack[sceneView](t, func() []byte { _, b := l.call(siteOf, nil); return b }()).Breakpoints[0]
+	typed := func(text string) object {
+		w := bp.Breakpoint
+		w.Editor.Fields = map[string]json.RawMessage{"draft": encoded(text)}
+		return unpack[object](t, raw(t, session.Write{BPID: bp.BPID, RequestID: "typed", BaseVersion: bp.Version, Breakpoint: w}))
+	}
+	refuse("draft", "session/t01/breakpoints?synthetic=true", typed(key))
+	// A draft is not lost because the credential cannot be read now.
+	must(t, os.Rename(l.tools+"/key", l.tools+"/away"))
+	l.ask("session/t01/breakpoints?synthetic=true", typed("再想想"), nil)
+	before := snapshot(t, l.work+"/discussions")
+	if code, got := l.call(path, object{"request_id": "m2", "text": "再想想"}); code/100 == 2 || !reflect.DeepEqual(snapshot(t, l.work+"/discussions"), before) {
+		t.Fatal(code, string(got))
+	}
+}
+
+// Whether an unsent message can go out depends on its own materials, also if they
+// were not written yet.
+func TestUnsentWithNewMaterials(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	other := l.about("coefficient", "x")
+	other.Run, other.RunSHA256 = l.other, runDigest(t, l.runs, l.other)
+	mine := l.about("coefficient", "x")
+	away := func(gone bool) {
+		t.Helper()
+		from, to := filepath.Join(l.runs, l.other), filepath.Join(l.runs, "away")
+		if !gone {
+			from, to = to, from
+		}
+		must(t, os.Rename(from, to))
+	}
+	cut := func(id string, base int, m agent.Material) object {
+		t.Helper()
+		in := object{"request_id": id, "text": "换一份材料", "materials": []agent.Material{m}, "materials_base": base}
+		l.at("discussion-requested", func() error { return errors.New("合成中断") })
+		if code, got := l.call("discussions/"+l.task+"/messages", in); code/100 == 2 {
+			t.Fatal(string(got))
+		}
+		l.restart()
+		return in
+	}
+	reason := func() string {
+		t.Helper()
+		v := l.talk("discussions/"+l.task, nil).Discussion
+		m := v.Messages[len(v.Messages)-1]
+		if m.State != "unsent" {
+			t.Fatalf("%+v", m)
+		}
+		return m.Reason
+	}
+	l.task = l.talk("discussions", l.topic("d1", "这个系数稳不稳？", other)).Discussion.TaskID
+	l.answered(l.task)
+	in := cut("m1", 1, mine)
+	away(true)
+	if got := reason(); !strings.Contains(got, "可以再送一次") {
+		t.Fatal(got)
+	}
+	l.talk("discussions/"+l.task+"/messages", in)
+	l.answered(l.task)
+	away(false)
+	cut("m2", 2, other)
+	away(true)
+	if got := reason(); !strings.Contains(got, "材料") {
+		t.Fatal(got)
 	}
 }
 

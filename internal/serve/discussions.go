@@ -111,15 +111,35 @@ func (c *visit) discuss() (any, error) {
 		return nil, lineage.ErrBadRequest
 	}
 	x, e := c.asked(openingFile(in.RequestID))
-	if e == nil && x == nil {
-		if x, e = c.opening(in); e == nil {
-			x, e = c.keepRemark(openingFile(in.RequestID), x)
-		}
-	}
 	if e != nil {
 		return nil, e
 	}
+	if x != nil {
+		return c.send(x)
+	}
+	if e = c.storable(in.Channel); e != nil {
+		return nil, e
+	}
+	if x, e = c.opening(in); e != nil {
+		return nil, e
+	}
+	if x, e = c.keepRemark(openingFile(in.RequestID), x); e != nil {
+		return nil, e
+	}
 	return c.send(x)
+}
+
+// storable refuses a request with the credential of the channel that it is meant
+// for. A refusal afterwards would leave the credential in the workspace.
+func (c *visit) storable(channel string) error {
+	s, e := c.settings(channel)
+	if e == nil {
+		e = agent.Storable(s, c.body)
+	}
+	if errors.Is(e, egress.ErrRestricted) {
+		return &told{e, 403, "restricted", "内容里有这个通道的访问凭据，所以没有保存，也没有送出。请删去凭据再试", nil}
+	}
+	return e
 }
 
 // asRequest is the task behind a discussion.
@@ -263,6 +283,9 @@ func (c *visit) say() (any, error) {
 	}
 	if first.RequestID == in.RequestID {
 		return nil, jobs.ErrConflict
+	}
+	if e = c.storable(first.Channel); e != nil {
+		return nil, e
 	}
 	if x, e = c.reply(first, in); e != nil {
 		return nil, e
@@ -498,7 +521,7 @@ func (c *visit) talk(task string) (*discussionView, error) {
 		i := slices.IndexFunc(inputs, func(in agent.Input) bool { return in.Said(x.RequestID) })
 		if i < 0 {
 			m.State, m.Request, m.Reason = "unsent", x.Request, "上次没有送完，可以再送一次"
-			if e := c.sendable(x, len(v.Materials) > 0); e != nil {
+			if e := c.sendable(x, len(v.Materials)); e != nil {
 				m.Reason = c.why(e)
 			}
 		} else {
@@ -514,9 +537,14 @@ func (c *visit) talk(task string) (*discussionView, error) {
 }
 
 // sendable says what would keep an unsent message back if it was sent now.
-func (c *visit) sendable(x *remark, begun bool) error {
-	if begun {
-		return c.Sayable(x.TaskID, x.Text)
+// The versions of the materials that are written tell how far the discussion got.
+func (c *visit) sendable(x *remark, written int) error {
+	switch {
+	case written == 0:
+	case x.Materials > written:
+		return c.Sayable(x.TaskID, x.Text, x.Items)
+	default:
+		return c.Sayable(x.TaskID, x.Text, nil)
 	}
 	var in discussionRequest
 	if json.Unmarshal(x.Request, &in) != nil {

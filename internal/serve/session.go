@@ -11,6 +11,8 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
@@ -160,11 +162,30 @@ func (c *visit) keepBreakpoint() (any, error) {
 	if e = c.placed(s, &in.Place); e != nil {
 		return nil, e
 	}
+	if e = c.clean(in.Editor); e != nil {
+		return nil, e
+	}
 	v, ev, e := c.site(s).WriteBreakpoint(in)
 	if e != nil {
 		return nil, e
 	}
 	return map[string]any{"breakpoint": v, "event": ev}, nil
+}
+
+// clean refuses a draft for a discussion that has the credential of its channel. If
+// nobody can tell, the draft is kept: losing it would be worse.
+func (c *visit) clean(w session.Editor) error {
+	var to struct {
+		Task string `json:"task_id"`
+	}
+	var t jobs.Task
+	if w.Surface != "discussion" || json.Unmarshal(w.Target, &to) != nil || !plainID.MatchString(to.Task) || c.stored("tasks/"+to.Task+"/task.json", &t) != nil {
+		return nil
+	}
+	if e := c.storable(t.Channel); errors.Is(e, egress.ErrRestricted) {
+		return e
+	}
+	return nil
 }
 
 func (c *visit) logEvent() (any, error) {

@@ -251,15 +251,9 @@ func TestTaskWithoutHints(t *testing.T) {
 		l := newTalks(t, "summary")
 		l.suggests(pointing("one", coefficient))
 		in := object{"request_id": "t1", "channel": "talk", "study": "t01", "base_run": l.base, "goal": "核对", "by": "tester", "limits": object{"turns": 1}, "fields": l.topic("", "")["fields"], "hints": hints}
-		var made struct {
-			Copy agent.Copy `json:"visible_copy"`
-			Task string     `json:"task_id"`
-		}
-		l.ask("tasks", in, &made)
-		in["copy_sha256"] = made.Copy.SHA256
-		l.ask("tasks", in, &made)
+		task := l.plainTask(in)
 		l.until("the call", func() bool {
-			v := l.look(made.Task)
+			v := l.look(task)
 			return len(v.Agent.Turns) > 0 && len(v.Agent.Turns[0].Calls) > 0 && v.Agent.Turns[0].Calls[0].Outcome != ""
 		})
 		names := []string{}
@@ -269,7 +263,7 @@ func TestTaskWithoutHints(t *testing.T) {
 		if strings.Contains(strings.Join(names, " "), "suggest") != hints || len(l.hints(siteOf)) != map[bool]int{true: 1, false: 0}[hints] {
 			t.Fatal(hints, names)
 		}
-		if c := l.look(made.Task).Agent.Turns[0].Calls[0]; !hints && c.Reason != "tool" {
+		if c := l.look(task).Agent.Turns[0].Calls[0]; !hints && c.Reason != "tool" {
 			t.Fatal(string(encoded(c)))
 		}
 	}

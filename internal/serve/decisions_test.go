@@ -263,6 +263,33 @@ func TestDeferredWork(t *testing.T) {
 	}
 }
 
+// Of two decisions that held a request back, the reason is that of the one that
+// still does, and that is the one to withdraw.
+func TestTwoDecisionsInTheWay(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	p := l.proposal("p1")
+	in := l.want("late", "helper", "核對產品月的規則。")
+	shown := l.shown(in)
+	for id, kind := range map[string]string{"h1": "defer", "h2": "reject"} {
+		one := choose(id, kind, holdOn(p, "task", shown.Task))
+		one["reason"] = "理由" + id
+		l.decide(one)
+	}
+	both := l.declines(409, "held", "delegations", in).Decisions
+	if len(both) != 2 {
+		t.Fatalf("%+v", both)
+	}
+	l.decide(choose("b1", "withdraw", object{"withdraw": object{"target_decision": both[0].ID, "from_point": nil}}))
+	x := l.declines(409, "held", "delegations", in)
+	if len(x.Decisions) != 2 || x.Decisions[0].WithdrawnBy == "" || x.Decisions[1].WithdrawnBy != "" || !strings.Contains(x.Error.Message, both[1].Reason) || strings.Contains(x.Error.Message, both[0].Reason) || !strings.Contains(x.Error.Message, "先撤回") {
+		t.Fatalf("%+v", x)
+	}
+	if v := l.look(shown.Task); v.State.Decision != both[1].ID || !strings.Contains(v.State.Detail, both[1].Reason) {
+		t.Fatal(string(encoded(v)))
+	}
+}
+
 // What was already sent to a service is asked to stop there too.
 func TestDeferredAtService(t *testing.T) {
 	t.Parallel()
