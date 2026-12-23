@@ -253,3 +253,15 @@ func TestCommonSupportAgreesWithTheGaps(t *testing.T) {
 		t.Fatal(text(p))
 	}
 }
+
+// A term without x cancels out. It needs no value, and is not read at all.
+func TestTermsWithoutTheVariable(t *testing.T) {
+	v := verified(t, "rank_drop")
+	p := get[*Prediction](t)(v.Conditional(Question{X: "x", By: "w", Compare: []string{"0", "1"}, At: []string{"4"}, X0: "5", MinNear: 2}))
+	g := p.Positions[0].Groups[1]
+	if !slices.Equal(p.Terms, []string{"x", "xw", "rare"}) || !slices.Equal(g.Effect.C, []float64{1, 1, 0}) || !slices.Equal(g.Prediction.C, []float64{-1, -1, 0}) {
+		t.Fatal(text(p))
+	}
+	near(t, "effect", g.Effect.Estimate, 3.854378009443224)
+	near(t, "prediction", g.Prediction.Estimate, -3.854378009443224)
+}

@@ -50,11 +50,10 @@ func Refit(v *Verification, drop []string) (*Fit, error) {
 	out.State = "estimated"
 	b := s.estimate[at]
 	out.Estimate, out.scale = &b, math.Abs(s.scale[at])
-	if vcov := s.corrected(v.Correction); vcov != nil {
+	var vcov [][]float64
+	if vcov, out.NoSE = s.corrected(v.Correction); vcov != nil {
 		se := s.deviation(vcov, at)
 		out.SE = &se
-	} else if out.NoSE = s.noSE; out.NoSE == "" {
-		out.NoSE = "no_residual_df"
 	}
 	return out, nil
 }

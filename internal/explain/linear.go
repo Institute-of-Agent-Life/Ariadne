@@ -139,13 +139,13 @@ type column struct {
 // newColumn scales by powers of two only, which loses nothing. A shift makes the
 // column relative to its mean, by way of one of its own values: the difference of
 // two stored numbers keeps its digits where the mean of large ones does not.
-// What is no more than the rounding of the stored numbers is no variation.
-func newColumn(x []float64, shift bool) column {
+// Rounded says that the numbers are not stored exactly as they were written.
+func newColumn(x []float64, shift, rounded bool) column {
 	c := column{exp: exponent(x)}
 	c.x = shifted(x, -c.exp)
-	stored := epsilon
-	if !slices.ContainsFunc(x, func(v float64) bool { return v != math.Trunc(v) || math.Abs(v) > 1<<53 }) {
-		stored = 0 // whole numbers are stored as they are
+	stored := 0.
+	if rounded {
+		stored = epsilon
 	}
 	if shift {
 		var s sum
@@ -160,10 +160,6 @@ func newColumn(x []float64, shift bool) column {
 		for i := range c.x {
 			c.x[i] -= mean
 		}
-	}
-	if largest(c.x) <= 2*stored {
-		clear(c.x)
-		return c
 	}
 	e := exponent(c.x)
 	c.x = shifted(c.x, -e)
@@ -217,14 +213,11 @@ const (
 )
 
 // judge says whether a remainder is there at all. Sizes are parts of the column
-// that it is left of. Between the noise and the tolerance nobody can tell, nor
-// when the noise itself is large.
+// that it is left of. A small one can be rounding, and rounding can hide one, so
+// that a size never shows that there is nothing. Only determined does.
 func judge(size, noise float64) verdict {
-	switch {
-	case size > max(negligible, noise):
+	if size > max(negligible, noise) {
 		return something
-	case size <= noise && noise <= 1e-4:
-		return nothing
 	}
 	return unclear
 }
@@ -306,8 +299,7 @@ func axes(set []vector) []axis {
 }
 
 // beyond is the length that a vector has outside the span of others, with its
-// error. Judged, it is the one test of whether a term can be told apart from the
-// rest.
+// error.
 func beyond(v vector, others []vector) (size, noise float64) {
 	r := slices.Clone(v.at)
 	noise = v.noise

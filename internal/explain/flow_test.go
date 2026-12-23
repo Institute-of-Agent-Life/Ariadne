@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -103,7 +104,7 @@ func TestFlowDifferencesAreRefused(t *testing.T) {
         step("record","come",kept,kept+["ghost"],[])
         table("come-added",[dict(key="ghost",reason="found")])
         steps[-1]["added"] = "out/come-added.csv"
-        step("record","go",kept+["ghost"],kept,[dict(key="ghost",reason="lost")])
+        step("record","go",kept+["ghost"],kept,[dict(key="ghost",reason="repeated_text_excluded")])
 `)
 	ghost.m = func(m *baseline.Manifest) {
 		for _, o := range []string{"come-in", "come-out", "come-hits", "come-added", "go-in", "go-out", "go-hits"} {
@@ -124,12 +125,12 @@ func TestFlowDifferencesAreRefused(t *testing.T) {
 		{instead("weights", `before=1,after=m["weight"]`, `before=1,after=1`), "flow_inconsistent", []string{"record", "weight", "r65"}},
 		{instead("no-reason", `exclusions.append(dict(key=u,reason="|".join(reasons)))`, `exclusions.append(dict(key=u,reason="" if u=="a8-2025-02" else "|".join(reasons)))`), "flow_inconsistent", []string{"eligible", "a8-2025-02"}},
 		{instead("no-hit", `"out/weights.csv")`, `"out/weights.csv") if False else step("record","dedupe",[r["record"] for r in raw],[m["record"] for m in members if m["kept"]],hits[1:],"out/weights.csv")`), "flow_inconsistent", []string{"dedupe", "r65"}},
-		{instead("other-reason", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason="other"))`), "flow_inconsistent", []string{"reason", "r65"}},
+		{instead("other-reason", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason="other"))`), "flow_inconsistent", []string{"dedupe", "r65"}},
 		{script("months only", `    table("units",units)`, months), "flow_inconsistent", []string{"unit_to_sample", "a0-2025-01", "a0-2025-02"}},
 		{swapped, "flow_inconsistent", []string{"unit_to_sample", "a0-2025-01", "a0-2025-02"}},
 		{after("shared", pairs, "        pairs[1]['sample']=pairs[0]['sample']\n"), "flow_inconsistent", []string{"unit_to_sample", "a0-2025-01", "a0-2025-02"}},
 		{after("borrowed", pairs, "        pairs[0]['unit']=next(u for u in keys if u not in {r['unit'] for r in frame})\n"), "flow_inconsistent", []string{"unit_to_sample", "a8-2025-01"}},
-		{instead("kept too", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason=reason+"|kept"))`), "flow_inconsistent", []string{"reason", "r65"}},
+		{instead("kept too", `hits.append(dict(key=key,reason=reason))`, `hits.append(dict(key=key,reason=reason+"|kept"))`), "flow_inconsistent", []string{"dedupe", "r65"}},
 		{ghost, "flow_inconsistent", []string{"exits", "ghost"}},
 		{instead("no rule", `rule=name,level`, `rule="" if name=="panel" else name,level`), "flow_invalid", []string{"panel"}},
 		{instead("start", `[r["record"] for r in raw],`, `[r["record"] for r in raw][1:],`), "flow_inconsistent", []string{"dedupe", "r1"}},
@@ -200,6 +201,10 @@ func TestReasonsThatOverlap(t *testing.T) {
 	if len(p.Steps) != 3 || len(p.Steps[0].Exited) != 2 {
 		t.Fatal(text(p.Steps))
 	}
+	// A reason that the table knows still has to be the one of this record.
+	w := &walk{entries: []lineage.Entry{{Key: "a", ReasonCode: "one", Weight: "0"}, {Key: "b", ReasonCode: "two", Weight: "0"}}}
+	must(t, w.members(map[string][]string{"a": {"two", "one"}, "b": {"two"}}, nil))
+	refused(t, w.members(map[string][]string{"a": {"two"}, "b": {"two"}}, nil), "flow_inconsistent", "record", "reason", "a")
 }
 
 type rosters struct {
@@ -351,3 +356,31 @@ func recordKeys(t *testing.T) []string {
 type closed struct{ err error }
 
 func (c closed) Archive(refs.Study, string, string) error { return c.err }
+
+// The reasons of an exit are checked where it happens. That the record came back
+// later does not undo what the step said.
+func TestReasonsOfEveryStep(t *testing.T) {
+	back := func(reason string) edit {
+		e := script("back "+reason, `        step("record","dedupe",`, `        every = [r["record"] for r in raw]
+        rest = [k for k in every if k!="r65"]
+        step("record","first",every,rest,[dict(key="r65",reason="`+reason+`")])
+        step("record","again",rest,every,[])
+        table("again-added",[dict(key="r65",reason="found")])
+        steps[-1]["added"] = "out/again-added.csv"
+        step("record","dedupe",`)
+		e.m = func(m *baseline.Manifest) {
+			for _, o := range []string{"first-in", "first-out", "first-hits", "again-in", "again-out", "again-hits", "again-added"} {
+				m.Steps[0].Outputs = append(m.Steps[0].Outputs, "out/"+o+".csv")
+			}
+		}
+		return e
+	}
+	_, err := path(t, "base", back("made_up"))
+	refused(t, err, "flow_inconsistent", "record", "first", "r65")
+	_, err = path(t, "base", back("repeated_text_excluded|made_up"))
+	refused(t, err, "flow_inconsistent", "record", "first", "r65")
+	p := get[*Path](t)(path(t, "base", back("repeated_text_excluded")))
+	if len(p.Steps) != 5 || p.Steps[0].Exited[0].Key != "r65" || p.Counts[0].Exits != 2 {
+		t.Fatal(text(p.Steps), text(p.Counts))
+	}
+}

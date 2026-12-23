@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
+	"math/big"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -35,20 +38,37 @@ type LeverSpec struct {
 type Lever struct {
 	LeverSpec
 	Flag     string   `json:"flag,omitempty"`     // in the command
-	Position int      `json:"position,omitempty"` // in the command, when there is no flag
 	Settings []string `json:"settings,omitempty"` // that the value changes in the model
-	Rule     string   `json:"rule,omitempty"`     // id of the lever that branches use
+	Slot     *slot    `json:"slot,omitempty"`     // for one that branches use
 }
 
-// commands reads the levers that branches of this run use. A run may have none.
-// Every place that they name has to be in the command.
+// slot is how a lever of branches is written in a command, and in which one.
+type slot struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Flag     string `json:"flag"`
+	Position int    `json:"position"`
+	Step     string `json:"step"`
+	Stage    int    `json:"stage"`
+}
+
+func slotOf(in *branch.Levers, l branch.Lever) slot {
+	return slot{l.ID, l.Kind, l.Flag, l.Position, in.Step, in.Stage}
+}
+
+// commands reads the levers that branches of this run use. A run may register
+// none, but what it registers has to be readable. Every place that they name has
+// to be in the command.
 func (x *source) commands() (*branch.Levers, error) {
 	out := &branch.Levers{}
-	raw, err := estmodel.File(x.VerifiedRun, "support", "levers.json")
-	if err != nil {
+	if !slices.ContainsFunc(x.Manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == "levers.json" }) {
 		return out, nil
 	}
-	if _, err = contrast.DecodeUnique(raw, out); err != nil || out.Schema != "ariadne.levers/v1" {
+	raw, err := estmodel.File(x.VerifiedRun, "support", "levers.json")
+	if err == nil {
+		_, err = contrast.DecodeUnique(raw, out)
+	}
+	if err != nil || out.Schema != "ariadne.levers/v1" {
 		return nil, &Error{Code: "invalid_lever", Fields: []string{"levers.json"}}
 	}
 	argv := x.command(out)
@@ -111,14 +131,15 @@ func (x *source) resolve(list []LeverSpec) ([]Lever, error) {
 					return nil, bad("unsupported_lever")
 				}
 				matches = append(matches, c.ID)
-				l.Rule, l.Flag, l.Position = c.ID, c.Flag, c.Position
+				at := slotOf(commands, c)
+				l.Flag, l.Slot = c.Flag, &at
 				known = slices.Sorted(maps.Keys(c.Values))
 			}
 		}
 		if len(matches) != 1 {
 			return nil, bad("unknown_lever")
 		}
-		if !estmodel.Legible(s.ID) || slices.ContainsFunc(out, func(o Lever) bool { return o.ID == s.ID || o.Flag == l.Flag && o.Rule == l.Rule }) {
+		if !estmodel.Legible(s.ID) || slices.ContainsFunc(out, func(o Lever) bool { return o.ID == s.ID || reflect.DeepEqual(o.Slot, l.Slot) && o.Flag == l.Flag }) {
 			return nil, bad("invalid_lever")
 		}
 		if len(s.Values) == 0 || len(slices.Compact(slices.Sorted(slices.Values(s.Values)))) != len(s.Values) ||
@@ -174,27 +195,28 @@ func (x *source) observe(levers []Lever) observation {
 		for _, k := range l.Settings {
 			delete(settings, k)
 		}
-		if l.Rule == "" {
+		if l.Slot == nil {
 			at := [2]int{m.Declaration.Stage.Step, m.Declaration.Stage.Stage}
 			o.at = append(o.at, m.Flags[l.Flag])
 			flags[at] = append(flags[at], l.Flag)
 			continue
 		}
-		i := slices.IndexFunc(commands.Levers, func(c branch.Lever) bool { return c.ID == l.Rule })
-		step := slices.IndexFunc(x.Manifest.Steps, func(s baseline.Step) bool { return s.Name == commands.Step })
-		if i < 0 || step < 0 {
+		// Only the same place in the same command can be left out of what is compared.
+		i := slices.IndexFunc(commands.Levers, func(c branch.Lever) bool { return slotOf(commands, c) == *l.Slot })
+		if i < 0 {
 			o.off = append(o.off, "levers."+l.ID)
 			o.at = append(o.at, "")
 			continue
 		}
+		step := slices.IndexFunc(x.Manifest.Steps, func(s baseline.Step) bool { return s.Name == commands.Step })
 		at := [2]int{step, commands.Stage}
 		value := sample.take(commands.Levers[i], x.command(commands))
-		values[l.Rule] = value
+		values[l.Slot.ID] = value
 		o.at = append(o.at, value)
-		if l.Flag != "" {
-			flags[at] = append(flags[at], l.Flag)
+		if l.Slot.Kind == "enum" {
+			argv[at][l.Slot.Position] = "<" + l.Slot.ID + ">"
 		} else {
-			argv[at][commands.Levers[i].Position] = "<" + l.Rule + ">"
+			flags[at] = append(flags[at], l.Flag)
 		}
 	}
 	// The flags go last, since the positions count them.
@@ -225,6 +247,8 @@ func (x *source) observe(levers []Lever) observation {
 			o.off = append(o.off, "engine."+name)
 		}
 	}
+	// What the manifest says in words is all there is about some samples.
+	o.profile["spec.sample"] = x.Manifest.Spec.Sample
 	o.profile["period"] = text(x.audit.Period)
 	o.profile["term"] = x.Manifest.Target.Term
 	o.off = append(o.off, x.changes(commands, values)...)
@@ -405,9 +429,9 @@ func unrecorded(d *baseline.Derivation, levers []branch.Lever, before, after []s
 	return out
 }
 
-// estimate takes the reported number of a run that a recalculation confirms. A
-// model that cannot be recalculated keeps its number, which the archive and the
-// report agree on.
+// estimate takes the recalculated number of a run, which its report can have
+// rounded. A model that cannot be recalculated keeps the reported one, on which
+// all accounts agree, if that has a sign.
 func (x *source) estimate(o *observation) {
 	f, err := x.frame()
 	if err != nil {
@@ -428,14 +452,25 @@ func (x *source) estimate(o *observation) {
 		return
 	}
 	inf := f.report.Inference
-	var a, b bool
-	o.estimate, a = rational(inf.Estimate.String())
-	if o.se, b = rational(inf.SE.String()); !a || !b {
+	b, first := rational(inf.Estimate.String())
+	se, second := rational(inf.SE.String())
+	if !first || !second {
 		o.reason = "invalid_number"
 		return
 	}
-	// The sign of a number that is only rounding says nothing.
-	if v.usable() && o.estimate.Sign() != 0 && v.negligible() {
-		o.reason = "sign_undetermined"
+	printed, _ := rational(f.extracted[0])
+	var signed bool
+	if v.usable() {
+		// Zero is a result only when the report and the extracted value say so too.
+		none := b.Sign() == 0 && printed.Sign() == 0 && *v.Estimate == 0
+		signed = none || !v.negligible()
+		b, se = new(big.Rat).SetFloat64(*v.Estimate), new(big.Rat).SetFloat64(*v.SE)
+	} else {
+		signed = printed.Sign() != 0 && math.Abs(float(b)) > small*float(se)
 	}
+	if !signed {
+		o.reason = "sign_undetermined"
+		return
+	}
+	o.estimate, o.se = b, se
 }

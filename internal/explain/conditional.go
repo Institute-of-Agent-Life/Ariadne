@@ -392,29 +392,29 @@ func place(q Question, s Support, x *big.Rat) string {
 const beyondRange = "数值超出可表示的范围"
 
 // row is the design row of the terms with X, or its derivative by X. Terms
-// without X, and the fixed effects, cancel out of all that is asked. It is exact,
-// since what counts is the difference of two rows that may be close.
+// without X, and the fixed effects, cancel out of all that is asked, and nothing
+// has to be known of their factors. It is exact, since what counts is the
+// difference of two rows that may be close.
 func (a *answer) row(x, by *big.Rat, slope bool) []*big.Rat {
 	out := []*big.Rat{}
 	for _, i := range a.fit.order {
-		value, power := big.NewRat(1, 1), 0
-		for _, t := range a.frame.design.Terms[i].Factors {
-			at := by
-			switch t.Column {
-			case a.q.X:
-				power = t.Power
-				continue
-			case a.q.By:
-			default:
-				at = a.held[t.Column]
+		factors := a.frame.design.Terms[i].Factors
+		own := slices.IndexFunc(factors, func(t estmodel.Factor) bool { return t.Column == a.q.X })
+		if own < 0 {
+			out = append(out, new(big.Rat))
+			continue
+		}
+		value, power := big.NewRat(1, 1), factors[own].Power
+		for _, t := range without(factors, own) {
+			at := a.held[t.Column]
+			if t.Column == a.q.By {
+				at = by
 			}
 			for range t.Power {
 				value.Mul(value, at)
 			}
 		}
 		switch {
-		case power == 0:
-			value.SetInt64(0)
 		case slope && power == 2:
 			value.Mul(value, big.NewRat(2, 1)).Mul(value, x)
 		case !slope:

@@ -165,7 +165,13 @@ func (s *Store) Flow(study refs.Study, run string) (*Path, error) {
 	if err != nil {
 		return nil, &Error{Code: "no_unit_table", Fields: []string{err.Error()}}
 	}
-	w := &walk{source: x, entries: entries, units: newKeyset(units), out: &Path{State: Verified, RunFailed: x.Record.Status != "succeeded",
+	codes := map[string]bool{}
+	for _, e := range entries {
+		if !e.Kept {
+			codes[e.ReasonCode] = true
+		}
+	}
+	w := &walk{source: x, entries: entries, codes: codes, units: newKeyset(units), out: &Path{State: Verified, RunFailed: x.Record.Status != "succeeded",
 		Steps: []Step{}, Counts: []LevelCount{}, EmptyUnit: []string{}, Excluded: []Exit{}, Units: []Final{}}}
 	if err = w.finals(); err != nil {
 		return nil, err
@@ -184,6 +190,7 @@ func (s *Store) Flow(study refs.Study, run string) (*Path, error) {
 type walk struct {
 	*source
 	entries []lineage.Entry
+	codes   map[string]bool // reasons in the member table, for records that left
 	records keyset
 	units   keyset
 	steps   flowRecord
@@ -377,6 +384,16 @@ func (w *walk) level(level string, initial, final keyset) error {
 		if d := exits.apart(listed); len(d) > 0 {
 			return inconsistent(level, s.ID, d)
 		}
+		// The table has only the last reason of a record that left more than once, but
+		// every reason has to be one that it knows.
+		if level == RecordLevel {
+			unknown := slices.DeleteFunc(slices.Clone(exits.list), func(k string) bool {
+				return !slices.ContainsFunc(why[k], func(r string) bool { return !w.codes[r] })
+			})
+			if len(unknown) > 0 {
+				return inconsistent(level, s.ID, unknown)
+			}
+		}
 		for _, k := range exits.list {
 			step.Exited = append(step.Exited, Exit{k, why[k]})
 			left[k] = why[k]
@@ -443,14 +460,12 @@ func (w *walk) weigh(level, step, file string, in keyset, weights map[string]*bi
 }
 
 // members compares the end of the record steps with the member table, both ways:
-// the same records left, for the same reason, and all have the same weight. The
-// table has one reason for a record. Another one counts only if the table gives
-// it for some record that left.
+// the same records left, for the same reason, and all have the same weight.
 func (w *walk) members(left map[string][]string, weights map[string]*big.Rat) error {
-	reasons, off, gone, given := []string{}, []string{}, []string{}, map[string]bool{}
+	reasons, off, gone := []string{}, []string{}, []string{}
 	for _, e := range w.entries {
 		if !e.Kept {
-			gone, given[e.ReasonCode] = append(gone, e.Key), true
+			gone = append(gone, e.Key)
 		}
 	}
 	if d := newKeyset(gone).apart(newKeyset(slices.Collect(maps.Keys(left)))); len(d) > 0 {
@@ -467,7 +482,7 @@ func (w *walk) members(left map[string][]string, weights map[string]*big.Rat) er
 		if weight, ok := rational(e.Weight); !ok || want.Cmp(weight) != 0 || !e.Kept && want.Sign() != 0 {
 			off = append(off, e.Key)
 		}
-		if !e.Kept && (!slices.Contains(left[e.Key], e.ReasonCode) || slices.ContainsFunc(left[e.Key], func(r string) bool { return !given[r] })) {
+		if !e.Kept && !slices.Contains(left[e.Key], e.ReasonCode) {
 			reasons = append(reasons, e.Key)
 		}
 	}

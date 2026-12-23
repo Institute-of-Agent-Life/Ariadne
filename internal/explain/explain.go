@@ -347,6 +347,9 @@ func (f *Frame) load(x *source) error {
 func (f *Frame) build(design *estmodel.Design) (err error) {
 	columns := append([]string{f.settings.Outcome}, f.settings.Terms...)
 	if design != nil {
+		if design, err = f.selected(design); err != nil {
+			return err
+		}
 		for _, t := range design.Terms {
 			for _, x := range t.Factors {
 				columns = append(columns, x.Column)
@@ -378,8 +381,9 @@ func (f *Frame) build(design *estmodel.Design) (err error) {
 		if err != nil {
 			return err
 		}
-		m.terms = append(m.terms, v)
+		m.terms, m.origins = append(m.terms, v), append(m.origins, f.origin(name, v))
 	}
+	m.origins = append(m.origins, f.origin(f.settings.Outcome, m.outcome))
 	for _, name := range f.settings.FixedEffects {
 		g, err := f.labels(name)
 		if err != nil {
@@ -401,6 +405,20 @@ func (f *Frame) build(design *estmodel.Design) (err error) {
 	return f.apply(design)
 }
 
+// selected is the design of the terms that this run uses, in their order.
+func (f *Frame) selected(d *estmodel.Design) (*estmodel.Design, error) {
+	own := *d
+	own.Terms = nil
+	for _, name := range f.settings.Terms {
+		i := slices.IndexFunc(d.Terms, func(t estmodel.Term) bool { return t.Name == name })
+		if i < 0 {
+			return nil, &Error{Code: "model_mismatch", Fields: []string{"model.json.design.terms." + name}}
+		}
+		own.Terms = append(own.Terms, d.Terms[i])
+	}
+	return &own, nil
+}
+
 // apply rebuilds each term from its declared factors.
 func (f *Frame) apply(d *estmodel.Design) error {
 	if d == nil {
@@ -410,24 +428,17 @@ func (f *Frame) apply(d *estmodel.Design) error {
 		return &Error{Code: "model_mismatch", Fields: []string{"model.json.design.intercept"}}
 	}
 	f.model.constant = *d.Intercept
-	own := *d
-	own.Terms = nil
-	for i, name := range f.settings.Terms {
-		k := slices.IndexFunc(d.Terms, func(t estmodel.Term) bool { return t.Name == name })
-		if k < 0 {
-			return &Error{Code: "model_mismatch", Fields: []string{"model.json.design.terms." + name}}
-		}
-		built, err := f.product(d.Terms[k])
+	for i, t := range d.Terms {
+		built, err := f.product(t)
 		if err != nil {
 			return err
 		}
 		if !same(built, f.model.terms[i]) {
-			f.differs = append(f.differs, name)
+			f.differs = append(f.differs, t.Name)
 		}
-		own.Terms = append(own.Terms, d.Terms[k])
 	}
 	if len(f.differs) == 0 {
-		f.design = &own
+		f.design = d
 	}
 	return nil
 }
@@ -605,10 +616,9 @@ func (p *prepared) reason(i int) string {
 
 // absorbers are the fixed effects that each suffice to absorb a term.
 func (p *prepared) absorbers(i int) []string {
-	out := []string{}
+	out, x := []string{}, p.exact(i)
 	for _, g := range p.effects {
-		c, err := newColumn(p.terms[i], true).within([]grouping{g})
-		if err == nil && judge(largest(c.x), c.noise) == nothing {
+		if additive(x, []grouping{g}) {
 			out = append(out, g.name)
 		}
 	}

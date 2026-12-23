@@ -70,7 +70,7 @@ func (f *Frame) reported(t testing.TB) *Frame {
 	if at < 0 || s.noSE != "" {
 		t.Fatal(s.states, s.noSE)
 	}
-	vcov := s.corrected(f.design.Correction)
+	vcov, _ := s.corrected(f.design.Correction)
 	terms, order, shared := []any{}, []string{}, [][]float64{}
 	for a, i := range s.order {
 		x := f.design.Terms[i]
@@ -266,7 +266,8 @@ func TestTermStates(t *testing.T) {
 		"near":               {almost(m, 0x1p-20), [2]string{Estimable, Estimable}},
 		"too near":           {almost(m, 0x1p-37), [2]string{Undetermined, Undetermined}},
 		"same":               {almost(m, 0), [2]string{Collinear, Collinear}},
-		"same in other unit": {almost(m, 0).with("z", func(v float64) float64 { return v * 1e-200 }), [2]string{Collinear, Collinear}},
+		"same in other unit": {almost(m, 0).with("z", func(v float64) float64 { return v / 1e22 }), [2]string{Collinear, Collinear}},
+		"same but rounded":   {almost(m, 0).with("z", func(v float64) float64 { return v / 3 }), [2]string{Undetermined, Undetermined}},
 		"one zero":           {m.with("z", func(float64) float64 { return 0 }), [2]string{Estimable, Absorbed}},
 		"one constant":       {m.with("z", func(float64) float64 { return 0.1 }), [2]string{Estimable, Absorbed}},
 		"by product":         {constant, [2]string{Estimable, Absorbed}},
@@ -336,7 +337,7 @@ func chain(n int) tableModel {
 
 func TestSlowEffects(t *testing.T) {
 	m := chain(20).frame(t).model
-	c, err := newColumn(m.terms[0], true).within(m.effects)
+	c, err := newColumn(m.terms[0], true, false).within(m.effects)
 	must(t, err)
 	// What another pass would still remove, over all of them.
 	left := slices.Clone(c.x)
@@ -359,7 +360,7 @@ func TestSolveRefusesWhatItCannotSettle(t *testing.T) {
 	m, i := panel(4), -1
 	_, err = m.with("y", func(float64) float64 {
 		i++
-		return float64(m.labels["app"][i][1]) + float64(m.labels["month"][i][1])/3
+		return float64(m.labels["app"][i][1]-'0') + float64(m.labels["month"][i][1]-'0')/3
 	}).frame(t).model.solve()
 	refused(t, err, Undetermined, "outcome")
 }
@@ -385,6 +386,17 @@ func TestVariationBesideALargeMean(t *testing.T) {
 		}
 		if p := get[*Decomposition](t)(f.Variation("x")).Parts[0]; math.Abs(p.Total-c.total) > 1e-15 || *p.Share != 1 {
 			t.Fatal(c.x, text(p))
+		}
+	}
+	// Halves are stored as exactly as whole numbers are.
+	m := plain("iid", nil, []float64{1, 2, 4, 3})
+	m.effects, m.labels["app"], m.constant = []string{"app"}, []string{"A", "A", "B", "B"}, false
+	for _, shift := range []float64{0, .5} {
+		m.columns["x"] = []float64{1<<50 + shift, 1<<50 + 2 + shift, 1<<50 + shift, 1<<50 + 2 + shift}
+		f := m.frame(t)
+		a, p := get[*Absorption](t)(f.Absorbed()), get[*Decomposition](t)(f.Variation("x")).Parts[0]
+		if a.Terms[0].State != Estimable || p.Effects[0].Within == nil || *p.Effects[0].Within != 4 || *p.Effects[0].Between != 0 || *p.Effects[0].Varying != 2 {
+			t.Fatal(shift, a.Terms, text(p))
 		}
 	}
 	// A shift of whole numbers changes no state.
@@ -414,6 +426,45 @@ func TestVariationThatIsUndetermined(t *testing.T) {
 		if known && (*p.Remaining != 1 || *s.Varying != 2) || !known && !strings.Contains(d.Note, "不能说明") {
 			t.Fatal(text(d))
 		}
+	}
+}
+
+// Between is made of the means of the groups. The total less the part within has
+// lost it here.
+func TestVariationBetween(t *testing.T) {
+	m := plain("iid", []float64{-1000000000, 1000000000, -999999998, 1000000002}, []float64{1, 2, 4, 3})
+	m.effects, m.labels["app"], m.constant = []string{"app"}, []string{"A", "A", "B", "B"}, false
+	if b := get[*Decomposition](t)(m.frame(t).Variation("x")).Parts[0].Effects[0].Between; b == nil || math.Abs(*b-4) > 1e-5 {
+		t.Fatal(b)
+	}
+}
+
+// Two effects can absorb a column together. That is said when it holds exactly,
+// and nothing is said when only rounding speaks for it.
+func TestAbsorbedTogether(t *testing.T) {
+	m := panel(4)
+	for by, want := range map[float64]string{1: Absorbed, 4: Absorbed, 3: Undetermined} {
+		i := -1
+		f := m.with("x", func(float64) float64 {
+			i++
+			return float64(m.labels["app"][i][1]-'0') + float64(m.labels["month"][i][1]-'0')/by
+		}).frame(t)
+		a := get[*Absorption](t)(f.Absorbed())
+		if a.Terms[0].State != want || len(a.Terms[0].By) != 0 {
+			t.Fatal(by, a.Terms)
+		}
+	}
+	// A difference too small to see beside the rest does not make two terms one.
+	m = plain("iid", []float64{0, 1 << 52, 1, 1 << 51}, []float64{1, 2, 4, 3})
+	m.columns["z"], m.terms = []float64{0, 1 << 52, 0, 1 << 51}, append(m.terms, linearTerm("z"))
+	if a := get[*Absorption](t)(m.frame(t).Absorbed()); a.Terms[0].State != Undetermined || a.Terms[1].State != Undetermined {
+		t.Fatal(a.Terms)
+	}
+	// The last digit of one value is no variation to rely on, and no proof of none.
+	m = panel(4).with("x", func(float64) float64 { return .3 })
+	m.columns["x"][3] = math.Nextafter(.3, 1)
+	if a := get[*Absorption](t)(m.frame(t).Absorbed()); a.Terms[0].State != Undetermined {
+		t.Fatal(a.Terms)
 	}
 }
 

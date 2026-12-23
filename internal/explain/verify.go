@@ -70,9 +70,9 @@ func (v *Verification) differ(what, a, b string, x, y any) {
 
 // equal compares two values item by item, and shows them so that the items stay
 // apart: a name can have a space in it.
-func (v *Verification) equal(what string, x, y any) {
+func (v *Verification) equal(what, who string, x, y any) {
 	if !reflect.DeepEqual(x, y) {
-		v.differ(what, "recalculated", "fit", shown(x), shown(y))
+		v.differ(what, who, "fit", shown(x), shown(y))
 	}
 }
 func shown(x any) string { b, _ := json.Marshal(x); return string(b) }
@@ -156,18 +156,26 @@ func parseFit(raw []byte) (*written, error) {
 		return nil, bad("vcov")
 	}
 	for i, t := range w.Terms {
-		_, a := number(t.Estimate.String())
-		_, b := number(t.SE.String())
-		if !a || !b || t.Name != w.Order[i] || slices.Contains(w.Order[:i], t.Name) || len(w.VCov[i]) != len(w.Terms) {
+		if _, ok := account(t.Estimate.String(), false); !ok {
 			return nil, bad("terms." + t.Name)
 		}
-		for _, x := range w.VCov[i] {
-			if _, ok := number(x.String()); !ok {
+		if _, ok := account(t.SE.String(), true); !ok || t.Name != w.Order[i] || slices.Contains(w.Order[:i], t.Name) || len(w.VCov[i]) != len(w.Terms) {
+			return nil, bad("terms." + t.Name)
+		}
+		for k, x := range w.VCov[i] {
+			if _, ok := account(x.String(), i == k); !ok {
 				return nil, bad("vcov." + t.Name)
 			}
 		}
 	}
 	return &w, nil
+}
+
+// account reads a number that is going to be compared. Every account that a run
+// gives of an estimate or a standard error passes here.
+func account(raw string, deviation bool) (float64, bool) {
+	x, ok := number(raw)
+	return x, ok && (!deviation || x >= 0)
 }
 
 // reading is one account of a number. Only a report and an extracted value can
@@ -240,32 +248,28 @@ func (f *Frame) Verify() (*Verification, error) {
 		return nil, &Error{Code: "no_estimate", Fields: []string{f.NoEstimate.Cause}}
 	}
 	v := &Verification{State: NotReproduced, Tried: []string{}, Diffs: []Diff{}, WithoutEstimate: []string{}, Ambiguous: f.ambiguous(f.Term), frame: f}
-	if v.Unsupported = f.unsupported(); len(v.Unsupported) > 0 {
-		v.State, v.Alternative = Unsupported, proposal
-		// The value is still shown, so its two accounts have to agree.
-		inf := f.report.Inference
-		for i, x := range []struct{ what, report string }{{"estimate", inf.Estimate.String()}, {"se", inf.SE.String()}} {
-			a, first := number(x.report)
-			b, second := number(f.extracted[i])
-			if !first || !second {
-				return nil, &Error{Code: "invalid_number", Fields: []string{x.what}}
-			}
-			v.Diffs = append(v.Diffs, compare(x.what, []reading{{"report", a, x.report}, {"extract", b, f.extracted[i]}}, 0)...)
-		}
-		if !slices.Contains(f.settings.Terms, f.Term) {
-			v.differ("estimate", "model", "report", "not_in_model", inf.Estimate)
-		}
-		if len(v.Diffs) > 0 {
-			v.State = NotReproduced
-		}
-		return v, nil
-	}
 	var w *written
 	var err error
 	if f.fit != nil {
 		if w, err = parseFit(f.fit); err != nil {
 			return nil, err
 		}
+	}
+	v.stated(w)
+	if v.Unsupported = f.unsupported(); len(v.Unsupported) > 0 {
+		v.State, v.Alternative = Unsupported, proposal
+		// The value is still shown, so all accounts of it have to agree.
+		for i, what := range []string{"estimate", "se"} {
+			list, err := v.accounts(w, i)
+			if err != nil {
+				return nil, err
+			}
+			v.Diffs = append(v.Diffs, compare(what, list, 0)...)
+		}
+		if len(v.Diffs) > 0 {
+			v.State = NotReproduced
+		}
+		return v, nil
 	}
 	m := f.model
 	if f.design == nil && w != nil && len(m.effects) == 0 {
@@ -276,9 +280,6 @@ func (f *Frame) Verify() (*Verification, error) {
 		return nil, err
 	}
 	v.Rank, v.DF, v.WithoutEstimate = s.rank, s.df, s.named(Absorbed, Collinear)
-	for _, name := range f.differs {
-		v.differ("design."+name, "design", "frame", "declared factors", "column")
-	}
 	target := s.position(f.Term)
 	inf := f.report.Inference
 	if target < 0 {
@@ -295,31 +296,11 @@ func (f *Frame) Verify() (*Verification, error) {
 	if df, ok := rational(inf.DF.String()); !ok || df.Cmp(big.NewRat(int64(s.df), 1)) != 0 {
 		v.differ("df", "recalculated", "report", s.df, inf.DF)
 	}
-	if m.cluster != nil && (inf.Groups == nil || *inf.Groups != m.cluster.count) {
-		v.differ("groups", "recalculated", "report", m.cluster.count, "different")
+	compared := func(quantity int, truth float64) ([]reading, error) {
+		list, err := v.accounts(w, quantity)
+		return append([]reading{{"recalculated", truth, ""}}, list...), err
 	}
-	accounts := func(quantity int, truth float64) ([]reading, error) {
-		list := []reading{{"recalculated", truth, ""}}
-		if w != nil {
-			if i := slices.Index(w.Order, f.Term); i >= 0 {
-				x, _ := number([]json.Number{w.Terms[i].Estimate, w.Terms[i].SE}[quantity].String())
-				list = append(list, reading{"fit", x, ""})
-			}
-		}
-		for _, r := range []struct{ who, raw string }{{"report", []json.Number{inf.Estimate, inf.SE}[quantity].String()}, {"extract", f.extracted[quantity]}} {
-			x, ok := number(r.raw)
-			if !ok {
-				return nil, &Error{Code: "invalid_number", Fields: []string{r.who}}
-			}
-			y := reading{r.who, x, r.raw}
-			if _, low := y.decimals(); low {
-				v.LowPrecision = true
-			}
-			list = append(list, y)
-		}
-		return list, nil
-	}
-	list, err := accounts(0, s.estimate[target])
+	list, err := compared(0, s.estimate[target])
 	if err != nil {
 		return nil, err
 	}
@@ -327,14 +308,17 @@ func (f *Frame) Verify() (*Verification, error) {
 	v.Diffs = append(v.Diffs, compare("estimate", list, unit)...)
 	// Which correction was used is known from the fit. Without one, exactly one
 	// of those that the kind of standard error allows has to give the number.
-	options, factors := s.corrections()
+	options, _ := s.corrections()
 	declared := ""
 	if f.design != nil {
 		declared = f.design.Correction
 	}
 	if w != nil {
-		if !slices.Contains(options, w.Correction) || declared != "" && w.Correction != declared {
-			v.differ("correction", "expected", "fit", strings.Join(append(options, declared), " "), w.Correction)
+		known := slices.Contains(options, w.Correction)
+		if !known {
+			v.differ("correction", "expected", "fit", strings.Join(options, " "), w.Correction)
+		}
+		if !known || declared != "" && w.Correction != declared {
 			return v, nil
 		}
 		options = []string{w.Correction}
@@ -342,8 +326,11 @@ func (f *Frame) Verify() (*Verification, error) {
 	v.Tried = options
 	matched, nearest := []string{}, []Diff(nil)
 	for _, c := range options {
-		se := s.deviation(s.vcov, target) * math.Sqrt(factors[c])
-		if list, err = accounts(1, se); err != nil {
+		vcov, why := s.corrected(c)
+		if vcov == nil {
+			return nil, &Error{Code: why, Fields: []string{"se", c}}
+		}
+		if list, err = compared(1, s.deviation(vcov, target)); err != nil {
 			return nil, err
 		}
 		diffs := compare("se", list, unit)
@@ -362,7 +349,8 @@ func (f *Frame) Verify() (*Verification, error) {
 	case declared != "" && matched[0] != declared:
 		v.differ("correction", "design", "recalculated", declared, matched[0])
 	default:
-		v.Correction, v.vcov = matched[0], s.corrected(matched[0])
+		v.Correction = matched[0]
+		v.vcov, _ = s.corrected(v.Correction)
 	}
 	if w != nil && v.vcov != nil {
 		v.whole(w, s)
@@ -403,43 +391,129 @@ func (f *Frame) unsupported() []string {
 	return out
 }
 
-// whole compares everything else that the run wrote about its fit.
+// accounts are what the run gives for the estimate of the target, or for its
+// standard error.
+func (v *Verification) accounts(w *written, quantity int) ([]reading, error) {
+	f, list := v.frame, []reading{}
+	raw := []reading{}
+	if w != nil {
+		if i := slices.Index(w.Order, f.Term); i >= 0 {
+			raw = append(raw, reading{who: "fit", raw: []json.Number{w.Terms[i].Estimate, w.Terms[i].SE}[quantity].String()})
+		}
+	}
+	inf := f.report.Inference
+	raw = append(raw, reading{who: "report", raw: []json.Number{inf.Estimate, inf.SE}[quantity].String()}, reading{who: "extract", raw: f.extracted[quantity]})
+	for _, r := range raw {
+		var ok bool
+		if r.value, ok = account(r.raw, quantity == 1); !ok {
+			return nil, &Error{Code: "invalid_number", Fields: []string{r.who, []string{"estimate", "se"}[quantity]}}
+		}
+		if r.who == "fit" {
+			r.raw = "" // is never rounded
+		} else if _, low := r.decimals(); low {
+			v.LowPrecision = true
+		}
+		list = append(list, r)
+	}
+	return list, nil
+}
+
+// stated compares what the run says about its model with the frame, the design
+// and itself. None of this needs a new estimate, so it holds for every model.
+func (v *Verification) stated(w *written) {
+	f := v.frame
+	m, inf := f.model, f.report.Inference
+	for _, name := range f.differs {
+		v.differ("design."+name, "design", "frame", "declared factors", "column")
+	}
+	if !slices.Contains(f.settings.Terms, f.Term) {
+		v.differ("estimate", "model", "report", "not_in_model", inf.Estimate)
+	}
+	if m.cluster != nil && (inf.Groups == nil || *inf.Groups != m.cluster.count) {
+		v.differ("groups", "recalculated", "report", m.cluster.count, "different")
+	}
+	if w == nil {
+		return
+	}
+	v.equal("n", "frame", f.N, w.N)
+	// Of terms that determine each other the rank counts some, and no estimate any.
+	if w.K != w.Rank || w.Rank < len(w.Order) || w.Rank > len(w.Order)+len(w.Absorbed) {
+		v.differ("rank", "fit", "fit", w.K, w.Rank)
+	}
+	if df, ok := rational(inf.DF.String()); !ok || df.Cmp(big.NewRat(int64(w.DF), 1)) != 0 {
+		v.differ("df", "report", "fit", inf.DF, w.DF)
+	}
+	if !slices.Contains(w.Order, f.Term) || slices.Contains(w.Absorbed, f.Term) {
+		v.differ("estimate", "report", "fit", inf.Estimate, "absent")
+	}
+	if both := slices.Concat(w.Order, w.Absorbed); !slices.Equal(slices.Sorted(slices.Values(both)), slices.Sorted(slices.Values(f.settings.Terms))) {
+		v.differ("terms", "model", "fit", shown(f.settings.Terms), shown(both))
+	}
+	// Which levels are redundant is only known for two effects.
+	levels, _ := m.levels()
+	if !slices.EqualFunc(levels, w.FixedEffects, func(a, b Effect) bool {
+		return a.Name == b.Name && a.Levels == b.Levels && (len(levels) > 2 || a.Redundant == b.Redundant)
+	}) {
+		v.differ("fixed_effects", "frame", "fit", shown(levels), shown(w.FixedEffects))
+	}
+	if f.design != nil {
+		v.equal("intercept", "design", *f.design.Intercept, w.Intercept)
+		v.equal("correction", "design", f.design.Correction, w.Correction)
+	}
+	for a, t := range w.Terms {
+		if i := slices.Index(f.settings.Terms, t.Name); i >= 0 && f.design != nil {
+			v.equal("factors."+t.Name, "design", f.design.Terms[i].Factors, t.Factors)
+			v.equal("kind."+t.Name, "design", f.design.Terms[i].Kind(), t.Kind)
+		}
+		se, _ := number(t.SE.String())
+		own, _ := number(w.VCov[a][a].String())
+		if !(math.Abs(se-math.Sqrt(own)) <= relative*se) {
+			v.differ("vcov."+t.Name+".se", "fit", "fit.vcov", t.SE, shortest(math.Sqrt(own)))
+		}
+		for b := range w.Terms[:a] {
+			x, _ := number(w.VCov[a][b].String())
+			y, _ := number(w.VCov[b][a].String())
+			other, _ := number(w.Terms[b].SE.String())
+			if !(math.Abs(x-y) <= matrix*math.Abs(x)+smallMatrix*se*other) {
+				v.differ("vcov."+t.Name+"."+w.Order[b], "fit", "fit", w.VCov[a][b], w.VCov[b][a])
+			}
+		}
+	}
+}
+
+// whole compares the rest of what the run wrote about its fit with the new one.
 func (v *Verification) whole(w *written, s *solution) {
 	f := v.frame
 	order := []string{}
 	for _, i := range s.order {
 		order = append(order, s.names[i])
 	}
-	v.equal("terms", order, w.Order)
-	v.equal("n", len(s.keys), w.N)
-	v.equal("k", s.rank, w.K)
-	v.equal("rank", s.rank, w.Rank)
-	v.equal("df", s.df, w.DF)
-	v.equal("intercept", s.constant, w.Intercept)
-	v.equal("fixed_effects", s.levels, w.FixedEffects)
-	v.equal("absorbed", s.named(Absorbed, Collinear), w.Absorbed)
+	v.equal("terms", "recalculated", order, w.Order)
+	v.equal("k", "recalculated", s.rank, w.K)
+	v.equal("rank", "recalculated", s.rank, w.Rank)
+	v.equal("df", "recalculated", s.df, w.DF)
+	v.equal("intercept", "recalculated", s.constant, w.Intercept)
+	v.equal("absorbed", "recalculated", s.named(Absorbed, Collinear), w.Absorbed)
 	if !slices.Equal(order, w.Order) {
 		return
 	}
-	for a, i := range s.order {
+	for a := range s.order {
 		t := w.Terms[a]
-		if f.design != nil {
-			v.equal("factors."+t.Name, f.design.Terms[i].Factors, t.Factors)
-			v.equal("kind."+t.Name, f.design.Terms[i].Kind(), t.Kind)
-		}
 		unit := math.Abs(s.scale[a])
 		se := s.deviation(v.vcov, a)
 		estimate, _ := number(t.Estimate.String())
 		stated, _ := number(t.SE.String())
-		own, _ := number(w.VCov[a][a].String())
 		if t.Name != f.Term {
 			v.Diffs = append(v.Diffs, compare("estimate."+t.Name, []reading{{"recalculated", s.estimate[a], ""}, {"fit", estimate, ""}}, unit)...)
 			v.Diffs = append(v.Diffs, compare("se."+t.Name, []reading{{"recalculated", se, ""}, {"fit", stated, ""}}, unit)...)
 		}
-		v.Diffs = append(v.Diffs, compare("vcov."+t.Name+".se", []reading{{"recalculated", se, ""}, {"fit", stated, ""}, {"fit.vcov", math.Sqrt(own), ""}}, unit)...)
 		for b := range s.order {
 			got, _ := number(w.VCov[a][b].String())
 			want := s.shared(v.vcov, a, b)
+			if !finite(want) {
+				v.differ("vcov."+t.Name+"."+order[b], "recalculated", "fit", outOfRange, shortest(got))
+				continue
+			}
 			// A covariance can cancel out. What is left is then only rounding of
 			// the two standard errors, which has no digits to compare.
 			both := se * s.deviation(v.vcov, b)

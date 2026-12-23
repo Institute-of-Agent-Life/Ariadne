@@ -3,6 +3,7 @@ package explain
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"slices"
 )
 
@@ -129,9 +130,13 @@ func square(length, noise float64, exp int, v verdict) (*float64, error) {
 	return &out, nil
 }
 
-func (c column) square() (*float64, error) {
-	size := largest(c.x)
-	return square(norm(c.x), c.noise*math.Sqrt(float64(len(c.x))), c.exp, judge(size, c.noise))
+// squared is a sum of squares that is known exactly.
+func squared(x *big.Rat) (float64, error) {
+	v, ok := stored(x)
+	if !ok {
+		return 0, &Error{Code: outOfRange, Fields: []string{"variation"}}
+	}
+	return v, nil
 }
 
 // Variation says which variation of a term identifies its coefficient. Without
@@ -169,17 +174,22 @@ func (f *Frame) Variation(term string) (*Decomposition, error) {
 }
 
 func (f *Frame) part(name string, x []float64) (*Part, error) {
-	raw := newColumn(x, len(f.model.groups()) > 0)
-	total, err := raw.square()
-	if err != nil {
+	from := f.origin(name, x)
+	exact, total := from.exact(x), new(big.Rat)
+	for _, v := range exact {
+		total.Add(total, new(big.Rat).Mul(v, v))
+	}
+	centred := len(f.model.groups()) > 0
+	if centred {
+		total.Sub(total, explained(exact, together(len(x))))
+	}
+	out := &Part{Column: name, Effects: []Split{}}
+	var err error
+	if out.Total, err = squared(total); err != nil {
 		return nil, err
 	}
-	if total == nil {
-		return nil, &Error{Code: Undetermined, Fields: []string{name}}
-	}
-	out := &Part{Column: name, Total: *total, Effects: []Split{}}
 	for _, g := range f.model.effects {
-		s, err := raw.split(g, *total)
+		s, err := newColumn(x, centred, from.rounded).split(g, exact)
 		if err != nil {
 			return nil, err
 		}
@@ -187,13 +197,14 @@ func (f *Frame) part(name string, x []float64) (*Part, error) {
 	}
 	// The column takes its own place among the terms, after all others.
 	m := f.model
-	m.names, m.terms = []string{}, [][]float64{}
+	m.names, m.terms, m.origins = []string{}, [][]float64{}, []origin{}
 	for i, t := range f.model.names {
 		if t != name {
-			m.names, m.terms = append(m.names, t), append(m.terms, f.model.terms[i])
+			m.names, m.terms, m.origins = append(m.names, t), append(m.terms, f.model.terms[i]), append(m.origins, f.model.origins[i])
 		}
 	}
 	m.names, m.terms = append(m.names, name), append(m.terms, x)
+	m.origins = append(m.origins, from, f.model.origins[len(f.model.terms)])
 	p, err := m.prepare()
 	if err != nil {
 		return nil, err
@@ -220,28 +231,33 @@ func (f *Frame) part(name string, x []float64) (*Part, error) {
 	return out, nil
 }
 
-func (c column) split(g grouping, total float64) (*Split, error) {
+// split takes the part between from the means of the groups. Total less within
+// would lose it when it is small.
+func (c column) split(g grouping, exact []*big.Rat) (*Split, error) {
 	out := &Split{Effect: g.name, Groups: g.count}
 	c, err := c.within([]grouping{g})
 	if err != nil {
 		return nil, err
 	}
-	if out.Within, err = c.square(); err != nil || out.Within == nil {
+	first, varies := make([]*big.Rat, g.count), map[int]bool{}
+	for i, n := range g.of {
+		if first[n] == nil {
+			first[n] = exact[i]
+		} else if first[n].Cmp(exact[i]) != 0 {
+			varies[n] = true
+		}
+	}
+	varying, v := len(varies), nothing
+	if varying > 0 {
+		v = judge(largest(c.x), c.noise)
+	}
+	if out.Within, err = square(norm(c.x), c.noise*math.Sqrt(float64(len(c.x))), c.exp, v); err != nil || out.Within == nil {
 		return out, err
 	}
-	most := make([]float64, g.count)
-	for i, v := range c.x {
-		most[g.of[i]] = max(most[g.of[i]], math.Abs(v))
-	}
-	varying, between := 0, max(0, total-*out.Within)
-	for _, v := range most {
-		switch judge(v, c.noise) {
-		case something:
-			varying++
-		case unclear:
-			out.Within = nil
-			return out, nil
-		}
+	means := explained(exact, g)
+	between, err := squared(means.Sub(means, explained(exact, together(len(exact)))))
+	if err != nil {
+		return nil, err
 	}
 	out.Varying, out.Between = &varying, &between
 	return out, nil

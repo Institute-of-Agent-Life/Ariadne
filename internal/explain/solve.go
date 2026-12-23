@@ -23,6 +23,7 @@ type regression struct {
 	outcome []float64
 	names   []string // of the terms, as the model declares them
 	terms   [][]float64
+	origins []origin // of the terms, then of the outcome
 	effects []grouping
 	// constant is there for a model with an intercept, which is one group.
 	constant bool
@@ -32,28 +33,22 @@ type regression struct {
 
 func (m regression) groups() []grouping {
 	if len(m.effects) == 0 && m.constant {
-		return []grouping{{"(intercept)", make([]int, len(m.keys)), 1}}
+		return []grouping{together(len(m.keys))}
 	}
 	return m.effects
 }
 
 // rows is the same model on some of the rows.
 func (m regression) rows(keep []int) regression {
-	pick := func(x []float64) []float64 {
-		out := []float64{}
-		for _, i := range keep {
-			out = append(out, x[i])
-		}
-		return out
-	}
 	out := m
-	out.keys, out.terms, out.effects = []string{}, [][]float64{}, []grouping{}
-	for _, i := range keep {
-		out.keys = append(out.keys, m.keys[i])
-	}
-	out.outcome = pick(m.outcome)
+	out.keys, out.outcome = picked(m.keys, keep), picked(m.outcome, keep)
+	out.terms, out.origins, out.effects = [][]float64{}, []origin{}, []grouping{}
 	for _, x := range m.terms {
-		out.terms = append(out.terms, pick(x))
+		out.terms = append(out.terms, picked(x, keep))
+	}
+	for _, o := range m.origins {
+		o.text = picked(o.text, keep)
+		out.origins = append(out.origins, o)
 	}
 	for _, g := range m.effects {
 		out.effects = append(out.effects, g.rows(keep))
@@ -61,6 +56,17 @@ func (m regression) rows(keep []int) regression {
 	if m.cluster != nil {
 		g := m.cluster.rows(keep)
 		out.cluster = &g
+	}
+	return out
+}
+
+func picked[T any](list []T, keep []int) []T {
+	if list == nil {
+		return nil
+	}
+	out := []T{}
+	for _, i := range keep {
+		out = append(out, list[i])
 	}
 	return out
 }
@@ -81,18 +87,20 @@ func (m regression) prepare() (*prepared, error) {
 	p := &prepared{regression: m}
 	list := [][]float64{}
 	noise := []float64{}
-	for _, x := range append(slices.Clone(m.terms), m.outcome) {
-		c, err := newColumn(x, len(m.groups()) > 0).within(m.groups())
+	for i, x := range append(slices.Clone(m.terms), m.outcome) {
+		c, err := newColumn(x, len(m.groups()) > 0, m.origins[i].rounded).within(m.groups())
 		if err != nil {
 			return nil, err
 		}
 		p.passes = max(p.passes, c.passes)
 		size := judge(largest(c.x), c.noise)
 		n := norm(c.x)
-		if size == nothing || n == 0 {
-			size, n = nothing, 1
+		if size != something && additive(m.exact(i), m.groups()) {
+			size, c.noise = nothing, 0
 			clear(c.x)
-			c.noise = 0
+		}
+		if size == nothing || n == 0 {
+			n = 1
 		}
 		p.size, p.unit, p.exp = append(p.size, size), append(p.unit, n), append(p.exp, c.exp)
 		list, noise = append(list, scaled(c.x, 1/n)), append(noise, c.noise*math.Sqrt(float64(len(m.keys)))/n+4*epsilon)
@@ -133,20 +141,24 @@ func (p *prepared) state(i int) string {
 	case unclear:
 		return Undetermined
 	}
-	switch judge(beyond(p.at[i], p.vectors(p.varying(i)))) {
-	case something:
-		return Estimable
-	case nothing:
-		return Collinear
+	return map[verdict]string{something: Estimable, nothing: Collinear, unclear: Undetermined}[p.apart(i, p.varying(i))]
+}
+
+// apart says whether a term has any variation that others do not give. It is the
+// one test of whether a term can be told apart from the rest.
+func (p *prepared) apart(i int, from []int) verdict {
+	v := judge(beyond(p.at[i], p.vectors(from)))
+	if v != something && p.determined(i, from) {
+		return nothing
 	}
-	return Undetermined
+	return v
 }
 
 // companions is a smallest set of the other terms that already gives term i.
 func (p *prepared) companions(i int) []string {
 	set := p.varying(i)
 	for k := len(set) - 1; k >= 0; k-- {
-		if judge(beyond(p.at[i], p.vectors(without(set, k)))) == nothing {
+		if p.apart(i, without(set, k)) == nothing {
 			set = without(set, k)
 		}
 	}
@@ -182,27 +194,6 @@ func (m regression) levels() ([]Effect, int) {
 		used = 1
 	}
 	return out, used
-}
-
-// flat says that the outcome is exactly the same within each level of one effect.
-// Every estimate is then zero, which is a result. A variation that is only too
-// small to tell from rounding is none.
-func (m regression) flat() bool {
-	groups := m.groups()
-	if len(groups) == 0 {
-		return largest(m.outcome) == 0
-	}
-	return slices.ContainsFunc(groups, func(g grouping) bool {
-		first := map[int]float64{}
-		for i, n := range g.of {
-			if y, ok := first[n]; !ok {
-				first[n] = m.outcome[i]
-			} else if y != m.outcome[i] {
-				return false
-			}
-		}
-		return true
-	})
 }
 
 func parts(a, b grouping) int {
@@ -267,7 +258,10 @@ func (m regression) solve() (*solution, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &solution{prepared: p, flat: m.flat()}
+	y := len(m.terms)
+	// An outcome without any variation gives estimates of zero, which is a result.
+	// One that only seems to have none is not.
+	s := &solution{prepared: p, flat: p.size[y] == nothing}
 	s.levels, s.used = m.levels()
 	var vague []string
 	kept := []int{}
@@ -275,7 +269,7 @@ func (m regression) solve() (*solution, error) {
 		if state == Undetermined {
 			vague = append(vague, m.names[i])
 		} else if state != Absorbed {
-			switch judge(beyond(p.at[i], p.vectors(kept))) {
+			switch p.apart(i, kept) {
 			case something:
 				kept = append(kept, i)
 			case unclear:
@@ -283,13 +277,10 @@ func (m regression) solve() (*solution, error) {
 			}
 		}
 	}
-	y := len(m.terms)
 	switch {
 	case len(vague) > 0:
 		return nil, &Error{Code: Undetermined, Fields: vague}
-	case s.flat:
-		p.at[y] = vector{at: make([]float64, len(p.at[y].at))}
-	case p.size[y] != something && len(kept) > 0:
+	case p.size[y] == unclear && len(kept) > 0:
 		return nil, &Error{Code: Undetermined, Fields: []string{"outcome"}}
 	}
 	q := axes(p.vectors(kept))
@@ -452,19 +443,27 @@ func (s *prepared) named(state ...string) []string {
 	return out
 }
 
-// corrected is the covariance with a correction applied, or nil when there is
-// none or the correction does not exist for this sample.
-func (s *solution) corrected(correction string) [][]float64 {
+// corrected is the covariance with a correction applied, or why there is none.
+// No standard error is used before it was checked here with its correction.
+func (s *solution) corrected(correction string) ([][]float64, string) {
 	_, factors := s.corrections()
 	factor := factors[correction]
-	if s.noSE != "" || !finite(factor) || factor <= 0 {
-		return nil
+	switch {
+	case s.noSE != "":
+		return nil, s.noSE
+	case !finite(factor) || factor <= 0:
+		return nil, "no_residual_df"
 	}
 	out := [][]float64{}
 	for _, row := range s.vcov {
 		out = append(out, scaled(row, factor))
 	}
-	return out
+	for a := range out {
+		if !normal(s.deviation(out, a)) {
+			return nil, outOfRange
+		}
+	}
+	return out, ""
 }
 
 // removed gives the change of the estimates when rows are deleted, from the
@@ -517,6 +516,7 @@ func (s *solution) removed(drop []int) ([]float64, error) {
 func (s *solution) change(keep []int, term string) (value, noise float64, err error) {
 	m := s.regression
 	m.outcome = s.residuals
+	m.origins = append(slices.Clone(m.origins[:len(m.terms)]), origin{rounded: true})
 	t, err := m.rows(keep).solve()
 	var e *Error
 	if errors.As(err, &e) && e.Code == Undetermined {

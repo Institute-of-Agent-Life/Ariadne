@@ -631,8 +631,177 @@ func TestLeversOutsideTheCommand(t *testing.T) {
 		defer x.Close()
 		_, err = x.resolve([]LeverSpec{{ID: "rule", Target: SampleRule, Name: "dedupe", Values: []string{"exclude", "text"}}})
 		refused(t, err, "invalid_lever", "levers.json")
-		if o := x.observe([]Lever{{LeverSpec: LeverSpec{ID: "rule"}, Rule: "dedupe"}}); !slices.Contains(o.off, "levers.json") {
+		if o := x.observe([]Lever{{LeverSpec: LeverSpec{ID: "rule"}, Slot: &slot{ID: "dedupe"}}}); !slices.Contains(o.off, "levers.json") {
 			t.Fatal(name, o.off)
 		}
+	}
+}
+
+// among declares a coverage of the first run and counts all of them.
+func among(t *testing.T, runs, base, term string, levers ...LeverSpec) (*Coverage, *Covered, error) {
+	t.Helper()
+	root := get[*os.Root](t)(os.OpenRoot(t.TempDir()))
+	defer root.Close()
+	s := &study{&Store{Runs: runs, Gate: &open{}, Journal: &refs.Journal{Root: root}}, map[string]string{"main": base}}
+	o, err := s.Declare(synthetic, refs.Researcher(), CoverageRequest{RequestID: "r", ID: "c", Base: s.run(t, "main"), Term: term, Levers: levers})
+	if err != nil {
+		return nil, nil, err
+	}
+	c := get[Coverage](t)(refs.Read[Coverage](o))
+	x, err := s.Coverage(o.Ref)
+	return &c, x, err
+}
+
+var bySpec = LeverSpec{ID: "spec", Target: CommandFlag, Name: "--spec", Values: []string{"main", "simple"}}
+var byRule = LeverSpec{ID: "rule", Target: SampleRule, Name: "dedupe", Values: []string{"exclude", "text"}}
+
+func inFile(name, file, old, next string) edit {
+	return edit{name: name, files: map[string]func(string) string{file: func(s string) string { return strings.Replace(s, old, next, 1) }}}
+}
+
+// A run that names its levers in another way is not comparable, and does not
+// stop the others from being counted.
+func TestCandidatesWithOtherLevers(t *testing.T) {
+	runs := t.TempDir()
+	base := produce(t, runs, "base", onX)
+	others := map[string]string{}
+	for name, next := range map[string]string{
+		"beyond":     `"kind": "option", "flag": "--dedupe", "default": "exclude", "position": 99`,
+		"before":     `"kind": "option", "flag": "--dedupe", "default": "exclude", "position": -1`,
+		"same place": `"kind": "option", "flag": "--dedupe", "default": "exclude", "position": 2`,
+		"moved":      `"kind": "enum", "position": 3`,
+		"a set":      `"kind": "set", "flag": "--dedupe"`,
+	} {
+		others[name] = produce(t, runs, "base", onX, inFile(name, "levers.json", `"kind": "enum",
+      "position": 2`, next))
+	}
+	_, x, err := among(t, runs, base, "x", byRule)
+	must(t, err)
+	if x.Checked != 1 || len(x.NotComparable) != len(others) {
+		t.Fatal(text(x))
+	}
+	for _, n := range x.NotComparable {
+		if !slices.Contains(n.Fields, "levers.rule") {
+			t.Fatal(n)
+		}
+	}
+}
+
+// The manifest says in words how the sample was made. No lever explains a
+// difference there.
+func TestSampleOfTheManifest(t *testing.T) {
+	runs := t.TempDir()
+	simple := func(sample string) edit {
+		return edit{name: sample, m: func(m *baseline.Manifest) { m.Steps[0].Pipeline[0][5], m.Spec.Sample = "simple", sample }}
+	}
+	base := produce(t, runs, "base", onX)
+	produce(t, runs, "base", onX, simple("exclude_A"))
+	_, x, err := among(t, runs, base, "x", bySpec)
+	must(t, err)
+	if x.Checked != 1 || x.NoResult != 1 || x.WorstOverall != nil || len(x.NotComparable) != 1 || !slices.Equal(x.NotComparable[0].Fields, []string{"spec.sample"}) {
+		t.Fatal(text(x))
+	}
+	produce(t, runs, "base", onX, simple("original"))
+	if _, x, err = among(t, runs, base, "x", bySpec); err != nil || x.Checked != 2 || x.WorstOverall == nil {
+		t.Fatal(text(x), err)
+	}
+}
+
+// The levers that a run registers have to be readable, also when they are not
+// what is asked about.
+func TestRegisteredLeversAreRead(t *testing.T) {
+	runs := t.TempDir()
+	base, id := produce(t, runs, "base", onX), produce(t, runs, "base", onX, edit{name: "simple", m: func(m *baseline.Manifest) { m.Steps[0].Pipeline[0][5] = "simple" }})
+	s := &Store{Runs: runs, Gate: &open{}}
+	x := get[*source](t)(s.open(synthetic, id))
+	defer x.Close()
+	levers := get[[]Lever](t)(x.resolve([]LeverSpec{bySpec}))
+	if o := x.observe(levers); len(o.off) > 0 || o.reason != "" {
+		t.Fatal(o.off, o.reason)
+	}
+	file := filepath.Join(runs, id, "evidence/files/levers.json")
+	must(t, os.Chmod(file, 0600))
+	must(t, os.WriteFile(file, []byte("{}"), 0600))
+	if o := x.observe(levers); !slices.Contains(o.off, "levers.json") {
+		t.Fatal("a changed file was taken for none", o.off)
+	}
+	if _, err := x.resolve([]LeverSpec{bySpec}); err == nil {
+		t.Fatal("a changed file was taken for none")
+	}
+	_, seen, err := among(t, runs, base, "x", bySpec)
+	must(t, err)
+	if seen.Checked != 1 || len(seen.Unused)+len(seen.NotComparable) != 1 {
+		t.Fatal(text(seen))
+	}
+	// A run can do without.
+	runs = t.TempDir()
+	base = produce(t, runs, "base", onX, edit{name: "none", m: func(m *baseline.Manifest) {
+		m.Files = slices.DeleteFunc(m.Files, func(f baseline.Source) bool { return f.Path == "levers.json" })
+		delete(m.Reference.FileSHA256, "levers.json")
+	}})
+	if _, seen, err = among(t, runs, base, "x", bySpec); err != nil || seen.Checked != 1 {
+		t.Fatal(text(seen), err)
+	}
+}
+
+// What a run says about a model that nobody can recalculate still has to agree.
+func TestWeightedModelThatContradictsItself(t *testing.T) {
+	const write = `        write("fit",result)`
+	wrong := func(name, code string) edit {
+		return script(name, write, "        wrong = json.loads(json.dumps(result))\n        mine = next(t for t in wrong[\"terms\"] if t[\"name\"]==target)\n        at = wrong[\"vcov_order\"].index(target)\n        "+code+"\n        write(\"fit\",wrong)")
+	}
+	spec := bySpec
+	spec.Values = []string{"main"}
+	runs := t.TempDir()
+	base := produce(t, runs, "weighted")
+	for name, code := range map[string]string{
+		"sign":       `mine["estimate"] *= -1`,
+		"error":      `mine["se"] *= 1.01`,
+		"absorbed":   `wrong["terms"].remove(mine); wrong["vcov_order"].remove(target); wrong["vcov"].pop(at); [r.pop(at) for r in wrong["vcov"]]; wrong["absorbed"].append(target); wrong["k"] -= 1; wrong["rank"] -= 1`,
+		"incomplete": `del wrong["correction"]`,
+		"rows":       `wrong["n"] += 1`,
+		"rank":       `wrong["rank"] += 1`,
+		"df":         `wrong["df"] += 1`,
+		"levels":     `wrong["fixed_effects"][0]["levels"] += 1`,
+		"intercept":  `wrong["intercept"] = True`,
+		"correction": `wrong["correction"] = "none"`,
+		"power":      `mine["factors"][0]["power"] = 2`,
+		"another":    `wrong["terms"][0]["name"] = wrong["vcov_order"][0] = "u"`,
+		"variance":   `wrong["vcov"][at][at] *= 1.1`,
+		"one side":   `wrong["vcov"][0][1] *= 2`,
+	} {
+		id := produce(t, runs, "weighted", wrong(name, code))
+		_, _, err := among(t, runs, id, "xw", spec)
+		refused(t, err, "base_unusable")
+	}
+	c, x, err := among(t, runs, base, "xw", spec)
+	must(t, err)
+	if x.Checked != 1 || c.Direction != Positive || !slices.Equal(x.Combinations[0].Runs, []string{base}) || len(x.NotComparable)+len(x.Unused) != 14 {
+		t.Fatal(text(x))
+	}
+}
+
+// A report can round a number away. The direction is that of the number that was
+// recalculated, not of what is left in the report.
+func TestRoundingIsNotZero(t *testing.T) {
+	spec := bySpec
+	spec.Values = []string{"main"}
+	runs := t.TempDir()
+	id := produce(t, runs, "rank_drop", script("rounded", `info.update(estimate=b,se=se,ci=[b-margin,b+margin])`, `info.update(estimate=0,se=se,ci=[0,0])`))
+	c, x, err := among(t, runs, id, "rare", spec)
+	must(t, err)
+	if c.Direction != Negative || x.Counts[Same] != 1 || x.Counts[Zero] != 0 {
+		t.Fatal(c.Direction, text(x))
+	}
+	near(t, "worst", *x.WorstChecked, 0.18400261792342582)
+	// Without a recalculation nobody knows the sign.
+	noFit := edit{name: "no fit", m: func(m *baseline.Manifest) {
+		m.Steps[0].Outputs = slices.DeleteFunc(m.Steps[0].Outputs, func(o string) bool { return o == "out/fit.json" })
+	}}
+	for b, printed := range map[string]string{"0": "0", "1.25e-17": "1.25e-17", "0.00125": "0.00"} {
+		id = produce(t, runs, "weighted", noFit, script("rounded", `info.update(estimate=b,se=se,ci=[b-margin,b+margin])`, `info.update(estimate=`+b+`,se=se,ci=[-margin,margin])`,
+			`write("fit",result)`, `pass`, `print(target, ", %.12f , %.12f , %.12f , %.12f"%(b,se,b,se))`, `print(target, ", `+printed+` , %.12f , `+printed+` , %.12f"%(se,se))`))
+		_, _, err = among(t, runs, id, "xw", spec)
+		refused(t, err, "base_unusable", "sign_undetermined")
 	}
 }

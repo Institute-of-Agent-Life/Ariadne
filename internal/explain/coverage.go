@@ -114,7 +114,7 @@ func (s *Store) declaration(study refs.Study, r CoverageRequest) (*Coverage, err
 		return nil, &Error{Code: "base_unusable", Fields: []string{seen.reason}}
 	}
 	for i, l := range c.Levers {
-		if !slices.Contains(l.Values, seen.at[i]) {
+		if i >= len(seen.at) || !slices.Contains(l.Values, seen.at[i]) {
 			return nil, &Error{Code: "base_unusable", Fields: []string{"levers." + l.ID}}
 		}
 	}

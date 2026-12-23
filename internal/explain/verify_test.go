@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -265,13 +266,17 @@ func TestOnePlaceDecidesWhatIsSupported(t *testing.T) {
 		field  string
 		change func(*Frame)
 	}{
-		"supported":     {"", func(*Frame) {}},
-		"another name":  {"", func(f *Frame) { f.report.Engine.Algorithm = "modified_gram_schmidt" }},
-		"not linear":    {"engine.algorithm", func(f *Frame) { f.report.Engine.Algorithm = "logit_mle" }},
-		"not known":     {"engine.algorithm", func(f *Frame) { f.report.Engine.Algorithm = "QR (weighted)" }},
-		"weights":       {"weights", func(f *Frame) { w := "w"; f.settings.Weights = &w }},
-		"three effects": {"fixed_effects", func(f *Frame) { f.model.effects = append(slices.Clone(f.model.effects), f.model.effects[0]) }},
-		"error type":    {"inference.se_type", func(f *Frame) { f.model.se = "hac" }},
+		"supported":    {"", func(*Frame) {}},
+		"another name": {"", func(f *Frame) { f.report.Engine.Algorithm = "modified_gram_schmidt" }},
+		"not linear":   {"engine.algorithm", func(f *Frame) { f.report.Engine.Algorithm = "logit_mle" }},
+		"not known":    {"engine.algorithm", func(f *Frame) { f.report.Engine.Algorithm = "QR (weighted)" }},
+		"weights":      {"weights", func(f *Frame) { w := "w"; f.settings.Weights = &w }},
+		"three effects": {"fixed_effects", func(f *Frame) {
+			one := f.model.effects[0]
+			f.model.effects = append(slices.Clone(f.model.effects), one)
+			f.fit = bytes.Replace(f.fit, []byte(`],"intercept"`), fmt.Appendf(nil, `,{"name":%q,"levels":%d,"redundant":%[2]d}],"intercept"`, one.name, one.count), 1)
+		}},
+		"error type": {"inference.se_type", func(f *Frame) { f.model.se = "hac" }},
 	} {
 		// x has no variation, so that a diagnosis would have something to find.
 		still := panel(4).with("x", func(float64) float64 { return 3 }).frame(t)
@@ -485,6 +490,97 @@ func TestVariationWithoutEffects(t *testing.T) {
 		near(t, "total", p.Total, want)
 		if near(t, "share", *p.Share, 1); len(p.Effects) != 0 {
 			t.Fatalf("%+v", p)
+		}
+	}
+}
+
+// A model needs the columns of its own terms, not those of other settings.
+func TestFrameWithoutUnusedColumns(t *testing.T) {
+	simple := edit{name: "simple", m: func(m *baseline.Manifest) { m.Steps[0].Pipeline[0][5] = "simple" }}
+	v := verified(t, "base", onX, simple, script("few columns", `    table("frame",frame)`, `    table("frame",[{k:r[k] for k in ("unit","app","month","x","y")} for r in frame])`))
+	if v.State != Verified || v.frame.N != 64 {
+		t.Fatal(text(v))
+	}
+	near(t, "estimate", *v.Estimate, 3.4955203308063405)
+	runs, id := archive(t, "base", onX, script("too few", `    table("frame",frame)`, `    table("frame",[{k:r[k] for k in ("unit","app","month","x","y")} for r in frame])`))
+	_, err := (&Store{Runs: runs, Gate: &open{}}).OpenFrame(synthetic, id)
+	refused(t, err, "audit_failed", "w")
+}
+
+// A standard error is finite and not negative, in every account and after every
+// correction.
+func TestStandardErrorsThatAreNone(t *testing.T) {
+	m := tableModel{columns: map[string][]float64{"x": {1, -1, 1, -1}, "z": {1.5, -.5, .5, -1.5}, "y": {11, -11, -9, 9}}, labels: map[string][]string{},
+		terms: []estmodel.Term{linearTerm("x"), linearTerm("z")}, se: "hc1", constant: true}
+	try := func(unit float64, change func(*Frame)) (*Verification, error) {
+		f := m.with("y", func(y float64) float64 { return y * unit }).frame(t)
+		s := get[*solution](t)(f.model.solve())
+		f.report.Inference = estmodel.Statistics{Inference: f.settings.Inference, DF: "1", Level: ".95", Estimate: json.Number(shortest(s.estimate[0])), SE: json.Number(shortest(2 * s.deviation(s.vcov, 0)))}
+		if unit > 1 {
+			f.report.Inference.SE = "1.234567"
+		}
+		f.extracted = [2]string{f.report.Inference.Estimate.String(), f.report.Inference.SE.String()}
+		change(f)
+		return f.Verify()
+	}
+	if v := get[*Verification](t)(try(1, func(*Frame) {})); v.State != TargetOnly {
+		t.Fatal(text(v))
+	}
+	if v, err := try(1e307, func(*Frame) {}); err == nil && v.State != NotReproduced {
+		t.Fatal(v.State)
+	}
+	for who, change := range map[string]func(*Frame){
+		"report":  func(f *Frame) { f.report.Inference.SE = "-1e-12" },
+		"extract": func(f *Frame) { f.extracted[1] = "-1e-12" },
+	} {
+		if v, err := try(1e-14, change); err == nil && v.State != NotReproduced {
+			t.Fatal(who, v.State)
+		}
+	}
+	const L = 1 << 33
+	line := plain("iid", []float64{-L, -L, L, L}, []float64{-L + 1, -L - 1, L + 1, L - 1})
+	line.verify(t)
+	for name, change := range map[string]func(map[string]any){
+		"fit":  func(w map[string]any) { item(w["terms"], 0)["se"] = -1e-12 },
+		"vcov": func(w map[string]any) { w["vcov"].([]any)[0].([]any)[0] = -1e-30 },
+	} {
+		if v, err := changed(t, line, change).Verify(); err == nil {
+			t.Fatal(name, v.State)
+		}
+	}
+}
+
+// The correction is that of the smaller sample, and what it makes of the
+// standard error is checked there as well.
+func TestCorrectionLeavesTheRange(t *testing.T) {
+	m := tableModel{columns: map[string][]float64{"x": {1, -1, 1, -1, 1, -1, 1, -1}, "z": {1.5, -.5, .5, -1.5, 1.5, -.5, .5, -1.5}, "y": {11e307, -11e307, -9e307, 9e307, 0, 0, 0, 0}},
+		labels: map[string][]string{}, terms: []estmodel.Term{linearTerm("x"), linearTerm("z")}, se: "hc1", constant: true}
+	// No fit can hold the square of such a standard error.
+	f := m.frame(t)
+	s := get[*solution](t)(f.model.solve())
+	vcov, _ := s.corrected("hc1")
+	f.report.Inference = estmodel.Statistics{Inference: f.settings.Inference, DF: "5", Level: ".95", Estimate: json.Number(shortest(s.estimate[0])), SE: json.Number(shortest(s.deviation(vcov, 0)))}
+	f.extracted = [2]string{f.report.Inference.Estimate.String(), f.report.Inference.SE.String()}
+	v := get[*Verification](t)(f.Verify())
+	if v.State != TargetOnly {
+		t.Fatal(text(v))
+	}
+	r := get[*Fit](t)(Refit(v, []string{"k000004", "k000005", "k000006", "k000007"}))
+	if r.Estimate == nil || r.SE != nil || r.NoSE != outOfRange {
+		t.Fatal(text(r))
+	}
+	if r = get[*Fit](t)(Refit(v, []string{"k000004"})); r.SE == nil || r.NoSE != "" {
+		t.Fatal(text(r))
+	}
+}
+
+// Whatever number passes has an exact value too.
+func TestEveryNumberIsExact(t *testing.T) {
+	for _, s := range []string{"1.", ".5", "+.5e+3", "1.e5", "-0", "00.10", "1e-300", "1E300"} {
+		v, ok := number(s)
+		x, exact := rational(s)
+		if !ok || !exact || x == nil || float(x) != v {
+			t.Fatal(s, v, x)
 		}
 	}
 }
