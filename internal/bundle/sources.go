@@ -95,6 +95,7 @@ type catalog struct {
 	study           Study
 	files           map[string]source
 	aside           map[string]source // the notes of other studies, which a shared decision may quote
+	unsaid          []byte            // lines that a log goes without, though they are about this study
 	nodes           map[ref]*node
 	found           bool // whether the study has any run
 	undeclared      map[string]bool
@@ -104,7 +105,7 @@ type catalog struct {
 	busy            []string
 	imported        bool               // whether the workspace is an opened handoff
 	omitted         map[string]Item    // raw data that this handoff was made without
-	told            *decision.Mainline // what its sender had without a choice
+	told            *decision.Mainline // what applies without a choice
 }
 
 func newCatalog(s Study) *catalog {
@@ -176,7 +177,8 @@ func (c *catalog) collect(root *os.Root, prefix string, eventsOnly bool) error {
 }
 
 // lines keeps the lines of this study. shared names the first line that also
-// belongs to another one. Such lines are left out of the result.
+// belongs to another one. Such lines are left out of the result, but a share has to
+// know their words.
 func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared, err error) {
 	idx = EventIndex{}
 	n := 0
@@ -193,6 +195,9 @@ func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared,
 			if ev.Type == "draft_saved" || ev.Type == "handed_back" {
 				// These hold the researcher's own words. Their files are listed
 				// as withheld, so the log must not carry the text instead.
+				if c.owner(node{refs: []ref{{"task", ev.TaskID}}}) != foreign {
+					c.unsaid = append(c.unsaid, line...)
+				}
 				continue
 			}
 		}
@@ -218,6 +223,7 @@ func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared,
 			if shared == nil {
 				shared = atLine(Shared, p, n)
 			}
+			c.unsaid = append(c.unsaid, line...)
 			continue
 		default:
 			return nil, nil, nil, atLine(Unclassified, p, n)

@@ -42,7 +42,7 @@ func Propose(t *testing.T, f *t04.Suite, d *branch.Dispatcher, base string) stri
 	t04.Write(t, filepath.Join(f.Work, "selections", id, "selection.json"), t04.JSON(t, sel))
 	a := map[string]branch.Answer{}
 	for _, k := range []string{"duplicate_capture", "same_account", "same_event", "same_phenomenon", "original_speaker", "text_source"} {
-		a[k] = branch.Answer{Value: "undetermined", Basis: "合成"}
+		a[k] = branch.Answer{Value: "undetermined", Basis: "合成依據"}
 	}
 	_, e := d.JudgeRequest("judge-"+req, branch.JudgmentInput{Selection: id, Answers: a})
 	t04.Must(t, e)

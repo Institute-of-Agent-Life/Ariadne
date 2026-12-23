@@ -109,18 +109,18 @@ func normalize(s string) string {
 // said finds a phrase of two or more characters anywhere in a text. One of a
 // single character has to be the whole text, or else a "是" among the reasons
 // would stop every release. One of up to three Latin letters has to be a word, so
-// that "ok" is not found in "token". Signs count where little else is left.
+// that "ok" is not found in "token". With a sign in it, as in "A/B", it is also
+// found as it was written.
 func (r *restrictions) said(v string) bool {
 	plain, signed, folded := normalize(v), squeeze(v), strings.Map(fold, v)
 	for _, p := range r.phrases {
-		found := plain == p.plain && plain != "" || signed == p.signed
+		found := plain == p.plain && plain != "" || signed == p.signed ||
+			p.signed != p.plain && utf8.RuneCountInString(p.signed) > 1 && strings.Contains(signed, p.signed)
 		switch {
 		case p.word != nil:
-			found = p.word.MatchString(folded)
+			found = found || p.word.MatchString(folded)
 		case utf8.RuneCountInString(p.plain) > 1:
-			found = strings.Contains(plain, p.plain)
-		case utf8.RuneCountInString(p.signed) > 1:
-			found = found || strings.Contains(signed, p.signed)
+			found = found || strings.Contains(plain, p.plain)
 		}
 		if found {
 			return true
@@ -450,28 +450,60 @@ func (c *catalog) verifiedModels(runs, work string) ([]checked, error) {
 	return models, nil
 }
 
-// Read diagnostics from source records, including embedded messages and
-// JSONL. Published projections never supply the list of restricted values.
+// free stands around what a draft holds, an editor that was left open and a
+// retelling. Their fields have names of their own, and all of them were typed.
+const free = "free"
+
+// typed reports a field that a person writes in words of their own, or that holds a
+// diagnosis. in is the field around the record x, or around the list that it is in.
+func typed(in, field string, x object) bool {
+	if in == free {
+		return true
+	}
+	switch field {
+	case "reason", "reopen_condition", "error", "message", // decisions, proposals, refusals, jobs
+		"note", "title", "goal", // selections, permissions, todos, tasks
+		"basis", "missing_evidence", // judgments
+		"changes", "exceptions", "open", "next", "purpose", // handbacks, proposals
+		"failing_step", "hypothesis_outcome", "tool_outcome": // decisions about a trial
+		return true
+	case "text": // of a note, an input or a reply. A task also names the column of the texts.
+		return x["record"] == nil && in != "fields" // beside a record it is an excerpt
+	case "removed", "added": // the passages of a note in a withdrawal
+		return in == "edit"
+	case "label": // of a proposal. Elsewhere it is one of our names, or a product.
+		return x["purpose"] != nil
+	case "scope": // of a mainline. Elsewhere it is one of our words.
+		return in == "mainline" || x["schema"] == "ariadne.mainline/v1"
+	case "original", "change", "conditions", "affected", "acceptance", "exception": // a revision of a trial
+		return x["decision_ref"] != nil
+	}
+	return false
+}
+
+// messages restricts what a person typed into a record, and diagnostics. It reads
+// embedded records and JSONL as well. Published projections never supply the list
+// of restricted values.
 func (r *restrictions) messages(data []byte) {
-	var visit func(any)
-	visit = func(v any) {
+	var visit func(string, any)
+	visit = func(in string, v any) {
 		switch x := v.(type) {
 		case object:
 			for field, item := range x {
-				switch field {
-				case "reason", "error", "message", "reopen_condition":
-					r.say(text(item))
-				case "edit": // the passages of a note in a withdrawal
-					if x, ok := item.(object); ok {
-						r.say(text(x["removed"]))
-						r.say(text(x["added"]))
-					}
+				if field == "columns" {
+					continue // where a table keeps what, in its own names
 				}
-				visit(item)
+				if typed(in, field, x) {
+					r.each(item)
+				}
+				if field == "retell" || field == "content" && x["draft_id"] != nil || field == "fields" && x["surface"] != nil {
+					field = free
+				}
+				visit(field, item)
 			}
 		case []any:
 			for _, item := range x {
-				visit(item)
+				visit(in, item)
 			}
 		}
 	}
@@ -481,7 +513,21 @@ func (r *restrictions) messages(data []byte) {
 		if dec.Decode(&v) != nil {
 			return
 		}
-		visit(v)
+		visit("", v)
+	}
+}
+
+// each restricts a text or those of a list.
+func (r *restrictions) each(v any) {
+	switch x := v.(type) {
+	case string:
+		r.say(x)
+	case []any:
+		for _, item := range x {
+			if s, ok := item.(string); ok {
+				r.say(s)
+			}
+		}
 	}
 }
 
@@ -500,8 +546,8 @@ func (r *restrictions) passages(c *catalog, f source) error {
 		return nil
 	}
 	cut := func(k decisions.NoteKey, version, start, end int) error {
-		if start == end {
-			return nil
+		if version == 0 {
+			return nil // there was no note yet
 		}
 		name := decisions.NoteFile(x.Study, k.Branch, k.Node, version)
 		f, there := c.files["workspace/"+name]
@@ -511,7 +557,8 @@ func (r *restrictions) passages(c *catalog, f source) error {
 		var note struct{ Text string }
 		json.Unmarshal(f.data, &note)
 		text := []rune(note.Text)
-		// Another text than the one that the decision was made from hides the words.
+		// Another text than the one that the decision was made from hides the words,
+		// or is what they were put into.
 		same := slices.ContainsFunc(x.Inputs, func(r decisions.Ref) bool {
 			return r.Kind == "note" && r.File == name && r.SHA256 == estmodel.SHA(f.data)
 		})
@@ -537,19 +584,22 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 	var tables [][]byte
 	pending := map[string]int{}
 	var made []object
+	r.messages(c.unsaid)
 	for _, p := range slices.Sorted(maps.Keys(c.files)) {
 		f := c.files[p]
 		if !settings.FileNames && f.via != "generated" {
 			r.add(path.Base(p))
 		}
 		switch f.class {
+		case Archive, Raw, Script, Receipt, Comparison:
+			// Runs, and what was computed from them, hold nothing that was typed.
 		case Proposal, PreviewFile:
 			// Source and preview copies include declarations with column
 			// maps. Only parse the proposal and preview records as messages.
 			if f.schema != "" {
 				r.messages(f.data)
 			}
-		case Note, Refusal, Job, Unknown, DecisionFile, Session, Discussion, Adoption, Judgment, Event:
+		default: // also what never leaves the workspace
 			r.messages(f.data)
 		}
 		if f.via == "decision" || f.via == "intent" {

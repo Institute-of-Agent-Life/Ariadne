@@ -3,6 +3,9 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
@@ -32,7 +35,7 @@ func TestDisclosure(t *testing.T) {
 func TestPhrases(t *testing.T) {
 	t.Parallel()
 	for phrase, x := range map[string]struct{ in, out []string }{
-		"待複查":        {[]string{"待複查", "何時待複查？", "待，複 查", "x = 1 # 待複查"}, []string{"待複", "複查待"}},
+		"待複查":        {[]string{"待複查", "何時待複查？", "待，複 查", "何時待，複查？", "x = 1 # 待複查"}, []string{"待複", "複查待"}},
 		"複查":         {[]string{"何時待複查？", "a複查b"}, []string{"複核", "查複"}},
 		"是":          {[]string{"是", "是。"}, []string{"是否", "不是"}},
 		"是。":         {[]string{"是", "是。"}, []string{"是否", "不是。"}},
@@ -43,8 +46,9 @@ func TestPhrases(t *testing.T) {
 		"2026-01":    {[]string{"2026-01", "自 2026-01 起"}, []string{"202601", "2026-1"}},
 		"C++":        {[]string{"採用 C++ 嗎？", "ｃ＋＋"}, []string{"採用 C 嗎？", "C+"}},
 		"C#":         {[]string{"用C#寫", "Ｃ＃", "C #"}, []string{"用 C 寫", "B#"}},
-		"v1":         {[]string{"看v1組", "V 1"}, []string{"v2", "1"}},
-		"A/B":        {[]string{"做 a/b 測試", "A B"}, []string{"about", "A 或 B"}},
+		"v1":         {[]string{"看v1組", "V 1", "v1b"}, []string{"v2", "1"}},
+		"A/B":        {[]string{"做 a/b 測試", "A B", "分組A/B2"}, []string{"about", "A 或 B"}},
+		"#AI":        {[]string{"追蹤#AI2026", "＃ai", "用 AI 寫"}, []string{"maid", "AI2026"}},
 		"I am":       {[]string{"so i am here", "I-am"}, []string{"iambic", "Miami"}},
 		"été":        {[]string{"un ÉTÉ sec", "été"}, []string{"étés", "répété"}},
 		"NaN":        {[]string{"is it nan?"}, []string{"banana"}},
@@ -147,4 +151,66 @@ func TestSourceRestrictions(t *testing.T) {
 	const decl = "workspace/proposals/p/source/example.lineage.json"
 	c.files[decl] = classify(decl, []byte(`{"levels":{"record":{"columns":{"reason":"reason"}}}}`))
 	t04.Must(t, project("reason_code"))
+}
+
+// Every kind of record is here with what a person can type into it, which no share
+// repeats. The rest are our own words, names of columns and excerpts of the data,
+// and these stop nothing.
+func TestTyped(t *testing.T) {
+	t.Parallel()
+	records := map[string]string{
+		"selections/s/selection.json":           `{"schema":"ariadne.selection/v1","note":"typed note","context":{"question":"ours question"},"items":[{"record":"r","text":"ours excerpt"}]}`,
+		"judgments/s/v1.json":                   `{"schema":"ariadne.judgment/v1","answers":{"same_event":{"value":"ours value","basis":"typed basis"}},"fields":["ours column"],"missing_evidence":["typed evidence"]}`,
+		"proposals/p/proposal.json":             `{"schema":"ariadne.proposal/v1","scope":"ours scope","label":"typed label","purpose":"typed purpose","reason":"typed reason","base":{"label":"ours base"}}`,
+		"proposals/p/source/x.lineage.json":     `{"branch":{"label":"ours label","purpose":"ours purpose"},"levels":{"record":{"columns":{"text":"ours column"}}}}`,
+		"proposals/p/previews/1/preview.json":   `{"schema":"ariadne.preview/v1","error":"typed error"}`,
+		"proposals/p/previews/1/x.lineage.json": `{"reason":"ours reason"}`,
+		"authorizations/a/authorization.json":   `{"schema":"ariadne.authorization/v1","note":"typed note"}`,
+		"authorizations/a/uses/1/reserve.json":  `{"run":"ours run"}`,
+		"jobs/j/receipt.json":                   `{"outcome":"ours outcome","reason":"typed reason"}`,
+		"sessions/s/pending.json":               `{"breakpoint":{"editor":{"surface":"note","fields":{"text":"typed draft"}}}}`,
+		"adoptions/a.json":                      `{"schema":"ariadne.adoption/v1","reason":"typed reason","scope":"ours scope","priority":"ours priority"}`,
+		"quarantine/run.json":                   `{"reason":"typed reason"}`,
+		"refusals.jsonl":                        `{"reason":"typed reason"}` + "\n" + `{"error":"typed error"}`,
+		"jobs/j/job.json":                       `{"schema":"ariadne.job/v1","note":"typed note","kind":"ours kind"}`,
+		"tasks/t/task.json":                     `{"goal":"typed goal","fields":{"text":"ours column","key":"ours key"},"content":{"kind":"ours kind"}}`,
+		"tasks/t/inputs/i.json":                 `{"text":"typed input"}`,
+		"tasks/t/turns/1.json":                  `{"request":{"messages":[{"text":"typed message"}]}}`,
+		"events.jsonl":                          `{"type":"started","data":{"goal":"typed goal","kind":"ours kind"}}`,
+		"decisions/d.json":                      `{"schema":"ariadne.decision/v1","kind":"defer","at":"2026-01-02T03:04:05Z","reason":"typed reason","mainline":{"scope":"typed scope"},"hold":{"reopen_condition":"typed condition","impact":{"scope":"ours scope"}}}`,
+		"decisions/intents/i.json":              `{"decision":{"withdraw":{"not_carried":[{"edit":{"removed":"typed cut","added":"typed addition"}}]}},"files":[{"data":{"schema":"ariadne.mainline/v1","scope":"typed scope"}}]}`,
+		"sessions/s/activity.jsonl":             `{"type":"todo_added","title":"typed title"}`,
+		"sessions/s/breakpoints/b/v1.json":      `{"editor":{"surface":"note","fields":{"free":"typed draft"}},"anchors":[{"record":"r","text":"ours excerpt"}]}`,
+		"notes/s/b/n/v1.json":                   `{"text":"typed text","node":"ours node"}`,
+		"mainline/s/v1.json":                    `{"schema":"ariadne.mainline/v1","reason":"typed reason","scope":"typed scope","branch":"ours branch"}`,
+		"discussion-releases/r.json":            `{"text":"typed reply","task_id":"ours task"}`,
+		"trials/k/sessions/s/end.json":          `{"retell":{"basis":"typed basis","free":"typed answer"},"answers":{"record":"ours record"}}`,
+		"trials/k/decisions/d.json":             `{"reason":"typed reason","failing_step":"typed step","hypothesis_outcome":"typed hypothesis","tool_outcome":"typed tool"}`,
+		"trials/k/revisions/r/v1.json":          `{"decision_ref":"ours decision","original":"typed original","change":"typed change","conditions":"typed conditions","affected":"typed part","acceptance":"typed test","exception":"typed exception"}`,
+		"policy/reviews/r.json":                 `{"reason":"typed reason","autonomy":"ours autonomy"}`,
+		"egress/t/i.json":                       `{"reason":"typed reason","kind":"ours kind"}`,
+		"drafts/d/v1.json":                      `{"draft_id":"ours draft","content":{"rule":"typed rule","free":["typed item"]}}`,
+		"takeovers/t.back.json":                 `{"by":"ours name","changes":["typed change"],"exceptions":["typed exception"],"open":["typed question"],"next":["typed step"]}`,
+	}
+	bare := []Class{Archive, Receipt, Control, Registration, Ledger, Sweep, Pending, Comparison, Budget}
+	for _, kind := range sources {
+		if !slices.Contains(bare, kind.class) && kind.via != "busy" && !slices.ContainsFunc(slices.Collect(maps.Keys(records)), func(p string) bool { return kind.pattern.MatchString("workspace/" + p) }) {
+			t.Error("nobody says what is typed into", kind.pattern)
+		}
+	}
+	words := regexp.MustCompile(`"(typed|ours) [a-z]+"`)
+	for p, record := range records {
+		c := newCatalog(Study{"study", true})
+		c.files["workspace/"+p] = classify("workspace/"+p, []byte(record))
+		if len(words.FindAllString(record, -1)) == 0 {
+			t.Error("no words in", p)
+		}
+		for _, w := range words.FindAllString(record, -1) {
+			snap := snapshot{members: map[string][]byte{}}
+			e := snap.share(c, nil, Request{Profile: Share, Study: c.study, Settings: Settings{SmallCellK: 5, FileNames: true}, Question: "about " + w[1:len(w)-1]})
+			if stopped := e != nil; stopped != (w[1] == 't') {
+				t.Errorf("%s in %s: %v", w, p, e)
+			}
+		}
+	}
 }
