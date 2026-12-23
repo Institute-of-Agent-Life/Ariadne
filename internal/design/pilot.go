@@ -243,6 +243,8 @@ type Batch struct {
 	Keys     []string  `json:"keys"`
 	Complete bool      `json:"complete"`
 	Use      string    `json:"use"`
+	// Unnamed says that nobody was shown the keys, so they only count.
+	Unnamed bool `json:"unnamed,omitempty"`
 }
 
 type Overlap struct {
@@ -336,6 +338,9 @@ func (x *Sample) Compare(b Batch) (o Overlap, whole bool, err error) {
 		o.State, o.Decision, err = x.r.accepted(b.Source, o.Domain)
 	} else if whole {
 		o.State = "new"
+	}
+	if b.Unnamed {
+		o.Keys = []string{}
 	}
 	return o.explained(), whole && x.aligned, err
 }
@@ -538,6 +543,7 @@ func (r *Reader) batches(reports []Batch, now scope, known []scope) ([]Batch, er
 			continue
 		}
 		out[i].Keys, out[i].Complete = append(out[i].Keys, b.Keys...), out[i].Complete && b.Complete
+		out[i].Unnamed = out[i].Unnamed || b.Unnamed
 	}
 	return out, nil
 }
