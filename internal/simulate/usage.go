@@ -57,11 +57,13 @@ func digests(reps map[int]Rep) string {
 }
 
 const (
-	maxUse   = 1 << 20
-	maxUsage = 256 << 20
-	spare    = 4 * maxUse // of the account, for what a crash adds
-	maxMS    = 2 * 366 * 24 * 60 * 60 * 1000
+	maxUse = 1 << 20
+	spare  = 4 * maxUse // of the account, for what a crash adds
+	maxMS  = 2 * 366 * 24 * 60 * 60 * 1000
 )
+
+// maxUsage is how long an account can be. A test lowers it, to fill one quickly.
+var maxUsage int64 = 256 << 20
 
 // total is what the versions with the same content have used. A replicate costs
 // its price once, however often it was started. Time counts each time.

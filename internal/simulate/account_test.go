@@ -1195,7 +1195,7 @@ func TestAccountFits(t *testing.T) {
 	must(t, err)
 	free := &total{}
 	need := func(x *setup) int64 {
-		low, high := int64(0), int64(maxUsage)
+		low, high := int64(0), maxUsage
 		for low < high {
 			if mid := low + (high-low+1)/2; x.fitting(ref, mid, free, spare) == nil {
 				low = mid
@@ -1436,7 +1436,10 @@ func TestFormerVersionsStayWhole(t *testing.T) {
 // A version may add to the account after the next one was saved. Nothing of that
 // one starts unless all of it still fits.
 func TestAccountStillFits(t *testing.T) {
-	t.Parallel()
+	// It runs before all parallel tests, which see the usual limit again.
+	usual := maxUsage
+	maxUsage = 16 << 20
+	defer func() { maxUsage = usual }()
 	for _, open := range []bool{false, true} {
 		l, n := fresh(t), 0
 		l.arithmetic(counted(&n, 0, nil))
@@ -1450,7 +1453,7 @@ func TestAccountStillFits(t *testing.T) {
 		must(t, err)
 		// The account is filled with lines of the first version until the second one has
 		// just enough room for its worst case, and with one more.
-		low, high := int64(0), int64(maxUsage)
+		low, high := int64(0), maxUsage
 		for low < high {
 			if mid := low + (high-low+1)/2; x.fitting(second, mid, &total{}, spare/2) == nil {
 				low = mid
