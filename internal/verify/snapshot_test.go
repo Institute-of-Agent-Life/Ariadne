@@ -2,7 +2,9 @@ package verify
 
 import (
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,4 +149,93 @@ func TestIndexIsNeeded(t *testing.T) {
 		t.Fatal(text(t, e))
 	}
 	l.pass(time.Minute)
+}
+
+// copies lists what is in the folder of the sealed data, apart from the locks.
+func (l *lab) copies() []string {
+	l.t.Helper()
+	list, err := l.root().Open("sealed/" + study.Dir())
+	must(l.t, err)
+	defer list.Close()
+	names, err := list.Readdirnames(-1)
+	must(l.t, err)
+	return slices.DeleteFunc(names, func(n string) bool { return strings.HasSuffix(n, ".lock") })
+}
+
+// Whatever stops the sealing, no copy of the data stays behind.
+func TestNoCopyStays(t *testing.T) {
+	l := fresh(t)
+	s := l.source("data", "u1 u2", 1)
+	d := l.domain("units", s)
+	q := SealRequest{RequestID: "seal", Source: s, Domain: &d}
+	l.journal().Fault = func(at string) {
+		if at == "copied" {
+			l.Clock = lost{}
+		}
+	}
+	_, err := l.Seal(study, me, q)
+	is(t, err, ErrClock)
+	if c := l.copies(); len(c) != 0 {
+		t.Error("before it was written:", c)
+	}
+	l.Clock = l
+	l.journal().Fault = func(at string) {
+		if at == "installed" {
+			for name := range l.files("sealed/" + study.Dir()) {
+				if strings.HasSuffix(name, "input.csv") {
+					must(t, l.root().Rename(name, "away"))
+				}
+			}
+		}
+	}
+	_, err = l.Seal(study, me, q)
+	is(t, err, os.ErrNotExist)
+	if c := l.copies(); len(c) != 0 {
+		t.Error("after it was installed:", c)
+	}
+	l.journal().Fault = nil
+	_, err = l.Seal(study, me, q)
+	must(t, err)
+	if c := l.copies(); len(c) != 1 {
+		t.Error(c)
+	}
+}
+
+// once counts how often the data were opened, by however many at a time.
+type once struct {
+	l  *lab
+	mu sync.Mutex
+	n  int
+}
+
+func (o *once) Open(r refs.Ref) ([]Material, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.n++
+	return o.l.Open(r)
+}
+
+func TestSealTwiceAtOnce(t *testing.T) {
+	l := fresh(t)
+	s := l.source("data", "u1 u2", 1)
+	d := l.domain("units", s)
+	from := &once{l: l}
+	l.Sources, l.Rand = from, nil
+	out := make(chan PublicSnapshot, 6)
+	for range 6 {
+		go func() {
+			x, err := l.Seal(study, me, SealRequest{RequestID: "seal", Source: s, Domain: &d})
+			if err != nil {
+				t.Error(err)
+			}
+			out <- x
+		}()
+	}
+	first := <-out
+	for range 5 {
+		equal(t, <-out, first)
+	}
+	if c := l.copies(); len(c) != 1 || from.n != 1 {
+		t.Error(from.n, "readings left", c)
+	}
 }

@@ -20,20 +20,28 @@ const (
 // comparison, and compares that with what was seen. Only the versions that this
 // one amends can vouch for it.
 func (o *op) stood(x *state, k Criterion) (string, error) {
-	mine, err := o.Version("criterion", criterionID(x.id, x.version, k), 0)
+	first, err := o.first(x, k)
 	if err != nil {
 		return "", err
+	}
+	return o.precedes(x, k.Arm, first.lock.Order, first.lock.Moment)
+}
+
+func (o *op) first(x *state, k Criterion) (*state, error) {
+	mine, err := o.Version("criterion", criterionID(x.id, x.version, k), 0)
+	if err != nil {
+		return nil, err
 	}
 	first := x
 	for at := x; at.p.Amends != nil; {
 		if at, err = o.state(x.id, at.p.Amends.Version); err != nil {
-			return "", err
+			return nil, err
 		}
 		found := false
 		for _, old := range at.p.RevisionCriteria {
 			c, err := o.Version("criterion", criterionID(at.id, at.version, old), 0)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			found = found || c.Ref.SHA256 == mine.Ref.SHA256
 		}
@@ -42,7 +50,7 @@ func (o *op) stood(x *state, k Criterion) (string, error) {
 		}
 		first = at
 	}
-	return o.precedes(x, k.Arm, first.lock.Order, first.lock.Moment)
+	return first, nil
 }
 
 // precedes compares something that was written with every view that speaks about
@@ -187,24 +195,45 @@ func (o *op) uncovered(id string, version int) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = o.revealed(x); err != nil {
+	if _, _, err = o.revealed(x); err != nil {
 		return nil, err
 	}
 	return x, nil
 }
 
-func (o *op) revealed(x *state) (Reveal, error) {
+func (o *op) revealed(x *state) (Reveal, refs.Ref, error) {
 	y, err := o.Version("reveal", versioned(x.id, x.version), 0)
 	if errors.Is(err, refs.ErrNotFound) {
-		return Reveal{}, ErrPhase
+		return Reveal{}, y.Ref, ErrPhase
 	}
 	if err != nil {
-		return Reveal{}, err
+		return Reveal{}, y.Ref, err
 	}
-	return refs.Read[Reveal](y)
+	r, err := refs.Read[Reveal](y)
+	return r, y.Ref, err
+}
+
+// later takes the worse of two orders.
+func later(a, b string) string {
+	all := []string{Before, Unverified, After}
+	return all[max(slices.Index(all, a), slices.Index(all, b))]
+}
+
+// confirmation is about one criterion and one result. Another result needs its
+// own, also where the criterion is the same.
+type confirmation struct {
+	Holds  bool     `json:"holds"`
+	Reveal refs.Ref `json:"reveal"`
+}
+
+func (c confirmation) same(value json.RawMessage) bool {
+	x, err := refs.Read[confirmation](refs.Object{Content: value})
+	return err == nil && x.Reveal == c.Reveal
 }
 
 // cite checks a criterion against the results of the version that is revised.
+// The criterion judges that result, so it has to be older than what was seen of
+// both versions, and to mean the same in both.
 func (o *op) cite(x *state, c Cite) (Cited, error) {
 	out := Cited{Cite: c}
 	y, err := o.state(x.id, c.Version)
@@ -229,7 +258,26 @@ func (o *op) cite(x *state, c Cite) (Cited, error) {
 	if out.Order, err = o.stood(y, k); err != nil {
 		return out, err
 	}
-	r, err := o.revealed(x)
+	if x.arm(k.Arm) == nil {
+		return out, nil
+	}
+	first, err := o.first(y, k)
+	if err != nil {
+		return out, err
+	}
+	order, err := o.precedes(x, k.Arm, first.lock.Order, first.lock.Moment)
+	if err != nil {
+		return out, err
+	}
+	out.Order = later(out.Order, order)
+	here, err := o.criterion(x.id, x.p, k)
+	if err != nil {
+		return out, err
+	}
+	if sha, err := refs.Digest(here); err != nil || sha != z.Ref.SHA256 {
+		return out, err // the same words about another comparison
+	}
+	r, ref, err := o.revealed(x)
 	if err != nil {
 		return out, err
 	}
@@ -241,11 +289,13 @@ func (o *op) cite(x *state, c Cite) (Cited, error) {
 		out.Met = k.met(r.Outcomes[j].Report)
 		return out, nil
 	}
-	d, err := o.Standing("criterion_confirmed", z.Ref, nil)
-	yes := d != nil && string(d.Value) == "true"
-	if out.Met = &yes; d != nil {
-		out.Confirmation = &d.Ref
+	d, err := o.Standing("criterion_confirmed", z.Ref, confirmation{Reveal: ref}.same)
+	yes := false
+	if out.Met = &yes; err != nil || d == nil {
+		return out, err
 	}
+	said, err := refs.Read[confirmation](refs.Object{Content: d.Value})
+	yes, out.Confirmation = said.Holds, &d.Ref
 	return out, err
 }
 
@@ -299,9 +349,19 @@ func (s *Store) Decide(study refs.Study, by refs.Actor, q DecideRequest) (refs.R
 		if err != nil {
 			return err
 		}
-		value, err := json.Marshal(q.Value)
+		var content any = q.Value
+		var same func(json.RawMessage) bool
+		if q.Kind == "criterion_confirmed" {
+			_, reveal, err := o.revealed(x)
+			if err != nil {
+				return err
+			}
+			c := confirmation{q.Value, reveal}
+			content, same = c, c.same
+		}
+		value, err := json.Marshal(content)
 		if err == nil {
-			_, err = o.tx.Decide(refs.Decision{Kind: q.Kind, Target: target, Value: value, Basis: q.Basis, Reason: q.Reason, Supersedes: q.Supersedes}, nil)
+			_, err = o.tx.Decide(refs.Decision{Kind: q.Kind, Target: target, Value: value, Basis: q.Basis, Reason: q.Reason, Supersedes: q.Supersedes}, same)
 		}
 		return err
 	})

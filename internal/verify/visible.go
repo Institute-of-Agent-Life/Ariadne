@@ -39,6 +39,9 @@ func (s *Store) Visibility(study refs.Study, by refs.Actor, object refs.Ref) (Sc
 	if s.Seals == nil || s.Origins == nil {
 		return Scope{Mode: Sealed, By: []string{"not_wired"}}, design.ErrNotWired
 	}
+	if object.Study != study {
+		return Scope{Mode: Sealed, By: []string{}}, refs.ErrStudy
+	}
 	err := s.read(study, func(o *op) error {
 		code, err := s.Seals.Sealed(identity(by), object)
 		if err != nil {

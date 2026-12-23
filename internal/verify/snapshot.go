@@ -143,6 +143,10 @@ func (s *Store) seal(study refs.Study, by refs.Actor, q SealRequest) (refs.Resul
 		syscall.Flock(int(l.Fd()), syscall.LOCK_UN)
 		l.Close()
 	}()
+	// Whoever had the lock before may have answered the request.
+	if r, done, err := s.journal().Answered(request(study, by, q.RequestID, "seal", q)); err != nil || done {
+		return r, err
+	}
 	tmp := path.Join(base, ".tmp-"+id)
 	if err = s.root().RemoveAll(tmp); err != nil {
 		return none, err
@@ -152,12 +156,17 @@ func (s *Store) seal(study refs.Study, by refs.Actor, q SealRequest) (refs.Resul
 		return none, errors.Join(err, s.root().RemoveAll(tmp))
 	}
 	s.point("copied")
-	return s.write(study, by, q.RequestID, "seal", q, func(o *op) error {
+	r, err := s.write(study, by, q.RequestID, "seal", q, func(o *op) error {
 		if _, err := o.columns(q); err != nil {
 			return err
 		}
-		return o.install(id, tmp, x, found)
+		err := o.install(id, tmp, x, found)
+		if err != nil {
+			err = errors.Join(err, s.root().RemoveAll(sealedDir(study, id)))
+		}
+		return err
 	})
+	return r, errors.Join(err, s.root().RemoveAll(tmp))
 }
 
 // columns finds the columns with the keys, and checks that the source is there.
