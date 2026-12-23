@@ -10,6 +10,11 @@ export function Act({ icon, main, id, disabled, title, children, onClick }: {
   return <button className={'act' + (main ? ' primary' : '')} data-testid={id} disabled={disabled} title={title} onClick={onClick}><Icon name={icon} />{children}</button>
 }
 
+// Where files come in. They are chosen in a dialog of the system.
+export function Pick({ icon, id, name, takes, onClick }: { icon: IconName; id: string; name: string; takes: string; onClick: () => void }) {
+  return <button className="zone" data-testid={id} onClick={onClick}><Icon name={icon} /><span><b>{name}</b><small>{takes}</small></span></button>
+}
+
 // A page that stands in the place of the tree.
 export function Sheet({ title, crumb, close, children, acts }: { title: string; crumb: string; close: () => void; children: ReactNode; acts?: ReactNode }) {
   return <div className="sheet">

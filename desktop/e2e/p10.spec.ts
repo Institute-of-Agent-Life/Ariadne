@@ -57,6 +57,7 @@ test('P10 资料与文献入口', async ({ lab }) => {
   expect(start.content.data).toEqual([{ name: 'panel.csv', bytes: 11, sha256: expect.stringMatching(/^[a-f0-9]{64}$/), status: 'not_parsed' }])
 
   await lab.id('start-new').click()
+  await expect(lab.id('ctx-study')).toHaveText('研究 —')
   await lab.id('start-kind-literature').click()
   await lab.choose(join(sources, 's1.pdf'), join(sources, 's5.html'))
   await lab.id('start-pick-papers').click()

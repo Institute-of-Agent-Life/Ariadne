@@ -177,7 +177,7 @@ export function Dock({ node, nodes, plans, context, highlight, ...actions }: Tre
   const [title, sub, code] = node.kind === 'run'
     ? [node.branch ? node.branch.label : '未归类的运行', '运行 ' + node.run.run_id.slice(-10), node.run.run_id] : caption(node)
   return <div className="dock" data-testid="tree-dock" data-kind={node.kind} role="region" aria-label="选中的节点">
-    <div className="title"><h2>{node.kind === 'idea' ? '想法' : title}</h2><span className="chip" title={code}>{sub}</span>
+    <div className="title"><h2>{node.kind === 'idea' ? '想法' : title}</h2>{node.kind !== 'idea' && <span className="chip" title={code}>{sub}</span>}
       {node.mark && <MarkChip mark={node.mark} note={node.kind === 'proposal' && node.mark === 'proposal' ? authorized(node) : undefined} />}</div>
     {node.kind !== 'idea' && node.study?.start && <AddIdea key={node.key} study={node.study.start.study} node={node.key} research={actions.research} />}
     {node.kind === 'idea' && <IdeaPart key={node.key} node={node} {...shared} />}

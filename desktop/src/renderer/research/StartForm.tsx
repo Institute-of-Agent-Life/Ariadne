@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { studyKey } from '../../api'
 import type { Obj, Picked, Start, StudyId } from '../../research'
 import { lines, Problem } from '../desk/parts'
-import { Act, FileList, fiveOf, FiveFields, questionOf, SceneFields, Sheet } from './fields'
+import { FileList, fiveOf, FiveFields, Pick, questionOf, SceneFields, Sheet } from './fields'
 import { pick } from './importing'
 import { StartFacts } from './Parts'
 import type { Research } from './useResearch'
@@ -44,7 +44,7 @@ export function StartForm({ study, start, research, close }: { study: StudyId; s
   }
   const shut = !!write.waiting || !!more.waiting
   return <Sheet crumb="研究的起点" title={now.original || research.list?.find(s => studyKey(s.study) === studyKey(study))?.text || study.id} close={close}>
-    <section><h3>现在的起点 · v{ref.version}</h3><StartFacts start={now} /><p className="faint">原话不改写。要换个说法，回到树上另记一条想法。</p></section>
+    <section><h3>现在的起点 · v{ref.version}</h3><StartFacts start={now} brief={!draft.stale} /><p className="faint">原话不改写。要换个说法，回到树上另记一条想法。</p></section>
     <Outdated draft={draft} latest={ref.version} />
     <fieldset disabled={shut}>
       <section><h3>现象</h3><SceneFields scene={scene} falsifiers={falsifiers} set={draft.edit} /></section>
@@ -55,8 +55,8 @@ export function StartForm({ study, start, research, close }: { study: StudyId; s
     <section>
       <h3>再登记资料</h3>
       <fieldset disabled={shut || reading}>
-        <Act icon="table" id="start-pick-data" onClick={() => choose('data')}>选择资料文件</Act>{' '}
-        <Act icon="folder" id="start-pick-folder" onClick={() => choose('folder')}>指向既有目录</Act>
+        <div className="zones"><Pick icon="table" id="start-pick-data" name="选择资料文件" takes="可以多选" onClick={() => choose('data')} />
+          <Pick icon="folder" id="start-pick-folder" name="指向既有目录" takes="连同下面各层" onClick={() => choose('folder')} /></div>
         <FileList {...picked} />
         {!!picked.files.length && <button className="primary" data-testid="start-add-files" onClick={add}>登记这 {picked.files.length} 个文件</button>}
       </fieldset>

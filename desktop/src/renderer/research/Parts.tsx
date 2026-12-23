@@ -5,23 +5,24 @@ import type { TreeActions } from '../Dock'
 import type { Node } from '../treeGraph'
 import { Act, FileList } from './fields'
 import type { Notes } from './useResearch'
-import { began, editions } from './words'
+import { editions } from './words'
 
 type Of<K extends Node['kind']> = Extract<Node, { kind: K }>
 
 const Fact = ({ name, children }: { name: string; children?: ReactNode }) =>
   <p className="fact"><small>{name}</small> {children || <span className="lack">待补</span>}</p>
 
-// A start in full. What nobody has written yet is named as missing.
-export function StartFacts({ start, title }: { start: Start; title?: string }) {
+// A start, in full unless a form around it already asks for the rest. What nobody has
+// written yet is named as missing.
+export function StartFacts({ start, title, brief }: { start: Start; title?: string; brief?: boolean }) {
   const { question, phenomenon: p, data, literature } = start
   return <div data-testid="start-facts">
     {start.original && start.original !== title && <blockquote data-testid="start-original">{start.original}</blockquote>}
-    {start.kind === 'question' && (Object.keys(asked) as (keyof typeof asked)[]).map(k => <Fact key={k} name={asked[k]}>{question?.[k]}</Fact>)}
+    {!brief && start.kind === 'question' && (Object.keys(asked) as (keyof typeof asked)[]).map(k => <Fact key={k} name={asked[k]}>{question?.[k]}</Fact>)}
     {p && <>
       {p.observation !== start.original && <Fact name="观察">{p.observation}</Fact>}
-      <Fact name="场景">{p.scene}</Fact>
-      <Fact name="看到就说明不对">{p.falsifiers.join('；')}</Fact>
+      {!brief && <><Fact name="场景">{p.scene}</Fact>
+        <Fact name="看到就说明不对">{p.falsifiers.join('；')}</Fact></>}
     </>}
     {!!literature?.length && <Fact name="从文献开始">{literature.length} 份</Fact>}
     {!!data?.length && <details><summary>{data.length} 个资料文件，只登记了名称和摘要，还没有解析</summary><FileList files={data} /></details>}
@@ -38,7 +39,7 @@ export function StartPart({ study, research, page, summary, children }: { study:
   const complete = start?.content.phenomenon?.state === 'complete'
   return <>
     <div>
-      {start ? <><p><span className="chip" data-testid="start-version">从{began[start.content.kind]}开始 · v{start.ref.version}</span></p><StartFacts start={start.content} title={study.question} /></>
+      {start ? <><p><small data-testid="start-version">起点 v{start.ref.version}</small></p><StartFacts start={start.content} title={study.question} /></>
         : !notes?.unread.length && <p role="status">正在读取起点…</p>}
       {!!notes?.unread.length && <p className="warning" role="alert">{notes.unread.join('、')}没有读到，下面可能不全。<button onClick={() => void research.read(id)}>重读</button></p>}
     </div>

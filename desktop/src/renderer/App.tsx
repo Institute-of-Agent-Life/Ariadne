@@ -328,6 +328,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
   const study = ctx ? home(ctx.run) : whole?.studies.find(s => studyKey(s) === chosen) ??
     (whole?.studies.length === 1 ? whole.studies[0] : undefined)
   const key = study && studyKey(study)
+  // The study that a page is about to begin has no name yet, and is not the last one.
+  const named = page?.kind === 'begin' && !page.study ? undefined : study
   if (ctx && key && key !== chosen) setChosen(key)
   const planned = plans?.states.find(s => s.proposal.id === ctx?.branch)?.proposal.label
   function turn(name: MapName) {
@@ -362,8 +364,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     <header ref={glassRef} data-glass data-testid="context-bar">
       <div className="bar">
         <span className="brand"><Logo /><strong>Ariadne</strong></span>
-        <span className="project">{study
-          ? <><b title={study.question}>{study.question}</b><span className="chip">{study.synthetic ? '合成样例' : '真实研究'}</span></>
+        <span className="project">{named
+          ? <><b title={named.question}>{named.question}</b><span className="chip">{named.synthetic ? '合成样例' : '真实研究'}</span></>
           : !!whole?.studies.length && <b>{whole.studies.length} 个研究</b>}</span>
         <nav>
           {(Object.keys(names) as MapName[]).map(name => {
@@ -380,7 +382,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
       </div>
       <div className="place">
         <button data-testid="ctx-back" onClick={back} disabled={!history.length && !direct}><Icon name="undo" />返回</button>
-        <span data-testid="ctx-study">研究 <b>{ctx?.study || study?.id || '—'}</b></span>
+        <span data-testid="ctx-study">研究 <b>{ctx?.study || named?.id || '—'}</b></span>
         <span data-testid="ctx-branch" title={ctx?.branch}>分支 <b>{(planned ?? ctx?.branch) || '—'}</b></span>
         <span data-testid="ctx-run" title={ctx?.run}>运行 <b>{ctx ? short(ctx.run) : '—'}</b></span>
         <span data-testid="ctx-object" data-selected={!!ctx} title={ctx?.object.id}>

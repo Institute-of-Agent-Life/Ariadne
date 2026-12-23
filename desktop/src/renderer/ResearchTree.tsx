@@ -63,13 +63,14 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
 
   const spot = (key?: string) => [...view.current?.querySelectorAll<HTMLElement>('[data-node]') ?? []].find(e => e.dataset.node === key)
   const show = () => spot(current?.key)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  // Follows the size of the view until the researcher takes over.
-  const frame = () => {
-    if (camera.current.moved || pick || context) show()
-    else {
-      const first = current ?? nodes[0]
-      field.fit(near(nodes.filter(n => n.band === first.band).map(n => n.key)), .42, at(first.key).y)
-    }
+  // Follows the size of the view until the researcher takes over. A pick only changes
+  // what lies below the tree, so the nodes stay under the pointer unless the window grew.
+  const frame = (grown = false) => {
+    if (camera.current.moved || context || pick && !grown) return show()
+    const first = current ?? nodes[0], all = near(nodes.map(n => n.key))
+    if (field.holds(all, .8)) field.fit(all, .8)
+    else field.fit(near(nodes.filter(n => n.band === first.band).map(n => n.key)), .42, at(first.key).y)
+    if (pick) requestAnimationFrame(show)
   }
   const latest = useRef(frame)
   latest.current = frame
@@ -81,8 +82,14 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
   }, [current?.key])
   useEffect(() => {
     if (!view.current || typeof ResizeObserver === 'undefined') return
-    let first = true
-    const watch = new ResizeObserver(() => { if (first) first = false; else latest.current() })
+    const area = () => innerWidth + 'x' + innerHeight
+    let first = true, was = area()
+    const watch = new ResizeObserver(() => {
+      const grown = was !== area()
+      was = area()
+      if (first) first = false
+      else latest.current(grown)
+    })
     watch.observe(view.current)
     return () => watch.disconnect()
   }, [])

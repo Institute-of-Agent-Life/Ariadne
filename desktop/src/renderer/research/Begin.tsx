@@ -5,14 +5,14 @@ import { Choice, Field, lines } from '../desk/parts'
 import { newID } from '../desk/requests'
 import { useSaved } from '../desk/useDesk'
 import { Gem } from '../treeNode'
-import { Act, blankFive, FileList, FiveFields, questionOf, SceneFields } from './fields'
+import { blankFive, FileList, FiveFields, Pick, questionOf, SceneFields } from './fields'
 import { importPaper, pick, type Paper } from './importing'
 import { drafts, Outcome, useWrite } from './writes'
 import { beginIcons, editions, size } from './words'
 
 const hints: Record<Beginning, string> = {
   question: '一句疑问就够。变量和旧结果以后再补。', data: '先登记有哪些文件，还不解析内容。',
-  literature: '导入 PDF、网页或纯文本，之后逐页标原句。', phenomenon: '先记下你看到的，机制以后再证明。'
+  literature: '先导入，之后逐页标原句。', phenomenon: '先记下你看到的，机制以后再证明。'
 }
 const asks: Record<Beginning, string> = {
   question: '你想弄清楚什么？', data: '想用这些资料看什么？可以留空', literature: '想从这些文献里弄清楚什么？可以留空', phenomenon: '你看到了什么？'
@@ -80,20 +80,20 @@ export function Begin({ starts, study, open, headed, children }: {
       <div className="ways" role="group" aria-label="从哪里开始">{(Object.keys(starting) as Beginning[]).map(k =>
         <button key={k} className="shape" data-testid={'start-kind-' + k} aria-pressed={kind === k} onClick={() => edit({ kind: k })}>
           <Gem icon={beginIcons[k]} /><b>{starting[k]}</b></button>)}</div>
-      <section>
+      <section data-optional={!words}>
         <p className="faint">{hints[kind]}</p>
         <Field id="start-text" label={asks[kind]} area value={draft.text} set={text => edit({ text })} />
         {kind === 'question' && <details><summary>补充五栏，都可以空着</summary><FiveFields value={draft.five} set={five => edit({ five })} /></details>}
         {kind === 'phenomenon' && <details><summary>补充场景和否定条件，可以以后再写</summary><SceneFields {...draft} set={edit} /></details>}
         {kind === 'data' && <>
-          <Act icon="table" id="start-pick-data" onClick={() => choose('data')}>选择资料文件</Act>{' '}
-          <Act icon="folder" id="start-pick-folder" onClick={() => choose('folder')}>指向既有目录</Act>
+          <div className="zones"><Pick icon="table" id="start-pick-data" name="选择资料文件" takes="可以多选" onClick={() => choose('data')} />
+            <Pick icon="folder" id="start-pick-folder" name="指向既有目录" takes="连同下面各层" onClick={() => choose('folder')} /></div>
           <FileList files={draft.data} skipped={skipped} />
           {!!draft.data.length && <p className="faint">共 {draft.data.length} 个文件。只登记名称、大小和摘要，不改动也不复制原文件。
             <button className="link" onClick={() => { edit({ data: [] }); setSkipped([]) }}>清空</button></p>}
         </>}
         {kind === 'literature' && <>
-          <Act icon="book" id="start-pick-papers" onClick={() => choose('papers')}>选择文献</Act>
+          <div className="zones"><Pick icon="book" id="start-pick-papers" name="选择文献" takes="PDF、网页或纯文本 · 可以多选" onClick={() => choose('papers')} /></div>
           {papers.map(p => <article key={p.sha256} className="paper-row" data-testid="start-paper">
             <Field id="start-paper-title" label={'题名 · ' + p.name + ' · ' + size(p.bytes)} value={p.title}
               set={title => setPapers(papers.map(x => x === p ? { ...x, title } : x))} />
@@ -103,16 +103,18 @@ export function Begin({ starts, study, open, headed, children }: {
           </article>)}
           <FileList files={[]} skipped={skipped} />
         </>}
-        {!study && <div className="nature">
-          <label><input type="radio" name="nature" data-testid="start-real" checked={!draft.synthetic} onChange={() => edit({ synthetic: false })} />真实研究</label>
-          <label><input type="radio" name="nature" data-testid="start-synthetic" checked={draft.synthetic} onChange={() => edit({ synthetic: true })} />合成样例，用来练习</label>
-          <details><summary>研究编号</summary>
-            <Field id="start-id" label="运行声明里写同样的编号，运行就会接到这个研究下面" value={draft.id} set={id => edit({ id })} />
-          </details>
-        </div>}
         {wrong && <p className="warning">编号只能用小写字母、数字、点、横线和下划线，以字母或数字开头。</p>}
         {taken && !shut && <p className="warning">这个编号的研究已经有起点了。</p>}
-        <button className="primary" data-testid="start-save" disabled={!ready} onClick={save}>{study ? '保存起点' : '建立研究'}</button>
+        <div className="nature">
+          {!study && <>
+            <label><input type="radio" name="nature" data-testid="start-real" checked={!draft.synthetic} onChange={() => edit({ synthetic: false })} />真实研究</label>
+            <label><input type="radio" name="nature" data-testid="start-synthetic" checked={draft.synthetic} onChange={() => edit({ synthetic: true })} />合成样例，用来练习</label>
+            <details><summary>研究编号</summary>
+              <Field id="start-id" label="运行声明里写同样的编号，运行就会接到这个研究下面" value={draft.id} set={id => edit({ id })} />
+            </details>
+          </>}
+          <button className="primary" data-testid="start-save" disabled={!ready} onClick={save}>{study ? '保存起点' : '建立研究'}</button>
+        </div>
       </section>
     </fieldset>
     {busy && <p role="status" data-testid="start-busy">{busy}</p>}
