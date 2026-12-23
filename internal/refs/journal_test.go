@@ -10,7 +10,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // interrupted runs fn until it reaches a point, and leaves what a process
@@ -619,6 +623,120 @@ func TestSettlers(t *testing.T) {
 			t.Fatalf("%d proposals, and the change says %+v", count(), p)
 		}
 	})
+}
+
+// asked counts how often the dispatcher is asked for a proposal.
+func asked(j *Journal) *int {
+	n := 0
+	j.Proposer = hooked{j.Proposer, func() { n++ }, nil}
+	return &n
+}
+
+// Whoever holds dispatch.lock can write. The proposals wait until the lock is
+// free, for the next write or for Settle, and are made once.
+func TestWriteLocked(t *testing.T) {
+	t.Parallel()
+	for name, next := range map[string]func(*Journal) error{
+		"settle": func(j *Journal) error { return j.Settle(study) },
+		"write":  func(j *Journal) error { _, err := put(j, "next", "idea", "i", 0, text{"想法"}); return err },
+	} {
+		j, _, _ := linked(t, t.TempDir())
+		n := asked(j)
+		held, err := fs.Lock(j.Root, "dispatch.lock")
+		must(t, err)
+		done := make(chan Result, 1)
+		go func() {
+			r, err := changeBy(j.WriteLocked, "r")
+			if err != nil {
+				t.Error(err)
+			}
+			done <- r
+		}()
+		select {
+		case r := <-done:
+			if r.Proposals[0].State != Pending || *n != 0 || seen(t, j, Library, Models) != 4 {
+				t.Fatal(name, *n, r.Proposals[0])
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("waits for the lock of its caller")
+		}
+		must(t, errors.Join(syscall.Flock(int(held.Fd()), syscall.LOCK_UN), held.Close()))
+		must(t, next(j))
+		r, err := j.Status(study, "r")
+		must(t, err)
+		if r.Proposals[0].State != Proposed || *n != 1 {
+			t.Fatal(name, *n, r.Proposals[0])
+		}
+		must(t, j.Settle(study))
+		must(t, next(j))
+		if *n != 1 {
+			t.Fatal(name, "asked", *n, "times")
+		}
+	}
+}
+
+// Both ways to write are one request.
+func TestWrittenEitherWay(t *testing.T) {
+	t.Parallel()
+	for _, first := range []bool{true, false} {
+		j, _, _ := linked(t, t.TempDir())
+		n := asked(j)
+		ways := []func(Request, func(*Tx) error) (Result, error){j.Write, j.WriteLocked}
+		if !first {
+			slices.Reverse(ways)
+		}
+		var got []Result
+		for _, write := range append(ways, ways...) {
+			r, err := changeBy(write, "r")
+			must(t, err)
+			got = append(got, r)
+		}
+		for _, r := range got {
+			if !reflect.DeepEqual(r.Outputs, got[0].Outputs) || !reflect.DeepEqual(r.Decisions, got[0].Decisions) {
+				t.Fatalf("%+v, first %+v", r, got[0])
+			}
+		}
+		if !reflect.DeepEqual(got[2], got[1]) && !first || !reflect.DeepEqual(got[3], got[1]) || *n != 1 || seen(t, j, Library, Models) != 4 {
+			t.Fatal(first, *n, got)
+		}
+	}
+}
+
+// What a crash cuts short comes to the same end, whichever way it was written.
+func TestWriteLockedCutShort(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"prepared", "marked", "committed", "first-output", "outputs", "published"} {
+		end := func(way func(*Journal) func(Request, func(*Tx) error) (Result, error)) (names []string, r Result) {
+			dir := t.TempDir()
+			j, _, _ := linked(t, dir)
+			interrupted(t, j, at, func() error { _, err := changeBy(way(j), "r"); return err })
+			j, _, _ = linked(t, dir)
+			n := asked(j)
+			must(t, j.Recover())
+			r, err := j.Status(study, "r")
+			if undone := at == "prepared" || at == "marked"; err != nil && !undone || len(r.Proposals) != *n {
+				t.Fatal(at, err, *n)
+			}
+			must(t, filepath.WalkDir(dir, func(name string, d os.DirEntry, err error) error {
+				// A decision has a name of its own each time.
+				if !strings.Contains(name, "/decisions/") {
+					names = append(names, strings.TrimPrefix(name, dir))
+				}
+				return err
+			}))
+			return names, r
+		}
+		names, r := end(func(j *Journal) func(Request, func(*Tx) error) (Result, error) { return j.Write })
+		others, s := end(func(j *Journal) func(Request, func(*Tx) error) (Result, error) { return j.WriteLocked })
+		if !slices.Equal(names, others) || !reflect.DeepEqual(r.Proposals, s.Proposals) || len(r.Outputs) != len(s.Outputs) {
+			t.Fatal(at, names, others, r, s)
+		}
+		for i := range r.Outputs {
+			if r.Outputs[i].Ref.ID != s.Outputs[i].Ref.ID || r.Outputs[i].Ref.Version != s.Outputs[i].Ref.Version {
+				t.Fatal(at, r.Outputs[i], s.Outputs[i])
+			}
+		}
+	}
 }
 
 // hooked runs something right before or after the dispatcher answers.

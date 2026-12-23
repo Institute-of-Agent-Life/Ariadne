@@ -403,15 +403,42 @@ func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
 // plan. Proposals follow after the locks are released, which takes dispatch.lock:
 // those of this change, and those that an earlier one could not make.
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
-	it, err := r.intent()
+	it, err := j.write(r, plan)
 	if err != nil {
 		return Result{}, err
 	}
-	err = j.hold(r.Study, it.Locks, func() error {
+	if j.Proposer != nil {
+		_ = j.Settle(r.Study) // what fails now stays pending and is tried again later
+		if now, err := j.load(it.name()); err == nil {
+			it = now
+		}
+	}
+	return it.result(), nil
+}
+
+// WriteLocked is Write for a caller who holds dispatch.lock, and for nobody else.
+// Making a proposal takes that lock, so all that are pending stay so: the next
+// Write of the study makes them. The caller cannot count on one, and has to call
+// Settle once it has released the lock.
+func (j *Journal) WriteLocked(r Request, plan func(*Tx) error) (Result, error) {
+	it, err := j.write(r, plan)
+	if err != nil {
+		return Result{}, err
+	}
+	return it.result(), nil
+}
+
+// write publishes what plan planned, and leaves the proposals alone.
+func (j *Journal) write(r Request, plan func(*Tx) error) (*intent, error) {
+	it, err := r.intent()
+	if err != nil {
+		return nil, err
+	}
+	return it, j.hold(r.Study, it.Locks, func() error {
 		if old, err := j.claimed(it); err != nil {
 			return err
 		} else if old != nil {
-			it = old
+			*it = *old
 			return nil
 		}
 		it.At = time.Now().UTC()
@@ -424,16 +451,6 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 		}
 		return j.commit(it)
 	})
-	if err != nil {
-		return Result{}, err
-	}
-	if j.Proposer != nil {
-		_ = j.Settle(r.Study) // what fails now stays pending and is tried again later
-		if now, err := j.load(it.name()); err == nil {
-			it = now
-		}
-	}
-	return it.result(), nil
 }
 
 // intent is the change that a request begins with.
