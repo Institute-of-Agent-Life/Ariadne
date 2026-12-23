@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -99,6 +100,105 @@ func TestRefusedCalls(t *testing.T) {
 	}
 	if list, e := f.d.Adoptions(); e != nil || len(list) != 0 {
 		t.Error(list, e)
+	}
+}
+
+// A synthetic study and a real one can have the same id. The agent of either
+// cannot read or use what belongs to the other one.
+func TestTwinStudies(t *testing.T) {
+	t.Parallel()
+	for name, swap := range map[string]bool{"synthetic": false, "real": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			other := f.twin()
+			if swap {
+				f, other = other, f
+			}
+			theirs := other.task("theirs", "model/normal.json")
+			other.advance(theirs, "waiting", "authorization")
+			other.authorize("$group")
+			other.advance(theirs, "completed", "")
+			made := map[string]CallView{}
+			for _, x := range other.show(theirs).Turns {
+				for _, c := range x.Calls {
+					made[c.Tool] = c
+				}
+			}
+			plan, run := made["propose"], made["request_run"]
+			derived := other.job(run.RunJob).Receipt.Run
+			calls := [][2]string{
+				{"describe_run", `{"run":"` + other.base + `"}`},
+				{"describe_run", `{"run":"` + derived + `"}`},
+				{"describe_run", `{"run":"` + run.JobID + `"}`},
+				{"describe_unit", `{"unit":"` + focus + `","run":"` + other.base + `"}`},
+				{"describe_unit", `{"unit":"` + focus + `","run":"` + run.JobID + `"}`},
+				{"contrast", `{"against":"` + derived + `"}`},
+				{"contrast", `{"against":"` + run.JobID + `"}`},
+				{"preview", `{"proposal":"` + other.aliased("$group").ID + `"}`},
+				{"preview", `{"proposal":"` + plan.JobID + `"}`},
+				{"request_run", `{"proposal":"` + other.aliased("$group").ID + `"}`},
+				{"request_run", `{"proposal":"` + plan.JobID + `"}`},
+			}
+			f.edit = func(n int, r *model.Response) {
+				r.ToolCalls = nil
+				for i, c := range calls {
+					if n == 1 {
+						r.ToolCalls = append(r.ToolCalls, jobs.ToolCall{ID: "call-" + string(rune('a'+i)), Name: c[0], Arguments: json.RawMessage(c[1])})
+					}
+				}
+			}
+			id := f.task("ours", "model/normal.json")
+			f.advance(id, "waiting", "researcher_input")
+			got := f.show(id).Turns[0].Calls
+			if len(got) != len(calls) {
+				t.Fatal(len(got))
+			}
+			for i, c := range calls {
+				if got[i].Outcome != "blocked" || got[i].Reason != "study" || f.job(got[i].JobID).Accepted != "" {
+					t.Error(c, string(encode(got[i])))
+				}
+			}
+			said := 0 // by the model itself, whose words come back to it
+			for _, c := range calls {
+				said += strings.Count(c[1], derived)
+			}
+			if body := string(f.bodies[1]); !strings.Contains(body, reasons["study"]) || strings.Count(body, derived) != said {
+				t.Error("the next request does not tell why, or tells more of the run", strings.Count(body, derived), said)
+			}
+		})
+	}
+}
+
+// An earlier task did not say which of the two studies it belongs to.
+func TestEarlierTaskCited(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	old := f.task("old", "model/normal.json")
+	f.advance(old, "waiting", "authorization")
+	plan := f.show(old).Turns[2].Calls[0].JobID
+	file := f.work + "/tasks/" + old + "/task.json"
+	var task jobs.Task
+	must(t, json.Unmarshal(read(t, file), &task))
+	task.Synthetic = jobs.Unsaid
+	must(t, os.WriteFile(file, encode(task), 0600))
+	f.edit = func(n int, r *model.Response) {
+		r.ToolCalls = nil
+		if n == 1 {
+			r.ToolCalls = []jobs.ToolCall{{ID: "look", Name: "preview", Arguments: json.RawMessage(`{"proposal":"` + plan + `"}`)}}
+		}
+	}
+	id := f.task("new", "model/normal.json")
+	f.advance(id, "waiting", "researcher_input")
+	if c := f.show(id).Turns[0].Calls[0]; c.Outcome != "blocked" || c.Reason != "kind" || !strings.Contains(string(f.bodies[len(f.bodies)-1]), reasons["kind"]) {
+		t.Error(string(encode(c)))
+	}
+	if v := f.show(old); v.Task.ID != old {
+		t.Error("the earlier task cannot be read")
+	}
+	next := f.request("next", "model/handoff_b.json")
+	if _, e := f.Continue(old, next); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), old) || f.stopped(old) {
+		t.Error(e)
 	}
 }
 

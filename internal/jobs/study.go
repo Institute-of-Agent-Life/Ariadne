@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // StudyKind tells a synthetic study from a real one with the same id. The zero
@@ -40,13 +42,20 @@ func (k *StudyKind) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// Identified returns ErrUnverified for a task that names a study without its kind.
-func (t Task) Identified() error {
-	if t.Study == "" || t.Synthetic != Unsaid {
-		return nil
+// Owner is the study that a record names. Without the kind that can be either of
+// two studies, and the error says which record it is.
+func Owner(record, study string, kind StudyKind) (refs.Study, error) {
+	if study != "" && kind == Unsaid {
+		return refs.Study{}, fmt.Errorf("%w：%s 没有写明研究 %s 是真实还是合成（synthetic）", ErrUnverified, record, study)
 	}
-	return fmt.Errorf("%w：任务 %s 没有写明研究 %s 是真实还是合成（synthetic）", ErrUnverified, t.ID, t.Study)
+	return refs.Study{ID: study, Synthetic: kind == Synthetic}, nil
 }
+
+// Owner is the study of a task, if the task names one.
+func (t Task) Owner() (refs.Study, error) { return Owner("任务 "+t.ID, t.Study, t.Synthetic) }
+
+// Identified returns ErrUnverified for a task that names a study without its kind.
+func (t Task) Identified() error { _, e := t.Owner(); return e }
 
 // SameStudy compares the whole identity. If the ids agree and one of the two
 // does not say its kind, nobody can tell, and the error names that task.

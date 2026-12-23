@@ -93,6 +93,9 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if old.Kind != "task" {
 		return "", ErrInvalid
 	}
+	if e = t.Identified(); e != nil {
+		return "", e // the new task could not refer to anything in it
+	}
 	q.Study, q.Base, q.Fields, q.Selection, q.Goal = t.Study, old.Base, old.Fields, t.Selection, t.Goal
 	if q.Limits.Turns == 0 {
 		q.Limits = old.Limits

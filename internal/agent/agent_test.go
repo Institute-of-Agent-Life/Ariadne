@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
@@ -62,6 +63,7 @@ type fixture struct {
 	t                    *testing.T
 	tmp, work, runs      string
 	base, digest         string
+	real                 bool // the study is not the synthetic one
 	selection, selDigest string
 	script               string
 	mu                   sync.Mutex
@@ -102,6 +104,18 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
+// twin has the same workspace, and its study has the same id but is real.
+func (f *fixture) twin() *fixture {
+	t := f.t
+	t.Helper()
+	twin := &fixture{t: t, tmp: f.tmp, work: f.work, runs: f.runs, real: true}
+	twin.base, twin.digest = baselinetest.Twin(t, f.runs)
+	twin.choose()
+	twin.open()
+	t.Cleanup(func() { twin.Close() })
+	return twin
+}
+
 // open starts the program again on the same workspace.
 func (f *fixture) open() {
 	f.t.Helper()
@@ -122,7 +136,7 @@ func (f *fixture) choose() {
 	req := hash([]byte(record))[:32]
 	f.selection = "sel-" + hash([]byte(f.base + "\n" + req))[:32]
 	item := map[string]any{"run": f.base, "record": record, "start": 0, "end": 1, "text": string([]rune(*v.Text)[:1]), "record_sha256": hash([]byte(*v.Text)), "unit": v.Unit, "state": "ok", "path_up": v.PathUp, "stop": v.Stop, "source": v.Source, "rule_version": v.Membership.RuleVersion, "label_version": v.Membership.LabelVersion}
-	raw := encode(map[string]any{"schema": "ariadne.selection/v1", "id": f.selection, "context": lineage.Context{Study: "t01", Branch: r.Declaration.Branch.ID, Run: f.base, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": []any{item}, "synthetic": true, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()})
+	raw := encode(map[string]any{"schema": "ariadne.selection/v1", "id": f.selection, "context": lineage.Context{Study: "t01", Branch: r.Declaration.Branch.ID, Run: f.base, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}}, "request_id": req, "items": []any{item}, "synthetic": !f.real, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": time.Now().UTC()})
 	f.selDigest = hash(raw)
 	must(t, os.MkdirAll(f.work+"/selections/"+f.selection, 0700))
 	must(t, os.WriteFile(f.work+"/selections/"+f.selection+"/selection.json", raw, 0600))
@@ -240,7 +254,7 @@ func (f *fixture) aliased(name string) *branch.Proposal {
 	must(f.t, e)
 	scope := map[string]string{"$group": "group", "$global": "batch"}[name]
 	for _, p := range list {
-		if p.Scope == scope && strings.HasPrefix(p.CreatedBy, "model:") {
+		if p.Base.Run == f.base && p.Scope == scope && strings.HasPrefix(p.CreatedBy, "model:") {
 			return &p
 		}
 	}

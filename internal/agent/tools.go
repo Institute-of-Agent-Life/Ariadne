@@ -50,6 +50,7 @@ var reasons = map[string]string{
 	"redacted":        "参数含受限内容，已隐去，未执行",
 	"duplicate":       "同一回合的调用编号重复，全部未执行",
 	"study":           "引用不属于本任务的研究",
+	"kind":            "被引用的任务没有写明研究是真实还是合成，不能引用",
 	"scope":           "方案超出允许范围",
 	"unit":            "没有这个分析单位",
 	"preview":         "这个方案还没有范围内的完整预览，不能试跑",
@@ -267,57 +268,69 @@ type plannedCall struct {
 	required []string
 }
 
-func (r *Runner) inStudy(study, run string) bool {
+// inStudy reports whether a run belongs to the study of a task. One that is
+// synthetic and a real one can have the same id.
+func (r *Runner) inStudy(t jobs.Task, run string) bool {
 	if run == "" || run != filepath.Base(run) || strings.HasPrefix(run, ".") {
 		return false
 	}
 	x := lineage.Open(filepath.Join(r.runs, run))
-	return x.Eligibility.OK() && x.Declaration.Study.ID == study
+	d := x.Declaration
+	return x.Eligibility.OK() && d.Study.ID == t.Study && jobs.KindOf(d.Synthetic) == t.Synthetic
 }
 
-// cited returns the job of an earlier call that a model names by its job id.
-func (r *Runner) cited(study, id, tool string) (*jobs.Job, bool) {
+// cited returns the job of an earlier call that a model names by its job id, or
+// the reason why this task cannot refer to it.
+func (r *Runner) cited(t jobs.Task, id, tool string) (*jobs.Job, string) {
 	j, e := r.s.Get(id)
 	if e != nil || j.Kind != "tool_call" || j.Tool != tool {
-		return nil, false
+		return nil, "study"
 	}
-	var t jobs.Task
-	return j, load(r.s, "tasks/"+j.TaskID+"/task.json", &t) == nil && t.Study == study
+	var of jobs.Task
+	if load(r.s, "tasks/"+j.TaskID+"/task.json", &of) != nil {
+		return nil, "study"
+	}
+	if same, e := t.SameStudy(of); e != nil {
+		return nil, "kind"
+	} else if !same {
+		return nil, "study"
+	}
+	return j, ""
 }
-func (r *Runner) proposal(study, ref string) *branch.Proposal {
+func (r *Runner) proposal(t jobs.Task, ref string) (*branch.Proposal, string) {
 	if strings.HasPrefix(ref, "job-") {
-		j, ok := r.cited(study, ref, "propose")
-		if !ok {
-			return nil
+		j, why := r.cited(t, ref, "propose")
+		if why != "" {
+			return nil, why
 		}
 		x, e := r.result(j)
 		if e != nil {
-			return nil
+			return nil, "study"
 		}
 		ref = x.Proposal
 	}
 	p, e := r.d.Proposal(ref)
-	if e != nil || !r.inStudy(study, p.Base.Run) {
-		return nil
+	if e != nil || !r.inStudy(t, p.Base.Run) {
+		return nil, "study"
 	}
-	return p
+	return p, ""
 }
-func (r *Runner) derived(spec Spec, study, ref string) string {
+func (r *Runner) derived(spec Spec, t jobs.Task, ref string) (string, string) {
 	if strings.HasPrefix(ref, "job-") {
-		j, ok := r.cited(study, ref, "request_run")
-		if !ok {
-			return ""
+		j, why := r.cited(t, ref, "request_run")
+		if why != "" {
+			return "", why
 		}
 		child, e := r.child(spec, j, "run")
 		if e != nil || child == nil || child.Receipt == nil {
-			return ""
+			return "", "study"
 		}
 		ref = child.Receipt.Run
 	}
-	if !r.inStudy(study, ref) {
-		return ""
+	if !r.inStudy(t, ref) {
+		return "", "study"
 	}
-	return ref
+	return ref, ""
 }
 
 // child returns the preview or the run that a call started.
@@ -390,7 +403,7 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 	if !valid(tools[i].Schema, c.Arguments) || json.Unmarshal(c.Arguments, &x.arguments) != nil {
 		return refuse("schema")
 	}
-	capability := spec.Kind == "capability"
+	capability, why := spec.Kind == "capability", ""
 	switch c.Name {
 	case "describe_run":
 		if x.File != "" {
@@ -404,12 +417,12 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		}
 		x.run = spec.Base
 		if x.Run != "" {
-			x.run = r.derived(spec, t.Study, x.Run)
+			x.run, why = r.derived(spec, t, x.Run)
 		}
 	case "describe_unit":
 		x.run = spec.Base
 		if x.Run != "" {
-			x.run = r.derived(spec, t.Study, x.Run)
+			x.run, why = r.derived(spec, t, x.Run)
 		}
 		if x.run != "" {
 			if _, e := lineage.Open(filepath.Join(r.runs, x.run)).Unit(x.Unit); e != nil {
@@ -417,7 +430,7 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 			}
 		}
 	case "contrast":
-		x.run = r.derived(spec, t.Study, x.Against)
+		x.run, why = r.derived(spec, t, x.Against)
 		if x.run != "" {
 			// Both sides are read, so they have to share the base of the task.
 			if base, e := r.baseOf(spec, x.run); e != nil || base != spec.BaseSHA256 {
@@ -447,8 +460,8 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		if x.arguments.Proposal == "" {
 			return refuse("arguments")
 		}
-		if x.proposal = r.proposal(t.Study, x.arguments.Proposal); x.proposal == nil {
-			return refuse("study")
+		if x.proposal, why = r.proposal(t, x.arguments.Proposal); why != "" {
+			return refuse(why)
 		}
 		if c.Name == "preview" {
 			return x, nil
@@ -473,8 +486,8 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		}
 		return x, e
 	}
-	if x.run == "" {
-		return refuse("study")
+	if why != "" {
+		return refuse(why)
 	}
 	return x, nil
 }
