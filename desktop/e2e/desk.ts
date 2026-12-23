@@ -1,13 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
-import { Acceptance } from './acceptance'
+import { Acceptance, lastLook } from './acceptance'
 import { Study, test as base } from './branches'
-import { hear, type Heard } from './heard'
+import { disclosed, hear, told, words, type Heard, type Received } from './heard'
 import { token, yuki } from './yuki'
 
 const python = '/usr/bin/python3'
@@ -92,6 +92,16 @@ export async function model() {
   }
 }
 type Service = Awaited<ReturnType<typeof model>>
+type Remote = Awaited<ReturnType<typeof yuki>>
+export const heardBy = (service: Service, remote: Remote): Received => ({ 模型服务: service.heard.map(told), Yuki: remote.heard.map(told) })
+// secrets are the sentences, record numbers and accounts of a study.
+export const secrets = (data: string) => JSON.parse(execFileSync(python, ['-I', '-c', `import csv, glob, json, sys
+found = {}
+for name in sorted(glob.glob(sys.argv[1] + "/[!.]*.csv")):
+    with open(name, encoding="utf-8-sig", newline="") as file:
+        for row in csv.DictReader(file):
+            found.update((row[k], 1) for k in ("comment_id", "account", "text") if row.get(k))
+print(json.dumps(list(found)))`, data], { encoding: 'utf8' })) as string[]
 
 interface Order { path: string; body: string; status: number; reply: unknown }
 
@@ -101,7 +111,7 @@ export const shows = 70_000
 
 export class DeskStudy extends Study {
   service!: Service
-  yuki!: Awaited<ReturnType<typeof yuki>>
+  yuki!: Remote
   record!: Acceptance
 
   // A second program, written without the research scripts, computes the answer
@@ -139,10 +149,24 @@ export class DeskStudy extends Study {
     const file = join(this.tools, id, 'launches')
     return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').length : 0
   }
-  // heard is all that an assistant was given besides its copy: its arguments,
-  // its environment and what came on standard input, for each launch.
-  heard(id: string) {
-    return Array.from({ length: this.launches(id) }, (_, i) => readFileSync(join(this.tools, id, 'heard-' + (i + 1)), 'utf8'))
+  // heard is all that an assistant was given, for each launch: its arguments,
+  // its environment, what came on standard input, and its copy with the names.
+  private heard(id: string) {
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+      .flatMap(f => [f.name, ...f.isDirectory() ? files(join(dir, f.name)) : f.isFile() ? [readFileSync(join(dir, f.name), 'utf8')] : []])
+    return Array.from({ length: this.launches(id) }, (_, i) => join(this.tools, id, 'heard-' + (i + 1))).flatMap(files).map(words)
+  }
+  private readonly helpers: string[] = []
+  private readonly secrets = secrets(this.info.outputPath('samples', 't01', 'data'))
+  received(): Received {
+    return { ...heardBy(this.service, this.yuki), ...Object.fromEntries(this.helpers.map(id => ['编程助手 ' + id, this.heard(id)])) }
+  }
+  // withheld looks through everything that left until now, whatever came of it.
+  // How often something was sent is another question, which each scene asks.
+  withheld() {
+    const got = this.received()
+    expect(disclosed(this.secrets, got)).toEqual([])
+    return Object.entries(got).map(([who, texts]) => who + ' ' + texts.length + ' 份').join('，') + ' · ' + this.secrets.length + ' 条原句、记录号和账号'
   }
   // The statistics program of this machine, behind a door that a test can hold
   // shut. It notes every estimate that begins.
@@ -191,13 +215,17 @@ exec '${real}' "$@"
   helper(id: string, { found = true, login = true } = {}) {
     const dir = join(this.tools, id)
     mkdirSync(dir)
+    this.helpers.push(id)
     cpSync(join(agents, 'assist', 'fake_assist.py'), join(dir, 'agent.py'))
     if (found) {
       writeFileSync(join(dir, 'tool'), `#!/bin/sh
 T='${dir}'
 case "$1" in --version) echo 'synthetic 1'; exit;; --login-status) exit ${login ? 0 : 1};; esac
 echo run >>"$T/launches"
-{ printf '%s\\n' "$@"; env; /bin/cat; } >"$T/heard-$(($(/usr/bin/wc -l <"$T/launches")))"
+H="$T/heard-$(($(/usr/bin/wc -l <"$T/launches")))"
+/bin/mkdir "$H"
+{ printf '%s\\n' "$@"; env; /bin/cat; } >"$H/order"
+/bin/cp -R "$PWD" "$H/copy"
 agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
 . "$T/body"
 `)
@@ -328,6 +356,9 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     }
     this.record.note([...runs.map(r => '运行 ' + r), '事件至 ' + last].join(' · '))
     expect(this.yuki.strange).toEqual([])
+    // Nothing waits between this look and the record.
+    this.record.note('写纪录前查过全部外发内容 · ' + this.withheld())
+    this.record.did(lastLook)
     this.record.pass()
     const records = this.record.paths.map(path => this.record.write(join(this.workspace, 'acceptance'), path))
     if (await this.id('desk').isHidden()) await this.id('desk-switch').click()
@@ -371,6 +402,7 @@ export const test = base.extend<{ study: DeskStudy }>({
       await study.launch()
       await use(study)
       expect(remote.strange).toEqual([])
+      study.withheld() // also what came after the record
     } catch (error) {
       record.fail()
       throw error
