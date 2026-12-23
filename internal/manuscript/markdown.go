@@ -207,8 +207,8 @@ func (d *draft) pipes(s string, all []line, i int) int {
 			}
 			if j < all[i].end || strings.TrimSpace(s[from:j]) != "" {
 				b := block{kind: CellText, table: n, row: row, col: col}
-				for k := from; k < j; k++ { // \| is a bar
-					if s[k] == '\\' && s[k+1] == '|' && k+1 < j {
+				for k := from; k+1 < j; k++ { // \| is a bar
+					if s[k] == '\\' && s[k+1] == '|' {
 						b.add(piece{text: s[from:k], base: from})
 						from = k + 1
 					}

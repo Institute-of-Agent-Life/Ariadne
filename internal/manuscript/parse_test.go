@@ -512,3 +512,19 @@ func (s *Structure) reads(base []byte) bool {
 	}
 	return true
 }
+
+// A file can end anywhere, also behind a backslash or inside a command.
+func TestTextThatBreaksOff(t *testing.T) {
+	texts := map[string]string{
+		Markdown: "# T\n\nA line.[^1]\n\n| a \\| b | c\\\\ |\n|---|---|\n| 1\\|2 | 3\\\n\n[^1]: note \\",
+		Latex: `\begin{document}\section{A \textbf{b}} T.\footnote{x \begin{tabular}{l}a & b\\ \end{tabular}} \input name \def\x#1{y} ` +
+			`\begin{table}\caption{c}\begin{tabular*}{3cm}{ll}a & d\\ \cmidrule(lr){1-2} e & f\end{tabular*}\end{table}\item[x] z \cmidrule(`,
+	}
+	for format, text := range texts {
+		for i := range text {
+			if p, err := parse(format, []byte(text[:i+1])); err == nil && !p.reads(p.base) {
+				t.Errorf("%s %q: a sentence is not where it is said to be", format, text[:i+1])
+			}
+		}
+	}
+}
