@@ -23,6 +23,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 var ErrInvalid = errors.New("任務請求無效")
@@ -267,12 +268,16 @@ func (r *Runner) executor(s model.Settings) (policy.Executor, error) {
 
 // access states what the channel may see now.
 func (r *Runner) access(spec Spec, t jobs.Task) (egress.Access, error) {
-	return Terms(r.s, t.Study, t.Channel, spec.Executor, t.Selection)
+	study, e := t.Owner()
+	if e != nil {
+		return egress.Access{}, e
+	}
+	return Terms(r.s, study, t.Channel, spec.Executor, t.Selection)
 }
 
 // Terms returns what the latest policy lets this executor read of a study.
-func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Access, error) {
-	p, e := policy.Current(s, study)
+func Terms(s *jobs.Store, study refs.Study, channel, executor, selection string) (egress.Access, error) {
+	p, e := policy.Current(s, study.ID)
 	if e != nil {
 		return egress.Access{}, e
 	}
@@ -282,7 +287,7 @@ func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Ac
 	}
 	// Published numbers only exist at the summary level, so a wider level still
 	// starts there. Selected originals are added by their own grant.
-	a := egress.Access{Recipient: executor, Study: study, Channel: channel, Level: "summary", PolicyVersion: p.Version}
+	a := egress.Access{Recipient: executor, Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Channel: channel, Level: "summary", PolicyVersion: p.Version}
 	if ch.Egress != "excerpt" {
 		return a, nil
 	}

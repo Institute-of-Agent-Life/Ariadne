@@ -1362,7 +1362,7 @@ func (l *lab) excerpt(t *testing.T, until time.Time) string {
 	p.Grants = append(p.Grants, policy.Grant{ID: "read", Fingerprint: fp, Action: "read_excerpt", Limits: budget.Limits{Count: 1}, ExpiresAt: until,
 		Object: policy.Object{Study: "t01", BaseRunSHA256: digest(record), Selection: id, SelectionSHA256: digest(file)}})
 	must(t, policy.Publish(l.Store, p, true, p.Version))
-	l.request.Access = egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "excerpt", PolicyVersion: 2, Selection: id, GrantID: "read"}
+	l.request.Access = egress.Access{Recipient: fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", Level: "excerpt", PolicyVersion: 2, Selection: id, GrantID: "read"}
 	l.say("請核對這一條：" + text)
 	return text
 }

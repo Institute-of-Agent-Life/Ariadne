@@ -22,16 +22,18 @@ type request struct {
 	References      string `json:"references_sha256"`
 }
 type entry struct {
-	Schema string      `json:"schema"`
-	ID     string      `json:"id"`
-	Study  string      `json:"study"`
-	Cells  []aggregate `json:"cells"`
+	Schema    string         `json:"schema"`
+	ID        string         `json:"id"`
+	Study     string         `json:"study"`
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
+	Cells     []aggregate    `json:"cells"`
 }
 type state struct {
 	records  map[string]Record
 	requests map[string]request
 	history  []aggregate
 	lines    map[string]entry
+	unsure   error // the history may lack what this names
 }
 
 func invalid(name string) error {
@@ -64,7 +66,7 @@ func list(root *os.Root, dir string) ([]fs.DirEntry, error) {
 
 // Audit the whole workspace before changing any tail or uncommitted copy.
 // Only a receipt can commit a disclosure. Orphan lines remain reusable.
-func audit(root *os.Root, a Access) (*state, error) {
+func (c *Catalog) audit(root *os.Root, a Access) (*state, error) {
 	st := &state{records: map[string]Record{}, requests: map[string]request{}, lines: map[string]entry{}}
 	tails := map[string]int64{}
 	var remove []string
@@ -113,6 +115,15 @@ func audit(root *os.Root, a Access) (*state, error) {
 				if strict(b, &req) != nil || req.Schema != schema || !validID(req.ID) || requestPath(req.ID) != name || !req.Access.valid() || !fingerprint.MatchString(req.References) {
 					return nil, invalid(name)
 				}
+				// An earlier request does not say its kind. If it was made from this
+				// run, it has the kind of this run.
+				if req.Synthetic == jobs.Unsaid && req.Base == c.base {
+					req.Synthetic = c.kind()
+					if r, ok := st.records[req.ID]; ok && r.Synthetic == jobs.Unsaid {
+						r.Synthetic = c.kind()
+						st.records[r.ID] = r
+					}
+				}
 				st.requests[req.ID] = req
 			case "egress/ledger":
 				recipient := strings.TrimSuffix(f.Name(), ".jsonl")
@@ -139,8 +150,12 @@ func audit(root *os.Root, a Access) (*state, error) {
 						return nil, invalid(name)
 					}
 					st.lines[key] = x
-					if r, ok := st.records[x.ID]; ok && r.Passed && r.Recipient == recipient && r.Study == x.Study && r.LedgerSHA256 == digest && recipient == a.Recipient && a.Study == x.Study {
-						st.history = append(st.history, x.Cells...)
+					if r, ok := st.records[x.ID]; ok && r.Passed && r.Recipient == recipient && r.LedgerSHA256 == digest && recipient == a.Recipient {
+						if same, e := r.same(a); same {
+							st.history = append(st.history, x.Cells...)
+						} else if e != nil && st.unsure == nil {
+							st.unsure = e
+						}
 					}
 					off += len(line) + 1
 				}
@@ -149,12 +164,15 @@ func audit(root *os.Root, a Access) (*state, error) {
 	}
 	for id, r := range st.records {
 		req, ok := st.requests[id]
+		if req.Synthetic == jobs.Unsaid {
+			req.Synthetic = r.Synthetic // the receipt was written later
+		}
 		if !ok || r.Access != req.Access || r.Kind != req.Kind || r.SelectionSHA256 != req.SelectionSHA256 {
 			return nil, invalid(receipt(id))
 		}
 		if r.LedgerSHA256 != "" {
 			x, ok := st.lines[r.Recipient+r.LedgerSHA256]
-			if !r.Passed || !ok || x.ID != id || x.Study != r.Study {
+			if !r.Passed || !ok || x.ID != id || x.Study != r.Study || x.Synthetic != jobs.Unsaid && x.Synthetic != r.Synthetic {
 				return nil, invalid(ledger(r.Recipient))
 			}
 		}
@@ -216,7 +234,7 @@ type build func(*state, selection) ([]byte, []aggregate, error)
 
 func (c *Catalog) deliver(s *jobs.Store, id string, a Access, kind string, refs any, compose build) (Record, error) {
 	var r Record
-	if !a.valid() || !validID(id) || a.Study != c.run.Declaration.Study.ID || c.text(selection{}, id+" "+a.Channel+" "+a.GrantID, false) != nil {
+	if !a.valid() || !validID(id) || !c.own(a) || c.text(selection{}, id+" "+a.Channel+" "+a.GrantID, false) != nil {
 		return r, ErrRestricted
 	}
 	b, e := json.Marshal(refs)
@@ -226,7 +244,7 @@ func (c *Catalog) deliver(s *jobs.Store, id string, a Access, kind string, refs 
 	req := request{Schema: schema, ID: id, Access: a, Base: c.base, Kind: kind, References: hash(b)}
 	e = s.Locked(func() error {
 		root := s.Root
-		st, e := audit(root, a)
+		st, e := c.audit(root, a)
 		if e != nil {
 			return e
 		}
@@ -274,6 +292,9 @@ func (c *Catalog) deliver(s *jobs.Store, id string, a Access, kind string, refs 
 				r.SHA256 = hash(body)
 			}
 		}
+		if errors.Is(e, jobs.ErrUnverified) {
+			return e // it can pass once the record that this names is complete
+		}
 		if e != nil {
 			r.Reason = "restricted"
 			return errors.Join(ErrRestricted, s.SaveLocked(receipt(id), r))
@@ -287,7 +308,7 @@ func (c *Catalog) deliver(s *jobs.Store, id string, a Access, kind string, refs 
 		}
 		c.point("staged")
 		if len(cells) > 0 {
-			line, e := json.Marshal(entry{schema, id, a.Study, cells})
+			line, e := json.Marshal(entry{schema, id, a.Study, a.Synthetic, cells})
 			if e != nil {
 				return e
 			}

@@ -133,7 +133,7 @@ func connector(t testing.TB, dir, url, conversation string, grant bool) *Connect
 			Grants: []policy.Grant{{ID: "read", Fingerprint: fp, Action: "yuki_delegate", Object: resource, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 	}
 	return &Connector{Store: s, Client: c, Catalog: catalog, Conversation: conversation, Object: resource, GrantIDs: []string{"read"},
-		Access: egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "summary", PolicyVersion: 1},
+		Access: egress.Access{Recipient: fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", Level: "summary", PolicyVersion: 1},
 		Known:  func(x Target) (bool, error) { return x.Branch == "base" && x.Node == "x" && x.Version == "1", nil }}
 }
 func files(t testing.TB, s *jobs.Store, skip string) map[string]string {

@@ -121,7 +121,7 @@ func newLab(t testing.TB, url, level string) *lab {
 		return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", By: "researcher"})
 	}))
 	l.request = Request{ID: "delegate-1", TaskID: "task", StepKey: "step", OriginStep: "origin", GrantIDs: []string{"delegate"}, InputVersion: "v1",
-		Access: egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "summary", PolicyVersion: 1}}
+		Access: egress.Access{Recipient: fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", Level: "summary", PolicyVersion: 1}}
 	return l
 }
 func (l *lab) say(text string) {

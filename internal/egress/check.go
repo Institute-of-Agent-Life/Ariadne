@@ -336,7 +336,7 @@ func (c *Catalog) Check(s *jobs.Store, a Access, data []byte) error {
 		return ErrRestricted
 	}
 	return s.Locked(func() error {
-		st, e := audit(s.Root, a)
+		st, e := c.audit(s.Root, a)
 		if e != nil {
 			return e
 		}
@@ -373,7 +373,7 @@ func (c *Catalog) standing(s *jobs.Store, id, sha string) (r Record, sel selecti
 	if e != nil || json.Unmarshal(raw, &r) != nil || !r.valid() {
 		return r, sel, ErrRestricted
 	}
-	st, e := audit(s.Root, r.Access)
+	st, e := c.audit(s.Root, r.Access)
 	if e != nil {
 		return r, sel, e
 	}

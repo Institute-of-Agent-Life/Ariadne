@@ -22,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 )
 
@@ -941,7 +942,7 @@ func (c *visit) prepare(in errandRequest) (*worker, error) {
 		}
 		fp = p.Channels[t.ID].Fingerprint
 	}
-	if x.Access, e = agent.Terms(c.s, in.Study, t.ID, fp, in.Selection); e != nil {
+	if x.Access, e = agent.Terms(c.s, studyOf(run), t.ID, fp, in.Selection); e != nil {
 		return nil, e
 	}
 	catalog, e := c.Catalog(in.Base, egress.Fields(in.Fields))
@@ -1142,7 +1143,7 @@ func (c *visit) pullIdeas(_ string, in struct {
 		return nil, e
 	}
 	fp := p.Channels[t.ID].Fingerprint
-	a, e := agent.Terms(c.s, in.Study, t.ID, fp, in.Selection)
+	a, e := agent.Terms(c.s, studyOf(run), t.ID, fp, in.Selection)
 	if e != nil {
 		return nil, e
 	}
@@ -1155,6 +1156,10 @@ func (c *visit) pullIdeas(_ string, in struct {
 		return nil, e
 	}
 	return map[string]any{"counts": n}, nil
+}
+
+func studyOf(run *lineage.Run) refs.Study {
+	return refs.Study{ID: run.Declaration.Study.ID, Synthetic: run.Declaration.Synthetic}
 }
 
 // runOf returns a usable run of a study, or nil.

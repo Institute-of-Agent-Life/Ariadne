@@ -41,7 +41,7 @@ func (c *Catalog) load(s *jobs.Store, id string) (*archive, error) {
 	}
 	dir := filepath.Join(c.runs, id)
 	r := lineage.Open(dir)
-	if !r.Eligibility.OK() || r.Declaration.Study.ID != c.run.Declaration.Study.ID {
+	if !r.Eligibility.OK() || r.Declaration.Study.ID != c.run.Declaration.Study.ID || r.Declaration.Synthetic != c.run.Declaration.Synthetic {
 		return nil, ErrRestricted
 	}
 	v, e := baseline.OpenVerified(dir)
@@ -137,6 +137,9 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 				return nil, nil, ErrRestricted
 			}
 			result.Rules[code] = rule
+		}
+		if st.unsure != nil {
+			return nil, nil, st.unsure
 		}
 		ix := newIndex(st.history)
 		var accepted []aggregate

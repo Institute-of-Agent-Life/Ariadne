@@ -45,8 +45,8 @@ func syntheticExecutor(name string) policy.Executor {
 	return policy.Executor{Kind: "cli", DeviceID: "fixture", InstanceID: name, Workdir: "study", Tool: policy.Tool{Name: name, Path: "tool", Version: "1"}}
 }
 
-var summary = Access{Recipient: syntheticExecutor("agent").Fingerprint(), Study: "t01", Level: "summary", Channel: "fake", PolicyVersion: 1}
-var other = Access{Recipient: syntheticExecutor("other").Fingerprint(), Study: "t01", Level: "summary", Channel: "another", PolicyVersion: 1}
+var summary = Access{Recipient: syntheticExecutor("agent").Fingerprint(), Study: "t01", Synthetic: jobs.Synthetic, Level: "summary", Channel: "fake", PolicyVersion: 1}
+var other = Access{Recipient: syntheticExecutor("other").Fingerprint(), Study: "t01", Synthetic: jobs.Synthetic, Level: "summary", Channel: "another", PolicyVersion: 1}
 
 func archiveRun(t *testing.T, tmp, name string, old, next string) string {
 	t.Helper()

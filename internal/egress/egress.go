@@ -39,6 +39,8 @@ type Access struct {
 	PolicyVersion int    `json:"policy_version"`
 	Selection     string `json:"selection,omitempty"`
 	GrantID       string `json:"grant_id,omitempty"`
+	// Records from before this was written say nothing here.
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
 }
 
 type Reference struct {
@@ -226,10 +228,35 @@ func (a Access) valid() bool {
 		((a.Level == "excerpt" && selectionID.MatchString(a.Selection) && identifier.MatchString(a.GrantID)) || ((a.Level == "full" || a.Level == "summary") && a.Selection == "" && a.GrantID == ""))
 }
 
+// same says whether the record of a delivery belongs to the study of this one. It
+// fails for one that has the id and does not say if it is synthetic.
+func (r Record) same(a Access) (bool, error) {
+	if r.Study != a.Study {
+		return false, nil
+	}
+	if _, e := jobs.Owner("外發紀錄 "+receipt(r.ID), r.Study, r.Synthetic); e != nil {
+		return false, errors.Join(ErrRestricted, e)
+	}
+	return r.Synthetic == a.Synthetic, nil
+}
+
+// owns checks a task in the same way.
+func (a Access) owns(t jobs.Task) error {
+	same, e := t.SameStudy(jobs.Task{Study: a.Study, Synthetic: a.Synthetic})
+	if e != nil || !same {
+		return errors.Join(ErrRestricted, e)
+	}
+	return nil
+}
+func (c *Catalog) kind() jobs.StudyKind { return jobs.KindOf(c.run.Declaration.Synthetic) }
+func (c *Catalog) own(a Access) bool {
+	return a.Study == c.run.Declaration.Study.ID && a.Synthetic == c.kind()
+}
+
 func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) (selection, error) {
 	var none selection
 	p, e := policy.Current(s, a.Study)
-	if e != nil || a.Study != c.run.Declaration.Study.ID || a.PolicyVersion < 1 || a.PolicyVersion > p.Version {
+	if e != nil || !c.own(a) || a.PolicyVersion < 1 || a.PolicyVersion > p.Version {
 		return none, ErrRestricted
 	}
 	ch := p.Channels[a.Channel]
@@ -248,16 +275,25 @@ func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) 
 	if e != nil {
 		return none, ErrRestricted
 	}
-	used := 0
-	for _, r := range records {
-		if r.Passed && r.Study == a.Study && r.GrantID == req.Grant {
+	used, unsure := 0, []error{}
+	for _, id := range slices.Sorted(maps.Keys(records)) {
+		r := records[id]
+		if !r.Passed || r.GrantID != req.Grant {
+			continue
+		}
+		if same, e := r.same(a); e != nil {
+			unsure = append(unsure, e)
+		} else if same {
 			used++
 		}
 	}
-	if req.Limits.Count > 0 && used >= req.Limits.Count {
-		return none, ErrRestricted
+	switch limit := req.Limits.Count; {
+	case limit < 1 || used+len(unsure) < limit:
+		return sel, nil
+	case used < limit:
+		return none, unsure[0]
 	}
-	return sel, nil
+	return none, ErrRestricted
 }
 
 func (sel selection) excerpts() []map[string]string {

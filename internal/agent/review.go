@@ -144,7 +144,11 @@ func (r *Runner) askOnce(ctx context.Context, j *jobs.Job, q Reviewer) (*egress.
 	if x, e := r.executor(q.Settings); e != nil || x.Fingerprint() != j.Executor || t.Channel != q.Settings.ID {
 		return none(errors.Join(errMoved, e))
 	}
-	a, e := Terms(r.s, t.Study, t.Channel, j.Executor, "")
+	study, e := t.Owner()
+	if e != nil {
+		return none(e)
+	}
+	a, e := Terms(r.s, study, t.Channel, j.Executor, "")
 	if e != nil {
 		return none(e)
 	}
