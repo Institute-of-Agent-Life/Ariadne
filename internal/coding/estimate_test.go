@@ -54,6 +54,11 @@ func TestEstimate(t *testing.T) {
 	equal(t, text(d.estimate(say("yyy"), known, false)), "1 1 1")
 	d.Cells = []Cell{{Stratum: "x", Size: 3}, {Stratum: "x", Size: 1}, {Stratum: other, Size: 5}}
 	equal(t, text(d.estimate(say("yyy"), known, false)), "- - - strata_missing x")
+
+	// A stratum without items lacks nothing.
+	d.Cells, d.RandomN, d.Items = nil, 0, d.Items[:2]
+	d.Strata = []Sized{d.Strata[0], {Stratum{ID: "none"}, 0}}
+	equal(t, text(d.estimate(say("yy"), known, false)), "1 1 1")
 }
 
 // What a definition is not made for is no part of what its share is about.

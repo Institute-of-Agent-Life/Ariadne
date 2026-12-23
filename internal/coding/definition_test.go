@@ -248,7 +248,10 @@ func TestTooManyConstraints(t *testing.T) {
 		is(t, err, refs.ErrIdentity)
 		return nil
 	})
-	q := many(2000, 499)
+	q := many(2000, 5000)
+	steps, _ := q.Meaning.clash() // which gives up, whatever is left to look at
+	equal(t, steps > longest && steps < longest+10, true)
+	q = many(2000, 499)
 	first, err := l.SaveDefinition(study, me, q)
 	must(t, err)
 	again, err := l.SaveDefinition(study, me, q)

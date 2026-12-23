@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -230,16 +231,11 @@ func (p picky) ProposeIf(input json.RawMessage, request string, cond func() erro
 func TestInterruptedLine(t *testing.T) {
 	t.Parallel()
 	first, second := `{"seq":1}`+"\n", `{"seq":2}`+"\n"
-	for _, c := range []struct {
+	type state struct {
 		left, then string
 		want       error
-	}{
-		{first, first + second, nil}, {first + second, first + second, nil}, {first + `{"se`, first + second, nil}, {first + `"seq":2}` + "\n", first + second, nil},
-		{first + strings.Repeat("\x00", 99), first + second, nil}, {first + strings.Repeat("\x00", 99) + "\n", first + second, nil},
-		{first + `{"seq":3}` + "\n", "", ErrDamaged}, {first + "{\n{\n", "", ErrDamaged},
-		{first + "{\n{", "", ErrDamaged}, {first + "{\n" + `{"seq":3}`, "", ErrDamaged}, {first + "{\n" + `{"seq":3}` + "\n", "", ErrDamaged},
-		{"{\n", "{\n" + second, nil}, {first + second + second, first + second + second, nil}, // for the reader of the log to find
-	} {
+	}
+	try := func(c state, before bool) {
 		dir := t.TempDir()
 		j := open(t, dir)
 		add := func(id string) error {
@@ -249,9 +245,12 @@ func TestInterruptedLine(t *testing.T) {
 			})
 			return err
 		}
-		must(t, add("one"))
+		if before {
+			must(t, add("one"))
+		}
 		interrupted(t, j, "committed", func() error { return add("two") })
 		file := dir + "/coding/t01@synthetic/datasets/d/events.jsonl"
+		must(t, os.MkdirAll(filepath.Dir(file), 0700))
 		must(t, os.WriteFile(file, []byte(c.left), 0600))
 		is(t, open(t, dir).Read(study, []Lock{Library}, func(*View) error { return nil }), c.want)
 		b, err := os.ReadFile(file)
@@ -262,6 +261,21 @@ func TestInterruptedLine(t *testing.T) {
 		if string(b) != c.then {
 			t.Errorf("of %q the log is %q", c.left, b)
 		}
+	}
+	for _, c := range []state{
+		{first, first + second, nil}, {first + second, first + second, nil}, {first + `{"se`, first + second, nil}, {first + `"seq":2}` + "\n", first + second, nil},
+		{first + strings.Repeat("\x00", 99), first + second, nil}, {first + strings.Repeat("\x00", 99) + "\n", first + second, nil},
+		{first + `{"seq":3}` + "\n", "", ErrDamaged}, {first + "{\n{\n", "", ErrDamaged},
+		{first + "{\n{", "", ErrDamaged}, {first + "{\n" + `{"seq":3}`, "", ErrDamaged}, {first + "{\n" + `{"seq":3}` + "\n", "", ErrDamaged},
+		{"{\n", "{\n" + second, nil}, {first + second + second, first + second + second, nil}, // for the reader of the log to find
+	} {
+		try(c, true)
+	}
+	for _, c := range []state{ // with nothing before it
+		{"", first, nil}, {"{", first, nil}, {`"seq":1}` + "\n", first, nil},
+		{"{\n{", "", ErrDamaged}, {"{\n" + `{"seq":3}`, "", ErrDamaged}, {`{"seq":3}` + "\n", "", ErrDamaged},
+	} {
+		try(c, false)
 	}
 }
 

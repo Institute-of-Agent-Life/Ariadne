@@ -567,6 +567,33 @@ func TestUsedBefore(t *testing.T) {
 		}
 	}
 
+	// The same words from the same time are something new in another capture, and
+	// so is the same capture where a dataset tells another time.
+	for _, name := range []string{"capture", "time"} {
+		l := fresh(t)
+		table := "id,text,date,when\nx,昨天更新后一直闪退,2025-04-01,2025-05-10\nb,找不到入口,2025-03-10,2025-05-10\nc,客服态度很好,2025-04-20,2025-05-20\n"
+		first, one := l.enter("store", "2025-06-01", table, nil)
+		old := l.pick([]refs.Ref{first}, []refs.Ref{one})
+		l.define(tone(), l.shows(old, "x"))
+		var now refs.Ref
+		if name == "capture" {
+			second, two := l.enter("store", "2025-07-01", table, &first)
+			now = l.pick([]refs.Ref{second}, []refs.Ref{two})
+		} else {
+			read := reading(table)
+			read.Columns["when"], read.Roles.EventAt = rawdata.Field{Type: "date", Format: "YYYY-MM-DD", TZ: "UTC"}, "when"
+			later, err := l.Raw.Confirm(study, me, rawdata.FieldsRequest{RequestID: l.next(), Batch: first.ID, BaseVersion: 1, Reading: read})
+			must(t, err)
+			now = l.pick([]refs.Ref{first}, []refs.Ref{later.Fields.Ref})
+		}
+		l.rare(now, apart, "b", "c")
+		_, err := l.uses("example", now, "x", false)
+		refused(t, err, "check_set_independence")
+		l.learn(old)
+		_, err = l.uses("example", old, "x", false)
+		must(t, err)
+	}
+
 	// A draft for development that is drawn anew uses its cases once.
 	l := fresh(t)
 	dataset := l.data(spread(16, "", nothing))
@@ -709,15 +736,58 @@ func TestLossSpreads(t *testing.T) {
 
 	// Two check sets have cases that a template connects later on. What the closed
 	// one lost shows in the other one when it is opened, and not before.
+	table := strings.Split(spread(40, ",account", func(i int) string { return fmt.Sprint(",p", i) }), "\n")
+	for _, i := range []int{10, 25, 26} {
+		table[i+1] = strings.Replace(table[i+1], ",2025", "。请尽快修复这个问题。,2025", 1)
+	}
+	handed := func(l *lab) map[string]string {
+		out := map[string]string{}
+		l.read(func(r *Reader) error {
+			list, err := r.Sets()
+			for _, x := range list {
+				if x.Role == Dev {
+					equal(t, len(x.Details.Items), 1)
+					out[x.Origin.ID] += l.short([]string{x.Details.Items[0].Item})
+				}
+			}
+			return err
+		})
+		return out
+	}
+	for _, open := range [][]int{{0, 1}, {0}, {1}, {}} {
+		l := fresh(t)
+		dataset := l.data(strings.Join(table, "\n"))
+		sets := []refs.Ref{l.rare(dataset, apart, "i10", "i30"), l.rare(dataset, anyTime, "i25", "i35")}
+		for _, k := range open {
+			sets[k] = l.opened(sets[k])
+		}
+		_, err := l.Raw.SaveTemplates(study, me, rawdata.TemplatesRequest{Head: l.head("", 0), Dataset: dataset})
+		must(t, err)
+		_, err = l.uses("example", dataset, "i11", true)
+		must(t, err)
+		first := slices.Contains(open, 0)
+		want := map[string]string{}
+		check := func() {
+			t.Helper()
+			if first {
+				want[sets[0].ID] = "i10"
+				if slices.Contains(open, 1) {
+					want[sets[1].ID] = "i25"
+				}
+			}
+			equal(t, handed(l), want)
+		}
+		check()
+		for k := range sets {
+			if !slices.Contains(open, k) {
+				l.opened(sets[k])
+				open, first = append(open, k), true
+				check()
+			}
+		}
+	}
 	for _, draft := range []bool{false, true} {
 		l := fresh(t)
-		same := func(i int) string {
-			return map[int]string{10: "。请尽快修复这个问题。", 25: "。请尽快修复这个问题。", 26: "。请尽快修复这个问题。"}[i]
-		}
-		table := strings.Split(spread(40, ",account", func(i int) string { return fmt.Sprint(",p", i) }), "\n")
-		for i := range 40 {
-			table[i+1] = strings.Replace(table[i+1], ",2025", same(i)+",2025", 1)
-		}
 		dataset := l.data(strings.Join(table, "\n"))
 		first := l.draft(l.head("", 0), dataset, apart, "i10", "i30")
 		opened := l.opened(l.rare(dataset, anyTime, "i25", "i35"))
@@ -742,17 +812,7 @@ func TestLossSpreads(t *testing.T) {
 			equal(t, []any{len(lost), l.short(lost[0].Items)}, []any{1, want})
 		}
 		equal(t, l.view(opened.ID).Details.Burned[0].Cause, closed)
-		left := map[string]string{}
-		l.read(func(r *Reader) error {
-			list, err := r.Sets()
-			for _, x := range list {
-				if x.Role == Dev {
-					left[x.Origin.ID] += l.short([]string{x.Details.Items[0].Item})
-				}
-			}
-			return err
-		})
-		equal(t, left, map[string]string{closed.ID: "i10", opened.ID: "i25"})
+		equal(t, handed(l), map[string]string{closed.ID: "i10", opened.ID: "i25"})
 	}
 
 	// While its set is closed, what an earlier draw of it lost is development for
