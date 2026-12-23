@@ -15,6 +15,8 @@ import (
 // Hooks are scoped to a single invocation; the CLI always uses a zero runner.
 type runner struct {
 	control *Control
+	// simulated is set by the one entry for manifests that carry the mark.
+	simulated bool
 	// admit lets a manifest with a mark run. Without it, none may.
 	admit          func(manifest []byte, study *os.Root) (*Manifest, error)
 	beforeCreate   func(*os.Root, string)
@@ -69,7 +71,7 @@ func RunSimulated(manifest, runs string, check func(*Simulation, string) error, 
 	if check == nil || control == nil {
 		return "", 2, ErrSimulated
 	}
-	r := runner{control: control, admit: func(b []byte, study *os.Root) (*Manifest, error) {
+	r := runner{control: control, simulated: true, admit: func(b []byte, study *os.Root) (*Manifest, error) {
 		m, _, err := decode(b)
 		if err != nil {
 			return nil, err
@@ -85,17 +87,12 @@ func RunSimulated(manifest, runs string, check func(*Simulation, string) error, 
 	return r.run(manifest, runs)
 }
 
-// formal refuses the marks by name, whatever they hold.
+// formal refuses a derivation by name, whatever it holds.
 func formal(manifest []byte) error {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(manifest, &fields)
-	for _, mark := range []struct {
-		name string
-		err  error
-	}{{"derivation", errDerived}, {"simulated", ErrSimulated}} {
-		if _, ok := fields[mark.name]; ok {
-			return mark.err
-		}
+	if _, ok := fields["derivation"]; ok {
+		return errDerived
 	}
 	return nil
 }
@@ -135,6 +132,10 @@ func (r runner) run(filename, runs string) (string, int, error) {
 	b, err := readManifest(source, name)
 	if err != nil {
 		return "", 2, err
+	}
+	// The mark is settled first, before a reservation or a folder is made.
+	if r.simulated != (len(marks(b)) > 0) {
+		return "", 2, ErrSimulated
 	}
 	admitted := &Manifest{}
 	if r.admit == nil {

@@ -88,10 +88,35 @@ type EngineReport struct {
 	Missing   string         `json:"missing"`
 	Defaults  map[string]any `json:"defaults"`
 }
+
+// Freedom is the degrees of freedom as a report writes them: a number, or the
+// word "normal" for a test that uses the normal distribution.
+type Freedom string
+
+const Normal Freedom = "normal"
+
+func (f *Freedom) UnmarshalJSON(b []byte) error {
+	if string(b) == `"normal"` {
+		*f = Normal
+		return nil
+	}
+	var n json.Number
+	err := json.Unmarshal(b, &n)
+	*f = Freedom(n)
+	return err
+}
+
+func (f Freedom) MarshalJSON() ([]byte, error) {
+	if f == Normal {
+		return []byte(`"normal"`), nil
+	}
+	return json.Marshal(json.Number(f))
+}
+
 type Statistics struct {
 	Inference
 	Groups     *int          `json:"groups"`
-	DF         json.Number   `json:"df"`
+	DF         Freedom       `json:"df"`
 	Level      json.Number   `json:"level"`
 	Estimate   json.Number   `json:"estimate"`
 	SE         json.Number   `json:"se"`

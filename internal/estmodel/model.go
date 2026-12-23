@@ -263,6 +263,9 @@ func (d Declaration) reportFields(tree any, clustered bool) []string {
 	number("n", obj["n"], true)
 	inf, _ := obj["inference"].(map[string]any)
 	for _, name := range []string{"estimate", "se", "df", "level"} {
+		if name == "df" && inf[name] == string(Normal) {
+			continue
+		}
 		number("inference."+name, inf[name], false)
 	}
 	if clustered || inf["groups"] != nil {

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,8 +24,9 @@ import (
 )
 
 const (
-	maxScript = 16 << 20 // one file of an analysis
-	maxOutput = 64 << 20 // all that one replicate writes
+	maxScript  = 16 << 20 // one file of an analysis
+	maxScripts = 64 << 20 // all of them
+	maxOutput  = 64 << 20 // all that the commands of one replicate write
 )
 
 // work is one execution of a plan. A later one goes on where it ended.
@@ -34,10 +37,14 @@ type work struct {
 	scripts map[string][]byte
 	logs    map[string]map[int]Rep
 	ends    map[string]int64
+	account *account
+	ledger  *writer
 	price   int64
-	cost    int64
-	spent   time.Duration
 }
+
+// folder is where the commands run. It lies within what the lock of the plan
+// covers, so no other plan can use or clear it.
+func (w *work) folder() string { return path.Join(home(w.ref.Study, w.ref.ID), "work") }
 
 // Run carries out the plan of a job and publishes its result. When ctx ends it
 // returns without one, and the next call for the plan adds only what is missing.
@@ -49,8 +56,7 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 	if err != nil {
 		return refs.Object{}, err
 	}
-	dir := path.Join(home(plan.Study, plan.ID), "results")
-	if err = s.folder(dir); err != nil {
+	if err = s.folder(path.Join(home(plan.Study, plan.ID), "results")); err != nil {
 		return refs.Object{}, err
 	}
 	l, err := vfs.Lock(s.root(), path.Join(home(plan.Study, plan.ID), ".run.lock"))
@@ -58,28 +64,25 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 		return refs.Object{}, err
 	}
 	defer l.Close()
-	if o, err := s.finished(plan); !errors.Is(err, os.ErrNotExist) {
-		return o, err
+	o, err := s.finished(plan)
+	if err == nil {
+		if _, err = s.Result(o.Ref); err != nil {
+			return refs.Object{}, err
+		}
+		return o, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return refs.Object{}, err
 	}
 	// Results list those of former versions, so none may appear after a later one.
 	if err = s.current(plan); err != nil {
 		return refs.Object{}, err
 	}
-	w := &work{setup: x, store: s, job: job, logs: map[string]map[int]Rep{}, ends: map[string]int64{}}
-	if w.scripts, err = s.scripts(x); err != nil {
+	w := &work{setup: x, store: s, job: job}
+	if err = w.prepare(); err != nil {
 		return refs.Object{}, err
 	}
-	for _, st := range x.streams {
-		reps, end, err := s.reps(x, st.key)
-		if err != nil {
-			return refs.Object{}, err
-		}
-		w.logs[st.key], w.ends[st.key] = reps, end
-		for _, r := range reps {
-			w.cost += r.CostMicros
-			w.spent += time.Duration(r.MS) * time.Millisecond
-		}
-	}
+	defer w.ledger.Close()
 	halt := ""
 	for _, st := range x.streams {
 		if halt, err = w.fill(ctx, st); err != nil {
@@ -89,8 +92,15 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 			break
 		}
 	}
-	r, err := s.conclude(x, w.logs, halt, func(stream) int { return most })
+	// Nothing is published without a grant, even when nothing had to run.
+	if err = w.authorize(); err != nil {
+		return refs.Object{}, err
+	}
+	r, err := x.conclude(w.logs, w.account.of(x.binding), halt)
 	if err != nil {
+		return refs.Object{}, err
+	}
+	if err = w.note(use{Event: "stop", Stops: r.stops()}); err != nil {
 		return refs.Object{}, err
 	}
 	if err = s.publish(resultFile(plan.Study, plan.ID, plan.Version), r); err != nil {
@@ -99,74 +109,129 @@ func (s *Store) Run(ctx context.Context, job string, plan refs.Ref) (refs.Object
 	return s.finished(plan)
 }
 
+// prepare reads all that is there and settles what an earlier process left.
+func (w *work) prepare() error {
+	s := w.store
+	err := w.authorize()
+	if err != nil {
+		return err
+	}
+	if w.scripts, err = s.scripts(w.setup); err != nil {
+		return err
+	}
+	var end int64
+	if w.account, end, err = s.account(w.ref.Study, w.ref.ID); err != nil {
+		return err
+	}
+	if w.ledger, err = s.open(usageFile(w.ref.Study, w.ref.ID), end, maxUse, maxUsage); err != nil {
+		return err
+	}
+	if err = w.recover(); err == nil {
+		err = w.room(w.account.of(w.binding))
+	}
+	w.logs, w.ends = map[string]map[int]Rep{}, map[string]int64{}
+	for _, st := range w.streams {
+		if err == nil {
+			w.logs[st.key], w.ends[st.key], err = s.reps(w.setup, st)
+		}
+	}
+	if err == nil {
+		err = w.whole()
+	}
+	if err != nil {
+		w.ledger.Close()
+	}
+	return err
+}
+
+func (w *work) authorize() error {
+	var err error
+	if w.price, err = w.store.Jobs.Authorize(w.job, w.task()); err == nil && w.price < 0 {
+		err = invalid("price_micros")
+	}
+	return err
+}
+
 // fill runs the replicates that a stream still lacks. It returns the cap that
 // ends the plan, if one is reached.
 func (w *work) fill(ctx context.Context, st stream) (string, error) {
-	t := w.tally(st)
-	log, err := w.store.open(w.log(st.key), w.ends[st.key])
+	t := w.tally(st, w.logs[st.key])
+	log, err := w.store.open(w.log(st.key), w.ends[st.key], maxLine, maxLog)
 	if err != nil {
 		return "", err
 	}
 	defer log.Close()
-	for t.stop() == "" {
-		if w.price, err = w.store.Jobs.Authorize(w.job, w.task()); err != nil {
-			return "", err
-		}
-		if w.price < 0 {
-			return "", invalid("price_micros")
-		}
-		for range batch {
-			r, ok := w.logs[st.key][t.reps+1]
-			if !ok {
-				halt := ""
-				if r, halt, err = w.next(ctx, log, st, t.reps+1); err != nil || halt != "" {
-					return halt, err
-				}
+	for t.ended() == "" {
+		if t.reps%batch == 0 {
+			if err = w.authorize(); err != nil {
+				return "", err
 			}
-			t.add(r)
 		}
+		r, ok := w.logs[st.key][t.reps+1]
+		if !ok {
+			halt := ""
+			if r, halt, err = w.next(ctx, log, st, t.reps+1); err != nil || halt != "" {
+				return halt, err
+			}
+		}
+		t.add(r)
 	}
 	return "", nil
 }
 
 // next runs one replicate within what is left of the caps and stores it.
-func (w *work) next(ctx context.Context, log *writer, st stream, rep int) (Rep, string, error) {
-	left := time.Duration(w.plan.Caps.Minutes)*time.Minute - w.spent
-	if w.price > w.plan.Caps.CostMicros-w.cost {
-		return Rep{}, stopCost, nil
+func (w *work) next(ctx context.Context, log *writer, st stream, rep int) (r Rep, halt string, err error) {
+	used := w.account.of(w.binding)
+	left := int64(w.plan.Caps.Minutes)*60_000 - used.ms
+	if w.price > w.plan.Caps.CostMicros-used.cost {
+		return r, stopCost, nil
 	}
 	if left <= 0 {
-		return Rep{}, stopMinutes, nil
+		return r, stopMinutes, nil
 	}
-	if err := ctx.Err(); err != nil {
-		return Rep{}, "", err
+	if err = ctx.Err(); err != nil {
+		return r, "", err
 	}
-	limited, cancel := context.WithTimeout(ctx, left)
-	defer cancel()
+	digest, err := w.store.digest(w.setup, w.ref, st, rep)
+	if err != nil {
+		return r, "", err
+	}
+	if w.ledger.end+4*maxUse > w.ledger.limit {
+		return r, "", errFull
+	}
 	start := time.Now()
+	if err = w.note(use{Event: "start", Job: w.job, Stream: st.key, Rep: rep, At: start.UTC().Format(time.RFC3339Nano), PriceMicros: w.price, LimitMS: w.limit(left)}); err != nil {
+		return r, "", err
+	}
+	limited, cancel := context.WithTimeout(ctx, time.Duration(left)*time.Millisecond)
+	defer cancel()
 	run := w.store.run
 	if run == nil {
 		run = func(_ *setup, st stream, rep int) (Rep, error) { return w.replicate(limited, st, rep) }
 	}
-	r, err := run(w.setup, st, rep)
+	r, err = run(w.setup, st, rep)
+	if errors.Is(err, ErrRunning) {
+		return r, "", err // the account stays open, and the next process clears the job
+	}
 	// What was cut off says nothing about the script. It is run again later.
-	if limited.Err() != nil && !errors.Is(err, ErrRunning) {
-		if ctx.Err() != nil {
-			return r, "", ctx.Err()
+	if limited.Err() != nil {
+		if err = ctx.Err(); err == nil {
+			halt = stopMinutes
 		}
-		return r, stopMinutes, nil
 	}
-	if err != nil {
-		return r, "", err
+	stored := err == nil && halt == ""
+	if stored {
+		r.Source, r.Stream, r.Rep, r.Manifest = w.ref, st.key, rep, digest
+		r.Seal = r.sealed()
+		// Without the line nobody knows here whether it was stored. That is for
+		// the next process to find out.
+		if err = log.append(r); err != nil {
+			return r, "", err
+		}
+		w.logs[st.key][rep] = r
 	}
-	r.Binding, r.Stream, r.Rep, r.CostMicros, r.MS = w.binding, st.key, rep, w.price, time.Since(start).Milliseconds()
-	if err = log.append(r); err != nil {
-		return r, "", err
-	}
-	w.logs[st.key][rep] = r
-	w.cost += r.CostMicros
-	w.spent += time.Duration(r.MS) * time.Millisecond
-	return r, "", nil
+	end := use{Event: "end", Stream: st.key, Rep: rep, MS: min(time.Since(start).Milliseconds(), maxMS), Settled: stored}
+	return r, halt, errors.Join(err, w.note(end))
 }
 
 // scripts reads the files of the analysis once and holds them to its digests.
@@ -179,15 +244,16 @@ func (s *Store) scripts(x *setup) (map[string][]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
-	out := map[string][]byte{}
+	out, left := map[string][]byte{}, int64(maxScripts)
 	for _, f := range x.manifest.Files {
 		if f.Role == "input" {
 			continue
 		}
-		b, err := script(root, f.Path)
+		b, err := script(root, f.Path, left)
 		if err != nil {
 			return nil, err
 		}
+		left -= int64(len(b))
 		if vfs.Hash(b) != f.SHA256 {
 			return nil, fmt.Errorf("%w：%s", refs.ErrDigest, f.Path)
 		}
@@ -206,7 +272,7 @@ func (s *Store) scripts(x *setup) (map[string][]byte, error) {
 	return out, nil
 }
 
-func script(root *os.Root, name string) ([]byte, error) {
+func script(root *os.Root, name string, left int64) ([]byte, error) {
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -216,7 +282,7 @@ func script(root *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !i.Mode().IsRegular() || i.Size() > maxScript {
+	if !i.Mode().IsRegular() || i.Size() > min(maxScript, left) {
 		return nil, invalid("analysis.files." + name)
 	}
 	return io.ReadAll(f)
@@ -225,51 +291,46 @@ func script(root *os.Root, name string) ([]byte, error) {
 // declaration is where the reader of model reports looks for the declaration.
 const declaration = "model.json"
 
-// marked completes the manifest of the analysis for one replicate. It differs
-// from the one of a real run in the mark and in having no reference.
-func (x *setup) marked(st stream, rep int, inputs map[string][]byte, scripts map[string][]byte) ([]byte, error) {
+// template completes the manifest of the analysis but for the digests of the
+// generated files. It differs from the one of a real run in having no reference.
+func (x *setup) template() error {
 	list := []design.Input{}
 	for _, name := range files {
-		list = append(list, design.Input{Path: name, SHA256: vfs.Hash(inputs[name])})
+		list = append(list, design.Input{Path: name, SHA256: strings.Repeat("0", 64)})
 	}
 	b, err := design.Manifest(x.analysis, list)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var m map[string]json.RawMessage
-	var sources []json.RawMessage
-	if json.Unmarshal(b, &m) != nil || json.Unmarshal(m["files"], &sources) != nil {
-		return nil, refs.ErrDamaged
+	if json.Unmarshal(b, &x.base) != nil || json.Unmarshal(x.base["files"], &x.sources) != nil {
+		return refs.ErrDamaged
 	}
-	put := func(name string, v any) {
-		if err == nil {
-			m[name], err = json.Marshal(v)
+	if !slices.ContainsFunc(x.manifest.Files, func(f baseline.Source) bool { return f.Path == declaration }) {
+		x.sources = append(x.sources, map[string]any{"path": declaration, "role": "support", "sha256": vfs.Hash(x.analysis.Decl)})
+	}
+	x.base["reference"] = json.RawMessage(`{"kind":"none"}`)
+	return nil
+}
+
+// marked is the manifest of one replicate.
+func (x *setup) marked(source refs.Ref, st stream, rep int, inputs map[string][]byte) ([]byte, error) {
+	list := []map[string]any{}
+	for _, f := range x.sources {
+		if f["role"] == "input" {
+			f = maps.Clone(f)
+			f["sha256"] = vfs.Hash(inputs[f["path"].(string)])
 		}
+		list = append(list, f)
 	}
-	if !x.declares() {
-		f, e := json.Marshal(baseline.Source{Path: declaration, Role: "support", SHA256: vfs.Hash(scripts[declaration])})
-		sources, err = append(sources, f), e
-		put("files", sources)
+	m := map[string]any{}
+	for name, v := range x.base {
+		m[name] = v
 	}
-	put("reference", map[string]string{"kind": "none"})
-	put("simulated", x.mark(st, rep))
-	if err != nil {
-		return nil, err
-	}
+	m["files"], m["simulated"] = list, mark(source, st, rep)
 	return refs.Canonical(m)
 }
 
-func (x *setup) declares() bool {
-	for _, f := range x.manifest.Files {
-		if f.Path == declaration {
-			return true
-		}
-	}
-	return false
-}
-
-func (x *setup) mark(st stream, rep int) baseline.Simulation {
-	r := x.ref
+func mark(r refs.Ref, st stream, rep int) baseline.Simulation {
 	return baseline.Simulation{Plan: baseline.Plan{Study: baseline.PlanStudy{ID: r.Study.ID, Synthetic: r.Study.Synthetic}, Kind: r.Kind, ID: r.ID, Version: r.Version, SHA256: r.SHA256},
 		Scenario: st.key, Rep: rep}
 }
@@ -278,13 +339,12 @@ func (x *setup) mark(st stream, rep int) baseline.Simulation {
 // layout as a real run. The folder goes once its outcome is known: the plan can
 // make it again.
 func (w *work) replicate(ctx context.Context, st stream, rep int) (out Rep, err error) {
-	root := w.store.root()
-	dir := path.Join("work", vfs.Hash([]byte(fmt.Sprintf("%s\x00%s\x00%d", w.binding, st.key, rep)))[:24])
+	root, dir := w.store.root(), w.folder()
 	if err = root.RemoveAll(dir); err != nil {
 		return out, err
 	}
 	inputs := st.world.generate(*w.plan.Seed, st.key, rep)
-	manifest, err := w.marked(st, rep, inputs, w.scripts)
+	manifest, err := w.marked(w.ref, st, rep, inputs)
 	if err != nil {
 		return out, err
 	}
@@ -324,7 +384,7 @@ func (w *work) replicate(ctx context.Context, st stream, rep int) (out Rep, err 
 	defer stop()
 	out.Manifest = vfs.Hash(manifest)
 	line, _, err := baseline.RunSimulated(filepath.Join(base, "study", "manifest.json"), filepath.Join(base, "runs"), func(m *baseline.Simulation, sha string) error {
-		if *m != w.mark(st, rep) || sha != out.Manifest {
+		if *m != mark(w.ref, st, rep) || sha != out.Manifest {
 			return refs.ErrDigest
 		}
 		return ctx.Err()
@@ -346,18 +406,24 @@ func put(root *os.Root, name string, data []byte) error {
 	return root.WriteFile(name, data, 0o600)
 }
 
-// oversized adds up what a replicate wrote before any of it is read.
+// oversized adds up what the commands of a replicate wrote or printed, before any
+// of it is read. Their inputs and scripts are in the archive too, but are not theirs.
 func oversized(dir string) (bool, error) {
 	total := int64(0)
-	err := filepath.WalkDir(dir, func(_ string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
+	for _, part := range []string{"outputs", "logs"} {
+		err := filepath.WalkDir(filepath.Join(dir, part), func(_ string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			i, err := e.Info()
+			if err == nil {
+				total += i.Size()
+			}
 			return err
+		})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
 		}
-		i, err := e.Info()
-		if err == nil {
-			total += i.Size()
-		}
-		return err
-	})
-	return total > maxOutput, err
+	}
+	return total > maxOutput, nil
 }

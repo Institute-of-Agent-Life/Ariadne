@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
@@ -126,12 +127,12 @@ func TestUnclearReports(t *testing.T) {
 	w := l.begin(l.save(p, 0))
 	for i, class := range want {
 		key := fmt.Sprint("case", i)
-		r, err := w.replicate(context.Background(), w.stream(key), 1)
+		r, err := w.replicate(context.Background(), w.at(key), 1)
 		must(t, err)
 		outcome := NoEstimate
 		if class == "" {
 			outcome = Estimated
-			g, err := team(0)(w.setup, w.stream(key), 1)
+			g, err := team(0)(w.setup, w.at(key), 1)
 			must(t, err)
 			if len(r.Terms) != 3 {
 				t.Fatal(r)
@@ -153,4 +154,66 @@ func TestUnclearReports(t *testing.T) {
 		}
 	}
 	empty(t, l)
+}
+
+// The report of the terms counts by where it is, not by how the manifest writes
+// it. A warning counts only beside a word on convergence.
+func TestTermsReport(t *testing.T) {
+	t.Parallel()
+	l, version := fresh(t), 0
+	const (
+		none  = `{"schema":"ariadne.model-terms/v1","converged":false,"flags":["few answers"],"terms":[]}`
+		main  = "import analyze,json\nfrom pathlib import Path\nanalyze.main()\n"
+		again = main + "r=json.loads(Path('out/model.json').read_text())\n%s\nPath('out/model.json').write_text(json.dumps(r))"
+	)
+	writes := func(text string) string { return main + "Path('out/terms.json').write_text('''" + text + "''')" }
+	unsaid := strings.Replace(none, `"converged":false,`, "", 1)
+	fine := strings.Replace(none, "false", "true", 1)
+	for name, c := range map[string]struct {
+		script, output, stdout string // where the terms are written or printed
+		outcome, class         string
+		flags                  int
+	}{
+		"plain":            {writes(none), "out/terms.json", "", NoEstimate, "not_converged", 1},
+		"spelled":          {writes(none), "./out//terms.json", "", NoEstimate, "not_converged", 1},
+		"printed":          {main, "", "out/terms.json", NoEstimate, "not_converged", 1},
+		"printed, spelled": {main, "", "./out//terms.json", NoEstimate, "not_converged", 1},
+		"unsaid":           {writes(unsaid), "out/terms.json", "", NoEstimate, "terms.converged", 0},
+		"converged":        {writes(fine), "out/terms.json", "", Estimated, "", 1},
+		"not there":        {main, "", "", Estimated, "", 0},
+		"normal":           {fmt.Sprintf(again, `r["inference"]["df"]="normal"`), "", "", Estimated, "", 0},
+		"version":          {fmt.Sprintf(again, `r["inference"]["df"]="normal";r["engine"]["version"]="0.0"`), "", "", NoEstimate, "report.engine.version", 0},
+		"algorithm":        {fmt.Sprintf(again, `r["inference"]["df"]="normal";del r["engine"]["algorithm"]`), "", "", NoEstimate, "report.engine.algorithm", 0},
+		"defaults":         {fmt.Sprintf(again, `r["inference"]["df"]="normal";del r["engine"]["defaults"]`), "", "", NoEstimate, "report.engine.defaults", 0},
+	} {
+		analysis := l.analyse(func(a *design.Analysis) {
+			l.uses(c.script)(a)
+			b, err := os.ReadFile(examples + "analyze.py")
+			must(t, err)
+			l.support(a, map[string]string{"path": "analyze.py", "role": "script", "sha256": fs.Hash(b)})
+			a.Manifest = edit(t, a.Manifest, []string{"/usr/bin/python3", "-c", "import sys; sys.path.insert(0,'.'); exec(open('other.py').read())"}, "steps", 0, "pipeline", 0)
+			outputs := []string{"out/sample.csv", "out/population.csv", "out/model.json"}
+			if c.output != "" {
+				outputs = append(outputs, c.output)
+			}
+			a.Manifest = edit(t, a.Manifest, outputs, "steps", 0, "outputs")
+			if c.stdout != "" {
+				var m struct{ Steps []any }
+				must(t, json.Unmarshal(a.Manifest, &m))
+				a.Manifest = edit(t, a.Manifest, append(m.Steps, map[string]any{"name": "terms", "role": "adapter", "workdir": ".", "timeout_seconds": 9,
+					"pipeline": []any{[]string{"/bin/echo", none}}, "stdout": c.stdout, "outputs": []string{}}), "steps")
+			}
+		})
+		p := plan(t, "simulation.json", analysis)
+		if c.output+c.stdout != "" {
+			p.Scenarios[2].Expected = Expected{Mode: "flags", Flag: ptr("few answers"), MinShare: ptr(json.Number("0.9"))}
+		}
+		w := l.begin(l.save(p, version))
+		version++
+		r, err := w.replicate(context.Background(), w.at("loss"), 1)
+		must(t, err)
+		if r.Outcome != c.outcome || r.Class != c.class || len(r.Flags) != c.flags {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
 }

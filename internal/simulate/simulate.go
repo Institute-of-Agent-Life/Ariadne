@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
@@ -48,8 +49,13 @@ type Jobs interface {
 	// Authorize reports whether a job may go on with its task, and what one
 	// replicate costs. It is asked before each batch.
 	Authorize(job string, t Task) (micros int64, err error)
-	// Open ends whatever an earlier process of the job left running. Then it gives
-	// one replicate a process group of its own, which end closes with all members.
+	// Clear ends whatever any process of a job left running, also when that process
+	// is gone and when another job goes on with the plan. Nil says that this was
+	// checked and that no process group of the job has a member left. A job layer
+	// that cannot tell has to give an error.
+	Clear(job string) error
+	// Open gives one replicate a process group of its own and writes it down before
+	// anything starts in it. The function closes the group with all its members.
 	Open(job string) (control *baseline.Control, end func() error, err error)
 }
 
@@ -63,6 +69,8 @@ type Store struct {
 	// For tests of the arithmetic, which need many replicates and no process.
 	run   func(*setup, stream, int) (Rep, error)
 	flush func(*os.File) error
+
+	digests sync.Map // of the manifests of replicates, by material
 }
 
 func (s *Store) root() *os.Root { return s.Design.Journal.Root }
@@ -107,7 +115,7 @@ func (s *Store) Resolve(r refs.Ref) (refs.Object, error) {
 	if r.Kind == resultKind {
 		name = resultFile(r.Study, id, version)
 	}
-	b, err := s.read(name, 16<<20)
+	b, err := s.read(name, maxFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return refs.Object{}, refs.ErrNotFound
 	}
@@ -142,9 +150,15 @@ func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// publish writes a new immutable file. The caller holds the lock for it, so a
-// temporary file is what a crash left.
+// maxFile is the size of a plan or a result.
+const maxFile = 16 << 20
+
+// publish writes a new immutable file, unless it could not be read back. The
+// caller holds the lock for it, so a temporary file is what a crash left.
 func (s *Store) publish(name string, content any) error {
+	if b, err := json.Marshal(content); err != nil || len(b) > maxFile {
+		return invalid("size")
+	}
 	dir := path.Dir(name)
 	if err := s.folder(dir); err != nil {
 		return err
@@ -181,7 +195,7 @@ func (s *Store) latest(study refs.Study, id string) (int, error) {
 }
 
 func (s *Store) version(study refs.Study, id string, n int) (refs.Object, error) {
-	b, err := s.read(planFile(study, id, n), 16<<20)
+	b, err := s.read(planFile(study, id, n), maxFile)
 	return refs.Object{Ref: refs.Ref{Study: study, Kind: planKind, ID: id, Version: n, SHA256: fs.Hash(b)}, Content: b}, err
 }
 
@@ -208,7 +222,8 @@ func (s *Store) Save(study refs.Study, by refs.Actor, q PlanRequest) (refs.Objec
 	}
 	var out refs.Object
 	return out, s.Design.Read(study, func(r *design.Reader) error {
-		if _, err := prepare(r, q.Plan); err != nil {
+		x, err := prepare(r, q.Plan)
+		if err != nil {
 			return err
 		}
 		content, err := json.Marshal(q.Plan)
@@ -233,11 +248,23 @@ func (s *Store) Save(study refs.Study, by refs.Actor, q PlanRequest) (refs.Objec
 		if n > q.BaseVersion {
 			return &refs.Stale{Latest: out}
 		}
+		if err = s.room(x, study, id); err != nil {
+			return err
+		}
 		if err = s.publish(planFile(study, id, n+1), q.Plan); err == nil {
 			out, err = s.version(study, id, n+1)
 		}
 		return err
 	})
+}
+
+// room checks the caps of a plan against what was used so far.
+func (s *Store) room(x *setup, study refs.Study, id string) error {
+	a, _, err := s.account(study, id)
+	if err != nil {
+		return err
+	}
+	return x.room(a.of(x.binding))
 }
 
 // load reads a plan and checks it again with everything it refers to.
@@ -293,6 +320,13 @@ func (s *Store) Dispatch(by refs.Actor, request string, plan refs.Ref) (string, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
+	// What would stop the job at once is said here already.
+	if err = s.room(x, plan.Study, plan.ID); err != nil {
+		return "", err
+	}
+	if _, err = s.scripts(x); err != nil {
+		return "", err
+	}
 	return s.Jobs.Dispatch(by, request, x.task())
 }
 
@@ -308,7 +342,7 @@ func (s *Store) current(plan refs.Ref) error {
 
 // finished reads the result of a plan.
 func (s *Store) finished(plan refs.Ref) (refs.Object, error) {
-	b, err := s.read(resultFile(plan.Study, plan.ID, plan.Version), 16<<20)
+	b, err := s.read(resultFile(plan.Study, plan.ID, plan.Version), maxFile)
 	return refs.Object{Ref: resultRef(plan, fs.Hash(b)), Content: b}, err
 }
 

@@ -33,7 +33,7 @@ func counted(n *int, at int, stop func()) func(*setup, stream, int) (Rep, error)
 func (l *lab) logs() map[string]string {
 	out := map[string]string{}
 	must(l.t, filepath.WalkDir(filepath.Join(l.root().Name(), "simulations"), func(p string, e os.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(p, ".jsonl") {
+		if err == nil && filepath.Base(filepath.Dir(filepath.Dir(p))) == "reps" {
 			var b []byte
 			b, err = os.ReadFile(p)
 			out[p] = string(b)
@@ -99,6 +99,22 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// spent enters time that an attempt used which gave nothing.
+func (l *lab) spent(plan refs.Ref, ms int64) {
+	l.t.Helper()
+	x, err := l.load(plan)
+	must(l.t, err)
+	w := &work{setup: x, store: l.Store}
+	var end int64
+	w.account, end, err = l.account(plan.Study, plan.ID)
+	must(l.t, err)
+	w.ledger, err = l.open(usageFile(plan.Study, plan.ID), end, maxUse, maxUsage)
+	must(l.t, err)
+	defer w.ledger.Close()
+	must(l.t, w.note(use{Event: "start", Job: "job-0", Stream: x.streams[0].key, Rep: most}))
+	must(l.t, w.note(use{Event: "end", Stream: x.streams[0].key, Rep: most, MS: ms}))
+}
+
 // Replicates serve another version only when nothing changed but how many there
 // are to be.
 func TestReplicatesBelongToTheirPlan(t *testing.T) {
@@ -155,33 +171,89 @@ func TestReplicatesBelongToTheirPlan(t *testing.T) {
 			t.Fatal(name, n, r.Earlier)
 		}
 	}
-	// A line of another plan, seed or stream is damage and no replicate.
+	// A line of another plan or stream, or one that was changed, is damage and no
+	// replicate. Those with a new seal are found by what they hold.
 	x, err := l.load(first2(l, ref))
 	must(t, err)
-	reps, _, err := l.reps(x, "zero")
+	reps, _, err := l.reps(x, x.at("zero"))
 	must(t, err)
-	for name, change := range map[string]func(*Rep){
-		"binding": func(r *Rep) { r.Binding = strings.Repeat("0", 64) },
-		"stream":  func(r *Rep) { r.Stream = "known" },
-		"rep":     func(r *Rep) { r.Rep = 2 },
-		"none":    func(r *Rep) { r.Rep = 0 },
-		"far":     func(r *Rep) { r.Rep = most + 1 },
-		"empty":   func(r *Rep) { r.Terms = nil },
-		"class":   func(r *Rep) { r.Outcome = Failed },
-		"cost":    func(r *Rep) { r.CostMicros = -1 },
-		"time":    func(r *Rep) { r.MS = -1 },
-		"se":      func(r *Rep) { r.Terms = []Term{{Term: "fast"}} },
-	} {
-		bad, good := reps[1], reps[2]
-		change(&bad)
-		a, err := json.Marshal(bad)
-		must(t, err)
-		b, err := json.Marshal(good)
-		must(t, err)
-		must(t, l.root().WriteFile(x.log("zero"), []byte(string(b)+"\n"+string(a)+"\n"), 0o600))
-		if _, _, err = l.reps(x, "zero"); !errors.Is(err, refs.ErrDamaged) {
-			t.Fatal(name, err)
+	later, err := l.version(study, x.ref.ID, 2)
+	must(t, err)
+	other, err := l.Save(study, me, PlanRequest{l.head("other", 0), first})
+	must(t, err)
+	written := func(rows ...Rep) error {
+		text := ""
+		for _, r := range rows {
+			b, err := json.Marshal(r)
+			must(t, err)
+			text += string(b) + "\n"
 		}
+		must(t, l.root().WriteFile(x.log("zero"), []byte(text), 0o600))
+		_, _, err = l.reps(x, x.at("zero"))
+		return err
+	}
+	must(t, written(reps[2], reps[1]))
+	is(t, written(reps[2], reps[1], reps[2]), refs.ErrDamaged)
+	digest := func(x *setup, source refs.Ref) string {
+		d, err := l.digest(x, source, x.at("zero"), 1)
+		must(t, err)
+		return d
+	}
+	term := func(change func(*Term)) func(*Rep) {
+		return func(r *Rep) { r.Terms = slices.Clone(r.Terms); change(&r.Terms[0]) }
+	}
+	for name, change := range map[string]func(*Rep){
+		"stream":   func(r *Rep) { r.Stream = "known" },
+		"rep":      func(r *Rep) { r.Rep = 3 },
+		"none":     func(r *Rep) { r.Rep = 0 },
+		"far":      func(r *Rep) { r.Rep = most + 1 },
+		"manifest": func(r *Rep) { r.Manifest = "" },
+		"swapped":  func(r *Rep) { r.Manifest = reps[2].Manifest },
+		"sha":      func(r *Rep) { r.Source.SHA256 = later.Ref.SHA256; r.Manifest = digest(x, r.Source) },
+		"plan":     func(r *Rep) { r.Source = other.Ref; r.Manifest = digest(x, r.Source) },
+		"empty":    func(r *Rep) { r.Terms = nil },
+		"class":    func(r *Rep) { r.Outcome = Failed },
+		"named":    func(r *Rep) { r.Class = "x" },
+		"unnamed":  func(r *Rep) { r.Outcome, r.Terms = Failed, nil },
+		"outcome":  func(r *Rep) { r.Outcome, r.Class, r.Terms = "lost", "x", nil },
+		"flag":     func(r *Rep) { r.Flags = []string{"few answers"} },
+		"twice":    func(r *Rep) { r.Terms = append(slices.Clone(r.Terms), r.Terms[0]) },
+		"term":     term(func(m *Term) { m.Term = "other" }),
+		"se":       term(func(m *Term) { m.SE = 0 }),
+		"df":       term(func(m *Term) { m.DF = ptr(0.0) }),
+		"ci":       term(func(m *Term) { m.CI[1] = m.Estimate - 1 }),
+	} {
+		bad := reps[1]
+		change(&bad)
+		bad.Seal = bad.sealed()
+		if err := written(reps[2], bad); !errors.Is(err, refs.ErrDamaged) && !errors.Is(err, refs.ErrDigest) {
+			t.Error(name, err)
+		}
+	}
+	// A version with other people, or whatever, has none of its replicates here.
+	last, err := l.version(study, x.ref.ID, version)
+	must(t, err)
+	y, err := l.load(last.Ref)
+	must(t, err)
+	moved := reps[1]
+	moved.Manifest = digest(y, moved.Source)
+	moved.Seal = moved.sealed()
+	b, err := json.Marshal(moved)
+	must(t, err)
+	must(t, l.root().WriteFile(y.log("zero"), append(b, '\n'), 0o600))
+	_, _, err = l.reps(y, y.at("zero"))
+	is(t, err, refs.ErrDamaged)
+	for name, change := range map[string]func(*Rep){
+		"freedom":  term(func(m *Term) { m.DF = ptr(1e6) }),
+		"estimate": term(func(m *Term) { m.Estimate = (m.CI[0] + m.Estimate) / 2 }),
+	} {
+		bad := reps[1]
+		change(&bad)
+		if err := written(reps[2], bad); !errors.Is(err, refs.ErrDamaged) {
+			t.Error(name, err)
+		}
+		bad.Seal = bad.sealed()
+		must(t, written(reps[2], bad)) // only the seal tells
 	}
 }
 
@@ -224,7 +296,7 @@ func TestCaps(t *testing.T) {
 		is(t, func() error { _, err := l.Dispatch(me, "again", r.Plan); return err }(), ErrFinished)
 		n = 0
 		p.Caps.CostMicros = 1_000_000
-		if _, r = l.finish(l.save(p, 1)); n != 2200-c.runs || r.Verdict != Pass || r.CostMicros != 22000 || r.Earlier[0].CostMicros != int64(10*c.runs) {
+		if _, r = l.finish(l.save(p, 1)); n != 2200-c.runs || r.Verdict != Pass || r.CostMicros != 22000 || c.runs == 0 != (len(r.Earlier) == 0) || c.runs > 0 && r.Earlier[0].CostMicros != int64(10*c.runs) {
 			t.Fatal(name, n, r)
 		}
 	}
@@ -235,17 +307,9 @@ func TestCaps(t *testing.T) {
 	p := plan(t, "simulation.json", l.analyse(nil))
 	p.Caps.Minutes = 1
 	ref := l.save(p, 0)
-	x, err := l.load(ref)
-	must(t, err)
-	log, err := l.open(x.log("zero"), 0)
-	must(t, err)
-	r, err := team(0)(x, x.streams[0], 1)
-	must(t, err)
-	r.Binding, r.Stream, r.Rep, r.MS = x.binding, "zero", 1, 60_000
-	must(t, log.append(r))
-	log.Close()
+	l.spent(ref, 60_000)
 	_, got := l.finish(ref)
-	if n != 0 || got.Scenarios[0].Stop != stopMinutes || got.Scenarios[0].Reps != 1 || got.Verdict != Inconclusive {
+	if n != 0 || got.Scenarios[0].Stop != stopMinutes || got.Scenarios[0].Reps != 0 || got.Verdict != Inconclusive {
 		t.Fatal(n, got)
 	}
 }
@@ -258,14 +322,9 @@ func TestTimeCapDuringAReplicate(t *testing.T) {
 	p := plan(t, "simulation.json", l.analyse(l.uses(sleeper)))
 	p.Caps.Minutes = 1
 	ref := l.save(p, 0)
-	x, err := l.load(ref)
-	must(t, err)
-	log, err := l.open(x.log("zero"), 0)
-	must(t, err)
-	must(t, log.append(Rep{Binding: x.binding, Stream: "zero", Rep: 1, Outcome: Failed, Class: "x", MS: 57_000}))
-	log.Close()
+	l.spent(ref, 57_000)
 	_, r := l.finish(ref)
-	if r.Scenarios[0].Stop != stopMinutes || r.Scenarios[0].Reps != 1 || r.Scenarios[0].Lost.TimedOut != 0 || alive(t, note) {
+	if r.Scenarios[0].Stop != stopMinutes || r.Scenarios[0].Reps != 0 || r.Scenarios[0].Lost.TimedOut != 0 || alive(t, note) {
 		t.Fatal(r)
 	}
 	empty(t, l)
@@ -447,6 +506,9 @@ func TestNoGroup(t *testing.T) {
 	_, err := l.Run(context.Background(), l.dispatch(ref), ref)
 	is(t, err, ErrRunning)
 	empty(t, l)
+	if a, _ := l.used(ref); a.open == nil {
+		t.Fatal("nothing would be cleared")
+	}
 }
 
 func TestTooLargeToRead(t *testing.T) {
@@ -463,7 +525,7 @@ func TestTooLargeToRead(t *testing.T) {
 // say the same.
 func TestDeclarationFile(t *testing.T) {
 	t.Parallel()
-	l := fresh(t)
+	l, version := fresh(t), 0
 	for same, text := range map[bool]string{true: string(analysis(t).Decl), false: string(edit(t, analysis(t).Decl, "0.9", "base", "level"))} {
 		sha := l.script("model.json", text)
 		ref := l.analyse(func(a *design.Analysis) {
@@ -471,10 +533,10 @@ func TestDeclarationFile(t *testing.T) {
 			must(t, json.Unmarshal(a.Manifest, &m))
 			a.Manifest = edit(t, a.Manifest, append(m.Files, map[string]string{"path": "model.json", "role": "support", "sha256": sha}), "files")
 		})
-		x, err := l.load(l.save(plan(t, "simulation.json", ref), len(l.office.jobs)))
+		x, err := l.load(l.save(plan(t, "simulation.json", ref), version))
 		must(t, err)
-		l.dispatch(x.ref)
-		_, err = l.scripts(x)
+		version++
+		_, err = l.Dispatch(me, l.head("", 0).RequestID, x.ref)
 		if same {
 			must(t, err)
 			continue
@@ -509,13 +571,11 @@ func TestRealRunResumes(t *testing.T) {
 		must(t, err)
 		x, err := l.load(ref)
 		must(t, err)
-		got, _, err := l.reps(x, "zero")
+		got, _, err := l.reps(x, x.at("zero"))
 		must(t, err)
 		list := []Rep{}
 		for i := range reps {
-			r := got[i+1]
-			r.MS = 0
-			list = append(list, r)
+			list = append(list, got[i+1])
 		}
 		r, err := l.Result(o.Ref)
 		must(t, err)

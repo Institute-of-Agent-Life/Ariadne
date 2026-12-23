@@ -1,15 +1,85 @@
 package baseline
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"unicode"
 )
 
 const maxRecord = 64 << 20
+
+const simulationMark = "simulated"
+
+// marks lists the names at the top level of a JSON text that read as the mark of
+// a simulation, as they are written. It looks at the names alone: a null, a
+// second one or an odd spelling is a mark as well, though a decoder may drop it.
+// A text that breaks off is searched up to there.
+func marks(text []byte) []string {
+	var found []string
+	d := json.NewDecoder(bytes.NewReader(text))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	for d.More() {
+		t, err := d.Token()
+		name, ok := t.(string)
+		if err != nil || !ok {
+			break
+		}
+		if strings.EqualFold(strings.Map(shown, name), simulationMark) {
+			found = append(found, name)
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			break
+		}
+	}
+	return found
+}
+
+// shown drops the characters that nobody sees.
+func shown(r rune) rune {
+	if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		return -1
+	}
+	return r
+}
+
+// checkMark separates the runs of a simulation from all others. A mark in any of
+// the manifest, the record and the receipt makes a run a simulation. To be read as
+// one, it has to carry the same mark in all three. That the receipt agrees with the
+// record was checked before.
+func (a *archive) checkMark(simulated bool) error {
+	manifest, err := a.evidence("manifest.json")
+	if err != nil {
+		return err
+	}
+	places := [][]string{marks(manifest), a.marks, a.receipts.marks}
+	if !simulated {
+		for _, found := range places {
+			if len(found) > 0 {
+				return ErrSimulated
+			}
+		}
+		return nil
+	}
+	for _, found := range places {
+		if len(found) != 1 || found[0] != simulationMark {
+			return errors.New("模拟标记在清单、运行记录与回执中缺失或不明确")
+		}
+	}
+	m, _, err := decode(manifest)
+	if err != nil || m.Simulated == nil || !reflect.DeepEqual(m.Simulated, a.record.Simulated) {
+		return errors.New("模拟标记在清单与运行记录中不一致")
+	}
+	return nil
+}
 
 // Marked reports whether a run belongs to a simulation. It does not verify the
 // archive, and what it cannot read clearly counts as marked.
@@ -36,7 +106,7 @@ func Marked(dir string) bool {
 	}
 	defer ledger.Close()
 	receipts, err := readReceipts(ledger, id, nil)
-	return err != nil || receipts.run.Simulated != nil
+	return err != nil || len(receipts.marks) > 0
 }
 
 func unmarked(root *os.Root, name string) bool {
@@ -50,19 +120,5 @@ func unmarked(root *os.Root, name string) bool {
 	}
 	b, err := io.ReadAll(f)
 	var fields map[string]json.RawMessage
-	if err != nil || json.Unmarshal(b, &fields) != nil || fields == nil {
-		return false
-	}
-	for key := range fields {
-		letters := strings.Map(func(r rune) rune {
-			if !unicode.IsLetter(r) {
-				return -1
-			}
-			return unicode.ToLower(r)
-		}, key)
-		if letters == "simulated" {
-			return false
-		}
-	}
-	return true
+	return err == nil && json.Unmarshal(b, &fields) == nil && fields != nil && len(marks(b)) == 0
 }

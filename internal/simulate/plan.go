@@ -88,6 +88,8 @@ type setup struct {
 	terms    string // the file with the other terms, if the script writes one
 	streams  []stream
 	binding  string
+	base     map[string]json.RawMessage // of the manifest of each replicate
+	sources  []map[string]any           // its files
 
 	alpha, level, precision, invalid, least float64
 	bounds                                  *[2]float64
@@ -100,6 +102,7 @@ type stream struct {
 	key                  string
 	scenario             *Scenario
 	truth, share         float64
+	basis                Basis
 	condition, mechanism string
 	world                world
 }
@@ -160,12 +163,13 @@ func prepare(r *design.Reader, p Plan) (*setup, error) {
 		}
 		d = &got
 	}
-	for _, step := range []func() error{x.numbers, x.outputs, func() error { return x.scenarios(d) }, func() error { return x.cells(d) }, x.inputs, x.bind} {
+	for _, step := range []func() error{x.numbers, x.outputs, func() error { return x.scenarios(d) }, func() error { return x.cells(d) }, x.template} {
 		if err = step(); err != nil {
 			return nil, err
 		}
 	}
-	return x, nil
+	x.binding, err = p.binding()
+	return x, err
 }
 
 func (x *setup) numbers() error {
@@ -211,8 +215,9 @@ func limits(n *[2]json.Number) *[2]float64 {
 	return &[2]float64{a, b}
 }
 
-// outputs finds the report with the terms besides the main one. An analysis that
-// tests several, or that is expected to warn, has to write it.
+// outputs finds the report with the terms besides the main one, however the
+// manifest spells its path and whether a command writes it or prints it. An
+// analysis that tests several, or that is expected to warn, has to give it.
 func (x *setup) outputs() error {
 	var decl estmodel.Declaration
 	if json.Unmarshal(x.analysis.Decl, &decl) != nil {
@@ -220,7 +225,11 @@ func (x *setup) outputs() error {
 	}
 	name := path.Join(path.Dir(decl.Output), "terms.json")
 	for _, s := range x.manifest.Steps {
-		if slices.Contains(s.Outputs, name) {
+		products := s.Outputs
+		if s.Stdout != nil {
+			products = append(slices.Clone(products), *s.Stdout)
+		}
+		if slices.ContainsFunc(products, func(p string) bool { return path.Clean(p) == name }) {
 			x.terms = name
 		}
 	}
@@ -271,11 +280,23 @@ func (x *setup) scenarios(d *design.Design) error {
 		if !ok {
 			return invalid(at + ".expected")
 		}
+		if s.Expected.Mode != "estimates" && x.plan.Precision.MinValid > fixed {
+			return invalid("precision.min_valid") // these stop before that many
+		}
 		w, effect, err := x.plan.Generator.scenario(s.Params, groups)
 		if err != nil {
 			return invalid(at + "." + err.Error())
 		}
-		if !x.fits(s, truth, effect) {
+		basis := w.basis(effect)
+		if !basis.shows(s.Kind) {
+			return invalid(at + ".params")
+		}
+		right := basis.truth(s.Expected.Mode)
+		if math.Abs(truth-right) > 1e-9*max(1, math.Abs(right)) {
+			return invalid(at + ".truth")
+		}
+		truth = right
+		if !x.fits(s, truth, basis) {
 			return invalid(at)
 		}
 		if s.Expected.Mode == "estimates" && *s.Gate {
@@ -284,7 +305,7 @@ func (x *setup) scenarios(d *design.Design) error {
 				nulls[truth] = true
 			}
 		}
-		x.streams = append(x.streams, stream{key: s.ID, scenario: s, truth: truth, share: least, world: w})
+		x.streams = append(x.streams, stream{key: s.ID, scenario: s, truth: truth, share: least, basis: basis, world: w})
 	}
 	// Both ends of an equivalence test need a scenario of their own.
 	if !gates["known_effect"] || !gates["null_effect"] || x.bounds != nil && len(nulls) != 2 {
@@ -318,7 +339,8 @@ func (e Expected) check() (float64, bool) {
 
 // fits holds a scenario to its kind. The truth of the null hypothesis is a bound
 // when the test is one of equivalence, and zero otherwise.
-func (x *setup) fits(s *Scenario, truth, effect float64) bool {
+func (x *setup) fits(s *Scenario, truth float64, b Basis) bool {
+	straight := b.Expected != nil && *b.Expected == b.Effect
 	mode, equivalence := s.Expected.Mode, x.bounds != nil
 	switch s.Kind {
 	case "null_effect":
@@ -326,9 +348,9 @@ func (x *setup) fits(s *Scenario, truth, effect float64) bool {
 		if equivalence {
 			null = truth == x.bounds[0] || truth == x.bounds[1]
 		}
-		return mode == "estimates" && truth == effect && null
+		return mode == "estimates" && straight && null
 	case "known_effect":
-		return mode == "estimates" && truth == effect && (truth == 0) == equivalence
+		return mode == "estimates" && straight && (truth == 0) == equivalence
 	case "missing":
 		return mode != "fails"
 	case "low_quality":
@@ -406,23 +428,11 @@ func (x *setup) groups(d *design.Design) ([2]string, error) {
 	return [2]string{given[0], given[1]}, nil
 }
 
-// inputs lets the analysis judge whether it reads the files that are generated.
-func (x *setup) inputs() error {
-	list := []design.Input{}
-	for _, name := range files {
-		list = append(list, design.Input{Path: name, SHA256: strings.Repeat("0", 64)})
-	}
-	_, err := design.Manifest(x.analysis, list)
-	return err
-}
-
-// bind sums up all that a replicate depends on. The caps and the target of the
+// binding sums up all that a replicate depends on. The caps and the target of the
 // precision only say how many there are, so a new version of the plan that
 // changes nothing else goes on with the replicates of the one before.
-func (x *setup) bind() error {
-	p := x.plan
+func (p Plan) binding() (string, error) {
 	p.Caps, p.Precision.MCSEPower = Caps{}, "0"
 	b, err := refs.Canonical(map[string]any{"generator": version, "plan": p})
-	x.binding = fs.Hash(b)
-	return err
+	return fs.Hash(b), err
 }

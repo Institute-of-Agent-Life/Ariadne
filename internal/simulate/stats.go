@@ -86,18 +86,34 @@ func (q quantiles) critical(alpha float64, df *float64) float64 {
 	return v
 }
 
+// manyDF is where Student's t is taken from the normal distribution. The beta
+// function loses digits from there on, while the terms in 1/df and 1/df² of the
+// expansion of Cornish and Fisher leave out less than 1e-10.
+const manyDF = 1e5
+
+// fewDF is where the tail is too long for a number to reach its end. No estimate
+// decides anything below it.
+const fewDF = 0.01
+
 // critical is the value that a statistic exceeds with probability alpha. No
 // degrees of freedom mean the normal distribution.
 func critical(alpha float64, df *float64) float64 {
 	if alpha > 0.5 {
 		return -critical(1-alpha, df)
 	}
+	if df != nil && *df < fewDF {
+		return math.Inf(1)
+	}
+	if df != nil && *df > manyDF {
+		z := critical(alpha, nil)
+		return z + z*(z*z+1)/(4**df) + z*((5*z*z+16)*z*z+3)/(96**df**df)
+	}
 	tail := func(t float64) float64 { return math.Erfc(t/math.Sqrt2) / 2 }
 	if df != nil {
 		tail = func(t float64) float64 { return beta(*df/2, 0.5, *df/(*df+t*t)) / 2 }
 	}
 	high := 1.0
-	for tail(high) > alpha && high < math.MaxFloat64/4 {
+	for tail(high) > alpha {
 		high *= 2
 	}
 	return root(func(t float64) float64 { return -tail(t) }, -alpha, 0, high)

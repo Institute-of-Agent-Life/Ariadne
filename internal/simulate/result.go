@@ -2,8 +2,8 @@ package simulate
 
 import (
 	"errors"
+	"maps"
 	"math"
-	"os"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
@@ -54,6 +54,7 @@ type Outcome struct {
 	Coverage *float64       `json:"coverage"`
 	Share    *float64       `json:"share"`
 	CI       *[2]float64    `json:"ci"`
+	Basis    Basis          `json:"basis"`
 	Verdict  string         `json:"verdict"`
 }
 
@@ -65,7 +66,9 @@ type Cell struct {
 	Stop string `json:"stop"`
 }
 
-// Earlier is a version of the plan whose replicates this result goes on with.
+// Earlier is a former version of the plan whose replicates are part of this
+// result, with their number and cost, and how the streams of that version ended. A
+// version that was interrupted has no stops.
 type Earlier struct {
 	Plan       refs.Ref          `json:"plan"`
 	CostMicros int64             `json:"cost_micros"`
@@ -92,6 +95,7 @@ type Result struct {
 type tally struct {
 	x         *setup
 	stream    stream
+	floor     int // the last replicate of former versions
 	reps      int
 	valid     int
 	hits      int // rejections, expected faults or mechanisms that were recognized
@@ -100,16 +104,23 @@ type tally struct {
 	estimates []float64
 	lost      Lost
 	classes   map[string]int
-	cost      int64
 }
 
-func (x *setup) tally(s stream) *tally {
-	return &tally{x: x, stream: s, classes: map[string]int{}}
+func (x *setup) tally(s stream, reps map[int]Rep) *tally {
+	t := &tally{x: x, stream: s, classes: map[string]int{}}
+	for rep, r := range reps {
+		if r.Source != x.ref {
+			t.floor = max(t.floor, rep)
+		}
+	}
+	return t
 }
+
+// maxClasses is how many names of errors a result lists. The rest is one more.
+const maxClasses = 100
 
 func (t *tally) add(r Rep) {
 	t.reps++
-	t.cost += r.CostMicros
 	switch r.Outcome {
 	case Estimated:
 		t.valid++
@@ -121,6 +132,9 @@ func (t *tally) add(r Rep) {
 		t.lost.NoEstimate++
 	}
 	if r.Outcome != Estimated {
+		if _, known := t.classes[r.Class]; !known && len(t.classes) >= maxClasses {
+			r.Class = "other"
+		}
 		t.classes[r.Class]++
 	}
 	if t.stream.scenario == nil {
@@ -190,9 +204,13 @@ func (t *tally) recognize(r Rep) {
 	}
 }
 
-// stop says whether a stream is finished, and why. It is asked after whole
-// batches only and never looks at which way the results point.
-func (t *tally) stop() string {
+// ended says whether a stream is finished, and why. It is asked after whole
+// batches only and never looks at which way the results point. What former versions
+// ran is all used before the first look, or a new target could drop a part of it.
+func (t *tally) ended() string {
+	if t.reps%batch != 0 || t.reps < t.floor {
+		return ""
+	}
 	p := t.x.plan
 	enough := t.valid >= max(atLeast, p.Precision.MinValid)
 	switch s := t.stream.scenario; {
@@ -218,7 +236,7 @@ func (t *tally) stop() string {
 
 func (t *tally) outcome(stop string) Outcome {
 	s := t.stream.scenario
-	o := Outcome{ID: s.ID, Kind: s.Kind, Gate: *s.Gate, Stop: stop, Reps: t.reps, Valid: t.valid, Lost: t.lost, Classes: t.classes, Verdict: Inconclusive}
+	o := Outcome{ID: s.ID, Kind: s.Kind, Gate: *s.Gate, Stop: stop, Reps: t.reps, Valid: t.valid, Lost: t.lost, Classes: t.classes, Basis: t.stream.basis, Verdict: Inconclusive}
 	switch {
 	case stop == stopFixed:
 		ci, share := interval(t.hits, t.reps), float64(t.hits)/float64(t.reps)
@@ -244,14 +262,15 @@ func (t *tally) judge(o *Outcome) {
 	n := float64(t.valid)
 	power := float64(t.hits) / n
 	mcse := math.Sqrt(power * (1 - power) / n)
-	mean, squares := 0.0, 0.0
+	// Sums are taken from the first estimate, so that equal ones differ by nothing.
+	first, mean, squares := t.estimates[0], 0.0, 0.0
 	for _, e := range t.estimates {
-		mean += e / n
+		mean += (e - first) / n
 	}
 	for _, e := range t.estimates {
-		squares += (e - mean) * (e - mean)
+		squares += (e - first - mean) * (e - first - mean)
 	}
-	bias, biasSE, coverage := mean-t.stream.truth, math.Sqrt(squares/(n-1))/math.Sqrt(n), float64(t.covered)/n
+	bias, biasSE, coverage := first-t.stream.truth+mean, math.Sqrt(squares/(n-1))/math.Sqrt(n), float64(t.covered)/n
 	o.Power, o.MCSE, o.Bias, o.BiasSE, o.Coverage = &power, &mcse, &bias, &biasSE, &coverage
 	var ci [2]float64
 	good := false
@@ -308,71 +327,65 @@ func overall(list []Outcome, cut bool) string {
 	return Pass
 }
 
-// conclude makes the result out of the replicates alone. Halt is the cap that
-// ended the plan, if one did.
-func (s *Store) conclude(x *setup, logs map[string]map[int]Rep, halt string, upTo func(stream) int) (Result, error) {
+// conclude makes the result out of the replicates and the account alone. Halt is
+// the cap that ended the plan, if one did.
+func (x *setup) conclude(logs map[string]map[int]Rep, used *total, halt string) (Result, error) {
 	out := Result{Simulated: true, Analysis: x.plan.Analysis, Plan: x.ref, Generator: version, Binding: x.binding,
-		Scenarios: []Outcome{}, Cells: []Cell{}}
+		Scenarios: []Outcome{}, Cells: []Cell{}, Earlier: []Earlier{}}
 	cut := false
+	former := map[int]*Earlier{}
 	for _, st := range x.streams {
-		t, stop := x.tally(st), ""
+		reps := logs[st.key]
+		t, stop := x.tally(st, reps), ""
 		for {
-			if t.reps%batch == 0 {
-				if stop = t.stop(); stop != "" {
-					break
-				}
-			}
-			r, ok := logs[st.key][t.reps+1]
-			if !ok || t.reps >= upTo(st) {
+			r, ok := reps[t.reps+1]
+			if stop = t.ended(); stop != "" || !ok {
 				break
 			}
+			price, ok := used.prices[st.key][r.Rep]
+			if !ok {
+				return out, refs.ErrDamaged
+			}
+			out.CostMicros += price
+			if v := r.Source.Version; r.Source != x.ref {
+				if former[v] == nil {
+					former[v] = &Earlier{Plan: r.Source, Reps: map[string]int{}, Stops: map[string]string{}}
+					maps.Copy(former[v].Stops, used.stops[r.Source])
+				}
+				former[v].Reps[st.key]++
+				former[v].CostMicros += price
+			}
 			t.add(r)
+		}
+		if t.reps != len(reps) {
+			return out, refs.ErrDamaged // nothing that ran may be left out
 		}
 		if stop == "" {
 			stop, cut = halt, true
 		}
-		out.CostMicros += t.cost
 		if st.scenario != nil {
 			out.Scenarios = append(out.Scenarios, t.outcome(stop))
 		} else {
 			out.Cells = append(out.Cells, t.cell(stop))
 		}
 	}
+	for _, v := range slices.Sorted(maps.Keys(former)) {
+		out.Earlier = append(out.Earlier, *former[v])
+	}
 	out.Verdict = overall(out.Scenarios, cut)
-	var err error
-	out.Earlier, err = s.earlier(x)
-	return out, err
+	return out, nil
 }
 
-// earlier lists the results of former versions that share the replicates.
-func (s *Store) earlier(x *setup) ([]Earlier, error) {
-	out := []Earlier{}
-	for n := 1; n < x.ref.Version; n++ {
-		b, err := s.read(resultFile(x.ref.Study, x.ref.ID, n), 16<<20)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		var r Result
-		if err == nil {
-			err = fs.Decode(b, &r)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if r.Binding != x.binding {
-			continue
-		}
-		e := Earlier{r.Plan, r.CostMicros, map[string]int{}, map[string]string{}}
-		for _, o := range r.Scenarios {
-			e.Reps[o.ID], e.Stops[o.ID] = o.Reps, o.Stop
-		}
-		for _, c := range r.Cells {
-			key := c.Condition + "/" + c.Mechanism
-			e.Reps[key], e.Stops[key] = c.Reps, c.Stop
-		}
-		out = append(out, e)
+// stops lists how each stream ended.
+func (r Result) stops() map[string]string {
+	out := map[string]string{}
+	for _, o := range r.Scenarios {
+		out[o.ID] = o.Stop
 	}
-	return out, nil
+	for _, c := range r.Cells {
+		out[c.Condition+"/"+c.Mechanism] = c.Stop
+	}
+	return out
 }
 
 // Result reads a result and works it out again from the replicates, so that a
@@ -396,26 +409,23 @@ func (s *Store) Result(ref refs.Ref) (Result, error) {
 	if err != nil {
 		return r, err
 	}
-	reps, halt := map[string]int{}, ""
-	mark := func(key, stop string, n int) {
-		reps[key] = n
+	halt := ""
+	for _, stop := range r.stops() {
 		if one(stop, stopCost, stopMinutes) {
 			halt = stop
 		}
 	}
-	for _, o := range r.Scenarios {
-		mark(o.ID, o.Stop, o.Reps)
-	}
-	for _, c := range r.Cells {
-		mark(c.Condition+"/"+c.Mechanism, c.Stop, c.Reps)
-	}
 	logs := map[string]map[int]Rep{}
 	for _, st := range x.streams {
-		if logs[st.key], _, err = s.reps(x, st.key); err != nil {
+		if logs[st.key], _, err = s.reps(x, st); err != nil {
 			return r, err
 		}
 	}
-	again, err := s.conclude(x, logs, halt, func(st stream) int { return reps[st.key] })
+	used, _, err := s.account(r.Plan.Study, r.Plan.ID)
+	if err != nil {
+		return r, err
+	}
+	again, err := x.conclude(logs, used.of(x.binding), halt)
 	if err != nil {
 		return r, err
 	}

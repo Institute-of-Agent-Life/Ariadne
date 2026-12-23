@@ -88,6 +88,69 @@ type world struct {
 
 const answer = "y"
 
+// maxInput is the size of the files of one replicate.
+const maxInput = 64 << 20
+
+// Basis is what the generator makes of a scenario, worked out from its settings
+// and not from what the plan claims. Effect is the difference that the condition
+// makes, and Expected the one that the answers show on average. Nobody can say it
+// beforehand when people drop out because of their answers. The others are the
+// numbers of people to expect.
+type Basis struct {
+	Effect   float64  `json:"effect"`
+	Expected *float64 `json:"expected"`
+	Teams    [2]int   `json:"teams"`
+	Members  int      `json:"members"`
+	Missing  float64  `json:"missing"`
+	Unusable float64  `json:"unusable"`
+	Careless float64  `json:"careless"`
+	Misread  float64  `json:"misread"`
+	Dropout  float64  `json:"dropout"`
+}
+
+func (w world) basis(effect float64) Basis {
+	people := float64((w.teams[0] + w.teams[1]) * w.members)
+	gone := w.missing
+	if w.layered {
+		gone = math.Round(w.missing*float64(w.members)) / float64(w.members)
+	}
+	b := Basis{Effect: effect, Teams: w.teams, Members: w.members, Missing: people * gone, Unusable: people * (1 - w.quality),
+		Careless: people * (1 - w.misread) * w.careless, Misread: people * w.misread,
+		Dropout: float64(w.teams[0]*w.members) * (1 - gone) * w.quality * w.selective}
+	if w.selective == 0 {
+		// Whoever misreads answers for the other group, and the careless for neither.
+		expected := effect * (1 - 2*w.misread - (1-w.misread)*w.careless)
+		b.Expected = &expected
+	}
+	return b
+}
+
+// shows checks that the data have what the kind of the scenario is about. Answers
+// can only be moved where the condition makes a difference.
+func (b Basis) shows(kind string) bool {
+	switch kind {
+	case "missing":
+		return b.Missing >= 1 || b.Dropout >= 1
+	case "low_quality":
+		return b.Unusable >= 1 || b.Careless >= 1 && b.Effect != 0
+	case "misunderstood":
+		return b.Misread >= 1 && b.Effect != 0
+	case "imbalance":
+		return b.Teams[0] != b.Teams[1]
+	}
+	return true
+}
+
+// truth is what the estimates are held against: the difference that the answers
+// show, or the effect itself where the analysis is meant to miss it or to correct
+// for those who dropped out.
+func (b Basis) truth(mode string) float64 {
+	if mode == "estimates" && b.Expected != nil {
+		return *b.Expected
+	}
+	return b.Effect
+}
+
 func (g Generator) scenario(s Setting, groups [2]string) (world, float64, error) {
 	if s.Effect == nil {
 		return world{}, 0, errors.New("params.effect")
@@ -156,7 +219,9 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 		w.teams[i] = teams * r
 		people += w.teams[i] * w.members
 	}
-	if people > maxPeople || min(w.teams[0], w.teams[1]) < 2 {
+	// A number takes up to 25 bytes, and the names of a person and a team up to 60.
+	size := people*(60+25*len(w.columns)) + (w.teams[0]+w.teams[1])*(20+2*max(len(groups[0]), len(groups[1])))
+	if people > maxPeople || min(w.teams[0], w.teams[1]) < 2 || size > maxInput {
 		return w, errors.New("params.teams")
 	}
 	first := func(list ...*json.Number) json.Number {
@@ -167,7 +232,7 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 		}
 		return ""
 	}
-	size := func(x float64) bool { return x >= 0 && finite(x) }
+	scale := func(x float64) bool { return x >= 0 && finite(x) }
 	zero, whole := json.Number("0"), json.Number("1")
 	for _, n := range []struct {
 		name  string
@@ -175,8 +240,8 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 		ok    func(float64) bool
 		to    *float64
 	}{
-		{"noise", first(s.Noise, &p.Noise), size, &w.noise},
-		{"team_effect", first(s.TeamEffect, &p.TeamEffect), size, &w.team},
+		{"noise", first(s.Noise, &p.Noise), scale, &w.noise},
+		{"team_effect", first(s.TeamEffect, &p.TeamEffect), scale, &w.team},
 		{"missing", first(s.Missing, &zero), func(x float64) bool { return x >= 0 && x < 1 }, &w.missing},
 		{"quality", first(s.Quality, &whole), portion, &w.quality},
 		{"careless", first(s.Careless, &zero), portion, &w.careless},
@@ -191,7 +256,7 @@ func (g Generator) world(s Setting, groups [2]string) (world, error) {
 	if w.layered {
 		var a, b bool
 		w.tail, a = number(first(p.Tail), portion)
-		w.tailZ, b = number(first(p.TailZ), size)
+		w.tailZ, b = number(first(p.TailZ), scale)
 		if !a || !b {
 			return w, errors.New("params.tail")
 		}

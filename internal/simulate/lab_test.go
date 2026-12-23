@@ -97,6 +97,8 @@ type office struct {
 	groups  []int
 	leave   bool // the end of a group ends nothing
 	at      func(opened int)
+	cleared []string
+	lost    error // it cannot tell what is left of a job
 }
 
 func (o *office) Dispatch(_ refs.Actor, request string, t Task) (string, error) {
@@ -134,19 +136,29 @@ func end(group int) error {
 	return errors.New("still running")
 }
 
+func (o *office) Clear(job string) error {
+	o.cleared = append(o.cleared, job)
+	if o.lost != nil {
+		return o.lost
+	}
+	b, err := os.ReadFile(filepath.Join(o.dir, job+".group"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // nothing was started
+	}
+	if err != nil {
+		return err
+	}
+	old, err := strconv.Atoi(string(b))
+	if err != nil {
+		return err
+	}
+	return end(old)
+}
+
 func (o *office) Open(job string) (*baseline.Control, func() error, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	file := filepath.Join(o.dir, job+".group")
-	if b, err := os.ReadFile(file); err == nil {
-		old, err := strconv.Atoi(string(b))
-		if err == nil {
-			err = end(old)
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	holder := exec.Command("/bin/cat")
 	in, err := holder.StdinPipe()
 	if err != nil {
@@ -398,4 +410,23 @@ func codes(list []design.Note) []string {
 	return out
 }
 
+// at finds a stream by its key.
+func (x *setup) at(key string) stream {
+	return x.streams[slices.IndexFunc(x.streams, func(s stream) bool { return s.key == key })]
+}
+
 func sum(text string) string { return fs.Hash([]byte(text)) }
+
+func digestOf(v any) string { return fs.Digest(v) }
+
+// longNumber writes a number with that many zeros behind it.
+func longNumber(n string, zeros int) json.Number {
+	return json.Number(n + strings.Repeat("0", zeros))
+}
+
+// support adds files to an analysis.
+func (l *lab) support(a *design.Analysis, files ...any) {
+	var m struct{ Files []any }
+	must(l.t, json.Unmarshal(a.Manifest, &m))
+	a.Manifest = edit(l.t, a.Manifest, append(m.Files, files...), "files")
+}

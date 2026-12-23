@@ -93,7 +93,7 @@ func (a *archive) verifyPartial(id string, withheld map[string]string) ([]string
 	if r.Schema != "ariadne.run/v1" || r.RunID != id {
 		return nil, errors.New("運行目錄名稱或記錄格式不符")
 	}
-	a.runHash = hashBytes(body)
+	a.runHash, a.marks = hashBytes(body), marks(body)
 	if err = a.readLedger(io.Discard); err != nil {
 		return nil, err
 	}

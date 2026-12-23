@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,13 +65,21 @@ func TestSimulatedRunStaysApart(t *testing.T) {
 		t.Fatal(v.Record.Simulated)
 	}
 
+	// A second mark that a decoder drops makes the first one unclear.
+	ledger := read(t, f.ledger())
+	write(t, f.ledger(), strings.Replace(ledger, "{", "{\"simu\u200blated\":null,", 1))
+	if _, err := OpenSimulated(dir); err == nil || !strings.Contains(err.Error(), "不明确") {
+		t.Fatal(err)
+	}
+	write(t, f.ledger(), ledger)
+
 	// A record without the mark, sealed again, still contradicts its manifest.
 	for _, mark := range []*Simulation{nil, {f.m.Simulated.Plan, "zero", 4}} {
 		remark(t, f, dir, mark)
 		if _, err := OpenVerified(dir); !errors.Is(err, ErrSimulated) {
 			t.Fatal(err)
 		}
-		if _, err := OpenSimulated(dir); err == nil || !strings.Contains(err.Error(), "不一致") {
+		if _, err := OpenSimulated(dir); err == nil || !strings.Contains(err.Error(), "模拟标记") {
 			t.Fatal(err)
 		}
 	}
@@ -106,6 +115,89 @@ func TestMarkOnARecordAlone(t *testing.T) {
 	}
 	if _, err := OpenSimulated(dir); err == nil {
 		t.Fatal("the manifest has no mark")
+	}
+}
+
+// The mark counts by its name, in each of the three files. A decoder drops some of
+// these without a word.
+func TestMarkIsDecidedByItsName(t *testing.T) {
+	spellings := map[string]string{"null": `"simulated":null,`, "case": `"Simulated":null,`, "fold": `"ſimulated":null,`, "hidden": "\"simu\u200blated\":null,",
+		"twice": `"simulated":{"plan":{"study":{"id":"x","synthetic":true},"kind":"simulation","id":"p","version":1,"sha256":"` + strings.Repeat("0", 64) + `"},"scenario":"z","rep":1},"simulated":null,`}
+	for place := range 3 {
+		for name, mark := range spellings {
+			f := setup(t)
+			f.save()
+			line, _, err := Run(f.manifest, f.runs)
+			must(t, err)
+			dir := filepath.Join(f.runs, strings.Fields(line)[1])
+			files := []string{filepath.Join(dir, "manifest.json"), filepath.Join(dir, "run.json"), f.ledger()}
+			for i, file := range files {
+				must(t, os.Chmod(file, 0o600))
+				old := read(t, file)
+				text := old
+				if i == place {
+					text = strings.Replace(old, "{", "{"+mark, 1)
+				}
+				write(t, file, text)
+				for _, later := range files[i+1:] {
+					must(t, os.Chmod(later, 0o600))
+					write(t, later, strings.ReplaceAll(read(t, later), sum(old), sum(text)))
+				}
+			}
+			where := []string{"manifest", "record", "receipt"}[place] + " " + name
+			if _, err := OpenVerified(dir); err == nil {
+				t.Error("open", where)
+			}
+			if _, _, err := OpenPartial(dir, nil); err == nil {
+				t.Error("partial", where)
+			}
+			if !Marked(dir) {
+				t.Error("guard", where)
+			}
+			if _, err := Compare(dir, io.Discard); err == nil {
+				t.Error("compare", where)
+			}
+			if err := Accept(dir, "somebody", "note", io.Discard); err == nil {
+				t.Error("accept", where)
+			}
+			absent(t, filepath.Join(dir, comparisonFile))
+		}
+	}
+	for name, mark := range spellings {
+		f := setup(t)
+		f.save()
+		write(t, f.manifest, strings.Replace(read(t, f.manifest), "{", "{"+mark, 1))
+		if _, _, err := Run(f.manifest, f.runs); err == nil {
+			t.Error("run", name, err)
+		}
+		if _, err := os.Stat(f.runs); err == nil {
+			t.Error("folder", name)
+		}
+	}
+	f := setup(t)
+	f.m.Derivation = &Derivation{Mode: "run", Changes: []LeverChange{}}
+	f.m.Reference = Reference{Kind: "none"}
+	f.m.Confirmation = &Confirmation{By: "someone"}
+	f.save()
+	_, digest, err := decode([]byte(read(t, f.manifest)))
+	must(t, err)
+	f.m.Confirmation.Digest = digest
+	f.save()
+	plain := read(t, f.manifest)
+	for name, mark := range spellings {
+		write(t, f.manifest, strings.Replace(plain, "{", "{"+mark, 1))
+		_, _, err = RunDerived(f.manifest, f.runs, func(*Derivation, string) error { t.Error("reserved", name); return nil })
+		if !errors.Is(err, ErrSimulated) {
+			t.Error(name, err)
+		}
+		absent(t, f.runs)
+	}
+	write(t, f.manifest, plain)
+	reserved := false
+	_, _, err = RunDerived(f.manifest, f.runs, func(*Derivation, string) error { reserved = true; return nil })
+	must(t, err)
+	if !reserved {
+		t.Error("an ordinary derivation")
 	}
 }
 

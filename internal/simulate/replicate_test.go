@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -27,15 +28,6 @@ func (l *lab) begin(plan refs.Ref) *work {
 	return w
 }
 
-func (w *work) stream(key string) stream {
-	for _, s := range w.streams {
-		if s.key == key {
-			return s
-		}
-	}
-	panic(key)
-}
-
 // uses makes the analysis run another script.
 func (l *lab) uses(text string) func(*design.Analysis) {
 	sha := l.script("other.py", text)
@@ -48,8 +40,8 @@ func (l *lab) uses(text string) func(*design.Analysis) {
 
 func empty(t testing.TB, l *lab) {
 	t.Helper()
-	left, err := os.ReadDir(filepath.Join(l.root().Name(), "work"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) || len(left) > 0 {
+	left, err := filepath.Glob(filepath.Join(l.root().Name(), "simulations", "*", "*", "work"))
+	if err != nil || len(left) > 0 {
 		t.Fatal(left, err)
 	}
 	for _, g := range l.office.groups {
@@ -67,9 +59,9 @@ func TestReplicate(t *testing.T) {
 	w := l.begin(l.save(plan(t, "simulation.json", l.analyse(nil)), 0))
 	check := func(w *work, key string, rep int, offset float64) {
 		t.Helper()
-		got, err := w.replicate(context.Background(), w.stream(key), rep)
+		got, err := w.replicate(context.Background(), w.at(key), rep)
 		must(t, err)
-		want, err := team(offset)(w.setup, w.stream(key), rep)
+		want, err := team(offset)(w.setup, w.at(key), rep)
 		must(t, err)
 		if got.Outcome != want.Outcome || got.Class != want.Class || len(got.Terms) != len(want.Terms) {
 			t.Fatalf("got %+v, want %+v", got, want)
@@ -143,7 +135,7 @@ func TestNothingKeepsRunning(t *testing.T) {
 		a.Manifest = edit(t, a.Manifest, 3, "steps", 0, "timeout_seconds")
 	})
 	w := l.begin(l.save(plan(t, "simulation.json", ref), 0))
-	r, err := w.replicate(context.Background(), w.stream("zero"), 1)
+	r, err := w.replicate(context.Background(), w.at("zero"), 1)
 	must(t, err)
 	if r.Outcome != TimedOut || alive(t, note) {
 		t.Fatal(r)
@@ -161,7 +153,7 @@ func TestNothingKeepsRunning(t *testing.T) {
 		t.Fatal("the child outlived the cancellation")
 	}
 	empty(t, l)
-	reps, _, err := l.reps(w.setup, "zero")
+	reps, _, err := l.reps(w.setup, w.at("zero"))
 	must(t, err)
 	if _, err = l.finished(w.ref); len(reps) > 0 || !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(reps, err)
@@ -171,7 +163,7 @@ func TestNothingKeepsRunning(t *testing.T) {
 	l.script("other.py", "raise SystemExit('quick: done')\n")
 	w = l.begin(ref2(l, w.ref))
 	l.office.leave = true
-	_, err = w.replicate(context.Background(), w.stream("zero"), 2)
+	_, err = w.replicate(context.Background(), w.at("zero"), 2)
 	is(t, err, ErrRunning)
 	l.office.leave = false
 	must(t, end(l.office.groups[len(l.office.groups)-1]))
@@ -211,13 +203,31 @@ func TestAfterACrash(t *testing.T) {
 		t.Fatal("nothing was left behind, so this shows nothing")
 	}
 	l.office.dir = dir
+	l.dispatch(ref) // another job goes on
 	l.script("other.py", "raise SystemExit('quick: done')\n")
-	w := l.begin(ref2(l, ref))
-	r, err := w.replicate(context.Background(), w.stream("zero"), 1)
-	must(t, err)
-	if r.Class != "quick" || alive(t, note) {
-		t.Fatal(r)
+	next := ref2(l, ref)
+	l.office.price = 1
+	l.office.at = func(int) {
+		if alive(t, note) {
+			t.Error("the next script started beside the old one")
+		}
 	}
+	job := l.dispatch(next)
+	if job == "job-1" {
+		t.Fatal("the same job")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_, err = l.Run(ctx, job, next)
+	is(t, err, context.DeadlineExceeded)
+	if alive(t, note) {
+		t.Fatal("the old script still runs")
+	}
+	_, old := l.used(ref)
+	if !slices.Equal(l.office.cleared, []string{"job-1"}) || old.cost != 0 || old.ms < 1 || old.ms > 60_000 {
+		t.Fatal(l.office.cleared, old)
+	}
+	empty(t, l)
 }
 
 // ref2 saves the next version of a plan for the script as it is now.

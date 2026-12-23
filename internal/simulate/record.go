@@ -1,11 +1,14 @@
 package simulate
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path"
+	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -29,71 +32,189 @@ type Term struct {
 	CI       [2]float64 `json:"ci"`
 }
 
-// Rep is what one replicate gave. Class names the error, or what the report
-// lacks. Cost and time count against the caps and are no part of a result.
+// Rep is what one replicate gave. Source is the version of the plan that ran it.
+// Class names the error, or what the report lacks. Seal is the digest of the rest,
+// so a line that was changed or put together does not count.
 type Rep struct {
-	Binding    string   `json:"binding"`
-	Stream     string   `json:"stream"`
-	Rep        int      `json:"rep"`
-	Manifest   string   `json:"manifest"`
-	Outcome    string   `json:"outcome"`
-	Class      string   `json:"class"`
-	Flags      []string `json:"flags"`
-	Terms      []Term   `json:"terms"`
-	CostMicros int64    `json:"cost_micros"`
-	MS         int64    `json:"ms"`
+	Source   refs.Ref `json:"source"`
+	Stream   string   `json:"stream"`
+	Rep      int      `json:"rep"`
+	Manifest string   `json:"manifest"`
+	Outcome  string   `json:"outcome"`
+	Class    string   `json:"class"`
+	Flags    []string `json:"flags"`
+	Terms    []Term   `json:"terms"`
+	Seal     string   `json:"seal"`
+}
+
+func (r Rep) sealed() string {
+	r.Seal = ""
+	return fs.Digest(r)
+}
+
+// A log holds each replicate once, so with these limits it can always be read.
+const (
+	maxLine = 64 << 10
+	maxLog  = most * maxLine
+)
+
+func logFile(study refs.Study, id, binding, key string) string {
+	return path.Join(home(study, id), "reps", binding[:32], fs.Hash([]byte(key))[:32]+".jsonl")
 }
 
 func (x *setup) log(key string) string {
-	return path.Join(home(x.ref.Study, x.ref.ID), "reps", x.binding[:32], fs.Hash([]byte(key))[:32]+".jsonl")
+	return logFile(x.ref.Study, x.ref.ID, x.binding, key)
 }
 
-const maxLog = 128 << 20
-
-// reps reads the replicates of a stream. A line belongs to this plan by its
-// binding, which covers the analysis, the seed and the generator. The replicates
-// may be in any order. What follows the last line break was never finished.
-func (s *Store) reps(x *setup, key string) (map[int]Rep, int64, error) {
-	out := map[int]Rep{}
-	data, err := s.read(x.log(key), maxLog)
+// lines reads a file of JSON lines, none longer than limit, and gives the length
+// of its complete lines. What follows the last line break was never finished.
+func lines[T any](root *os.Root, name string, limit int, size int64, each func(T) error) (int64, error) {
+	f, err := fs.File(root, name, os.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) {
-		return out, 0, nil
+		return 0, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
-	end := bytes.LastIndexByte(data, '\n') + 1
-	for line := range bytes.Lines(data[:end]) {
-		var r Rep
-		if fs.Decode(bytes.TrimSuffix(line, []byte{'\n'}), &r) != nil || !r.belongs(x, key) {
-			return nil, 0, refs.ErrDamaged
+	defer f.Close()
+	i, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if i.Size() > size {
+		return 0, refs.ErrDamaged
+	}
+	end, r := int64(0), bufio.NewReaderSize(f, limit)
+	for {
+		line, err := r.ReadSlice('\n')
+		if err == io.EOF {
+			return end, nil
 		}
-		if _, twice := out[r.Rep]; twice {
-			return nil, 0, refs.ErrDamaged
+		if err == bufio.ErrBufferFull {
+			return 0, refs.ErrDamaged
+		}
+		if err != nil {
+			return 0, err
+		}
+		end += int64(len(line))
+		var v T
+		if fs.Decode(bytes.TrimSuffix(line, []byte{'\n'}), &v) != nil {
+			return 0, refs.ErrDamaged
+		}
+		if err = each(v); err != nil {
+			return 0, err
+		}
+	}
+}
+
+// reps reads the replicates of a stream that this version of the plan may use:
+// its own and those of former versions with the same content. They may be in any
+// order. Each is checked against the manifest that its plan gives for it.
+func (s *Store) reps(x *setup, st stream) (map[int]Rep, int64, error) {
+	out, seen, sources := map[int]Rep{}, map[int]bool{}, map[refs.Ref]bool{}
+	end, err := lines(s.root(), x.log(st.key), maxLine, maxLog, func(r Rep) error {
+		if r.Stream != st.key || r.Rep < 1 || r.Rep > most || seen[r.Rep] || r.Seal != r.sealed() {
+			return refs.ErrDamaged
+		}
+		seen[r.Rep] = true
+		if r.Source.Version > x.ref.Version {
+			return nil // a later version went on from here
+		}
+		if !sources[r.Source] {
+			if err := s.related(x, r.Source); err != nil {
+				return err
+			}
+			sources[r.Source] = true
+		}
+		digest, err := s.digest(x, r.Source, st, r.Rep)
+		if err != nil {
+			return err
+		}
+		if r.Manifest != digest || !x.composed(r) {
+			return refs.ErrDamaged
 		}
 		out[r.Rep] = r
-	}
-	return out, int64(end), nil
+		return nil
+	})
+	return out, end, err
 }
 
-func (r Rep) belongs(x *setup, key string) bool {
-	usable := r.Outcome == Estimated && len(r.Terms) == 1+len(x.others()) && r.Class == ""
+// related accepts this version of the plan and former ones with its content.
+func (s *Store) related(x *setup, source refs.Ref) error {
+	if source == x.ref {
+		return nil
+	}
+	if source.Study != x.ref.Study || source.Kind != planKind || source.ID != x.ref.ID || source.Version >= x.ref.Version {
+		return refs.ErrDamaged
+	}
+	o, err := s.Resolve(source)
+	if err != nil {
+		return errors.Join(refs.ErrDamaged, err)
+	}
+	p, err := refs.Read[Plan](o)
+	if err != nil {
+		return err
+	}
+	if b, err := p.binding(); err != nil || b != x.binding {
+		return refs.ErrDamaged
+	}
+	return nil
+}
+
+type material struct {
+	source refs.Ref
+	key    string
+	rep    int
+}
+
+// digest makes the manifest of a replicate again. A plan never changes, so what
+// was found once is kept.
+func (s *Store) digest(x *setup, source refs.Ref, st stream, rep int) (string, error) {
+	at := material{source, st.key, rep}
+	if known, ok := s.digests.Load(at); ok {
+		return known.(string), nil
+	}
+	b, err := x.marked(source, st, rep, st.world.generate(*x.plan.Seed, st.key, rep))
+	if err != nil {
+		return "", err
+	}
+	digest := fs.Hash(b)
+	s.digests.Store(at, digest)
+	return digest, nil
+}
+
+// composed checks that a replicate holds what its outcome calls for.
+func (x *setup) composed(r Rep) bool {
+	if len(r.Flags) > maxNames || x.terms == "" && len(r.Flags) > 0 || slices.ContainsFunc(r.Flags, func(f string) bool { return !clear(f) }) {
+		return false
+	}
+	if r.Outcome != Estimated {
+		return one(r.Outcome, Failed, TimedOut, NoEstimate) && r.Class != "" && len(r.Class) <= maxClass && len(r.Terms) == 0
+	}
+	left := append([]string{x.analysis.Primary.Contrast.Term}, x.others()...)
+	if r.Class != "" || len(r.Terms) != len(left) || r.Terms[0].Term != left[0] {
+		return false
+	}
 	for _, t := range r.Terms {
-		usable = usable && t.SE > 0
+		i := slices.Index(left, t.Term)
+		if i < 0 || !(t.SE > 0) || t.DF != nil && !(*t.DF > 0) || !(t.CI[0] <= t.Estimate && t.Estimate <= t.CI[1]) {
+			return false
+		}
+		left = slices.Delete(left, i, i+1)
 	}
-	return r.Binding == x.binding && r.Stream == key && r.Rep > 0 && r.Rep <= most && r.CostMicros >= 0 && r.MS >= 0 &&
-		(usable || one(r.Outcome, Failed, TimedOut, NoEstimate) && r.Class != "" && len(r.Terms) == 0)
+	return true
 }
 
-// writer adds replicates to the log of one stream.
+// writer adds lines to a file that this process alone writes.
 type writer struct {
 	*os.File
-	end   int64
-	flush func(*os.File) error
+	end         int64
+	line, limit int64
+	flush       func(*os.File) error
 }
 
-// open makes a log ready to go on after its last complete line.
-func (s *Store) open(name string, end int64) (*writer, error) {
+// open makes a file of lines ready to go on after its last complete one.
+func (s *Store) open(name string, end, line, limit int64) (*writer, error) {
 	if err := s.folder(path.Dir(name)); err != nil {
 		return nil, err
 	}
@@ -101,7 +222,7 @@ func (s *Store) open(name string, end int64) (*writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &writer{f, end, s.flush}
+	w := &writer{f, end, line, limit, s.flush}
 	if w.flush == nil {
 		w.flush = (*os.File).Sync
 	}
@@ -112,16 +233,23 @@ func (s *Store) open(name string, end int64) (*writer, error) {
 	return w, nil
 }
 
-// append stores one replicate for good before the next one starts.
-func (w *writer) append(r Rep) error {
-	line, err := json.Marshal(r)
-	if err != nil {
+var errFull = errors.New("模拟记录已达到可读取的大小上限，不能继续")
+
+// append stores one line for good. It writes nothing that could not be read back.
+func (w *writer) append(v any) error {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
 		return err
 	}
-	line = append(line, '\n')
-	if _, err = w.WriteAt(line, w.end); err == nil {
-		err = w.flush(w.File)
+	size := int64(b.Len())
+	if size > w.line || w.end+size > w.limit {
+		return errFull
 	}
-	w.end += int64(len(line))
-	return err
+	if _, err := w.WriteAt(b.Bytes(), w.end); err != nil {
+		return err
+	}
+	w.end += size
+	return w.flush(w.File)
 }

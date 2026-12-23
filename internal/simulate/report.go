@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	vfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -34,6 +32,9 @@ type TermEstimate struct {
 	Level    json.RawMessage   `json:"level"`
 	CI       []json.RawMessage `json:"ci"`
 }
+
+// maxClass is the length of the name of an error.
+const maxClass = 200
 
 const termsSchema = "ariadne.model-terms/v1"
 
@@ -68,7 +69,7 @@ func (x *setup) read(dir string, out *Rep) error {
 		problem := x.estimates(v, out)
 		out.Outcome = Estimated
 		if problem != "" {
-			out.Outcome, out.Class, out.Terms = NoEstimate, problem, []Term{}
+			out.Outcome, out.Class, out.Terms = NoEstimate, strings.ToValidUTF8(problem[:min(len(problem), maxClass)], ""), []Term{}
 		}
 	default:
 		err = fmt.Errorf("模拟运行没有启动：%s", r.Status)
@@ -111,7 +112,7 @@ func class(v *baseline.VerifiedRun) (string, error) {
 // that is missing or unclear.
 func (x *setup) estimates(v *baseline.VerifiedRun, out *Rep) string {
 	others, problem := x.report(v, out)
-	main, err := model(v)
+	m, err := estmodel.Check(v)
 	if err != nil {
 		var e *estmodel.Error
 		if errors.As(err, &e) {
@@ -122,9 +123,9 @@ func (x *setup) estimates(v *baseline.VerifiedRun, out *Rep) string {
 	if problem != "" {
 		return problem
 	}
-	inf := main.Inference
-	first := TermEstimate{Term: main.Term, Estimate: json.RawMessage(inf.Estimate), SE: json.RawMessage(inf.SE), DF: json.RawMessage(inf.DF), Level: json.RawMessage(inf.Level)}
-	if inf.DF == "" {
+	main, inf := m.Report.Term, m.Report.Inference
+	first := TermEstimate{Term: main, Estimate: json.RawMessage(inf.Estimate), SE: json.RawMessage(inf.SE), DF: json.RawMessage(inf.DF), Level: json.RawMessage(inf.Level)}
+	if inf.DF == estmodel.Normal {
 		first.DF = json.RawMessage(`"normal"`)
 	}
 	for _, n := range inf.CI {
@@ -140,7 +141,7 @@ func (x *setup) estimates(v *baseline.VerifiedRun, out *Rep) string {
 			return "terms." + problem
 		}
 		seen = append(seen, t.Term)
-		if t.Term == main.Term || slices.Contains(x.others(), t.Term) {
+		if t.Term == main || slices.Contains(x.others(), t.Term) {
 			out.Terms = append(out.Terms, t)
 		}
 	}
@@ -151,7 +152,7 @@ func (x *setup) estimates(v *baseline.VerifiedRun, out *Rep) string {
 }
 
 // report reads the file with the other terms. Its flags count even when the
-// estimates cannot be used.
+// estimates cannot be used, but not without a word on convergence.
 func (x *setup) report(v *baseline.VerifiedRun, out *Rep) ([]TermEstimate, string) {
 	if x.terms == "" {
 		return nil, ""
@@ -166,10 +167,10 @@ func (x *setup) report(v *baseline.VerifiedRun, out *Rep) ([]TermEstimate, strin
 			return nil, "terms.flags"
 		}
 	}
-	out.Flags = r.Flags
 	if r.Converged == nil {
 		return nil, "terms.converged"
 	}
+	out.Flags = r.Flags
 	if !*r.Converged {
 		return nil, "not_converged"
 	}
@@ -211,61 +212,4 @@ func (x *setup) usable(e TermEstimate) (Term, string) {
 		return t, "ci"
 	}
 	return t, ""
-}
-
-// model reads the main report. The reader of model reports knows no normal
-// distribution instead of degrees of freedom. When that is all it objects to, the
-// rest is compared here with what the command declares.
-func model(v *baseline.VerifiedRun) (estmodel.Report, error) {
-	m, err := estmodel.Check(v)
-	var e *estmodel.Error
-	if err == nil || !errors.As(err, &e) || !slices.Equal(e.Fields, []string{"report.inference.df"}) {
-		if m == nil {
-			return estmodel.Report{}, err
-		}
-		return m.Report, err
-	}
-	b, bad := estmodel.File(v, "output", m.Declaration.Output)
-	var raw, tree any
-	if bad == nil {
-		tree, bad = contrast.DecodeUnique(b, &raw)
-	}
-	top, _ := tree.(map[string]any)
-	inf, _ := top["inference"].(map[string]any)
-	if bad != nil || inf["df"] != "normal" {
-		return m.Report, err
-	}
-	delete(inf, "df")
-	var r estmodel.Report
-	if b, bad = json.Marshal(tree); bad == nil {
-		_, bad = contrast.DecodeUnique(b, &r)
-	}
-	if bad != nil {
-		return r, err
-	}
-	want := m.Expected
-	near := func(n json.Number, x baseline.Reading, tolerance string) bool {
-		ok, err := baseline.WithinTolerance(n.String(), x.Raw, tolerance)
-		return ok && err == nil && x.Reason == ""
-	}
-	fields := []string{}
-	for _, c := range []struct {
-		name string
-		ok   bool
-	}{
-		{"schema", r.Schema == "ariadne.model-report/v1"}, {"term", r.Term == v.Manifest.Target.Term}, {"n", r.N == len(m.Keys)},
-		{"formula", r.Formula.Outcome == want.Outcome && slices.Equal(r.Formula.Terms, want.Terms) && slices.Equal(r.Formula.FixedEffects, want.FixedEffects)},
-		{"weights", reflect.DeepEqual(r.Weights, want.Weights)}, {"sample", r.Sample == want.Sample}, {"products", r.Products == want.Products},
-		{"engine", r.Engine.Name == want.Engine}, {"inference.se_type", reflect.DeepEqual(r.Inference.Inference, want.Inference)},
-		{"inference.estimate", near(r.Inference.Estimate, v.Estimate, v.Manifest.Tolerance.EstimateAbs)},
-		{"inference.se", near(r.Inference.SE, v.SE, v.Manifest.Tolerance.SEAbs)},
-	} {
-		if !c.ok {
-			fields = append(fields, "report."+c.name)
-		}
-	}
-	if len(fields) > 0 {
-		return r, &estmodel.Error{Code: e.Code, Fields: fields}
-	}
-	return r, nil
 }

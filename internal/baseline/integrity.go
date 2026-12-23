@@ -33,6 +33,7 @@ type receipts struct {
 	run      runReceipt
 	intents  map[string]bool
 	accepted string
+	marks    []string
 }
 
 func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error) {
@@ -74,7 +75,7 @@ func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error
 				return result, errors.New("同一運行有互相矛盾的回執")
 			}
 			first = line
-			result.run = entry.runReceipt
+			result.run, result.marks = entry.runReceipt, marks(line)
 		case "accept_intent":
 			result.intents[entry.AcceptanceSHA256] = true
 		case "accepted":
@@ -99,6 +100,7 @@ type archive struct {
 	receipts     receipts
 	record       Record
 	runHash      string
+	marks        []string // as they stand in run.json
 	inventory    map[string]string
 }
 
@@ -181,7 +183,7 @@ func (a *archive) verify(id string, diagnostics io.Writer) error {
 	if r.Schema != "ariadne.run/v1" || r.RunID != id {
 		return errors.New("運行目錄名稱或記錄格式不符")
 	}
-	a.runHash = hashBytes(body)
+	a.runHash, a.marks = hashBytes(body), marks(body)
 	if err = a.readLedger(diagnostics); err != nil {
 		return err
 	}
@@ -224,33 +226,6 @@ func (a *archive) readLedger(diagnostics io.Writer) error {
 		return errors.New("運行記錄與回執不符")
 	}
 
-	return nil
-}
-
-// checkMark separates the runs of a simulation from all others. The manifest and
-// the record have to carry the same mark. The receipt was compared before.
-func (a *archive) checkMark(simulated bool) error {
-	raw, err := a.evidence("manifest.json")
-	if err != nil {
-		return err
-	}
-	var named struct {
-		Simulated json.RawMessage `json:"simulated"`
-	}
-	_ = json.Unmarshal(raw, &named)
-	if a.record.Simulated == nil && named.Simulated == nil {
-		if simulated {
-			return errors.New("不是模拟运行")
-		}
-		return nil
-	}
-	if !simulated {
-		return ErrSimulated
-	}
-	m, _, err := decode(raw)
-	if err != nil || m.Simulated == nil || !reflect.DeepEqual(m.Simulated, a.record.Simulated) {
-		return errors.New("模拟标记在清单与运行记录中不一致")
-	}
 	return nil
 }
 

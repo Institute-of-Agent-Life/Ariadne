@@ -2,6 +2,7 @@ package simulate
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +22,10 @@ func but(key string, change func(rep int, r *Rep)) func(*setup, stream, int) (Re
 		r, err := next(x, s, rep)
 		if s.key == key {
 			change(rep, &r)
+			for i := range r.Terms { // no report has its estimate outside of its interval
+				m := &r.Terms[i]
+				m.CI = [2]float64{min(m.CI[0], m.Estimate), max(m.CI[1], m.Estimate)}
+			}
 		}
 		return r, err
 	}
@@ -187,6 +192,22 @@ func TestCells(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
+	// A replicate without one of its terms is none.
+	x, err := l.load(r.Plan)
+	must(t, err)
+	reps, _, err := l.reps(x, x.at("base/warm"))
+	must(t, err)
+	part := reps[1]
+	if !x.composed(part) {
+		t.Fatal(part)
+	}
+	if part.Terms = []Term{part.Terms[1], part.Terms[0], part.Terms[2]}; x.composed(part) {
+		t.Fatal(part)
+	}
+	part.Terms = reps[1].Terms
+	if part.Terms = part.Terms[:len(part.Terms)-1]; x.composed(part) {
+		t.Fatal(part)
+	}
 	// The design shows the same numbers.
 	sum, err := l.Get(ref)
 	must(t, err)
@@ -194,7 +215,7 @@ func TestCells(t *testing.T) {
 		t.Fatal(sum.Cells)
 	}
 
-	p.Caps.Reps = 200
+	p.Caps.Reps, p.Seed = 200, ptr(uint64(5))
 	_, r = l.finish(l.save(p, 1))
 	for _, c := range r.Cells {
 		if c.Threshold != "undecided" || c.Stop != stopReps || c.Reps != 200 {
@@ -205,7 +226,7 @@ func TestCells(t *testing.T) {
 	l.arithmetic(func(x *setup, s stream, rep int) (Rep, error) {
 		r, err := team(0)(x, s, rep)
 		if s.condition == "base" {
-			r.Terms[1].Estimate = 0
+			r.Terms[1].Estimate, r.Terms[1].CI = 0, [2]float64{-1, 1}
 			if rep%2 == 0 {
 				r = lost(Failed, "exit_1")
 			}
@@ -313,6 +334,21 @@ func TestGenerator(t *testing.T) {
 	}
 }
 
+// Together the files of a replicate have a limit, and each column adds to them.
+func TestInputSize(t *testing.T) {
+	t.Parallel()
+	for columns, ok := range map[int]bool{20: true, maxNames: false} {
+		effects := map[string]json.Number{answer: "1"}
+		for i := range columns - 1 {
+			effects[fmt.Sprint("c", i)] = "1"
+		}
+		g := Generator{Kind: "team", Params: Params{Teams: 1000, Members: 50, Noise: "1", TeamEffect: "1", Mechanisms: map[string]map[string]json.Number{"m": effects}}}
+		if _, _, err := g.scenario(Setting{Effect: ptr(json.Number("0"))}, [2]string{"fast", "slow"}); (err == nil) != ok {
+			t.Error(columns, err)
+		}
+	}
+}
+
 const golden = "3b7e3418c31738166a9f102d0a3f72f874f69a0ca7582318a8879c4b29917a28"
 
 // Everything that a plan leaves open or that is too large is refused, by name.
@@ -346,8 +382,8 @@ func TestPlanRefusals(t *testing.T) {
 		"scenarios.zero.truth":     func(p *Plan) { p.Scenarios[0].Truth = "" },
 		"scenarios.zero.gate":      func(p *Plan) { p.Scenarios[0].Gate = nil },
 		"scenarios.zero":           func(p *Plan) { p.Scenarios[0].Truth, p.Scenarios[0].Params.Effect = "1", n("1") },
-		"scenarios.zero ":          func(p *Plan) { p.Scenarios[0].Params.Effect = n("1") },
-		"scenarios.known":          func(p *Plan) { p.Scenarios[1].Truth = "2" },
+		"scenarios.zero.truth ":    func(p *Plan) { p.Scenarios[0].Params.Effect = n("1") },
+		"scenarios.known.truth":    func(p *Plan) { p.Scenarios[1].Truth = "2" },
 		"scenarios.known ":         func(p *Plan) { p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "0", n("0") },
 		"scenarios.known  ":        func(p *Plan) { p.Scenarios[1].Expected = p.Scenarios[3].Expected },
 		"scenarios.loss":           func(p *Plan) { p.Scenarios[2].Expected = p.Scenarios[3].Expected },
@@ -458,9 +494,9 @@ func TestGuard(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	w := l.begin(l.save(plan(t, "simulation.json", l.analyse(nil)), 0))
-	inputs := w.stream("known").world.generate(42, "known", 1)
+	inputs := w.at("known").world.generate(42, "known", 1)
 	dir := t.TempDir()
-	b, err := w.marked(w.stream("known"), 1, inputs, w.scripts)
+	b, err := w.marked(w.ref, w.at("known"), 1, inputs)
 	must(t, err)
 	for _, part := range []map[string][]byte{inputs, w.scripts, {"manifest.json": b}} {
 		for name, data := range part {
@@ -553,4 +589,138 @@ func TestEquivalence(t *testing.T) {
 	at(&wrong.Scenarios[5], "low", "0")
 	_, err = l.Save(study, me, PlanRequest{l.head("refused", 0), wrong})
 	field(t, err, "scenarios.low")
+}
+
+// A scenario of a kind has to have in its data what the kind is about, and it is
+// held against what the generator makes of its settings.
+func TestScenariosHappen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.arithmetic(team(0))
+	n := func(s string) *json.Number { return ptr(json.Number(s)) }
+	drawn := func(p *Plan) { p.Generator.Params.Tail, p.Generator.Params.TailZ = nil, nil }
+	misunderstood := func(effect, misread string, truth json.Number) func(*Plan) {
+		return func(p *Plan) {
+			p.Scenarios[4] = Scenario{ID: "swap", Kind: "misunderstood", Params: Setting{Effect: n(effect), Misread: n(misread)}, Truth: truth, Expected: Expected{Mode: "estimates"}, Gate: ptr(false)}
+		}
+	}
+	for name, c := range map[string]struct {
+		change  func(*Plan)
+		refused string
+	}{
+		"few valid at once": {func(p *Plan) { p.Precision.MinValid = 600 }, ""},
+		"fails, too few":    {func(p *Plan) { p.Precision.MinValid = 601 }, "precision.min_valid"},
+		"estimates alone":   {func(p *Plan) { p.Precision.MinValid, p.Scenarios = 601, append(p.Scenarios[:3:3], p.Scenarios[4]) }, ""},
+		"biased, too few": {func(p *Plan) {
+			p.Precision.MinValid, p.Scenarios = 601, append(p.Scenarios[:3:3], p.Scenarios[4])
+			p.Scenarios[3].Expected = Expected{Mode: "biased", Sign: ptr("positive"), MinShare: n("0.9")}
+		}, "precision.min_valid"},
+		"null, but selected":   {func(p *Plan) { p.Scenarios[0].Params.Selective = n("0.4") }, "scenarios.zero"},
+		"nobody is missing":    {func(p *Plan) { p.Scenarios[2].Params.Missing = nil }, "scenarios.loss.params"},
+		"rounded to nobody":    {func(p *Plan) { p.Scenarios[2].Params.Missing = n("0.1") }, "scenarios.loss.params"},
+		"one of each team":     {func(p *Plan) { p.Scenarios[2].Params.Missing = n("0.13") }, ""},
+		"drawn, a few":         {func(p *Plan) { drawn(p); p.Scenarios[2].Params.Missing = n("0.1") }, ""},
+		"drawn, less than one": {func(p *Plan) { drawn(p); p.Scenarios[2].Params.Missing = n("0.0001") }, "scenarios.loss.params"},
+		"all are usable":       {func(p *Plan) { p.Scenarios[3].Params.Quality = nil }, "scenarios.bad.params"},
+		"careless, no effect": {func(p *Plan) {
+			p.Scenarios[3].Params = Setting{Effect: n("0"), Careless: n("0.5")}
+			p.Scenarios[3].Truth = "0"
+		}, "scenarios.bad.params"},
+		"careless": {func(p *Plan) {
+			p.Scenarios[3].Params = Setting{Effect: n("1"), Careless: n("0.5")}
+			p.Scenarios[3].Truth = "1"
+		}, ""},
+		"as many teams":         {func(p *Plan) { p.Scenarios[4].Params.Ratio = nil }, "scenarios.unequal.params"},
+		"all misread":           {func(p *Plan) { p.Scenarios[1].Params.Misread = n("1") }, "scenarios.known.truth"},
+		"all misread, as shown": {func(p *Plan) { p.Scenarios[1].Params.Misread, p.Scenarios[1].Truth = n("1"), "-1" }, "scenarios.known"},
+		"all careless":          {func(p *Plan) { p.Scenarios[1].Params.Careless = n("1") }, "scenarios.known.truth"},
+		"a wrong truth":         {func(p *Plan) { p.Scenarios[2].Truth = "2" }, "scenarios.loss.truth"},
+		"misread by a quarter":  {misunderstood("1", "0.25", "0.5"), ""},
+		"misread, but unsaid":   {misunderstood("1", "0.25", "1"), "scenarios.swap.truth"},
+		"nobody misreads":       {misunderstood("1", "0", "1"), "scenarios.swap.params"},
+		"nothing to misread":    {misunderstood("0", "0.25", "0"), "scenarios.swap.params"},
+	} {
+		p := plan(t, "simulation.json", l.analyse(nil))
+		p.Scenarios[1].Truth, p.Scenarios[1].Params.Effect = "1", n("1")
+		c.change(&p)
+		_, err := l.Save(study, me, PlanRequest{l.head("p"+digestOf(name)[:8], 0), p})
+		if c.refused != "" {
+			if err == nil || !strings.HasSuffix(err.Error(), "："+c.refused) {
+				t.Errorf("%s: %v", name, err)
+			}
+		} else if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	p := plan(t, "simulation.json", l.analyse(nil))
+	misunderstood("1", "0.25", "0.5")(&p)
+	p.Scenarios[4].Params.Careless, p.Scenarios[4].Truth = n("0.2"), "0.35"
+	ref, _ := l.finish(l.save(p, 0))
+	page, err := l.Page(ref)
+	must(t, err)
+	b := scenario(page.Result, "swap").Basis
+	people := float64(2 * b.Teams[0] * b.Members)
+	if b.Effect != 1 || b.Expected == nil || b.Teams[0] != p.Generator.Params.Teams || b.Members != p.Generator.Params.Members {
+		t.Fatalf("%+v", b)
+	}
+	near(t, "expected", *b.Expected, 0.35)
+	near(t, "misread", b.Misread, people/4)
+	near(t, "careless", b.Careless, people*0.15)
+	if b = scenario(page.Result, "loss").Basis; b.Missing < 1 {
+		t.Fatalf("%+v", b)
+	}
+}
+
+// Many degrees of freedom are those of the normal distribution, and equal
+// estimates have no spread.
+func TestLargeAndEqualNumbers(t *testing.T) {
+	t.Parallel()
+	normal := critical(0.025, nil)
+	for _, df := range []float64{1e10, 1e16, 1e20, math.MaxFloat64} {
+		if got := critical(0.025, &df); math.Abs(got-normal) > 1e-9 {
+			t.Error(df, got)
+		}
+		q := quantiles{}
+		if q.classify(Term{Estimate: 2, SE: 1, DF: &df}, 0.05, "two_sided", nil) != "+" || q.classify(Term{Estimate: 1.9, SE: 1, DF: &df}, 0.05, "two_sided", nil) != "" {
+			t.Error(df)
+		}
+	}
+	// The two ways meet where one takes over from the other.
+	for _, alpha := range []float64{0.4, 0.05, 0.025, 0.0005} {
+		below, above := manyDF, math.Nextafter(manyDF, 2*manyDF)
+		near(t, "quantile", critical(alpha, &above), critical(alpha, &below))
+	}
+	for _, df := range []float64{1e-3, 1e-300, math.SmallestNonzeroFloat64} {
+		if got := (quantiles{}).classify(Term{Estimate: 1e200, SE: 1, DF: &df}, 0.05, "two_sided", nil); got != "" {
+			t.Error(df, got)
+		}
+	}
+
+	l := fresh(t)
+	x, err := l.load(l.save(plan(t, "simulation.json", l.analyse(nil)), 0))
+	must(t, err)
+	x.level = .99
+	for name, c := range map[string]struct {
+		at      func(i int) float64
+		biasSE  float64
+		verdict string
+	}{
+		"equal":          {func(int) float64 { return 1 }, 0, Pass},
+		"equal and off":  {func(int) float64 { return 1.0000001 }, 0, Fail},
+		"nearly equal":   {func(i int) float64 { return 1 + float64(i%2*2-1)*0x1p-40 }, 0x1p-40 / math.Sqrt(399), Pass},
+		"large and near": {func(i int) float64 { return 0x1p40 + float64(i%2*2-1) }, 1 / math.Sqrt(399), Pass},
+	} {
+		a := x.tally(x.streams[1], nil)
+		if name == "large and near" {
+			a.stream.truth = 0x1p40
+		}
+		for i := range 400 {
+			e := c.at(i)
+			a.add(Rep{Rep: i + 1, Outcome: Estimated, Terms: []Term{{Term: "fast", Estimate: e, SE: .1, CI: [2]float64{e - 2, e + 2}}}})
+		}
+		if o := a.outcome(stopPrecision); o.Verdict != c.verdict || math.Abs(*o.BiasSE-c.biasSE) > 1e-6*c.biasSE {
+			t.Error(name, o.Verdict, *o.Bias, *o.BiasSE)
+		}
+	}
 }
