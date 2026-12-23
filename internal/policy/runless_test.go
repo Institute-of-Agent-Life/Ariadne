@@ -35,7 +35,7 @@ func granted(action, runless string) Policy {
 func searching(id string) (jobs.Binding, jobs.Task) {
 	args := `{"study":{"id":"s","synthetic":true},"library":"one","query_sha256":"q-` + id + `","filters_sha256":"f","disciplines":["psychology"],"egress":"search-1","price":2}`
 	return jobs.Binding{RequestID: id, Kind: jobs.LibrarySearch, TaskID: "search-" + id, StepKey: "search", OriginStep: "search-" + id, Executor: Local(),
-		GrantIDs: []string{"g"}, PolicyVersion: 1, Args: json.RawMessage(args), ArgumentsSHA256: digest([]byte(args))}, jobs.Task{ID: "search-" + id, Study: "s"}
+		GrantIDs: []string{"g"}, PolicyVersion: 1, Args: json.RawMessage(args), ArgumentsSHA256: digest([]byte(args))}, jobs.Task{ID: "search-" + id, Study: "s", Synthetic: jobs.Synthetic}
 }
 
 // ready finds nothing against a search at the last moment.
