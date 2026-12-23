@@ -211,6 +211,20 @@ func TestBoundHistory(t *testing.T) {
 		}
 	}
 	f.decide(t, f.withdrawal(x.ID))
+	// Once the proposal is lost, nobody can tell who made it, wherever one asks.
+	y := f.decide(t, f.adoption(p, res.Run))
+	for _, lost := range []bool{false, true} {
+		if lost {
+			must(t, os.RemoveAll(f.work+"/proposals/"+p.ID))
+		}
+		for _, object := range []string{"run:" + res.Run, "decision:" + y.ID, "adoption:" + y.Outputs[0].ID} {
+			h, e := History(f.Dispatcher, object)
+			must(t, e)
+			if (h[0].Action == "unverified") != lost || lost && len(h) != 2 || h[len(h)-1].Object.ID != y.ID {
+				t.Errorf("%s: %+v", object, h)
+			}
+		}
+	}
 }
 
 // A derived run from another workspace says how it was made, but not by whom.

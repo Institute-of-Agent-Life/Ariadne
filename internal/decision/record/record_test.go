@@ -210,7 +210,7 @@ func TestOpenHold(t *testing.T) {
 func TestDamagedIntent(t *testing.T) {
 	const file, given = "decisions/intents/one.json", "http-requests/decision/one.json"
 	index := func(r *os.Root) string { b, _ := r.ReadFile(given); return string(b) }
-	rewrite := func(old, next string) func(*testing.T, *os.Root) {
+	alone := func(old, next string) func(*testing.T, *os.Root) {
 		return func(t *testing.T, r *os.Root) {
 			t.Helper()
 			text := content(t, r, file)
@@ -220,6 +220,15 @@ func TestDamagedIntent(t *testing.T) {
 			must(t, r.WriteFile(file, []byte(strings.Replace(text, old, next, 1)), 0600))
 		}
 	}
+	// The marker fits, so that only the intent itself is wrong.
+	marked := func(damage func(*testing.T, *os.Root)) func(*testing.T, *os.Root) {
+		return func(t *testing.T, r *os.Root) {
+			t.Helper()
+			damage(t, r)
+			must(t, r.WriteFile(open, encode(marker{"one", fs.Hash([]byte(content(t, r, file)))}), 0600))
+		}
+	}
+	rewrite := func(old, next string) func(*testing.T, *os.Root) { return marked(alone(old, next)) }
 	for name, damage := range map[string]func(*testing.T, *os.Root){
 		"output": func(t *testing.T, r *os.Root) {
 			must(t, r.MkdirAll("mainline/t01", 0700))
@@ -228,25 +237,29 @@ func TestDamagedIntent(t *testing.T) {
 		"intent":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(file, []byte("{"), 0600)) },
 		"marker":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(open, []byte("../x"), 0600)) },
 		"other promise":   func(t *testing.T, r *os.Root) { must(t, r.WriteFile(open, encode(marker{"one", zeros}), 0600)) },
-		"other request":   rewrite(`"content_sha256":"0`, `"content_sha256":"1`),
+		"other request":   alone(`"content_sha256":"0`, `"content_sha256":"1`),
 		"index":           func(t *testing.T, r *os.Root) { must(t, r.WriteFile(given, []byte("{}"), 0600)) },
 		"no index":        func(t *testing.T, r *os.Root) { must(t, r.Remove(given)) },
 		"changed content": rewrite(`{"n":"one"}`, `{"n":"two"}`),
 		"changed path":    rewrite(`"path":"mainline/t01/v2.json"`, `"path":"mainline/t01/v3.json"`),
 		"no files":        rewrite(`{"path":"mainline/t01/v1.json",`, `{"path":"",`),
-		"other index":     rewrite(`http-requests/decision/one.json`, `http-requests/adoption/one.json`),
-		"index of two":    rewrite(zeros+`","id":"dec-`, zeros+`","id":"dec-0`),
-		"open index":      rewrite(`{"complete":true`, `{"complete":false`),
-		"other reason":    rewrite(`合成`, `另一`),
+		"other index": marked(func(t *testing.T, r *os.Root) {
+			alone(`http-requests/decision/one.json`, `http-requests/adoption/one.json`)(t, r)
+			must(t, r.MkdirAll("http-requests/adoption", 0700))
+			must(t, r.WriteFile("http-requests/adoption/one.json", []byte(content(t, r, given)), 0600))
+		}),
+		"index of two": rewrite(zeros+`","id":"dec-`, zeros+`","id":"dec-0`),
+		"open index":   rewrite(`{"complete":true`, `{"complete":false`),
+		"other reason": rewrite(`合成`, `另一`),
 		// The index knows of the file, but the decision does not.
-		"extra file": func(t *testing.T, r *os.Root) {
+		"extra file": marked(func(t *testing.T, r *os.Root) {
 			in := choice("one")
 			must(t, r.WriteFile(file, encode(ready(NewIntent(in.Decision), append(in.Files, File{"adoptions/x.json", []byte("{}")})...)), 0600))
-		},
-		"missing file": func(t *testing.T, r *os.Root) {
+		}),
+		"missing file": marked(func(t *testing.T, r *os.Root) {
 			in := choice("one")
 			must(t, r.WriteFile(file, encode(ready(NewIntent(in.Decision), in.Files[0])), 0600))
-		},
+		}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := root(t)
@@ -315,6 +328,7 @@ func TestIncomplete(t *testing.T) {
 		"no proposal":     {adoption("one"), func(d *Decision) { d.Exception.Proposal = "" }},
 		"nothing adopted": {adoption("one"), func(d *Decision) { d.Exception.Run = "" }},
 		"no adoption":     {adoption("one"), func(d *Decision) { d.Outputs = []Ref{} }},
+		"two adoptions":   {adoption("one"), func(d *Decision) { d.Outputs = append(d.Outputs, d.Outputs[0]) }},
 		"other note":      {passage("one"), func(d *Decision) { d.Text.TargetNote.Node = "other" }},
 		"no source":       {passage("one"), func(d *Decision) { d.Text.SourceVersion = 0 }},
 		"no passage":      {passage("one"), func(d *Decision) { d.Text.SourceEnd = 0 }},
@@ -345,9 +359,19 @@ func TestIncomplete(t *testing.T) {
 			t.Fatal(name, "changes nothing")
 		}
 		bad.Study = bad.Decision.Study
-		// The index fits, so that only the decision is wrong.
+		// The files and the index fit, so that only the decision is wrong.
+		planned := []string{}
+		bad.Files = []File{}
+		for _, out := range bad.Decision.Outputs {
+			for _, f := range c.in.Files {
+				if name, _ := out.Path(); name == f.Path {
+					bad.Files, planned = append(bad.Files, f), append(planned, name)
+				}
+			}
+		}
 		index := map[string]any{}
 		must(t, json.Unmarshal(bad.Index.Data, &index))
+		index["planned"] = planned
 		index["result_sha256"] = fs.Hash(encode(bad.Decision))
 		bad.Index.Data = encode(index)
 		if e := bad.record(r, nil); !errors.Is(e, ErrInvalid) {
