@@ -1,7 +1,10 @@
 package branch
 
 import (
+	"errors"
+	"io/fs"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -54,4 +57,101 @@ func TestInterruptedResume(t *testing.T) {
 			must(t, e)
 		})
 	}
+}
+
+// A wait can be long. Whatever ended it, the source is asked again before the
+// permission to start is issued.
+func TestReplaceWaited(t *testing.T) {
+	t.Parallel()
+	for _, wait := range []string{"paused", "budget_confirm"} {
+		for name, change := range map[string]struct {
+			break_ func(f *inputFixture, x *stored)
+			want   error
+		}{
+			"unchanged": {func(*inputFixture, *stored) {}, nil},
+			"moved":     {func(_ *inputFixture, x *stored) { x.data = append(x.data[:len(x.data):len(x.data)], '\n') }, ErrStale},
+			"revoked":   {func(_ *inputFixture, x *stored) { x.err = fs.ErrPermission }, fs.ErrPermission},
+			"gone":      {func(f *inputFixture, _ *stored) { f.Inputs = nil }, ErrNotWired},
+		} {
+			t.Run(wait+" "+name, func(t *testing.T) {
+				t.Parallel()
+				f := inputs(t, nil)
+				source := f.output("one")
+				next := recell(t, f.original(t, comments), "comment_id", map[string]map[string]string{"c00650": {"label": "0"}})
+				p := f.propose(t, f.input("waits", f.put(t, comments, source, next)))
+				req := f.authorize(t, p)
+				resume := func() (*jobs.Job, error) { return f.Jobs().Continue(jobs.ID(req.RequestID)) }
+				if wait == "paused" {
+					o := f.object(t, p)
+					a := Agent{Executor: confirmedAgent(t, f.Jobs(), policy.Executor{Kind: "cli", Model: policy.Model{Vendor: "synthetic", Name: "fixture", Version: "1"}}).Fingerprint(), GrantIDs: []string{"view", "execute"}, PolicyVersion: 1}
+					pol := policy.Policy{Study: "t01", Risks: []string{"preview"}, Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}}
+					for i, action := range []string{"preview", "run_derived"} {
+						pol.Grants = append(pol.Grants, policy.Grant{ID: a.GrantIDs[i], Fingerprint: a.Executor, Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+					}
+					must(t, policy.Publish(f.Jobs(), pol, true, 0))
+					f.AgentPreview(a, "watched", p.ID)
+					must(t, policy.Expand(f.Jobs(), jobs.ID("watched"), []string{jobs.ID(req.RequestID)}))
+					f.AgentRun(a, req)
+					must(t, f.Jobs().Control(jobs.ID("watched"), "stop"))
+					resume = func() (*jobs.Job, error) {
+						return policy.Resume(f.Jobs(), jobs.ID(req.RequestID), policy.Checks{Volumes: func(*jobs.Job) error { return nil }}, false, "")
+					}
+				} else {
+					f.Configure = func(s *jobs.Store) { s.Reserve = func(*jobs.Job) error { return jobs.ErrBudget } }
+					_, e := f.Run(req)
+					must(t, e)
+				}
+				f.reopen(t)
+				idle, e := budget.Status(f.Jobs(), "t01", "")
+				must(t, e)
+				j, e := f.Jobs().Get(jobs.ID(req.RequestID))
+				must(t, e)
+				if string(j.Waiting) != wait {
+					t.Fatal("does not wait", j.Exec, j.Waiting)
+				}
+				change.break_(f, f.shelf[canonical(source)])
+				_, e = resume()
+				j, _ = f.Jobs().Get(j.ID)
+				if change.want == nil {
+					if e != nil || j.Outcome != "succeeded" {
+						t.Fatal(j.Exec, j.Outcome, e)
+					}
+					// What is finished is read without the source.
+					f.Inputs = nil
+					must(t, f.Jobs().Recover())
+					if r, e := f.result(j.Receipt.Run, bindingOf(t, j), -1); e != nil || r.Status != "succeeded" {
+						t.Fatal(r, e)
+					}
+					return
+				}
+				if !errors.Is(e, change.want) || j.Exec == "intent" || len(newRuns(t, f.fixture)) != 0 {
+					t.Fatal("started", j.Exec, j.Outcome, e)
+				}
+				t.Log(j.Exec, j.Outcome, j.Waiting, e)
+				noDebit(t, f.fixture, req.RequestID)
+				if st, e := budget.Status(f.Jobs(), "t01", ""); e != nil || st != idle {
+					t.Fatal("amount kept", st, idle, e)
+				}
+				f.reopen(t)
+				must(t, f.Jobs().Recover())
+				if again, e := f.Jobs().Get(j.ID); e != nil || again.Exec != j.Exec || again.Outcome != j.Outcome {
+					t.Fatal(again, e)
+				}
+				// Nobody loses the permission to run, only this request.
+				if j.Outcome == "blocked" {
+					fresh := req
+					fresh.RequestID = "after"
+					if r, e := f.Run(fresh); name != "gone" && e == nil || name == "gone" && (e != nil || r.Status != "succeeded") {
+						t.Fatal(r, e)
+					}
+				}
+			})
+		}
+	}
+}
+func bindingOf(t *testing.T, j *jobs.Job) Binding {
+	t.Helper()
+	x, e := decodeRun(j)
+	must(t, e)
+	return x.Binding
 }

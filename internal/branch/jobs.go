@@ -118,6 +118,13 @@ func (d *Dispatcher) registrationStore(p *Proposal, b *baseData) *jobs.Store {
 func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
 	policy.Attach(s, resolve)
+	review := s.Check
+	s.Check = func(j *jobs.Job) error {
+		if e := review(j); e != nil {
+			return e
+		}
+		return d.sourced(j)
+	}
 	s.CheckConflict = d.checkConflict
 	s.CheckDebit = d.checkDebit
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
@@ -250,7 +257,7 @@ func (d *Dispatcher) validateGrant(j *jobs.Job) error {
 		return ErrConflict
 	}
 	// The last moment at which nothing has started and all of it can be undone.
-	// What replaces an input was compared with its source before the dispatch.
+	// What replaces an input was compared with its source before the permission.
 	// Here only the copy that will run is checked, because a supervisor has no
 	// source.
 	if _, b, e := d.checked(j.Proposal); e != nil {
@@ -687,13 +694,16 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 			}
 		}
 	}
-	if r.Outcome != "succeeded" {
-		if r.Outcome != "stopped" {
-			r.Outcome = "failed"
+	var keys []string
+	switch {
+	case r.Outcome == "succeeded":
+		keys, e = d.drift(x, v, p, b)
+	case r.Outcome != "stopped":
+		r.Outcome = "failed"
+		if p.Scope == scopeInputs {
+			keys, e = d.missed(v, b)
 		}
-		return r, nil
 	}
-	keys, e := d.drift(x, v, p, b)
 	if e != nil {
 		return nil, e
 	}
@@ -829,7 +839,7 @@ func (d *Dispatcher) verifyJobReceipt(b Binding, run, digest, status string, rep
 		return ErrStale
 	}
 	if receipt.Reason == "preview_mismatch" {
-		if status != "succeeded" && status != "failed" {
+		if status != "succeeded" && status != "failed" && status != "refused" {
 			return errors.Join(ErrQuarantine, ErrStale)
 		}
 		q, e := readJSON[quarantine](d.work, "quarantine/"+run+".json")

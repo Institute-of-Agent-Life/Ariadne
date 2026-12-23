@@ -13,9 +13,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -56,7 +56,8 @@ type ScriptSource struct {
 
 // InputSource opens the content that replaces a file. It verifies the digest of
 // the reference itself and that the study may still use it. It is asked again
-// before a preview, an authorization and a run, always under dispatch.lock.
+// before a preview, an authorization and a run, also when that run had to wait,
+// always under dispatch.lock.
 type InputSource interface {
 	Open(Source) (content []byte, sha256 string, study refs.Study, err error)
 }
@@ -85,10 +86,6 @@ func (b *baseData) study() refs.Study {
 
 const sidecarName = "measurement.json"
 
-// controls state what a run means. Replacing one would turn a lever unseen.
-// They are also known by the declaration that names them and by their schema.
-var controls = []string{"manifest.json", "levers.json", "model.json", "audit.json", "figure_spec.json", "figure_style.json"}
-
 func isSidecar(name string) bool { return path.Base(fold(name)) == sidecarName }
 
 // replaceable is the only place that tells which files of a base can be replaced.
@@ -103,8 +100,10 @@ func (b *baseData) replaceable(name string) (*baseline.Source, error) {
 	var typed struct {
 		Schema string `json:"schema"`
 	}
-	control := json.Unmarshal(b.files[name], &typed) == nil && strings.HasPrefix(typed.Schema, "ariadne.")
-	control = control || slices.Contains(controls, key) || strings.HasSuffix(key, ".lineage.json") || name == b.declarationFile
+	// Any other JSON file states what a run means: its levers, its model, its time
+	// window, a figure. Replacing one would turn a lever unseen.
+	control := path.Ext(key) == ".json" && !isSidecar(name) || name == b.declarationFile
+	control = control || json.Unmarshal(b.files[name], &typed) == nil && strings.HasPrefix(typed.Schema, "ariadne.")
 	control = control || b.commands.Batch != nil && b.commands.Batch.File == name
 	for _, l := range b.levers {
 		for _, v := range l.Values {
@@ -115,7 +114,8 @@ func (b *baseData) replaceable(name string) (*baseline.Source, error) {
 		return nil, fmt.Errorf("%w: %q 是控制档，不能替换", ErrScope, name)
 	}
 	_, declared := b.keyOf(name)
-	if f.Role != "script" && (f.Role != "input" || f.Rows == nil && !declared && !isSidecar(name)) {
+	data := f.Rows != nil || declared || isSidecar(name)
+	if data && f.Role != "input" || !data && f.Role != "script" {
 		return nil, fmt.Errorf("%w: %q 没有登记为资料或脚本", ErrScope, name)
 	}
 	return f, nil
@@ -185,46 +185,32 @@ type sidecar struct {
 	CSV         string     `json:"csv_sha256"`
 }
 
-func readSidecar(raw []byte) (sidecar, error) {
-	var x sidecar
-	var fields map[string]json.RawMessage
-	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &x) != nil || json.Unmarshal(raw, &fields) != nil {
-		return x, ErrInvalid
-	}
-	// The decoder also takes another case of a name.
-	for name, v := range map[string]any{"study": x.Study, "measurement": x.Measurement, "csv_sha256": x.CSV} {
-		if fields[name] == nil || canonical(fields[name]) != canonical(v) {
-			return x, ErrInvalid
-		}
-	}
-	return x, nil
-}
-
 // paired keeps the table of a measurement and the file that describes it
 // together. A table is found by its digest, never by its name.
 func (b *baseData) paired(p *Proposal) error {
 	by := map[string]*Replace{}
-	data := false
+	data := false // whether anything but the text of a program is replaced
 	for i := range p.Replace {
 		r := &p.Replace[i]
 		by[r.Path] = r
-		data = data || r.Role == "input"
+		data = data || r.Role != "script" || !slices.Contains(languages, path.Ext(r.Path))
 		if r.Source.Measurement != nil && isSidecar(r.Path) != (r.Source.File == "sidecar") {
 			return fmt.Errorf("%w: %q 与测量的档案种类不符", ErrScope, r.Path)
 		}
 	}
 	for _, f := range b.manifest.Files {
-		if !isSidecar(f.Path) || !data {
+		if !isSidecar(f.Path) {
 			continue
 		}
 		var tables []string
-		old, e := readSidecar(b.files[f.Path])
+		var old, next sidecar
+		e := exact(b.files[f.Path], &old)
 		for _, g := range b.manifest.Files {
 			if e == nil && g.Path != f.Path && g.SHA256 == old.CSV {
 				tables = append(tables, g.Path)
 			}
 		}
-		if len(tables) == 0 {
+		if len(tables) == 0 && data {
 			return fmt.Errorf("%w: 无法核对 %q 说明的是哪张表", ErrScope, f.Path)
 		}
 		side := by[f.Path]
@@ -240,8 +226,7 @@ func (b *baseData) paired(p *Proposal) error {
 			if from == nil || table.Source.Measurement == nil || *from != *table.Source.Measurement {
 				return fmt.Errorf("%w: %q 与 %q 不是同一测量", ErrScope, name, f.Path)
 			}
-			next, e := readSidecar(p.inputs[f.Path])
-			if e != nil || next.CSV != table.SHA256 || next.Measurement != *from || next.Study != from.Study {
+			if exact(p.inputs[f.Path], &next) != nil || next.CSV != table.SHA256 || next.Measurement != *from || next.Study != from.Study {
 				return fmt.Errorf("%w: %q 的说明与所换的表不符", ErrStale, f.Path)
 			}
 		}
@@ -288,6 +273,24 @@ func (d *Dispatcher) fetch(p *Proposal, b *baseData) (map[string][]byte, error) 
 		out[r.Path] = data
 	}
 	return out, nil
+}
+
+// sourced asks the source again when a job is about to get its permission to
+// start, however long it has waited. A supervisor has no source, and what has
+// started or finished needs none.
+func (d *Dispatcher) sourced(j *jobs.Job) error {
+	if j.Exec != "registered" || j.Kind != "run" && j.Kind != "preview" {
+		return nil
+	}
+	p, e := d.Proposal(j.Proposal)
+	if e != nil || p.Scope != scopeInputs {
+		return e
+	}
+	b, e := d.pastBase(p.Base.Run)
+	if e == nil {
+		_, e = d.fetch(p, b)
+	}
+	return e
 }
 
 // replacing completes a new proposal that replaces inputs: the order of the

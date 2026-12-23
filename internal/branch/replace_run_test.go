@@ -235,25 +235,53 @@ func TestReplaceMismatch(t *testing.T) {
 	t.Parallel()
 	const pipeline = "scripts/pipeline.py"
 	const report = `    report, cell, boot = estimate(state, frame, draws)` + "\n"
+	const written = `    (OUT/"model.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+"\n", encoding="utf8")` + "\n"
 	f := modelled(t, nil)
+	unread := []string{"model_report"}
 	for name, tc := range map[string]struct {
 		code string
 		keys []string
 	}{
-		"same":    {report, nil},
-		"term":    {report + `    report["term"] = "z"` + "\n", []string{"model_report.term"}},
-		"size":    {report + `    report["n"] -= 1` + "\n", []string{"model_report.n"}},
-		"no size": {report + `    del report["n"]` + "\n", []string{"model_report.n"}},
-		"schema":  {report + `    report["schema"] = "other"` + "\n", []string{"model_report"}},
-		"row":     {report + `    p = OUT/"membership.csv"; p.write_text(p.read_text().replace("同月首次通报", "首次", 1))` + "\n", []string{"n0001"}},
+		"other case":      {report + `    report["Term"] = "z"` + "\n", unread},
+		"same in two":     {report + `    report["Term"] = "x"` + "\n", unread},
+		"size as text":    {report + `    report["n"] = str(report["n"])` + "\n", unread},
+		"size as float":   {report + `    report["n"] = float(report["n"])` + "\n", unread},
+		"twice":           {strings.Replace(written, `+"\n"`, `.replace('"n":', '"n": 95, "n":', 1)`, 1), unread},
+		"absent":          {`    # ` + "\n", unread},
+		"fails by itself": {"    sys.exit(4)\n", []string{}},
+		"same":            {report, nil},
+		"term":            {report + `    report["term"] = "z"` + "\n", []string{"model_report.term"}},
+		"size":            {report + `    report["n"] -= 1` + "\n", []string{"model_report.n"}},
+		"no size":         {report + `    del report["n"]` + "\n", unread},
+		"schema":          {report + `    report["schema"] = "other"` + "\n", []string{"model_report"}},
+		"row":             {report + `    p = OUT/"membership.csv"; p.write_text(p.read_text().replace("同月首次通报", "首次", 1))` + "\n", []string{"n0001"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			next := f.amended(t, pipeline, report, tc.code+"    # "+name+"\n")
+			old := written
+			if strings.HasPrefix(tc.code, report) {
+				old = report
+			}
+			next := f.amended(t, pipeline, old, tc.code+"    # "+name+"\n")
 			p := f.propose(t, f.input("m-"+strings.ReplaceAll(name, " ", "-"), f.put(t, pipeline, upload(next), []byte(next))))
 			f.allowStudy(t, p)
 			req := f.authorize(t, p)
+			if name == "absent" {
+				// A recovery comes to the same answer as the run would have.
+				f.interrupt = stopAt("published")
+				if _, e := f.Run(req); !errors.Is(e, errStopped) {
+					t.Fatal("not interrupted", e)
+				}
+				f.reopen(t)
+				must(t, f.Jobs().Recover())
+			}
 			res, e := f.Run(req)
 			must(t, e)
+			if name == "fails by itself" {
+				if e = f.CheckQuarantine(res.Run); res.Status != "failed" || res.Reason != "" || e != nil {
+					t.Fatal(res, e)
+				}
+				return
+			}
 			if tc.keys == nil {
 				if res.Status != "succeeded" {
 					t.Fatal(res)
@@ -268,6 +296,42 @@ func TestReplaceMismatch(t *testing.T) {
 			}
 			if again, e := f.Run(req); e != nil || *again != *res {
 				t.Fatal(again, e)
+			}
+		})
+	}
+}
+
+// A base that declares a model and has no report that can be compared leaves the
+// estimate of a run unchecked. That is not the same as having no model.
+func TestReplaceUnreadableReport(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ file, old, new string }{
+		"size as text":   {"scripts/pipeline.py", `n=len(frame), inference`, `n=str(len(frame)), inference`},
+		"other case":     {"scripts/pipeline.py", `term="x",`, `term="x", Term="z",`},
+		"declaration":    {"model.json", `"output"`, `"Output": "out/frame.csv", "output"`},
+		"no such output": {"model.json", `"out/model.json"`, `"out/other.json"`},
+		"readable":       {"model.json", `"output"`, `"note": "x", "output"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := modelled(t, func(manifest string) {
+				old := string(read(t, filepath.Join(filepath.Dir(manifest), tc.file)))
+				if strings.Count(old, tc.old) != 1 {
+					t.Fatal("fixture mismatch")
+				}
+				role := map[bool]string{true: "support", false: "script"}[tc.file == "model.json"]
+				register(t, manifest, tc.file, role, []byte(strings.Replace(old, tc.old, tc.new, 1)))
+			})
+			next := recell(t, f.original(t, notices), "notice", map[string]map[string]string{"n0001": {"label": "0"}, "n0002": {"label": "1"}})
+			in := f.input("report", f.put(t, notices, f.output("one"), next))
+			if name == "readable" {
+				if v, e := f.Preview(f.propose(t, in).ID); e != nil || !v.InScope || v.Note != "" {
+					t.Fatal(v, e)
+				}
+				return
+			}
+			v := f.failsPreview(t, in)
+			if v.Status != "failed" || v.ExitCode != -1 || v.Note != "" || !strings.Contains(v.Error, "不能核对估计") {
+				t.Fatal(v.Status, v.ExitCode, v.Note, v.Error)
 			}
 		})
 	}

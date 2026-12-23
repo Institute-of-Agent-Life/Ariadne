@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -111,6 +112,10 @@ func (b *baseData) fixed(p *Proposal, m baseline.Manifest, files map[string][]by
 // replaced files. It reports whether the preview can start.
 func (d *Dispatcher) foresee(p *Proposal, b *baseData, m baseline.Manifest, files map[string][]byte, v *Preview) (bool, error) {
 	report, e := d.baseReport(b)
+	if errors.Is(e, ErrInvalid) {
+		v.Error = e.Error()
+		return false, nil
+	}
 	if e != nil {
 		return false, e
 	}
@@ -369,31 +374,38 @@ func (b *baseData) reachedBy(p *Proposal) []Reached {
 }
 
 type report struct {
-	Schema string      `json:"schema"`
-	Term   string      `json:"term"`
-	N      json.Number `json:"n"`
+	Schema string `json:"schema"`
+	Term   string `json:"term"`
+	N      int    `json:"n"`
 }
 
 // reported reads the report that the model declaration of a run names. It is nil
-// if the run declares no model or has no report that can be read.
-func reported(v *baseline.VerifiedRun) *report {
-	read := func(name string, x any) bool {
+// only if the run declares no model. A report that is declared and cannot be read
+// is an error, because then nothing tells what the run estimates.
+func reported(v *baseline.VerifiedRun) (*report, error) {
+	i := slices.IndexFunc(v.Manifest.Files, func(f baseline.Source) bool { return fold(f.Path) == "model.json" })
+	if i < 0 {
+		return nil, nil
+	}
+	read := func(name string, x any) error {
 		raw, e := v.Evidence(name)
-		return e == nil && distinctKeys(json.NewDecoder(bytes.NewReader(raw))) && json.Unmarshal(raw, x) == nil
+		if e == nil {
+			e = exact(raw, x)
+		}
+		return e
 	}
 	var decl struct {
 		Schema string `json:"schema"`
 		Output string `json:"output"`
 	}
-	declared := slices.ContainsFunc(v.Manifest.Files, func(f baseline.Source) bool { return f.Path == "model.json" && f.Role == "support" })
-	if !declared || !read("evidence/files/model.json", &decl) || decl.Schema != "ariadne.model-decl/v1" || decl.Output == "" {
-		return nil
+	if read("evidence/files/"+v.Manifest.Files[i].Path, &decl) != nil || decl.Schema != "ariadne.model-decl/v1" || decl.Output == "" {
+		return nil, fmt.Errorf("%w: 模型声明 model.json 无法读取，不能核对估计", ErrInvalid)
 	}
 	var r report
-	if !read("outputs/"+decl.Output, &r) || r.Schema != "ariadne.model-report/v1" || r.Term == "" {
-		return nil
+	if read("outputs/"+decl.Output, &r) != nil || r.Schema != "ariadne.model-report/v1" || r.Term == "" {
+		return nil, fmt.Errorf("%w: 模型报告 %q 无法读取，不能核对估计", ErrInvalid, decl.Output)
 	}
-	return &r
+	return &r, nil
 }
 
 func (d *Dispatcher) baseReport(b *baseData) (*report, error) {
@@ -402,7 +414,33 @@ func (d *Dispatcher) baseReport(b *baseData) (*report, error) {
 		return nil, e
 	}
 	defer v.Close()
-	return reported(v), nil
+	return reported(v)
+}
+
+// missed names what kept a run from being compared with its preview: content
+// that is not the content of the proposal, or no report of a declared model. A
+// run that failed, was stopped or ran out of time has its own reason.
+func (d *Dispatcher) missed(v *baseline.VerifiedRun, b *baseData) ([]string, error) {
+	if x := v.Record.Refusal; x != nil && x.Kind == "hash_mismatch" {
+		return slices.Sorted(slices.Values(x.Paths)), nil
+	}
+	if v.Record.Status != "failed" || len(v.Record.Steps) == 0 {
+		return nil, nil
+	}
+	for _, step := range v.Record.Steps {
+		for _, st := range step.Stages {
+			if st.ExitCode == nil || *st.ExitCode != 0 {
+				return nil, nil
+			}
+		}
+	}
+	if base, e := d.baseReport(b); e != nil || base == nil {
+		return nil, e
+	}
+	if _, e := reported(v); e != nil {
+		return []string{"model_report"}, nil
+	}
+	return nil, nil
 }
 
 // driftInputs adds what the comparison of the tables cannot see: that the run
@@ -410,7 +448,13 @@ func (d *Dispatcher) baseReport(b *baseData) (*report, error) {
 // on the same term and on the sample of the preview. The estimate itself is what
 // the run is for, so its value is never a difference.
 func (d *Dispatcher) driftInputs(v *baseline.VerifiedRun, p *Proposal, b *baseData, sample int, diff map[string]bool) error {
-	if e := d.load(p); e != nil {
+	// Whatever the run used must still be what it was given: the files that it was
+	// copied from, the kept content and the record of the changed scripts.
+	if len(v.Record.OriginalsUnchanged) > 0 {
+		return fmt.Errorf("%w: 运行期间原件改变 %q", ErrStale, v.Record.OriginalsUnchanged[0].Path)
+	}
+	p.inputs = nil
+	if e := d.validateReplace(p, b, false); e != nil {
 		return e
 	}
 	want, _, e := b.derive(p)
@@ -437,16 +481,16 @@ func (d *Dispatcher) driftInputs(v *baseline.VerifiedRun, p *Proposal, b *baseDa
 	if e != nil || base == nil {
 		return e
 	}
-	switch got := reported(v); {
-	case got == nil:
+	got, e := reported(v)
+	if e != nil {
 		diff["model_report"] = true
-	default:
-		if got.Term != base.Term {
-			diff["model_report.term"] = true
-		}
-		if n, e := strconv.Atoi(got.N.String()); e != nil || n != sample {
-			diff["model_report.n"] = true
-		}
+		return nil
+	}
+	if got.Term != base.Term {
+		diff["model_report.term"] = true
+	}
+	if got.N != sample {
+		diff["model_report.n"] = true
 	}
 	return nil
 }

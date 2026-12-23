@@ -149,10 +149,13 @@ func (f *inputFixture) newUnits(t *testing.T) []byte {
 
 // modelled is t04, whose runs also write a model report.
 func modelled(t *testing.T, edit func(manifest string)) *inputFixture {
+	return modelledBy(t, "A.manifest.json", edit)
+}
+func modelledBy(t *testing.T, name string, edit func(manifest string)) *inputFixture {
 	t.Helper()
 	tmp := t.TempDir()
 	f := &fixture{runs: filepath.Join(tmp, "runs"), work: filepath.Join(tmp, "work")}
-	manifest := filepath.Join(tmp, "src/A.manifest.json")
+	manifest := filepath.Join(tmp, "src", name)
 	must(t, os.CopyFS(filepath.Dir(manifest), os.DirFS("../../examples/p06-app")))
 	register(t, manifest, side, "input", describe(measured("t04", 1), read(t, filepath.Join(tmp, "src", panel))))
 	if edit != nil {
@@ -544,8 +547,9 @@ func TestReplaceControl(t *testing.T) {
 	typed, plain := `{"schema":"ariadne.model-decl/v1"}`, "{}"
 	named := map[string][2]string{
 		"model.json": {"script", plain}, "conf/Levers.json": {"input", plain}, "conf/model.JSON": {"script", plain}, "conf/manifest.json": {"script", plain},
-		"audit.json": {"script", plain}, "figure_spec.json": {"script", plain}, "figure_style.json": {"script", plain}, "conf/other.LINEAGE.json": {"script", plain},
+		"conf/audit.json": {"script", plain}, "figure_spec.json": {"script", plain}, "figure_style.json": {"script", plain}, "conf/other.LINEAGE.json": {"script", plain},
 		"conf/settings.json": {"script", typed}, "notes.txt": {"input", plain},
+		"timing.json": {"script", plain}, "conf/Timing.JSON": {"script", plain}, "conf/window.json": {"script", plain}, "conf/other.json": {"input", plain},
 	}
 	f := inputs(t, func(src string) {
 		for name, x := range named {
@@ -559,6 +563,7 @@ func TestReplaceControl(t *testing.T) {
 		f.refusesReplace(t, name)
 	}
 	// A value of a lever can also read a file of its own.
+	f = inputs(t, nil)
 	b, e := f.Dispatcher.base(f.base)
 	must(t, e)
 	if _, e = b.replaceable(comments); e != nil {
@@ -586,8 +591,39 @@ func TestReplaceUnknownPair(t *testing.T) {
 				register(t, filepath.Join(src, "t01/base.manifest.json"), side, "input", []byte(raw))
 			})
 			f.refuses(t, f.input("table", f.put(t, units, f.output("one"), f.newUnits(t))), ErrScope, "哪张表")
+			next := f.amended(t, cleaner, "def clean(args):\n", "def clean(args):\n    # same\n")
+			f.propose(t, f.input("script", f.put(t, cleaner, upload(next), []byte(next))))
 		})
 	}
+}
+
+// What belongs together follows from the digests of the base, whatever its files
+// are registered as.
+func TestReplaceMislabeled(t *testing.T) {
+	t.Parallel()
+	const extra, about = "data/extra.csv", "extra/measurement.json"
+	table := "k,v\n1,2\n"
+	for name, roles := range map[string][2]string{"table": {"script", "input"}, "description": {"input", "script"}, "both": {"script", "script"}} {
+		t.Run(name, func(t *testing.T) {
+			f := inputs(t, func(src string) {
+				manifest := filepath.Join(src, "t01/base.manifest.json")
+				register(t, manifest, extra, roles[0], []byte(table))
+				register(t, manifest, about, roles[1], describe(measured("t01", 4), []byte(table)))
+			})
+			data := []byte("k,v\n1,3\n")
+			for file, content := range map[string][]byte{extra: data, about: describe(measured("t01", 5), data)} {
+				f.refuses(t, f.input("alone", f.put(t, file, upload(string(content)), content)), ErrScope, "")
+			}
+			f.propose(t, f.input("pair", f.pair(t, units, 2, f.newUnits(t))...))
+		})
+	}
+	t.Run("declared table", func(t *testing.T) {
+		f := inputs(t, func(src string) {
+			register(t, filepath.Join(src, "t01/base.manifest.json"), comments, "script", read(t, filepath.Join(src, "t01", comments)))
+		})
+		next := recell(t, f.original(t, comments), "comment_id", map[string]map[string]string{"c00650": {"label": "0"}})
+		f.refuses(t, f.input("upload", f.put(t, comments, upload(string(next)), next)), ErrScope, "没有登记为资料或脚本")
+	})
 }
 
 // at does something the first time that a stage is reached.
@@ -678,6 +714,8 @@ func TestReplaceMoved(t *testing.T) {
 	// checked before the start and when the result is collected.
 	materialized := func(p *Proposal) string { return p.source() + "/" + comments }
 	copied := func(p *Proposal) string { return p.kept(r.SHA256) }
+	recorded := func(p *Proposal) string { return "code_changes/" + p.Code.ID + ".json" }
+	script := func(p *Proposal) string { return "code_changes/" + p.Code.ID + ".files/" + p.Replace[1].SHA256 }
 	for _, tc := range []struct {
 		stage string
 		file  func(p *Proposal) string
@@ -687,14 +725,27 @@ func TestReplaceMoved(t *testing.T) {
 		{"issued", copied, 0},
 		{"started", copied, 0},
 		{"published", copied, 1},
+		{"published", recorded, 1},
+		{"published", script, 1},
+		{"while it runs", materialized, 1},
 		{"registered", materialized, 0},
 		{"started", materialized, 0},
 	} {
 		t.Run("after "+tc.stage, func(t *testing.T) {
 			t.Parallel()
 			f := inputs(t, nil)
+			code := f.original(t, cleaner) + "# same\n"
+			if tc.stage == "while it runs" {
+				// The run has its own copy by now. Only the archive can tell.
+				code = f.amended(t, cleaner, "def clean(args):\n", fmt.Sprintf(`def clean(args):
+    import glob
+    if "--preview" not in sys.argv:
+        for name in glob.glob(%q): open(name, "a").write("\n")
+`, filepath.Join(f.work, "proposals/*/source/*", comments)))
+			}
 			r := f.put(t, comments, source, next)
-			p := f.propose(t, f.input("moved", r))
+			p := f.propose(t, f.input("moved", r, f.put(t, cleaner, upload(code), []byte(code))))
+			f.allowAll(t, p)
 			req := f.authorize(t, p)
 			count := func() int { return len(newRuns(t, f.fixture)) }
 			before := count()
@@ -716,7 +767,18 @@ func TestReplaceMoved(t *testing.T) {
 			if j.Outcome == "succeeded" {
 				t.Fatal("job accepted")
 			}
-			if (tc.stage == "registered" || tc.stage == "issued") && strings.Contains(tc.file(p), "/replace/") && j.Outcome != "abandoned" {
+			if strings.HasPrefix(tc.file(p), p.source()) && tc.ran == 0 {
+				// The run would have read other data than the preview.
+				again, e := f.Run(req)
+				must(t, e)
+				if *again != *res || res.Status != "failed" || res.Reason != "preview_mismatch" || res.Differences != comments {
+					t.Fatal(res, again)
+				}
+				if e = f.CheckQuarantine(res.Run); !errors.Is(e, ErrQuarantine) || j.Receipt == nil || j.Receipt.Reason != res.Reason {
+					t.Fatal(e, j.Receipt)
+				}
+			}
+			if (tc.stage == "registered" || tc.stage == "issued") && strings.Contains(tc.file(p), "/replace/") && j.Outcome != "abandoned" && j.Outcome != "blocked" {
 				t.Fatal("the run was started", j.Exec, j.Outcome)
 			}
 			verified := 0

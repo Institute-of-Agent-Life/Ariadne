@@ -322,6 +322,29 @@ func distinctKeys(dec *json.Decoder) bool {
 	return e == nil
 }
 
+// exact decodes the fields of x from what another program wrote. The decoder
+// alone also takes a repeated name, another case of it and a number in quotes.
+func exact(raw []byte, x any) error {
+	var got, want map[string]json.RawMessage
+	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, x) != nil || json.Unmarshal(raw, &got) != nil {
+		return ErrInvalid
+	}
+	if e := json.Unmarshal(encode(x), &want); e != nil {
+		return e
+	}
+	for name, v := range want {
+		if got[name] == nil || canonical(got[name]) != canonical(v) {
+			return ErrInvalid
+		}
+		for other := range got {
+			if other != name && strings.EqualFold(other, name) {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
 // flagValue handles both --name value and --name=value. The width
 // tells the argv rewriter exactly which arguments belong to this flag.
 func flagValue(argv []string, i int) (name, value string, width int) {
