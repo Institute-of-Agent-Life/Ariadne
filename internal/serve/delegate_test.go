@@ -1853,6 +1853,64 @@ func TestAlteredWhileItRuns(t *testing.T) {
 	}
 }
 
+// The job changes right after it was compared. Whoever finds that first only knows
+// of a conflict, or cannot read the job. The researcher still learns that it is the
+// delegation.
+func TestAlteredOnceCompared(t *testing.T) {
+	t.Parallel()
+	for name, alter := range map[string]func(*lab, []byte) []byte{
+		"confirmed": func(l *lab, whole []byte) []byte {
+			x := unpack[map[string]any](l.T, whole)
+			x["yuki"].(map[string]any)["origin"] = "http://127.0.0.1:1"
+			return raw(l.T, x)
+		},
+		"followed": func(l *lab, whole []byte) []byte { return whole[:len(whole)/2] }, // while it is written
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			l.yuki.set("running", 1, true)
+			if name == "confirmed" {
+				l.prices(map[string]int64{"helper/assist_code": 3})
+			}
+			in := l.want("compared", "yuki", "核對產品月的規則。")
+			made := l.shown(in)
+			l.ask("delegations", in, &made)
+			if name == "followed" {
+				l.shut(l.api)
+			}
+			file := l.work + "/jobs/" + made.Job + "/job.json"
+			whole := contents(t, file)
+			l.at("delegation-compared", func() error { return os.WriteFile(file, alter(l, whole), 0600) })
+			pay := func(id string) (int, []byte) {
+				return l.settled("budget/confirm", object{"request_id": id, "body": object{"job_id": made.Job, "amount": 8, "confirm": "我接受這次費用"}})
+			}
+			if name == "confirmed" {
+				pay("pay-1")
+			} else {
+				l.open()
+			}
+			l.desk.engine.group.Wait()
+			altered := contents(t, file)
+			must(t, os.WriteFile(file, whole, 0600)) // a torn one cannot be shown
+			if v := l.look(made.Task).State; bytes.Equal(altered, whole) || v.State != map[string]string{"confirmed": "waiting", "followed": "error"}[name] || !strings.Contains(v.Detail, "委派") {
+				t.Fatalf("%+v", v)
+			}
+			if name == "confirmed" {
+				if code, got := pay("pay-2"); code != 200 {
+					t.Fatal(string(got))
+				}
+			}
+			l.yuki.set("succeeded", 2, false)
+			l.ask("tasks/"+made.Task+"/resume", stopping("on"), nil)
+			l.reaches(made.Task, "completed")
+			if l.yuki.posts() != 1 {
+				t.Fatal(l.yuki.posts())
+			}
+		})
+	}
+}
+
 // The job is compared once more in the step that starts the work.
 func TestAlteredAtTheLastMoment(t *testing.T) {
 	t.Parallel()

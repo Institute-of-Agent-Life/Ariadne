@@ -607,8 +607,17 @@ func (d *desk) step(w *worker, run func(context.Context) (*jobs.Job, error)) (ag
 			}
 		})()
 	}
+	if e := d.s.Boundary("delegation-compared"); e != nil {
+		return agent.State{}, e
+	}
 	_, e := run(ctx)
+	if e != nil {
+		e = d.altered(w, e)
+	}
 	j, bad := d.jobOf(w.errand)
+	if errors.Is(e, errChanged) && bad != nil {
+		return agent.State{}, e
+	}
 	if errors.Is(bad, os.ErrNotExist) && e != nil {
 		return agent.State{}, e // refused before anything was registered
 	}
@@ -626,6 +635,19 @@ func (d *desk) step(w *worker, run func(context.Context) (*jobs.Job, error)) (ag
 		st.Detail = describe(e)
 	}
 	return st, d.credit(w, j)
+}
+
+// altered compares once more if the work ended with an answer that is only general.
+// The job can change after it was compared, and whoever meets that first cannot say
+// what it means.
+func (d *desk) altered(w *worker, e error) error {
+	switch describe(e) {
+	case describe(jobs.ErrConflict), describe(jobs.ErrUnverified), describe(nil): // nil stands for an error without words
+		if now := d.still(w); now != nil {
+			return now
+		}
+	}
+	return e
 }
 
 // standing puts the state of the only job into the words of a task.
