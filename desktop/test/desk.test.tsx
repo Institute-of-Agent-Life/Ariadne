@@ -48,7 +48,7 @@ beforeEach(() => {
     ['/v1/acceptance', { acceptance: [{ path: 'direct', synthetic: { status: 'pass', evidence: ['TestTask'], missing: null },
       real: { status: 'pending', evidence: null, missing: ['凭据'] } }] }],
     ['/v1/policy/t01', policy], ['/v1/budget?study=t01', budget], ['/v1/drafts', { drafts: [] }],
-    ['/v1/ideas', { drafts: null, queries: null }]
+    ['/v1/ideas', { drafts: null, queries: null }], ['/v1/adoptions', { adoptions: [] }]
   ])
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
@@ -468,13 +468,15 @@ test('完成的说法不超过证据：缺产物、没有回执、人工核实�
     return el('task-agent-1').textContent!
   }
   const done = job({ exec: 'exited', outcome: 'succeeded', receipt: {} })
-  const layers = (artifacts: 'present' | 'missing', adoption: 'present' | 'missing' = 'missing') => ({ ...task().agent!,
-    evidence: [{ name: 'artifacts', state: artifacts, evidence: [] }, { name: 'adoption', state: adoption, evidence: [] }] })
+  const layers = (artifacts: 'present' | 'missing') => ({ ...task().agent!, evidence: [
+    { name: 'execution', state: 'present' as const, evidence: ['run-1 sha-1'] },
+    { name: 'artifacts', state: artifacts, evidence: artifacts === 'present' ? ['run-1'] : [] }] })
   let text = await one({ agent: layers('missing'), jobs: [done] })
   expect(text).not.toContain('有一个通过核验的运行')
   expect(el('task-state-agent-1').textContent).toBe('缺少运行产物的证据')
   expect(await one({ agent: layers('present'), jobs: [done] })).toContain('有一个通过核验的运行，等你决定是否采纳')
-  expect(await one({ agent: layers('present', 'present'), jobs: [done] })).toContain('已由你采纳')
+  replies.set('/v1/adoptions', { adoptions: [{ run: 'run-1', run_sha256: 'sha-1', status: 'adopted' }] })
+  expect(await one({ agent: layers('present'), jobs: [done] })).toContain('有一个通过核验的运行，已由你采纳')
 
   const seen = (artifacts: string) => errand({ observation: { execution: 'present', artifacts, works: [] } })
   const yuki = { ...done, kind: 'yuki' }
@@ -1472,4 +1474,118 @@ test('本机存不下请求时不送出，输入留着；腾出空间后先存�
   await reopen()
   expect(orders()).toHaveLength(2)
   expect(orders()[1]).toEqual(orders()[0])
+})
+
+const takenOver = (takeover_id: string) => replies.set('/v1/tasks', { tasks: [task({
+  takeover: { takeover_id, by: '研究者', at: '今天', jobs: ['job-1'], branch: 'base', selection: '' }, jobs: [job({ stop_requested: true })] })] })
+const lists = ['changes', 'exceptions', 'open', 'next'].map(k => 'task-handback-' + k)
+test('为一次接管写的交还内容不会用到下一次接管上', async () => {
+  takenOver('take-a')
+  await desk()
+  await type('task-handback-exceptions', '保留 c1')
+  await wait(1500) // the same takeover, read again
+  expect(el<HTMLTextAreaElement>('task-handback-exceptions').value).toBe('保留 c1')
+  // Another window handed it back and took it over again.
+  takenOver('take-b')
+  await wait(1500)
+  for (const id of lists) expect(el<HTMLTextAreaElement>(id).value, id).toBe('')
+  replies.set('POST /v1/tasks/agent-1/handback', fail('conflict', '已有变化'))
+  await click('task-handback-send')
+  expect(sent('POST /v1/tasks/agent-1/handback')[0].body).toMatchObject({ takeover_id: 'take-b', exceptions: [] })
+})
+
+test('交还送出后表单锁住，没成时原文还在；晚到的交还结果不算到后一次接管上', async () => {
+  takenOver('take-a')
+  await desk()
+  await type('task-handback-changes', '采纳本组')
+  let reply = later()
+  replies.set('POST /v1/tasks/agent-1/handback', () => reply.reply)
+  await click('task-handback-send')
+  for (const id of [...lists, 'task-handback-send']) expect(el(id).matches(':disabled'), id).toBe(true)
+  await reply.give(fail('internal', '写不进去'))
+  for (const id of lists) expect(el(id).matches(':disabled'), id).toBe(false)
+  expect(el<HTMLTextAreaElement>('task-handback-changes').value).toBe('采纳本组')
+
+  reply = later()
+  await click('task-handback-send')
+  takenOver('take-b')
+  await wait(1500)
+  await reply.give({ handback: { changes: ['采纳本组'], exceptions: [], open: [], next: [] }, budget: { ...budget.status } })
+  replies.set('/v1/tasks', { tasks: [task()] })
+  await wait(1500)
+  expect(find('task-takeover-state')).toBeNull()
+  expect(find('task-handed')).toBeNull()
+})
+
+const sampleTask = (over = {}) => {
+  const t = task({ state: { state: 'idle' }, ...over })
+  t.agent!.spec = { ...t.agent!.spec, kind: 'capability' }
+  return t
+}
+test('接入样例不提供暂停，关窗时写明原因，只能停止', async () => {
+  replies.set('/v1/tasks', { tasks: [sampleTask({ paused: true })] }) // an older core kept such a flag
+  await desk()
+  for (const id of ['task-pause', 'task-resume']) expect(find(id), id).toBeNull()
+  expect(el('task-stop').disabled).toBe(false)
+  expect(el('task-state-agent-1').textContent).toBe('进行中')
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(false)
+  expect(el('close-dialog-agent-1').textContent).toContain('样例不支持暂停')
+  expect(el('close-dialog-pause-agent-1').disabled).toBe(true)
+  await click('close-dialog-stop-agent-1')
+  expect(el('close-dialog-leave').disabled).toBe(false)
+})
+
+test('暂停任务时它的脚本没停住，窗口留下并列出那一项；已送出的回合不算', async () => {
+  const script = (more = {}) => job({ job_id: 'job-s', kind: 'run', pausable: true, ...more })
+  const at = (paused: boolean, ...jobs: ReturnType<typeof job>[]) => {
+    replies.set('/v1/tasks', { tasks: [task({ paused, jobs })] })
+    replies.set('/v1/jobs', { jobs })
+  }
+  at(false, job(), script())
+  const ask = closing()
+  await show(<CloseDialog />)
+  await ask(false)
+  await click('close-dialog-pause-agent-1')
+  const running = [{ job_id: 'job-1', reason: '已送出的外部工作無法暫停，會等它結束' }, { job_id: 'job-s', reason: '写不进记录' }]
+  replies.set('POST /v1/tasks/agent-1/pause', () => { at(true, job(), script()); return { task_id: 'agent-1', paused: [], running } })
+  replies.set('LEAVE ', {})
+  await click('close-dialog-leave')
+  expect(sent('LEAVE ')).toHaveLength(0)
+  expect(el('close-dialog').textContent).toMatch(/job-s.*写不进记录/)
+  expect(el('close-dialog').textContent).not.toContain('job-1')
+  expect(find('close-dialog-pause-agent-1')).toBeTruthy() // it can be decided again
+  // The turn alone is waited for, as the dialog says.
+  replies.set('POST /v1/tasks/agent-1/pause', () => { at(true, job(), script({ waiting: 'paused' })); return { task_id: 'agent-1', paused: ['job-s'], running: [running[0]] } })
+  await click('close-dialog-leave')
+  expect(sent('LEAVE ')).toHaveLength(1)
+})
+
+test('采纳按这次运行和它的摘要分别写：已采纳、未定、别的运行的都不混', async () => {
+  const evidence = [
+    { name: 'execution', state: 'present' as const, evidence: ['run-1 sha-1', 'run-2 sha-2'] },
+    { name: 'artifacts', state: 'present' as const, evidence: ['run-1', 'run-2'] }, { name: 'adoption', state: 'missing' as const, evidence: [], missing: '' }]
+  const kept = (run: string, run_sha256: string, status: string) => ({ id: 'a-' + run + status, run, run_sha256, status, by: '研究者', at: '', conflicts: [] })
+  const done = task({ state: { state: 'completed' }, agent: { ...task().agent!, evidence }, jobs: [job({ exec: 'exited', outcome: 'succeeded' })] })
+  replies.set('/v1/tasks', { tasks: [done] })
+  replies.set('/v1/jobs', { jobs: done.jobs })
+  const read = async (...adoptions: object[]) => {
+    replies.set('/v1/adoptions', { adoptions })
+    await show(<Desk key={adoptions.length + JSON.stringify(adoptions)} place={place} hidden={false} lead={vi.fn()} />)
+    return el('task-agent-1').textContent!
+  }
+  let text = await read(kept('run-1', 'sha-1', 'undetermined'))
+  expect(text).toMatch(/2 个通过核验的运行.*1 个采纳未定.*1 个等你决定/)
+  expect(text).not.toContain('已由你采纳')
+  expect(el('task-layer-adoption').textContent).toMatch(/run-1.*采纳未定.*run-2.*还没有采纳/)
+  text = await read(kept('run-1', 'sha-1', 'adopted'), kept('run-2', 'sha-2', 'undetermined'))
+  expect(text).toMatch(/1 个已由你采纳.*1 个采纳未定/)
+  // The same number with other bytes is another run, and so is another number.
+  text = await read(kept('run-1', 'sha-9', 'adopted'), kept('run-9', 'sha-1', 'adopted'))
+  expect(text).not.toContain('已由你采纳')
+  replies.delete('/v1/adoptions')
+  await show(<Desk key="unread" place={place} hidden={false} lead={vi.fn()} />)
+  expect(el('task-agent-1').textContent).toContain('没有读到采纳记录')
+  expect(el('task-agent-1').textContent).not.toMatch(/已由你采纳|等你决定/)
 })

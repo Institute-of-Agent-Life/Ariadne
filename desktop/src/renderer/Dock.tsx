@@ -1,5 +1,5 @@
 import { problems, type Conflicts, type Context, type MapName, type Run } from '../api'
-import type { Adoption } from '../branch'
+import { decision, type Adoption } from '../branch'
 import { Icon, type IconName } from './icons'
 import { changeText, scopeName } from './ProposalForm'
 import { results, type Node, type Plans } from './treeGraph'
@@ -56,7 +56,7 @@ function RunActions({ node, open, go, aside, desk }: { node: RunNode } & TreeAct
 
 function meaning({ mark, run, plan }: RunNode, adoptions: Adoption[]) {
   const result = plan && results(plan).find(r => r.run === run.run_id)
-  const kept = adoptions.find(a => a.run === run.run_id)
+  const kept = decision(adoptions, run.run_id, result?.run_sha256)
   switch (mark) {
     case 'verified': return '封存、运行、提取和来源声明都已核对。'
     case 'trial': return '由提案派生的试跑，还没有采纳。'

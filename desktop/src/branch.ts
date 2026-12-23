@@ -72,6 +72,13 @@ export interface Adoption {
   priority: string; recheck: string; global: string; outside: string; batch: string; conflicts: string[]
 }
 
+// What was decided about exactly these bytes. A record that met an opposite
+// decision is undetermined and settles nothing, so it counts last.
+export function decision(list: Adoption[], run: string, sha?: string) {
+  const mine = list.filter(a => a.run === run && a.run_sha256 === sha)
+  return mine.find(a => a.status === 'adopted') ?? mine[0]
+}
+
 export interface Lever {
   id: string; label: string; kind: 'enum' | 'option' | 'set'; domain?: string
   values?: Record<string, { label?: string; argv?: string; rule?: { label: string } }>

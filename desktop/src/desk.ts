@@ -1,3 +1,5 @@
+import { decision, type Adoption } from './branch'
+
 // What the core reports about delegated work. The renderer shows it and never
 // derives a permission from it.
 export type Exec = 'registered' | 'reserved' | 'intent' | 'started' | 'exited' | 'abandoned' | 'unverified'
@@ -131,6 +133,8 @@ export function whole(text: string, least = 1) {
   return Number.isSafeInteger(n) && n >= least ? n : NaN
 }
 
+// A sample of a channel runs through in one go. It can be stopped, but not held.
+export const sample = (t: Task) => t.agent?.spec.kind === 'capability'
 export const running = (j: Job) => j.exec === 'reserved' || j.exec === 'intent' || j.exec === 'started'
 export const waits: Record<string, string> = {
   budget_confirm: '待确认费用', paused: '已暂停', authorization: '待授权运行', researcher_input: '等你补充'
@@ -163,11 +167,23 @@ const states: Record<string, [Mark, string]> = {
   idle: ['ended', '未在推进']
 }
 const proven = (agent: Task['agent'], name: string) => !!agent?.evidence.some(l => l.name === name && l.state === 'present')
+// The runs of a task that passed the checks, each with what was decided about it.
+export function verdicts(agent: NonNullable<Task['agent']>, adoptions: Adoption[]) {
+  const of = (name: string) => agent.evidence.find(l => l.name === name)?.evidence ?? []
+  const sums = new Map(of('execution').map(e => e.split(' ') as [string, string]))
+  return [...new Set(of('artifacts'))].map(run => ({ run, status: decision(adoptions, run, sums.get(run))?.status }))
+}
 // What the evidence of a completed task lets anybody say.
-export function ending({ agent, delegation, jobs }: Task) {
+export function ending({ agent, delegation, jobs }: Task, adoptions?: Adoption[]) {
   if (agent) {
     if (!proven(agent, 'artifacts')) return '没有读到通过核验的运行产物，不能当作已经有结果'
-    return '有一个通过核验的运行，' + (proven(agent, 'adoption') ? '已由你采纳' : '等你决定是否采纳')
+    if (!adoptions) return '有通过核验的运行，没有读到采纳记录'
+    const runs = verdicts(agent, adoptions)
+    const yes = runs.filter(r => r.status === 'adopted').length
+    const open = runs.filter(r => r.status && r.status !== 'adopted').length
+    if (runs.length === 1) return '有一个通过核验的运行，' + (yes ? '已由你采纳' : open ? '采纳未定，等待裁决' : '等你决定是否采纳')
+    return ['有 ' + runs.length + ' 个通过核验的运行', yes && yes + ' 个已由你采纳', open && open + ' 个采纳未定，等待裁决',
+      runs.length > yes + open && runs.length - yes - open + ' 个等你决定是否采纳'].filter(Boolean).join('，')
   }
   if (jobs.some(byHand)) return '结果由你核实后写入，没有执行回执'
   if (delegation?.provider !== 'yuki') {
@@ -183,12 +199,12 @@ export function taskMark(t: Task): [Mark, string] {
   if (t.takeover) return stopping ? ['stopping', '已接管，正在停止'] : ['taken', '已接管']
   if (stopping) return ['stopping', '正在停止']
   if (t.jobs.some(j => j.exec === 'unverified')) return ['unverified', '待核实']
-  if (t.paused && t.state.state !== 'running') return ['paused', '已暂停']
+  if (t.paused && !sample(t) && t.state.state !== 'running') return ['paused', '已暂停']
   if (t.agent?.stopped) return ['ended', '已停止']
   if (t.state.state === 'waiting') return ['waiting', waits[t.state.waiting ?? ''] ?? '等待中']
   if (t.state.state === 'idle' && t.jobs.some(running)) return ['running', '进行中']
   // A sample and a single preview are never advanced as a task. Their work says how it went.
-  if (!t.agent && !t.state.state || t.agent?.spec.kind === 'capability' && t.state.state === 'idle') {
+  if (!t.agent && !t.state.state || sample(t) && t.state.state === 'idle') {
     return t.jobs.length ? jobMark(t.jobs.find(j => j.outcome !== 'succeeded') ?? t.jobs[0]) : ['ended', '没有工作']
   }
   if (t.agent && t.state.state === 'completed' && !proven(t.agent, 'artifacts')) return ['unverified', '缺少运行产物的证据']
@@ -213,17 +229,26 @@ export interface Work {
   detail: string
 }
 // A job only moves forward, so of two readings the one further on is the newer.
+// At the same step nobody can tell which is, and the less settled word counts.
+// asked remembers a stop that only one of them mentions.
 const order: Exec[] = ['registered', 'reserved', 'intent', 'started', 'unverified', 'exited', 'abandoned']
+type Reading = Job & { asked: boolean }
 function newest(...readings: Job[][]) {
-  const out = new Map<string, Job>()
+  const out = new Map<string, Reading>()
   for (const j of readings.flat()) {
-    const known = out.get(j.job_id)
-    if (!known || order.indexOf(j.exec) >= order.indexOf(known.exec)) out.set(j.job_id, j)
+    const old = out.get(j.job_id)
+    const ahead = old ? order.indexOf(j.exec) - order.indexOf(old.exec) : 1
+    const known = !old || ahead > 0 ? j : ahead < 0 ? old : { ...j,
+      stop_requested: j.stop_requested && old.stop_requested, background: j.background && old.background,
+      waiting: j.waiting === 'paused' ? old.waiting : j.waiting }
+    out.set(j.job_id, { ...known, asked: j.stop_requested || !!old?.asked })
   }
   return [...out.values()]
 }
+export const held = (j: Job) => j.stop_requested || j.waiting === 'paused'
 // A stop that nobody confirmed is not over, even if the work itself was lost.
-const unstopped = (j: Job) => j.exec === 'unverified' && j.stop_requested
+const unstopped = (j: Reading) => j.exec === 'unverified' && j.asked
+const stopping = (j: Reading) => running(j) && j.asked || unstopped(j)
 
 // The two lists are read one after the other, and work can begin in between.
 export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
@@ -238,12 +263,18 @@ export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
     const active = mine.filter(running)
     const moving = active.length > 0 || t.state.state === 'running'
     if (!moving && !mine.some(unstopped)) continue
-    const held = active.every(j => j.stop_requested || j.waiting === 'paused')
+    // The policy is asked for the task and again for each turn or order of it.
+    const own = active.filter(j => !t.agent || j.kind === 'model_turn')
+    // Only a task that goes on begins something new.
+    const resumed = active.some(j => !t.jobs.some(x => x.job_id === j.job_id && running(x)))
+    const quiet = active.every(held)
+    const paused = t.paused && !sample(t) && !resumed && active.every(j => held(j) || !j.pausable)
     out.push({
-      id: t.task.task_id, path: 'tasks/' + t.task.task_id, label: t.task.goal || t.task.task_id, background: t.background,
-      settled: !moving || (t.agent ? t.paused || t.agent.stopped : active.length > 0 && held),
-      stopping: mine.some(j => running(j) && j.stop_requested || unstopped(j)),
-      noPause: t.agent ? '' : '已送出的外部工作不支持暂停',
+      id: t.task.task_id, path: 'tasks/' + t.task.task_id, label: t.task.goal || t.task.task_id,
+      background: t.background && own.every(j => j.background),
+      settled: !moving || (t.agent ? paused || t.agent.stopped && quiet : active.length > 0 && quiet),
+      stopping: mine.some(stopping),
+      noPause: sample(t) ? '接入样例不支持暂停，可以停止' : t.agent ? '' : '已送出的外部工作不支持暂停',
       detail: t.agent && active.some(j => !j.pausable) ? '已送出的回合会等它结束，不再开始新的回合' : ''
     })
   }
@@ -251,7 +282,7 @@ export function unfinished(tasks: Task[], jobs: Job[]): Work[] {
     if (!running(j) && !unstopped(j)) continue
     out.push({
       id: j.job_id, path: 'jobs/' + j.job_id, label: j.kind + ' · ' + (j.proposal ?? j.job_id), kind: j.kind, proposal: j.proposal, background: j.background,
-      settled: j.stop_requested || j.waiting === 'paused', stopping: j.stop_requested,
+      settled: !running(j) || held(j), stopping: stopping(j),
       noPause: j.pausable ? '' : '这项工作不支持暂停', detail: ''
     })
   }

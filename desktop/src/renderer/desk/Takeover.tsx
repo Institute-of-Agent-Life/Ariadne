@@ -8,7 +8,8 @@ import { useAction } from './useDesk'
 
 const names = { changes: '我改了什么', exceptions: '要保留的例外', open: '没解决的问题', next: '接下来可以做的' }
 type Lists = Record<keyof typeof names, string[] | null>
-export interface Handed { handback: Lists; budget: Status }
+interface Reply { handback: Lists; budget: Status }
+export interface Handed extends Reply { takeover: string }
 const units: Record<keyof Limits, string> = { cost: '费用', seconds: '秒数', processes: '并行进程', count: '次数' }
 
 export function TakenOver({ task, by, after, handed }: {
@@ -46,18 +47,21 @@ function Held({ task }: { task: string }) {
 function HandBack({ task, by, after, handed }: Parameters<typeof TakenOver>[0]) {
   const { busy, error, run } = useAction(after)
   const [form, setForm] = useState({ changes: '', exceptions: '', open: '', next: '' })
+  const { takeover_id } = task.takeover!
   return <details data-testid="task-handback">
     <summary>交还任务</summary>
     <p>每行一条。换通道继续时，新任务只收到交接内容和这几条。</p>
     <small>写了单条评论的编号或原句，只准看汇总的通道就收不到这些决定。请用产品月和运行编号来说明。</small>
+    <fieldset disabled={busy}>
     {(Object.keys(names) as (keyof typeof names)[]).map(key =>
       <Field key={key} id={'task-handback-' + key} label={names[key]} area value={form[key]}
         set={v => setForm({ ...form, [key]: v })} />)}
     <button className="primary" disabled={busy || !by.trim()} data-testid="task-handback-send"
-      onClick={() => run(async () => handed(await write<Handed>('tasks/' + task.task.task_id + '/handback', {
-        takeover_id: task.takeover!.takeover_id, by: by.trim(),
+      onClick={() => run(async () => handed({ takeover: takeover_id, ...await write<Reply>('tasks/' + task.task.task_id + '/handback', {
+        takeover_id, by: by.trim(),
         changes: lines(form.changes), exceptions: lines(form.exceptions), open: lines(form.open), next: lines(form.next)
-      })))}>交还并解除接管</button>
+      }) }))}>交还并解除接管</button>
+    </fieldset>
     <Problem>{error}</Problem>
   </details>
 }

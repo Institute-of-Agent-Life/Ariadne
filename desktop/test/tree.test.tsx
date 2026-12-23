@@ -24,7 +24,7 @@ const plan = (id: string, n: number, result?: Partial<Result> | null, more: obje
     lineage_sha256: '', branch: 'base' }, scope: 'group', changes: [{ lever: 'restore', base: [], add: ['08-2025-05'] }], label: '提案' + id,
     purpose: '核对' + id, reason: '理由' + id, created_by: '合成', content_sha256: id, created_at: '2026-12-' + String(n).padStart(2, '0') + 'T09:00:00Z', ...more },
   authorizations: result === undefined ? [] : [{ id: 'auth-' + id, version: 1, limit: 1, used: result ? 1 : 0,
-    runs: result ? [{ result: { run_sha256: '', status: 'succeeded', ...result } }] : [] } as unknown as AuthorizationState] })
+    runs: result ? [{ result: { run_sha256: 'sha-' + id, status: 'succeeded', ...result } }] : [] } as unknown as AuthorizationState] })
 
 let root: Root
 let replies: Map<string, unknown>
@@ -122,8 +122,8 @@ test('每种状态各有图示和文字，提案用虚线', async () => {
     plan('held', 2, { run: id('held', 5), status: 'failed', reason: 'preview_mismatch', differences: 'c00001' }),
     plan('dead', 2, { run: id('dead', 4), status: 'failed', gap: '缺依据' }), plan('idea', 9), plan('ready', 9, null)
   ], [
-    { id: 'a1', run: id('kept', 7), status: 'adopted', by: '合成', at: '2026-12-08', scope: 'group', reason: '核对过', conflicts: [] },
-    { id: 'a2', run: id('unsure', 8), status: 'undetermined', conflicts: ['c00009'] }
+    { id: 'a1', run: id('kept', 7), run_sha256: 'sha-kept', status: 'adopted', by: '合成', at: '2026-12-08', scope: 'group', reason: '核对过', conflicts: [] },
+    { id: 'a2', run: id('unsure', 8), run_sha256: 'sha-unsure', status: 'undetermined', conflicts: ['c00009'] }
   ])
   await show()
   const drawings = new Map<string, string>()
@@ -454,4 +454,20 @@ test('在同一个研究里点选别的节点，打开的运行还在；授予�
   await rules()
   expect(by('channel-local-authorized')!.dataset.passed).toBe('true')
   expect((await limit('10')).config.studies).toEqual({ t01: { cost: 10 }, t02: { cost: 20 } })
+})
+
+test('图上的采纳也按运行的摘要认，未定和已采纳并存时说明写的是已采纳的那一条', async () => {
+  const trial = run('TRIAL', 6)
+  const kept = (id: string, sha: string, status: string) => ({ id, run: trial.run_id, run_sha256: sha, status, by: id, at: '2026-12-08', scope: 'group', reason: '核对过', conflicts: [] })
+  const plans = [plan('trial', 2, { run: trial.run_id })]
+  world(tree(branch('prop-trial', 'base', trial)), plans, [kept('甲', 'sha-other', 'adopted')])
+  await show()
+  expect(spot('TRIAL').querySelector('.mark')!.textContent).toBe('试跑')
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  world(tree(branch('prop-trial', 'base', trial)), plans, [kept('乙', 'sha-trial', 'undetermined'), kept('丙', 'sha-trial', 'adopted')])
+  await show()
+  expect(spot('TRIAL').querySelector('.mark')!.textContent).toBe('已采纳')
+  await press(spot('TRIAL').querySelector('button'))
+  expect(dock().textContent).toContain('丙 于')
 })

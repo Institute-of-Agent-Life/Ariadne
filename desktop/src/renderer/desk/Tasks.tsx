@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../../api'
-import { byHand, ending, jobMark, outcomes, running, taskMark, unfinished, whole, type Job, type Place, type Task } from '../../desk'
+import type { Adoption } from '../../branch'
+import { byHand, ending, jobMark, outcomes, running, sample, taskMark, unfinished, verdicts, whole, type Job, type Place, type Task } from '../../desk'
 import { Amount, Chip, Choice, Field, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
@@ -121,8 +122,8 @@ function MoveOn({ task, channels, by, enter }: { task: Task; channels: string[];
   </details>
 }
 
-export function TaskCard({ task, place, channels, after, lead, enter }: {
-  task: Task; place: Place; channels: string[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
+export function TaskCard({ task, adoptions, place, channels, after, lead, enter }: {
+  task: Task; adoptions?: Adoption[]; place: Place; channels: string[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
 }) {
   const id = task.task.task_id
   const [mark, text] = taskMark(task)
@@ -131,19 +132,21 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
   const [say, setSay] = useState('')
   const [note, setNote] = useState<string[]>([])
   const [handed, setHanded] = useState<Handed>()
+  // What was handed back belongs to one takeover, and a later one replaces it.
+  const taken = useRef('')
+  if (task.takeover) taken.current = task.takeover.takeover_id
   const agent = task.agent
   const at = 'tasks/' + id
   const asked = agent && task.state.waiting === 'authorization'
     ? task.jobs.find(j => j.job_id === task.state.job_id)?.proposal : undefined
-  const sample = agent?.spec.kind === 'capability'
-  const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state) || sample && !task.jobs.some(running)
+  const over = !!agent?.stopped || ['completed', 'limit'].includes(task.state.state) || sample(task) && !task.jobs.some(running)
   const act = (path: string, body?: object) => run(async () => {
     const reply = await write<{ running?: { job_id: string; reason: string }[] }>(at + path, body)
     setNote((reply.running ?? []).map(r => r.job_id + ' · ' + r.reason))
   })
   return <section className="derive" data-testid={'task-' + id}>
     <h2>{task.task.goal || id}</h2>
-    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + ending(task) : task.state.detail && ' ' + task.state.detail}</p>
+    <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + ending(task, adoptions) : task.state.detail && ' ' + task.state.detail}</p>
     <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
@@ -156,7 +159,7 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
     </div>}
     <div>
       {!task.takeover && !over && (agent || task.delegation) && <>
-        {agent && (task.paused || ['halted', 'error', 'idle'].includes(task.state.state) // nobody advances it after the core was gone
+        {agent && !sample(task) && (task.paused || ['halted', 'error', 'idle'].includes(task.state.state) // nobody advances it after the core was gone
           ? <button data-testid="task-resume" disabled={busy} onClick={() => act('/resume')}>恢复</button>
           : <button data-testid="task-pause" disabled={busy} onClick={() => act('/pause')}>暂停</button>)}
         <button data-testid="task-stop" disabled={busy} onClick={() => act('/stop')}>停止</button>
@@ -167,7 +170,8 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
     <Field id="task-by" label="研究者" value={by} set={setBy} />
     {note.map(n => <p key={n} className="warning">{n}</p>)}
     <Problem>{error}</Problem>
-    {task.takeover ? <TakenOver task={task} by={by} after={after} handed={setHanded} /> : handed && <HandedBack {...handed} />}
+    {task.takeover ? <TakenOver key={taken.current} task={task} by={by} after={after} handed={setHanded} />
+      : handed?.takeover === taken.current && <HandedBack {...handed} />}
     {agent && !over && <div>
       <Field id="task-input" label="补充说明" area value={say} set={setSay} />
       <button data-testid="task-input-send" disabled={busy || !say.trim() || !!task.takeover}
@@ -181,7 +185,9 @@ export function TaskCard({ task, place, channels, after, lead, enter }: {
       <h3>证据</h3>
       {agent.evidence.map(l => <p key={l.name} data-testid={'task-layer-' + l.name} data-state={l.state}>
         {layers[l.name]?.[0] ?? l.name} · {l.state === 'present' ? l.evidence.length ? l.evidence.map(e => <span key={e} className="chip" title={e}>{short(e.split(' ')[0])}</span>) : '有'
-          : layers[l.name]?.[1] ?? l.missing}</p>)}
+          : layers[l.name]?.[1] ?? l.missing}
+        {l.name === 'adoption' && adoptions && verdicts(agent, adoptions).map(r => <small key={r.run} title={r.run}>
+          {' · 运行 ' + short(r.run) + ' '}{r.status === 'adopted' ? '已采纳' : r.status ? '采纳未定' : '还没有采纳'}</small>)}</p>)}
       <Raw lines={agent.evidence.flatMap(l => l.evidence)} />
       <h3>回合</h3>
       {agent.turns.map(t => <details key={t.job_id} data-testid={'task-turn-' + t.n} open={t === agent.turns.findLast(x => x.text) || undefined}>

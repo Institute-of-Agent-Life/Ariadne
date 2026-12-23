@@ -109,7 +109,7 @@ test('未完成的工作：任务、它的外部工作和不属于任务的运�
   expect(undecided(list)).toHaveLength(2)
   const settled = (t: Parameters<typeof task>[0]) => undecided(unfinished([task(t)], [])).length === 0
   expect(settled({ paused: true })).toBe(true)
-  expect(settled({ background: true })).toBe(true)
+  expect(settled({ background: true, jobs: [job({ background: true })] })).toBe(true)
   expect(settled({ state: { state: 'completed' }, jobs: [job({ exec: 'exited', outcome: 'succeeded' })] })).toBe(true)
   // Between two turns no job runs, but the task goes on.
   expect(settled({ jobs: [] })).toBe(false)
@@ -169,4 +169,54 @@ test('三方合并：一方改动自动保留，双方改动等研究者选', ()
   expect(mergeDraft(clash, { text: 'theirs' })).toEqual({ text: 'b', rule: 'r2' })
   const first = { ...clash, start: { ...draft({}), content: null as never } }
   expect(mergeDraft(first, { text: 'yours' })).toEqual({ text: 'c', rule: 'r', open: 'o' })
+})
+
+// Which of the two readings is the newer cannot be told, so both orders count.
+const both = (one: Partial<Job>, other: Partial<Job>, over: Parameters<typeof task>[0] = {}) =>
+  [[one, other], [other, one]].map(([inTask, inList]) => unfinished([task({ ...over, jobs: [job(inTask)] })], [job(inList)]))
+const script = { kind: 'run', pausable: true }
+const alone = { task: { ...task().task, task_id: 'task-1' }, agent: null, state: { state: '' } }
+test('两份清单对同一工作说法不同时，按还在动、没有后台授予、没有停止的那一份', () => {
+  const open = (one: Partial<Job>, other: Partial<Job>) => both({ ...script, ...one }, { ...script, ...other }, alone).map(l => undecided(l).length)
+  expect(open({ waiting: 'paused' }, { waiting: null })).toEqual([1, 1]) // resumed or just paused
+  expect(open({ waiting: 'paused' }, { waiting: 'paused' })).toEqual([0, 0])
+  expect(open({ background: true }, { background: false })).toEqual([1, 1])
+  expect(open({ background: true }, { background: true })).toEqual([0, 0])
+  expect(open({ stop_requested: true }, { stop_requested: false })).toEqual([1, 1])
+  expect(open({ stop_requested: true }, { stop_requested: true })).toEqual([0, 0])
+})
+
+test('只要一份清单提到停止还没确认，提示就留着', () => {
+  for (const exec of ['started', 'unverified'] as const) {
+    for (const list of both({ ...script, exec, stop_requested: true }, { ...script, exec }, alone)) expect(list, exec).toMatchObject([{ stopping: true }])
+  }
+})
+
+test('任务的后台授予在两次读取之间被撤销、任务又被恢复，都不放行', () => {
+  const allowed = { background: true }
+  expect(both(allowed, allowed, { background: true }).map(l => undecided(l).length)).toEqual([0, 0])
+  expect(both(allowed, {}, { background: true }).map(l => undecided(l).length)).toEqual([1, 1])
+  // A turn that the list of tasks does not know yet began after the pause was read.
+  const held = task({ paused: true, state: { state: 'paused' }, jobs: [job({ exec: 'exited', outcome: 'succeeded' })] })
+  expect(undecided(unfinished([held], held.jobs))).toEqual([])
+  expect(undecided(unfinished([held], [...held.jobs, job({ job_id: 'job-2' })]))).toHaveLength(1)
+})
+
+test('普通关窗和完全退出都不因旧的暂停记录放行', async () => {
+  const lists = both({ ...script, waiting: 'paused' }, script, alone)
+  for (const list of lists) for (const quit of [false, true]) {
+    const s = setup(list)
+    await s.exit.start(quit)
+    expect(s.close).not.toHaveBeenCalled()
+  }
+})
+
+test('任务暂停了而它的脚本还在跑，不算停住；接入样例的暂停不算数', () => {
+  const run = job({ job_id: 'job-2', ...script })
+  const held = (...jobs: Job[]) => undecided(unfinished([task({ paused: true, jobs })], jobs)).length
+  expect(held(job(), run)).toBe(1)
+  expect(held(job(), { ...run, waiting: 'paused' })).toBe(0)
+  const sample = task({ paused: true, state: { state: 'idle' } })
+  sample.agent!.spec = { ...sample.agent!.spec, kind: 'capability' }
+  expect(unfinished([sample], sample.jobs)).toMatchObject([{ settled: false, noPause: expect.stringContaining('样例') }])
 })

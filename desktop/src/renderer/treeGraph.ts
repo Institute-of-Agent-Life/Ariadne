@@ -1,5 +1,5 @@
 import { problems, type Run, type Tree } from '../api'
-import type { Adoption, ProposalState, Result } from '../branch'
+import { decision, type Adoption, type ProposalState, type Result } from '../branch'
 import type { IconName } from './icons'
 
 export interface Plans { states: ProposalState[]; adoptions: Adoption[]; error?: string }
@@ -44,9 +44,8 @@ function runMark(run: Run, branch: Branch | undefined, plan: ProposalState | und
   if (outcome !== 'trial') return outcome
   if (!run.eligibility.run.ok) return 'failed'
   if (problems(run.eligibility).length) return 'broken'
-  const kept = adoptions.filter(a => a.run === run.run_id)
-  if (kept.some(a => a.status === 'adopted')) return 'adopted'
-  if (kept.length) return 'undetermined'
+  const kept = decision(adoptions, run.run_id, result?.run_sha256)
+  if (kept) return kept.status === 'adopted' ? 'adopted' : 'undetermined'
   return plan ? 'trial' : branch && derived(branch) ? 'unread' : 'verified'
 }
 

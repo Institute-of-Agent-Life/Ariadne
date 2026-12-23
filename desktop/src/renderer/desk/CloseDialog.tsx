@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { unwrap } from '../../api'
-import { undecided, unfinished, type Work } from '../../desk'
+import { held, running, undecided, unfinished, type Work } from '../../desk'
 import { Problem } from './parts'
 import { write } from './requests'
 import { readWork, useAction, useNames } from './useDesk'
@@ -8,6 +8,19 @@ import { plain } from './words'
 
 const again = (ms: number) => new Promise(next => setTimeout(next, ms))
 type Way = 'pause' | 'stop'
+interface Left { job_id: string; reason: string }
+
+// A pause names the work that it did not hold. A turn that was sent is only
+// waited for. Anything else was meant to be held and goes on.
+async function settled(left: Left[]) {
+  if (!left.length) return
+  const { jobs } = await readWork()
+  const loose = left.filter(l => {
+    const j = jobs.find(j => j.job_id === l.job_id)
+    return !j || running(j) && j.pausable && !held(j)
+  })
+  if (loose.length) throw Error('没有停住 · ' + loose.map(l => l.job_id + ' ' + l.reason).join('；'))
+}
 
 // The main process holds the window until every piece of work was decided.
 export function CloseDialog() {
@@ -66,7 +79,9 @@ export function CloseDialog() {
       <button className="primary" data-testid="close-dialog-stay" disabled={busy} onClick={() => setAsk(undefined)}>保持窗口打开</button>
       <button data-testid="close-dialog-leave" disabled={busy || !ready} onClick={() => run(async () => {
         try {
-          for (const w of open) await write(w.path + '/' + ways[w.id])
+          const left: Left[] = []
+          for (const w of open) left.push(...(await write<{ running?: Left[] }>(w.path + '/' + ways[w.id])).running ?? [])
+          await settled(left)
           await leave()
         } catch (e) {
           await read().catch(() => undefined)

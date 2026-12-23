@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api'
+import type { Adoption } from '../../branch'
 import { running, taskMark, type Channel, type Place, type Task } from '../../desk'
 import { Channels } from './Channels'
 import { Drafts, type Lead } from './Drafts'
@@ -48,6 +49,14 @@ export function Desk({ place, hidden, lead, onMade }: {
   // A sample that ended changes what its channel may do.
   const ended = desk.jobs.filter(j => ['exited', 'unverified', 'abandoned'].includes(j.exec)).length
   useEffect(() => { void run(readChannels) }, [readChannels, ended])
+  // Decisions are made on the map, so they are read again when it is left.
+  const [adoptions, setAdoptions] = useState<Adoption[]>()
+  useEffect(() => {
+    if (hidden) return
+    let live = true
+    api<{ adoptions: Adoption[] }>('adoptions').then(r => { if (live) setAdoptions(r.adoptions) }, () => { if (live) setAdoptions(undefined) })
+    return () => { live = false }
+  }, [hidden, ended])
   const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
   // Runs and previews that a helper finished belong on the map as well.
   const made = desk.jobs.filter(j => j.exec === 'exited' && ['run', 'preview'].includes(j.kind)).length
@@ -75,7 +84,7 @@ export function Desk({ place, hidden, lead, onMade }: {
         读不到最新状态，下面可能已经过时 · {desk.error}</p>}
       <Problem>{error}</Problem>
       <Unanswered after={desk.refresh} enter={enter} />
-      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} place={place} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} enter={enter} />
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels.map(c => c.id)} after={desk.refresh} lead={lead} enter={enter} />
         : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>
