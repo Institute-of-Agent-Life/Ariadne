@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"path"
 	"regexp"
@@ -37,6 +38,7 @@ type Table struct {
 
 	places map[Spot]int // the cell at each place, spans included
 	errors string       // the opening brackets that hold standard errors, as the notes say
+	firsts []int        // of each row, the first column behind the names that shows something
 	plain  bool         // everything in the file is seen, also a cell that is unclear
 	beside []string     // what is written around the table and belongs to it
 }
@@ -114,8 +116,10 @@ func parse(rel string, raw []byte, cells int) ([]*Table, error) {
 	if err == nil && !slices.ContainsFunc(tables, func(t *Table) bool { return len(t.Cells) > 0 }) {
 		err = ErrFormat
 	}
+	exact := err == nil && len(tables) == 1 && tables[0].plain
 	for i, t := range tables {
 		t.Number = i + 1
+		t.align(exact)
 		t.errors = brackets(t.notes())
 		for k := range t.Cells {
 			if c := &t.Cells[k]; c.Unclear {
@@ -130,45 +134,64 @@ func parse(rel string, raw []byte, cells int) ([]*Table, error) {
 // seen does not count.
 func (t *Table) notes() []string {
 	lines, last := slices.Clone(t.beside), 0
+	var line strings.Builder
+	end := func() {
+		if line.Len() > 0 {
+			lines = append(lines, line.String())
+			line.Reset()
+		}
+	}
 	for _, c := range t.Cells {
 		if c.Text == "" || c.Unclear && !t.plain {
 			continue
 		}
 		if c.At[0] != last {
-			lines, last = append(lines, c.Text), c.At[0]
+			end()
+			last = c.At[0]
 		} else {
-			lines[len(lines)-1] += ", " + c.Text
+			line.WriteString(", ")
 		}
+		line.WriteString(c.Text)
 	}
+	end()
 	return lines
 }
 
 // What stands in brackets is a standard error only when the notes of the table
-// say so, in words that nothing in them takes back.
+// say so of the whole table, in words that nothing beside them takes back or asks.
 var (
 	errorWords = `(?:standard errors?|std\.? ?err(?:or)?s?\.?|标准误|標準誤)`
 	saysErrors = regexp.MustCompile(`(?i)` + errorWords + `[^.。;；\n]{0,80}?((?:square )?brackets?|parenthes[ie]s|方?括[号號])|((?:square )?brackets?|parenthes[ie]s|方?括[号號])[^.。;；\n]{0,40}?` + errorWords)
 	saysOther  = regexp.MustCompile(`(?i)\b[tz][- ]?(?:stat|value|ratio)|\bp[- ]?values?[^.。\n]{0,40}(?:parenthes|bracket)|(?:parenthes|bracket)[^.。\n]{0,40}\bp[- ]?value|[tzp] ?值|confidence interval|\bCIs?\b|置信区间|置信區間`)
-	takesBack  = regexp.MustCompile(`(?i)\b(?:not|no|never|neither|nor|without|rather|instead|except|cannot|omitted)\b|n['’]t\b|不|非|没|沒|未|无|無|否`)
-	sentence   = regexp.MustCompile(`[。;；\n!?！？]|\.(?:\s|$)`)
+	takesBack  = regexp.MustCompile(`(?i)\b(?:not|no|never|neither|nor|without|rather|instead|except|cannot|omitted)\b|n['’]t\b|\b(?:whether|if|unless|may|might|maybe|perhaps|possibly|false|wrong|untrue)\b|不|非|没|沒|未|无|無|否|可能|如果|错|錯`)
+	asks       = regexp.MustCompile(`[?？]|吗|嗎|是否`)
+	ofThis     = regexp.MustCompile(`(?i)\bthis table\b`)
+	ofAnother  = regexp.MustCompile(`(?i)\b(?:tables?|columns?|panels? [a-z0-9])\b|[下上另他]表|表 ?[0-9一二三四五六七八九十]|面板 ?[a-z0-9]|第.{1,4}[列栏欄]`)
+	denies     = regexp.MustCompile(`(?i)^\W*(?:no|not|never|false|wrong|untrue)\b[^,]*$|^\s*(?:不|并非|否|错|錯)`)
+	sentence   = regexp.MustCompile(`[。;；\n!！]|\.(?:\s|$)`)
 	fewWords   = regexp.MustCompile(`(?i)(std|err|s\.e|no|obs)\.`)
 )
 
 // brackets gives the opening brackets that hold standard errors.
 func brackets(notes []string) string {
 	open := ""
-	for _, text := range notes {
+	for i, text := range notes {
 		text = fewWords.ReplaceAllString(strings.Join(strings.Fields(text), " "), "$1")
 		if saysOther.MatchString(text) {
 			return ""
 		}
-		for _, part := range sentence.Split(text, -1) {
+		parts := sentence.Split(text, -1)
+		for k, part := range parts {
 			m := saysErrors.FindStringSubmatch(part)
 			if m == nil {
 				continue
 			}
-			if takesBack.MatchString(part) {
+			near := strings.Join(parts[max(0, k-1):min(k+2, len(parts))], ". ")
+			if asks.MatchString(text) || takesBack.MatchString(near) || i+1 < len(notes) && denies.MatchString(notes[i+1]) {
 				return ""
+			}
+			if ofAnother.MatchString(ofThis.ReplaceAllString(part, "")) {
+				continue
 			}
 			switch kind := strings.ToLower(m[1] + m[2]); {
 			case strings.HasPrefix(kind, "square"), strings.HasPrefix(kind, "方"):
@@ -207,13 +230,9 @@ func parseCSV(raw []byte, comma byte, left int) ([]*Table, error) {
 	if row != nil { // the last field is empty and has no line end
 		rows = append(rows, append(row, Cell{At: Spot{len(rows) + 1, len(row) + 1}, Span: Spot{1, 1}, from: len(raw), to: len(raw)}))
 	}
-	width, t := columns(rows), &Table{plain: true}
+	t := &Table{plain: true}
 	for _, row := range rows {
-		n := filled(row)
 		for _, c := range row {
-			if n > 1 && (n > width || len(row) < width) {
-				c.Unclear = true // a comma too many or too few moves the fields behind it
-			}
 			if err := t.add(c, &left); err != nil {
 				return nil, err
 			}
@@ -222,36 +241,64 @@ func parseCSV(raw []byte, comma byte, left int) ([]*Table, error) {
 	return []*Table{t}, nil
 }
 
-// filled counts the fields up to the last one that has something in it.
-func filled(row []Cell) int {
-	n := len(row)
-	for n > 0 && row[n-1].Text == "" && !row[n-1].Unclear {
-		n--
+// align doubts the rows that do not have the cells of the header, because one too
+// many or too few moves the numbers behind it. exact is for formats in which each
+// row writes all its cells down. Elsewhere those at the end may be left out. The
+// header is the row that names estimates and errors, or else what most rows look
+// like, or the first row where that is not exact. A row with a single text is a
+// title or a note.
+func (t *Table) align(exact bool) {
+	width, texts := make([]int, t.Rows+1), make([]int, t.Rows+1)
+	t.firsts = make([]int, t.Rows+1)
+	estimates, errors := make([]bool, t.Rows+1), make([]bool, t.Rows+1)
+	for _, c := range t.Cells {
+		last := c.At[1] + c.Span[1] - 1
+		for row := c.At[0]; row < c.At[0]+c.Span[0]; row++ {
+			width[row] = max(width[row], last)
+			if c.Text == "" && !c.Unclear {
+				continue
+			}
+			if texts[row]++; last > 1 && (t.firsts[row] == 0 || c.At[1] < t.firsts[row]) {
+				t.firsts[row] = max(c.At[1], 2)
+			}
+		}
+		if !c.Unclear {
+			estimates[c.At[0]] = estimates[c.At[0]] || estimateHead.MatchString(c.Text)
+			errors[c.At[0]] = errors[c.At[0]] || errorHead.MatchString(c.Text)
+		}
 	}
-	return n
+	want, first, count := 0, 0, map[int]int{}
+	for row := 1; row <= t.Rows && want == 0; row++ {
+		if estimates[row] && errors[row] {
+			want = width[row]
+		}
+		if texts[row] > 1 {
+			first = cmp.Or(first, width[row])
+			count[width[row]]++
+		}
+	}
+	if want == 0 && exact {
+		want = commonest(count)
+	} else if want == 0 {
+		want = first
+	}
+	for i := range t.Cells {
+		c := &t.Cells[i]
+		for row := c.At[0]; row < c.At[0]+c.Span[0]; row++ {
+			if texts[row] > 1 && (width[row] > want || exact && width[row] < want) {
+				c.Unclear = true
+			}
+		}
+	}
 }
 
-// columns is the number of fields that a row has to have. A header that names
-// estimates and errors decides. Without one it is the most frequent number, and
-// none at all when two are equally frequent.
-func columns(rows [][]Cell) int {
-	count, best, tie := map[int]int{}, 1, false
-	for _, row := range rows {
-		n := len(row)
-		if n < 2 {
-			continue
-		}
-		has := func(name *regexp.Regexp) bool {
-			return slices.ContainsFunc(row, func(c Cell) bool { return name.MatchString(c.Text) })
-		}
-		if has(estimateHead) && has(errorHead) {
-			return filled(row)
-		}
-		count[n]++
-	}
+// commonest is the number of columns that most rows have, and none when two
+// numbers are equally frequent.
+func commonest(count map[int]int) int {
+	best, tie := 0, false
 	for n, k := range count {
 		switch {
-		case best == 1 || k > count[best]:
+		case k > count[best]:
 			best, tie = n, false
 		case k == count[best]:
 			tie = true

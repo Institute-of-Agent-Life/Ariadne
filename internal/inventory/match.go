@@ -35,7 +35,7 @@ type Binding struct {
 }
 
 // Proof is an entry of the script map whose file had the content that the run
-// kept. Without that content an entry says only where the script is now.
+// kept, and has it still. Without that an entry says only where the script is now.
 type Proof struct {
 	RunPath string `json:"run_path"`
 	DirPath string `json:"dir_path"`
@@ -94,6 +94,9 @@ type facts struct {
 func judge(f facts) (Status, []string) {
 	status, reasons := f.status()
 	if f.confirmed != "" && slices.Index(ranks, status) > slices.Index(ranks, f.confirmed) {
+		if slices.Contains(f.because, "reconfirm") {
+			return f.confirmed, f.because
+		}
 		return f.confirmed, append(slices.Clone(f.because), "reconfirm")
 	}
 	return status, reasons
@@ -221,22 +224,16 @@ func periods(said, did []string) string {
 	return "open"
 }
 
-// data compares the stated source with the files that the variables of the model
-// come from. That a file is among the inputs of the run is not enough.
+// data compares the stated source with the one file that all variables of the
+// model come from. With several files, or none that is known, no single source
+// can be proven or refuted.
 func (c Column) data(e *evidence) string {
-	if c.Source == "" {
-		return "open"
-	}
-	files := e.data
-	if files == nil {
-		files = e.files("input")
-	}
 	switch {
-	case slices.Equal(e.data, []string{c.Source}):
-		return ""
-	case slices.Contains(files, c.Source): // one of several, or not known to be the one
+	case c.Source == "" || len(e.data) != 1:
 		return "open"
-	case slices.Contains(e.files("input"), c.Source) || !namesake(files, c.Source):
+	case c.Source == e.data[0]:
+		return ""
+	case slices.Contains(e.files("input"), c.Source) || !namesake(e.data, c.Source):
 		return "against"
 	}
 	return "open"
@@ -268,10 +265,19 @@ func ordered(list []string) []string { return slices.Compact(slices.Sorted(slice
 // term.
 func (c Column) checks(focal string, e *evidence, f *facts) []Check {
 	out := []Check{}
+	doubted := map[string]bool{}
+	for _, u := range c.Unclear {
+		if u.Field == fieldN {
+			u.Term = focal
+		}
+		doubted[Check{Term: u.Term, Field: u.Field}.name()] = true
+	}
 	add := func(term string, as field, at *Spot, text string) {
 		if text == "" {
 			switch {
-			case slices.ContainsFunc(c.Unclear, func(u Unclear) bool { return u.Field == as && (as == fieldN || u.Term == term) }):
+			case as == fieldN && len(c.Conflicts) > 0:
+				f.absent = append(f.absent, "conflict:"+string(as))
+			case doubted[Check{Term: term, Field: as}.name()]:
 				f.absent = append(f.absent, "unclear:"+Check{Term: term, Field: as}.name())
 			case term == focal || as == fieldN:
 				f.absent = append(f.absent, "absent:"+string(as))
@@ -333,41 +339,131 @@ func (c Column) located(x OldTable, e *evidence, file *content) bool {
 			return true
 		}
 	}
-	return grid.belongs(*t.Cell, *t.SECell, errorHead) &&
-		(grid.belongs(*t.Cell, *c.NCell, countHead) || grid.at(*c.NCell).covers(t.SECell[1]))
+	return grid.together(*t.Cell, *t.SECell, *c.NCell)
 }
 
 func (c *Cell) holds(from, to int) bool { return c.from <= from && to <= c.to }
 
 func (c *Cell) covers(col int) bool { return c.At[1] <= col && col < c.At[1]+c.Span[1] }
 
-// belongs reports whether a cell goes with an estimate: it stands in the same
-// column or spans it, or in the same row under a header that does not name another
-// column of results.
-func (t *Table) belongs(estimate, other Spot, name *regexp.Regexp) bool {
-	c := t.at(other)
-	if c.covers(estimate[1]) {
-		return true
-	}
-	if c.At[0] > estimate[0] || estimate[0] >= c.At[0]+c.Span[0] {
+// together reports whether the header and the names of the rows show that the
+// three numbers make up one column of results. Where they leave it open the
+// answer is no.
+func (t *Table) together(estimate, se, n Spot) bool {
+	return t.at(estimate).Span[1] == 1 && t.errorOf(estimate, se) && (t.countOf(estimate, n) || t.countBelow(estimate, se, n))
+}
+
+// errorOf accepts the cell under the estimate, before another row has a name, and
+// the one beside it under a header that makes the two a pair.
+func (t *Table) errorOf(estimate, se Spot) bool {
+	c := t.at(se)
+	if c.Span[1] != 1 {
 		return false
 	}
-	head := func(col int, name *regexp.Regexp) (string, bool) {
-		for row := min(estimate[0], c.At[0]) - 1; row > 0; row-- {
-			if above := t.at(Spot{row, col}); above != nil {
-				if m := name.FindStringSubmatch(above.Text); m != nil {
-					return m[1], true
-				}
+	if c.At[1] == estimate[1] {
+		for row := estimate[0] + 1; row <= c.At[0]; row++ {
+			if name := t.at(Spot{row, 1}); name != nil && (name.Text != "" || name.Unclear) {
+				return false
 			}
 		}
-		return "", false
+		return c.At[0] > estimate[0]
 	}
-	if _, another := head(c.At[1], estimateHead); another {
+	return t.alongside(estimate, c, errorHead)
+}
+
+func (t *Table) countOf(estimate, n Spot) bool {
+	c := t.at(n)
+	return c != nil && t.alongside(estimate, c, countHead)
+}
+
+// countBelow accepts a count in a row of its own that is called so.
+func (t *Table) countBelow(estimate, se, n Spot) bool {
+	c, name := t.at(n), t.at(Spot{n[0], 1})
+	return name != nil && !name.Unclear && countRow.MatchString(name.Text) && (c.covers(estimate[1]) || c.Span[1] == 1 && c.covers(se[1]))
+}
+
+// alongside reports whether a cell of the same row stands under a header of the kind
+// that has the same ending and the same groups over it as the header of the
+// estimate. There must be only one such pair. A count without any group or ending
+// is one for all.
+func (t *Table) alongside(estimate Spot, c *Cell, kind *regexp.Regexp) bool {
+	if c.At[0] > estimate[0] || estimate[0] >= c.At[0]+c.Span[0] || c.Span[1] != 1 {
 		return false
 	}
-	whose, named := head(c.At[1], name)
-	mine, _ := head(estimate[1], estimateHead)
-	return !named || whose == "" || whose == mine
+	top, whose := estimate[0]-1, ""
+	for ; ; top-- {
+		if top < 1 {
+			return false
+		}
+		if m := estimateHead.FindStringSubmatch(t.seen(Spot{top, estimate[1]})); m != nil {
+			whose = m[1]
+			break
+		}
+	}
+	m := kind.FindStringSubmatch(t.seen(Spot{top, c.At[1]}))
+	if m == nil {
+		return false
+	}
+	mine, ok := t.groups(top, estimate[1])
+	if !ok {
+		return false
+	}
+	other, ok := t.groups(top, c.At[1])
+	if ok && m[1] == whose && slices.Equal(mine, other) {
+		return t.only(top, whose, mine, kind) && t.only(top, whose, mine, estimateHead)
+	}
+	shared := kind == countHead && m[1] == "" && !slices.ContainsFunc(other, func(s string) bool { return s != "" })
+	return ok && shared && t.only(top, "", other, kind)
+}
+
+// only reports whether one single header of a kind has this ending and these
+// groups. One whose groups are not known could have them too.
+func (t *Table) only(row int, ending string, groups []string, kind *regexp.Regexp) bool {
+	found := 0
+	for col := 1; col <= t.Cols && found < 2; col++ {
+		if m := kind.FindStringSubmatch(t.seen(Spot{row, col})); m != nil && m[1] == ending {
+			if g, ok := t.groups(row, col); !ok || slices.Equal(g, groups) {
+				found++
+			}
+		}
+	}
+	return found == 1
+}
+
+// groups are the names over a header cell, from the top. A blank to the right of a
+// name may belong to that name or to nobody, so nothing is known then.
+func (t *Table) groups(row, col int) ([]string, bool) {
+	out := []string{}
+	for above := 1; above < row; above++ {
+		c := t.at(Spot{above, col})
+		switch {
+		case c != nil && c.Unclear:
+			return nil, false
+		case c != nil && c.Text != "" && c.At[1] <= 2 && c.At[1]+c.Span[1] > t.Cols: // a title
+			out = append(out, "")
+		case c != nil && c.Text != "":
+			out = append(out, c.Text)
+		default:
+			if first := t.firsts[above]; first > 0 && first < col {
+				return nil, false
+			}
+			out = append(out, "")
+		}
+	}
+	return out, true
+}
+
+func (t *Table) shows(s Spot) bool {
+	c := t.at(s)
+	return c != nil && (c.Text != "" || c.Unclear)
+}
+
+// seen is the text of a header that a reader of the table sees for sure.
+func (t *Table) seen(s Spot) string {
+	if c := t.at(s); c != nil && !c.Unclear {
+		return t.text(s)
+	}
+	return ""
 }
 
 // token finds a field of a line, both counted from one.
@@ -490,7 +586,7 @@ func (s *Store) Preview(ctx context.Context, study refs.Study, r MatchRequest, d
 	if err != nil {
 		return Preview{}, err
 	}
-	_, m, err := s.ScriptMap(study)
+	m, err := s.mapped(ctx, study, p.table, dir)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -573,24 +669,29 @@ func (s *Store) source(ctx context.Context, study refs.Study, from TableSource, 
 // Confirm writes the match that a preview showed.
 func (s *Store) Confirm(ctx context.Context, study refs.Study, by refs.Actor, r MatchRequest, dir string) (refs.Object, error) {
 	var p *pairing
+	var runs map[string]*evidence
 	look := func() error {
 		var err error
 		if p, err = s.pair(ctx, study, r, dir); err != nil {
 			return err
 		}
-		_, m, err := s.ScriptMap(study)
+		m, err := s.mapped(ctx, study, p.table, dir)
 		if err == nil {
 			_, err = p.confirmed(m, r)
 		}
+		runs = s.reread(study, p.table, true)
 		return err
 	}
-	return s.put(study, by, r.Head, "oldtable", r, dir, look, func(tx *refs.Tx) (any, error) {
+	return s.put(study, by, r.Head, "oldtable", r, dir, look, func(tx *refs.Tx) (covered, error) {
 		s.at("confirm")
 		if err := s.still(ctx, study, p, dir); err != nil {
 			return nil, err
 		}
 		_, m, err := scriptMap(&tx.View)
 		if err != nil {
+			return nil, err
+		}
+		if m, err = s.live(ctx, study, m, p.table, dir); err != nil {
 			return nil, err
 		}
 		v, err := p.confirmed(m, r)
@@ -605,6 +706,12 @@ func (s *Store) Confirm(ctx context.Context, study refs.Study, by refs.Actor, r 
 		if err != nil {
 			return nil, err
 		}
+		x.Columns[i].Match = nil
+		if err = s.recheck(ctx, runs); err != nil {
+			return nil, err
+		}
+		s.renew(study, &x, m, p.file, runs)
+		s.recount(study, &x, m, runs)
 		c := &x.Columns[i]
 		c.Match = &Match{r.Run, v.Checks, v.Bound, tx.By(), tx.At()}
 		c.Status, c.Reasons = v.Status, v.Reasons
@@ -625,9 +732,6 @@ func (p *pairing) confirmed(m ScriptMap, r MatchRequest) (Preview, error) {
 // still checks just before a match is published that what it rests on is what
 // was compared. The data of the run are not read again, only what was used.
 func (s *Store) still(ctx context.Context, study refs.Study, p *pairing, dir string) error {
-	if err := s.admitted(study, p.run); err != nil {
-		return err
-	}
 	if _, err := s.source(ctx, study, p.table.Source, dir); err != nil {
 		return err
 	}
@@ -640,11 +744,165 @@ func (s *Store) still(ctx context.Context, study refs.Study, p *pairing, dir str
 }
 
 // admitted asks again whether a run may be used.
-func (s *Store) admitted(study refs.Study, e *evidence) error {
-	if err := s.trusted(study, e.run); err != nil {
+func (s *Store) admitted(study refs.Study, r refs.Ref) error {
+	if err := s.trusted(study, r); err != nil {
 		return err
 	}
-	return s.allowed(study, useTable, Target{Run: e.run.ID, SHA256: e.run.SHA256})
+	return s.allowed(study, useTable, ofRun(r))
+}
+
+// shown lists the runs that a table says something about.
+func (x OldTable) shown() (out []refs.Ref) {
+	seen := map[refs.Ref]bool{}
+	add := func(r refs.Ref) {
+		if !seen[r] {
+			out, seen[r] = append(out, r), true
+		}
+	}
+	for _, c := range x.Columns {
+		if c.Match != nil && len(c.Match.Checks) > 0 {
+			add(c.Match.Run)
+		}
+	}
+	for _, c := range x.Candidates {
+		add(c.Run)
+	}
+	return out
+}
+
+func (x OldTable) covers() (string, []Target) {
+	out := []Target{{Path: x.Source.File, SHA256: x.Source.SHA256}}
+	for _, r := range x.shown() {
+		out = append(out, ofRun(r))
+	}
+	for _, c := range x.Columns {
+		if c.Match != nil && len(c.Match.Checks) > 0 && c.Match.Bound.Script != nil {
+			out = append(out, Target{Path: c.Match.Bound.Script.DirPath, SHA256: c.Match.Bound.Script.SHA256})
+		}
+	}
+	return useTable, out
+}
+
+// mapped is the script map as far as it holds for a table now.
+func (s *Store) mapped(ctx context.Context, study refs.Study, x OldTable, dir string) (ScriptMap, error) {
+	_, m, err := s.scriptMap(study)
+	if err != nil {
+		return m, err
+	}
+	return s.live(ctx, study, m, x, dir)
+}
+
+// live looks at the files of the script map that a table names. An entry whose
+// file is gone, is another one by now or may not be read still says where the
+// script was, but loses the digest that could prove anything.
+func (s *Store) live(ctx context.Context, study refs.Study, m ScriptMap, x OldTable, dir string) (ScriptMap, error) {
+	said := map[string]bool{}
+	for _, c := range x.Columns {
+		said[c.Script] = true
+	}
+	m.Entries = slices.Clone(m.Entries)
+	var t *tree
+	for i := range m.Entries {
+		e := &m.Entries[i]
+		if !said[e.DirPath] || e.SHA256 == "" {
+			continue
+		}
+		if s.allowed(study, useTable, Target{Path: e.DirPath, SHA256: e.SHA256}) != nil {
+			e.SHA256 = ""
+			continue
+		}
+		if t == nil {
+			p, err := s.open(dir)
+			if err != nil {
+				return m, err
+			}
+			defer p.close()
+			t = &tree{project: p, ctx: ctx, sums: map[string]string{}}
+		}
+		now, err := t.sum(e.DirPath)
+		var limit *Limit
+		if errors.As(err, &limit) || ctx.Err() != nil {
+			return m, err
+		}
+		if err != nil || now != e.SHA256 {
+			e.SHA256 = ""
+		}
+	}
+	return m, nil
+}
+
+// reread opens the runs that a stored table rests on. One that cannot be read is
+// left out.
+func (s *Store) reread(study refs.Study, x OldTable, candidates bool) map[string]*evidence {
+	out := map[string]*evidence{}
+	add := func(r refs.Ref) {
+		if _, done := out[r.ID]; !done {
+			out[r.ID], _ = s.evidence(study, r, useTable)
+		}
+	}
+	for _, c := range x.Columns {
+		if c.Match != nil {
+			add(c.Match.Run)
+		}
+	}
+	for _, c := range x.Candidates {
+		if candidates {
+			add(c.Run)
+		}
+	}
+	return out
+}
+
+// recheck drops the runs that are no longer what was read. It is asked under the
+// lock, and once for each run.
+func (s *Store) recheck(ctx context.Context, runs map[string]*evidence) error {
+	for id, e := range runs {
+		if e != nil && s.unchanged(ctx, e) != nil {
+			runs[id] = nil
+		}
+	}
+	return ctx.Err()
+}
+
+// renew judges every confirmed column again, for whoever looks at the table and
+// before it is stored in a new version. A match that does not hold any more falls
+// back and loses what the run said.
+func (s *Store) renew(study refs.Study, x *OldTable, m ScriptMap, file *content, runs map[string]*evidence) {
+	for i := range x.Columns {
+		c := &x.Columns[i]
+		if c.Match == nil {
+			c.Status, c.Reasons = judge(facts{})
+			continue
+		}
+		c.lapse(s.again(study, *x, *c, m, file, runs[c.Match.Run.ID]))
+	}
+}
+
+func (c *Column) lapse(f facts) {
+	c.Status, c.Reasons = judge(f)
+	if len(f.lapsed) > 0 {
+		was := *c.Match
+		was.Checks = []Check{}
+		c.Match = &was
+	}
+}
+
+// recount names again those candidates of an older version that still hold.
+func (s *Store) recount(study refs.Study, x *OldTable, m ScriptMap, runs map[string]*evidence) {
+	old, columns := x.Candidates, map[string]Column{}
+	for _, c := range x.Columns {
+		columns[c.Label] = c
+	}
+	x.Candidates = []Likely{}
+	for _, was := range old {
+		e := runs[was.Run.ID]
+		if e == nil || e.run != was.Run || s.admitted(study, was.Run) != nil {
+			continue
+		}
+		if l, ok := columns[was.Column].likely(*x, e, m); ok {
+			x.Candidates = append(x.Candidates, l)
+		}
+	}
 }
 
 // View is an old table with the status that its columns have now.
@@ -664,61 +922,56 @@ func (s *Store) Table(ctx context.Context, study refs.Study, id, dir string) (Vi
 	if err != nil {
 		return View{}, err
 	}
-	_, m, err := s.ScriptMap(study)
-	if err != nil {
-		return View{}, err
-	}
 	if err = s.allowed(study, useTable, Target{Path: x.Source.File, SHA256: x.Source.SHA256}); err != nil {
 		return View{}, err
 	}
-	var file *content
-	lapsed := ""
-	if slices.ContainsFunc(x.Columns, func(c Column) bool { return c.Match != nil }) {
-		file, err = s.source(ctx, study, x.Source, dir)
-		switch {
-		case ctx.Err() != nil:
-			return View{}, ctx.Err()
-		case errors.Is(err, ErrSource):
+	x.Candidates = slices.DeleteFunc(x.Candidates, func(l Likely) bool { return s.admitted(study, l.Run) != nil })
+	if !slices.ContainsFunc(x.Columns, func(c Column) bool { return c.Match != nil }) {
+		return View{o.Ref, x}, nil
+	}
+	file, err := s.source(ctx, study, x.Source, dir)
+	if ctx.Err() != nil {
+		return View{}, ctx.Err()
+	}
+	if err != nil {
+		lapsed := "table_unread"
+		if errors.Is(err, ErrSource) {
 			lapsed = "table_changed"
-		case err != nil:
-			lapsed = "table_unread"
 		}
-	}
-	for i := range x.Columns {
-		c := &x.Columns[i]
-		f := facts{matched: c.Match != nil}
-		if f.matched && lapsed != "" {
-			f.lapsed = []string{lapsed}
-		} else if f.matched {
-			f = s.again(study, x, *c, m, file)
+		for i := range x.Columns {
+			if x.Columns[i].Match != nil {
+				x.Columns[i].lapse(facts{matched: true, lapsed: []string{lapsed}})
+			}
 		}
-		c.Status, c.Reasons = judge(f)
+		return View{o.Ref, x}, nil
 	}
+	m, err := s.mapped(ctx, study, x, dir)
+	if err != nil {
+		return View{}, err
+	}
+	s.renew(study, &x, m, file, s.reread(study, x, false))
 	return View{o.Ref, x}, nil
 }
 
-// again collects the facts about a confirmed match anew.
-func (s *Store) again(study refs.Study, x OldTable, c Column, m ScriptMap, file *content) facts {
-	f := facts{matched: true, lapsed: []string{"run_untrusted"}}
-	if s.trusted(study, c.Match.Run) != nil || s.allowed(study, useTable, Target{Run: c.Match.Run.ID, SHA256: c.Match.Run.SHA256}) != nil {
-		return f
+// again collects the facts about a confirmed match anew. It takes no lock and
+// reads nothing from the journal.
+func (s *Store) again(study refs.Study, x OldTable, c Column, m ScriptMap, file *content, e *evidence) facts {
+	gone := func(why string) facts { return facts{matched: true, lapsed: []string{why}} }
+	if s.admitted(study, c.Match.Run) != nil {
+		return gone("run_untrusted")
 	}
-	e, err := s.evidence(study, c.Match.Run, useTable)
-	if err != nil {
-		f.lapsed = []string{"run_changed"}
-		return f
+	if e == nil || e.run != c.Match.Run {
+		return gone("run_changed")
 	}
 	if e.compared != c.Match.Bound.ComparisonSHA256 {
-		f.lapsed = []string{"comparison_changed"}
-		return f
+		return gone("comparison_changed")
 	}
 	if was := c.Match.Bound.Script; was != nil {
 		if p, _ := e.proof(m, c.Script); p == nil || *p != *was {
-			f.lapsed = []string{"script_changed"}
-			return f
+			return gone("script_changed")
 		}
 	}
-	f, _ = weigh(x, c, e, m, file)
+	f, _ := weigh(x, c, e, m, file)
 	f.confirmed, f.because = c.Status, c.Reasons
 	return f
 }

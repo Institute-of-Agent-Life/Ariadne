@@ -3,7 +3,6 @@ package inventory
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -35,6 +34,7 @@ var (
 	estimateHead = regexp.MustCompile(`(?i)^(?:estimate|est\.?|coef(?:\.|ficient)?|beta|估计值|估计|系数)(?:[ _.(-]+(.+?)\)?)?$`)
 	errorHead    = regexp.MustCompile(`(?i)^(?:se|s\.e\.|std\.? ?err(?:or)?\.?|standard error|标准误)(?:[ _.(-]+(.+?)\)?)?$`)
 	countHead    = regexp.MustCompile(`(?i)^(?:n|obs\.?|observations|num\.? ?obs\.?|no\. of obs(?:\.|ervations)?|number of observations|样本量|样本数|观测数|观测值)(?:[ _.(-]+(.+?)\)?)?$`)
+	countRow     = regexp.MustCompile(`(?i)^(?:n|obs\.?|observations|num\.? ?obs\.?|no\. of obs(?:\.|ervations)?|number of observations|样本量|样本数|观测数|观测值)$`)
 	noteHead     = regexp.MustCompile(`(?i)^\W*(?:notes?\b|source\b|standard err|std\.? ?err|robust|clustered|significan|[tz][- ](?:stat|val)|p ?[<>=-]|[注註]|说明|說明|括号|括號|标准误|標準誤|[资資]料来源|数据来源)`)
 	statHead     = regexp.MustCompile(`(?i)^(?:(?:adj|within|overall|between|pseudo|mcfadden)[a-z.]*[ -]*r.*|f(?:[- ]?(?:stat.*|test.*))?|(?:prob|log[- ]?lik|aic|bic|rmse|root mse|mean\b|number of|no\. of|hausman|sargan|hansen|均值|组数|組數).*)$`)
 	marked       = regexp.MustCompile(`(?i)^(?:yes|no|y|n|x|✓|✔|✗|√|是|否|有|无|無)$`)
@@ -92,7 +92,7 @@ func (t *Table) read(s Spot, as field) reads {
 func (t *Table) heads(row int, name *regexp.Regexp) (map[string]int, bool) {
 	out := map[string]int{}
 	for col := 1; col <= t.Cols; col++ {
-		if m := name.FindStringSubmatch(t.text(Spot{row, col})); m != nil {
+		if m := name.FindStringSubmatch(t.seen(Spot{row, col})); m != nil {
 			if out[m[1]] != 0 {
 				return nil, false
 			}
@@ -112,17 +112,16 @@ func (t *Table) sideBySide(focal string) ([]Layout, error) {
 		}
 		var out []Layout
 		for col := 1; col <= t.Cols; col++ {
-			for _, name := range sorted(estimates) {
-				if estimates[name] != col {
-					continue
-				}
-				x, err := t.below(row, name, col, errors[name], counts[name], focal)
-				if err != nil {
-					return nil, err
-				}
-				if len(x.Terms) > 0 {
-					out = append(out, x)
-				}
+			m := estimateHead.FindStringSubmatch(t.seen(Spot{row, col}))
+			if m == nil {
+				continue
+			}
+			x, err := t.below(row, m[1], col, errors[m[1]], counts[m[1]], focal)
+			if err != nil {
+				return nil, err
+			}
+			if len(x.Terms) > 0 {
+				out = append(out, x)
 			}
 		}
 		return out, nil
@@ -176,11 +175,11 @@ func (x *Layout) apart(t *Table, name string, at, by Spot) bool {
 	}
 	number := t.read(at, fieldEstimate) == clear || t.read(by, fieldSE) == clear
 	switch {
-	case countHead.MatchString(name) && x.N == nil:
+	case countRow.MatchString(name) && x.N == nil:
 		x.N = &first
 	case fitHead.MatchString(name) && x.R2 == nil:
 		x.R2 = &first
-	case countHead.MatchString(name) || fitHead.MatchString(name), !number && noteHead.MatchString(name), t.read(by, fieldSE) == blank && (statHead.MatchString(name) || marked.MatchString(t.text(at))):
+	case countRow.MatchString(name) || fitHead.MatchString(name), !number && noteHead.MatchString(name), t.read(by, fieldSE) == blank && (statHead.MatchString(name) || marked.MatchString(t.text(at))):
 		x.aside = append(x.aside, row{name, first})
 	default:
 		return false
@@ -204,7 +203,7 @@ func (t *Table) stacked() []Layout {
 		if paired[row] = t.pair(row); first == 0 && (paired[row] || name != "" && t.decimals(row)) {
 			first = row
 		}
-		if first != 0 && footer > t.Rows && (countHead.MatchString(name) || fitHead.MatchString(name)) {
+		if first != 0 && footer > t.Rows && (countRow.MatchString(name) || fitHead.MatchString(name)) {
 			footer = row
 		}
 		for col := 2; col <= t.Cols && paired[row]; col++ {
@@ -251,7 +250,7 @@ func (x *Layout) stack(t *Table, at, col int, pair, terms bool) {
 // the columns is a header.
 func (t *Table) pair(at int) bool {
 	name := t.text(Spot{at, 1})
-	if name == "" || at == t.Rows || t.text(Spot{at + 1, 1}) != "" || countHead.MatchString(name) || fitHead.MatchString(name) {
+	if name == "" || at == t.Rows || t.shows(Spot{at + 1, 1}) || countRow.MatchString(name) || fitHead.MatchString(name) {
 		return false
 	}
 	found, numbers, next := false, true, 1
@@ -290,22 +289,14 @@ func (t *Table) explained(s Spot) bool {
 // head joins what the rows above the first term say over a column.
 func (t *Table) head(first, col int) string {
 	var parts []string
+	said := map[string]bool{}
 	for row := 1; row < first; row++ {
-		if c := t.at(Spot{row, col}); c != nil && c.Text != "" && !slices.Contains(parts, c.Text) && c.Span[1] < t.Cols-1 {
-			parts = append(parts, c.Text)
+		if c := t.at(Spot{row, col}); c != nil && c.Text != "" && !said[c.Text] && c.Span[1] < t.Cols-1 {
+			parts, said[c.Text] = append(parts, c.Text), true
 		}
 	}
 	if len(parts) == 0 {
 		return fmt.Sprintf("%d", col)
 	}
 	return strings.Join(parts, " / ")
-}
-
-func sorted(m map[string]int) []string {
-	out := []string{}
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
 }

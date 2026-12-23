@@ -18,6 +18,7 @@ var (
 	ErrLink    = errors.New("不跟随符号链接")
 	ErrSpecial = errors.New("只读取普通文件")
 	ErrInside  = errors.New("这个目录与工作区重叠，登记会写入该目录")
+	ErrStore   = errors.New("无法确认工作区现在的位置，没有读取")
 	ErrMissing = errors.New("目录中没有这个文件")
 	ErrMoving  = errors.New("读取期间文件被改动，请重试")
 	// ErrUnwired refuses to read while nobody can say whether reading is allowed.
@@ -83,6 +84,46 @@ func (s *Store) allowed(study refs.Study, use string, targets ...Target) error {
 	return s.Access.Check(study, use, targets)
 }
 
+var useOf = map[string]string{"inventory": useInventory, "oldtable": useTable, "script_map": useScripts}
+
+// covered is stored content that says what it was taken from.
+type covered interface {
+	covers() (use string, targets []Target)
+}
+
+// cleared asks for all that a stored content was taken from whether it may be
+// used now. Nothing is written or given out without it, whether the content is
+// new or was written long ago.
+func (s *Store) cleared(study refs.Study, x covered) error {
+	use, targets := x.covers()
+	if err := s.allowed(study, use, targets...); err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if t.Run == "" {
+			continue
+		}
+		if err := s.trusted(study, refs.Ref{Study: study, Kind: "run", ID: t.Run, SHA256: t.SHA256}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func read(o refs.Object) (covered, error) {
+	switch o.Ref.Kind {
+	case "inventory":
+		return refs.Read[Inventory](o)
+	case "oldtable":
+		return refs.Read[OldTable](o)
+	case "script_map":
+		return refs.Read[ScriptMap](o)
+	}
+	return nil, refs.ErrKind
+}
+
+func ofRun(r refs.Ref) Target { return Target{Run: r.ID, SHA256: r.SHA256} }
+
 func (s *Store) at(stage string) {
 	if s.pause != nil {
 		s.pause(stage)
@@ -110,12 +151,15 @@ func (h Head) name(kind string) string {
 // reads, if any. prepare reads the disk before the lock is taken, and not at all
 // for a request that was already carried out. plan makes the content from what is
 // stored by then.
-func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, dir string, prepare func() error, plan func(*refs.Tx) (any, error)) (refs.Object, error) {
+func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, dir string, prepare func() error, plan func(*refs.Tx) (covered, error)) (refs.Object, error) {
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
 	}
 	if !fs.ID(h.RequestID) {
 		return refs.Object{}, invalid("request_id")
+	}
+	if err := s.allowed(study, useOf[kind]); err != nil {
+		return refs.Object{}, err
 	}
 	if err := s.apart(dir); err != nil {
 		return refs.Object{}, err
@@ -129,8 +173,13 @@ func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body a
 		return refs.Object{}, err
 	}
 	r := refs.Request{Study: study, ID: h.RequestID, Op: kind, Body: body, By: by, Locks: []refs.Lock{refs.Library}}
+	fresh := false
 	out, err := s.Journal.Write(r, func(tx *refs.Tx) error {
+		fresh = true
 		x, err := plan(tx)
+		if err == nil {
+			err = s.cleared(study, x)
+		}
 		if err == nil {
 			_, err = tx.Put(kind, h.name(kind), h.BaseVersion, x)
 		}
@@ -138,6 +187,15 @@ func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body a
 	})
 	if err != nil {
 		return refs.Object{}, err
+	}
+	if !fresh {
+		x, err := read(out.Outputs[0])
+		if err == nil {
+			err = s.cleared(study, x)
+		}
+		if err != nil {
+			return refs.Object{}, err
+		}
 	}
 	return out.Outputs[0], nil
 }

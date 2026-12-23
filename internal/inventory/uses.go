@@ -12,7 +12,7 @@ import (
 type use struct {
 	path   string
 	line   int
-	reason string // variable, remote, absolute, pattern or unsupported
+	reason string // variable, remote, absolute, pattern, mode or unsupported
 	writes bool
 }
 
@@ -21,10 +21,10 @@ const mostUses = 10_000 // of one script
 // Only these calls are looked at. What they get as a path counts when it is one
 // plain string: anything put together while the script runs is not guessed.
 var (
-	rCalls = regexp.MustCompile(`(^|[^\w.$])((?:utils|readr|data\.table|haven|readxl|arrow|openxlsx|foreign|sf|vroom|ggplot2|base)::)?(` +
+	rCalls = regexp.MustCompile(`\b((?:utils|readr|data\.table|haven|readxl|arrow|openxlsx|foreign|sf|vroom|ggplot2|base)::)?(` +
 		`read\.csv2?|read\.table|read\.delim2?|read\.dta1?3?|read\.xlsx|read_csv2?|read_tsv|read_delim|read_table|read_excel|read_xlsx?|read_dta|read_sav|read_sas|read_rds|read_parquet|read_feather|read_lines|readLines|readRDS|fread|vroom|st_read|load|source|scan|` +
 		`write\.csv2?|write\.table|write\.xlsx|write_csv|write_tsv|write_dta|write_rds|write_parquet|fwrite|saveRDS|save|ggsave|setwd)\s*\(`)
-	pythonCalls = regexp.MustCompile(`(^|[^\w])()(` +
+	pythonCalls = regexp.MustCompile(`\b()(` +
 		`read_csv|read_table|read_excel|read_stata|read_parquet|read_json|read_pickle|read_feather|read_sas|read_spss|loadtxt|genfromtxt|open|` +
 		`to_csv|to_excel|to_stata|to_parquet|to_pickle|to_json|to_feather|savetxt|savefig|chdir)\s*\(`)
 	named = regexp.MustCompile(`^\s*([A-Za-z_][\w.]*)\s*=($|[^=])`)
@@ -32,8 +32,7 @@ var (
 	openers   = regexp.MustCompile(`(?:^|[^\w.])(?:io|gzip|bz2|lzma|codecs|tarfile)\s*\.\s*$`)
 	openedAt  = regexp.MustCompile(`(?:^|[^\w.])(?:pathlib\s*\.\s*)?Path\s*\(([^()]*)\)\s*\.\s*$`)
 	method    = regexp.MustCompile(`\.\s*$`)
-	openMode  = regexp.MustCompile(`^[rwaxbtU+]+$`) // and not the name of a member
-	defines   = regexp.MustCompile(`\bdef\s+$`)
+	openMode  = regexp.MustCompile(`^(?:[rwax][bt+]{0,2}|[bt][rwax]\+?|r?U[bt]?|[rwax][:|][a-z0-9*]*)$`)
 	pathNames = strings.Fields("file path filepath filepath_or_buffer path_or_buf excel_writer io fname con input filename")
 )
 
@@ -71,12 +70,12 @@ func uses(lang, text string) (out []use, moves bool) {
 	}
 	line, seen := 1, 0
 	for _, at := range calls.FindAllStringSubmatchIndex(code, -1) {
-		name := code[at[6]:at[7]]
-		if defines.MatchString(code[max(0, at[6]-16):at[6]]) {
+		name := code[at[4]:at[5]]
+		if owned(lang, code[max(0, at[0]-64):at[0]]) {
 			continue
 		}
-		line += strings.Count(text[seen:at[6]], "\n")
-		seen = at[6]
+		line += strings.Count(text[seen:at[4]], "\n")
+		seen = at[4]
 		if name == "setwd" || name == "chdir" {
 			moves = true
 			continue
@@ -86,16 +85,20 @@ func uses(lang, text string) (out []use, moves bool) {
 		args, ok := arguments(code, at[1])
 		value, plain := argument(code, args, strs, x.writes)
 		if name == "open" {
-			mode, before := 1, code[max(0, at[6]-mostArguments):at[6]]
+			mode, known := 1, false
+			before := code[max(0, at[4]-mostArguments):at[4]]
 			if method.MatchString(before) && !openers.MatchString(before) {
 				// The path is what it is called on, and the mode comes first.
 				mode, value, plain = 0, "", false
 				if m := openedAt.FindStringSubmatchIndex(before); m != nil {
-					from := at[6] - len(before)
+					from := at[4] - len(before)
 					value, plain = constant(code, [2]int{from + m[2], from + m[3]}, strs)
 				}
 			}
-			x.writes = ok && opensToWrite(code, args, strs, mode)
+			if x.writes, known = opensToWrite(code, args, strs, mode); ok && plain && !known {
+				out = append(out, use{line: line, reason: "mode"})
+				continue
+			}
 		}
 		x.path, x.reason = local(value, ok && plain)
 		if out = append(out, x); len(out) == mostUses {
@@ -103,6 +106,16 @@ func uses(lang, text string) (out []use, moves bool) {
 		}
 	}
 	return out, moves
+}
+
+// owned reports a function or a member of the script itself, by what stands
+// before its name.
+func owned(lang, before string) bool {
+	near := strings.TrimRight(before, " \t\r\n")
+	if lang == "python" {
+		return near != before && (near == "def" || strings.HasSuffix(near, "def") && !wordByte(near[len(near)-4]))
+	}
+	return strings.HasSuffix(before, ".") || strings.HasSuffix(near, "$") || strings.HasSuffix(near, "@")
 }
 
 func writer(name string) bool {
@@ -186,18 +199,26 @@ func constant(code string, a [2]int, strs []literal) (string, bool) {
 	return strs[i].value, strs[i].plain
 }
 
-func opensToWrite(code string, args [][2]int, strs []literal, place int) bool {
+// opensToWrite is not known when the mode is no plain string, or when it may be
+// among arguments that are put together elsewhere.
+func opensToWrite(code string, args [][2]int, strs []literal, place int) (writes, known bool) {
 	for i, a := range args {
-		mode := i == place
+		text := strings.TrimSpace(code[a[0]:a[1]])
+		mode := i == place && text != ""
 		if m := named.FindStringSubmatchIndex(code[a[0]:a[1]]); m != nil {
 			mode = code[a[0]+m[2]:a[0]+m[3]] == "mode"
 			a[0] += strings.IndexByte(code[a[0]:a[1]], '=') + 1
 		}
-		if value, plain := constant(code, a, strs); mode && plain && openMode.MatchString(value) && strings.ContainsAny(value, "wax") {
-			return true
+		if strings.HasPrefix(text, "*") {
+			return false, false
+		}
+		if mode {
+			value, plain := constant(code, a, strs)
+			known = plain && openMode.MatchString(value)
+			return known && strings.ContainsAny(value, "wax"), known
 		}
 	}
-	return false
+	return false, true
 }
 
 // mask blanks comments and the inside of strings, so that what is left is code
@@ -380,7 +401,8 @@ func stataNames(verb, rest string) []string {
 		i++
 	}
 	code := string(masked[:len(rest)])
-	if at := stataUsing.FindStringIndex(code); at != nil {
+	runs := slices.Contains([]string{"do", "run", "include"}, verb) // what follows are arguments
+	if at := stataUsing.FindStringIndex(code); at != nil && !runs {
 		rest, code = rest[at[1]:], code[at[1]:]
 	} else if slices.Contains([]string{"merge", "append", "joinby", "infile", "infix"}, verb) {
 		return nil

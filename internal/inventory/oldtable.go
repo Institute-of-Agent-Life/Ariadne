@@ -78,6 +78,7 @@ type Column struct {
 	Terms         []Term    `json:"terms"`
 	N             string    `json:"n"`
 	NCell         *Spot     `json:"n_cell"`
+	Conflicts     []Spot    `json:"conflicts,omitempty"` // counts of the table that differ
 	R2            string    `json:"r2"`
 	R2Cell        *Spot     `json:"r2_cell"`
 	Unclear       []Unclear `json:"unclear"`
@@ -188,6 +189,9 @@ type content struct {
 // table opens a source file and reads the tables in it.
 func (p *project) table(ctx context.Context, rel string) (*content, error) {
 	kind := sourceKind(rel)
+	if !relative(rel) {
+		return nil, invalid("file")
+	}
 	if kind == "" {
 		return nil, ErrFormat
 	}
@@ -250,10 +254,8 @@ func (s *Store) Tables(ctx context.Context, study refs.Study, dir, rel string) (
 func (s *Store) Import(ctx context.Context, study refs.Study, by refs.Actor, r Import, dir string) (refs.Object, error) {
 	var x OldTable
 	var runs []*evidence
+	var kept map[string]*evidence // what the matches of the older version rest on
 	return s.put(study, by, r.Head, "oldtable", r, dir, func() error {
-		if err := s.allowed(study, useTable); err != nil {
-			return err
-		}
 		p, err := s.open(dir)
 		if err != nil {
 			return err
@@ -269,15 +271,23 @@ func (s *Store) Import(ctx context.Context, study refs.Study, by refs.Actor, r I
 		if x, err = p.build(r, c); err != nil {
 			return err
 		}
-		runs, err = s.trustedRuns(ctx, study)
+		if runs, err = s.trustedRuns(ctx, study); err != nil || r.BaseVersion == 0 {
+			return err
+		}
+		_, old, err := s.stored(study, r.ID, r.BaseVersion)
+		kept = s.reread(study, old, false)
 		return err
-	}, func(tx *refs.Tx) (any, error) {
+	}, func(tx *refs.Tx) (covered, error) {
 		s.at("import")
-		if _, err := s.source(ctx, study, x.Source, dir); err != nil {
+		file, err := s.source(ctx, study, x.Source, dir)
+		if err != nil {
 			return nil, err
 		}
 		_, m, err := scriptMap(&tx.View)
 		if err != nil {
+			return nil, err
+		}
+		if m, err = s.live(ctx, study, m, x, dir); err != nil {
 			return nil, err
 		}
 		if err = s.candidates(ctx, study, &x, runs, m); err != nil {
@@ -291,6 +301,10 @@ func (s *Store) Import(ctx context.Context, study refs.Study, by refs.Actor, r I
 			return nil, invalid("file")
 		}
 		x.keep(old)
+		if err = s.recheck(ctx, kept); err != nil {
+			return nil, err
+		}
+		s.renew(study, &x, m, file, kept)
 		x.By, x.At = tx.By(), tx.At()
 		return x, nil
 	})
@@ -310,9 +324,6 @@ func (s *Store) candidates(ctx context.Context, study refs.Study, x *OldTable, r
 		if !found {
 			continue
 		}
-		if err := s.admitted(study, e); err != nil {
-			return err
-		}
 		if err := s.unchanged(ctx, e); err != nil {
 			return err
 		}
@@ -325,14 +336,17 @@ func (x *OldTable) keep(old OldTable) {
 	if old.Source != x.Source || old.Outcome != x.Outcome || old.Focal != x.Focal {
 		return
 	}
+	before := map[string]Column{}
+	for _, c := range old.Columns {
+		before[c.Label] = c
+	}
 	for i := range x.Columns {
 		c := &x.Columns[i]
-		for _, was := range old.Columns {
-			same := was
-			same.Match, same.Status, same.Reasons = c.Match, c.Status, c.Reasons
-			if reflect.DeepEqual(same, *c) {
-				*c = was
-			}
+		was := before[c.Label]
+		same := was
+		same.Match, same.Status, same.Reasons = c.Match, c.Status, c.Reasons
+		if reflect.DeepEqual(same, *c) {
+			*c = was
 		}
 	}
 }
@@ -446,6 +460,7 @@ func (p *project) cells(x *OldTable, r Import, c *content) error {
 		if err != nil {
 			return err
 		}
+		col.agree(t, r.Focal, l.found)
 		for _, in := range r.Columns {
 			if in.Label == l.Label {
 				col.Statement = in.Statement
@@ -495,10 +510,15 @@ func (p *project) column(t *Table, l Layout, names map[string]string, taken map[
 			return Cell{}, nil, nil
 		}
 		cell := t.at(*s)
-		if cell == nil || own && taken[cell.At] {
+		if cell == nil || own && taken[cell.At] && !l.found {
 			return Cell{}, nil, invalid("columns.cells")
 		}
 		if own {
+			if l.found && (taken[cell.At] || cell.Span[1] > 1) {
+				x := *cell
+				x.Unclear = true // one cell over two columns belongs to neither
+				return x, &Spot{x.At[0], x.At[1]}, nil
+			}
 			taken[cell.At] = true
 		}
 		return *cell, &Spot{cell.At[0], cell.At[1]}, nil
@@ -515,6 +535,9 @@ func (p *project) column(t *Table, l Layout, names map[string]string, taken map[
 		term := Term{Name: cmp.Or(names[at.Name], at.Name), Label: clipped(p.redact(at.Name)), Cell: one, SECell: two}
 		if at.guess {
 			se.Unclear = true // nothing says what the number in brackets is
+		}
+		if l.found && one != nil && t.unnamed(one[0]) {
+			estimate.Unclear, se.Unclear = true, se.Unclear || two != nil
 		}
 		if term.Name = clipped(p.redact(term.Name)); term.Name == "" || seen[term.Name] || one == nil && !l.found {
 			return c, invalid("columns.cells")
@@ -536,11 +559,56 @@ func (p *project) column(t *Table, l Layout, names map[string]string, taken map[
 		return c, err
 	}
 	c.NCell = at
+	if l.found && at != nil && t.unnamed(at[0]) {
+		n.Unclear = true
+	}
 	c.N, _ = p.number(&c, "", fieldN, at, n)
 	r2, at, err := get(l.R2, false)
 	c.R2Cell = at
 	c.R2, _ = p.number(&c, "", fieldR2, at, r2)
 	return c, err
+}
+
+// unnamed reports a row whose name may not be seen, or not read.
+func (t *Table) unnamed(row int) bool {
+	c := t.at(Spot{row, 1})
+	return c != nil && c.Unclear
+}
+
+// agree looks at all counts that the table gives for a column: the rows that are
+// called so, and what stands beside the focal estimate. When two differ, none of
+// them is taken. A layout that was found has looked beside the estimate already.
+func (c *Column) agree(t *Table, focal string, found bool) {
+	x := c.focal(focal)
+	if x == nil {
+		x = &c.Terms[0]
+	}
+	if x.Cell == nil || c.NCell == nil {
+		return
+	}
+	places := []Spot{*c.NCell}
+	see := func(s Spot) {
+		if cell := t.at(s); cell != nil && !slices.Contains(places, cell.At) && t.read(s, fieldN) != blank {
+			places = append(places, cell.At)
+		}
+	}
+	for row := 1; row <= t.Rows; row++ {
+		if countRow.MatchString(t.seen(Spot{row, 1})) {
+			see(Spot{row, x.Cell[1]})
+		}
+	}
+	for col := 1; col <= t.Cols && !found; col++ {
+		if s := (Spot{x.Cell[0], col}); t.countOf(*x.Cell, s) {
+			see(s)
+		}
+	}
+	for _, s := range places[1:] {
+		n, how := readNumber(t.at(s).Text, fieldN)
+		if t.at(s).Unclear || how != clear || c.N == "" || !sameNumber(c.N, n.text, fieldN, 0) {
+			c.N, c.Conflicts = "", places
+			return
+		}
+	}
 }
 
 func (p *project) fill(c *Column, t *Term, estimate, se Cell) {
@@ -588,7 +656,8 @@ func (x OldTable) missing() []string {
 		t := c.focal(x.Focal)
 		add(t == nil || t.Estimate == "", at+"estimate")
 		add(t == nil || t.SE == "", at+"se")
-		add(c.N == "", at+"n")
+		add(c.N == "" && len(c.Conflicts) == 0, at+"n")
+		add(len(c.Conflicts) > 0, at+"n.conflict")
 		for _, t := range c.Terms {
 			if t.Name != x.Focal {
 				add(t.Estimate == "", at+t.Name+".estimate")

@@ -62,14 +62,18 @@ func (s *Store) open(dir string) (*project, error) {
 	if dir == "" {
 		return nil, ErrDir
 	}
-	if err := s.apart(dir); err != nil {
+	here, err := s.place(dir)
+	if err != nil {
 		return nil, err
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, ErrDir
 	}
-	at, err := filepath.EvalSymlinks(abs)
+	at, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		at, err = filepath.Abs(at)
+	}
 	if err != nil {
 		return nil, ErrDir
 	}
@@ -79,8 +83,15 @@ func (s *Store) open(dir string) (*project, error) {
 			return nil, ErrHidden
 		}
 	}
-	root, err := os.OpenRoot(at)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
+		return nil, ErrDir
+	}
+	// What is open has to be what was looked at, by its place and by its path.
+	now, err := root.Stat(".")
+	named, bad := os.Stat(at)
+	if err != nil || bad != nil || here == nil || !os.SameFile(here, now) || !os.SameFile(named, now) {
+		root.Close()
 		return nil, ErrDir
 	}
 	return &project{root: root, path: at, given: abs, limits: s.bounds()}, nil
@@ -94,62 +105,70 @@ func (s *Store) apart(dir string) error {
 	if dir == "" {
 		return nil
 	}
-	at, err := resolve(dir)
-	if err != nil {
-		return ErrDir
-	}
-	store, err := resolve(s.Journal.Root.Name())
-	if err != nil {
-		return ErrDir
-	}
-	if within(store, at) || within(at, store) {
-		return ErrInside
-	}
-	return nil
+	_, err := s.place(dir)
+	return err
 }
 
-// resolve follows links as far as something exists, also a link whose target
-// does not exist yet.
-func resolve(name string) (string, error) {
-	at, err := filepath.Abs(name)
-	rest := ""
-	for range 256 {
+// place looks at the folders themselves and not at their names, because a store
+// can be renamed while it is open, and a name with links means something else once
+// it is shortened. It gives the directory, or nothing when that is gone.
+func (s *Store) place(dir string) (os.FileInfo, error) {
+	store, err := above(s.Journal.Root.Name())
+	open, bad := s.Journal.Root.Stat(".")
+	if err != nil || bad != nil || !os.SameFile(store[0], open) {
+		return nil, ErrStore
+	}
+	at, gone, err := nearest(dir)
+	if err != nil {
+		return nil, err
+	}
+	list, err := above(at)
+	if err != nil {
+		return nil, ErrDir
+	}
+	has := func(list []os.FileInfo, x os.FileInfo) bool {
+		return slices.ContainsFunc(list, func(y os.FileInfo) bool { return os.SameFile(x, y) })
+	}
+	if has(list, store[0]) || !gone && has(store, list[0]) {
+		return nil, ErrInside
+	}
+	if gone {
+		return nil, nil
+	}
+	return list[0], nil
+}
+
+// above lists a folder and all folders over it, as the system goes up.
+func above(at string) (out []os.FileInfo, err error) {
+	for ; ; at += "/.." {
+		info, err := os.Stat(at)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if real, err := filepath.EvalSymlinks(at); err == nil {
-			return filepath.Join(real, rest), nil
+		if n := len(out); n > 0 && os.SameFile(out[n-1], info) {
+			return out, nil
 		}
-		if to, bad := os.Readlink(at); bad == nil {
-			if !filepath.IsAbs(to) {
-				to = filepath.Join(filepath.Dir(at), to)
-			}
-			at = to
-			continue
-		}
-		if at == filepath.Dir(at) {
-			break
-		}
-		at, rest = filepath.Dir(at), filepath.Join(filepath.Base(at), rest)
+		out = append(out, info)
 	}
-	return "", ErrDir
 }
 
-// within reports whether at is top or lies below it. The usual volumes know a
-// folder by several spellings, so the folders themselves are compared.
-func within(at, top string) bool {
-	info, err := os.Stat(top)
-	for {
-		if strings.EqualFold(at, top) {
-			return true
+// nearest is the directory, or what is left above it when it is gone. A link that
+// leads nowhere may lead into the store later on, so it is refused.
+func nearest(dir string) (at string, gone bool, err error) {
+	for at = dir; ; gone = true {
+		if _, err := os.Stat(at); err == nil {
+			return at, gone, nil
 		}
-		if here, e := os.Stat(at); e == nil && err == nil && os.SameFile(info, here) {
-			return true
+		if _, err := os.Lstat(at); !errors.Is(err, os.ErrNotExist) {
+			return "", false, ErrDir
 		}
-		if at == filepath.Dir(at) {
-			return false
+		up, last := path.Split(strings.TrimRight(at, "/"))
+		if last == "" || last == ".." {
+			return "", false, ErrDir
 		}
-		at = filepath.Dir(at)
+		if at = up; at == "" {
+			at = "."
+		}
 	}
 }
 
@@ -202,22 +221,32 @@ var errFound = errors.New("found")
 
 // file opens one file by its path in the directory. The names have to be spelled
 // as they are stored, or the same file would be known under two paths.
-func (p *project) file(rel string) (*os.File, error) {
+func (p *project) file(rel string) (*os.File, error) { return p.reach(rel, true) }
+
+// reach does without the spelling for a path that was found by going through the
+// directory.
+func (p *project) reach(rel string, spelled bool) (*os.File, error) {
 	if !iofs.ValidPath(rel) || rel == "." {
 		return nil, invalid("file")
 	}
 	d := p.root
 	parts := strings.Split(rel, "/")
+	if len(parts)-1 > p.limits.depth {
+		return nil, &Limit{"文件夹层数过多", rel}
+	}
 	for i, part := range parts {
 		if hidden(part) {
 			return nil, ErrHidden
 		}
-		err := names(d, func(name string) error {
-			if name == part {
-				return errFound
-			}
-			return nil
-		})
+		err := errFound
+		if spelled {
+			err = names(d, func(name string) error {
+				if name == part {
+					return errFound
+				}
+				return nil
+			})
+		}
 		var info os.FileInfo
 		if err == nil {
 			err = ErrMissing

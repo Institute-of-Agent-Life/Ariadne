@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -98,7 +99,30 @@ type Produced struct {
 }
 
 // ScriptMap reads the newest map, which may be empty.
-func (s *Store) ScriptMap(study refs.Study) (r refs.Ref, m ScriptMap, err error) {
+func (s *Store) ScriptMap(study refs.Study) (refs.Ref, ScriptMap, error) {
+	r, m, err := s.scriptMap(study)
+	if err == nil {
+		err = s.cleared(study, m)
+	}
+	if err != nil {
+		return refs.Ref{}, ScriptMap{}, err
+	}
+	return r, m, nil
+}
+
+func (m ScriptMap) covers() (string, []Target) {
+	out := []Target{}
+	for _, e := range m.Entries {
+		out = append(out, ofRun(e.Run), Target{Path: e.DirPath, SHA256: e.SHA256})
+	}
+	for _, x := range m.Successions {
+		out = append(out, ofRun(x.Older), ofRun(x.Newer))
+	}
+	return useScripts, out
+}
+
+// scriptMap is for what looks at single entries and gives none of them out.
+func (s *Store) scriptMap(study refs.Study) (r refs.Ref, m ScriptMap, err error) {
 	err = s.Journal.Read(study, []refs.Lock{refs.Library}, func(v *refs.View) error {
 		r, m, err = scriptMap(v)
 		return err
@@ -256,7 +280,7 @@ func (s *Store) ScriptStatus(ctx context.Context, study refs.Study, dir string) 
 	if err != nil {
 		return nil, err
 	}
-	_, m, err := s.ScriptMap(study)
+	_, m, err := s.scriptMap(study)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +309,13 @@ func (s *Store) ScriptStatus(ctx context.Context, study refs.Study, dir string) 
 	for rel, sum := range t.sums {
 		targets = append(targets, Target{Path: rel, SHA256: sum})
 	}
-	return out, s.allowed(study, useScripts, targets...)
+	for _, e := range a.runs {
+		targets = append(targets, ofRun(e.run))
+	}
+	if err = s.allowed(study, useScripts, targets...); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (a *opened) scripts(r refs.Ref, t *tree, m ScriptMap) (RunScripts, error) {
@@ -370,25 +400,28 @@ func (a *opened) successor(r refs.Ref, script, sum string, m ScriptMap) *refs.Re
 	return nil
 }
 
-// renamed is the path of a script of one run in a later run, or nothing. Where
-// the researcher said that the script is another file by now, that file comes
-// first, also if the later run has one under the old path too.
+// renamed is the path of a script of one run in a later run, or nothing. What the
+// researcher said of both runs decides. Without that a name has to be the only one
+// that fits, because which of two is meant is not for the program to choose.
 func (m ScriptMap) renamed(older refs.Ref, script string, newer *evidence) string {
 	at := m.find(older, script)
-	if at != "" {
-		if newer.script(at) != "" {
-			return at
-		}
-		for _, x := range m.Entries {
-			if x.Run == newer.run && x.DirPath == at && newer.script(x.RunPath) != "" {
-				return x.RunPath
-			}
+	now := cmp.Or(at, script)
+	var said, same []string
+	for _, p := range newer.files("script") {
+		switch to := m.find(newer.run, p); {
+		case to == now && at != "":
+			said = append(said, p)
+		case to == "" && (p == now || p == script), at == "" && to == now, at == "" && p == script:
+			same = append(same, p)
 		}
 	}
-	if newer.script(script) != "" {
-		return script
+	if len(said) == 0 {
+		said = same
 	}
-	return ""
+	if len(said) != 1 {
+		return ""
+	}
+	return said[0]
 }
 
 // script is the digest of a script in a run, or nothing.
@@ -402,7 +435,9 @@ func (e *evidence) script(name string) string {
 }
 
 // ScriptMapping adds to the map. An entry replaces an older one for the same
-// script, and one without a file takes it away.
+// script, and one without a file takes it away. So does a succession without a
+// later run. To take something away no run is read, because it may be the reason
+// that the run is not to be used any more.
 type ScriptMapping struct {
 	RequestID   string           `json:"request_id"`
 	BaseVersion int              `json:"base_version"`
@@ -431,16 +466,10 @@ func (s *Store) MapScripts(ctx context.Context, study refs.Study, by refs.Actor,
 	sums := map[string]string{}
 	h := Head{RequestID: r.RequestID, ID: refs.Sole, BaseVersion: r.BaseVersion}
 	return s.put(study, by, h, "script_map", r, dir, func() error {
-		if err := s.allowed(study, useScripts); err != nil {
-			return err
-		}
 		return a.named(ctx, r, dir, sums)
-	}, func(tx *refs.Tx) (any, error) {
+	}, func(tx *refs.Tx) (covered, error) {
 		s.at("map")
 		for _, e := range a.runs {
-			if err := errors.Join(s.trusted(study, e.run), s.allowed(study, useScripts, Target{Run: e.run.ID, SHA256: e.run.SHA256})); err != nil {
-				return nil, err
-			}
 			if err := s.unchanged(ctx, e); err != nil {
 				return nil, err
 			}
@@ -465,9 +494,6 @@ func (a *opened) still(ctx context.Context, dir string, sums map[string]string) 
 	defer p.close()
 	t := &tree{project: p, ctx: ctx, sums: map[string]string{}}
 	for rel, was := range sums {
-		if err := a.allowed(a.study, useScripts, Target{Path: rel, SHA256: was}); err != nil {
-			return err
-		}
 		if now, err := t.sum(rel); err != nil {
 			return err
 		} else if now != was {
@@ -486,15 +512,15 @@ func (a *opened) named(ctx context.Context, r ScriptMapping, dir string, sums ma
 	defer p.close()
 	t := &tree{project: p, ctx: ctx, sums: sums}
 	for _, x := range r.Entries {
+		if x.DirPath == "" {
+			continue
+		}
 		e, err := a.open(x.Run)
 		if err != nil {
 			return err
 		}
 		if !slices.Contains(e.files("script"), x.RunPath) {
 			return invalid("entries.run_path")
-		}
-		if x.DirPath == "" {
-			continue
 		}
 		if !relative(x.DirPath) {
 			return invalid("entries.dir_path")
@@ -504,6 +530,9 @@ func (a *opened) named(ctx context.Context, r ScriptMapping, dir string, sums ma
 		}
 	}
 	for _, x := range r.Successions {
+		if x.Newer == (refs.Ref{}) {
+			continue
+		}
 		older, err := a.open(x.Older)
 		if err != nil {
 			return err
@@ -524,16 +553,27 @@ func (a *opened) named(ctx context.Context, r ScriptMapping, dir string, sums ma
 func (m ScriptMap) with(r ScriptMapping, sums map[string]string, runs map[string]*evidence, by refs.Actor, at time.Time) (ScriptMap, error) {
 	out := ScriptMap{append([]Mapped{}, m.Entries...), append([]Succession{}, m.Successions...)}
 	for _, x := range r.Entries {
+		n := len(out.Entries)
 		out.Entries = slices.DeleteFunc(out.Entries, func(e Mapped) bool { return e.Run == x.Run && e.RunPath == x.RunPath })
+		if x.DirPath == "" && len(out.Entries) == n {
+			return out, invalid("entries.run_path")
+		}
 		if x.DirPath != "" {
 			out.Entries = append(out.Entries, Mapped{x.Run, x.RunPath, x.DirPath, sums[x.DirPath], by, at})
 		}
 	}
 	for _, x := range r.Successions {
+		n := len(out.Successions)
+		out.Successions = slices.DeleteFunc(out.Successions, func(s Succession) bool { return s.Older == x.Older && s.Path == x.Path })
+		if x.Newer == (refs.Ref{}) {
+			if len(out.Successions) == n {
+				return out, invalid("successions.path")
+			}
+			continue
+		}
 		if out.renamed(x.Older, x.Path, runs[x.Newer.ID]) == "" {
 			return out, invalid("successions.path")
 		}
-		out.Successions = slices.DeleteFunc(out.Successions, func(s Succession) bool { return s.Older == x.Older && s.Path == x.Path })
 		out.Successions = append(out.Successions, Succession{x.Path, x.Older, x.Newer, by, at})
 	}
 	return out, nil

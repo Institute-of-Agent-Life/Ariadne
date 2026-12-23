@@ -1,13 +1,10 @@
 package inventory
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"maps"
 	"os"
@@ -120,14 +117,9 @@ type Registration struct {
 func (s *Store) Register(ctx context.Context, study refs.Study, by refs.Actor, r Registration, dir string) (refs.Object, error) {
 	var x Inventory
 	return s.put(study, by, r.Head, "inventory", r, dir, func() (err error) {
-		if err = s.allowed(study, useInventory); err == nil {
-			x, err = s.scan(ctx, r.Label, dir)
-		}
+		x, err = s.scan(ctx, r.Label, dir)
 		return err
-	}, func(tx *refs.Tx) (any, error) {
-		if err := s.allowed(study, useInventory, x.targets()...); err != nil {
-			return nil, err
-		}
+	}, func(tx *refs.Tx) (covered, error) {
 		old, err := base[Inventory](&tx.View, "inventory", r.Head)
 		if err != nil {
 			return nil, err
@@ -147,7 +139,7 @@ func (s *Store) Inventory(study refs.Study, id string) (refs.Ref, Inventory, err
 	}
 	x, err := refs.Read[Inventory](o)
 	if err == nil {
-		err = s.allowed(study, useInventory, x.targets()...)
+		err = s.cleared(study, x)
 	}
 	if err != nil {
 		return refs.Ref{}, Inventory{}, err
@@ -155,12 +147,12 @@ func (s *Store) Inventory(study refs.Study, id string) (refs.Ref, Inventory, err
 	return o.Ref, x, nil
 }
 
-func (x Inventory) targets() []Target {
+func (x Inventory) covers() (string, []Target) {
 	out := []Target{}
 	for _, f := range x.Files {
 		out = append(out, Target{Path: f.Path, SHA256: f.SHA256})
 	}
-	return out
+	return useInventory, out
 }
 
 // keep takes over what the researcher said about files that are still the same.
@@ -212,7 +204,7 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, r Corrections) (refs.Ob
 	if r.BaseVersion == 0 || len(r.Classes)+len(r.Designate) == 0 {
 		return refs.Object{}, invalid("base_version")
 	}
-	return s.put(study, by, r.Head, "inventory", r, "", func() error { return nil }, func(tx *refs.Tx) (any, error) {
+	return s.put(study, by, r.Head, "inventory", r, "", func() error { return nil }, func(tx *refs.Tx) (covered, error) {
 		x, err := base[Inventory](&tx.View, "inventory", r.Head)
 		if err != nil {
 			return nil, err
@@ -249,8 +241,9 @@ type scan struct {
 	moves map[string]bool
 	*walker
 
-	base  map[string][]string // files by the lower case of their name
-	other map[string]bool     // files that were not the same when they were compared
+	base     map[string][]string // files by the lower case of their name
+	compared int64               // bytes read to compare files of one name
+	other    map[string]bool     // files that were not the same when they were compared
 }
 
 func (s *Store) scan(ctx context.Context, label, dir string) (Inventory, error) {
@@ -494,9 +487,10 @@ func (x *scan) namesakes(ctx context.Context, files []File) ([]SameName, error) 
 			continue
 		}
 		g := SameName{Name: name, Status: "candidate"}
+		first := &original{path: group[0].Path}
 		for _, f := range group {
 			n := Namesake{Path: f.Path, SHA256: f.SHA256, Bytes: f.Bytes}
-			if err := x.compare(ctx, &n, group[0].Path); err != nil {
+			if err := x.compare(ctx, &n, first); err != nil {
 				return nil, err
 			}
 			g.Files = append(g.Files, n)
@@ -506,39 +500,48 @@ func (x *scan) namesakes(ctx context.Context, files []File) ([]SameName, error) 
 	return out, nil
 }
 
+const blockBytes = headBytes
+
+// original is the first file of a name. It is read once, and the digests of its
+// blocks stand for it from then on.
+type original struct {
+	path string
+	text bool
+	sums [][sha256.Size]byte
+}
+
 // compare fills in what the lines of a file show. All of a file is read again, so
 // that what is shown comes from the content that has the registered digest. When
 // it does not, nothing is shown and the file counts as changed.
-func (x *scan) compare(ctx context.Context, n *Namesake, first string) error {
-	b, err := x.again(ctx, n.Path)
+func (x *scan) compare(ctx context.Context, n *Namesake, first *original) error {
+	text, head, s := true, "", &search{sums: first.sums, line: 1, at: -1}
+	err := x.again(ctx, n.Path, func(i int, b []byte) {
+		if i == 0 {
+			text = bytes.IndexByte(b, 0) < 0
+			top, _, _ := bytes.Cut(b, []byte{'\n'})
+			head = x.excerpt(top)
+		}
+		if n.Path == first.path {
+			first.sums = append(first.sums, sha256.Sum256(b))
+		} else if text && first.text {
+			s.see(i, b)
+		}
+	})
 	if err != nil {
 		return x.differs(ctx, n.Path)
 	}
-	defer b.file.Close()
-	here, _ := b.Peek(headBytes)
-	text := bytes.IndexByte(here, 0) < 0
-	top, _, _ := bytes.Cut(here, []byte{'\n'})
-	head := x.excerpt(top)
-	var found *Difference
-	if text && n.Path != first {
-		a, err := x.again(ctx, first)
-		if err != nil {
-			return x.differs(ctx, first)
+	if n.Path == first.path {
+		first.text = text
+	} else if x.other[first.path] {
+		return nil
+	} else if text && first.text {
+		if n.Difference, err = x.difference(ctx, s, first); err != nil {
+			return x.differs(ctx, first.path)
 		}
-		defer a.file.Close()
-		if start, _ := a.Peek(headBytes); bytes.IndexByte(start, 0) < 0 {
-			found = x.difference(a, b)
-		}
-		if !a.same(x.files[first]) {
-			return x.differs(ctx, first)
-		}
-	}
-	if !b.same(x.files[n.Path]) {
-		return x.differs(ctx, n.Path)
 	}
 	if text {
 		lines := x.files[n.Path].lines
-		n.Lines, n.Header, n.Difference = &lines, head, found
+		n.Lines, n.Header = &lines, head
 	}
 	return nil
 }
@@ -548,58 +551,113 @@ func (x *scan) differs(ctx context.Context, rel string) error {
 	return ctx.Err()
 }
 
-// difference finds the first line that is not the same.
-func (x *scan) difference(a, b *second) *Difference {
-	for line := 1; ; {
-		p, end := a.ReadSlice('\n')
-		q, _ := b.ReadSlice('\n')
-		if !bytes.Equal(p, q) {
-			return &Difference{line, x.excerpt(p), x.excerpt(q)}
+// again reads a file once more, block by block, and fails when that is not the
+// content that was registered.
+func (x *scan) again(ctx context.Context, rel string, see func(int, []byte)) error {
+	f, err := x.reach(rel, false)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	for i := 0; ; i++ {
+		b, err := x.block(ctx, f, i)
+		if err != nil {
+			return err
 		}
-		if end == nil {
-			line++
-		} else if !errors.Is(end, bufio.ErrBufferFull) {
-			return nil
+		if len(b) > 0 {
+			sum.Write(b)
+			see(i, b)
+		}
+		if len(b) < blockBytes {
+			break
+		}
+	}
+	if r := x.files[rel]; !r.steady || fmt.Sprintf("%x", sum.Sum(nil)) != r.sha256 {
+		return ErrMoving
+	}
+	return nil
+}
+
+func (x *scan) block(ctx context.Context, f *os.File, i int) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	b := make([]byte, blockBytes)
+	n, err := f.ReadAt(b, int64(i)*blockBytes)
+	x.compared += int64(n)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return b[:n], nil
+}
+
+// search finds the first block that is not the one of the original. It knows the
+// line that this block begins in.
+type search struct {
+	sums  [][sha256.Size]byte
+	seen  int
+	line  int
+	start []byte // of that line, from the blocks before
+	at    int    // the block that differs, or -1
+	here  []byte // that block and the next
+}
+
+func (s *search) see(i int, b []byte) {
+	s.seen = i + 1
+	switch {
+	case s.at >= 0 && i == s.at+1:
+		s.here = append(s.here, b...)
+	case s.at >= 0:
+	case i >= len(s.sums) || sha256.Sum256(b) != s.sums[i]:
+		s.at, s.here = i, bytes.Clone(b)
+	default:
+		if k := bytes.LastIndexByte(b, '\n'); k >= 0 {
+			s.line += bytes.Count(b, []byte{'\n'})
+			s.start, b = nil, b[k+1:]
+		}
+		if len(s.start) < blockBytes {
+			s.start = append(s.start, b...)
 		}
 	}
 }
 
-// second reads a file once more and digests what it gives away.
-type second struct {
-	*bufio.Reader
-	ctx  context.Context
-	file *os.File
-	sum  hash.Hash
-}
-
-func (x *scan) again(ctx context.Context, rel string) (*second, error) {
-	f, err := x.file(rel)
+// difference shows the first line that is not the same.
+func (x *scan) difference(ctx context.Context, s *search, first *original) (*Difference, error) {
+	if s.at < 0 {
+		if s.at = s.seen; s.at >= len(s.sums) {
+			return nil, nil
+		}
+	}
+	f, err := x.reach(first.path, false)
 	if err != nil {
 		return nil, err
 	}
-	s := &second{ctx: ctx, file: f, sum: sha256.New()}
-	s.Reader = bufio.NewReaderSize(s.tee(), headBytes)
-	return s, nil
-}
-
-func (s *second) tee() io.Reader { return io.TeeReader(readUntil{s.ctx, s.file}, s.sum) }
-
-// same reads the rest and compares all with the first reading.
-func (s *second) same(r reading) bool {
-	_, err := io.Copy(io.Discard, s.tee())
-	return err == nil && r.steady && fmt.Sprintf("%x", s.sum.Sum(nil)) == r.sha256
-}
-
-type readUntil struct {
-	ctx context.Context
-	io.Reader
-}
-
-func (r readUntil) Read(b []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
+	defer f.Close()
+	var there []byte
+	for i := s.at; i < min(s.at+2, len(s.sums)); i++ {
+		b, err := x.block(ctx, f, i)
+		if err != nil {
+			return nil, err
+		}
+		if sha256.Sum256(b) != s.sums[i] {
+			return nil, ErrMoving
+		}
+		there = append(there, b...)
 	}
-	return r.Reader.Read(b)
+	same := 0
+	for same < min(len(there), len(s.here)) && there[same] == s.here[same] {
+		same++
+	}
+	from := bytes.LastIndexByte(there[:same], '\n') + 1
+	if from > 0 {
+		s.start = nil
+	}
+	line := func(b []byte) string {
+		b, _, _ = bytes.Cut(b[from:], []byte{'\n'})
+		return x.excerpt(slices.Concat(s.start, b))
+	}
+	return &Difference{s.line + bytes.Count(there[:same], []byte{'\n'}), line(there), line(s.here)}, nil
 }
 
 func (x *scan) changes(now *scan) []FileChange {

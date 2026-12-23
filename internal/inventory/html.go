@@ -13,23 +13,25 @@ var (
 	opening   = regexp.MustCompile(`^</?[a-zA-Z]`)
 	attribute = regexp.MustCompile(`([^\s=/"'>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]*))?`)
 	opaque    = strings.Fields("script style textarea title template noscript")
-	inline    = strings.Fields("a abbr b big br center code div em font i nobr p small span strong sub sup thead tbody tfoot tt u var wbr caption colgroup col")
-	// The ways to take something away, or to put text in, in a style or a sheet.
-	hiding     = regexp.MustCompile(`(?i)(?:^|[;{\s])(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility|(?:font-size|opacity|(?:max-)?(?:width|height))\s*:\s*0*(?:\.0*)?(?:px|pt|em|rem|%)?\s*(?:!|;|$)|position\s*:\s*(?:absolute|fixed)|clip|text-indent|transform|color\s*:\s*transparent|content\s*:)`)
-	sheet      = regexp.MustCompile(`(?is)<style\b[^>]*>(.*?)(?:</style|$)`)
-	linked     = regexp.MustCompile(`(?i)<link\b[^>]*stylesheet[^>]*>`)
-	cssComment = regexp.MustCompile(`(?s)/\*.*?(?:\*/|$)`)
-	cssRule    = regexp.MustCompile(`([^{};]*)\{([^{}]*)\}`)
-	compound   = regexp.MustCompile(`^([a-z][a-z0-9]*)?((?:[.#][\w-]+)*)((?::{1,2}[\w-]+(?:\([^()]*\))?)*)$`)
-	combined   = regexp.MustCompile(`[\s>+~]+`)
-	alone      = strings.Fields("tr td th br hr img input col wbr p li meta link source area embed")
-	apart      = strings.Fields("br p div center")
+	inline    = strings.Fields("a abbr b big br center code div em font i nobr p small span strong sub sup thead tbody tfoot tt u var wbr colgroup col")
+	// Declarations that take nothing away and put nothing in. What a page looks
+	// like is not worked out: with any other one its text may not be seen.
+	harmless = regexp.MustCompile(`(?i)^\s*(?:(?:text-align|vertical-align|caption-side|white-space|font-weight|font-style|font-family|padding(?:-[a-z]+)?|border(?:-[a-z]+)*)\s*:[^:()]*|` +
+		`font-size\s*:\s*(?:small|medium|large|(?:[6-9]|[1-9][0-9]+)(?:\.[0-9]+)?(?:px|pt)|(?:0?\.[5-9][0-9]*|[1-9](?:\.[0-9]+)?)r?em|[5-9][0-9]%|[1-9][0-9]{2}%)\s*|` +
+		`line-height\s*:\s*(?:normal|(?:0?\.[5-9][0-9]*|[1-9](?:\.[0-9]+)?)(?:r?em)?)\s*|` +
+		`width\s*:\s*(?:[1-9][0-9]+(?:px|pt|%)|[1-9][0-9]*r?em|auto)\s*)?$`)
+	comments = regexp.MustCompile(`(?s)/\*.*?(?:\*/|$)`)
+	rule     = regexp.MustCompile(`([^{};]*)\{([^{}]*)\}`)
+	folded   = strings.Fields("details dialog datalist select object audio video canvas iframe svg math")
+	alone    = strings.Fields("tr td th br hr img input col wbr p li meta link source area embed")
+	apart    = strings.Fields("br p div center")
 )
 
 type htmlTable struct {
 	*Table
 	row, col int
-	open     bool // inside a cell
+	open     bool // inside a cell, or in the caption
+	caption  bool
 	cell     Cell
 	text     strings.Builder
 	raised   int  // place in text where <sup> or <sub> began, or -1
@@ -46,74 +48,30 @@ type htmlPage struct {
 
 	unseen string // the element that hides all up to its end
 	depth  int    // how many of that name are open
-	muted  bool   // inside a paragraph or an item that is not shown
 
-	hides   styles
-	outside strings.Builder // what is seen around the tables
-	caption map[*Table]*strings.Builder
+	unknown bool // the page has styles that may hide anything
 }
 
-// styles are the elements that a style sheet of the page may hide. A selector
-// that is not simple counts for every element, and so does a sheet that is
-// somewhere else.
-type styles struct {
-	any   bool
-	names map[string]bool // elements, .classes and #ids
-}
-
-func stylesOf(raw string) styles {
-	out := styles{any: linked.MatchString(raw), names: map[string]bool{}}
-	for _, m := range sheet.FindAllStringSubmatch(raw, -1) {
-		css := cssComment.ReplaceAllString(m[1], " ")
-		if strings.Contains(css, `\`) || strings.Contains(strings.ToLower(css), "@import") {
-			out.any = true
-		}
-		// The innermost rules come first, then what stands around them.
-		for range 8 {
-			for _, rule := range cssRule.FindAllStringSubmatch(css, -1) {
-				if hiding.MatchString(rule[2]) {
-					out.add(rule[1])
-				}
-			}
-			rest := cssRule.ReplaceAllString(css, " ")
-			if rest == css {
-				break
-			}
-			css = rest
-		}
-		out.any = out.any || hiding.MatchString(css)
+// shows reports a style that is known to leave the text as it is.
+func shows(style string) bool {
+	if strings.ContainsAny(style, `\@{}`) {
+		return false
 	}
-	return out
+	return !slices.ContainsFunc(strings.Split(style, ";"), func(s string) bool { return !harmless.MatchString(s) })
 }
 
-func (x *styles) add(selectors string) {
-	for one := range strings.SplitSeq(strings.ToLower(selectors), ",") {
-		parts := combined.Split(strings.TrimSpace(one), -1)
-		m := compound.FindStringSubmatch(parts[len(parts)-1])
-		switch {
-		case m == nil || m[1]+m[2] == "":
-			x.any = true
-		case m[2] != "":
-			end := strings.IndexAny(m[2][1:]+".", ".#")
-			x.names[m[2][:end+1]] = true
-		default:
-			x.names[m[1]] = true
-		}
+// style looks at a style sheet in the page.
+func (h *htmlPage) style(css string) {
+	css = comments.ReplaceAllString(css, " ")
+	for _, m := range rule.FindAllStringSubmatch(css, -1) {
+		h.unknown = h.unknown || !shows(m[2])
 	}
-}
-
-// conceals reports an element that is not shown, or that a style sheet may hide.
-func (h *htmlPage) conceals(name string, attributes map[string]string) bool {
-	if conceals(attributes) || h.hides.any || h.hides.names[name] || h.hides.names["#"+strings.ToLower(attributes["id"])] {
-		return true
-	}
-	return slices.ContainsFunc(strings.Fields(strings.ToLower(attributes["class"])), func(c string) bool { return h.hides.names["."+c] })
+	h.unknown = h.unknown || strings.ContainsAny(css, `\@`) || strings.TrimSpace(rule.ReplaceAllString(css, "")) != ""
 }
 
 // parseHTML passes over the page once, whatever stands in it, and runs nothing.
 func parseHTML(raw []byte, left int) ([]*Table, error) {
-	h := &htmlPage{raw: string(raw), left: left, caption: map[*Table]*strings.Builder{}}
-	h.hides = stylesOf(h.raw)
+	h := &htmlPage{raw: string(raw), left: left}
 	src := h.raw
 	for len(src) > 0 && h.err == nil {
 		at := len(h.raw) - len(src)
@@ -130,13 +88,14 @@ func parseHTML(raw []byte, left int) ([]*Table, error) {
 			_, src, _ = strings.Cut(rest, "-->")
 			continue
 		}
+		h.unknown = h.unknown || strings.HasPrefix(strings.ToLower(src[:min(16, len(src))]), "<?xml-stylesheet")
 		if strings.HasPrefix(src, "<!") || strings.HasPrefix(src, "<?") {
 			_, src, _ = strings.Cut(src, ">")
 			continue
 		}
 		m := tag.FindStringSubmatch(src)
 		if m == nil && opening.MatchString(src) {
-			h.doubt() // this tag never ends
+			h.unknown = true // this tag never ends
 			break
 		}
 		if m == nil {
@@ -148,7 +107,13 @@ func parseHTML(raw []byte, left int) ([]*Table, error) {
 		name, closing := strings.ToLower(m[2]), m[1] != ""
 		if !closing && slices.Contains(opaque, name) {
 			h.doubt()
-			src = src[ending(src, name):]
+			end := ending(src, name)
+			if name == "style" {
+				h.style(src[:end])
+			} else if name == "noscript" && strings.Contains(strings.ToLower(src[:end]), "style") {
+				h.unknown = true
+			}
+			src = src[end:]
 			continue
 		}
 		h.element(name, closing, m[3], at, at+len(m[0]))
@@ -158,11 +123,8 @@ func parseHTML(raw []byte, left int) ([]*Table, error) {
 		h.stack = h.stack[:len(h.stack)-1]
 	}
 	for _, t := range h.done {
-		if b := h.caption[t]; b != nil {
-			t.beside = append(t.beside, html.UnescapeString(b.String()))
-		}
-		if len(h.done) == 1 { // with several tables it is not known which one is meant
-			t.beside = append(t.beside, html.UnescapeString(h.outside.String()))
+		if h.unknown {
+			t.doubt()
 		}
 	}
 	return h.done, h.err
@@ -190,18 +152,8 @@ func (h *htmlPage) inner() *htmlTable {
 }
 
 func (h *htmlPage) write(text string) {
-	t := h.inner()
-	switch {
-	case t != nil && t.open:
+	if t := h.inner(); t != nil && t.open {
 		t.text.WriteString(text)
-	case h.depth > 0 || h.muted:
-	case t == nil:
-		h.outside.WriteString(text)
-	default:
-		if h.caption[t.Table] == nil {
-			h.caption[t.Table] = &strings.Builder{}
-		}
-		h.caption[t.Table].WriteString(text)
 	}
 }
 
@@ -221,6 +173,12 @@ func (h *htmlPage) shut(at int) {
 	c := t.cell
 	c.to = at
 	c.Text = strings.Join(strings.FieldsFunc(html.UnescapeString(t.text.String()), space), " ")
+	if t.caption {
+		if t.caption = false; !c.Unclear {
+			t.beside = append(t.beside, c.Text)
+		}
+		return
+	}
 	for t.at(Spot{t.row, t.col}) != nil {
 		t.col++
 	}
@@ -239,20 +197,18 @@ func (h *htmlPage) hide(name string, closing bool, attributes string) {
 		h.depth--
 	case h.depth > 0 && name == h.unseen:
 		h.depth++
-	case h.depth == 0 && !closing && !slices.Contains(alone, name) && h.conceals(name, attributesOf(attributes)):
+	case h.depth == 0 && !closing && !slices.Contains(alone, name) && conceals(name, attributesOf(attributes)):
 		h.unseen, h.depth = name, 1
-	}
-	if !slices.Contains(inline, name) || name == "p" || name == "div" {
-		h.muted = !closing && slices.Contains(alone, name) && h.conceals(name, attributesOf(attributes))
 	}
 }
 
 func (h *htmlPage) element(name string, closing bool, attributes string, at, next int) {
 	h.hide(name, closing, attributes)
-	t := h.inner()
-	if (t == nil || !t.open) && (!slices.Contains(inline, name) || slices.Contains(apart, name)) {
-		h.write("\n")
+	if name == "link" && !closing {
+		a := attributesOf(attributes)
+		h.unknown = h.unknown || strings.Contains(strings.ToLower(a["rel"]+" "+a["as"]), "style")
 	}
+	t := h.inner()
 	switch {
 	case name == "table" && !closing:
 		h.doubt() // a table inside a cell is a table of its own
@@ -263,11 +219,16 @@ func (h *htmlPage) element(name string, closing bool, attributes string, at, nex
 		t = &htmlTable{Table: &Table{}, raised: -1}
 		h.stack, h.done = append(h.stack, t), append(h.done, t.Table)
 	case t == nil:
-	case (name == "col" || name == "colgroup") && !closing && h.conceals(name, attributesOf(attributes)):
+	case (name == "col" || name == "colgroup") && !closing && conceals(name, attributesOf(attributes)):
 		t.veiled = true // which one is not worked out
 	case name == "table":
 		h.shut(at)
 		h.stack = h.stack[:len(h.stack)-1]
+	case name == "caption":
+		if h.shut(at); !closing {
+			t.caption = true
+			h.start(t, name, nil, next)
+		}
 	case name == "tr" || name == "td" || name == "th":
 		h.shut(at)
 		if closing {
@@ -277,12 +238,12 @@ func (h *htmlPage) element(name string, closing bool, attributes string, at, nex
 			t.row, t.col = t.row+1, 1
 		}
 		if name == "tr" {
-			t.hidden = h.conceals(name, attributesOf(attributes))
+			t.hidden = conceals(name, attributesOf(attributes))
 		} else {
 			h.start(t, name, attributesOf(attributes), next)
 		}
 	case !t.open:
-	case !slices.Contains(inline, name) || !closing && h.conceals(name, attributesOf(attributes)):
+	case !slices.Contains(inline, name) || !closing && conceals(name, attributesOf(attributes)):
 		t.cell.Unclear = true
 	case name == "sup" || name == "sub":
 		if !closing {
@@ -296,7 +257,7 @@ func (h *htmlPage) element(name string, closing bool, attributes string, at, nex
 }
 
 func (h *htmlPage) start(t *htmlTable, element string, attributes map[string]string, next int) {
-	t.open, t.raised, t.cell = true, -1, Cell{Span: Spot{1, 1}, from: next, Unclear: h.depth > 0 || t.hidden || t.veiled || h.conceals(element, attributes)}
+	t.open, t.raised, t.cell = true, -1, Cell{Span: Spot{1, 1}, from: next, Unclear: h.depth > 0 || t.hidden || t.veiled || conceals(element, attributes)}
 	t.text.Reset()
 	for i, name := range []string{"rowspan", "colspan"} {
 		value, given := attributes[name]
@@ -324,10 +285,13 @@ func attributesOf(text string) map[string]string {
 	return out
 }
 
-// conceals reports an element that a browser does not show.
-func conceals(attributes map[string]string) bool {
+// conceals reports an element that a browser does not show, or that has a look
+// which is not known.
+func conceals(name string, attributes map[string]string) bool {
 	_, hidden := attributes["hidden"]
-	return hidden || hiding.MatchString(attributes["style"])
+	_, pops := attributes["popover"]
+	_, color := attributes["color"]
+	return hidden || pops || color || strings.EqualFold(strings.TrimSpace(attributes["dir"]), "rtl") || slices.Contains(folded, name) || !shows(attributes["style"])
 }
 
 func space(r rune) bool { return strings.ContainsRune(" \t\r\n\f", r) }

@@ -136,8 +136,24 @@ func TestMapping(t *testing.T) {
 	if _, m, err = l.ScriptMap(study); err != nil || len(m.Entries) != 0 {
 		t.Fatal(m, err)
 	}
+	// Taking away does not need the run, and nothing else of it is published.
+	_, err = l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "back", BaseVersion: 2, Entries: []MappingEntry{{run, "old.R", "more/old.R"}, {run, "b/analyse.R", "more/old.R"}}}, dir)
+	must(t, err)
+	l.refuse = func(_ string, targets []Target) error {
+		if slices.ContainsFunc(targets, func(x Target) bool { return x.Run == run.ID }) {
+			return errRevoked
+		}
+		return nil
+	}
+	_, err = l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "half", BaseVersion: 3, Entries: []MappingEntry{{run, "old.R", ""}}}, dir)
+	is(t, err, errRevoked)
+	_, err = l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "none", BaseVersion: 3, Entries: []MappingEntry{{run, "x.R", ""}}}, dir)
+	is(t, err, refs.ErrInvalid)
+	_, err = l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "all", BaseVersion: 3, Entries: []MappingEntry{{run, "old.R", ""}, {run, "b/analyse.R", ""}}}, dir)
+	must(t, err)
+	l.refuse = nil
 	l.pause = func(string) { l.distrust[run.ID] = true }
-	_, err = l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "m3", BaseVersion: 2, Entries: []MappingEntry{{run, "old.R", "more/old.R"}}}, dir)
+	_, err = l.MapScripts(ctx, study, me, ScriptMapping{RequestID: "m3", BaseVersion: 4, Entries: []MappingEntry{{run, "old.R", "more/old.R"}}}, dir)
 	is(t, err, errRevoked)
 	if all, err := l.ScriptStatus(ctx, study, dir); err != nil || len(all) != 1 || all[0].Run != base {
 		t.Fatal("a run that is no longer trusted is compared", all, err)

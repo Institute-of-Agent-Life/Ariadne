@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,8 @@ import (
 
 // ErrRun hides what the archive says about a run, because that names its place.
 var ErrRun = errors.New("无法读取这次运行，或它的封存与登记不符")
+
+var yearMonth = regexp.MustCompile(`^[0-9]{4}-(?:0[1-9]|1[0-2])$`)
 
 type estimate struct{ estimate, se string }
 
@@ -113,14 +116,35 @@ func (s *Store) evidence(study refs.Study, r refs.Ref, use string) (*evidence, e
 // each variable of the model comes from.
 func (e *evidence) audit(v *baseline.VerifiedRun) {
 	var x struct {
-		Time    struct{ Range []string }
-		Sources []struct{ ID, Table string }
+		Schema string
+		Time   struct {
+			Column, Format string
+			Range          []string
+		}
+		Candidates struct{ Entity, Time string }
+		Sources    []struct {
+			ID, Table string
+			Key       []string
+			Label     struct{ Product, Month string }
+		}
 	}
 	b, err := estmodel.File(v, "support", "audit.json")
-	if err != nil || json.Unmarshal(b, &x) != nil {
+	if err != nil {
 		return
 	}
-	e.period = x.Time.Range
+	// The same rules as those of the audit itself.
+	months := &x.Time.Range
+	if _, err = contrast.DecodeUnique(b, &x); err != nil || x.Schema != "ariadne.audit/v1" || x.Time.Format != "YYYY-MM" || x.Time.Column != x.Candidates.Time ||
+		len(*months) != 2 || !yearMonth.MatchString((*months)[0]) || !yearMonth.MatchString((*months)[1]) || (*months)[0] > (*months)[1] {
+		return
+	}
+	for _, s := range x.Sources {
+		product, month := cmp.Or(s.Label.Product, x.Candidates.Entity), cmp.Or(s.Label.Month, x.Candidates.Time)
+		if s.ID == "" || len(s.Key) != 2 || product == month || !slices.Contains(s.Key, product) || !slices.Contains(s.Key, month) {
+			return
+		}
+	}
+	e.period = *months
 	if e.model == nil {
 		return
 	}
@@ -161,7 +185,7 @@ func (e *evidence) sources() []baseline.Entry {
 		keep[p.Stdout] = true
 	}
 	for _, o := range e.record.Outputs {
-		keep["outputs/"+o.Path] = path.Ext(o.Path) == ".json"
+		keep["outputs/"+o.Path] = isJSON(o.Path)
 	}
 	if x := e.manifest.Extract; x != nil {
 		keep["outputs/"+x.Block.File] = true
@@ -236,41 +260,95 @@ func (s *Store) sealed(run, name string) ([]byte, error) {
 
 const (
 	fitSchema = "ariadne.fit/v1"
-	fitMost   = 64 << 20 // bytes of a report that is read
+	fitMost   = 64 << 20 // bytes of a report, or of one text in it, that are read
 )
 
-// fits reads the reports of all terms. One that cannot be read is kept as such,
-// because a run that has a report is not one without.
+func isJSON(name string) bool { return strings.EqualFold(path.Ext(name), ".json") }
+
+// fits reads the reports of all terms. One that cannot be read, or that may be a
+// report, is kept as such, because a run that has a report is not one without.
 func (s *Store) fits(v *baseline.VerifiedRun) (out []fit, err error) {
 	for _, o := range v.Record.Outputs {
-		if path.Ext(o.Path) != ".json" || o.Error != "" {
+		if !isJSON(o.Path) || o.Error != "" {
 			continue
 		}
-		if o.Size > fitMost {
-			head, err := s.start(v.Record.RunID, "outputs/"+o.Path)
-			if err != nil {
-				return nil, err
-			}
-			if bytes.Contains(head, []byte(fitSchema)) {
-				out = append(out, fit{unread: true})
-			}
-			continue
-		}
-		b, err := estmodel.File(v, "output", o.Path)
+		x, is, err := s.fit(v, o.Path, o.Size)
 		if err != nil {
 			return nil, err
 		}
-		if x, ok := readFit(b); ok {
+		if is {
 			out = append(out, x)
 		}
 	}
 	return out, nil
 }
 
-func readFit(b []byte) (fit, bool) {
-	if !bytes.Contains(b, []byte(fitSchema)) {
-		return fit{}, false
+func (s *Store) fit(v *baseline.VerifiedRun, name string, size int64) (fit, bool, error) {
+	if size > fitMost {
+		root, err := os.OpenRoot(filepath.Join(s.Runs, v.Record.RunID))
+		if err != nil {
+			return fit{}, false, err
+		}
+		defer root.Close()
+		f, err := root.OpenFile("outputs/"+name, openFlags, 0)
+		if err != nil {
+			return fit{}, false, err
+		}
+		defer f.Close()
+		return fit{unread: true}, maybeFit(f), nil
 	}
+	b, err := estmodel.File(v, "output", name)
+	if err != nil || !maybeFit(bytes.NewReader(b)) {
+		return fit{}, false, err
+	}
+	return readFit(b), true, nil
+}
+
+// maybeFit reads what a JSON text says that it is. Only a text that is read to its
+// end and names something else is no report. The size of what is kept at one time
+// is bounded, and not that of the text.
+func maybeFit(r io.Reader) bool {
+	part := &io.LimitedReader{R: r}
+	d := json.NewDecoder(part)
+	d.UseNumber()
+	depth, key, is := 0, true, false
+	name := ""
+	for first := true; ; first = false {
+		part.N = fitMost
+		token, err := d.Token()
+		if err == io.EOF && part.N > 0 && !first && depth == 0 {
+			return is
+		}
+		if err != nil || !first && depth == 0 {
+			return true
+		}
+		switch x := token.(type) {
+		case json.Delim:
+			if first && x != '{' {
+				return false
+			}
+			if x == '{' || x == '[' {
+				depth++
+			} else {
+				depth--
+			}
+			key = depth == 1
+			continue
+		case string:
+			if depth == 1 && key {
+				name, key = x, false
+				continue
+			}
+			is = is || depth == 1 && strings.EqualFold(name, "schema") && x == fitSchema
+		}
+		if first {
+			return false
+		}
+		key = depth == 1
+	}
+}
+
+func readFit(b []byte) fit {
 	var x struct {
 		Schema string      `json:"schema"`
 		N      json.Number `json:"n"`
@@ -280,33 +358,14 @@ func readFit(b []byte) (fit, bool) {
 			SE       json.Number `json:"se"`
 		} `json:"terms"`
 	}
-	_, err := contrast.DecodeUnique(b, &x)
-	if err == nil && x.Schema != fitSchema {
-		return fit{}, false
-	}
-	if err != nil {
-		return fit{unread: true}, true
+	if _, err := contrast.DecodeUnique(b, &x); err != nil {
+		return fit{unread: true}
 	}
 	out := fit{n: x.N.String(), terms: map[string][]estimate{}}
 	for _, t := range x.Terms {
 		out.terms[t.Name] = append(out.terms[t.Name], estimate{t.Estimate.String(), t.SE.String()})
 	}
-	return out, true
-}
-
-// start is the beginning of a sealed file.
-func (s *Store) start(run, name string) ([]byte, error) {
-	root, err := os.OpenRoot(filepath.Join(s.Runs, run))
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	f, err := root.OpenFile(name, openFlags, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, headBytes))
+	return out
 }
 
 func (e *evidence) files(role string) (out []string) {

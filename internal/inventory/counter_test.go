@@ -45,43 +45,14 @@ func TestOverlap(t *testing.T) {
 	outer := t.TempDir()
 	home := filepath.Join(outer, "store")
 	must(t, os.Mkdir(home, 0700))
-	root, err := os.OpenRoot(home)
-	must(t, err)
-	t.Cleanup(func() { root.Close() })
-	g := &gate{distrust: map[string]bool{}}
-	l := &lab{&Store{Journal: &refs.Journal{Root: root}, Trust: g, Access: permit{g}, Runs: outer}, g, home}
-	run := refs.Ref{Study: study, Kind: "run", ID: "r", SHA256: strings.Repeat("0", 64)}
-	entrances := map[string]func(dir, id string) error{
-		"register": func(d, id string) error {
-			_, err := l.Register(ctx, study, me, Registration{Head: Head{RequestID: id}}, d)
-			return err
-		},
-		"tables": func(d, _ string) error { _, err := l.Tables(ctx, study, d, "t.csv"); return err },
-		"import": func(d, id string) error {
-			_, err := l.Import(ctx, study, me, Import{Head: Head{RequestID: id}, File: "t.csv"}, d)
-			return err
-		},
-		"preview": func(d, id string) error {
-			_, err := l.Preview(ctx, study, MatchRequest{Head: Head{RequestID: id, ID: "x", BaseVersion: 1}, Run: run}, d)
-			return err
-		},
-		"confirm": func(d, id string) error {
-			_, err := l.Confirm(ctx, study, me, MatchRequest{Head: Head{RequestID: id, ID: "x", BaseVersion: 1}, Run: run}, d)
-			return err
-		},
-		"table":  func(d, _ string) error { _, err := l.Table(ctx, study, "x", d); return err },
-		"status": func(d, _ string) error { _, err := l.ScriptStatus(ctx, study, d); return err },
-		"map": func(d, id string) error {
-			_, err := l.MapScripts(ctx, study, me, ScriptMapping{RequestID: id, Entries: []MappingEntry{{run, "a.R", "b.R"}}}, d)
-			return err
-		},
-	}
+	l := labAt(t, home)
+	entrances := l.entrances()
 	refused := func(dirs ...string) {
 		t.Helper()
 		before := all(t, outer)
 		for name, enter := range entrances {
 			for _, dir := range dirs {
-				if err := enter(dir, "o"); !errors.Is(err, ErrInside) || strings.Contains(err.Error(), outer) {
+				if err := enter(dir, "o"); !errors.Is(err, ErrInside) && (dir != outer+"/soon" || !errors.Is(err, ErrDir)) || strings.Contains(err.Error(), outer) {
 					t.Errorf("%s %s: %v", name, strings.TrimPrefix(dir, outer), err)
 				}
 			}
@@ -479,7 +450,7 @@ func TestReadInAnotherTable(t *testing.T) {
 	run, _ := withRuns(t, l, false)
 	e, err := l.evidence(study, run, useTable)
 	must(t, err)
-	const one = "\\begin{tabular}{lrrr}\nxw & 0.682733560186 & 0.122854862095 & 64 \\\\\n\\end{tabular}\n"
+	const one = "\\begin{tabular}{lrrr}\nterm & estimate & se & n \\\\\nxw & 0.682733560186 & 0.122854862095 & 64 \\\\\n\\end{tabular}\n"
 	dir := write(t, t.TempDir(), map[string]string{"t.tex": one + one, "s.csv": "term,estimate_A,se_A,n_A,estimate_B,se_B,n_B,n\nxw , 0.682733560186 , 0.122854862095 , 64 , 0.682733560186 , 0.122854862095 , 64 , 64\n"})
 	p, err := l.open(dir)
 	must(t, err)
@@ -492,11 +463,11 @@ func TestReadInAnotherTable(t *testing.T) {
 		read       [3][2]int // where the comparison found the three numbers
 		reproduced bool
 	}{
-		"all here":            {"t.tex", in(1, 3), in(1, 4), [3][2]int{at(2, 3), at(2, 5), at(2, 7)}, true},
-		"count over there":    {"t.tex", in(1, 3), in(1, 4), [3][2]int{at(2, 3), at(2, 5), at(5, 7)}, false},
-		"error over there":    {"t.tex", in(1, 3), in(1, 4), [3][2]int{at(2, 3), at(5, 5), at(2, 7)}, false},
-		"estimate over there": {"t.tex", in(1, 3), in(1, 4), [3][2]int{at(5, 3), at(2, 5), at(2, 7)}, false},
-		"count nowhere":       {"t.tex", in(1, 3), in(1, 4), [3][2]int{at(2, 3), at(2, 5), at(9, 7)}, false},
+		"all here":            {"t.tex", in(2, 3), in(2, 4), [3][2]int{at(3, 3), at(3, 5), at(3, 7)}, true},
+		"count over there":    {"t.tex", in(2, 3), in(2, 4), [3][2]int{at(3, 3), at(3, 5), at(7, 7)}, false},
+		"error over there":    {"t.tex", in(2, 3), in(2, 4), [3][2]int{at(3, 3), at(7, 5), at(3, 7)}, false},
+		"estimate over there": {"t.tex", in(2, 3), in(2, 4), [3][2]int{at(7, 3), at(3, 5), at(3, 7)}, false},
+		"count nowhere":       {"t.tex", in(2, 3), in(2, 4), [3][2]int{at(3, 3), at(3, 5), at(9, 7)}, false},
 		"own count":           {"s.csv", in(2, 3), in(2, 4), [3][2]int{at(2, 3), at(2, 5), at(2, 7)}, true},
 		"count of all":        {"s.csv", in(2, 3), in(2, 8), [3][2]int{at(2, 3), at(2, 5), at(2, 15)}, true},
 		"count of B":          {"s.csv", in(2, 3), in(2, 7), [3][2]int{at(2, 3), at(2, 5), at(2, 13)}, false},
@@ -504,13 +475,9 @@ func TestReadInAnotherTable(t *testing.T) {
 	} {
 		file, err := p.table(context.Background(), c.file)
 		must(t, err)
-		estimate := in(1, 2)
-		if c.file == "s.csv" {
-			estimate = in(2, 2)
-		}
 		r := sampleColumns(t)["confirmed"].request()
 		r.File, r.Table = c.file, 1
-		r.Columns[0].Cells = &Layout{Terms: []TermAt{{Name: "xw", Estimate: estimate, SE: c.se}}, N: c.n}
+		r.Columns[0].Cells = &Layout{Terms: []TermAt{{Name: "xw", Estimate: in(2, 2), SE: c.se}}, N: c.n}
 		x, err := p.build(r, file)
 		must(t, err)
 		k, rule, d, n := *e, *e.manifest.Extract, *e.comparison, *e.comparison.NumericDetails

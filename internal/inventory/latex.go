@@ -78,7 +78,7 @@ func parseLaTeX(raw []byte, left int) ([]*Table, error) {
 		if i > from || rewriting.MatchString(x.src[i:end]) {
 			t.doubt()
 		}
-		out, places, i = append(out, t), append(places, [2]int{i, end}), end
+		out, places, i = append(out, t), append(places, [2]int{i - len(`\begin{`), min(end+len(name)+2, len(x.src))}), end
 	}
 }
 
@@ -87,13 +87,14 @@ const mostTables = 200 // of a file whose notes are looked for
 var (
 	floating = regexp.MustCompile(`\\(begin|end)\s*\{(?:(?:sideways|wrap|long)?table\*?|threeparttable|center)\}`)
 	unlikely = regexp.MustCompile(`phantom|\{white\}|\\(?:sout|st|xout|cancel|marginpar|vspace\{-|input|include)\b`)
-	markup   = regexp.MustCompile(`\\[a-zA-Z]+\*?|[{}$~]|\\[^a-zA-Z]`)
-	breaks   = regexp.MustCompile(`\\\\|\\(?:par|item)\b|\n[ \t]*\n`)
+	// What is around the text of a note, and prints nothing itself.
+	markup = regexp.MustCompile(`\\(?:begin|end)\s*\{(?:(?:sideways|long)?table\*?|threeparttable|tablenotes|center|flushleft|small|footnotesize|minipage)\}(?:\s*\[[^\]{}]*\])*(?:\s*\{[0-9.]*\\(?:textwidth|linewidth|columnwidth)\})?|\\(?:caption\*?(?:\s*\[[^\]{}]*\])?|noindent)|\\label\s*\{[^{}]*\}|~`)
+	breaks = regexp.MustCompile(`\\\\|\\(?:par|item)\b|\n[ \t]*\n`)
 )
 
-// around is the text of the float that holds this table and no other, or of the
-// whole file when it has only one table. Anything that may keep the text from
-// being printed makes it worthless.
+// around is the text of the float that holds this table and no other. Anything that
+// may keep it from being printed makes it worthless, and a part with a command that
+// is not known does not count.
 func (x tex) around(floats, places [][2]int, n, printed int) []string {
 	from, to := 0, 0
 	for _, f := range floats { // the outer ones come later
@@ -101,27 +102,18 @@ func (x tex) around(floats, places [][2]int, n, printed int) []string {
 			from, to = f[0], f[1]
 		}
 	}
-	if from == to && len(places) == 1 {
-		to = min(printed, len(x.src))
-		if k := strings.Index(x.src[:to], `\begin{document}`); k >= 0 {
-			from = k
-		}
-	}
-	if from >= to || to > printed || places[n][0] < from || places[n][1] > to {
+	if from >= to || to > printed {
 		return nil
 	}
 	text := x.src[from:places[n][0]] + "\n\n" + x.src[places[n][1]:to]
 	if unprinted.MatchString(text) || rewriting.MatchString(text) || unlikely.MatchString(text) {
 		return nil
 	}
-	for _, m := range command.FindAllStringSubmatch(text, -1) {
-		if x.other[m[1]] {
-			return nil
-		}
-	}
 	var out []string
 	for _, part := range breaks.Split(text, -1) {
-		out = append(out, markup.ReplaceAllString(part, " "))
+		if text, ok := (tex{src: markup.ReplaceAllString(part, " "), other: x.other}).plain(0); ok {
+			out = append(out, text)
+		}
 	}
 	return out
 }
