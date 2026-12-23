@@ -1,0 +1,175 @@
+package bundle
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/testdata/study"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+)
+
+// desk decides about one study as the researcher does.
+type desk struct {
+	*branch.Dispatcher
+	study decisions.Study
+	n     int
+}
+
+func openDesk(t *testing.T, runs, work string, s Study) *desk {
+	t.Helper()
+	d, e := branch.Open(runs, work)
+	t04.Must(t, e)
+	t.Cleanup(func() { d.Close() })
+	return &desk{Dispatcher: d, study: decisions.Study(s)}
+}
+
+// ask previews a decision and returns the request that confirms it.
+func (d *desk) ask(t *testing.T, kind string, edit func(*decision.Request)) decision.Request {
+	t.Helper()
+	d.n++
+	r := decision.Request{RequestID: fmt.Sprintf("decide-%s-%d", Study(d.study).Key(), d.n), Study: d.study, Kind: kind, By: "tester", Reason: "合成理由"}
+	edit(&r)
+	p, e := decision.Examine(d.Dispatcher, r)
+	t04.Must(t, e)
+	r.PreviewSHA256 = p.SHA256
+	return r
+}
+
+func (d *desk) decide(t *testing.T, kind string, edit func(*decision.Request)) *decisions.Decision {
+	t.Helper()
+	x, e := decision.Decide(d.Dispatcher, d.ask(t, kind, edit))
+	t04.Must(t, e)
+	return x
+}
+
+func choice(run string, base int, evidence ...decisions.Ref) func(*decision.Request) {
+	return func(r *decision.Request) {
+		r.Mainline, r.Evidence = &decisions.Choice{Run: run, Scope: "all", BaseVersion: base}, evidence
+	}
+}
+
+func deferral(proposal string, evidence ...decisions.Ref) func(*decision.Request) {
+	return func(r *decision.Request) {
+		r.Hold, r.Evidence = &decision.Hold{Proposal: proposal, ReopenCondition: "有新的合成證據", Impact: decisions.Impact{Scope: "proposal", ID: proposal}}, evidence
+	}
+}
+
+func withdrawal(x *decisions.Decision, point ...int) func(*decision.Request) {
+	return func(r *decision.Request) {
+		r.Withdraw = &decision.Withdraw{TargetDecision: x.ID}
+		if point != nil {
+			r.Withdraw.FromPoint = &point[0]
+		}
+	}
+}
+
+// log reads the decisions of a workspace.
+func log(t *testing.T, work string) (decisions.Log, error) {
+	t.Helper()
+	r, e := os.OpenRoot(work)
+	t04.Must(t, e)
+	defer r.Close()
+	return decisions.All(r)
+}
+
+// decided opens a handoff and returns the decisions in it, which must be whole.
+func decided(t *testing.T, file string) (out []string) {
+	t.Helper()
+	target := t.TempDir() + "/received"
+	_, e := Open(file, target)
+	t04.Must(t, e)
+	all, e := log(t, target+"/workspace")
+	t04.Must(t, e)
+	for _, x := range all {
+		out = append(out, x.ID)
+	}
+	return out
+}
+
+// twinsTest decides in a real study and in a synthetic one of the same id. Each
+// takes its own mainline along, and nothing of the other.
+func twinsTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	real := Study{q.Study.ID, false}
+	both := []Study{q.Study, real}
+	runs, desks := map[Study]string{q.Study: f.Derived, real: f.TwinDerived}, map[Study]*desk{}
+	made := map[Study][]*decisions.Decision{}
+	for _, s := range both {
+		desks[s] = openDesk(t, f.Runs, w, s)
+	}
+	for _, s := range both {
+		made[s] = append(made[s], desks[s].decide(t, decisions.Mainline, choice(runs[s], 0)))
+	}
+	for _, s := range both {
+		made[s] = append(made[s], desks[s].decide(t, decisions.Withdraw, withdrawal(made[s][0], 1)))
+	}
+	for i, s := range both {
+		other := both[1-i]
+		marks := []string{path.Dir(decisions.MainlineFile(decisions.Study(other), 1)), runs[other], made[other][0].ID, made[other][1].ID, made[other][0].RequestID, made[other][1].RequestID}
+		apart := func(a *archive) {
+			t.Helper()
+			for p, data := range a.members {
+				for _, mark := range marks {
+					if strings.Contains(p, mark) || bytes.Contains(data, []byte(mark)) {
+						t.Fatal(s.Key(), "takes", mark, "along in", p)
+					}
+				}
+			}
+			for _, it := range a.m.Items {
+				if strings.Contains(it.Path, marks[0]) {
+					t.Fatal(s.Key(), "lists", it.Path)
+				}
+			}
+		}
+		q := q
+		q.Study = s
+		file, a := emit(t, f.Runs, w, q, "handoff-"+s.Key())
+		apart(a)
+		if got := decided(t, file); !slices.Equal(got, []string{made[s][0].ID, made[s][1].ID}) {
+			t.Fatal(s.Key(), got)
+		}
+		for n := range 3 {
+			p := "workspace/" + decisions.MainlineFile(decisions.Study(s), n+1)
+			if a.members[p] == nil {
+				t.Fatal("missing", p)
+			}
+		}
+		q = sharing(0)
+		q.Study = s
+		_, a = emit(t, f.Runs, w, q, "share-"+s.Key())
+		apart(a)
+		var doc struct{ Decisions []struct{ Kind, At string } }
+		t04.Must(t, json.Unmarshal(a.members["workspace/study.json"], &doc))
+		var told []string
+		for _, x := range doc.Decisions {
+			told = append(told, x.Kind+x.At)
+		}
+		want := []string{decisions.Mainline + made[s][0].At, decisions.Withdraw + made[s][1].At}
+		slices.Sort(want)
+		if slices.Sort(told); !slices.Equal(told, want) {
+			t.Fatal(s.Key(), told)
+		}
+	}
+	// The mainline of the other study is a record like any other.
+	line := decisions.Ref{Kind: "mainline", File: decisions.MainlineFile(decisions.Study(real), 1), Version: 1}
+	x := desks[q.Study].decide(t, decisions.Mainline, choice(runs[q.Study], 3, line))
+	_, e := Preview(f.Runs, w, q)
+	refused(t, e, Shared, "workspace/"+decisions.Path(x.ID))
+	// Neither is a file taken along, nor left out in silence, whose path does not
+	// tell which of the two it belongs to.
+	w = copyWork(t, f)
+	openDesk(t, f.Runs, w, q.Study).decide(t, decisions.Mainline, choice(f.Derived, 0))
+	old := "mainline/" + q.Study.ID + "/v1.json"
+	t04.Copy(t, w+"/"+path.Dir(old), w+"/"+path.Dir(decisions.MainlineFile(decisions.Study(q.Study), 1)))
+	_, e = Preview(f.Runs, w, q)
+	refused(t, e, Unclassified, "workspace/"+old)
+}

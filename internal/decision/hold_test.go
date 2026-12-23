@@ -52,7 +52,7 @@ func TestHoldWork(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	gate := t.TempDir()
-	base, e := archive(f.runs, "base", gate)
+	base, e := archive(f.runs, "base", gate, true)
 	must(t, e)
 	for _, c := range []struct {
 		name, stage, exec, outcome, after string

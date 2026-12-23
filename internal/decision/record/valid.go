@@ -39,7 +39,7 @@ var kinds = map[string]func(*Decision) bool{
 			return false
 		}
 		for i, out := range d.Outputs {
-			if out.File != fs.Name(path.Join("mainline", d.Study.ID), d.Mainline.BaseVersion+1+i) {
+			if out.File != MainlineFile(d.Study, d.Mainline.BaseVersion+1+i) {
 				return false
 			}
 		}

@@ -59,9 +59,9 @@ var archived = sync.OnceValues(func() (map[string]string, error) {
 		return nil, e
 	}
 	archiveDir, ids["dir"] = dir, dir
-	ids["base"], e = archive(dir, "base", "")
+	ids["base"], e = archive(dir, "base", "", true)
 	if e == nil {
-		ids["user"], e = archive(dir, "user", "")
+		ids["user"], e = archive(dir, "user", "", true)
 	}
 	return ids, e
 })
@@ -74,9 +74,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// archive runs one manifest of the synthetic study. gate holds the previews of
-// it back until a file named go appears in it.
-func archive(runs, name, gate string) (string, error) {
+// archive runs one manifest of the synthetic study, or of the real one with the
+// same id. gate holds the previews of it back until a file named go appears in
+// it.
+func archive(runs, name, gate string, synthetic bool) (string, error) {
 	src, e := os.MkdirTemp("", "decision-source-")
 	if e != nil {
 		return "", e
@@ -104,6 +105,11 @@ func archive(runs, name, gate string) (string, error) {
 	if e = json.Unmarshal(raw, &m); e != nil {
 		return "", e
 	}
+	if !synthetic {
+		raw, _ = os.ReadFile(src + "/" + name + ".lineage.json")
+		files[name+".lineage.json"] = bytes.Replace(raw, []byte(`"synthetic": true`), []byte(`"synthetic": false`), 1)
+		m["synthetic"] = false
+	}
 	for _, v := range m["files"].([]any) {
 		x := v.(map[string]any)
 		if data := files[x["path"].(string)]; data != nil {
@@ -113,6 +119,14 @@ func archive(runs, name, gate string) (string, error) {
 	}
 	if e = errors.Join(e, os.WriteFile(file, encode(m), 0600)); e != nil {
 		return "", e
+	}
+	if !synthetic { // nobody confirmed this one yet
+		if m["confirmation"].(map[string]any)["digest"], e = baseline.Digest(file); e != nil {
+			return "", e
+		}
+		if e = os.WriteFile(file, encode(m), 0600); e != nil {
+			return "", e
+		}
 	}
 	line, code, e := baseline.Run(file, runs)
 	if e != nil || code != 0 {

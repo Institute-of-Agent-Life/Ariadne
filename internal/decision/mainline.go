@@ -43,10 +43,6 @@ type Moved struct {
 func (*Moved) Error() string { return "主线已经改变" }
 func (*Moved) Unwrap() error { return branch.ErrConflict }
 
-func mainlineFile(study string, version int) string {
-	return fs.Name(path.Join("mainline", study), version)
-}
-
 // line reads the chosen mainlines of a study, oldest first, and the one that
 // applies. Until the first choice this is the current baseline, as version zero.
 // A study without one has no run there.
@@ -56,20 +52,29 @@ func line(d *branch.Dispatcher, log record.Log, study record.Study, baseline fun
 	if !fs.ID(study.ID) {
 		return nil, none, record.ErrInvalid
 	}
-	dir, e := fs.Dir(r, false, "mainline", study.ID)
+	names, e := fs.Names(r, "mainline")
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, none, e
+	}
+	for _, name := range names {
+		if fs.ID(name) { // a study without its kind
+			return nil, none, fmt.Errorf("%w：主线目录 %s 没有标明真实还是合成", record.ErrDamaged, name)
+		}
+	}
+	dir, e := record.Folder(r, false, record.MainlineFile(study, 1))
 	if e == nil {
 		all, e := fs.History(r, dir, func(m Mainline, n int) string {
 			if m.Schema != "ariadne.mainline/v1" || m.Version != n || m.Study != study {
 				return ""
 			}
-			return path.Base(mainlineFile(study.ID, n)) // the first two share a request
+			return path.Base(record.MainlineFile(study, n)) // the first two share a request
 		})
 		if e != nil || len(all) == 0 {
 			return nil, none, errors.Join(record.ErrDamaged, e)
 		}
 		for _, m := range all {
 			// The log has compared each output with its decision.
-			x, name := log.Find(record.ID(m.DecisionRequestID)), mainlineFile(study.ID, m.Version)
+			x, name := log.Find(record.ID(m.DecisionRequestID)), record.MainlineFile(study, m.Version)
 			if x == nil || !slices.ContainsFunc(x.Outputs, func(r record.Ref) bool { return r.File == name }) {
 				return nil, none, fmt.Errorf("%w：主线版本 %d 没有决定", record.ErrDamaged, m.Version)
 			}

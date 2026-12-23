@@ -11,6 +11,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
@@ -134,6 +135,10 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 				} else if decided {
 					add(kind, id)
 				}
+			}
+			if file := text(x["file"]); file != "" {
+				// Notes and mainlines have no identifier. Their file names them.
+				n.owner |= c.place(classify("workspace/"+file, nil))
 			}
 			for k, item := range x {
 				if class == Task && k == "response" {
@@ -432,6 +437,20 @@ func (c *catalog) key(name string) owner {
 	return unknown
 }
 
+// place resolves a file that lies in the directory of its study.
+func (c *catalog) place(f source) owner {
+	switch f.via {
+	case "pending", "key":
+		return c.key(f.id)
+	case "mainline":
+		if s, ok := decisions.StudyOf(f.id); ok {
+			return c.of(Study(s))
+		}
+		return unknown
+	}
+	return 0
+}
+
 func (c *catalog) resolve(p string, f source) owner {
 	n := c.own(p, f)
 	switch f.via {
@@ -439,11 +458,11 @@ func (c *catalog) resolve(p string, f source) owner {
 		return local
 	case "":
 		return unknown
-	case "pending", "key":
+	case "pending", "key", "mainline":
 		if f.class == Unknown {
 			return unknown
 		}
-		n.owner |= c.key(f.id)
+		n.owner |= c.place(f)
 	default:
 		if r, ok := f.record(); ok {
 			n.refs = append(n.refs, r)

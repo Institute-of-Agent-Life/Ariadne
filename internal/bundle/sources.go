@@ -73,7 +73,7 @@ var sources = []rule{
 	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "key"),
 	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "key"),
 	at(`workspace/notes/([^/]+)/[^/]+/[^/]+/(v[0-9]+|conflicts/[^/]+)\.json`, Note, "key"),
-	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "key"),
+	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "mainline"),
 	at(`workspace/discussion-releases/.+`, Discussion, "study"),
 	at(`workspace/comparisons/[^/]+\.lock`, Control, "skip"),
 	at(`workspace/comparisons/([^/]+)\.saving\.json`, Comparison, "saving"),

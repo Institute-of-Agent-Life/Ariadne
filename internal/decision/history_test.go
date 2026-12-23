@@ -66,10 +66,10 @@ func TestHistory(t *testing.T) {
 			t.Error(object, len(o), e)
 		}
 	}
-	if o, e := History(f.Dispatcher, "mainline:t01"); e != nil || len(o) != 1 || o[0].Run != f.user || len(o[0].Outputs) != 2 {
+	if o, e := History(f.Dispatcher, "mainline:t01@synthetic"); e != nil || len(o) != 1 || o[0].Run != f.user || len(o[0].Outputs) != 2 {
 		t.Error(o, e)
 	}
-	for object, want := range map[string]error{"run:none": os.ErrNotExist, "decision:none": os.ErrNotExist, "colour:red": branch.ErrInvalid, "note:t01": branch.ErrInvalid, "note:../x/y": branch.ErrInvalid} {
+	for object, want := range map[string]error{"run:none": os.ErrNotExist, "decision:none": os.ErrNotExist, "colour:red": branch.ErrInvalid, "note:t01": branch.ErrInvalid, "mainline:t01": branch.ErrInvalid, "note:../x/y": branch.ErrInvalid} {
 		if _, e := History(f.Dispatcher, object); !errors.Is(e, want) {
 			t.Error(object, e)
 		}

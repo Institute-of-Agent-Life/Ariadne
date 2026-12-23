@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"syscall"
@@ -412,7 +413,7 @@ func TestMainlineRefusals(t *testing.T) {
 			t.Fatal(r.Kind, e)
 		}
 	}
-	name := f.work + "/mainline/t01/v3.json"
+	name := f.work + "/mainline/t01@synthetic/v3.json"
 	raw = read(t, name)
 	must(t, os.WriteFile(name, []byte(strings.Replace(string(raw), "合成理由", "另一理由", 1)), 0600))
 	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
@@ -428,7 +429,7 @@ func TestMainlineRefusals(t *testing.T) {
 	var m Mainline
 	must(t, json.Unmarshal(raw, &m))
 	m.Version = 4
-	extra := f.work + "/mainline/t01/v4.json"
+	extra := f.work + "/mainline/t01@synthetic/v4.json"
 	must(t, os.WriteFile(extra, encode(m), 0600))
 	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
 		t.Fatal(e)
@@ -440,4 +441,72 @@ func TestMainlineRefusals(t *testing.T) {
 	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
 		t.Fatal(e)
 	}
+}
+
+// A real study and a synthetic one can have the same id. Each has a mainline of
+// its own, and neither finds the other's.
+func TestMainlineTwins(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	real := record.Study{ID: study.ID}
+	runs := map[record.Study][2]string{study: {f.user, f.base}}
+	var twins [2]string
+	for i, name := range []string{"user", "base"} {
+		id, e := archive(f.runs, name, "", false)
+		must(t, e)
+		twins[i] = id
+	}
+	runs[real] = twins
+	both := []record.Study{study, real}
+	made := map[record.Study][]string{}
+	for step := range 2 {
+		for _, s := range both {
+			r := f.choice(runs[s][0], 0)
+			if step == 1 {
+				r = f.withdrawal(made[s][0], 1)
+			}
+			r.Study = s
+			made[s] = append(made[s], f.decide(t, r).ID)
+		}
+	}
+	for _, s := range both {
+		now, all, e := Mainlines(f.Dispatcher, s)
+		must(t, e)
+		if len(all) != 3 || now.Version != 3 || now.FromVersion != 1 || all[1].Run != runs[s][0] || now.Run != runs[s][1] {
+			t.Fatalf("%v %+v", s, all)
+		}
+		for i, m := range all {
+			var kept Mainline
+			must(t, json.Unmarshal(read(t, f.work+"/"+record.MainlineFile(s, i+1)), &kept))
+			if m.Study != s || kept.SHA256 != m.SHA256 {
+				t.Fatalf("%v %+v", s, m)
+			}
+		}
+		h, e := History(f.Dispatcher, "mainline:"+path.Base(path.Dir(record.MainlineFile(s, 1))))
+		must(t, e)
+		var ids []string
+		for _, x := range h {
+			ids = append(ids, x.Object.ID)
+		}
+		if !slices.Equal(ids, made[s]) {
+			t.Fatal(s, ids, made)
+		}
+	}
+	// A directory that does not tell which of the two it belongs to hides nothing.
+	old := f.work + "/mainline/" + study.ID
+	must(t, os.Mkdir(old, 0700))
+	for _, s := range both {
+		if _, _, e := Mainlines(f.Dispatcher, s); !errors.Is(e, record.ErrDamaged) || !strings.Contains(e.Error(), study.ID) {
+			t.Fatal(e)
+		}
+		r := f.choice(runs[s][0], 3)
+		r.Study = s
+		if _, e := Examine(f.Dispatcher, r); !errors.Is(e, record.ErrDamaged) {
+			t.Fatal(e)
+		}
+	}
+	// What the file system adds is no study.
+	must(t, os.Rename(old, f.work+"/mainline/.hidden"))
+	_, _, e := Mainlines(f.Dispatcher, study)
+	must(t, e)
 }

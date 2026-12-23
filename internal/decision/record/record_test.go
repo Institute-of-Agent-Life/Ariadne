@@ -67,7 +67,7 @@ func rejectionOf(request, id string) *Intent {
 
 // choice writes the first two mainlines of the study.
 func choice(request string) *Intent {
-	files := []File{{"mainline/t01/v1.json", []byte(`{"text":"\u003c一\u003e","decision_request_id":"` + request + `"}`)}, {"mainline/t01/v2.json", []byte(`{"n":"` + request + `"}`)}}
+	files := []File{{"mainline/t01@synthetic/v1.json", []byte(`{"text":"\u003c一\u003e","decision_request_id":"` + request + `"}`)}, {"mainline/t01@synthetic/v2.json", []byte(`{"n":"` + request + `"}`)}}
 	d := Decision{RequestID: request, Kind: Mainline, Mainline: &Choice{Run: "r", Scope: "all"}}
 	for i, f := range files {
 		d.Outputs = append(d.Outputs, Ref{Kind: "mainline", File: f.Path, Version: i + 1, SHA256: fs.Hash(f.Data)})
@@ -333,8 +333,8 @@ func TestDamagedIntent(t *testing.T) {
 	rewrite := func(old, next string) func(*testing.T, *os.Root) { return marked(alone(old, next)) }
 	for name, damage := range map[string]func(*testing.T, *os.Root){
 		"output": func(t *testing.T, r *os.Root) {
-			must(t, r.MkdirAll("mainline/t01", 0700))
-			must(t, r.WriteFile("mainline/t01/v1.json", []byte("{}"), 0600))
+			must(t, r.MkdirAll("mainline/t01@synthetic", 0700))
+			must(t, r.WriteFile("mainline/t01@synthetic/v1.json", []byte("{}"), 0600))
 		},
 		"intent":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(file, []byte("{"), 0600)) },
 		"marker":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(open, []byte("../x"), 0600)) },
@@ -343,8 +343,8 @@ func TestDamagedIntent(t *testing.T) {
 		"index":           func(t *testing.T, r *os.Root) { must(t, r.WriteFile(given, []byte("{}"), 0600)) },
 		"no index":        func(t *testing.T, r *os.Root) { must(t, r.Remove(given)) },
 		"changed content": rewrite(`{"n":"one"}`, `{"n":"two"}`),
-		"changed path":    rewrite(`"path":"mainline/t01/v2.json"`, `"path":"mainline/t01/v3.json"`),
-		"no files":        rewrite(`{"path":"mainline/t01/v1.json",`, `{"path":"",`),
+		"changed path":    rewrite(`"path":"mainline/t01@synthetic/v2.json"`, `"path":"mainline/t01@synthetic/v3.json"`),
+		"no files":        rewrite(`{"path":"mainline/t01@synthetic/v1.json",`, `{"path":"",`),
 		"other index": marked(func(t *testing.T, r *os.Root) {
 			alone(`http-requests/decision/one.json`, `http-requests/adoption/one.json`)(t, r)
 			must(t, r.MkdirAll("http-requests/adoption", 0700))
@@ -423,6 +423,8 @@ func TestIncomplete(t *testing.T) {
 		"one too many":    {choice("one"), func(d *Decision) { d.Outputs = append(d.Outputs, d.Outputs[1]) }},
 		"other output":    {choice("one"), func(d *Decision) { d.Outputs = []Ref{pinned("adoption", "x")} }},
 		"other study":     {choice("one"), func(d *Decision) { d.Study.ID = "t02" }},
+		"twin study":      {choice("one"), func(d *Decision) { d.Study.Synthetic = false }},
+		"no kind in path": {choice("one"), func(d *Decision) { d.Outputs[0].File = "mainline/t01/v1.json" }},
 		"other version":   {choice("one"), line(func(c *Choice) { c.BaseVersion = 2 })},
 		"no run":          {choice("one"), line(func(c *Choice) { c.Run = "" })},
 		"no range":        {choice("one"), line(func(c *Choice) { c.Scope = "" })},
@@ -535,7 +537,8 @@ func TestReferences(t *testing.T) {
 		"runs/r/run.json":                     {Kind: "run", ID: "r"},
 		"proposals/p/previews/2/preview.json": {Kind: "preview", ID: "p", Version: 2},
 		"notes/t01/base/n/v3.json":            {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 3},
-		"mainline/t01/v1.json":                {Kind: "mainline", File: "mainline/t01/v1.json", Version: 1},
+		"mainline/t01@synthetic/v1.json":      {Kind: "mainline", File: "mainline/t01@synthetic/v1.json", Version: 1},
+		"mainline/t01@real/v2.json":           {Kind: "mainline", File: "mainline/t01@real/v2.json", Version: 2},
 		"judgments/j/v1.json":                 {Kind: "judgment", ID: "j", Version: 1},
 	} {
 		if got, e := ref.Path(); e != nil || got != want {
@@ -543,10 +546,49 @@ func TestReferences(t *testing.T) {
 		}
 	}
 	for _, ref := range []Ref{{Kind: "run", ID: "../x"}, {Kind: "secret", ID: "x"}, {Kind: "preview", ID: "p"}, {Kind: "run", ID: "r", Version: 1},
-		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1}} {
+		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note", File: "notes/t01/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
+		{Kind: "mainline", File: "mainline/t01/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/@real/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/t01@twin/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/x/t01@real/v1.json", Version: 1}, {Kind: "note", File: "mainline/t01@real/v1.json", Version: 1}} {
 		if got, e := ref.Path(); e == nil {
 			t.Error("accepted", ref, got)
 		}
+	}
+}
+
+// The directory of a study is held to the rules that fs.Dir has for any other.
+func TestFolder(t *testing.T) {
+	r := root(t)
+	file := MainlineFile(Study{"t01", true}, 1)
+	for range 2 {
+		if _, e := Folder(r, false, file); !errors.Is(e, os.ErrNotExist) {
+			t.Fatal(e)
+		}
+		must(t, r.MkdirAll("mainline/t01@real", 0700))
+	}
+	for _, create := range []bool{true, false} {
+		if dir, e := Folder(r, create, file); e != nil || dir != "mainline/t01@synthetic" {
+			t.Fatal(dir, e)
+		}
+	}
+	if i, e := r.Stat("mainline/t01@synthetic"); e != nil || !i.IsDir() || i.Mode().Perm() != 0700 {
+		t.Fatal(i, e)
+	}
+	must(t, r.Rename("mainline/t01@synthetic", "mainline/T01@synthetic"))
+	for _, create := range []bool{true, false} {
+		if _, e := Folder(r, create, file); !errors.Is(e, ErrInvalid) {
+			t.Fatal("another spelling", e)
+		}
+	}
+	must(t, r.Remove("mainline/T01@synthetic"))
+	must(t, r.WriteFile("mainline/t01@synthetic", nil, 0600))
+	for _, create := range []bool{true, false} {
+		if _, e := Folder(r, create, file); !errors.Is(e, ErrDamaged) {
+			t.Fatal("a file", e)
+		}
+	}
+	must(t, r.Remove("mainline/t01@synthetic"))
+	must(t, r.Symlink("t01@real", "mainline/t01@synthetic"))
+	if _, e := Folder(r, true, file); !errors.Is(e, ErrDamaged) {
+		t.Fatal("a link", e)
 	}
 }
 
@@ -586,7 +628,7 @@ func TestWholeDecision(t *testing.T) {
 		}
 		must(t, r.WriteFile(name, []byte(strings.Replace(text, old, next, 1)), 0600))
 	}
-	files := map[string]string{"decision": Path(ID("one")), "intent": intentFile("one"), "index": "http-requests/decision/one.json", "output": "mainline/t01/v2.json"}
+	files := map[string]string{"decision": Path(ID("one")), "intent": intentFile("one"), "index": "http-requests/decision/one.json", "output": "mainline/t01@synthetic/v2.json"}
 	for name, file := range files {
 		for _, lost := range []bool{false, true} {
 			r := root(t)

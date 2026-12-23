@@ -161,7 +161,7 @@ func (t *draft) write(m Mainline) {
 	m.At, m.DecisionRequestID = t.x.At, t.r.RequestID
 	m.SHA256 = m.digest()
 	data, _ := json.Marshal(m)
-	name := mainlineFile(m.Study.ID, m.Version)
+	name := record.MainlineFile(m.Study, m.Version)
 	t.add(record.Ref{Kind: "mainline", File: name, Version: m.Version}, name, data)
 }
 
@@ -418,7 +418,7 @@ func (t *draft) revertMainline(target *record.Decision) error {
 	}
 	w := t.x.Withdraw
 	for _, m := range t.line[point-1:] {
-		ref, e := t.Pin(record.Ref{Kind: "mainline", File: mainlineFile(m.Study.ID, m.Version), Version: m.Version})
+		ref, e := t.Pin(record.Ref{Kind: "mainline", File: record.MainlineFile(m.Study, m.Version), Version: m.Version})
 		if e != nil {
 			return e
 		}
