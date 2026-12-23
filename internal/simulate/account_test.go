@@ -674,6 +674,7 @@ func TestResultNeedsItsReplicates(t *testing.T) {
 	}
 	cut := strings.Join(strings.SplitAfter(kept[log], "\n")[:400], "")
 	row := strings.LastIndex(kept[usage], `"stream":"zero","rep":7,`)
+	last := strings.LastIndex(kept[usage], `"loss":"precision"`)
 	// The account says that the later version ran what the former one ran.
 	theirs := strings.SplitAfter(kept[usage], "\n")
 	for i, line := range theirs {
@@ -688,7 +689,7 @@ func TestResultNeedsItsReplicates(t *testing.T) {
 		"an entry":        {usage: strings.Replace(kept[usage], `"stream":"zero","rep":7,`, `"stream":"zero","rep":4999,`, 2)},
 		"no price":        {usage: kept[usage][:row] + strings.Replace(kept[usage][row:], `,"settled":true`, "", 1)},
 		"no stop":         {usage: kept[usage][:strings.LastIndex(strings.TrimSuffix(kept[usage], "\n"), "\n")+1]},
-		"another stop":    {usage: strings.ReplaceAll(kept[usage], `"loss":"precision"`, `"loss":"cap"`)},
+		"another stop":    {usage: kept[usage][:last] + strings.Replace(kept[usage][last:], `"loss":"precision"`, `"loss":"cap"`, 1)},
 		"not in account":  {usage: ""},
 	} {
 		for n, text := range change {
