@@ -284,6 +284,22 @@ func (j *Journal) open(s Study) ([]*intent, error) {
 	return out, nil
 }
 
+// Unpublished names the files of the changes that are decided and not yet there
+// as a whole. It takes no lock, for a reader that may hold any of them.
+func (j *Journal) Unpublished(s Study) (map[string]bool, error) {
+	all, err := j.open(s)
+	out := map[string]bool{}
+	for _, it := range all {
+		if it.State != committed {
+			continue
+		}
+		for _, f := range it.files() {
+			out[f.Path] = true
+		}
+	}
+	return out, err
+}
+
 // recover finishes the open intents that the held locks guard. It returns the
 // locks of one that needs others too. An intent that shares no lock with the
 // caller may belong to a writer that is still alive.
@@ -353,8 +369,8 @@ func (j *Journal) settled(it *intent) error {
 }
 
 // claimed returns the change that the same request made before, or nothing while
-// its id is free. The digest covers the locks, so nobody takes over what a
-// writer with other locks began, who may still be at it.
+// its id is free. The digest covers the locks and the studies beside, so nobody
+// takes over what a writer with other locks began, who may still be at it.
 func (j *Journal) claimed(it *intent) (*intent, error) {
 	old, err := j.load(it.name())
 	switch {
@@ -436,6 +452,9 @@ type Request struct {
 	// Beside are other studies that plan reads. Nothing is written there, but
 	// their library stays as it is until this change is published.
 	Beside []Study
+	// Empty says that a plan may leave nothing to publish. The request is kept all
+	// the same, so that it has the same end when it is sent again.
+	Empty bool
 }
 
 // Read runs fn on the published state of a study.
@@ -453,29 +472,11 @@ func (j *Journal) ReadBeside(s Study, locks []Lock, beside []Study, fn func(*Vie
 // plan. Proposals follow after the locks are released, which takes dispatch.lock:
 // those of this change, and those that an earlier one could not make.
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
-	if !fs.ID(r.ID) {
-		return Result{}, ErrInvalid
-	}
-	body, err := json.Marshal(r.Body)
-	if err != nil {
-		return Result{}, ErrInvalid
-	}
-	// Whoever calls a package directly has not been through Parse.
-	if err = Reserved(body, nil); err != nil {
-		return Result{}, err
-	}
-	locks, _ := ordered(r.Locks)
-	asked := map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks}
-	if len(r.Beside) > 0 {
-		asked["beside"] = r.Beside
-	}
-	sha, err := Digest(asked)
+	it, err := r.intent()
 	if err != nil {
 		return Result{}, err
 	}
-	it := &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
-		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}
-	err = j.hold(r.Study, locks, r.Beside, func() error {
+	err = j.hold(r.Study, it.Locks, r.Beside, func() error {
 		if old, err := j.claimed(it); err != nil {
 			return err
 		} else if old != nil {
@@ -483,9 +484,12 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 			return nil
 		}
 		it.At = time.Now().UTC()
-		tx := &Tx{View{Study: r.Study, journal: j, locks: locks, beside: r.Beside}, it}
+		tx := &Tx{View{Study: r.Study, journal: j, locks: it.Locks, beside: r.Beside}, it}
 		if err := plan(tx); err != nil {
 			return err
+		}
+		if len(it.files()) == 0 && !r.Empty {
+			return ErrInvalid
 		}
 		return j.commit(it)
 	})
@@ -501,10 +505,53 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 	return it.result(), nil
 }
 
-func (j *Journal) commit(it *intent) error {
-	if len(it.files()) == 0 {
-		return ErrInvalid
+// intent is the change that a request begins with.
+func (r Request) intent() (*intent, error) {
+	if !fs.ID(r.ID) {
+		return nil, ErrInvalid
 	}
+	body, err := json.Marshal(r.Body)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	// Whoever calls a package directly has not been through Parse.
+	if err = Reserved(body, nil); err != nil {
+		return nil, err
+	}
+	locks, _ := ordered(r.Locks)
+	beside, err := besides(r.Study, r.Beside)
+	if err != nil {
+		return nil, err
+	}
+	asked := map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks}
+	if len(beside) > 0 { // most requests name nobody, and keep the digest that they had
+		asked["beside"] = beside
+	}
+	sha, err := Digest(asked)
+	return &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
+		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}, err
+}
+
+// Answered gives the result of a request that was already carried out. A caller
+// asks before it checks what can have changed since.
+func (j *Journal) Answered(r Request) (Result, bool, error) {
+	it, err := r.intent()
+	if err != nil {
+		return Result{}, false, err
+	}
+	var old *intent
+	// The intent is one's own, so this waits for no other study.
+	err = j.hold(r.Study, it.Locks, nil, func() (err error) {
+		old, err = j.claimed(it)
+		return err
+	})
+	if err != nil || old == nil {
+		return Result{}, false, err
+	}
+	return old.result(), true, nil
+}
+
+func (j *Journal) commit(it *intent) error {
 	if err := j.begin(it); err != nil {
 		return err
 	}

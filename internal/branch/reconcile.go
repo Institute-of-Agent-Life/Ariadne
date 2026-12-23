@@ -380,7 +380,7 @@ func (l *ledger) repair(d *Dispatcher, b Binding) error {
 			return nil
 		}
 	}
-	if u != nil && u.Result != nil && *u.Result != *result {
+	if u != nil && u.Result != nil && !u.Result.same(*result) {
 		block()
 		return nil
 	}
@@ -489,7 +489,7 @@ func (l *ledger) indexSummaries(d *Dispatcher) error {
 						l.blocked[b.uses()] = true
 						continue
 					}
-					if prev, ok := l.charged[b.use()]; ok && prev != row.Result {
+					if prev, ok := l.charged[b.use()]; ok && !prev.same(row.Result) {
 						l.blocked[b.uses()] = true
 					}
 					l.charged[b.use()] = row.Result

@@ -135,7 +135,7 @@ func (d *Dispatcher) readSweep(id string, l *ledger) (*SweepState, error) {
 		if l != nil && valid(v.Authorization) {
 			for _, row := range slices.Concat(v.Rows, v.Failed) {
 				slot := Binding{Authorization: v.Authorization, SweepKey: row.Key}.use()
-				if old, ok := l.charged[slot]; ok && old != row.Result {
+				if old, ok := l.charged[slot]; ok && !old.same(row.Result) {
 					return nil, ErrConflict
 				}
 				l.charged[slot] = row.Result
@@ -375,7 +375,7 @@ func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) 
 			gaps[b.BaseRun] = gap
 		}
 		actual, e := d.result(runs[0], b, gap)
-		if e != nil || r.Result != nil && *r.Result != *actual {
+		if e != nil || r.Result != nil && !r.Result.same(*actual) {
 			return Reservation{}, ErrStale
 		}
 		r.Result = actual
@@ -383,7 +383,7 @@ func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) 
 		return Reservation{}, ErrStale
 	}
 	if result, ok := l.charged[slot]; ok {
-		if r.Result != nil && *r.Result != result || result.Run != "" && r.Result == nil {
+		if r.Result != nil && !r.Result.same(result) || result.Run != "" && r.Result == nil {
 			return Reservation{}, ErrStale
 		}
 		r.Result = &result

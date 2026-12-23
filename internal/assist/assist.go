@@ -89,10 +89,10 @@ func resultFile(id string) string { return folder(id) + "/result.json" }
 
 // Deliveries are found again from the request, so a retry reads the same ones.
 func copyID(request string) string {
-	return "assist-copy-" + strings.TrimPrefix(jobs.ID(request), "job-")
+	return egress.DeliveryID("assist-copy-", jobs.ID(request))
 }
 func textID(request string) string {
-	return "assist-text-" + strings.TrimPrefix(jobs.ID(request), "job-")
+	return egress.DeliveryID("assist-text-", jobs.ID(request))
 }
 
 // Deliveries names what Prepare stages for a request.

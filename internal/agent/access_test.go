@@ -70,6 +70,11 @@ func TestCapability(t *testing.T) {
 	if got := string(read(t, f.work+"/tasks/"+a.Steps[0].Task+"/out/positive.txt")); got != "10\n" {
 		t.Fatal(got)
 	}
+	// Nothing would heed a pause of a sample, so none is stored.
+	sample := a.Steps[0].Task
+	if e := f.Pause(sample); !errors.Is(e, ErrInvalid) || f.Paused(sample) {
+		t.Fatal(e)
+	}
 	// The same request reads its saved steps.
 	f.open()
 	again, e := f.Capability(context.Background(), q)
@@ -77,7 +82,10 @@ func TestCapability(t *testing.T) {
 	if f.sent() != 5 || !again.SamplePassed.Passed {
 		t.Fatal(f.sent())
 	}
-	f.start(task)
+	formal := f.start(task)
+	if e := f.Pause(formal); e != nil || !f.Paused(formal) {
+		t.Fatal(e)
+	}
 	// Another model is another identity and starts from nothing.
 	other := f.request("other", "capability/model_pass.json")
 	other.Settings.Model.Version = "2"

@@ -4,15 +4,16 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Adoption, Authorization, LeverState, ProposalState, SweepState, Description, Intent, Preview, Proposal,
   Refusal, Summary, Sweep } from '../branch'
-import { changeText, ProposalForm, type ProposalProps } from './ProposalForm'
+import { changeText, ProposalForm, scopeName, type ProposalProps } from './ProposalForm'
 import { AdoptionChecks, PreviewPanel, SweepSummary } from './BranchEvidence'
 import { sweepGrants, validateSweep } from './sweepRecovery'
 import { canExecute, checking, choose, fail, locked, missing, receive, unselected, verify, type GrantState } from './sweepGrant'
 import { useBranchWrites, type Choice, type Operation } from './branchRequests'
+import { outcome, Raw, short } from './words'
 
 function retryDetails(op: Exclude<Operation, { kind: '授权运行' }>) {
   switch (op.kind) {
-    case '建立提案': return [op.input.label, op.input.reason, ...op.input.changes.map(changeText), ...(op.input.parents ?? [])].join(' · ')
+    case '建立提案': return [op.input.label, op.input.reason, ...op.input.changes.map(c => changeText(c)), ...(op.input.parents ?? [])].join(' · ')
     case '生成预览': return op.proposal.id
     case '运行提案': return op.proposal.id + ' · ' + op.authorization
     case '建立扫描': return op.base
@@ -34,6 +35,7 @@ function Confirmation({ choice, cancel, confirm, busy }: {
   choice: DialogChoice; cancel: () => void; confirm: (intent: Intent) => void; busy: boolean
 }) {
   const [note, setNote] = useState(choice.retry?.note ?? '')
+  const [problem, setProblem] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { dialog.current?.showModal?.() }, [])
   const sweep = 'sweep' in choice ? choice.sweep : undefined
@@ -41,12 +43,13 @@ function Confirmation({ choice, cancel, confirm, busy }: {
     key: p.label, proposal: p.id, content_sha256: p.content_sha256, version
   }))
   function accept() {
-    if (choice.retry) return confirm(choice.retry)
-    if ('sweep' in choice) {
-      confirm({ note, sweep: { id: choice.sweep.id, digest: choice.sweep.sweep_sha256 } })
-    } else {
-      confirm({ note, proposals: choice.proposals.map(({ proposal: p, version }) =>
-        ({ id: p.id, digest: p.content_sha256, base: p.base.run_sha256, version })) })
+    try {
+      confirm(choice.retry ?? { note, ...'sweep' in choice
+        ? { sweep: { id: choice.sweep.id, digest: choice.sweep.sweep_sha256 } }
+        : { proposals: choice.proposals.map(({ proposal: p, version }) =>
+          ({ id: p.id, digest: p.content_sha256, base: p.base.run_sha256, version })) } })
+    } catch (e) {
+      setProblem((e as Error).message)
     }
   }
   return <dialog ref={dialog} data-testid="authorization-dialog" aria-label="授权运行"
@@ -59,6 +62,7 @@ function Confirmation({ choice, cancel, confirm, busy }: {
       <p>{e.proposal}</p><small>{e.content_sha256}</small>
     </div>)}
     <label>授权备注<textarea readOnly={!!choice.retry} value={note} onChange={e => setNote(e.target.value)} /></label>
+    {problem && <p role="alert" className="warning">{problem}</p>}
     <button disabled={busy} data-testid="cancel-authorization" onClick={cancel}>取消</button>
     <button disabled={busy} data-testid="authorize-confirm" onClick={accept}>再次确认授权</button>
   </dialog>
@@ -68,13 +72,18 @@ export function authorizable(status: Preview['status'] | undefined, inScope: boo
   return inScope && (status === 'succeeded' || status === 'gap')
 }
 
-export function BranchDesk(props: ProposalProps) {
+const reveal = (card: HTMLElement | null) => card?.scrollIntoView?.({ block: 'center' })
+
+export function BranchDesk({ seed, sought, fresh, grown, ran, ...props }: ProposalProps & {
+  seed?: Description; sought?: string; fresh?: number
+  grown?: (states: ProposalState[], adoptions: Adoption[]) => void; ran?: () => void
+}) {
   const [levers, setLevers] = useState<LeverState>()
   const [states, setStates] = useState<ProposalState[]>([])
   const proposals = states.map(s => s.proposal).filter(p => !p.generated)
   const [reload, setReload] = useState(0)
   const { submit, pending, sending, grant, setGrant, receipt, acknowledge } = useBranchWrites(props.run)
-  const [description, edit] = useState<Description>({ label: '', purpose: '', created_by: '', reason: '' })
+  const [description, edit] = useState<Description>(seed ?? { label: '', purpose: '', created_by: '', reason: '' })
   const [checked, setChecked] = useState<string[]>([])
   const [previews, setPreviews] = useState<Record<string, Preview>>({})
   const [shown, show] = useState<Preview>()
@@ -127,12 +136,29 @@ export function BranchDesk(props: ProposalProps) {
         setStates(local)
         await loadGrant(check, local, () => active)
         if (!active) return
+        // Who comes to decide on a proposal sees the preview that was made for it.
+        const asked = local.find(s => s.proposal.id === sought)
+        if (asked?.previews.length) await viewVersion(asked.proposal, asked.previews.at(-1)!)
+          .catch((e: Error) => failures.push(e.message))
+        if (!active) return
       }
       setError(failures.join(' · '))
       setBusy(false)
     })
     return () => { active = false; mounted.current = false }
   }, [props.run, reload])
+
+  useEffect(() => { grown?.(states, adoptions) }, [states, adoptions])
+  // Work that a helper finished adds proposals and runs. What the researcher
+  // has checked or looked at stays.
+  useEffect(() => {
+    if (!fresh) return
+    let active = true
+    api<{ proposals: ProposalState[] }>('proposals').then(({ proposals }) => {
+      if (active) setStates(proposals.filter(s => s.proposal.base.run === props.run))
+    }, (e: Error) => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [props.run, fresh])
 
   async function refresh(p: Proposal) {
     const status = await api<ProposalState>('proposals/' + p.id)
@@ -177,9 +203,15 @@ export function BranchDesk(props: ProposalProps) {
   }
   function execute(op: Operation) {
     if (busy || sending) return
-    if (op.kind === '授权运行') setChoice(undefined)
     setError('')
-    void submit(op)
+    try { void submit(op) } catch (e) { setError((e as Error).message) }
+  }
+  // The dialog keeps what was written until the request is on its way.
+  function authorize(intent: Intent) {
+    if (busy || sending || !choice) return
+    void submit({ kind: '授权运行', intent, choice })
+    setChoice(undefined)
+    setError('')
   }
 
   // Apply the receipt after this mount has loaded its baseline. If the desk
@@ -224,6 +256,7 @@ export function BranchDesk(props: ProposalProps) {
           break
         }
         case '运行提案':
+          ran?.()
           await refresh(op.proposal)
           break
         case '建立扫描': {
@@ -234,6 +267,7 @@ export function BranchDesk(props: ProposalProps) {
           break
         }
         case '执行扫描': {
+          ran?.()
           try { setGrant(receive(grant, op.sweep, op.authorization, value as Summary)) }
           catch (e) { setGrant(fail(grant, (e as Error).message)) }
           break
@@ -286,8 +320,10 @@ export function BranchDesk(props: ProposalProps) {
       {authorizations.map(a => <div key={a.id} className="group">
         <p>授权 {a.id} · {a.by} {a.sweep} · 预览 v{a.version} · 已用 {a.used} / {a.limit}</p>
         <small>{a.preview_sha256}</small>
-        {a.runs.map(r => <p key={r.request_id}>{r.result
-          ? [r.result.run, r.result.status, r.result.gap, r.result.run_sha256].join(' ') : '已预留，等待结果'}</p>)}
+        {a.runs.map(r => r.result ? <details key={r.request_id}>
+          <summary>{r.result.run && '运行 ' + short(r.result.run) + ' · '}{outcome(r.result)}</summary>
+          <p>{[r.result.run, r.result.status, r.result.gap, r.result.run_sha256].join(' ')}</p>
+        </details> : <p key={r.request_id}>已预留，等待结果</p>)}
       </div>)}
       <button data-testid={'refresh-' + p.id} onClick={() => perform(() => refresh(p))}>刷新提案状态</button>
     </>
@@ -325,13 +361,14 @@ export function BranchDesk(props: ProposalProps) {
             r.content_sha256 === p.content_sha256 && r.preview.version === version && r.preview.sha256 === a.preview_sha256
             ? [{ grant: a.id, result: r.result }] : []))
         const chosen = candidates.find(c => c.result.run === chosenRuns[p.id])
-        return <article key={p.id} data-testid={'proposal-' + p.id}>
+        return <article key={p.id} data-testid={'proposal-' + p.id} data-selected={p.id === sought}
+          ref={p.id === sought ? reveal : undefined}>
           <label><input type="checkbox" data-testid={'check-' + p.id} checked={checked.includes(p.id)}
             disabled={!!sweeping} onChange={e => setChecked(e.target.checked ? [...checked, p.id] : checked.filter(id => id !== p.id))} />
-            {p.label} · {p.scope}</label>
+            <span title={p.scope}>{p.label} · {scopeName(p.scope)}</span></label>
           <p>{p.purpose}</p><blockquote>{p.reason}</blockquote>
           {p.changes.map(c => <p key={c.lever}>{changeText(c)}</p>)}
-          <small>{p.id} · {p.content_sha256}</small>
+          {p.code && <p>改过的代码 · {p.code.id} · 预计影响 {p.code.impact.keys.join('、') || '全部'}</p>}
           {statusDetails(state)}
           <p>{version ? '预览 v' + version : '尚未预览'} · {auth ? '授权 ' + auth.id :
             authorizations.some(a => a.version === version) ? '额度已用尽' : '未授权'}</p>
@@ -350,6 +387,7 @@ export function BranchDesk(props: ProposalProps) {
           <button data-testid={'adopt-' + p.id} disabled={!chosen || !description.created_by.trim()}
             onClick={() => chosen && version && execute({ kind: '采纳', proposal: p.id, result: chosen.result,
               by: description.created_by, authorization: chosen.grant, version })}>采纳</button>
+          <Raw lines={[p.id + ' · ' + p.scope, p.content_sha256]} />
         </article>
       })}
       {levers && !levers.declaration.preview && <p className="warning">研究没有声明预览，不能授权。</p>}
@@ -406,7 +444,7 @@ export function BranchDesk(props: ProposalProps) {
       {summary && <SweepSummary data={summary} />}
       <div data-testid="refusals">
         <button onClick={() => perform(readRefusals)}>读取拦截记录</button>
-        {refusals.map((r,i) => <p key={i}>{r.at} · {r.proposal} · {r.scope} · {r.requested_by} · {r.reason}
+        {refusals.map((r,i) => <p key={i}>{r.at} · {r.proposal} · {scopeName(r.scope)} · {r.requested_by} · {r.reason}
           <small> 请求 {r.request_id} · 已查授权 {r.authorizations_checked?.join('、') || '无'}</small></p>)}
       </div>
       <button onClick={() => perform(async () => setAdoptions((await api<{ adoptions: Adoption[] }>('adoptions')).adoptions))}>读取采纳记录</button>
@@ -417,6 +455,6 @@ export function BranchDesk(props: ProposalProps) {
     <ContrastPanel base={props.run} states={states} summary={summary} />
     <BoundsPanel />
     {choice && <Confirmation choice={choice} cancel={() => setChoice(undefined)}
-      confirm={intent => execute({ kind: '授权运行', intent, choice })} busy={busy} />}
+      confirm={authorize} busy={busy} />}
   </section>
 }

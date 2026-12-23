@@ -98,7 +98,7 @@ func (d *Dispatcher) CheckDerivation(v *baseline.VerifiedRun) error {
 	}
 	use, e := readJSON[Reservation](d.work, b.use())
 	want := Result{Run: v.Record.RunID, RunSHA256: v.RunSHA256(), Status: "succeeded"}
-	if e != nil || use.Binding != *b || use.Result == nil || *use.Result != want {
+	if e != nil || use.Binding != *b || use.Result == nil || !use.Result.same(want) {
 		return errors.New("authorization.use")
 	}
 	// Reapply the exact authorized changes in memory, including cleaning flags

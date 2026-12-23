@@ -17,12 +17,12 @@ test('T02：身份与定义四格、缺依据、八条原句和逐条标签差�
   const exclude = await d.propose('batch','整组排除',['exclude'])
   const definition = await d.propose('definition','定义乙',['b'])
   const records = d.id('preview-records')
-  await expect(records.locator('summary')).toHaveText(['c00002 · relabeled','c00003 · relabeled'])
-  for (const [i,state] of ['undetermined','determined'].entries()) {
+  await expect(records.locator('summary')).toHaveText(['c00002 · 标签改变','c00003 · 标签改变'])
+  for (const [i,state] of ['未定','已定'].entries()) {
     const change = records.locator('details').nth(i)
     await change.locator('summary').click()
-    await expect(change.locator('p').first()).toContainText(/in_numerator 1.*label_state determined/)
-    await expect(change.locator('p').last()).toContainText(new RegExp('in_numerator 0.*label_state '+state))
+    await expect(change.locator('p').first()).toContainText(/计入分子 是.*标签 已定/)
+    await expect(change.locator('p').last()).toContainText(new RegExp('计入分子 否.*标签 '+state))
   }
   await d.shot('01-labels',records)
   await d.id('check-'+keep).check()
