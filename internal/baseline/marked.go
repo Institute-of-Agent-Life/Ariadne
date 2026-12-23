@@ -74,21 +74,27 @@ func shown(r rune) rune {
 
 // checkMark separates the runs of a simulation from all others. A mark in any of
 // the manifest, the record and the receipt makes a run a simulation. To be read as
-// one, it has to carry the same mark in all three. That the receipt agrees with the
-// record was checked before.
-func (a *archive) checkMark(simulated bool) error {
-	manifest, err := a.evidence("manifest.json")
-	if err != nil {
-		return err
+// one, it has to carry the same mark in all three. The files are read again each
+// time, so whatever is published on the ground of a run asks here just before.
+func (a *archive) checkMark() error {
+	record, err := readRegular(a.root, "run.json")
+	manifest, unread := readRegular(a.root, "manifest.json")
+	err = errors.Join(err, unread, a.readLedger(io.Discard))
+	if err == nil && (hashBytes(record) != a.runHash || hashBytes(manifest) != a.record.ManifestSHA256) {
+		err = errors.New("核驗期間運行記錄或清單已變動")
 	}
-	places := [][]string{marks(manifest), a.marks, a.receipts.marks}
-	if !simulated {
+	// A mark counts whatever else is wrong with its file.
+	places := [][]string{marks(manifest), marks(record), a.receipts.marks}
+	if !a.simulated {
 		for _, found := range places {
 			if len(found) > 0 {
-				return ErrSimulated
+				return errors.Join(ErrSimulated, err)
 			}
 		}
-		return nil
+		return err
+	}
+	if err != nil {
+		return err
 	}
 	for _, found := range places {
 		if len(found) != 1 || found[0] != simulationMark {

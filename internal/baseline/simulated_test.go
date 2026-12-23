@@ -353,7 +353,71 @@ func TestUnmarkedBytes(t *testing.T) {
 
 // A receipt with the mark may turn up while a run is being accepted.
 func TestMarkDuringAcceptance(t *testing.T) {
-	for _, late := range []bool{false, true} {
+	for place := range 4 {
+		for _, late := range []bool{false, true} {
+			f := setup(t)
+			f.save()
+			line, _, err := Run(f.manifest, f.runs)
+			must(t, err)
+			id := strings.Fields(line)[1]
+			dir := filepath.Join(f.runs, id)
+			mark := func() {
+				if place == 0 {
+					write(t, f.ledger(), read(t, f.ledger())+`{"type":"run","run_id":"`+id+`","simulated":true}`+"\n")
+				} else if place < 3 {
+					name := filepath.Join(dir, []string{"run.json", "manifest.json"}[place-1])
+					must(t, os.Chmod(name, 0o600))
+					write(t, name, strings.Replace(read(t, name), "{", `{"simulated":null,`, 1))
+				}
+			}
+			fine := place == 3 // nothing is marked
+			check := func(what string, err error) {
+				t.Helper()
+				// The inventory is the first to miss the old manifest.
+				if (err == nil) != fine || !fine && place != 2 && !errors.Is(err, ErrSimulated) {
+					t.Fatal(what, place, late, err)
+				}
+			}
+			var old []string
+			if !late {
+				for _, name := range []string{f.ledger(), filepath.Join(dir, "run.json"), filepath.Join(dir, "manifest.json")} {
+					old = append(old, name, read(t, name))
+				}
+				// A comparison is published for formal runs only.
+				_, err = reviewer{beforePublish: mark}.compare(dir, io.Discard)
+				check("compare", err)
+				if !fine {
+					absent(t, filepath.Join(dir, comparisonFile))
+				}
+				for i := 0; i < len(old); i += 2 {
+					write(t, old[i], old[i+1])
+				}
+			}
+			_, err = Compare(dir, io.Discard)
+			must(t, err)
+			v := reviewer{}
+			if late {
+				v.beforeCreate = func(*os.Root, string) { mark() }
+			} else {
+				v.syncReceipt = func(f *os.File) error { defer mark(); return f.Sync() }
+			}
+			check("accept", v.accept(dir, "somebody", "note", io.Discard))
+			if !late && !fine {
+				absent(t, filepath.Join(dir, acceptanceFile))
+			} else if read(t, filepath.Join(dir, acceptanceFile)) == "" {
+				t.Fatal("the file has to stay")
+			}
+			if strings.Contains(read(t, f.ledger()), `"type":"accepted"`) != fine {
+				t.Fatal("accepted", place, late)
+			}
+		}
+	}
+}
+
+// The receipts are read once more when an acceptance file changes under the reader.
+// What they say by then counts.
+func TestMarkWhileReadingAnAcceptance(t *testing.T) {
+	for _, marked := range []bool{false, true} {
 		f := setup(t)
 		f.save()
 		line, _, err := Run(f.manifest, f.runs)
@@ -362,23 +426,22 @@ func TestMarkDuringAcceptance(t *testing.T) {
 		dir := filepath.Join(f.runs, id)
 		_, err = Compare(dir, io.Discard)
 		must(t, err)
-		mark := func() {
-			write(t, f.ledger(), read(t, f.ledger())+`{"type":"run","run_id":"`+id+`","simulated":true}`+"\n")
+		must(t, Accept(dir, "somebody", "note", io.Discard))
+		file := filepath.Join(dir, acceptanceFile)
+		v := reviewer{readOnly: true, beforeAcceptanceOpen: func() {
+			text := read(t, file)
+			must(t, os.Remove(file))
+			write(t, file, text)
+			if marked {
+				write(t, f.ledger(), read(t, f.ledger())+`{"type":"run","run_id":"`+id+`","simulated":true}`+"\n")
+			}
+		}}
+		r, err := v.loadReview(dir, io.Discard)
+		if marked != errors.Is(err, ErrSimulated) || !marked && err != nil {
+			t.Fatal(marked, err)
 		}
-		v := reviewer{}
-		if late {
-			v.beforeCreate = func(*os.Root, string) { mark() }
-		} else {
-			v.syncReceipt = func(f *os.File) error { defer mark(); return f.Sync() }
-		}
-		if err = v.accept(dir, "somebody", "note", io.Discard); !errors.Is(err, ErrSimulated) {
-			t.Fatal(late, err)
-		}
-		if !late {
-			absent(t, filepath.Join(dir, acceptanceFile))
-		}
-		if strings.Contains(read(t, f.ledger()), `"type":"accepted"`) {
-			t.Fatal("accepted", late)
+		if err == nil {
+			r.close()
 		}
 	}
 }

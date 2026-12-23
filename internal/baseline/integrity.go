@@ -105,7 +105,7 @@ type archive struct {
 	receipts     receipts
 	record       Record
 	runHash      string
-	marks        []string // as they stand in run.json
+	simulated    bool // it was opened as the run of a simulation
 	inventory    map[string]string
 }
 
@@ -188,7 +188,7 @@ func (a *archive) verify(id string, diagnostics io.Writer) error {
 	if r.Schema != "ariadne.run/v1" || r.RunID != id {
 		return errors.New("運行目錄名稱或記錄格式不符")
 	}
-	a.runHash, a.marks = hashBytes(body), marks(body)
+	a.runHash = hashBytes(body)
 	if err = a.readLedger(diagnostics); err != nil {
 		return err
 	}

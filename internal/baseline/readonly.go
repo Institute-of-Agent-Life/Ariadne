@@ -53,7 +53,7 @@ func OpenPartial(dir string, withheld map[string]string) (*VerifiedRun, []string
 	a := &archive{parent: parent}
 	absent, err := a.verifyPartial(id, withheld)
 	if err == nil {
-		err = a.checkMark(false)
+		err = a.checkMark()
 	}
 	if err != nil {
 		a.close()
@@ -93,7 +93,7 @@ func (a *archive) verifyPartial(id string, withheld map[string]string) ([]string
 	if r.Schema != "ariadne.run/v1" || r.RunID != id {
 		return nil, errors.New("運行目錄名稱或記錄格式不符")
 	}
-	a.runHash, a.marks = hashBytes(body), marks(body)
+	a.runHash = hashBytes(body)
 	if err = a.readLedger(io.Discard); err != nil {
 		return nil, err
 	}

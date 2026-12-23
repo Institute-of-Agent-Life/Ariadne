@@ -83,7 +83,7 @@ func (a *archive) checkAcceptance(c *Comparison, comparison []byte, publishing b
 		if retries == 2 || err != nil && !publishing && !errors.Is(err, errFileIdentity) {
 			return false, errAcceptance
 		}
-		if err = a.readLedger(io.Discard); err != nil {
+		if err = a.checkMark(); err != nil {
 			return false, err
 		}
 		raw, err = readRegular(a.root, acceptanceFile)
@@ -131,7 +131,8 @@ func (v reviewer) loadReview(dir string, diagnostics io.Writer) (*review, error)
 		a.close()
 		return nil, errDerived
 	}
-	if err = a.checkMark(v.simulated); err != nil {
+	a.simulated = v.simulated
+	if err = a.checkMark(); err != nil {
 		a.close()
 		return nil, err
 	}
@@ -178,7 +179,7 @@ func (v reviewer) compare(dir string, diagnostics io.Writer) (*Comparison, error
 	if v.beforePublish != nil {
 		v.beforePublish()
 	}
-	if err = r.checkPublished(r.record.RunID); err != nil {
+	if err = errors.Join(r.checkPublished(r.record.RunID), r.checkMark()); err != nil {
 		return nil, err
 	}
 	dest := destination{Root: r.root}
@@ -200,14 +201,8 @@ var errAlreadyAccepted = errors.New("此運行已被採納，採納檔已存在"
 // Recheck the pinned inputs to the comparison after publishing our intent.
 // The same run hash and inventory bind the original calculation to these bytes.
 func (v reviewer) revalidate(r *review, intent string) error {
-	body, err := readRegular(r.root, "run.json")
+	err := r.verifyInventory()
 	if err != nil {
-		return err
-	}
-	if hashBytes(body) != r.runHash {
-		return errors.New("核驗期間運行記錄已變動")
-	}
-	if err = r.verifyInventory(); err != nil {
 		return err
 	}
 	if present, err := r.checkComparison(); err != nil || !present {
@@ -216,7 +211,7 @@ func (v reviewer) revalidate(r *review, intent string) error {
 	if err = r.checkPublished(r.record.RunID); err != nil {
 		return err
 	}
-	if err = errors.Join(r.readLedger(io.Discard), r.checkMark(false)); err != nil {
+	if err = r.checkMark(); err != nil {
 		return err
 	}
 	if v.afterLedger != nil {
@@ -291,7 +286,7 @@ func (v reviewer) accept(dir, by, note string, diagnostics io.Writer) error {
 	}
 	// A previous winner's file may have been removed before our O_EXCL.
 	// Never remove the file we just created, even if completion is refused.
-	err = errors.Join(r.readLedger(io.Discard), r.checkMark(false))
+	err = r.checkMark()
 	if r.receipts.accepted != "" {
 		return errors.New("此運行已有完成採納記錄，採納檔與回執不一致，需人工處理")
 	}
