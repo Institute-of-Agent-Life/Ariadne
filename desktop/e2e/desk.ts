@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import { Acceptance } from './acceptance'
 import { Study, test as base } from './branches'
+import { hear, type Heard } from './heard'
 import { token, yuki } from './yuki'
 
 const python = '/usr/bin/python3'
@@ -30,11 +31,6 @@ interface Answer { text: string; tool_calls: { id: string; name: string; argumen
 interface Script { turns: { response: Answer }[] }
 export const script = (file: string) =>
   (JSON.parse(readFileSync(join(agents, file), 'utf8')) as Script).turns.map(t => t.response)
-// Every string in a JSON body, as its reader sees it, and the body itself.
-export function words(body: string): string {
-  const inside = (v: unknown): string[] => typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.entries(v).flat().flatMap(inside) : []
-  try { return [body, ...inside(JSON.parse(body))].join('\n') } catch { return body }
-}
 // The model learns the number of its nth tool call from the state it is shown.
 export const toolCall = (n: number) => (content: string) =>
   [...content.matchAll(/"job_id":"(job-[a-f0-9]{32})","kind":"tool_call"/g)][n - 1]?.[1]
@@ -44,21 +40,18 @@ type Names = Record<string, (content: string) => string | undefined>
 // so the core uses the same code as for a paid one.
 export async function model() {
   const requests: string[] = []
-  const bodies: string[] = []
+  const heard: Heard[] = []
   let turns: Answer[] = []
   let names: Names = {}
   let hold: Promise<void> | undefined
   let word: ((content: string) => string | Answer | Promise<string | Answer>) | undefined
   const server = createServer(async (request, response) => {
-    response.setHeader('request-id', 'e2e-' + (requests.length + 1))
+    const { body } = await hear(request, heard)
     response.setHeader('content-type', 'application/json')
     if (request.method === 'GET') return response.end('{"data":[]}')
-    let body = ''
-    for await (const part of request) body += part
-    bodies.push(body)
     const content = (JSON.parse(body) as { messages: { content: { text: string }[] }[] }).messages
       .flatMap(m => m.content).map(p => p.text).join('\n')
-    requests.push(content)
+    response.setHeader('request-id', 'e2e-' + requests.push(content))
     const said = word ? await word(content) : turns.shift()
     const next = typeof said === 'string' ? { text: said, tool_calls: [] } : said
     if (!next) return response.writeHead(400).end('{}')
@@ -78,7 +71,7 @@ export async function model() {
   })
   await new Promise<void>(ready => server.listen(0, '127.0.0.1', ready))
   return {
-    requests, bodies, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
+    requests, heard, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
     play(file: string, known: Names = {}) {
       turns = script(file)
       names = known
@@ -99,6 +92,12 @@ export async function model() {
   }
 }
 type Service = Awaited<ReturnType<typeof model>>
+
+interface Order { path: string; body: string; status: number; reply: unknown }
+
+// The core reads the whole base run again before it shows what would leave. The
+// window itself gives up on that after a minute.
+export const shows = 70_000
 
 export class DeskStudy extends Study {
   service!: Service
@@ -167,7 +166,26 @@ exec '${real}' "$@"
     writeFileSync(door, '')
     return () => rmSync(door, { force: true })
   }
-  launch(path = this.statistics + ':' + process.env.PATH!) { return super.launch(path) }
+  async launch(path = this.statistics + ':' + process.env.PATH!) {
+    await super.launch(path)
+    // Orders to the core pass unchanged. They are kept with their answers.
+    await this.app!.evaluate(() => {
+      const orders: Order[] = []
+      Object.assign(globalThis, { orders })
+      const send = globalThis.fetch
+      globalThis.fetch = async (url, options) => {
+        const response = await send(url, options)
+        if (options?.method === 'POST') {
+          orders.push({ path: new URL(String(url)).pathname, body: String(options.body), status: response.status, reply: await response.clone().json() })
+        }
+        return response
+      }
+    })
+  }
+  // orders lists what this window sent to one address of the core.
+  async orders(path: string) {
+    return (await this.app!.evaluate(() => (globalThis as typeof globalThis & { orders: Order[] }).orders)).filter(o => o.path === '/v1/' + path)
+  }
 
   // helper is a coding assistant on this machine. It does what its body says.
   helper(id: string, { found = true, login = true } = {}) {
@@ -241,7 +259,7 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     await this.id('task-new-by').fill('synthetic-test')
     if (trial) await this.id('task-new-trial').check()
     await this.id('task-new-look').click()
-    await this.id('task-new-start').click({ timeout: 30_000 })
+    await this.id('task-new-start').click({ timeout: shows })
     const state = this.page.locator('.canvas [data-testid^="task-state-"]')
     await expect(this.id('desk').locator('.canvas h2').first()).toHaveText(goal)
     return (await state.getAttribute('data-testid'))!.slice('task-state-'.length)
@@ -265,9 +283,13 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     return reply as T
   }
 
-  // post sends an order through the bridge of the window, without a form.
+  // order goes through the bridge of the window, without a form.
+  order(path: string, body: object) {
+    return this.page.evaluate(([path, body]) => window.ariadne.request('POST', '/v1/' + path, body), [path, body] as const)
+  }
+  // post is an order that has to be taken.
   async post<T>(path: string, body: object) {
-    const reply = await this.page.evaluate(([path, body]) => window.ariadne.request('POST', '/v1/' + path, body), [path, body] as const)
+    const reply = await this.order(path, body)
     expect(reply).not.toHaveProperty('error')
     return reply as T
   }
