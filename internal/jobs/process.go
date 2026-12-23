@@ -43,9 +43,11 @@ func ExecutionEnvironment(job, execution string) []string {
 }
 
 // Keep identity lookups independent of the supervised group and its
-// deadline. A stalled helper must not hold the supervisor's pipes open.
+// deadline. A stalled helper must not hold the supervisor's pipes open. A busy
+// machine needs seconds to answer, and a run without an answer is given up, so
+// the limit is far above that.
 func queryPS(args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
