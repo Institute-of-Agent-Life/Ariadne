@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,28 +20,48 @@ const simulationMark = "simulated"
 // marks lists the names at the top level of a JSON text that read as the mark of
 // a simulation, as they are written. It looks at the names alone: a null, a
 // second one or an odd spelling is a mark as well, though a decoder may drop it.
-// A text that breaks off is searched up to there.
 func marks(text []byte) []string {
 	var found []string
-	d := json.NewDecoder(bytes.NewReader(text))
-	if t, err := d.Token(); err != nil || t != json.Delim('{') {
-		return nil
-	}
-	for d.More() {
-		t, err := d.Token()
-		name, ok := t.(string)
-		if err != nil || !ok {
-			break
-		}
+	for name := range topLevel(text) {
 		if strings.EqualFold(strings.Map(shown, name), simulationMark) {
 			found = append(found, name)
 		}
-		var value json.RawMessage
-		if d.Decode(&value) != nil {
-			break
-		}
 	}
 	return found
+}
+
+// topLevel goes through the top level of a JSON text without giving the values a
+// type. A text that breaks off is read up to there, and its last value is empty.
+func topLevel(text []byte) iter.Seq2[string, json.RawMessage] {
+	return func(yield func(string, json.RawMessage) bool) {
+		d := json.NewDecoder(bytes.NewReader(text))
+		if t, err := d.Token(); err != nil || t != json.Delim('{') {
+			return
+		}
+		for d.More() {
+			t, err := d.Token()
+			name, ok := t.(string)
+			if err != nil || !ok {
+				return
+			}
+			var value json.RawMessage
+			err = d.Decode(&value)
+			if !yield(name, value) || err != nil {
+				return
+			}
+		}
+	}
+}
+
+// about reports whether a line of the ledger names a run.
+func about(line []byte, id string) bool {
+	for name, value := range topLevel(line) {
+		var s string
+		if strings.EqualFold(name, "run_id") && json.Unmarshal(value, &s) == nil && s == id {
+			return true
+		}
+	}
+	return false
 }
 
 // shown drops the characters that nobody sees.

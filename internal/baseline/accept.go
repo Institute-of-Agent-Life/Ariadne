@@ -216,7 +216,7 @@ func (v reviewer) revalidate(r *review, intent string) error {
 	if err = r.checkPublished(r.record.RunID); err != nil {
 		return err
 	}
-	if err = r.readLedger(io.Discard); err != nil {
+	if err = errors.Join(r.readLedger(io.Discard), r.checkMark(false)); err != nil {
 		return err
 	}
 	if v.afterLedger != nil {

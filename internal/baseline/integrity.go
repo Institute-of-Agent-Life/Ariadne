@@ -58,6 +58,11 @@ func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
+		// The marks come first. A line that cannot be decoded is passed over, but
+		// not when it says that this run is a simulation.
+		if found := marks(line); len(found) > 0 && !bytes.Equal(first, line) && about(line, id) {
+			result.marks = append(result.marks, found...)
+		}
 		var entry struct {
 			runReceipt
 			AcceptanceSHA256 string `json:"acceptance_sha256"`
@@ -75,7 +80,7 @@ func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error
 				return result, errors.New("同一運行有互相矛盾的回執")
 			}
 			first = line
-			result.run, result.marks = entry.runReceipt, marks(line)
+			result.run = entry.runReceipt
 		case "accept_intent":
 			result.intents[entry.AcceptanceSHA256] = true
 		case "accepted":

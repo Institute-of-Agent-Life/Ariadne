@@ -163,6 +163,44 @@ func TestMarkIsDecidedByItsName(t *testing.T) {
 			absent(t, filepath.Join(dir, comparisonFile))
 		}
 	}
+	// A second receipt counts even if nobody can decode it, and wherever it is.
+	for _, c := range []struct {
+		line string
+		ok   bool
+	}{
+		{`{"type":"run","run_id":"ID","simulated":true}`, false}, {`{"type":"run","run_id":"ID","simulated":"x"}`, false},
+		{`{"simulated":[1],"type":"run","run_id":"ID"}`, false}, {`{"type":7,"run_id":"ID","Simulated":null}`, false},
+		{`{"type":"run","run_id":"ID","simulated":{"plan":`, false}, {`{"type":"accept_intent","run_id":"ID","simulated":1}`, false},
+		{`{"type":"run","run_id":"another","simulated":true}`, true}, {`{"type":"run","run_id":7,"simulated":true}`, true},
+		{`{"type":"run","run_id":"ID","status":`, true}, {`{"type":"run","run_id":"ID","status":7}`, true}, {`simulated ID`, true},
+	} {
+		for _, before := range []bool{true, false} {
+			f := setup(t)
+			f.save()
+			line, _, err := Run(f.manifest, f.runs)
+			must(t, err)
+			id := strings.Fields(line)[1]
+			dir := filepath.Join(f.runs, id)
+			old, extra := read(t, f.ledger()), strings.ReplaceAll(c.line, "ID", id)+"\n"
+			if write(t, f.ledger(), old+extra); before {
+				write(t, f.ledger(), extra+old)
+			}
+			if Marked(dir) == c.ok {
+				t.Error("guard", before, c.line)
+			}
+			_, whole := OpenVerified(dir)
+			_, _, part := OpenPartial(dir, nil)
+			_, compared := Compare(dir, io.Discard)
+			for name, err := range map[string]error{"open": whole, "partial": part, "compare": compared, "accept": Accept(dir, "somebody", "note", io.Discard)} {
+				if c.ok && err != nil || !c.ok && !errors.Is(err, ErrSimulated) {
+					t.Error(name, before, c.line, err)
+				}
+			}
+			if !c.ok {
+				absent(t, filepath.Join(dir, acceptanceFile))
+			}
+		}
+	}
 	for name, mark := range spellings {
 		f := setup(t)
 		f.save()
