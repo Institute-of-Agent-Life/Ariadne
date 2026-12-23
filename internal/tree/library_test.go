@@ -11,18 +11,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-func (v *View) tells(record string) bool {
-	return slices.ContainsFunc(v.Problems, func(p Problem) bool { return strings.HasPrefix(p.Record, record) && p.Reason != "" })
-}
-
-// away takes a file or a folder out of the workspace until it is put back.
-func (d *desk) away(t *testing.T, name string) (back func()) {
-	t.Helper()
-	at := t.TempDir() + "/gone"
-	must(t, os.Rename(name, at))
-	return func() { must(t, os.Rename(at, name)) }
-}
-
 // everything has the name of every folder and lock file as well.
 func everything(t *testing.T, dir string) []string {
 	t.Helper()

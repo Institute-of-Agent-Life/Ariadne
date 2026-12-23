@@ -43,15 +43,16 @@ func TestStates(t *testing.T) {
 		t.Error("the decision is gone")
 	}
 
-	// One decision that cannot be read may be about any node.
+	// One decision that cannot be read may be about any node, and may have ended
+	// what was decided before.
 	g[Decisions].Problems = []Problem{{Source: Decisions, Record: "decisions/d1", Reason: "损坏"}}
 	v := view(t, x).Graph()
-	if v.Nodes[0].State != Open || v.Nodes[1].State != Rejected || v.Nodes[1].Unverified == "" || v.Nodes[2].State != Unknown {
+	if v.Nodes[0].State != Open || v.Nodes[1].State != Unknown || v.Nodes[1].Verdict == nil || v.Nodes[1].Unverified == "" || v.Nodes[2].State != Unknown {
 		t.Errorf("%+v", v.Nodes)
 	}
 	g[Decisions].Problems[0].Node = &b1
-	if state(r1) != Open {
-		t.Error("a problem of one node reaches another")
+	if state(r1) != Open || state(b1) != Unknown {
+		t.Error("a problem of one node is about that one only")
 	}
 	delete(g, Decisions)
 	if state(r1) != Unknown {

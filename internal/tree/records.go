@@ -1,19 +1,25 @@
 package tree
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -32,11 +38,18 @@ type Records struct {
 	previews map[string]previewed // by proposal
 }
 
-// previewed is the latest preview of a proposal, read again like an archive.
+// previewed is what is known of the previews of a proposal, read again like an
+// archive.
 type previewed struct {
-	stamp string
-	pin   pin
+	stamp    string
+	pin      pin
+	versions []int
 }
+
+// tick is how long the clock of a file system can stand still. A file that was
+// written less than this before it was read can change once more without looking
+// any different.
+const tick = 2 * time.Second
 
 // readers verify archives at the same time.
 const readers = 4
@@ -63,6 +76,7 @@ type reading struct {
 	*Records
 	study     refs.Study
 	log       record.Log
+	hurt      []hurt
 	chosen    []decision.Mainline // the last one applies
 	lost      error               // why these cannot be read
 	work      work
@@ -74,10 +88,14 @@ type reading struct {
 	// names both.
 	told map[Key]refs.Study
 	pins map[string]pin
+	past map[string][]Identity // what each job ever waited for
+	// named are the previews that an authorization or a run refers to.
+	named  map[string][]int
+	waited bool // for a preview that was just being published
 }
 
 func (r *Records) Read(study refs.Study) []Part {
-	x := &reading{Records: r, study: study, told: map[Key]refs.Study{}, proposals: map[string]*branch.Proposal{}, broken: map[string]error{}, results: map[string][]*archive{}, pins: map[string]pin{}}
+	x := &reading{Records: r, study: study, told: map[Key]refs.Study{}, proposals: map[string]*branch.Proposal{}, broken: map[string]error{}, results: map[string][]*archive{}, pins: map[string]pin{}, named: map[string][]int{}}
 	decisions, jobs := x.decisions(), x.readJobs()
 	proposals := x.readProposals()
 	runs := x.readRuns()
@@ -124,9 +142,9 @@ func (x *reading) readRuns() Part {
 		room <- true
 		all.Go(func() {
 			defer func() { <-room }()
-			now, e := stamp(os.DirFS(x.Runs), d.Name())
+			now := stamp(os.DirFS(x.Runs), d.Name())
 			a := known[d.Name()]
-			if e != nil || a == nil || a.stamp != now {
+			if a == nil || a.stamp == "" || a.stamp != now {
 				a = verify(filepath.Join(x.Runs, d.Name()))
 				a.stamp = now
 			}
@@ -140,9 +158,13 @@ func (x *reading) readRuns() Part {
 	return p
 }
 
-// stamp is what can be seen of the files in a directory without reading them.
-func stamp(in fs.FS, dir string) (string, error) {
+// stamp is what can be seen of the files in a directory without reading them. It
+// is empty if that says nothing, and then the files have to be read. A file system
+// that keeps no time of change of its own, such as exFAT, cannot show that somebody
+// changed a file without changing its size and put its time back.
+func stamp(in fs.FS, dir string) string {
 	var b strings.Builder
+	newest, begun := time.Time{}, time.Now()
 	e := fs.WalkDir(in, dir, func(path string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
@@ -155,10 +177,22 @@ func stamp(in fs.FS, dir string) (string, error) {
 		if i.IsDir() {
 			size = 0
 		}
-		b.WriteString(path + "\n" + i.Mode().String() + files.Digest([]int64{size, i.ModTime().UnixNano()}) + "\n")
+		changed := time.Time{}
+		if s, ok := i.Sys().(*syscall.Stat_t); ok {
+			changed = time.Unix(s.Ctimespec.Unix())
+		}
+		for _, at := range []time.Time{i.ModTime(), changed} {
+			if at.After(newest) {
+				newest = at
+			}
+		}
+		b.WriteString(path + "\n" + i.Mode().String() + files.Digest([]int64{size, i.ModTime().UnixNano(), changed.UnixNano()}) + "\n")
 		return nil
 	})
-	return files.Hash([]byte(b.String())), e
+	if e != nil || begun.Sub(newest) < tick {
+		return ""
+	}
+	return files.Hash([]byte(b.String()))
 }
 
 func verify(dir string) *archive {
@@ -304,10 +338,15 @@ func (x *reading) runPart(p *Part, a *archive, k Key) {
 		above.Parent = Key{Branch, *a.branch.Parent}
 	}
 	p.Edges = append(p.Edges, Edge{k, in, Declared, from}, above)
-	if o := a.origin; o != nil && x.made(a) {
-		p.Edges = append(p.Edges, Edge{k, Key{Proposal, o.Proposal}, Produced, from})
-	} else if o != nil {
-		p.Edges = append(p.Edges, Edge{k, Key{Run, o.BaseRun}, DerivedFrom, from})
+	if o := a.origin; o != nil {
+		kind := DerivedFrom
+		if x.made(a) {
+			p.Edges = append(p.Edges, Edge{k, Key{Proposal, o.Proposal}, Produced, from})
+			if q := x.proposal(o.Proposal); q != nil && merged(q) {
+				kind = CommonBase
+			}
+		}
+		p.Edges = append(p.Edges, Edge{k, Key{Run, o.BaseRun}, kind, from})
 	}
 	p.Moments = append(p.Moments, Moment{Nodes: []Key{k}, Event: Result, At: a.ended, Object: k})
 	for _, text := range []string{a.target.Term, a.target.Label} {
@@ -315,12 +354,19 @@ func (x *reading) runPart(p *Part, a *archive, k Key) {
 	}
 }
 
+// merged says whether a proposal puts two others together.
+func merged(q *branch.Proposal) bool { return q.Scope == "cell" && len(q.Parents) == 2 }
+
 // pin is the preview that a proposal can be authorized with.
 type pin struct {
-	version    int
-	sha256     string
-	authorized bool
+	version int
+	sha256  string
+	grant
 }
+
+// grant says whether something was ever authorized, and whether that still allows
+// one more run.
+type grant struct{ ever, usable bool }
 
 func (x *reading) proposalParts(p *Part) {
 	allowed := x.authorizations(p)
@@ -346,16 +392,19 @@ func (x *reading) proposalParts(p *Part) {
 	x.sweeps(p, allowed)
 }
 
-func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[branch.Item]bool) {
+func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[branch.Item]grant) {
 	from, base := "proposals/"+q.ID, Key{Run, q.Base.Run}
 	f := Fact{Key: k, Label: q.Label, Testing: q.Purpose, By: q.CreatedBy, At: q.CreatedAt, Generated: q.Generated, Standing: NoEvidence}
 	if f.Testing == "" {
 		f.Testing = q.Reason
 	}
-	if q.Scope == "cell" && len(q.Parents) == 2 {
+	if merged(q) {
 		p.Edges = append(p.Edges, Edge{k, Key{Proposal, q.Parents[0]}, MergeLeft, from}, Edge{k, Key{Proposal, q.Parents[1]}, MergeRight, from}, Edge{k, base, CommonBase, from})
 	} else {
 		p.Edges = append(p.Edges, Edge{k, base, DerivedFrom, from})
+	}
+	for _, a := range x.results[q.ID] {
+		x.named[q.ID] = append(x.named[q.ID], a.origin.Preview.Version)
 	}
 	now, e := x.preview(q, allowed)
 	if e != nil {
@@ -367,7 +416,7 @@ func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[b
 	}
 	for _, a := range x.results[q.ID] {
 		f.Standing = Resulted
-		now.authorized = now.authorized || a.origin.Preview.Version == now.version
+		now.ever = now.ever || a.origin.Preview.Version == now.version
 	}
 	x.pins[q.ID] = now
 	p.Facts = append(p.Facts, f)
@@ -379,7 +428,7 @@ func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[b
 	// A sweep is authorized as a whole.
 	if now.version > 0 && !q.Generated {
 		p.Duties = append(p.Duties, Duty{Identity: x.authorization(q, now), Asked: Asked{Original: told(q.Reason), Evidence: f.Evidence},
-			From: Origin{ID: from}, Nodes: []Key{k}, At: q.CreatedAt, Settled: now.authorized})
+			From: Origin{ID: from}, Nodes: []Key{k}, At: q.CreatedAt, Settled: now.ever})
 	}
 }
 
@@ -388,31 +437,74 @@ func (x *reading) authorization(q *branch.Proposal, now pin) Identity {
 }
 
 // preview finds the latest preview, if it can be authorized.
-func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]bool) (pin, error) {
-	now, e := stamp(x.Dispatcher.Workspace().FS(), "proposals/"+q.ID+"/previews")
-	if errors.Is(e, os.ErrNotExist) {
-		return pin{}, nil
-	}
+func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pin, error) {
+	dir := "proposals/" + q.ID + "/previews"
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	old := x.previews[q.ID]
-	if e != nil || old.stamp != now {
-		if old.pin, e = x.latestPreview(q); e != nil {
-			return pin{}, e
+	old := previewed{}
+	if _, e := x.Dispatcher.Workspace().Lstat(dir); e == nil {
+		now := stamp(x.Dispatcher.Workspace().FS(), dir)
+		if now != "" {
+			now += q.ContentSHA256
 		}
-		if x.previews == nil {
-			x.previews = map[string]previewed{}
+		if old = x.previews[q.ID]; old.stamp == "" || old.stamp != now {
+			if old.versions, e = x.completed(q.ID, dir); e == nil {
+				old.pin, e = x.latestPreview(q, old.versions)
+			}
+			if e != nil {
+				return pin{}, e
+			}
+			if x.previews == nil {
+				x.previews = map[string]previewed{}
+			}
+			old.stamp = now
+			x.previews[q.ID] = old
 		}
-		x.previews[q.ID] = previewed{now, old.pin}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return pin{}, e
 	}
-	old.pin.authorized = allowed[branch.Item{Proposal: q.ID, Version: old.pin.version, PreviewSHA256: old.pin.sha256}]
+	for _, n := range x.named[q.ID] {
+		if !slices.Contains(old.versions, n) {
+			return pin{}, fmt.Errorf("预览不完整：授权或运行用到的第 %d 次预览不见了", n)
+		}
+	}
+	old.pin.grant = allowed[branch.Item{Proposal: q.ID, Version: old.pin.version, PreviewSHA256: old.pin.sha256}]
 	return old.pin, nil
 }
 
-func (x *reading) latestPreview(q *branch.Proposal) (pin, error) {
-	all, e := x.Dispatcher.PreviewVersions(q.ID)
-	if e != nil || len(all) == 0 {
-		return pin{}, e
+// completed lists the previews of a proposal. Each says itself that it is complete,
+// a moment before the index names it.
+func (x *reading) completed(id, dir string) (all []int, e error) {
+	missing := func() error {
+		if all, e = x.Dispatcher.PreviewVersions(id); e != nil {
+			return nil // it will not get better
+		}
+		var names []string
+		if names, e = x.names(dir); e != nil {
+			return nil
+		}
+		for _, name := range names {
+			n, bad := strconv.Atoi(name)
+			if bad != nil || slices.Contains(all, n) {
+				continue
+			}
+			if i, bad := x.Dispatcher.Workspace().Lstat(dir + "/" + name + "/complete"); bad == nil && i.Size() == 64 {
+				return fmt.Errorf("预览不完整：第 %d 次预览已经完成，索引里却没有它", n)
+			}
+		}
+		return nil
+	}
+	lost := missing()
+	if lost != nil && !x.waited {
+		x.waited = true // once for all proposals, or many of them would take long
+		lost = patiently(missing)
+	}
+	return all, errors.Join(e, lost)
+}
+
+func (x *reading) latestPreview(q *branch.Proposal, all []int) (pin, error) {
+	if len(all) == 0 {
+		return pin{}, nil
 	}
 	n := slices.Max(all)
 	v, e := x.Dispatcher.ReadPreview(q.ID, n)
@@ -425,26 +517,84 @@ func (x *reading) latestPreview(q *branch.Proposal) (pin, error) {
 
 // authorizations lists what the researcher has authorized. One that cannot be
 // read leaves its proposals waiting, which is the safe side.
-func (x *reading) authorizations(p *Part) map[branch.Item]bool {
+func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 	ids, e := x.names("authorizations")
 	if e != nil {
 		p.damaged("authorizations", nil, e)
 	}
-	out := map[branch.Item]bool{}
+	out := map[branch.Item]grant{}
+	held, e := x.held()
+	if e != nil {
+		p.damaged("jobs/conflicts", nil, e)
+	}
 	for _, id := range ids {
 		a, e := x.Dispatcher.Authorization(id)
 		if e != nil {
-			p.damaged("authorizations/"+id, nil, e)
+			var left branch.Authorization
+			x.spoilt(p, "authorizations/"+id+"/authorization.json", "authorizations/"+id, e, &left, func() (about []Key) {
+				for _, i := range left.Items {
+					about = append(about, Key{Proposal, i.Proposal})
+				}
+				return about
+			})
 			continue
 		}
-		for _, i := range a.Items {
-			out[branch.Item{Proposal: i.Proposal, Version: i.Version, PreviewSHA256: i.PreviewSHA256, Sweep: i.Sweep, SweepSHA256: i.SweepSHA256}] = true
+		for n, i := range a.Items {
+			used, e := x.names(fmt.Sprintf("authorizations/%s/uses/%d", id, n))
+			if e != nil {
+				p.damaged("authorizations/"+id, nil, e)
+			}
+			for _, b := range held {
+				if b.Authorization == id && b.Item == n && !slices.Contains(used, b.RequestID+".json") {
+					used = append(used, b.RequestID)
+				}
+			}
+			at := branch.Item{Proposal: i.Proposal, Version: i.Version, PreviewSHA256: i.PreviewSHA256, Sweep: i.Sweep, SweepSHA256: i.SweepSHA256}
+			out[at] = grant{true, out[at].usable || e == nil && len(used) < a.Limit}
+			if i.Proposal != "" {
+				x.named[i.Proposal] = append(x.named[i.Proposal], i.Version)
+			}
 		}
 	}
 	return out
 }
 
-func (x *reading) sweeps(p *Part, allowed map[branch.Item]bool) {
+// spoilt reports a damaged record, unless all that is left of it speaks of another
+// study. That one is told of it.
+func (x *reading) spoilt(p *Part, file, record string, e error, left any, about func() []Key) {
+	raw, bad := x.Dispatcher.Workspace().ReadFile(file)
+	if bad == nil && json.Unmarshal(raw, left) == nil {
+		nodes := about()
+		if len(nodes) > 0 && !slices.ContainsFunc(nodes, func(k Key) bool { s, known := x.told[k]; return !known || s == x.study }) {
+			return
+		}
+	}
+	p.damaged(record, nil, e)
+}
+
+// held lists the runs whose registration was contradicted. Until somebody resolves
+// that, each still takes one run of its authorization.
+func (x *reading) held() (out []branch.Binding, e error) {
+	names, e := x.names("jobs/conflicts")
+	for _, name := range names {
+		id, ok := strings.CutSuffix(name, ".json")
+		if !ok || !strings.HasPrefix(id, "job-") || strings.Contains(id, ".") {
+			continue
+		}
+		c, bad := (&jobs.Store{Root: x.Dispatcher.Workspace()}).Conflict(id)
+		if bad != nil {
+			e = errors.Join(e, bad)
+			continue
+		}
+		var b branch.Binding
+		if j := c.Registration; c.Resolution == nil && j.Kind == "run" && json.Unmarshal(j.Args, &b) == nil {
+			out = append(out, b)
+		}
+	}
+	return out, e
+}
+
+func (x *reading) sweeps(p *Part, allowed map[branch.Item]grant) {
 	ids, e := x.names("sweeps")
 	if e != nil {
 		p.damaged("sweeps", nil, e)
@@ -452,12 +602,13 @@ func (x *reading) sweeps(p *Part, allowed map[branch.Item]bool) {
 	for _, id := range ids {
 		s, e := x.Dispatcher.Sweep(id)
 		if e != nil {
-			p.damaged("sweeps/"+id, nil, e)
+			var left branch.Sweep
+			x.spoilt(p, "sweeps/"+id+"/sweep.json", "sweeps/"+id, e, &left, func() []Key { return []Key{{Run, left.Base.Run}} })
 			continue
 		}
 		if base := (Key{Run, s.Base.Run}); x.ours(base) {
 			p.Duties = append(p.Duties, Duty{Identity: Identity{Obligation: RunAuthorization, Object: x.ref("sweep", id, 0, s.SweepSHA256), BindingSHA256: s.SweepSHA256},
-				From: Origin{ID: "sweeps/" + id}, Nodes: []Key{base}, Settled: allowed[branch.Item{Sweep: id, SweepSHA256: s.SweepSHA256}]})
+				From: Origin{ID: "sweeps/" + id}, Nodes: []Key{base}, Settled: allowed[branch.Item{Sweep: id, SweepSHA256: s.SweepSHA256}].ever})
 		}
 	}
 }

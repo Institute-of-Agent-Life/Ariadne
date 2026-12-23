@@ -58,7 +58,7 @@ func (v *View) build() {
 	v.link()
 	v.order = slices.SortedFunc(maps.Keys(v.nodes), compare)
 	for _, p := range v.Problems {
-		if p.Node != nil && v.nodes[*p.Node] != nil {
+		if p.Node != nil && !p.aside && v.nodes[*p.Node] != nil {
 			v.nodes[*p.Node].Problem = p.Reason
 		}
 	}
@@ -231,21 +231,22 @@ func (v *View) group() {
 	}
 }
 
-// stateOf is the only place that says what became of a node.
+// stateOf is the only place that says what became of a node. What was decided
+// before a decision that cannot be read may no longer hold.
 func (v *View) stateOf(n *node) string {
 	switch {
 	case v.state.archived[n.Key.String()]:
 		return Archived
-	case n.verdict != nil && n.verdict.State != Deferred:
-		return n.verdict.State
 	case v.unverified(n) != "":
 		return Unknown
+	case n.verdict != nil && n.verdict.State != Deferred:
+		return n.verdict.State
 	}
 	return Open
 }
 
 func (v *View) unverified(n *node) string {
-	if v.decided || n.Kind == Start {
+	if v.decided && !v.unsure[n.Key] || n.Kind == Start {
 		return ""
 	}
 	return "有决定无法读取，这个状态可能已经改变"

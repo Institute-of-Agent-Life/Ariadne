@@ -18,7 +18,7 @@ const (
 )
 
 // urgent orders the states of several jobs of one node.
-var urgent = []string{Waiting, Running, Queued, Paused}
+var urgent = []string{Waiting, Running, Queued, Paused, Unknown}
 
 func activity(works []Work) string {
 	for _, state := range urgent {
@@ -126,7 +126,8 @@ func later(old *Change, m Moment) *Change {
 	return &Change{m.At, m.Event}
 }
 
-// who is the seat of the latest unfinished work, or the last to decide.
+// who is the seat of the latest unfinished work, or the last to decide, which can
+// be the one who took a decision back.
 func who(n *node, works []Work) *string {
 	at, seat := "", ""
 	for _, w := range works {
@@ -134,8 +135,16 @@ func who(n *node, works []Work) *string {
 			at, seat = w.At, w.Seat
 		}
 	}
-	if seat == "" && n.verdict != nil {
-		seat = n.verdict.By
+	if seat != "" {
+		return &seat
+	}
+	if n.verdict != nil {
+		at, seat = n.verdict.At, n.verdict.By
+	}
+	for _, m := range n.moments {
+		if m.Object.Kind == Decision && !before(m.At, at) {
+			at, seat = m.At, m.By
+		}
 	}
 	return told(seat)
 }

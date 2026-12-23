@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -196,4 +197,48 @@ func TestSearchTogether(t *testing.T) {
 		})
 	}
 	all.Wait()
+}
+
+// All that says which study a job belongs to has to agree, for each job by itself.
+func TestStudyOfWork(t *testing.T) {
+	t.Parallel()
+	real := refs.Study{ID: study.ID}
+	job := func(id, proposal, run string) *jobs.Job {
+		j := &jobs.Job{ID: id, Exec: "started"}
+		j.TaskID, j.Proposal, j.Kind = "task", proposal, "run"
+		if run != "" {
+			j.Receipt = &jobs.Receipt{Run: run}
+		}
+		return j
+	}
+	for _, c := range []struct {
+		name string
+		all  []*jobs.Job
+		want map[refs.Study]string
+	}{
+		{"all agree", []*jobs.Job{job("a", "ours", "ours")}, map[refs.Study]string{study: "a"}},
+		{"the run is of the other study", []*jobs.Job{job("a", "ours", "theirs")}, nil},
+		{"the proposal is of the other study", []*jobs.Job{job("a", "theirs", "ours")}, nil},
+		{"each job by itself", []*jobs.Job{job("a", "", "ours"), job("b", "", "theirs"), job("c", "", "")}, map[refs.Study]string{study: "a c"}},
+		{"in another order", []*jobs.Job{job("b", "", "theirs"), job("a", "", "ours")}, map[refs.Study]string{study: "a"}},
+	} {
+		for _, s := range []refs.Study{study, real} {
+			x := &reading{study: s, told: map[Key]refs.Study{{Proposal, "ours"}: study, {Run, "ours"}: study, {Proposal, "theirs"}: real, {Run, "theirs"}: real},
+				work: work{tasks: map[string]jobs.Task{"task": {ID: "task", Study: study.ID, Synthetic: jobs.Synthetic}}, last: map[string]*jobs.Job{}, at: map[string]string{}}}
+			for _, j := range c.all {
+				x.work.order = append(x.work.order, j.ID)
+				x.work.last[j.ID] = j
+			}
+			var p Part
+			x.jobParts(&p)
+			got := []string{}
+			for _, w := range p.Works {
+				got = append(got, w.ID)
+			}
+			same(t, c.name, strings.Join(got, " "), c.want[s])
+			if len(strings.Fields(c.want[study])) < len(c.all) && len(p.Problems) == 0 {
+				t.Errorf("%s: nobody says that work was left out", c.name)
+			}
+		}
+	}
 }

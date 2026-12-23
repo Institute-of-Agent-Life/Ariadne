@@ -116,18 +116,25 @@ func (d *desk) propose(t testing.TB, change branch.Change, parents ...string) *b
 // restore is a proposal about one unit, which can be adopted as an exception.
 func (d *desk) restore(t testing.TB) *branch.Proposal {
 	t.Helper()
-	r := lineage.Open(d.runs + "/" + d.base)
+	return d.exception(t, d.base, branch.Change{Lever: "restore", Add: []string{unit}})
+}
+
+const unit = "08-2025-05"
+
+func (d *desk) exception(t testing.TB, run string, change branch.Change) *branch.Proposal {
+	t.Helper()
+	r := lineage.Open(d.runs + "/" + run)
 	x, e := r.Record("c00650")
 	must(t, e)
 	hash := fs.Hash([]byte("c00650"))[:32]
-	id := "sel-" + fs.Hash([]byte(d.base + "\n" + hash))[:32]
+	id := "sel-" + fs.Hash([]byte(run + "\n" + hash))[:32]
 	raw, e := json.Marshal(map[string]any{"schema": "ariadne.selection/v1", "id": id, "request_id": hash, "synthetic": true, "question": r.Declaration.Study.Question, "note": "合成", "status": "ok", "created_at": clock,
-		"context": lineage.Context{Study: t01.ID, Branch: r.Declaration.Branch.ID, Run: d.base, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}},
-		"items":   []any{map[string]any{"run": d.base, "record": "c00650", "start": 0, "end": 1, "text": string([]rune(*x.Text)[:1]), "record_sha256": fs.Hash([]byte(*x.Text)), "unit": x.Unit, "state": "ok", "path_up": x.PathUp, "stop": x.Stop, "source": x.Source, "rule_version": x.Membership.RuleVersion, "label_version": x.Membership.LabelVersion}}})
+		"context": lineage.Context{Study: t01.ID, Branch: r.Declaration.Branch.ID, Run: run, Map: "tree", Object: lineage.Object{Kind: "coefficient", ID: "x"}, Sample: []string{}},
+		"items":   []any{map[string]any{"run": run, "record": "c00650", "start": 0, "end": 1, "text": string([]rune(*x.Text)[:1]), "record_sha256": fs.Hash([]byte(*x.Text)), "unit": x.Unit, "state": "ok", "path_up": x.PathUp, "stop": x.Stop, "source": x.Source, "rule_version": x.Membership.RuleVersion, "label_version": x.Membership.LabelVersion}}})
 	must(t, e)
 	must(t, os.MkdirAll(d.work+"/selections/"+id, 0700))
 	must(t, os.WriteFile(d.work+"/selections/"+id+"/selection.json", raw, 0600))
-	p, e := d.Propose(branch.Input{RequestID: d.id("propose"), Base: branch.Base{Run: d.base}, Scope: "group", Changes: []branch.Change{{Lever: "restore", Add: []string{"08-2025-05"}}}, Selection: &branch.Reference{ID: id},
+	p, e := d.Propose(branch.Input{RequestID: d.id("propose"), Base: branch.Base{Run: run}, Scope: "group", Changes: []branch.Change{change}, Selection: &branch.Reference{ID: id},
 		Reason: "合成提案理由", Label: "合成", Purpose: "核对另一种做法", CreatedBy: "proposer"})
 	must(t, e)
 	return p
@@ -318,7 +325,54 @@ func TestReceivedMainline(t *testing.T) {
 	facts, e := d.Facts(d.base)
 	must(t, e)
 	m.Run, m.RunSHA256 = d.base, facts.RunSHA256
-	pack := map[string]any{"study": t01, "mainline": m}
+	d.receive(t, t01, &m)
+	before := hashes(t, filepath.Dir(d.work))
+	if v := d.see(t, t01); !v.nodes[Key{Run, d.base}].Mainline || v.nodes[Key{Run, newer}].Mainline || v.nodes[Key{Run, d.base}].state != Open {
+		t.Errorf("%+v", v.Problems)
+	}
+	unchanged(t, filepath.Dir(d.work), before)
+
+	check := func(when, main, missing string) {
+		t.Helper()
+		v := d.see(t, t01)
+		for _, k := range []Key{{Run, d.base}, {Run, newer}, {Run, "absent"}} {
+			if n := v.nodes[k]; n != nil && n.Mainline != (k.ID == main) {
+				t.Errorf("%s: %v is the mainline: %v", when, k, n.Mainline)
+			}
+		}
+		if n := v.nodes[Key{Run, main}]; main != "" && (n == nil || n.Problem != missing || n.state != Open) {
+			t.Errorf("%s: %+v", when, n)
+		}
+		if v.tells("mainline") != (main == "") {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+	}
+	d.receive(t, t01, nil)
+	check("the sender names none", newer, "")
+	d.receive(t, refs.Study{ID: "t02"}, &m)
+	check("the sender speaks of another study", newer, "")
+	const missing = "现在的主线依寄件端记录，原件未附"
+	other := m
+	other.RunSHA256 = strings.Repeat("0", 64)
+	d.receive(t, t01, &other)
+	check("another run has its name", d.base, missing)
+	other.Run = "absent"
+	d.receive(t, t01, &other)
+	check("the run was left out", "absent", missing)
+
+	manifest := filepath.Dir(d.work) + "/bundle.json"
+	raw, e := os.ReadFile(manifest)
+	must(t, e)
+	must(t, os.WriteFile(manifest, []byte(strings.Replace(string(raw), "absent", d.base, 1)), 0600))
+	check("the seal is broken", "", "")
+	must(t, os.Remove(manifest))
+	check("there is no manifest", "", "")
+}
+
+// receive makes the workspace one that came out of a handoff.
+func (d *desk) receive(t *testing.T, study refs.Study, m *decision.Mainline) {
+	t.Helper()
+	pack := map[string]any{"study": study, "mainline": m}
 	raw, e := json.Marshal(pack)
 	must(t, e)
 	pack["preview_sha256"] = storage.Seal(raw)
@@ -326,11 +380,32 @@ func TestReceivedMainline(t *testing.T) {
 	must(t, e)
 	must(t, os.WriteFile(filepath.Dir(d.work)+"/bundle.json", raw, 0600))
 	must(t, os.WriteFile(d.work+"/relocation.json", []byte("{}"), 0600))
-	before := hashes(t, filepath.Dir(d.work))
-	if v := d.see(t, t01); !v.nodes[Key{Run, d.base}].Mainline || v.nodes[Key{Run, newer}].Mainline || v.nodes[Key{Run, d.base}].state != Open {
-		t.Errorf("%+v", v.Problems)
+}
+
+// What a power cut left in a handoff is not for the tree to remove, and a damaged
+// decision about something else says nothing about the mainline.
+func TestReceivedDamage(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	idle, base := d.propose(t, users), Key{Run, d.base}
+	no := d.reject(t, idle)
+	m, e := decision.Implicit(d.Dispatcher, t01)
+	must(t, e)
+	d.receive(t, t01, &m)
+	left := d.work + "/notes/" + t01.Dir() + "/base/x"
+	must(t, os.MkdirAll(left, 0700))
+	must(t, os.WriteFile(left+"/.tmp-v1.json", []byte("{"), 0600))
+	for _, when := range []string{"whole", "damaged"} {
+		if when == "damaged" {
+			d.spoil(t, d.work+"/decisions/"+no.ID+".json")
+		}
+		before := everything(t, filepath.Dir(d.work))
+		v := d.see(t, t01)
+		if !v.nodes[base].Mainline || v.nodes[base].Problem != "" || v.tells("mainline") || (v.nodes[proposal(idle)].state == Unknown) != (when == "damaged") {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+		same(t, when, everything(t, filepath.Dir(d.work)), before)
 	}
-	unchanged(t, filepath.Dir(d.work), before)
 }
 
 // A sweep is one question, however many proposals it made.
@@ -421,7 +496,7 @@ func TestDamagedDecisions(t *testing.T) {
 	d.spoil(t, d.work+"/decisions/"+no.ID+".json")
 	v := d.see(t, t01)
 	for _, k := range []Key{proposal(p), {Run, made}, {Branch, p.ID}} {
-		if n := v.nodes[k]; n.state != Adopted || n.verdict.Reason != "合成理由" || v.unverified(n) == "" {
+		if n := v.nodes[k]; n.state != Adopted || n.verdict.Reason != "合成理由" || v.unverified(n) != "" {
 			t.Errorf("%v %+v", k, n)
 		}
 	}
@@ -483,7 +558,7 @@ func TestDamagedRecords(t *testing.T) {
 	// A run still says which proposal it was made from.
 	mend = spoil(d.work + "/proposals/" + good.ID + "/proposal.json")
 	v = d.see(t, t01)
-	if n := v.nodes[proposal(good)]; len(v.nodes) != count || n.Problem == "" || !slices.Equal(v.nodes[made].parents, []Key{{Branch, good.ID}, proposal(good)}) {
+	if n := v.nodes[proposal(good)]; len(v.nodes) != count || n.Problem == "" || !slices.Equal(v.nodes[made].parents, []Key{{Branch, good.ID}, {Run, d.base}, proposal(good)}) {
 		t.Errorf("a damaged proposal with a run: %d of %d, %+v", len(v.nodes), count, v.nodes[made].parents)
 	}
 	mend()
@@ -514,7 +589,7 @@ func TestDamagedRecords(t *testing.T) {
 	must(t, e)
 	mend = spoil(all[0])
 	v = d.see(t, t01)
-	if len(v.nodes) != count || v.nodes[proposal(good)].state != Unknown || len(v.Problems) == 0 {
+	if len(v.nodes) != count || v.nodes[proposal(good)].state != Open || v.nodes[proposal(bad)].state != Unknown || len(v.Problems) != 1 {
 		t.Errorf("a damaged decision: %+v", v.Problems)
 	}
 	mend()
@@ -709,7 +784,7 @@ func TestLibraryRecords(t *testing.T) {
 		d.Access = c.a
 		v = d.see(t, t01)
 		raw, _ := json.Marshal([]any{v.Graph(), v.Pending()})
-		if len(v.Problems) != c.told || strings.Contains(string(raw), "q1") != (c.told > 0) {
+		if len(v.Graph().Problems) != c.told || strings.Contains(string(raw), "q1") != (c.told > 0) {
 			t.Errorf("%+v", v.Problems)
 		}
 	}
@@ -771,9 +846,11 @@ func BenchmarkRecords(b *testing.B) {
 	_, e := d.Preview(p.ID)
 	must(b, e)
 	d.run(b, p)
-	for range 300 {
+	for range 1000 {
 		d.propose(b, users)
 	}
+	time.Sleep(tick)
+	d.see(b, t01) // what is read too soon after it was written is not kept
 	b.Run("first", func(b *testing.B) {
 		for b.Loop() {
 			d.from.archives = nil

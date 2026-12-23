@@ -158,6 +158,10 @@ type Problem struct {
 	Node   *Key   `json:"node"`
 
 	Of *refs.Ref `json:"-"`
+	// also has the other nodes of a decision that cannot be read.
+	also []Key
+	// aside says that the record of the node itself is all right.
+	aside bool
 }
 
 // Part is what one source has about one study.
@@ -183,6 +187,11 @@ type Part struct {
 
 func (p *Part) damaged(record string, node *Key, e error) {
 	p.Problems = append(p.Problems, Problem{Source: p.Source, Record: record, Reason: e.Error(), Node: node})
+}
+
+// aside reports a record that is about some nodes and is none of their own.
+func (p *Part) aside(record string, nodes []Key, e error) {
+	p.Problems = append(p.Problems, Problem{Source: p.Source, Record: record, Reason: e.Error(), Node: &nodes[0], also: nodes[1:], aside: true})
 }
 
 // Source reads the parts of one study without changing anything. A part that a
@@ -272,7 +281,8 @@ type View struct {
 	cited   map[refs.Ref]bool
 	texts   []Text
 	items   []Item
-	decided bool // every decision could be read
+	decided bool // no decision is damaged that could be about any node
+	unsure  map[Key]bool
 }
 
 type node struct {
@@ -305,7 +315,7 @@ func (t *Tree) Open(study refs.Study) (*View, error) {
 }
 
 func (t *Tree) view(study refs.Study, s state) *View {
-	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, state: s, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
+	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, state: s, unsure: map[Key]bool{}, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
 	have := map[string]*Part{}
 	for _, s := range t.Sources {
 		for _, p := range s.Read(study) {
@@ -389,6 +399,14 @@ func (v *View) add(p *Part) {
 			continue
 		}
 		v.Problems = append(v.Problems, x)
+		if x.Source == Decisions && x.Node != nil {
+			for _, k := range append([]Key{*x.Node}, x.also...) {
+				v.unsure[k] = true
+				if slices.Contains(kinds, k.Kind) {
+					v.node(k)
+				}
+			}
+		}
 	}
 }
 
