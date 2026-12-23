@@ -1,10 +1,12 @@
 package record
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"testing"
 
@@ -45,12 +47,22 @@ func ready(in *Intent, files ...File) *Intent {
 		in.Add(f.Path, f.Data)
 		planned = append(planned, f.Path)
 	}
-	in.Index = &File{Path: IndexFile("decision", in.RequestID), Data: encode(map[string]any{"request_id": in.RequestID, "id": in.Decision.ID, "complete": true, "planned": planned, "result_sha256": fs.Hash(encode(in.Decision))})}
+	in.Index = &File{Path: IndexFile("decision", in.RequestID), Data: encode(map[string]any{"request_id": in.RequestID, "id": in.Decision.ID, "content_sha256": zeros, "complete": true, "planned": planned, "result_sha256": fs.Hash(encode(in.Decision))})}
 	return in
 }
 
-func rejection(request string) *Intent {
-	return ready(filled(Decision{RequestID: request, Kind: Reject, Hold: &Hold{Target: pinned("proposal", "p"), ClaimSHA256: zeros, Impact: Impact{"proposal", "p"}}}))
+// record writes a decision after its request got an index, as a caller does.
+func (in *Intent) record(r *os.Root, stage func(string) error) error {
+	promised := bytes.Replace(in.Index.Data, []byte(`"complete":true`), []byte(`"complete":false`), 1)
+	if e := errors.Join(r.MkdirAll(path.Dir(in.Index.Path), 0700), r.WriteFile(in.Index.Path, promised, 0600)); e != nil {
+		return e
+	}
+	return Commit(r, in, stage)
+}
+
+func rejection(request string) *Intent { return rejectionOf(request, "p") }
+func rejectionOf(request, id string) *Intent {
+	return ready(filled(Decision{RequestID: request, Kind: Reject, Hold: &Hold{Target: pinned("proposal", "p"), ClaimSHA256: zeros, Impact: Impact{"proposal", id}}}))
 }
 
 // choice writes the first two mainlines of the study.
@@ -69,6 +81,16 @@ func adoption(request string) *Intent {
 	return ready(filled(d), f)
 }
 
+// legacy is an adoption through the entry that has no preview. Its index is about
+// the adoption.
+func legacy(request string) *Intent {
+	in := adoption(request)
+	in.Decision.Entry, in.Decision.PreviewSHA256 = EntryLegacy, nil
+	out := in.Decision.Outputs[0]
+	in.Index = &File{Path: IndexFile("adoption", request), Data: encode(map[string]any{"request_id": request, "id": out.ID, "complete": true, "planned": []string{in.Decision.ID}, "result_sha256": out.SHA256, "decision_sha256": fs.Hash(encode(in.Decision))})}
+	return in
+}
+
 func passage(request string) *Intent {
 	f := File{"notes/t01/main/n/v3.json", []byte("{}")}
 	d := Decision{RequestID: request, Kind: AdoptText, Outputs: []Ref{{Kind: "note", File: f.Path, Version: 3, SHA256: fs.Hash(f.Data)}},
@@ -85,7 +107,8 @@ func withdrawal(request, target string) *Intent {
 // commit records a decision and closes it.
 func commit(t *testing.T, r *os.Root, in *Intent) {
 	t.Helper()
-	must(t, Commit(r, in, nil))
+	must(t, in.record(r, nil))
+	must(t, r.WriteFile(in.Index.Path, in.Index.Data, 0600))
 	must(t, Close(r))
 }
 
@@ -104,7 +127,7 @@ func TestInterruptedCommit(t *testing.T) {
 	for _, stage := range []string{"decision-intent", "decision-output", "decision-recorded"} {
 		t.Run(stage, func(t *testing.T) {
 			r, in := root(t), choice("one")
-			if e := Commit(r, in, func(s string) error {
+			if e := in.record(r, func(s string) error {
 				if s == stage {
 					return errCut
 				}
@@ -113,7 +136,7 @@ func TestInterruptedCommit(t *testing.T) {
 				t.Fatal(e)
 			}
 			must(t, r.WriteFile("decisions/.tmp-"+in.Decision.ID+".json", []byte("{"), 0600))
-			if e := Commit(r, rejection("two"), nil); !errors.Is(e, ErrDamaged) {
+			if e := rejection("two").record(r, nil); !errors.Is(e, ErrDamaged) {
 				t.Fatal("started another decision before the first was complete", e)
 			}
 			for range 2 {
@@ -129,7 +152,7 @@ func TestInterruptedCommit(t *testing.T) {
 					}
 				}
 			}
-			must(t, Commit(r, rejection("two"), nil))
+			commit(t, r, rejection("two"))
 		})
 	}
 }
@@ -137,12 +160,11 @@ func TestInterruptedCommit(t *testing.T) {
 func TestNothingPromised(t *testing.T) {
 	r := root(t)
 	must(t, r.MkdirAll("decisions/intents", 0700))
-	must(t, r.WriteFile(open, []byte("one"), 0600))
+	must(t, r.WriteFile(open, encode(marker{RequestID: "one"}), 0600))
 	must(t, r.WriteFile("decisions/intents/.tmp-one.json", []byte("{"), 0600))
 	must(t, Reconcile(r, stopped(nil)))
-	must(t, Commit(r, rejection("one"), nil))
-	must(t, Close(r))
-	if e := Commit(r, rejection("one"), nil); !errors.Is(e, ErrDamaged) {
+	commit(t, r, rejection("one"))
+	if e := rejection("one").record(r, nil); !errors.Is(e, ErrDamaged) {
 		t.Fatal("one request made two decisions", e)
 	}
 }
@@ -154,7 +176,7 @@ func stopped(e error) func(Decision) error { return func(Decision) error { retur
 // cannot ask leaves it to the next.
 func TestOpenHold(t *testing.T) {
 	r, in := root(t), rejection("one")
-	if e := Commit(r, in, func(string) error { return errCut }); !errors.Is(e, errCut) {
+	if e := in.record(r, func(string) error { return errCut }); !errors.Is(e, errCut) {
 		t.Fatal(e)
 	}
 	open := func() string { t.Helper(); s, e := Unfinished(r); must(t, e); return s }
@@ -175,7 +197,7 @@ func TestOpenHold(t *testing.T) {
 		t.Fatal(n, open())
 	}
 	// Any other decision is complete once it is written.
-	if e := Commit(r, choice("two"), func(string) error { return errCut }); !errors.Is(e, errCut) {
+	if e := choice("two").record(r, func(string) error { return errCut }); !errors.Is(e, errCut) {
 		t.Fatal(e)
 	}
 	must(t, Reconcile(r, nil))
@@ -186,7 +208,8 @@ func TestOpenHold(t *testing.T) {
 
 // Completing a decision must not hide a file that somebody changed.
 func TestDamagedIntent(t *testing.T) {
-	const file = "decisions/intents/one.json"
+	const file, given = "decisions/intents/one.json", "http-requests/decision/one.json"
+	index := func(r *os.Root) string { b, _ := r.ReadFile(given); return string(b) }
 	rewrite := func(old, next string) func(*testing.T, *os.Root) {
 		return func(t *testing.T, r *os.Root) {
 			t.Helper()
@@ -204,11 +227,15 @@ func TestDamagedIntent(t *testing.T) {
 		},
 		"intent":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(file, []byte("{"), 0600)) },
 		"marker":          func(t *testing.T, r *os.Root) { must(t, r.WriteFile(open, []byte("../x"), 0600)) },
+		"other promise":   func(t *testing.T, r *os.Root) { must(t, r.WriteFile(open, encode(marker{"one", zeros}), 0600)) },
+		"other request":   rewrite(`"content_sha256":"0`, `"content_sha256":"1`),
+		"index":           func(t *testing.T, r *os.Root) { must(t, r.WriteFile(given, []byte("{}"), 0600)) },
+		"no index":        func(t *testing.T, r *os.Root) { must(t, r.Remove(given)) },
 		"changed content": rewrite(`{"n":"one"}`, `{"n":"two"}`),
 		"changed path":    rewrite(`"path":"mainline/t01/v2.json"`, `"path":"mainline/t01/v3.json"`),
 		"no files":        rewrite(`{"path":"mainline/t01/v1.json",`, `{"path":"",`),
 		"other index":     rewrite(`http-requests/decision/one.json`, `http-requests/adoption/one.json`),
-		"index of two":    rewrite(`{"complete":true,"id":"dec-`, `{"complete":true,"id":"dec-0`),
+		"index of two":    rewrite(zeros+`","id":"dec-`, zeros+`","id":"dec-0`),
 		"open index":      rewrite(`{"complete":true`, `{"complete":false`),
 		"other reason":    rewrite(`合成`, `另一`),
 		// The index knows of the file, but the decision does not.
@@ -223,15 +250,19 @@ func TestDamagedIntent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := root(t)
-			if e := Commit(r, choice("one"), func(string) error { return errCut }); !errors.Is(e, errCut) {
+			if e := choice("one").record(r, func(string) error { return errCut }); !errors.Is(e, errCut) {
 				t.Fatal(e)
 			}
 			damage(t, r)
+			before := index(r)
 			if e := Reconcile(r, stopped(nil)); !errors.Is(e, ErrDamaged) {
 				t.Fatal(e)
 			}
-			if all, e := All(r); e != nil || len(all) != 0 {
+			if all, e := All(r); !errors.Is(e, ErrDamaged) {
 				t.Fatal(all, e)
+			}
+			if _, e := r.Lstat(Path(ID("one"))); !errors.Is(e, os.ErrNotExist) || index(r) != before {
+				t.Fatal("completed", e)
 			}
 		})
 	}
@@ -319,11 +350,11 @@ func TestIncomplete(t *testing.T) {
 		must(t, json.Unmarshal(bad.Index.Data, &index))
 		index["result_sha256"] = fs.Hash(encode(bad.Decision))
 		bad.Index.Data = encode(index)
-		if e := Commit(r, &bad, nil); !errors.Is(e, ErrInvalid) {
+		if e := bad.record(r, nil); !errors.Is(e, ErrInvalid) {
 			t.Error(name, "written", e)
 		}
 		must(t, r.MkdirAll("decisions/intents", 0700))
-		must(t, r.WriteFile(open, []byte("one"), 0600))
+		must(t, r.WriteFile(open, encode(marker{"one", fs.Hash(encode(bad))}), 0600))
 		must(t, r.WriteFile("decisions/intents/one.json", encode(bad), 0600))
 		if e := Reconcile(r, stopped(nil)); !errors.Is(e, ErrDamaged) {
 			t.Error(name, "completed", e)
@@ -354,13 +385,19 @@ func TestEffective(t *testing.T) {
 	if len(all.Of(Study{"t01", false})) != 0 {
 		t.Fatal("a study and its synthetic twin were mixed")
 	}
-	for name, in := range map[string]*Intent{"a withdrawal": withdrawal("again", ID("back")), "the same twice": withdrawal("again", ID("one"))} {
-		must(t, r.WriteFile(Path(in.Decision.ID), encode(in.Decision), 0600))
-		if all, e = All(r); !errors.Is(e, ErrDamaged) {
-			t.Fatal("ended", name, all, e)
-		}
+	if e := withdrawal("again", ID("back")).record(r, nil); !errors.Is(e, ErrInvalid) {
+		t.Fatal("ended a withdrawal", e)
 	}
-	must(t, r.Remove(Path(ID("again"))))
+	again := withdrawal("again", ID("one"))
+	commit(t, r, again)
+	if all, e = All(r); !errors.Is(e, ErrDamaged) {
+		t.Fatal("ended twice", all, e)
+	}
+	for _, name := range []string{Path(ID("again")), intentFile("again")} {
+		must(t, r.Remove(name))
+	}
+	_, e = All(r)
+	must(t, e)
 	must(t, r.WriteFile(Path("dec-x"), []byte("{}"), 0600))
 	if _, e = All(r); !errors.Is(e, ErrDamaged) {
 		t.Fatal(e)
@@ -408,6 +445,127 @@ func TestSee(t *testing.T) {
 		put(bad)
 		if _, e = See(r, "study"); !errors.Is(e, ErrDamaged) {
 			t.Fatal(e)
+		}
+	}
+}
+
+// Every record of a complete decision is there and says the same. One that was
+// changed or lost by itself shows, whichever it is.
+func TestWholeDecision(t *testing.T) {
+	other := func(t *testing.T, r *os.Root, name, old, next string) {
+		t.Helper()
+		text := content(t, r, name)
+		if !strings.Contains(text, old) {
+			t.Fatal("nothing to change", old, text)
+		}
+		must(t, r.WriteFile(name, []byte(strings.Replace(text, old, next, 1)), 0600))
+	}
+	files := map[string]string{"decision": Path(ID("one")), "intent": intentFile("one"), "index": "http-requests/decision/one.json", "output": "mainline/t01/v2.json"}
+	for name, file := range files {
+		for _, lost := range []bool{false, true} {
+			r := root(t)
+			commit(t, r, choice("one"))
+			commit(t, r, rejection("two"))
+			if all, e := All(r); e != nil || len(all) != 2 {
+				t.Fatal(all, e)
+			}
+			if lost {
+				must(t, r.Remove(file))
+			} else if name == "index" || name == "output" {
+				other(t, r, file, `"`, ` "`)
+			} else {
+				other(t, r, file, `"decided_by":"tester"`, `"decided_by":"another"`)
+			}
+			if all, e := All(r); !errors.Is(e, ErrDamaged) {
+				t.Error(name, lost, all, e)
+			}
+			if _, e := Load(r, ID("one")); e == nil {
+				t.Error(name, lost, "loaded")
+			}
+			if _, e := Load(r, ID("two")); e != nil {
+				t.Error(name, lost, "another decision", e)
+			}
+			// What can be told of the rest still holds.
+			if holds, e := Holds(r); !errors.Is(e, ErrDamaged) || len(holds) != 1 || holds[0].ID != ID("two") {
+				t.Error(name, lost, holds, e)
+			}
+		}
+	}
+}
+
+// The index has a digest of the whole decision, whichever entry it belongs to. So
+// a change of both of its copies shows as well.
+func TestChangedTwice(t *testing.T) {
+	for name, in := range map[string]*Intent{"decision": rejection("one"), "adoption": legacy("one")} {
+		r := root(t)
+		commit(t, r, in)
+		if all, e := All(r); e != nil || len(all) != 1 {
+			t.Fatal(name, all, e)
+		}
+		for _, file := range []string{Path(ID("one")), intentFile("one")} {
+			text := content(t, r, file)
+			must(t, r.WriteFile(file, []byte(strings.Replace(text, `"decided_by":"tester"`, `"decided_by":"another"`, 1)), 0600))
+			if all, e := All(r); !errors.Is(e, ErrDamaged) {
+				t.Error(name, file, all, e)
+			}
+		}
+	}
+}
+
+// A decision does not take over a file that is there already.
+func TestTakenOutput(t *testing.T) {
+	r, in := root(t), choice("one")
+	name := in.Files[1].Path
+	must(t, r.MkdirAll(path.Dir(name), 0700))
+	must(t, r.WriteFile(name, []byte("{}"), 0600))
+	if e := in.record(r, nil); !errors.Is(e, ErrDamaged) {
+		t.Fatal(e)
+	}
+	if all, e := All(r); e != nil || len(all) != 0 || content(t, r, name) != "{}" {
+		t.Fatal(all, e)
+	}
+	must(t, r.Remove(name))
+	commit(t, r, in)
+	if all, e := All(r); e != nil || len(all) != 1 {
+		t.Fatal(all, e)
+	}
+}
+
+// Work stops for a deferral that is written down, unless its own promise says
+// something else or anything is left of a withdrawal.
+func TestDamagedHolds(t *testing.T) {
+	const broken = "{"
+	for name, c := range map[string]struct {
+		withdrawn bool
+		files     map[string]string // what is there instead
+		want      int
+	}{
+		"its promise is unreadable":      {false, map[string]string{intentFile("one"): broken}, 1},
+		"its promise is lost":            {false, map[string]string{intentFile("one"): ""}, 1},
+		"its promise is another":         {false, map[string]string{intentFile("one"): string(encode(rejectionOf("one", "q")))}, 0},
+		"it is unreadable":               {false, map[string]string{Path(ID("one")): broken}, 0},
+		"withdrawn, promise unreadable":  {true, map[string]string{intentFile("one"): broken}, 0},
+		"withdrawal unreadable":          {true, map[string]string{Path(ID("back")): broken}, 0},
+		"withdrawal, promise unreadable": {true, map[string]string{intentFile("back"): broken}, 0},
+		"withdrawal lost":                {true, map[string]string{Path(ID("back")): ""}, 0},
+	} {
+		r := root(t)
+		commit(t, r, rejection("one"))
+		if c.withdrawn {
+			commit(t, r, withdrawal("back", ID("one")))
+		}
+		if holds, e := Holds(r); e != nil || len(holds) != map[bool]int{false: 1}[c.withdrawn] {
+			t.Fatal(name, holds, e)
+		}
+		for file, text := range c.files {
+			if text == "" {
+				must(t, r.Remove(file))
+			} else {
+				must(t, r.WriteFile(file, []byte(text), 0600))
+			}
+		}
+		if holds, e := Holds(r); !errors.Is(e, ErrDamaged) || len(holds) != c.want {
+			t.Error(name, holds, e)
 		}
 	}
 }

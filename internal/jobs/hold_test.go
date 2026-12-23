@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,11 +31,23 @@ func deferral(request, scope, id string) *record.Intent {
 	return filled(record.Decision{RequestID: request, Kind: record.Defer, Hold: &record.Hold{Impact: record.Impact{Scope: scope, ID: id}}})
 }
 
-// decideOn records a decision and returns its id. It does not ask anything to
-// stop.
+// commit records a decision between the two states of its request index, as a
+// dispatcher does. It does not ask anything to stop.
+func (s *Store) commit(in *record.Intent, stage func(string) error) error {
+	promised := bytes.Replace(in.Index.Data, []byte(`"complete":true`), []byte(`"complete":false`), 1)
+	if e := errors.Join(s.Root.MkdirAll("http-requests/decision", 0700), s.Root.WriteFile(in.Index.Path, promised, 0600)); e != nil {
+		return e
+	}
+	if e := record.Commit(s.Root, in, stage); e != nil {
+		return e
+	}
+	return errors.Join(s.Root.WriteFile(in.Index.Path, in.Index.Data, 0600), record.Close(s.Root))
+}
+
+// decideOn records a decision and returns its id.
 func (s *Store) decideOn(t *testing.T, in *record.Intent) string {
 	t.Helper()
-	must(t, s.Locked(func() error { return errors.Join(record.Commit(s.Root, in, nil), record.Close(s.Root)) }))
+	must(t, s.Locked(func() error { return s.commit(in, nil) }))
 	return in.Decision.ID
 }
 func (s *Store) hold(t *testing.T, request, scope, id string) string {
@@ -235,17 +248,25 @@ func TestDamagedHold(t *testing.T) {
 			return strings.Replace(text, old, next, 1)
 		}
 	}
-	const at, intent = `"impact":{"scope":"task","id":"elsewhere"}`, "decisions/intents/hold.json"
+	const at, intent, index = `"impact":{"scope":"task","id":"elsewhere"}`, "decisions/intents/hold.json", "http-requests/decision/hold.json"
 	id := record.ID("hold")
+	gone := func(string) string { return "" }
 	for name, c := range map[string]struct {
 		file   string
 		open   bool
 		damage func(string) string
 	}{
-		"decision":        {record.Path(id), false, func(string) string { return "{" }},
-		"marker":          {"decisions/.tmp-open", false, func(string) string { return "../x" }},
-		"no id":           {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":""}`)},
-		"no scope":        {record.Path(id), false, rewrite(at, `"impact":{}`)},
+		"decision": {record.Path(id), false, func(string) string { return "{" }},
+		"marker":   {"decisions/.tmp-open", false, func(string) string { return "../x" }},
+		"no id":    {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":""}`)},
+		"no scope": {record.Path(id), false, rewrite(at, `"impact":{}`)},
+		// Each of these is whole by itself, and only the others tell.
+		"another scope":   {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},
+		"another promise": {intent, false, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},
+		"another index":   {index, false, rewrite(`"request_id":"hold"`, `"at":"then","request_id":"hold"`)},
+		"no decision":     {record.Path(id), false, gone},
+		"no intent":       {intent, false, gone},
+		"lost index":      {index, false, gone},
 		"also withdraws":  {record.Path(id), false, rewrite(`"hold":`, `"withdraw":{"target_decision":"dec-x"},"hold":`)},
 		"unfinished, id":  {intent, true, rewrite(at, `"impact":{"scope":"task","id":""}`)},
 		"unfinished, two": {intent, true, rewrite(`"hold":`, `"withdraw":{"target_decision":"dec-x"},"hold":`)},
@@ -258,7 +279,7 @@ func TestDamagedHold(t *testing.T) {
 		first := s.started(t, "first")
 		errCut := errors.New("cut")
 		must(t, s.Locked(func() error {
-			e := record.Commit(s.Root, deferral("hold", "task", "elsewhere"), func(string) error {
+			e := s.commit(deferral("hold", "task", "elsewhere"), func(string) error {
 				if c.open {
 					return errCut
 				}
@@ -267,15 +288,22 @@ func TestDamagedHold(t *testing.T) {
 			if c.open && errors.Is(e, errCut) {
 				return nil
 			}
-			return errors.Join(e, record.Close(s.Root))
+			return e
 		}))
 		text, e := s.Root.ReadFile(c.file)
 		if name != "marker" {
 			must(t, e)
 		}
-		must(t, s.Root.WriteFile(c.file, []byte(c.damage(string(text))), 0600))
+		if changed := c.damage(string(text)); changed != "" {
+			must(t, s.Root.WriteFile(c.file, []byte(changed), 0600))
+		} else {
+			must(t, s.Root.Remove(c.file))
+		}
 		next := turn("second")
 		next.TaskID = "task"
+		if e := s.Locked(func() error { return s.ReviewReuse(next) }); !errors.Is(e, ErrUnverified) {
+			t.Error(name, "reuse", e)
+		}
 		if _, e := s.ExecuteExternal(next, func(*Job) error { t.Error(name, "started"); return nil }); !errors.Is(e, ErrUnverified) {
 			t.Error(name, e)
 		}
@@ -321,7 +349,7 @@ func TestDecidedBeforeDelivery(t *testing.T) {
 	commit := func(stage string, damage bool) func(*testing.T, *Store) error {
 		return func(t *testing.T, s *Store) error {
 			must(t, s.Locked(func() error {
-				if e := record.Commit(s.Root, deferral("hold", "task", "task"), cut(stage)); !errors.Is(e, errCut) {
+				if e := s.commit(deferral("hold", "task", "task"), cut(stage)); !errors.Is(e, errCut) {
 					return errors.Join(errors.New("not cut"), e)
 				}
 				return nil
@@ -391,7 +419,7 @@ func TestHoldLeftOpen(t *testing.T) {
 	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
 	j := s.started(t, "running")
 	errCut := errors.New("cut")
-	if e := record.Commit(s.Root, deferral("hold", "task", "task"), func(string) error { return errCut }); !errors.Is(e, errCut) {
+	if e := s.commit(deferral("hold", "task", "task"), func(string) error { return errCut }); !errors.Is(e, errCut) {
 		t.Fatal(e)
 	}
 	must(t, record.Reconcile(s.Root, nil))
@@ -515,5 +543,96 @@ func TestTakenBetweenStages(t *testing.T) {
 	}
 	if j, e := s.Get(taken.ID); e != nil || !j.StopRequested || s.stops(t, j.ID) != 1 {
 		t.Fatal(j, e)
+	}
+}
+
+// Nobody can tell whether a script may go on while the decisions cannot be read.
+// It is not started, neither for the first time nor again. A deferral that is
+// written down stops its work, also if the promise of it is damaged.
+func TestUnverifiedStages(t *testing.T) {
+	const intent = "decisions/intents/hold.json"
+	for name, c := range map[string]struct {
+		covers bool
+		stage  string
+		next   bool // a stage ran before
+		damage bool
+		idle   bool // somebody recovers before the next stage is due
+		stops  int  // once the records can be read again
+		while  int  // before that
+	}{
+		"first":              {true, "decision-recorded", false, true, false, 1, 1},
+		"next":               {true, "decision-recorded", true, true, false, 1, 1},
+		"recovered":          {true, "decision-recorded", true, true, true, 1, 1},
+		"promised":           {true, "decision-intent", true, true, false, 1, 0},
+		"elsewhere, first":   {false, "decision-recorded", false, true, false, 0, 0},
+		"elsewhere, next":    {false, "decision-recorded", true, true, true, 0, 0},
+		"elsewhere, whole":   {false, "decision-recorded", true, false, true, 0, 0},
+		"elsewhere, whole 1": {false, "decision-recorded", false, false, false, 0, 0},
+	} {
+		s := setup(t)
+		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "side", Study: "study", Branch: "side"})
+		j := s.started(t, "script")
+		g := &Group{store: s, JobID: j.ID}
+		stage := func() (bool, error) {
+			cmd := exec.Command("true")
+			e := g.Start(t.Context(), cmd)
+			if e == nil {
+				must(t, cmd.Wait())
+			}
+			return cmd.Process != nil, e
+		}
+		if c.next {
+			if ran, e := stage(); !ran || e != nil {
+				t.Fatal(name, e)
+			}
+		}
+		errCut := errors.New("cut")
+		if e := s.commit(deferral("hold", "task", map[bool]string{true: "task", false: "elsewhere"}[c.covers]), func(at string) error {
+			if at == c.stage {
+				return errCut
+			}
+			return nil
+		}); !errors.Is(e, errCut) {
+			t.Fatal(e)
+		}
+		whole, e := s.Root.ReadFile(intent)
+		must(t, e)
+		if c.damage {
+			must(t, s.Root.WriteFile(intent, []byte("{"), 0600))
+		}
+		for range 2 {
+			if c.idle {
+				must(t, s.Recover())
+				if n := s.stops(t, j.ID); n != c.while {
+					t.Error(name, n, "requests to stop by a recovery")
+				}
+			}
+			ran, e := stage()
+			if ran == c.damage || (e == nil) == c.damage {
+				t.Error(name, ran, e)
+			}
+			must(t, s.Recover())
+			if n := s.stops(t, j.ID); n != c.while {
+				t.Error(name, n, "requests to stop")
+			}
+		}
+		must(t, s.Root.WriteFile(intent, whole, 0600))
+		for range 2 {
+			must(t, s.Recover())
+			if n := s.stops(t, j.ID); n != c.stops {
+				t.Error(name, n, "requests to stop, repaired")
+			}
+		}
+		if ran, _ := stage(); ran != (c.stops == 0) {
+			t.Error(name, "after the repair", ran)
+		}
+		must(t, s.FinishExternal(j.ID, Receipt{Outcome: "stopped"}))
+		for range 2 {
+			must(t, s.Settle(j.ID, "p", 3))
+			must(t, s.Recover())
+		}
+		if j, e = s.Get(j.ID); e != nil || j.Exec != "exited" || j.Cost != 3 || j.CostState != "settled" {
+			t.Error(name, j, e)
+		}
 	}
 }

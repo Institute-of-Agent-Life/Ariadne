@@ -26,6 +26,9 @@ func adoption(t *testing.T, r *os.Root, w Write) *record.Intent {
 	in.Add(file, data)
 	index, _ := json.Marshal(map[string]any{"request_id": in.RequestID, "id": in.Decision.ID, "complete": true, "planned": []string{file}, "result_sha256": fs.Digest(in.Decision)})
 	in.Index = &record.File{Path: record.IndexFile("decision", in.RequestID), Data: index}
+	if e = errors.Join(r.MkdirAll("http-requests/decision", 0700), r.WriteFile(in.Index.Path, []byte("{}"), 0600)); e != nil {
+		t.Fatal(e)
+	}
 	return in
 }
 

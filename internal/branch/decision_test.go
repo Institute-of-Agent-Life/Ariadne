@@ -113,8 +113,16 @@ func TestOneRequest(t *testing.T) {
 		// The decision keeps its request, whatever became of the index.
 		mine = read(t, index(first))
 		must(t, os.Remove(index(first)))
-		refused("without its index", i+1)
+		for _, by := range []string{"tester", "another"} {
+			if e := f.enter(other, request, res.Run, by, p); !errors.Is(e, ErrConflict) {
+				t.Error(first, "without its index", by, e)
+			}
+		}
+		if log, e := decisions.All(f.Workspace()); !errors.Is(e, decisions.ErrDamaged) {
+			t.Error(first, "without its index", len(log), e)
+		}
 		must(t, os.WriteFile(index(first), mine, 0600))
+		refused("with its index again", i+1)
 		log, e := decisions.All(f.Workspace())
 		must(t, e)
 		x := log.Find(decisions.ID(request))
@@ -145,6 +153,64 @@ func TestOneRequest(t *testing.T) {
 			t.Error(first, "a decision that is not the promised one")
 		}
 		must(t, os.WriteFile(f.work+"/"+decisions.Path(x.ID), encode(*x), 0600))
+	}
+}
+
+// An adoption from before decisions existed can have got no further than its
+// index, which does not name a decision. Only the same request goes on from it.
+func TestEarlierIndex(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "t01", "base", nil)
+	p := f.propose(t, input(f.base, "group", f.selection(t, "c00650"), Change{Lever: "restore", Add: []string{focus}}))
+	res, e := f.Run(f.authorize(t, p))
+	must(t, e)
+	f.interrupt = stopAt("http-indexed")
+	if _, e = f.AdoptRequest("earlier", p.ID, res.Run, "tester"); !errors.Is(e, errStopped) {
+		t.Fatal(e)
+	}
+	f.interrupt = nil
+	file := decisions.IndexFile("adoption", "earlier")
+	first, e := readJSON[httpIndex](f.Workspace(), file)
+	must(t, e)
+	first.Planned = nil
+	must(t, f.Workspace().WriteFile(file, encode(first), 0600))
+	untouched := func(when string) {
+		t.Helper()
+		if got := read(t, f.work+"/"+file); string(got) != string(encode(first)) {
+			t.Fatal(when, string(got))
+		}
+		if all, e := f.AdoptionHistory(); e != nil || len(all) != 0 {
+			t.Fatal(when, all, e)
+		}
+	}
+	for range 2 {
+		must(t, f.Transact(func(*Dispatcher) error { return nil }))
+	}
+	untouched("by others")
+	if e = f.enter("adoption", "earlier", res.Run, "another", p); !errors.Is(e, ErrConflict) {
+		t.Fatal("another content", e)
+	}
+	if e = f.enter("decision", "earlier", res.Run, "tester", p); !errors.Is(e, ErrConflict) {
+		t.Fatal("another entry", e)
+	}
+	untouched("by other requests")
+	var got *Adoption
+	for range 2 {
+		a, e := f.AdoptRequest("earlier", p.ID, res.Run, "tester")
+		must(t, e)
+		if got != nil && string(encode(a)) != string(encode(got)) {
+			t.Fatal(a, got)
+		}
+		got = a
+	}
+	done, e := readJSON[httpIndex](f.Workspace(), file)
+	must(t, e)
+	if got.ID != first.ID || done.ID != first.ID || done.At != first.At || done.Digest != first.Digest || !done.Complete {
+		t.Fatal(got, done)
+	}
+	log, e := decisions.All(f.Workspace())
+	if e != nil || len(log) != 1 || log[0].Entry != decisions.EntryLegacy || log[0].Output("adoption").ID != first.ID {
+		t.Fatal(log, e)
 	}
 }
 

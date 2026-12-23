@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -40,8 +41,8 @@ func (d *Dispatcher) Decide(request string, input any, plan func(*Dispatcher) (*
 			return nil
 		},
 		file: func(r httpIndex) string { return decisions.Path(r.ID) },
-		load: func(r httpIndex) (*decisions.Decision, error) { return d.promised(r) },
-		publish: func(d *Dispatcher, r httpIndex) (*decisions.Decision, error) {
+		load: func(httpIndex) (*decisions.Decision, error) { return d.promised("decision", request) },
+		publish: func(d *Dispatcher, r *httpIndex) (*decisions.Decision, error) {
 			if planned == nil {
 				in, e := plan(d)
 				if e != nil {
@@ -83,39 +84,27 @@ func (d *Dispatcher) unclaimed(kind, request string) error {
 	return e
 }
 
-// promised returns the decision that a request led to, if it is the one that this
-// index promised. The indexes of two entries never agree, as they name different
-// outputs.
-func (d *Dispatcher) promised(r httpIndex) (*decisions.Decision, error) {
-	in, e := decisions.Promised(d.work, r.RequestID)
-	if errors.Is(e, os.ErrNotExist) {
+// promised returns the decision that a request led to through one entry. Reading
+// it compares it with the index of that entry too.
+func (d *Dispatcher) promised(kind, request string) (*decisions.Decision, error) {
+	x, e := decisions.Load(d.work, decisions.ID(request))
+	if errors.Is(e, os.ErrNotExist) || e == nil && (x.Entry == decisions.EntryLegacy) != (kind == "adoption") {
 		return nil, ErrConflict
 	}
-	if e != nil {
-		return nil, e
-	}
-	x, e := decisions.Load(d.work, in.Decision.ID)
-	if e != nil {
-		return nil, e
-	}
-	var done httpIndex
-	if in.Index == nil || json.Unmarshal(in.Index.Data, &done) != nil {
-		return nil, ErrConflict
-	}
-	r.Complete, r.ResultSHA256 = done.Complete, done.ResultSHA256
-	if canonical(r) != canonical(done) || canonical(x) != canonical(in.Decision) {
-		return nil, ErrConflict
-	}
-	return x, nil
+	return x, e
 }
 
-func (d *Dispatcher) commit(kind string, r httpIndex, in *decisions.Intent, result any) error {
+func (d *Dispatcher) commit(kind string, r *httpIndex, in *decisions.Intent, result any) error {
 	// This request may go on from an index that was left alone for a while.
 	if e := d.unclaimed(kind, r.RequestID); e != nil {
 		return e
 	}
-	r.Complete, r.ResultSHA256 = true, hash(encode(result))
-	in.Index = &decisions.File{Path: decisions.IndexFile(kind, r.RequestID), Data: encode(r)}
+	if kind == "adoption" {
+		r.Decision = hash(encode(in.Decision))
+	}
+	done := *r
+	done.Complete, done.ResultSHA256 = true, hash(encode(result))
+	in.Index = &decisions.File{Path: decisions.IndexFile(kind, r.RequestID), Data: encode(done)}
 	if e := decisions.Commit(d.work, in, d.stage); e != nil || in.Decision.Hold == nil {
 		return e
 	}
@@ -173,14 +162,18 @@ func (d *Dispatcher) adoptionRecord(a *Adoption, digest, request, entry string) 
 		var io *fs.PathError
 		return e != nil && entry == decisions.EntryMigrated && (errors.Is(e, os.ErrNotExist) || !errors.As(e, &io))
 	}
-	by, e := d.Executor(a.Run)
+	by := ""
+	_, e := d.Pin(x.Inputs[0])
+	if e == nil {
+		by, e = d.Executor(a.Run)
+	}
 	if e != nil && !lost(e) {
 		return x, e
 	}
 	x.ExecutedBy = cmp.Or(by, decisions.Unknown)
 	p, e := d.Proposal(a.Proposal)
-	if lost(e) {
-		return x, nil
+	if lost(e) || e == nil && (p.Reason != a.Reason || p.Scope != a.Scope || !reflect.DeepEqual(p.Changes, a.Changes)) {
+		return x, nil // another proposal of that name is not the one adopted
 	}
 	if e != nil {
 		return x, e
@@ -293,27 +286,27 @@ func (a *Adoption) identified() bool {
 // migrate gives the adoptions from before decisions existed one each. Nobody
 // recorded what had been seen, so that stays open.
 func (d *Dispatcher) migrate() error {
+	log, e := decisions.All(d.work)
+	if errors.Is(e, decisions.ErrDamaged) {
+		return nil // new work is refused until the damage is gone
+	} else if e != nil {
+		return e
+	}
 	files, e := list(d.work, "adoptions")
 	if e != nil {
 		return e
 	}
 	for _, file := range files {
 		a, digest, e := d.adoption(file)
-		if e != nil || a.DecisionRequestID != "" {
+		if e != nil || a.DecisionRequestID != "" || log.Made("adoption", a.ID) != nil {
 			continue // whoever reads the adoptions reports damage
 		}
-		request := migrated + a.ID
-		if known, e := decisions.Known(d.work, request); e != nil {
-			return e
-		} else if known {
-			continue
-		}
-		x, e := d.adoptionRecord(a, digest, request, decisions.EntryMigrated)
+		x, e := d.adoptionRecord(a, digest, migrated+a.ID, decisions.EntryMigrated)
 		if e != nil {
 			return e
 		}
 		if e = decisions.Commit(d.work, decisions.NewIntent(x), d.stage); errors.Is(e, decisions.ErrDamaged) {
-			return nil // new work is refused until the damage is gone
+			return nil
 		} else if e != nil {
 			return e
 		}
@@ -333,35 +326,26 @@ type AdoptionState struct {
 // Effective reports whether an adoption applies. One with a conflict never did.
 func (a AdoptionState) Effective() bool { return a.Status == "adopted" && a.WithdrawnBy == "" }
 
-// AdoptionHistory lists every adoption that was decided, also the withdrawn. An
-// adoption and its decision have to agree. It does not need dispatch.lock.
+// AdoptionHistory lists every adoption that was decided, also the withdrawn. It
+// does not need dispatch.lock.
 func (d *Dispatcher) AdoptionHistory() ([]AdoptionState, error) {
-	damaged := func(id string) error {
-		return fmt.Errorf("%w：%w：采纳 %s 与它的决定不符", ErrStale, decisions.ErrDamaged, id)
-	}
 	log, e := decisions.All(d.work)
 	if e != nil {
 		return nil, errors.Join(ErrStale, e)
 	}
-	before := log
 	files, e := list(d.work, "adoptions")
 	if e != nil {
 		return nil, e
 	}
 	out := []AdoptionState{}
 	for _, file := range files {
-		a, digest, e := d.adoption(file)
+		a, _, e := d.adoption(file)
 		if e != nil {
 			return nil, e
 		}
-		request := a.DecisionRequestID
-		if request == "" {
-			request = migrated + a.ID
-		}
-		id := decisions.ID(request)
-		x := log.Find(id)
+		x := log.Made("adoption", a.ID)
 		if x == nil && a.DecisionRequestID != "" {
-			if open, e := d.unfinished(request); e != nil {
+			if open, e := d.unfinished(a.DecisionRequestID); e != nil {
 				return nil, e
 			} else if open {
 				continue
@@ -370,21 +354,15 @@ func (d *Dispatcher) AdoptionHistory() ([]AdoptionState, error) {
 			if log, e = decisions.All(d.work); e != nil {
 				return nil, errors.Join(ErrStale, e)
 			}
-			if x = log.Find(id); x == nil {
-				return nil, damaged(a.ID)
+			if x = log.Made("adoption", a.ID); x == nil {
+				return nil, fmt.Errorf("%w：%w：采纳 %s 没有决定", ErrStale, decisions.ErrDamaged, a.ID)
 			}
 		}
+		state := AdoptionState{Adoption: *a}
 		if x != nil {
-			if y := x.Output("adoption"); y == nil || y.ID != a.ID || y.SHA256 != digest || x.Exception.Proposal != a.Proposal || x.Exception.Run != a.Run {
-				return nil, damaged(a.ID)
-			}
+			state.WithdrawnBy = log.WithdrawnBy(x.ID)
 		}
-		out = append(out, AdoptionState{*a, log.WithdrawnBy(id)})
-	}
-	for _, x := range before {
-		if y := x.Output("adoption"); y != nil && !slices.Contains(files, y.ID+".json") {
-			return nil, damaged(y.ID)
-		}
+		out = append(out, state)
 	}
 	return out, nil
 }
@@ -454,6 +432,7 @@ func (d *Dispatcher) Workspace() *os.Root { return d.work }
 type Facts struct {
 	Base
 	Study  decisions.Study
+	Ended  string // when the run did
 	Origin *baseline.Derivation
 	data   *baseData
 }
@@ -464,7 +443,25 @@ func (d *Dispatcher) Facts(run string) (*Facts, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Facts{b.Base, decisions.Study{ID: b.decl.Study.ID, Synthetic: b.decl.Synthetic}, b.origin, b}, nil
+	return &Facts{b.Base, decisions.Study{ID: b.decl.Study.ID, Synthetic: b.decl.Synthetic}, b.ended, b.origin, b}, nil
+}
+
+// Source returns the proposal and the preview that a run was made from. Names are
+// not enough: workspaces that share an archive can give the same one to different
+// proposals. What this workspace does not have, as the run pins it, is nil.
+func (d *Dispatcher) Source(x *baseline.Derivation) (*Proposal, *Preview, error) {
+	p, e := d.Proposal(x.Proposal)
+	if errors.Is(e, os.ErrNotExist) || e == nil && p.ContentSHA256 != x.ContentSHA256 {
+		return nil, nil, nil
+	}
+	if e != nil {
+		return nil, nil, e
+	}
+	v, e := d.ReadPreview(p.ID, x.Preview.Version)
+	if errors.Is(e, os.ErrNotExist) || e == nil && hash(encode(v)) != x.Preview.SHA256 {
+		return p, nil, nil
+	}
+	return p, v, e
 }
 
 // Fit reports whether new work may start from a run.

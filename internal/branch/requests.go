@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 // The index is a durable promise of an identity, not a pointer to the latest
@@ -24,6 +25,8 @@ type httpIndex struct {
 	ResultSHA256 string `json:"result_sha256,omitempty"`
 	// Planned names what else a decision writes: its id, or its other files.
 	Planned []string `json:"planned,omitempty"`
+	// Decision is the digest of the decision, if the result is another object.
+	Decision string `json:"decision_sha256,omitempty"`
 }
 
 // NewRequestID names a request of a caller that has no id of its own.
@@ -35,7 +38,7 @@ type operation[T any] struct {
 	check     func(string, *httpIndex) error
 	file      func(httpIndex) string
 	load      func(httpIndex) (*T, error)
-	publish   func(*Dispatcher, httpIndex) (*T, error)
+	publish   func(*Dispatcher, *httpIndex) (*T, error)
 	done      func() error // after the index of a publication is complete
 }
 
@@ -148,7 +151,7 @@ func indexed[T any](d *Dispatcher, kind, request string, input any, op operation
 			if e = d.httpStage("http-indexed"); e != nil {
 				return nil, e
 			}
-			obj, e = op.publish(d, *r)
+			obj, e = op.publish(d, r)
 			if e != nil {
 				return nil, e
 			}
@@ -475,7 +478,7 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 		load: func(r httpIndex) (*Preview, error) {
 			return d.ReadPreview(id, r.Version)
 		},
-		publish: func(d *Dispatcher, r httpIndex) (*Preview, error) {
+		publish: func(d *Dispatcher, r *httpIndex) (*Preview, error) {
 			p, b, e := d.ready(id)
 			if e != nil {
 				return nil, e
@@ -484,7 +487,11 @@ func (d *Dispatcher) PreviewRequest(request, id string) (*Preview, error) {
 			if e = d.agentReady(request, id); e != nil {
 				return nil, e
 			}
-			return d.previewJob(owner, p, b, r.Version)
+			v, e := d.previewJob(owner, p, b, r.Version)
+			if d.actor != nil && errors.Is(e, jobs.ErrHeld) {
+				e = d.refuse(Request{Proposal: id, RequestID: request}, "", e)
+			}
+			return v, e
 		},
 	})
 }
@@ -547,7 +554,7 @@ func (d *Dispatcher) JudgeRequest(request string, in JudgmentInput) (*Judgment, 
 			}
 			return j, nil
 		},
-		publish: func(d *Dispatcher, r httpIndex) (*Judgment, error) {
+		publish: func(d *Dispatcher, r *httpIndex) (*Judgment, error) {
 			if planned == nil {
 				j, e := d.judge(in, r.Version, r.At)
 				if e != nil {
@@ -558,7 +565,7 @@ func (d *Dispatcher) JudgeRequest(request string, in JudgmentInput) (*Judgment, 
 			if planned.ID != r.ID {
 				return nil, ErrConflict
 			}
-			return planned, replace(d.work, file(r), encode(planned))
+			return planned, replace(d.work, file(*r), encode(planned))
 		},
 	})
 }
@@ -581,7 +588,7 @@ func (d *Dispatcher) AuthorizeRequest(request, by, note string, items []Item, li
 		},
 		file: func(r httpIndex) string { return "authorizations/" + r.ID + "/authorization.json" },
 		load: func(r httpIndex) (*Authorization, error) { return d.Authorization(r.ID) },
-		publish: func(d *Dispatcher, r httpIndex) (*Authorization, error) {
+		publish: func(d *Dispatcher, r *httpIndex) (*Authorization, error) {
 			if planned == nil {
 				a, e := d.prepareAuthorization(by, note, items, limit, r.At)
 				if e != nil {
@@ -610,7 +617,7 @@ func (d *Dispatcher) CreateSweepRequest(request, base, lever, each string) (*Swe
 			}
 			return s, nil
 		},
-		publish: func(d *Dispatcher, r httpIndex) (*Sweep, error) {
+		publish: func(d *Dispatcher, r *httpIndex) (*Sweep, error) {
 			return d.createSweep(r.ID, base, lever, each, func(s *Sweep, k string, p *Proposal, b *baseData) (*Preview, error) {
 				return d.sweepPreview(request, s, k, p, b)
 			})
@@ -636,25 +643,21 @@ func (d *Dispatcher) AdoptRequest(request, id, run, by string) (*Adoption, error
 		file: file,
 		load: func(r httpIndex) (*Adoption, error) {
 			a, e := readJSON[Adoption](d.work, file(r))
-			if e != nil || a.Schema != "ariadne.adoption/v1" || a.ID != r.ID || a.Proposal != id || a.Run != run || a.By != by || a.DecisionRequestID != "" && a.DecisionRequestID != request {
+			if e != nil || a.Schema != "ariadne.adoption/v1" || a.ID != r.ID || a.Proposal != id || a.Run != run || a.By != by {
 				return nil, ErrStale
 			}
-			if a.DecisionRequestID == "" {
-				return a, nil // from before decisions existed
+			if _, e = d.promised("adoption", request); errors.Is(e, ErrConflict) && a.DecisionRequestID == "" {
+				e = nil // from before decisions existed
 			}
-			x, e := d.promised(r)
-			if e != nil {
-				return nil, e
-			}
-			if x.Output("adoption").SHA256 != hash(encode(a)) {
-				return nil, ErrStale
-			}
-			return a, nil
+			return a, e
 		},
-		publish: func(d *Dispatcher, r httpIndex) (*Adoption, error) {
+		publish: func(d *Dispatcher, r *httpIndex) (*Adoption, error) {
 			a, in, e := d.PlanAdoption(r.ID, request, id, run, by)
 			if e != nil {
 				return nil, e
+			}
+			if r.Planned == nil { // an index from before decisions existed
+				r.Planned = []string{decisions.ID(request)}
 			}
 			return a, d.commit("adoption", r, in, a)
 		},

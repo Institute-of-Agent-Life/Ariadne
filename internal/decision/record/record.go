@@ -4,8 +4,10 @@
 package record
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"slices"
@@ -206,11 +208,35 @@ func (d Decision) Output(kind string) *Ref {
 	return nil
 }
 
-// Load returns one decision.
+// Input returns the first reference of one kind that a decision rests on, or an
+// empty one.
+func (d Decision) Input(kind string) Ref {
+	if i := slices.IndexFunc(d.Inputs, func(r Ref) bool { return r.Kind == kind }); i >= 0 {
+		return d.Inputs[i]
+	}
+	return Ref{}
+}
+
+// Load returns one decision, if everything on disk agrees about it.
 func Load(r *os.Root, id string) (*Decision, error) {
 	if !fs.ID(id) {
 		return nil, ErrInvalid
 	}
+	d, e := alone(r, id)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if e == nil {
+		d, e = settled(r, d.RequestID)
+	}
+	if e != nil || d == nil {
+		return nil, fmt.Errorf("%w：决定 %s：%v", ErrDamaged, id, e)
+	}
+	return d, nil
+}
+
+// alone reads the file of a decision and compares it with nothing.
+func alone(r *os.Root, id string) (*Decision, error) {
 	var d Decision
 	if e := fs.Read(r, Path(id), &d); e != nil {
 		return nil, e
@@ -221,28 +247,74 @@ func Load(r *os.Root, id string) (*Decision, error) {
 	return &d, nil
 }
 
+// settled returns the decision of an intent, or nothing while it is only
+// promised. Reading takes no lock, so what looks wrong may just have been written
+// and gets a second look.
+func settled(r *os.Root, request string) (d *Decision, e error) {
+	for range 2 {
+		in, bad := Promised(r, request)
+		if e = bad; e != nil {
+			continue
+		}
+		recorded, whole, bad := in.check(r)
+		if e = bad; e == nil && !whole {
+			var open string
+			if open, e = Unfinished(r); e == nil && open != request {
+				e = ErrDamaged
+			}
+		}
+		if e == nil && recorded {
+			return &in.Decision, nil
+		}
+		if e == nil {
+			return nil, nil
+		}
+	}
+	return nil, e
+}
+
+// stored lists the identifiers of the records in a directory.
+func stored(r *os.Root, dir string) (ids []string, e error) {
+	names, e := fs.Names(r, dir)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	for _, name := range names {
+		if id, ok := strings.CutSuffix(name, ".json"); ok && !strings.HasPrefix(name, ".") {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, e
+}
+
 // Log is every decision of a workspace, oldest first.
 type Log []Decision
 
 func All(r *os.Root) (Log, error) {
-	names, e := fs.Names(r, "decisions")
-	if errors.Is(e, os.ErrNotExist) {
-		return nil, nil
+	// A decision has its intent first, so this order misses none.
+	ids, e := stored(r, "decisions")
+	if e != nil {
+		return nil, e
 	}
+	requests, e := stored(r, "decisions/intents")
 	if e != nil {
 		return nil, e
 	}
 	var out Log
-	for _, name := range names {
-		id, ok := strings.CutSuffix(name, ".json")
-		if !ok || strings.HasPrefix(name, ".") {
-			continue
-		}
-		d, e := Load(r, id)
+	for _, request := range requests {
+		d, e := settled(r, request)
 		if e != nil {
-			return nil, errors.Join(ErrDamaged, e)
+			return nil, fmt.Errorf("%w：决定请求 %s：%v", ErrDamaged, request, e)
 		}
-		out = append(out, *d)
+		if d != nil {
+			out = append(out, *d)
+		}
+	}
+	for _, id := range ids {
+		if out.Find(id) == nil {
+			return nil, fmt.Errorf("%w：决定 %s 没有原始记录", ErrDamaged, id)
+		}
 	}
 	slices.SortFunc(out, func(a, b Decision) int {
 		x, _ := time.Parse(time.RFC3339Nano, a.At)
@@ -261,6 +333,44 @@ func All(r *os.Root) (Log, error) {
 	return out, nil
 }
 
+// Holds returns the deferrals and rejections in force. If the records are damaged
+// it says so, and returns those that can still be told: the work that they cover
+// has to stop all the same.
+func Holds(r *os.Root) (Log, error) {
+	log, bad := All(r)
+	if !errors.Is(bad, ErrDamaged) {
+		return log.Holds(), bad
+	}
+	ids, _ := stored(r, "decisions")
+	requests, _ := stored(r, "decisions/intents")
+	promised, ended := map[string]Decision{}, map[string]bool{}
+	for _, request := range requests {
+		var in Intent
+		if fs.Read(r, intentFile(request), &in) == nil && in.Decision.valid() {
+			promised[in.Decision.ID] = in.Decision
+			log = append(log, in.Decision)
+		}
+	}
+	var out Log
+	for _, id := range ids {
+		d, e := alone(r, id)
+		if e != nil {
+			continue
+		}
+		log = append(log, *d)
+		if p, ok := promised[id]; d.Hold != nil && (!ok || bytes.Equal(encode(p), encode(d))) {
+			out = append(out, *d)
+		}
+	}
+	// Either copy of a withdrawal is enough to leave the work alone.
+	for _, d := range log {
+		if d.Withdraw != nil {
+			ended[d.Withdraw.TargetDecision] = true
+		}
+	}
+	return slices.DeleteFunc(out, func(d Decision) bool { return ended[d.ID] }), bad
+}
+
 // Of keeps the decisions of one study.
 func (l Log) Of(s Study) Log {
 	var out Log
@@ -275,6 +385,16 @@ func (l Log) Of(s Study) Log {
 func (l Log) Find(id string) *Decision {
 	for i := range l {
 		if l[i].ID == id {
+			return &l[i]
+		}
+	}
+	return nil
+}
+
+// Made returns the decision that wrote an object.
+func (l Log) Made(kind, id string) *Decision {
+	for i := range l {
+		if out := l[i].Output(kind); out != nil && out.ID == id {
 			return &l[i]
 		}
 	}

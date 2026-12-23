@@ -396,6 +396,9 @@ func (d *Dispatcher) previewJob(owner previewOwner, p *Proposal, b *baseData, n 
 		return nil, e
 	}
 	j, e = d.deliver(s, j, nonce)
+	if e == nil {
+		e = withheld(s, j)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -451,10 +454,25 @@ func (d *Dispatcher) runJob(p *Proposal, b *baseData, x Binding, name, digest st
 		return d.reuseResult(j)
 	}
 	j, e = d.deliver(s, j, nonce)
+	if e == nil {
+		e = withheld(s, j)
+	}
 	if e != nil {
 		return nil, e
 	}
 	return d.jobResult(j, x, b)
+}
+
+// withheld returns ErrHeld for work that was handed out, and that a deferral then
+// kept from starting. The caller holds dispatch.lock.
+func withheld(s *jobs.Store, j *jobs.Job) error {
+	if !j.NeverRan() {
+		return nil
+	}
+	if e := s.TakenLocked(j); errors.Is(e, jobs.ErrHeld) {
+		return fmt.Errorf("%w: %w", ErrConflict, e)
+	}
+	return nil
 }
 func (d *Dispatcher) joinRun(x Binding, b *baseData) (*Result, error) {
 	d.unlock()

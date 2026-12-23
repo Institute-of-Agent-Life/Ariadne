@@ -18,22 +18,29 @@ var ErrHeld = fmt.Errorf("%w：研究者已暂缓或否决这个范围", ErrConf
 // Unlike a takeover it holds for the researcher too.
 func (s *Store) heldLocked(j *Job) error {
 	// A decision that cannot be completed may be the one that covers this work.
-	e := s.completeDecision()
-	if e != nil {
-		return errors.Join(ErrUnverified, e)
+	bad := s.completeDecision()
+	if bad != nil {
+		bad = errors.Join(ErrUnverified, bad)
 	}
+	ids, e := s.HeldByLocked(j)
+	if len(ids) > 0 {
+		return errors.Join(fmt.Errorf("%w（决定 %s）", ErrHeld, ids[0]), bad, e)
+	}
+	return errors.Join(bad, e)
+}
+
+// HeldByLocked names the deferrals and rejections in force that cover a job. An
+// error says that there may be others.
+func (s *Store) HeldByLocked(j *Job) (ids []string, e error) {
 	holds, e := s.holds()
-	if e != nil {
-		return e
-	}
 	for _, d := range holds {
-		if in, e := s.covers(d, j); e != nil {
-			return e
-		} else if in {
-			return fmt.Errorf("%w（决定 %s）", ErrHeld, d.ID)
+		in, bad := s.covers(d, j)
+		if in {
+			ids = append(ids, d.ID)
 		}
+		e = errors.Join(e, bad)
 	}
-	return nil
+	return ids, e
 }
 
 // completeDecision finishes a decision that was cut off. The work that it covers
@@ -48,12 +55,14 @@ func (s *Store) completeDecision() error {
 	})
 }
 
+// holds returns what is in force, and with ErrUnverified what can still be told
+// of it.
 func (s *Store) holds() (record.Log, error) {
-	all, e := record.All(s.Root)
+	out, e := record.Holds(s.Root)
 	if errors.Is(e, record.ErrDamaged) {
-		return nil, errors.Join(ErrUnverified, e)
+		e = errors.Join(ErrUnverified, e)
 	}
-	return all.Holds(), e
+	return out, e
 }
 
 // covers reports whether a job works in the scope of a decision: on the
@@ -133,13 +142,13 @@ func (j *Job) Passed() bool { return !j.Terminal() && j.Exec != "registered" }
 // StopHeldLocked asks the work that a deferral or a rejection covers to stop,
 // once per job. The caller holds dispatch.lock.
 func (s *Store) StopHeldLocked() error {
-	holds, e := s.holds()
-	if e != nil {
-		return e
+	holds, bad := s.holds()
+	if bad != nil && !errors.Is(bad, ErrUnverified) {
+		return bad
 	}
-	var bad error
 	for _, d := range holds {
-		if e = s.stopHeld(d); e != nil && !errors.Is(e, ErrUnverified) {
+		e := s.stopHeld(d)
+		if e != nil && !errors.Is(e, ErrUnverified) {
 			return e
 		}
 		bad = errors.Join(bad, e)

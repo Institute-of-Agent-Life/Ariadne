@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -28,13 +29,23 @@ type Intent struct {
 	Files     []File   `json:"files"`
 	// Index is the finished request index. A migrated decision has none.
 	Index *File `json:"index"`
+	// Allocated is the digest of the index as it was when the request got its
+	// identity. Only the finished one may take its place.
+	Allocated string `json:"allocated_sha256,omitempty"`
 }
 
 func intentFile(request string) string { return "decisions/intents/" + request + ".json" }
 
-// open names the request of the only decision that can be unfinished. Without
-// it every lock holder would have to compare all intents with all decisions.
+// open names the request of the only decision that can be unfinished. What is
+// missing of any other is lost.
 const open = "decisions/.tmp-open"
+
+// marker is what it says. The intent cannot vouch for itself, and until the
+// decision is complete there is nothing else to compare it with.
+type marker struct {
+	RequestID string `json:"request_id"`
+	SHA256    string `json:"intent_sha256"`
+}
 
 func NewIntent(d Decision) *Intent {
 	d.Schema, d.ID = "ariadne.decision/v1", ID(d.RequestID)
@@ -80,10 +91,20 @@ func Commit(r *os.Root, in *Intent, stage func(string) error) error {
 	if !in.valid(r) {
 		return ErrInvalid
 	}
+	if in.Index != nil {
+		allocated, e := read(r, in.Index.Path)
+		if e != nil {
+			return errors.Join(ErrInvalid, e)
+		}
+		in.Allocated = fs.Hash(allocated)
+	}
+	if _, _, e := in.check(r); e != nil {
+		return e
+	}
 	if _, e := fs.Dir(r, true, "decisions", "intents"); e != nil {
 		return e
 	}
-	if e := swap(r, open, []byte(in.RequestID)); e != nil {
+	if e := swap(r, open, encode(marker{in.RequestID, fs.Hash(encode(in))})); e != nil {
 		return e
 	}
 	if e := put(r, intentFile(in.RequestID), encode(in)); e != nil {
@@ -93,6 +114,52 @@ func Commit(r *os.Root, in *Intent, stage func(string) error) error {
 		return e
 	}
 	return in.finish(r, stage)
+}
+
+// check compares an intent with everything else on disk about its decision: the
+// marker, the file of the decision, what it wrote and the request index. Whoever
+// writes, completes or reads a decision asks here. A contradiction is damage. A
+// file that is not there yet is for the caller to judge.
+func (in *Intent) check(r *os.Root) (recorded, whole bool, e error) {
+	m, e := opened(r)
+	if e != nil {
+		return false, false, e
+	}
+	if m.RequestID == in.RequestID && m.SHA256 != fs.Hash(encode(in)) {
+		return false, false, ErrDamaged
+	}
+	whole = true
+	for _, f := range append(slices.Clone(in.Files), File{Path(in.Decision.ID), encode(in.Decision)}) {
+		got, e := read(r, f.Path)
+		recorded = e == nil // the decision comes last
+		if errors.Is(e, os.ErrNotExist) {
+			whole = false
+		} else if e != nil {
+			return false, false, e
+		} else if !bytes.Equal(got, f.Data) {
+			return false, false, ErrDamaged
+		}
+	}
+	if in.Index == nil {
+		// The adoption was there before its decision.
+		out := in.Decision.Output("adoption")
+		name, _ := out.Path()
+		if got, e := read(r, name); e != nil || fs.Hash(got) != out.SHA256 {
+			return false, false, errors.Join(ErrDamaged, e)
+		}
+		return recorded, whole, nil
+	}
+	got, e := read(r, in.Index.Path)
+	if e != nil {
+		return false, false, errors.Join(ErrDamaged, e)
+	}
+	if !bytes.Equal(got, in.Index.Data) {
+		if fs.Hash(got) != in.Allocated {
+			return false, false, ErrDamaged
+		}
+		whole = false
+	}
+	return recorded, whole, nil
 }
 
 func (in *Intent) finish(r *os.Root, stage func(string) error) error {
@@ -121,14 +188,18 @@ func Close(r *os.Root) error {
 // Unfinished returns the request of the decision that is being written or was
 // cut off, or nothing.
 func Unfinished(r *os.Root) (string, error) {
-	request, e := read(r, open)
-	if errors.Is(e, os.ErrNotExist) {
-		return "", nil
+	m, e := opened(r)
+	return m.RequestID, e
+}
+
+func opened(r *os.Root) (m marker, e error) {
+	if e = fs.Read(r, open, &m); errors.Is(e, os.ErrNotExist) {
+		return marker{}, nil
 	}
-	if e != nil || !fs.ID(string(request)) {
-		return "", errors.Join(ErrDamaged, e)
+	if e != nil || !fs.ID(m.RequestID) {
+		return marker{}, errors.Join(ErrDamaged, e)
 	}
-	return string(request), nil
+	return m, nil
 }
 
 // Promised returns the intent of a request that led to a decision.
@@ -159,6 +230,9 @@ func Reconcile(r *os.Root, stop func(Decision) error) error {
 	if errors.Is(e, os.ErrNotExist) {
 		return Close(r) // nothing was promised yet
 	}
+	if e == nil {
+		_, _, e = in.check(r)
+	}
 	if e != nil {
 		return e
 	}
@@ -181,17 +255,10 @@ func Reconcile(r *os.Root, stop func(Decision) error) error {
 	return Close(r)
 }
 
-// put writes a file that never changes. A file that is there already must be
-// the same one.
+// put writes a file that never changes. One that is there already was compared
+// by check.
 func put(r *os.Root, name string, data []byte) error {
-	old, e := read(r, name)
-	if e == nil {
-		if !bytes.Equal(old, data) {
-			return ErrDamaged
-		}
-		return nil
-	}
-	if !errors.Is(e, os.ErrNotExist) {
+	if _, e := r.Lstat(name); !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
 	dir, e := prepare(r, name)

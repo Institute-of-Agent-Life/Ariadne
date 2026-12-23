@@ -151,7 +151,7 @@ func (in *Intent) valid(r *os.Root) bool {
 		return false
 	}
 	if d.Withdraw != nil {
-		if target, e := Load(r, d.Withdraw.TargetDecision); e != nil || !d.ends(target) {
+		if target, e := alone(r, d.Withdraw.TargetDecision); e != nil || !d.ends(target) {
 			return false
 		}
 	}
@@ -171,10 +171,11 @@ func (in *Intent) valid(r *os.Root) bool {
 		}
 		planned = append(planned, f.Path)
 	}
-	id, result := d.ID, fs.Hash(encode(d))
+	// Either way the index has a digest of the whole decision.
+	id, result, decision := d.ID, fs.Hash(encode(d)), ""
 	if index == "adoption" {
 		out := d.Output("adoption")
-		id, result, planned = out.ID, out.SHA256, []string{d.ID}
+		id, result, decision, planned = out.ID, out.SHA256, result, []string{d.ID}
 	}
 	var x struct {
 		RequestID string   `json:"request_id"`
@@ -182,8 +183,9 @@ func (in *Intent) valid(r *os.Root) bool {
 		Complete  bool     `json:"complete"`
 		Planned   []string `json:"planned"`
 		Result    string   `json:"result_sha256"`
+		Decision  string   `json:"decision_sha256"`
 	}
-	return json.Unmarshal(in.Index.Data, &x) == nil && x.RequestID == in.RequestID && x.ID == id && x.Complete && x.Result == result && slices.Equal(x.Planned, planned)
+	return json.Unmarshal(in.Index.Data, &x) == nil && x.RequestID == in.RequestID && x.ID == id && x.Complete && x.Result == result && x.Decision == decision && slices.Equal(x.Planned, planned)
 }
 
 // IndexFile is where an entry keeps what it promised for a request.

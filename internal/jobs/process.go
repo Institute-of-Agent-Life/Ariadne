@@ -80,7 +80,7 @@ func (g *Group) Start(ctx context.Context, cmd *exec.Cmd) error {
 			// A takeover can have been cut off before it asked this work to stop.
 			if e = g.store.TakenLocked(j); errors.Is(e, ErrTaken) || errors.Is(e, ErrHeld) {
 				return errors.Join(context.Canceled, g.store.stopLocked(j))
-			} else if e != nil && !errors.Is(e, ErrUnverified) {
+			} else if e != nil {
 				return e
 			}
 			if e = ctx.Err(); e != nil {
