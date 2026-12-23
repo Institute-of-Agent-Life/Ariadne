@@ -87,6 +87,9 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
+	if x := explain(e); x != nil {
+		return x.text
+	}
 	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
 		if errors.Is(e, known) {
 			return known.Error()
@@ -96,6 +99,9 @@ func describe(e error) string {
 }
 
 func status(e error) (int, string) {
+	if x := explain(e); x != nil {
+		return x.status, x.code
+	}
 	for _, x := range []struct {
 		error
 		status int
@@ -116,6 +122,10 @@ func status(e error) (int, string) {
 }
 
 func refuse(w http.ResponseWriter, e error) {
+	if x := explain(e); x != nil {
+		x.send(w)
+		return
+	}
 	status, code := status(e)
 	text := describe(e)
 	switch code {
@@ -333,7 +343,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = []route{
+var routes = slices.Concat(sceneRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},
@@ -369,9 +379,9 @@ var routes = []route{
 	{"GET", "ideas", (*visit).ideas},
 	{"GET", "egress/*", (*visit).sent},
 	{"GET", "acceptance", (*visit).acceptance},
-}
+})
 
-// match returns what stands in place of the star.
+// match returns what stands in place of the last star.
 func match(pattern string, path []string) (string, bool) {
 	parts, id := strings.Split(pattern, "/"), ""
 	if len(parts) != len(path) {
@@ -379,12 +389,14 @@ func match(pattern string, path []string) (string, bool) {
 	}
 	for i, p := range parts {
 		if p == "*" {
-			id = path[i]
+			if id = path[i]; !plainID.MatchString(id) {
+				return "", false
+			}
 		} else if p != path[i] {
 			return "", false
 		}
 	}
-	return id, id == "" || plainID.MatchString(id)
+	return id, true
 }
 
 // serve answers a route of the desk, and reports false for any other.
