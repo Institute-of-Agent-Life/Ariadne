@@ -541,6 +541,7 @@ func (s *Store) block(j *Job, cause error) error {
 	j.CostState = "settled"
 	return errors.Join(cause, s.save(j, "blocked"))
 }
+
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	// The check below can publish a risk record. Save the nonce first, so an
 	// interruption between the two leaves a registration that can be resumed.
