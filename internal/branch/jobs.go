@@ -250,7 +250,12 @@ func (d *Dispatcher) validateGrant(j *jobs.Job) error {
 		return ErrConflict
 	}
 	// The last moment at which nothing has started and all of it can be undone.
-	if _, _, e := d.ready(j.Proposal); e != nil {
+	// What replaces an input was compared with its source before the dispatch.
+	// Here only the copy that will run is checked, because a supervisor has no
+	// source.
+	if _, b, e := d.checked(j.Proposal); e != nil {
+		return e
+	} else if e = d.fit(b); e != nil {
 		return e
 	}
 	if j.Kind == "preview" {
@@ -571,7 +576,7 @@ func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) 
 		return nil, e
 	}
 	line, _, e := baseline.RunDerived(x.Name, j.Runs, func(actual *baseline.Derivation, digest string) error {
-		if !x.matches(actual) || x.Digest != digest || !reflect.DeepEqual(actual.Changes, p.Changes) || !reflect.DeepEqual(actual.CodeChange, p.derived()) {
+		if !x.matches(actual) || x.Digest != digest || !reflect.DeepEqual(actual.Changes, p.Changes) || !reflect.DeepEqual(actual.CodeChange, p.derived()) || !reflect.DeepEqual(actual.Replace, p.replaced()) {
 			return ErrStale
 		}
 		return d.checkRoots()
@@ -713,6 +718,7 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 	}
 	diff := map[string]bool{}
 	next := tables{}
+	sample := 0
 	for _, level := range []string{"membership", "unit", "sample"} {
 		spec := b.decl.Levels[level]
 		formal, e := v.Evidence(spec.File)
@@ -726,6 +732,9 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		old, e := parseCSV(preview, spec.Key)
 		if e != nil {
 			return nil, e
+		}
+		if level == "sample" {
+			sample = len(old)
 		}
 		t, e := parseCSV(formal, spec.Key)
 		if e != nil {
@@ -744,6 +753,11 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		b.diff(p, scope, next)
 		for _, k := range scope.Outside {
 			diff[k] = true
+		}
+	}
+	if p.Scope == scopeInputs {
+		if e = d.driftInputs(v, p, b, sample, diff); e != nil {
+			return nil, e
 		}
 	}
 	return sorted(diff), nil

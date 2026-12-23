@@ -384,6 +384,9 @@ func (d *Dispatcher) dispatch(req Request, p *Proposal, b *baseData, s *Sweep, e
 	if e := d.fit(b); e != nil {
 		return nil, e
 	}
+	if _, e := d.fetch(p, b); e != nil {
+		return nil, e
+	}
 	if c != nil && !opt.Rerun {
 		j := bind.job(nil)
 		j.Conditions, j.ReuseFrom = c, opt.ReuseFrom

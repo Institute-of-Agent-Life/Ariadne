@@ -76,6 +76,7 @@ type baseData struct {
 	sets            map[string][]string
 	values          map[string]string
 	data            tables
+	outputs         map[string]string
 	status, ended   string
 	origin          *baseline.Derivation // nil for a base that nobody derived
 }
@@ -248,7 +249,7 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
 	}
-	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, outputs: map[string]string{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
 	if b.manifest.Spec == nil {
 		return nil, ErrInvalid
 	}
@@ -267,6 +268,9 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 				b.LeversSHA256 = f.SHA256
 			}
 		}
+	}
+	for _, o := range v.Record.Outputs {
+		b.outputs[o.Path] = o.SHA256
 	}
 	if b.LeversSHA256 == "" || len(b.files) != len(v.Manifest.Files) {
 		return nil, fmt.Errorf("%w: 缺少 levers.json 或登记来源", ErrInvalid)
