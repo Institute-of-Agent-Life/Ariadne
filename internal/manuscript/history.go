@@ -103,20 +103,38 @@ func (m Meaning) differs(n Meaning) []string {
 	return out
 }
 
-// Timeline shows when a hypothesis took its present meaning. It is only shown
-// if the hypothesis itself may be.
+// Timeline shows when a hypothesis took its present meaning.
 func (s *Store) Timeline(hypothesis refs.Ref) ([]Moment, error) {
-	if s.Hypotheses == nil {
-		return nil, ErrNotWired
-	}
-	if err := s.permitted(Fragment, hypothesis); err != nil {
-		return nil, err
-	}
-	p, err := s.Hypotheses.Past(hypothesis)
+	p, state, err := s.history(hypothesis)
 	if err != nil {
 		return nil, err
 	}
+	if state != open {
+		return nil, refuse(state)
+	}
 	return timeline(p)
+}
+
+// history reads a hypothesis with all its versions. Each of them has a say in how
+// the others are judged, so one that may not be shown hides them all.
+func (s *Store) history(hypothesis refs.Ref) (Past, string, error) {
+	if s.Hypotheses == nil {
+		return Past{}, open, ErrNotWired
+	}
+	state, err := s.hides(hypothesis)
+	if err != nil || state != open {
+		return Past{}, state, err
+	}
+	p, err := s.Hypotheses.Past(hypothesis)
+	if err != nil {
+		return p, open, err
+	}
+	all := []refs.Ref{}
+	for _, v := range p.Versions {
+		all = append(all, v.Ref)
+	}
+	state, err = s.hides(all...)
+	return p, state, err
 }
 
 // confirms refuses to call a hypothesis confirmatory that was stated after the
@@ -146,7 +164,19 @@ func (s *Store) confirmed(p Paper) error {
 }
 
 func (s *Store) role(hypothesis refs.Ref) (string, error) {
-	all, err := s.Timeline(hypothesis)
+	p, state, err := s.history(hypothesis)
+	if err != nil {
+		return "", err
+	}
+	if state != open {
+		return "", refuse(state)
+	}
+	return p.role(hypothesis)
+}
+
+// role is the strongest that a paper may call a version.
+func (p Past) role(hypothesis refs.Ref) (string, error) {
+	all, err := timeline(p)
 	if err != nil {
 		return "", err
 	}

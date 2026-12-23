@@ -111,6 +111,10 @@ type VerifyRequest struct {
 	Note string    `json:"note"`
 }
 
+// A run says what it used a file for. It says so of no file that it is the
+// sample.
+var partRoles = map[string]string{"code": "script", "data": "input"}
+
 // Verify looks a part up in a run. Without a run it stays only provided. A run
 // that holds the data does not vouch for the numbers on the card.
 func (s *Store) Verify(study refs.Study, by refs.Actor, q VerifyRequest) (refs.Object, error) {
@@ -120,12 +124,12 @@ func (s *Store) Verify(study refs.Study, by refs.Actor, q VerifyRequest) (refs.O
 	if !one(q.Part, cardParts...) {
 		return refs.Object{}, invalid("part")
 	}
-	files := []string{}
+	files := []RunFile{}
 	if q.Run != nil {
 		if err := s.cited(study, "run", *q.Run); err != nil {
 			return refs.Object{}, err
 		}
-		if err := s.permitted(Derived, *q.Run); err != nil {
+		if err := s.permitted(*q.Run); err != nil {
 			return refs.Object{}, err
 		}
 		r, err := s.result(*q.Run)
@@ -140,7 +144,7 @@ func (s *Store) Verify(study refs.Study, by refs.Actor, q VerifyRequest) (refs.O
 			return refuse("part_absent")
 		}
 		if p.Note, p.Run, p.State = q.Note, q.Run, Provided; q.Run != nil {
-			if p.SHA256 == "" || !slices.Contains(files, p.SHA256) {
+			if role := partRoles[q.Part]; role == "" || !slices.Contains(files, RunFile{role, p.SHA256}) {
 				return refuse("not_in_run")
 			}
 			p.State = Verified

@@ -315,7 +315,7 @@ func runRef(id string) refs.Ref {
 func report(term, estimate, se string, n int) *Result {
 	groups := 3
 	return &Result{Report: &estmodel.Report{Term: term, Sample: "full", N: n, Inference: estmodel.Statistics{Estimate: json.Number(estimate), SE: json.Number(se),
-		CI: []json.Number{"0.1", "0.3"}, Groups: &groups}}, ModelSHA256: fs.Hash([]byte(term)), Files: []string{fs.Hash([]byte("data"))}}
+		CI: []json.Number{"0.1", "0.3"}, Groups: &groups}}, ModelSHA256: fs.Hash([]byte(term)), Files: []RunFile{{"input", fs.Hash([]byte("data"))}, {"script", fs.Hash([]byte("code"))}}}
 }
 
 func at(run, term, field string) ResultLoc {

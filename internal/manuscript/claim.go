@@ -2,6 +2,7 @@ package manuscript
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -101,6 +102,22 @@ type Claim struct {
 	Thaws      []Thaw      `json:"thaws"`
 }
 
+func (c Claim) refs() []refs.Ref {
+	out := []refs.Ref{}
+	if c.Result != nil {
+		out = append(out, c.Result.Ref)
+	}
+	for _, a := range c.Assertions {
+		for _, e := range a.Evidence {
+			out = append(out, e.Ref)
+		}
+		if a.Hypothesis != nil {
+			out = append(out, *a.Hypothesis)
+		}
+	}
+	return out
+}
+
 type ClaimRequest struct {
 	library.Head
 	Paper      string      `json:"paper"`
@@ -114,22 +131,20 @@ func (s *Store) SaveClaim(study refs.Study, by refs.Actor, q ClaimRequest) (refs
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
 	}
-	d, err := s.desk(study, q.Paper)
-	if err != nil {
-		return refs.Object{}, err
+	id := name(q.Head, "claim")
+	return s.change(study, by, q.Head, "paper_claim", q.Paper, id, q, func(d *desk) (any, error) {
+		c, old := Claim{"ariadne.paper-claim/v1", q.Anchor, slices.Clone(q.Assertions), q.Result, []Thaw{}}, d.claim(id)
+		c.Thaws = list(old.Is.Thaws)
+		return c, d.checkClaim(&c, old.Is)
+	})
+}
+
+// claim is the newest version of a claim of the paper, or an empty one.
+func (d *desk) claim(id string) kept[Claim] {
+	if i := slices.IndexFunc(d.claims, func(c kept[Claim]) bool { return c.Ref.ID == d.id+"/"+id }); i >= 0 {
+		return d.claims[i]
 	}
-	id := q.Paper + "/" + name(q.Head, "claim")
-	c := Claim{"ariadne.paper-claim/v1", q.Anchor, slices.Clone(q.Assertions), q.Result, []Thaw{}}
-	if i := slices.IndexFunc(d.claims, func(x kept[Claim]) bool { return x.Ref.ID == id }); i >= 0 {
-		c.Thaws = d.claims[i].Is.Thaws
-		err = d.checkClaim(&c, d.claims[i].Is)
-	} else {
-		err = d.checkClaim(&c, Claim{})
-	}
-	if err != nil {
-		return refs.Object{}, err
-	}
-	return s.put(study, by, q.Head, "paper_claim", id, q, func(*refs.Tx) (any, error) { return c, nil })
+	return kept[Claim]{}
 }
 
 func (d *desk) checkClaim(c *Claim, old Claim) error {
@@ -139,14 +154,16 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 	if err := d.checkAnchor(c.Anchor); err != nil {
 		return err
 	}
-	if c.Result != nil && (old.Result == nil || !old.Result.same(*c.Result)) {
+	// What was tied to these words before may stay there after it fell away, and
+	// the claim says so. It may not be tied to anything else.
+	stays, err := d.meet(c.Anchor, old.Anchor)
+	if err != nil {
+		return err
+	}
+	if c.Result != nil && !(stays && old.Result != nil && old.Result.same(*c.Result)) {
 		if err := d.usable(d.study, Formula{Loc: c.Result}); err != nil {
 			return err
 		}
-	}
-	had := []Support{}
-	for _, a := range old.Assertions {
-		had = append(had, a.Evidence...)
 	}
 	text := d.texts[c.Anchor.Document].said(c.Anchor.Sentence)
 	for i := range c.Assertions {
@@ -185,6 +202,12 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 				return err
 			}
 		}
+		had := []Support{}
+		for _, x := range old.Assertions {
+			if stays && x.ID == a.ID && x.Text == a.Text {
+				had = x.Evidence
+			}
+		}
 		for j, e := range a.Evidence {
 			if slices.ContainsFunc(a.Evidence[:j], e.same) {
 				return invalid("evidence")
@@ -192,8 +215,8 @@ func (d *desk) checkClaim(c *Claim, old Claim) error {
 			if err := e.check(); err != nil {
 				return err
 			}
-			if slices.ContainsFunc(had, e.same) {
-				continue // it may have fallen away since, and the claim says so
+			if slices.ContainsFunc(had, func(x Support) bool { return reflect.DeepEqual(x, e) }) {
+				continue
 			}
 			if err := d.admit(e); err != nil {
 				return err
@@ -230,6 +253,9 @@ func (e Support) check() error {
 	if (e.Ref.Kind == "claim") != (len(e.Parts.Passages) > 0) || e.Ref.Kind != "claim" && len(e.Parts.Statistics) > 0 {
 		return invalid("evidence.parts")
 	}
+	if e.Locator == nil && e.Ref.Kind == "measurement" { // without a cell nothing was measured
+		return invalid("evidence.locator")
+	}
 	if e.Locator != nil {
 		if err := e.loc().check(); err != nil {
 			return err
@@ -244,7 +270,7 @@ func (d *desk) admit(e Support) error {
 	if err := d.cited(d.study, "evidence", e.Ref); err != nil {
 		return err
 	}
-	if err := d.permitted(Derived, e.Ref); err != nil {
+	if err := d.permitted(e.Ref); err != nil {
 		return err
 	}
 	if e.Ref.Kind == "claim" {
@@ -286,35 +312,29 @@ func (s *Store) Unfreeze(study refs.Study, by refs.Actor, q ThawRequest) (refs.O
 	if blank(q.Reason) {
 		return refs.Object{}, invalid("reason")
 	}
-	id := q.Paper + "/" + q.ID
-	all, err := s.Assess(study, q.Paper)
-	if err != nil {
-		return refs.Object{}, err
-	}
-	no := refs.ErrNotFound
-	for _, c := range all.Claims {
-		for _, a := range c.Assertions {
-			switch {
-			case c.Claim.ID != id || a.ID != q.Assertion:
-			case a.StateSHA256 == "" || a.StateSHA256 != q.StateSHA256:
-				no = refuse("state_changed")
-			case len(a.Frozen) == 0:
-				no = refuse("not_frozen")
-			default:
-				no = nil
-			}
-		}
-	}
-	return s.put(study, by, q.Head, "paper_claim", id, q, func(tx *refs.Tx) (any, error) {
-		if no != nil {
-			return nil, no // a request that was sent again gets its first answer instead
-		}
-		o, err := tx.Latest("paper_claim", id)
+	return s.change(study, by, q.Head, "paper_claim", q.Paper, q.ID, q, func(d *desk) (any, error) {
+		all, err := d.assess()
 		if err != nil {
 			return nil, err
 		}
-		c, err := refs.Read[Claim](o)
-		c.Thaws = append(slices.DeleteFunc(c.Thaws, func(t Thaw) bool { return t.Assertion == q.Assertion }), q.Thaw)
-		return c, err
+		c := d.claim(q.ID)
+		for i, x := range d.claims {
+			if x.Ref != c.Ref {
+				continue
+			}
+			for _, a := range all.Claims[i].Assertions {
+				switch {
+				case a.ID != q.Assertion:
+				case a.StateSHA256 == "" || a.StateSHA256 != q.StateSHA256:
+					return nil, refuse("state_changed")
+				case len(a.Frozen) == 0:
+					return nil, refuse("not_frozen")
+				default:
+					c.Is.Thaws = append(slices.DeleteFunc(slices.Clone(c.Is.Thaws), func(t Thaw) bool { return t.Assertion == q.Assertion }), q.Thaw)
+					return c.Is, nil
+				}
+			}
+		}
+		return nil, refs.ErrNotFound
 	})
 }

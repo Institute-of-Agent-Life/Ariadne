@@ -687,10 +687,10 @@ func TestSourcesAreAskedDownToTheBottom(t *testing.T) {
 	source, passage, claim := l.source("a", "published")
 	for _, ref := range []refs.Ref{source, passage, claim} {
 		l.blinded = map[refs.Ref]bool{ref: true}
-		refused(t, l.permitted(Derived, claim), Protected)
+		refused(t, l.permitted(claim), Protected)
 	}
 	bare := &Store{Journal: l.Journal}
-	is(t, bare.permitted(Derived, claim), ErrNotWired)
+	is(t, bare.permitted(claim), ErrNotWired)
 	for _, loc := range []ResultLoc{measuredAt("sun"), at("new", "speed", "n"), {runRef("new"), Locator{Output: &OutputAt{Path: "a.csv", SHA256: strings.Repeat("0", 64)}}}} {
 		_, err := bare.value(loc)
 		is(t, err, ErrNotWired)
@@ -886,7 +886,7 @@ func TestRunsOfTheArchive(t *testing.T) {
 	a := Archive{refs.Archive{Runs: runs, Trust: func(refs.Study, string, string) error { return trusted }}}
 	got, err := a.Result(ref)
 	must(t, err)
-	if got.Report == nil || got.EndedAt.IsZero() || !slices.Contains(got.Files, out.SHA256) || got.ModelSHA256 == "" {
+	if got.Report == nil || got.EndedAt.IsZero() || !slices.Contains(got.Files, RunFile{"output", out.SHA256}) || got.ModelSHA256 == "" {
 		t.Fatal(got)
 	}
 	b, err := a.Output(ref, out.Path, out.SHA256)

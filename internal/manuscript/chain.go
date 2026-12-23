@@ -38,6 +38,12 @@ func (s *Store) Chain(study refs.Study, sentence refs.Ref, to string) ([]Link, e
 	if err != nil {
 		return nil, err
 	}
+	// What its evidence hides is said at the evidence.
+	if state, err := d.shown(Fragment, sentence); err != nil {
+		return nil, err
+	} else if state != open {
+		return []Link{{Kind: "sentence", Hidden: hidden(state)}}, nil
+	}
 	hides := []Link{}
 	todo := [][]Link{{{Kind: "sentence", Ref: sentence, Label: text}}}
 	seen := map[string]bool{}
@@ -120,7 +126,7 @@ func (d *desk) basis(sentence refs.Ref) ([]Link, error) {
 					continue
 				}
 				x := Link{Kind: e.Ref.Kind, Ref: e.Ref, Assertion: a.ID}
-				if x.Hidden, err = d.hides(e.Ref); err != nil {
+				if x.Hidden, err = d.hiddenText(e.Ref); err != nil {
 					return nil, err
 				}
 				if x.Hidden != "" {
@@ -140,8 +146,8 @@ func (d *desk) basis(sentence refs.Ref) ([]Link, error) {
 	return out, nil
 }
 
-func (d *desk) hides(ref refs.Ref) (string, error) {
-	state, err := d.gate(Derived, ref)
+func (d *desk) hiddenText(ref refs.Ref) (string, error) {
+	state, err := d.hides(ref)
 	return hidden(state), err
 }
 
@@ -244,7 +250,8 @@ func (s *Store) Differences(a, b ResultLoc) (Changed, error) {
 	if a.field() == "" || b.field() == "" || a.Ref.Kind != b.Ref.Kind || steps(a) != steps(b) {
 		return out, invalid("locator")
 	}
-	if err := s.permitted(Derived, a.Ref, b.Ref); err != nil {
+	s = s.remembering()
+	if err := s.permitted(a.Ref, b.Ref); err != nil {
 		return out, err
 	}
 	fields := cellFields

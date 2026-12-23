@@ -216,6 +216,18 @@ func (d *Document) since() *Alignment {
 
 // Bytes reads a file of a document: its source, its extract or its base.
 func (s *Store) Bytes(document refs.Ref, f File) ([]byte, error) {
+	d, err := load[Document](s.disk(), "document", document)
+	if err != nil {
+		return nil, err
+	}
+	if f != d.Source && f != d.Base && (d.Extracted == nil || f != *d.Extracted) {
+		return nil, refs.ErrNotFound
+	}
+	if state, err := s.gate(Copy, document); err != nil {
+		return nil, err
+	} else if state != open {
+		return nil, refuse(state)
+	}
 	paper, _, _ := strings.Cut(document.ID, "/")
 	b, err := s.disk().bytes(document.Study, paper, f.SHA256)
 	if err == nil && fs.Hash(b) != f.SHA256 {

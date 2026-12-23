@@ -33,6 +33,24 @@ type Store struct {
 	Measurements Measurements
 	Hypotheses   Hypotheses
 	Compare      func(specdiff.SequenceRequest) (any, error)
+
+	memory *memory
+}
+
+// memory keeps what is looked up again and again for one answer: the runs, whose
+// files are all read each time, and the papers whose sentences are cited.
+type memory struct {
+	runs   map[refs.Ref]func() (*Result, error)
+	papers map[string]*desk
+}
+
+func (s *Store) remembering() *Store {
+	if s.memory != nil {
+		return s
+	}
+	c := *s
+	c.memory = &memory{map[refs.Ref]func() (*Result, error){}, map[string]*desk{}}
+	return &c
 }
 
 var (
@@ -69,7 +87,13 @@ type Result struct {
 	Report      *estmodel.Report
 	ModelSHA256 string
 	EndedAt     time.Time
-	Files       []string // the digests of its inputs, scripts and outputs
+	Files       []RunFile
+}
+
+// RunFile is a file of a run with its role: script, input, support or output.
+type RunFile struct {
+	Role   string
+	SHA256 string
 }
 
 // Measurements reads one cell of a stored measurement. The number is empty for
@@ -201,9 +225,84 @@ func (s *Store) Resolve(ref refs.Ref) (refs.Object, error) {
 	return s.disk().Resolve(ref)
 }
 
-// write takes the lock of the papers. Its callers have checked who writes.
+// write takes the lock of the papers. Its callers have checked who writes. What
+// it hands out was made before, perhaps when more could be shown.
 func (s *Store) write(study refs.Study, by refs.Actor, h library.Head, op string, body any, plan func(*refs.Tx) error) (refs.Result, error) {
-	return s.Journal.Write(refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}}, plan)
+	r, err := s.Journal.Write(refs.Request{Study: study, ID: h.RequestID, Op: op, Body: body, By: by, Locks: []refs.Lock{refs.Papers}}, plan)
+	for i, o := range r.Outputs {
+		r.Outputs[i] = s.show(o)
+	}
+	if stale := (*refs.Stale)(nil); errors.As(err, &stale) {
+		err = &refs.Stale{Latest: s.show(stale.Latest)}
+	}
+	return r, err
+}
+
+// show keeps an object back that names a source which may not be shown now. Its
+// digest would tell a guess about the content from a wrong one.
+func (s *Store) show(o refs.Object) refs.Object {
+	list, err := cites(o)
+	state := open
+	if err == nil {
+		state, err = s.hides(list...)
+	}
+	if err != nil {
+		state = Revoked
+	}
+	if state == open {
+		return o
+	}
+	var x struct {
+		Schema     string `json:"schema"`
+		Restricted string `json:"restricted"`
+	}
+	_ = json.Unmarshal(o.Content, &x)
+	x.Restricted = hidden(state)
+	o.Ref.SHA256 = ""
+	o.Content, _ = json.Marshal(x)
+	return o
+}
+
+// cites lists the sources that are written in an object of a paper.
+func cites(o refs.Object) ([]refs.Ref, error) {
+	out := []refs.Ref{}
+	switch o.Ref.Kind {
+	case "paper":
+		x, err := refs.Read[Paper](o)
+		for _, c := range x.Studies {
+			for _, h := range c.Hypotheses {
+				out = append(out, h.Ref)
+			}
+		}
+		return out, err
+	case "paper_claim":
+		x, err := refs.Read[Claim](o)
+		return x.refs(), err
+	case "annotation":
+		x, err := refs.Read[Notes](o)
+		for _, b := range x.Numbers {
+			out = append(out, b.Value.refs()...)
+		}
+		for _, m := range x.Margins {
+			out = append(out, m.refs()...)
+		}
+		return out, err
+	case "mention":
+		x, err := refs.Read[Mention](o)
+		return x.refs(), err
+	case "comparison":
+		x, err := refs.Read[Comparison](o)
+		return x.Request.runs(), err
+	case "figure_card":
+		x, err := refs.Read[Card](o)
+		for _, p := range cardParts {
+			if r := x.Supplied[p].Run; r != nil {
+				out = append(out, *r)
+			}
+		}
+		return out, err
+	}
+	return out, nil
 }
 
 var errMoved = errors.New("the paper changed meanwhile")
@@ -318,37 +417,88 @@ func hidden(state string) string {
 	return map[string]string{Protected: protectedText, Revoked: revokedText}[state]
 }
 
-// gate asks for every source, down to the ones that no other stands behind. It
-// comes before a place in a source is looked up, so that the answer for a hidden
-// one never depends on what is in it.
-func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
+// worse is what two answers about sources come to together. That something is
+// still blinded goes first, because nothing else may be said about it.
+func worse(a, b string) string {
+	for _, state := range []string{Protected, Revoked} {
+		if a == state || b == state {
+			return state
+		}
+	}
+	return open
+}
+
+// shown asks about one source, and not about what stands behind it.
+func (s *Store) shown(use string, ref refs.Ref) (string, error) {
 	if s.Access == nil || s.Visibility == nil {
-		return "", ErrNotWired
+		return open, ErrNotWired
 	}
-	out := open
-	for len(list) > 0 {
-		ref := list[0]
-		list = list[1:]
-		if err := s.Access.Check(ref, use); errors.Is(err, ErrRevoked) {
-			return Revoked, nil
-		} else if err != nil {
-			return "", err
-		}
-		visible, err := s.Visibility.Visible(ref)
-		if err != nil {
-			return "", err
-		}
-		if !visible {
-			out = Protected
-			continue
-		}
-		more, err := s.behind(ref)
-		if err != nil {
-			return "", err
-		}
-		list = append(list, more...)
+	visible, no := s.Visibility.Visible(ref)
+	if no == nil && !visible {
+		return Protected, nil
 	}
-	return out, nil
+	if err := s.Access.Check(ref, use); errors.Is(err, ErrRevoked) {
+		return Revoked, nil
+	} else if err != nil {
+		return open, err
+	}
+	return open, no
+}
+
+// gate asks for every source, down to the ones that no other stands behind, and
+// its answer does not depend on their order. It comes before a place in a source
+// is looked up, so that the answer for a hidden one never depends on what is in it.
+func (s *Store) gate(use string, list ...refs.Ref) (string, error) {
+	s = s.remembering()
+	type ask struct {
+		ref refs.Ref
+		use string
+	}
+	todo, out, failed := []ask{}, open, error(nil)
+	add := func(use string, list []refs.Ref) {
+		for _, r := range list {
+			if !slices.Contains(todo, ask{r, use}) {
+				todo = append(todo, ask{r, use})
+			}
+		}
+	}
+	add(use, list)
+	for i := 0; i < len(todo); i++ {
+		x := todo[i]
+		state, err := s.shown(x.use, x.ref)
+		if state == Protected {
+			return Protected, nil
+		}
+		out = worse(out, state)
+		if err == nil {
+			var more []refs.Ref
+			more, err = s.behind(x.ref)
+			if x.ref.Kind == "sentence" {
+				x.use = Derived // the words are shown, and not the evidence for them
+			}
+			add(x.use, more)
+		}
+		if failed == nil {
+			failed = err
+		}
+	}
+	if out != open {
+		return out, nil
+	}
+	return open, failed
+}
+
+// hides says why nothing that was made from some sources may be shown now, or is
+// empty. Every answer asks it. The words of a sentence and of a hypothesis are
+// shown as they are, which is another use of them.
+func (s *Store) hides(list ...refs.Ref) (string, error) {
+	state, err := s.gate(Derived, list...)
+	if err != nil || state == Protected {
+		return state, err
+	}
+	words := slices.DeleteFunc(slices.Clone(list), func(r refs.Ref) bool { return !one(r.Kind, "sentence", "hypothesis") })
+	more, err := s.gate(Fragment, words...)
+	return worse(state, more), err
 }
 
 // behind lists what an object was made from.
@@ -367,8 +517,31 @@ func (s *Store) behind(ref refs.Ref) ([]refs.Ref, error) {
 	case "passage":
 		x, err := load[library.Passage](s.disk(), "passage", ref)
 		return []refs.Ref{x.Source}, err
+	case "paper_claim":
+		x, err := load[Claim](s.disk(), "paper_claim", ref)
+		return x.refs(), err
+	case "sentence":
+		paper, _, _ := strings.Cut(ref.ID, "/")
+		d, err := s.remembering().paper(ref.Study, paper)
+		if err != nil {
+			return nil, err
+		}
+		return d.under(ref)
 	}
 	return nil, nil
+}
+
+// paper opens the desk of a paper that is cited, one time for each answer.
+func (s *Store) paper(study refs.Study, id string) (*desk, error) {
+	key := study.Dir() + "/" + id
+	if d := s.memory.papers[key]; d != nil {
+		return d, nil
+	}
+	d, err := s.published(study, id)
+	if err == nil {
+		s.memory.papers[key] = d
+	}
+	return d, err
 }
 
 // cited checks a reference that a request wants to store. Studies that are made
@@ -389,8 +562,8 @@ func (s *Store) cited(home refs.Study, field string, list ...refs.Ref) error {
 }
 
 // permitted refuses sources that may not be used now, all in the same words.
-func (s *Store) permitted(use string, list ...refs.Ref) error {
-	state, err := s.gate(use, list...)
+func (s *Store) permitted(list ...refs.Ref) error {
+	state, err := s.hides(list...)
 	if err == nil && state != open {
 		err = refuse(state)
 	}

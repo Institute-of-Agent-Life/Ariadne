@@ -72,7 +72,7 @@ type desk struct {
 }
 
 func (s *Store) empty(study refs.Study, paper string) *desk {
-	return &desk{Store: s, study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}}
+	return &desk{Store: s.remembering(), study: study, id: paper, heads: map[string]refs.Ref{}, notes: map[string]kept[Notes]{}, texts: map[refs.Ref]*text{}}
 }
 
 func (s *Store) desk(study refs.Study, paper string) (*desk, error) {
@@ -260,6 +260,69 @@ func carried(from, to string, s Span) Span {
 		last++
 	}
 	return Span{b[first][0], b[last][1]}
+}
+
+// meet says whether two anchors stand in the same sentence, in the later of
+// their versions.
+func (d *desk) meet(a, b Anchor) (bool, error) {
+	if a.Document.Study != b.Document.Study || a.Document.ID != b.Document.ID {
+		return false, nil
+	}
+	to := a.Document
+	if b.Document.Version > to.Version {
+		to = b.Document
+	}
+	x, err := d.follow(a, to)
+	if err != nil {
+		return false, err
+	}
+	y, err := d.follow(b, to)
+	return slices.ContainsFunc(x, func(p Place) bool {
+		return slices.ContainsFunc(y, func(q Place) bool { return p.Sentence == q.Sentence })
+	}), err
+}
+
+// whole anchors all words of a sentence of this paper.
+func (d *desk) whole(sentence refs.Ref) (Anchor, bool, error) {
+	document, id, _ := cutSentence(sentence)
+	at, ok := d.version(document)
+	if !ok {
+		return Anchor{}, false, nil
+	}
+	t, err := d.text(at)
+	if err != nil {
+		return Anchor{}, false, err
+	}
+	text := t.said(id)
+	return Anchor{Document: at, Sentence: id, Span: Span{0, len([]rune(text))}, Text: text}, text != "", nil
+}
+
+// under lists the evidence and the results of a sentence of this paper, by the
+// newest marks.
+func (d *desk) under(sentence refs.Ref) ([]refs.Ref, error) {
+	at, ok, err := d.whole(sentence)
+	if err != nil || !ok {
+		return nil, err
+	}
+	out := []refs.Ref{}
+	add := func(a Anchor, list []refs.Ref) {
+		here, e := d.meet(a, at)
+		if err = errors.Join(err, e); here {
+			out = append(out, list...)
+		}
+	}
+	for _, c := range d.claims {
+		add(c.Is.Anchor, c.Is.refs())
+	}
+	for _, id := range sortedKeys(d.notes) {
+		for _, b := range d.notes[id].Is.Numbers {
+			add(b.Anchor, b.Value.refs())
+		}
+		for _, m := range d.notes[id].Is.Margins {
+			add(m.Anchor, m.refs())
+		}
+	}
+	return out, err
 }
 
 // head is the newest version of the document that a version belongs to.

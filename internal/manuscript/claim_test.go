@@ -611,7 +611,7 @@ func TestResultsThatLostTheirNumber(t *testing.T) {
 	for _, f := range l.assess().Claims[0].Assertions[0].Fallen {
 		reasons = append(reasons, f.Reasons...)
 	}
-	equal(t, reasons, []string{"no_value:undetermined", "result_unusable"})
+	equal(t, reasons, []string{"no_value:undetermined", "result_unusable", "result_unusable"})
 	l.judge(l.of("a", nil))
 	bare := *l.Store
 	bare.Library = nil

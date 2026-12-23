@@ -86,6 +86,17 @@ type Mention struct {
 	Bound      *Tied       `json:"bound"`
 }
 
+func (m Mention) refs() []refs.Ref {
+	out := []refs.Ref{}
+	for _, l := range m.Candidates {
+		out = append(out, l.Ref)
+	}
+	if m.Bound != nil {
+		out = append(out, m.Bound.Result.Ref, m.Bound.Claim)
+	}
+	return out
+}
+
 // Tied names the assertion and the result that a mention was bound to.
 type Tied struct {
 	Claim     refs.Ref  `json:"claim"`
@@ -120,7 +131,7 @@ func (d *desk) search(q Query) (*Mentions, error) {
 			return nil, err
 		}
 		// Not even the places are listed for a result that nobody may see.
-		if err := d.permitted(Derived, l.Ref); err != nil {
+		if err := d.permitted(l.Ref); err != nil {
 			return nil, err
 		}
 	}
@@ -230,6 +241,9 @@ func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 	if err := d.cited(d.study, "constructs", q.Constructs...); err != nil {
 		return nil, err
 	}
+	if err := d.permitted(q.Constructs...); err != nil {
+		return nil, err
+	}
 	for _, ref := range q.Constructs {
 		c, err := load[causal.Construct](d.disk(), "construct", ref)
 		if err != nil {
@@ -243,7 +257,7 @@ func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 		}
 	}
 	for _, study := range studies {
-		words, err := d.disk().constructs(study)
+		words, err := d.newest(study, "construct")
 		if err != nil {
 			return nil, err
 		}
@@ -272,16 +286,35 @@ func (d *desk) names(q Query, out *Mentions) ([]string, error) {
 	return slices.DeleteFunc(names, blank), nil
 }
 
-func (d disk) constructs(study refs.Study) ([]refs.Object, error) {
-	return d.latest(study, func() ([]refs.Ref, error) {
+// newest reads every object of a kind in a study, each in the newest version that
+// may be shown. Nothing tells that there is another.
+func (s *Store) newest(study refs.Study, kind string) ([]refs.Object, error) {
+	d := s.disk()
+	all, err := d.latest(study, func() ([]refs.Ref, error) {
 		out := []refs.Ref{}
-		ids, err := d.list(path.Dir(d.dir(study, "construct", "x")))
+		ids, err := d.list(path.Dir(d.dir(study, kind, "x")))
 		for _, id := range ids {
-			list, e := d.versions(study, "construct", id)
+			list, e := d.versions(study, kind, id)
 			out, err = append(out, list...), errors.Join(err, e)
 		}
 		return out, err
 	})
+	out := []refs.Object{}
+	for _, o := range all {
+		for err == nil {
+			var state string
+			if state, err = s.gate(Derived, o.Ref); err == nil && state == open {
+				out = append(out, o)
+			}
+			if state == open || o.Ref.Version == 1 {
+				break
+			}
+			o.Ref.Version--
+			o.Content, err = d.read(o.Ref)
+			o.Ref.SHA256 = fs.Hash(o.Content)
+		}
+	}
+	return out, err
 }
 
 func alike(a, b string) bool { return norm(a) == norm(b) }
@@ -395,16 +428,23 @@ func (s *Store) Scan(study refs.Study, by refs.Actor, q ScanRequest) ([]refs.Obj
 	if !by.IsResearcher() {
 		return nil, refs.ErrIdentity
 	}
-	d, err := s.desk(study, q.Paper)
-	if err != nil {
-		return nil, err
+	r, err := s.settle(study, by, library.Head{RequestID: q.RequestID}, "scan", q.Paper, q, func(d *desk) (func(*refs.Tx) error, error) {
+		found, err := d.search(q.Query)
+		if err != nil {
+			return nil, err
+		}
+		return d.keep(q, found), nil
+	})
+	if err == errNothing {
+		return []refs.Object{}, nil
 	}
-	found, err := d.search(q.Query)
-	if err != nil {
-		return nil, err
-	}
-	fresh := []refs.Output{}
-	plan := func(tx *refs.Tx) error {
+	return r.Outputs, err
+}
+
+// keep writes a mention for every guess that nobody was asked about.
+func (d *desk) keep(q ScanRequest, found *Mentions) func(*refs.Tx) error {
+	return func(tx *refs.Tx) error {
+		fresh := []refs.Output{}
 		for i, c := range append(slices.Clone(found.Candidates), found.Scope...) {
 			at := Span{0, len([]rune(c.Text))}
 			same := func(m kept[Mention]) bool {
@@ -427,11 +467,6 @@ func (s *Store) Scan(study refs.Study, by refs.Actor, q ScanRequest) ([]refs.Obj
 		}
 		return nil
 	}
-	r, err := s.write(study, by, library.Head{RequestID: q.RequestID}, "scan", q, plan)
-	if err == errNothing {
-		return []refs.Object{}, nil
-	}
-	return r.Outputs, err
 }
 
 type AnswerRequest struct {
@@ -450,57 +485,62 @@ func (s *Store) Answer(study refs.Study, by refs.Actor, q AnswerRequest) (refs.O
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
 	}
-	id := q.Paper + "/" + q.ID
-	var tied *Tied
+	return s.change(study, by, q.Head, "mention", q.Paper, q.ID, q, func(d *desk) (any, error) {
+		i := slices.IndexFunc(d.mentions, func(m kept[Mention]) bool { return m.Ref.ID == d.id+"/"+q.ID })
+		if i < 0 {
+			return nil, refs.ErrNotFound
+		}
+		tied, err := d.answer(q)
+		if err != nil {
+			return nil, err
+		}
+		m := d.mentions[i].Is
+		_, a, err := d.mention(d.mentions[i])
+		if err != nil {
+			return nil, err
+		}
+		places, err := d.now(a)
+		if err != nil {
+			return nil, err
+		}
+		if len(places) == 0 {
+			return nil, refuse("sentence_deleted")
+		}
+		// The answer is about the sentence as it stands now.
+		t := d.texts[d.head(a.Document)]
+		m.Sentence, m.Span = t.ofSentence(places[0].Sentence), places[0].Span
+		m.TextSHA256, m.State, m.Reason, m.Bound = m.Sentence.SHA256, q.State, q.Reason, tied
+		return m, nil
+	})
+}
+
+// answer checks what a mention is to be bound to, if it is.
+func (d *desk) answer(q AnswerRequest) (*Tied, error) {
 	switch q.State {
 	case Settled:
-		if q.Claim == nil || q.Result == nil || q.Claim.Kind != "paper_claim" || q.Claim.Study != study || !strings.HasPrefix(q.Claim.ID, q.Paper+"/") {
-			return refs.Object{}, invalid("result")
+		if q.Claim == nil || q.Result == nil || q.Claim.Kind != "paper_claim" || q.Claim.Study != d.study || !strings.HasPrefix(q.Claim.ID, d.id+"/") {
+			return nil, invalid("result")
 		}
-		c, err := load[Claim](s.disk(), "paper_claim", *q.Claim)
+		c, err := load[Claim](d.disk(), "paper_claim", *q.Claim)
 		if err != nil {
-			return refs.Object{}, err
+			return nil, err
+		}
+		if err = d.permitted(*q.Claim); err != nil {
+			return nil, err
 		}
 		if !slices.ContainsFunc(c.Assertions, func(a Assertion) bool { return a.ID == q.Assertion }) {
-			return refs.Object{}, invalid("assertion")
+			return nil, invalid("assertion")
 		}
-		if err = s.usable(study, Formula{Loc: q.Result}); err != nil {
-			return refs.Object{}, err
-		}
-		tied = &Tied{*q.Claim, q.Assertion, *q.Result}
+		return &Tied{*q.Claim, q.Assertion, *q.Result}, d.usable(d.study, Formula{Loc: q.Result})
 	case Dismissed:
 		if blank(q.Reason) {
-			return refs.Object{}, invalid("reason")
+			return nil, invalid("reason")
 		}
 	case Unresolved:
 	default:
-		return refs.Object{}, invalid("state")
+		return nil, invalid("state")
 	}
-	d, err := s.desk(study, q.Paper)
-	if err != nil {
-		return refs.Object{}, err
-	}
-	i := slices.IndexFunc(d.mentions, func(m kept[Mention]) bool { return m.Ref.ID == id })
-	if i < 0 {
-		return refs.Object{}, refs.ErrNotFound
-	}
-	m := d.mentions[i].Is
-	_, a, err := d.mention(d.mentions[i])
-	if err != nil {
-		return refs.Object{}, err
-	}
-	places, err := d.now(a)
-	if err != nil {
-		return refs.Object{}, err
-	}
-	if len(places) == 0 {
-		return refs.Object{}, refuse("sentence_deleted")
-	}
-	// The answer is about the sentence as it stands now.
-	t := d.texts[d.head(a.Document)]
-	m.Sentence, m.Span = t.ofSentence(places[0].Sentence), places[0].Span
-	m.TextSHA256, m.State, m.Reason, m.Bound = m.Sentence.SHA256, q.State, q.Reason, tied
-	return s.put(study, by, q.Head, "mention", id, q, func(*refs.Tx) (any, error) { return m, nil })
+	return nil, nil
 }
 
 // Asked is a mention with its present state.
@@ -510,8 +550,9 @@ type Asked struct {
 	Mention
 }
 
-// Open lists the mentions of a paper in a state, or all of them. A guess about a
-// result that may not be shown is only counted by its place.
+// Open lists the mentions of a paper in a state, or all of them. Of a guess about
+// a result that may not be shown only the place is given, and its state is
+// restricted, whatever was answered.
 func (s *Store) Open(study refs.Study, paper, state string) ([]Asked, error) {
 	d, err := s.desk(study, paper)
 	if err != nil {
@@ -523,22 +564,16 @@ func (s *Store) Open(study refs.Study, paper, state string) ([]Asked, error) {
 		if err != nil {
 			return nil, err
 		}
-		if now == "" || state != "" && now != state {
-			continue
-		}
-		all := []refs.Ref{}
-		for _, l := range m.Is.Candidates {
-			all = append(all, l.Ref)
-		}
-		if m.Is.Bound != nil {
-			all = append(all, m.Is.Bound.Result.Ref)
-		}
-		hides, err := d.gate(Derived, all...)
+		hides, err := d.hides(m.Is.refs()...)
 		if err != nil {
 			return nil, err
 		}
-		if hides != open {
+		if hides != open && now != "" {
+			now, m.Ref.SHA256 = Restricted, ""
 			m.Is = Mention{Schema: m.Is.Schema, Sentence: m.Is.Sentence, Span: m.Is.Span, Reason: hidden(hides)}
+		}
+		if now == "" || state != "" && now != state {
+			continue
 		}
 		m.Is.State = now
 		out = append(out, Asked{m.Ref, now, m.Is})
@@ -584,14 +619,20 @@ func (s *Store) Holds(study refs.Study, sentence refs.Ref) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if state != Unresolved || a.Document.ID != document.ID {
+		hides, err := d.hides(m.Is.refs()...)
+		if err != nil {
+			return nil, err
+		}
+		if hides == open && state != Unresolved || a.Document.ID != document.ID {
 			continue
 		}
 		places, err := d.now(a)
 		if err != nil {
 			return nil, err
 		}
-		if here(places) {
+		if here(places) && hides != open {
+			add(Restricted)
+		} else if here(places) {
 			add("mention_unresolved")
 		}
 	}

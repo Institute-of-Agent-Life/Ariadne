@@ -90,42 +90,45 @@ func (s *Store) published(study refs.Study, paper string) (*desk, error) {
 }
 
 func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
-	add := func(a Anchor, user refs.Ref, element string, rests ...refs.Ref) error {
-		for _, r := range rests {
-			all, err := d.closure(r)
-			if err != nil {
-				return err
+	// Rests holds everything that stands behind the use as well.
+	add := func(a Anchor, user refs.Ref, element string, rests []refs.Ref, err error) error {
+		if err != nil {
+			return err
+		}
+		for _, x := range of {
+			if !slices.Contains(rests, x) {
+				continue
 			}
-			for _, x := range of {
-				if !slices.Contains(all, x) {
-					continue
-				}
-				if places, err := d.now(a); err != nil {
-					return err
-				} else if len(places) > 0 {
-					user = d.texts[d.head(a.Document)].ofSentence(places[0].Sentence)
-				}
-				if u := (library.Use{User: user, Element: element, Of: x}); !slices.Contains(*out, u) {
-					*out = append(*out, u)
-				}
+			if places, err := d.now(a); err != nil {
+				return err
+			} else if len(places) > 0 {
+				user = d.texts[d.head(a.Document)].ofSentence(places[0].Sentence)
+			}
+			if u := (library.Use{User: user, Element: element, Of: x}); !slices.Contains(*out, u) {
+				*out = append(*out, u)
 			}
 		}
 		return nil
 	}
+	result := func(a Anchor, user refs.Ref, element string, of ...refs.Ref) error {
+		rests, err := d.closure(of...)
+		return add(a, user, element, rests, err)
+	}
 	for _, c := range d.claims {
 		if c.Is.Result != nil {
-			if err := add(c.Is.Anchor, c.Ref, "", c.Is.Result.Ref); err != nil {
+			if err := result(c.Is.Anchor, c.Ref, "", c.Is.Result.Ref); err != nil {
 				return err
 			}
 		}
 		for _, a := range c.Is.Assertions {
 			for _, e := range a.Evidence {
-				if err := add(c.Is.Anchor, c.Ref, a.ID, e.Ref); err != nil {
+				rests, err := d.needs(e)
+				if err = add(c.Is.Anchor, c.Ref, a.ID, rests, err); err != nil {
 					return err
 				}
 			}
 			if a.Hypothesis != nil {
-				if err := add(c.Is.Anchor, c.Ref, a.ID, *a.Hypothesis); err != nil {
+				if err := result(c.Is.Anchor, c.Ref, a.ID, *a.Hypothesis); err != nil {
 					return err
 				}
 			}
@@ -134,13 +137,13 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 	for _, id := range sortedKeys(d.notes) {
 		n := d.notes[id]
 		for _, b := range n.Is.Numbers {
-			if err := add(b.Anchor, n.Ref, b.ID, b.Value.refs()...); err != nil {
+			if err := result(b.Anchor, n.Ref, b.ID, b.Value.refs()...); err != nil {
 				return err
 			}
 		}
 		for _, m := range n.Is.Margins {
 			if m.Result != nil {
-				if err := add(m.Anchor, n.Ref, m.ID, m.Result.Ref); err != nil {
+				if err := result(m.Anchor, n.Ref, m.ID, m.Result.Ref); err != nil {
 					return err
 				}
 			}
@@ -152,7 +155,7 @@ func (d *desk) uses(of []refs.Ref, out *[]library.Use) error {
 			return err
 		}
 		if state == Settled {
-			if err = add(a, m.Ref, m.Is.Bound.Assertion, m.Is.Bound.Result.Ref); err != nil {
+			if err = result(a, m.Ref, m.Is.Bound.Assertion, m.Is.Bound.Result.Ref); err != nil {
 				return err
 			}
 		}

@@ -1,6 +1,7 @@
 package manuscript
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
@@ -22,6 +23,17 @@ type Margin struct {
 	Text   string     `json:"text"`
 	Result *ResultLoc `json:"result"`
 	Claim  *refs.Ref  `json:"claim"`
+}
+
+func (m Margin) refs() []refs.Ref {
+	out := []refs.Ref{}
+	if m.Result != nil {
+		out = append(out, m.Result.Ref)
+	}
+	if m.Claim != nil {
+		out = append(out, *m.Claim)
+	}
+	return out
 }
 
 // Binding says what a number in the text has to be equal to.
@@ -80,30 +92,25 @@ func (s *Store) Annotate(study refs.Study, by refs.Actor, q NotesRequest) (refs.
 	}
 	m := q.Marks
 	m.Handwritten, m.Margins, m.Numbers, m.Deletions, m.CausalWords = list(m.Handwritten), list(m.Margins), list(m.Numbers), list(m.Deletions), list(m.CausalWords)
-	d, err := s.desk(study, q.Paper)
-	if err != nil {
-		return refs.Object{}, err
-	}
-	if _, ok := d.heads[q.ID]; !ok {
-		return refs.Object{}, refs.ErrNotFound
-	}
-	if err = d.checkMarks(q.ID, m); err != nil {
-		return refs.Object{}, err
-	}
-	return s.put(study, by, q.Head, "annotation", q.Paper+"/"+q.ID, q, func(*refs.Tx) (any, error) { return Notes{"ariadne.annotation/v1", m}, nil })
+	return s.change(study, by, q.Head, "annotation", q.Paper, q.ID, q, func(d *desk) (any, error) {
+		if _, ok := d.heads[q.ID]; !ok {
+			return nil, refs.ErrNotFound
+		}
+		return Notes{"ariadne.annotation/v1", m}, d.checkMarks(q.ID, m)
+	})
 }
 
 func (d *desk) checkMarks(id string, m Marks) error {
 	document, old := d.id+"/"+id, d.notes[id].Is
-	// A result that was marked before stays, even if it may not be used now. Else
-	// one that fell away would stop every other change.
-	marked := func(f Formula) error {
-		had := slices.ContainsFunc(old.Numbers, func(x Binding) bool { return x.Value.same(f) }) ||
-			slices.ContainsFunc(old.Margins, func(x Margin) bool { return x.Result != nil && f.same(Formula{Loc: x.Result}) })
-		if had {
-			return nil
-		}
-		return d.usable(d.study, f)
+	// A mark that was there before stays, even if its result may not be used now.
+	// Else one that fell away would stop every other change.
+	was := func(x Binding) bool {
+		return slices.ContainsFunc(old.Numbers, func(y Binding) bool { return x.ID == y.ID && x.Anchor == y.Anchor && x.Value.same(y.Value) })
+	}
+	noted := func(x Margin) bool {
+		return slices.ContainsFunc(old.Margins, func(y Margin) bool {
+			return x.ID == y.ID && x.Anchor == y.Anchor && slices.Equal(x.refs(), y.refs()) && (x.Result == nil || x.Result.same(*y.Result))
+		})
 	}
 	own := func(ref refs.Ref) error {
 		if ref.Kind != "document" || ref.ID != document || ref.Study != d.study {
@@ -135,8 +142,11 @@ func (d *desk) checkMarks(id string, m Marks) error {
 		if err := anchored(x.ID, x.Anchor); err != nil {
 			return err
 		}
+		if noted(x) {
+			continue
+		}
 		if x.Result != nil {
-			if err := marked(Formula{Loc: x.Result}); err != nil {
+			if err := d.usable(d.study, Formula{Loc: x.Result}); err != nil {
 				return err
 			}
 		}
@@ -144,7 +154,7 @@ func (d *desk) checkMarks(id string, m Marks) error {
 			if x.Claim.Kind != "paper_claim" {
 				return invalid("claim")
 			}
-			if err := d.cited(d.study, "claim", *x.Claim); err != nil {
+			if err := errors.Join(d.cited(d.study, "claim", *x.Claim), d.permitted(*x.Claim)); err != nil {
 				return err
 			}
 		}
@@ -160,7 +170,10 @@ func (d *desk) checkMarks(id string, m Marks) error {
 		if all := slices.DeleteFunc(numbers(d.texts[x.Anchor.Document].said(x.Anchor.Sentence)), func(n Number) bool { return !inside(n) }); len(all) != 1 {
 			return invalid("numbers.anchor")
 		}
-		if err := marked(x.Value); err != nil {
+		if was(x) {
+			continue
+		}
+		if err := d.usable(d.study, x.Value); err != nil {
 			return err
 		}
 	}
@@ -187,7 +200,7 @@ func (s *Store) usable(study refs.Study, f Formula) error {
 	if err := s.cited(study, "value", f.refs()...); err != nil {
 		return err
 	}
-	if err := s.permitted(Derived, f.refs()...); err != nil {
+	if err := s.permitted(f.refs()...); err != nil {
 		return err
 	}
 	for _, l := range f.places() {

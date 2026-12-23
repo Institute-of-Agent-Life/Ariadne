@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -105,8 +106,15 @@ func (l ResultLoc) same(m ResultLoc) bool { return Formula{Loc: &l}.same(Formula
 type Quantity struct {
 	Number string `json:"number,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	*Lack
 
 	rat *big.Rat
+}
+
+// Lack is what a comparison says about a cell without an estimate.
+type Lack struct {
+	Detail  string          `json:"detail,omitempty"`
+	Missing json.RawMessage `json:"missing,omitempty"`
 }
 
 func quantity(s, reason string) Quantity {
@@ -150,6 +158,12 @@ func (s *Store) value(l ResultLoc) (Quantity, error) {
 		if err != nil {
 			return Quantity{}, err
 		}
+		// The table was stored. It stands as long as every run that it was made from.
+		for _, r := range x.Request.runs() {
+			if _, err := s.result(r); err != nil {
+				return Quantity{}, err
+			}
+		}
 		return x.value(*at.Comparison)
 	}
 	at := l.Locator.Output
@@ -170,7 +184,13 @@ func (s *Store) result(run refs.Ref) (*Result, error) {
 	if run.Kind != "run" {
 		return nil, refs.ErrKind
 	}
-	return s.Runs.Result(run)
+	if s.memory == nil {
+		return s.Runs.Result(run)
+	}
+	if s.memory.runs[run] == nil {
+		s.memory.runs[run] = sync.OnceValues(func() (*Result, error) { return s.Runs.Result(run) })
+	}
+	return s.memory.runs[run]()
 }
 
 func numbered(field string, estimate, se json.Number, ci []json.Number, n, groups *int) Quantity {
@@ -247,11 +267,16 @@ type ComparisonRequest struct {
 func (q ComparisonRequest) runs() []refs.Ref {
 	out := []refs.Ref{}
 	for _, r := range []*refs.Ref{&q.OriginalOld, &q.CommonOld, &q.CommonNew, q.OriginalNew, q.JointSample, q.JointSpec} {
-		if r != nil && r.Kind != "" && !slices.Contains(out, *r) {
+		if r != nil && !slices.Contains(out, *r) {
 			out = append(out, *r)
 		}
 	}
 	return out
+}
+
+// cell is the run that a cell of the table stands for.
+func (q ComparisonRequest) cell(name string) *refs.Ref {
+	return map[string]*refs.Ref{"A": &q.OriginalOld, "B": &q.CommonOld, "C": &q.CommonNew, "D": q.OriginalNew}[name]
 }
 
 // Comparison keeps a comparison that a paper cites, with what it was made from.
@@ -280,7 +305,7 @@ func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparison
 	if len(runs) < 2 || slices.ContainsFunc(runs, func(r refs.Ref) bool { return r.Kind != "run" }) {
 		return refs.Object{}, invalid("runs")
 	}
-	if err := errors.Join(s.cited(study, "runs", runs...), s.permitted(Derived, runs...)); err != nil {
+	if err := errors.Join(s.cited(study, "runs", runs...), s.permitted(runs...)); err != nil {
 		return refs.Object{}, err
 	}
 	id := func(r *refs.Ref) string {
@@ -304,7 +329,7 @@ func (s *Store) SaveComparison(study refs.Study, by refs.Actor, q SaveComparison
 		return refs.Object{}, err
 	}
 	for _, c := range table.Cells {
-		if c.Run != "" && !slices.ContainsFunc(runs, func(r refs.Ref) bool { return r.ID == c.Run && r.SHA256 == c.RunSHA256 }) {
+		if r := q.cell(c.Cell); c.Run != "" && (r == nil || r.ID != c.Run || r.SHA256 != c.RunSHA256) {
 			return refs.Object{}, refs.ErrDigest
 		}
 	}
@@ -343,6 +368,9 @@ type comparedTable struct {
 		CI        []json.Number `json:"ci"`
 		N         *int          `json:"n"`
 		Groups    *int          `json:"groups"`
+
+		Reason  string          `json:"reason"`
+		Missing json.RawMessage `json:"missing"`
 	} `json:"cells"`
 	Steps []struct {
 		From     string      `json:"from"`
@@ -388,7 +416,7 @@ func (x Comparison) value(at ComparisonAt) (Quantity, error) {
 				continue
 			}
 			if c.Status != "ok" {
-				found = append(found, Quantity{Reason: c.Status})
+				found = append(found, Quantity{Reason: c.Status, Lack: &Lack{c.Reason, c.Missing}})
 			} else {
 				found = append(found, numbered(at.Field, c.Estimate, c.SE, c.CI, c.N, c.Groups))
 			}
@@ -532,12 +560,12 @@ func (a Archive) Result(run refs.Ref) (*Result, error) {
 	}
 	declares := false
 	for _, f := range v.Manifest.Files {
-		out.Files = append(out.Files, f.SHA256)
+		out.Files = append(out.Files, RunFile{f.Role, f.SHA256})
 		declares = declares || f.Path == "model.json" && f.Role == "support"
 	}
 	for _, o := range v.Record.Outputs {
 		if o.Error == "" {
-			out.Files = append(out.Files, o.SHA256)
+			out.Files = append(out.Files, RunFile{"output", o.SHA256})
 		}
 	}
 	if !declares {

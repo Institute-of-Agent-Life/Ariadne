@@ -3,6 +3,7 @@ package manuscript
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -121,12 +122,13 @@ func (d *desk) judge(a Assertion, list []weighed, numbers []ResultLoc) (verdict,
 	return out, nil
 }
 
-// mixes finds a sample size and an estimate that come from different runs.
+// mixes finds a sample size and an estimate that come from different runs. An
+// error or an interval is neither.
 func (d *desk) mixes(list []weighed, numbers []ResultLoc) (bool, error) {
-	sizes, estimates := []string{}, []string{}
+	sizes, estimates := []refs.Ref{}, []refs.Ref{}
 	for _, e := range list {
 		if e.vote() != "" && e.Locator != nil {
-			numbers = append(numbers, e.loc())
+			numbers = append(slices.Clip(numbers), e.loc())
 		}
 	}
 	for _, l := range numbers {
@@ -136,36 +138,54 @@ func (d *desk) mixes(list []weighed, numbers []ResultLoc) (bool, error) {
 		}
 		if one(l.field(), "n", "groups") {
 			sizes = append(sizes, runs...)
-		} else if l.field() != "" {
+		} else if one(l.field(), "estimate", "delta") {
 			estimates = append(estimates, runs...)
 		}
 	}
 	if len(sizes) == 0 || len(estimates) == 0 {
 		return false, nil
 	}
-	strange := func(a, b []string) bool {
-		return slices.ContainsFunc(a, func(x string) bool { return !slices.Contains(b, x) })
+	strange := func(a, b []refs.Ref) bool {
+		return slices.ContainsFunc(a, func(x refs.Ref) bool { return !slices.Contains(b, x) })
 	}
 	return strange(sizes, estimates) || strange(estimates, sizes), nil
 }
 
-// runsOf names the runs that a number was computed from.
-func (s *Store) runsOf(l ResultLoc) ([]string, error) {
-	if l.Ref.Kind != "comparison" {
-		return []string{l.Ref.ID}, nil
+// runsOf names the runs that a number was computed from: of a step the two that
+// it goes between, and of the total the first and the last.
+func (s *Store) runsOf(l ResultLoc) ([]refs.Ref, error) {
+	at := l.Locator.Comparison
+	if at == nil {
+		return []refs.Ref{l.Ref}, nil
 	}
 	x, err := load[Comparison](s.disk(), "comparison", l.Ref)
 	if err != nil {
 		return nil, err
 	}
-	t, err := x.table()
-	if err != nil {
-		return nil, err
+	step, _, _ := strings.Cut(at.Key, ":")
+	from, to, _ := strings.Cut(step, ">")
+	if at.Table == "total" {
+		from, to = "A", "C"
 	}
-	out := []string{}
-	for _, c := range t.Cells {
-		if at := l.Locator.Comparison; at != nil && (at.Table != "cells" || at.Key == c.Cell) && c.Run != "" {
-			out = append(out, c.Run)
+	out := []refs.Ref{}
+	for _, name := range []string{from, to} {
+		if r := x.Request.cell(name); r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+// valid leaves out the results that are no numbers any more.
+func (d *desk) valid(numbers []ResultLoc) ([]ResultLoc, error) {
+	out := []ResultLoc{}
+	for _, l := range numbers {
+		q, err := d.value(l)
+		if errors.Is(err, ErrNotWired) {
+			return nil, err
+		}
+		if err == nil && q.rat != nil {
+			out = append(out, l)
 		}
 	}
 	return out, nil
@@ -270,6 +290,7 @@ func (d *desk) assess(lost ...refs.Ref) (*Assessment, error) {
 	}
 	next := 0
 	for _, c := range d.claims {
+		first := len(out.Narrow)
 		x := Assessed{Claim: c.Ref, Anchor: c.Is.Anchor, Assertions: []Judged{}}
 		if x.Places, err = d.now(c.Is.Anchor); err != nil {
 			return nil, err
@@ -282,6 +303,12 @@ func (d *desk) assess(lost ...refs.Ref) (*Assessment, error) {
 				return nil, err
 			}
 			x.Assertions = append(x.Assertions, j)
+			if j.Restricted != "" {
+				x.Claim.SHA256 = "" // of a text that names what is hidden
+			}
+		}
+		for i := first; i < len(out.Narrow); i++ {
+			out.Narrow[i].Claim = x.Claim
 		}
 		out.Claims = append(out.Claims, x)
 	}
@@ -294,21 +321,21 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 	if err != nil {
 		return j, err
 	}
-	if a.Hypothesis != nil && state != Protected {
-		if hides, err := d.gate(Fragment, *a.Hypothesis); err != nil {
-			return j, err
-		} else if hides != open {
-			state = hides
-		}
+	history, more, err := d.premises(c.Is, a)
+	if err != nil {
+		return j, err
 	}
-	if state == Protected || slices.ContainsFunc(list, func(e weighed) bool { return e.hidden == Protected }) {
+	state = worse(state, more)
+	for _, e := range list {
+		state = worse(state, e.hidden)
+	}
+	if state == Protected {
 		j.Restricted = protectedText
 		return j, nil
 	}
 	before, live, counter, gone := []weighed{}, []weighed{}, 0, []weighed{}
 	for _, e := range list {
 		if e.hidden != open {
-			j.Restricted = revokedText
 			continue
 		}
 		before = append(before, e)
@@ -333,8 +360,6 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 	}
 	if state == Revoked {
 		j.Restricted = revokedText
-	}
-	if j.Restricted != "" {
 		// What may not be shown could speak against the words. A state without it
 		// would claim more than the evidence.
 		for _, e := range live {
@@ -348,6 +373,9 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 	}
 	was, err := d.judge(a, before, bound)
 	if err != nil {
+		return j, err
+	}
+	if bound, err = d.valid(bound); err != nil {
 		return j, err
 	}
 	now, err := d.judge(a, live, bound)
@@ -398,7 +426,7 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 		}
 	}
 	if a.Role == Confirmatory {
-		if role, err := d.role(*a.Hypothesis); err != nil && !errors.Is(err, refs.ErrNotFound) {
+		if role, err := history.role(*a.Hypothesis); err != nil && !errors.Is(err, refs.ErrNotFound) {
 			return j, err
 		} else if role != Confirmatory {
 			j.Frozen = append(j.Frozen, PostHoc)
@@ -420,6 +448,24 @@ func (d *desk) assertion(c kept[Claim], a Assertion, list []weighed, lost []refs
 		j.Frozen = nil
 	}
 	return j, nil
+}
+
+// premises asks about what an assertion names beside its evidence: the result of
+// its claim and its hypothesis, with the past of one that is confirmatory.
+func (d *desk) premises(c Claim, a Assertion) (Past, string, error) {
+	past, state, err := Past{}, open, error(nil)
+	if a.Role == Confirmatory {
+		if past, state, err = d.history(*a.Hypothesis); errors.Is(err, refs.ErrNotFound) {
+			err = nil
+		}
+	} else if a.Hypothesis != nil {
+		state, err = d.hides(*a.Hypothesis)
+	}
+	if err != nil || c.Result == nil {
+		return past, state, err
+	}
+	more, err := d.hides(c.Result.Ref)
+	return past, worse(state, more), err
 }
 
 func (d *desk) sentenceOf(a Anchor) string {
@@ -512,14 +558,12 @@ func (d *desk) boundIn(a Anchor, at Span) ([]ResultLoc, string, error) {
 			if b.Anchor.Document.ID != a.Document.ID || !slices.ContainsFunc(stands, func(p Place) bool { return p.Sentence == here && inside(p.Span, at) }) {
 				continue
 			}
-			hides, err := d.gate(Derived, b.Value.refs()...)
+			hides, err := d.hides(b.Value.refs()...)
 			if err != nil {
 				return nil, "", err
 			}
-			if hides == open {
+			if state = worse(state, hides); hides == open {
 				out = append(out, b.Value.places()...)
-			} else if state != Protected {
-				state = hides
 			}
 		}
 	}
@@ -530,41 +574,38 @@ func (d *desk) boundIn(a Anchor, at Span) ([]ResultLoc, string, error) {
 // read one time. No lock of a paper is held here.
 func (d *desk) weigh(all []Support) ([]weighed, error) {
 	out := make([]weighed, len(all))
-	studies := []refs.Study{}
+	studies := map[refs.Study]map[string]library.Source{}
 	for i, e := range all {
-		out[i].Support = e
+		w := &out[i]
+		w.Support = e
 		var err error
-		if out[i].hidden, err = d.gate(Derived, e.Ref); err != nil {
+		if w.hidden, err = d.hides(e.Ref); err != nil {
 			return nil, err
 		}
-		if out[i].hidden != open {
+		if w.hidden != open {
 			continue
 		}
-		if out[i].carries, err = d.closure(e.Ref); err != nil {
+		if w.carries, err = d.needs(e); err != nil {
 			return nil, err
 		}
-		if one(e.Ref.Kind, "claim", "passage") {
-			if !slices.Contains(studies, e.Ref.Study) {
-				studies = append(studies, e.Ref.Study)
-			}
-			continue
+		if !one(e.Ref.Kind, "claim", "passage") {
+			w.fallen, err = d.falls(w)
+		} else if studies[e.Ref.Study] == nil {
+			studies[e.Ref.Study], err = d.sources(e.Ref.Study)
 		}
-		if out[i].fallen, err = d.falls(e); err != nil {
+		if err != nil {
 			return nil, err
 		}
 	}
-	for _, study := range studies {
+	for study, sources := range studies {
 		if d.Library == nil {
 			return nil, ErrNotWired
 		}
+		of := works(sources)
 		if err := d.Library.Read(study, func(r *library.Reader) error {
-			works, err := r.Works()
-			if err != nil {
-				return err
-			}
 			for i := range out {
 				if e := &out[i]; e.hidden == open && e.Ref.Study == study && one(e.Ref.Kind, "claim", "passage") {
-					if err := e.read(r, works); err != nil {
+					if err := e.read(r, sources, of); err != nil {
 						return err
 					}
 				}
@@ -577,9 +618,68 @@ func (d *desk) weigh(all []Support) ([]weighed, error) {
 	return out, nil
 }
 
-// closure lists a source with everything behind it.
-func (s *Store) closure(ref refs.Ref) ([]refs.Ref, error) {
-	out := []refs.Ref{ref}
+// sources reads the library of a study as far as it may be shown. What is hidden
+// changes no count and no flag.
+func (d *desk) sources(study refs.Study) (map[string]library.Source, error) {
+	all, err := d.newest(study, "source")
+	out := map[string]library.Source{}
+	for _, o := range all {
+		x, e := refs.Read[library.Source](o)
+		out[o.Ref.ID], err = x, errors.Join(err, e)
+	}
+	return out, err
+}
+
+// works names the independent work that every source reports. Sources that say
+// they are related report one.
+func works(all map[string]library.Source) map[string]string {
+	to := map[string]string{}
+	root := func(id string) string {
+		for to[id] != "" {
+			id = to[id]
+		}
+		return id
+	}
+	for _, id := range sortedKeys(all) {
+		for _, r := range all[id].Relations {
+			if a, b := root(id), root(r.Source.ID); a != b {
+				to[max(a, b)] = min(a, b)
+			}
+		}
+	}
+	out := map[string]string{}
+	for id := range all {
+		out[id] = root(id)
+	}
+	return out
+}
+
+// needs lists what a piece of evidence cannot do without. Of a claim in the
+// library these are only the passages that were named.
+func (s *Store) needs(e Support) ([]refs.Ref, error) {
+	if e.Ref.Kind == "sentence" {
+		return []refs.Ref{e.Ref}, nil
+	}
+	if e.Ref.Kind != "claim" {
+		return s.closure(e.Ref)
+	}
+	all, err := s.behind(e.Ref)
+	if err != nil {
+		return nil, err
+	}
+	used := []refs.Ref{}
+	for _, i := range e.Parts.Passages {
+		if i >= 0 && i < len(all) {
+			used = append(used, all[i])
+		}
+	}
+	used, err = s.closure(used...)
+	return append([]refs.Ref{e.Ref}, used...), err
+}
+
+// closure lists some sources with everything behind them.
+func (s *Store) closure(list ...refs.Ref) ([]refs.Ref, error) {
+	out := slices.Clone(list)
 	for i := 0; i < len(out); i++ {
 		more, err := s.behind(out[i])
 		if err != nil {
@@ -595,41 +695,37 @@ func (s *Store) closure(ref refs.Ref) ([]refs.Ref, error) {
 }
 
 // falls says why a result is no evidence now.
-func (d *desk) falls(e Support) ([]string, error) {
-	runs := []refs.Ref{}
-	switch e.Ref.Kind {
-	case "run":
-		runs = append(runs, e.Ref)
-	case "comparison":
-		x, err := load[Comparison](d.disk(), "comparison", e.Ref)
-		if err != nil {
-			return nil, err
+func (d *desk) falls(e *weighed) ([]string, error) {
+	for _, r := range e.carries {
+		if r.Kind != "run" {
+			continue
 		}
-		runs = x.Request.runs()
-	}
-	for _, r := range runs {
 		if _, err := d.result(r); errors.Is(err, ErrNotWired) {
 			return nil, err
 		} else if err != nil {
 			return []string{"run_unusable"}, nil
 		}
 	}
-	if e.Locator != nil && (e.Locator.Output == nil || e.Locator.Output.Column != "") {
-		q, err := d.value(e.loc())
-		if errors.Is(err, ErrNotWired) {
-			return nil, err
-		} else if err != nil {
-			return []string{"result_unusable"}, nil
+	if e.Locator == nil {
+		if e.Ref.Kind == "measurement" {
+			return []string{"no_locator"}, nil
 		}
-		if q.rat == nil {
-			return []string{"no_value:" + q.Reason}, nil
-		}
+		return nil, nil
+	}
+	q, err := d.value(e.loc())
+	switch at := e.Locator.Output; {
+	case errors.Is(err, ErrNotWired):
+		return nil, err
+	case err != nil:
+		return []string{"result_unusable"}, nil
+	case q.rat == nil && (at == nil || at.Column != ""): // a whole file has no number
+		return []string{"no_value:" + q.Reason}, nil
 	}
 	return nil, nil
 }
 
 // read asks the library about a claim or a passage.
-func (e *weighed) read(r *library.Reader, works library.Works) error {
+func (e *weighed) read(r *library.Reader, sources map[string]library.Source, works map[string]string) error {
 	use := map[string]string{Supports: "support", PartlySupports: "support", Contradicts: "against", DoesNotAddress: "background"}[e.Relation]
 	v, err := r.Admissible(e.Ref, use, e.Parts)
 	if err != nil {
@@ -638,15 +734,10 @@ func (e *weighed) read(r *library.Reader, works library.Works) error {
 	if !v.OK {
 		e.fallen = v.Reasons
 	}
-	passages := []refs.Ref{e.Ref}
 	if e.Ref.Kind == "claim" {
 		c, err := r.Claim(e.Ref)
 		if err != nil {
 			return err
-		}
-		passages = nil
-		for _, i := range e.Parts.Passages {
-			passages = append(passages, c.Passages[i].Ref)
 		}
 		// Nobody can show more by a claim than the claim itself says.
 		if e.Shows.Strength == "" {
@@ -654,24 +745,16 @@ func (e *weighed) read(r *library.Reader, works library.Works) error {
 		}
 		e.Shows.Strength = strengths[min(slices.Index(strengths, e.Shows.Strength), max(2, slices.Index(strengths, c.Relation)))]
 	}
-	for _, p := range passages {
-		x, err := r.Passage(p)
-		if err != nil {
-			return err
+	for _, x := range e.carries {
+		if x.Kind != "source" {
+			continue
 		}
-		if w := x.Source.Study.Dir() + "/" + works.Work[x.Source.ID]; !slices.Contains(e.works, w) {
+		if w := x.Study.Dir() + "/" + works[x.ID]; !slices.Contains(e.works, w) {
 			e.works = append(e.works, w)
 		}
-		o, err := r.Latest("source", x.Source.ID)
-		if err != nil {
-			return err
-		}
-		last, err := refs.Read[library.Source](o)
-		if err != nil {
-			return err
-		}
+		last := sources[x.ID]
 		if last.Edition == "preprint" && slices.ContainsFunc(last.Relations, func(l library.Relation) bool { return one(l.Kind, "preprint_of", "published_as") }) {
-			e.early = append(e.early, x.Source)
+			e.early = append(e.early, x)
 		}
 	}
 	return nil

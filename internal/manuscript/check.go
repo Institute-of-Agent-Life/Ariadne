@@ -32,6 +32,7 @@ type Checked struct {
 	Binding  string     `json:"binding,omitempty"`
 	Pending  bool       `json:"pending,omitempty"` // the sentence changed since the number was bound
 	Results  []refs.Ref `json:"results,omitempty"`
+	*Lack
 }
 
 // Share is a change between two percentages that the same sentence states. The
@@ -126,24 +127,32 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 				continue
 			}
 			c := Checked{Sentence: t.ofSentence(id), Number: n, State: Unsourced, Note: unsourcedText}
+			means := []Binding{}
 			for _, b := range bindings[id] {
 				key := b.ID + "\n" + id
 				if !meets(n.Span, stands[key]) || pending[key] && !inside(stands[key], n.Span) {
 					continue // the words were rewritten, and the number is not known in them
 				}
-				if err := d.compare(&c, b); err != nil {
-					return nil, err
+				c.Pending = c.Pending || pending[key]
+				if !slices.ContainsFunc(means, b.means) {
+					means = append(means, b)
 				}
-				c.Pending = pending[key]
-				if c.State != Restricted {
-					i := slices.IndexFunc(*together, func(w Written) bool { return w.Result.same(b.Value) })
-					if i < 0 {
-						i = len(*together)
-						*together = append(*together, Written{Result: b.Value})
-					}
-					(*together)[i].Numbers = append((*together)[i].Numbers, c)
+			}
+			if err := d.settled(&c, means); err != nil {
+				return nil, err
+			}
+			for _, b := range means {
+				if c.State == Restricted {
+					break
 				}
-				break
+				i := slices.IndexFunc(*together, func(w Written) bool { return w.Result.same(b.Value) })
+				if i < 0 {
+					i = len(*together)
+					*together = append(*together, Written{Result: b.Value})
+				}
+				if list := &(*together)[i].Numbers; len(*list) == 0 || (*list)[len(*list)-1].Sentence != c.Sentence || (*list)[len(*list)-1].Number.Span != n.Span {
+					*list = append(*list, c)
+				}
 			}
 			out = append(out, c)
 		}
@@ -153,17 +162,44 @@ func (d *desk) numbersOf(t *text, together *[]Written) ([]Checked, error) {
 
 var hundred = big.NewRat(100, 1)
 
-// compare checks one number against its binding. Nothing about a hidden source
-// is said but that there is one.
-func (d *desk) compare(c *Checked, b Binding) error {
-	hides, err := d.gate(Derived, b.Value.refs()...)
-	if err != nil {
+// settled checks one number against all that it is bound to. Nothing about a
+// hidden source is said but that there is one, and nothing is chosen between two
+// results.
+func (d *desk) settled(c *Checked, means []Binding) error {
+	all := []refs.Ref{}
+	for _, b := range means {
+		all = append(all, b.Value.refs()...)
+	}
+	hides, err := d.hides(all...)
+	switch {
+	case err != nil:
 		return err
-	}
-	if hides != open {
-		c.State, c.Note = Restricted, hidden(hides)
+	case hides != open:
+		c.State, c.Note, c.Pending = Restricted, hidden(hides), false
 		return nil
+	case len(means) > 1:
+		c.State, c.Note, c.Results = Conflict, conflictText, all
+		return nil
+	case len(means) == 1:
+		return d.compare(c, means[0])
 	}
+	return nil
+}
+
+const conflictText = "同一个数字绑定了不同的结果"
+
+// means says whether two bindings ask the same of a number.
+func (b Binding) means(x Binding) bool {
+	digits := func(n *int) int {
+		if n == nil {
+			return -1
+		}
+		return *n
+	}
+	return b.Value.same(x.Value) && b.Unit == x.Unit && digits(b.Digits) == digits(x.Digits) && b.Context == x.Context
+}
+
+func (d *desk) compare(c *Checked, b Binding) error {
 	q, err := d.compute(b.Value)
 	if errors.Is(err, ErrNotWired) {
 		return err
@@ -173,7 +209,7 @@ func (d *desk) compare(c *Checked, b Binding) error {
 	n := c.Number
 	c.Binding, c.Results, c.Note, c.Context = b.ID, b.Value.refs(), "", &b.Context
 	if q.rat == nil {
-		c.State, c.Note = NoValue, q.Reason
+		c.State, c.Note, c.Lack = NoValue, q.Reason, q.Lack
 		if q.Reason == "unit_mismatch" {
 			c.State = UnitMismatch
 		}
