@@ -48,6 +48,7 @@ var sources = []rule{
 	at(`workspace/proposals/([^/]+)/source/.+`, Proposal, "proposal"),
 	at(`workspace/proposals/([^/]+)/previews/[0-9]+/preview\.json`, PreviewFile, "proposal", "preview"),
 	at(`workspace/proposals/([^/]+)/(previews|http-previews)/.+`, PreviewFile, "proposal"),
+	at(`workspace/code_changes/([^/.]+)(?:\.json|\.files/[^/]+)`, Proposal, "change"),
 	at(`workspace/preview-claims/[^/]+\.json`, Registration, "binding"),
 	at(`workspace/requests/([^/]+)\.json`, Registration, "request"),
 	at(`workspace/http-requests/([^/]+)/[^/]+\.json`, Registration, "http"),
@@ -103,11 +104,13 @@ type catalog struct {
 	busy            []string
 	imported        bool            // whether the workspace is an opened handoff
 	omitted         map[string]Item // raw data that this handoff was made without
+	put             map[string]bool // digests of what its proposals put in the place of an input
+	placed          map[string]bool // files in the place of an input, whatever they hold
 }
 
 func newCatalog(s Study) *catalog {
 	return &catalog{study: s, files: map[string]source{}, nodes: map[ref]*node{}, keys: map[string]owner{}, undeclared: map[string]bool{},
-		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}}
+		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}, placed: map[string]bool{}}
 }
 
 func classify(name string, data []byte) source {
@@ -236,7 +239,7 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 	if e != nil {
 		return nil, fail(Invalid, "roots")
 	}
-	d.Close()
+	defer d.Close()
 	c := newCatalog(s)
 	if r, e := os.OpenRoot(work); e == nil {
 		c.imported = errors.Is(jobs.Received(r), jobs.ErrReceived)
@@ -253,6 +256,7 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 				c.omitted[it.Path] = it
 			}
 		}
+		c.put = replacements(d)
 	}
 	for _, x := range [][2]string{{"runs", runs}, {"workspace", work}} {
 		root, e := os.OpenRoot(x[1])
@@ -320,6 +324,9 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	if e := c.history(); e != nil {
 		return nil, e
 	}
+	if e := c.replaced(owners); e != nil {
+		return nil, e
+	}
 	var sharedLine, unknownLine error
 	for _, p := range slices.Sorted(maps.Keys(owners)) {
 		f, o := c.files[p], owners[p]
@@ -365,7 +372,7 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		}
 		hash := estmodel.SHA(f.data)
 		if withheld[p] == Undeclared {
-		} else if c.inputs[hash] {
+		} else if c.inputs[hash] || c.placed[p] {
 			f.class = Raw
 			if !q.Settings.IncludeRaw {
 				withheld[p] = ExcludedRaw

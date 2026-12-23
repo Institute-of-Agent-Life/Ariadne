@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,7 @@ type receipts struct {
 	run      runReceipt
 	intents  map[string]bool
 	accepted string
+	marks    []string
 }
 
 func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error) {
@@ -56,6 +58,11 @@ func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error
 		line = bytes.TrimSuffix(line, []byte{'\n'})
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
+		}
+		// The marks come first. A line that cannot be decoded is passed over, but
+		// not when it says that this run is a simulation.
+		if found := marks(line); len(found) > 0 && !bytes.Equal(first, line) && about(line, id) {
+			result.marks = append(result.marks, found...)
 		}
 		var entry struct {
 			runReceipt
@@ -99,7 +106,10 @@ type archive struct {
 	receipts     receipts
 	record       Record
 	runHash      string
+	simulated    bool // it was opened as the run of a simulation
 	inventory    map[string]string
+	absent       []string // left out of this copy
+	partial      bool     // whether the comparison needed one of them
 }
 
 func readRegular(root *os.Root, name string) ([]byte, error) {
@@ -208,7 +218,7 @@ func (a *archive) readLedger(diagnostics io.Writer) error {
 	if err != nil {
 		return err
 	}
-	expected := runReceipt{scriptHashes(r), "run", id, a.runHash, r.ManifestSHA256, r.Status, r.EndedAt}
+	expected := r.receipt(a.runHash)
 	// P01/P03 receipts predate script hashes and supervised stage identities.
 	if a.receipts.run.Scripts == nil && r.Derivation != nil && r.Derivation.CodeChange == nil {
 		for _, step := range r.Steps {
@@ -289,6 +299,10 @@ func (a *archive) verifyInventory() error {
 // A file already reported lost by run is different from an inventory
 // entry removed after publication. verify has rejected the latter.
 func (a *archive) lost(p string) bool {
+	if slices.Contains(a.absent, p) {
+		a.partial = true
+		return true
+	}
 	if a.inventory[p] == "" {
 		for _, ch := range a.record.EvidenceChanged {
 			if ch.Path == p {

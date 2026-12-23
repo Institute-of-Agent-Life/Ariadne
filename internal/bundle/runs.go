@@ -128,8 +128,8 @@ func RunStudy(runs, id string) (Study, error) {
 	return studyOf(d), nil
 }
 
-// verify checks a whole archive. Only the inputs that an opened handoff lists
-// as left out may be absent.
+// verify checks a whole archive. Only raw data that an opened handoff lists as
+// left out may be absent.
 func (c *catalog) verify(runs, id string) (*baseline.VerifiedRun, error) {
 	left := map[string]string{}
 	for p, it := range c.omitted {
@@ -140,7 +140,7 @@ func (c *catalog) verify(runs, id string) (*baseline.VerifiedRun, error) {
 	if len(left) == 0 {
 		return estmodel.Archive(runs, id)
 	}
-	v, _, e := baseline.OpenPartial(filepath.Join(runs, id), left)
+	v, _, e := baseline.OpenPartial(filepath.Join(runs, id), lent(left, c.put))
 	return v, e
 }
 

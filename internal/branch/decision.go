@@ -484,10 +484,10 @@ func (d *Dispatcher) Fit(f *Facts) error { return d.fit(f.data) }
 // Member returns a column of the membership table, such as unit or group.
 func (f *Facts) Member(key, column string) string { return f.data.member(key, column) }
 
-// Reaches lists what a change of this run can alter. It is empty if the declared
-// flow does not lead from the change to an estimate.
-func (f *Facts) Reaches() []Reached {
-	out := f.data.reaches()
+// Reaches lists what a proposal can alter in this run, as its preview does. It is
+// empty if the declared flow does not lead from the change to an estimate.
+func (f *Facts) Reaches(p *Proposal) []Reached {
+	out := f.data.reachedBy(p)
 	if !slices.ContainsFunc(out, func(x Reached) bool { return x.Kind == "estimate" }) {
 		return nil
 	}

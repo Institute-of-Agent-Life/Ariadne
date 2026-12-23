@@ -6,6 +6,7 @@ package baseline
 // limits the requirement to one reference kind.
 type Manifest struct {
 	Derivation   *Derivation   `json:"derivation,omitempty" manifest:"optional"`
+	Simulated    *Simulation   `json:"simulated,omitempty" manifest:"optional"`
 	Schema       string        `json:"schema"`
 	Study        string        `json:"study"`
 	Synthetic    bool          `json:"synthetic"`
@@ -18,6 +19,25 @@ type Manifest struct {
 	Extract      *Extract      `json:"extract"`
 	Tolerance    *Tolerance    `json:"tolerance"`
 	Reference    Reference     `json:"reference"`
+}
+
+// Simulation marks a run on generated data. Plan is the reference to the plan
+// of the simulation, which this package only carries.
+type Simulation struct {
+	Plan     Plan   `json:"plan"`
+	Scenario string `json:"scenario"`
+	Rep      int    `json:"rep"`
+}
+type Plan struct {
+	Study   PlanStudy `json:"study"`
+	Kind    string    `json:"kind"`
+	ID      string    `json:"id"`
+	Version int       `json:"version"`
+	SHA256  string    `json:"sha256"`
+}
+type PlanStudy struct {
+	ID        string `json:"id"`
+	Synthetic bool   `json:"synthetic"`
 }
 
 type CodeChange struct {
@@ -37,6 +57,15 @@ type Derivation struct {
 	Authorization string         `json:"authorization"`
 	Item          int            `json:"item"`
 	SweepKey      string         `json:"sweep_key"`
+	Replace       []Replacement  `json:"replace,omitempty" manifest:"optional"`
+}
+
+// Replacement names a registered file whose content differs from the base run.
+type Replacement struct {
+	Path      string `json:"path"`
+	Role      string `json:"role"`
+	OldSHA256 string `json:"old_sha256"`
+	SHA256    string `json:"sha256"`
 }
 type PreviewBinding struct {
 	Version int    `json:"version"`

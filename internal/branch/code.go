@@ -45,6 +45,9 @@ type changedFile struct {
 	Kind   string `json:"kind"`
 }
 
+// languages are the extensions that a study writes its programs with.
+var languages = []string{".py", ".R", ".do"}
+
 var contentHash = regexp.MustCompile("^[0-9a-f]{64}$")
 
 // ReadChange returns a recorded script change after the checks that a run makes.
@@ -161,7 +164,7 @@ func (b *baseData) admits(x *scriptChange) error {
 		case "modify":
 			ok = ok && scripts[f.Path] != "" && scripts[f.Path] == f.Before && f.After != f.Before
 		case "add":
-			ok = ok && f.Before == "" && free(taken, f.Path) && slices.Contains([]string{".py", ".R", ".do"}, path.Ext(f.Path)) &&
+			ok = ok && f.Before == "" && free(taken, f.Path) && slices.Contains(languages, path.Ext(f.Path)) &&
 				slices.ContainsFunc(dirs, func(dir string) bool { return dir == "." || strings.HasPrefix(f.Path, dir+"/") })
 			take(f.Path)
 		default:

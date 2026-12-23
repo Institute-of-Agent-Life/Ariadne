@@ -86,6 +86,31 @@ func splitFlag(argv []string) (name, value string, width int) {
 	return name, argv[1], 2
 }
 
+// inherited returns the derivation of a run together with what its bases changed
+// before it. A run keeps their cleaning flags, and the nearest change of a lever
+// decides. What the archive cannot tell about a base explains no flag.
+func inherited(v *baseline.VerifiedRun) *baseline.Derivation {
+	x := v.Record.Derivation
+	if x == nil {
+		return nil
+	}
+	all := *x
+	all.Changes = slices.Clone(x.Changes)
+	for {
+		base, err := v.Origin(x)
+		if err != nil || base == nil || base.Mode != "run" {
+			return &all
+		}
+		seen := slices.Clone(all.Changes)
+		for _, c := range base.Changes {
+			if !slices.ContainsFunc(seen, func(s baseline.LeverChange) bool { return s.Lever == c.Lever }) {
+				all.Changes = append(all.Changes, c)
+			}
+		}
+		x = base
+	}
+}
+
 func checkCleaning(lever branch.Lever, values []string, x *baseline.Derivation) bool {
 	var change *baseline.LeverChange
 	if x != nil && x.Mode == "run" {
@@ -283,7 +308,7 @@ func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]strin
 			return Settings{}, nil, nil, mismatch("levers.json")
 		}
 	}
-	s, flags, fixed, err := derive(d, m.Steps, l, m.Derivation)
+	s, flags, fixed, err := derive(d, m.Steps, l, inherited(v))
 	if err == nil {
 		err = engineBindings(d.Engines)
 	}

@@ -118,6 +118,13 @@ func (d *Dispatcher) registrationStore(p *Proposal, b *baseData) *jobs.Store {
 func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
 	policy.Attach(s, resolve)
+	review := s.Check
+	s.Check = func(j *jobs.Job) error {
+		if e := review(j); e != nil {
+			return e
+		}
+		return d.sourced(j)
+	}
 	s.CheckConflict = d.checkConflict
 	s.CheckDebit = d.checkDebit
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
@@ -250,7 +257,12 @@ func (d *Dispatcher) validateGrant(j *jobs.Job) error {
 		return ErrConflict
 	}
 	// The last moment at which nothing has started and all of it can be undone.
-	if _, _, e := d.ready(j.Proposal); e != nil {
+	// What replaces an input was compared with its source before the permission.
+	// Here only the copy that will run is checked, because a supervisor has no
+	// source.
+	if _, b, e := d.checked(j.Proposal); e != nil {
+		return e
+	} else if e = d.fit(b); e != nil {
 		return e
 	}
 	if j.Kind == "preview" {
@@ -571,7 +583,7 @@ func (d *Dispatcher) execute(j *jobs.Job, g *jobs.Group) (*jobs.Receipt, error) 
 		return nil, e
 	}
 	line, _, e := baseline.RunDerived(x.Name, j.Runs, func(actual *baseline.Derivation, digest string) error {
-		if !x.matches(actual) || x.Digest != digest || !reflect.DeepEqual(actual.Changes, p.Changes) || !reflect.DeepEqual(actual.CodeChange, p.derived()) {
+		if !x.matches(actual) || x.Digest != digest || !reflect.DeepEqual(actual.Changes, p.Changes) || !reflect.DeepEqual(actual.CodeChange, p.derived()) || !reflect.DeepEqual(actual.Replace, p.replaced()) {
 			return ErrStale
 		}
 		return d.checkRoots()
@@ -682,13 +694,16 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 			}
 		}
 	}
-	if r.Outcome != "succeeded" {
-		if r.Outcome != "stopped" {
-			r.Outcome = "failed"
+	var keys []string
+	switch {
+	case r.Outcome == "succeeded":
+		keys, e = d.drift(x, v, p, b)
+	case r.Outcome != "stopped":
+		r.Outcome = "failed"
+		if p.Scope == scopeInputs {
+			keys, e = d.missed(v, b)
 		}
-		return r, nil
 	}
-	keys, e := d.drift(x, v, p, b)
 	if e != nil {
 		return nil, e
 	}
@@ -713,6 +728,7 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 	}
 	diff := map[string]bool{}
 	next := tables{}
+	sample := 0
 	for _, level := range []string{"membership", "unit", "sample"} {
 		spec := b.decl.Levels[level]
 		formal, e := v.Evidence(spec.File)
@@ -723,14 +739,25 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		if e != nil {
 			return nil, e
 		}
-		old, e := parseCSV(preview, spec.Key)
+		shown, e := readSheet(preview, []string{spec.Key})
 		if e != nil {
 			return nil, e
 		}
-		t, e := parseCSV(formal, spec.Key)
+		old := shown.table
+		if level == "sample" {
+			sample = len(old)
+		}
+		s, e := readSheet(formal, []string{spec.Key})
 		if e != nil {
 			diff[spec.File] = true
 			continue
+		}
+		t := s.table
+		if p.Scope == scopeInputs {
+			// A table without rows would hide them.
+			for _, c := range columnChanges("", shown.columns, s.columns) {
+				diff[level+"."+c.Key] = true
+			}
 		}
 		next[level] = t
 		for _, k := range union(old, t) {
@@ -744,6 +771,11 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		b.diff(p, scope, next)
 		for _, k := range scope.Outside {
 			diff[k] = true
+		}
+	}
+	if p.Scope == scopeInputs {
+		if e = d.driftInputs(v, p, b, sample, diff); e != nil {
+			return nil, e
 		}
 	}
 	return sorted(diff), nil
@@ -815,7 +847,7 @@ func (d *Dispatcher) verifyJobReceipt(b Binding, run, digest, status string, rep
 		return ErrStale
 	}
 	if receipt.Reason == "preview_mismatch" {
-		if status != "succeeded" && status != "failed" {
+		if status != "succeeded" && status != "failed" && status != "refused" {
 			return errors.Join(ErrQuarantine, ErrStale)
 		}
 		q, e := readJSON[quarantine](d.work, "quarantine/"+run+".json")

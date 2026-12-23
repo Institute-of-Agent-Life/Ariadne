@@ -2,6 +2,7 @@ package branch
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,45 +77,90 @@ type baseData struct {
 	sets            map[string][]string
 	values          map[string]string
 	data            tables
+	columns         map[string][]string
+	outputs         map[string]string
 	status, ended   string
 	origin          *baseline.Derivation // nil for a base that nobody derived
 }
 
+// sheet is a table that names its columns. Its rows are kept only by a key.
+type sheet struct {
+	columns []string
+	rows    int
+	table   table
+}
+
 func parseCSV(b []byte, key string) (table, error) {
-	if !utf8.Valid(b) {
-		return nil, ErrInvalid
+	s, e := readSheet(b, []string{key})
+	if e != nil {
+		return nil, e
 	}
-	r := baseline.NewCSVReader(b)
+	return s.table, nil
+}
+func readSheet(raw []byte, key []string) (*sheet, error) {
+	var r *csv.Reader
+	if utf8.Valid(raw) {
+		r = baseline.NewCSVReader(raw)
+	}
 	if r == nil {
 		return nil, ErrInvalid
 	}
-	header, e := r.Read()
-	if e != nil || !slices.Contains(header, key) {
-		return nil, fmt.Errorf("%w: 需要键 %s", ErrInvalid, key)
+	s := &sheet{table: table{}}
+	var e error
+	s.columns, e = r.Read()
+	for _, k := range key {
+		if e != nil || !slices.Contains(s.columns, k) {
+			return nil, fmt.Errorf("%w: 需要键 %s", ErrInvalid, k)
+		}
 	}
-	if !unique(header) {
-		return nil, ErrInvalid
+	if e != nil {
+		return nil, e
 	}
-	t := table{}
+	// A column can have any name, unlike what the workspace itself names.
+	seen := map[string]bool{}
+	for _, k := range s.columns {
+		if strings.TrimSpace(k) == "" || seen[k] {
+			return nil, ErrInvalid
+		}
+		seen[k] = true
+	}
 	for {
 		cells, e := r.Read()
 		if e == io.EOF {
-			break
+			return s, nil
 		}
 		if e != nil {
 			return nil, e
 		}
+		s.rows++
+		if len(key) == 0 {
+			continue
+		}
 		v := row{}
-		for i, k := range header {
+		for i, k := range s.columns {
 			v[k] = cells[i]
 		}
-		id := v[key]
-		if id == "" || t[id] != nil {
+		id := v.id(key)
+		if id == "" || s.table[id] != nil {
 			return nil, ErrInvalid
 		}
-		t[id] = v
+		s.table[id] = v
 	}
-	return t, nil
+}
+
+// id is empty if any part of the key is. Several parts stay apart as a list.
+func (v row) id(key []string) string {
+	if len(key) == 1 {
+		return v[key[0]]
+	}
+	var parts []string
+	for _, k := range key {
+		if v[k] == "" {
+			return ""
+		}
+		parts = append(parts, v[k])
+	}
+	return string(encode(parts))
 }
 func unique(keys []string) bool {
 	seen := map[string]bool{}
@@ -248,7 +294,7 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
 	}
-	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, columns: map[string][]string{}, outputs: map[string]string{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
 	if b.manifest.Spec == nil {
 		return nil, ErrInvalid
 	}
@@ -268,6 +314,9 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 			}
 		}
 	}
+	for _, o := range v.Record.Outputs {
+		b.outputs[o.Path] = o.SHA256
+	}
 	if b.LeversSHA256 == "" || len(b.files) != len(v.Manifest.Files) {
 		return nil, fmt.Errorf("%w: 缺少 levers.json 或登记来源", ErrInvalid)
 	}
@@ -280,10 +329,11 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 		if e != nil {
 			return nil, e
 		}
-		b.data[level], e = parseCSV(data, spec.Key)
+		s, e := readSheet(data, []string{spec.Key})
 		if e != nil {
 			return nil, e
 		}
+		b.data[level], b.columns[level] = s.table, s.columns
 	}
 	if e = b.parseLevers(); e != nil {
 		return nil, fmt.Errorf("%w: levers.json: %v", ErrInvalid, e)
@@ -316,6 +366,43 @@ func distinctKeys(dec *json.Decoder) bool {
 	}
 	_, e = dec.Token()
 	return e == nil
+}
+
+// exact decodes the fields of x from what another program wrote. The decoder
+// alone also takes a repeated name, another case of it and a number in quotes.
+// Fields that x marks with omitempty may be absent.
+func exact(raw []byte, x any) error {
+	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, x) != nil || !says(tree(raw), tree(encode(x))) {
+		return ErrInvalid
+	}
+	return nil
+}
+func tree(raw []byte) (v any) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if e := dec.Decode(&v); e != nil {
+		panic(e) // only valid JSON is given
+	}
+	return v
+}
+
+// says reports whether got has everything in want. It can have more.
+func says(got, want any) bool {
+	switch want := want.(type) {
+	case map[string]any:
+		got, ok := got.(map[string]any)
+		for name, v := range want {
+			ok = ok && got[name] != nil && says(got[name], v)
+			for other := range got {
+				ok = ok && (other == name || !strings.EqualFold(other, name))
+			}
+		}
+		return ok
+	case []any:
+		got, ok := got.([]any)
+		return ok && slices.EqualFunc(got, want, says)
+	}
+	return got == want
 }
 
 // flagValue handles both --name value and --name=value. The width
@@ -368,10 +455,8 @@ func (b *baseData) parseLevers() error {
 		if b.files[batch.File] == nil || !strings.HasPrefix(batch.Flag, "--") || len(batch.Units) == 0 || !unique(batch.Units) {
 			return ErrInvalid
 		}
-		for _, k := range batch.Units {
-			if b.data["unit"][k] != nil {
-				return ErrInvalid
-			}
+		if batch.overlaps(b.data["unit"]) != "" {
+			return ErrInvalid
 		}
 		flags[batch.Flag] = true
 	}
@@ -481,6 +566,16 @@ func (b *baseData) parseLevers() error {
 		return ErrInvalid
 	}
 	return nil
+}
+
+// overlaps names a unit that a batch would add and the data already have.
+func (x *Batch) overlaps(units table) string {
+	for _, k := range x.Units {
+		if units[k] != nil {
+			return k
+		}
+	}
+	return ""
 }
 func (b *baseData) rule(argv string) *lineage.Rule {
 	for _, v := range b.levers["dedupe"].Values {
