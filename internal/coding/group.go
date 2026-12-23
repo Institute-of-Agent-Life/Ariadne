@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -172,14 +173,41 @@ func alike(texts map[string]string, pair func(a, b string)) {
 	}
 }
 
+// having lists the groups of some records.
+func (g *groups) having(from []origin) map[int]bool {
+	out := map[int]bool{}
+	for _, o := range from {
+		if i := g.of(o.record); i >= 0 {
+			out[i] = true
+		}
+	}
+	return out
+}
+
+// use is what was used of a record: one capture of one version, at the time that
+// it has in its dataset. The same record from another time is something new.
+type use struct {
+	record  string
+	version int
+	capture refs.Ref
+	time    string
+}
+
 // origin is a record that something in the study was made from.
 type origin struct {
-	record string
+	use
+	at     *time.Time
 	text   string
 	frame  *Frame // nil when a rule names a record without a dataset
-	item   *Item
 	reason string
 	by     *drawn // the set that has it
+	lost   bool   // by that set, which makes it development
+}
+
+func (o *origin) timed(at *time.Time) {
+	if o.at, o.time = at, ""; at != nil {
+		o.time = at.UTC().Format(time.RFC3339Nano)
+	}
 }
 
 func (o origin) dark() bool { return o.by != nil && o.by.dark() }
@@ -199,18 +227,23 @@ const (
 type used struct {
 	origins []origin
 	sets    []*drawn
+	own     []origin        // the cases of the set that is left out
+	certain map[string]bool // the records that a set was certain to draw
 }
 
 func (u *used) add(f *Frame, x *Item, o origin) {
-	o.frame, o.item, o.record = f, x, x.Record
+	o.use = use{record: x.Record, version: x.Version, capture: x.Capture}
+	o.timed(x.EventAt)
+	o.frame = f
 	u.origins = append(u.origins, o)
 }
 
 // used collects the examples of all definitions, what the rules came from and
-// the cases of all sets but one. A set for development was shown each time it
-// was drawn, so it counts with all that it ever had.
+// the cases of all sets but one, of which only what it lost counts. A set for
+// development was shown each time it was drawn, so it counts with all that it
+// ever had.
 func (r *Reader) used(except string) (*used, error) {
-	out := &used{}
+	out := &used{certain: map[string]bool{}}
 	ids, err := r.IDs("definition")
 	if err != nil {
 		return nil, err
@@ -248,59 +281,95 @@ func (r *Reader) used(except string) (*used, error) {
 		return nil, err
 	}
 	for _, id := range ids {
-		if id == except {
-			continue
-		}
 		d, err := r.drawn(id)
 		if err != nil {
 			return nil, err
 		}
-		if err = r.cases(d); err != nil {
+		sure, err := r.cases(d)
+		if err != nil {
 			return nil, err
 		}
-		out.sets = append(out.sets, d)
-		for _, x := range d.ever {
-			out.add(d.frame, x, origin{reason: inOtherSet, by: d})
+		given := d.given
+		if id == except {
+			own := &used{}
+			for _, x := range d.ever {
+				if own.add(d.frame, x, origin{reason: inOtherSet, by: d}); d.burned[x.ID] {
+					given = append(given, x)
+				}
+			}
+			out.own = own.origins
+		} else {
+			out.sets = append(out.sets, d)
+			for _, record := range sure {
+				out.certain[record] = true
+			}
+			for _, x := range d.ever {
+				out.add(d.frame, x, origin{reason: inOtherSet, by: d})
+			}
+		}
+		for _, x := range given {
+			out.add(d.frame, x, origin{reason: inOtherSet, by: d, lost: true})
 		}
 	}
 	return out, nil
 }
 
-func (r *Reader) cases(d *drawn) error {
-	ids := d.ids()
-	if d.set.Role != Check {
-		_, all, err := versions[Set](r, "coding_set", d.id)
-		if err != nil {
-			return err
+// cases finds what a set has, and what it had in earlier draws as far as that
+// counts: everything for development, which saw it, and of a check set what it
+// lost. It returns the records that were certain to be drawn.
+func (r *Reader) cases(d *drawn) (sure []string, err error) {
+	d.ever, d.given, d.made = []*Item{}, []*Item{}, []string{}
+	_, all, err := versions[Set](r, "coding_set", d.id)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for i := len(all) - 1; i >= 0; i-- { // from the last draw on
+		sha := all[i].DrawSHA256
+		if slices.Contains(d.made, sha) {
+			continue
 		}
-		for _, x := range all {
-			old, err := reveal[Draw](r, x.DrawSHA256)
+		x, err := reveal[Draw](r, sha)
+		if err != nil {
+			return nil, err
+		}
+		to, ids := &d.ever, x.ids()
+		if d.set.Role == Check && sha != d.set.DrawSHA256 {
+			lost, err := r.losses(d.log, sha)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			ids = append(ids, old.ids()...)
+			to, ids = &d.given, []string{}
+			for _, loss := range lost {
+				ids = append(ids, loss.Items...)
+			}
 		}
-		slices.Sort(ids)
-		ids = slices.Compact(ids)
-	}
-	d.ever = []*Item{}
-	for _, id := range ids {
-		x, err := d.frame.Item(id)
-		if err != nil {
-			return refs.ErrDamaged
+		if len(ids) == 0 {
+			continue
 		}
-		d.ever = append(d.ever, x)
+		d.made = append(d.made, sha)
+		for _, id := range ids {
+			item, err := d.frame.Item(id)
+			if err != nil {
+				return nil, refs.ErrDamaged
+			}
+			if c, ok := x.chosen(id); ok && to == &d.ever && c.certain() {
+				sure = append(sure, item.Record)
+			}
+			if !seen[id] {
+				seen[id], *to = true, append(*to, item)
+			}
+		}
 	}
-	return nil
+	return sure, nil
 }
 
-// pointed adds the records behind references to judgments or raw data. What
-// some dataset shows of a version says more than its words: when it was, and
-// whose.
+// pointed adds the records behind references to judgments or raw data. What the
+// datasets show of them says more than their words: when it was, and whose.
 func (r *Reader) pointed(list []refs.Ref, out *used) error {
 	var frames []*Frame
 	for _, ref := range list {
-		o, version := origin{reason: usedByRule}, 0
+		o := origin{reason: usedByRule}
 		switch ref.Kind {
 		case "judgment_event":
 			f, x, err := r.about(ref)
@@ -316,13 +385,13 @@ func (r *Reader) pointed(list []refs.Ref, out *used) error {
 			if err != nil {
 				return err
 			}
-			o.record, o.text, version = t.Record, t.Text, t.Version
+			o.use, o.text = use{record: t.Record, version: t.Version}, t.Text
 		case "capture":
 			c, err := load[rawdata.Capture](r, "capture", ref)
 			if err != nil {
 				return err
 			}
-			o.record, version = c.Record, c.Version
+			o.use = use{record: c.Record, version: c.Version, capture: ref}
 		default:
 			return refs.ErrKind
 		}
@@ -332,18 +401,17 @@ func (r *Reader) pointed(list []refs.Ref, out *used) error {
 				return err
 			}
 		}
-		f, x := shown(frames, ref, o.record, version)
-		if x != nil {
-			out.add(f, x, o)
-			continue
-		}
-		if ref.Kind == "capture" {
-			var err error
-			if o.text, err = r.textOf(ref); err != nil {
+		list := shown(frames, o)
+		if list[0].frame == nil && ref.Kind == "capture" {
+			text, err := r.textOf(ref)
+			if err != nil {
 				return err
 			}
+			for i := range list {
+				list[i].text = text
+			}
 		}
-		out.origins = append(out.origins, o)
+		out.origins = append(out.origins, list...)
 	}
 	return nil
 }
@@ -377,23 +445,43 @@ func (r *Reader) frames() ([]*Frame, error) {
 	return out, err
 }
 
-// shown finds the item that shows a version of a record. One with a time is
-// better than one without, and of these the very capture that was named.
-func shown(frames []*Frame, ref refs.Ref, record string, version int) (in *Frame, found *Item) {
-	best := 0
+// shown completes what a rule names by every dataset that has it, each with the
+// relations that it shows. A capture is only itself, a version all captures of
+// it. When none of them says when that was, other captures of the same version
+// may, and say nothing else.
+func shown(frames []*Frame, o origin) []origin {
+	found, times, others := &used{}, []*time.Time{}, []*time.Time{}
 	for _, f := range frames {
-		for _, x := range f.of[record] {
-			rank := 1
-			if x.EventAt != nil {
-				rank += 2
+		for _, x := range f.of[o.record] {
+			if x.Version != o.version {
+				continue
 			}
-			if x.Capture == ref {
-				rank++
+			to := &others
+			if o.capture == (refs.Ref{}) || o.capture == x.Capture {
+				found.add(f, x, o)
+				to = &times
 			}
-			if x.Version == version && rank > best {
-				in, found, best = f, x, rank
+			if x.EventAt != nil && !slices.ContainsFunc(*to, func(at *time.Time) bool { return at.Equal(*x.EventAt) }) {
+				*to = append(*to, x.EventAt)
 			}
 		}
 	}
-	return in, found
+	if len(found.origins) == 0 {
+		found.origins = []origin{o}
+	}
+	if len(times) == 0 {
+		times = others
+	}
+	out := []origin{}
+	for _, x := range found.origins {
+		if x.at != nil || len(times) == 0 {
+			out = append(out, x)
+			continue
+		}
+		for _, at := range times {
+			x.timed(at)
+			out = append(out, x)
+		}
+	}
+	return out
 }

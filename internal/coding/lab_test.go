@@ -132,6 +132,17 @@ func (l *lab) data(table string) refs.Ref {
 // enter imports a complete collection of a source.
 func (l *lab) enter(source, on, table string, previous *refs.Ref) (batch, schema refs.Ref) {
 	l.t.Helper()
+	q := rawdata.ImportRequest{RequestID: l.next(), Origin: rawdata.Origin{Source: source, CollectedAt: day(on), Mode: rawdata.FullSnapshot, Previous: previous,
+		Window: rawdata.Period{Start: day("2025-01-01"), End: day(on), TZ: "UTC"}}, Targets: []rawdata.Target{{ExpectedPages: new(1), ReceivedPages: []int{1}}}}
+	x, err := l.Raw.Import(study, me, q, []rawdata.Upload{{Name: "all.csv", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(table)), nil }}})
+	must(l.t, err)
+	c, err := l.Raw.Confirm(study, me, rawdata.FieldsRequest{RequestID: l.next(), Batch: x.Batch, Reading: reading(table)})
+	must(l.t, err)
+	return c.Batch.Ref, c.Fields.Ref
+}
+
+// reading takes the columns of a table for what their names say.
+func reading(table string) rawdata.Reading {
 	r := rawdata.Reading{Columns: map[string]rawdata.Field{}, Roles: rawdata.Roles{ID: "id", Text: "text"}}
 	for _, c := range strings.Split(strings.SplitN(table, "\n", 2)[0], ",") {
 		f := rawdata.Field{Type: "text"}
@@ -150,13 +161,7 @@ func (l *lab) enter(source, on, table string, previous *refs.Ref) (batch, schema
 		}
 		r.Columns[c] = f
 	}
-	q := rawdata.ImportRequest{RequestID: l.next(), Origin: rawdata.Origin{Source: source, CollectedAt: day(on), Mode: rawdata.FullSnapshot, Previous: previous,
-		Window: rawdata.Period{Start: day("2025-01-01"), End: day(on), TZ: "UTC"}}, Targets: []rawdata.Target{{ExpectedPages: new(1), ReceivedPages: []int{1}}}}
-	x, err := l.Raw.Import(study, me, q, []rawdata.Upload{{Name: "all.csv", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(table)), nil }}})
-	must(l.t, err)
-	c, err := l.Raw.Confirm(study, me, rawdata.FieldsRequest{RequestID: l.next(), Batch: x.Batch, Reading: r})
-	must(l.t, err)
-	return c.Batch.Ref, c.Fields.Ref
+	return r
 }
 
 // pick makes a dataset of what some batches last showed.

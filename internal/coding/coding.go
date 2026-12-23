@@ -116,10 +116,24 @@ func (s *Store) submit(study refs.Study, by refs.Actor, id, op string, body any,
 	return out, err
 }
 
+// proper checks what can be told from a reference alone, before anything is read
+// or written by it. What never changes has no version, and by another number it
+// would pass for something else.
+func proper(kind string, ref refs.Ref) error {
+	fixed := one(kind, "dataset", "coding_suggestion", "capture")
+	switch {
+	case ref.Kind != kind:
+		return refs.ErrKind
+	case fixed && ref.Version != 0 || !fixed && ref.Version < 1:
+		return refs.ErrNotFound
+	}
+	return nil
+}
+
 func load[T any](r *Reader, kind string, ref refs.Ref) (T, error) {
 	var none T
-	if ref.Kind != kind {
-		return none, refs.ErrKind
+	if err := proper(kind, ref); err != nil {
+		return none, err
 	}
 	o, err := r.Resolve(ref)
 	if err != nil {

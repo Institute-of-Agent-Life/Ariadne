@@ -459,7 +459,7 @@ func (r *Reader) append(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, acts ...Ac
 
 // untear sets aside what follows the last complete line, or that line too if it
 // is half of one. The journal completes its own lines before anybody gets the
-// lock, so this is nobody's judgment. Of two halves nobody knows what they were.
+// lock, so this is nobody's judgment.
 func (r *Reader) untear(dataset refs.Ref, half bool) error {
 	root, dir := r.store.Journal.Root, folder(r.Study, dataset.ID)
 	f, err := root.OpenFile(dir+"/events.jsonl", os.O_RDWR, 0)
@@ -478,20 +478,16 @@ func (r *Reader) untear(dataset refs.Ref, half bool) error {
 	if _, err = f.ReadAt(last, max(0, info.Size()-1)); err != nil && err != io.EOF {
 		return err
 	}
-	rest := last[0] != '\n'
-	if half && rest {
-		return refs.ErrDamaged
-	}
-	if !half && !rest {
+	if !half && last[0] == '\n' {
 		return nil
 	}
 	b, err := io.ReadAll(f)
 	if err != nil {
 		return err
 	}
-	end := bytes.LastIndexByte(b, '\n') + 1
-	if half {
-		end = bytes.LastIndexByte(b[:end-1], '\n') + 1
+	end, err := refs.Whole(b)
+	if err != nil {
+		return err
 	}
 	if err = root.MkdirAll(dir+"/torn", 0700); err != nil {
 		return err

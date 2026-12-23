@@ -416,6 +416,7 @@ func TestForeignReferences(t *testing.T) {
 	}{
 		{func(*refs.Ref) {}, nil}, {func(r *refs.Ref) { r.Kind = "template" }, refs.ErrKind}, {func(r *refs.Ref) { r.Study.ID = "p12" }, refs.ErrStudy},
 		{func(r *refs.Ref) { r.SHA256 = strings.Repeat("0", 64) }, refs.ErrDigest}, {func(r *refs.Ref) { r.Version = 7 }, refs.ErrNotFound}, {func(r *refs.Ref) { r.ID = "none" }, refs.ErrNotFound},
+		{func(r *refs.Ref) { r.Version = -1 }, refs.ErrNotFound}, {func(r *refs.Ref) { r.Version = math.MinInt }, refs.ErrNotFound},
 	} {
 		data, meaning := dataset, definition
 		change.by(&data)
@@ -438,6 +439,7 @@ func TestForeignReferences(t *testing.T) {
 		want error
 	}{
 		{func(r *refs.Ref) { r.Study.ID = "p12" }, refs.ErrStudy}, {func(r *refs.Ref) { r.SHA256 = strings.Repeat("0", 64) }, refs.ErrDigest}, {func(*refs.Ref) {}, nil},
+		{func(r *refs.Ref) { r.Version = -1 }, refs.ErrDigest},
 	} {
 		l.read(func(r *Reader) error {
 			ref, err := r.Event(list[0].ID)
@@ -448,6 +450,38 @@ func TestForeignReferences(t *testing.T) {
 		_, err := l.check(dataset, 1, anyTime)
 		is(t, err, change.want)
 	}
+	// Nothing is written by a reference with a number that the object cannot have.
+	was := tree(t, l.dir)
+	second, unborn := dataset, l.item(dataset, "a").Capture
+	second.Version, unborn.Version = -1, -1
+	action := l.action(dataset, definition, "b", "good")
+	l.rules.list = nil
+	for _, write := range []func() error{
+		func() error {
+			_, err := l.Judge(study, me, JudgeRequest{l.next(), second, nil, definition, []Action{action}})
+			return err
+		},
+		func() error {
+			_, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Dev, Dataset: second, Selection: Selection{RandomN: 1}})
+			return err
+		},
+		func() error {
+			x := l.shows(dataset, "a")
+			x.Dataset = second
+			_, err := l.SaveDefinition(study, me, DefinitionRequest{Head: l.head("", 0), Meaning: tone(), Examples: []Case{x}})
+			return err
+		},
+		func() error {
+			_, err := l.Submit(study, bot, l.grant(second, nil, "a"), SuggestionRequest{RequestID: l.next(), Tool: SuggestLabel, Dataset: second, Definition: definition, Proposals: []Proposal{{Item: l.ids("a")[0]}}})
+			return err
+		},
+		func() error { l.rules.list = []refs.Ref{unborn}; _, err := l.check(dataset, 1, anyTime); return err },
+	} {
+		is(t, write(), refs.ErrNotFound)
+	}
+	equal(t, tree(t, l.dir), was)
+	l.rules.list = nil
+
 	l.read(func(r *Reader) error {
 		parent, _, _ := strings.Cut(list[0].ID, ".")
 		for _, id := range []string{parent, parent + ".2", parent + ".-1", parent + ".x", parent + ".0.0", parent + ".9223372036854775807", parent + ".00", "none#1", dataset.ID, dataset.ID + "#1.-1", dataset.ID + "#0"} {

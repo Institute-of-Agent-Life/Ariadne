@@ -39,11 +39,21 @@ func TestEstimate(t *testing.T) {
 		equal(t, text(d.estimate(say(outcome), known, false)), want)
 	}
 	equal(t, text(d.estimate(say("oyn"), known, false)), "1/4 1/4 1/4") // of those that it applies to
+	equal(t, text(d.estimate(say("ooy"), known, false)), "1 1 1")
 	known["a"] = Burned
+	equal(t, text(d.estimate(say("yoy"), known, false)), "- - - strata_missing x") // the only one that it applied to
+	equal(t, text(d.estimate(say("ooy"), known, false)), "1 1 1")
 	equal(t, text(d.estimate(say("yny"), known, false)), "3/4 3/4 3/4")
 	known["b"] = Development
 	equal(t, text(d.estimate(say("yyy"), known, false)), "- - - strata_missing x")
 	equal(t, text(d.estimate(say("yyy"), known, true)), "- - - other_set_closed")
+
+	// The only item of a cell was set aside, so nothing stands for it.
+	clear(known)
+	d.Cells = []Cell{{Stratum: "x", Size: 2}, {Stratum: "x", Size: 2}, {Stratum: other, Size: 5}}
+	equal(t, text(d.estimate(say("yyy"), known, false)), "1 1 1")
+	d.Cells = []Cell{{Stratum: "x", Size: 3}, {Stratum: "x", Size: 1}, {Stratum: other, Size: 5}}
+	equal(t, text(d.estimate(say("yyy"), known, false)), "- - - strata_missing x")
 }
 
 // What a definition is not made for is no part of what its share is about.
@@ -69,6 +79,33 @@ func TestShare(t *testing.T) {
 	must(t, err)
 	e := share()
 	equal(t, []any{e.Cases, *e.Low, *e.High, e.Value, len(e.Aside), e.Aside[0].Reason}, []any{4, "1/4", "1/2", nil, 2, Outside})
+
+	// Of a stratum that lost its last case that the definition is made for,
+	// nothing is known.
+	for _, lost := range []bool{false, true} {
+		l := fresh(t)
+		dataset := l.data(spread(3, ",language", func(i int) string { return "," + []string{"zh", "en", "zh"}[i] }))
+		definition := l.define(m)
+		o, err := l.SaveSet(study, me, SetRequest{Head: l.head("", 0), Role: Check, Dataset: dataset, Selection: Selection{Time: anyTime, Strata: []Stratum{{"s", "rare", Rule{Items: l.ids("i00", "i01")}, 2}, {"t", "rare", Rule{Items: l.ids("i02")}, 1}}}})
+		must(t, err)
+		set := l.opened(l.sealed(o.Ref))
+		for _, item := range []string{"i00", "i02"} {
+			l.judge(dataset, &set, definition, item, "bad")
+		}
+		if lost {
+			_, err = l.uses("example", dataset, "i00", true)
+			must(t, err)
+		}
+		l.read(func(r *Reader) error {
+			e, err := r.Share(set, definition, "bad")
+			if lost {
+				equal(t, []any{e.Missing, e.Value, e.Low, e.High}, []any{[]string{"s"}, nil, nil, nil})
+			} else {
+				equal(t, []any{e.Missing, *e.Value}, []any{[]string{}, "1"})
+			}
+			return err
+		})
+	}
 }
 
 // The first judgment after a set was opened is what others are measured by. How

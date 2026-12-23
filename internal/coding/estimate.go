@@ -19,7 +19,7 @@ type Estimate struct {
 	Low     *string  `json:"low"`
 	High    *string  `json:"high"`
 	Reasons []string `json:"reasons"`
-	Missing []string `json:"missing"` // strata of which nothing is known
+	Missing []string `json:"missing"` // strata of which nothing is known, or of a part that nothing could be drawn from
 	Cases   int      `json:"cases"`   // that count
 	// Aside are the cases that were not drawn by chance or are not independent
 	// any more, with the reason.
@@ -87,14 +87,15 @@ func (d *drawn) estimate(outcome func(string) string, known map[string]string, h
 			out.Aside = append(out.Aside, Exclusion{Item: c.Item, Reason: c.Via})
 			continue
 		}
-		if why := known[c.Item]; why != "" {
-			out.Aside, lost[c.Stratum] = append(out.Aside, Exclusion{Item: c.Item, Reason: why}), true
-			continue
+		result, why := outcome(c.Item), known[c.Item]
+		if why == "" && result == Outside {
+			why = Outside
 		}
-		left[c.Stratum] = true
-		result := outcome(c.Item)
-		if result == Outside {
-			out.Aside = append(out.Aside, Exclusion{Item: c.Item, Reason: Outside})
+		if result != Outside { // what it does not apply to says nothing of its stratum, lost or not
+			left[c.Stratum], lost[c.Stratum] = left[c.Stratum] || why == "", lost[c.Stratum] || why != ""
+		}
+		if why != "" {
+			out.Aside = append(out.Aside, Exclusion{Item: c.Item, Reason: why})
 			continue
 		}
 		out.Cases++
@@ -113,7 +114,7 @@ func (d *drawn) estimate(outcome func(string) string, known map[string]string, h
 		}
 	}
 	for _, s := range d.Strata {
-		if s.Size > 0 && (s.N == 0 && d.RandomN == 0 || lost[s.ID] && !left[s.ID]) {
+		if !d.covered(s) || lost[s.ID] && !left[s.ID] {
 			out.Missing = append(out.Missing, s.ID)
 		}
 	}

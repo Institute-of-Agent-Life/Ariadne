@@ -32,7 +32,9 @@ func ParseExcerpts(raw []byte) (Excerpts, error) {
 		!slices.Equal(slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want))) {
 		return Excerpts{}, invalid("object")
 	}
-	foreign := func(r *refs.Ref, kind string) bool { return r != nil && (r.Kind != kind || r.Study != x.Study) }
+	foreign := func(r *refs.Ref, kind string) bool {
+		return r != nil && (proper(kind, *r) != nil || r.Study != x.Study)
+	}
 	strange := func(f string) bool { return !slices.Contains(fields, f) }
 	if x.Study.ID == "" || x.Run != nil || foreign(&x.Dataset, "dataset") || foreign(x.Set, "coding_set") ||
 		len(x.Items) == 0 || twice(x.Items) || len(x.Fields) == 0 || twice(x.Fields) || slices.ContainsFunc(x.Fields, strange) {

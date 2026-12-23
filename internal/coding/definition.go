@@ -129,10 +129,14 @@ func (s *Store) SaveDefinition(study refs.Study, by refs.Actor, q DefinitionRequ
 	if q.Construct != nil {
 		more = append(more, refs.Models)
 	}
-	res, err := s.write(study, by, q.RequestID, "definition", q, func(r *Reader, tx *refs.Tx) error {
-		if err := q.Meaning.check(); err != nil {
-			return err
-		}
+	if !by.IsResearcher() {
+		return refs.Object{}, refs.ErrIdentity // before anything is said about the content
+	}
+	asked := q
+	if err := q.Meaning.check(); err != nil {
+		return refs.Object{}, err
+	}
+	res, err := s.write(study, by, q.RequestID, "definition", asked, func(r *Reader, tx *refs.Tx) error {
 		if q.Construct != nil {
 			if q.Construct.Kind != "construct" {
 				return invalid("construct")
@@ -232,18 +236,10 @@ func (m *Meaning) check() error {
 			return invalid("constraints")
 		}
 	}
-	brings, fine := m.brings(), map[string]bool{}
-	for _, l := range ids {
-		if fine[l] {
-			continue // it brings no more than one that brings it
-		}
-		all := m.needed(l, brings)
-		if len(m.broken(all)) > 0 {
-			return invalid("constraints") // the label could never be given
-		}
-		for _, x := range all {
-			fine[x] = true
-		}
+	if steps, clash := m.clash(); steps > longest {
+		return refuse("constraints_too_many")
+	} else if clash {
+		return invalid("constraints") // some label could never be given
 	}
 	for _, c := range m.Confusable {
 		if blank(c.Label) || blank(c.Difference) {
@@ -269,39 +265,65 @@ func (m *Meaning) check() error {
 	return nil
 }
 
-// brings lists for each label the constraints that ask for others beside it.
-func (m *Meaning) brings() map[string][]int {
-	out := map[string][]int{}
+// longest is how many steps the search below may take, which is well under a
+// second. Nobody writes down constraints that need as many.
+const longest = 2_000_000
+
+// clash says whether a label brings two others that exclude each other. From
+// each label that excludes others it goes back to all that bring it. What is
+// reached from two of them brings both. So a label is met once for each such
+// constraint that it leads to, in whichever order the labels are written down.
+func (m *Meaning) clash() (steps int, found bool) {
+	asks := map[string][]int{} // the constraints by which others bring a label
 	for i, c := range m.Constraints {
 		switch c.Kind {
 		case "implies":
-			out[c.Labels[0]] = append(out[c.Labels[0]], i)
+			for _, l := range c.Labels[1:] {
+				asks[l] = append(asks[l], i)
+			}
 		case "co_occur":
 			for _, l := range c.Labels {
-				out[l] = append(out[l], i)
+				asks[l] = append(asks[l], i)
 			}
 		}
 	}
-	return out
-}
-
-// needed lists the labels that a label brings with it.
-func (m *Meaning) needed(label string, brings map[string][]int) []string {
-	out, has, done := []string{label}, map[string]bool{label: true}, map[int]bool{}
-	for i := 0; i < len(out); i++ {
-		for _, c := range brings[out[i]] {
-			if done[c] {
-				continue
-			}
-			done[c] = true
-			for _, l := range m.Constraints[c].Labels {
-				if !has[l] {
-					out, has[l] = append(out, l), true
+	for _, c := range m.Constraints {
+		if c.Kind != "exclusive" {
+			continue
+		}
+		leads, done, list := map[string]string{}, map[int]string{}, slices.Clone(c.Labels)
+		for _, l := range c.Labels {
+			leads[l] = l
+		}
+		for i := 0; i < len(list); i++ {
+			to := leads[list[i]]
+			for _, k := range asks[list[i]] {
+				if steps++; steps > longest {
+					return steps, false
+				}
+				if was, ok := done[k]; ok {
+					if was != to {
+						return steps, true
+					}
+					continue
+				}
+				done[k] = to
+				from := m.Constraints[k].Labels
+				if m.Constraints[k].Kind == "implies" {
+					from = from[:1]
+				}
+				for _, l := range from {
+					steps++
+					if was, ok := leads[l]; !ok {
+						leads[l], list = to, append(list, l)
+					} else if was != to {
+						return steps, true
+					}
 				}
 			}
 		}
 	}
-	return out
+	return steps, false
 }
 
 // broken names the constraints that a set of labels violates.

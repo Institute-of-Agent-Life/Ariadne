@@ -16,31 +16,35 @@ type span struct {
 	dark     bool
 }
 
-func spanOf(items []*Item) span {
-	out := span{known: len(items) > 0}
-	for i, x := range items {
-		if x == nil || x.EventAt == nil {
+func spanOf(times ...*time.Time) span {
+	out := span{known: len(times) > 0}
+	for i, at := range times {
+		if at == nil {
 			return span{}
 		}
-		if i == 0 || x.EventAt.Before(out.from) {
-			out.from = *x.EventAt
+		if i == 0 || at.Before(out.from) {
+			out.from = *at
 		}
-		if i == 0 || x.EventAt.After(out.to) {
-			out.to = *x.EventAt
+		if i == 0 || at.After(out.to) {
+			out.to = *at
 		}
 	}
 	return out
 }
 
-// touches says whether an item is not isolated from the span. What has no time
+// touches says whether something is not isolated from the span. What has no time
 // cannot be shown to be.
-func (s span) touches(x *Item, days int) bool {
+func (s span) touches(at *time.Time, days int) bool {
 	gap := time.Duration(days) * 24 * time.Hour
-	return !s.known || x == nil || x.EventAt == nil || !x.EventAt.Before(s.from.Add(-gap)) && !x.EventAt.After(s.to.Add(gap))
+	return !s.known || at == nil || !at.Before(s.from.Add(-gap)) && !at.After(s.to.Add(gap))
 }
 
 func (d *drawn) span() span {
-	out := spanOf(d.ever)
+	times := []*time.Time{}
+	for _, x := range d.ever {
+		times = append(times, x.EventAt)
+	}
+	out := spanOf(times...)
 	out.dark = d.dark()
 	return out
 }
@@ -71,7 +75,7 @@ func (u *used) windows(q *SetRequest) ([]window, error) {
 	}
 	for _, o := range u.origins {
 		if o.by == nil {
-			out = append(out, window{spanOf([]*Item{o.item}), q.Time.GapDays})
+			out = append(out, window{spanOf(o.at), q.Time.GapDays})
 		}
 	}
 	if slices.ContainsFunc(out, func(w window) bool { return !w.known }) {
@@ -94,15 +98,28 @@ func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Draw{Time: q.Time, RandomN: q.RandomN, Excluded: []Exclusion{}, Items: []Chosen{}, Against: []string{},
+	d := &Draw{Time: q.Time, RandomN: q.RandomN, Excluded: []Exclusion{}, Items: []Chosen{}, Against: []string{}, Beside: []Making{},
 		Seed: r.store.random(), OrderSeed: r.store.random()}
 	for _, x := range u.sets {
 		if x.opened == 0 {
 			d.Against = append(d.Against, x.id)
 		}
 	}
+	beside := []func(*Item) []string{}
+	if q.chances() > 0 { // what is picked on purpose follows from no other set
+		if d.Beside, err = r.beside(u); err != nil {
+			return nil, err
+		}
+		for _, m := range d.Beside {
+			strata, err := r.standing(m)
+			if err != nil {
+				return nil, err
+			}
+			beside = append(beside, strata)
+		}
+	}
 	why := u.reasons(g, windows)
-	free, held, purposive := []*Item{}, false, map[string]bool{}
+	free, lacking, purposive := []*Item{}, []*Item{}, map[string]bool{}
 	for _, item := range q.Purposive {
 		purposive[item] = true
 	}
@@ -119,19 +136,16 @@ func (r *Reader) sample(q SetRequest, f *Frame, u *used) (*Draw, error) {
 		} else if purposive[x.ID] {
 			out = Exclusion{Item: x.ID, Reason: Purposive}
 		}
-		if out.Reason != "" {
-			d.Excluded, held = append(d.Excluded, out), held || out.Reason == reserved
+		if out.Reason == "" {
+			free = append(free, x)
 			continue
 		}
-		free = append(free, x)
+		d.Excluded = append(d.Excluded, out)
+		if out.Reason == reserved && !u.certain[x.Record] {
+			lacking = append(lacking, x)
+		}
 	}
-	if err = d.pick(q, free); err != nil {
-		return nil, err
-	}
-	if held && len(free) > 0 && len(d.Items) == len(free)+len(q.Purposive) {
-		return nil, refuse(tooFew) // what is left would be what a closed set holds
-	}
-	return d, nil
+	return d, d.pick(q, free, lacking, beside)
 }
 
 // reasons returns why an item is not independent of what was used. A closed set
@@ -148,8 +162,8 @@ func (u *used) reasons(g *groups, windows []window) func(*Item) Exclusion {
 		}
 		shared[g.of(o.record)] = true
 	}
-	near := func(x *Item, dark bool) bool {
-		return slices.ContainsFunc(windows, func(w window) bool { return w.dark == dark && w.touches(x, w.days) })
+	near := func(at *time.Time, dark bool) bool {
+		return slices.ContainsFunc(windows, func(w window) bool { return w.dark == dark && w.touches(at, w.days) })
 	}
 	return func(x *Item) Exclusion {
 		out := Exclusion{Item: x.ID}
@@ -159,63 +173,77 @@ func (u *used) reasons(g *groups, windows []window) func(*Item) Exclusion {
 			}
 		} else if shared[g.of(x.Record)] {
 			out.Reason = sameGroup
-		} else if near(x, false) {
+		} else if near(x.EventAt, false) {
 			out.Reason = tooClose
-		} else if dark[g.of(x.Record)] || near(x, true) {
+		} else if dark[g.of(x.Record)] || near(x.EventAt, true) {
 			out.Reason = reserved
 		}
 		return out
 	}
 }
 
-// pick draws twice, from each stratum and from all items, without putting one
-// back. An item that both draws find is one case.
-func (d *Draw) pick(q SetRequest, free []*Item) error {
-	slices.SortFunc(free, func(a, b *Item) int { return strings.Compare(a.ID, b.ID) })
-	d.Eligible = len(free)
-	layers := make([][]*Item, len(q.Strata)+1)
-	matched, at := map[string][]string{}, map[string]int{}
-	for _, x := range free {
-		home := len(q.Strata)
-		matched[x.ID] = []string{}
-		for h := range q.Strata {
-			if !q.Strata[h].Rule.fits(x) {
-				continue
-			}
-			if home == len(q.Strata) {
-				home = h
-			} else {
-				matched[x.ID] = append(matched[x.ID], q.Strata[h].ID)
-			}
-		}
-		layers[home], at[x.ID] = append(layers[home], x), home
+// chances is how many items a request wants to be drawn.
+func (q *Selection) chances() int {
+	n := q.RandomN
+	for _, s := range q.Strata {
+		n += s.N
 	}
-	if q.RandomN > len(free) {
+	return n
+}
+
+// pick draws twice, from each stratum and from all items, without putting one
+// back. An item that both draws find is one case. Beside closed sets it draws
+// from what keep leaves, and it refuses before it draws: a refusal that followed
+// from the result would change how likely each item is.
+func (d *Draw) pick(q SetRequest, free, lacking []*Item, beside []func(*Item) []string) error {
+	slices.SortFunc(free, func(a, b *Item) int { return strings.Compare(a.ID, b.ID) })
+	d.Eligible, d.Strata, d.Cells = len(free), []Sized{}, []Cell{}
+	in, matched, layers := map[string]string{}, map[string][]string{}, map[string][]*Item{}
+	home := homes(q.Strata)
+	for _, x := range free {
+		in[x.ID], matched[x.ID] = home(x)
+		layers[in[x.ID]] = append(layers[in[x.ID]], x)
+	}
+	sized := map[string]Sized{}
+	for _, s := range append(slices.Clone(q.Strata), Stratum{ID: other, Kind: other}) {
+		if n := len(layers[s.ID]); n > 0 || s.ID != other {
+			sized[s.ID] = Sized{s, n}
+			d.Strata = append(d.Strata, sized[s.ID])
+		}
+	}
+	cells, err := map[string]*Cell{}, error(nil)
+	if len(beside) > 0 {
+		if cells, err = d.keep(free, lacking, func(x *Item) string { id, _ := home(x); return id }, beside); err != nil {
+			return err
+		}
+	}
+	left := func(list []*Item) []*Item {
+		return slices.DeleteFunc(slices.Clone(list), func(x *Item) bool { return cells[x.ID] != nil && cells[x.ID].Kept == x.ID })
+	}
+	all := left(free)
+	few := q.RandomN > len(all)
+	for _, s := range q.Strata {
+		layers[s.ID] = left(layers[s.ID])
+		few = few || s.N > len(layers[s.ID])
+	}
+	if few {
 		return refuse(tooFew)
 	}
-	d.Strata = []Sized{}
 	strata, random := map[string]bool{}, map[string]bool{}
 	for h, s := range q.Strata {
-		if s.N > len(layers[h]) {
-			return refuse(tooFew)
-		}
-		d.Strata = append(d.Strata, Sized{s, len(layers[h])})
-		for _, k := range permutation(d.Seed, h+1, len(layers[h]))[:s.N] {
-			strata[layers[h][k].ID] = true
+		for _, k := range permutation(d.Seed, h+1, len(layers[s.ID]))[:s.N] {
+			strata[layers[s.ID][k].ID] = true
 		}
 	}
-	if n := len(layers[len(q.Strata)]); n > 0 {
-		d.Strata = append(d.Strata, Sized{Stratum{ID: other, Kind: other, Rule: Rule{}}, n})
+	for _, k := range permutation(d.Seed, 0, len(all))[:q.RandomN] {
+		random[all[k].ID] = true
 	}
-	for _, k := range permutation(d.Seed, 0, len(free))[:q.RandomN] {
-		random[free[k].ID] = true
-	}
-	for _, x := range free {
+	for _, x := range all {
 		if !strata[x.ID] && !random[x.ID] {
 			continue
 		}
-		s := d.Strata[min(at[x.ID], len(d.Strata)-1)]
-		c := Chosen{Item: x.ID, Stratum: s.ID, Matched: matched[x.ID], Via: Stratified, Prob: probability(s.N, s.Size, q.RandomN, len(free)).RatString()}
+		s := sized[in[x.ID]]
+		c := Chosen{Item: x.ID, Stratum: s.ID, Matched: matched[x.ID], Via: Stratified, Prob: d.chance(s, cells[x.ID]).RatString()}
 		if random[x.ID] {
 			c.Via = Random
 			if strata[x.ID] {
@@ -231,15 +259,44 @@ func (d *Draw) pick(q SetRequest, free []*Item) error {
 	return nil
 }
 
-// permutation has a stream of its own for each stratum and stream zero for all.
+// permutation has a stream of its own for each stratum, stream zero for all and
+// the negative ones for the cells.
 func permutation(seed uint64, stream, n int) []int {
 	return rand.New(rand.NewPCG(seed, uint64(stream))).Perm(n)
+}
+
+// chance is how likely an item of a stratum was to be a case. One item of each
+// cell was not there to be drawn, and this one may have been the one.
+func (d *Draw) chance(s Sized, c *Cell) *big.Rat {
+	size, all := s.Size, d.Eligible-len(d.Cells)
+	for _, x := range d.Cells {
+		if x.Stratum == s.ID {
+			size--
+		}
+	}
+	p := probability(s.N, size, d.RandomN, all)
+	if c != nil {
+		p.Mul(p, big.NewRat(int64(c.Size-1), int64(c.Size)))
+	}
+	return p
 }
 
 // probability is how likely at least one of the two draws finds an item: of n
 // from its stratum of size and of random from all.
 func probability(n, size, random, all int) *big.Rat {
-	missed := big.NewRat(int64(size-n), int64(size))
-	missed.Mul(missed, big.NewRat(int64(all-random), int64(all)))
+	missed := big.NewRat(1, 1)
+	for _, x := range [][2]int{{n, size}, {random, all}} {
+		if x[1] > 0 { // or there was nothing to draw from
+			missed.Mul(missed, big.NewRat(int64(x[1]-x[0]), int64(x[1])))
+		}
+	}
 	return missed.Sub(big.NewRat(1, 1), missed)
+}
+
+// covered says whether every item of a stratum could have been a case.
+func (d *Draw) covered(s Sized) bool {
+	if len(d.Cells) == 0 {
+		return s.Size == 0 || d.chance(s, nil).Sign() > 0
+	}
+	return !slices.ContainsFunc(d.Cells, func(c Cell) bool { return c.Stratum == s.ID && d.chance(s, &c).Sign() == 0 })
 }

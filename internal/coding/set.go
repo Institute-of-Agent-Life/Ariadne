@@ -1,13 +1,13 @@
 package coding
 
 import (
+	"math/big"
 	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -117,6 +117,8 @@ type Draw struct {
 	// Against are the sets that nobody had opened then. As long as one of them is
 	// closed, the numbers above would tell how much it holds.
 	Against []string `json:"against"`
+	Beside  []Making `json:"beside"`
+	Cells   []Cell   `json:"cells"` // none when no set was closed
 }
 
 // Layer is a stratum as everybody may see it.
@@ -174,6 +176,8 @@ type drawn struct {
 	burned   map[string]bool // all that it lost
 	isolated bool            // in time
 	ever     []*Item         // see used
+	given    []*Item         // what earlier draws of it lost
+	made     []string        // the draws that all of these are from
 	Draw
 }
 
@@ -183,8 +187,14 @@ func (d *drawn) dark() bool {
 	return d.opened == 0 && (d.set.Role == Check || d.set.State == Sealed)
 }
 
+// certain says that no other result was possible.
+func (c *Chosen) certain() bool {
+	p, ok := new(big.Rat).SetString(c.Prob)
+	return ok && p.Cmp(big.NewRat(1, 1)) == 0
+}
+
 // chosen finds a case. A draw has them in order.
-func (d *drawn) chosen(item string) (Chosen, bool) {
+func (d *Draw) chosen(item string) (Chosen, bool) {
 	i, ok := slices.BinarySearchFunc(d.Items, item, func(c Chosen, item string) int { return strings.Compare(c.Item, item) })
 	if !ok {
 		return Chosen{}, false
@@ -202,7 +212,7 @@ func (r *Reader) drawn(id string) (*drawn, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &drawn{id: id, ref: o.Ref, lost: []Loss{}, burned: map[string]bool{}}
+	d := &drawn{id: id, ref: o.Ref, burned: map[string]bool{}}
 	if d.set, err = refs.Read[Set](o); err != nil {
 		return nil, err
 	}
@@ -226,27 +236,39 @@ func (r *Reader) drawn(id string) (*drawn, error) {
 			d.opened, d.before = e.Seq, x.Logs
 		}
 	}
-	for _, i := range d.log.in[""] {
+	if d.lost, err = r.losses(d.log, d.set.DrawSHA256); err != nil {
+		return nil, err
+	}
+	for _, loss := range d.lost {
+		d.isolated = d.isolated && !loss.Time
+		for _, item := range loss.Items {
+			d.burned[item] = true
+		}
+	}
+	r.sets[id] = d
+	return d, nil
+}
+
+// losses are those of one draw, whether it is still a draft or sealed by now.
+func (r *Reader) losses(l *Log, draw string) ([]Loss, error) {
+	out := []Loss{}
+	for _, i := range l.in[""] {
 		var x burning
-		if d.log.Events[i].Type != BurnedEvent {
+		if l.Events[i].Type != BurnedEvent {
 			continue
 		}
-		if err = fs.Decode(d.log.Events[i].Body, &x); err != nil {
+		if err := fs.Decode(l.Events[i].Body, &x); err != nil {
 			return nil, err
 		}
 		b, err := reveal[burnt](r, x.SealedSHA256)
 		if err != nil {
 			return nil, err
 		}
-		if loss, ok := b.Lost[id]; ok {
-			d.lost, d.isolated = append(d.lost, loss), d.isolated && !loss.Time
-			for _, item := range loss.Items {
-				d.burned[item] = true
-			}
+		if loss, ok := b.Lost[draw]; ok {
+			out = append(out, loss)
 		}
 	}
-	r.sets[id] = d
-	return d, nil
+	return out, nil
 }
 
 // usable returns a set whose cases may be read.
@@ -277,22 +299,6 @@ func (q *Rule) check(f *Frame) error {
 		}
 	}
 	return nil
-}
-
-func (q *Rule) fits(x *Item) bool {
-	if len(q.Items) > 0 && !slices.Contains(q.Items, x.ID) {
-		return false
-	}
-	text := rawdata.Norm(x.Text)
-	if len(q.ContainsAny) > 0 && !slices.ContainsFunc(q.ContainsAny, func(w string) bool { return strings.Contains(text, rawdata.Norm(w)) }) {
-		return false
-	}
-	for column, values := range q.Fields {
-		if !slices.Contains(values, x.column(column)) {
-			return false
-		}
-	}
-	return true
 }
 
 func kindOfStratum(kind string) bool {
@@ -541,6 +547,8 @@ type Details struct {
 	OrderSeed string      `json:"order_seed"`
 	Items     []Chosen    `json:"items"` // in the order of judging
 	Burned    []Loss      `json:"burned"`
+	Beside    []Making    `json:"beside"` // draws of closed sets, and what was set aside for them
+	Cells     []Cell      `json:"cells"`
 }
 
 type Drawn struct {
@@ -616,7 +624,7 @@ func (r *Reader) details(d *drawn) (*Details, error) {
 	}
 	if !out.Withheld {
 		seed := strconv.FormatUint(d.Seed, 10)
-		out.Eligible, out.Seed = &d.Eligible, &seed
+		out.Eligible, out.Seed, out.Beside, out.Cells = &d.Eligible, &seed, d.Beside, d.Cells
 	}
 	for _, id := range d.order() {
 		c, _ := d.chosen(id)

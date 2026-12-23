@@ -2,8 +2,8 @@ package coding
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -103,9 +103,10 @@ func TestCosts(t *testing.T) {
 		}
 	}
 
-	// A thousand labels that all come together, or one after another.
-	check := func(n int, kind string) float64 {
-		m, ids := Meaning{Statement: "很多标签"}, []string{}
+	// Labels that all come together, or one after another, in whichever order they
+	// are written down.
+	check := func(n int, kind, order string, wrong bool) (int, error) {
+		m, ids := &Meaning{Statement: "很多标签"}, []string{}
 		for i := range n {
 			ids = append(ids, fmt.Sprint("l", i))
 			m.Labels = append(m.Labels, Label{ID: ids[i], Role: Topic})
@@ -116,17 +117,35 @@ func TestCosts(t *testing.T) {
 				m.Constraints = append(m.Constraints, Constraint{"implies", ids[i : i+2]})
 			}
 		}
-		return testing.AllocsPerRun(1, func() { must(t, m.check()) })
+		if wrong {
+			m.Constraints = append(m.Constraints, Constraint{"exclusive", []string{ids[n/3], ids[n/2]}})
+		} else {
+			m.Labels = append(m.Labels, Label{ID: "alone", Role: Topic})
+			m.Constraints = append(m.Constraints, Constraint{"exclusive", []string{"alone", ids[n-1]}})
+		}
+		switch order {
+		case "reversed":
+			slices.Reverse(m.Labels)
+		case "shuffled":
+			rand.New(rand.NewPCG(1, 1)).Shuffle(len(m.Labels), func(i, j int) { m.Labels[i], m.Labels[j] = m.Labels[j], m.Labels[i] })
+		}
+		steps, _ := m.clash()
+		return steps, m.check()
 	}
 	for _, kind := range []string{"co_occur", "chain"} {
-		if small, large := check(250, kind), check(1000, kind); large > 5*small {
-			t.Error(kind, small, large)
+		for _, n := range []int{250, 1000, 10000} {
+			for _, order := range []string{"forward", "reversed", "shuffled"} {
+				steps, err := check(n, kind, order, true)
+				names(t, err, "constraints")
+				if steps > 3*n {
+					t.Error(kind, order, n, steps)
+				}
+				steps, err = check(n, kind, order, false)
+				must(t, err)
+				if steps > 3*n {
+					t.Error(kind, order, n, steps)
+				}
+			}
 		}
-	}
-	m := Meaning{Labels: []Label{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}, Constraints: []Constraint{{"implies", []string{"a", "b"}}, {"co_occur", []string{"b", "c"}}, {"implies", []string{"d", "a"}}}}
-	for label, want := range map[string]string{"a": "a b c", "b": "b c", "c": "b c", "d": "a b c d"} {
-		got := m.needed(label, m.brings())
-		slices.Sort(got)
-		equal(t, strings.Join(got, " "), want)
 	}
 }

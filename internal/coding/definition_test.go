@@ -1,6 +1,10 @@
 package coding
 
 import (
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,4 +184,74 @@ func TestConstraints(t *testing.T) {
 		m.Constraints = []Constraint{c}
 		names(t, m.check(), "constraints")
 	}
+
+	// Of any constraints it finds what trying each label finds.
+	random, clashes := rand.New(rand.NewPCG(5, 1)), 0
+	for range 2000 {
+		m := Meaning{Statement: "任意"}
+		for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+			m.Labels = append(m.Labels, Label{ID: id, Role: Topic})
+		}
+		for range 1 + random.IntN(6) {
+			c := Constraint{Kind: []string{"exclusive", "implies", "co_occur"}[random.IntN(3)]}
+			for _, k := range random.Perm(6)[:2+random.IntN(2)] {
+				c.Labels = append(c.Labels, m.Labels[k].ID)
+			}
+			m.Constraints = append(m.Constraints, c)
+		}
+		wrong := false
+		for _, l := range m.Labels {
+			has := map[string]bool{l.ID: true}
+			for range m.Labels {
+				for _, c := range m.Constraints {
+					if c.Kind == "implies" && has[c.Labels[0]] || c.Kind == "co_occur" && slices.ContainsFunc(c.Labels, func(l string) bool { return has[l] }) {
+						for _, l := range c.Labels {
+							has[l] = true
+						}
+					}
+				}
+			}
+			wrong = wrong || len(m.broken(slices.Collect(maps.Keys(has)))) > 0
+		}
+		if err := m.check(); (err != nil) != wrong {
+			t.Fatal(m.Constraints, wrong, err)
+		}
+		if wrong {
+			clashes++
+		}
+	}
+	if clashes < 200 || clashes > 1800 {
+		t.Fatal("a weak test", clashes)
+	}
+}
+
+// What would keep others waiting is refused before anything is locked.
+func TestTooManyConstraints(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	many := func(chain, pairs int) DefinitionRequest {
+		m := Meaning{Statement: "很多标签", Labels: []Label{{ID: "0", Role: Topic}}}
+		for i := range chain {
+			m.Labels = append(m.Labels, Label{ID: fmt.Sprint(i + 1), Role: Topic})
+			m.Constraints = append(m.Constraints, Constraint{"implies", []string{fmt.Sprint(i), fmt.Sprint(i + 1)}})
+		}
+		for i := range pairs {
+			m.Labels = append(m.Labels, Label{ID: fmt.Sprint("x", i), Role: Topic})
+			m.Constraints = append(m.Constraints, Constraint{"exclusive", []string{fmt.Sprint(chain), fmt.Sprint("x", i)}})
+		}
+		return DefinitionRequest{Head: l.head("", 0), Meaning: m}
+	}
+	l.read(func(*Reader) error { // which has the lock
+		_, err := l.SaveDefinition(study, me, many(2000, 501))
+		refused(t, err, "constraints_too_many")
+		_, err = l.SaveDefinition(study, bot, many(2000, 501))
+		is(t, err, refs.ErrIdentity)
+		return nil
+	})
+	q := many(2000, 499)
+	first, err := l.SaveDefinition(study, me, q)
+	must(t, err)
+	again, err := l.SaveDefinition(study, me, q)
+	must(t, err)
+	equal(t, again.Ref, first.Ref)
 }

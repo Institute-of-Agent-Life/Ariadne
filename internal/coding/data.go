@@ -80,8 +80,8 @@ func (s *Store) Retry(run func() error) error {
 // Frame reads the items of a dataset. All that is read of a dataset goes through
 // here first, so a reference that names none, or not just this one, ends here.
 func (r *Reader) Frame(dataset refs.Ref) (*Frame, error) {
-	if dataset.Kind != "dataset" {
-		return nil, refs.ErrKind
+	if err := proper("dataset", dataset); err != nil {
+		return nil, err
 	}
 	if dataset.Study != r.Study {
 		return nil, refs.ErrStudy

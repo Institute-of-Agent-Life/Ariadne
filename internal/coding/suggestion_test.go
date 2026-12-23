@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -361,11 +362,14 @@ func TestParseExcerpts(t *testing.T) {
 	}
 	elsewhere := set
 	elsewhere.Study.ID = "p12"
-	nowhere := dataset
-	nowhere.Study = refs.Study{}
+	nowhere, second := dataset, dataset
+	nowhere.Study, second.Version = refs.Study{}, -1
+	unborn := set
+	unborn.Version = 0
 	for i, change := range []func(map[string]any){
 		func(m map[string]any) { m["more"] = 1 }, func(m map[string]any) { delete(m, "set") }, func(m map[string]any) { delete(m, "run") },
 		func(m map[string]any) { m["run"] = set }, func(m map[string]any) { m["dataset"] = set }, func(m map[string]any) { m["set"] = dataset }, func(m map[string]any) { m["set"] = elsewhere },
+		func(m map[string]any) { m["dataset"] = second }, func(m map[string]any) { m["set"] = unborn },
 		func(m map[string]any) { m["items"] = []string{} }, func(m map[string]any) { m["items"] = []string{"a", "a"} },
 		func(m map[string]any) { m["fields"] = []string{} }, func(m map[string]any) { m["fields"] = []string{"account"} }, func(m map[string]any) { m["fields"] = []string{"text", "text"} },
 		func(m map[string]any) { m["study"] = refs.Study{} }, func(m map[string]any) { m["study"], m["dataset"], m["set"] = refs.Study{}, nowhere, nil },
@@ -406,6 +410,10 @@ func TestRelease(t *testing.T) {
 		_, err = release(l.grant(dataset, nil, "a"), level)
 		refused(t, err, "channel_level")
 	}
+	g = l.grant(dataset, nil, "a")
+	g.Dataset.Version = -1
+	_, err = release(g, "excerpt")
+	is(t, err, refs.ErrNotFound)
 	g = l.grant(dataset, nil, "a")
 	g.Items = append(g.Items, "nobody")
 	_, err = release(g, "excerpt")
@@ -732,6 +740,23 @@ func TestOpenTwice(t *testing.T) {
 	is(t, look("two", "a"), refs.ErrConflict)
 	was, files := last(), tree(t, l.dir)
 	must(t, look("three", "a"))
+	equal(t, tree(t, l.dir), files)
+
+	// A suggestion has one version, and no other number leads to it.
+	for _, version := range []int{-1, 1, math.MinInt} {
+		y := x
+		y.Version = version
+		_, err = l.Open(study, me, OpenRequest{l.next(), nil, y, l.ids("c")[0]})
+		is(t, err, refs.ErrNotFound)
+		is(t, l.Reject(study, me, RejectRequest{l.next(), y, "不需要"}), refs.ErrNotFound)
+		_, err = l.AcceptSample(study, me, SampleRequest{Head: l.head("", 0), Suggestion: y, Reason: "合适"})
+		is(t, err, refs.ErrNotFound)
+		l.read(func(r *Reader) error {
+			list, err := r.Hidden(me, y, l.ids("a")[0])
+			equal(t, list, secret)
+			return err
+		})
+	}
 	equal(t, tree(t, l.dir), files)
 
 	// Two windows ask for the same at once.
