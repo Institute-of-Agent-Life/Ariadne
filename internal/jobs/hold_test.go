@@ -650,7 +650,7 @@ func TestUnverifiedStages(t *testing.T) {
 func TestHeldSearch(t *testing.T) {
 	t.Run("task stopped", func(t *testing.T) {
 		s := setup(t)
-		task := Task{ID: "task", Study: "study", Branch: "main", Goal: "goal", Channel: "local", By: "r"}
+		task := Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main", Goal: "goal", Channel: "local", By: "r"}
 		s.tasks(t, task)
 		args := raw(map[string]any{"study": map[string]any{"id": "study", "synthetic": true}, "library": "one", "query_sha256": "q", "filters_sha256": "f", "disciplines": []string{"d"}, "egress": "e", "price": 0})
 		j, e := s.PrepareSearch(t.Context(), Binding{Kind: LibrarySearch, RequestID: "one", TaskID: "task", StepKey: "one", OriginStep: "one", Executor: "researcher", Args: args, ArgumentsSHA256: sum(args)}, task)
@@ -668,7 +668,7 @@ func TestHeldSearch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := setup(t)
 			task := func(id string) Task {
-				return Task{ID: id, Study: "study", Branch: "main", Goal: "goal", Channel: "local", By: "r"}
+				return Task{ID: id, Study: "study", Synthetic: Synthetic, Branch: "main", Goal: "goal", Channel: "local", By: "r"}
 			}
 			s.tasks(t, task("task"), task("other"))
 			prepare := func(request, id string) (*Job, error) {

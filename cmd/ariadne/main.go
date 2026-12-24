@@ -9,6 +9,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
 
+const commands = "usage: ariadne {baseline|branch|contrast|bounds|task|job|serve|start|idea|library|model|experiment|suggestion} ..."
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, out, stderr io.Writer) int {
@@ -34,7 +36,11 @@ func run(args []string, out, stderr io.Writer) int {
 		return review(args[1:], out, stderr)
 	}
 	if len(args) < 2 || args[0] != "baseline" || args[1] != "run" && args[1] != "digest" {
-		fmt.Fprintln(stderr, "usage: ariadne {baseline|branch|contrast|bounds|task|serve|start|idea|library|model|experiment|suggestion} ...")
+		if len(args) > 0 && args[0] == "baseline" {
+			fmt.Fprintln(stderr, "usage: ariadne baseline {run|digest|compare|accept} ...")
+		} else {
+			fmt.Fprintln(stderr, commands)
+		}
 		return 2
 	}
 	flags := flag.NewFlagSet(args[1], flag.ContinueOnError)
