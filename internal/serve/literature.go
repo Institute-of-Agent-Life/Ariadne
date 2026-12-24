@@ -220,22 +220,13 @@ func leftOut(e error) unread {
 	return unread{Code: code, Message: text}
 }
 
-// filled refuses content that would be read as an object with nothing in it.
-func filled(o refs.Object) error {
-	var content map[string]json.RawMessage
-	if json.Unmarshal(o.Content, &content) != nil || content == nil {
-		return refs.ErrDamaged
-	}
-	return nil
-}
-
 // each adds what the core can say now about every object that is wanted. In a list
 // of all, one that cannot be read is named apart from the others.
 func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T, error)) ([]T, []unread, error) {
 	out, left := []T{}, []unread{}
 	e := c.look(func(r *library.Reader) error {
 		show := func(o refs.Object) (x T, e error) {
-			if e = filled(o); e != nil {
+			if e = library.Whole(o); e != nil {
 				return x, e
 			}
 			return f(r, o)
@@ -334,7 +325,7 @@ type sourceView struct {
 // the count.
 func works(r *library.Reader) *library.Works {
 	list, e := wanted(r, "source", nil)
-	if e != nil || slices.ContainsFunc(list, func(o refs.Object) bool { return filled(o) != nil }) {
+	if e != nil || slices.ContainsFunc(list, func(o refs.Object) bool { return library.Whole(o) != nil }) {
 		return nil
 	}
 	w, e := r.Works()

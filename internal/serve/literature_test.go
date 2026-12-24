@@ -736,6 +736,50 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 	w.send("directions/d/evidence", object{"base_version": 1, "observation": "o", "ref": adopted, "parts": object{"passages": []int{0}}, "favors": "x", "reason": "引文支持"})
 
 	at := func(top, file string) string { return filepath.Join(w.work, top, v86.Dir(), file) }
+	// One that lacks anything it was saved with is damaged. It is no object that
+	// has nothing to say about that.
+	for _, c := range []struct {
+		file, path, lists, id string
+		open                  int
+		never                 []string // null
+	}{
+		{at("library", "sources/b/v1.json"), "library/sources", "sources", "b", 1, []string{"title", "file"}},
+		{at("library", "passages/q/v1.json"), "library/passages", "passages", "q", 1, nil},
+		{at("library", "claims/c/v2.json"), "library/claims", "claims", "c", 0, []string{"passages", "statistics"}},
+		{at("ideas", "d/v1.json"), "ideas", "objects", "d", 1, nil},
+		{at("directions", "e/v1.json"), "directions", "directions", "e", 1, []string{"explanations", "observations"}},
+		{at("starts", "v1.json"), "starts", "objects", "start", 0, []string{"wordings"}},
+	} {
+		old, e := os.ReadFile(c.file)
+		must(t, e)
+		whole := unpack[object](t, old)
+		bad := map[string]object{"nothing": {}}
+		for name := range whole {
+			less := maps.Clone(whole)
+			delete(less, name)
+			bad["no "+name] = less
+		}
+		for _, name := range c.never {
+			bad["null "+name] = with(whole, object{name: nil})
+		}
+		for name, content := range bad {
+			must(t, os.WriteFile(c.file, raw(t, content), 0600))
+			got := w.get(c.path + ofV86)
+			left := list(t, got, "unread")
+			if len(list(t, got, c.lists)) != c.open || len(left) != 1 || left[0].(object)["id"] != c.id || strings.Contains(fmt.Sprint(left), "预印本") {
+				t.Errorf("%s of %s: %v", name, c.path, got)
+			}
+			if c.lists == "sources" && got["works"] != nil {
+				t.Errorf("%s of a source is counted: %v", name, got["works"])
+			}
+			if w.ask("GET", c.path+ofV86+"&id="+c.id, nil, 500, "internal"); c.path == "starts" {
+				if all := w.get("starts"); len(list(t, all, "studies")) != 0 || len(list(t, all, "unread")) != 1 {
+					t.Errorf("%s: %v", name, all)
+				}
+			}
+		}
+		must(t, os.WriteFile(c.file, old, 0600))
+	}
 	for name, c := range map[string]struct {
 		files       []string
 		text        string

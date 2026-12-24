@@ -237,6 +237,9 @@ func (s *Store) listed(study refs.Study) (Listed, error) {
 			return err
 		}
 		l.Start = o.Ref
+		if err = Whole(o); err != nil {
+			return err
+		}
 		x, err := refs.Read[Start](o)
 		if err != nil {
 			return err
