@@ -327,6 +327,15 @@ test('填写期间起点有了新版本，看过之后才能保存', async () =>
   expect(writes[0].body).toMatchObject({ base_version: 2, phenomenon: { scene: '我填的场景' }, data: [{ name: 'b.csv', bytes: 2, sha256: 'b' }] })
 })
 
+test('旧草稿少了后来才有的一栏时，表单照样打开，填过的还在', async () => {
+  studies = [{ start: begun(real, '问题'), ideas: [], directions: [], sources: [] }]
+  localStorage.setItem('ariadne.start.reply/false', JSON.stringify({ v: { base: 1, v: { scene: '我填的场景' } } }))
+  await show()
+  await press(el('start-edit'))
+  expect(el<HTMLInputElement>('start-scene').value).toBe('我填的场景')
+  expect(el<HTMLTextAreaElement>('start-seen').value).toBe('')
+})
+
 const direction = (outlook: Partial<Directed['outlook']> = {}, more: Partial<Directed['content']> = {}): Directed => ({ ref: ref(real, 'direction', 'd-1'),
   content: { phenomenon: ref(real, 'start', 'start'), gaps: null, next_test: { what: '恢复选择', cost: '两周', observations: ['o'] }, stop_when: '拿不到记录就停', searched: ['两个数据库'],
     explanations: [{ id: 'a', text: '自主感下降', mechanism: '', predictions: [{ observation: 'o', expected: '+' }], support: null, against: null },

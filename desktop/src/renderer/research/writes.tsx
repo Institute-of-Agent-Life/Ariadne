@@ -84,10 +84,10 @@ export function Outcome({ write, again }: { write: Pick<ReturnType<typeof useWri
 }
 
 // What a form shows: the words of a request that is not answered yet, or else the
-// draft, which can be changed.
+// draft, which can be changed. An older draft may lack a field that came later.
 export function useDraft<T extends object>(name: string, now: T, waiting?: Kept) {
   const [saved, setSaved] = useSaved<T>(name, now)
-  return [sentFrom<T>(waiting) ?? saved, (next: Partial<T>) => {
+  return [{ ...now, ...sentFrom<T>(waiting) ?? saved }, (next: Partial<T>) => {
     if (!waiting) setSaved({ ...savedAs<T>(name) ?? saved, ...next })
   }] as const
 }
@@ -98,7 +98,7 @@ export function useDraftOn<T extends object>(name: string, latest: number, now: 
   interface On { base: number; v: T }
   const [kept, setSaved] = useSaved<On | null>(name, null)
   const sent = sentFrom<On>(waiting), saved = sent ?? kept
-  const value = saved?.v ?? now(), base = saved?.base ?? latest
+  const value = { ...now(), ...saved?.v }, base = saved?.base ?? latest
   const last = () => savedAs<On | null>(name) ?? { base, v: value }
   return {
     value, base, stale: !waiting && base !== latest, source: [name, { base, v: value }] as [string, On],
