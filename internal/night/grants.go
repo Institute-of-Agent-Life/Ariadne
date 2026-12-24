@@ -73,17 +73,30 @@ func Grants(p Plan, policy map[string]string) []Grant {
 	var out []Grant
 	for _, i := range p.Items {
 		for _, action := range Actions(i) {
+			limits := i.Budget
 			g := Grant{
 				ID:     p.Batch() + "/" + i.ID + "/" + action,
 				Night:  &Binding{p.ID, p.Version, i.ID},
 				Action: action, StartsAt: p.Window.Start, Expires: p.Window.End,
-				Units: i.Scope.Units, Channel: i.Channel, Devices: p.Devices, Executor: i.Executor,
+				Units: copied(i.Scope.Units), Channel: i.Channel, Devices: slices.Clone(p.Devices), Executor: i.Executor,
 				Egress: lower(p.Egress.Level, policy[i.Channel]),
 			}
 			if action == "model_call" {
-				g.Limits = &i.Budget
+				g.Limits = &limits
 			}
 			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// copied shares nothing with the plan, so that nobody can widen it through a grant.
+func copied(units []Unit) []Unit {
+	out := slices.Clone(units)
+	for n, u := range out {
+		if u.Selection != nil {
+			s := *u.Selection
+			out[n].Selection = &s
 		}
 	}
 	return out

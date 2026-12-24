@@ -271,6 +271,34 @@ func TestGrantsStayInsideThePlan(t *testing.T) {
 	}
 }
 
+// Whoever changes one grant changes neither the plan nor another grant.
+func TestGrantsShareNothing(t *testing.T) {
+	p := night(t, nil, item("a", func(i *Item) { i.Scope.Units = []Unit{pick(run("base"), "s1"), run("other")} }), item("b"))
+	digest, e := p.Digest()
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := map[string]string{"model-a": "full"}
+	grants, whole := Grants(p, policy), Grants(p, policy)
+	third, n := run("third"), slices.IndexFunc(grants, func(g Grant) bool { return g.Action == "read_summary" })
+	grants[n].Units[1], grants[n].Devices[0], grants[n].Units[0].Selection.SHA256 = third, "remote", hash("x")
+	m := slices.IndexFunc(grants, func(g Grant) bool { return g.Limits != nil })
+	grants[m].Limits.MaxMicros = 999
+	if now, e := p.Digest(); e != nil || now != digest {
+		t.Errorf("the plan changed: %v", e)
+	}
+	for k := range grants {
+		if k != n && k != m && text(grants[k]) != text(whole[k]) {
+			t.Errorf("%s changed: %s", grants[k].ID, text(grants[k]))
+		}
+	}
+	mine := slices.DeleteFunc(slices.Clone(grants), func(g Grant) bool { return g.Night.Item != "a" })
+	w := Work{&Binding{p.ID, 1, "a"}, "read_summary", "active", after(1), &third, "model-a", "remote", hash("executor"), "summary"}
+	if got := strings.Join(Refusals(p, mine, w), " "); got != "device unit" {
+		t.Errorf("refused for %q", got)
+	}
+}
+
 func TestWorkNeedsItsOwnGrant(t *testing.T) {
 	p := night(t, nil, item("a"), item("b"))
 	of := func(id string) []Grant {
