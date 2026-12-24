@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
-	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // ReviewLine is one line of the review log. The core opens a review when a
@@ -38,7 +37,22 @@ const (
 )
 
 func (r *Reader) Reviews() ([]ReviewLine, error) {
-	return decodeLines[ReviewLine](r, "review", refs.Sole)
+	log, err := r.Lines("review", refs.Sole)
+	if err != nil {
+		return nil, err
+	}
+	return decodeLines(log, ReviewLine.whole)
+}
+
+// whole says whether a line names its claim and what became of it.
+func (l ReviewLine) whole() bool {
+	if l.Target.Kind != "claim" || l.Target.ID == "" {
+		return false
+	}
+	if l.Kind == Opened {
+		return one(l.State, NeedsReview, PartlyAffected) && l.Correction != nil
+	}
+	return l.Kind == Settled && one(l.State, Kept, Revised) && len(l.Settles) > 0 && l.Keep != nil && l.By != nil && l.At != nil
 }
 
 // LegibleReviews lists the reviews to show them, and the numbers of the lines
@@ -46,8 +60,8 @@ func (r *Reader) Reviews() ([]ReviewLine, error) {
 func (r *Reader) LegibleReviews() (out []ReviewLine, lost []int, err error) {
 	raw, err := r.Legible("review", refs.Sole)
 	for i, line := range raw {
-		var l ReviewLine
-		if line == nil || fs.Decode(line, &l) != nil || !one(l.Kind, Opened, Settled) {
+		l, ok := decodeLine(line, ReviewLine.whole)
+		if !ok {
 			lost = append(lost, i+1)
 			continue
 		}

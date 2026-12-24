@@ -894,14 +894,17 @@ func TestLogsNameWhatIsUnread(t *testing.T) {
 	must(t, e)
 	second := strings.SplitAfter(string(whole), "\n")[1]
 	settle := object{"target": reviews[1].(object)["target"], "base_seq": 2, "settles": []int{2}, "state": "revised", "keep": object{}, "reason": "要改写"}
-	for _, line := range []string{"{", "null", `{"seq":1}`, `{"seq":7,"kind":"opened"}`} {
+	first := unpack[object](t, []byte(strings.SplitAfter(string(whole), "\n")[0]))
+	damaged := []string{"{", "null", `{"seq":1}`, `{"seq":7,"kind":"opened"}`}
+	for _, change := range []object{{"target": nil}, {"state": nil}, {"state": "fine"}, {"kind": "lost"}, {"correction": nil}, {"extra": 1}} {
+		damaged = append(damaged, string(raw(t, with(first, change))))
+	}
+	for _, line := range damaged {
 		must(t, os.WriteFile(log, []byte(line+"\n"+second), 0600))
 		if got := ask("library/reviews", "reviews", "1"); list(t, got, "reviews")[0].(object)["seq"] != 2.0 {
 			t.Error(line, got)
 		}
-		if line != `{"seq":1}` {
-			w.refuse("library/reviews", settle, 500, "internal")
-		}
+		w.refuse("library/reviews", settle, 500, "internal")
 	}
 
 	bad := decisions[0].(object)["ref"].(object)["id"].(string)

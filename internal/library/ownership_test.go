@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -153,6 +154,41 @@ func TestMisnumbered(t *testing.T) {
 	must(t, os.WriteFile(file, good, 0600))
 	must(t, settle(reviews[0].Target, 1))
 	equal(t, l.admit(t, reviews[1].Target, "support", Parts{Passages: []int{1}}), []string{"review_open"})
+}
+
+// A line that does not say which claim it is about, or what became of it, may be
+// the review that takes the claim out of use.
+func TestDamagedReview(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	number, _ := l.number(t)
+	l.amend(t, "paper", "p0")
+	file := l.dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	check := func(kind string, changes map[string]any) {
+		good, err := os.ReadFile(file)
+		must(t, err)
+		lines := strings.SplitAfter(strings.TrimSpace(string(good)), "\n")
+		for name, value := range changes {
+			var x map[string]any
+			must(t, json.Unmarshal([]byte(lines[len(lines)-1]), &x))
+			x[name] = value
+			data, err := json.Marshal(x)
+			must(t, err)
+			must(t, os.WriteFile(file, append([]byte(strings.Join(lines[:len(lines)-1], "")), append(data, '\n')...), 0o600))
+			must(t, l.Read(study, func(r *Reader) error {
+				if v, err := r.Admissible(number, "support", Parts{Passages: []int{0}}); err != refs.ErrDamaged {
+					t.Errorf("%s, %s: %+v %v", kind, name, v, err)
+				}
+				return nil
+			}))
+		}
+		must(t, os.WriteFile(file, good, 0o600))
+	}
+	equal(t, l.admit(t, number, "support", Parts{Passages: []int{1}}), []string{"review_open"})
+	check("opened", map[string]any{"target": l.passage["p0"], "state": "fine", "correction": nil, "extra": 1})
+	must(t, l.settle(t, number, Kept, Parts{Passages: []int{1}}, 1))
+	equal(t, l.admit(t, number, "support", Parts{Passages: []int{1}}), []string{})
+	check("settled", map[string]any{"target": nil, "state": "fine", "settles": []int{}, "keep": nil, "by": nil, "at": nil})
 }
 
 // A review that keeps a number also has to know its row.

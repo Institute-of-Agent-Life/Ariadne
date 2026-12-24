@@ -102,18 +102,22 @@ type StatusLine struct {
 	At       time.Time  `json:"at"`
 }
 
-func decodeLines[T any](r *Reader, kind, id string) ([]T, error) {
-	raw, err := r.Lines(kind, id)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]T, len(raw))
-	for i, line := range raw {
-		if err = fs.Decode(line, &out[i]); err != nil {
-			return nil, err
+// decodeLines reads every line of a log. One that lacks something could be the one
+// that takes a source or a claim out of use, so nothing passes over it.
+func decodeLines[T any](log []json.RawMessage, sound func(T) bool) ([]T, error) {
+	out := make([]T, len(log))
+	for i, line := range log {
+		x, ok := decodeLine(line, sound)
+		if !ok {
+			return nil, refs.ErrDamaged
 		}
+		out[i] = x
 	}
 	return out, nil
+}
+
+func decodeLine[T any](line json.RawMessage, sound func(T) bool) (x T, ok bool) {
+	return x, has(line, reflect.TypeFor[T]()) && fs.Decode(line, &x) == nil && sound(x)
 }
 
 // Corrections reads the log of a source as it was written.
@@ -125,18 +129,10 @@ func (r *Reader) Corrections(id string) ([]json.RawMessage, error) {
 	return log, err
 }
 
-// corrected reads every line of such a log. One that lacks something, or says
-// nothing of what it is about, may be a withdrawal, so nothing passes over it.
 func corrected(log []json.RawMessage) ([]StatusLine, error) {
-	out := make([]StatusLine, len(log))
-	for i, line := range log {
-		x := &out[i]
-		if !has(line, reflect.TypeFor[StatusLine]()) || fs.Decode(line, x) != nil ||
-			!one(x.Status, Active, Amended, Retracted) || x.Through < 1 || len(x.Affected) == 0 {
-			return nil, refs.ErrDamaged
-		}
-	}
-	return out, nil
+	return decodeLines(log, func(x StatusLine) bool {
+		return one(x.Status, Active, Amended, Retracted) && x.Through >= 1 && len(x.Affected) > 0
+	})
 }
 
 func (r *Reader) corrections(id string) ([]StatusLine, error) {
