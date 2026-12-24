@@ -68,7 +68,7 @@ class Fixture(unittest.TestCase):
         subprocess.run(["go","build","-o",exe,"./cmd/ariadne"],env=env,cwd=ROOT.parents[1],check=True)
         result = subprocess.run([exe],cwd=self.root,capture_output=True,text=True,env=env)
         self.assertEqual(result.returncode,2)
-        self.assertIn("usage: ariadne baseline",result.stderr)
+        self.assertIn("usage: ariadne {baseline|",result.stderr)
 
 
 if __name__=="__main__":

@@ -125,6 +125,17 @@ type lab struct {
 	calls              int
 }
 
+// newest names the last version of an object.
+func (l *lab) newest(t testing.TB, kind, id string) (ref refs.Ref) {
+	t.Helper()
+	must(t, l.read(study, func(r *reader) error {
+		o, err := r.Latest(kind, id)
+		ref = o.Ref
+		return err
+	}))
+	return ref
+}
+
 // The archive and the dictionary of the synthetic study, made once.
 var stocked struct {
 	sync.Once

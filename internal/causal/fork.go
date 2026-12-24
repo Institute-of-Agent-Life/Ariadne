@@ -178,14 +178,10 @@ type Conclusion struct {
 	N       int      `json:"n"`
 }
 
-// JudgeFork answers them for each branch.
-func (s *Store) JudgeFork(study refs.Study, id string) (out []Judgment, err error) {
-	err = s.read(study, func(r *reader) error {
-		o, err := r.Latest("fork", id)
-		if err != nil {
-			return err
-		}
-		f, err := refs.Read[Fork](o)
+// JudgeFork answers them for each branch of the version that ref names.
+func (s *Store) JudgeFork(ref refs.Ref) (out []Judgment, err error) {
+	err = s.read(ref.Study, func(r *reader) error {
+		f, err := load[Fork](r, "fork", ref)
 		if err != nil {
 			return err
 		}

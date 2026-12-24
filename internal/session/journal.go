@@ -50,20 +50,25 @@ func (tx *transaction) readLog() (int64, bool, error) {
 		if fs.Decode(line, &ev) != nil || ev.Seq != int64(len(tx.events))+1 || tx.requests[ev.RequestID].Seq != 0 {
 			return 0, false, ErrDamaged
 		}
-		if _, err := time.Parse(time.RFC3339Nano, ev.At); err != nil {
-			return 0, false, ErrDamaged
-		}
-		if ev.Type == "log_repaired" {
-			if ev.Actor != "system" || !fs.ID(ev.RequestID) || fs.Digest(ev) != fs.Digest(Event{Type: ev.Type, Actor: ev.Actor, RequestID: ev.RequestID, Study: tx.Study, Seq: ev.Seq, At: ev.At}) {
-				return 0, false, ErrDamaged
-			}
-		} else if !ev.valid(tx.Study) {
+		if !ev.legible(tx.Study) {
 			return 0, false, ErrDamaged
 		}
 		tx.record(ev)
 		end += int64(len(line))
 	}
 }
+
+// legible says whether a line of the log can be believed by itself.
+func (e Event) legible(study refs.Study) bool {
+	if _, err := time.Parse(time.RFC3339Nano, e.At); err != nil {
+		return false
+	}
+	if e.Type == "log_repaired" {
+		return e.Actor == "system" && fs.ID(e.RequestID) && fs.Digest(e) == fs.Digest(Event{Type: e.Type, Actor: e.Actor, RequestID: e.RequestID, Study: study, Seq: e.Seq, At: e.At})
+	}
+	return e.valid(study)
+}
+
 func repairTail(f *os.File, end int64) error {
 	if e := f.Truncate(end); e != nil {
 		return e
@@ -246,6 +251,42 @@ func (s *Store) Events() ([]Event, error) {
 	var log []Event
 	err := s.locked(scope{}, func(tx *transaction) error { log = tx.events; return nil })
 	return log, err
+}
+
+// Legible returns the events that can be read one by one, in order, for a reader
+// who can live with a log that lacks some. Whole is false if a line is missing or
+// says nothing that can be used. It repairs nothing, and nothing else goes by it.
+func (s *Store) Legible() (events []Event, whole bool, err error) {
+	if !fs.ID(s.Study.ID) {
+		return nil, false, ErrInvalid
+	}
+	root, err := fs.Root(s.Workspace)
+	if err != nil {
+		return nil, false, err
+	}
+	defer root.Close()
+	f, err := fs.File(root, path.Join("sessions", s.Study.Dir(), "activity.jsonl"), os.O_RDONLY)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return nil, false, err
+	}
+	last, seen := int64(0), map[string]bool{}
+	whole = true
+	for line := range bytes.Lines(raw) {
+		var e Event
+		if !bytes.HasSuffix(line, []byte("\n")) || fs.Decode(line, &e) != nil || e.Seq <= last || seen[e.RequestID] || !e.legible(s.Study) {
+			whole = false
+			continue
+		}
+		whole = whole && e.Seq == last+1
+		last, seen[e.RequestID] = e.Seq, true
+		events = append(events, e)
+	}
+	return events, whole, nil
 }
 
 // Committed reads the events whose lines are complete, each with the bytes of its
