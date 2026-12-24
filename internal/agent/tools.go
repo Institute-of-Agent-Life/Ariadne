@@ -182,7 +182,7 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 	}
 	if j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 		if missing || j.Receipt.ReplySHA256 != hash(raw) {
-			return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+			return x, Broken(resultFile(j.TaskID, j.ID), j.ID, nil)
 		}
 	} else if j.Outcome != "blocked" {
 		if !missing || j.Resolution != nil {
@@ -201,10 +201,10 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 	}
 	x = Result{}
 	if e = json.Unmarshal(raw, &x); e != nil {
-		return Result{}, fmt.Errorf("%s: %w: %w", j.ID, jobs.ErrUnverified, e)
+		return Result{}, Broken(resultFile(j.TaskID, j.ID), j.ID, e)
 	}
 	if x.Schema != "ariadne.tool-result/v1" || x.JobID != j.ID || x.Tool != j.Tool || x.Outcome != j.Outcome || !x.whole() {
-		return Result{}, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+		return Result{}, Broken(resultFile(j.TaskID, j.ID), j.ID, nil)
 	}
 	if x.Tool == "preview" && x.Outcome == "succeeded" && x.Preview == 0 {
 		return r.previewResult(j, x)
@@ -334,7 +334,7 @@ func (r *Runner) child(spec Spec, call *jobs.Job, kind string) (*jobs.Job, error
 	if e != nil {
 		return nil, e
 	}
-	j, e := r.s.Get(jobs.ID(id))
+	j, e := r.own(jobs.ID(id))
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}

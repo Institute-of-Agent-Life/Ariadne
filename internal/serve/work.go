@@ -322,6 +322,9 @@ func (x route) answer(c *visit) (any, error) {
 	if e := Named(c.body); e != nil {
 		return nil, e
 	}
+	if e := c.agrees(); e != nil {
+		return nil, e
+	}
 	v, e := x.run(c)
 	e = because(c.work, e) // a reason can quote a result too
 	if study, one := c.about(); one || errors.As(e, new(*told)) {
@@ -330,26 +333,37 @@ func (x route) answer(c *visit) (any, error) {
 	return v, e
 }
 
-// about finds the study of a request: the one that it names, or that of its task.
+// about finds the study of a request: that of its path, which is what the route
+// reads, or else the one that it names.
 func (c *visit) about() (study string, one bool) {
+	place, rest, _ := strings.Cut(c.path, "/")
+	switch place {
+	case "tasks", "discussions":
+		if rest != "" {
+			return c.studyOf(c.id), true
+		}
+	case "session":
+		study, _, _ = strings.Cut(rest, "/")
+		return study, true
+	}
 	if q := c.r.URL.Query(); q.Has("study") {
 		return q.Get("study"), true
 	}
 	if study = studyIn(c.body); study != "" {
 		return study, true
 	}
-	switch place, rest, _ := strings.Cut(c.path, "/"); place {
-	case "tasks", "discussions":
-		if rest != "" {
-			return c.studyOf(c.id), true
+	return "", place == "history" // of an object of any study
+}
+
+// agrees refuses a request that names another study than the one it is about.
+func (c *visit) agrees() error {
+	study, _ := c.about()
+	for _, named := range append(c.r.URL.Query()["study"], studyIn(c.body)) {
+		if study != "" && named != "" && named != study {
+			return tell(400, "bad_request", "请求里写了两个不同的研究，没有执行。请只写明一个研究", nil)
 		}
-	case "history": // of an object of any study
-		return "", true
-	case "session":
-		study, _, _ = strings.Cut(rest, "/")
-		return study, true
 	}
-	return "", false
+	return nil
 }
 
 // studyIn reads the study that a document names, by its id or as a whole.
@@ -625,6 +639,21 @@ func (c *visit) told(tasks ...*taskView) error {
 	return nil
 }
 
+// progress reads how a task of a model stands, from its own files only.
+func (c *visit) progress(id string) (agent.View, agent.State, error) {
+	// The state is read first: a task that ends meanwhile then looks as if it still
+	// ran, and not as if it had ended with an unfinished turn.
+	state := c.engine.state(id)
+	if state.State == "idle" {
+		state = c.Rest(id)
+	}
+	x, e := c.Show(id)
+	if e != nil {
+		return x, state, e
+	}
+	return x, c.onHold(id, state), nil
+}
+
 func (c *visit) taskOf(id string) (*taskView, error) {
 	data, e := c.work.ReadFile("tasks/" + id + "/task.json")
 	if e != nil {
@@ -635,13 +664,7 @@ func (c *visit) taskOf(id string) (*taskView, error) {
 		return nil, jobs.ErrUnverified
 	}
 	if strings.HasPrefix(id, "agent-") {
-		// Read first: a task that ends meanwhile then looks as if it still ran,
-		// and not as if it had ended with an unfinished turn.
-		state := c.engine.state(id)
-		if state.State == "idle" {
-			state = c.Rest(id)
-		}
-		x, e := c.Show(id)
+		x, state, e := c.progress(id)
 		if e != nil {
 			return nil, e
 		}
@@ -656,7 +679,9 @@ func (c *visit) taskOf(id string) (*taskView, error) {
 			v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: v.Errand.Provider, TaskID: id, Executor: v.Errand.Access.Recipient}})
 		}
 	}
-	v.State = c.onHold(id, v.State)
+	if v.Agent == nil {
+		v.State = c.onHold(id, v.State)
+	}
 	if v.Takeover, e = c.held(id); e != nil {
 		return nil, e
 	}

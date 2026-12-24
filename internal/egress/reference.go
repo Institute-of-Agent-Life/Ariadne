@@ -98,6 +98,27 @@ func inherits(old Record, a Access, sel selection, reply bool) bool {
 	return false
 }
 
+// Inherits reports whether a reply to an earlier delivery may be sent on at the given
+// access. A delivery without a record is left to Stage, which refuses it by name.
+func (c *Catalog) Inherits(s *jobs.Store, id string, a Access) (ok bool, e error) {
+	e = s.Locked(func() error {
+		st, e := audit(s.Root, a)
+		if e != nil {
+			return e
+		}
+		var sel selection
+		if a.Level == "excerpt" {
+			if sel, e = c.selection(s, a.Selection); e != nil {
+				return e
+			}
+		}
+		old, known := st.records[id]
+		ok = !known || inherits(old, a, sel, true)
+		return nil
+	})
+	return ok, e
+}
+
 func replyBody(s *jobs.Store, j *jobs.Job, a Access, sel selection, st *state) (response, error) {
 
 	bad := func() (response, error) { return response{}, ErrRestricted }

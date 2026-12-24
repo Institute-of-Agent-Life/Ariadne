@@ -40,7 +40,13 @@ type Material struct {
 // later, both can be shown.
 type Kept struct {
 	Material
-	Content string `json:"content"`
+	Content       string `json:"content"`
+	ContentSHA256 string `json:"content_sha256"` // SHA256 of an excerpt is that of its record
+}
+
+// Sound reports that the content is still what was kept.
+func (x Kept) Sound() bool {
+	return x.ContentSHA256 == hash([]byte(x.Content)) && (x.Kind == "excerpt" || x.SHA256 == x.ContentSHA256)
 }
 
 // Materials is one version of all that a discussion is about.
@@ -71,10 +77,12 @@ type Omitted struct {
 const maxMaterials = 20
 
 var ErrMaterial = errors.New("材料和加入讨论时不同")
-var levels = map[string]int{"summary": 1, "excerpt": 2, "full": 3}
 var materialNames = map[string]string{"record": "记录", "variable": "变量", "relation": "关系", "coefficient": "系数", "excerpt": "文献片段"}
 
 func materialsDir(task string) string { return "discussions/" + task + "/materials" }
+
+// OpeningFile is where the request that opens a discussion lies.
+func OpeningFile(request string) string { return "discussions/requests/" + request + ".json" }
 
 // MaterialsFile is where one version of the materials of a discussion lies.
 func MaterialsFile(task string, version int) string {
@@ -90,11 +98,8 @@ func (r *Runner) Materials(task string) ([]Materials, error) {
 		if errors.Is(e, os.ErrNotExist) {
 			return out, nil
 		}
-		if e == nil && (x.Schema != "ariadne.materials/v1" || x.TaskID != task || x.Version != n || len(x.Items) == 0) {
-			e = jobs.ErrUnverified
-		}
-		if e != nil {
-			return nil, e
+		if e != nil || x.Schema != "ariadne.materials/v1" || x.TaskID != task || x.Version != n || len(x.Items) == 0 || slices.ContainsFunc(x.Items, func(x Kept) bool { return !x.Sound() }) {
+			return nil, Broken(MaterialsFile(task, n), "", e)
 		}
 		out = append(out, x)
 	}
@@ -119,7 +124,7 @@ func (r *Runner) Take(base string, list []Material) ([]Kept, error) {
 		if m.SHA256 != now.SHA256 || m.RunSHA256 != now.RunSHA256 {
 			return nil, fmt.Errorf("第 %d 项材料：%w", i+1, ErrMaterial)
 		}
-		out = append(out, Kept{m, now.Content})
+		out = append(out, Kept{m, now.Content, now.ContentSHA256})
 	}
 	return out, nil
 }
@@ -134,7 +139,7 @@ func (r *Runner) unchanged(base string, list []Kept) error {
 	for i, m := range list {
 		if now, e := from.read(m.Material); e != nil {
 			return fmt.Errorf("%w：第 %d 项。%w", ErrMaterial, i+1, e)
-		} else if now.Material != m.Material {
+		} else if now != m {
 			return fmt.Errorf("%w：第 %d 项", ErrMaterial, i+1)
 		}
 	}
@@ -200,7 +205,7 @@ func (x *materialReader) read(m Material) (Kept, error) {
 		return Kept{}, e
 	}
 	m.RunSHA256, m.SHA256 = x.sums[m.Run], hash([]byte(text))
-	return Kept{m, text}, nil
+	return Kept{m, text, m.SHA256}, nil
 }
 
 // content is what a run says about one of its objects.
@@ -282,7 +287,7 @@ func (x *materialReader) passage(m Material) (Kept, error) {
 	if m.End > len([]rune(p.Quote)) {
 		return Kept{}, fmt.Errorf("%w：选取的范围超出片段", ErrInvalid)
 	}
-	return Kept{m, p.Quote}, nil
+	return Kept{m, p.Quote, hash([]byte(p.Quote))}, nil
 }
 
 // Discuss registers a discussion. It is a task that nobody has said anything in,
@@ -329,19 +334,39 @@ func (r *Runner) Plan(q Request) (task, executor string, e error) {
 	return spec.TaskID, spec.Executor, e
 }
 
-// Say adds the words of the researcher to a discussion, if they may be sent now.
-// Words that are already in it are not reviewed again.
-func (r *Runner) Say(task, request, text string) (Input, error) {
+// Say adds the words of the researcher about one version of the materials to a
+// discussion, if they may be sent now. Words that are already in it are not
+// reviewed again.
+func (r *Runner) Say(task, request, text string, version int) (Input, error) {
 	list, e := r.inputs(task)
 	if e != nil {
 		return Input{}, e
 	}
 	if !slices.ContainsFunc(list, func(x Input) bool { return x.Said(request) }) {
-		if e = r.Sayable(task, text, nil); e != nil {
+		about, e := r.version(task, version)
+		if e != nil {
+			return Input{}, e
+		}
+		if e = r.Sayable(task, text, about.Items); e != nil {
 			return Input{}, e
 		}
 	}
-	return r.addInput(task, request, text)
+	return r.addInput(task, request, text, version)
+}
+
+// version reads one version of the materials, or the last one for 0.
+func (r *Runner) version(task string, n int) (Materials, error) {
+	list, e := r.Materials(task)
+	if e == nil && (len(list) == 0 || n > len(list)) {
+		e = Broken(MaterialsFile(task, max(n, 1)), "", os.ErrNotExist)
+	}
+	if e != nil {
+		return Materials{}, e
+	}
+	if n == 0 {
+		n = len(list)
+	}
+	return list[n-1], nil
 }
 
 func said(request string) string { return "add " + request }
@@ -351,6 +376,12 @@ func (x Input) Said(request string) bool { return x.RequestID == said(request) }
 
 // Typed reports an input that the researcher typed, not a note at a handback.
 func (x Input) Typed() bool { return strings.HasPrefix(x.RequestID, said("")) }
+
+// Request is the id of the request that Said knows it by.
+func (x Input) Request() string { return strings.TrimPrefix(x.RequestID, said("")) }
+
+// Registered returns what a task was registered as.
+func (r *Runner) Registered(task string) (Spec, jobs.Task, error) { return r.spec(task) }
 
 // Discusses reports whether a task is a discussion.
 func (r *Runner) Discusses(task string) (bool, error) {
@@ -377,8 +408,8 @@ func Storable(s model.Settings, body []byte) error {
 	}
 }
 
-// Sayable says why words could not be sent to the model of a discussion now. They
-// are about the last materials, or about new ones that come with them.
+// Sayable says why words about some materials could not be sent to the model of a
+// discussion now.
 func (r *Runner) Sayable(task, text string, items []Kept) error {
 	spec, t, e := r.spec(task)
 	if e != nil {
@@ -386,13 +417,6 @@ func (r *Runner) Sayable(task, text string, items []Kept) error {
 	}
 	if r.stopped(task) {
 		return errStopped
-	}
-	list, e := r.Materials(task)
-	if e != nil || len(list) == 0 {
-		return errors.Join(jobs.ErrUnverified, e)
-	}
-	if items == nil {
-		items = list[len(list)-1].Items
 	}
 	if e = r.speakable(spec, t, text, items); e != nil {
 		return e
@@ -424,18 +448,17 @@ func (r *Runner) speakable(spec Spec, t jobs.Task, text string, list []Kept) err
 	return r.unchanged(spec.Base, list)
 }
 
-// offer puts the materials of a discussion before its words. A material that the
-// channel may not read is only counted.
-func (r *Runner) offer(m *message, spec Spec, t jobs.Task) error {
+// offer puts the materials that the words of a discussion are about before them. A
+// material that the channel may not read is only counted.
+func (r *Runner) offer(m *message, spec Spec, t jobs.Task, version int) error {
 	if !spec.Discussion {
 		return nil
 	}
-	list, e := r.Materials(t.ID)
-	if e != nil || len(list) == 0 {
-		return errors.Join(jobs.ErrUnverified, e)
+	about, e := r.version(t.ID, version)
+	if e != nil {
+		return e
 	}
-	last := list[len(list)-1]
-	if e = r.unchanged(spec.Base, last.Items); e != nil {
+	if e = r.unchanged(spec.Base, about.Items); e != nil {
 		return e
 	}
 	a, e := r.access(spec, t)
@@ -446,7 +469,7 @@ func (r *Runner) offer(m *message, spec Spec, t jobs.Task) error {
 	if e != nil {
 		return e
 	}
-	m.shown = &Shown{Materials: last.Version, Level: a.Level, Omitted: []Omitted{}}
+	m.shown = &Shown{Materials: about.Version, Level: a.Level, Omitted: []Omitted{}}
 	if p.Channels[t.Channel].Egress == "full" {
 		m.shown.Level = "full"
 		m.line("另有一条消息是获准的完整副本，数据和脚本都是原样。")
@@ -456,7 +479,7 @@ func (r *Runner) offer(m *message, spec Spec, t jobs.Task) error {
 		return e
 	}
 	var originals []int
-	for i, x := range last.Items {
+	for i, x := range about.Items {
 		name := fmt.Sprintf("材料 %d（%s）", i+1, materialNames[x.Kind])
 		reason := "level"
 		switch {
@@ -558,9 +581,23 @@ func (r *Runner) whole(c *egress.Catalog, t jobs.Task, a egress.Access, secret s
 	return c.Stage(r.s, id, a, []egress.Reference{{Kind: "copy", Seed: t.ID}}, secret)
 }
 
-// withheld reports a turn that saw more than the channel may read now. Its reply
-// can repeat what it saw.
-func (m *message) withheld(x turnState) bool {
+// withheld reports a turn of a discussion whose reply may not stand in the next
+// request. It can repeat what the turn saw, so the ledger decides.
+func (r *Runner) withheld(m *message, spec Spec, a egress.Access, x turnState) (bool, error) {
 	was := x.shown()
-	return m.shown != nil && was != nil && levels[was.Level] > levels[m.shown.Level]
+	if m.shown == nil || was == nil {
+		return false, nil
+	}
+	c, e := r.catalog(spec)
+	if e != nil {
+		return false, e
+	}
+	ok, e := c.Inherits(r.s, x.job.ContextID, a)
+	if e == nil && ok && was.Copy != "" {
+		if m.shown.Level == "full" {
+			a.Level, a.Selection, a.GrantID = "full", "", ""
+		}
+		ok, e = c.Inherits(r.s, was.Copy, a)
+	}
+	return !ok, e
 }

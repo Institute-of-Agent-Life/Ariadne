@@ -166,7 +166,7 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 		}
 		text, e := r.decisions(x.Takeover)
 		if e == nil {
-			_, e = r.input(next, "handback "+x.Takeover, text, x.Takeover)
+			_, e = r.input(next, "handback "+x.Takeover, text, x.Takeover, 0)
 		}
 		if e != nil {
 			return "", e

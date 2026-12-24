@@ -86,7 +86,7 @@ func (r *Runner) history(task string) ([]turnState, error) {
 		if e != nil {
 			return nil, e
 		}
-		j, e := r.s.Get(jobs.ID(request))
+		j, e := r.own(jobs.ID(request))
 		if errors.Is(e, os.ErrNotExist) {
 			return out, nil
 		}
@@ -97,7 +97,7 @@ func (r *Runner) history(task string) ([]turnState, error) {
 		if j.Exec == "exited" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 			_, t, e := r.s.Turn(j)
 			if e != nil {
-				return nil, fmt.Errorf("%s: %w", j.ID, e)
+				return nil, Broken("tasks/"+task+"/turns/"+j.ID+".json", j.ID, e)
 			}
 			x.turn = &t
 			for _, c := range t.Response.ToolCalls {
@@ -105,7 +105,7 @@ func (r *Runner) history(task string) ([]turnState, error) {
 				if e != nil {
 					return nil, e
 				}
-				call, e := r.s.Get(jobs.ID(request))
+				call, e := r.own(jobs.ID(request))
 				if e != nil && !errors.Is(e, os.ErrNotExist) {
 					return nil, e
 				}
@@ -165,7 +165,10 @@ func (r *Runner) turns(m *message, spec Spec, t jobs.Task, hist []turnState) err
 		for _, id := range x.inputs() {
 			m.part(egress.Reference{Kind: "input", ID: id, TaskID: t.ID}, "研究者说明。")
 		}
-		withheld := m.withheld(x)
+		withheld, e := r.withheld(m, spec, a, x)
+		if e != nil {
+			return e
+		}
 		if withheld {
 			m.line("你第 %d 回合的回复已省略（外发级别）。", x.n)
 		} else {

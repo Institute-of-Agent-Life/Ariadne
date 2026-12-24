@@ -57,23 +57,30 @@ func skipped(r *Runner, task string) int {
 }
 
 // fresh lists the inputs that no answered turn contained.
-func (r *Runner) fresh(task string, hist []turnState) ([]string, error) {
+func (r *Runner) fresh(task string, hist []turnState) ([]Input, error) {
 	list, e := r.inputs(task)
 	if e != nil {
 		return nil, e
 	}
-	var used, out []string
+	var used []string
 	for _, x := range hist {
 		if x.answered() {
 			used = append(used, x.inputs()...)
 		}
 	}
+	return slices.DeleteFunc(list, func(x Input) bool { return slices.Contains(used, x.ID) }), nil
+}
+
+// batch is what the next turn answers: the first words that wait, and those after
+// them up to the first that are about other materials.
+func batch(list []Input) (ids []string, materials int) {
 	for _, x := range list {
-		if !slices.Contains(used, x.ID) {
-			out = append(out, x.ID)
+		if x.Materials > 0 && materials > 0 && x.Materials != materials {
+			break
 		}
+		ids, materials = append(ids, x.ID), max(materials, x.Materials)
 	}
-	return out, nil
+	return ids, materials
 }
 
 // next composes the request that follows the given history.
@@ -84,14 +91,22 @@ func (r *Runner) next(spec Spec, t jobs.Task, hist []turnState) (message, []stri
 			return m, nil, e
 		}
 	}
-	if e := r.offer(&m, spec, t); e != nil {
+	list, e := r.fresh(t.ID, hist)
+	if e != nil {
+		return m, nil, e
+	}
+	inputs, materials := batch(list)
+	if materials == 0 {
+		for _, x := range hist { // without new words it goes on with what the last turn was about
+			if was := x.shown(); was != nil && x.answered() {
+				materials = was.Materials
+			}
+		}
+	}
+	if e := r.offer(&m, spec, t, materials); e != nil {
 		return m, nil, e
 	}
 	if e := r.turns(&m, spec, t, hist); e != nil {
-		return m, nil, e
-	}
-	inputs, e := r.fresh(t.ID, hist)
-	if e != nil {
 		return m, nil, e
 	}
 	for _, id := range inputs {
@@ -121,17 +136,28 @@ func pending(j *jobs.Job) bool {
 	return j != nil && j.Tool == "request_run" && j.Outcome == "blocked" && len(j.Required) > 0 && !slices.Contains(j.Required, "preview")
 }
 
-// Wanted reports a run request that the researcher can still authorize.
+// Asks reports a run request that lacked a permission of the researcher.
+func Asks(j *jobs.Job) bool { return pending(j) && !slices.Equal(j.Required, []string{"run"}) }
+
+// Wanted reports a run request that still lacks one now. If nobody can tell whether
+// the run may start, because of the records of other work, it does not start either.
 func (r *Runner) Wanted(call *jobs.Job) (bool, error) {
-	if !pending(call) {
-		return false, nil
+	if ok, e := r.s.Approvable(call); e != nil || !ok {
+		return false, e
 	}
-	spec, _, e := r.spec(call.TaskID)
+	spec, t, e := r.spec(call.TaskID)
 	if e != nil {
 		return false, e
 	}
-	run, e := r.child(spec, call, "run")
-	return run == nil, e
+	p, e := r.d.Proposal(call.Proposal)
+	if e != nil {
+		return false, e
+	}
+	if auth, e := r.authorized(p); e != nil || auth == "" {
+		return true, nil
+	}
+	_, ok, e := r.runnable(spec, t, p)
+	return e != nil || !ok, nil
 }
 
 // waitsForRun reports a request of the last turn that a researcher can still
@@ -390,7 +416,7 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 		return st, nil
 	}
 	if errors.Is(e, ErrMaterial) {
-		return State{State: "blocked", Detail: e.Error() + "。没有送出，请核对差异并更新材料"}, nil
+		return State{State: "blocked", Detail: e.Error() + "。没有送出。材料恢复原样后可以继续；要换用新的材料，请另开一段讨论"}, nil
 	}
 	if errors.Is(e, errHalted) {
 		return State{State: "halted", Detail: errHalted.Error()}, nil

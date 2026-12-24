@@ -563,6 +563,12 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		if e := r.s.RepairDirtyLocked(); e != nil {
 			return e
 		}
+		if !spec.Discussion {
+			// The discussion that has this id already may not be a task yet.
+			if _, e := r.s.Root.Lstat(OpeningFile(spec.RequestID)); !errors.Is(e, os.ErrNotExist) {
+				return errors.Join(jobs.ErrConflict, e)
+			}
+		}
 		if e := r.s.Task(t); e != nil {
 			return e
 		}
@@ -591,9 +597,9 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		return e
 	}
 	if spec.Kind == "capability" {
-		_, e = r.input(t, "sample", q.Sample, "")
+		_, e = r.input(t, "sample", q.Sample, "", 0)
 	} else if !spec.Discussion {
-		_, e = r.input(t, "goal", t.Goal, "")
+		_, e = r.input(t, "goal", t.Goal, "", 0)
 	}
 	return e
 }
@@ -602,6 +608,8 @@ type Input struct {
 	RequestID string `json:"request_id"`
 	ID        string `json:"input_id"`
 	SHA256    string `json:"text_sha256"`
+	// Materials is the version that the words of a discussion are about.
+	Materials int `json:"materials,omitempty"`
 }
 
 func inputsFile(task string) string { return "tasks/" + task + "/agent-inputs.json" }
@@ -620,10 +628,10 @@ func (r *Runner) AddInput(task, request, text string) (Input, error) {
 	if talk, e := r.Discusses(task); talk || e != nil {
 		return Input{}, errors.Join(ErrInvalid, e) // its messages are kept and checked by Say
 	}
-	return r.addInput(task, request, text)
+	return r.addInput(task, request, text, 0)
 }
 
-func (r *Runner) addInput(task, request, text string) (Input, error) {
+func (r *Runner) addInput(task, request, text string, materials int) (Input, error) {
 	spec, t, e := r.spec(task)
 	if e != nil {
 		return Input{}, e
@@ -634,10 +642,10 @@ func (r *Runner) addInput(task, request, text string) (Input, error) {
 	if e = errors.Join(withoutSecret(spec.Settings, request, text), r.check(spec, t, text)); e != nil {
 		return Input{}, e
 	}
-	return r.input(t, said(request), text, "")
+	return r.input(t, said(request), text, "", materials)
 }
-func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, error) {
-	x := Input{RequestID: request, SHA256: hash([]byte(text))}
+func (r *Runner) input(t jobs.Task, request, text, takeover string, materials int) (Input, error) {
+	x := Input{RequestID: request, SHA256: hash([]byte(text)), Materials: materials}
 	find := func() (list []Input, found bool, e error) {
 		if list, e = r.inputs(t.ID); e != nil {
 			return nil, false, e
@@ -646,7 +654,7 @@ func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, erro
 			if old.RequestID != request {
 				continue
 			}
-			if old.SHA256 != x.SHA256 {
+			if old.SHA256 != x.SHA256 || old.Materials != x.Materials {
 				return nil, false, jobs.ErrConflict
 			}
 			x = old

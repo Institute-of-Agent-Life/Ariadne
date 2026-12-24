@@ -3,6 +3,10 @@ package agent
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 // rest is where an advance came to a stop, and the records that it saw. A core
@@ -14,9 +18,10 @@ type rest struct {
 
 func restFile(task string) string { return "tasks/" + task + "/state.json" }
 
-// basis changes with every turn, tool, input and end of a job.
+// basis changes with every turn, tool, input and end of a job. It reads only what
+// belongs to the task, so that nothing else can hide its state.
 func (r *Runner) basis(task string) (string, error) {
-	list, e := r.s.Jobs(task)
+	list, e := r.jobsOf(task)
 	if e != nil {
 		return "", e
 	}
@@ -32,6 +37,38 @@ func (r *Runner) basis(task string) (string, error) {
 		fmt.Fprintln(h, x.ID)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// jobsOf finds the turns and calls of a task, and what the calls started, by name.
+func (r *Runner) jobsOf(task string) (out []*jobs.Job, e error) {
+	spec, _, e := r.spec(task)
+	if e != nil {
+		return nil, e
+	}
+	hist, e := r.history(task)
+	if e != nil {
+		return nil, e
+	}
+	for _, x := range hist {
+		out = append(out, x.job)
+		for _, c := range x.calls {
+			if c.job == nil {
+				continue
+			}
+			out = append(out, c.job)
+			for _, kind := range []string{"preview", "run"} {
+				child, e := r.child(spec, c.job, kind)
+				if e != nil {
+					return nil, e
+				}
+				if child != nil {
+					out = append(out, child)
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b *jobs.Job) int { return strings.Compare(a.ID, b.ID) })
+	return slices.CompactFunc(out, func(a, b *jobs.Job) bool { return a.ID == b.ID }), nil
 }
 
 func (r *Runner) remember(task string, st State) error {

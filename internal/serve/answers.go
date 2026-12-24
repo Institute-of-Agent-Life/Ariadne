@@ -38,6 +38,7 @@ func explain(e error) *told {
 		known *told
 		scene *session.Conflict
 		note  *notes.Conflict
+		file  *agent.BrokenFile
 	)
 	switch {
 	case errors.Is(e, errUnrecorded):
@@ -66,6 +67,8 @@ func explain(e error) *told {
 			text, more = text+"："+field, map[string]any{"field": field}
 		}
 		return &told{e, 400, "bad_request", text, more}
+	case errors.As(e, &file):
+		return &told{e, 409, "damaged", "工作区里的 " + file.Name + " 不见了，或被改动过、不完整，核心不会在它之上继续写。请先用备份恢复它，再重试", map[string]any{"file": file.Name, "job_id": file.Job}}
 	case errors.Is(e, record.ErrDamaged):
 		return &told{e, 409, "damaged", "工作区里的记录被改动过或不完整，核心不会在它们之上继续写。请先用备份恢复这些记录，再重试", nil}
 	}

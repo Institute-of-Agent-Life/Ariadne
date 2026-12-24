@@ -1,10 +1,9 @@
 package serve
 
 import (
-	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -37,6 +37,7 @@ var discussionRoutes = []route{
 // afterwards.
 type remark struct {
 	Schema    string            `json:"schema"`
+	Digest    string            `json:"sha256"` // of all the rest
 	RequestID string            `json:"request_id"`
 	TaskID    string            `json:"task_id"`
 	MessageID string            `json:"message_id"`
@@ -78,8 +79,7 @@ type messageRequest struct {
 
 const usualTurns = 20
 
-func openingFile(request string) string { return "discussions/requests/" + request + ".json" }
-func remarksDir(task string) string     { return "discussions/" + task + "/messages" }
+func remarksDir(task string) string { return "discussions/" + task + "/messages" }
 
 func (d *desk) remark(name string) (*remark, error) {
 	raw, e := d.work.ReadFile(name)
@@ -87,15 +87,44 @@ func (d *desk) remark(name string) (*remark, error) {
 		return nil, e
 	}
 	var x remark
-	if json.Unmarshal(raw, &x) != nil || !x.valid() || !strings.HasSuffix(name, "/"+x.RequestID+".json") {
-		return nil, fmt.Errorf("讨论请求：%w", record.ErrDamaged)
+	if e = json.Unmarshal(raw, &x); e != nil || !x.valid() || name != agent.OpeningFile(x.RequestID) && name != remarksDir(x.TaskID)+"/"+x.RequestID+".json" || !x.asIn(name == agent.OpeningFile(x.RequestID)) {
+		return nil, agent.Broken(name, "", e)
 	}
 	return &x, nil
 }
 
+func (x remark) digest() string { x.Digest = ""; return versionfs.Digest(x) }
+
 func (x *remark) valid() bool {
-	return x.Schema == "ariadne.discussion-message/v1" && x.RequestID != "" && x.MessageID == x.RequestID && x.TaskID != "" && x.Text != "" && x.Channel != "" && x.Executor != "" && x.SHA256 != "" &&
-		x.Selection.ID != "" && x.Study.ID != "" && x.Pos.Place.Run != "" && x.Materials > 0 && !x.when().IsZero() && bytes.HasPrefix(x.Request, []byte("{"))
+	return x.Schema == "ariadne.discussion-message/v1" && x.RequestID != "" && x.MessageID == x.RequestID && x.TaskID != "" && x.Text != "" && x.Channel != "" && x.Executor != "" &&
+		x.Selection.ID != "" && x.Study.ID != "" && x.Pos.Place.Run != "" && x.Materials > 0 && !x.when().IsZero() && x.Digest == x.digest()
+}
+
+// asIn reports that a message says what its request asked for.
+func (x *remark) asIn(opening bool) bool {
+	var asked []agent.Material
+	if opening {
+		var in discussionRequest
+		if !input(x.Request, &in) || x.SHA256 != versionfs.Digest(in) || in.RequestID != x.RequestID || strings.TrimSpace(in.Question) != x.Text || in.Channel != x.Channel || !same(in.Selection, x.Selection) || x.Materials != 1 || in.Materials == nil {
+			return false
+		}
+		asked = in.Materials
+	} else {
+		var in messageRequest
+		if !input(x.Request, &in) || x.SHA256 != versionfs.Digest(in) || in.RequestID != x.RequestID || strings.TrimSpace(in.Text) != x.Text || in.Materials != nil && x.Materials != in.MaterialsBase+1 {
+			return false
+		}
+		asked = in.Materials
+	}
+	for i, m := range asked {
+		if len(asked) != len(x.Items) || !x.Items[i].Sound() {
+			return false
+		}
+		if m.SHA256 = cmp.Or(m.SHA256, x.Items[i].SHA256); m != x.Items[i].Material {
+			return false
+		}
+	}
+	return len(asked) == len(x.Items)
 }
 
 func (x *remark) when() time.Time {
@@ -103,13 +132,14 @@ func (x *remark) when() time.Time {
 	return t
 }
 
-// asked returns the message of an earlier request with this id, or nil.
-func (c *visit) asked(name string) (*remark, error) {
+// asked returns the message of an earlier request with this id, or nil. Requests are
+// compared by what they say: a window can write back differently what it is shown.
+func (c *visit) asked(name, request string) (*remark, error) {
 	x, e := c.remark(name)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
-	if e == nil && x.SHA256 != versionfs.Hash(c.body) {
+	if e == nil && x.SHA256 != request {
 		return nil, tell(409, "conflict", "这个请求编号已用于另一段内容，那一段原样保留。请用新的请求编号发送这一段", nil)
 	}
 	return x, e
@@ -120,20 +150,21 @@ func (c *visit) discuss() (any, error) {
 	if !input(c.body, &in) || !plainID.MatchString(in.RequestID) || in.Selection.ID == "" {
 		return nil, lineage.ErrBadRequest
 	}
-	x, e := c.asked(openingFile(in.RequestID))
+	name := agent.OpeningFile(in.RequestID)
+	x, e := c.asked(name, versionfs.Digest(in))
 	if e != nil {
 		return nil, e
 	}
 	if x != nil {
 		return c.opened(x)
 	}
-	if e = c.storable(in.Channel); e != nil {
+	if e = c.storable(in.Channel, c.body); e != nil {
 		return nil, e
 	}
 	if x, e = c.opening(in); e != nil {
 		return nil, e
 	}
-	if x, e = c.keepRemark(openingFile(in.RequestID), x); e != nil {
+	if x, e = c.keepRemark(name, x); e != nil {
 		return nil, e
 	}
 	return c.opened(x)
@@ -146,12 +177,15 @@ func (c *visit) opened(x *remark) (any, error) {
 	return c.bench.Shown.Said("task", x.Study.ID, v, e)
 }
 
-// storable refuses a request with the credential of the channel that it is meant
-// for. A refusal afterwards would leave the credential in the workspace.
-func (c *visit) storable(channel string) error {
+// storable refuses to keep anything with the credential of the channel that it is
+// meant for. A refusal afterwards would leave the credential in the workspace.
+func (c *visit) storable(channel string, content []byte) error {
 	s, e := c.settings(channel)
+	if t, bad := c.tool(channel); bad == nil {
+		s, e = model.Settings{Credential: t.Credential}, nil
+	}
 	if e == nil {
-		e = agent.Storable(s, c.body)
+		e = agent.Storable(s, content)
 	}
 	if errors.Is(e, egress.ErrRestricted) {
 		return &told{e, 403, "restricted", "内容里有这个通道的访问凭据，所以没有保存，也没有送出。请删去凭据再试", nil}
@@ -204,7 +238,7 @@ func (c *visit) opening(in discussionRequest) (*remark, error) {
 	id := in.RequestID
 	return &remark{RequestID: id, TaskID: task, MessageID: id, Text: q.Goal, Executor: fp, Channel: in.Channel, Selection: in.Selection, Study: record.Study{ID: s.Context.Study, Synthetic: s.Synthetic},
 		Pos:       session.Position{Place: place, Viewport: session.Viewport{Map: place.Map, Zoom: 1}, Filters: map[string]json.RawMessage{}, Breakpoint: &task, Version: 1, Discussion: &session.Discussion{TaskID: task, MessageID: &id}},
-		Materials: 1, Items: items, Request: c.body}, nil
+		Materials: 1, Items: items, SHA256: versionfs.Digest(in), Request: c.body}, nil
 }
 
 func (d *desk) sealed(run string) (string, error) {
@@ -225,24 +259,53 @@ func (c *visit) take(base string, list []agent.Material) ([]agent.Kept, error) {
 	return items, e
 }
 
-// keepRemark stores a message. Of two requests with one id the first one counts.
+// keepRemark stores a message. Of two requests with one id the first one counts, and
+// the other is not compared with what that one changed.
 func (c *visit) keepRemark(name string, x *remark) (*remark, error) {
-	x.Schema, x.SHA256, x.At = "ariadne.discussion-message/v1", versionfs.Hash(c.body), time.Now().UTC().Format(time.RFC3339Nano)
-	e := c.s.Locked(func() error {
-		if x.Items != nil && x.Materials > 1 {
-			if e := c.nextMaterials(x); e != nil {
-				return e
-			}
+	x.Schema, x.At = "ariadne.discussion-message/v1", time.Now().UTC().Format(time.RFC3339Nano)
+	x.Digest = x.digest()
+	kept, e := json.Marshal(x)
+	if e == nil {
+		e = c.storable(x.Channel, kept)
+	}
+	if e != nil {
+		return nil, e
+	}
+	var old *remark
+	e = c.s.Locked(func() (e error) {
+		if old, e = c.asked(name, x.SHA256); old != nil || e != nil {
+			return e
+		}
+		if name == agent.OpeningFile(x.RequestID) {
+			e = c.unused(x.TaskID)
+		} else if x.Items != nil {
+			e = c.nextMaterials(x)
+		}
+		if e != nil {
+			return e
 		}
 		return c.s.CreateLocked(name, x)
 	})
-	if errors.Is(e, os.ErrExist) {
-		return c.asked(name)
+	if old != nil || e != nil {
+		return old, e
 	}
-	if e == nil {
-		e = c.s.Boundary("discussion-requested")
+	return x, c.s.Boundary("discussion-requested")
+}
+
+// unused refuses the id of a task that is there already. If that is a discussion,
+// what opened it is lost.
+func (c *visit) unused(task string) error {
+	if _, e := c.work.Lstat("tasks/" + task); errors.Is(e, os.ErrNotExist) {
+		return nil
 	}
-	return x, e
+	if talk, e := c.Discusses(task); talk || e != nil && !errors.Is(e, os.ErrNotExist) {
+		return errors.Join(record.ErrDamaged, e)
+	}
+	return occupied()
+}
+
+func occupied() error {
+	return tell(409, "conflict", "这个请求编号已用于另一项任务，这段讨论没有送出。请用新的请求编号重新发起", nil)
 }
 
 // nextMaterials refuses materials that replace others than the researcher saw. A
@@ -271,16 +334,26 @@ func last(list []agent.Materials) *agent.Materials {
 	return &list[len(list)-1]
 }
 
+// given is the version of the materials that a message brought.
+func (x *remark) given() agent.Materials {
+	return agent.Materials{Schema: "ariadne.materials/v1", TaskID: x.TaskID, Version: x.Materials, RequestID: x.RequestID, At: x.At, Items: x.Items}
+}
+
 // writeMaterials runs under dispatch.lock.
 func (d *desk) writeMaterials(x *remark) error {
 	if x.Items == nil {
 		return nil
 	}
-	e := d.s.CreateLocked(agent.MaterialsFile(x.TaskID, x.Materials), agent.Materials{Schema: "ariadne.materials/v1", TaskID: x.TaskID, Version: x.Materials, RequestID: x.RequestID, At: x.At, Items: x.Items})
-	if errors.Is(e, os.ErrExist) {
-		return nil
+	name := agent.MaterialsFile(x.TaskID, x.Materials)
+	e := d.s.CreateLocked(name, x.given())
+	if !errors.Is(e, os.ErrExist) {
+		return e
 	}
-	return e
+	var old agent.Materials
+	if e = d.stored(name, &old); e != nil || !same(old, x.given()) {
+		return agent.Broken(name, "", e)
+	}
+	return nil
 }
 
 func (c *visit) say() (any, error) {
@@ -294,7 +367,7 @@ func (c *visit) say() (any, error) {
 	}
 	first := list[0]
 	name := remarksDir(c.id) + "/" + in.RequestID + ".json"
-	x, e := c.asked(name)
+	x, e := c.asked(name, versionfs.Digest(in))
 	if e != nil {
 		return nil, e
 	}
@@ -304,7 +377,7 @@ func (c *visit) say() (any, error) {
 	if first.RequestID == in.RequestID {
 		return nil, jobs.ErrConflict
 	}
-	if e = c.storable(first.Channel); e != nil {
+	if e = c.storable(first.Channel, c.body); e != nil {
 		return nil, e
 	}
 	if x, e = c.reply(first, in); e != nil {
@@ -322,12 +395,11 @@ func (c *visit) reply(first *remark, in messageRequest) (*remark, error) {
 	if e != nil {
 		return nil, e
 	}
-	now := was.Materials
-	if len(now) == 0 {
+	if was.Messages[0].State == "unsent" { // the model reads them in order
 		return nil, tell(409, "unsent", "这段讨论的第一条发言还没有送出，请先补发它", nil)
 	}
 	id := in.RequestID
-	x := &remark{RequestID: id, TaskID: first.TaskID, MessageID: id, Text: strings.TrimSpace(in.Text), Executor: first.Executor, Channel: first.Channel, Selection: first.Selection, Study: first.Study, Pos: first.Pos, Materials: len(now), Request: c.body}
+	x := &remark{RequestID: id, TaskID: first.TaskID, MessageID: id, Text: strings.TrimSpace(in.Text), Executor: first.Executor, Channel: first.Channel, Selection: first.Selection, Study: first.Study, Pos: first.Pos, Materials: len(was.Materials), SHA256: versionfs.Digest(in), Request: c.body}
 	if in.Materials != nil {
 		if x.Items, e = c.take(first.Pos.Place.Run, in.Materials); e != nil {
 			return nil, e
@@ -355,6 +427,9 @@ func (c *visit) reply(first *remark, in messageRequest) (*remark, error) {
 // send takes the steps after the request that are still missing. The answer says
 // how things stand now, also if the message was sent long ago.
 func (c *visit) send(x *remark) (any, error) {
+	if _, e := c.talk(x.TaskID); e != nil {
+		return nil, e // nothing goes out of a discussion that is damaged
+	}
 	said, e := c.deliver(x)
 	if e == nil {
 		e = c.answer(x.TaskID, said.ID)
@@ -373,8 +448,8 @@ func (c *visit) send(x *remark) (any, error) {
 	return map[string]any{"discussion": v, "message_id": x.MessageID}, nil
 }
 
-// answer has the model look at what was said. If no turn had it yet, it also gets
-// past a turn before it that was refused or failed. A late copy of a message that
+// answer has the model look at what was said. If it was sent in no turn yet, it also
+// gets past the last one if that was refused or failed. A late copy of a message that
 // was answered long ago does not try anything again.
 func (c *visit) answer(task, said string) error {
 	turns, e := c.Turns(task)
@@ -383,7 +458,7 @@ func (c *visit) answer(task, said string) error {
 	}
 	last := ""
 	for _, x := range turns {
-		if last = x.JobID; slices.Contains(x.Inputs, said) {
+		if last = x.JobID; slices.Contains(x.Inputs, said) && x.Sent() {
 			last = ""
 			break
 		}
@@ -440,7 +515,7 @@ func (c *visit) deliver(x *remark) (said agent.Input, e error) {
 	}); e != nil {
 		return said, e
 	}
-	e = step("input", func() (e error) { said, e = c.Say(x.TaskID, x.RequestID, x.Text); return e })
+	e = step("input", func() (e error) { said, e = c.Say(x.TaskID, x.RequestID, x.Text, x.Materials); return e })
 	return said, e
 }
 
@@ -455,23 +530,31 @@ func (x *remark) breakpoint() session.Write {
 // remarks lists the messages of the researcher, first the one that opened the
 // discussion.
 func (c *visit) remarks(task string) ([]*remark, error) {
-	all, broken, e := c.openings()
+	all, lost, e := c.openings()
 	if e != nil {
 		return nil, e
 	}
 	out := slices.DeleteFunc(all, func(x *remark) bool { return x.TaskID != task })
 	if len(out) == 0 {
-		return nil, c.unopened(task, len(broken) > 0)
+		return nil, c.unopened(task, len(lost) > 0)
 	}
 	if len(out) > 1 {
 		return nil, record.ErrDamaged
+	}
+	first := out[0]
+	if e = c.became(first); e != nil {
+		return nil, e
 	}
 	names, e := c.dir(remarksDir(task))
 	if e != nil {
 		return nil, e
 	}
 	for _, name := range names {
-		x, e := c.remark(remarksDir(task) + "/" + name)
+		name = remarksDir(task) + "/" + name
+		x, e := c.remark(name)
+		if e == nil && (x.Study != first.Study || x.Channel != first.Channel || x.Executor != first.Executor || !same(x.Selection, first.Selection)) {
+			e = agent.Broken(name, "", nil)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -481,28 +564,68 @@ func (c *visit) remarks(task string) ([]*remark, error) {
 	return out, nil
 }
 
+// became refuses a task that is not the one which a first message asked for. There is
+// none yet if that message was cut off.
+func (c *visit) became(x *remark) error {
+	s, t, e := c.Registered(x.TaskID)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if !s.Discussion {
+		return occupied()
+	}
+	if s.RequestID != x.RequestID || s.Executor != x.Executor || s.Base != x.Pos.Place.Run || s.Settings.ID != x.Channel {
+		return agent.Broken("tasks/"+x.TaskID+"/agent.json", "", nil)
+	}
+	if t.Study != x.Study.ID || t.Synthetic != jobs.KindOf(x.Study.Synthetic) || t.Selection != x.Selection.ID || t.Channel != x.Channel || t.Goal != x.Text {
+		return agent.Broken("tasks/"+x.TaskID+"/task.json", "", nil)
+	}
+	return nil
+}
+
+// lostTalk names a discussion that cannot be read, and what is wrong with it.
+type lostTalk struct {
+	damaged
+	File string `json:"file,omitempty"`
+	Job  string `json:"job_id,omitempty"`
+}
+
+func (c *visit) lost(name string, e error) lostTalk {
+	x := lostTalk{damaged: damaged{name, c.why(e)}}
+	var file *agent.BrokenFile
+	if errors.As(e, &file) {
+		x.File, x.Job = file.Name, file.Job
+	}
+	return x
+}
+
 // openings reads what opened every discussion. One that cannot be read is named and
 // hides no other.
-func (c *visit) openings() (out []*remark, broken []string, e error) {
+func (c *visit) openings() (out []*remark, lost []lostTalk, e error) {
 	names, e := c.dir("discussions/requests")
 	for _, name := range names {
 		x, bad := c.remark("discussions/requests/" + name)
 		if bad != nil {
-			broken = append(broken, strings.TrimSuffix(name, ".json"))
+			lost = append(lost, c.lost(strings.TrimSuffix(name, ".json"), bad))
 			continue
 		}
 		out = append(out, x)
 	}
-	return out, broken, e
+	return out, lost, e
 }
 
 // unopened says why nothing opened a discussion: there is none, or that is lost.
 func (c *visit) unopened(task string, broken bool) error {
-	talk, e := c.Discusses(task)
-	if talk || broken && errors.Is(e, os.ErrNotExist) {
+	x, _, e := c.Registered(task)
+	switch {
+	case e == nil && x.Discussion:
+		return agent.Broken(agent.OpeningFile(x.RequestID), "", nil)
+	case broken && errors.Is(e, os.ErrNotExist):
 		return record.ErrDamaged
-	}
-	if e == nil || errors.Is(e, agent.ErrInvalid) {
+	case e == nil || errors.Is(e, agent.ErrInvalid):
 		return os.ErrNotExist
 	}
 	return e
@@ -540,12 +663,12 @@ func (c *visit) talk(task string) (*discussionView, error) {
 	// The files are read in the order opposite to that in which they are written.
 	// Then what is missing was lost, and is not just on its way.
 	if _, e := c.work.Stat("tasks/" + task + "/agent.json"); e == nil {
-		t, e := c.taskOf(task)
+		t, state, e := c.progress(task)
 		if e != nil {
 			return nil, e
 		}
-		v.State, inputs = t.State, t.Agent.Inputs
-		for _, x := range t.Agent.Turns {
+		v.State, inputs = state, t.Inputs
+		for _, x := range t.Turns {
 			if x.Waiting != "researcher_input" { // the state says it, and nothing was asked yet
 				v.Turns = append(v.Turns, x)
 			}
@@ -563,19 +686,20 @@ func (c *visit) talk(task string) (*discussionView, error) {
 		return nil, e
 	}
 	if len(v.Materials) > 0 {
-		if _, e = c.work.Stat("tasks/" + task + "/agent.json"); e != nil {
-			return nil, errors.Join(record.ErrDamaged, e)
+		name := "tasks/" + task + "/agent.json"
+		if _, e = c.work.Stat(name); e != nil {
+			return nil, agent.Broken(name, "", e)
 		}
 	}
-	if !v.whole(list, inputs) {
-		return nil, record.ErrDamaged
+	if name := v.lacks(list, inputs); name != "" {
+		return nil, agent.Broken(name, "", nil)
 	}
 	for _, x := range list {
 		m := messageView{ID: x.MessageID, Text: x.Text, At: x.At, Materials: x.Materials, State: "queued"}
 		i := slices.IndexFunc(inputs, func(in agent.Input) bool { return in.Said(x.RequestID) })
 		if i < 0 {
 			m.State, m.Request, m.Reason = "unsent", x.Request, "上次没有送完，可以再送一次"
-			if e := c.sendable(x, len(v.Materials)); e != nil {
+			if e := c.sendable(x, v.Materials); e != nil {
 				m.Reason = c.why(e)
 			}
 		} else {
@@ -590,39 +714,48 @@ func (c *visit) talk(task string) (*discussionView, error) {
 	return v, nil
 }
 
-// whole reports that nothing which the rest tells of is gone: a message, a version of
-// the materials or what was handed to the model.
-func (v *discussionView) whole(list []*remark, inputs []agent.Input) bool {
+// lacks names a file that the rest tells of and that is gone, or says something else:
+// a message, a version of the materials or what was handed to the model.
+func (v *discussionView) lacks(list []*remark, inputs []agent.Input) string {
+	handed := "tasks/" + v.TaskID + "/agent-inputs.json"
 	for _, in := range inputs {
 		if in.Typed() && !slices.ContainsFunc(list, func(x *remark) bool { return in.Said(x.RequestID) }) {
-			return false
+			return remarksDir(v.TaskID) + "/" + in.Request() + ".json"
 		}
 	}
 	for _, x := range list {
-		given := x.Items == nil || slices.ContainsFunc(inputs, func(in agent.Input) bool { return in.Said(x.RequestID) })
-		if given && x.Materials > len(v.Materials) {
-			return false
+		i := slices.IndexFunc(inputs, func(in agent.Input) bool { return in.Said(x.RequestID) })
+		if i >= 0 && inputs[i].Materials != x.Materials {
+			return handed
+		}
+		file := agent.MaterialsFile(v.TaskID, x.Materials)
+		if x.Materials > len(v.Materials) {
+			if x.Items == nil || i >= 0 {
+				return file
+			}
+		} else if x.Items != nil && !same(v.Materials[x.Materials-1], x.given()) {
+			return file
 		}
 	}
 	for _, turn := range v.Turns {
 		for _, id := range turn.Inputs {
 			if !slices.ContainsFunc(inputs, func(in agent.Input) bool { return in.ID == id }) {
-				return false
+				return handed
 			}
 		}
 	}
-	return true
+	return ""
 }
 
-// sendable says what would keep an unsent message back if it was sent now.
-// The versions of the materials that are written tell how far the discussion got.
-func (c *visit) sendable(x *remark, written int) error {
-	switch {
-	case written == 0:
-	case x.Materials > written:
-		return c.Sayable(x.TaskID, x.Text, x.Items)
-	default:
-		return c.Sayable(x.TaskID, x.Text, nil)
+// sendable says what would keep an unsent message back if it was sent now. Without
+// any materials the discussion did not get as far as a task that may speak.
+func (c *visit) sendable(x *remark, written []agent.Materials) error {
+	if len(written) > 0 {
+		items := x.Items
+		if items == nil {
+			items = written[x.Materials-1].Items
+		}
+		return c.Sayable(x.TaskID, x.Text, items)
 	}
 	var in discussionRequest
 	if json.Unmarshal(x.Request, &in) != nil {
@@ -664,16 +797,13 @@ func (c *visit) discussions() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	out, lost := []discussionLine{}, []damaged{}
-	for _, name := range broken {
-		lost = append(lost, damaged{name, c.why(record.ErrDamaged)})
-	}
+	out, lost := []discussionLine{}, append([]lostTalk{}, broken...)
 	gone, e := c.lostOpenings(s, all)
 	if e != nil {
 		return nil, e
 	}
 	for _, task := range gone {
-		lost = append(lost, damaged{task, c.why(record.ErrDamaged)})
+		lost = append(lost, c.lost(task, c.unopened(task, true)))
 	}
 	for _, x := range all {
 		if x.Study != s {
@@ -681,7 +811,7 @@ func (c *visit) discussions() (any, error) {
 		}
 		v, e := c.talk(x.TaskID)
 		if e != nil {
-			lost = append(lost, damaged{x.TaskID, c.why(e)})
+			lost = append(lost, c.lost(x.TaskID, e))
 			continue
 		}
 		line := discussionLine{TaskID: x.TaskID, Selection: x.Selection, Channel: x.Channel, Question: x.Text, At: x.At, State: v.State, at: x.when()}
@@ -722,23 +852,24 @@ func (c *visit) material() (any, error) {
 	if e != nil || bad != nil {
 		return nil, lineage.ErrBadRequest
 	}
-	list, e := c.remarks(c.id)
+	v, e := c.talk(c.id)
 	if e != nil {
 		return nil, e
 	}
-	all, e := c.Materials(c.id)
-	if e != nil {
-		return nil, e
-	}
+	all := v.Materials
 	if version < 1 || version > len(all) || item < 0 || item >= len(all[version-1].Items) {
 		return nil, os.ErrNotExist
 	}
 	was := all[version-1].Items[item]
-	now, e := c.Look(list[0].Pos.Place.Run, was.Material)
+	spec, _, e := c.Registered(c.id)
+	if e != nil {
+		return nil, e
+	}
+	now, e := c.Look(spec.Base, was.Material)
 	switch {
 	case e != nil:
 		return map[string]any{"material": was, "state": "missing", "reason": describe(e)}, nil
-	case now.Material != was.Material:
+	case now != was:
 		return map[string]any{"material": was, "state": "changed", "now": now}, nil
 	}
 	return map[string]any{"material": was, "state": "same"}, nil

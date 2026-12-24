@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net/http/httptest"
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
@@ -327,16 +329,28 @@ func TestUnsentMessages(t *testing.T) {
 // genuine archives a run of the real study that has the name of the synthetic one.
 func genuine(t *testing.T, runs string) string {
 	t.Helper()
+	return edited(t, runs, func(dir string, m map[string]any) {
+		m["synthetic"] = false
+		file := dir + "/base.lineage.json"
+		must(t, os.WriteFile(file, bytes.Replace(contents(t, file), []byte(`"synthetic": true`), []byte(`"synthetic": false`), 1), 0600))
+	})
+}
+
+// edited adds a run of the base with other files.
+func edited(t *testing.T, runs string, edit func(dir string, manifest map[string]any)) string {
+	t.Helper()
 	dir := t.TempDir()
 	must(t, os.CopyFS(dir, os.DirFS("../../examples/p02-three-maps/t01")))
-	manifest, declaration := dir+"/base.manifest.json", dir+"/base.lineage.json"
-	says := bytes.Replace(contents(t, declaration), []byte(`"synthetic": true`), []byte(`"synthetic": false`), 1)
-	must(t, os.WriteFile(declaration, says, 0600))
+	manifest := dir + "/base.manifest.json"
 	m := unpack[map[string]any](t, contents(t, manifest))
-	m["synthetic"] = false
+	edit(dir, m)
+	sums := m["reference"].(map[string]any)["file_sha256"].(map[string]any)
 	for _, f := range m["files"].([]any) {
-		if f := f.(map[string]any); f["path"] == "base.lineage.json" {
-			f["sha256"] = digest(string(says))
+		f := f.(map[string]any)
+		name := f["path"].(string)
+		f["sha256"] = digest(string(contents(t, dir+"/"+name)))
+		if _, ok := sums[name]; ok {
+			sums[name] = f["sha256"]
 		}
 	}
 	must(t, os.WriteFile(manifest, raw(t, m), 0600))
@@ -502,6 +516,14 @@ func TestCredentialIsNotKept(t *testing.T) {
 		return unpack[object](t, raw(t, session.Write{BPID: bp.BPID, RequestID: "typed", BaseVersion: bp.Version, Breakpoint: w}))
 	}
 	refuse("draft", "session/t01/breakpoints?synthetic=true", typed(key))
+	// It does not depend on what the draft says that it is for.
+	for name, target := range map[string]string{"no target": `{}`, "other target": `{"task_id":"agent-none"}`} {
+		in := typed(key)
+		in["editor"].(map[string]any)["target"] = json.RawMessage(target)
+		refuse(name, "session/t01/breakpoints?synthetic=true", in)
+		in["bp_id"], in["base_version"] = "bp-new", 0
+		refuse(name+", new draft", "session/t01/breakpoints?synthetic=true", in)
+	}
 	// A draft is not lost because the credential cannot be read now.
 	must(t, os.Rename(l.tools+"/key", l.tools+"/away"))
 	l.ask("session/t01/breakpoints?synthetic=true", typed("再想想"), nil)
@@ -563,6 +585,22 @@ func TestUnsentWithNewMaterials(t *testing.T) {
 	}
 }
 
+// rewrite makes a message what it would be if the past had been another one.
+func (l *talks) rewrite(name string, edit func(*remark)) {
+	l.Helper()
+	x := unpack[remark](l.T, contents(l.T, l.work+"/"+name))
+	edit(&x)
+	x.Digest = x.digest()
+	must(l.T, os.WriteFile(l.work+"/"+name, raw(l.T, x), 0600))
+}
+func (l *talks) rewriteMaterials(task string, version int, edit func(*agent.Materials)) {
+	l.Helper()
+	name := l.work + "/" + agent.MaterialsFile(task, version)
+	x := unpack[agent.Materials](l.T, contents(l.T, name))
+	edit(&x)
+	must(l.T, os.WriteFile(name, raw(l.T, x), 0600))
+}
+
 // Whatever is lost or broken of a discussion shows as damaged, never as new, unsent
 // or as it was before. Nothing more is said in it, and the other one is still there.
 func TestLostParts(t *testing.T) {
@@ -617,13 +655,9 @@ func TestLostParts(t *testing.T) {
 		"the task's model": {1, gone("tasks/" + task + "/agent.json")},
 		"all discussions":  {0, gone("discussions")},
 	} {
-		code := "damaged"
-		if name == "no items" {
-			code = "unverified"
-		}
 		x.do()
-		l.refused(409, code, "discussions/"+task, nil)
-		l.refused(409, code, path, object{"request_id": "m2", "text": "继续"})
+		l.refused(409, "damaged", "discussions/"+task, nil)
+		l.refused(409, "damaged", path, object{"request_id": "m2", "text": "继续"})
 		if got := list(); len(got.Discussions) != x.left || x.left == 1 && got.Discussions[0].TaskID != other || len(got.Damaged) == 0 {
 			t.Errorf("%s: %+v", name, got)
 		} else if strings.HasPrefix(name, "opening ") && !slices.ContainsFunc(got.Damaged, func(x damaged) bool { return x.Name == "d1" }) {
@@ -650,11 +684,13 @@ func TestLostParts(t *testing.T) {
 	// A tenth of a second comes before fifteen hundredths, though not as text.
 	l.talk(path, object{"request_id": "m2", "text": "继续"})
 	l.answered(task)
-	for id, at := range map[string]string{"m1": "2031-01-02T03:04:05.1Z", "m2": "2031-01-02T03:04:05.15Z"} {
-		without("discussions/"+task+"/messages/"+id+".json", func(x object) { x["at"] = at })()
+	messages := "discussions/" + task + "/messages/"
+	for name, at := range map[string]string{messages + "m1.json": "2031-01-02T03:04:05.1Z", messages + "m2.json": "2031-01-02T03:04:05.15Z", opened: "2031-01-02T03:04:05.1Z", "discussions/requests/d2.json": "2031-01-02T03:04:05.15Z"} {
+		l.rewrite(name, func(x *remark) { x.At = at })
 	}
-	without(opened, func(x object) { x["at"] = "2031-01-02T03:04:05.1Z" })()
-	without("discussions/requests/d2.json", func(x object) { x["at"] = "2031-01-02T03:04:05.15Z" })()
+	l.rewriteMaterials(task, 1, func(x *agent.Materials) { x.At = "2031-01-02T03:04:05.1Z" })
+	l.rewriteMaterials(task, 2, func(x *agent.Materials) { x.At = "2031-01-02T03:04:05.1Z" })
+	l.rewriteMaterials(other, 1, func(x *agent.Materials) { x.At = "2031-01-02T03:04:05.15Z" })
 	if v := l.talk("discussions/"+task, nil).Discussion; v.Messages[1].ID != "m1" || v.Messages[2].ID != "m2" {
 		t.Fatal(string(encoded(v.Messages)))
 	}
@@ -704,11 +740,13 @@ func TestDiscussionMaterials(t *testing.T) {
 	l.refused(400, "bad_request", "discussions/"+task+"/materials?version=1", nil)
 	// The archive says something else than it did then: both are shown, and no
 	// other message goes out on it.
-	file := l.work + "/" + agent.MaterialsFile(task, 2)
-	was := unpack[agent.Materials](t, contents(t, file))
-	was.Items[0].Content = "当时的合成原文"
-	was.Items[0].SHA256 = digest(was.Items[0].Content)
-	must(t, os.WriteFile(file, raw(t, was), 0600))
+	then := func(x *agent.Kept) {
+		x.Content = "当时的合成原文"
+		x.SHA256 = digest(x.Content)
+		x.ContentSHA256 = x.SHA256
+	}
+	l.rewrite("discussions/"+task+"/messages/m1.json", func(x *remark) { then(&x.Items[0]) })
+	l.rewriteMaterials(task, 2, func(x *agent.Materials) { then(&x.Items[0]) })
 	l.ask("discussions/"+task+"/materials?version=2&item=0", nil, &x)
 	if x.State != "changed" || x.Material.Content != "当时的合成原文" || x.Now == nil || x.Now.Content == x.Material.Content {
 		t.Fatalf("%+v", x)
@@ -732,8 +770,14 @@ func TestChangedBeforeSending(t *testing.T) {
 			if e != nil || len(list) != 1 {
 				return errors.New("no materials")
 			}
+			then := func(x *agent.Kept) {
+				x.Content = "当时的合成原文"
+				x.SHA256 = digest(x.Content)
+				x.ContentSHA256 = x.SHA256
+			}
+			l.rewrite("discussions/requests/d1.json", func(x *remark) { then(&x.Items[0]) })
 			was := unpack[agent.Materials](l.T, contents(l.T, list[0]))
-			was.Items[0].SHA256 = strings.Repeat("0", 64)
+			then(&was.Items[0])
 			return os.WriteFile(list[0], raw(l.T, was), 0600)
 		}},
 		"copy": {"turn-launch", func(l *talks) error {
@@ -859,13 +903,18 @@ func (l *talks) quote() (string, agent.Material) {
 	return text, agent.Material{Kind: "excerpt", ID: o.Ref.ID, Version: o.Ref.Version, SHA256: o.Ref.SHA256, Label: "合成片段"}
 }
 
-// A turn at a lower level does not repeat what an earlier one saw at a higher one.
-func TestLowerLevel(t *testing.T) {
+// A reply is repeated only where the ledger lets it, and is said to be left out where
+// it does not. The discussion goes on either way.
+func TestOtherLevel(t *testing.T) {
 	t.Parallel()
-	for _, from := range []string{"excerpt", "full"} {
-		t.Run(from, func(t *testing.T) {
+	for _, x := range []struct {
+		from, to string
+		kept     bool
+		omitted  int
+	}{{"excerpt", "summary", false, 1}, {"full", "summary", false, 1}, {"full", "excerpt", false, 0}, {"excerpt", "full", false, 0}, {"summary", "excerpt", true, 0}, {"summary", "full", true, 0}, {"summary", "summary", true, 1}, {"excerpt", "excerpt", true, 0}, {"full", "full", true, 0}} {
+		t.Run(x.from+" to "+x.to, func(t *testing.T) {
 			t.Parallel()
-			l := newTalks(t, from)
+			l := newTalks(t, x.from)
 			one := int64(1)
 			l.partner.says = func(n int, _ model.Request) (model.Response, error) {
 				return model.Response{Text: map[bool]string{true: "只在高级别说过的话", false: "普通回答"}[n == 1], Model: "partner", RequestID: "synthetic", Usage: &one}, nil
@@ -874,16 +923,519 @@ func TestLowerLevel(t *testing.T) {
 			part.End = 1
 			task := l.talk("discussions", l.topic("d1", "怎么看？", part)).Discussion.TaskID
 			l.answered(task)
-			l.allow("summary", "model_call", "read_summary")
-			l.talk("discussions/"+task+"/messages", object{"request_id": "m1", "text": "再说一次"})
-			v := l.answered(task)
-			sent := l.partner.sent()
-			if len(sent) != 2 || len(v.Turns) != 2 || v.Turns[1].Shown.Level != "summary" || len(v.Turns[1].Shown.Omitted) != 1 {
-				t.Fatal(string(encoded(v)))
-			}
-			if all := strings.Join(sent[1].Messages, "\n"); strings.Contains(all, "只在高级别说过的话") || !strings.Contains(all, "回合的回复已省略") || strings.Contains(sent[1].Messages[1], `"excerpt"`) {
-				t.Fatal(all)
+			l.allow(x.to, "model_call", "read_summary", "read_excerpt")
+			for i, id := range []string{"m1", "m2"} { // it goes on after that
+				l.talk("discussions/"+task+"/messages", object{"request_id": id, "text": "再说一次"})
+				v := l.answered(task)
+				sent := l.partner.sent()
+				if len(sent) != i+2 || len(v.Turns) != i+2 || v.Turns[i+1].Shown.Level != x.to || len(v.Turns[i+1].Shown.Omitted) != x.omitted {
+					t.Fatal(string(encoded(v)))
+				}
+				if all := strings.Join(sent[i+1].Messages, "\n"); strings.Contains(all, "只在高级别说过的话") != x.kept || strings.Contains(all, "第 1 回合的回复已省略") == x.kept || strings.Contains(all, "第 2 回合的回复已省略") || strings.Contains(sent[i+1].Messages[1], `"excerpt"`) != (x.to == "excerpt") {
+					t.Fatal(all)
+				}
 			}
 		})
 	}
+}
+
+// post sends a request as it was typed.
+func (l *lab) post(path, body string) (int, []byte) {
+	l.Helper()
+	q := httptest.NewRequest("POST", "/v1/"+path, strings.NewReader(body))
+	q.Host = host
+	q.Header.Set("Authorization", "Bearer "+token)
+	q.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	l.ServeHTTP(w, q)
+	return w.Code, w.Body.Bytes()
+}
+
+// cut has the core fail at a step of a message, and starts another one.
+func (l *talks) cut(point, path string, in any) {
+	l.Helper()
+	l.at(point, func() error { return errors.New("合成中断") })
+	if code, got := l.call(path, in); code/100 == 2 {
+		l.Fatal(point, string(got))
+	}
+	l.restart()
+}
+
+// The window lost what it sent and has only what the core shows it, which it may
+// write down in its own way. That is still the same message.
+func TestSendAgainWhatIsShown(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	typed := func(in object) string {
+		b, e := json.MarshalIndent(in, " ", "\t")
+		must(t, e)
+		return strings.ReplaceAll(string(b), "再问", `\u518d问`) + "\n"
+	}
+	task := ""
+	for _, body := range []object{l.topic("d1", "再问 <1>"), {"request_id": "m1", "text": "再问 & 一句"}} {
+		path := "discussions"
+		if task != "" {
+			path += "/" + task + "/messages"
+		}
+		l.at("discussion-requested", func() error { return errors.New("合成中断") })
+		if code, got := l.post(path, typed(body)); code/100 == 2 {
+			t.Fatal(string(got))
+		}
+		l.restart()
+		var list struct{ Discussions []discussionLine }
+		l.ask("discussions?study=t01&synthetic=true", nil, &list)
+		task = list.Discussions[0].TaskID
+		shown := l.talk("discussions/"+task, nil).Discussion.Messages
+		var parsed any // as a window has it
+		must(t, json.Unmarshal(shown[len(shown)-1].Request, &parsed))
+		var plain bytes.Buffer
+		w := json.NewEncoder(&plain)
+		w.SetEscapeHTML(false)
+		must(t, w.Encode(parsed))
+		for _, again := range []string{string(shown[len(shown)-1].Request), plain.String(), typed(body)} {
+			if code, got := l.post(path, again); code != 200 {
+				t.Fatalf("%d %s\n%s", code, got, again)
+			}
+		}
+		l.answered(task)
+	}
+	if v := l.talk("discussions/"+task, nil).Discussion; len(v.Messages) != 2 || len(v.Turns) != 2 || len(l.sends()) != 2 || v.Messages[1].Text != "再问 & 一句" {
+		t.Fatal(string(encoded(v)))
+	}
+}
+
+// A message that replaces the materials arrives several times at once, together with
+// another one that has its id.
+func TestSameReplacementAtOnce(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	task := l.talk("discussions", l.topic("d1", "这个系数稳不稳？")).Discussion.TaskID
+	l.answered(task)
+	in := func(text string) object {
+		return object{"request_id": "m1", "text": text, "materials": []agent.Material{l.about("record", "c00650")}, "materials_base": 1}
+	}
+	type answer struct {
+		text string
+		code int
+		body []byte
+	}
+	answers := make(chan answer, 9)
+	// All of them have looked for an earlier one before the first is kept.
+	must(t, l.desk.s.Locked(func() error {
+		for i := range cap(answers) {
+			text := []string{"只看这条", "只看这条", "别的话"}[i%3]
+			go func() {
+				code, got := l.call("discussions/"+task+"/messages", in(text))
+				answers <- answer{text, code, got}
+			}()
+		}
+		time.Sleep(time.Second)
+		return nil
+	}))
+	kept := ""
+	for range cap(answers) {
+		x := <-answers
+		if x.code == 200 {
+			if kept != "" && kept != x.text {
+				t.Fatal("two messages of one id")
+			}
+			kept = x.text
+		} else if !strings.Contains(string(x.body), "已用于另一段内容") {
+			t.Fatal(x.code, string(x.body))
+		}
+	}
+	v := l.answered(task)
+	if len(v.Messages) != 2 || v.Messages[1].Text != kept || len(v.Materials) != 2 || len(l.sends()) != 2 || len(v.Turns) != 2 {
+		t.Fatal(string(encoded(v)))
+	}
+	for _, text := range []string{"只看这条", "别的话"} {
+		if code, _ := l.call("discussions/"+task+"/messages", in(text)); (code == 200) != (text == kept) {
+			t.Fatal(text, code)
+		}
+	}
+}
+
+// Nothing is said before what opened the discussion, however far that got.
+func TestFirstMessageFirst(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{"discussion-task", "discussion-materials", "discussion-breakpoint", "discussion-event"} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			l := newTalks(t, "summary")
+			in, later := l.topic("d1", "先问这一句"), object{"request_id": "m1", "text": "再问这一句"}
+			l.cut(point, "discussions", in)
+			var list struct{ Discussions []discussionLine }
+			l.ask("discussions?study=t01&synthetic=true", nil, &list)
+			task := list.Discussions[0].TaskID
+			path := "discussions/" + task + "/messages"
+			l.refused(409, "unsent", path, later)
+			if v := l.talk("discussions/"+task, nil).Discussion; len(v.Messages) != 1 || len(l.partner.sent()) != 0 {
+				t.Fatal(string(encoded(v)))
+			}
+			l.talk("discussions", in)
+			l.answered(task)
+			l.talk(path, later)
+			l.answered(task)
+			sent := l.partner.sent()
+			if len(sent) != 2 || !strings.Contains(sent[0].Messages[1], "先问这一句") || strings.Contains(sent[0].Messages[1], "再问这一句") || strings.Index(sent[1].Messages[1], "先问这一句") > strings.Index(sent[1].Messages[1], "再问这一句") {
+				t.Fatal(string(encoded(sent)))
+			}
+		})
+	}
+}
+
+// Words wait while the model answers. Each keeps the materials that it was said
+// about, so those about others are not answered together.
+func TestWordsKeepTheirMaterials(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	first, gate := make(chan struct{}), make(chan struct{})
+	one := int64(1)
+	l.partner.says = func(n int, _ model.Request) (model.Response, error) {
+		if n == 1 {
+			close(first)
+			<-gate
+		}
+		return model.Response{Text: "好的。", Model: "partner", RequestID: "synthetic", Usage: &one}, nil
+	}
+	task := l.talk("discussions", l.topic("d1", "甲问")).Discussion.TaskID
+	<-first
+	path := "discussions/" + task + "/messages"
+	l.talk(path, object{"request_id": "m1", "text": "乙问"})
+	l.talk(path, object{"request_id": "m2", "text": "丙问", "materials": []agent.Material{l.about("record", "c00650")}, "materials_base": 1})
+	l.talk(path, object{"request_id": "m3", "text": "丁问"})
+	close(gate)
+	v := l.answered(task)
+	about := [][]string{{"甲问"}, {"乙问"}, {"丙问", "丁问"}}
+	if len(v.Turns) != 3 {
+		t.Fatal(string(encoded(v)))
+	}
+	for i, turn := range v.Turns {
+		if len(turn.Inputs) != len(about[i]) || turn.Shown.Materials != []int{1, 1, 2}[i] || len(turn.Shown.Omitted) != []int{0, 0, 1}[i] {
+			t.Fatal(i, string(encoded(v.Turns)))
+		}
+		for _, m := range v.Messages {
+			if (m.Turn == turn.JobID) != slices.Contains(about[i], m.Text) || m.Turn == turn.JobID && m.Materials != turn.Shown.Materials {
+				t.Fatal(i, string(encoded(m)))
+			}
+		}
+	}
+}
+
+// A message that was cut off goes out on the materials that it was about, although
+// others were discussed since.
+func TestLateMessageKeepsItsMaterials(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	theirs := l.about("coefficient", "x")
+	theirs.Run, theirs.RunSHA256 = l.other, runDigest(t, l.runs, l.other)
+	task := l.talk("discussions", l.topic("d1", "这个系数稳不稳？", theirs)).Discussion.TaskID
+	l.answered(task)
+	path := "discussions/" + task + "/messages"
+	late := object{"request_id": "a", "text": "说的是第一版"}
+	l.cut("discussion-requested", path, late)
+	l.talk(path, object{"request_id": "b", "text": "换一份", "materials": []agent.Material{l.about("coefficient", "x")}, "materials_base": 1})
+	l.answered(task)
+	calls := len(l.partner.sent())
+	must(t, os.Rename(filepath.Join(l.runs, l.other), filepath.Join(l.runs, "away")))
+	l.refused(409, "unsent", path, late)
+	v := l.talk("discussions/"+task, nil).Discussion
+	if m := v.Messages[1]; m.ID != "a" || m.State != "unsent" || !strings.Contains(m.Reason, "材料") || len(l.partner.sent()) != calls {
+		t.Fatal(string(encoded(v)))
+	}
+	must(t, os.Rename(filepath.Join(l.runs, "away"), filepath.Join(l.runs, l.other)))
+	l.talk(path, late)
+	v = l.answered(task)
+	if m, turn := v.Messages[1], v.Turns[len(v.Turns)-1]; m.Materials != 1 || m.Turn != turn.JobID || turn.Shown.Materials != 1 || len(l.partner.sent()) != calls+1 {
+		t.Fatal(string(encoded(v)))
+	}
+}
+
+// A task and a discussion get their names from the ids of the requests. Whoever comes
+// second gets nothing of the other.
+func TestIdOfAnotherTask(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	plain := func(id string) object {
+		return object{"request_id": id, "channel": "talk", "study": "t01", "base_run": l.base, "goal": "核对", "by": "tester", "limits": object{"turns": 1}, "fields": l.topic("", "")["fields"]}
+	}
+	task := l.plainTask(plain("same"))
+	l.until("its answer", func() bool { return len(l.look(task).Agent.Turns) > 0 && l.look(task).Agent.Turns[0].Text != "" })
+	run := genuine(t, l.runs)
+	id := l.pick(run, "base")
+	in := l.topic("same", "怎么看？")
+	m := l.about("coefficient", "x")
+	m.Run, m.RunSHA256 = run, runDigest(t, l.runs, run)
+	theirs := l.topic("same", "怎么看？", m)
+	theirs["selection"] = session.Selection{ID: id, SHA256: digest(string(contents(t, l.work+"/selections/"+id+"/selection.json")))}
+	for _, in := range []object{in, theirs} {
+		code, got := l.call("discussions", in)
+		if x := unpack[talkAnswer](t, got); code != 409 || x.Error.Code != "conflict" || x.Discussion.TaskID != "" || strings.Contains(string(got), "好的。") {
+			t.Fatal(code, string(got))
+		}
+	}
+	if _, e := os.Lstat(l.work + "/discussions"); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("something was kept", e)
+	}
+	// The other way round, and while the discussion is not a task yet.
+	l.cut("discussion-requested", "discussions", l.topic("next", "怎么看？"))
+	created := plain("next")
+	var made struct {
+		Copy agent.Copy `json:"visible_copy"`
+	}
+	l.ask("tasks", created, &made)
+	created["copy_sha256"] = made.Copy.SHA256
+	l.refused(409, "conflict", "tasks", created)
+	mine := l.talk("discussions", l.topic("next", "怎么看？")).Discussion.TaskID
+	l.answered(mine)
+	// Both at once: one of them has the id, and the other one is told so.
+	both := plain("both")
+	l.ask("tasks", both, &made)
+	both["copy_sha256"] = made.Copy.SHA256
+	codes := make(chan int, 2)
+	must(t, l.desk.s.Locked(func() error {
+		for path, in := range map[string]object{"tasks": both, "discussions": l.topic("both", "怎么看？")} {
+			go func() { code, _ := l.call(path, in); codes <- code }()
+		}
+		time.Sleep(time.Second)
+		return nil
+	}))
+	if a, b := <-codes, <-codes; a+b != 200+409 {
+		t.Fatal(a, b)
+	}
+	var list struct {
+		Discussions []discussionLine
+		Damaged     []damaged
+	}
+	l.ask("discussions?study=t01&synthetic=true", nil, &list)
+	for _, x := range list.Discussions {
+		if talk, e := l.desk.Discusses(x.TaskID); e != nil || !talk {
+			t.Fatal(x.TaskID, e)
+		}
+	}
+	if len(list.Damaged) != 0 || len(list.Discussions) < 1 {
+		t.Fatalf("%+v", list)
+	}
+}
+
+// One value in one file is not what it was, and the file is still well formed. That
+// is found wherever the file is read, and the model gets nothing of it.
+func TestAlteredParts(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "excerpt")
+	_, passage := l.quote()
+	task := l.talk("discussions", l.topic("d1", "怎么看？", l.about("record", "c00650"), passage)).Discussion.TaskID
+	l.answered(task)
+	other := l.talk("discussions", l.topic("d2", "另一个问题")).Discussion.TaskID
+	l.answered(other)
+	path := "discussions/" + task + "/messages"
+	late := object{"request_id": "m1", "text": "原来的话"}
+	l.cut("discussion-requested", path, late)
+	l.cut("discussion-requested", "discussions", l.topic("d3", "还没有送出"))
+	opening, said, first := "discussions/requests/d1.json", "discussions/"+task+"/messages/m1.json", agent.MaterialsFile(task, 1)
+	item := func(n int) func(object) {
+		return func(x object) { x["items"].([]any)[n].(map[string]any)["content"] = "改过的原文" }
+	}
+	calls, sends := len(l.partner.sent()), len(l.sends())
+	type altered struct {
+		file, at string
+		edit     func(object)
+	}
+	cases := map[string]altered{
+		"words":         {said, task, func(x object) { x["text"] = "改过的话" }},
+		"version":       {said, task, func(x object) { x["materials"] = 2 }},
+		"channel":       {said, task, func(x object) { x["channel"] = "other" }},
+		"question":      {opening, task, func(x object) { x["text"] = "改过的话" }},
+		"study":         {opening, task, func(x object) { x["study"].(map[string]any)["synthetic"] = false }},
+		"study, unsent": {"discussions/requests/d3.json", "", func(x object) { x["study"].(map[string]any)["synthetic"] = false }},
+		"selection":     {opening, task, func(x object) { x["selection"].(map[string]any)["sha256"] = strings.Repeat("0", 64) }},
+		"request":       {said, task, func(x object) { x["request"].(map[string]any)["text"] = "改过的话" }},
+		"record":        {first, task, item(0)},
+		"passage":       {first, task, item(1)},
+		"other material": {first, task, func(x object) {
+			now := x["items"].([]any)[0].(map[string]any)
+			now["content"], now["sha256"], now["content_sha256"] = "改过的原文", digest("改过的原文"), digest("改过的原文")
+		}},
+		"asked record":    {opening, task, item(0)},
+		"asked passage":   {opening, task, item(1)},
+		"task's channel":  {"tasks/" + task + "/task.json", task, func(x object) { x["selection"] = "sel-other" }},
+		"task's limits":   {"tasks/" + task + "/agent.json", task, func(x object) { x["request_id"] = "d9" }},
+		"input's version": {"tasks/" + task + "/agent-inputs.json", task, nil},
+	}
+	// Whoever wrote it knew the digest of the message, but not what else has to agree.
+	for _, name := range []string{"words", "channel", "question", "selection", "asked record", "asked passage"} {
+		x := cases[name]
+		edit := x.edit
+		x.edit = func(now object) {
+			edit(now)
+			whole := unpack[remark](t, raw(t, now))
+			whole.Digest = whole.digest()
+			clear(now)
+			maps.Copy(now, unpack[object](t, raw(t, whole)))
+		}
+		cases[name+", with its digest"] = x
+	}
+	for name, x := range cases {
+		file := l.work + "/" + x.file
+		was := contents(t, file)
+		if x.edit != nil {
+			now := unpack[object](t, was)
+			x.edit(now)
+			must(t, os.WriteFile(file, raw(t, now), 0600))
+		} else {
+			must(t, os.WriteFile(file, bytes.Replace(was, []byte(`"materials":1`), []byte(`"materials":2`), 1), 0600))
+		}
+		if bytes.Equal(was, contents(t, file)) {
+			t.Fatal(name, "changed nothing")
+		}
+		named := func(path string, in any) {
+			t.Helper()
+			code, got := l.call(path, in)
+			if y := unpack[struct {
+				Error problem
+				File  string
+			}](t, got); code != 409 || y.Error.Code != "damaged" || y.File != x.file || !strings.Contains(y.Error.Message, x.file) {
+				t.Errorf("%s: %s: %d %s", name, path, code, got)
+			}
+		}
+		if x.at != "" {
+			named("discussions/"+x.at, nil)
+			named(path, late)
+			named(path, object{"request_id": "m2", "text": "继续"})
+			if x.file == first {
+				named("discussions/"+x.at+"/materials?version=1&item=0", nil)
+			}
+		} else {
+			named("discussions", l.topic("d3", "还没有送出"))
+		}
+		var list struct {
+			Discussions []discussionLine
+			Damaged     []lostTalk
+		}
+		l.ask("discussions?study=t01&synthetic=true", nil, &list)
+		if !slices.ContainsFunc(list.Discussions, func(x discussionLine) bool { return x.TaskID == other }) || !slices.ContainsFunc(list.Damaged, func(y lostTalk) bool { return y.File == x.file }) {
+			t.Errorf("%s: %+v", name, list)
+		}
+		must(t, os.WriteFile(file, was, 0600))
+	}
+	if len(l.partner.sent()) != calls || len(l.sends()) != sends {
+		t.Fatal("something was sent", len(l.partner.sent())-calls, len(l.sends())-sends)
+	}
+	l.talk(path, late)
+	if v := l.answered(task); v.Messages[1].Text != "原来的话" || v.Messages[1].State != "sent" {
+		t.Fatal(string(encoded(v)))
+	}
+}
+
+// Another file that has the name of the next materials is not taken for them.
+func TestOtherMaterialsThere(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	task := l.talk("discussions", l.topic("d1", "这个系数稳不稳？")).Discussion.TaskID
+	l.answered(task)
+	path := "discussions/" + task + "/messages"
+	in := object{"request_id": "m1", "text": "换一份", "materials": []agent.Material{l.about("record", "c00650")}, "materials_base": 1}
+	l.cut("discussion-requested", path, in)
+	name := agent.MaterialsFile(task, 2)
+	x := unpack[agent.Materials](t, contents(t, l.work+"/"+agent.MaterialsFile(task, 1)))
+	x.Version = 2
+	must(t, os.WriteFile(l.work+"/"+name, raw(t, x), 0600))
+	calls := len(l.partner.sent())
+	code, got := l.call(path, in)
+	if y := unpack[struct{ File string }](t, got); code != 409 || y.File != name || len(l.partner.sent()) != calls {
+		t.Fatal(code, string(got))
+	}
+	// It got there after everything was looked at.
+	l.at("discussion-task", func() error {
+		first := unpack[remark](t, contents(t, l.work+"/discussions/requests/d2.json"))
+		name = agent.MaterialsFile(first.TaskID, 1)
+		x.TaskID, x.Version = first.TaskID, 1
+		return errors.Join(os.MkdirAll(filepath.Dir(l.work+"/"+name), 0700), os.WriteFile(l.work+"/"+name, raw(t, x), 0600))
+	})
+	code, got = l.call("discussions", l.topic("d2", "另一个问题", l.about("record", "c00650")))
+	if y := unpack[struct{ File string }](t, got); code != 409 || y.File != name || len(l.sends()) != 1 || len(l.partner.sent()) != calls {
+		t.Fatal(code, string(got), len(l.sends()))
+	}
+}
+
+// The job of one discussion is broken. The others do not read it, and it is named
+// where it is missed.
+func TestBrokenJobOfAnother(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	tasks := []string{}
+	for _, id := range []string{"d1", "d2"} {
+		task := l.talk("discussions", l.topic(id, "怎么看？")).Discussion.TaskID
+		l.answered(task)
+		tasks = append(tasks, task)
+	}
+	job := l.talk("discussions/"+tasks[0], nil).Discussion.Turns[0].JobID
+	file := "jobs/" + job + "/job.json"
+	whole := contents(t, l.work+"/"+file)
+	must(t, os.WriteFile(l.work+"/"+file, whole[:len(whole)/2], 0600))
+	code, got := l.call("discussions/"+tasks[0], nil)
+	if x := unpack[struct {
+		Error problem
+		File  string
+		Job   string `json:"job_id"`
+	}](t, got); code != 409 || x.Error.Code != "damaged" || x.File != file || x.Job != job || !strings.Contains(x.Error.Message, file) {
+		t.Fatal(code, string(got))
+	}
+	if v := l.talk("discussions/"+tasks[1], nil).Discussion; v.State.Waiting != "researcher_input" || len(v.Turns) != 1 {
+		t.Fatal(string(encoded(v)))
+	}
+	var list struct {
+		Discussions []discussionLine
+		Damaged     []lostTalk
+	}
+	l.ask("discussions?study=t01&synthetic=true", nil, &list)
+	if len(list.Discussions) != 1 || list.Discussions[0].TaskID != tasks[1] || len(list.Damaged) != 1 || list.Damaged[0].Name != tasks[0] || list.Damaged[0].File != file || list.Damaged[0].Job != job {
+		t.Fatalf("%+v", list)
+	}
+	// To go on costs money, and what was spent cannot be added up without that job. The
+	// words are kept, the reason names the file, and they go out once it is back.
+	path, more, calls := "discussions/"+tasks[1]+"/messages", object{"request_id": "m1", "text": "继续"}, len(l.partner.sent())
+	l.talk(path, more)
+	l.until("a refusal", func() bool { return l.talk("discussions/"+tasks[1], nil).Discussion.State.State == "blocked" })
+	if v := l.talk("discussions/"+tasks[1], nil).Discussion; !strings.Contains(v.State.Detail, file) || v.Messages[1].State != "queued" || len(l.partner.sent()) != calls {
+		t.Fatal(string(encoded(v)))
+	}
+	must(t, os.WriteFile(l.work+"/"+file, whole, 0600))
+	l.talk(path, more)
+	l.until("the answer", func() bool {
+		v := l.talk("discussions/"+tasks[1], nil).Discussion
+		return v.Messages[1].State == "sent" && len(l.partner.sent()) == calls+1
+	})
+	if v := l.answered(tasks[0]); len(v.Turns) != 1 {
+		t.Fatal(string(encoded(v)))
+	}
+}
+
+// The credential is in none of the words of the researcher, but in the passage that
+// they quote.
+func TestCredentialInAPassage(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "excerpt")
+	r, e := lineage.Open(filepath.Join(l.runs, l.base)).Record("c00650")
+	must(t, e)
+	text := []rune(*r.Text)
+	must(t, os.WriteFile(l.tools+"/key", []byte(string(text[:12])+"\n"), 0600))
+	l.settings("talk", object{"provider": "openai", "endpoint": "http://127.0.0.1:9", "model": policy.Model{Vendor: "synthetic", Name: "partner", Version: "1"}, "max_tokens": 500, "credential": object{"file": l.tools + "/key"}})
+	l.fps["talk"] = l.probe("talk")
+	must(t, agent.PassTrial(l.desk.s, "talk", l.fps["talk"], "synthetic", "合成樣例"))
+	l.allow("excerpt", "model_call", "read_summary", "read_excerpt")
+	refuse := func(path string, in object) {
+		t.Helper()
+		before := snapshot(t, l.work)
+		if code, got := l.call(path, in); code != 403 || !strings.Contains(string(got), "凭据") || strings.Contains(string(got), string(text)) {
+			t.Fatal(code, string(got))
+		}
+		if !reflect.DeepEqual(snapshot(t, l.work), before) {
+			t.Fatal("something was left in the workspace")
+		}
+	}
+	refuse("discussions", l.topic("bad", "怎么看这条？", l.about("record", "c00650")))
+	task := l.talk("discussions", l.topic("d1", "这个系数稳不稳？")).Discussion.TaskID
+	l.answered(task)
+	refuse("discussions/"+task+"/messages", object{"request_id": "m1", "text": "看这条", "materials": []agent.Material{l.about("record", "c00650")}, "materials_base": 1})
 }
