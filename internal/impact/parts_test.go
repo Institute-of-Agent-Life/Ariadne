@@ -65,6 +65,7 @@ func TestFigures(t *testing.T) {
 		"units and title":      {spec(`"share","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"合成比较"`, `"percent","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"比较"`), "undecided", []Class{Value}},
 		"field left out":       {spec(`"units":"share",`, ``), "value", nil},
 		"unknown field":        {spec(`"note"`, `"extra":1,"note"`), "undecided", nil},
+		"unknown field last":   {spec(`"note":"合成"`, `"note":"合成","extra":1`), "undecided", nil},
 		"field twice":          {spec(`"units":"share"`, `"units":"share","units":"share"`), "undecided", nil},
 		"no spec":              {func(f *Figure) { f.Spec = nil }, "undecided", nil},
 		"null spec":            {func(f *Figure) { f.Spec = json.RawMessage(`null`) }, "undecided", nil},
@@ -178,11 +179,13 @@ func TestCitations(t *testing.T) {
 			}
 		}
 	}
-	// Two passages without a text are not known to be the same.
-	a, b := old, old
-	a.Passage, b.Passage, b.Page = sha(""), sha(""), "2"
-	if v := CompareCitations(a, b); answer(v) != "undecided" {
-		t.Errorf("%+v", v)
+	// Two passages or works without a text are not known to be the same.
+	for _, c := range []Citation{{"work", digest("a"), sha(""), "1"}, {"work", sha(""), digest("b"), "1"}} {
+		next := c
+		next.Page = "2"
+		if v := CompareCitations(c, next); answer(v) != "undecided" {
+			t.Errorf("%+v", v)
+		}
 	}
 }
 
@@ -233,7 +236,7 @@ func TestMeasurements(t *testing.T) {
 	if v := compare(map[string]string{"definition": digest("b"), "coding": digest("b")}); answer(v) != "definition+value" || len(v.Basis) != 2 {
 		t.Errorf("%+v", v)
 	}
-	if v := compare(nil); answer(v) != "undecided" {
+	if v := compare(nil); answer(v) != "undecided" || len(v.Basis) != 1 {
 		t.Errorf("same components: %+v", v)
 	}
 	if v := compare(map[string]string{"new": digest("b"), "coding": digest("b")}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Value}) {
@@ -266,8 +269,21 @@ func TestFields(t *testing.T) {
 	if v := CompareFields([]string{"--sample", "target"}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Sample}) {
 		t.Errorf("%+v", v)
 	}
-	if v := CompareFields(nil); answer(v) != "undecided" {
+	if v := CompareFields(nil); answer(v) != "undecided" || len(v.Basis) != 1 {
 		t.Errorf("%+v", v)
+	}
+}
+
+// Whatever wrote it, an open verdict never lets a product stay as it is.
+func TestOpenVerdict(t *testing.T) {
+	v := Verdict{State: Decided, Classes: []Class{Cosmetic}}
+	if !v.Cosmetic() {
+		t.Error(v)
+	}
+	for _, v := range []Verdict{{}, {State: Undecided, Classes: v.Classes}, {State: Decided}, {State: Decided, Classes: []Class{Cosmetic, Value}}} {
+		if v.Cosmetic() {
+			t.Error(v)
+		}
 	}
 }
 

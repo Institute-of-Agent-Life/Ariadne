@@ -271,9 +271,6 @@ func (l *pythonLexer) literal(quote string) error {
 // it, and the names in there are kept.
 func (l *pythonLexer) template(quote string, raw bool, depth int) error {
 	from := l.pos
-	if depth > 10 {
-		return &doubt{from, "", "limit", "格式化字符串嵌套太深，没有比较"}
-	}
 	for !l.end() {
 		c := l.src[l.pos]
 		switch {

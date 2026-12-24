@@ -88,11 +88,8 @@ func compareData(old, new map[string]string) Verdict {
 
 func compareSpec(old, new json.RawMessage) Verdict {
 	var a, b spec
-	if len(old) == 0 || len(new) == 0 {
-		return unsureOf("figure_spec", "missing", "缺少图的内容声明")
-	}
 	if !declared(old, &a) || !declared(new, &b) {
-		return unsureOf("figure_spec", "unreadable", "图的内容声明无法识别")
+		return unsureOf("figure_spec", "unreadable", "没有图的内容声明，或声明无法识别")
 	}
 	out := []Verdict{}
 	for _, f := range a.fields(&b) {
