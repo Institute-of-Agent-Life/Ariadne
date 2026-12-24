@@ -167,6 +167,10 @@ func TestBudgetOfThePlan(t *testing.T) {
 			night(t, total(100, 0), item("a", takes(5, 60)), item("b", takes(5, 60))), func(s *State) { s.becomes("a", "failed", 0, Cost{Unknown: 41}) },
 			"a done failed, b stop budget_exhausted",
 		},
+		"nothing that waits can be paid": {
+			night(t, total(100, 0), item("a", takes(5, 60)), item("b", takes(5, 60), follows("a"))), func(s *State) { s.becomes("a", "running", 0, Cost{Settled: 41}) },
+			"a continue, b stop budget_exhausted",
+		},
 		"the batch before counts": {
 			night(t, total(100, 0), item("a", takes(5, 60))), func(s *State) { s.Earlier = Ledger{Settled: 20, Committed: 21, Ordinary: 41} },
 			"a stop budget_exhausted",
@@ -305,8 +309,13 @@ func TestHardDeadlinesFirst(t *testing.T) {
 	if late["s"] != 3*time.Minute || late["h"] != 0 {
 		t.Fatalf("%v", late)
 	}
+	// What ends after the window is not delivered, even if its deadline is later.
+	q := night(t, dues(hard("d", 700)), item("A", takes(600, 10), due("d")))
+	if d := Dues(q, forecast(t, q), nil)[0]; !slices.Equal(d.Unfinished, []string{"A"}) || len(d.Met) != 0 {
+		t.Fatalf("%+v", d)
+	}
 	// Time for review and repair moves the latest start forward.
-	q := p
+	q = p
 	q.ReviewMinutes, q.RemedyMinutes = 1, 2
 	g := forecast(t, q)
 	if d := f.Latest["H"].All.Sub(g.Latest["H"].All); d != 3*time.Minute {
@@ -470,12 +479,13 @@ func TestReminders(t *testing.T) {
 		after Situation
 		want  string
 	}{
-		"nothing changed":  {build(60, 5), ""},
-		"more time":        {build(90, 5), ""},
-		"deadline earlier": {build(50, 5), "first deadline, a deadline"},
-		"takes longer":     {build(60, 9), "first estimate, a estimate"},
-		"both":             {build(50, 9), "first deadline estimate, a deadline estimate"},
-		"progress behind":  {behind, "a progress"},
+		"nothing changed":   {build(60, 5), ""},
+		"more time":         {build(90, 5), ""},
+		"deadline earlier":  {build(50, 5), "first deadline, a deadline"},
+		"takes longer":      {build(60, 9), "first estimate, a estimate"},
+		"later, but longer": {build(65, 20), "first estimate, a estimate"},
+		"both":              {build(50, 9), "first deadline estimate, a deadline estimate"},
+		"progress behind":   {behind, "a progress"},
 	} {
 		list, e := Reminders(base, x.after)
 		if e != nil {

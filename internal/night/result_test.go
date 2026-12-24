@@ -3,6 +3,7 @@ package night
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func TestChecksAreDecidedExactly(t *testing.T) {
 		{"sign_differs", "-0.1", "0.1", True}, {"sign_differs", "0.2", "0.1", False}, {"sign_differs", "0", "0.1", True},
 		{">", "0.30000000000000000001", "0.3", True}, {"<", "-1e-7", "0", True},
 		{"<", `"1"`, "2", Undecidable}, {"<", "null", "2", Undecidable}, {"<", "true", "2", Undecidable}, {"<", "[1]", "2", Undecidable},
-		{"<", "1", "null", Undecidable}, {"<", "1e999999999", "2", Undecidable}, {"<", "", "2", Undecidable},
+		{"<", "1", "null", Undecidable}, {"<", "1e999999999", "2", Undecidable}, {"<", "1e-401", "2", Undecidable}, {">", "1e401", "2", Undecidable}, {">", "1e400", "2", True}, {"<", `"1"`, "2", Undecidable}, {"<", "", "2", Undecidable},
 		{"ci_excludes_zero", "[0.1,0.2]", "0", True}, {"ci_excludes_zero", "[-0.2,-0.1]", "0", True}, {"ci_excludes_zero", "[-0.1,0.1]", "0", False},
 		{"ci_excludes_zero", "[0,0.1]", "0", False}, {"ci_excludes_zero", "[0.2,0.1]", "0", Undecidable}, {"ci_excludes_zero", "[0.1]", "0", Undecidable},
 		{"ci_excludes_zero", "[null,0.1]", "0", Undecidable}, {"ci_excludes_zero", "0.1", "0", Undecidable},
@@ -254,6 +255,7 @@ func TestStateOfWaitingItems(t *testing.T) {
 		"failed, but goes on":      {onward, broken, Activity{}, Scene{Now: after(1)}, "queued"},
 		"dependency waits":         {onward, Activity{Waiting: "needs_decision"}, Activity{}, Scene{Now: after(1)}, "blocked dependency_pending"},
 		"dependency never ended":   {onward, busy, Activity{}, Scene{Now: after(540)}, "blocked dependency_pending"},
+		"dependency is offline":    {onward, busy, Activity{}, Scene{Now: after(540), Interruptions: gaps}, "blocked dependency_pending"},
 		"needs a decision":         {onward, broken, Activity{Waiting: "unknown_price"}, Scene{Now: after(1)}, "blocked unknown_price"},
 		"earlier work may go on":   {onward, broken, Activity{Carried: &Carried{Item: "b", Blocked: "prior_unverified"}}, Scene{Now: after(1)}, "blocked prior_unverified"},
 		"window over":              {onward, broken, Activity{}, Scene{Now: after(540)}, "not_started window_end"},
@@ -399,6 +401,15 @@ func TestFieldsMustExistSomewhere(t *testing.T) {
 	}
 }
 
+// files answers every question about a file in the same way.
+type files struct {
+	hash string
+	err  error
+}
+
+func (f files) Field(u Unit, x Field) (json.RawMessage, error) { return facts(nil).Field(u, x) }
+func (f files) File(Unit, string) (string, error)              { return f.hash, f.err }
+
 func TestDeliveryNamesItsFiles(t *testing.T) {
 	r := one(t, item("a", both), Activity{Start: start, Calls: []Call{call("describe_run", run("base"))}, Report: says("no_hit")}, facts(nil), Scene{})
 	if len(r.Delivery) != 1 || r.Delivery[0].SHA256 != hash("base output") {
@@ -409,5 +420,11 @@ func TestDeliveryNamesItsFiles(t *testing.T) {
 	r = one(t, i, Activity{Start: start, Calls: []Call{call("describe_run", gone)}, Report: says("no_hit")}, facts(nil), Scene{})
 	if len(r.Delivery) != 1 || r.Delivery[0].SHA256 != "" || slices.Contains([]string{"no_hit", "evidence"}, r.Status) {
 		t.Errorf("a file that cannot be verified: %+v", r)
+	}
+	for name, ev := range map[string]Evidence{"no digest": files{hash: "x"}, "an error": files{hash("x"), io.ErrUnexpectedEOF}} {
+		r = one(t, item("a"), Activity{Start: start, Calls: []Call{call("describe_run", run("base"))}, Report: says("no_hit")}, ev, Scene{})
+		if len(r.Delivery) != 1 || r.Delivery[0].SHA256 != "" {
+			t.Errorf("%s: %+v", name, r.Delivery)
+		}
 	}
 }

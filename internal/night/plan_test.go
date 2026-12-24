@@ -341,6 +341,7 @@ func TestCarryKeepsEvidenceOnly(t *testing.T) {
 	for name, f := range map[string]func() (map[string]Carried, error){
 		"the real study of that name": func() (map[string]Carried, error) { return Carry(old, results, jobs, real) },
 		"an older version":            func() (map[string]Carried, error) { return Carry(next, results, jobs, old) },
+		"the same version":            func() (map[string]Carried, error) { return Carry(old, results, jobs, old) },
 		"a lost result":               func() (map[string]Carried, error) { return Carry(old, map[string]Result{"b": idle}, jobs, next) },
 		"lost jobs":                   func() (map[string]Carried, error) { return Carry(old, results, map[string][]string{"a": {}}, next) },
 		"an unknown state": func() (map[string]Carried, error) {

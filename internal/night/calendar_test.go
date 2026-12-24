@@ -91,6 +91,9 @@ func TestCalendarBlocksWhatItCannotRead(t *testing.T) {
 		"two starts":              {"DTSTART:20261222T100000|DTSTART:20261223T100000|DTEND:20261222T110000", "22 09:00-10:00, 23 09:00-10:00, 24 09:00-10:00", "ok e"},
 		"daily":                   {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=DAILY;COUNT=3", "22 09:00-10:00, 22 11:00-18:00, 23 09:00-10:00, 23 11:00-18:00, 24 09:00-18:00", "ok"},
 		"until a day":             {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=DAILY;UNTIL=20261222", "22 09:00-10:00, 22 11:00-18:00, 23 09:00-18:00, 24 09:00-18:00", "ok"},
+		"until its beginning":     {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=DAILY;UNTIL=20261222T010000Z", "22 09:00-10:00, 22 11:00-18:00, 23 09:00-18:00, 24 09:00-18:00", "ok"},
+		"first day not listed":    {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=WEEKLY;BYDAY=TU", "22 09:00-10:00, 22 11:00-18:00, 23 09:00-10:00, 23 11:00-18:00, 24 09:00-10:00, 24 11:00-18:00", "ok e"},
+		"left out, but counted":   {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=DAILY;COUNT=3|EXDATE:20261222T100000", "22 09:00-18:00, 23 09:00-10:00, 23 11:00-18:00, 24 09:00-18:00", "ok"},
 		"until a moment":          {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=DAILY;UNTIL=20261222T005959Z", allFree, "ok"},
 		"weekly":                  {"DTSTART:20261216T100000|DURATION:PT1H|RRULE:FREQ=WEEKLY", "22 09:00-18:00, 23 09:00-10:00, 23 11:00-18:00, 24 09:00-18:00", "ok"},
 		"one day left out":        {"DTSTART:20261221T100000|DURATION:PT1H|RRULE:FREQ=DAILY|EXDATE:20261222T100000,20261224T100000", "22 09:00-18:00, 23 09:00-10:00, 23 11:00-18:00, 24 09:00-18:00", "ok"},
@@ -142,7 +145,7 @@ func TestCalendarCutOffIsUnavailable(t *testing.T) {
 	for n := range len(lines) - 1 {
 		check(t, "cut off", strings.Join(lines[:n], ""), "manual", "unavailable")
 	}
-	for _, bad := range []string{"hello", text + "SUMMARY:x\r\n", strings.Replace(text, "END:VEVENT", "END:VTODO", 1), strings.Replace(text, "VERSION:2.0", "VERSION", 1)} {
+	for _, bad := range []string{"hello", text + "SUMMARY:x\r\n", strings.Replace(text, "END:VEVENT", "END:VTODO", 1), strings.Replace(text, "VERSION:2.0", "VERSION", 1), strings.Replace(text, "VERSION:2.0", "BEGIN:VCALENDAR\r\nEND:VCALENDAR", 1), text + "BEGIN:VEVENT\r\nEND:VEVENT\r\n"} {
 		check(t, bad, bad, "manual", "unavailable")
 	}
 	check(t, "whole", text, "22 09:00-10:00, 22 11:00-18:00, 23 09:00-18:00", "ok")

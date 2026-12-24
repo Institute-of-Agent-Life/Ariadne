@@ -141,7 +141,7 @@ func interval(ev Evidence, u Unit, f Field) (low, high *big.Rat, ok bool) {
 func parseNumber(s string) (*big.Rat, bool) {
 	s = strings.TrimSpace(s)
 	var n json.Number
-	if len(s) > 400 || strings.HasPrefix(s, `"`) || json.Unmarshal([]byte(s), &n) != nil || n == "" {
+	if len(s) > 400 || json.Unmarshal([]byte(s), &n) != nil || n == "" {
 		return nil, false
 	}
 	if _, exponent, ok := strings.Cut(strings.ToLower(s), "e"); ok {

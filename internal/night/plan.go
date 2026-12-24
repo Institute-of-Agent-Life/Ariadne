@@ -349,7 +349,7 @@ func (p Plan) checkItems() error {
 }
 
 func (p Plan) checkItem(i Item, ids []string) error {
-	known := func(id string) bool { return id != i.ID && slices.Contains(ids, id) }
+	known := func(id string) bool { return slices.Contains(ids, id) }
 	switch {
 	case !fs.ID(i.ID):
 		return refuse("项目编号不对")
@@ -362,7 +362,7 @@ func (p Plan) checkItem(i Item, ids []string) error {
 	case !between(i.Budget.MaxMicros, 0, mostMicros) || !between(i.Budget.MaxMinutes, 1, mostMinutes):
 		return refuse("项目额度或时限超出范围")
 	case !distinct(i.DependsOn) || !all(i.DependsOn, known):
-		return refuse("依赖了自己、重复的或不存在的项目")
+		return refuse("依赖了重复的或不存在的项目")
 	case i.OnDependency != "block" && i.OnDependency != "continue":
 		return refuse("前置项失败时的处理只能是 block 或 continue")
 	case !between(i.ShakeCore, 0, mostRank) || !between(i.Value, 0, mostRank):
