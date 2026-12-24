@@ -7,6 +7,18 @@ import { prepare } from './study'
 type Study = ReturnType<typeof prepare>
 type LocateRequest = { context: Context; to: MapName }
 
+// Starts the app with a window that nobody at the computer notices. An error in its
+// main process ends it, and thrown here it fails the test that is running, even one
+// that is only closing the window.
+export async function launch(args: string[], env?: Record<string, string>) {
+  const app = await _electron.launch({ env, args: ['-r', join(import.meta.dirname, 'quiet.cjs'), '.', ...args] })
+  let said = ''
+  app.process().stderr?.on('data', part => { said += part })
+  // Later, so that Playwright has noticed the end as well.
+  app.process().once('exit', code => { if (code === 70) setImmediate(() => { throw Error('主进程出错\n' + said) }) })
+  return app
+}
+
 // Nothing is painted while the window is minimized or hidden, and a picture
 // would wait for it until the test runs out of time.
 export const visible = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => {
@@ -16,18 +28,6 @@ export const visible = (app: ElectronApplication) => app.evaluate(({ BrowserWind
   }
 })
 
-// opened waits for the window and keeps the real mouse out of it and of every later
-// one: somebody at the computer could click into a test. Playwright sends its own
-// input to the renderer, so that still arrives.
-export async function opened(app: ElectronApplication) {
-  const page = await app.firstWindow()
-  await app.evaluate(({ app, BrowserWindow }) => {
-    app.on('browser-window-created', (_, win) => win.setIgnoreMouseEvents(true))
-    for (const win of BrowserWindow.getAllWindows()) win.setIgnoreMouseEvents(true)
-  })
-  return page
-}
-
 class Desktop {
   app?: ElectronApplication
   page!: Page
@@ -36,9 +36,9 @@ class Desktop {
   async launch() {
     const workspace = join(this.profile, 'workspace')
     mkdirSync(workspace, { recursive: true })
-    this.app = await _electron.launch({ args: ['.', '--user-data-dir=' + join(this.profile, 'user-data'),
-      '--ARIADNE_RUNS=' + this.study.runs, '--ARIADNE_WORKSPACE=' + workspace] })
-    this.page = await opened(this.app)
+    this.app = await launch(['--user-data-dir=' + join(this.profile, 'user-data'),
+      '--ARIADNE_RUNS=' + this.study.runs, '--ARIADNE_WORKSPACE=' + workspace])
+    this.page = await this.app.firstWindow()
     // The context bar doesn't expose anchor. Observe only locate bodies, in
     // the main process, forwarding every request and response unchanged.
     await this.app.evaluate(() => {
