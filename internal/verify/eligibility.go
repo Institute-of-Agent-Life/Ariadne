@@ -175,18 +175,25 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 	if err != nil {
 		return touch{}, err
 	}
-	mine := c.Status != nil && c.Status.Protocol == id && armOf(c.Status.Slot) == a.ID && (c.tells() || c.Unknown)
+	mine := false
+	if s := c.Status; s != nil && s.Protocol == id && (c.tells() || c.Unknown) {
+		wrong, err := o.corrected(id, p)
+		if err != nil {
+			return touch{}, err
+		}
+		mine = armOf(s.Slot) == a.ID || slices.Contains(wrong, *s)
+	}
 	if mine || c.Snapshot != nil && same(c.Snapshot, p.Data.Snapshot) && c.shows(an.Primary) {
 		t.kinds = append(t.kinds, byResult)
 	}
 	for _, j := range c.Judgments {
-		early, err := o.unopened(p, j, e)
+		early, known, err := o.unopened(p, j, e)
 		if err != nil {
 			return touch{}, err
 		}
-		if early {
+		t.known = t.known && known
+		if early && !slices.Contains(t.kinds, byJudgment) {
 			t.kinds = append(t.kinds, byJudgment)
-			break
 		}
 	}
 	if !c.about(an.Primary) {
@@ -211,18 +218,48 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 	return t, nil
 }
 
+// corrected lists the runs that a version or one before it corrects. They count as
+// seen for each of its arms, or a new arm would know nothing of them.
+func (o *op) corrected(id string, p Protocol) ([]Slot, error) {
+	out := []Slot{}
+	for {
+		if w := p.Corrects; w != nil {
+			out = append(out, Slot{id, w.Protocol.Version, w.Slot})
+		}
+		if p.Amends == nil {
+			return out, nil
+		}
+		x, err := o.state(id, p.Amends.Version)
+		if err != nil {
+			return nil, err
+		}
+		p = x.p
+	}
+}
+
 // unopened reports whether a judgment that belongs to a protocol may have been
-// seen before its round was opened.
-func (o *op) unopened(p Protocol, j Judged, e Exposure) (bool, error) {
-	if !slices.ContainsFunc(p.Reveal.Required, func(r Required) bool { return r.Round == j.Round }) {
-		return false, nil
+// seen before its round was opened. Known is false when it may be one of a round that
+// the protocol waits for, and nobody can tell: it has the name of that and is not the
+// same, or leads nowhere.
+func (o *op) unopened(p Protocol, j Judged, e Exposure) (early, known bool, err error) {
+	awaits := func(is func(refs.Ref) bool) bool {
+		return slices.ContainsFunc(p.Reveal.Required, func(r Required) bool { return is(r.Round) })
+	}
+	if !awaits(func(r refs.Ref) bool { return r == j.Round }) {
+		if len(p.Reveal.Required) == 0 {
+			return false, true, nil
+		}
+		if err = o.resolves([]link{{&j.Round, "round", ""}}); err != nil && !dead(err) {
+			return false, false, err
+		}
+		return false, err == nil && !awaits(func(r refs.Ref) bool { return r.ID == j.Round.ID }), nil
 	}
 	r, err := o.round(j.Round)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	at, sure := e.when()
-	return r.Opened == nil || !sure || at.Before(*r.Opened), nil
+	return r.Opened == nil || !sure || at.Before(*r.Opened), true, nil
 }
 
 // eligibility goes through everything that was seen. Extra is a view that is only

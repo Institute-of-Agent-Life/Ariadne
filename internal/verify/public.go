@@ -131,7 +131,7 @@ func (o *op) public(r refs.Ref) (PublicRef, error) {
 // covering are the kinds whose content can name the digest of something sealed, or
 // was made from it. Their own digest is left out, and nothing stands in for it.
 // Whether a run is one of a protocol makes no difference, or that would show.
-var covering = []string{"run", "exposure", "unit_domain", "research_decision"}
+var covering = []string{"run", "exposure", "unit_domain", "research_decision", "revision"}
 
 // sealed reports whether a snapshot was made of a source.
 func (o *op) sealed(source refs.Ref) (bool, error) {

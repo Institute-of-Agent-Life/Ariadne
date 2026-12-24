@@ -9,7 +9,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-// Target names a version of a protocol.
+// Target names a version of a protocol, or of a revision.
 type Target struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`

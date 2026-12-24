@@ -21,12 +21,12 @@ const (
 
 // Impact is a protocol that would no longer be independent.
 type Impact struct {
-	Protocol     string     `json:"protocol"`
-	Version      int        `json:"version"`
-	Arms         []string   `json:"arms"`
-	Kinds        []string   `json:"kinds"`
-	Independence string     `json:"independence"`
-	Pending      []Required `json:"pending"` // judgments that are not in yet
+	Protocol     string    `json:"protocol"`
+	Version      int       `json:"version"`
+	Arms         []string  `json:"arms"`
+	Kinds        []string  `json:"kinds"`
+	Independence string    `json:"independence"`
+	Pending      []Awaited `json:"pending"` // judgments that are not in yet
 }
 
 // byStatus says that somebody learns how a run ended. No estimate comes with that, so
@@ -144,6 +144,9 @@ func (o *op) look(who Identity, item Item, scope string) (e Exposure, u *Use, to
 		if ok, err := o.untouched(x.Ref); err != nil || !ok {
 			return e, nil, "", errors.Join(refuse("snapshot_changed"), err)
 		}
+		if err = o.nameable(x.Ref); err != nil {
+			return e, nil, "", err
+		}
 		e.Content = Content{Everything: true, Snapshot: &x.Ref, Use: "peek"}
 		public, err := o.public(x.Ref)
 		return e, nil, public.Token, err
@@ -167,6 +170,9 @@ func (o *op) look(who Identity, item Item, scope string) (e Exposure, u *Use, to
 	if err = o.unsealed(who, x.data(*u)...); err != nil {
 		return e, nil, "", err
 	}
+	if err = o.nameable(x.data(*u)...); err != nil {
+		return e, nil, "", err
+	}
 	e.Content = Content{Status: item.Slot}
 	if scope == ScopeContent {
 		e.Content, err = o.shownBy(*u)
@@ -186,6 +192,29 @@ func (o *op) unsealed(who Identity, list ...refs.Ref) error {
 			return ErrSealedRound
 		case code != "":
 			return ErrSealedSet
+		}
+	}
+	return nil
+}
+
+// nameable makes sure that an answer can name all of these, and what the snapshots
+// were made of. It is asked before anything goes on record and whatever came of the
+// run, so that a refusal is no look, and the same for every run. An analysis has no
+// token that could be lost.
+func (o *op) nameable(list ...refs.Ref) error {
+	for _, r := range list {
+		_, err := o.public(r)
+		if err == nil && r.Kind == "snapshot" {
+			var x Snapshot
+			if x, err = o.snapshot(r); dead(err) {
+				continue // it counts as something that nobody knows
+			}
+			if err == nil {
+				_, err = o.public(x.Source)
+			}
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -225,7 +254,7 @@ func (o *op) impact(x *state, e Exposure) (*Impact, error) {
 	if len(more)+len(doubts) == 0 && !learns {
 		return nil, nil
 	}
-	out := &Impact{Protocol: x.id, Version: x.version, Arms: []string{}, Kinds: []string{}, Independence: after.Independence, Pending: []Required{}}
+	out := &Impact{Protocol: x.id, Version: x.version, Arms: []string{}, Kinds: []string{}, Independence: after.Independence, Pending: []Awaited{}}
 	for _, a := range more {
 		out.Arms = append(out.Arms, a.Arm)
 		if !slices.Contains(out.Kinds, a.Kind) {
@@ -246,7 +275,7 @@ func (o *op) impact(x *state, e Exposure) (*Impact, error) {
 			return nil, err
 		}
 		if seats := y.pending(r.Seats); len(seats) > 0 {
-			out.Pending = append(out.Pending, Required{r.Round, seats})
+			out.Pending = append(out.Pending, Awaited{r.Round, seats})
 		}
 	}
 	return out, nil
@@ -285,7 +314,10 @@ func (s *Store) Peek(study refs.Study, by refs.Actor, q PeekRequest) (Peeked, er
 		e.Shown = &Shown{}
 		if u != nil {
 			if e.Content, e.Shown, _, err = o.disclose(*u, q.Scope == ScopeContent); err != nil {
-				return err
+				// To hear that the report cannot be read is to hear that there is one.
+				if e.Content, e.Shown, _, err = o.disclose(*u, false); err != nil {
+					return err
+				}
 			}
 		}
 		return o.expose(e)
@@ -299,6 +331,9 @@ func (s *Store) Peek(study refs.Study, by refs.Actor, q PeekRequest) (Peeked, er
 	}
 	out := Peeked{Exposure: e.Seq, Status: e.Shown.Status}
 	if e.Shown.ReportSHA256 == "" {
+		if q.Scope == ScopeContent && out.Status != nil && out.Status.Result {
+			return Peeked{}, refs.ErrDamaged
+		}
 		return out, nil
 	}
 	out.Report, err = answer(s, study, func(o *op) (*PublicReport, error) {

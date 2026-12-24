@@ -3,6 +3,7 @@ package verify
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -12,14 +13,9 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-// answers is everything that the core says, from the lock until a moment before
-// the reveal, about data with one value and a run with one estimate.
-func answers(t *testing.T, value int, estimate string, made bool) string {
-	l := fresh(t)
-	s := l.source("data", "u1 u2 u3", value)
-	d := l.domain("units", s)
-	x := l.locked("p", 0, l.plain(l.snap(s, &d), l.analysis("an", "y", "fast")))
-	all := []any{}
+// everything is all that the core says about a version with one arm, and about what
+// belongs to it.
+func (l *lab) everything(x Saved) (all []any) {
 	add := func(v any, err error) {
 		why := ""
 		if err != nil {
@@ -27,38 +23,45 @@ func answers(t *testing.T, value int, estimate string, made bool) string {
 		}
 		all = append(all, v, why)
 	}
-	look := func() {
-		for _, version := range []int{1, 2} {
-			add(l.Page(study, "p", version))
-		}
-		add(l.Store.List(study))
-		add(l.Readiness(study, "p", 1, "main", nil))
-		add(l.Isolation(study, "p", 1))
-		add(l.Compare(study, []Target{{"p", 1}, {"p", 1}}))
-		add(l.Seen(study))
-		for _, scope := range []string{ScopeContent, ScopeStatus} {
-			add(l.PreviewPeek(study, me, slot(x, "main-1"), scope))
-		}
-		add(l.PreviewPeek(study, me, Item{Snapshot: "none"}, ScopeContent))
-		add(nil, l.ask(x))
-		add(nil, l.Abandon(study, me, AbandonRequest{l.id(), "p", 1, "main", "no"}))
-		add(nil, l.Close(study, me, CloseRequest{l.id(), "p", 1, "no"}))
-		_, err := l.run(x, "a-none", "other")
-		add(nil, err)
-		for _, by := range []refs.Actor{me, bot} {
-			if made { // one that broke off left no run that anybody could ask for
-				add(l.Visibility(study, by, refs.Ref{Study: study, Kind: "run", ID: "run-job"}))
-			}
-			for _, r := range []refs.Ref{{Study: study, Kind: "job", ID: "job"}, {Study: study, Kind: "dataset", ID: "data"}} {
-				add(l.Visibility(study, by, r))
-			}
+	for _, version := range []int{1, 2} {
+		add(l.Page(study, x.ID, version))
+	}
+	add(l.Store.List(study))
+	add(l.Readiness(study, x.ID, 1, "main", nil))
+	add(l.Isolation(study, x.ID, 1))
+	add(l.Compare(study, []Target{{x.ID, 1}, {x.ID, 1}}))
+	add(l.Seen(study))
+	for _, scope := range []string{ScopeContent, ScopeStatus} {
+		add(l.PreviewPeek(study, me, slot(x, "main-1"), scope))
+	}
+	add(l.PreviewPeek(study, me, Item{Snapshot: "none"}, ScopeContent))
+	add(nil, l.ask(x))
+	add(nil, l.Abandon(study, me, AbandonRequest{l.id(), x.ID, 1, "main", "no"}))
+	add(nil, l.Close(study, me, CloseRequest{l.id(), x.ID, 1, "no"}))
+	_, err := l.run(x, "a-none", "other")
+	add(nil, err)
+	for _, by := range []refs.Actor{me, bot} {
+		for _, r := range []refs.Ref{{Study: study, Kind: "run", ID: "run-job"}, {Study: study, Kind: "job", ID: "job"}, l.inside(x).source(l)} {
+			add(l.Visibility(study, by, r))
 		}
 	}
+	return all
+}
+
+// answers is everything that the core says, from the lock until a moment before
+// the reveal, about data with one value and a run with one estimate.
+func answers(t *testing.T, value int, estimate string) string {
+	l := fresh(t)
+	s := l.source("data", "u1 u2 u3", value)
+	d := l.domain("units", s)
+	x := l.locked("p", 0, l.plain(l.snap(s, &d), l.analysis("an", "y", "fast")))
+	all := []any{}
+	add := func(err error) { all = append(all, fmt.Sprint(err)) }
 	g := l.grant(x, "main")
 	l.begin(x, g, "job")
 	l.pass(time.Minute)
 	_, err := l.uncover(x)
-	add(nil, err)
+	add(err)
 	if estimate == "crash" {
 		l.jobs["job"].Process = Absent
 		_, err = l.Reconcile(study, "job")
@@ -66,23 +69,21 @@ func answers(t *testing.T, value int, estimate string, made bool) string {
 	} else {
 		l.end("job", estimate)
 	}
-	look()
+	all = append(all, l.everything(x)...)
 	_, err = l.run(x, g, "again")
-	add(nil, err)
+	add(err)
 	l.pass(time.Hour)
-	look()
+	all = append(all, l.everything(x)...)
 	_, err = l.run(x, g, "again")
-	add(nil, err)
-	add(nil, l.Revoke(study, me, RevokeRequest{l.id(), "p", 1, g, "enough"}))
-	look()
-	return text(t, all)
+	add(err)
+	add(l.Revoke(study, me, RevokeRequest{l.id(), "p", 1, g, "enough"}))
+	return text(t, append(all, l.everything(x)...))
 }
 
 func TestTwins(t *testing.T) {
-	want := answers(t, 1, "2", true)
-	for name, c := range map[string][2]string{"opposite": {want, answers(t, 9, "-2", true)}, "failed": {want, answers(t, 1, "", true)},
-		"broken off": {answers(t, 1, "2", false), answers(t, 9, "crash", false)}} {
-		if want, got := c[0], c[1]; got != want {
+	want := answers(t, 1, "2")
+	for name, got := range map[string]string{"opposite": answers(t, 9, "-2"), "failed": answers(t, 1, ""), "broken off": answers(t, 9, "crash")} {
+		if got != want {
 			a, b := strings.Split(got, "\n"), strings.Split(want, "\n")
 			i := 0
 			for i < min(len(a), len(b)) && a[i] == b[i] {
@@ -138,7 +139,7 @@ func TestTwinsFromTheSeal(t *testing.T) {
 	}
 	// What covers such data has no digest and nothing instead.
 	must(t, l.read(study, func(o *op) error {
-		for _, kind := range []string{"exposure", "unit_domain", "research_decision"} {
+		for _, kind := range []string{"run", "exposure", "unit_domain", "research_decision", "revision"} {
 			x, err := o.public(refs.Ref{Study: study, Kind: kind, ID: "x", SHA256: strings.Repeat("a", 64)})
 			if must(t, err); x.SHA256 != "" || x.Token != "" {
 				t.Error(text(t, x))
@@ -387,7 +388,7 @@ func TestRevealRule(t *testing.T) {
 	l.acknowledge(late)
 	r, err = l.uncover(late)
 	must(t, err)
-	if len(r.Absent) != 1 || !slices.Equal(r.Absent[0].Seats, []string{"second"}) {
+	if len(r.Absent) != 1 || !slices.Equal(r.Absent[0].Seats, []Waiting{{Seat: "second"}}) {
 		t.Fatal(text(t, r))
 	}
 }
@@ -467,7 +468,7 @@ func TestExactComparisons(t *testing.T) {
 	if k.met(r) != nil {
 		t.Error("an answer without an estimate")
 	}
-	for _, bad := range []json.Number{"", "x", "1e999", "1e-999", "NaN", json.Number(strings.Repeat("1", 41))} {
+	for _, bad := range []Number{"", "x", "1e999", "1e-999", "NaN", Number(strings.Repeat("1", 41))} {
 		if _, ok := exact(bad); ok {
 			t.Error(bad)
 		}
@@ -535,7 +536,7 @@ func TestRevise(t *testing.T) {
 	if x := l.revise(x, k2, false); x.Kind != Undetermined || *x.Cites[0].Met {
 		t.Fatal(text(t, x))
 	}
-	decide := func(by refs.Actor, fn func(*DecideRequest)) (refs.Ref, error) {
+	decide := func(by refs.Actor, fn func(*DecideRequest)) (PublicRef, error) {
 		q := DecideRequest{RequestID: l.id(), Protocol: "p", Version: 1, Value: true, Reason: "enough"}
 		fn(&q)
 		return l.Decide(study, by, q)
@@ -560,22 +561,22 @@ func TestRevise(t *testing.T) {
 	must(t, err)
 	_, err = decide(me, func(q *DecideRequest) { q.Kind = "mechanism_interpretation" })
 	is(t, err, refs.ErrInvalid)
-	if ok, err := l.Adopted(ref); err != nil || ok {
+	if ok, err := l.Adopted(study, Target{ref.ID, ref.Version}); err != nil || ok {
 		t.Fatal(ok, err)
 	}
-	adopt := func(r refs.Ref) func(*DecideRequest) {
-		return func(q *DecideRequest) { q.Kind, q.Revision = "revision_adopted", &r }
+	adopt := func(r PublicRef) func(*DecideRequest) {
+		return func(q *DecideRequest) { q.Kind, q.Revision = "revision_adopted", &Target{r.ID, r.Version} }
 	}
 	_, err = decide(me, adopt(ref))
 	must(t, err)
-	if ok, err := l.Adopted(ref); err != nil || !ok {
+	if ok, err := l.Adopted(study, Target{ref.ID, ref.Version}); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	q.Head = design.Head{RequestID: l.id(), ID: "r", BaseVersion: 1}
 	q.Reason = "for another reason"
 	next, _, err := l.Revise(study, me, q)
 	must(t, err)
-	if ok, err := l.Adopted(next); err != nil || ok {
+	if ok, err := l.Adopted(study, Target{next.ID, next.Version}); err != nil || ok {
 		t.Fatal("a new version was adopted by itself", err)
 	}
 	_, err = decide(me, adopt(ref))
@@ -720,6 +721,7 @@ func TestVisibility(t *testing.T) {
 		}
 	}
 	free := refs.Ref{Study: study, Kind: "run", ID: "old"}
+	l.origins["old"] = []refs.Ref{{Study: study, Kind: "dataset", ID: "elsewhere"}}
 	if mode(me, free) != Full || mode(bot, free) != Full {
 		t.Fatal("closed without a reason")
 	}

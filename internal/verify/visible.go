@@ -94,6 +94,10 @@ func (o *op) closed(who Identity, r refs.Ref) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	shown, unknown, err := o.runs(mine)
+	if err != nil {
+		return nil, err
+	}
 	h, err := o.history()
 	if err != nil {
 		return nil, err
@@ -116,7 +120,7 @@ func (o *op) closed(who Identity, r refs.Ref) ([]string, error) {
 		for _, a := range x.arms {
 			for _, u := range a.uses {
 				made := []refs.Ref{{Study: o.Study, Kind: "job", ID: u.Job}}
-				if u.Run != "" {
+				if slices.Contains(shown, u.Run) {
 					made = append(made, refs.Ref{Study: o.Study, Kind: "run", ID: u.Run})
 				}
 				seen := looked(func(e Exposure) bool {
@@ -156,6 +160,30 @@ func (o *op) closed(who Identity, r refs.Ref) ([]string, error) {
 			out = append(out, "snapshot."+id)
 		}
 	}
+	// One answer for every such run, or it would say that it is one of a protocol.
+	if unknown && (r.Kind == "run" && len(out) > 0 || !slices.ContainsFunc(mine[1:], func(x refs.Ref) bool { return x.Kind != "run" })) {
+		return []string{"run"}, nil
+	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// runs lists those runs of protocols that the core has shown to somebody. Unknown
+// says that there are others too: what they are of is known only from their origins,
+// and without any they may be of a run that nobody was told about.
+func (o *op) runs(list []refs.Ref) (shown []string, unknown bool, err error) {
+	for _, r := range list {
+		if r.Kind != "run" {
+			continue
+		}
+		u, err := o.told(r.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if u != nil {
+			shown = append(shown, r.ID)
+		}
+		unknown = unknown || u == nil
+	}
+	return shown, unknown, nil
 }

@@ -59,7 +59,8 @@ type Page struct {
 	Launch         *refs.Ref         `json:"launch"`
 	Received       *refs.Ref         `json:"received"`
 	Arms           []PublicArm       `json:"arms"`
-	// Refs are the stored versions with their digests, once they are revealed.
+	// Refs are the stored versions with their digests, once they are revealed. Data
+	// that another version keeps sealed are not among them.
 	Refs []refs.Ref `json:"refs"`
 }
 
@@ -110,9 +111,23 @@ func (o *op) page(x *state) (Page, error) {
 		out.Arms = append(out.Arms, y)
 	}
 	if x.phase == Revealed {
-		out.Refs = append(out.Refs, x.ref, *x.p.Data.Snapshot)
+		out.Refs = append(out.Refs, x.ref)
+		if held, err := o.held(*x.p.Data.Snapshot); err != nil {
+			return Page{}, err
+		} else if !held {
+			out.Refs = append(out.Refs, *x.p.Data.Snapshot)
+		}
 	}
 	return out, nil
+}
+
+// held reports whether a version that is still secret has these data too.
+func (o *op) held(snapshot refs.Ref) (held bool, err error) {
+	err = o.each(func(x *state) error {
+		held = held || x.secret() && same(x.p.Data.Snapshot, snapshot)
+		return nil
+	})
+	return held, err
 }
 
 // publicPhase goes by the time that was fixed at the dispatch and not by how the

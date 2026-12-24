@@ -35,9 +35,27 @@ const (
 )
 
 type Test struct {
-	Metric string      `json:"metric"`
-	Op     string      `json:"op"`
-	Value  json.Number `json:"value"`
+	Metric string `json:"metric"`
+	Op     string `json:"op"`
+	Value  Number `json:"value"`
+}
+
+// Number is a number as it was written. An empty one is missing, and stays so when it
+// is stored and read again: a json.Number would come back as zero.
+type Number string
+
+func (n Number) MarshalJSON() ([]byte, error) {
+	if n == "" {
+		return []byte("null"), nil
+	}
+	return json.Marshal(json.Number(n))
+}
+
+func (n *Number) UnmarshalJSON(b []byte) error {
+	var x json.Number
+	err := json.Unmarshal(b, &x)
+	*n = Number(x)
+	return err
 }
 
 // Criterion says beforehand which evidence would change the conclusion.
@@ -517,15 +535,15 @@ var metrics = []string{"estimate", "se", "ci_low", "ci_high", "n"}
 
 // exact reads a number as it was written. One that a float cannot tell from zero
 // or infinity would cost too much to hold.
-func exact(n json.Number) (*big.Rat, bool) {
-	f, err := n.Float64()
+func exact(n Number) (*big.Rat, bool) {
+	f, err := json.Number(n).Float64()
 	if err != nil || len(n) > 40 || math.IsInf(f, 0) {
 		return nil, false
 	}
-	if mantissa, _, _ := strings.Cut(strings.ToLower(n.String()), "e"); f == 0 {
+	if mantissa, _, _ := strings.Cut(strings.ToLower(string(n)), "e"); f == 0 {
 		return new(big.Rat), !strings.ContainsAny(mantissa, "123456789")
 	}
-	return new(big.Rat).SetString(n.String())
+	return new(big.Rat).SetString(string(n))
 }
 
 // determined reports whether everybody can tell from the rule when it is met.

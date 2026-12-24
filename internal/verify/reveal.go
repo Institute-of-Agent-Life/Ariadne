@@ -38,13 +38,31 @@ func (o *op) round(ref refs.Ref) (Round, error) {
 	return o.store.Rounds.Round(o.View, ref)
 }
 
+// Awaited names those of a round whose judgment is not in.
+type Awaited struct {
+	Round refs.Ref  `json:"round"`
+	Seats []Waiting `json:"seats"`
+}
+
+// Waiting is who has to judge, and whose place they took if it is not their own.
+type Waiting struct {
+	Seat     string `json:"seat"`
+	Replaces string `json:"replaces"`
+}
+
 // pending lists the seats whose judgment is not in, by them or by whoever took
 // their place.
-func (r Round) pending(seats []string) []string {
-	out := []string{}
+func (r Round) pending(seats []string) []Waiting {
+	out := []Waiting{}
 	for _, seat := range seats {
-		if !slices.Contains(r.Submitted, seat) && (r.Replaced[seat] == "" || !slices.Contains(r.Submitted, r.Replaced[seat])) {
-			out = append(out, seat)
+		x := Waiting{Seat: seat}
+		for range r.Replaced { // somebody can take the place of a replacement too
+			if next := r.Replaced[x.Seat]; next != "" && !slices.Contains(r.Submitted, x.Seat) {
+				x = Waiting{next, seat}
+			}
+		}
+		if !slices.Contains(r.Submitted, x.Seat) {
+			out = append(out, x)
 		}
 	}
 	return out
@@ -57,15 +75,15 @@ type Reports interface {
 }
 
 type Estimate struct {
-	Estimate json.Number `json:"estimate"`
-	SE       json.Number `json:"se"`
-	CILow    json.Number `json:"ci_low"`
-	CIHigh   json.Number `json:"ci_high"`
-	N        json.Number `json:"n"`
+	Estimate Number `json:"estimate"`
+	SE       Number `json:"se"`
+	CILow    Number `json:"ci_low"`
+	CIHigh   Number `json:"ci_high"`
+	N        Number `json:"n"`
 }
 
-func (e Estimate) metric(name string) json.Number {
-	return map[string]json.Number{"estimate": e.Estimate, "se": e.SE, "ci_low": e.CILow, "ci_high": e.CIHigh, "n": e.N}[name]
+func (e Estimate) metric(name string) Number {
+	return map[string]Number{"estimate": e.Estimate, "se": e.SE, "ci_low": e.CILow, "ci_high": e.CIHigh, "n": e.N}[name]
 }
 
 // Deviation is something that did not go as it was locked: the sample, the
@@ -140,7 +158,7 @@ type Reveal struct {
 	Protocol refs.Ref `json:"protocol"`
 	Moment
 	Outcomes    []Outcome   `json:"outcomes"`
-	Absent      []Required  `json:"absent"`
+	Absent      []Awaited   `json:"absent"`
 	StatusKnown []string    `json:"status_known"`
 	Eligibility Eligibility `json:"eligibility"`
 }
@@ -232,7 +250,7 @@ func departures(a design.Assigned) []Deviation {
 
 // met checks the rule that was locked. How the runs went does not matter, so a
 // refusal says nothing about it.
-func (o *op) met(x *state, who Identity) ([]Required, error) {
+func (o *op) met(x *state, who Identity) ([]Awaited, error) {
 	reasons, dispatched := []string{}, false
 	for _, a := range x.arms {
 		u := a.last()
@@ -250,7 +268,7 @@ func (o *op) met(x *state, who Identity) ([]Required, error) {
 	if !dispatched {
 		reasons = append(reasons, "nothing_to_reveal")
 	}
-	absent, rule := []Required{}, x.p.Reveal
+	absent, rule := []Awaited{}, x.p.Reveal
 	for _, r := range rule.Required {
 		y, err := o.round(r.Round)
 		if err != nil {
@@ -260,7 +278,7 @@ func (o *op) met(x *state, who Identity) ([]Required, error) {
 			if rule.Absent != proceedAfter || !o.now.At.After(*rule.AbsentAfter) {
 				reasons = append(reasons, "judgments."+r.Round.ID)
 			}
-			absent = append(absent, Required{r.Round, seats})
+			absent = append(absent, Awaited{r.Round, seats})
 		}
 		// Only the round itself can open what was judged.
 		if len(reasons) == 0 && y.Opened == nil {
@@ -278,6 +296,9 @@ func (o *op) met(x *state, who Identity) ([]Required, error) {
 		uses = append(uses, a.uses...)
 	}
 	if err := o.unsealed(who, x.data(uses...)...); err != nil {
+		return nil, err
+	}
+	if err := o.nameable(x.data(uses...)...); err != nil {
 		return nil, err
 	}
 	return absent, nil
@@ -342,7 +363,7 @@ func (o *op) deviations(x *state, a *armState, u *Use, r Report) ([]Deviation, e
 	out := []Deviation{}
 	n, ok := exact(r.Results[primary].N)
 	if !ok || n.RatString() != strconv.Itoa(x.p.Data.PublishedN) {
-		out = append(out, Deviation{"sample", r.Results[primary].N.String()})
+		out = append(out, Deviation{"sample", string(r.Results[primary].N)})
 	}
 	fixed := x.p.inputs(*x.p.arm(a.id))
 	if r.Analysis != fixed.Analysis {
@@ -397,7 +418,7 @@ func (o *op) findings(x *state, a *armState, r *Report, y *Outcome) error {
 			continue
 		}
 		judged, fits := x.judged(x, k, used)
-		order, err := o.stood(x, k, judged)
+		order, err := o.stood(x, k, x, judged)
 		if err != nil {
 			return err
 		}

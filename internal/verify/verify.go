@@ -211,8 +211,10 @@ var core = refs.Assistant("core", "core")
 
 // direct runs a change outside of the journal, which the job layer commits. The
 // caller holds the dispatch lock. What was seen has to be on record before it as
-// well, so it starts over when there was something new.
+// well, so it starts over when there was something new. What is still new after that
+// will never be on record.
 func (s *Store) direct(study refs.Study, fn func(*op) error) error {
+	before := []string{}
 	for {
 		pending := false
 		err := s.read(study, func(o *op) error {
@@ -221,6 +223,11 @@ func (s *Store) direct(study refs.Study, fn func(*op) error) error {
 				return err
 			}
 			if pending = len(h.lines) > 0; pending {
+				news := h.news()
+				if slices.Equal(news, before) {
+					return refs.ErrDamaged
+				}
+				before = news
 				return nil
 			}
 			return fn(o)

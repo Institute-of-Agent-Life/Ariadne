@@ -159,7 +159,7 @@ func TestPeekNamesPendingJudgments(t *testing.T) {
 	l.locked("p", 0, d)
 	p, err := l.PreviewPeek(study, me, Item{Snapshot: d.Data.Snapshot.ID}, ScopeContent)
 	must(t, err)
-	equal(t, p.Impacts[0].Pending, []Required{{round, []string{"second"}}})
+	equal(t, p.Impacts[0].Pending, []Awaited{{round, []Waiting{{Seat: "second"}}}})
 	// Whatever happens to the protocol in between needs another look at the list.
 	must(t, l.Abandon(study, me, AbandonRequest{l.id(), "p", 1, "main", "no"}))
 	_, err = l.Peek(study, me, PeekRequest{l.id(), Item{Snapshot: d.Data.Snapshot.ID}, ScopeContent, p.SHA256})
@@ -368,7 +368,7 @@ func TestRecordedViewsComeFirst(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		got, err := o.stood(x, x.p.RevisionCriteria[0])
+		got, err := o.stood(x, x.p.RevisionCriteria[0], x)
 		if got != After {
 			t.Error(got)
 		}

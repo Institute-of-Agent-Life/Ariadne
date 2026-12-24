@@ -91,7 +91,7 @@ func TestConfirmationIsOfOneResult(t *testing.T) {
 	first := l.locked("p", 0, d)
 	l.revealed(first, "one", "2")
 	k := l.cites(first, 1, "k2")
-	confirm := func(version int, value bool, old *string) (refs.Ref, error) {
+	confirm := func(version int, value bool, old *string) (PublicRef, error) {
 		return l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "criterion_confirmed", Protocol: "p", Version: version, Criterion: &k[0], Value: value, Reason: "read it", Supersedes: old})
 	}
 	one, err := confirm(1, true, nil)
@@ -104,7 +104,7 @@ func TestConfirmationIsOfOneResult(t *testing.T) {
 	}
 	two, err := confirm(2, true, nil)
 	must(t, err)
-	for x, want := range map[Saved]refs.Ref{first: one, x: two} {
+	for x, want := range map[Saved]PublicRef{first: one, x: two} {
 		if r := l.revise(x, k, false); !*r.Cites[0].Met || *r.Cites[0].Confirmation != want {
 			t.Fatal(text(t, r))
 		}

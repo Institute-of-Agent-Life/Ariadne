@@ -28,6 +28,111 @@ func TestCitedFromEitherVersion(t *testing.T) {
 	}
 }
 
+// It has the same age wherever it is cited from, and what was seen of any version up
+// to the one that is judged counts.
+func TestOneStandardHasOneAge(t *testing.T) {
+	for name, c := range map[string]struct {
+		key    string // the unit that was seen
+		early  bool   // before the first lock, or at a time that nobody knows
+		judged int
+		want   string
+	}{
+		"of the one between":            {"u3", true, 3, After},
+		"at no known time":              {"u3", false, 3, Unverified},
+		"of a version that came after":  {"u5", true, 2, Before},
+		"of nobody":                     {"u9", true, 3, Before},
+		"of the first, judged at first": {"u1", true, 1, After},
+	} {
+		l := fresh(t)
+		sources := []refs.Ref{l.source("d1", "u1 u2", 1), l.source("d2", "u3 u4", 1), l.source("d3", "u5 u6", 1)}
+		seen := l.give("dataset", "seen", "seen")
+		domain := l.domain("units", sources...)
+		an := l.analysis("an", "y", "fast")
+		view := Content{Outcomes: []string{"y"}, Source: &seen, Domain: &domain, Keys: []string{c.key}, Complete: true}
+		if c.early {
+			l.saw(view)
+			l.accept(seen, domain)
+		}
+		l.pass(time.Minute)
+		versions, orders := []Saved{}, []string{}
+		for n, s := range sources {
+			x := l.locked("p", n, l.plain(l.snap(s, &domain), an))
+			if versions = append(versions, x); n+1 == len(sources) && !c.early {
+				l.told(view, nil)
+			}
+			if n+1 != c.judged {
+				continue
+			}
+			l.begin(x, l.grant(x, "main"), "job")
+			l.end("job", "2")
+			l.pass(time.Hour)
+			l.acknowledge(x)
+			r, err := l.uncover(x)
+			must(t, err)
+			orders = append(orders, r.Outcomes[0].Criteria[0].Order)
+		}
+		judged := versions[c.judged-1]
+		for n, from := range versions {
+			orders = append(orders, l.revise(judged, l.cites(from, n+1, "k1"), false).Cites[0].Order)
+		}
+		if !slices.Equal(orders, []string{c.want, c.want, c.want, c.want}) {
+			t.Error(name, orders, "want", c.want)
+		}
+	}
+}
+
+// A standard that was given up in between starts anew. Cited from where it stood
+// first, it is as old as it was there.
+func TestStandardThatCameBack(t *testing.T) {
+	l := fresh(t)
+	first, second, seen := l.source("d1", "u1 u2", 1), l.source("d2", "u3 u4", 1), l.give("dataset", "seen", "seen")
+	domain := l.domain("units", first, second)
+	an := l.analysis("an", "y", "fast")
+	d := l.plain(l.snap(first, &domain), an)
+	old := l.locked("p", 0, d)
+	l.pass(time.Minute)
+	l.saw(Content{Outcomes: []string{"y"}, Source: &seen, Domain: &domain, Keys: []string{"u3"}, Complete: true})
+	l.accept(seen, domain)
+	l.pass(time.Minute)
+	other := d
+	other.RevisionCriteria = slices.Clone(d.RevisionCriteria)
+	other.RevisionCriteria[0].Test = &Test{"estimate", ">=", "3"}
+	l.locked("p", 1, other)
+	d.Data = l.plain(l.snap(second, &domain), an).Data
+	x := l.locked("p", 2, d)
+	l.revealed(x, "job", "2")
+	got := []string{l.revise(x, l.cites(old, 1, "k1"), false).Cites[0].Order, l.revise(x, l.cites(x, 3, "k1"), false).Cites[0].Order}
+	if !slices.Equal(got, []string{Before, After}) {
+		t.Error(got)
+	}
+}
+
+// A standard that is cited from another line of versions faces the data of the
+// version that is judged as well, though nothing came of it.
+func TestStandardFromAnotherLine(t *testing.T) {
+	for key, want := range map[string]string{"u3": After, "u9": Before} {
+		l := fresh(t)
+		first, second, seen := l.source("d1", "u1 u2", 1), l.source("d2", "u3 u4", 1), l.give("dataset", "seen", "seen")
+		domain := l.domain("units", first, second)
+		an := l.analysis("an", "y", "fast")
+		l.saw(Content{Outcomes: []string{"y"}, Source: &seen, Domain: &domain, Keys: []string{key}, Complete: true})
+		l.accept(seen, domain)
+		l.pass(time.Minute)
+		d := l.plain(l.snap(first, &domain), an)
+		old := l.locked("p", 0, d)
+		other := d
+		other.RevisionCriteria = slices.Clone(d.RevisionCriteria)
+		other.RevisionCriteria[0].Test = &Test{"estimate", ">=", "3"}
+		l.locked("p", 1, other)
+		d.Data = l.plain(l.snap(second, &domain), an).Data
+		x := l.locked("p", 2, d)
+		l.revealed(x, "job", "")
+		if got := l.revise(x, l.cites(old, 1, "k1"), false).Cites[0].Order; got != want {
+			t.Error(key, got)
+		}
+	}
+}
+
 // So does the data of the version itself, when it is about other units than the
 // one in which the standard began.
 func TestStandardFacesItsOwnData(t *testing.T) {
@@ -100,7 +205,7 @@ func (l *lab) stands(id string, version int) (order string) {
 		if err != nil {
 			return err
 		}
-		order, err = o.stood(x, x.p.RevisionCriteria[0])
+		order, err = o.stood(x, x.p.RevisionCriteria[0], x)
 		return err
 	}))
 	return order

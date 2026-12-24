@@ -16,17 +16,39 @@ const (
 	After  = "after"
 )
 
-// stood finds when a criterion was first locked in the same words about the same
-// analysis, and compares that with what was seen: of the version where it began,
-// of this one, and of the data that it judges. The worst of them counts. Only the
-// versions that this one amends can vouch for it.
-func (o *op) stood(x *state, k Criterion, judged ...Protocol) (string, error) {
-	first, err := o.first(x, k)
+// stood finds when a criterion of one version was first locked in the same words about
+// the same analysis, and compares that with what was seen of the data that it judges,
+// which are those of version x. Where the standard was never given up between the two,
+// it has one age and faces every version from the first one to x, whichever it is
+// cited from. Otherwise it is as old as in its own line of versions, and faces these
+// and x. The worst of them counts.
+func (o *op) stood(from *state, k Criterion, x *state, judged ...Protocol) (string, error) {
+	mine, err := o.standard(from, k)
 	if err != nil {
 		return "", err
 	}
+	line, err := o.keeps(from, mine)
+	if err != nil {
+		return "", err
+	}
+	own, err := o.keeps(x, mine)
+	if err != nil {
+		return "", err
+	}
+	first := line[len(line)-1]
+	has := func(list []*state, version int) bool {
+		return slices.ContainsFunc(list, func(y *state) bool { return y.version == version })
+	}
+	if has(line, x.version) || has(own, from.version) {
+		line = own
+	} else if x.p.arm(k.Arm) != nil {
+		line = append(line, x)
+	}
+	for _, y := range line {
+		judged = append(judged, y.p)
+	}
 	out := Before
-	for _, p := range append([]Protocol{first.p, x.p}, judged...) {
+	for _, p := range judged {
 		order, err := o.precedes(x.id, p, k.Arm, first.lock.Order, first.lock.Moment)
 		if err != nil {
 			return "", err
@@ -36,30 +58,31 @@ func (o *op) stood(x *state, k Criterion, judged ...Protocol) (string, error) {
 	return out, nil
 }
 
-func (o *op) first(x *state, k Criterion) (*state, error) {
-	mine, err := o.standard(x, k)
-	if err != nil {
-		return nil, err
-	}
-	first := x
-	for at := x; at.p.Amends != nil; {
-		if at, err = o.state(x.id, at.p.Amends.Version); err != nil {
-			return nil, err
-		}
-		found := false
-		for _, old := range at.p.RevisionCriteria {
-			c, err := o.standard(at, old)
+// keeps lists a version and those that it amends, as far back as all of them have a
+// standard.
+func (o *op) keeps(x *state, standard refs.Ref) ([]*state, error) {
+	out := []*state{}
+	for {
+		has := false
+		for _, k := range x.p.RevisionCriteria {
+			c, err := o.standard(x, k)
 			if err != nil {
 				return nil, err
 			}
-			found = found || c.SHA256 == mine.SHA256
+			has = has || c.SHA256 == standard.SHA256
 		}
-		if !found {
-			break
+		if !has {
+			return out, nil
 		}
-		first = at
+		out = append(out, x)
+		if x.p.Amends == nil {
+			return out, nil
+		}
+		var err error
+		if x, err = o.state(x.id, x.p.Amends.Version); err != nil {
+			return nil, err
+		}
 	}
-	return first, nil
 }
 
 // precedes compares something that was written with every view that speaks about
@@ -163,18 +186,51 @@ type Revision struct {
 }
 
 // PublicRevision is one as others see it. The evidence may be of a protocol that is
-// not revealed.
+// not revealed, so no digest that covers it is in here.
 type PublicRevision struct {
-	Revision
-	Evidence []PublicRef `json:"evidence"`
+	Protocol    PublicRef     `json:"protocol"`
+	Cites       []PublicCited `json:"cites"`
+	Evidence    []PublicRef   `json:"evidence"`
+	Current     []Criterion   `json:"current"`
+	NewEvidence bool          `json:"new_evidence"`
+	Reason      string        `json:"reason"`
+	Kind        string        `json:"kind"`
+	Moment
+	By refs.Actor `json:"by"`
+}
+
+type PublicCited struct {
+	Cite
+	Ref          refs.Ref   `json:"ref"`
+	Met          *bool      `json:"met"`
+	Order        string     `json:"order"`
+	Confirmation *PublicRef `json:"confirmation"`
+}
+
+func (o *op) publicRevision(r Revision) (out PublicRevision, err error) {
+	out = PublicRevision{Cites: []PublicCited{}, Current: r.Current, NewEvidence: r.NewEvidence, Reason: r.Reason, Kind: r.Kind, Moment: r.Moment, By: r.By}
+	if out.Protocol, err = o.public(r.Protocol); err != nil {
+		return PublicRevision{}, err
+	}
+	if out.Evidence, err = o.publics(r.Evidence); err != nil {
+		return PublicRevision{}, err
+	}
+	for _, c := range r.Cites {
+		d, err := o.publicOr(c.Confirmation)
+		if err != nil {
+			return PublicRevision{}, err
+		}
+		out.Cites = append(out.Cites, PublicCited{c.Cite, c.Ref, c.Met, c.Order, d})
+	}
+	return out, nil
 }
 
 // Revise writes down why a conclusion should change. Which standard came first
 // is for the core to say.
-func (s *Store) Revise(study refs.Study, by refs.Actor, q RevisionRequest) (refs.Ref, PublicRevision, error) {
+func (s *Store) Revise(study refs.Study, by refs.Actor, q RevisionRequest) (PublicRef, PublicRevision, error) {
 	id := name(q.Head, "revision")
 	if !partID.MatchString(id) {
-		return refs.Ref{}, PublicRevision{}, invalid("id")
+		return PublicRef{}, PublicRevision{}, invalid("id")
 	}
 	r, err := s.write(study, by, q.RequestID, "revise", q, func(o *op) error {
 		x, err := o.uncovered(q.Protocol, q.Version)
@@ -199,22 +255,69 @@ func (s *Store) Revise(study refs.Study, by refs.Actor, q RevisionRequest) (refs
 			out.Cites = append(out.Cites, y)
 		}
 		out.Kind = classify(out.Cites, q.NewEvidence)
-		_, err = o.put("revision", q.Protocol+"/"+id, q.BaseVersion, out)
-		return err
+		last, err := o.newest(q.Protocol + "/" + id)
+		if err != nil && !errors.Is(err, refs.ErrNotFound) {
+			return err
+		}
+		if last.Version != q.BaseVersion {
+			return ErrVersion // the journal would show the stored one, with its digests
+		}
+		ref, err := o.put("revision", q.Protocol+"/"+id, q.BaseVersion, out)
+		if err != nil {
+			return err
+		}
+		return o.enter(Order{Op: reviseOp, Stored: &ref})
 	})
 	if err != nil {
-		return refs.Ref{}, PublicRevision{}, err
+		return PublicRef{}, PublicRevision{}, err
 	}
 	x, ref, err := output[Revision](r, "revision")
 	if err != nil {
-		return refs.Ref{}, PublicRevision{}, err
+		return PublicRef{}, PublicRevision{}, err
 	}
-	evidence, err := answer(s, study, func(o *op) ([]PublicRef, error) { return o.publics(x.Evidence) })
+	var name PublicRef
+	out, err := answer(s, study, func(o *op) (PublicRevision, error) {
+		out, err := o.publicRevision(x)
+		if err == nil {
+			name, err = o.public(ref)
+		}
+		return out, err
+	})
 	if err != nil {
-		return refs.Ref{}, PublicRevision{}, err
+		return PublicRef{}, PublicRevision{}, err
 	}
-	x.Evidence = nil
-	return ref, PublicRevision{x, evidence}, nil
+	return name, out, nil
+}
+
+// enter puts something that was stored in this change into the order of the study.
+func (o *op) enter(x Order) error {
+	h, err := o.history()
+	if err != nil {
+		return err
+	}
+	x.Moment = o.now
+	h.next(x)
+	return o.sync()
+}
+
+// newest is the last version of a revision. The order knows of a later one that is
+// gone.
+func (o *op) newest(id string) (refs.Ref, error) {
+	h, err := o.history()
+	if err != nil {
+		return refs.Ref{}, err
+	}
+	var last refs.Ref
+	for _, l := range h.order {
+		if l.Op == reviseOp && l.Stored.ID == id {
+			last = *l.Stored
+		}
+	}
+	x, err := o.Latest("revision", id)
+	if last.ID != "" && (errors.Is(err, refs.ErrNotFound) || err == nil && x.Ref != last) || err == nil && last.ID == "" {
+		err = refs.ErrDamaged
+	}
+	return x.Ref, err
 }
 
 // uncovered finds a version whose results the researcher may know.
@@ -240,6 +343,45 @@ func later(a, b string) string {
 type confirmation struct {
 	Holds  bool     `json:"holds"`
 	Reveal refs.Ref `json:"reveal"`
+}
+
+// matter is what a decision is about: an object, and the result by which it was judged
+// if there is one. Decisions about one matter take the place of each other.
+type matter struct {
+	Kind   string    `json:"kind"`
+	Target refs.Ref  `json:"target"`
+	Reveal *refs.Ref `json:"reveal"`
+}
+
+func (m matter) same(x matter) bool {
+	return m.Kind == x.Kind && m.Target.Kind == x.Target.Kind && m.Target.ID == x.Target.ID && same(m.Reveal, x.Reveal)
+}
+
+// decided finds the decision that stands, and holds it to the order of the study.
+// Without the last one the one before it would stand again.
+func (o *op) decided(m matter) (*refs.Decided, error) {
+	var about func(json.RawMessage) bool
+	if m.Reveal != nil {
+		about = confirmation{Reveal: *m.Reveal}.same
+	}
+	d, err := o.Standing(m.Kind, m.Target, about)
+	if err != nil {
+		return nil, err
+	}
+	h, err := o.history()
+	if err != nil {
+		return nil, err
+	}
+	var last *refs.Ref
+	for _, l := range h.order {
+		if l.Op == decideOp && l.Matter.same(m) {
+			last = l.Stored
+		}
+	}
+	if (d == nil) != (last == nil) || d != nil && d.Ref != *last {
+		return nil, refs.ErrDamaged
+	}
+	return d, nil
 }
 
 func (c confirmation) same(value json.RawMessage) bool {
@@ -276,7 +418,7 @@ func (o *op) cite(x *state, c Cite) (out Cited, err error) {
 		return out, ErrChanged
 	}
 	if x.p.arm(k.Arm) == nil {
-		out.Order, err = o.stood(y, k)
+		out.Order, err = o.stood(y, k, x)
 		return out, err
 	}
 	if x.reveal == nil {
@@ -285,7 +427,7 @@ func (o *op) cite(x *state, c Cite) (out Cited, err error) {
 	shown := x.reveal.Outcomes
 	j := slices.IndexFunc(shown, func(a Outcome) bool { return a.Arm == k.Arm && a.Report != nil })
 	if j < 0 { // nothing came out that could meet it
-		out.Order, err = o.stood(y, k, x.p)
+		out.Order, err = o.stood(y, k, x)
 		return out, err
 	}
 	uses := x.arm(k.Arm).uses
@@ -299,7 +441,7 @@ func (o *op) cite(x *state, c Cite) (out Cited, err error) {
 		return out, errors.Join(refs.ErrDamaged, err)
 	}
 	judged, fits := x.judged(y, k, uses[n].Used)
-	if out.Order, err = o.stood(y, k, x.p, judged); err != nil {
+	if out.Order, err = o.stood(y, k, x, judged); err != nil {
 		return out, err
 	}
 	if !fits {
@@ -309,7 +451,7 @@ func (o *op) cite(x *state, c Cite) (out Cited, err error) {
 		out.Met = k.met(shown[j].Report.Results)
 		return out, nil
 	}
-	d, err := o.Standing("criterion_confirmed", out.Ref, confirmation{Reveal: x.shown}.same)
+	d, err := o.decided(matter{"criterion_confirmed", out.Ref, &x.shown})
 	yes := false
 	if out.Met = &yes; err != nil || d == nil {
 		return out, err
@@ -346,7 +488,7 @@ type DecideRequest struct {
 	// One of these is what the decision is about, as the kind says.
 	Criterion *Cite     `json:"criterion"`
 	Model     *refs.Ref `json:"model"`
-	Revision  *refs.Ref `json:"revision"`
+	Revision  *Target   `json:"revision"` // its digest is not known outside
 
 	Value      bool       `json:"value"`
 	Basis      []refs.Ref `json:"basis"`
@@ -356,7 +498,7 @@ type DecideRequest struct {
 
 // Decide records what only the researcher can judge: that the evidence is enough
 // for a criterion, what it means for a mechanism, and that a revision holds.
-func (s *Store) Decide(study refs.Study, by refs.Actor, q DecideRequest) (refs.Ref, error) {
+func (s *Store) Decide(study refs.Study, by refs.Actor, q DecideRequest) (PublicRef, error) {
 	r, err := s.write(study, by, q.RequestID, "decide", q, func(o *op) error {
 		x, err := o.uncovered(q.Protocol, q.Version)
 		if err != nil {
@@ -369,22 +511,30 @@ func (s *Store) Decide(study refs.Study, by refs.Actor, q DecideRequest) (refs.R
 		if err != nil {
 			return err
 		}
+		m := matter{Kind: q.Kind, Target: target}
 		var content any = q.Value
 		var same func(json.RawMessage) bool
 		if q.Kind == "criterion_confirmed" {
 			c := confirmation{q.Value, x.shown}
-			content, same = c, c.same
+			m.Reveal, content, same = &x.shown, c, c.same
+		}
+		if _, err = o.decided(m); err != nil {
+			return err
 		}
 		value, err := json.Marshal(content)
-		if err == nil {
-			_, err = o.tx.Decide(refs.Decision{Kind: q.Kind, Target: target, Value: value, Basis: q.Basis, Reason: q.Reason, Supersedes: q.Supersedes}, same)
+		if err != nil {
+			return err
 		}
-		return err
+		ref, err := o.tx.Decide(refs.Decision{Kind: q.Kind, Target: target, Value: value, Basis: q.Basis, Reason: q.Reason, Supersedes: q.Supersedes}, same)
+		if err != nil {
+			return err
+		}
+		return o.enter(Order{Op: decideOp, Stored: &ref, Matter: &m, Supersedes: q.Supersedes})
 	})
 	if err != nil {
-		return refs.Ref{}, err
+		return PublicRef{}, err
 	}
-	return r.Decisions[0].Ref, nil
+	return answer(s, study, func(o *op) (PublicRef, error) { return o.public(r.Decisions[0].Ref) })
 }
 
 func (o *op) target(x *state, q DecideRequest) (refs.Ref, error) {
@@ -407,31 +557,39 @@ func (o *op) target(x *state, q DecideRequest) (refs.Ref, error) {
 		return c.Ref, nil
 	case q.Kind == "mechanism_interpretation" && q.Model != nil && q.Model.Kind == "model":
 		return *q.Model, nil
-	case q.Kind == "revision_adopted" && q.Revision != nil && q.Revision.Kind == "revision":
-		r, err := load[Revision](o, "revision", *q.Revision)
+	case q.Kind == "revision_adopted" && q.Revision != nil:
+		last, err := o.newest(q.Revision.ID)
 		if err != nil {
 			return refs.Ref{}, err
 		}
-		last, err := o.Latest("revision", q.Revision.ID)
-		if err == nil && (r.Protocol != x.ref || last.Ref != *q.Revision) {
+		r, err := load[Revision](o, "revision", last)
+		if err == nil && (r.Protocol != x.ref || last.Version != q.Revision.Version) {
 			err = invalid("revision")
 		}
 		if err != nil {
 			return refs.Ref{}, err
 		}
-		return *q.Revision, nil
+		return last, nil
 	}
 	return refs.Ref{}, invalid("kind")
 }
 
 // Adopted reports whether a version of a revision is what the researcher goes by.
-func (s *Store) Adopted(revision refs.Ref) (bool, error) {
-	return answer(s, revision.Study, func(o *op) (bool, error) {
-		if _, err := load[Revision](o, "revision", revision); err != nil {
+func (s *Store) Adopted(study refs.Study, revision Target) (bool, error) {
+	return answer(s, study, func(o *op) (bool, error) {
+		x, err := o.Version("revision", revision.ID, revision.Version)
+		if err != nil {
 			return false, err
 		}
-		d, err := o.Standing("revision_adopted", revision, nil)
-		return d != nil && d.Target == revision && string(d.Value) == "true", err
+		h, err := o.history()
+		if err != nil {
+			return false, err
+		}
+		if !slices.ContainsFunc(h.order, func(l Order) bool { return l.Op == reviseOp && *l.Stored == x.Ref }) {
+			return false, refs.ErrDamaged // the order knows another one by this name
+		}
+		d, err := o.decided(matter{Kind: "revision_adopted", Target: x.Ref})
+		return d != nil && d.Target == x.Ref && string(d.Value) == "true", err
 	})
 }
 
@@ -486,7 +644,8 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, q CorrectRequest) (Save
 }
 
 // corrects holds a draft to the run that it corrects. Whatever else is filled in,
-// it may not go back to what that run used, or to its branch.
+// it may not go back to what that run used, or to its branch, and keeps the arm of
+// that run under its name.
 func (o *op) corrects(p Protocol) error {
 	w := p.Corrects
 	x, err := o.state(w.Protocol.ID, w.Protocol.Version)
@@ -505,8 +664,12 @@ func (o *op) corrects(p Protocol) error {
 	if p.Origin.Branch == x.p.Origin.Branch {
 		return invalid("branch")
 	}
+	b := p.arm(arm)
+	if b == nil {
+		return invalid("arms." + arm)
+	}
 	// What counts is what the run really used, and not what was locked.
-	if b := p.arm(arm); b != nil && b.Analysis != nil && p.Data.Snapshot != nil && p.inputs(*b) == *a.uses[i].Used {
+	if b.Analysis != nil && p.Data.Snapshot != nil && p.inputs(*b) == *a.uses[i].Used {
 		return refuse("same_analysis")
 	}
 	return nil

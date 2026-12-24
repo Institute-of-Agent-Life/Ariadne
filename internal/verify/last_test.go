@@ -614,9 +614,6 @@ func TestEvidenceHasNoDigest(t *testing.T) {
 	if s := text(t, r); strings.Contains(s, run.SHA256) || !strings.Contains(s, `"id": "other"`) {
 		t.Error(s)
 	}
-	if r.Revision.Evidence != nil {
-		t.Error("the stored ones are still there:", r.Revision.Evidence)
-	}
 }
 
 // A token that says nothing is lost.

@@ -114,7 +114,8 @@ func (e Exposure) when() (at time.Time, sure bool) {
 // Order is the one sequence of a study in which views and what the researcher did
 // stand. A line about a log says how far it was read. One about a view or about
 // an event of a protocol has its number and its digest, so that neither this log
-// nor the other one can lose a line unnoticed.
+// nor the other one can lose a line unnoticed. One about a revision or a decision
+// names what was stored.
 type Order struct {
 	Seq      int    `json:"seq"`
 	Op       string `json:"op"`
@@ -124,12 +125,19 @@ type Order struct {
 	Log      string `json:"log,omitempty"`
 	Lines    int    `json:"lines,omitempty"`
 	SHA256   string `json:"sha256,omitempty"`
+	// Stored is the revision or the decision. A decision has its matter, and the id of
+	// the one that it takes the place of.
+	Stored     *refs.Ref `json:"stored,omitempty"`
+	Matter     *matter   `json:"matter,omitempty"`
+	Supersedes *string   `json:"supersedes,omitempty"`
 	Moment
 }
 
 const (
-	seenOp = "exposure"
-	readOp = "read"
+	seenOp   = "exposure"
+	readOp   = "read"
+	reviseOp = "revise"
+	decideOp = "decide"
 )
 
 // history is all that is known of who saw what. Lines are those of the order
@@ -146,6 +154,14 @@ func (o *op) history() (*history, error) {
 	if o.past != nil {
 		return o.past, nil
 	}
+	names := []string{}
+	for _, l := range o.store.Logs {
+		name := l.Name(o.Study)
+		if slices.Contains(names, name) {
+			return nil, invalid("logs." + name) // only one of them would ever be on record
+		}
+		names = append(names, name)
+	}
 	h := &history{}
 	seen, err := entries(o, "exposure", refs.Sole, &h.exposures)
 	if err != nil {
@@ -161,6 +177,10 @@ func (o *op) history() (*history, error) {
 			marks[x.Log] = x
 		case seenOp:
 			if n++; x.Exposure != n || n > len(seen) || seen[n-1] != x.SHA256 {
+				return nil, refs.ErrDamaged
+			}
+		case reviseOp, decideOp:
+			if x.Stored == nil || (x.Matter == nil) != (x.Op == reviseOp) {
 				return nil, refs.ErrDamaged
 			}
 		default:
@@ -185,8 +205,8 @@ func (o *op) history() (*history, error) {
 	if len(o.store.Logs) == 0 {
 		h.gaps = append(h.gaps, "not_wired")
 	}
-	for _, l := range o.store.Logs {
-		name := l.Name(o.Study)
+	for n, l := range o.store.Logs {
+		name := names[n]
 		list, err := l.Read(o.Study)
 		mark, before := marks[name]
 		delete(marks, name)
@@ -237,6 +257,19 @@ func entries[T any](o *op, kind, id string, out *[]T) (digests []string, err err
 func (h *history) next(x Order) {
 	x.Seq = len(h.order) + 1
 	h.order, h.lines = append(h.order, x), append(h.lines, x)
+}
+
+// news names what is not on record yet, without the places that it would get.
+func (h *history) news() []string {
+	out := []string{}
+	for _, x := range h.lines {
+		if x.Op == seenOp {
+			out = append(out, h.exposures[x.Exposure-1].Event)
+		} else {
+			out = append(out, fmt.Sprintf("%s %d %s", x.Log, x.Lines, x.SHA256))
+		}
+	}
+	return out
 }
 
 // add gives an exposure its number and its place in the order.
@@ -383,9 +416,33 @@ func gone(err error) error {
 	return err
 }
 
+// told finds the use whose run has this name, once the core has shown what that run
+// gave. Until then nobody knows the name: the ledger has it from the receipt, so to
+// know it would tell that there is one, and since when.
+func (o *op) told(run string) (*Use, error) {
+	u, err := o.find(func(u Use) bool { return u.Run != "" && u.Run == run })
+	if err != nil || u == nil {
+		return nil, err
+	}
+	x, err := o.state(u.Protocol, u.Version)
+	if err != nil {
+		return nil, err
+	}
+	h, err := o.history()
+	if err != nil {
+		return nil, err
+	}
+	if x.reveal == nil && !slices.ContainsFunc(h.exposures, func(e Exposure) bool {
+		return e.Shown != nil && slices.Contains(e.Content.Runs, run) // a status names none
+	}) {
+		return nil, nil
+	}
+	return u, nil
+}
+
 // reach gives all that a view showed. A run that it names stands for the data and
-// the comparisons that this run really used. Where that cannot be told, nobody
-// can say what was seen.
+// the comparisons that this run really used, once that was shown. Where it cannot be
+// told, nobody can say what was seen.
 func (o *op) reach(e Exposure) ([]Exposure, error) {
 	sha, err := refs.Digest(e)
 	if err != nil {
@@ -395,7 +452,7 @@ func (o *op) reach(e Exposure) ([]Exposure, error) {
 	own, out := e, []Exposure{}
 	own.Content.Runs = nil
 	for _, run := range e.Content.Runs {
-		u, err := o.find(func(u Use) bool { return u.Run == run })
+		u, err := o.told(run)
 		if err != nil {
 			return nil, err
 		}

@@ -81,11 +81,13 @@ func spoiled(t *testing.T, b string) (out []string) {
 }
 
 // allowed reports whether an answer that differs says less than the one before: that
-// something is not known, or that a decision is not there.
+// something is not known.
 func allowed(way, want, got string) bool {
 	switch way {
-	case "adopted":
-		return got == "false\n"
+	case "adopted", "dropped":
+		return false
+	case "cited":
+		return strings.Contains(got, `"order": "unverified"`)
 	case "seen":
 		return strings.Contains(got, `"complete": false`) && !strings.Contains(want, `"complete": false`)
 	}
@@ -124,12 +126,19 @@ func TestNoFileGivesAnotherAnswer(t *testing.T) {
 	_, err = l.uncover(x)
 	must(t, err)
 	note()
-	_, err = l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "criterion_confirmed", Protocol: "p", Version: 1, Criterion: &l.cites(x, 1, "k2")[0], Value: true, Reason: "yes"})
+	k2 := DecideRequest{RequestID: l.id(), Kind: "criterion_confirmed", Protocol: "p", Version: 1, Criterion: &l.cites(x, 1, "k2")[0], Value: true, Reason: "yes"}
+	confirmed, err := l.Decide(study, me, k2)
+	must(t, err)
+	k2.RequestID, k2.Value, k2.Supersedes = l.id(), false, &confirmed.ID
+	_, err = l.Decide(study, me, k2)
 	must(t, err)
 	ref, _, err := l.Revise(study, me, RevisionRequest{Head: design.Head{RequestID: l.id(), ID: "r"}, Protocol: "p", Version: 1, Cites: l.cites(x, 1, "k1", "k2"), Reason: "why"})
 	must(t, err)
-	_, err = l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "revision_adopted", Protocol: "p", Version: 1, Revision: &ref, Value: true, Reason: "yes"})
+	adopted := l.decide(ref.ID, 1, true, nil)
+	adopted = l.decide(ref.ID, 1, false, &adopted.ID)
+	_, _, err = l.Revise(study, me, RevisionRequest{Head: design.Head{RequestID: l.id(), ID: "s"}, Protocol: "p", Version: 1, Cites: l.cites(x, 1, "k1"), Reason: "why"})
 	must(t, err)
+	l.decide("p/s", 1, true, nil)
 	note()
 	d = l.protocol("q")
 	y := l.locked("q", 0, d)
@@ -140,15 +149,26 @@ func TestNoFileGivesAnotherAnswer(t *testing.T) {
 	l.put("q", 1, d)
 	note()
 
+	cite := l.cites(x, 1, "k2")[0]
 	ways := map[string]func() (any, error){
 		"page":    func() (any, error) { return l.Page(study, "p", 1) },
 		"hidden":  func() (any, error) { return l.Page(study, "q", 1) },
 		"list":    func() (any, error) { return l.Store.List(study) },
 		"peek":    func() (any, error) { return l.PreviewPeek(study, me, slot(y, "main-1"), ScopeContent) },
 		"compare": func() (any, error) { return l.Compare(study, []Target{{"p", 1}, {"q", 1}}) },
-		"adopted": func() (any, error) { return l.Adopted(ref) },
-		"seats":   func() (any, error) { return l.Isolation(study, "q", 1) },
-		"seen":    func() (any, error) { return l.Seen(study) },
+		"adopted": func() (any, error) { return l.Adopted(study, Target{"p/s", 1}) },
+		"dropped": func() (any, error) { return l.Adopted(study, Target{"p/r", 1}) },
+		"cited": func() (any, error) {
+			return answer(l.Store, study, func(o *op) (any, error) {
+				s, err := o.uncovered("p", 1)
+				if err != nil {
+					return nil, err
+				}
+				return o.cite(s, cite)
+			})
+		},
+		"seats": func() (any, error) { return l.Isolation(study, "q", 1) },
+		"seen":  func() (any, error) { return l.Seen(study) },
 	}
 	tokens := regexp.MustCompile(`"ref_token": "[0-9a-f]{32}"|"protocol_sha256": "[0-9a-f]{64}"`)
 	ask := func(name string) (string, error) {

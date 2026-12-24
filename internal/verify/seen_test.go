@@ -246,17 +246,18 @@ func (l *lab) finishedAs(id string, d Draft, estimate string) Saved {
 	return x
 }
 
-// Who names a run has seen what it was about.
+// Who names a run that nobody knows has seen something that nobody knows.
 func TestNamedRunCounts(t *testing.T) {
-	for run, want := range map[string]string{"run-job-a": Seen, "elsewhere": Unverified} {
-		l := fresh(t)
-		d := l.protocol("a")
-		l.finishedAs("a", d, "2")
-		b := l.put("b", 0, d)
-		l.told(Content{Runs: []string{run}}, &start)
-		if e := l.fit(b); e.Independence != want {
-			t.Error(run, text(t, e))
-		}
+	l := fresh(t)
+	d := l.protocol("a")
+	x := l.finishedAs("a", d, "2")
+	b := l.put("b", 0, d)
+	l.told(Content{Runs: []string{"elsewhere"}}, &start)
+	l.acknowledge(x)
+	_, err := l.uncover(x)
+	must(t, err)
+	if e := l.fit(b); e.Independence != Unverified || !slices.Contains(e.Reasons, Reason{"exposure.1", "main"}) {
+		t.Error(text(t, e))
 	}
 }
 

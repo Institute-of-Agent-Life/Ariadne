@@ -332,7 +332,7 @@ func TestWhatCameFirst(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			got, err := o.stood(s, s.p.RevisionCriteria[0])
+			got, err := o.stood(s, s.p.RevisionCriteria[0], s)
 			if got != c.want {
 				t.Errorf("%s: %s, want %s", c.name, got, c.want)
 			}
@@ -382,7 +382,7 @@ func TestStandardsGetTheirAge(t *testing.T) {
 				return err
 			}
 			for i, k := range s.p.RevisionCriteria {
-				got, err := o.stood(s, k)
+				got, err := o.stood(s, k, s)
 				if err != nil {
 					return err
 				}

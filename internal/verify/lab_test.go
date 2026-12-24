@@ -376,7 +376,7 @@ func (l *lab) end(job string, estimate string) {
 	f.Process, f.Receipt = Absent, &Receipt{Run: "run-" + job, Result: estimate != "", CostMicros: 7}
 	if estimate != "" {
 		l.reports["run-"+job] = Report{Run: "run-" + job, Analysis: f.Inputs.Analysis, Snapshot: f.Inputs.Snapshot,
-			Results: map[string]Estimate{"primary": {json.Number(estimate), "0.5", "0", "9", "4"}}, Deviations: []Deviation{}}
+			Results: map[string]Estimate{"primary": {Number(estimate), "0.5", "0", "9", "4"}}, Deviations: []Deviation{}}
 	}
 	_, err := l.Reconcile(study, job)
 	must(l.t, err)
@@ -424,6 +424,14 @@ func (l *lab) peek(item Item, scope string) (Peeked, error) {
 		return Peeked{}, err
 	}
 	return l.Peek(study, me, PeekRequest{l.id(), item, scope, p.SHA256})
+}
+
+// decide says whether a version of a revision of p holds.
+func (l *lab) decide(revision string, version int, value bool, old *string) PublicRef {
+	l.t.Helper()
+	d, err := l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "revision_adopted", Protocol: "p", Version: 1, Revision: &Target{revision, version}, Value: value, Reason: "read it", Supersedes: old})
+	must(l.t, err)
+	return d
 }
 
 func slot(x Saved, name string) Item { return Item{Slot: &Slot{x.ID, x.Version, name}} }
