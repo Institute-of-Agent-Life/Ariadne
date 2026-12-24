@@ -1,10 +1,11 @@
 package access
 
 import (
+	"bytes"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"slices"
@@ -23,6 +24,13 @@ type Need struct {
 	Target Target `json:"target"`
 }
 
+// Temp is a place where work writes before it publishes. Holds says what lies
+// there: fragment, copy or derived, or run for the folder in which one is made.
+type Temp struct {
+	Place
+	Holds string `json:"holds"`
+}
+
 // LeaseRequest registers work that reads content and publishes something later.
 // Temps are where it writes until then. Study is nil if no record names one.
 type LeaseRequest struct {
@@ -30,8 +38,8 @@ type LeaseRequest struct {
 	Study *refs.Study `json:"study"`
 	Needs []Need      `json:"needs"`
 	// Run is a run that is about to start. Its record does not exist yet.
-	Run   *Run    `json:"run,omitempty"`
-	Temps []Place `json:"temps"`
+	Run   *Run   `json:"run,omitempty"`
+	Temps []Temp `json:"temps"`
 }
 
 type registration struct {
@@ -45,6 +53,7 @@ type registration struct {
 type Lease struct {
 	s    *Store
 	x    registration
+	raw  []byte // what is in the file, and x is what it says
 	name string
 	file *os.File
 }
@@ -58,19 +67,34 @@ func leases(study *refs.Study) string {
 	return home(*study, "leases")
 }
 
-// temporary keeps a registration from ever naming something published.
+// temporary keeps a registration from ever naming something published, such as a
+// file with such a name in a run. The place has to be the temporary thing itself.
 func temporary(p Place) bool {
-	return slices.ContainsFunc(strings.Split(p.Path, "/"), func(part string) bool {
-		return strings.HasPrefix(part, ".tmp-") || strings.HasPrefix(part, ".work-") || part == ".staging"
-	}) && !own(p)
+	dir, name := path.Split(p.Path)
+	marked := strings.HasPrefix(name, ".tmp-") || strings.HasPrefix(name, ".work-")
+	if p.Root == inRuns {
+		return marked && dir == ""
+	}
+	return (marked || path.Base(dir) == ".staging") && !own(p)
+}
+
+// overlap says whether one place is the other or lies in it, on a disk that may
+// not tell letter case apart.
+func overlap(a, b Place) bool {
+	x, y := strings.ToLower(a.Path)+"/", strings.ToLower(b.Path)+"/"
+	return a.Root == b.Root && (strings.HasPrefix(x, y) || strings.HasPrefix(y, x))
 }
 
 func (q LeaseRequest) check(s *Store) error {
 	if !fs.ID(q.Kind) || q.Study != nil && !fs.ID(q.Study.ID) || len(q.Needs) == 0 && q.Run == nil {
 		return fmt.Errorf("%w：lease", refs.ErrInvalid)
 	}
-	for _, p := range q.Temps {
-		if _, e := s.root(p); e != nil || !temporary(p) {
+	// The files of a run can only be told apart if one is named.
+	some := q.Run != nil || slices.ContainsFunc(q.Needs, func(n Need) bool { return n.Target.Run != "" })
+	for i, p := range q.Temps {
+		_, e := s.root(p.Place)
+		known := slices.Contains([]string{string(Fragment), string(Copy), string(Derived)}, p.Holds) || p.Holds == kindRun && some
+		if e != nil || !known || !temporary(p.Place) || slices.ContainsFunc(q.Temps[:i], func(o Temp) bool { return overlap(o.Place, p.Place) }) {
 			return fmt.Errorf("%w：temps", refs.ErrInvalid)
 		}
 	}
@@ -101,19 +125,36 @@ func (q LeaseRequest) allowed(s *Store) error {
 // BeginLocked registers work before it reads anything. The holder releases
 // dispatch.lock while it works, and calls Close in the end whatever happened.
 func (s *Store) BeginLocked(q LeaseRequest) (*Lease, error) {
-	if e := q.check(s); e != nil {
+	if e := s.wired(s.Runs != nil, s.Origins != nil); e != nil {
 		return nil, e
 	}
-	if e := q.allowed(s); e != nil {
-		return nil, e
+	q.Needs, q.Temps = append([]Need{}, q.Needs...), append([]Temp{}, q.Temps...)
+	if q.Run != nil {
+		q.Run = new(q.Run.filled())
 	}
-	q.Needs, q.Temps = append([]Need{}, q.Needs...), append([]Place{}, q.Temps...)
-	x := registration{ID: "lease-" + strings.ToLower(rand.Text()), LeaseRequest: q, At: s.clock()}
-	raw, e := json.Marshal(x)
+	x, raw, e := fixed(registration{ID: "lease-" + strings.ToLower(rand.Text()), LeaseRequest: q, At: s.clock()})
 	if e != nil {
 		return nil, refs.ErrInvalid
 	}
-	dir, e := within(s.Work, true, leases(q.Study))
+	if e := x.check(s); e != nil {
+		return nil, e
+	}
+	if e := x.allowed(s); e != nil {
+		return nil, e
+	}
+	// Whoever ends first would put aside what the other one is writing.
+	live, e := s.live()
+	if e != nil {
+		return nil, e
+	}
+	for _, o := range live {
+		for _, p := range x.Temps {
+			if slices.ContainsFunc(o.Temps, func(q Temp) bool { return overlap(p.Place, q.Place) }) {
+				return nil, fmt.Errorf("%w：temps", refs.ErrConflict)
+			}
+		}
+	}
+	dir, e := within(s.Work, true, leases(x.Study))
 	if e != nil {
 		return nil, e
 	}
@@ -140,13 +181,23 @@ func (s *Store) BeginLocked(q LeaseRequest) (*Lease, error) {
 		return nil, errors.Join(e, fs.Unlock(f))
 	}
 	s.step("leased")
-	return &Lease{s, x, name, f}, nil
+	return &Lease{s, x, raw, name, f}, nil
 }
 
 func (l *Lease) ID() string { return l.x.ID }
 
-// CheckLocked asks again for everything that the holder has read.
-func (l *Lease) CheckLocked() error { return l.x.allowed(l.s) }
+// CheckLocked asks again for everything that the holder has read. An erasure may
+// have counted on nothing being under way if the registration is not there or is
+// not what it was.
+func (l *Lease) CheckLocked() error {
+	if l.file == nil {
+		return refs.ErrInvalid
+	}
+	if !l.registered() {
+		return unknown("登记", refs.ErrDamaged)
+	}
+	return l.x.allowed(l.s)
+}
 
 // PublishLocked asks once more and then runs publish, which gives the result its
 // name. If anything was withdrawn since, the result goes where nobody reads.
@@ -154,18 +205,20 @@ func (l *Lease) PublishLocked(publish func() error) error {
 	if l.file == nil {
 		return refs.ErrInvalid
 	}
-	e := l.CheckLocked()
-	if e == nil && !l.registered() {
-		// An erasure may have counted on nothing being under way.
-		e = unknown("登记", refs.ErrDamaged)
-	}
-	if e != nil {
+	if e := l.CheckLocked(); e != nil {
 		return errors.Join(e, l.Close())
 	}
 	return publish()
 }
 
 func (l *Lease) registered() bool {
+	now := make([]byte, len(l.raw)+1)
+	n, e := l.file.ReadAt(now, 0)
+	return errors.Is(e, io.EOF) && bytes.Equal(now[:n], l.raw) && l.named()
+}
+
+// named says whether the registration still has its name.
+func (l *Lease) named() bool {
 	held, e := l.file.Stat()
 	if e != nil {
 		return false
@@ -181,7 +234,7 @@ func (l *Lease) Close() error {
 		return nil
 	}
 	e := l.s.aside(l.x)
-	if e == nil && l.registered() {
+	if e == nil && l.named() {
 		e = fs.Remove(l.s.Work, l.name)
 	}
 	f := l.file
@@ -202,8 +255,8 @@ func quarantine(root, id string) string {
 // registration stands beside the content, so that its origin stays known.
 func (s *Store) aside(x registration) error {
 	for i, p := range x.Temps {
-		r, e := s.root(p)
-		if e != nil || !temporary(p) {
+		r, e := s.root(p.Place)
+		if e != nil || !temporary(p.Place) {
 			return refs.ErrDamaged
 		}
 		if _, e = lstat(r, p.Path); errors.Is(e, os.ErrNotExist) {
@@ -267,6 +320,21 @@ type Jobs interface {
 
 // SweepLocked clears the registrations whose holder is gone and lists the others.
 func (s *Store) SweepLocked() ([]Flight, error) {
+	if e := s.wired(s.Runs != nil); e != nil {
+		return nil, e
+	}
+	list, e := s.live()
+	if e != nil {
+		return nil, e
+	}
+	out := []Flight{}
+	for _, x := range list {
+		out = append(out, Flight{Kind: x.Kind, ID: x.ID, Study: x.Study})
+	}
+	return out, nil
+}
+
+func (s *Store) live() ([]registration, error) {
 	dirs, e := fs.Studies(s.Work, "access")
 	if e != nil {
 		return nil, unknown("登记", e)
@@ -275,7 +343,7 @@ func (s *Store) SweepLocked() ([]Flight, error) {
 		dirs[i] = path.Join("access", dir, "leases")
 	}
 	slices.Sort(dirs)
-	live := []Flight{}
+	live := []registration{}
 	for _, dir := range append(dirs, leases(nil)) {
 		list, e := names(s.Work, dir)
 		if e != nil {
@@ -288,7 +356,7 @@ func (s *Store) SweepLocked() ([]Flight, error) {
 				return nil, unknown("登记", e)
 			}
 			if x != nil {
-				live = append(live, Flight{Kind: x.Kind, ID: x.ID, Study: x.Study})
+				live = append(live, *x)
 			}
 		}
 	}
@@ -309,7 +377,7 @@ func (s *Store) sweep(name string) (*registration, error) {
 		if !alive {
 			return nil, e
 		}
-		if e = load(s.Work, name, &x); errors.Is(e, os.ErrNotExist) {
+		if e = s.registration(name, &x); errors.Is(e, os.ErrNotExist) {
 			return nil, nil
 		}
 		return &x, e
@@ -318,11 +386,8 @@ func (s *Store) sweep(name string) (*registration, error) {
 	if strings.HasPrefix(path.Base(name), ".tmp-") {
 		return nil, fs.Remove(s.Work, name) // it never began
 	}
-	if e = load(s.Work, name, &x); errors.Is(e, os.ErrNotExist) {
+	if e = s.registration(name, &x); errors.Is(e, os.ErrNotExist) {
 		return nil, nil
-	}
-	if e == nil && (!x.whole(s, x.ID) || path.Join(leases(x.Study), x.ID+".json") != name) {
-		e = refs.ErrDamaged
 	}
 	if e == nil {
 		e = s.aside(x)
@@ -331,4 +396,12 @@ func (s *Store) sweep(name string) (*registration, error) {
 		e = fs.Remove(s.Work, name)
 	}
 	return nil, e
+}
+
+func (s *Store) registration(name string, x *registration) error {
+	e := load(s.Work, name, x)
+	if e == nil && (!x.whole(s, x.ID) || path.Join(leases(x.Study), x.ID+".json") != name) {
+		e = refs.ErrDamaged
+	}
+	return e
 }

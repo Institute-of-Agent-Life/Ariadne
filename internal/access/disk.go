@@ -25,7 +25,11 @@ func (s *Store) replace(r *os.Root, name string, data []byte) error {
 		return e
 	}
 	tmp := path.Join(dir, ".tmp-"+path.Base(name))
-	f, e := r.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
+	// It can be a second name of something else, so it is never written to.
+	if e = r.Remove(tmp); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	f, e := r.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		return e
 	}
@@ -71,6 +75,15 @@ func load(r *os.Root, name string, out any) error {
 		return e
 	}
 	return exact(data, out)
+}
+
+// fixed is a value of its own, as it will be read again. Nothing that the caller
+// still has leads into it.
+func fixed[T any](x T) (out T, raw []byte, e error) {
+	if raw, e = json.Marshal(x); e != nil {
+		return out, nil, refs.ErrInvalid
+	}
+	return out, raw, exact(raw, &out)
 }
 
 // exact decodes what this package wrote. A member that is missing would count as

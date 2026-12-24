@@ -237,3 +237,20 @@ func TestS01_R18_08_EverySecond(t *testing.T) {
 	is(t, "cannot be written", s.Check(&t01, Original, capture(mays)), ErrUnknown)
 	must(t, os.Chmod(filepath.Dir(w.name(logFile)), 0700))
 }
+
+// The name under which a file is written first can lead to something else.
+func TestS01_R18_08_TempIsNew(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	withdraw(t, s, "q1", june, Keep{})
+	precious := filepath.Join(w.dir, "work", "precious")
+	must(t, os.WriteFile(precious, []byte("研究资料"), 0600))
+	tmp := filepath.Join(filepath.Dir(w.name(logFile)), ".tmp-log.jsonl")
+	for i, link := range []func(string, string) error{os.Link, os.Symlink} {
+		must(t, link(precious, tmp))
+		withdraw(t, s, "l"+string(rune('0'+i)), may, Keep{})
+		if raw, _ := os.ReadFile(precious); string(raw) != "研究资料" {
+			t.Errorf("%.20s", raw)
+		}
+	}
+}

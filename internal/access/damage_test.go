@@ -1,11 +1,13 @@
 package access
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -159,7 +161,8 @@ func TestS01_R18_08_WrongLease(t *testing.T) {
 	for name, change := range map[string]func(x *registration){
 		"another name": func(x *registration) { x.ID = "lease-other" }, "another study": func(x *registration) { x.Study = &actual },
 		"no needs":  func(x *registration) { x.Needs, x.Run = nil, &Run{} },
-		"no places": func(x *registration) { x.Temps = nil }, "a published place": func(x *registration) { x.Temps[0] = product },
+		"no places": func(x *registration) { x.Temps = nil }, "a published place": func(x *registration) { x.Temps[0].Place = product },
+		"no content": func(x *registration) { x.Temps[0].Holds = "" },
 	} {
 		s, w := lab(t)
 		x := withdraw(t, s, "q1", june, Keep{})
@@ -168,10 +171,20 @@ func TestS01_R18_08_WrongLease(t *testing.T) {
 		w.write(product, "已发布")
 		must(t, l.file.Close())
 		bad := l.x
-		bad.Temps = append([]Place{}, bad.Temps...)
+		bad.Temps = append([]Temp{}, bad.Temps...)
 		change(&bad)
-		must(t, s.save(s.Work, l.name, bad))
-		_, e := s.PlanLocked(t01, x.Seq)
+		raw, e := json.Marshal(bad)
+		must(t, e)
+		// Its holder still lives, and then it does not.
+		held, e := s.Work.OpenFile(l.name, os.O_RDWR, 0)
+		must(t, e)
+		must(t, errors.Join(held.Truncate(0), syscall.Flock(int(held.Fd()), syscall.LOCK_EX)))
+		_, e = held.WriteAt(raw, 0)
+		must(t, e)
+		_, e = s.PlanLocked(t01, x.Seq)
+		is(t, name+", alive", e, ErrUnknown)
+		must(t, held.Close())
+		_, e = s.PlanLocked(t01, x.Seq)
 		if is(t, name, e, ErrUnknown); !w.there(draft) || !w.there(product) || !w.there(Place{inWork, l.name}) {
 			t.Error(name, "was cleared")
 		}

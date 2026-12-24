@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	files "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 var (
@@ -18,7 +19,7 @@ var (
 
 func lease(t testing.TB, s *Store, needs ...Target) *Lease {
 	t.Helper()
-	q := LeaseRequest{Kind: "egress", Study: &t01, Temps: []Place{draft, draftIn}}
+	q := LeaseRequest{Kind: "egress", Study: &t01, Temps: []Temp{{draft, "copy"}, {draftIn, "derived"}}}
 	for _, x := range needs {
 		q.Needs = append(q.Needs, Need{Copy, x})
 	}
@@ -57,9 +58,9 @@ func TestS01_R18_08_Lease(t *testing.T) {
 	is(t, "start a run after it", e, ErrRevoked)
 	for name, q := range map[string]LeaseRequest{
 		"nothing read": {Kind: "egress"}, "no kind": {Needs: []Need{{Copy, capture(junes)}}},
-		"published place": {Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Place{product}},
-		"outside":         {Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Place{{inWork, "../.tmp-x"}}},
-		"own records":     {Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Place{{inWork, "access/.tmp-x"}}},
+		"published place": {Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Temp{{product, "copy"}}},
+		"outside":         {Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Temp{{Place{inWork, "../.tmp-x"}, "copy"}}},
+		"own records":     {Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Temp{{Place{inWork, "access/.tmp-x"}, "copy"}}},
 	} {
 		_, e = s.BeginLocked(q)
 		is(t, name, e, refs.ErrInvalid)
@@ -152,5 +153,83 @@ func TestS01_R18_08_DamagedLease(t *testing.T) {
 	is(t, "plan", e, ErrUnknown)
 	if !w.there(at) || strings.Contains(e.Error(), "may") {
 		t.Error(e)
+	}
+}
+
+// What the caller does with its own values after it has registered changes nothing.
+func TestS01_R18_08_LeaseKeepsItsOwn(t *testing.T) {
+	t.Parallel()
+	s, _ := lab(t)
+	target := mays
+	q := LeaseRequest{Kind: "run", Study: new(t01), Needs: []Need{{Copy, Target{Capture: &target}}}, Temps: []Temp{{draft, "copy"}},
+		Run: &Run{Study: new(t01), Inputs: []Input{{Path: "a", SHA256: files.Hash([]byte("a")), Of: []refs.Ref{may}}}}}
+	l, e := s.BeginLocked(q)
+	must(t, e)
+	withdraw(t, s, "q1", may, Keep{})
+	target, q.Needs[0] = junes, Need{Copy, capture(junes)}
+	q.Run.Inputs[0].Of[0], *q.Study = june, actual
+	is(t, "check", l.CheckLocked(), ErrRevoked)
+	is(t, "publish", l.PublishLocked(func() error { t.Error("published"); return nil }), ErrRevoked)
+}
+
+// An erasure can have counted on nothing being under way.
+func TestS01_R18_08_AlteredRegistration(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(w *world, at Place){
+		"cut": func(w *world, at Place) { w.write(at, "{}") }, "longer": func(w *world, at Place) { w.write(at, w.text(at)+" ") },
+		"gone": func(w *world, at Place) { w.lose("work/" + at.Path) },
+		"another file": func(w *world, at Place) {
+			text := w.text(at)
+			w.lose("work/" + at.Path)
+			w.write(at, text)
+		},
+	} {
+		s, w := lab(t)
+		l := lease(t, s, capture(mays))
+		must(t, l.CheckLocked())
+		change(w, Place{inWork, l.name})
+		is(t, name, l.CheckLocked(), ErrUnknown)
+		is(t, name+", publish", l.PublishLocked(func() error { t.Error("published"); return nil }), ErrUnknown)
+		is(t, name+", after its end", l.CheckLocked(), refs.ErrInvalid)
+	}
+}
+
+// What is cleared later is only what the work alone wrote.
+func TestS01_R18_08_TempPlaces(t *testing.T) {
+	t.Parallel()
+	s, _ := lab(t)
+	begin := func(temps ...Temp) error {
+		l, e := s.BeginLocked(LeaseRequest{Kind: "run", Study: &t01, Needs: []Need{{Copy, capture(junes)}}, Temps: temps})
+		if e == nil {
+			t.Cleanup(func() { runtime.KeepAlive(l) })
+		}
+		return e
+	}
+	for _, at := range []Place{{inRuns, "r1/evidence/.tmp-data"}, {inRuns, "r1/.work-x"}, {inRuns, ".tmp-x/out"}, {inRuns, ".staging/x"}, {inRuns, "r1"},
+		{inWork, "trial/.tmp-x/file"}, {inWork, ".work-x/file"}, {inWork, "bundle/.staging"}, {inWork, "bundle/.staging/x/archive.zip"}, {inWork, "erasures/.tmp-x"}} {
+		is(t, at.Path, begin(Temp{at, "copy"}), refs.ErrInvalid)
+	}
+	for _, holds := range []string{"", "original", "run"} { // which run is not said
+		is(t, "holds "+holds, begin(Temp{draft, holds}), refs.ErrInvalid)
+	}
+	inner := Place{inWork, "Egress/.TMP-e1/.tmp-x"}
+	is(t, "one in the other", begin(Temp{draft, "copy"}, Temp{inner, "copy"}), refs.ErrInvalid)
+	must(t, begin(Temp{draft, "copy"}, Temp{draftIn, "derived"}, Temp{Place{inWork, "bundle/.staging/x"}, "copy"}))
+	for _, at := range []Place{draft, draftIn, inner} {
+		is(t, "taken: "+at.Path, begin(Temp{at, "copy"}), refs.ErrConflict)
+	}
+	must(t, begin(Temp{Place{inWork, "egress/.tmp-e12"}, "copy"}))
+}
+
+// Whoever held a place and is gone does not keep it, and its content goes first.
+func TestS01_R18_08_PlaceOfTheDead(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	l := lease(t, s, capture(mays))
+	w.write(Place{inWork, draft.Path + "/content.json"}, "合成副本")
+	must(t, l.file.Close())
+	lease(t, s, capture(junes))
+	if w.there(draft) || !w.there(Place{inWork, "quarantine/" + l.ID() + "/0/content.json"}) {
+		t.Error("the new holder has the content of the old one")
 	}
 }
