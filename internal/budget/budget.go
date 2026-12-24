@@ -37,6 +37,8 @@ type Config struct {
 	Studies  map[string]Limits `json:"studies"`
 	Channels map[string]Limits `json:"channels"`
 	Prices   map[string]int64  `json:"prices"`
+	// Listed says that prices.json was kept when this was published.
+	Listed bool `json:"listed,omitempty"`
 }
 
 type Request struct {
@@ -120,15 +122,24 @@ func currentLocked(s *jobs.Store) (Config, error) {
 		}
 		highest = max(highest, i)
 	}
+	listed := 0
 	for i := 1; i <= highest; i++ {
 		if c, e = Version(s, i); e != nil {
 			return Config{}, e
 		}
+		if c.Listed {
+			listed = i
+		}
 	}
+	// The shortcut is written after the version, so it can be one behind. Work from
+	// before the versions said so can lack it.
 	raw, err := s.Root.ReadFile("budget/prices.json")
 	var last Config
-	if err == nil && json.Unmarshal(raw, &last) == nil && last.Version > highest {
-		return Config{}, fmt.Errorf("budget/v%d.json: %w", last.Version, jobs.ErrUnverified) // it was written after that one
+	known := err == nil && json.Unmarshal(raw, &last) == nil && last.Schema != ""
+	if known && last.Version > highest {
+		return Config{}, fmt.Errorf("budget/v%d.json: %w", last.Version, jobs.ErrUnverified)
+	} else if listed > 0 && (!known || last.Version < listed-1) {
+		return Config{}, fmt.Errorf("budget/prices.json: %w", jobs.ErrUnverified)
 	}
 	if highest > 0 {
 		want, _ := json.Marshal(c)
@@ -151,7 +162,7 @@ func Publish(s *jobs.Store, c Config, confirmed bool, base int) error {
 		if old.Version != base {
 			return jobs.ErrConflict
 		}
-		c.Version = old.Version + 1
+		c.Version, c.Listed = old.Version+1, true
 		c.Schema = "ariadne.budget/v1"
 		for _, v := range c.Prices {
 			if v < 0 {
@@ -176,6 +187,11 @@ func Publish(s *jobs.Store, c Config, confirmed bool, base int) error {
 		name := fmt.Sprintf("budget/v%d.json", c.Version)
 		if _, e = s.Root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
 			return jobs.ErrConflict
+		}
+		if base == 0 { // so that it is only missing if somebody lost it
+			if e = s.SaveLocked("budget/prices.json", Config{Schema: c.Schema}); e != nil {
+				return e
+			}
 		}
 		if e = s.SaveLocked(name, c); e != nil {
 			return e

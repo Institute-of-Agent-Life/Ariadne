@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -246,4 +247,78 @@ func TestLostLimits(t *testing.T) {
 			t.Fatal(lost, e)
 		}
 	}
+}
+
+// Without the shortcut nobody knows which limits were the last ones. Only a
+// workspace from before the limits said that it is there goes on without it.
+func TestLostShortcut(t *testing.T) {
+	const name = "budget/prices.json"
+	for what, damage := range map[string]func(*jobs.Store) error{
+		"gone":            func(s *jobs.Store) error { return s.Root.Remove(name) },
+		"null":            func(s *jobs.Store) error { return s.Root.WriteFile(name, []byte("null"), 0600) },
+		"half":            func(s *jobs.Store) error { return s.Root.WriteFile(name, []byte(`{"schema`), 0600) },
+		"with the limits": func(s *jobs.Store) error { return errors.Join(s.Root.Remove(name), s.Root.Remove("budget/v3.json")) },
+		"far behind": func(s *jobs.Store) error {
+			return s.Root.WriteFile(name, []byte(`{"schema":"ariadne.budget/v1","version":1}`), 0600)
+		},
+	} {
+		s := openBudget(t)
+		for base := range 3 {
+			check(t, Publish(s, config(6), true, base))
+		}
+		check(t, damage(s))
+		for range 2 {
+			if _, e := Current(s); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), name) {
+				t.Error(what, e)
+			}
+		}
+		if e := Publish(s, config(6), true, 3); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error(what, e)
+		}
+	}
+	s := openBudget(t)
+	check(t, Publish(s, config(6), true, 0))
+	raw, e := s.Root.ReadFile("budget/v1.json")
+	check(t, e)
+	earlier := bytes.Replace(raw, []byte(`,"listed":true`), nil, 1)
+	if bytes.Equal(earlier, raw) {
+		t.Fatal(string(raw))
+	}
+	check(t, s.Root.WriteFile("budget/v1.json", earlier, 0600))
+	check(t, s.Root.Remove(name))
+	if c, e := Current(s); e != nil || c.Version != 1 {
+		t.Fatal("from before", c, e)
+	}
+	check(t, Publish(s, config(6), true, 1))
+}
+
+// Limits that were cut off between the two files hold, whether they were the first
+// or not.
+func TestLimitsCutOff(t *testing.T) {
+	s, cut := openBudget(t), errors.New("cut")
+	for base := range 3 {
+		s.Fault = func(at string) error {
+			if at == "price-version" {
+				return cut
+			}
+			return nil
+		}
+		if e := Publish(s, config(int64(base)), true, base); !errors.Is(e, cut) {
+			t.Fatal(e)
+		}
+		s.Fault = nil
+		if c, e := Current(s); e != nil || c.Version != base+1 {
+			t.Fatal(base, c, e)
+		}
+		if e := Publish(s, config(9), true, base); !errors.Is(e, jobs.ErrConflict) {
+			t.Fatal(e)
+		}
+	}
+	// The first one can also end before there are any.
+	s = openBudget(t)
+	check(t, s.Locked(func() error { return s.SaveLocked("budget/prices.json", Config{Schema: "ariadne.budget/v1"}) }))
+	if c, e := Current(s); e != nil || c.Version != 0 {
+		t.Fatal(c, e)
+	}
+	check(t, Publish(s, config(6), true, 0))
 }
