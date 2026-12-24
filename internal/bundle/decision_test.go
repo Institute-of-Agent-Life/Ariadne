@@ -869,8 +869,8 @@ func policiesTest(t *testing.T, f *study.Fixture, q Request) {
 		t.Fatal(handed)
 	}
 	put("latest.json", `{"t04@synthetic":1,"t04@real":1,"another@real":1}`)
-	put("t04@real/v1.json", `{"version":1}`)
-	put("another@real/v1.json", `{"version":1}`)
+	put("t04@real/v1.json", `{"version":1,"grants":[{"object":{"study":"t04","synthetic":false,"selection":"sel-gone","run":"gone"}}]}`)
+	put("another@real/v1.json", `{"version":1,"study":"another","synthetic":false}`)
 	put("earlier/v1.json", `{"version":1}`)
 	if h, s := look(); h != handed || s != share {
 		t.Fatal("the other studies show", h, s)
@@ -882,7 +882,7 @@ func policiesTest(t *testing.T, f *study.Fixture, q Request) {
 		}
 	}
 	for _, it := range a.m.Items {
-		if strings.Contains(it.Path, "/policy/") && (it.Path != "workspace/policy/t04@synthetic/v1.json" || it.Decision != Withhold || it.Reason != NotTransferable) {
+		if strings.Contains(it.Path, "/policy/") && it.Path != "workspace/policy/volumes.json" && (it.Path != "workspace/policy/t04@synthetic/v1.json" || it.Decision != Withhold || it.Reason != NotTransferable) {
 			t.Fatal(it)
 		}
 	}
