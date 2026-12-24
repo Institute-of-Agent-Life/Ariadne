@@ -322,38 +322,49 @@ func (x route) answer(c *visit) (any, error) {
 }
 
 // about finds the study of a request: the one that it names, or that of its task.
-func (c *visit) about() (study string, one bool) {
+func (c *visit) about() (study About, one bool) {
 	if q := c.r.URL.Query(); q.Has("study") {
-		return q.Get("study"), true
+		study.ID = q.Get("study")
+		_ = json.Unmarshal([]byte(q.Get("synthetic")), &study.Kind) // anything else does not say it
+		return study, true
 	}
-	if study = studyIn(c.body); study != "" {
+	if study = studyIn(c.body); study.ID != "" {
 		return study, true
 	}
 	if strings.HasPrefix(c.path, "tasks/") {
 		return c.studyOf(c.id), true
 	}
-	return "", false
+	return About{}, false
 }
 
-// studyIn reads the study that a document names, by its id or as a whole.
-func studyIn(raw []byte) string {
-	var x struct {
+// studyIn reads the study that a document names, as a whole or by its id, with the
+// kind beside it.
+func studyIn(raw []byte) (study About) {
+	var x, whole struct {
+		ID    string          `json:"id"`
 		Study json.RawMessage `json:"study"`
+		Kind  json.RawMessage `json:"synthetic"`
 	}
-	var study refs.Study
-	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(x.Study, &study.ID) != nil && json.Unmarshal(x.Study, &study) != nil {
-		return ""
+	if json.Unmarshal(raw, &x) != nil {
+		return About{}
 	}
-	return study.ID
+	if json.Unmarshal(x.Study, &study.ID) != nil {
+		if json.Unmarshal(x.Study, &whole) != nil {
+			return About{}
+		}
+		study.ID, x.Kind = whole.ID, whole.Kind
+	}
+	_ = json.Unmarshal(x.Kind, &study.Kind)
+	return study
 }
 
 // studyOf names the study of a task, or none if nobody can tell.
-func (d *desk) studyOf(task string) string { return TaskStudy(d.work, task) }
+func (d *desk) studyOf(task string) About { return TaskStudy(d.work, task) }
 
-func TaskStudy(work *os.Root, task string) string {
+func TaskStudy(work *os.Root, task string) About {
 	raw, e := work.ReadFile("tasks/" + task + "/task.json")
 	if e != nil {
-		return ""
+		return About{}
 	}
 	return studyIn(raw)
 }
@@ -474,7 +485,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(d.ending, cancel)()
-		d.s.Handler(func(rows []jobs.Event) error { return d.bench.Shown.NoteReply("task", "", rows) }).ServeHTTP(w, r.WithContext(ctx))
+		d.s.Handler(func(rows []jobs.Event) error { return d.bench.Shown.NoteReply("task", About{}, rows) }).ServeHTTP(w, r.WithContext(ctx))
 		return true
 	}
 	for _, x := range routes {
@@ -592,9 +603,10 @@ func (c *visit) task(id string) (*taskView, error) {
 
 // told writes down the results that the tasks quote, before they are shown.
 func (c *visit) told(tasks ...*taskView) error {
-	of := map[string][]*taskView{}
+	of := map[About][]*taskView{}
 	for _, v := range tasks {
-		of[v.Task.Study] = append(of[v.Task.Study], v)
+		study := About{v.Task.Study, v.Task.Synthetic}
+		of[study] = append(of[study], v)
 	}
 	for study, list := range of {
 		if e := c.bench.Shown.NoteReply("task", study, list); e != nil {
@@ -1536,7 +1548,7 @@ func (c *visit) codeChange() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return c.bench.Shown.Said("task", "", map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil)
+	return c.bench.Shown.Said("task", About{}, map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil)
 }
 
 // codeGrant says what a permission has to name before this machine may run the
@@ -1573,13 +1585,7 @@ func (c *visit) sent() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	var of struct {
-		Study string `json:"study"`
-	}
-	if e = json.Unmarshal(record, &of); e == nil {
-		e = c.bench.Shown.noteDelivery(of.Study, content)
-	}
-	if e != nil {
+	if e = c.bench.Shown.noteDelivery(studyIn(record), content); e != nil {
 		return nil, e
 	}
 	return map[string]any{"record": record, "content": string(content)}, nil
@@ -1690,7 +1696,7 @@ func (c *visit) ideas() (any, error) {
 		return nil, e
 	}
 	for _, x := range drafts {
-		if e = c.bench.Shown.NoteReply("task", x.Target.Study, x); e != nil {
+		if e = c.bench.Shown.NoteReply("task", About{x.Target.Study, x.Target.Synthetic}, x); e != nil {
 			return nil, e
 		}
 	}

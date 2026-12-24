@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 // taskInput is the file that describes a task or a capability test.
@@ -131,7 +132,7 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 			return nil, e
 		}
 		q.Sample = string(raw)
-		return said(*runs, *workspace, q.Study)(r.Capability(ctx, q))
+		return said(*runs, *workspace, serve.OpenShownLog(*runs, *workspace).StudyOf(q.Base))(r.Capability(ctx, q))
 	case "create":
 		if q.Copy == "" {
 			shown, e := r.Preview(q)
@@ -167,7 +168,7 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		one, e := said(*runs, *workspace, v.Task.Study)(map[string]any{"task": v.Task, "kind": v.Spec.Kind, "stopped": v.Stopped, "turns": len(v.Turns), "usage": v.Usage, "evidence": v.Evidence}, nil)
+		one, e := said(*runs, *workspace, serve.About{ID: v.Task.Study, Kind: v.Task.Synthetic})(map[string]any{"task": v.Task, "kind": v.Spec.Kind, "stopped": v.Stopped, "turns": len(v.Turns), "usage": v.Usage, "evidence": v.Evidence}, nil)
 		if e != nil {
 			return nil, e
 		}
