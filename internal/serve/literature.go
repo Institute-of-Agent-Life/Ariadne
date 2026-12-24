@@ -211,12 +211,14 @@ type unread struct {
 	Message string      `json:"message"`
 }
 
+const damagedText = "记录或它引用的内容损坏，或无法读取"
+
 func leftOut(e error) unread {
 	_, code := status(e)
 	text := describe(e)
 	switch code {
 	case "internal":
-		text = "记录或它引用的内容损坏，或无法读取"
+		text = damagedText
 	case "not_found":
 		text = "记录或它引用的内容缺失"
 	}
