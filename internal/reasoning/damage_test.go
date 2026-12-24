@@ -1,0 +1,134 @@
+package reasoning
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust/testdata/app"
+)
+
+// A record that lost its last version, or was changed, is damaged. It is never
+// taken for an earlier one, and the others can still be read.
+func TestDamage(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "positive")))
+	next := l.hypothesis(l.predict("settings", "positive"))
+	next.ID, next.BaseVersion, next.Reason = h.ID, 1, "收窄"
+	l.register(next)
+	keep := l.register(l.hypothesis(l.predict("minus", "negative")))
+	_, e := l.SetState(study, me, keep.ID, StateRequest{l.next("state"), 1, Deferred, "合成"})
+	app.Must(t, e)
+	dir := "reasoning/" + study.Dir() + "/"
+	last := dir + "hypotheses/" + h.ID + "/v2.json"
+
+	for name, edit := range map[string]func([]byte) []byte{
+		"lost":    removed,
+		"changed": func(b []byte) []byte { return bytes.Replace(b, []byte("合成假设"), []byte("合成猜测"), 1) },
+	} {
+		back := l.spoil(last, edit)
+		_, e := l.Hypothesis(study, h.ID, 2)
+		refused(t, e, refs.ErrDamaged)
+		list, bad, e := l.Hypotheses(study)
+		app.Must(t, e)
+		if len(list) != 1 || list[0].ID != keep.ID || len(bad) != 1 || bad[0].ID != h.ID {
+			t.Fatal(name, list, bad)
+		}
+		third := next
+		third.RequestID, third.BaseVersion = l.next("hyp"), 1
+		if _, e = l.Hypothesize(study, me, third); e == nil {
+			t.Fatal(name, "wrote over the lost version")
+		}
+		back()
+	}
+
+	// The log of one hypothesis lost its only line.
+	back := l.spoil(dir+"hypotheses/"+keep.ID+"/events.jsonl", shorter)
+	_, e = l.Hypothesis(study, keep.ID, 1)
+	refused(t, e, refs.ErrDamaged)
+	_, e = l.Hypothesis(study, h.ID, 2)
+	app.Must(t, e)
+	back()
+
+	// Without the end of the order nobody knows what else is gone.
+	order := dir + "order.jsonl"
+	for _, edit := range []func([]byte) []byte{removed, shorter, func(b []byte) []byte { return bytes.Replace(b, []byte(`"version":2`), []byte(`"version":3`), 1) }} {
+		back := l.spoil(order, edit)
+		_, _, e = l.Hypotheses(study)
+		refused(t, e, refs.ErrDamaged)
+		_, e = l.Find(study, other, l.finding())
+		refused(t, e, refs.ErrDamaged)
+		back()
+	}
+	if _, bad, e := l.Hypotheses(study); e != nil || len(bad) != 0 {
+		t.Fatal(bad, e)
+	}
+
+	// The whole folder is gone, which is not the same as an empty study.
+	app.Must(t, os.RemoveAll(l.Workspace+"/"+dir))
+	_, _, e = l.Hypotheses(study)
+	refused(t, e, refs.ErrDamaged)
+	if list, bad, e := l.Hypotheses(refs.Study{ID: study.ID}); e != nil || len(list)+len(bad) != 0 {
+		t.Fatal(list, bad, e) // the real study of the same name never had any
+	}
+}
+
+func TestResolve(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "positive")))
+	r := refs.Ref{Study: study, Kind: "hypothesis", ID: h.ID, Version: 1, SHA256: h.SHA256}
+	x, e := l.Resolve(r)
+	app.Must(t, e)
+	if got, e := refs.Read[Hypothesis](x); e != nil || got.Statement != h.Statement || x.Ref != r {
+		t.Fatal(got, e)
+	}
+	for name, edit := range map[string]struct {
+		change func(*refs.Ref)
+		want   error
+	}{
+		"kind":    {func(r *refs.Ref) { r.Kind = "finding" }, refs.ErrNotFound},
+		"unknown": {func(r *refs.Ref) { r.Kind = "evidence" }, refs.ErrKind},
+		"study":   {func(r *refs.Ref) { r.Study.Synthetic = false }, refs.ErrNotFound},
+		"version": {func(r *refs.Ref) { r.Version = 2 }, refs.ErrNotFound},
+		"zero":    {func(r *refs.Ref) { r.Version = 0 }, refs.ErrNotFound},
+		"digest":  {func(r *refs.Ref) { r.SHA256 = l.run("minus").RunSHA256 }, refs.ErrDigest},
+		"path":    {func(r *refs.Ref) { r.ID = "../" + r.ID }, refs.ErrNotFound},
+	} {
+		bad := r
+		edit.change(&bad)
+		if _, e := l.Resolve(bad); !errors.Is(e, edit.want) {
+			t.Errorf("%s: %v", name, e)
+		}
+	}
+	// A change that stopped halfway is not there yet for a reader without the lock.
+	q := l.hypothesis(l.predict("minus", "negative"))
+	l.crash("first-output", func() error { _, e := l.Hypothesize(study, me, q); return e })
+	id := newID("h", q.RequestID, study)
+	b := readFile(t, l.Workspace+"/reasoning/"+study.Dir()+"/hypotheses/"+id+"/v1.json")
+	sum := versionfs.Hash(b)
+	_, e = l.Resolve(refs.Ref{Study: study, Kind: "hypothesis", ID: id, Version: 1, SHA256: sum})
+	refused(t, e, refs.ErrNotFound)
+	_, e = l.Hypothesize(study, me, q)
+	app.Must(t, e)
+	_, e = l.Resolve(refs.Ref{Study: study, Kind: "hypothesis", ID: id, Version: 1, SHA256: sum})
+	app.Must(t, e)
+}
+
+// Two studies of one name keep apart, down to the folder.
+func TestStudies(t *testing.T) {
+	l := setup(t)
+	l.register(l.hypothesis(l.predict("minus", "positive")))
+	real := refs.Study{ID: study.ID}
+	before := l.files("reasoning/" + study.Dir())
+	_, e := l.Hypothesize(real, me, l.hypothesis(l.predict("minus", "positive")))
+	app.Must(t, e)
+	equal(t, l.files("reasoning/"+study.Dir()), before)
+	for _, s := range []refs.Study{study, real} {
+		if list, _, e := l.Hypotheses(s); e != nil || len(list) != 1 {
+			t.Fatal(len(list), e)
+		}
+	}
+}

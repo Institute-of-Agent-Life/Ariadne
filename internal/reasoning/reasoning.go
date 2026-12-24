@@ -1,0 +1,448 @@
+// Package reasoning keeps why a direction was rejected, what may open it again,
+// and what a hypothesis said before its results. Nothing here is ever taken back:
+// a later success stands beside an earlier failure, and a story told after the
+// fact says that it was.
+package reasoning
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	iofs "io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/clock"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+// Refusal is an error with the code that a client goes by.
+type Refusal struct {
+	Code string `json:"code"`
+	Text string `json:"text"`
+	// Material is set when a request brings nothing new.
+	Material *Tally `json:"material,omitempty"`
+}
+
+func (e *Refusal) Error() string { return e.Text }
+
+// Is compares the codes, as some refusals carry more.
+func (e *Refusal) Is(target error) bool {
+	x, ok := target.(*Refusal)
+	return ok && x.Code == e.Code
+}
+
+var (
+	ErrWithdrawn    = &Refusal{Code: "rejection_withdrawn", Text: "这次否决已被撤回，方向本来就重新开放"}
+	ErrReasons      = &Refusal{Code: "reasons_changed", Text: "否决理由已有新版本，请按新版本重新提出"}
+	ErrDuplicate    = &Refusal{Code: "duplicate_material", Text: "没有新材料：所引材料都已考虑过，或已在先前的请求中用过"}
+	ErrEvidence     = &Refusal{Code: "evidence_changed", Text: "所引材料已改变，或不再可信"}
+	ErrNotAnswered  = &Refusal{Code: "reason_not_answered", Text: "这条理由没有绑定任何新材料，不能确认"}
+	ErrNovelty      = &Refusal{Code: "novelty_required", Text: "材料出自已考虑过的研究，须写明新增了什么"}
+	ErrSettled      = &Refusal{Code: "request_settled", Text: "这次重开请求已经有结果"}
+	ErrEquivalence  = &Refusal{Code: "equivalence_required", Text: "预测为零时必须给出等效界限"}
+	ErrContradicted = &Refusal{Code: "contradicted", Text: "证据已违背这一版预测，不能写成成立"}
+	ErrUnsupported  = &Refusal{Code: "not_supported", Text: "现有结果不足以写成成立"}
+	ErrPromote      = &Refusal{Code: "unverifiable", Text: "无法核验组间差异"}
+	ErrNotWired     = &Refusal{Code: "not_wired", Text: "这一来源还没有接入"}
+	ErrClock        = &Refusal{Code: "clock", Text: "无法确定现在的时间"}
+)
+
+// Clock is the clock of the workspace.
+type Clock interface {
+	Effective() (clock.Reading, error)
+}
+
+// Store keeps the reasoning of a workspace. Whoever holds dispatch.lock may take
+// the lock of a study, and never the other way round.
+type Store struct {
+	Journal    *refs.Journal
+	Dispatcher *branch.Dispatcher
+	Clock      Clock
+	Runs       string
+	Workspace  string
+	// Deliberation says whether there is one of that id. Without it nothing can
+	// come from a deliberation.
+	Deliberation func(study refs.Study, id string) error
+}
+
+func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
+func blank(list ...string) bool {
+	return slices.ContainsFunc(list, func(s string) bool { return strings.TrimSpace(s) == "" })
+}
+func one[T comparable](x T, of ...T) bool { return slices.Contains(of, x) }
+
+// The kinds of the records. groups are their folders.
+const (
+	rejection   = "reasoning_rejection"
+	evidence    = "reasoning_evidence"
+	reopening   = "reasoning_reopening"
+	confirmed   = "reasoning_confirmed"
+	link        = "reasoning_link"
+	reopened    = "reasoning_reopened"
+	hypothesis  = "reasoning_hypothesis"
+	event       = "reasoning_event"
+	explanation = "reasoning_explanation"
+	finding     = "reasoning_finding"
+	ordered     = "reasoning_order"
+)
+
+var groups = map[string]string{rejection: "rejections", evidence: "evidence", reopening: "reopens", confirmed: "confirmations", link: "links", reopened: "reopens",
+	hypothesis: "hypotheses", event: "hypotheses", explanation: "explanations", finding: "findings"}
+
+func home(study refs.Study) string { return path.Join("reasoning", study.Dir()) }
+
+func (f file) path(study refs.Study) string {
+	at := path.Join(home(study), groups[f.Kind], f.ID)
+	switch f.Kind {
+	case reopening, confirmed, link:
+		return at + ".json"
+	case reopened, event:
+		return path.Join(at, "events.jsonl")
+	}
+	return fs.Name(at, f.Version)
+}
+
+// file is one version, or one line of a log, as the order of the study has it.
+type file struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+
+// step is a line of that order. There is one for each write. A file says on which
+// line it is, so neither of them can be lost without the other one telling.
+type step struct {
+	Seq   int       `json:"seq"`
+	At    time.Time `json:"at"`
+	Files []file    `json:"files"`
+}
+
+// placed is the part of every record that names its line.
+type placed struct {
+	Order int `json:"order"`
+}
+
+func (p placed) line() int { return p.Order }
+
+// single says whether a kind has one file that never changes.
+func single(kind string) bool { return one(kind, reopening, confirmed, link) }
+
+// Moment is when something was registered. Runs carry what the system said, so
+// they are compared with Wall.
+type Moment struct {
+	At      time.Time `json:"registered_at"`
+	Wall    time.Time `json:"wall"`
+	Trusted bool      `json:"clock_trusted"`
+}
+
+func (s *Store) now() (Moment, error) {
+	if s.Clock == nil {
+		return Moment{}, ErrNotWired
+	}
+	r, err := s.Clock.Effective()
+	if err != nil || r.Lost {
+		return Moment{}, errors.Join(ErrClock, err)
+	}
+	return Moment{r.At.UTC(), r.Wall.UTC(), r.Trusted}, nil
+}
+
+// op is one operation on a study while its lock is held.
+type op struct {
+	*refs.View
+	store *Store
+	tx    *refs.Tx // nil in a reading operation
+	now   Moment   // zero in a reading operation
+	files map[string][]stored
+	lines int
+	wrote []file
+}
+
+type stored struct {
+	file
+	order int
+}
+
+func (s *Store) at(v *refs.View, tx *refs.Tx) (*op, error) {
+	o := &op{View: v, store: s, tx: tx, files: map[string][]stored{}}
+	raw, err := v.Lines(ordered, refs.Sole)
+	if err != nil {
+		return nil, err
+	}
+	for i, line := range raw {
+		var x step
+		if fs.Decode(line, &x) != nil || x.Seq != i+1 || len(x.Files) == 0 {
+			return nil, refs.ErrDamaged
+		}
+		for _, f := range x.Files {
+			key := f.Kind + "/" + f.ID
+			if groups[f.Kind] == "" || f.Version != len(o.files[key])+1 || single(f.Kind) && f.Version > 1 {
+				return nil, refs.ErrDamaged
+			}
+			o.files[key] = append(o.files[key], stored{f, i + 1})
+		}
+	}
+	if o.lines = len(raw); o.lines == 0 {
+		if err = s.unwritten(v.Study); err != nil {
+			return nil, err
+		}
+	}
+	return o, o.whole()
+}
+
+// unwritten makes sure that a study without an order never had one. The journal
+// keeps what every write was going to store.
+func (s *Store) unwritten(study refs.Study) error {
+	dir := path.Join("intents", study.Dir())
+	names, err := fs.Names(s.Journal.Root, dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "i-") {
+			continue
+		}
+		var x struct {
+			State   string
+			Outputs []struct{ Path string }
+		}
+		b, err := s.Journal.Root.ReadFile(path.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		if json.Unmarshal(b, &x) != nil {
+			return refs.ErrDamaged
+		}
+		if one(x.State, "published", "committed") && len(x.Outputs) > 0 && strings.HasPrefix(x.Outputs[0].Path, home(study)+"/") {
+			return refs.ErrDamaged
+		}
+	}
+	return nil
+}
+
+// whole refuses an order that lost its end: something is stored that it does not
+// name. A file that is lost only takes itself away.
+func (o *op) whole() error {
+	known := map[string]int{}
+	for _, list := range o.files {
+		for _, f := range list {
+			known[f.path(o.Study)]++
+		}
+	}
+	err := iofs.WalkDir(o.store.Journal.Root.FS(), home(o.Study), func(name string, d iofs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") || d.Name() == "order.jsonl" {
+			return err
+		}
+		if known[name] == 0 {
+			return refs.ErrDamaged
+		}
+		if d.Name() == "events.jsonl" {
+			b, err := o.store.Journal.Root.ReadFile(name)
+			if err != nil || strings.Count(string(b), "\n") > known[name] {
+				return errors.Join(refs.ErrDamaged, err)
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) read(study refs.Study, fn func(*op) error) error {
+	return s.Journal.Read(study, []refs.Lock{refs.Reasoning}, func(v *refs.View) error {
+		o, err := s.at(v, nil)
+		if err != nil {
+			return err
+		}
+		return fn(o)
+	})
+}
+
+type writer func(refs.Request, func(*refs.Tx) error) (refs.Result, error)
+
+func (s *Store) request(study refs.Study, by refs.Actor, id, name string, body any) refs.Request {
+	return refs.Request{Study: study, ID: id, Op: "reasoning." + name, Body: body, By: by, Locks: []refs.Lock{refs.Reasoning}}
+}
+
+// write runs a change and puts all that it wrote on one line of the order.
+func (s *Store) write(w writer, r refs.Request, fn func(*op) error) (refs.Result, error) {
+	return w(r, func(tx *refs.Tx) error {
+		o, err := s.at(&tx.View, tx)
+		if err != nil {
+			return err
+		}
+		if o.now, err = s.now(); err == nil {
+			err = fn(o)
+		}
+		if err != nil || len(o.wrote) == 0 {
+			return err
+		}
+		_, err = tx.Append(ordered, refs.Sole, func(seq int) any { return step{seq, o.now.At, o.wrote} })
+		return err
+	})
+}
+
+// here is the line that the records of this write are on.
+func (o *op) here() placed { return placed{o.lines + 1} }
+
+func (o *op) put(kind, id string, base int, content any) error {
+	x, err := o.tx.Put(kind, id, base, content)
+	if err == nil {
+		o.wrote = append(o.wrote, file{kind, id, max(x.Ref.Version, 1), x.Ref.SHA256})
+	}
+	return err
+}
+
+func (o *op) add(kind, id string, line func(seq int) any) error {
+	var sha string
+	seq, err := o.tx.Append(kind, id, func(seq int) any {
+		x := line(seq)
+		sha, _ = refs.Digest(x)
+		return x
+	})
+	if err == nil {
+		o.wrote = append(o.wrote, file{kind, id, seq, sha})
+	}
+	return err
+}
+
+// latest is the number of versions of a record, and zero when there never was one.
+func (o *op) latest(kind, id string) int { return len(o.files[kind+"/"+id]) }
+
+// ids lists the records of a kind that were ever written, also the lost ones.
+func (o *op) ids(kind string) []string {
+	out := []string{}
+	for key := range o.files {
+		if id, ok := strings.CutPrefix(key, kind+"/"); ok {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// load reads a version and holds it to its line. What the order names and the
+// folder does not have is lost, which is not the same as never written.
+func load[T interface{ line() int }](o *op, kind, id string, version int) (T, string, error) {
+	var none T
+	list := o.files[kind+"/"+id]
+	n := version
+	if single(kind) {
+		n = 0
+	}
+	x, err := o.Version(kind, id, n)
+	if version < 1 || version > len(list) {
+		if err == nil {
+			err = refs.ErrDamaged // the order lost its end
+		}
+		return none, "", err
+	}
+	f := list[version-1]
+	if errors.Is(err, refs.ErrNotFound) || err == nil && x.Ref.SHA256 != f.SHA256 {
+		err = refs.ErrDamaged
+	}
+	if err != nil {
+		return none, "", err
+	}
+	out, err := refs.Read[T](x)
+	if err != nil || out.line() != f.order {
+		return none, "", errors.Join(refs.ErrDamaged, err)
+	}
+	return out, f.SHA256, nil
+}
+
+// last reads the newest version.
+func last[T interface{ line() int }](o *op, kind, id string) (T, int, string, error) {
+	n := o.latest(kind, id)
+	x, sha, err := load[T](o, kind, id, max(n, 1))
+	return x, n, sha, err
+}
+
+// events reads a log and holds every line of it to the order.
+func events[T any](o *op, kind, id string) ([]T, error) {
+	raw, err := o.Lines(kind, id)
+	if err != nil {
+		return nil, err
+	}
+	list := o.files[kind+"/"+id]
+	if len(raw) != len(list) {
+		return nil, refs.ErrDamaged
+	}
+	out := []T{}
+	for i, line := range raw {
+		var x T
+		if fs.Hash(line) != list[i].SHA256 || fs.Decode(line, &x) != nil {
+			return nil, refs.ErrDamaged
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// output finds what a request wrote of a kind.
+func output[T any](r refs.Result, kind string) (T, refs.Ref, error) {
+	var none T
+	for _, x := range r.Outputs {
+		if x.Ref.Kind == kind {
+			out, err := refs.Read[T](x)
+			return out, x.Ref, err
+		}
+	}
+	return none, refs.Ref{}, refs.ErrDamaged
+}
+
+// core is who writes what the core found out by itself.
+var core = refs.Assistant("core", "core")
+
+// outside are the names by which others refer to three of the kinds.
+var outside = map[string]string{"hypothesis": hypothesis, "explanation": explanation, "finding": finding}
+
+// named gives a stored version the name that others know it by.
+func named(r refs.Ref) refs.Ref {
+	r.Kind = strings.TrimPrefix(r.Kind, "reasoning_")
+	return r
+}
+
+// Resolve serves Journal.External. A version never changes, so it is read without
+// the lock, which the caller may not hold or may hold already.
+func (s *Store) Resolve(r refs.Ref) (refs.Object, error) {
+	kind := outside[r.Kind]
+	if kind == "" {
+		return refs.Object{}, refs.ErrKind
+	}
+	if !fs.ID(r.Study.ID) || !fs.ID(r.ID) || r.Version < 1 {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	name := file{Kind: kind, ID: r.ID, Version: r.Version}.path(r.Study)
+	b, err := s.Journal.Root.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	if err != nil {
+		return refs.Object{}, err
+	}
+	half, err := s.Journal.Unpublished(r.Study)
+	if err != nil {
+		return refs.Object{}, err
+	}
+	if half[name] {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	if fs.Hash(b) != r.SHA256 {
+		return refs.Object{}, refs.ErrDigest
+	}
+	return refs.Object{Ref: r, Content: b}, nil
+}
+
+var _ refs.Resolver = (*Store)(nil)

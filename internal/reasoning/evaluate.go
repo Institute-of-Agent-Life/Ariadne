@@ -1,0 +1,349 @@
+package reasoning
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/reqid"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust"
+)
+
+// What a result says about a prediction, and all of them about a version.
+const (
+	Consistent    = "consistent"
+	Contradicts   = "contradicts"
+	Inconclusive  = "inconclusive"
+	NoEligibleRun = "no_eligible_run"
+)
+
+type Observed struct {
+	Estimate json.Number   `json:"estimate"`
+	CI       []json.Number `json:"ci"`
+	Level    json.Number   `json:"level"`
+	N        int           `json:"n"`
+}
+
+// Result is what one run says about one version.
+type Result struct {
+	Run          string    `json:"run"`
+	RunSHA256    string    `json:"run_sha256"`
+	ReportSHA256 string    `json:"report_sha256"`
+	EndedAt      time.Time `json:"ended_at"`
+	Observed     Observed  `json:"observed"`
+	Verdict      string    `json:"verdict"`
+	Deviations   []string  `json:"deviations"` // settings, sample or level
+}
+
+// decides says whether a result counts. One that deviates from what was
+// registered only stands beside the others.
+func (r Result) decides() bool { return len(r.Deviations) == 0 }
+
+// verdict compares the reported interval with the prediction.
+func (p Prediction) verdict(ci []json.Number) (string, error) {
+	if len(ci) != 2 {
+		return "", refs.ErrDamaged
+	}
+	low, err := ci[0].Float64()
+	high, other := ci[1].Float64()
+	if err != nil || other != nil {
+		return "", refs.ErrDamaged
+	}
+	from, to := 0.0, 0.0
+	if p.Direction == "zero" {
+		from, to = *p.Equivalence.Low, *p.Equivalence.High
+	}
+	above, below := low > to, high < from
+	switch {
+	case p.Direction == "positive" && above, p.Direction == "negative" && below, p.Direction == "zero" && low >= from && high <= to:
+		return Consistent, nil
+	case above || below:
+		return Contradicts, nil
+	}
+	return Inconclusive, nil
+}
+
+// keysSHA is the identity of a sample. The keys are sorted.
+func keysSHA(keys []string) string { return fs.Hash([]byte(strings.Join(keys, "\n"))) }
+
+// result is a run of the study that reports an estimate, or that should have.
+type result struct {
+	run, sha, term string
+	ended          time.Time
+	model          *estmodel.Model
+	unproven       string // why the run or its report proves nothing
+}
+
+// runs is what the archive holds at one moment. unknown are the runs that nobody
+// can assign to a study or read.
+type runs struct {
+	list    []result
+	unknown []Prior
+}
+
+// scan reads every run of the study. It takes no lock.
+func (s *Store) scan(study refs.Study) (*runs, error) {
+	out := &runs{unknown: []Prior{}}
+	err := trust.Each(s.Runs, s.Workspace, study, func(f trust.Found) error {
+		if f.Err != nil && !errors.Is(f.Err, trust.ErrUntrusted) {
+			out.unknown = append(out.unknown, Prior{Run: f.ID, Why: "unknown_run"})
+			return nil
+		}
+		if _, err := estmodel.File(f.V, "support", "model.json"); err != nil {
+			return nil // it does not say what it estimated, so it is no test of anything
+		}
+		r := f.V.Record
+		x := result{run: f.ID, sha: f.V.RunSHA256(), term: f.V.Manifest.Target.Term}
+		var bad error
+		if x.ended, bad = time.Parse(time.RFC3339Nano, r.EndedAt); bad != nil {
+			out.unknown = append(out.unknown, Prior{Run: f.ID, Why: "unknown_run"})
+			return nil
+		}
+		x.model, bad = estmodel.Check(f.V)
+		if r.Status == "failed" && x.model.ModelSHA256 == "" && f.V.Estimate.Reason != "" {
+			return nil // it showed no result to anybody
+		}
+		if f.Err != nil {
+			x.unproven = "untrusted"
+		} else if bad != nil {
+			x.unproven = "unverified_report"
+		}
+		out.list = append(out.list, x)
+		return nil
+	})
+	slices.SortFunc(out.list, func(a, b result) int { return cmp.Or(a.ended.Compare(b.ended), strings.Compare(a.run, b.run)) })
+	return out, err
+}
+
+// about says whether a run estimates what a prediction is about. Without a
+// checked report this goes by what the run was started with.
+func (x *result) about(e Estimand) bool {
+	if x.unproven == "" {
+		return x.model.Report.Formula.Outcome == e.Outcome && x.model.Report.Term == e.Term
+	}
+	outcome := x.model.Expected.Outcome
+	return x.term == e.Term && (outcome == "" || outcome == e.Outcome)
+}
+
+func sameSettings(a, b estmodel.Settings) bool {
+	x, err := refs.Digest(a)
+	y, other := refs.Digest(b)
+	return err == nil && other == nil && x == y
+}
+
+// timing finds out whether results were there before the prediction, among the
+// runs that before selects. Registering and evaluating both go by it.
+func (r *runs) timing(p Prediction, before func(*result) bool) (string, []Prior) {
+	timing, prior := ExAnte, []Prior{}
+	for i := range r.list {
+		x := &r.list[i]
+		known := x.model.Expected.Outcome != ""
+		if !before(x) || !x.about(p.Estimand) || known && !sameSettings(x.model.Expected, p.Settings.Settings) {
+			continue
+		}
+		why := x.unproven
+		if why == "" {
+			timing, why = PostHoc, "trusted"
+		} else if timing == ExAnte {
+			timing = Unknown
+		}
+		prior = append(prior, Prior{x.run, x.sha, why})
+	}
+	return timing, prior
+}
+
+// judge says what a run means for a prediction.
+func (x *result) judge(p Prediction) (Result, error) {
+	m := x.model
+	i := m.Report.Inference
+	v, err := p.verdict(i.CI)
+	out := Result{x.run, x.sha, m.ModelSHA256, x.ended, Observed{i.Estimate, i.CI, i.Level, m.Report.N}, v, []string{}}
+	if !sameSettings(m.Expected, p.Settings.Settings) {
+		out.Deviations = append(out.Deviations, "settings")
+	}
+	if keysSHA(m.Keys) != p.Sample.SHA256 {
+		out.Deviations = append(out.Deviations, "sample")
+	}
+	if level, bad := i.Level.Float64(); bad != nil || level != p.Level {
+		out.Deviations = append(out.Deviations, "level")
+	}
+	return out, err
+}
+
+// Judged is a result with what holds for it now.
+type Judged struct {
+	Result
+	// Doubt is set when the run can no longer be trusted. A result against the
+	// prediction counts all the same, and any other one does not.
+	Doubt  string `json:"doubt,omitempty"`
+	Counts bool   `json:"counts"`
+}
+
+type Evaluation struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	// Timing can be worse than what the version was registered with, if a run
+	// turned up that had ended before.
+	Timing  string   `json:"timing"`
+	Prior   []Prior  `json:"prior"`
+	Results []Judged `json:"results"`
+	// Unproven are runs about the same estimand that cannot be evidence, and
+	// runs that got lost since the version was registered.
+	Unproven    []Prior `json:"unproven"`
+	Result      string  `json:"result"`
+	Respecified bool    `json:"respecified_after_contradiction"`
+	Checks      []Check `json:"checks"`
+	State       string  `json:"state"`
+	// Lapsed says that the researcher called it supported and the results do not
+	// say so any more.
+	Lapsed bool `json:"lapsed,omitempty"`
+}
+
+// evaluate works out what all runs say about a version. The second value holds
+// the results that are not on record yet.
+func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []Result, error) {
+	h, err := o.hypothesis(id, version)
+	if err != nil {
+		return Evaluation{}, nil, err
+	}
+	log, err := events[entry](o, event, id)
+	if err != nil {
+		return Evaluation{}, nil, err
+	}
+	e := Evaluation{ID: id, Version: version, Timing: h.Timing, Prior: h.Prior, Results: []Judged{}, Unproven: []Prior{}, Respecified: h.Respecified, Checks: h.Checks, State: h.State}
+	after := func(x *result) bool { return x.ended.After(h.Wall) }
+	if h.Timing == ExAnte {
+		e.Timing, e.Prior = seen.timing(h.Prediction, func(x *result) bool { return !after(x) })
+	}
+	var fresh []Result
+	recorded, current := map[[2]string]bool{}, map[[2]string]bool{}
+	for _, x := range log {
+		if x.Version == version && x.Result != nil {
+			recorded[[2]string{x.Result.Run, x.Result.RunSHA256}] = true
+		}
+	}
+	for i := range seen.list {
+		x := &seen.list[i]
+		if !x.about(h.Prediction.Estimand) || e.Timing == ExAnte && !after(x) {
+			continue
+		}
+		if x.unproven != "" {
+			e.Unproven = append(e.Unproven, Prior{x.run, x.sha, x.unproven})
+			continue
+		}
+		r, err := x.judge(h.Prediction)
+		if err != nil {
+			return Evaluation{}, nil, err
+		}
+		key := [2]string{x.run, x.sha}
+		current[key] = true
+		e.Results = append(e.Results, Judged{Result: r, Counts: r.decides()})
+		if !recorded[key] {
+			fresh = append(fresh, r)
+		}
+	}
+	for _, x := range log {
+		if x.Version != version || x.Result == nil || current[[2]string{x.Result.Run, x.Result.RunSHA256}] {
+			continue
+		}
+		r := *x.Result
+		e.Results = append(e.Results, Judged{r, seen.doubt(r.Run), r.decides() && r.Verdict == Contradicts})
+	}
+	slices.SortFunc(e.Results, func(a, b Judged) int { return cmp.Or(a.EndedAt.Compare(b.EndedAt), strings.Compare(a.Run, b.Run)) })
+	lost := false
+	for _, p := range seen.unknown {
+		if !slices.ContainsFunc(h.Prior, func(q Prior) bool { return q.Run == p.Run && q.Why == p.Why }) {
+			lost, e.Unproven = true, append(e.Unproven, p)
+		}
+	}
+	e.Result = conclude(e.Results, lost)
+	if e.State == Supported && e.Result != Consistent {
+		e.State, e.Lapsed = Active, true
+	}
+	return e, fresh, nil
+}
+
+// doubt says why a recorded result has no run behind it any more.
+func (r *runs) doubt(run string) string {
+	for _, x := range r.list {
+		if x.run == run && x.unproven != "" {
+			return x.unproven
+		}
+	}
+	return "unknown_run"
+}
+
+// conclude goes by all results that count. One against the prediction is enough,
+// whatever came later. If a run got lost, nobody knows whether all agree.
+func conclude(list []Judged, lost bool) string {
+	n, agree := 0, 0
+	for _, r := range list {
+		if !r.Counts {
+			continue
+		}
+		if r.Verdict == Contradicts {
+			return Contradicts
+		}
+		if n++; r.Verdict == Consistent {
+			agree++
+		}
+	}
+	switch {
+	case n == 0:
+		return NoEligibleRun
+	case agree < n || lost:
+		return Inconclusive
+	}
+	return Consistent
+}
+
+// keep records results, so that they outlast their runs.
+func (o *op) keep(id string, version int, list []Result) error {
+	for _, r := range list {
+		if err := o.log(id, version, core, entry{Result: &r}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Evaluate says what all runs of the study mean for a version. Nobody chooses the
+// runs. New results are on record before anybody gets to see them.
+//
+// The answer holds estimates. Whoever passes it on has to note first that it was
+// shown.
+func (s *Store) Evaluate(study refs.Study, id string, version int) (Evaluation, error) {
+	seen, err := s.scan(study)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	var e Evaluation
+	var fresh []Result
+	err = s.read(study, func(o *op) error { e, fresh, err = o.evaluate(id, version, seen); return err })
+	if err != nil || len(fresh) == 0 {
+		return e, err
+	}
+	sha, err := refs.Digest(fresh)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	r := s.request(study, core, reqid.Child("evaluation", study.Dir(), id, strconv.Itoa(version), sha), "hypothesis.evaluate", []any{id, version, fresh})
+	r.Empty = true // somebody else may have recorded them meanwhile
+	_, err = s.write(s.Journal.Write, r, func(o *op) error {
+		if e, fresh, err = o.evaluate(id, version, seen); err != nil {
+			return err
+		}
+		return o.keep(id, version, fresh)
+	})
+	if err != nil {
+		return Evaluation{}, err
+	}
+	return e, nil
+}
