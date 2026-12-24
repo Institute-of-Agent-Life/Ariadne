@@ -8,7 +8,7 @@ import { useAction } from './useDesk'
 
 const names = { changes: '我改了什么', exceptions: '要保留的例外', open: '没解决的问题', next: '接下来可以做的' }
 type Lists = Record<keyof typeof names, string[] | null>
-interface Reply { handback: Lists; budget: Status }
+interface Reply { handback: Lists; budget: Status | null }
 export interface Handed extends Reply { takeover: string }
 const units: Record<keyof Limits, string> = { cost: '费用', seconds: '秒数', processes: '并行进程', count: '次数' }
 
@@ -68,12 +68,13 @@ function HandBack({ task, by, after, handed }: Parameters<typeof TakenOver>[0]) 
 
 // What the core stored for the next channel, and what the study may still use.
 export function HandedBack({ handback, budget }: Handed) {
-  const rest = Object.entries(left(budget)) as [keyof Limits, number][]
+  const rest = Object.entries(budget ? left(budget) : {}) as [keyof Limits, number][]
   return <div data-testid="task-handed">
     <h3>已交还</h3>
     {(Object.keys(names) as (keyof typeof names)[]).map(key =>
       <p key={key}>{names[key]} · {handback[key]?.length ? handback[key].join('；') : '没有写'}</p>)}
-    <p>交还时本研究剩余额度 · {rest.length ? rest.map(([key, n]) => units[key] + ' ' + n).join(' · ') : '没有设上限'}
-      {budget.Unknown > 0 && ` · 已预留的额度里，其中 ${budget.Unknown} 的费用未知`}</p>
+    <p>交还时本研究剩余额度 · {!budget ? '这项任务没有写明是真实还是合成研究，算不出来'
+      : rest.length ? rest.map(([key, n]) => units[key] + ' ' + n).join(' · ') : '没有设上限'}
+      {!!budget && budget.Unknown > 0 && ` · 已预留的额度里，其中 ${budget.Unknown} 的费用未知`}</p>
   </div>
 }

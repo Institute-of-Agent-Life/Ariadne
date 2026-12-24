@@ -225,7 +225,7 @@ func TestHTTP(t *testing.T) {
 	var saved selection
 	must(t, json.Unmarshal(request(t, a, selections, s, 201), &saved))
 	want := fmt.Sprintf("sel-%x", sha256.Sum256([]byte(id+"\n"+s.RequestID)))[:36]
-	if saved.ID != want || saved.Status != "ok" || saved.Question == "" || !saved.Synthetic || saved.Note != s.Note || len(saved.Items) != 2 || saved.Items[0].Text != "保存" || saved.Items[1].Text != "自动保" || saved.Items[0].RecordSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("自动保存覆盖了草稿，我只好重写。"))) {
+	if saved.ID != want || saved.Status != "ok" || saved.Question == "" || !*saved.Synthetic || saved.Note != s.Note || len(saved.Items) != 2 || saved.Items[0].Text != "保存" || saved.Items[1].Text != "自动保" || saved.Items[0].RecordSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("自动保存覆盖了草稿，我只好重写。"))) {
 		t.Fatal(saved)
 	}
 	path := selections + "/" + saved.ID

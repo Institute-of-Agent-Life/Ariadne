@@ -134,7 +134,7 @@ func readCells(raw []byte, key []string, comma rune) (*sheet, error) {
 		r = baseline.NewCSVReader(raw)
 	}
 	if r == nil {
-		return nil, ErrInvalid
+		return nil, fmt.Errorf("%w: 编码或换行无效", ErrInvalid)
 	}
 	r.Comma = comma
 	s := &sheet{table: table{}}
@@ -152,7 +152,7 @@ func readCells(raw []byte, key []string, comma rune) (*sheet, error) {
 	seen := map[string]bool{}
 	for _, k := range s.columns {
 		if strings.TrimSpace(k) == "" || seen[k] {
-			return nil, ErrInvalid
+			return nil, fmt.Errorf("%w: 列名为空或重复", ErrInvalid)
 		}
 		seen[k] = true
 	}
@@ -174,7 +174,7 @@ func readCells(raw []byte, key []string, comma rune) (*sheet, error) {
 		}
 		id := v.id(key)
 		if id == "" || s.table[id] != nil {
-			return nil, ErrInvalid
+			return nil, fmt.Errorf("%w: 第 %d 行的键为空或重复", ErrInvalid, s.rows)
 		}
 		s.table[id] = v
 	}

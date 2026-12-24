@@ -45,7 +45,7 @@ func TestRiskResume(t *testing.T) {
 			author = testIdentity(t, s, author)
 			peer = testIdentity(t, s, peer)
 			a, b := author.Fingerprint(), peer.Fingerprint()
-			obj := Object{Study: "study", BaseRunSHA256: "inputs"}
+			obj := Object{Study: "study", Synthetic: jobs.Synthetic, BaseRunSHA256: "inputs"}
 			probe := func(id string) (Executor, error) {
 				if id == a {
 					return author, nil
@@ -55,7 +55,7 @@ func TestRiskResume(t *testing.T) {
 			grant := func(id, fp, action string) Grant {
 				return Grant{ID: id, Fingerprint: fp, Action: action, Object: obj, ExpiresAt: time.Now().Add(time.Hour)}
 			}
-			p := Policy{Study: "study", Risks: []string{"assist_code"}, Channels: map[string]Channel{"author": {a, "trial", "summary"}, "peer": {b, "trial", "summary"}}, Grants: []Grant{grant("make", a, "assist_code"), grant("resume", a, "resume_after_risk"), grant("review", b, "model_call")}}
+			p := Policy{Study: "study", Synthetic: jobs.Synthetic, Risks: []string{"assist_code"}, Channels: map[string]Channel{"author": {a, "trial", "summary"}, "peer": {b, "trial", "summary"}}, Grants: []Grant{grant("make", a, "assist_code"), grant("resume", a, "resume_after_risk"), grant("review", b, "model_call")}}
 			if kind == "absent" {
 				delete(p.Channels, "peer")
 			}
@@ -132,7 +132,7 @@ func TestRiskResume(t *testing.T) {
 			case "live":
 				check.Idle = func(*jobs.Job) bool { return false }
 			case "quota":
-				prices.Studies = map[string]budget.Limits{"study": {Cost: 2}}
+				prices.Studies = map[string]budget.Limits{"study@synthetic": {Cost: 2}}
 				must(budget.Publish(s, prices, true, 1))
 			}
 			reason := "approved"

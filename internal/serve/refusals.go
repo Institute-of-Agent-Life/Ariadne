@@ -102,6 +102,8 @@ func detail(e error) (text string, more map[string]any) {
 		uploading *incomplete
 		runs      *unchecked
 		open      *jobs.OpenSearch
+		limits    *lostLimits
+		gone      *jobs.Loss
 	)
 	switch {
 	case errors.As(e, &no):
@@ -126,6 +128,10 @@ func detail(e error) (text string, more map[string]any) {
 		return runs.Error(), map[string]any{"runs": runs.runs}
 	case errors.As(e, &open):
 		return open.Error(), map[string]any{"open_job": open.Job}
+	case errors.As(e, &limits):
+		return limits.Error(), map[string]any{"loss": limits.Loss, "name": limits.name}
+	case errors.As(e, &gone):
+		return gone.Error(), map[string]any{"loss": gone}
 	case errors.Is(e, errWhoseStudy):
 		return "请写明研究的编号，以及它是不是合成研究", map[string]any{}
 	case errors.Is(e, refs.ErrInvalid):

@@ -293,9 +293,9 @@ func Check(target string, probe Probe) (*Report, error) {
 	}
 	defer root.Close()
 	sealed, _ := receipts(root)
-	put := map[string]bool{}
+	known := newRawData()
 	if d, e := branch.Open(runs, work); e == nil {
-		put = replacements(d, m.Items)
+		known.received(d, runs, m.Items)
 		d.Close()
 	}
 	for _, id := range ids {
@@ -306,7 +306,7 @@ func Check(target string, probe Probe) (*Report, error) {
 		var absent []string
 		e := error(fail(Invalid, "runs/"+id))
 		if !altered[id] {
-			v, absent, e = baseline.OpenPartial(filepath.Join(runs, id), lent(raw[id], put))
+			v, absent, e = known.open(runs, id, raw[id])
 		}
 		if e == nil {
 			x.OriginRoot = v.Record.Root

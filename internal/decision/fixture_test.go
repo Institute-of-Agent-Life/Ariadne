@@ -287,11 +287,11 @@ func (f *fixture) channel(t *testing.T) {
 	s := calls(f.Dispatcher)
 	must(t, policy.ConfirmExecutor(s, x, true))
 	grant := policy.Grant{ID: "call", Fingerprint: x.Fingerprint(), Action: "model_call", Object: excerpt, ExpiresAt: time.Now().Add(time.Hour)}
-	must(t, policy.Publish(s, policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"synthetic": {Fingerprint: x.Fingerprint(), Autonomy: "trial", Egress: "summary"}}, Grants: []policy.Grant{grant}}, true, 0))
+	must(t, policy.Publish(s, policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"synthetic": {Fingerprint: x.Fingerprint(), Autonomy: "trial", Egress: "summary"}}, Grants: []policy.Grant{grant}}, true, 0))
 	must(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"synthetic/model_call": 7}}, true, 0))
 }
 
-var excerpt = policy.Object{Study: "t01", BaseRunSHA256: "synthetic"}
+var excerpt = policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: "synthetic"}
 
 // calls is the store through which that agent works.
 func calls(d *branch.Dispatcher) *jobs.Store {
@@ -303,7 +303,7 @@ func calls(d *branch.Dispatcher) *jobs.Store {
 // turn is one request of the agent.
 func turn(t *testing.T, s *jobs.Store, request, task string) jobs.Binding {
 	t.Helper()
-	p, e := policy.Current(s, "t01")
+	p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	return jobs.Binding{RequestID: request, StepKey: request, OriginStep: request, TaskID: task, Kind: "model_turn", Executor: p.Channels["synthetic"].Fingerprint, PolicyVersion: p.Version, GrantIDs: []string{"call"}, ContextID: "ctx", ContextSHA256: strings.Repeat("0", 64)}
 }
@@ -313,12 +313,12 @@ func (f *fixture) agent(t *testing.T) branch.Agent {
 	t.Helper()
 	f.channel(t)
 	s := calls(f.Dispatcher)
-	p, e := policy.Current(s, "t01")
+	p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	v, e := baseline.OpenVerified(f.runs + "/" + f.base)
 	must(t, e)
 	defer v.Close()
-	o := policy.Object{Study: "t01", BaseRunSHA256: v.RunSHA256(), Scopes: []string{"batch"}}
+	o := policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: v.RunSHA256(), Scopes: []string{"batch"}}
 	for _, x := range v.Manifest.Files {
 		if x.Role == "script" {
 			o.Scripts = append(o.Scripts, x.SHA256)
@@ -350,7 +350,7 @@ func (f *fixture) call(t *testing.T, a branch.Agent, task, id, tool, proposal st
 		j, e = s.BlockRun(b, []string{"authorization"})
 	} else {
 		// Only the parentage of this call matters, so no policy looks at it.
-		raw, one := &jobs.Store{Root: s.Root}, budget.Request{Study: "t01", Channel: "synthetic", Grant: "view", Local: budget.LocalProcess(b.Kind), Seconds: 1}
+		raw, one := &jobs.Store{Root: s.Root}, budget.Request{Study: "t01", Synthetic: jobs.Synthetic, Channel: "synthetic", Grant: "view", Local: budget.LocalProcess(b.Kind), Seconds: 1}
 		raw.Reserve = func(j *jobs.Job) error { return budget.Reserve(raw, j, one) }
 		raw.Charge = func(j *jobs.Job, k string, n int64) error { return budget.Charge(raw, j, k, n) }
 		j, e = raw.ExecuteExternal(b, done(raw))

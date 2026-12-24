@@ -24,6 +24,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
@@ -183,19 +184,19 @@ func (f *errandFixture) launches() int {
 }
 func (f *errandFixture) probe(t *testing.T, id, request string) (a agent.Access) {
 	t.Helper()
-	f.api.ask(t, 200, "channels/"+id+"/probe", obj{"request_id": request + "-" + id, "body": obj{"study": "t01"}}, &a)
+	f.api.ask(t, 200, "channels/"+id+"/probe", obj{"request_id": request + "-" + id, "body": obj{"study": "t01", "synthetic": true}}, &a)
 	return a
 }
 func (f *errandFixture) publish(t *testing.T, edit func(*policy.Policy)) {
 	t.Helper()
-	p, e := policy.Current(f.Jobs(), "t01")
+	p, e := policy.Current(f.Jobs(), refs.Study{ID: "t01", Synthetic: true})
 	require(t, e)
-	p.Study = "t01"
+	p.Study, p.Synthetic = "t01", jobs.Synthetic
 	p.Channels, p.Grants = map[string]policy.Channel{}, nil
 	for id, action := range map[string]string{"helper": "assist_code", "yuki": "yuki_delegate"} {
 		p.Channels[id] = policy.Channel{Fingerprint: f.fps[id], Autonomy: "explore", Egress: "summary"}
 		for _, a := range []string{action, "resume_after_risk"} {
-			p.Grants = append(p.Grants, policy.Grant{ID: id + "-" + a, Fingerprint: f.fps[id], Action: a, Object: policy.Object{Study: "t01", BaseRunSHA256: f.sha, WallSeconds: 60}, ExpiresAt: time.Now().Add(time.Hour)})
+			p.Grants = append(p.Grants, policy.Grant{ID: id + "-" + a, Fingerprint: f.fps[id], Action: a, Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: f.sha, WallSeconds: 60}, ExpiresAt: time.Now().Add(time.Hour)})
 		}
 	}
 	edit(&p)
@@ -265,7 +266,7 @@ func (f *errandFixture) shown(t *testing.T, id string) agent.Access {
 			Access *agent.Access `json:"access"`
 		} `json:"channels"`
 	}
-	f.api.ask(t, 200, "channels", nil, &v)
+	f.api.ask(t, 200, "channels?study=t01&synthetic=true", nil, &v)
 	for _, c := range v.Channels {
 		if c.ID == id && c.Access != nil {
 			return *c.Access
@@ -445,7 +446,7 @@ func TestErrandRemote(t *testing.T) {
 		t.Helper()
 		f.publish(t, func(p *policy.Policy) {
 			if ends > 0 {
-				p.Grants = append(p.Grants, policy.Grant{ID: "alone", Fingerprint: f.fps["yuki"], Action: "background", Object: policy.Object{Study: "t01", BaseRunSHA256: f.sha}, ExpiresAt: time.Now().Add(ends)})
+				p.Grants = append(p.Grants, policy.Grant{ID: "alone", Fingerprint: f.fps["yuki"], Action: "background", Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: f.sha}, ExpiresAt: time.Now().Add(ends)})
 			}
 		})
 		var v struct {
@@ -474,9 +475,7 @@ func TestErrandRemote(t *testing.T) {
 	f.publish(t, func(p *policy.Policy) { p.Grants = nil })
 	late := f.request("late", "yuki", "撤權之後", true)
 	f.confirm(t, late)
-	if code, e := f.api.call("delegations", late, nil); e != nil || code != 403 {
-		t.Fatal(code, e)
-	}
+	f.api.ask(t, 403, "delegations", late, nil)
 	if f.yuki.Count("POST", "/") != 1 {
 		t.Fatal("sent without a grant")
 	}
@@ -522,7 +521,7 @@ func TestErrandRestart(t *testing.T) {
 	f.fps["second"] = f.probe(t, "second", "new").Executor
 	f.publish(t, func(p *policy.Policy) {
 		p.Channels["second"] = policy.Channel{Fingerprint: f.fps["second"], Autonomy: "explore", Egress: "summary"}
-		p.Grants = append(p.Grants, policy.Grant{ID: "second", Fingerprint: f.fps["second"], Action: "yuki_delegate", Object: policy.Object{Study: "t01", BaseRunSHA256: f.sha}, ExpiresAt: time.Now().Add(time.Hour)})
+		p.Grants = append(p.Grants, policy.Grant{ID: "second", Fingerprint: f.fps["second"], Action: "yuki_delegate", Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: f.sha}, ExpiresAt: time.Now().Add(time.Hour)})
 	})
 	b, e := budget.Current(f.Jobs())
 	require(t, e)
@@ -652,7 +651,7 @@ func TestErrandWaits(t *testing.T) {
 	f.publish(t, func(p *policy.Policy) {
 		p.Risks = []string{"assist_code"}
 		p.Channels["peer"] = policy.Channel{Fingerprint: peer, Autonomy: "trial", Egress: "summary"}
-		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: peer, Action: "model_call", Object: policy.Object{Study: "t01", BaseRunSHA256: f.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
+		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: peer, Action: "model_call", Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: f.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
 	})
 	in := f.request("risky", "helper", "有風險的工作", true)
 	shown := f.confirm(t, in)

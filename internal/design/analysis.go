@@ -273,7 +273,8 @@ func apply(s *estmodel.Settings, flag, value string, p estmodel.Patch) bool {
 		return d.Decode(&s.Sample) == nil
 	case "inference":
 		s.Inference = estmodel.Inference{}
-		return d.Decode(&s.Inference) == nil
+		_, err := contrast.DecodeUnique(raw, &estmodel.Inference{}) // one spelling of each name
+		return err == nil && d.Decode(&s.Inference) == nil
 	case "engine":
 		return d.Decode(&s.Engine) == nil
 	case "products":

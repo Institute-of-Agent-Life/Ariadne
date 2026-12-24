@@ -93,6 +93,9 @@ func (r *Runner) Continue(from string, q Request) (string, error) {
 	if old.Kind != "task" {
 		return "", ErrInvalid
 	}
+	if e = t.Identified(); e != nil {
+		return "", e // the new task could not refer to anything in it
+	}
 	q.Study, q.Base, q.Fields, q.Selection, q.Goal = t.Study, old.Base, old.Fields, t.Selection, t.Goal
 	if q.Limits.Turns == 0 {
 		q.Limits = old.Limits
@@ -411,7 +414,7 @@ func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Repo
 		b := jobs.Binding{RequestID: request, Kind: "tool_call", TaskID: t.ID, StepKey: "handoff-" + name, OriginStep: "step-" + Letters(request), Executor: spec.Executor, Tool: "describe_run"}
 		b.Args, _ = json.Marshal(toolArgs{Run: report.Run})
 		b.CallID, b.ArgumentsSHA256 = b.StepKey, hash(b.Args)
-		if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary"); e != nil {
+		if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "read_summary"); e != nil {
 			return Result{}, e
 		}
 		_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error {

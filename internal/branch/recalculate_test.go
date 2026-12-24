@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -201,36 +202,65 @@ func TestModelLeverIsMissing(t *testing.T) {
 	refusedFor(t, f, f.ref(t), "model_lever_missing")
 }
 
-// The proposal keeps the files in their order and names the change and the record
-// of the scripts. The same request without them is still the same.
-func TestProposeIfReplaced(t *testing.T) {
-	t.Parallel()
+// The same holds for a request that replaces inputs. What follows from the replaced
+// files need not be said, and nobody is asked for the content again.
+func TestProposeIfReplaces(t *testing.T) {
 	f := inputs(t, nil)
-	script := f.amended(t, cleaner, `value = number(100 * numerator / denominator)`, `value = number(50 * numerator / denominator)`)
-	list := append([]Replace{f.put(t, cleaner, upload(script), []byte(script))}, f.pair(t, units, 2, f.newUnits(t))...)
+	next := f.amended(t, cleaner, "def clean(args):\n", "def clean(args):\n    # same\n")
+	list := append(f.pair(t, units, 2, f.newUnits(t)), f.put(t, cleaner, upload(next), []byte(next)))
+	slices.SortFunc(list, func(a, b Replace) int { return strings.Compare(b.Path, a.Path) }) // not the order on record
 	in := f.input("", list...)
-	ask := func(in Input, cond func() error) (refs.Receipt, error) {
+	ask := func(in Input, request string, cond error) (refs.Receipt, error) {
+		t.Helper()
 		raw, e := json.Marshal(in)
 		must(t, e)
-		return f.ProposeIf(raw, "child-inputs", cond)
+		return f.ProposeIf(raw, request, func() error { return cond })
 	}
-	never := func() error { t.Error("asked for a proposal that exists"); return nil }
-	made, e := ask(in, func() error { return nil })
+	made, e := ask(in, "child-1", nil)
 	must(t, e)
-	if again, e := ask(in, never); e != nil || again != made {
-		t.Fatal("the same request", again, e)
-	}
 	p, e := f.Proposal(made.ID)
 	must(t, e)
-	other := in
-	other.Replace = list[1:]
-	named := in
-	named.Changes = []Change{{Lever: scopeInputs, Old: p.Changes[0].Old, New: p.Changes[0].Old}}
-	coded := in
-	coded.Code = &Code{ID: p.Code.ID}
-	for name, in := range map[string]Input{"fewer files": other, "another change": named, "a record of code": coded} {
-		if got, e := ask(in, never); !errors.Is(e, ErrConflict) || got != (refs.Receipt{}) {
-			t.Error(name, got, e)
+	if p.Code == nil || len(p.Changes) != 1 || len(p.Replace) != 3 || p.Replace[0].Path != list[2].Path {
+		t.Fatalf("%+v", p)
+	}
+	f.Inputs = nil
+	never := errors.New("asked again")
+	said := in
+	said.Changes, said.Replace = p.Changes, p.Replace
+	for name, same := range map[string]Input{"the same": in, "all of it said": said} {
+		if again, e := ask(same, "child-1", never); e != nil || again != made {
+			t.Errorf("%s: %v %v", name, again, e)
 		}
+	}
+	for name, change := range map[string]func(*Input){
+		"digest":     func(x *Input) { x.Replace[0].SHA256 = strings.Repeat("0", 64) },
+		"source":     func(x *Input) { x.Replace[0].Source = f.output("other") },
+		"fewer":      func(x *Input) { x.Replace = x.Replace[1:] },
+		"twice":      func(x *Input) { x.Replace = append(x.Replace, x.Replace[0]) },
+		"change":     func(x *Input) { x.Changes = []Change{{Lever: scopeInputs, Old: p.Changes[0].Old, New: "x"}} },
+		"code":       func(x *Input) { x.Code = &Code{ID: p.Code.ID} },
+		"scope":      func(x *Input) { x.Scope = "code" },
+		"no content": func(x *Input) { x.Replace = nil },
+	} {
+		other := in
+		other.Replace = slices.Clone(in.Replace)
+		change(&other)
+		for _, cond := range []error{nil, never} {
+			if got, e := ask(other, "child-1", cond); !errors.Is(e, ErrConflict) || got != (refs.Receipt{}) {
+				t.Errorf("another %s: %v %v", name, got, e)
+			}
+		}
+	}
+	// Data alone leave no changed code on record.
+	f = inputs(t, nil)
+	data := recell(t, f.original(t, comments), "comment_id", map[string]map[string]string{"c00650": {"label": "0"}})
+	in = f.input("", f.put(t, comments, f.output("one"), data))
+	made, e = ask(in, "data", nil)
+	must(t, e)
+	if p, e = f.Proposal(made.ID); e != nil || p.Code != nil {
+		t.Fatal(p, e)
+	}
+	if again, e := ask(in, "data", never); e != nil || again != made {
+		t.Error(again, e)
 	}
 }

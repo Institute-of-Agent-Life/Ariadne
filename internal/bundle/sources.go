@@ -81,6 +81,8 @@ var sources = []rule{
 	at(`workspace/comparisons/([^/]+)\.saving\.json`, Comparison, "saving"),
 	at(`workspace/comparisons/([^/]+)\.saved\.json`, Comparison, "saved", "comparison-save"),
 	at(`workspace/comparisons/([^/]+)\.json`, Comparison, "table"),
+	at(`workspace/policy/latest\.json`, Control, "skip"), // it names every study
+	at(`workspace/policy/([^/]+)/v[0-9]+\.json`, Policy, "folder"),
 	at(`workspace/policy/.+`, Policy, "private"),
 	at(`workspace/egress/.+`, Egress, "private"),
 	at(`workspace/budget/.+`, Budget, "private"),
@@ -93,27 +95,26 @@ type source struct {
 	data []byte
 }
 type catalog struct {
-	study           Study
-	files           map[string]source
-	aside           map[string]source // the notes of other studies, which a shared decision may quote
-	unsaid          []byte            // lines that a log goes without, though they are about this study
-	nodes           map[ref]*node
-	found           bool // whether the study has any run
-	undeclared      map[string]bool
-	runs            map[string]baseline.Record
-	decl            map[string]*lineage.Declaration
-	inputs, scripts map[string]bool
-	busy            []string
-	imported        bool               // whether the workspace is an opened handoff
-	omitted         map[string]Item    // raw data that this handoff was made without
-	put             map[string]bool    // digests of what its proposals put in the place of an input
-	placed          map[string]bool    // files in the place of an input, whatever they hold
-	told            *decision.Mainline // what applies without a choice
+	study      Study
+	files      map[string]source
+	aside      map[string]source // the notes of other studies, which a shared decision may quote
+	unsaid     []byte            // lines that a log goes without, though they are about this study
+	nodes      map[ref]*node
+	found      bool // whether the study has any run
+	undeclared map[string]bool
+	runs       map[string]baseline.Record
+	decl       map[string]*lineage.Declaration
+	raw        rawData
+	scripts    map[string]bool
+	busy       []string
+	imported   bool               // whether the workspace is an opened handoff
+	omitted    map[string]Item    // raw data that this handoff was made without
+	told       *decision.Mainline // what applies without a choice
 }
 
 func newCatalog(s Study) *catalog {
 	return &catalog{study: s, files: map[string]source{}, aside: map[string]source{}, nodes: map[ref]*node{}, undeclared: map[string]bool{},
-		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}, placed: map[string]bool{}}
+		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, raw: newRawData(), scripts: map[string]bool{}}
 }
 
 func classify(name string, data []byte) source {
@@ -264,7 +265,9 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 				c.omitted[it.Path] = it
 			}
 		}
-		c.put = replacements(d, m.Items)
+		if e = c.raw.received(d, runs, m.Items); e != nil {
+			return nil, e
+		}
 	}
 	for _, x := range [][2]string{{"runs", runs}, {"workspace", work}} {
 		root, e := os.OpenRoot(x[1])
@@ -348,7 +351,7 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		switch {
 		case f.class == Control && f.via == "job" && o == unknown:
 			unresolved = append(unresolved, p)
-		case f.via == "private" || f.class == Control || f.class == Trial:
+		case f.via == "private" || f.class == Policy || f.class == Control || f.class == Trial:
 			withheld[p] = NotTransferable
 		case f.via == "run" && c.undeclared[f.id]:
 			withheld[p] = Undeclared
@@ -383,11 +386,13 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		}
 		hash := estmodel.SHA(f.data)
 		if withheld[p] == Undeclared {
-		} else if c.inputs[hash] || c.placed[p] {
+		} else if c.raw.inputs[hash] || c.raw.placed(p) {
 			f.class = Raw
 			if !q.Settings.IncludeRaw {
 				withheld[p] = ExcludedRaw
 			}
+		} else if withheld[p] == "" && !q.Settings.IncludeRaw && c.raw.repeats(f) {
+			withheld[p] = ExcludedRaw // its class still tells who wrote the rest of it
 		} else if f.class == Archive && c.scripts[hash] {
 			f.class = Script
 		}

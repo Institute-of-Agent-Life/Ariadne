@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestDispatchChild(t *testing.T) {
@@ -45,9 +46,9 @@ func TestDispatchChild(t *testing.T) {
 	s := d.Jobs()
 	switch op := os.Getenv("R12_OP"); op {
 	case "turn":
-		o := policy.Object{Study: "t01", BaseRunSHA256: "hash"}
+		o := policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: "hash"}
 		policy.Attach(s, func(*jobs.Job) (policy.Object, error) { return o, nil })
-		p, e := policy.Current(s, "t01")
+		p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 		must(t, e)
 		must(t, s.Locked(func() error {
 			return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "test"})
@@ -73,7 +74,7 @@ func TestDispatchChild(t *testing.T) {
 	case "recover":
 		must(t, s.Recover())
 	case "revoke", "edit":
-		p, e := policy.Current(s, "t01")
+		p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 		must(t, e)
 		if os.Getenv("R12_BARRIER") != "" {
 			fmt.Println("ready")
@@ -92,7 +93,7 @@ func TestDispatchChild(t *testing.T) {
 	case "run", "preview":
 		var req Request
 		must(t, json.Unmarshal([]byte(os.Getenv("R12_REQ")), &req))
-		p, e := policy.Current(s, "t01")
+		p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 		must(t, e)
 		a := Agent{Executor: p.Channels["test"].Fingerprint, PolicyVersion: 1, GrantIDs: []string{"view", "execute"}}
 		if op == "run" {
@@ -130,7 +131,7 @@ func TestRevocationBoundaries(t *testing.T) {
 			s := f.Jobs()
 			must(t, policy.Publish(s, pol, true, 0))
 			req := f.authorize(t, p)
-			want, e := policy.Current(s, "t01")
+			want, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			want.Version++
 			want.Grants = nil
@@ -164,7 +165,7 @@ func TestRevocationBoundaries(t *testing.T) {
 			for range 2 {
 				exited(t, child(f, "recover", "", req), 0)
 			}
-			latest, e := policy.Current(s, "t01")
+			latest, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			if latest.Version != 2 || len(latest.Grants) != 0 || !bytes.Equal(encode(want), encode(latest)) {
 				t.Fatal("pending policy lost")
@@ -225,7 +226,7 @@ func TestPolicySnapshotProcesses(t *testing.T) {
 			if a() != 0 || b() != 23 {
 				t.Fatal("stale writer succeeded")
 			}
-			p, e := policy.Current(f.Jobs(), "t01")
+			p, e := policy.Current(f.Jobs(), refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			if p.Version != 2 || (len(p.Grants) == 0) != (first == "revoke") {
 				t.Fatal(p.Version)
@@ -240,7 +241,7 @@ func TestTurnProcessRecovery(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f, p, a, pol := agentSetup(t)
 			s := f.Jobs()
-			pol.Grants = append(pol.Grants, policy.Grant{ID: "call", Fingerprint: a.Executor, Action: "model_call", Object: policy.Object{Study: "t01", BaseRunSHA256: "hash"}, ExpiresAt: time.Now().Add(time.Hour)})
+			pol.Grants = append(pol.Grants, policy.Grant{ID: "call", Fingerprint: a.Executor, Action: "model_call", Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: "hash"}, ExpiresAt: time.Now().Add(time.Hour)})
 			must(t, policy.Publish(s, pol, true, 0))
 			must(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"test/model_call": 6}}, true, 0))
 			c := child(f, "turn", "reply-synced", Request{})
@@ -336,9 +337,9 @@ func TestSharedProcessLimit(t *testing.T) {
 			fp := confirmedAgent(t, s, policy.Executor{Kind: "cli"}).Fingerprint()
 			o, e := f.policyObject(&jobs.Job{Binding: jobs.Binding{Kind: "preview", Proposal: p.ID, ContentSHA256: p.ContentSHA256}})
 			must(t, e)
-			pol := policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"test": {Fingerprint: fp, Autonomy: "simulate", Egress: "summary"}}, Grants: []policy.Grant{{ID: "view", Action: "preview", Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour), Object: o}}}
+			pol := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"test": {Fingerprint: fp, Autonomy: "simulate", Egress: "summary"}}, Grants: []policy.Grant{{ID: "view", Action: "preview", Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour), Object: o}}}
 			must(t, policy.Publish(s, pol, true, 0))
-			must(t, budget.Publish(s, budget.Config{Studies: map[string]budget.Limits{"t01": {Processes: 1}}}, true, 0))
+			must(t, budget.Publish(s, budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Processes: 1}}}, true, 0))
 			local := exec.Command(bin, "branch", "preview", "-runs", f.runs, "-workspace", f.work, "-proposal", p.ID)
 			agent := child(f, "preview", "", Request{Proposal: p.ID, RequestID: "agent"})
 			one, two := local, agent
@@ -367,7 +368,7 @@ func TestSharedProcessLimit(t *testing.T) {
 			if _, e = two.CombinedOutput(); e == nil {
 				t.Error("both admitted")
 			}
-			st, e := budget.Status(s, "t01", "")
+			st, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 			must(t, e)
 			if st.Processes != 1 {
 				t.Fatal(st)
@@ -381,12 +382,12 @@ func TestSharedProcessLimit(t *testing.T) {
 			s = f.Jobs()
 			_, e = f.PreviewRequest("after", p.ID)
 			must(t, e)
-			st, e = budget.Status(s, "t01", "")
+			st, e = budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 			must(t, e)
 			if st.Processes != 0 || st.Seconds < 2 {
 				t.Fatal(st)
 			}
-			must(t, budget.Publish(s, budget.Config{Studies: map[string]budget.Limits{"t01": {Seconds: st.Seconds + 1}}}, true, 1))
+			must(t, budget.Publish(s, budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Seconds: st.Seconds + 1}}}, true, 1))
 			if _, e = f.PreviewRequest("wall", p.ID); !errors.Is(e, budget.ErrLimit) || !strings.Contains(e.Error(), "牆鐘時間") {
 				t.Fatal(e)
 			}

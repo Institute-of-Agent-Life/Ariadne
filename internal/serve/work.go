@@ -102,7 +102,11 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
+	var unsaid *jobs.UnsaidError
+	if errors.As(e, &unsaid) {
+		return unsaid.Error() // which record it is matters more than what it blocks
+	}
+	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, budget.ErrUnsaid, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -318,38 +322,53 @@ func (x route) answer(c *visit) (any, error) {
 }
 
 // about finds the study of a request: the one that it names, or that of its task.
-func (c *visit) about() (study string, one bool) {
+func (c *visit) about() (study About, one bool) {
 	if q := c.r.URL.Query(); q.Has("study") {
-		return q.Get("study"), true
+		study.ID = q.Get("study")
+		_ = json.Unmarshal([]byte(q.Get("synthetic")), &study.Kind) // anything else does not say it
+		return study, true
 	}
-	if study = studyIn(c.body); study != "" {
+	if study = studyIn(c.body); study.ID != "" {
 		return study, true
 	}
 	if strings.HasPrefix(c.path, "tasks/") {
 		return c.studyOf(c.id), true
 	}
-	return "", false
+	return About{}, false
 }
 
-// studyIn reads the study that a document names, by its id or as a whole.
-func studyIn(raw []byte) string {
-	var x struct {
+// studyIn reads the study that a document names, as a whole or by its id, with the
+// kind beside it.
+func studyIn(raw []byte) (study About) {
+	var x, whole struct {
+		ID    string          `json:"id"`
 		Study json.RawMessage `json:"study"`
+		Kind  json.RawMessage `json:"synthetic"`
 	}
-	var study refs.Study
-	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(x.Study, &study.ID) != nil && json.Unmarshal(x.Study, &study) != nil {
-		return ""
+	if json.Unmarshal(raw, &x) != nil {
+		return About{}
 	}
-	return study.ID
+	if json.Unmarshal(x.Study, &study.ID) != nil {
+		if json.Unmarshal(x.Study, &whole) != nil {
+			return About{}
+		}
+		study.ID, x.Kind = whole.ID, whole.Kind
+	}
+	_ = json.Unmarshal(x.Kind, &study.Kind)
+	return study
 }
 
 // studyOf names the study of a task, or none if nobody can tell.
-func (d *desk) studyOf(task string) string { return TaskStudy(d.work, task) }
+func (d *desk) studyOf(task string) About {
+	a := TaskStudy(d.work, task)
+	t := lineage.Identify(d.work, d.runs, jobs.Task{ID: task, Study: a.ID, Synthetic: a.Kind})
+	return About{t.Study, t.Synthetic}
+}
 
-func TaskStudy(work *os.Root, task string) string {
+func TaskStudy(work *os.Root, task string) About {
 	raw, e := work.ReadFile("tasks/" + task + "/task.json")
 	if e != nil {
-		return ""
+		return About{}
 	}
 	return studyIn(raw)
 }
@@ -430,7 +449,7 @@ var routes = slices.Concat(libraryRoutes, modelRoutes, []route{
 	{"POST", "jobs/*/resume", writeNow((*visit).resumeJob, (*visit).resumedJob, jobNow)},
 	{"POST", "jobs/*/review", writeNow((*visit).review, nil, (*visit).review)},
 	{"POST", "jobs/*/resolve", writeNow((*visit).resolveJob, (*visit).resolvedJob, jobNow)},
-	{"GET", "policy/*", func(c *visit) (any, error) { return policy.Current(c.s, c.id) }},
+	{"GET", "policy/*", (*visit).policy},
 	{"POST", "policy/*", writeOnce((*visit).setPolicy, (*visit).policySet)},
 	{"GET", "grant-objects/*", (*visit).object},
 	{"GET", "budget", (*visit).budget},
@@ -470,7 +489,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(d.ending, cancel)()
-		d.s.Handler(func(rows []jobs.Event) error { return d.bench.Shown.NoteReply("task", "", rows) }).ServeHTTP(w, r.WithContext(ctx))
+		d.s.Handler(d.eventsShown).ServeHTTP(w, r.WithContext(ctx))
 		return true
 	}
 	for _, x := range routes {
@@ -491,6 +510,26 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		return true
 	}
 	return false
+}
+
+// eventsShown writes down the results that a part of the log quotes, for the study of
+// the task that each event is about.
+func (d *desk) eventsShown(rows []jobs.Event) error {
+	of, studies := map[About][]jobs.Event{}, map[string]About{}
+	for _, ev := range rows {
+		study, known := studies[ev.TaskID]
+		if !known {
+			study = d.studyOf(ev.TaskID)
+			studies[ev.TaskID] = study
+		}
+		of[study] = append(of[study], ev)
+	}
+	for study, list := range of {
+		if e := d.bench.Shown.NoteReply("task", study, list); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // fields names the columns of a study.
@@ -588,9 +627,10 @@ func (c *visit) task(id string) (*taskView, error) {
 
 // told writes down the results that the tasks quote, before they are shown.
 func (c *visit) told(tasks ...*taskView) error {
-	of := map[string][]*taskView{}
+	of := map[About][]*taskView{}
 	for _, v := range tasks {
-		of[v.Task.Study] = append(of[v.Task.Study], v)
+		study := About{v.Task.Study, v.Task.Synthetic}
+		of[study] = append(of[study], v)
 	}
 	for study, list := range of {
 		if e := c.bench.Shown.NoteReply("task", study, list); e != nil {
@@ -609,6 +649,7 @@ func (c *visit) taskOf(id string) (*taskView, error) {
 	if json.Unmarshal(data, &v.Task) != nil || v.Task.ID != id {
 		return nil, jobs.ErrUnverified
 	}
+	v.Task = lineage.Identify(c.work, c.runs, v.Task)
 	if strings.HasPrefix(id, "agent-") {
 		// Read first: a task that ends meanwhile then looks as if it still ran,
 		// and not as if it had ended with an unfinished turn.
@@ -764,7 +805,7 @@ func (c *visit) resumedJob(request string, in approval) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Confirm == confirmRisk && in.Reason != "" && r.Approval == in.Reason && j.Waiting != "paused" {
+	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Confirm == confirmRisk && in.Reason != "" && r.Approval == in.Reason && (in.Dissent || !r.DissentSeen) && j.Waiting != "paused" {
 		return c.job(c.id)
 	}
 	return c.pausedJob(request, nothing{})
@@ -792,7 +833,11 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	if in.Confirm != confirmPolicy {
 		return nil, nil
 	}
-	made, e := policy.Version(c.s, c.id, in.Base+1)
+	study, e := in.owner(c.id)
+	if e != nil {
+		return nil, e
+	}
+	made, e := policy.Version(c.s, study, in.Base+1)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	} else if e != nil {
@@ -800,7 +845,8 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	}
 	want := in.Policy
 	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
-	if !same(made, want) {
+	want.Listed, want.Repaired = made.Listed, made.Repaired
+	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -817,8 +863,8 @@ func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
 		return nil, e
 	}
 	want := in.Config
-	want.Schema, want.Version = made.Schema, made.Version
-	if !same(made, want) {
+	want.Schema, want.Version, want.Listed, want.Repaired = made.Schema, made.Version, made.Listed, made.Repaired
+	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -953,7 +999,11 @@ func (c *visit) handBack(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	left, e := budget.Status(c.s, v.Task.Study, "")
+	study, e := v.Task.Owner()
+	if e != nil { // it is handed back all the same
+		return map[string]any{"handback": b, "budget": nil}, nil
+	}
+	left, e := budget.Status(c.s, study, "")
 	return map[string]any{"handback": b, "budget": left}, e
 }
 
@@ -984,13 +1034,21 @@ func (c *visit) unattended(j *jobs.Job) bool {
 		if e != nil {
 			return false
 		}
-		o = x.object(t)
+		study, e := t.Owner()
+		if e != nil {
+			return false
+		}
+		o = x.object(t, study)
 	} else if c.s.ResourceObject == nil {
 		return false
 	} else if raw, e := c.s.ResourceObject(j); e != nil || json.Unmarshal(raw, &o) != nil {
 		return false
 	}
-	p, e := policy.Current(c.s, o.Study)
+	study, e := o.Owner("工作 " + j.ID)
+	if e != nil {
+		return false
+	}
+	p, e := policy.Current(c.s, study)
 	if e != nil {
 		return false
 	}
@@ -1140,6 +1198,7 @@ func (c *visit) object() (any, error) {
 	if run == nil {
 		return nil, lineage.ErrNotFound
 	}
+	o.Synthetic = jobs.KindOf(run.Declaration.Synthetic)
 	var e error
 	if o.SelectionSHA256, e = c.picked(o.Selection, run); e != nil {
 		return nil, e
@@ -1162,42 +1221,103 @@ type policyRequest struct {
 	Base    int           `json:"base_version"`
 	Confirm string        `json:"confirm"`
 	Policy  policy.Policy `json:"policy"`
+	// AfterLoss goes on where versions are gone. A window from before that, or one
+	// that shows an older version, does not say it.
+	AfterLoss bool `json:"after_loss,omitempty"`
+}
+
+// asked reads which study a request is about. A real one and a synthetic one can
+// have the same id, so a request that does not say which is refused.
+func (c *visit) asked(id string) (refs.Study, error) {
+	kind := c.r.URL.Query()["synthetic"]
+	if !plainID.MatchString(id) || len(kind) != 1 || kind[0] != "true" && kind[0] != "false" {
+		return refs.Study{}, lineage.ErrBadRequest
+	}
+	return refs.Study{ID: id, Synthetic: kind[0] == "true"}, nil
+}
+
+func (c *visit) policy() (any, error) {
+	study, e := c.asked(c.id)
+	if e != nil {
+		return nil, e
+	}
+	p, e := policy.Current(c.s, study)
+	if e != nil {
+		if gone, _ := policy.Lost(c.s, study); gone != nil {
+			return nil, gone
+		}
+	}
+	return p, e
+}
+
+// owner is the study of a policy that was sent to a route.
+func (in policyRequest) owner(id string) (refs.Study, error) {
+	if in.Policy.Study != id || in.Policy.Synthetic == jobs.Unsaid {
+		return refs.Study{}, lineage.ErrBadRequest
+	}
+	return refs.Study{ID: id, Synthetic: in.Policy.Synthetic == jobs.Synthetic}, nil
 }
 
 func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
-	if in.Policy.Study != c.id {
-		return nil, lineage.ErrBadRequest
+	study, e := in.owner(c.id)
+	if e != nil {
+		return nil, e
 	}
-	if e := policy.Publish(c.s, in.Policy, in.Confirm == confirmPolicy, in.Base); e != nil {
+	publish := policy.Publish
+	if in.AfterLoss {
+		publish = policy.Republish
+	}
+	if e := publish(c.s, in.Policy, in.Confirm == confirmPolicy, in.Base); e != nil {
 		return nil, e
 	}
 	if e := c.s.Boundary("core-published"); e != nil {
 		return nil, e
 	}
-	return policy.Version(c.s, c.id, in.Base+1) // the current one may be newer
+	return policy.Version(c.s, study, in.Base+1) // the current one may be newer
 }
 
 func (c *visit) budget() (any, error) {
 	q := c.r.URL.Query()
-	now, e := budget.Current(c.s)
+	study, e := c.asked(q.Get("study"))
 	if e != nil {
 		return nil, e
 	}
-	used, e := budget.Status(c.s, q.Get("study"), q.Get("channel"))
-	return map[string]any{"config": now, "status": used}, e
+	now, e := budget.Current(c.s)
+	if gone := (*jobs.Loss)(nil); errors.As(e, &gone) {
+		return nil, &lostLimits{gone, study.Dir()}
+	} else if e != nil {
+		return nil, e
+	}
+	used, e := budget.Status(c.s, study, q.Get("channel"))
+	// The name is what the limits of the study are listed under.
+	return map[string]any{"config": now, "status": used, "name": study.Dir(), "unsaid": now.Unsaid(study)}, e
 }
+
+// lostLimits also says under which name the study gets its limits back.
+type lostLimits struct {
+	*jobs.Loss
+	name string
+}
+
+func (l *lostLimits) Unwrap() error { return l.Loss }
 
 type budgetRequest struct {
 	Base    int           `json:"base_version"`
 	Confirm string        `json:"confirm"`
 	Config  budget.Config `json:"config"`
+	// AfterLoss is as for a policy.
+	AfterLoss bool `json:"after_loss,omitempty"`
 }
 
 func (c *visit) setBudget(_ string, in budgetRequest) (any, error) {
 	if in.Confirm != confirmBudget {
 		return nil, policy.ErrDenied
 	}
-	if e := budget.Publish(c.s, in.Config, true, in.Base); e != nil {
+	publish := budget.Publish
+	if in.AfterLoss {
+		publish = budget.Republish
+	}
+	if e := publish(c.s, in.Config, true, in.Base); e != nil {
 		return nil, e
 	}
 	if e := c.s.Boundary("core-published"); e != nil {
@@ -1292,12 +1412,8 @@ func (c *visit) reviewer(j *jobs.Job) (q agent.Reviewer, ok bool, e error) {
 	if e != nil || r.Review.RequestID != j.RequestID {
 		return q, false, nil
 	}
-	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
+	t, e := c.s.TaskOf(j.TaskID)
 	if e != nil {
-		return q, true, e
-	}
-	var t jobs.Task
-	if e = json.Unmarshal(data, &t); e != nil {
 		return q, true, e
 	}
 	of, e := c.s.Get(r.Job)
@@ -1346,6 +1462,12 @@ func (c *visit) channels() (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	var study refs.Study
+	if q := c.r.URL.Query(); q.Has("study") {
+		if study, e = c.asked(q.Get("study")); e != nil {
+			return nil, e
+		}
+	}
 	out := []channelView{}
 	for _, name := range names {
 		id, ok := strings.CutSuffix(name, ".json")
@@ -1365,10 +1487,8 @@ func (c *visit) channels() (any, error) {
 				v.Access, e = c.Evidence(s)
 			}
 		}
-		// The other steps are kept from the last probe. The policy may have
-		// changed since then.
-		if e == nil && v.Access != nil && v.Access.Study != "" {
-			v.Access.Authorized, e = agent.Granted(c.s, v.Access.Study, id, v.Access.Executor, action)
+		if e == nil && v.Access != nil && study.ID != "" {
+			*v.Access, e = v.Access.For(c.s, study, action)
 		}
 		if e != nil {
 			v.Problem = describe(e)
@@ -1379,19 +1499,24 @@ func (c *visit) channels() (any, error) {
 }
 
 func (c *visit) probe(_ string, in struct {
-	Study string `json:"study"`
+	Study     string         `json:"study"`
+	Synthetic jobs.StudyKind `json:"synthetic"`
 }) (any, error) {
+	if !plainID.MatchString(in.Study) || in.Synthetic == jobs.Unsaid {
+		return nil, lineage.ErrBadRequest
+	}
+	study := refs.Study{ID: in.Study, Synthetic: in.Synthetic == jobs.Synthetic}
 	if t, e := c.tool(c.id); !errors.Is(e, errNoTool) {
 		if e != nil {
 			return nil, e
 		}
-		return c.probeTool(t, in.Study)
+		return c.probeTool(t, study)
 	}
 	s, e := c.settings(c.id)
 	if e != nil {
 		return nil, e
 	}
-	return c.Probe(c.engine.ctx, s, in.Study)
+	return c.Probe(c.engine.ctx, s, study)
 }
 
 func (c *visit) capability(request string, in struct {
@@ -1430,7 +1555,7 @@ func (c *visit) codeChange() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return c.bench.Shown.Said("task", "", map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil)
+	return c.bench.Shown.Said("task", About{}, map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil)
 }
 
 // codeGrant says what a permission has to name before this machine may run the
@@ -1467,13 +1592,7 @@ func (c *visit) sent() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	var of struct {
-		Study string `json:"study"`
-	}
-	if e = json.Unmarshal(record, &of); e == nil {
-		e = c.bench.Shown.noteDelivery(of.Study, content)
-	}
-	if e != nil {
+	if e = c.bench.Shown.noteDelivery(studyIn(record), content); e != nil {
 		return nil, e
 	}
 	return map[string]any{"record": record, "content": string(content)}, nil
@@ -1584,7 +1703,7 @@ func (c *visit) ideas() (any, error) {
 		return nil, e
 	}
 	for _, x := range drafts {
-		if e = c.bench.Shown.NoteReply("task", x.Target.Study, x); e != nil {
+		if e = c.bench.Shown.NoteReply("task", About{x.Target.Study, x.Target.Synthetic}, x); e != nil {
 			return nil, e
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // Only the test executable has these entry points. Normal subcommands,
@@ -25,7 +26,8 @@ const driver = `
 func init(){
  if len(os.Args)<2||os.Args[1]!="test-policy"{return}
  d,e:=branch.Open(os.Args[2],os.Args[3]);if e!=nil{panic(e)}
- s:=d.Jobs();p,e:=policy.Current(s,"t01");if e!=nil{panic(e)}
+ s:=d.Jobs();study,e:=policy.Object{Study:"t01",Synthetic:jobs.Synthetic}.Owner("");if e!=nil{panic(e)}
+ p,e:=policy.Current(s,study);if e!=nil{panic(e)}
  id:=os.Args[4];a:=branch.Agent{Executor:p.Channels["test"].Fingerprint,PolicyVersion:p.Version,GrantIDs:[]string{"view","execute"}}
  fmt.Println("ready")
  if _,e=io.ReadFull(os.Stdin,make([]byte,1));e!=nil{panic(e)}
@@ -78,13 +80,13 @@ func TestPolicyProcesses(t *testing.T) {
 	for _, kind := range []string{"concurrent", "cost", "revocation", "issued"} {
 		t.Run(kind, func(t *testing.T) {
 			f, p, a, pol := agentSetup(t)
-			cfg := budget.Config{Studies: map[string]budget.Limits{"t01": {Seconds: pol.Grants[0].Object.WallSeconds}}}
+			cfg := budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Seconds: pol.Grants[0].Object.WallSeconds}}}
 			if kind == "cost" {
 				g := pol.Grants[0]
 				g.ID = "call"
 				g.Action = "model_call"
 				pol.Grants = append(pol.Grants, g)
-				cfg.Studies["t01"] = budget.Limits{Cost: 10}
+				cfg.Studies["t01@synthetic"] = budget.Limits{Cost: 10}
 				cfg.Prices = map[string]int64{"test/model_call": 6}
 			}
 			must(t, policy.Publish(f.Jobs(), pol, true, 0))
@@ -157,7 +159,7 @@ func TestPolicyProcesses(t *testing.T) {
 				if first() == second() {
 					t.Fatal("expected a single paid call")
 				}
-				stat, e := budget.Status(f.Jobs(), "t01", "test")
+				stat, e := budget.Status(f.Jobs(), refs.Study{ID: "t01", Synthetic: true}, "test")
 				must(t, e)
 				if stat.Consumed != 6 || stat.Count != 1 {
 					t.Fatal(stat)
@@ -204,7 +206,7 @@ func TestResearcherPolicy(t *testing.T) {
 	for i := range 3 {
 		must(t, policy.Publish(f.Jobs(), pol, true, i))
 	}
-	current, e := policy.Current(f.Jobs(), "t01")
+	current, e := policy.Current(f.Jobs(), refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	if current.Version != 3 {
 		t.Fatal(current.Version)

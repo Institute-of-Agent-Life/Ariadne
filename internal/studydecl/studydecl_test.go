@@ -77,6 +77,53 @@ func TestNames(t *testing.T) {
 	}
 }
 
+// A flag of the model sets a value of the same kind as the base has. No reader may
+// take another spelling, another type or a null for it.
+func TestFlags(t *testing.T) {
+	t.Parallel()
+	const old = `"flags":{"--sample":{"all":{"sample":"all"}}}`
+	for patch, says := range map[string]string{
+		`{"inference":{"se_type":"iid","cluster":null}}`:                      "",
+		`{"inference":{"se_type":"cluster","cluster":"app"}}`:                 "",
+		`{"terms":["x","l"]}`:                                                 "",
+		`{"joint":"sample"}`:                                                  "",
+		`{"note":{"SE_TYPE":1}}`:                                              "",
+		`{"inference":{"SE_TYPE":"iid","cluster":null}}`:                      "$.inference.SE_TYPE ",
+		`{"inference":{"se_type":"cluster","cluster":"app","SE_TYPE":"iid"}}`: "$.inference.SE_TYPE ",
+		`{"inference":{"SE_TYPE":"iid","se_type":"cluster","cluster":"app"}}`: "$.inference.SE_TYPE ",
+		`{"inference":{"se_type":"iid","\u0073e_type":"hc1"}}`:                "$.",
+		`{"inference":{"se_type":"iid","Cluster":"app"}}`:                     "$.inference.Cluster ",
+		`{"Inference":{"se_type":"iid"}}`:                                     "$.Inference ",
+		`{"sample":"all","Sample":"new"}`:                                     "$.Sample ",
+		`{"inference":{"se_type":1}}`:                                         "se_type",
+		`{"inference":{"se_type":null}}`:                                      "$.inference.se_type ",
+		`{"inference":{"se_type":"cluster","cluster":["app"]}}`:               "cluster",
+		`{"inference":"iid"}`:                                                 "inference",
+		`{"inference":null}`:                                                  "$.inference ",
+		`{"terms":"x"}`:                                                       "terms",
+		`{"terms":["x",null]}`:                                                "$.terms ",
+		`{"sample":true}`:                                                     "sample",
+		`{"engine":1}`:                                                        "engine",
+		`{"products":{}}`:                                                     "products",
+		`{"joint":["sample"]}`:                                                "joint",
+		`null`:                                                                "$ ",
+		`[]`:                                                                  "",
+	} {
+		raw := strings.Replace(modelJSON, old, `"flags":{"--any":{"all":`+patch+`}}`, 1)
+		if raw == modelJSON {
+			t.Fatal("fixture mismatch")
+		}
+		d, e := Model([]byte(raw))
+		if says == "" && patch != "[]" {
+			if e != nil || !json.Valid([]byte(patch)) || len(d.Flags["--any"]["all"]) != 1 {
+				t.Errorf("%s: %v", patch, e)
+			}
+		} else if e == nil || !strings.Contains(e.Error(), says) {
+			t.Errorf("%s: %v", patch, e)
+		}
+	}
+}
+
 // Every declaration in this repository can still be read.
 func TestExamples(t *testing.T) {
 	t.Parallel()

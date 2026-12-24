@@ -16,12 +16,12 @@ const job: Record<keyof Job, Shape> = {
 }
 const item = names('passed', 'at', 'version', 'command', 'request_id', 'detail', 'without')
 const access = {
-  ...names('executor', 'study'), found: item, handshake: item, authenticated: item, authorized: item, sample_passed: item,
+  ...names('executor', 'study', 'synthetic'), found: item, handshake: item, authenticated: item, authorized: item, sample_passed: item,
   steps: [names('name', 'passed', 'detail')] as [Shape]
 }
 const task: Record<keyof Task, Shape> = {
   ...names('state', 'paused', 'background', 'takeover'),
-  task: names('task_id', 'study', 'branch', 'selection', 'goal', 'channel', 'by', 'continues_from'),
+  task: names('task_id', 'study', 'synthetic', 'branch', 'selection', 'goal', 'channel', 'by', 'continues_from'),
   agent: {
     ...names('stopped', 'evidence', 'usage'),
     spec: names('kind', 'request_id', 'base_run', 'fields', 'limits'),
@@ -50,7 +50,7 @@ const shapes: [RegExp, Shape][] = [
   [/^jobs(\?.*)?$/, { jobs: [job] }],
   [/^(jobs\/.+|budget\/confirm)$/, job],
   [/^events\?/, { events: [names('seq', 'type', 'task_id', 'job_id')] }],
-  [/^channels$/, { channels: [{ ...names('id', 'provider', 'endpoint', 'problem', 'model'), access }] }],
+  [/^channels(\?.*)?$/, { channels: [{ ...names('id', 'provider', 'endpoint', 'problem', 'model'), access }] }],
   [/^channels\/[^/]+\/(probe|capability)$/, access],
   [/^egress\//, names('content')]
 ]

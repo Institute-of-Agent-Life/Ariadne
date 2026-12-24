@@ -23,6 +23,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 var ErrInvalid = errors.New("任務請求無效")
@@ -203,7 +204,7 @@ func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	if e := load(r.s, specFile(task), &spec); e != nil {
 		return spec, t, e
 	}
-	e := load(r.s, "tasks/"+task+"/task.json", &t)
+	t, e := r.s.TaskOf(task)
 	if e == nil && (spec.TaskID != task || t.ID != task || spec.Schema != "ariadne.agent-task/v1") {
 		e = jobs.ErrUnverified
 	}
@@ -267,11 +268,15 @@ func (r *Runner) executor(s model.Settings) (policy.Executor, error) {
 
 // access states what the channel may see now.
 func (r *Runner) access(spec Spec, t jobs.Task) (egress.Access, error) {
-	return Terms(r.s, t.Study, t.Channel, spec.Executor, t.Selection)
+	study, e := t.Owner()
+	if e != nil {
+		return egress.Access{}, e
+	}
+	return Terms(r.s, study, t.Channel, spec.Executor, t.Selection)
 }
 
 // Terms returns what the latest policy lets this executor read of a study.
-func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Access, error) {
+func Terms(s *jobs.Store, study refs.Study, channel, executor, selection string) (egress.Access, error) {
 	p, e := policy.Current(s, study)
 	if e != nil {
 		return egress.Access{}, e
@@ -282,7 +287,7 @@ func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Ac
 	}
 	// Published numbers only exist at the summary level, so a wider level still
 	// starts there. Selected originals are added by their own grant.
-	a := egress.Access{Recipient: executor, Study: study, Channel: channel, Level: "summary", PolicyVersion: p.Version}
+	a := egress.Access{Recipient: executor, Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Channel: channel, Level: "summary", PolicyVersion: p.Version}
 	if ch.Egress != "excerpt" {
 		return a, nil
 	}
@@ -295,15 +300,22 @@ func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Ac
 	return a, nil
 }
 
-func (r *Runner) grants(study, fp string, actions ...string) ([]string, int, error) {
-	p, e := policy.Current(r.s, study)
+func (r *Runner) policyOf(t jobs.Task) (policy.Policy, error) {
+	study, e := t.Owner()
+	if e != nil {
+		return policy.Policy{}, e
+	}
+	return policy.Current(r.s, study)
+}
+func (r *Runner) grants(t jobs.Task, fp string, actions ...string) ([]string, int, error) {
+	p, e := r.policyOf(t)
 	return p.Given(fp, actions...), p.Version, e
 }
 
 // allowed asks the policy, and what else is given, about work that nobody
 // registered. The caller holds dispatch.lock.
-func (r *Runner) allowed(study string, b jobs.Binding, checks ...func(*jobs.Job, budget.Request) error) (bool, error) {
-	p, e := policy.Current(r.s, study)
+func (r *Runner) allowed(t jobs.Task, b jobs.Binding, checks ...func(*jobs.Job, budget.Request) error) (bool, error) {
+	p, e := r.policyOf(t)
 	if e != nil {
 		return false, e
 	}
@@ -341,10 +353,10 @@ func (r *Runner) readableLocked(spec Spec, t jobs.Task, x reading) (bool, error)
 	b := jobs.Binding{Kind: "tool_call", Tool: x.Tool, TaskID: t.ID, RequestID: "read-" + t.ID, Executor: spec.Executor}
 	b.Args, _ = json.Marshal(toolArgs{Run: x.Run})
 	var e error
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary", "read_excerpt"); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "read_summary", "read_excerpt"); e != nil {
 		return false, e
 	}
-	return r.allowed(t.Study, b)
+	return r.allowed(t, b)
 }
 
 type toolArgs struct {
@@ -384,7 +396,7 @@ func (r *Runner) object(j *jobs.Job, branches func(*jobs.Job) (json.RawMessage, 
 	if e != nil || j.Executor != spec.Executor {
 		return o, policy.ErrDenied
 	}
-	o = policy.Object{Study: t.Study, BaseRunSHA256: spec.BaseSHA256, Selection: t.Selection}
+	o = policy.Object{Study: t.Study, Synthetic: t.Synthetic, BaseRunSHA256: spec.BaseSHA256, Selection: t.Selection}
 	if t.Selection != "" {
 		raw, e := r.s.Root.ReadFile("selections/" + t.Selection + "/selection.json")
 		if e != nil {

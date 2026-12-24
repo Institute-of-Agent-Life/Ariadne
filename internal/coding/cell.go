@@ -169,7 +169,7 @@ func homes(strata []Stratum) func(*Item) (string, []string) {
 			fits := len(items[h]) == 0 || items[h][x.ID]
 			fits = fits && (len(words[h]) == 0 || slices.ContainsFunc(words[h], func(w string) bool { return strings.Contains(text, w) }))
 			for column, values := range s.Rule.Fields {
-				fits = fits && slices.Contains(values, x.column(column))
+				fits = fits && slices.Contains(values, x.Column(column))
 			}
 			if fits && home == other {
 				home = s.ID

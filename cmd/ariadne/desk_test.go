@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -24,6 +25,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
@@ -33,8 +35,7 @@ type obj = map[string]any
 // ask calls a route and requires the status.
 func (a apiClient) ask(t *testing.T, want int, route string, body, out any) {
 	t.Helper()
-	var raw json.RawMessage
-	code, e := a.call(route, body, &raw)
+	code, raw, e := a.answer(route, body, want != 409)
 	if e != nil || code != want {
 		t.Fatalf("%s: %d %v %s", route, code, e, raw)
 	}
@@ -52,9 +53,30 @@ func (a apiClient) refused(t *testing.T, status int, code, route string, body an
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	a.ask(t, status, route, body, &x)
+	got, raw, e := a.answer(route, body, code != "unverified")
+	if e != nil || got != status {
+		t.Fatalf("%s: %d %v %s", route, got, e, raw)
+	}
+	require(t, json.Unmarshal(raw, &x))
 	if x.Error.Code != code || strings.Contains(x.Error.Message, "/") {
 		t.Fatalf("%s: %+v", route, x)
+	}
+}
+
+// answer sends a request. While the core cannot tell yet whether confirmed work was
+// taken, it says to ask again, and patient does.
+func (a apiClient) answer(route string, body any, patient bool) (code int, raw json.RawMessage, e error) {
+	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		var x struct {
+			Error struct {
+				Code, Message string
+			}
+		}
+		raw = nil
+		code, e = a.call(route, body, &raw)
+		if !patient || e != nil || code != 409 || json.Unmarshal(raw, &x) != nil || x.Error.Code != "unverified" || !strings.Contains(x.Error.Message, "還不知道對方是否接下") || time.Now().After(end) {
+			return code, raw, e
+		}
 	}
 }
 
@@ -302,7 +324,7 @@ func TestDeskDecisions(t *testing.T) {
 	f.share(t)
 	api := f.api
 	var p policy.Policy
-	api.ask(t, 200, "policy/t01", nil, &p)
+	api.ask(t, 200, "policy/t01?synthetic=true", nil, &p)
 	if p.Version != 1 || len(p.Grants) != 10 {
 		t.Fatal(string(encodeTest(p)))
 	}
@@ -326,6 +348,30 @@ func TestDeskDecisions(t *testing.T) {
 	}
 	api.refused(t, 403, "unauthorized", "policy/t01", publish("p1", "", 1))
 	api.refused(t, 400, "bad_request", "policy/t02", publish("p2", "我確認這份策略", 1))
+	unsaid := publish("p5", "我確認這份策略", 1)
+	unsaid["body"].(obj)["policy"] = policy.Policy{Study: "t01", Channels: p.Channels}
+	api.refused(t, 400, "bad_request", "policy/t01", unsaid)
+	loose := p
+	loose.Grants = slices.Clone(p.Grants)
+	loose.Grants[0].Object.Synthetic = jobs.Unsaid
+	unsaid["request_id"], unsaid["body"].(obj)["policy"] = "p6", loose
+	var named struct {
+		Error struct{ Code, Message string }
+	}
+	api.ask(t, 409, "policy/t01", unsaid, &named)
+	if named.Error.Code != "unverified" || !strings.Contains(named.Error.Message, "授予 "+p.Grants[0].ID) {
+		t.Fatal(named)
+	}
+	// The real study of the same id has a policy and limits of its own.
+	var none policy.Policy
+	api.ask(t, 200, "policy/t01?synthetic=false", nil, &none)
+	if none.Version != 0 || len(none.Grants) != 0 {
+		t.Fatal(string(encodeTest(none)))
+	}
+	for _, route := range []string{"policy/t01", "policy/t01?synthetic=", "policy/t01?synthetic=1", "policy/t01?synthetic=true&synthetic=false", "budget?study=t01", "budget?synthetic=true"} {
+		api.refused(t, 400, "bad_request", route, nil)
+	}
+	api.refused(t, 400, "bad_request", "channels/local/probe", obj{"request_id": "unsaid", "body": obj{"study": "t01"}})
 	api.refused(t, 409, "conflict", "policy/t01", publish("p3", "我確認這份策略", 7))
 	for range 2 {
 		var now policy.Policy
@@ -340,13 +386,13 @@ func TestDeskDecisions(t *testing.T) {
 			Prices  map[string]int64 `json:"prices"`
 		} `json:"config"`
 	}
-	api.ask(t, 200, "budget?study=t01", nil, &money)
+	api.ask(t, 200, "budget?study=t01&synthetic=true", nil, &money)
 	change := func(request, confirm string) obj {
 		return obj{"request_id": request, "body": obj{"base_version": money.Config.Version, "confirm": confirm, "config": obj{"prices": obj{"local/model_call": 5}}}}
 	}
 	api.refused(t, 403, "unauthorized", "budget", change("b1", "yes"))
 	api.ask(t, 200, "budget", change("b2", "我確認這份額度與價格"), nil)
-	api.ask(t, 200, "budget?study=t01", nil, &money)
+	api.ask(t, 200, "budget?study=t01&synthetic=true", nil, &money)
 	if money.Config.Prices["local/model_call"] != 5 {
 		t.Fatal(money)
 	}
@@ -435,7 +481,7 @@ func TestDeskDecisions(t *testing.T) {
 	}
 	without := api
 	without.Token = strings.Repeat("0", 64)
-	for _, route := range []string{"tasks", "events", "policy/t01", "channels"} {
+	for _, route := range []string{"tasks", "events", "policy/t01?synthetic=true", "channels"} {
 		if code, e := without.call(route, nil, nil); e != nil || code != 401 {
 			t.Error(route, code, e)
 		}
@@ -452,7 +498,7 @@ func TestDeskBackground(t *testing.T) {
 	s := f.Jobs()
 	publish := func(edit func(*policy.Policy)) {
 		t.Helper()
-		p, e := policy.Current(s, "t01")
+		p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 		require(t, e)
 		edit(&p)
 		require(t, policy.Publish(s, p, true, p.Version))
@@ -503,10 +549,10 @@ func TestDeskRisk(t *testing.T) {
 	f.share(t)
 	f.qualify(t)
 	var peer agent.Access
-	f.task(t, &peer, "probe", "-study", "t01", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: filepath.Join(f.dir, "peer-script.json")}))
+	f.task(t, &peer, "probe", "-study", "t01", "-synthetic", "true", "-channel", f.write(t, "peer.json", model.Settings{ID: "peer", Provider: "fake", Model: policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, Script: filepath.Join(f.dir, "peer-script.json")}))
 	require(t, os.WriteFile(filepath.Join(f.work, "channel-settings", "peer.json"), data(t, filepath.Join(f.dir, "peer.json")), 0600))
 	s := f.Jobs()
-	p, e := policy.Current(s, "t01")
+	p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 	require(t, e)
 	p.Risks = []string{"propose"}
 	p.Channels["peer"] = policy.Channel{Fingerprint: peer.Executor, Autonomy: "trial", Egress: "summary"}

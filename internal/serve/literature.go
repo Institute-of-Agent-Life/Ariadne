@@ -237,7 +237,7 @@ func (c *visit) starts() (any, error) {
 		list = []library.Listed{}
 	}
 	for _, x := range list {
-		if _, bad := c.bench.Shown.Said("task", x.Study.ID, x, nil); bad != nil {
+		if _, bad := c.bench.Shown.Said("task", Whole(x.Study), x, nil); bad != nil {
 			return nil, bad
 		}
 	}

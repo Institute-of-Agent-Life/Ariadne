@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func check(t *testing.T, e error) {
@@ -30,7 +31,7 @@ func openBudget(t *testing.T) *jobs.Store {
 }
 
 func config(n int64) Config {
-	return Config{Prices: map[string]int64{"c/call": n}, Studies: map[string]Limits{"s": {Cost: 10}}}
+	return Config{Prices: map[string]int64{"c/call": n}, Studies: map[string]Limits{"s@synthetic": {Cost: 10}}}
 }
 
 func wire(s *jobs.Store, r Request) {
@@ -45,7 +46,7 @@ func model(id string) jobs.Binding {
 	return jobs.Binding{RequestID: id, TaskID: "t", StepKey: id, OriginStep: id, Kind: "model_turn", ContextID: "c", ContextSHA256: "hash", Executor: "fake", GrantIDs: []string{"g"}}
 }
 
-var req = Request{Study: "s", Channel: "c", Grant: "g", Price: "c/call", Seconds: 3}
+var req = Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "c", Grant: "g", Price: "c/call", Seconds: 3}
 
 func TestCommitmentRecovery(t *testing.T) {
 	for _, state := range []string{"running", "lost", "unknown", "settled"} {
@@ -87,7 +88,7 @@ func TestCommitmentRecovery(t *testing.T) {
 				other := &jobs.Store{Root: otherRoot}
 				check(t, Publish(other, config(1), true, 1))
 				for range 2 {
-					status, e := Status(other, "s", "c")
+					status, e := Status(other, refs.Study{ID: "s", Synthetic: true}, "c")
 					check(t, e)
 					if status.Consumed+status.Committed != 6 || status.Count != 1 {
 						t.Fatal(status)
@@ -123,10 +124,11 @@ func TestBrokenCommitment(t *testing.T) {
 			check(t, e)
 			v, e := lookup(s, j.ID)
 			check(t, e)
-			name := authority(j.ID)
+			name, blamed := authority(j.ID), j.ID
 			switch bad {
 			case "metering":
-				check(t, s.Root.Remove("budget/metering.json"))
+				blamed = meteringFile
+				check(t, s.Root.Remove(meteringFile))
 			case "missing":
 				check(t, s.Root.Remove(name))
 			case "broken":
@@ -143,7 +145,7 @@ func TestBrokenCommitment(t *testing.T) {
 				check(t, s.SaveLocked(name, v))
 			}
 			e = Reserve(s, &jobs.Job{ID: "second"}, req)
-			if e == nil || !strings.Contains(e.Error(), j.ID) {
+			if e == nil || !strings.Contains(e.Error(), blamed) {
 				t.Fatal(e)
 			}
 			t.Log(e)
@@ -265,7 +267,7 @@ func TestPriceWriter(t *testing.T) {
 		t.Fatal("wrong base")
 	}
 	if os.Getenv("R12_POINT") == "limit" {
-		old.Studies["s"] = Limits{Cost: 5}
+		old.Studies["s@synthetic"] = Limits{Cost: 5}
 	} else {
 		old.Prices["c/call"] = 9
 	}

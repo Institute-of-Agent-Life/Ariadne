@@ -497,8 +497,8 @@ func (x *terminal) allow() {
 	x.check(e)
 	raw, e := json.Marshal(object{"study": synthetic, "run": nil, "libraries": []object{{"id": "one", "disciplines": []string{"psychology"}}}})
 	x.check(e)
-	x.check(policy.Publish(d.Jobs(), policy.Policy{Study: synthetic.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
-		Object: policy.Object{Study: synthetic.ID, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+	x.check(policy.Publish(d.Jobs(), policy.Policy{Study: synthetic.ID, Synthetic: jobs.Synthetic, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+		Object: policy.Object{Study: synthetic.ID, Synthetic: jobs.Synthetic, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 	x.check(budget.Publish(d.Jobs(), budget.Config{Prices: map[string]int64{"local/search_library": 3}}, true, 0))
 	d.Close()
 }

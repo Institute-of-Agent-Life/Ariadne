@@ -243,6 +243,8 @@ type Batch struct {
 	Keys     []string  `json:"keys"`
 	Complete bool      `json:"complete"`
 	Use      string    `json:"use"`
+	// Unnamed says that nobody was shown the keys, so they only count.
+	Unnamed bool `json:"unnamed,omitempty"`
 }
 
 type Overlap struct {
@@ -280,59 +282,96 @@ func (s *Store) Independence(study refs.Study, domain, sample refs.Ref, keys []s
 			return out, err
 		}
 	}
-	return out, s.Read(study, func(r *Reader) error {
-		d, err := load[UnitDomain](r, "unit_domain", domain)
-		if err != nil {
-			return err
+	err := s.Read(study, func(r *Reader) error {
+		x, err := r.Sample(domain, sample, keys)
+		if err == nil {
+			out, err = x.Independence(seen, s.Seen != nil)
 		}
-		aligned, err := r.confirmed(domain)
-		if err != nil {
-			return err
-		}
-		now := scope{domain, d, aligned && d.has(sample)}
-		known, err := r.scopes(domain, sample)
-		if err != nil {
-			return err
-		}
-		var people []person
-		people, out.Unaligned = d.people(keys)
-		verified, overlaps := now.valid && !out.NotWired && len(people) > 0 && len(out.Unaligned) == 0, false
-		if seen, err = r.batches(seen, now, known); err != nil {
-			return err
-		}
-		for _, b := range seen {
-			x, whole := Overlap{Source: b.Source, Domain: domain, Use: b.Use, State: "unverified", Keys: []string{}}, false
-			if now.holds(b) {
-				x.Keys, whole = d.shared(keys, b)
-			}
-			// Where this version cannot compare, the last confirmed one that could
-			// keeps the overlap that it showed.
-			if i := slices.IndexFunc(known, func(k scope) bool { return k.holds(b) }); i >= 0 && !now.holds(b) {
-				if x.Keys, _ = known[i].shared(keys, b); len(x.Keys) > 0 {
-					x.Domain = known[i].ref
-				}
-			}
-			if x.Count = len(x.Keys); x.Count > 0 {
-				if x.State, x.Decision, err = r.accepted(b.Source, x.Domain); err != nil {
-					return err
-				}
-			} else if whole {
-				x.State = "new"
-			}
-			out.Batches = append(out.Batches, x.explained())
-			out.Blocked = out.Blocked || x.State == "overlap_undecided"
-			overlaps, verified = overlaps || x.Count > 0, verified && whole
-		}
-		switch {
-		case !verified:
-			out.State = "unverified"
-		case overlaps:
-			out.State = "overlap"
-		default:
-			out.State = "new"
-		}
-		return nil
+		return err
 	})
+	return out, err
+}
+
+// Sample is a set of units inside an operation that holds the locks.
+type Sample struct {
+	r         *Reader
+	keys      []string
+	unaligned []string
+	aligned   bool // every key can be compared
+	now       scope
+	known     []scope
+}
+
+func (r *Reader) Sample(domain, source refs.Ref, keys []string) (*Sample, error) {
+	d, err := load[UnitDomain](r, "unit_domain", domain)
+	if err != nil {
+		return nil, err
+	}
+	confirmed, err := r.confirmed(domain)
+	if err != nil {
+		return nil, err
+	}
+	x := &Sample{r: r, keys: keys, now: scope{domain, d, confirmed && d.has(source)}}
+	if x.known, err = r.scopes(domain, source); err != nil {
+		return nil, err
+	}
+	people, unaligned := d.people(keys)
+	x.unaligned, x.aligned = unaligned, x.now.valid && len(people) > 0 && len(unaligned) == 0
+	return x, nil
+}
+
+// Compare names the units that a batch has too. Whole says that no other unit of
+// the sample can be in the batch.
+func (x *Sample) Compare(b Batch) (o Overlap, whole bool, err error) {
+	o = Overlap{Source: b.Source, Domain: x.now.ref, Use: b.Use, State: "unverified", Keys: []string{}}
+	if x.now.holds(b) {
+		o.Keys, whole = x.now.shared(x.keys, b)
+	}
+	// Where this version cannot compare, the last confirmed one that could
+	// keeps the overlap that it showed.
+	if i := slices.IndexFunc(x.known, func(k scope) bool { return k.holds(b) }); i >= 0 && !x.now.holds(b) {
+		if o.Keys, _ = x.known[i].shared(x.keys, b); len(o.Keys) > 0 {
+			o.Domain = x.known[i].ref
+		}
+	}
+	if o.Count = len(o.Keys); o.Count > 0 {
+		o.State, o.Decision, err = x.r.accepted(b.Source, o.Domain)
+	} else if whole {
+		o.State = "new"
+	}
+	if b.Unnamed {
+		o.Keys = []string{}
+	}
+	return o.explained(), whole && x.aligned, err
+}
+
+// Independence compares the sample with the pilots and with what was seen. Wired
+// is false when nobody could say what was seen.
+func (x *Sample) Independence(seen []Batch, wired bool) (Independence, error) {
+	out := Independence{Batches: []Overlap{}, Unaligned: x.unaligned, NotWired: !wired}
+	verified, overlaps := wired && x.aligned, false
+	seen, err := x.r.batches(seen, x.now, x.known)
+	if err != nil {
+		return out, err
+	}
+	for _, b := range seen {
+		o, whole, err := x.Compare(b)
+		if err != nil {
+			return out, err
+		}
+		out.Batches = append(out.Batches, o)
+		out.Blocked = out.Blocked || o.State == "overlap_undecided"
+		overlaps, verified = overlaps || o.Count > 0, verified && whole
+	}
+	switch {
+	case !verified:
+		out.State = "unverified"
+	case overlaps:
+		out.State = "overlap"
+	default:
+		out.State = "new"
+	}
+	return out, nil
 }
 
 func (x Overlap) explained() Overlap {
@@ -504,6 +543,7 @@ func (r *Reader) batches(reports []Batch, now scope, known []scope) ([]Batch, er
 			continue
 		}
 		out[i].Keys, out[i].Complete = append(out[i].Keys, b.Keys...), out[i].Complete && b.Complete
+		out[i].Unnamed = out[i].Unnamed || b.Unnamed
 	}
 	return out, nil
 }
