@@ -1,0 +1,347 @@
+package night
+
+import (
+	"slices"
+	"time"
+)
+
+// Stop records why nothing more was started. It covers the whole plan, one
+// item, or one channel.
+type Stop struct {
+	Batch     string    `json:"batch"`
+	Scope     string    `json:"scope"`
+	Target    string    `json:"target"`
+	Reason    string    `json:"reason"`
+	At        time.Time `json:"at"`
+	Completed []string  `json:"completed"`
+	InFlight  []string  `json:"in_flight"`
+	Pending   []string  `json:"pending"`
+}
+
+// Forecast is a simulated night in which every item takes its estimated time
+// and all of its money, and every dependency succeeds.
+type Forecast struct {
+	Order      []string             `json:"order"`
+	Start      map[string]time.Time `json:"start"`
+	Finish     map[string]time.Time `json:"finish"`
+	Priority   map[string]Priority  `json:"priority"`
+	Latest     map[string]Latest    `json:"latest"`
+	Dependents map[string][]string  `json:"dependents"`
+	Reserved   []string             `json:"reserved"`
+	Deferred   map[string]string    `json:"deferred"` // the first reason an item had to wait
+	Stops      []Stop               `json:"stops"`
+	Spent      int64                `json:"spent"`
+}
+
+// board is one moment of a night. Next and Predict both choose from it, so what
+// a preview shows is what the core later does.
+type board struct {
+	g        *graph
+	now      time.Time
+	order    []string             // everything started or ended, in that order
+	finish   map[string]time.Time // expected, for what is not done
+	done     map[string]bool
+	idle     map[string]bool   // started, but takes no slot now
+	veto     map[string]string // cannot start, whatever is free
+	slots    int
+	total    int64 // settled, unknown and held
+	ordinary int64 // the same without reserved items
+	spent    int64 // settled and unknown
+}
+
+// newBoard places every item by its result.
+func newBoard(p Plan, est map[string]Estimate, results map[string]Result, earlier Ledger, now time.Time, slots int) (*board, error) {
+	left := map[string]time.Duration{}
+	for _, i := range p.Items {
+		r, ok := results[i.ID]
+		if !ok || r.Item != i.ID || r.Batch != p.Batch() {
+			return nil, ErrState
+		}
+		if r.active() {
+			left[i.ID] = max(est[i.ID].Duration-now.Sub(r.Start), time.Minute)
+		}
+	}
+	g, e := newGraph(p, est, left)
+	if e != nil {
+		return nil, e
+	}
+	l := Tally(p, results).plus(earlier)
+	b := &board{
+		g: g, now: now, finish: map[string]time.Time{}, done: map[string]bool{}, idle: map[string]bool{}, veto: map[string]string{},
+		slots: slots, total: l.sum(), ordinary: l.Ordinary, spent: l.Settled + l.Unknown,
+	}
+	for _, id := range g.sequence {
+		switch r := results[id]; {
+		case r.ended():
+			b.done[id], b.order = true, append(b.order, id)
+		case r.active():
+			b.finish[id], b.order = now.Add(left[id]), append(b.order, id)
+			b.idle[id] = r.Status == "offline" || r.Status == "blocked"
+		case r.Status != "queued":
+			b.veto[id] = r.reason()
+		}
+	}
+	return b, nil
+}
+
+func (b *board) begun(id string) bool { return slices.Contains(b.order, id) }
+
+func (b *board) which(want func(string) bool) []string {
+	out := []string{}
+	for _, id := range b.order {
+		if want(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (b *board) running() []string {
+	return b.which(func(id string) bool { return !b.done[id] })
+}
+
+// pending lists what could still start tonight.
+func (b *board) pending() []string {
+	out := []string{}
+	for id := range b.g.items {
+		if !b.begun(id) && b.veto[id] == "" {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (b *board) free() bool {
+	busy := slices.DeleteFunc(b.running(), func(id string) bool { return b.idle[id] })
+	return len(busy) < b.slots
+}
+
+// choose returns the items that could start now, beginning with the one to
+// start. It is empty when none may. why holds the reason for each item refused.
+func (b *board) choose() (line []string, why map[string]string) {
+	why = map[string]string{}
+	line = slices.DeleteFunc(b.pending(), func(id string) bool {
+		return !all(b.g.items[id].DependsOn, func(d string) bool { return b.done[d] })
+	})
+	b.g.sort(line)
+	for n, id := range line {
+		if why[id] = b.refusal(id); why[id] == "" {
+			delete(why, id)
+			return line[n:], why
+		}
+	}
+	return nil, why
+}
+
+// refusal applies the budget of the plan. Reserved items may use all of it,
+// ordinary ones only what is not kept back until every reserved item has ended.
+func (b *board) refusal(id string) string {
+	p, price := b.g.plan, b.g.items[id].Budget.MaxMicros
+	if b.total+price > p.Budget.MaxMicros {
+		return "budget_exhausted"
+	}
+	if b.g.reserved[id] {
+		return ""
+	}
+	open := false
+	for r, reserved := range b.g.reserved {
+		open = open || reserved && !b.done[r]
+	}
+	if open && b.ordinary+price > p.Budget.ordinary() {
+		return "budget_exhausted"
+	}
+	if open && !b.fits(id) {
+		return "reserve_time"
+	}
+	return ""
+}
+
+func (x Budget) ordinary() int64 {
+	// Split so that the product cannot overflow.
+	keep := 1000 - x.ReservePermille
+	return x.MaxMicros/1000*keep + x.MaxMicros%1000*keep/1000
+}
+
+// fits tells whether every reserved item that can still run would end within
+// the window if id started now.
+func (b *board) fits(id string) bool {
+	t, end := b.now, b.g.plan.Window.End
+	ends := map[string]time.Time{id: t.Add(b.g.duration[id])}
+	for r, at := range b.finish {
+		if !b.idle[r] || b.g.reserved[r] {
+			ends[r] = at
+		}
+	}
+	over := func(r string) bool { at, ok := ends[r]; return b.done[r] || ok && !at.After(t) }
+	var left []string
+	for r, reserved := range b.g.reserved {
+		if reserved && !b.done[r] && ends[r].IsZero() && b.possible(r) {
+			left = append(left, r)
+		}
+	}
+	b.g.sort(left)
+	for len(left) > 0 {
+		var busy []time.Time
+		for _, at := range ends {
+			if at.After(t) {
+				busy = append(busy, at)
+			}
+		}
+		n := slices.IndexFunc(left, func(r string) bool { return all(b.g.items[r].DependsOn, over) })
+		if n >= 0 && len(busy) < b.slots {
+			ends[left[n]] = t.Add(b.g.duration[left[n]])
+			left = slices.Delete(left, n, n+1)
+		} else if len(busy) > 0 {
+			t = slices.MinFunc(busy, time.Time.Compare)
+		} else {
+			return false // no slot at all
+		}
+	}
+	for r, at := range ends {
+		if b.g.reserved[r] && at.After(end) {
+			return false
+		}
+	}
+	return true
+}
+
+// possible reports whether neither the item nor anything before it is ruled out.
+func (b *board) possible(id string) bool {
+	return b.veto[id] == "" && all(b.g.items[id].DependsOn, b.possible)
+}
+
+func (b *board) begin(id string) {
+	price := b.g.items[id].Budget.MaxMicros
+	b.order = append(b.order, id)
+	b.finish[id] = b.now.Add(b.g.duration[id])
+	b.total += price
+	if !b.g.reserved[id] {
+		b.ordinary += price
+	}
+}
+
+func (b *board) stop(reason string) Stop {
+	p, waiting := b.g.plan, []string{}
+	for id := range b.g.items {
+		if !b.begun(id) {
+			waiting = append(waiting, id)
+		}
+	}
+	slices.Sort(waiting)
+	return Stop{
+		p.Batch(), "plan", p.ID, reason, b.now, b.which(func(id string) bool { return b.done[id] }), b.running(), waiting,
+	}
+}
+
+// Predict simulates the rest of the night from the results so far.
+func Predict(p Plan, est map[string]Estimate, results map[string]Result, earlier Ledger, now time.Time) (Forecast, error) {
+	return predict(p, est, results, earlier, now, nil, "")
+}
+
+// Fresh is the state of a batch in which nothing has started.
+func Fresh(p Plan) map[string]Result {
+	out := map[string]Result{}
+	for _, i := range p.Items {
+		out[i.ID] = Result{Batch: p.Batch(), Item: i.ID, Status: "queued"}
+	}
+	return out
+}
+
+func predict(p Plan, est map[string]Estimate, results map[string]Result, earlier Ledger, now time.Time, first []string, last string) (Forecast, error) {
+	if now.Before(p.Window.Start) {
+		now = p.Window.Start
+	}
+	b, e := newBoard(p, est, results, earlier, now, p.Concurrency.Max)
+	if e != nil {
+		return Forecast{}, e
+	}
+	b.g.first, b.g.last = first, last
+	f := Forecast{
+		Order: []string{}, Start: map[string]time.Time{}, Finish: b.finish, Priority: map[string]Priority{}, Latest: map[string]Latest{},
+		Dependents: map[string][]string{}, Reserved: []string{}, Deferred: map[string]string{}, Stops: []Stop{},
+	}
+	for _, i := range p.Items {
+		f.Dependents[i.ID] = append([]string{}, b.g.children[i.ID]...)
+		if b.g.reserved[i.ID] {
+			f.Reserved = append(f.Reserved, i.ID)
+		}
+		if !b.done[i.ID] {
+			f.Latest[i.ID] = b.g.latest[i.ID]
+		}
+		if why := b.veto[i.ID]; why != "" {
+			f.Deferred[i.ID] = why
+		}
+	}
+	slices.Sort(f.Reserved)
+	for b.step(&f) {
+	}
+	f.Spent = b.total
+	return f, nil
+}
+
+// step starts one item or moves to the next moment. It reports false at the end
+// of the night.
+func (b *board) step(f *Forecast) bool {
+	end := b.g.plan.Window.End
+	for id, at := range b.finish {
+		b.done[id] = b.done[id] || !at.After(b.now)
+	}
+	var line []string
+	var why map[string]string
+	if b.free() && b.now.Before(end) {
+		line, why = b.choose()
+	}
+	for id, reason := range why {
+		if f.Deferred[id] == "" {
+			f.Deferred[id] = reason
+		}
+	}
+	if len(line) > 0 {
+		id := line[0]
+		f.Priority[id] = b.g.priority(line)
+		b.begin(id)
+		f.Order, f.Start[id] = append(f.Order, id), b.now
+		return true
+	}
+	running, pending := b.running(), b.pending()
+	reason := ""
+	switch {
+	case !b.now.Before(end) && len(running)+len(pending) > 0:
+		reason = "window_end"
+	case b.broke(pending, b.total) || len(running) == 0 && short(why):
+		reason = "budget_exhausted"
+	case !b.now.Before(end) || len(running)+len(pending) == 0:
+		return false
+	default:
+		next := end
+		for _, id := range running {
+			next = earlier(next, b.finish[id])
+		}
+		b.now = next
+		return true
+	}
+	f.Stops = append(f.Stops, b.stop(reason))
+	for _, id := range pending {
+		if f.Deferred[id] == "" {
+			f.Deferred[id] = reason
+		}
+	}
+	return false
+}
+
+// broke reports whether nothing that waits could be paid once used is spent.
+func (b *board) broke(pending []string, used int64) bool {
+	return len(pending) > 0 && all(pending, func(id string) bool {
+		return used+b.g.items[id].Budget.MaxMicros > b.g.plan.Budget.MaxMicros
+	})
+}
+
+func short(why map[string]string) bool {
+	for _, reason := range why {
+		if reason == "budget_exhausted" {
+			return true
+		}
+	}
+	return false
+}
