@@ -287,6 +287,63 @@ func TestStudiesOfOneName(t *testing.T) {
 	}
 }
 
+// A selection and a discussion belong to a study too, wherever something refers to
+// them. A task that does not say which kind of study it is from cannot be told.
+func TestReferencesToOtherStudies(t *testing.T) {
+	t.Parallel()
+	const drafts, events = "session/t01/breakpoints?synthetic=true", "session/t01/events?synthetic=true"
+	l := newTalks(t, "summary")
+	real := genuine(t, l.runs)
+	theirs := l.pick(real, "base")
+	mine := placeIn(l.base, l.sha, "base", "selection", l.selection.ID)
+	task := l.talk("discussions", l.topic("d1", "怎么看？")).Discussion.TaskID
+	l.answered(task)
+	for id, says := range map[string]string{"agent-old": `{"task_id":"agent-old","study":"t01"}`, "agent-torn": `{"task_id":`} {
+		must(t, os.MkdirAll(l.work+"/tasks/"+id, 0700))
+		must(t, os.WriteFile(l.work+"/tasks/"+id+"/task.json", []byte(says), 0600))
+	}
+	p := placeIn(l.base, l.sha, "base", "selection", theirs)
+	pos := session.Position{Place: p, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}
+	before := snapshot(t, l.work+"/sessions")
+	kept := snapshot(t, l.work+"/discussions")
+	refuse := func(name, code, path string, in any, says string) {
+		t.Helper()
+		if n, got := l.call(path, in); n != 409 || unpack[refusal](t, got).Error.Code != code || !strings.Contains(string(got), says) {
+			t.Errorf("%s: %s: %d %s", name, path, n, got)
+		}
+	}
+	w := draft("w1", "bp", 0, p, "甲", 1)
+	refuse("draft", "other_study", drafts, w, "")
+	w = draft("w1", "bp", 0, mine, "甲", 1)
+	w.Event.Pos.Place = p
+	refuse("event of a draft", "other_study", drafts, w, "")
+	refuse("view", "other_study", events, session.Event{Actor: "researcher", Type: "view", RequestID: "v1", Pos: &pos}, "")
+	refuse("decision", "other_study", events, session.Event{Actor: "researcher", Type: "decide", RequestID: "v2", Place: &p, Ref: "dec-1"}, "")
+	at := pos
+	at.Breakpoint, at.Version = &task, 1
+	refuse("message", "other_study", "discussions/"+task+"/messages", object{"request_id": "m1", "text": "再问", "pos": at}, "")
+	about := func(task string) session.Write {
+		w := draft("w-"+task, "bp-"+task, 0, mine, "甲", 1)
+		w.Kind, w.Event = "discussion", nil
+		w.Editor.Surface, w.Editor.Target = "discussion", raw(t, object{"task_id": task})
+		w.Editor.Fields, w.Editor.Focus.Field = map[string]json.RawMessage{"draft": encoded("甲")}, "draft"
+		return w
+	}
+	read := *l.sends()[0].Pos
+	read.Discussion = &session.Discussion{TaskID: "agent-old", MessageID: read.Discussion.MessageID}
+	refuse("old task", "unverified", drafts, about("agent-old"), "agent-old")
+	refuse("old task", "unverified", events, session.Event{Actor: "researcher", Type: "discuss_read", RequestID: "v3", Pos: &read}, "agent-old")
+	if !reflect.DeepEqual(snapshot(t, l.work+"/sessions"), before) || !reflect.DeepEqual(snapshot(t, l.work+"/discussions"), kept) {
+		t.Fatal("something was written")
+	}
+	// What cannot be read now is no reason to lose a draft.
+	for _, task := range []string{"agent-torn", "agent-none"} {
+		l.ask(drafts, about(task), nil)
+	}
+	l.ask(drafts, draft("w2", "bp2", 0, mine, "甲", 1), nil)
+	l.ask(events, session.Event{Actor: "researcher", Type: "decide", RequestID: "v2", Place: &mine, Ref: "dec-1"}, nil)
+}
+
 // A run that was moved away is no reason to lose what is being typed.
 func TestDraftWithoutRun(t *testing.T) {
 	t.Parallel()
@@ -400,6 +457,13 @@ func TestAnchorRoutes(t *testing.T) {
 	anonymous := ask("r5", 2, anchor(2))
 	anonymous["by"] = " "
 	l.refused(400, "bad_request", link, anonymous)
+	// A passage of another study is there, but nothing of it is told.
+	run := genuine(t, l.runs)
+	foreign := anchor(2)
+	foreign.Run, foreign.RunSHA256 = run, runDigest(t, l.runs, run)
+	if code, got := l.call(link, ask("r6", 2, foreign)); code != 409 || unpack[refusal](t, got).Error.Code != "other_study" || strings.Contains(string(got), "candidates") || strings.Contains(string(got), string(text[:6])) {
+		t.Fatal(code, string(got))
+	}
 	old, e := (&session.Store{Workspace: l.work, Study: refs.Study{ID: "t01", Synthetic: true}}).ReadBreakpoint("bp", 1)
 	if must(t, e); old.Anchors[0] != anchor(2) || old.Relinks != nil {
 		t.Fatalf("%+v", old)

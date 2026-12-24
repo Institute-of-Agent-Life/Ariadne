@@ -447,7 +447,24 @@ func TestTwoStudiesInOneRequest(t *testing.T) {
 	task := l.talk("discussions", l.topic("d1", "怎么看？")).Discussion.TaskID
 	l.answered(task)
 	w := draft("w1", "bp", 0, placeIn(l.base, l.sha, "base", "record", "c00650"), "甲", 1)
-	before := snapshot(t, l.work+"/sessions")
+	p := l.proposal("p1")
+	no := choose("h1", "reject", holdOn(p, "proposal", p.ID))
+	l.preview(no)
+	before := snapshot(t, l.work)
+	// So does one that names one id for the real study and for the synthetic one.
+	for path, in := range map[string]any{
+		"notes?study=t01&synthetic=false":                             object{"request_id": "n1", "study": object{"id": "t01", "synthetic": true}, "branch": "base", "node": "n1", "base_version": 0, "text": "定义"},
+		"notes?synthetic=false":                                       object{"request_id": "n1", "study": object{"id": "t01", "synthetic": true}, "branch": "base", "node": "n1", "base_version": 0, "text": "定义"},
+		"decisions?study=t01&synthetic=false":                         no,
+		"discussions?study=t01&synthetic=false":                       l.topic("d2", "怎么看？"),
+		"discussions/" + task + "?study=t01&synthetic=false":          nil,
+		"discussions/" + task + "/messages?study=t01&synthetic=false": object{"request_id": "m1", "text": "再问"},
+		"tasks/" + task + "?synthetic=false":                          nil,
+		"session/t01/events?synthetic=true&study=t01&synthetic=false": object{"actor": "researcher", "type": "leave", "request_id": "bye", "events_seq": 0},
+		"discussions?study=t02":                                       l.topic("d2", "怎么看？"),
+	} {
+		l.refused(400, "bad_request", path, in)
+	}
 	for path, in := range map[string]any{
 		"session/t01?synthetic=true&study=t02":                     nil,
 		"session/t01/breakpoints?synthetic=true&study=t02":         w,
@@ -460,10 +477,19 @@ func TestTwoStudiesInOneRequest(t *testing.T) {
 	} {
 		l.refused(400, "bad_request", path, in)
 	}
-	if !reflect.DeepEqual(snapshot(t, l.work+"/sessions"), before) {
+	if !reflect.DeepEqual(snapshot(t, l.work), before) {
 		t.Fatal("something was written")
 	}
 	l.ask("session/t01?synthetic=true&study=t01", nil, nil)
+	l.ask("tasks/"+task+"?study=t01", nil, nil)
+}
+
+// estimate is the coefficient of the base run as a person writes it.
+func (l *lab) estimate() string {
+	l.Helper()
+	c, e := lineage.Open(filepath.Join(l.runs, l.base)).Coefficient()
+	must(l.T, e)
+	return rounded(figures{c.Estimate, c.SE, c.N})
 }
 
 // Whoever wrote it, an answer about the scene, a discussion, a decision or the news

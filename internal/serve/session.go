@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"os"
@@ -89,8 +90,8 @@ func (d *desk) owner(run string) *record.Study {
 	return &record.Study{ID: says.Study.ID, Synthetic: m.Synthetic}
 }
 
-// placed refuses a place in a run of another study. A run that is gone or cannot
-// be read is no reason to lose a draft.
+// placed refuses a place in a run of another study, or on a selection of one. What is
+// gone or cannot be read is no reason to lose a draft.
 func (d *desk) placed(s record.Study, places ...*session.Place) error {
 	for _, p := range places {
 		if p == nil {
@@ -99,15 +100,29 @@ func (d *desk) placed(s record.Study, places ...*session.Place) error {
 		if e := d.ofStudy(s, d.owner(p.Run)); e != nil {
 			return e
 		}
+		if p.Object.Kind == "selection" {
+			if e := d.selected(s, p.Object.ID); e != nil {
+				return e
+			}
+		}
 	}
 	return nil
+}
+
+// selected refuses a selection of another study.
+func (d *desk) selected(s record.Study, id string) error {
+	at, _, e := d.picks.load(id)
+	if e != nil {
+		return nil
+	}
+	return d.ofStudy(s, &record.Study{ID: at.Context.Study, Synthetic: at.Synthetic})
 }
 
 func (d *desk) ofStudy(s record.Study, of *record.Study) error {
 	if of == nil || *of == s {
 		return nil
 	}
-	return tell(409, "other_study", "这个位置的运行属于"+kindOf(*of)+" "+of.ID+"，不属于正在打开的"+kindOf(s)+"。请切换到那个研究再操作", map[string]any{"study": of})
+	return tell(409, "other_study", "这个位置属于"+kindOf(*of)+" "+of.ID+"，不属于正在打开的"+kindOf(s)+"。请切换到那个研究再操作", map[string]any{"study": of})
 }
 
 func (d *desk) site(s record.Study) *session.Store {
@@ -176,10 +191,10 @@ func (c *visit) keepBreakpoint() (any, error) {
 		return nil, e
 	}
 	site := c.site(s)
-	was := &session.Version{}
+	was, known := &session.Version{}, false
 	if in.BaseVersion > 0 {
 		v, e := site.ReadBreakpoint(in.BPID, in.BaseVersion)
-		if e == nil {
+		if known = e == nil; known {
 			was = v
 		} else if !errors.Is(e, os.ErrNotExist) && !errors.Is(e, session.ErrInvalid) {
 			return nil, e
@@ -188,14 +203,18 @@ func (c *visit) keepBreakpoint() (any, error) {
 	if e = c.within(s, in, was.Breakpoint); e != nil {
 		return nil, e
 	}
-	if e = c.clean(in, was.Editor); e != nil {
+	if in.BaseVersion == 0 && in.Editor.Surface == "discussion" {
+		_, e = site.ReadBreakpoint(in.BPID, 0)
+		known = errors.Is(e, os.ErrNotExist) // there is none before it
+	}
+	if e = c.clean(in, was.Editor, known); e != nil {
 		return nil, e
 	}
-	v, ev, e := site.WriteBreakpoint(in)
+	saved, ev, e := site.WriteBreakpoint(in)
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"breakpoint": v, "event": ev}, nil
+	return map[string]any{"breakpoint": saved, "event": ev}, nil
 }
 
 // within refuses a draft that refers to another study anywhere, or that says of a
@@ -214,10 +233,8 @@ func (c *visit) within(s record.Study, w session.Write, was session.Breakpoint) 
 			}
 		}
 		if x.ID != "" {
-			if at, _, e := c.picks.load(x.ID); e == nil {
-				if e = c.ofStudy(s, &record.Study{ID: at.Context.Study, Synthetic: at.Synthetic}); e != nil {
-					return e
-				}
+			if e := c.selected(s, x.ID); e != nil {
+				return e
 			}
 		}
 	}
@@ -290,14 +307,19 @@ func targetOf(w session.Editor) string {
 	return to.Task
 }
 
-// discussed refuses a discussion of another study.
+// discussed refuses a discussion of another study, and one whose task does not say
+// which study it is from. A task that cannot be read is no reason to lose a draft.
 func (d *desk) discussed(s record.Study, task string) error {
 	var t jobs.Task
 	if !plainID.MatchString(task) || d.stored("tasks/"+task+"/task.json", &t) != nil {
 		return nil
 	}
-	if mine, e := t.SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)}); e != nil || mine {
-		return nil // an old task does not say it
+	mine, e := t.SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)})
+	if e != nil {
+		return &told{e, 409, "unverified", "任务 " + task + " 没有写明属于真实研究还是合成研究，无法核实，所以没有保存", map[string]any{"task_id": task}}
+	}
+	if mine {
+		return nil
 	}
 	return tell(409, "other_study", "这段讨论不属于正在打开的"+kindOf(s)+"。请切换到它的研究再操作", nil)
 }
@@ -312,28 +334,39 @@ func (d *desk) at(s record.Study, e session.Event) error {
 	return d.placed(s, placeOf(e))
 }
 
-// clean refuses a draft for a discussion that has the credential of its channel. The
-// draft before says which one that is. If nobody can tell, it is compared with those
-// of all channels, and kept if none of them is in it: losing it would be worse.
-func (c *visit) clean(w session.Write, was session.Editor) error {
+// clean refuses a draft for a discussion that has the credential of a channel: that of
+// this discussion, or of the one that the version before was for. If nobody can tell
+// one of them, it is compared with those of all channels, and kept if none of them is
+// in it: losing it would be worse.
+func (c *visit) clean(w session.Write, was session.Editor, known bool) error {
 	if w.Editor.Surface != "discussion" {
 		return nil
 	}
-	var t jobs.Task
-	channels := []string{}
-	if task := targetOf(was); task != "" && c.stored("tasks/"+task+"/task.json", &t) == nil && t.Channel != "" {
-		channels = append(channels, t.Channel)
-	} else {
-		names, e := c.dir(settingsDir)
-		if e != nil {
+	drafts := []session.Editor{w.Editor}
+	if was.Surface != "" {
+		drafts = append(drafts, was)
+	}
+	for _, x := range drafts {
+		var t jobs.Task
+		if task := targetOf(x); task == "" || c.stored("tasks/"+task+"/task.json", &t) != nil {
+			known = false
+			continue
+		}
+		e := c.storable(t.Channel, c.body)
+		if errors.Is(e, egress.ErrRestricted) {
 			return e
 		}
-		for _, name := range names {
-			channels = append(channels, strings.TrimSuffix(name, ".json"))
-		}
+		known = known && e == nil
 	}
-	for _, id := range channels {
-		if e := c.storable(id, c.body); errors.Is(e, egress.ErrRestricted) {
+	if known {
+		return nil
+	}
+	names, e := c.dir(settingsDir)
+	if e != nil {
+		return e
+	}
+	for _, name := range names {
+		if e := c.storable(strings.TrimSuffix(name, ".json"), c.body); errors.Is(e, egress.ErrRestricted) {
 			return e
 		}
 	}
@@ -415,11 +448,19 @@ func (c *visit) relink() (any, error) {
 		if slices.Contains(from.Anchors, a) {
 			continue
 		}
+		// What another study says is not told here, not even that it is there.
+		of := c.owner(a.Run)
+		if e := c.ofStudy(s, of); e != nil {
+			return nil, e
+		}
 		at, e := session.ResolveAnchor(c.runs, a, a.Run, a.RunSHA256)
 		if e != nil {
 			return nil, e
 		}
-		if of := c.owner(a.Run); at.Status != "exact" || of != nil && *of != s {
+		if of == nil {
+			return nil, unquoted(i, &session.AnchorResult{Status: "missing", Reason: cmp.Or(at.Reason, "run_unavailable")})
+		}
+		if at.Status != "exact" {
 			return nil, unquoted(i, &at)
 		}
 	}

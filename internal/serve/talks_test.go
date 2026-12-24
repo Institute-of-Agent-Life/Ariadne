@@ -14,6 +14,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -298,6 +299,38 @@ func TestRegistrationCutOff(t *testing.T) {
 				t.Fatal(string(encoded(v)))
 			}
 		})
+	}
+}
+
+// The records about an object are those of its own study, whatever the address says.
+func TestHistoryOfAnotherStudy(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	p := l.proposal("p1")
+	quote := l.estimate()
+	no := choose("h1", "reject", holdOn(p, "proposal", p.ID))
+	no["reason"] = "系数约为 " + quote
+	made := l.decide(no)
+	broken := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(broken, "sessions", refs.Study{ID: "t01", Synthetic: true}.Dir(), "activity.jsonl"), 0700))
+	for _, object := range []string{"proposal:" + p.ID, "decision:" + made.ID, "run:" + l.base} {
+		at := "history?object=" + object
+		l.desk.bench.Shown = OpenShownLog(l.runs, l.work)
+		for _, x := range []string{"&study=t02", "&study=t02&synthetic=true", "&study=t01&synthetic=false"} {
+			if code, got := l.call(at+x, nil); code != 400 || strings.Contains(string(got), quote) {
+				t.Errorf("%s: %d %s", at+x, code, got)
+			}
+		}
+		l.ask(at+"&study=t01&synthetic=true", nil, nil)
+		l.desk.bench.Shown = OpenShownLog(l.runs, broken)
+		if strings.HasPrefix(object, "run:") {
+			continue // nobody said anything about it
+		}
+		for _, x := range []string{"", "&study=t01"} {
+			if code, got := l.call(at+x, nil); code != 503 || strings.Contains(string(got), quote) {
+				t.Errorf("%s: %d %s", at+x, code, got)
+			}
+		}
 	}
 }
 

@@ -165,12 +165,18 @@ func (c *visit) discuss() (any, error) {
 		return nil, e
 	}
 	if x != nil {
+		if e = c.asksFor(x.Study); e != nil {
+			return nil, e
+		}
 		return c.opened(x)
 	}
 	if e = c.storable(in.Channel, c.body); e != nil {
 		return nil, e
 	}
 	if x, e = c.opening(in); e != nil {
+		return nil, e
+	}
+	if e = c.asksFor(x.Study); e != nil {
 		return nil, e
 	}
 	if x, e = c.keepRemark(name, x); e != nil {
@@ -375,6 +381,9 @@ func (c *visit) say() (any, error) {
 		return nil, e
 	}
 	first := list[0]
+	if e = c.asksFor(first.Study); e != nil {
+		return nil, e
+	}
 	name := remarksDir(c.id) + "/" + in.RequestID + ".json"
 	x, e := c.asked(name, versionfs.Meaning(in))
 	if e != nil {
@@ -816,6 +825,9 @@ func (c *visit) waiting(x *remark, written []agent.Materials) error {
 
 func (c *visit) discussion() (any, error) {
 	v, e := c.talk(c.id)
+	if e == nil {
+		e = c.asksFor(v.Study)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -910,6 +922,9 @@ func (c *visit) material() (any, error) {
 	}
 	v, e := c.talk(c.id)
 	if e != nil {
+		return nil, e
+	}
+	if e = c.asksFor(v.Study); e != nil {
 		return nil, e
 	}
 	all := v.Materials

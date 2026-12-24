@@ -20,6 +20,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
@@ -524,6 +525,30 @@ func TestCredentialIsNotKept(t *testing.T) {
 		in["bp_id"], in["base_version"] = "bp-new", 0
 		refuse(name+", new draft", "session/t01/breakpoints?synthetic=true", in)
 	}
+	// A draft that goes from one discussion to another has to be fit for both channels.
+	const second = `synthetic-"key"-0452`
+	must(t, os.WriteFile(l.tools+"/key2", []byte(second+"\n"), 0600))
+	l.settings("other", object{"provider": "openai", "endpoint": "http://127.0.0.1:9", "model": policy.Model{Vendor: "synthetic", Name: "partner", Version: "1"}, "max_tokens": 500, "credential": object{"file": l.tools + "/key2"}})
+	for id, channel := range map[string]string{"agent-other": "other", "agent-lost": "gone"} {
+		must(t, os.MkdirAll(l.work+"/tasks/"+id, 0700))
+		must(t, os.WriteFile(l.work+"/tasks/"+id+"/task.json", raw(t, jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic, Channel: channel}), 0600))
+	}
+	for name, x := range map[string]struct {
+		target, key string
+		base        int
+	}{
+		"channel of the new one":       {"agent-other", second, bp.Version},
+		"channel of the old one":       {"agent-other", key, bp.Version},
+		"new one, stale":               {"agent-other", second, 0},
+		"new one that nobody can tell": {"agent-none", second, bp.Version},
+		"new one without its settings": {"agent-lost", second, bp.Version},
+		"old one that nobody can tell": {task, second, 7},
+		"old one that is not named":    {task, second, 0},
+	} {
+		in := typed(x.key)
+		in["editor"].(map[string]any)["target"], in["base_version"] = object{"task_id": x.target}, x.base
+		refuse(name, "session/t01/breakpoints?synthetic=true", in)
+	}
 	// A draft is not lost because the credential cannot be read now.
 	must(t, os.Rename(l.tools+"/key", l.tools+"/away"))
 	l.ask("session/t01/breakpoints?synthetic=true", typed("再想想"), nil)
@@ -972,8 +997,18 @@ func TestSendAgainWhatIsShown(t *testing.T) {
 		return strings.ReplaceAll(string(b), "再问", `\u518d问`) + "\n"
 	}
 	task := ""
-	for _, body := range []object{l.topic("d1", "再问 <1>"), {"request_id": "m1", "text": "再问 & 一句"}} {
-		path := "discussions"
+	// A filter can be spelled in several ways too.
+	filtered := func(branch string) object {
+		pos := *l.sends()[0].Pos
+		pos.Discussion, pos.Filters = nil, map[string]json.RawMessage{"branch": json.RawMessage(branch), "kept": json.RawMessage(`true`)}
+		return object{"request_id": "m2", "text": "看这一支", "pos": pos}
+	}
+	for _, next := range []func() object{
+		func() object { return l.topic("d1", "再问 <1>") },
+		func() object { return object{"request_id": "m1", "text": "再问 & 一句"} },
+		func() object { return filtered(`["b\u0061se"]`) },
+	} {
+		body, path := next(), "discussions"
 		if task != "" {
 			path += "/" + task + "/messages"
 		}
@@ -999,7 +1034,8 @@ func TestSendAgainWhatIsShown(t *testing.T) {
 		}
 		l.answered(task)
 	}
-	if v := l.talk("discussions/"+task, nil).Discussion; len(v.Messages) != 2 || len(v.Turns) != 2 || len(l.sends()) != 2 || v.Messages[1].Text != "再问 & 一句" {
+	l.refused(409, "conflict", "discussions/"+task+"/messages", filtered(`["other"]`))
+	if v := l.talk("discussions/"+task, nil).Discussion; len(v.Messages) != 3 || len(v.Turns) != 3 || len(l.sends()) != 3 || len(l.partner.sent()) != 3 || v.Messages[1].Text != "再问 & 一句" {
 		t.Fatal(string(encoded(v)))
 	}
 }

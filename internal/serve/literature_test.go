@@ -705,7 +705,8 @@ func TestEveryAnswerIsSearched(t *testing.T) {
 	others := map[string]string{
 		"POST anchors/resolve": "the text of a record", "POST discussions": "its study",
 		"POST library/uploads/*/chunks": "no text", "POST library/uploads/*/finish": "no text",
-		"GET starts": "each study", "GET ideas": "each study",
+		"GET history": "the study of its object",
+		"GET starts":  "each study", "GET ideas": "each study",
 		"GET tasks": "each task", "POST tasks": "its study", "POST delegations": "its study", "POST channels/*/ideas": "no text",
 		"GET jobs": "each job", "GET jobs/*": "each job", "POST jobs/*/stop": "each job", "POST jobs/*/pause": "each job", "POST jobs/*/resume": "each job",
 		"POST jobs/*/review": "each job", "POST jobs/*/resolve": "each job", "POST budget/confirm": "each job",

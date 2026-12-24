@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -353,30 +356,92 @@ func (c *visit) about() (study string, one bool) {
 	if study = studyIn(c.body); study != "" {
 		return study, true
 	}
-	return "", place == "history" // of an object of any study
+	return "", false
 }
 
-// agrees refuses a request that names another study than the one it is about.
+// mention is what one part of a request says of its study: the id, and whether that
+// is the synthetic one. Both can be left out.
+type mention struct {
+	id        string
+	synthetic string
+}
+
+// agrees refuses a request that names another study than the one it is about. The
+// study of an object that has no task is compared by the route that reads it.
 func (c *visit) agrees() error {
-	study, _ := c.about()
-	for _, named := range append(c.r.URL.Query()["study"], studyIn(c.body)) {
-		if study != "" && named != "" && named != study {
+	place, rest, _ := strings.Cut(c.path, "/")
+	said := append(c.addressed(), mentionIn(c.body))
+	switch {
+	case (place == "tasks" || place == "discussions") && rest != "":
+		raw, _ := c.work.ReadFile("tasks/" + c.id + "/task.json") // its route says if that is lost
+		said = append(said, mentionIn(raw))
+	case place == "session":
+		id, _, _ := strings.Cut(rest, "/")
+		said = append(said, mention{id: id})
+	}
+	return oneStudy(said)
+}
+
+// asksFor refuses a request whose address names another study than that of the object
+// that was read.
+func (c *visit) asksFor(s record.Study) error {
+	return oneStudy(append(c.addressed(), mention{s.ID, strconv.FormatBool(s.Synthetic)}))
+}
+
+// addressed is what the address says.
+func (c *visit) addressed() (out []mention) {
+	q := c.r.URL.Query()
+	for _, id := range q["study"] {
+		out = append(out, mention{id: id})
+	}
+	for _, kind := range q["synthetic"] {
+		out = append(out, mention{synthetic: kind})
+	}
+	return out
+}
+
+func oneStudy(said []mention) error {
+	var one mention
+	for _, x := range said {
+		if one.id != "" && x.id != "" && x.id != one.id || one.synthetic != "" && x.synthetic != "" && x.synthetic != one.synthetic {
 			return tell(400, "bad_request", "请求里写了两个不同的研究，没有执行。请只写明一个研究", nil)
 		}
+		one = mention{cmp.Or(one.id, x.id), cmp.Or(one.synthetic, x.synthetic)}
 	}
 	return nil
 }
 
-// studyIn reads the study that a document names, by its id or as a whole.
-func studyIn(raw []byte) string {
+// studyIn reads the id of the study that a document names.
+func studyIn(raw []byte) string { return mentionIn(raw).id }
+
+// mentionIn reads the study that a document names, by its id, with its kind beside it
+// if it says that, or as a whole.
+func mentionIn(raw []byte) mention {
 	var x struct {
-		Study json.RawMessage `json:"study"`
+		Study     json.RawMessage `json:"study"`
+		Synthetic json.RawMessage `json:"synthetic"`
 	}
-	var study refs.Study
-	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(x.Study, &study.ID) != nil && json.Unmarshal(x.Study, &study) != nil {
-		return ""
+	var id string
+	var whole struct {
+		ID        string          `json:"id"`
+		Synthetic json.RawMessage `json:"synthetic"`
 	}
-	return study.ID
+	switch {
+	case json.Unmarshal(raw, &x) != nil:
+		return mention{}
+	case json.Unmarshal(x.Study, &id) == nil:
+		return mention{id, kindSaid(x.Synthetic)}
+	case json.Unmarshal(x.Study, &whole) == nil:
+		return mention{whole.ID, kindSaid(whole.Synthetic)}
+	}
+	return mention{}
+}
+
+func kindSaid(raw json.RawMessage) string {
+	if s := string(raw); s == "true" || s == "false" {
+		return s
+	}
+	return ""
 }
 
 // studyOf names the study of a task, or none if nobody can tell.

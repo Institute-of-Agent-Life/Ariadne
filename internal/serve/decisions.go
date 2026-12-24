@@ -156,7 +156,68 @@ func (c *visit) history() (any, error) {
 		entries = append(entries, list...)
 		return undecided(b, decided.Request{}, e)
 	})
-	return map[string]any{"object": object, "entries": entries}, e
+	if e != nil {
+		return c.bench.Shown.Said("task", "", nil, because(c.work, e))
+	}
+	of, e := c.ownersOf(object, entries)
+	if e != nil {
+		return nil, e
+	}
+	study := "" // any: they are of several studies, or nobody can tell
+	if len(of) == 1 && of[0] != nil {
+		if study = of[0].ID; c.asksFor(*of[0]) != nil {
+			return nil, c.asksFor(*of[0])
+		}
+	}
+	return c.bench.Shown.Said("task", study, map[string]any{"object": object, "entries": entries}, nil)
+}
+
+// ownersOf lists the studies that a history is about. One that cannot be told is nil.
+func (c *visit) ownersOf(object string, entries []decided.Entry) (out []*record.Study, e error) {
+	add := func(s *record.Study) {
+		if !slices.ContainsFunc(out, func(old *record.Study) bool { return old == nil && s == nil || old != nil && s != nil && *old == *s }) {
+			out = append(out, s)
+		}
+	}
+	runs := map[string]bool{}
+	switch kind, id, _ := strings.Cut(object, ":"); kind {
+	case "run":
+		runs[id] = true
+	case "mainline", "note":
+		dir, _, _ := strings.Cut(id, "/")
+		if s, ok := record.StudyOf(dir); ok {
+			add(&s)
+		}
+	}
+	log, e := record.All(c.work)
+	if e != nil {
+		return nil, e
+	}
+	for _, x := range entries {
+		if x.Run != "" {
+			runs[x.Run] = true
+		}
+		for _, ref := range slices.Concat(x.Inputs, x.Outputs, x.Evidence) {
+			if ref.Kind == "run" {
+				runs[ref.ID] = true
+			}
+		}
+		if x.Object.Kind != "decision" {
+			continue
+		}
+		var s *record.Study
+		if made := log.Find(x.Object.ID); made != nil && made.Study.ID != "" {
+			s = &made.Study
+		}
+		add(s)
+	}
+	for id := range runs {
+		add(c.owner(id))
+	}
+	if len(out) == 0 {
+		add(nil)
+	}
+	return out, nil
 }
 
 func (c *visit) mainline() (any, error) {

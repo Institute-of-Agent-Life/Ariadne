@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sync"
 
@@ -34,6 +33,8 @@ type news struct {
 	at   jobs.Cursor
 	list []entry
 	was  map[string]jobs.Job // what the last event said of each job
+	// tasks are as they were registered.
+	tasks map[string]jobs.Task
 }
 
 // entries returns the news of all studies, and the last event that was read.
@@ -59,6 +60,16 @@ func (d *desk) entries() ([]entry, int64, error) {
 func (n *news) take(ev jobs.Event) {
 	if ev.Type == "turn_blocked" { // the content was refused before there was a job
 		n.list = append(n.list, entry{Seq: ev.Seq, At: ev.At, Kind: "result", Task: ev.TaskID, Work: "model_turn", Outcome: "blocked"})
+		return
+	}
+	if ev.Type == "task" {
+		var t jobs.Task
+		if json.Unmarshal(ev.Data, &t) == nil && t.ID == ev.TaskID {
+			if n.tasks == nil {
+				n.tasks = map[string]jobs.Task{}
+			}
+			n.tasks[t.ID] = t
+		}
 		return
 	}
 	var j jobs.Job
@@ -105,22 +116,29 @@ func (n *news) take(ev jobs.Event) {
 	n.list = append(n.list, x)
 }
 
-// belongs reports whether a task works in a study. For an old task that does not say
-// whether that is the synthetic one, nobody can tell.
+// belongs reports whether a task was registered in a study, by the journal as far as
+// it was read. If the file of the task says something else, the task counts in no
+// study, and the file is named in those that the two tell of. An old task that does not say whether its study is
+// the synthetic one, and one that the journal does not know, cannot be told.
 func (d *desk) belongs(s record.Study, task string) (bool, error) {
+	d.news.mu.Lock()
+	was, known := d.news.tasks[task]
+	d.news.mu.Unlock()
+	study := jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)}
+	mine, e := was.SameStudy(study)
+	if !known || e != nil {
+		return false, &told{errors.Join(jobs.ErrUnverified, e), 409, "unverified", "有旧任务没有写明属于真实研究还是合成研究，无法核实，所以它的提醒和变化没有列出。请到“工作”里逐项查看", nil}
+	}
 	var t jobs.Task
-	e := d.stored("tasks/"+task+"/task.json", &t)
-	if errors.Is(e, os.ErrNotExist) {
-		return false, nil
+	name := "tasks/" + task + "/task.json"
+	e = d.stored(name, &t)
+	if e == nil && t.ID == task && t.Study == was.Study && t.Synthetic == was.Synthetic {
+		return mine, nil
 	}
-	if e != nil {
-		return false, e
+	if theirs, _ := t.SameStudy(study); mine || theirs {
+		return false, agent.Broken(name, "", e)
 	}
-	mine, e := t.SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)})
-	if e != nil {
-		return false, &told{e, 409, "unverified", "有旧任务没有写明属于真实研究还是合成研究，无法核实，所以它的提醒和变化没有列出。请到“工作”里逐项查看", nil}
-	}
-	return mine, nil
+	return false, nil
 }
 
 func (d *desk) stored(name string, x any) error {

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"reflect"
@@ -353,18 +354,65 @@ func TestTalksOfOneName(t *testing.T) {
 			}
 		}
 	}
-	file := l.work + "/tasks/" + tasks["false"] + "/task.json"
+	// The journal says which task it was. A file that says something else puts nothing
+	// into the wrong study.
+	name := "tasks/" + tasks["false"] + "/task.json"
+	file := l.work + "/" + name
 	whole := contents(t, file)
-	old := unpack[object](t, whole)
-	delete(old, "synthetic")
-	must(t, os.WriteFile(file, raw(t, old), 0600))
-	for kind, n := range map[string]int{"true": 1, "false": 0} {
-		hints, x, scene := look(kind)
-		if len(hints) != n || !strings.Contains(scene.HintsError, "没有写明") || !strings.Contains(x.Error, "没有写明") || (len(x.Changes) > 0) != (n > 0) {
-			t.Fatal(kind, string(encoded(scene)), string(encoded(x)))
+	// The file is named where the task was registered, and where the file puts it.
+	without := func(says, claims string, spoil func()) {
+		t.Helper()
+		spoil()
+		for kind, n := range map[string]int{"true": 1, "false": 0} {
+			hints, x, scene := look(kind)
+			told := says
+			if kind == "true" && claims != kind {
+				told = ""
+			}
+			if len(hints) != n || !strings.Contains(scene.HintsError, told) || !strings.Contains(x.Error, told) || told == "" && x.Error+scene.HintsError != "" || (len(x.Changes) > 0) != (n > 0) || slices.ContainsFunc(x.Changes, func(y happening) bool { return y.Task != tasks["true"] }) {
+				t.Error(says, kind, string(encoded(scene)), string(encoded(x)))
+			}
+		}
+		must(t, os.WriteFile(file, whole, 0600))
+	}
+	for _, y := range []struct {
+		claims string
+		change func(object)
+	}{
+		{"true", func(x object) { x["synthetic"] = true }},
+		{"", func(x object) { delete(x, "synthetic") }},
+		{"", func(x object) { x["study"] = "t02" }},
+		{"", func(x object) { x["task_id"] = tasks["true"] }},
+	} {
+		without(name, y.claims, func() {
+			x := unpack[object](t, whole)
+			y.change(x)
+			must(t, os.WriteFile(file, raw(t, x), 0600))
+		})
+	}
+	without(name, "", func() { must(t, os.Remove(file)) })
+
+	// A task from before its kind was written down is not guessed.
+	journal := contents(t, l.work+"/events.jsonl")
+	lines := bytes.SplitAfter(journal, []byte("\n"))
+	for i, line := range lines {
+		if bytes.Contains(line, []byte(`"type":"task"`)) && bytes.Contains(line, []byte(tasks["false"])) {
+			lines[i] = bytes.Replace(line, []byte(`"synthetic":false`), []byte(`"synthetic":null`), 1)
 		}
 	}
-	must(t, os.WriteFile(file, whole, 0600))
+	old := bytes.Join(lines, nil)
+	if bytes.Equal(old, journal) {
+		t.Fatal("the journal is as it was")
+	}
+	l.shut(l.api)
+	must(t, os.WriteFile(l.work+"/events.jsonl", old, 0600))
+	l.open()
+	l.attach()
+	without("没有写明", "true", func() {})
+	l.shut(l.api)
+	must(t, errors.Join(os.WriteFile(l.work+"/events.jsonl", journal, 0600), os.WriteFile(file, whole, 0600)))
+	l.open()
+	l.attach()
 
 	// The journal breaks off. What came before it is still sorted by study.
 	log, e := os.OpenFile(l.work+"/events.jsonl", os.O_APPEND|os.O_WRONLY, 0600)
