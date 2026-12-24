@@ -63,14 +63,14 @@ func (x *reading) libraryParts(p *Part, v *refs.View, r *library.Reader) {
 	for _, kind := range []string{Start, Direction, "idea"} {
 		known, e := v.Published(kind)
 		kept.last[kind] = known
-		kept.unsure = kept.unsure || e != nil || known == nil
+		kept.unsure = kept.unsure || e != nil
 	}
 	o, s, bad := latest[library.Start](r, Start, refs.Sole, kept)
 	if bad == nil {
 		p.Facts = append(p.Facts, Fact{Key: root, Label: startLabel(s), Question: s.Original, Testing: s.Original, Standing: NoEvidence, Evidence: []refs.Ref{o.Ref}})
 		p.Moments = append(p.Moments, written(root, o))
 	}
-	begun := !errors.Is(bad, refs.ErrNotFound)
+	begun := !errors.Is(bad, refs.ErrNotFound) || kept.unsure // of what was written
 	x.each(p, Direction, kept, func(k Key, id string) error {
 		begun = true
 		o, d, e := latest[library.Direction](r, Direction, id, kept)

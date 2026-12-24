@@ -158,6 +158,20 @@ func TestDamagedLibrary(t *testing.T) {
 	if v = d.see(t, t01); len(v.Problems) != 0 {
 		t.Errorf("all is back: %+v", v.Problems)
 	}
+	// Nothing but its intent speaks of the start of this one.
+	alone := refs.Study{ID: "t03", Synthetic: true}
+	_, e = l.SaveStart(alone, me, papers.StartRequest{RequestID: "s", Kind: "question", Original: "只有起点"})
+	must(t, e)
+	d.away(t, d.work+"/starts/"+alone.Dir())
+	if v = d.see(t, alone); v.nodes[root] == nil || !v.tells("starts") {
+		t.Errorf("a study is lost with its start: %+v", v.Problems)
+	}
+	mine, e := filepath.Glob(d.work + "/intents/" + alone.Dir() + "/i-*.json")
+	must(t, e)
+	d.spoil(t, mine[0])
+	if v = d.see(t, alone); v.nodes[root] == nil || !v.tells("intents") {
+		t.Errorf("and its intent is damaged: %+v", v.Problems)
+	}
 	if v = d.see(t, refs.Study{ID: "t02"}); len(v.nodes) != 0 || len(v.Problems) != 0 {
 		t.Errorf("a study without a start: %+v", v.Problems)
 	}
