@@ -741,7 +741,7 @@ test('一个对象缺了内容时只少它一个，其余照画，来源数不�
   expect([...document.querySelectorAll<HTMLElement>('[data-node]')].map(e => e.dataset.kind).sort()).toEqual(['direction', 'idea', 'papers', 'study'])
   expect(node('study:reply/false/papers')?.textContent).toContain('独立来源数无法核实')
   await pick('study:reply/false')
-  expect(el('tree-dock').textContent).toContain('想法 i-2、方向 d-2、方向 d-3、方向 d-4、方向 一项、文献 s2没有读到')
+  expect(el('tree-dock').textContent).toContain('想法（i-2）、方向（d-2）、方向（d-3）、方向（d-4）、方向（一项）、文献（s2）没有读到')
 })
 
 test('当时的判断和现在还算数的分开写，核心说不合格的不列为支持', async () => {
