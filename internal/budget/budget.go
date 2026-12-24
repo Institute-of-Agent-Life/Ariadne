@@ -43,15 +43,49 @@ type Config struct {
 	Prices   map[string]int64  `json:"prices"`
 	// Listed says that prices.json was kept when this was published.
 	Listed bool `json:"listed,omitempty"`
+	// Begun says, in prices.json only, that the file of this version may not be there yet.
+	Begun bool `json:"begun,omitempty"`
 	// Repaired says what was gone when the researcher published this.
 	Repaired *jobs.Loss `json:"repaired,omitempty"`
 	repaired bool       // this or an earlier version
+	doubt    *jobs.Loss
 }
+
+// Doubt is what the next version has to say was gone, though these limits hold. Work
+// that does not say its version may know of a later one. It is nil if there is none.
+func (c Config) Doubt() *jobs.Loss { return c.doubt }
 
 // Unsaid reports that nobody has stated the limits of a study since some were lost.
 func (c Config) Unsaid(study refs.Study) bool {
 	_, said := c.Studies[study.Dir()]
 	return c.repaired && !said
+}
+
+// placed reads the name that a limit has among those of the studies or of the channels.
+// One from before says the id of the study and not its kind.
+func placed(key string, among bool) (study string, said, ok bool) {
+	study, channel, one := strings.Cut(key, "/")
+	_, _, said = versionfs.ParseStudy(study)
+	return study, said, one == among && (!one || versionfs.ID(channel)) && (said || versionfs.ID(study))
+}
+
+// Misplaced lists the limits that stop nothing, because no study and no channel has
+// their name. No version is published with them.
+func (c Config) Misplaced() (studies, channels []string) {
+	studies, channels = []string{}, []string{}
+	for key := range c.Studies {
+		if _, _, ok := placed(key, false); !ok {
+			studies = append(studies, key)
+		}
+	}
+	for key := range c.Channels {
+		if _, _, ok := placed(key, true); !ok {
+			channels = append(channels, key)
+		}
+	}
+	slices.Sort(studies)
+	slices.Sort(channels)
+	return studies, channels
 }
 
 type Request struct {
@@ -135,20 +169,38 @@ func currentLocked(s *jobs.Store) (Config, error) {
 		}
 		highest = max(highest, i)
 	}
-	// The shortcut is written after the version, so it can be one behind. Work from
-	// before the versions said so can lack it.
+	// The shortcut has the whole version before that is written, and earlier it came
+	// after it, so it can be one behind. Work from before the versions said so can lack it.
 	raw, err := s.Root.ReadFile("budget/prices.json")
 	var last Config
 	known := err == nil && json.Unmarshal(raw, &last) == nil && last.Schema != ""
 	if !known {
 		last = Config{}
 	}
+	if last.Begun && highest <= last.Version {
+		if e = last.finish(s); e != nil {
+			return c, e
+		}
+		highest = last.Version
+	}
 	uses, e := s.Uses()
 	if e != nil {
 		return c, e
 	}
 	gone := jobs.Loss{Of: "额度与价格", Dir: "budget", Last: max(highest, last.Version, uses.Limits)}
+	var m Metering
+	var unmetered *jobs.Loss
+	if _, e = metered(s, &m); errors.As(e, &unmetered) {
+		gone.Exempt = unmetered.Exempt
+	} else if e != nil {
+		return Config{}, e
+	}
+	// The shortcut was the last to know of a loss, and is lost now too.
+	if !known && m.Since > gone.Last {
+		gone.List, gone.Last = "budget/prices.json", m.Since
+	}
 	listed, repaired := 0, false
+	seen := []string{}
 	for i := 1; i <= gone.Last; i++ {
 		v, e := Version(s, i)
 		if errors.Is(e, os.ErrNotExist) || errors.Is(e, jobs.ErrUnverified) {
@@ -160,23 +212,17 @@ func currentLocked(s *jobs.Store) (Config, error) {
 		if v.Repaired != nil {
 			repaired = true
 			gone.Missing = slices.DeleteFunc(gone.Missing, func(n int) bool { return slices.Contains(v.Repaired.Missing, n) })
+			seen = append(seen, v.Repaired.Unread...)
 		}
 		if v.Listed {
 			listed = i
 		}
 		c = v
 	}
-	// Republish leaves the loss in the shortcut until its version is there.
-	begun := last.Repaired != nil && last.Version == last.Repaired.Last && highest <= last.Version
-	if begun || !known && max(listed, uses.Limits) > 0 || last.Version < listed-1 {
+	if !known && max(listed, uses.Limits) > 0 || last.Version < listed-1 {
 		gone.List = "budget/prices.json"
 	}
-	var unmetered *jobs.Loss
-	if _, e = metered(s, new(Metering)); errors.As(e, &unmetered) {
-		gone.Exempt = unmetered.Exempt
-	} else if e != nil {
-		return Config{}, e
-	}
+	gone.Unread = slices.DeleteFunc(uses.Unpriced, func(id string) bool { return slices.Contains(seen, id) })
 	if gone.List+gone.Exempt != "" || len(gone.Missing) > 0 {
 		return Config{}, &gone
 	}
@@ -189,6 +235,9 @@ func currentLocked(s *jobs.Store) (Config, error) {
 		}
 	}
 	c.repaired = repaired
+	if len(gone.Unread) > 0 {
+		c.doubt = &gone
+	}
 	return c, nil
 }
 
@@ -209,19 +258,22 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 	}
 	return s.Locked(func() error {
 		old, e := currentLocked(s)
-		c.Repaired = nil
-		if lost && e == nil {
-			return jobs.ErrConflict // nothing is missing
-		} else if lost && errors.As(e, &c.Repaired) {
-			old.Version, e = c.Repaired.Last, nil
-		}
-		if e != nil {
+		gone := old.doubt
+		if e != nil && !errors.As(e, &gone) {
 			return e
 		}
+		if !lost && gone != nil {
+			return gone
+		} else if lost && gone == nil {
+			return jobs.ErrConflict // nothing is missing
+		} else if lost {
+			old.Version = gone.Last
+		}
+		c.Repaired = gone
 		if old.Version != base {
 			return jobs.ErrConflict
 		}
-		c.Version, c.Listed = old.Version+1, true
+		c.Version, c.Listed, c.Begun = old.Version+1, true, true
 		c.Schema = "ariadne.budget/v1"
 		for _, v := range c.Prices {
 			if v < 0 {
@@ -233,41 +285,61 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 				if l.Cost < 0 || l.Seconds < 0 || l.Processes < 0 || l.Count < 0 {
 					return ErrLimit
 				}
-				// What was there before stays until the researcher takes it out.
-				if was, ok := m[1][key]; ok && was == l {
-					continue
+				study, said, ok := placed(key, i == 1)
+				if !ok {
+					return fmt.Errorf("%w：額度上限 %q 沒有對應的研究或通道，刪掉它才能發布", jobs.ErrConflict, key)
 				}
-				study, channel, one := strings.Cut(key, "/")
-				if _, _, ok := versionfs.ParseStudy(study); !ok {
+				// One from before stays until the researcher takes it out.
+				if was, ok := m[1][key]; !said && !(ok && was == l) {
 					return &jobs.UnsaidError{Record: "額度上限 " + key, Study: study}
 				}
-				if one != (i == 1) || one && !versionfs.ID(channel) {
-					return fmt.Errorf("%w：額度上限 %s 沒有對應的研究或通道", jobs.ErrConflict, key)
-				}
 			}
 		}
-		name := fmt.Sprintf("budget/v%d.json", c.Version)
-		if _, e = s.Root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+		if _, e = s.Root.Lstat(c.file()); !errors.Is(e, os.ErrNotExist) {
 			return jobs.ErrConflict
 		}
-		if lost && c.Repaired.Exempt != "" { // from now on no work is excused for its age
-			if e = s.SaveLocked(meteringFile, Metering{Schema: "ariadne.metering/v1", Legacy: []string{}}); e != nil {
+		if lost && c.Repaired.Exempt+c.Repaired.List == "" {
+			// Only the shortcut may know what is missing, and it is written now.
+			m, e := meter(s, "")
+			if e != nil {
+				return e
+			}
+			m.Since = c.Version
+			if e = errors.Join(s.SaveLocked(meteringFile, m), s.Boundary("price-since")); e != nil {
 				return e
 			}
 		}
-		if base == 0 || lost { // so that it is only missing if somebody lost it
-			if e = s.SaveLocked("budget/prices.json", Config{Schema: c.Schema, Version: base, Repaired: c.Repaired}); e != nil {
-				return e
-			}
-		}
-		if e = s.SaveLocked(name, c); e != nil {
+		if e = s.SaveLocked("budget/prices.json", c); e != nil {
 			return e
 		}
-		if e = s.Boundary("price-version"); e != nil {
+		if e = s.Boundary("price-begun"); e != nil {
 			return e
 		}
-		return s.SaveLocked("budget/prices.json", c)
+		return c.finish(s)
 	})
+}
+
+func (c Config) file() string { return fmt.Sprintf("budget/v%d.json", c.Version) }
+
+// finish writes the version that the shortcut has begun with. If that is cut off, the
+// next look goes on with it: the researcher has confirmed it, with all that was lost.
+func (c Config) finish(s *jobs.Store) error {
+	c.Begun = false
+	if c.Repaired != nil && c.Repaired.Exempt != "" { // from now on no work is excused for its age
+		if e := s.SaveLocked(meteringFile, Metering{Schema: "ariadne.metering/v1", Legacy: []string{}, Since: c.Version}); e != nil {
+			return e
+		}
+		if e := s.Boundary("price-metering"); e != nil {
+			return e
+		}
+	}
+	if e := s.SaveLocked(c.file(), c); e != nil {
+		return e
+	}
+	if e := s.Boundary("price-version"); e != nil {
+		return e
+	}
+	return s.SaveLocked("budget/prices.json", c)
 }
 
 type State string
@@ -296,6 +368,8 @@ type Commitment struct {
 type Metering struct {
 	Schema string   `json:"schema"`
 	Legacy []string `json:"legacy"`
+	// Since is the version with which the limits were last published after a loss.
+	Since int `json:"since,omitempty"`
 }
 type reservation struct {
 	Request
@@ -708,26 +782,62 @@ func Charge(s *jobs.Store, j *jobs.Job, key string, n int64) error {
 	return persist(s, v)
 }
 
-// Status counts what certainly belongs to the study.
-func Status(s *jobs.Store, study refs.Study, channel string) (result Summary, err error) {
+// Standing tells a study without limits from one whose limits or use are not certain.
+type Standing struct {
+	Summary // what is certain
+	// Older hold as well until the study has its own. They were set for its id, when
+	// nobody said which of two studies that is.
+	Older         Limits            `json:"older,omitzero"`
+	Channels      map[string]Limits `json:"channels,omitempty"` // of the study alone
+	OlderChannels map[string]Limits `json:"older_channels,omitempty"`
+	Unsaid        bool              `json:"unsaid,omitempty"`
+	// Unclear names the records of work that may count here too.
+	Unclear []string `json:"unclear,omitempty"`
+}
+
+// Status is the Standing of a study, or of one of its channels, in numbers alone.
+func Status(s *jobs.Store, study refs.Study, channel string) (Summary, error) {
+	x, e := Stands(s, study, channel)
+	return x.Summary, e
+}
+
+func Stands(s *jobs.Store, study refs.Study, channel string) (result Standing, err error) {
 	err = s.Locked(func() error {
 		c, e := currentLocked(s)
 		if e != nil {
 			return e
 		}
 		r := Request{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Channel: channel}
-		a, _, e := totals(s, r, "", true)
+		a, unsure, e := totals(s, r, "", true)
 		if e != nil {
 			return e
 		}
-		result = a[0]
+		at := 0
 		l, sure := limit(c.Studies, r, "")
 		if channel != "" {
-			result = a[1]
+			at = 1
 			l, sure = limit(c.Channels, r, "/"+channel)
 		}
+		result = Standing{Summary: a[at], Unsaid: c.Unsaid(study), Channels: map[string]Limits{}, OlderChannels: map[string]Limits{}}
 		if sure {
 			result.Limits = l
+		} else {
+			result.Older = l
+		}
+		for key := range c.Channels {
+			_, of, _ := strings.Cut(key, "/")
+			if l, sure := limit(c.Channels, r, "/"+of); channel != "" || l == (Limits{}) {
+				continue
+			} else if sure {
+				result.Channels[of] = l
+			} else {
+				result.OlderChannels[of] = l
+			}
+		}
+		for _, d := range unsure {
+			if d.in[at] {
+				result.Unclear = append(result.Unclear, d.name)
+			}
 		}
 		return nil
 	})
