@@ -92,6 +92,8 @@ func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 	case "proposal":
 		return j.Proposal == at.ID, nil
 	case "branch", "task":
+	case "hypothesis", "explanation", "finding":
+		return false, nil // no job works on one
 	default:
 		return false, ErrUnverified
 	}

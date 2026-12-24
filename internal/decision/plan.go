@@ -166,8 +166,34 @@ func (t *draft) write(m Mainline) {
 	t.add(record.Ref{Kind: "mainline", File: name, Version: m.Version}, name, data)
 }
 
+// thought holds something that is no proposal, and so has no run and no work.
+func (t *draft) thought() error {
+	c := t.r.Hold
+	target := record.Thought(t.r.Study, c.Target.Kind, c.Target.ID, c.Target.Version, c.Target.SHA256)
+	if c.Proposal != "" || c.Target.File != "" && c.Target.File != target.File || t.r.Kind == record.Defer && strings.TrimSpace(c.ReopenCondition) == "" {
+		return fmt.Errorf("%w：目标或重开条件", branch.ErrInvalid)
+	}
+	if c.Impact != (record.Impact{Scope: target.Kind, ID: target.ID}) {
+		return fmt.Errorf("%w：影响范围", branch.ErrInvalid)
+	}
+	target, e := t.Pin(target)
+	if e != nil {
+		return e
+	}
+	claim, e := target.Claim()
+	if e != nil {
+		return e
+	}
+	t.x.Inputs = append(t.x.Inputs, target)
+	t.x.Hold = &record.Hold{Target: target, ClaimSHA256: claim, ReopenCondition: c.ReopenCondition, Impact: c.Impact}
+	return nil
+}
+
 func (t *draft) hold() error {
 	c := t.r.Hold
+	if c.Target != nil {
+		return t.thought()
+	}
 	p, e := t.Proposal(c.Proposal)
 	if e != nil {
 		return e
@@ -340,6 +366,9 @@ func (t *draft) withdraw() error {
 	if target.Hold != nil {
 		if e := t.resume(target); e != nil {
 			return e
+		}
+		if target.Hold.Target.Kind != "proposal" {
+			return nil
 		}
 		return t.proposed(target.Hold.Target, true)
 	}

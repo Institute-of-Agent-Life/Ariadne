@@ -67,7 +67,7 @@ var kinds = map[string]string{
 }
 
 // placed are the kinds of a reference that names a file, which tells its study.
-var placed = map[string]bool{"note": true, "mainline": true}
+var placed = map[string]bool{"note": true, "mainline": true, "hypothesis": true, "explanation": true, "finding": true}
 
 // uncited are the fields in which a decision and its intent hold kinds of other
 // things: the parts of runs that the researcher had opened, which belong to the

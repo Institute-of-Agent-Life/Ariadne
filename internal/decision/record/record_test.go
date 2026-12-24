@@ -553,6 +553,10 @@ func TestReferences(t *testing.T) {
 		"mainline/t01@synthetic/v1.json":      {Kind: "mainline", File: "mainline/t01@synthetic/v1.json", Version: 1},
 		"mainline/t01@real/v2.json":           {Kind: "mainline", File: "mainline/t01@real/v2.json", Version: 2},
 		"judgments/j/v1.json":                 {Kind: "judgment", ID: "j", Version: 1},
+
+		"reasoning/t01@synthetic/hypotheses/h/v2.json": Thought(Study{ID: "t01", Synthetic: true}, "hypothesis", "h", 2, ""),
+		"reasoning/t01@real/explanations/x/v1.json":    {Kind: "explanation", ID: "x", File: "reasoning/t01@real/explanations/x/v1.json", Version: 1},
+		"reasoning/t01@real/findings/f/v1.json":        {Kind: "finding", ID: "f", File: "reasoning/t01@real/findings/f/v1.json", Version: 1},
 	} {
 		if got, e := ref.Path(); e != nil || got != want {
 			t.Error(got, e)
@@ -565,7 +569,9 @@ func TestReferences(t *testing.T) {
 	for _, ref := range []Ref{{Kind: "run", ID: "../x"}, {Kind: "secret", ID: "x"}, {Kind: "preview", ID: "p"}, {Kind: "run", ID: "r", Version: 1},
 		{Kind: "note", File: "notes/../jobs/v1.json", Version: 1}, {Kind: "note", File: "jobs/v1.json", Version: 1}, {Kind: "note"}, {Kind: "note", ID: "n"}, {Kind: "mainline", Version: 1}, {Kind: "judgment", ID: "j"}, {Kind: "note", File: "notes/t01@synthetic/base/n/v3.json", Version: 2}, {Kind: "run", ID: "r", File: "notes/v1.json", Version: 1},
 		{Kind: "note", File: "notes/t01/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@twin/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/x/base/n/v1.json", Version: 1}, {Kind: "note", File: "notes/t01@real/t01@real/n/v1.json", Version: 1},
-		{Kind: "mainline", File: "mainline/t01/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/@real/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/t01@twin/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/x/t01@real/v1.json", Version: 1}, {Kind: "note", File: "mainline/t01@real/v1.json", Version: 1}} {
+		{Kind: "mainline", File: "mainline/t01/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/@real/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/t01@twin/v1.json", Version: 1}, {Kind: "mainline", File: "mainline/x/t01@real/v1.json", Version: 1}, {Kind: "note", File: "mainline/t01@real/v1.json", Version: 1},
+		{Kind: "hypothesis", ID: "h", Version: 1}, {Kind: "hypothesis", File: "reasoning/t01@real/hypotheses/h/v1.json", Version: 1}, {Kind: "hypothesis", ID: "h", File: "reasoning/t01@real/hypotheses/h/v1.json"}, {Kind: "hypothesis", ID: "h", File: "reasoning/t01@real/hypotheses/g/v1.json", Version: 1}, {Kind: "hypothesis", ID: "h", File: "reasoning/t01@real/hypotheses/h/v2.json", Version: 1},
+		{Kind: "finding", ID: "h", File: "reasoning/t01@real/hypotheses/h/v1.json", Version: 1}, {Kind: "hypothesis", ID: "../h", File: "reasoning/t01@real/hypotheses/../h/v1.json", Version: 1}, {Kind: "hypothesis", ID: "h", File: "reasoning/t01/hypotheses/h/v1.json", Version: 1}} {
 		if got, e := ref.Path(); e == nil {
 			t.Error("accepted", ref, got)
 		}

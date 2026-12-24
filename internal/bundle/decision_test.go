@@ -415,7 +415,7 @@ func TestCitedKinds(t *testing.T) {
 			}
 		}
 	}
-	strange := decisions.Ref{Kind: "hypothesis", ID: "x"}
+	strange := decisions.Ref{Kind: "rumor", ID: "x"}
 	for _, form := range where {
 		if n := cite(form, DecisionFile, strange); n.owner&unknown == 0 {
 			t.Errorf("passed over in %s", form)
