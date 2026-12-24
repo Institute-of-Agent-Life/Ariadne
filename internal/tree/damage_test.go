@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -290,8 +291,8 @@ func TestIncompletePreviews(t *testing.T) {
 		t.Errorf("the index is older than the second one: %+v", v.Problems)
 	}
 	log, records := d.away(t, d.work+"/"+jobLog), d.away(t, d.work+"/jobs") // which name both as well
-	if v := d.see(t, t01); !v.tells("proposals/" + p.ID + "/previews") {
-		t.Errorf("only the second one says that it is there: %+v", v.Problems)
+	if v := d.see(t, t01); !v.tells("proposals/"+p.ID+"/previews") || len(v.nodes[proposal(p)].Evidence) != 0 {
+		t.Errorf("only the second one says that it is there: %+v %+v", v.nodes[proposal(p)].Evidence, v.Problems)
 	}
 	records()
 	log()
@@ -710,5 +711,257 @@ func TestCacheTooFresh(t *testing.T) {
 	kept := d.from.archives[made]
 	if d.see(t, t01); d.from.archives[made] == kept {
 		t.Error("kept what had just been written")
+	}
+}
+
+// Two workspaces can give one name to different proposals. An adoption is about the
+// one that the run was made from.
+func TestAdoptionOfNamesake(t *testing.T) {
+	t.Parallel()
+	d, away := setup(t), setup(t)
+	p, other := d.propose(t, every), away.propose(t, users)
+	if p.ID != other.ID || p.ContentSHA256 == other.ContentSHA256 {
+		t.Fatal(p.ID, other.ID)
+	}
+	d.previewed(t, p)
+	run := Key{Run, d.run(t, p)}
+	old := branch.Adoption{Schema: "ariadne.adoption/v1", Study: t01.ID, Synthetic: true, ID: "adopt-old", Proposal: p.ID, Run: run.ID, RunSHA256: d.see(t, t01).nodes[run].Evidence[0].SHA256,
+		By: "decider", At: "2025-05-01T00:00:00Z", Status: "adopted", Reason: "旧的理由", Conflicts: []string{}}
+	raw, e := json.Marshal(old)
+	must(t, e)
+	must(t, os.MkdirAll(d.work+"/adoptions", 0700))
+	must(t, os.WriteFile(d.work+"/adoptions/adopt-old.json", raw, 0600))
+	check := func(when, want string) {
+		t.Helper()
+		v := d.see(t, t01)
+		if same(t, when, states(v, proposal(p), run), want); v.tells("adoptions/adopt-old") != (want != "adopted adopted") {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+	}
+	check("whole", "adopted adopted")
+	name := d.work + "/proposals/" + p.ID + "/proposal.json"
+	mine, e := os.ReadFile(name)
+	must(t, e)
+	theirs, e := os.ReadFile(away.work + "/proposals/" + p.ID + "/proposal.json")
+	must(t, e)
+	must(t, os.WriteFile(name, theirs, 0600))
+	check("the proposal of the other workspace", "unknown unknown")
+	must(t, os.WriteFile(name, mine, 0600))
+	back := d.away(t, d.runs+"/"+run.ID+"/run.json")
+	check("nobody can verify the run", "unknown unknown")
+	back()
+	check("mended", "adopted adopted")
+}
+
+// A decision says what was adopted, whatever became of the run and the proposal.
+func TestDecidedAdoption(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.restore(t))
+	run := Key{Run, d.run(t, p)}
+	made := d.adopt(t, p, run.ID)
+	same(t, "whole", states(d.see(t, t01), proposal(p), run), "adopted adopted")
+	for _, name := range []string{d.runs + "/" + run.ID + "/run.json", d.work + "/proposals/" + p.ID + "/proposal.json"} {
+		back := d.away(t, name)
+		same(t, "without "+filepath.Base(name), states(d.see(t, t01), proposal(p), run), "adopted adopted")
+		back()
+	}
+	one, two := d.away(t, d.work+"/proposals/"+p.ID), d.away(t, d.work+"/authorizations")
+	same(t, "without anything of the proposal", states(d.see(t, t01), proposal(p), run), "adopted adopted")
+	two()
+	one()
+	// The adoption does not say which of the two studies it is about, but its decision
+	// does. It counts in neither, and only the one that it is about hears of it.
+	for _, change := range []func(map[string]any){func(m map[string]any) { delete(m, "synthetic") }, func(m map[string]any) { m["synthetic"] = nil }} {
+		file := d.work + "/adoptions/" + made.Output("adoption").ID + ".json"
+		back := edit(t, file, change)
+		v := d.see(t, t01)
+		if same(t, "it does not say", states(v, proposal(p), run), "unknown unknown"); len(v.Problems) == 0 {
+			t.Error("nobody is told")
+		}
+		if v = d.see(t, refs.Study{ID: t01.ID}); len(v.nodes) != 0 || len(v.Problems) != 0 {
+			t.Errorf("in the real study: %d nodes, %+v", len(v.nodes), v.Problems)
+		}
+		back()
+	}
+}
+
+// The researcher put a node away, which no decision changes. That a decision cannot be
+// read is still said beside it.
+func TestArchivedInDoubt(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	gone := d.withdraw(t, d.reject(t, p))
+	_, e := d.Tree.Act(t01, refs.Researcher(), Action{RequestID: "put-away", Kind: Archive, Target: proposal(p).String()})
+	must(t, e)
+	check := func(when string, sure bool) {
+		t.Helper()
+		v := d.see(t, t01)
+		g := v.Graph()
+		n := g.Nodes[slices.IndexFunc(g.Nodes, func(n Node) bool { return n.Key == proposal(p) })]
+		f, e := v.Search(Query{Text: "合成提案理由"})
+		must(t, e)
+		if len(f.Hits) != 1 {
+			t.Fatalf("%s: %+v", when, f.Hits)
+		}
+		same(t, when, []string{n.State, f.Hits[0].State}, []string{Archived, Archived})
+		if (n.Unverified == "") != sure || f.Hits[0].Unverified != n.Unverified {
+			t.Errorf("%s: %q %q", when, n.Unverified, f.Hits[0].Unverified)
+		}
+		for _, l := range v.global().Lanes {
+			if x := v.nodes[l.Node]; l.Unverified != v.unverified(x) || (l.Unverified == "") != sure {
+				t.Errorf("%s: the lane of %v says %q", when, l.Node, l.Unverified)
+			}
+		}
+	}
+	check("whole", true)
+	one, two := d.spoil(t, d.work+"/decisions/"+gone.ID+".json"), d.spoil(t, d.work+"/decisions/intents/"+gone.RequestID+".json")
+	check("a decision that nobody can read", false)
+	two()
+	one()
+	check("mended", true)
+}
+
+// The first preview was authorized and is lost. The second one is whole and waits.
+func TestLostOldPreview(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	d.authorize(t, p)
+	d.previewed(t, p)
+	dir := d.work + "/proposals/" + p.ID + "/previews/"
+	was := d.see(t, t01)
+	want := item(t, was, RunAuthorization).ID
+	index := func(text string) { must(t, os.WriteFile(dir+"index.json", []byte(text), 0600)) }
+	check := func(when, first string) {
+		t.Helper()
+		v := d.see(t, t01)
+		same(t, when, v.nodes[proposal(p)].Evidence, was.nodes[proposal(p)].Evidence)
+		if n := len(v.items); n != 1 || v.items[0].ID != want {
+			t.Errorf("%s: %+v", when, v.items)
+		}
+		if !slices.ContainsFunc(v.Problems, func(x Problem) bool { return strings.Contains(x.Reason, first) }) {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+	}
+	index("[2]")
+	check("the index forgot the first", "第 1 次预览")
+	names := []func(){d.away(t, d.work+"/authorizations"), d.away(t, d.work+"/"+jobLog), d.away(t, d.work+"/jobs")}
+	check("and nothing else names it", "第 1 次预览")
+	for _, back := range names {
+		back()
+	}
+	index("[1,2]")
+	back := d.away(t, dir+"1")
+	check("the first is lost", "第 1 次预览")
+	must(t, d.Transact(func(*branch.Dispatcher) error { return nil }))
+	raw, e := os.ReadFile(dir + "index.json")
+	must(t, e)
+	if strings.TrimSpace(string(raw)) != "[2]" {
+		t.Fatalf("%s", raw)
+	}
+	check("the index was made again", "第 1 次预览")
+	back()
+	index("[1,2]")
+	if v := d.see(t, t01); len(v.Problems) != 0 {
+		t.Errorf("%+v", v.Problems)
+	}
+	// The one before does not take the place of the last.
+	d.authorize(t, p)
+	back = d.away(t, dir+"2")
+	index("[1]")
+	if v := d.see(t, t01); len(v.nodes[proposal(p)].Evidence) != 0 || !v.tells("proposals/"+p.ID+"/previews") {
+		t.Errorf("the last is lost: %+v %+v", v.nodes[proposal(p)].Evidence, v.Problems)
+	}
+	back()
+	if v := d.see(t, t01); len(v.nodes[proposal(p)].Evidence) != 0 || !v.tells("proposals/"+p.ID+"/previews") {
+		t.Errorf("the index forgot the last: %+v %+v", v.nodes[proposal(p)].Evidence, v.Problems)
+	}
+}
+
+// A refusal that no longer says what was missing. The job itself still does.
+func TestRefusalWithoutReasons(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	call := d.ask(t, jobs.Synthetic, "task-1", p)
+	want := d.see(t, t01).asks(p.ID)
+	amend(t, d.work+"/"+jobLog, func(line string) bool { return strings.Contains(line, `"job_id":"`+call.ID+`"`) }, func(ev map[string]any) { delete(ev["data"].(map[string]any), "required") })
+	v := d.see(t, t01)
+	if same(t, "what it lacks", v.asks(p.ID), want); !v.tells(jobLog) {
+		t.Errorf("%+v", v.Problems)
+	}
+	sum, e := v.Summary(proposal(p))
+	must(t, e)
+	if i := slices.IndexFunc(sum.Activity.Works, func(w Work) bool { return w.ID == call.ID }); i < 0 || sum.Activity.Works[i].State != Unknown {
+		t.Errorf("%+v", sum.Activity.Works)
+	}
+}
+
+// The log and the record of a job name different studies, so it counts for neither.
+func TestJobOfTwoStudies(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	real := refs.Study{ID: t01.ID}
+	_, e := d.from.Library.SaveStart(real, refs.Researcher(), papers.StartRequest{RequestID: "s", Kind: "question", Original: "真实的问题"})
+	must(t, e)
+	p := d.propose(t, every)
+	wrong := d.ask(t, jobs.Real, "real", p)
+	amend(t, d.work+"/"+jobLog, func(line string) bool { return strings.Contains(line, `"job_id":"`+wrong.ID+`"`) }, func(ev map[string]any) { delete(ev["data"].(map[string]any), "proposal") })
+	for _, s := range []refs.Study{real, t01} {
+		v := d.see(t, s)
+		if slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginStep == "real-step" }) || !v.tells("jobs/"+wrong.ID) {
+			t.Errorf("%v: %+v %+v", s, v.items, v.Problems)
+		}
+	}
+
+	// The record of the job names a task of another study, which an old task does by
+	// its id alone.
+	d.ask(t, jobs.Synthetic, "mine", p)
+	waits := func(s refs.Study) bool {
+		return slices.ContainsFunc(d.see(t, s).items, func(x Item) bool { return x.OriginStep == "mine-budget" })
+	}
+	if !waits(t01) {
+		t.Fatal("nothing waits")
+	}
+	i := slices.IndexFunc(d.see(t, t01).items, func(x Item) bool { return x.OriginStep == "mine-budget" })
+	name := d.work + "/jobs/" + d.see(t, t01).items[i].Object.ID + "/job.json"
+	s := &jobs.Store{Root: d.Workspace()}
+	next := refs.Study{ID: "t02", Synthetic: true}
+	for _, x := range []jobs.Task{{ID: "other", Study: next.ID, Synthetic: jobs.Synthetic}, {ID: "older", Study: next.ID, Synthetic: jobs.Unsaid}, {ID: "twin", Study: t01.ID, Synthetic: jobs.Real}} {
+		x.Branch, x.Goal, x.Channel, x.By = "base", "合成目标", "assistant-a", "me"
+		must(t, s.Emit("task", x.ID, "", x))
+		back := edit(t, name, func(m map[string]any) { m["task_id"] = x.ID })
+		for _, at := range []refs.Study{t01, {ID: x.Study, Synthetic: x.Synthetic != jobs.Real}} {
+			if v := d.see(t, at); waits(at) || !v.tells(strings.TrimSuffix(strings.TrimPrefix(name, d.work+"/"), "/job.json")) {
+				t.Errorf("%s, %v: %+v %+v", x.ID, at, v.items, v.Problems)
+			}
+		}
+		back()
+	}
+	if !waits(t01) {
+		t.Error("mended, and nothing waits")
+	}
+}
+
+// A run that is not derived has no scripts in its receipt. An empty list of them is
+// something else, for the reader that knew the run before as well.
+func TestReceiptWithEmptyScripts(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	time.Sleep(tick + 100*time.Millisecond) // so that the first reading is kept
+	d.see(t, t01)
+	kept := d.from.archives[d.base]
+	if d.see(t, t01); d.from.archives[d.base] != kept {
+		t.Fatal("verified again, although nothing changed")
+	}
+	amend(t, d.runs+"/RECEIPTS.jsonl", func(line string) bool { return strings.Contains(line, `"run_id":"`+d.base+`"`) }, func(m map[string]any) { m["scripts"] = map[string]any{} })
+	if x, e := baseline.OpenVerified(d.runs + "/" + d.base); e == nil {
+		x.Close()
+		t.Fatal("the archive is taken for whole")
+	}
+	if v := d.see(t, t01); !v.tells("runs/" + d.base) {
+		t.Errorf("a reader that knew it before: %+v", v.Problems)
 	}
 }

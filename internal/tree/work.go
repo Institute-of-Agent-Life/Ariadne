@@ -87,7 +87,8 @@ func (x *reading) scan() Part {
 	}
 	for _, id := range recorded {
 		old := w.last[id]
-		if old != nil && w.torn[id] == nil && stateOf(old) == Done && len(old.Required) == 0 {
+		// Only what still waits or was refused has a duty that the log could lack.
+		if old != nil && w.torn[id] == nil && stateOf(old) == Done && len(old.Required) == 0 && old.Outcome != "blocked" {
 			continue
 		}
 		var j jobs.Job
@@ -176,6 +177,23 @@ func (x *reading) studyOf(j *jobs.Job) (refs.Study, []string, error) {
 	return said[0], nil, nil
 }
 
+// whose finds the study of a job by the log and by its own record, where they differ.
+func (x *reading) whose(j *jobs.Job) (refs.Study, []string, error) {
+	s, ids, e := x.studyOf(j)
+	c := x.work.claimed[j.ID]
+	if e != nil || c == nil {
+		return s, ids, e
+	}
+	also, others, bad := x.studyOf(c)
+	if bad == nil {
+		others = []string{also.ID}
+	}
+	if bad == errClash || bad == nil && also != s || slices.ContainsFunc(others, func(id string) bool { return id != s.ID }) {
+		return refs.Study{}, append(others, s.ID), errClash
+	}
+	return s, nil, nil
+}
+
 func (x *reading) jobParts(p *Part) {
 	mine, doubtful := map[string][]Key{}, map[string]bool{}
 	x.past = map[string][]Identity{}
@@ -189,7 +207,7 @@ func (x *reading) jobParts(p *Part) {
 	}
 	for _, id := range x.work.order {
 		j := x.work.last[id]
-		s, ids, e := x.studyOf(j)
+		s, ids, e := x.whose(j)
 		if e != nil {
 			// Finished work that says too little needs nobody to look at it.
 			if ids == nil || slices.Contains(ids, x.study.ID) {
@@ -216,6 +234,9 @@ func (x *reading) jobParts(p *Part) {
 		}
 		m := Moment{Nodes: nodes, Event: ev.Type, By: x.work.tasks[ev.TaskID].Channel, At: ev.At, Log: jobLog, Seq: ev.Seq}
 		if j := x.work.states[i]; j != nil {
+			if !slices.Contains(stateful, ev.Type) {
+				p.undecided(jobLog, ev.Seq) // it can be progress
+			}
 			m.Event = eventOf(ev.Type, j)
 			if m.Event == Decision {
 				moved, known := x.moved(i)
@@ -391,9 +412,9 @@ func price(j *jobs.Job) *int64 {
 	return nil
 }
 
-// requested says what a run that an assistant asked for still needs. Authorizations
-// are used up by others meanwhile, so that is looked up again and not only taken
-// from the refusal.
+// requested says what a run that an assistant asked for still needs, and what it
+// needed and got. Authorizations are used up by others meanwhile, so that is looked
+// up again and not only taken from the refusal.
 func (x *reading) requested(p *Part, j *jobs.Job, add func(Duty)) {
 	if len(j.Required) == 0 {
 		return
@@ -407,7 +428,7 @@ func (x *reading) requested(p *Part, j *jobs.Job, add func(Duty)) {
 	for _, need := range j.Required {
 		lacks = append(lacks, needs[need])
 	}
-	if asks && !now.usable {
+	if j.Tool == "request_run" {
 		lacks = append(lacks, RunAuthorization)
 	}
 	slices.Sort(lacks)
@@ -417,6 +438,10 @@ func (x *reading) requested(p *Part, j *jobs.Job, add func(Duty)) {
 		case RunAuthorization:
 			d.BindingSHA256, d.Settled = now.sha256, now.usable
 			add(d)
+			for _, d.BindingSHA256 = range x.replaced(j.Proposal) {
+				d.Settled = true
+				add(d)
+			}
 		case ToolGrant:
 			d.BindingSHA256 = j.ArgumentsSHA256
 			add(d)

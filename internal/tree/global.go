@@ -15,13 +15,14 @@ import (
 
 // Lane is what happened in one branch since the researcher last looked at it.
 type Lane struct {
-	Node      Key      `json:"node"`
-	Label     string   `json:"label"`
-	State     string   `json:"state"`
-	Activity  string   `json:"activity"`
-	News      []Moment `json:"news"`
-	Important []Notice `json:"important"`
-	Pending   []string `json:"pending"` // ids of items
+	Node       Key      `json:"node"`
+	Label      string   `json:"label"`
+	State      string   `json:"state"`
+	Unverified string   `json:"unverified"` // why the state may be another one
+	Activity   string   `json:"activity"`
+	News       []Moment `json:"news"`
+	Important  []Notice `json:"important"`
+	Pending    []string `json:"pending"` // ids of items
 }
 
 // Global is the whole study at a glance. Reading it is no activity of the study.
@@ -171,7 +172,8 @@ func (v *View) global() Global {
 		if _, ok := at[n.lane]; !ok {
 			at[n.lane] = len(g.Lanes)
 			lane := newLane()
-			lane.Node, lane.Label, lane.State = n.lane, v.nodes[n.lane].Label, v.nodes[n.lane].state
+			of := v.nodes[n.lane]
+			lane.Node, lane.Label, lane.State, lane.Unverified = n.lane, of.Label, of.state, v.unverified(of)
 			g.Lanes = append(g.Lanes, lane)
 		}
 		works[n.lane] = append(works[n.lane], n.works...)

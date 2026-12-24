@@ -170,6 +170,31 @@ func TestDamagedLibrary(t *testing.T) {
 	// Without the intents, or some of them, nobody knows whether this is all.
 	names, e := filepath.Glob(in("intents") + "/i-*.json")
 	must(t, e)
+	// That one of them is damaged takes nothing from what the others say.
+	for _, name := range names {
+		raw, e := os.ReadFile(name)
+		must(t, e)
+		if !strings.Contains(string(raw), `"request_id":"i1"`) {
+			continue
+		}
+		mend := d.spoil(t, name)
+		if v = d.see(t, t01); !v.tells("intents") || v.nodes[d1].Problem != "" || v.nodes[d2].Problem != "" || !finds(v, "念头i1") {
+			t.Errorf("the intent of an idea is damaged: %+v", v.Problems)
+		}
+		back = d.away(t, in("directions")+"/d1/v2.json")
+		if v = d.see(t, t01); v.nodes[d1].Problem == "" || !v.tells("direction/d1") || v.nodes[d2].Problem != "" || !v.tells("intents") {
+			t.Errorf("and a version is gone: %+v", v.Problems)
+		}
+		back()
+		whole, e := os.ReadFile(in("directions") + "/d1/v2.json")
+		must(t, e)
+		must(t, os.WriteFile(in("directions")+"/d1/v2.json", []byte(strings.Replace(string(whole), "再看一次", "改过的下一步", 1)), 0600))
+		if v = d.see(t, t01); v.nodes[d1].Problem == "" || v.nodes[d2].Problem != "" || finds(v, "改过的下一步") {
+			t.Errorf("and a version was changed: %+v", v.Problems)
+		}
+		must(t, os.WriteFile(in("directions")+"/d1/v2.json", whole, 0600))
+		mend()
+	}
 	for _, name := range append(names, in("intents")) {
 		back = d.away(t, name)
 		if v = d.see(t, t01); v.nodes[d2] == nil || v.nodes[d2].Problem != "" || !v.tells("intents") && name == in("intents") {

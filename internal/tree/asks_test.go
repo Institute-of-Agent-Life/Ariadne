@@ -635,3 +635,230 @@ func TestWhoWithdrew(t *testing.T) {
 		t.Error(*sum.Who, run)
 	}
 }
+
+// The dispatcher refuses the next run as long as it cannot confirm the last one, and
+// so the researcher is still asked. Other authorizations go on.
+func TestUnconfirmedUse(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p, q := d.previewed(t, d.propose(t, every)), d.previewed(t, d.propose(t, users))
+	a, e := d.Authorize("authorizer", "合成授权", []branch.Item{{Proposal: p.ID, Version: 1}}, 2)
+	must(t, e)
+	_, e = d.Run(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "one", RequestedBy: "authorizer"})
+	must(t, e)
+	d.authorize(t, q)
+	d.ask(t, jobs.Synthetic, "task-1", p)
+	d.ask(t, jobs.Synthetic, "task-2", q)
+	check := func(when string, bad bool) {
+		t.Helper()
+		want := []string{ToolGrant}
+		if bad {
+			want = []string{RunAuthorization, ToolGrant}
+		}
+		if _, e := d.ProposalStatus(p.ID); (e != nil) != bad {
+			t.Errorf("%s, the dispatcher: %v", when, e)
+		}
+		v := d.see(t, t01)
+		same(t, when, v.asks(p.ID), want)
+		same(t, when+", the other one", v.asks(q.ID), []string{ToolGrant})
+		if v.tells("authorizations/"+a.ID) != bad || !bad && len(v.Problems) != 0 {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+	}
+	check("one is left", false)
+	// The dispatcher takes a use only in its own way of writing.
+	use := d.work + "/authorizations/" + a.ID + "/uses/0/one.json"
+	raw, e := os.ReadFile(use)
+	must(t, e)
+	var r branch.Reservation
+	must(t, json.Unmarshal(raw, &r))
+	write := func(change func(*branch.Reservation)) {
+		t.Helper()
+		x := r
+		y := *r.Result
+		x.Result = &y
+		change(&x)
+		now, e := json.Marshal(x)
+		must(t, e)
+		must(t, os.WriteFile(use, now, 0600))
+	}
+	write(func(*branch.Reservation) {})
+	check("written again", false)
+	write(func(x *branch.Reservation) { x.Result.RunSHA256 = strings.Repeat("0", 64) })
+	check("another digest", true)
+	write(func(x *branch.Reservation) { x.Result.RunSHA256 = "" })
+	check("no digest", true)
+	write(func(x *branch.Reservation) { x.Result.Status = "failed" })
+	check("another end", true)
+	// Such a use was cut short, and the job tells the rest.
+	write(func(x *branch.Reservation) { x.Result = nil })
+	check("no result yet", false)
+	must(t, os.WriteFile(use, raw, 0600))
+	// All that the workspace has agrees, and only the archive says something else.
+	mend := []func(){}
+	for _, name := range []string{use, d.work + "/jobs/" + jobs.ID("one") + "/job.json", d.work + "/jobs/" + jobs.ID("one") + "/receipt.json"} {
+		raw, e := os.ReadFile(name)
+		must(t, e)
+		now := strings.ReplaceAll(string(raw), r.Result.RunSHA256, strings.Repeat("0", 64))
+		if now == string(raw) {
+			t.Fatal("nothing to change in", name)
+		}
+		must(t, os.WriteFile(name, []byte(now), 0600))
+		mend = append(mend, func() { must(t, os.WriteFile(name, raw, 0600)) })
+	}
+	check("only the archive has another digest", true)
+	for _, back := range mend {
+		back()
+	}
+	back := d.away(t, d.work+"/jobs/"+jobs.ID("one")+"/receipt.json")
+	check("the receipt is gone", true)
+	back()
+	check("mended", false)
+}
+
+// What a notice asked for can be met or dropped. It still points to something that is
+// on record.
+func TestAnsweredSteps(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]func(*desk, *branch.Proposal){
+		"authorized": func(d *desk, p *branch.Proposal) { d.authorize(t, p) },
+		"stopped": func(d *desk, _ *branch.Proposal) {
+			must(t, os.WriteFile(d.work+"/"+jobs.TaskStopFile("task-1"), []byte("{}"), 0600))
+		},
+	} {
+		d := setup(t)
+		p, other := d.previewed(t, d.propose(t, every)), d.previewed(t, d.propose(t, users))
+		d.run(t, p) // which uses up the authorization
+		d.request(t, jobs.Synthetic, "task-1", "step", p, "run_derived")
+		d.request(t, jobs.Synthetic, "task-2", "step-2", other, "run_derived")
+		to := Identity{}
+		for _, x := range d.see(t, t01).items {
+			if x.Object.ID == p.ID && x.Obligation == RunAuthorization {
+				to = x.Identity
+			}
+		}
+		if to.OriginStep != "step" || to.BindingSHA256 == "" {
+			t.Fatalf("%+v", to)
+		}
+		lost := to
+		lost.BindingSHA256 = strings.Repeat("0", 64)
+		g := given{}
+		g.part(Night).Notices = []Notice{{Origin: Origin{ID: "n"}, RefersTo: &to, Decision: true}, {Origin: Origin{ID: "lost"}, RefersTo: &lost, Decision: true}}
+		d.Tree.Sources = append(d.Tree.Sources, g)
+		unknown := func() (out []string) {
+			for _, x := range d.see(t, t01).items {
+				if x.OriginUnknown {
+					out = append(out, x.From.ID)
+				}
+			}
+			return out
+		}
+		same(t, name+", before", unknown(), []string{"lost"})
+		answer(d, p)
+		same(t, name, unknown(), []string{"lost"})
+		want := map[string][]string{"authorized": {ToolGrant}, "stopped": {}}[name]
+		same(t, name+", what is left", d.see(t, t01).asks(p.ID), want)
+		same(t, name+", the other step", d.see(t, t01).asks(other.ID), []string{RunAuthorization, ToolGrant})
+	}
+}
+
+// A notice can be about a preview that is no longer the last, also about one that is
+// lost since and that only its authorization names.
+func TestReplacedBinding(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	first := d.see(t, t01).nodes[proposal(p)].Evidence[0]
+	d.run(t, p)
+	d.previewed(t, p)
+	d.request(t, jobs.Synthetic, "task-1", "step", p, "run_derived")
+	i := slices.IndexFunc(d.see(t, t01).items, func(x Item) bool { return x.Obligation == RunAuthorization && x.OriginStep == "step" })
+	to := d.see(t, t01).items[i].Identity
+	if first.Kind != "preview" || to.BindingSHA256 == first.SHA256 {
+		t.Fatalf("%+v %+v", first, to)
+	}
+	to.BindingSHA256 = first.SHA256
+	g := given{}
+	g.part(Night).Notices = []Notice{{Origin: Origin{ID: "n"}, RefersTo: &to, Decision: true}}
+	d.Tree.Sources = append(d.Tree.Sources, g)
+	check := func(when string) {
+		t.Helper()
+		v := d.see(t, t01)
+		if same(t, when, v.asks(p.ID), []string{RunAuthorization, ToolGrant}); slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginUnknown }) {
+			t.Errorf("%s: %+v", when, v.items)
+		}
+	}
+	check("the first one was replaced")
+	dir := d.work + "/proposals/" + p.ID + "/previews/"
+	d.away(t, dir+"1")
+	must(t, os.WriteFile(dir+"index.json", []byte("[2]"), 0600))
+	check("and is lost")
+}
+
+// An event of a kind that nobody knows can be progress. To have looked at everything
+// does not cover it.
+func TestSeenBeforeItWasKnown(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	d.ask(t, jobs.Synthetic, "first", p)
+	d.ask(t, jobs.Synthetic, "second", p)
+	news := func() (out []int64, shown string) {
+		t.Helper()
+		g, e := d.Tree.Global(t01)
+		must(t, e)
+		for _, l := range append(g.Lanes, g.Elsewhere) {
+			for _, m := range l.News {
+				if m.Log != "" {
+					out = append(out, m.Seq)
+				}
+			}
+		}
+		slices.Sort(out)
+		return out, *g.SnapshotID
+	}
+	look := func(request, shown string) {
+		t.Helper()
+		_, e := d.Tree.Act(t01, refs.Researcher(), Action{RequestID: request, Kind: Viewed, Snapshot: shown})
+		must(t, e)
+	}
+	all, _ := news()
+	if len(all) < 2 {
+		t.Fatal(all)
+	}
+	back := amend(t, d.work+"/"+jobLog, func(line string) bool { return strings.Contains(line, fmt.Sprintf(`"seq":%d,`, all[0])) }, func(ev map[string]any) { ev["type"] = "x" + ev["type"].(string) })
+	some, shown := news()
+	same(t, "one cannot be told", some, all[1:])
+	look("look", shown)
+	left, _ := news()
+	same(t, "seen", len(left), 0)
+	back()
+	left, _ = news()
+	same(t, "the one that was not shown", left, all[:1])
+	look("again", shown)
+	left, _ = news()
+	same(t, "the old snapshot once more", left, all[:1])
+}
+
+// amend changes the last line of a log that fits.
+func amend(t *testing.T, name string, fits func(string) bool, change func(map[string]any)) (back func()) {
+	t.Helper()
+	raw, e := os.ReadFile(name)
+	must(t, e)
+	lines := strings.SplitAfter(string(raw), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !fits(lines[i]) {
+			continue
+		}
+		var m map[string]any
+		must(t, json.Unmarshal([]byte(lines[i]), &m))
+		change(m)
+		now, e := json.Marshal(m)
+		must(t, e)
+		lines[i] = string(now) + "\n"
+		must(t, os.WriteFile(name, []byte(strings.Join(lines, "")), 0600))
+		return func() { must(t, os.WriteFile(name, raw, 0600)) }
+	}
+	t.Fatal("no line to change")
+	return nil
+}

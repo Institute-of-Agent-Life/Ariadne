@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
@@ -372,8 +373,10 @@ type Quota struct {
 	Index         int
 	Item
 	Limit, Used int
-	// Runs were made with it. Whether they are intact is not checked here.
-	Runs []string
+	// Runs were made with it, each as the records of the workspace have it. Whether
+	// the archive bears them out is not checked here. One from before there were jobs,
+	// whose result was never written down, has no digest.
+	Runs []Result
 	// Err says why the count cannot be confirmed. Then nothing may rest on it.
 	Err error
 }
@@ -415,14 +418,11 @@ func (d *Dispatcher) Quotas() ([]Quota, error) {
 	for i := range out {
 		if q := &out[i]; q.Err == nil {
 			_, q.Used, q.Err = l.taken(slots, q.at(), q.Item, func(run string, b Binding) (*Result, error) {
-				q.Runs = append(q.Runs, run)
-				if u := l.uses[b.use()]; u != nil && u.Result != nil {
-					if u.Result.Run != run {
-						return nil, ErrStale
-					}
-					return u.Result, nil
+				r, e := d.recorded(l.uses[b.use()], run, b)
+				if e == nil {
+					q.Runs = append(q.Runs, *r)
 				}
-				return &Result{Run: run}, nil
+				return r, e
 			})
 		}
 	}
@@ -430,6 +430,23 @@ func (d *Dispatcher) Quotas() ([]Quota, error) {
 }
 
 func (q Quota) at() Binding { return Binding{Authorization: q.Authorization, Item: q.Index} }
+
+// recorded is the result of a run that used an authorization, as its use and its job
+// have it. They have to agree in the same way as for verifiedResult.
+func (d *Dispatcher) recorded(use *Reservation, run string, b Binding) (*Result, error) {
+	r := Result{Run: run}
+	if use != nil && use.Result != nil {
+		if r = *use.Result; r.Run != run || r.RunSHA256 == "" {
+			return nil, ErrStale
+		}
+	} else if j, e := d.store().Get(jobs.ID(b.RequestID)); e == nil && j.Receipt != nil { // cut short before it was written
+		r.RunSHA256, r.Status = j.Receipt.RunSHA256, j.Outcome
+	}
+	if d.verifyJob(b, run, r.RunSHA256, r.Status, false) != nil {
+		return nil, ErrStale
+	}
+	return &r, nil
+}
 
 func (d *Dispatcher) verifiedResult(gaps map[string]int) opener {
 	return func(run string, b Binding) (*Result, error) {

@@ -177,9 +177,9 @@ func TestReadOnlyQuotas(t *testing.T) {
 	f := setup(t, "v86", "merge", nil)
 	reqs := []Request{f.independent(t, "one"), f.independent(t, "two")}
 	slices.SortFunc(reqs, func(a, b Request) int { return strings.Compare(a.Authorization, b.Authorization) })
-	runs := []string{}
+	runs := []Result{}
 	for _, req := range reqs {
-		runs = append(runs, f.execute(t, req, 0).Run)
+		runs = append(runs, *f.execute(t, req, 0))
 	}
 	use := func(i int) string {
 		return filepath.Join(f.work, "authorizations", reqs[i].Authorization, "uses/0", reqs[i].RequestID+".json")
@@ -199,7 +199,7 @@ func TestReadOnlyQuotas(t *testing.T) {
 				if q.Err == nil {
 					t.Errorf("%s: %d is counted: %+v", when, i, q)
 				}
-			} else if q.Err != nil || q.Used != used[i] || !slices.Equal(q.Runs, runs[i:i+1]) {
+			} else if q.Err != nil || q.Used != used[i] || len(q.Runs) != 1 || !q.Runs[0].same(runs[i]) {
 				t.Errorf("%s: %d: %+v", when, i, q)
 			}
 		}
@@ -217,9 +217,21 @@ func TestReadOnlyQuotas(t *testing.T) {
 	other := r
 	other.Result = new(Result)
 	*other.Result = *r.Result
-	other.Result.Run = runs[1]
+	other.Result.Run = runs[1].Run
 	must(t, os.WriteFile(name, encode(other), 0600))
 	check("the result of another run", -1, 1)
+	other.Result.Run, other.Result.RunSHA256 = r.Result.Run, runs[1].RunSHA256
+	must(t, os.WriteFile(name, encode(other), 0600))
+	check("the digest of another run", -1, 1)
+	must(t, os.WriteFile(name, whole, 0600))
+	receipt := filepath.Join(f.work, "jobs", jobs.ID(r.RequestID), "receipt.json")
+	kept := read(t, receipt)
+	must(t, os.Remove(receipt))
+	check("no receipt of the work", -1, 1)
+	must(t, os.WriteFile(receipt, kept, 0600))
+	// It was cut short between the work and the record of the use.
+	must(t, os.WriteFile(name, encode(Reservation{Binding: r.Binding}), 0600))
+	check("only the job has the result", 1, 1)
 	must(t, os.WriteFile(name, whole, 0600))
 	// The second one says that the request of the first was made with it.
 	other = r

@@ -44,6 +44,7 @@ type previewed struct {
 	stamp    string
 	pin      pin
 	versions []int
+	lost     error // says that the index lacks an earlier one
 	// digests has the previews that something refers to, once they were verified.
 	digests map[int]string
 }
@@ -478,7 +479,7 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 			now += q.ContentSHA256
 		}
 		if old = x.previews[q.ID]; old.stamp == "" || old.stamp != now {
-			if old.versions, e = x.completed(q.ID, dir); e == nil {
+			if old.versions, old.lost, e = x.completed(q.ID, dir); e == nil {
 				old.pin, e = x.latestPreview(q, old.versions)
 			}
 			if e != nil {
@@ -493,47 +494,61 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return pin{}, e
 	}
-	for _, c := range x.named[q.ID] {
-		if !slices.Contains(old.versions, c.version) {
-			return pin{}, fmt.Errorf("预览不完整：别的记录提到的第 %d 次预览不见了", c.version)
-		}
-	}
 	old.pin.grant = allowed[branch.Item{Proposal: q.ID, Version: old.pin.version, PreviewSHA256: old.pin.sha256}]
-	var wrong error
+	now, wrong := old.pin, old.lost
 	for _, c := range x.named[q.ID] {
-		now, e := old.digests[c.version], error(nil)
-		if now == "" {
-			if now, e = x.digest(q.ID, c.version); e == nil {
-				old.digests[c.version] = now
-			}
-		}
-		if e == nil && c.sha256 != "" && c.sha256 != now {
-			e = errors.New("内容与提到它的记录不符")
+		var e error
+		if !slices.Contains(old.versions, c.version) {
+			e = fmt.Errorf("预览不完整：别的记录提到的第 %d 次预览不见了", c.version)
+		} else if sum, bad := x.digest(q.ID, c.version, old.digests); bad != nil {
+			e = fmt.Errorf("第 %d 次预览无法核对：%w", c.version, bad)
+		} else if c.sha256 != "" && c.sha256 != sum {
+			e = fmt.Errorf("第 %d 次预览无法核对：内容与提到它的记录不符", c.version)
 		}
 		if e == nil {
 			continue
 		}
 		if wrong == nil {
-			wrong = fmt.Errorf("第 %d 次预览无法核对：%w", c.version, e)
+			wrong = e
 		}
-		if c.version == old.pin.version {
-			old.pin = pin{}
+		if c.version >= old.pin.version { // none before it takes the place of the last
+			now = pin{}
 		}
 	}
-	return old.pin, wrong
+	return now, wrong
 }
 
-func (x *reading) digest(id string, version int) (string, error) {
+func (x *reading) digest(id string, version int, known map[int]string) (string, error) {
+	if sum := known[version]; sum != "" {
+		return sum, nil
+	}
 	if _, e := x.Dispatcher.ReadPreview(id, version); e != nil {
 		return "", e
 	}
 	r, e := x.Dispatcher.Pin(record.Ref{Kind: "preview", ID: id, Version: version})
+	if e == nil {
+		known[version] = r.SHA256
+	}
 	return r.SHA256, e
 }
 
+// replaced has the digests of the previews before the last one, by what the jobs that
+// made them and the authorizations say. Nobody can authorize them any more.
+func (x *reading) replaced(proposal string) (out []string) {
+	now := x.pins[proposal]
+	for _, c := range x.named[proposal] {
+		if c.version < now.version && c.sha256 != "" && c.sha256 != now.sha256 && !slices.Contains(out, c.sha256) {
+			out = append(out, c.sha256)
+		}
+	}
+	return out
+}
+
 // completed lists the previews of a proposal. Each says itself that it is complete,
-// a moment before the index names it.
-func (x *reading) completed(id, dir string) (all []int, e error) {
+// a moment before the index names it. If the index lacks one, lost says so, and it
+// is an error if that is the last.
+func (x *reading) completed(id, dir string) (all []int, lost, e error) {
+	absent := 0
 	missing := func() error {
 		if all, e = x.Dispatcher.PreviewVersions(id); e != nil {
 			return nil // it will not get better
@@ -542,23 +557,30 @@ func (x *reading) completed(id, dir string) (all []int, e error) {
 		if names, e = x.names(dir); e != nil {
 			return nil
 		}
+		absent = 0
 		for _, name := range names {
 			n, bad := strconv.Atoi(name)
 			if bad != nil || slices.Contains(all, n) {
 				continue
 			}
 			if i, bad := x.Dispatcher.Workspace().Lstat(dir + "/" + name + "/complete"); bad == nil && i.Size() == 64 {
-				return fmt.Errorf("预览不完整：第 %d 次预览已经完成，索引里却没有它", n)
+				absent = max(absent, n)
 			}
+		}
+		if absent > 0 {
+			return fmt.Errorf("预览不完整：第 %d 次预览已经完成，索引里却没有它", absent)
 		}
 		return nil
 	}
-	lost := missing()
+	lost = missing()
 	if lost != nil && !x.waited {
 		x.waited = true // once for all proposals, or many of them would take long
 		lost = patiently(missing)
 	}
-	return all, errors.Join(e, lost)
+	if e == nil && (len(all) == 0 || absent > slices.Max(all)) {
+		e = lost
+	}
+	return all, lost, e
 }
 
 func (x *reading) latestPreview(q *branch.Proposal, all []int) (pin, error) {
@@ -641,6 +663,11 @@ func (x *reading) quotas() (map[place]branch.Quota, error) {
 	all, e := x.Dispatcher.Quotas()
 	out := map[place]branch.Quota{}
 	for _, q := range all {
+		if q.Err == nil && slices.ContainsFunc(x.runs, func(a *archive) bool {
+			return a.problem == "" && slices.ContainsFunc(q.Runs, func(r branch.Result) bool { return r.Run == a.id && r.RunSHA256 != "" && r.RunSHA256 != a.sha256 })
+		}) {
+			q.Err = errors.New("记录的结果与运行的封存不符")
+		}
 		out[place{q.Authorization, q.Index}] = q
 	}
 	return out, e
@@ -651,7 +678,9 @@ func unsureQuota(e error) error { return fmt.Errorf("授权还剩多少次无法
 // usable says whether one more run is allowed. The dispatcher starts none as long as
 // a run that used the authorization cannot be verified.
 func (x *reading) usable(q branch.Quota) bool {
-	return q.Err == nil && q.Used < q.Limit && !slices.ContainsFunc(x.runs, func(a *archive) bool { return a.problem != "" && slices.Contains(q.Runs, a.id) })
+	return q.Err == nil && q.Used < q.Limit && !slices.ContainsFunc(x.runs, func(a *archive) bool {
+		return a.problem != "" && slices.ContainsFunc(q.Runs, func(r branch.Result) bool { return r.Run == a.id })
+	})
 }
 
 func (x *reading) gone(file string) bool {

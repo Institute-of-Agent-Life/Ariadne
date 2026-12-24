@@ -41,12 +41,13 @@ type Match struct {
 }
 
 type Hit struct {
-	Node      Key      `json:"node"`
-	Label     string   `json:"label"`
-	State     string   `json:"state"`
-	Group     string   `json:"group"`
-	Matches   []Match  `json:"matches"`
-	Ancestors Ancestry `json:"ancestors"`
+	Node       Key      `json:"node"`
+	Label      string   `json:"label"`
+	State      string   `json:"state"`
+	Unverified string   `json:"unverified"` // why the state may be another one
+	Group      string   `json:"group"`
+	Matches    []Match  `json:"matches"`
+	Ancestors  Ancestry `json:"ancestors"`
 }
 
 // Found has the first hits. Originals says in general that only those count that
@@ -93,7 +94,7 @@ func (v *View) Search(q Query) (Found, error) {
 			continue
 		}
 		if out.Total++; len(out.Hits) < mostHits {
-			out.Hits = append(out.Hits, Hit{k, n.Label, n.state, groupID(n.question), matches, v.ancestors(k, mostPaths)})
+			out.Hits = append(out.Hits, Hit{k, n.Label, n.state, v.unverified(n), groupID(n.question), matches, v.ancestors(k, mostPaths)})
 		}
 	}
 	return out, nil

@@ -374,19 +374,28 @@ func (x *reading) owners(a adoption) (of []refs.Study, about []Key, e error) {
 	if a.Schema != "ariadne.adoption/v1" || !a.Identified() || strings.TrimSpace(a.Reason) == "" || a.Conflicts == nil || a.Status == "adopted" && len(a.Conflicts) > 0 {
 		return of, about, a.wrong("缺少内容，或自相矛盾")
 	}
+	// Without a decision nothing else says what was adopted.
+	decided := a.DecisionRequestID != ""
 	for _, r := range x.runs {
 		if r.id != a.Run {
 			continue
 		}
-		if o := r.origin; r.sha256 != "" && (o == nil || o.Proposal != a.Proposal || r.sha256 != a.RunSHA256) {
-			if o != nil && o.Proposal != a.Proposal {
-				about = append(about, Key{Proposal, o.Proposal})
+		if r.sha256 == "" {
+			if !decided {
+				return of, about, a.wrong("写明的运行无法核验")
 			}
+			return of, about, nil
+		}
+		o := r.origin
+		if o != nil && o.Proposal != a.Proposal {
+			about = append(about, Key{Proposal, o.Proposal})
+		}
+		if o == nil || o.Proposal != a.Proposal || r.sha256 != a.RunSHA256 || !x.made(r) && !(decided && x.proposal(a.Proposal) == nil) {
 			return of, about, a.wrong("写明的运行不是由它的提案做出的那一个")
 		}
 		return of, about, nil
 	}
-	if a.DecisionRequestID == "" { // nothing else says what was adopted
+	if !decided {
 		return of, about, a.wrong("写明的运行没有记录")
 	}
 	return of, about, nil
