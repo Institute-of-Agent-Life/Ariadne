@@ -192,6 +192,8 @@ func shape(d *json.Decoder, t reflect.Type, at string) error {
 	return fmt.Errorf("%s: 字段类型错误或内容为空", at)
 }
 
+const declarationSchema = "ariadne.lineage/v1"
+
 var idPattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,47}$")
 var columns = map[string][]string{
 	"sample":     {},
@@ -220,7 +222,7 @@ func ParseDeclaration(raw []byte, synthetic bool, term, sample, key string, inve
 		return nil, err
 	}
 	switch {
-	case d.Schema != "ariadne.lineage/v1":
+	case d.Schema != declarationSchema:
 		return nil, fmt.Errorf("$.schema: 不支持的版本")
 	case d.Synthetic != synthetic:
 		return nil, fmt.Errorf("$.synthetic: synthetic_mismatch")

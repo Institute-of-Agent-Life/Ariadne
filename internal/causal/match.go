@@ -575,7 +575,31 @@ type Located struct {
 // LocateBound follows an element of the theory that a derived run was made for
 // to its coefficient, and then on to another map of the run.
 func (s *Store) LocateBound(study refs.Study, run refs.Ref, element, to string) (out Located, err error) {
-	err = s.read(study, func(r *reader) error {
+	err = s.bound(study, run, func(x *Run, b *bound, state string) (err error) {
+		if out.State = state; b != nil {
+			out, err = x.locate(b, element, to)
+		}
+		return err
+	})
+	return out, err
+}
+
+// BoundTheory draws the model that a derived run was made for. While that is not
+// known yet there is a state instead.
+func (s *Store) BoundTheory(study refs.Study, run refs.Ref) (out *lineage.Theory, state string, err error) {
+	err = s.bound(study, run, func(_ *Run, b *bound, pending string) error {
+		if state = pending; b != nil {
+			out = &b.Projection
+		}
+		return nil
+	})
+	return out, state, err
+}
+
+// bound finds what a run was proposed for. The state says why nothing is found
+// yet. A run that nobody proposed for a model is not found.
+func (s *Store) bound(study refs.Study, run refs.Ref, fn func(x *Run, b *bound, state string) error) error {
+	return s.read(study, func(r *reader) error {
 		x, err := r.run(run)
 		if err != nil {
 			return err
@@ -587,16 +611,11 @@ func (s *Store) LocateBound(study refs.Study, run refs.Ref, element, to string) 
 		if err != nil {
 			return err
 		}
-		if b == nil {
-			if out.State = state; state == "" {
-				return refs.ErrNotFound
-			}
-			return nil
+		if b == nil && state == "" {
+			return refs.ErrNotFound
 		}
-		out, err = x.locate(b, element, to)
-		return err
+		return fn(x, b, state)
 	})
-	return out, err
 }
 
 func (r *Run) locate(b *bound, element, to string) (Located, error) {

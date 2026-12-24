@@ -77,12 +77,12 @@ func Version(s *jobs.Store, n int) (Config, error) {
 	return c, nil
 }
 
-// Confirmed is the cost that the researcher accepted for a job, or zero.
-func Confirmed(s *jobs.Store, id string) (n int64, e error) {
+// Confirmed is the cost that the researcher accepted for a job, if there is one.
+func Confirmed(s *jobs.Store, id string) (n int64, ok bool, e error) {
 	if e = read(s, "confirmed/"+id, &n); errors.Is(e, os.ErrNotExist) {
-		return 0, nil
+		return 0, false, nil
 	}
-	return n, e
+	return n, e == nil, e
 }
 
 func currentLocked(s *jobs.Store) (Config, error) {
@@ -196,8 +196,10 @@ func existing(s *jobs.Store, id string) (reservation, error) {
 	return v, e
 }
 
+// Confirm accepts a cost. For most work that is the most it may cost, and it can
+// only be raised. For a search it is the price that the database asks now.
 func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
-	if !yes || n <= 0 {
+	if !yes {
 		return jobs.ErrConflict
 	}
 	return s.Locked(func() error {
@@ -205,14 +207,16 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 		if e != nil || j.Waiting != "budget_confirm" && j.Waiting != "paused" {
 			return jobs.ErrConflict
 		}
-		var old int64
-		if e = read(s, "confirmed/"+id, &old); !errors.Is(e, os.ErrNotExist) {
-			if e == nil && old == n {
-				return nil
-			}
-			if e != nil || old > n {
-				return jobs.ErrConflict
-			}
+		asked, exact := j.Asked()
+		if exact && n != asked || !exact && n <= 0 {
+			return jobs.ErrConflict
+		}
+		old, accepted, e := Confirmed(s, id)
+		if e != nil || accepted && old > n && !exact {
+			return jobs.ErrConflict
+		}
+		if accepted && old == n {
+			return nil
 		}
 		var r Request
 		if e = read(s, "queue/"+id, &r); e != nil {
@@ -226,7 +230,7 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
-		if held.JobID != "" && (held.State != Reserved || held.Request != r || n < held.Amount) {
+		if held.JobID != "" && (held.State != Reserved || held.Request != r || n < held.Amount && !exact) {
 			return jobs.ErrConflict
 		}
 		if err := fits(s, c, id, r, n); err != nil {
@@ -235,7 +239,7 @@ func Confirm(s *jobs.Store, id string, n int64, yes bool) error {
 		if err := s.SaveLocked(fmt.Sprintf("budget/confirmations/%s/%d.json", id, n), n); err != nil {
 			return err
 		}
-		if held.JobID != "" && n > held.Amount {
+		if held.JobID != "" && n != held.Amount {
 			held.Amount = n
 			if e = persist(s, held); e != nil {
 				return e
@@ -334,12 +338,12 @@ func totals(s *jobs.Store, r Request, except string, display bool) ([3]Summary, 
 			continue
 		}
 		var q Request
-		var n int64
-		if e = read(s, "confirmed/"+j.ID, &n); errors.Is(e, os.ErrNotExist) {
-			continue
-		}
+		n, accepted, e := Confirmed(s, j.ID)
 		if e != nil {
 			return out, e
+		}
+		if !accepted {
+			continue
 		}
 		if e = read(s, "queue/"+j.ID, &q); e != nil {
 			return out, e
@@ -369,12 +373,18 @@ func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 		return 0, e
 	}
 	var cost int64
-	var confirmed int64
-	err := read(s, "confirmed/"+j.ID, &confirmed)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return 0, err
+	confirmed, accepted, e := Confirmed(s, j.ID)
+	if e != nil {
+		return 0, e
 	}
 	price, known := c.Prices[r.Price]
+	asked, exact := j.Asked()
+	if exact {
+		// A table that says something else was not agreed to for this price.
+		known, price = known && price == asked, asked
+	}
+	// other says that the price is not the one that was agreed to.
+	other := func(agreed int64) bool { return price > agreed || exact && price != agreed }
 	if j.Exec == "intent" || j.Exec == "started" {
 		v, err := lookup(s, j.ID)
 		if err != nil || v.State != Reserved || v.Study != r.Study || v.Channel != r.Channel || v.Grant != r.Grant || v.Local != r.Local || v.Price != r.Price {
@@ -385,12 +395,12 @@ func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 		}
 		cost = v.Amount
 		r.Seconds = v.Seconds
-		if r.Price != "" && (!known && confirmed == 0 || price > cost) {
+		if r.Price != "" && (!known && !accepted || other(cost)) {
 			return 0, Queue(s, j, r)
 		}
 	} else if r.Price != "" {
 		_, qerr := s.Root.Stat("budget/queue/" + j.ID + ".json")
-		if !known && confirmed == 0 || confirmed > 0 && price > confirmed || qerr == nil && confirmed == 0 {
+		if !known && !accepted || accepted && other(confirmed) || qerr == nil && !accepted {
 			return 0, Queue(s, j, r)
 		}
 		cost = max(price, confirmed)
