@@ -290,3 +290,45 @@ func TestReaches(t *testing.T) {
 		t.Fatal("no change acts on this flow", got)
 	}
 }
+
+// An adoption that does not say whether its study is a synthetic one is damaged. It
+// gets no decision, so none is made up for the real study of that name.
+func TestUnsaidStudyIsNotMigrated(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "t01", "base", nil)
+	p := f.propose(t, input(f.base, "group", f.selection(t, "c00650"), Change{Lever: "restore", Add: []string{focus}}))
+	res, e := f.Run(f.authorize(t, p))
+	must(t, e)
+	a, e := f.Adopt(p.ID, res.Run, "earlier")
+	must(t, e)
+	a.DecisionRequestID = ""
+	for _, dir := range []string{"decisions", "http-requests/adoption"} {
+		must(t, os.RemoveAll(filepath.Join(f.work, dir)))
+	}
+	name, whole := filepath.Join(f.work, "adoptions", a.ID+".json"), string(encode(a))
+	nothing := func(*Dispatcher) error { return nil }
+	for what, instead := range map[string]string{"nothing": "", "null": `"synthetic":null,`} {
+		text := strings.Replace(whole, `"synthetic":true,`, instead, 1)
+		if text == whole {
+			t.Fatal(whole)
+		}
+		must(t, os.WriteFile(name, []byte(text), 0600))
+		for range 2 {
+			must(t, f.Transact(nothing))
+		}
+		if log, e := decisions.All(f.Workspace()); e != nil || len(log) != 0 {
+			t.Errorf("it says %s: %+v %v", what, log, e)
+		}
+		if list, e := f.Adoptions(); len(list) != 0 || !errors.Is(e, ErrStale) || !errors.Is(e, decisions.ErrDamaged) || !strings.Contains(e.Error(), a.ID) {
+			t.Errorf("it says %s: %+v %v", what, list, e)
+		}
+		if string(read(t, name)) != text {
+			t.Errorf("it says %s: the file was changed", what)
+		}
+	}
+	must(t, os.WriteFile(name, []byte(whole), 0600))
+	must(t, f.Transact(nothing))
+	if log, e := decisions.All(f.Workspace()); e != nil || len(log) != 1 || !log[0].Study.Synthetic {
+		t.Errorf("a whole one: %+v %v", log, e)
+	}
+}
