@@ -158,7 +158,7 @@ test('有文献读不到时，不能确认是不是导入过，要研究者自�
   expect(writes.some(w => w.path === '/v1/library/sources')).toBe(false)
   await press(button('确定不在里面，照样导入'))
   await click('lib-import-go')
-  await settled(() => expect(all('start-paper')).toHaveLength(1))
+  await settled(() => expect(all('lib-imported')).toHaveLength(1)) // after both were tried
   expect(el('start-paper').textContent).toContain('b.txt')
   expect(el('lib-imported').textContent).toBe('1 篇已在资料库里')
   expect(writes.filter(w => w.path === '/v1/library/sources')).toHaveLength(1)
@@ -700,4 +700,28 @@ test('照原页抄下的文字翻页后还在，下一句接着用', async () =>
   expect(el<HTMLTextAreaElement>('lib-corrected').value).toBe('')
   await click('lib-prev')
   expect(el<HTMLTextAreaElement>('lib-corrected').value).toBe('样本 7 人')
+})
+
+test('换了比较对象，先前那几次的结果和失败都不落在新的一篇上', async () => {
+  lists.sources = { sources: ['s1', 's2', 's3', 's4'].map(id => paper(id)), works: { articles: 4, independent: 4 }, unread: [] }
+  const reply: Record<string, { yes: (got: unknown) => void; no: (e: Error) => void }> = {}
+  for (const id of ['s2', 's3', 's4']) other['/v1/library/sources/s1/changes' + q + '&from=' + id] = new Promise((yes, no) => { reply[id] = { yes, no } })
+  await show()
+  await press(document.querySelector('[data-testid="lib-paper-s1"] [data-testid="lib-changes"]'))
+  for (const id of ['s2', 's3', 's4']) await type('lib-compare-with', id)
+  await act(async () => reply.s2.no(Error('另一版读不到')))
+  await act(async () => reply.s3.yes({ paragraphs: [{ old: null, new: { page: 1, paragraph: 1, text: '别的一版' } }], cells: [] }))
+  expect(el('lib-compare').textContent).not.toMatch(/另一版读不到|别的一版/)
+  expect(el('lib-compare').textContent).toContain('正在比较')
+  await act(async () => reply.s4.yes({ paragraphs: [], cells: [] }))
+  expect(el('lib-compare').textContent).toContain('没有差异')
+})
+
+test('从旧文件里标的一句，不会标到现在这份文件的别的字上', async () => {
+  const at = { page: 1, paragraph: 1, table: null, figure: null }
+  lists.passages = { passages: [quoted('p1', '回复快', { loc: at }), quoted('p2', '旧的一句话', { loc: at })], unread: [] }
+  other[pageAt(1)] = page(['回复快，满意度高。'])
+  await show()
+  await click('lib-read')
+  expect([...document.querySelectorAll('mark')].map(m => m.textContent)).toEqual(['回复快'])
 })

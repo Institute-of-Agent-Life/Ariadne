@@ -94,7 +94,7 @@ const judged = (x: Any) => typeof x?.usable?.ok === 'boolean'
 // Whether an entry has what the page cannot do without. The core checks more.
 export const shaped: Record<string, (x: any) => boolean> = {
   sources: sound.sources,
-  passages: x => judged(x) && held(c => named(c.source) && texts(c, 'quote', 'check') && texts(c.context, 'before', 'after') && Number.isInteger(c.loc?.page))(x),
+  passages: x => judged(x) && held(c => named(c.source) && list(c.span) && texts(c, 'quote', 'check') && texts(c.context, 'before', 'after') && Number.isInteger(c.loc?.page))(x),
   claims: x => judged(x) && held(c => texts(c, 'text', 'relation', 'strength', 'status') && !!c.scope && none(c.passages, p => named(p?.ref)) && none(c.statistics, s => texts(s, 'kind', 'value')))(x),
   alignments: held(c => list(c.claims, named) && list(c.rows, r => texts(r, 'dimension') && list(r!.cells, e => texts(e, 'text', 'state') && named(e!.claim))) && none(c.conflicts, k => list(k?.claims, named))),
   reviews: x => Number.isInteger(x?.seq) && texts(x, 'kind', 'state') && named(x.target),

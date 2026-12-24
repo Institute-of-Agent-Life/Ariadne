@@ -3,7 +3,6 @@ import { relationsOf, type Changes, type Paper, type Relation, type Standing, ty
 import { api, studyKey } from '../../api'
 import type { Works } from '../../research'
 import { Chip, Choice, Field, lines, Problem } from '../desk/parts'
-import { useAction } from '../desk/useDesk'
 import { Icon } from '../icons'
 import { Act, Pick as Zone } from '../research/fields'
 import { PaperRows, Stuck, useImport } from '../research/Import'
@@ -167,21 +166,25 @@ function StatusForm({ paper, lib, close }: { paper: Paper; lib: Library; close: 
 
 function Compare({ paper, lib }: { paper: Paper; lib: Library }) {
   const [other, setOther] = useState(''), [got, setGot] = useState<Changes>()
-  const { busy, error, run } = useAction()
+  const [error, setError] = useState('')
   const latest = useRef(0)
-  const look = (id: string) => {
+  const look = async (id: string) => {
     setOther(id)
     setGot(undefined)
+    setError('')
     const mine = ++latest.current
-    if (id) void run(async () => {
+    if (!id) return
+    try {
       const next = await api<Changes>('library/sources/' + encodeURIComponent(paper.ref.id) + '/changes?' + about(lib.study) + '&from=' + encodeURIComponent(id))
       if (mine === latest.current) setGot(next)
-    })
+    } catch (e) {
+      if (mine === latest.current) setError((e as Error).message)
+    }
   }
   const rows = got?.paragraphs ?? []
   return <article data-testid="lib-compare"><Choice id="lib-compare-with" label="与哪一篇比较" empty="请选择" value={other} set={look}
     options={Object.fromEntries(lib.sources.filter(s => s.ref.id !== paper.ref.id).map(s => [s.ref.id, s.content.title]))} />
-    {busy && <p role="status">正在比较…</p>}<Problem>{error}</Problem>
+    {!!other && !got && !error && <p role="status">正在比较…</p>}<Problem>{error}</Problem>
     {got && !rows.length && !got.cells?.length && <p>两版的文字没有差异。</p>}
     {rows.map((x, i) => <div key={i} className="diff" data-testid="lib-change"><p><small>那一版{x.old && ' · 第 ' + x.old.page + ' 页第 ' + x.old.paragraph + ' 段'}</small>{x.old?.text ?? <span className="faint">没有这一段</span>}</p>
       <p><small>这一版{x.new && ' · 第 ' + x.new.page + ' 页第 ' + x.new.paragraph + ' 段'}</small>{x.new?.text ?? <span className="faint">没有这一段</span>}</p></div>)}

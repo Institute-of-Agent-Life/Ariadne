@@ -9,7 +9,7 @@ import { Act } from '../research/fields'
 import { editions } from '../research/words'
 import { about, drafts, Outcome, useWrite, version } from '../research/writes'
 import { Missing, passageMark, PassageCard, type Go } from './bits'
-import { length, lineOf, pieces, places, selected, tables } from './text'
+import { length, lineOf, pieces, places, selected, slice, tables } from './text'
 import type { Library } from './useLibrary'
 
 // What the researcher is about to keep. A quote that stands nowhere can be kept
@@ -82,11 +82,13 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
 function Text({ got, n, marked, picked, pick }: { got: PageText; n: number; marked: Quoted[]; picked: Pick; pick?: (p: Pick) => void }) {
   const list = got.page.paragraphs ?? []
   const boxes = tables(n === 1 ? got.cells ?? [] : [])
+  // A passage may come from another file that this source had before. It is marked
+  // only where its words stand.
   return <>
     <p className="faint">拖选一句，或点段落左边的编号选整段。有底色的是已经标过的。</p>
     {list.map((p, i) => {
       const at = i + 1
-      const marks = marked.filter(q => q.content.loc.paragraph === at && !q.content.loc.table && q.content.check === 'ok').map(q => ({ span: q.content.span, id: q.ref.id }))
+      const marks = marked.filter(q => q.content.loc.paragraph === at && !q.content.loc.table && q.content.check === 'ok' && slice(p.text, q.content.span) === q.content.quote).map(q => ({ span: q.content.span, id: q.ref.id }))
       const now = picked.paragraph === at && !picked.cell && picked.span ? [{ span: picked.span, id: '' }] : []
       const choose = () => pick?.({ paragraph: at, quote: p.text, span: [0, length(p.text)] })
       return <div className="para" key={at}>
@@ -98,7 +100,7 @@ function Text({ got, n, marked, picked, pick }: { got: PageText; n: number; mark
     {boxes.map(({ table, rows }) => <div className="scroll" key={table}><p><small>表 {table} · 点一格就连同行名和列名一起记下</small></p><table data-testid={'lib-table-' + table}>
       <thead><tr><th />{rows[0]?.map(c => <th key={c.col}>{c.col_header}</th>)}</tr></thead>
       <tbody>{rows.map(row => <tr key={row[0].row}><th>{row[0].row_header}</th>{row.map(c => <td key={c.col}><button data-testid={'lib-cell-' + table + '-' + c.row + '-' + c.col}
-        aria-label={c.row_header + '，' + c.col_header + '，' + c.text} aria-pressed={picked.cell === c} data-kept={marked.some(q => q.content.check === 'ok' && q.content.loc.table?.table === table && q.content.loc.table.row === c.row && q.content.loc.table.col === c.col)} disabled={!pick || !c.text} onClick={() => pick?.({ paragraph: 0, cell: c, quote: c.text, span: [0, length(c.text)] })}>{c.text || '空'}</button>
+        aria-label={c.row_header + '，' + c.col_header + '，' + c.text} aria-pressed={picked.cell === c} data-kept={marked.some(q => q.content.check === 'ok' && q.content.loc.table?.table === table && q.content.loc.table.row === c.row && q.content.loc.table.col === c.col && q.content.quote === c.text)} disabled={!pick || !c.text} onClick={() => pick?.({ paragraph: 0, cell: c, quote: c.text, span: [0, length(c.text)] })}>{c.text || '空'}</button>
         {c.unsure && <small className="lack">位置不清楚</small>}</td>)}</tr>)}</tbody></table></div>)}
     {!list.length && !boxes.length && <p className="lack">这一页没有文字。</p>}
   </>
