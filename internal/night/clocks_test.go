@@ -2,6 +2,7 @@ package night
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -238,6 +239,74 @@ func TestEarliestSlotIsSuggested(t *testing.T) {
 		}
 		if fmt.Sprint(p.Slots) != written || fmt.Sprint(got.Slots) != written {
 			t.Errorf("%s: the plan was changed", name)
+		}
+	}
+}
+
+func TestRepeatedEventsKeepWhatWasWritten(t *testing.T) {
+	free := func(tz, event string, from, to time.Time) []Span {
+		p, g := days(t)
+		p.Hours = Hours{"00:00", "23:59", tz}
+		p.Deadlines = []Deadline{{"d", "submission", true, to}}
+		x, e := Discussion(p, &g, &g.File, ics(event), Forecast{}, from)
+		if e != nil || x.Status != "ok" {
+			t.Fatal(x.Status, e)
+		}
+		return x.Slots
+	}
+	santiago := zone(t, "America/Santiago")
+	for name, x := range map[string]struct {
+		tz, event string
+		from, to  time.Time
+		at        time.Time
+		taken     bool
+	}{
+		"a skipped midnight, the next day": {"America/Santiago", "DTSTART;VALUE=DATE:20260906|RRULE:FREQ=DAILY;COUNT=2", at("2026-09-06T10:00:00-03:00"), at("2026-09-08T12:00:00-03:00"), time.Date(2026, 9, 7, 0, 30, 0, 0, santiago), true},
+		"and not the day after":            {"America/Santiago", "DTSTART;VALUE=DATE:20260906|RRULE:FREQ=DAILY;COUNT=2", at("2026-09-06T10:00:00-03:00"), at("2026-09-08T12:00:00-03:00"), time.Date(2026, 9, 8, 0, 30, 0, 0, santiago), false},
+		"no end, in summer time":           {"UTC", "DTSTART;TZID=America/New_York:20260307T100000|RRULE:FREQ=DAILY", at("2026-03-07T00:00:00Z"), at("2026-03-09T12:00:00Z"), at("2026-03-08T14:30:00Z"), true},
+		"no end, before it begins":         {"UTC", "DTSTART;TZID=America/New_York:20260307T100000|RRULE:FREQ=DAILY", at("2026-03-07T00:00:00Z"), at("2026-03-09T12:00:00Z"), at("2026-03-08T13:30:00Z"), false},
+		"a skipped time, the next day":     {"UTC", "DTSTART;TZID=America/New_York:20260308T021500|DURATION:PT30M|RRULE:FREQ=DAILY", at("2026-03-08T00:00:00Z"), at("2026-03-10T00:00:00Z"), at("2026-03-09T06:20:00Z"), true},
+		"with an end that is skipped too":  {"UTC", "DTSTART;TZID=America/New_York:20260308T021500|DTEND;TZID=America/New_York:20260308T024500|RRULE:FREQ=DAILY", at("2026-03-08T00:00:00Z"), at("2026-03-10T00:00:00Z"), at("2026-03-09T06:20:00Z"), true},
+		"left out as it was written":       {"UTC", "DTSTART;TZID=America/New_York:20260307T021500|DURATION:PT30M|RRULE:FREQ=DAILY|EXDATE;TZID=America/New_York:20260308T021500", at("2026-03-07T00:00:00Z"), at("2026-03-10T00:00:00Z"), at("2026-03-08T07:05:00Z"), false},
+		"the last one as it was written":   {"UTC", "DTSTART;TZID=America/New_York:20260307T021500|DURATION:PT30M|RRULE:FREQ=DAILY;UNTIL=20260308T021500", at("2026-03-07T00:00:00Z"), at("2026-03-10T00:00:00Z"), at("2026-03-08T07:05:00Z"), true},
+		"an end in another zone":           {"UTC", "DTSTART;TZID=America/New_York:20261031T100000|DTEND:20261031T150000Z|RRULE:FREQ=DAILY", at("2026-10-31T00:00:00Z"), at("2026-11-03T00:00:00Z"), at("2026-11-02T15:30:00Z"), true},
+		"a night in which the clocks go":   {"UTC", "DTSTART;TZID=America/New_York:20260306T230000|DTEND;TZID=America/New_York:20260307T070000|RRULE:FREQ=DAILY", at("2026-03-07T00:00:00Z"), at("2026-03-10T00:00:00Z"), at("2026-03-08T10:59:00Z"), true},
+	} {
+		inside := slices.ContainsFunc(free(x.tz, x.event, x.from, x.to), Span{x.at, x.at.Add(time.Minute)}.meets)
+		if inside == x.taken {
+			t.Errorf("%s: %s is free: %v", name, x.at, inside)
+		}
+	}
+}
+
+func (s Span) meets(o Span) bool { return s.Start.Before(o.End) && o.Start.Before(s.End) }
+
+// On every day of a year an event takes the hours that were written, in the zone in
+// which it was written, wherever the first one fell.
+func TestWrittenHoursOfAYear(t *testing.T) {
+	for _, name := range places {
+		z := zone(t, name)
+		for _, first := range []string{"20260104", "20260308", "20260329", "20260405", "20260906", "20261004"} {
+			day, _ := time.Parse("20060102", first)
+			from, to := time.Date(2026, day.Month(), day.Day(), 12, 0, 0, 0, z), time.Date(2026, 12, 30, 12, 0, 0, 0, z)
+			for how, e := range map[string]event{
+				"length":  {"DTSTART": {map[string]string{"TZID": name}, first + "T001500"}, "DURATION": {nil, "PT4H"}, "RRULE": {nil, "FREQ=DAILY"}},
+				"end":     {"DTSTART": {map[string]string{"TZID": name}, first + "T001500"}, "DTEND": {map[string]string{"TZID": name}, first + "T041500"}, "RRULE": {nil, "FREQ=DAILY"}},
+				"unknown": {"DTSTART": {map[string]string{"TZID": name}, first + "T001500"}, "DURATION": {nil, "PT4H"}, "RRULE": {nil, "FREQ=YEARLY"}},
+			} {
+				busy := busyAt(t, e, z, from, to)
+				for now := time.Date(2026, day.Month(), day.Day()+1, 12, 0, 0, 0, z); now.Before(to); now = now.Add(15 * time.Minute) {
+					shown := now.Format("15:04")
+					want, got := shown >= "00:15" && shown < "04:15", busy[now.Format("2006-01-02 15:04 -07")]
+					// Where the clocks change in between, it may take longer than written.
+					y, m, d := now.Date()
+					changes := time.Date(y, m, d, 12, 0, 0, 0, z).Sub(time.Date(y, m, d-1, 12, 0, 0, 0, z)) != 24*time.Hour
+					if got != want && !(changes && got && shown < "06:00") && !(changes && shown < "06:00" && how != "end") {
+						t.Errorf("%s from %s, %s: %s is taken: %v", name, first, how, now, got)
+						return
+					}
+				}
+			}
 		}
 	}
 }

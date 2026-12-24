@@ -107,26 +107,40 @@ func readLine(line string) (name string, p property, ok bool) {
 
 func (p property) date() bool { return strings.EqualFold(p.params["VALUE"], "DATE") }
 
-// when reads a date or a time. A time without a zone is meant in local.
-func (p property) when(local *time.Location) (time.Time, error) {
-	z := local
+// written is a date and a time as an event has them, which some days may skip. Every
+// occurrence starts from it, so what happened to the first one does not matter later.
+type written struct {
+	time.Time // what the clocks show, kept in UTC
+	zone      *time.Location
+	date      bool // a whole day
+}
+
+// on is when the clocks show that time some days later.
+func (w written) on(days int) time.Time {
+	h, m, s := w.Clock()
+	return moment(next(dateOf(w.Time), days), h, m, s, w.zone)
+}
+
+// read takes a date or a time. A time without a zone is meant in local.
+func (p property) read(local *time.Location) (written, error) {
+	w := written{zone: local, date: p.date()}
 	if name, named := p.params["TZID"]; named {
 		var e error
-		if z, e = location(name); e != nil {
-			return time.Time{}, e
+		if w.zone, e = location(name); e != nil {
+			return written{}, e
 		}
 	}
 	layout, value := "20060102T150405", p.value
-	if p.date() {
+	if w.date {
 		layout = "20060102"
 	} else if v, utc := strings.CutSuffix(value, "Z"); utc {
-		value, z = v, time.UTC
+		value, w.zone = v, time.UTC
 	}
-	t, e := time.Parse(layout, value)
-	if e != nil || !plausible(t) {
-		return time.Time{}, errCalendar
+	var e error
+	if w.Time, e = time.Parse(layout, value); e != nil || !plausible(w.Time) {
+		return written{}, errCalendar
 	}
-	return moment(dateOf(t), t.Hour(), t.Minute(), t.Second(), z), nil
+	return w, nil
 }
 
 // day finds at least the date that an entry was written with.
@@ -135,13 +149,13 @@ func (e event) day(name string, local *time.Location) (time.Time, bool) {
 	if !ok {
 		return time.Time{}, false
 	}
-	t, err := p.when(local)
-	if err == nil {
-		return dateOf(t.In(local)), true
+	if w, err := p.read(local); err == nil {
+		return dateOf(w.on(0).In(local)), true
 	}
-	if len(p.value) >= 8 {
-		t, err = time.Parse("20060102", p.value[:8])
+	if len(p.value) < 8 {
+		return time.Time{}, false
 	}
+	t, err := time.Parse("20060102", p.value[:8])
 	return t, err == nil && plausible(t)
 }
 
@@ -154,38 +168,51 @@ func later(a, b time.Time) time.Time {
 
 var lengths = regexp.MustCompile(`^\+?P(?:([0-9]{1,3})W|(?:([0-9]{1,3})D)?(?:T(?:([0-9]{1,4})H)?(?:([0-9]{1,5})M)?(?:([0-9]{1,6})S)?)?)$`)
 
-// end finds when an event that starts at a is over.
-func (e event) end(a time.Time, local *time.Location) (time.Time, error) {
-	if e.unreadable() {
-		return time.Time{}, errCalendar
-	}
+// span gives the event some days after its first date. Both ends are placed as they
+// were written. Where the clocks change in between, the later end counts.
+func (e event) span(w written, local *time.Location) (func(days int) Span, error) {
 	to, both := e["DTEND"]
 	long, timed := e["DURATION"]
-	b := time.Time{}
+	var on func(days int) Span
 	switch {
-	case both && timed:
-		return b, errCalendar
+	case e.unreadable() || both && timed:
+		return nil, errCalendar
 	case both:
-		t, err := to.when(local)
-		if err != nil || to.date() != e["DTSTART"].date() {
-			return b, errCalendar
+		end, err := to.read(local)
+		if err != nil || end.date != w.date {
+			return nil, errCalendar
 		}
-		b = t
+		length := end.on(0).Sub(w.on(0))
+		if w.zone.String() == end.zone.String() {
+			length = end.Sub(w.Time) // also when the clocks skip one of the two
+		}
+		if length <= 0 {
+			return nil, errCalendar
+		}
+		on = func(days int) Span {
+			t, b := w.on(days), end.on(days)
+			if !w.date {
+				b = later(b, t.Add(length))
+			}
+			return Span{t, b}
+		}
 	case timed:
 		m := lengths.FindStringSubmatch(long.value)
 		if m == nil {
-			return b, errCalendar
+			return nil, errCalendar
 		}
 		n := func(k int) int { v, _ := strconv.Atoi(m[k]); return v }
-		h, min, s := a.Clock()
-		b = moment(next(dateOf(a), 7*n(1)+n(2)), h, min, s, a.Location()).Add(time.Duration(n(3)*3600+n(4)*60+n(5)) * time.Second)
-	case e["DTSTART"].date():
-		b = moment(next(dateOf(a), 1), 0, 0, 0, a.Location())
+		whole, rest := 7*n(1)+n(2), time.Duration(n(3)*3600+n(4)*60+n(5))*time.Second
+		on = func(days int) Span { return Span{w.on(days), w.on(days + whole).Add(rest)} }
+	case w.date:
+		on = func(days int) Span { return Span{w.on(days), w.on(days + 1)} }
+	default:
+		return nil, errCalendar
 	}
-	if !b.After(a) {
-		return time.Time{}, errCalendar
+	if first := on(0); !first.End.After(first.Start) {
+		return nil, errCalendar
 	}
-	return b, nil
+	return on, nil
 }
 
 // recurs also holds when a line is unreadable, since that may have been a rule.
@@ -205,58 +232,38 @@ func (e event) unreadable() bool {
 // not be read. An error means that not even a day is known, so any time could
 // be taken.
 func (e event) busy(local *time.Location, from, to time.Time) (taken []Span, clear bool, err error) {
-	start, err := e["DTSTART"].when(local)
+	w, err := e["DTSTART"].read(local)
 	if err != nil {
 		return e.wholeDays(local)
 	}
-	end, err := e.end(start, local)
+	on, err := e.span(w, local)
 	if err == nil {
 		if !e.recurs() {
-			return []Span{{start, end}}, true, nil
+			return []Span{on(0)}, true, nil
 		}
-		on := e.on(start, end, local)
-		if taken, ok := e.occurrences(start, on, local, to); ok {
+		if taken, ok := e.occurrences(w, on, local, to); ok {
 			return taken, true, nil
 		}
-		return daily(start, end, on, from, to), false, nil
+		return daily(w, on, from, to), false, nil
 	}
 	if p := e["DTEND"]; p.params["TZID"] != "" {
 		if _, e2 := location(p.params["TZID"]); e2 != nil {
 			return e.wholeDays(local)
 		}
 	}
-	here := start.In(local)
-	last := dateOf(here)
 	if e.recurs() {
-		h, m, s := here.Clock()
-		rest := func(date time.Time) Span {
-			return Span{moment(date, h, m, s, local), moment(next(date, 1), 0, 0, 0, local)}
-		}
-		return daily(here, rest(last).End, rest, from, to), false, nil
+		// Without an end it takes the rest of each day of the researcher.
+		return daily(w, func(days int) Span {
+			t := w.on(days)
+			return Span{t, moment(next(dateOf(t.In(local)), 1), 0, 0, 0, local)}
+		}, from, to), false, nil
 	}
+	start := w.on(0)
+	last := dateOf(start.In(local))
 	if d, ok := e.day("DTEND", local); ok {
 		last = later(last, d)
 	}
 	return []Span{{start, moment(next(last, 1), 0, 0, 0, local)}}, false, nil
-}
-
-// on places the event on another date. A length that was written in days is counted
-// in days there too.
-func (e event) on(start, end time.Time, local *time.Location) func(date time.Time) Span {
-	h, m, s := start.Clock()
-	return func(date time.Time) Span {
-		t := moment(date, h, m, s, start.Location())
-		if e["DTEND"].date() {
-			days := int(date.Sub(dateOf(start)) / (24 * time.Hour))
-			return Span{t, moment(next(dateOf(end), days), 0, 0, 0, end.Location())}
-		}
-		if _, timed := e["DTEND"]; !timed {
-			if b, err := e.end(t, local); err == nil {
-				return Span{t, b}
-			}
-		}
-		return Span{t, t.Add(end.Sub(start))}
-	}
 }
 
 // wholeDays blocks every day from the first to the last date in the event.
@@ -277,10 +284,12 @@ func (e event) wholeDays(local *time.Location) ([]Span, bool, error) {
 
 // daily blocks the same hours on every day, also those that began the day
 // before the range.
-func daily(a, b time.Time, on func(time.Time) Span, from, to time.Time) []Span {
+func daily(w written, on func(days int) Span, from, to time.Time) []Span {
 	var out []Span
-	back := int(b.Sub(a)/(24*time.Hour)) + 2
-	for d, last := next(dateOf(from.In(a.Location())), -back), next(dateOf(to.In(a.Location())), 1); !d.After(last); d = next(d, 1) {
+	first := dateOf(w.Time)
+	days := func(t time.Time) int { return int(dateOf(t.In(w.zone)).Sub(first) / (24 * time.Hour)) }
+	back := int(on(0).End.Sub(on(0).Start)/(24*time.Hour)) + 2
+	for d, last := days(from)-back, days(to)+1; d <= last; d++ {
 		if x := on(d); x.End.After(from) && x.Start.Before(to) {
 			out = append(out, x)
 		}
@@ -293,12 +302,12 @@ var weekdays = []string{"SU", "MO", "TU", "WE", "TH", "FR", "SA"}
 type rule struct {
 	days  []string
 	left  int // 0 when unlimited
-	until time.Time
+	until func(shown, at time.Time) bool
 }
 
 // readRule accepts FREQ=DAILY or WEEKLY with COUNT, UNTIL and BYDAY only.
-func readRule(text string, start time.Time) (rule, bool) {
-	r, seen := rule{days: weekdays, until: farthest}, map[string]string{}
+func readRule(text string, w written) (rule, bool) {
+	r, seen := rule{days: weekdays, until: func(_, _ time.Time) bool { return true }}, map[string]string{}
 	for part := range strings.SplitSeq(strings.ToUpper(text), ";") {
 		k, v, _ := strings.Cut(part, "=")
 		if _, twice := seen[k]; twice || v == "" || !slices.Contains([]string{"FREQ", "COUNT", "UNTIL", "BYDAY"}, k) {
@@ -306,7 +315,7 @@ func readRule(text string, start time.Time) (rule, bool) {
 		}
 		seen[k] = v
 	}
-	first := weekdays[start.Weekday()]
+	first := weekdays[w.Weekday()]
 	switch seen["FREQ"] {
 	case "DAILY":
 	case "WEEKLY":
@@ -333,47 +342,56 @@ func readRule(text string, start time.Time) (rule, bool) {
 		if len(v) == 8 {
 			p.params = map[string]string{"VALUE": "DATE"}
 		}
-		t, e := p.when(start.Location())
+		last, e := p.read(w.zone)
 		if e != nil {
 			return r, false
 		}
-		if r.until = t; len(v) == 8 {
-			r.until = moment(next(dateOf(t), 1), 0, 0, 0, t.Location()).Add(-time.Second)
+		r.until = func(shown, at time.Time) bool {
+			switch {
+			case last.date:
+				return !dateOf(shown).After(last.Time)
+			case strings.HasSuffix(v, "Z"):
+				return !at.After(last.Time)
+			}
+			return !shown.After(last.Time)
 		}
 	}
 	return r, true
 }
 
-// occurrences expands a rule up to the end of the range.
-func (e event) occurrences(start time.Time, on func(time.Time) Span, local *time.Location, to time.Time) ([]Span, bool) {
+// occurrences expands a rule up to the end of the range. Dates are counted and
+// left out as they were written.
+func (e event) occurrences(w written, on func(days int) Span, local *time.Location, to time.Time) ([]Span, bool) {
 	if _, dates := e["RDATE"]; dates {
 		return nil, false
 	}
-	r, ok := readRule(e["RRULE"].value, start)
+	r, ok := readRule(e["RRULE"].value, w)
 	if !ok {
 		return nil, false
 	}
-	var except []time.Time
+	var except []written
 	if p, listed := e["EXDATE"]; listed {
 		for v := range strings.SplitSeq(p.value, ",") {
-			t, err := property{p.params, v}.when(local)
+			x, err := property{p.params, v}.read(local)
 			if err != nil {
 				return nil, false
 			}
-			except = append(except, t)
+			except = append(except, x)
 		}
 	}
 	var out []Span
-	for date, count := dateOf(start), 0; r.left == 0 || count < r.left; date = next(date, 1) {
-		x := on(date)
-		if !x.Start.Before(to) || x.Start.After(r.until) {
+	for day, count := 0, 0; r.left == 0 || count < r.left; day++ {
+		x, shown := on(day), w.AddDate(0, 0, day)
+		if !x.Start.Before(to) || !r.until(shown, x.Start) {
 			break
 		}
-		if !slices.Contains(r.days, weekdays[date.Weekday()]) {
+		if !slices.Contains(r.days, weekdays[shown.Weekday()]) {
 			continue
 		}
 		count++
-		if !slices.ContainsFunc(except, x.Start.Equal) {
+		if !slices.ContainsFunc(except, func(y written) bool {
+			return y.zone.String() == w.zone.String() && y.Equal(shown) || y.on(0).Equal(x.Start)
+		}) {
 			out = append(out, x)
 		}
 	}
