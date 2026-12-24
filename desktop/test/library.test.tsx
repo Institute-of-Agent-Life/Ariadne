@@ -7,6 +7,7 @@ import type { Ref, StudyId } from '../src/research'
 import { LibraryPage } from '../src/renderer/library/LibraryPage'
 import { intervals, numbers } from '../src/renderer/library/numbers'
 import { pieces, places } from '../src/renderer/library/text'
+import { held } from '../src/renderer/research/importing'
 import { nothing, type Research } from '../src/renderer/research/useResearch'
 
 const study: StudyId = { id: 'reply', synthetic: true }, q = '?study=reply&synthetic=true'
@@ -42,6 +43,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.ariadne = { request }
   localStorage.clear()
+  held.clear()
   writes = []
   other = {}
   lists = { sources: { sources: [paper('s1')], works: { articles: 1, independent: 1, work: { s1: 's1' } }, unread: [] }, passages: { passages: [], unread: [] }, claims: { claims: [], unread: [] },
@@ -54,7 +56,7 @@ afterEach(async () => {
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
-const research = { list: [], unlisted: [], notes: { x: nothing }, error: '', read: async () => undefined } as unknown as Research
+const research = { list: [], unlisted: [], notes: { x: nothing }, error: '', read: vi.fn(async () => undefined) } as unknown as Research
 const show = () => act(async () => root.render(<LibraryPage study={study} name="回复快慢" research={research} close={() => undefined} />))
 async function reopen() {
   await act(async () => root.unmount())
@@ -143,23 +145,38 @@ test('有文献读不到时，不能确认是不是导入过，要研究者自�
   const file = (name: string) => ({ name, bytes: 3, sha256: 'sha-' + name, handle: 'h-' + name, kind: 'text' })
   lists.sources = { sources: [paper('s1')], works: null, unread: [{ id: 's2', code: 'internal', message: '记录损坏' }] }
   answer = (path, body) => path === 'papers' ? { files: [file('a.txt'), file('b.txt')], skipped: ['c.doc · 只能读 PDF、HTML 和纯文本'] }
-    : path === '/v1/library/uploads' ? body.name === 'a.txt' && !body.again ? { upload_id: 'upload-a', received: [0] } : fail('internal', '磁盘写不进')
+    : path === '/v1/library/uploads' ? body.name === 'a.txt' ? { upload_id: 'upload-a', received: [0], bytes: 3 } : fail('file', '类型不能读')
       : path === '/v1/library/sources' ? { ref: ref('source', 's9'), content: body } : {}
   await show()
-  await click('lib-pick')
+  await click('start-pick-papers')
   expect(text()).toContain('没有选入 · c.doc')
-  // Only the page tells when an import is over.
-  const settled = (...states: string[]) => vi.waitFor(async () => {
-    await act(async () => undefined)
-    expect(all('lib-chosen').map(x => x.dataset.state)).toEqual(states)
-  }, { timeout: 5000 })
+  const settled = (done: () => void) => vi.waitFor(async () => { await act(async () => undefined); done() }, { timeout: 5000 })
   await click('lib-import-go')
-  await settled('failed', 'failed')
-  expect(all('lib-chosen-note').map(x => x.textContent)).toEqual([expect.stringContaining('有 1 篇文献读不到，不知道这个文件是不是已经在里面'), expect.stringContaining('磁盘写不进')])
+  await settled(() => expect(all('start-paper-note')).toHaveLength(1))
+  expect(el('start-paper-unread').textContent).toContain('不知道这个文件是不是已经在里面')
+  expect(el('start-paper-note').textContent).toContain('b.txt 没有导入 · 类型不能读')
   expect(writes.some(w => w.path === '/v1/library/sources')).toBe(false)
-  await press(all('lib-import-sure')[0])
-  await settled('done', 'failed')
+  await press(button('确定不在里面，照样导入'))
+  await click('lib-import-go')
+  await settled(() => expect(all('start-paper')).toHaveLength(1))
+  expect(el('start-paper').textContent).toContain('b.txt')
+  expect(el('lib-imported').textContent).toBe('1 篇已在资料库里')
   expect(writes.filter(w => w.path === '/v1/library/sources')).toHaveLength(1)
+})
+
+test('文件已在库里而题名不同时，先说库里是什么，由研究者选', async () => {
+  lists.sources = { sources: [paper('s1')], works: { articles: 1, independent: 1 }, unread: [] }
+  answer = (path, body) => path === 'papers' ? { files: [{ name: 'x.txt', bytes: 3, sha256: 'f-s1', handle: 'h', kind: 'text' }], skipped: [] }
+    : path === '/v1/library/uploads' ? { upload_id: 'u', received: [0], bytes: 3 } : path === '/v1/library/sources' ? { ref: ref('source', 's1', 2), content: body } : {}
+  await show()
+  await click('start-pick-papers')
+  await click('lib-import-go')
+  await vi.waitFor(async () => { await act(async () => undefined); expect(el('start-paper-there').textContent).toContain('《s1 文》') }, { timeout: 5000 })
+  expect(writes.some(w => w.path === '/v1/library/sources')).toBe(false)
+  await press(button('按我填的改过再导入'))
+  await click('lib-import-go')
+  await vi.waitFor(async () => { await act(async () => undefined); expect(all('start-paper')).toHaveLength(0) }, { timeout: 5000 })
+  expect(writes.find(w => w.path === '/v1/library/sources')!.body).toMatchObject({ id: 's1', base_version: 1, title: 'x', authors: ['甲'] })
 })
 
 const read = async () => { await press(document.querySelector('[data-testid=lib-read]')) }
@@ -175,10 +192,12 @@ test('逐页文字：点段落选整段，可以改短；位置按码点算；�
   answer = () => lost
   await click('lib-quote-save')
   expect(writes[0].body).toMatchObject({ source: ref('source', 's1'), loc: { page: 1, paragraph: 2, table: null }, quote: '系数 0.42。', span: [1, 9], corrected: null, base_version: 0 })
-  expect(el('lib-quote').matches(':disabled')).toBe(true)
+  expect(el('lib-sent').textContent).toBe('第 1 页第 2 段 · “系数 0.42。”')
+  expect(all('lib-quote')).toHaveLength(0)
+  expect(el('lib-paragraph-1').disabled).toBe(true)
   const kept = quoted('p9', '系数 0.42。', { span: [1, 9] })
-  other['/v1/library/passages' + q + '&id=' + writes[0].body.id] = { passages: [kept] }
-  answer = () => { lists.passages = { passages: [kept], unread: [] }; return { ...kept, ref: { ...kept.ref, id: String(writes[0].body.id) } } }
+  other['/v1/library/passages' + q + '&id=p9&version=1'] = { passages: [kept] }
+  answer = () => { lists.passages = { passages: [kept], unread: [] }; return kept }
   await press(button('用原请求再问一次'))
   expect(writes[1]).toEqual(writes[0])
   expect(el('lib-kept').textContent).toBe('已保存 · 引文与原文相符')
@@ -196,7 +215,7 @@ test('原文里没有的句子先说明，存下后标不符，不能引用', as
   await type('lib-quote', '系数 0.24。')
   expect(el('lib-no-place').textContent).toContain('引文与原文不符')
   const bad = quoted('p1', '系数 0.24。', { check: 'quote_mismatch', loc: { page: 1, paragraph: 1, table: null, figure: null } }, ['quote_mismatch'])
-  other['/v1/library/passages' + q + '&id=p1'] = { passages: [bad] }
+  other['/v1/library/passages' + q + '&id=p1&version=1'] = { passages: [bad] }
   answer = () => { lists.passages = { passages: [bad], unread: [] }; return bad }
   await click('lib-quote-save')
   expect(el('lib-check').textContent).toBe('引文与原文不符')
@@ -491,4 +510,194 @@ test('对齐表每格都要表态，说得出异同就要有依据；不数赞�
   expect(sent.rows.map(r => r.dimension)).toEqual(rows)
   expect(sent.rows[2].cells).toMatchObject([{ state: 'different', passages: [ref('passage', 'p1')] }, { state: 'unknown', passages: [] }])
   expect(text()).not.toMatch(/\d+ ?篇(支持|反对)/)
+})
+
+const fill = async (words: string) => {
+  await click('claim-new')
+  await type('claim-text', words)
+  await type('claim-relation', 'association')
+  await type('claim-design', 'survey')
+  await type('claim-strength', 'weak')
+}
+test('连按保存只有一个请求；答复之前锁住，显示送出的内容', async () => {
+  await show()
+  await tab('claims')
+  await fill('甲')
+  let end = (_: unknown) => {}
+  answer = () => new Promise(done => { end = done })
+  await act(async () => { el('claim-save').click(); el('claim-save').click() })
+  expect(writes).toHaveLength(1)
+  expect(el('claim-text').matches(':disabled')).toBe(true)
+  await act(async () => end(lost))
+  expect(el<HTMLTextAreaElement>('claim-text').value).toBe('甲')
+  localStorage.setItem('ariadne.claim.reply/true.new', JSON.stringify({ v: { base: 0, v: { text: '另写的' } } })) // another window went on
+  await reopen()
+  await tab('claims')
+  await click('claim-new')
+  expect(el<HTMLTextAreaElement>('claim-text').value).toBe('甲')
+  answer = () => claimed('c9')
+  await press(button('用原请求再问一次'))
+  expect(writes[1]).toEqual(writes[0])
+  expect(localStorage.getItem('ariadne.claim.reply/true.new')).toContain('另写的')
+})
+
+test('离开之后才到的答复仍更新它自己的研究', async () => {
+  await show()
+  await tab('claims')
+  await fill('甲')
+  let end = (_: unknown) => {}
+  answer = () => new Promise(done => { end = done })
+  await click('claim-save')
+  await act(async () => root.render(null))
+  const read = vi.mocked(research.read)
+  read.mockClear()
+  await act(async () => end(claimed('c9')))
+  expect(read).toHaveBeenCalledWith(study)
+})
+
+test('别人先改了主张：草稿按旧版写的，看过新版才能保存', async () => {
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-edit')
+  await type('claim-text', '我的说法')
+  answer = () => { lists.claims = { claims: [claimed('c1', { text: '别人的说法', inference_scope: '' }, {}, 2)], unread: [] }; return fail('stale', '已有新版本') }
+  await click('claim-save')
+  expect(writes[0].body.base_version).toBe(1)
+  expect(el('claim-form').textContent).toContain('你填的内容是按 v1 写的，现在已经有 v2')
+  expect(el('claim-form').textContent).toContain('别人的说法')
+  expect(el('claim-save').disabled).toBe(true)
+  await press(button('看过 v2 了，按我填的保存成下一版'))
+  answer = () => claimed('c1', {}, {}, 3)
+  await click('claim-save')
+  expect(writes[1].body).toMatchObject({ id: 'c1', base_version: 2, text: '我的说法' })
+})
+
+test('采纳的理由是按看过的那一版写的，换了版本要再看', async () => {
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-adopt')
+  await type('claim-reason', '读过原文')
+  lists.claims = { claims: [claimed('c1', { text: '改过' }, {}, 2)], unread: [] }
+  await reopen()
+  await tab('claims')
+  await click('claim-adopt')
+  expect(el('claim-adopt-save').disabled).toBe(true)
+  expect(text()).toContain('现在已经有 v2')
+  expect(writes).toHaveLength(0)
+})
+
+test('书目的草稿不盖过别人改的一版', async () => {
+  await show()
+  await click('lib-facts')
+  await type('lib-title', '我的题名')
+  answer = () => { lists.sources = { sources: [{ ...paper('s1', { title: '别人的题名' }), ref: ref('source', 's1', 2) }], works: { articles: 1, independent: 1 }, unread: [] }; return fail('stale', '已有新版本') }
+  await click('lib-facts-save')
+  expect(el('lib-facts-now').textContent).toContain('v2 · 别人的题名')
+  expect(el('lib-facts-save').disabled).toBe(true)
+  await press(button('看过 v2 了，按我填的保存成下一版'))
+  await click('lib-facts-save')
+  expect(writes[1].body).toMatchObject({ id: 's1', base_version: 2, title: '我的题名' })
+})
+
+test('这次没有读到时，不留独立来源数，也不留能不能用的判断', async () => {
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { status: 'adopted' }, { usable: { ok: true, reasons: [] } }), claimed('c2')], unread: [{ id: 'c3', code: 'internal', message: '坏' }] }
+  lists.sources = { ...lists.sources, unread: [{ id: 's9', code: 'internal', message: '坏' }] }
+  await show()
+  expect(all('lib-works')).toHaveLength(1)
+  lists.sources = fail('internal', '读不到')
+  await press(button('重读'))
+  expect(all('lib-paper-s1')).toHaveLength(1)
+  expect(all('lib-works')).toHaveLength(0)
+  await tab('claims')
+  expect(el('claim-c1').textContent).toContain('相符，可用')
+  lists.claims = fail('internal', '读不到')
+  lists.passages = fail('internal', '读不到')
+  await press(button('重读'))
+  expect(el('claim-c1').textContent).toContain('这次没有读到，能不能用还没有重新核对')
+  expect(text()).not.toContain('相符，可用')
+  expect(all('claim-adopt')).toHaveLength(0)
+})
+
+test('一条缺了内容的不拖垮整页，写明是哪一条，来源数不照算', async () => {
+  lists.sources = { sources: [paper('s1'), { ref: ref('source', 's2'), status: [], content: {} }], works: { articles: 2, independent: 2 }, unread: [] }
+  lists.passages = { passages: [quoted('p1', '一'), { ref: ref('passage', 'p2'), content: { quote: '二' } }, null], unread: [] }
+  lists.claims = { claims: [claimed('c1'), { ref: ref('claim', 'c2'), content: {} }], unread: [] }
+  await show()
+  expect(all('lib-paper-s1')).toHaveLength(1)
+  expect(el('lib-works').textContent).toContain('无法核实')
+  expect(el('lib-unread').textContent).toContain('文献读不到（s2）')
+  expect(el('lib-unread').textContent).toContain('2 条摘录读不到（p2、一项）')
+  await tab('claims')
+  expect(all('claim-c1')).toHaveLength(1)
+  expect(el('lib-unread').textContent).toContain('主张读不到（c2）')
+})
+
+test('对齐表里没有读到的主张不会被悄悄去掉，换了版本的要看过', async () => {
+  const cells = (state: string) => ['c1', 'c2'].map(c => ({ claim: ref('claim', c), text: '', state, passages: null }))
+  lists.claims = { claims: [claimed('c1'), claimed('c2', {}, {}, 2), claimed('c3')], unread: [] }
+  lists.alignments = { alignments: [{ ref: ref('alignment', 'a1'), content: { claims: [ref('claim', 'c1'), ref('claim', 'c2'), ref('claim', 'c9')], conflicts: null,
+    rows: ['population', 'definition', 'time', 'design', 'statistic', 'proposition'].map(dimension => ({ dimension, cells: cells('unknown') })) } }], unread: [] }
+  await show()
+  await tab('alignments')
+  await click('lib-align-edit')
+  expect(el('lib-align-gone').textContent).toContain('c9 v1 没有读到')
+  expect(el('lib-align-moved').textContent).toContain('现在的 v2')
+  expect(el('lib-align-save').disabled).toBe(true)
+  await press(button('看过 v2 了，按它对齐'))
+  expect(el('lib-align-save').disabled).toBe(true)
+  await press(button('不再对齐它'))
+  answer = () => ({ ref: ref('alignment', 'a1', 2), content: {} })
+  await click('lib-align-save')
+  expect(writes[0].body).toMatchObject({ id: 'a1', base_version: 1, claims: [ref('claim', 'c1'), ref('claim', 'c2', 2)] })
+})
+
+test('主张引用的是哪一版摘录就说哪一版，不拿新版顶替', async () => {
+  lists.passages = { passages: [{ ...quoted('p1', '改过的句子 0.3'), ref: ref('passage', 'p1', 2) }], unread: [] }
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  await show()
+  await tab('claims')
+  expect(el('lib-cite-older').textContent).toContain('当时引用的是这条摘录的 v1')
+  await click('claim-edit')
+  expect(el<HTMLSelectElement>('claim-role-p1').value).toBe('')
+  expect(el('claim-cite-gone').textContent).toContain('已经有新的一版')
+  expect(all('claim-number')).toHaveLength(0) // its numbers stand in the other version
+  await type('claim-role-p1', 'support')
+  expect(all('claim-cite-gone')).toHaveLength(0)
+})
+
+test('开始复核之后又来一条更正，看过才能一起办结', async () => {
+  lists.claims = { claims: [claimed('c1', { status: 'adopted' })], unread: [] }
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
+  lists.reviews = { reviews: [opened(1, ref('claim', 'c1'))], unread: [] }
+  await show()
+  await tab('reviews')
+  await type('lib-review-state', 'revised')
+  await type('lib-review-reason', '系数变了')
+  lists.reviews = { reviews: [opened(1, ref('claim', 'c1')), opened(2, ref('claim', 'c1'))], unread: [] }
+  await reopen()
+  await tab('reviews')
+  expect(el('lib-review-more').textContent).toContain('又多了第 2 条更正')
+  expect(el('lib-review-save').disabled).toBe(true)
+  await press(button('看过了，连它一起办结'))
+  answer = () => ({})
+  await click('lib-review-save')
+  expect(writes[0].body).toMatchObject({ settles: [1, 2], state: 'revised', reason: '系数变了' })
+})
+
+test('照原页抄下的文字翻页后还在，下一句接着用', async () => {
+  lists.sources = { sources: [paper('s1', { file: { sha256: 'x', kind: 'pdf' } })], works: { articles: 1, independent: 1 }, unread: [] }
+  for (const n of [1, 2]) {
+    other[pageAt(n)] = page([], { page: n, text: 'none', paragraphs: null })
+    other[pageAt(n, 'image')] = { png: 'AAAA' }
+  }
+  await show()
+  await read()
+  await type('lib-corrected', '样本 7 人')
+  await click('lib-next')
+  expect(el<HTMLTextAreaElement>('lib-corrected').value).toBe('')
+  await click('lib-prev')
+  expect(el<HTMLTextAreaElement>('lib-corrected').value).toBe('样本 7 人')
 })

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, said, studyKey } from '../../api'
-import type { Aligned, Claimed, Database, Paper, Quoted, ReviewLine, Search } from '../../library'
+import { shaped, type Aligned, type Claimed, type Database, type Paper, type Quoted, type ReviewLine, type Search } from '../../library'
 import type { Obj, StudyId, Unread, Works } from '../../research'
 import { about } from '../research/writes'
 
@@ -30,24 +30,44 @@ function whole(name: Name, list: unknown): unknown {
   return list
 }
 
+// What was read before stays, but no verdict of the core on it.
+function unsure(name: Name, old: Lists): Partial<Library> {
+  const usable = { ok: false, reasons: ['not_read_again'] }
+  if (name === 'sources') return { works: undefined }
+  if (name === 'claims') return { claims: old.claims.map(c => ({ ...c, usable, missing: usable.reasons })) }
+  if (name === 'passages') return { passages: old.passages.map(q => ({ ...q, usable })) }
+  return {}
+}
+
 // Each list is read on its own. One that fails says so and leaves the others.
-export function useLibrary(study: StudyId): Library {
+// left hears of a change that was answered after the page was closed.
+export function useLibrary(study: StudyId, left: (study: StudyId) => Promise<unknown>): Library {
   const [state, setState] = useState<Omit<Library, 'study' | 'reload'>>({ ...none, executor: '', read: {}, lacks: {} })
   const turns = useRef<Partial<Record<Name, number>>>({})
+  const open = useRef(true)
+  useEffect(() => {
+    open.current = true
+    return () => { open.current = false }
+  }, [])
   const reload = useCallback(async (...only: Name[]) => {
+    if (!open.current) return void await left(study)
     await Promise.all((only.length ? only : every).map(async name => {
       const mine = turns.current[name] = (turns.current[name] ?? 0) + 1
       let next: Partial<typeof state> = {}, lack: Lack | undefined, got = true
       try {
         const reply = await api<Lists & { works?: Works | null; executor?: string; unread?: Unread[] }>('library/' + name + '?' + about(study))
-        next = { [name]: whole(name, reply[name]), ...name === 'sources' && { works: reply.works }, ...name === 'databases' && { executor: reply.executor ?? '' } }
-        if (reply.unread?.length) lack = { all: false, names: reply.unread.map(u => u.id), why: [...new Set(reply.unread.map(said))].join(' · ') }
+        if (!Array.isArray(reply[name])) throw Error('核心的回复里没有' + listNames[name])
+        // One that is not whole must not take the page with it.
+        const good = (reply[name] as unknown[]).filter(shaped[name]), bad = (reply[name] as unknown[]).filter(x => !shaped[name](x))
+        const unread = [...reply.unread ?? [], ...bad.map((x): Unread => ({ id: (x as Paper | null)?.ref?.id ?? '一项', code: 'internal', message: '内容缺了必要的部分' }))]
+        next = { [name]: whole(name, good), ...name === 'sources' && { works: bad.length ? null : reply.works }, ...name === 'databases' && { executor: reply.executor ?? '' } }
+        if (unread.length) lack = { all: false, names: unread.map(u => u.id), why: [...new Set(unread.map(said))].join(' · ') }
       } catch (e) {
         got = false
         lack = { all: true, names: [], why: (e as Error).message }
       }
       if (turns.current[name] !== mine) return
-      setState(old => ({ ...old, ...next, read: got ? { ...old.read, [name]: true } : old.read, lacks: { ...old.lacks, [name]: lack } }))
+      setState(old => ({ ...old, ...got ? next : unsure(name, old), read: got ? { ...old.read, [name]: true } : old.read, lacks: { ...old.lacks, [name]: lack } }))
     }))
   }, [studyKey(study)])
   useEffect(() => { void reload() }, [reload])

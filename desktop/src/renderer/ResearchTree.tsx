@@ -26,12 +26,13 @@ export function ResearchTree(props: Props) {
   if (props.tree.studies?.length || props.tree.unassigned?.length) return <Field {...props} />
   // Without the list of starts nobody can say that there is no study.
   const { list, unlisted, error } = props.research
-  if (list) return <Begin research={props.research} open={props.begun}>
+  if (list) return <div className="opening"><Begin research={props.research} open={props.begun}>
+    {error && <p className="warning" role="alert">研究的起点没有读到，可能已经有研究 · {error} <button onClick={props.reread}>重读</button></p>}
     <Lost list={unlisted} reread={props.reread} />
     {props.plans?.error && <p className="warning" role="alert">{props.plans.error} <button onClick={props.reread}>重读</button></p>}
-    {!props.plans?.stale && !unlisted.length && <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
+    {!error && !props.plans?.stale && !unlisted.length && <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
       <button className="link" onClick={props.reread}>重新读取</button></p>}
-  </Begin>
+  </Begin></div>
   return error ? <div className="blank" role="alert">
     <Icon name="alert" />
     <h2>研究的起点没有读到</h2>

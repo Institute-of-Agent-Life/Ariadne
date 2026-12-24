@@ -1,6 +1,6 @@
 import { problems, studyKey, type Run, type Tree } from '../api'
 import { decision, type Adoption, type ProposalState, type Result } from '../branch'
-import type { Beginning, Directed, Listed, Obj, Thought } from '../research'
+import type { Beginning, Directed, Listed, Obj, StudyId, Thought } from '../research'
 import type { IconName } from './icons'
 import type { Notes } from './research/useResearch'
 
@@ -24,7 +24,7 @@ export type Node = { key: string; band: string; born: string; parent?: string; f
   | { kind: 'run'; study?: Study; branch?: Branch; plan?: ProposalState; run: Run }
   | { kind: 'proposal'; study?: Study; plan: ProposalState }
   | { kind: 'sweep'; study?: Study; base: string; items: SweepItem[] }
-  | { kind: 'idea'; study: Study; idea: Obj<Thought> }
+  | { kind: 'idea'; study: Study; idea: Obj<Thought>; lost: boolean }
   | { kind: 'direction'; study: Study; direction: Directed }
   | { kind: 'papers'; study: Study; notes: Notes }
 )
@@ -42,6 +42,26 @@ export function rooted(tree: Tree, starts: Listed[] = []): Tree {
 }
 
 export const runKey = (id: string) => 'run:' + id
+export const studyNode = (study: StudyId) => 'study:' + studyKey(study)
+// Two objects of a study can have one id if they are of different kinds, so the
+// key names the study, the kind and the id. The place of an idea is stored as such
+// a key.
+export const noteKey = (study: StudyId, kind: 'direction' | 'idea' | 'papers', id = '') => studyNode(study) + '/' + kind + (kind === 'papers' ? '' : '/' + id)
+
+// Finds the node of the same study that an idea was written at. An early key had no
+// kind in it. What the idea is about says which of two is meant.
+function stood({ ref: { study }, content: { node, anchor } }: Obj<Thought>, own: ReadonlySet<string>) {
+  const root = studyNode(study) + '/', id = node.startsWith(root) ? node.slice(root.length) : undefined
+  const old = id && noteKey(study, 'direction', id)
+  const found = old && own.has(old) && (id !== 'papers' || anchor.kind === 'direction') ? old : node
+  return own.has(found) ? found : undefined
+}
+
+// Whether a study has runs. The list of starts and the tree are read apart, and
+// neither is taken for a no if the other says yes.
+export type Ran = 'yes' | 'no' | 'untold' | 'unread'
+export const ran = (study: Study | undefined, stale?: boolean): Ran =>
+  study?.branches.length ? 'yes' : study?.start?.has_runs ? 'untold' : stale || !study ? 'unread' : 'no'
 
 // Runs carry a compact time in their names and proposals an ISO time.
 function stamp(text: string) {
@@ -81,7 +101,7 @@ export function grow(tree: Tree, known?: Plans, notes: Record<string, Notes> = {
   const planted = new Set<string>()
 
   for (const study of tree.studies ?? []) {
-    const band = 'study:' + studyKey(study)
+    const band = studyNode(study)
     const key = (id: string) => band + ':' + id
     const ids = new Set(study.branches.map(b => b.id))
     const above = (id: string | null) => {
@@ -134,13 +154,13 @@ export function grow(tree: Tree, known?: Plans, notes: Record<string, Notes> = {
   for (const study of tree.studies ?? []) {
     const own = notes[studyKey(study)]
     if (!own) continue
-    const band = 'study:' + studyKey(study), late = { band, born: '~' }
-    if (own.sources.length || own.works === null || own.works?.articles) nodes.push({ kind: 'papers', key: band + '/papers', parent: band, study, notes: own, ...late })
-    for (const direction of own.directions) nodes.push({ kind: 'direction', key: band + '/' + direction.ref.id, parent: band, study, direction, ...late })
-    const keys = new Set(nodes.map(n => n.key))
+    const band = studyNode(study), late = { band, born: '~' }
+    if (own.sources.length || own.works === null || own.works?.articles) nodes.push({ kind: 'papers', key: noteKey(study, 'papers'), parent: band, study, notes: own, ...late })
+    for (const direction of own.directions) nodes.push({ kind: 'direction', key: noteKey(study, 'direction', direction.ref.id), parent: band, study, direction, ...late })
+    const keys = new Set(nodes.filter(n => n.band === band).map(n => n.key))
     for (const idea of own.ideas) {
-      const { node } = idea.content
-      nodes.push({ kind: 'idea', key: band + '/' + idea.ref.id, parent: keys.has(node) ? node : band, study, idea, ...late })
+      const at = stood(idea, keys)
+      nodes.push({ kind: 'idea', key: noteKey(study, 'idea', idea.ref.id), parent: at ?? band, study, idea, lost: !at, ...late })
     }
   }
   return nodes.sort((a, b) => a.born < b.born ? -1 : a.born > b.born ? 1 : 0)

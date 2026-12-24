@@ -12,8 +12,8 @@ async function enter(lab: Lab, ...files: string[]) {
   await lab.id('lib-switch').click()
   if (!files.length) return
   await lab.choose(...files.map(f => join(papers, f)))
-  await lab.id('lib-pick').click()
-  await expect(lab.id('lib-chosen')).toHaveCount(files.length)
+  await lab.id('start-pick-papers').click()
+  await expect(lab.id('start-paper')).toHaveCount(files.length)
   await lab.id('lib-import-go').click()
   await expect(lab.page.locator('[data-testid^=lib-paper-]')).toHaveCount(files.length, { timeout: 45_000 })
 }
@@ -72,7 +72,7 @@ test('P10 文献导入与阅读', async ({ lab }) => {
   await lab.id('start-back').click()
   await lab.id('lib-switch').click()
   await lab.choose(...['s1.pdf', 's2.txt', 's4.txt', 's5.html', 's7.pdf'].map(f => join(papers, f)))
-  await lab.id('lib-pick').click()
+  await lab.id('start-pick-papers').click()
   await lab.shot('21-library-chosen')
   await lab.id('lib-import-go').click()
   await expect(lab.page.locator('[data-testid^=lib-paper-]')).toHaveCount(5, { timeout: 45_000 })
@@ -80,9 +80,9 @@ test('P10 文献导入与阅读', async ({ lab }) => {
 
   // The same file again is the same article.
   await lab.choose(join(papers, 's2.txt'))
-  await lab.id('lib-pick').click()
+  await lab.id('start-pick-papers').click()
   await lab.id('lib-import-go').click()
-  await expect(lab.id('lib-chosen')).toHaveAttribute('data-state', 'done')
+  await expect(lab.id('lib-imported')).toHaveText('1 篇已在资料库里')
   await expect(lab.page.locator('[data-testid^=lib-paper-]')).toHaveCount(5)
 
   // A relation between editions changes what counts as independent.
@@ -225,10 +225,11 @@ test('P10 文献或原文读不到', async ({ lab }) => {
   await expect(lab.page.locator('[data-testid^=lib-paper-]')).toHaveCount(1)
   await lab.shot('34-works-unknown')
   await lab.choose(join(papers, 's4.txt'))
-  await lab.id('lib-pick').click()
+  await lab.id('start-pick-papers').click()
   await lab.id('lib-import-go').click()
-  await expect(lab.id('lib-chosen-note')).toContainText('不知道这个文件是不是已经在里面')
+  await expect(lab.id('start-paper-unread')).toContainText('不知道这个文件是不是已经在里面')
   await expect(lab.page.locator('[data-testid^=lib-paper-]')).toHaveCount(1)
+  await lab.shot('41-import-undecided', lab.id('start-paper-unread'))
   writeFileSync(record, whole)
   await lab.page.getByRole('button', { name: '重读' }).click()
   await expect(lab.id('lib-works')).toContainText('2 篇文章，2 份独立来源')

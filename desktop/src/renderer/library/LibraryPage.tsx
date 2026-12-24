@@ -16,10 +16,10 @@ const titles: Record<Tab, string> = { papers: '导入和阅读文献', claims: '
 const parts = { papers: Papers, claims: Claims, reviews: Reviews, searches: Searches, alignments: Alignments }
 
 export function LibraryPage({ study, name, research, close }: { study: StudyId; name: string; research: Research; close: () => void }) {
-  const lib = useLibrary(study)
+  const { read } = research
+  const lib = useLibrary(study, read)
   const [view, setView] = useState<{ tab: Tab; source?: Ref; page?: number }>({ tab: 'papers' })
   // The tree shows the papers too, and hears of the changes on the way back.
-  const { read } = research
   useEffect(() => () => { void read(study) }, [])
   const due = pending(lib.reviews).length
   const Part = parts[view.tab]

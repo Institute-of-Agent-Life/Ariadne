@@ -10,6 +10,7 @@
 .unread button { padding: 2px 9px }
 .unread > p { margin: 0 }
 
+.opening { flex: 1; min-height: 0; display: flex; overflow: auto; scroll-padding: 12px }
 .begin { width: min(760px, 100% - 32px); margin: auto; padding: 18px 0 26px }
 .begin > h2 { margin: 0; text-align: center; font-size: 25px }
 .begin > h2 + p { margin: 4px 0 14px; text-align: center; color: var(--soft) }

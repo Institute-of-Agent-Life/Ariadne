@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react'
 import type { Mark } from '../../desk'
-import { roles, type Claimed, type Paper, type Quoted, type Role } from '../../library'
+import { roles, sameRef, type Claimed, type Paper, type Quoted, type Role } from '../../library'
 import type { Ref, StudyId } from '../../research'
 import { Chip } from '../desk/parts'
-import type { Kept } from '../desk/requests'
 import { reason } from '../research/words'
 import { place } from './text'
 import { listNames, type Library, type Name } from './useLibrary'
@@ -57,13 +56,11 @@ export function PassageCard({ q, lib, role, open, children }: { q: Quoted; lib: 
 // A passage that a claim cites, which the list may not have.
 export function Cited({ lib, at, role, open }: { lib: Library; at: Ref; role?: Role; open?: (q: Quoted) => void }) {
   const q = latestOf(lib.passages, at)
-  return q ? <PassageCard q={q} lib={lib} role={role} open={open} /> : <p className="lack" data-testid="lib-cite-unread">{role && roles[role] + ' · '}这条摘录没有读到（{at.id}），不能核对。</p>
+  return q ? <>{!sameRef(q.ref, at) && <p className="lack" data-testid="lib-cite-older">当时引用的是这条摘录的 v{at.version}，下面是现在的 v{q.ref.version}。</p>}<PassageCard q={q} lib={lib} role={role} open={open} /></> : <p className="lack" data-testid="lib-cite-unread">{role && roles[role] + ' · '}这条摘录没有读到（{at.id}），不能核对。</p>
 }
 
 export const claimName = (lib: Library, ref: Ref) => latestOf<Claimed>(lib.claims, ref)?.content.text ?? '没有读到的主张 ' + ref.id
 
-// While nobody knows whether a request arrived, its form shows what was sent.
-export const sentAs = <T,>(waiting: Kept | undefined, now: T): T => waiting ? waiting.body as T : now
 export const day = (at: string) => at && new Date(at).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 export type Go = (view: { tab: Tab; source?: Ref; page?: number }) => void
 export const tabs = { papers: '文献', claims: '主张', reviews: '待复核', searches: '检索', alignments: '矛盾对齐' }

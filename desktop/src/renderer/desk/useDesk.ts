@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { api } from '../../api'
 import { running, type Job, type Task } from '../../desk'
 import type { ProposalState } from '../../branch'
+import { persist } from '../persist'
 
 // withheld counts what the log tells without its content.
 export interface DeskState { tasks: Task[]; jobs: Job[]; error: string; ready: boolean; withheld: number }
@@ -102,8 +103,13 @@ export function unsave(name: string) {
   localStorage.removeItem('ariadne.' + name)
   for (const changed of forms) changed()
 }
+export const wordsOf = (name: string) => localStorage.getItem('ariadne.' + name)
 export function savedAs<T>(name: string): T | undefined {
-  try { return JSON.parse(localStorage.getItem('ariadne.' + name) ?? '{}').v } catch { return undefined }
+  try { return JSON.parse(wordsOf(name) ?? '{}').v } catch { return undefined }
+}
+export function save(name: string, v: unknown) {
+  persist('ariadne.' + name, { v })
+  for (const changed of forms) changed()
 }
 const listen = (changed: () => void) => { forms.add(changed); return () => { forms.delete(changed) } }
 export function useSaved<T>(name: string, initial: T) {
@@ -113,8 +119,5 @@ export function useSaved<T>(name: string, initial: T) {
   const value = useMemo<T>(() => {
     try { return { v: first, ...JSON.parse(saved ?? '{}') }.v } catch { return first }
   }, [saved, first])
-  return [value, (next: T) => {
-    localStorage.setItem(key, JSON.stringify({ v: next }))
-    for (const changed of forms) changed()
-  }] as const
+  return [value, (next: T) => save(name, next)] as const
 }

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import { longestQuote, type Cell, type PageText, type Paper, type Passage, type Quoted, type Span } from '../../library'
+import { longestQuote, type Cell, type Excerpt, type PageText, type Paper, type Passage, type Quoted, type Span } from '../../library'
 import type { Ref } from '../../research'
 import { Field, Problem } from '../desk/parts'
 import { newID } from '../desk/requests'
+import { useSaved } from '../desk/useDesk'
 import { Act } from '../research/fields'
 import { editions } from '../research/words'
-import { about, Outcome, useWrite } from '../research/writes'
-import { Missing, passageMark, PassageCard, sentAs, type Go } from './bits'
+import { about, drafts, Outcome, useWrite, version } from '../research/writes'
+import { Missing, passageMark, PassageCard, type Go } from './bits'
 import { length, lineOf, pieces, places, selected, tables } from './text'
 import type { Library } from './useLibrary'
 
@@ -23,6 +24,9 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
   const [error, setError] = useState(''), [view, setView] = useState<'text' | 'image'>('text')
   const [picked, setPicked] = useState<Pick>(blank)
   const turn = useRef(0)
+  // One sentence at a time, whatever page is open. Until it is answered the pages
+  // can be turned and nothing else can be marked.
+  const write = useWrite<Passage>('library/passages', lib.study, () => lib.reload('passages'), b => (b.source as Ref).id === at.id)
   async function load(page: number) {
     const mine = ++turn.current
     setN(page)
@@ -62,10 +66,10 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
     <div className="reader">
       <section className="sheetpage" data-testid="lib-page-text">
         {view === 'image' ? image ? <img src={'data:image/png;base64,' + image} alt={title + ' 第 ' + n + ' 页的原页图'} /> : !error && <p role="status">正在读取原页图…</p>
-          : <Text got={got} n={n} marked={mine} picked={picked} pick={setPicked} />}
+          : <Text got={got} n={n} marked={mine} picked={picked} pick={write.shut ? undefined : setPicked} />}
       </section>
       <div>
-        <Mark key={n} lib={lib} source={paper && paper.ref.version === at.version ? paper.ref : at} paper={paper} got={got} n={n} picked={picked} pick={setPicked} />
+        <Mark key={n} lib={lib} write={write} source={paper && paper.ref.version === at.version ? paper.ref : at} paper={paper} got={got} n={n} picked={picked} pick={setPicked} />
         <section data-testid="lib-page-passages"><h3>这一页的摘录</h3>
           {!mine.length && <p className="faint">还没有。选一句，再按保存。</p>}
           {mine.map(q => <PassageCard key={q.ref.id} q={q} lib={lib} />)}
@@ -75,7 +79,7 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
   </>
 }
 
-function Text({ got, n, marked, picked, pick }: { got: PageText; n: number; marked: Quoted[]; picked: Pick; pick: (p: Pick) => void }) {
+function Text({ got, n, marked, picked, pick }: { got: PageText; n: number; marked: Quoted[]; picked: Pick; pick?: (p: Pick) => void }) {
   const list = got.page.paragraphs ?? []
   const boxes = tables(n === 1 ? got.cells ?? [] : [])
   return <>
@@ -84,17 +88,17 @@ function Text({ got, n, marked, picked, pick }: { got: PageText; n: number; mark
       const at = i + 1
       const marks = marked.filter(q => q.content.loc.paragraph === at && !q.content.loc.table && q.content.check === 'ok').map(q => ({ span: q.content.span, id: q.ref.id }))
       const now = picked.paragraph === at && !picked.cell && picked.span ? [{ span: picked.span, id: '' }] : []
-      const choose = () => pick({ paragraph: at, quote: p.text, span: [0, length(p.text)] })
+      const choose = () => pick?.({ paragraph: at, quote: p.text, span: [0, length(p.text)] })
       return <div className="para" key={at}>
-        <button aria-label={'选第 ' + at + ' 段'} aria-pressed={picked.paragraph === at && !picked.cell} data-testid={'lib-paragraph-' + at} onClick={choose}>{at}</button>
-        <p onMouseUp={e => { const s = selected(e.currentTarget); if (s) pick({ paragraph: at, ...s }) }}>{pieces(p.text, [...marks, ...now]).map((x, j) =>
+        <button aria-label={'选第 ' + at + ' 段'} aria-pressed={picked.paragraph === at && !picked.cell} data-testid={'lib-paragraph-' + at} disabled={!pick} onClick={choose}>{at}</button>
+        <p onMouseUp={e => { const s = selected(e.currentTarget); if (s) pick?.({ paragraph: at, ...s }) }}>{pieces(p.text, [...marks, ...now]).map((x, j) =>
           x.ids.length ? <mark key={j} data-now={x.ids.includes('')}>{x.text}</mark> : x.text)}</p>
       </div>
     })}
     {boxes.map(({ table, rows }) => <div className="scroll" key={table}><p><small>表 {table} · 点一格就连同行名和列名一起记下</small></p><table data-testid={'lib-table-' + table}>
       <thead><tr><th />{rows[0]?.map(c => <th key={c.col}>{c.col_header}</th>)}</tr></thead>
       <tbody>{rows.map(row => <tr key={row[0].row}><th>{row[0].row_header}</th>{row.map(c => <td key={c.col}><button data-testid={'lib-cell-' + table + '-' + c.row + '-' + c.col}
-        aria-label={c.row_header + '，' + c.col_header + '，' + c.text} aria-pressed={picked.cell === c} data-kept={marked.some(q => q.content.check === 'ok' && q.content.loc.table?.table === table && q.content.loc.table.row === c.row && q.content.loc.table.col === c.col)} disabled={!c.text} onClick={() => pick({ paragraph: 0, cell: c, quote: c.text, span: [0, length(c.text)] })}>{c.text || '空'}</button>
+        aria-label={c.row_header + '，' + c.col_header + '，' + c.text} aria-pressed={picked.cell === c} data-kept={marked.some(q => q.content.check === 'ok' && q.content.loc.table?.table === table && q.content.loc.table.row === c.row && q.content.loc.table.col === c.col)} disabled={!pick || !c.text} onClick={() => pick?.({ paragraph: 0, cell: c, quote: c.text, span: [0, length(c.text)] })}>{c.text || '空'}</button>
         {c.unsure && <small className="lack">位置不清楚</small>}</td>)}</tr>)}</tbody></table></div>)}
     {!list.length && !boxes.length && <p className="lack">这一页没有文字。</p>}
   </>
@@ -102,13 +106,14 @@ function Text({ got, n, marked, picked, pick }: { got: PageText; n: number; mark
 
 const spanOf = (text: string, part: string, near?: Span): Span | null => places(text, part).find(s => !near || s[0] >= near[0] && s[1] <= near[1]) ?? null
 
-function Mark({ lib, source, paper, got, n, picked, pick }: { lib: Library; source: Ref; paper?: Paper; got: PageText; n: number; picked: Pick; pick: (p: Pick) => void }) {
-  const [text, setText] = useState(''), [table, setTable] = useState(false)
+function Mark({ lib, write, source, paper, got, n, picked, pick }: { lib: Library; write: ReturnType<typeof useWrite<Passage>>; source: Ref; paper?: Paper; got: PageText; n: number; picked: Pick; pick: (next: (old: Pick) => Pick) => void }) {
+  // What was copied from a picture serves for the next sentence too.
+  const [text, setText] = useSaved(drafts.about(lib.study, 'copied', source.id + '.' + source.version + '.' + n), '')
+  const [table, setTable] = useState(false)
   const [head, setHead] = useState({ row: '', col: '', number: '1', sure: false })
   const [kept, setKept] = useState<Quoted>()
-  const write = useWrite<Passage>('library/passages', lib.study, b => (b.source as Ref).id === source.id)
   const none = got.page.text === 'none'
-  const sent = write.waiting?.body as unknown as Passage | undefined
+  const sent = write.waiting?.body as unknown as Excerpt | undefined
   const paragraph = none ? text : picked.cell?.text ?? got.page.paragraphs?.[picked.paragraph - 1]?.text ?? ''
   const { quote } = picked, found = places(paragraph, quote)
   const span = picked.span && found.some(s => s[0] === picked.span![0]) ? picked.span : found[0]
@@ -123,19 +128,17 @@ function Mark({ lib, source, paper, got, n, picked, pick }: { lib: Library; sour
         : table ? { table: Number(head.number) || 1, row: 0, col: 0, row_header: head.row.trim(), col_header: head.col.trim() } : null },
       corrected: none ? { text } : null, row_label_span: label, column_confirmed: !!table && !c && head.sure })
     if (!made) return
-    await lib.reload('passages')
-    const got = await api<{ passages: Quoted[] }>('library/passages?' + about(lib.study) + '&id=' + encodeURIComponent(made.ref.id)).then(x => x.passages[0]).catch(() => undefined)
-    setKept(got)
-    pick(blank)
+    pick(old => old === picked ? blank : old)
     setTable(false)
+    setKept(await version<Quoted>('library/passages', made.ref).catch(() => undefined))
   }
   const [word, mark] = kept ? passageMark(kept) : []
   return <section data-testid="lib-mark"><h3>标一句</h3>
-    <fieldset disabled={!!write.waiting}>
+    {sent ? <blockquote data-testid="lib-sent">第 {sent.loc.page} 页{sent.loc.table ? '表 ' + sent.loc.table.table + ' · ' + sent.loc.table.row_header + ' × ' + sent.loc.table.col_header : '第 ' + sent.loc.paragraph + ' 段'} · “{sent.quote}”</blockquote> : <fieldset disabled={write.shut}>
       {none && <><p className="lack">这一页只有图，没有文字。对着原页抄下来，再标其中一句。核心会记明这是你抄录的。</p>
-        <Field id="lib-corrected" label="照原页抄录" area value={sent?.corrected?.text ?? text} set={setText} /></>}
+        <Field id="lib-corrected" label="照原页抄录" area value={text} set={setText} /></>}
       <Field id="lib-quote" label={picked.cell ? '表 ' + picked.cell.table + ' · ' + picked.cell.row_header + ' × ' + picked.cell.col_header : none ? '要标的一句' : picked.paragraph ? '第 ' + picked.paragraph + ' 段里的一句，可以改短' : '先在左边选一段，再在这里改短'}
-        area value={sentAs(write.waiting, { quote }).quote} disabled={!place || !!picked.cell} set={quote => pick({ ...picked, quote, span: undefined })} />
+        area value={quote} disabled={!place || !!picked.cell} set={quote => pick(old => ({ ...old, quote, span: undefined }))} />
       <p className="faint">{length(quote)} / {longestQuote} 字</p>
       {long && <p className="lack">一条摘录最多 {longestQuote} 字，请选短一点。</p>}
       {!!quote.trim() && !!place && !span && <p className="lack" data-testid="lib-no-place">这一处原文里没有这句话。仍可以保存，但会标成“引文与原文不符”，不能连到路径。</p>}
@@ -146,7 +149,7 @@ function Mark({ lib, source, paper, got, n, picked, pick }: { lib: Library; sour
         <label><input type="checkbox" data-testid="lib-col-sure" checked={head.sure} onChange={e => setHead({ ...head, sure: e.target.checked })} />我对着原页核过，这个数在这一列</label></div>}
       {table && !picked.cell && !!head.row.trim() && !label && !!paragraph && <p className="lack">这一行里没有找到这个行名，会标成“表格位置未核”。</p>}
       <button className="primary" data-testid="lib-quote-save" disabled={!place || !quote.trim() || long || none && !text.trim()} onClick={save}>保存这一句</button>
-    </fieldset>
+    </fieldset>}
     <Outcome write={write} again={save} />
     {kept && <p role="status" data-testid="lib-kept" className={mark === 'done' ? undefined : 'lack'}>已保存 · {word}</p>}
   </section>

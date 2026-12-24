@@ -1,20 +1,19 @@
 import { useRef, useState } from 'react'
 import { relationsOf, type Changes, type Paper, type Relation, type Standing, type StatusLine } from '../../library'
-import { api } from '../../api'
-import { largest, type Works } from '../../research'
+import { api, studyKey } from '../../api'
+import type { Works } from '../../research'
 import { Chip, Choice, Field, lines, Problem } from '../desk/parts'
 import { useAction } from '../desk/useDesk'
 import { Icon } from '../icons'
 import { Act, Pick as Zone } from '../research/fields'
-import { importPaper, pick, type Paper as Chosen } from '../research/importing'
-import { editions, size } from '../research/words'
-import { about, Outcome, useWrite } from '../research/writes'
-import { claimName, day, Empty, Missing, type TabProps } from './bits'
+import { PaperRows, Stuck, useImport } from '../research/Import'
+import { editions } from '../research/words'
+import { about, drafts, Outcome, Outdated, useDraft, useDraftOn, useWrite } from '../research/writes'
+import { claimName, day, Empty, Missing, titled, type TabProps } from './bits'
 import { place } from './text'
 import type { Library } from './useLibrary'
 
 const standings: Record<Standing, string> = { corrected: '更正', retracted: '撤稿', active: '恢复有效' }
-type Item = Chosen & { state: 'chosen' | 'going' | 'done' | 'failed'; note: string }
 
 export function Papers({ lib, go }: TabProps) {
   return <>
@@ -45,48 +44,22 @@ function Counted({ works, lib }: { works: Works | null; lib: Library }) {
 
 // One file that fails does not keep the next from coming in.
 function Import({ lib }: { lib: Library }) {
-  const [list, setList] = useState<Item[]>([])
-  const [skipped, setSkipped] = useState<string[]>([])
-  const { busy, error, run } = useAction()
-  const now = useRef(list)
-  const put = (next: Item[]) => { now.current = next; setList(next) }
-  const change = (sha: string, next: Partial<Item>) => put(now.current.map(x => x.sha256 === sha ? { ...x, ...next } : x))
-  const choose = () => run(async () => {
-    const got = await pick('papers')
-    const fit = got.files.filter(f => f.bytes && f.bytes <= largest)
-    setSkipped([...got.skipped, ...got.files.filter(f => !fit.includes(f)).map(f => f.name + (f.bytes ? ' · 超过 ' + size(largest) : ' · 是空文件'))])
-    put([...now.current.filter(x => x.state !== 'done' && !fit.some(f => f.sha256 === x.sha256)),
-      ...fit.filter((f, i) => fit.findIndex(g => g.sha256 === f.sha256) === i).map((f): Item => ({ ...f, title: f.name.replace(/\.[^.]+$/, ''), edition: 'other', state: 'chosen', note: '' }))])
-  })
-  const start = (only?: Item, sure = false) => run(async () => {
-    for (const { sha256 } of only ? [only] : now.current.filter(x => x.state !== 'done')) {
-      const item = now.current.find(x => x.sha256 === sha256)!
-      change(sha256, { state: 'going', note: '准备上传' })
-      try {
-        await importPaper(lib.study, item, part => change(sha256, { note: '已上传 ' + Math.floor(part * 100) + '%' + (part === 1 ? '，正在读取文字' : '') }), sure)
-        change(sha256, { state: 'done', note: '已导入' })
-      } catch (e) {
-        change(sha256, { state: 'failed', note: (e as Error).message })
-      }
-    }
-    await lib.reload('sources')
-  })
-  const open = list.filter(x => x.state !== 'done')
+  const bring = useImport('library.' + studyKey(lib.study), lib.study)
+  const [made, setMade] = useState(0)
+  const start = () => {
+    setMade(0)
+    return bring.attempt('正在导入…', () => bring.each().then(setMade).finally(() => lib.reload('sources')))
+  }
   return <section data-testid="lib-import"><h3><small>01</small> 导入文献</h3>
-    <fieldset disabled={busy}>
-      <Zone icon="book" id="lib-pick" name="选择文献" takes="PDF、网页或纯文本 · 可以多选" onClick={choose} />
-      {list.map(x => <article key={x.sha256} className="paper-row" data-testid="lib-chosen" data-state={x.state}>
-        <Field id="lib-chosen-title" label={'题名 · ' + x.name + ' · ' + size(x.bytes)} value={x.title} disabled={x.state === 'done'} set={title => change(x.sha256, { title })} />
-        <Choice id="lib-chosen-edition" label="版本" value={x.edition} options={editions} set={edition => change(x.sha256, { edition })} />
-        {x.state === 'chosen' ? <button aria-label={'不导入 ' + x.name} onClick={() => put(list.filter(y => y !== x))}>移除</button> : <span />}
-        {x.note && <p className={x.state === 'failed' ? 'lack' : 'faint'} role="status" data-testid="lib-chosen-note">{x.state === 'failed' ? '没有导入 · ' : ''}{x.note}</p>}
-        {x.state === 'failed' && <div><button onClick={() => start(x)}>从断点继续</button> {lib.lacks.sources && <button data-testid="lib-import-sure" onClick={() => start(x, true)}>我确认没有导入过，继续</button>}</div>}
-      </article>)}
-      {!!open.length && <Act main icon="add" id="lib-import-go" disabled={open.some(x => !x.title.trim())} onClick={() => start()}>导入这 {open.length} 篇</Act>}
+    <fieldset disabled={bring.shut}>
+      <PaperRows bring={bring} />
+      {!!bring.papers.length && <Act main icon="add" id="lib-import-go" disabled={!bring.fit} onClick={start}>导入{bring.fit === bring.papers.length ? '这' : '填好的'} {bring.fit} 篇</Act>}
     </fieldset>
-    {skipped.map(s => <p key={s} className="lack">没有选入 · {s}</p>)}
+    {bring.skipped.map(s => <p key={s} className="lack">没有选入 · {s}</p>)}
+    {bring.busy ? <p role="status">{bring.busy}</p> : !!made && <p className="faint" role="status" data-testid="lib-imported">{made} 篇已在资料库里</p>}
     <p className="faint">导入中断时，重新选同一个文件，会从断点接着传。</p>
-    <Problem>{error}</Problem>
+    <Problem>{bring.error}</Problem>
+    <Stuck bring={bring} />
   </section>
 }
 
@@ -136,54 +109,59 @@ function Line({ line, lib, go }: { line: StatusLine; lib: Library } & Pick<TabPr
 
 function Facts({ paper, lib, close }: { paper: Paper; lib: Library; close: () => void }) {
   const { content: c, ref } = paper
-  const [v, setV] = useState(() => ({ title: c.title, authors: (c.authors ?? []).join('\n'), year: c.year ? String(c.year) : '', venue: c.venue, doi: c.doi, edition: c.edition, data_id: c.data_id }))
-  const [links, setLinks] = useState<Relation[]>(c.relations ?? [])
   const [kind, setKind] = useState(''), [other, setOther] = useState('')
-  const write = useWrite('library/sources', lib.study, b => b.id === ref.id)
-  const set = (next: Partial<typeof v>) => setV({ ...v, ...next })
+  const write = useWrite('library/sources', lib.study, () => lib.reload(), b => b.id === ref.id)
+  const draft = useDraftOn(drafts.about(lib.study, 'source', ref.id), ref.version, () => ({ title: c.title, authors: (c.authors ?? []).join('\n'), year: c.year ? String(c.year) : '',
+    venue: c.venue, doi: c.doi, edition: c.edition, data_id: c.data_id, links: c.relations ?? [] }), write.waiting)
+  const { value: v, edit: set } = draft, { links } = v
   const year = v.year.trim(), odd = !!year && !/^\d{4}$/.test(year)
   const others = lib.sources.filter(s => s.ref.id !== ref.id)
   const save = async () => {
-    const made = await write.send({ id: ref.id, base_version: ref.version, title: v.title, authors: lines(v.authors), year: year ? Number(year) : null, venue: v.venue, doi: v.doi.trim(),
-      edition: v.edition, file: c.file, data_id: v.data_id.trim(), relations: links, allow_full_egress: c.allow_full_egress })
-    if (made) await lib.reload().then(close)
+    const made = await write.send({ id: ref.id, base_version: draft.base, title: v.title, authors: lines(v.authors), year: year ? Number(year) : null, venue: v.venue, doi: v.doi.trim(),
+      edition: v.edition, file: c.file, data_id: v.data_id.trim(), relations: links, allow_full_egress: c.allow_full_egress }, { draft: draft.source })
+    if (made) close()
   }
-  return <article data-testid="lib-facts-form"><fieldset disabled={!!write.waiting}>
+  return <article data-testid="lib-facts-form"><Outdated draft={draft} latest={ref.version} />
+    {draft.stale && <p data-testid="lib-facts-now">v{ref.version} · {[c.title, c.authors?.join('、'), c.venue, c.year, editions[c.edition] ?? c.edition, c.doi && 'DOI ' + c.doi, c.data_id && '数据 ' + c.data_id,
+      ...(c.relations ?? []).map(r => relationsOf[r.kind] + ' ' + titled(lib, r.source))].filter(Boolean).join(' · ')}</p>}
+    <fieldset disabled={write.shut}>
     <div className="pair"><Field id="lib-title" label="题名" value={v.title} set={title => set({ title })} /><Field id="lib-venue" label="刊物" value={v.venue} set={venue => set({ venue })} />
       <Field id="lib-year" label="年份" value={v.year} set={year => set({ year })} inputMode="numeric" /><Field id="lib-doi" label="DOI" value={v.doi} set={doi => set({ doi })} />
       <Choice id="lib-edition" label="版本" value={v.edition} options={editions} set={edition => set({ edition })} /><Field id="lib-data" label="数据编号，两篇写同一个，就算同一份数据" value={v.data_id} set={data_id => set({ data_id })} /></div>
     <Field id="lib-authors" label="作者，一行一位" area value={v.authors} set={authors => set({ authors })} />
-    {links.map((r, i) => <p key={i}>{relationsOf[r.kind]} · {lib.sources.find(s => s.ref.id === r.source.id)?.content.title ?? r.source.id} <button onClick={() => setLinks(links.filter(x => x !== r))}>去掉</button></p>)}
+    {links.map((r, i) => <p key={i}>{relationsOf[r.kind]} · {lib.sources.find(s => s.ref.id === r.source.id)?.content.title ?? r.source.id} <button onClick={() => set({ links: links.filter(x => x !== r) })}>去掉</button></p>)}
     {!!others.length && <div className="pair">
       <Choice id="lib-relation" label="与另一篇的关系" empty="不添加" value={kind} set={setKind} options={{ published_as: '这篇后来正式发表为', preprint_of: '这篇是它的预印本', corrects: '这篇更正了', shares_data: '与它用同一份数据' }} />
       <Choice id="lib-related" label="哪一篇" empty="请选择" value={other} set={setOther} options={Object.fromEntries(others.map(s => [s.ref.id, s.content.title]))} />
       <button className="add" data-testid="lib-relate" disabled={!kind || !other || links.some(r => r.kind === kind && r.source.id === other)} onClick={() => {
-        setLinks([...links, { kind: kind as Relation['kind'], source: others.find(s => s.ref.id === other)!.ref }]); setKind(''); setOther('') }}>加上</button></div>}
+        set({ links: [...links, { kind: kind as Relation['kind'], source: others.find(s => s.ref.id === other)!.ref }] }); setKind(''); setOther('') }}>加上</button></div>}
     {odd && <p className="lack">年份要写四位数字，不知道就留空。</p>}
-    <button className="primary" data-testid="lib-facts-save" disabled={!v.title.trim() || odd} onClick={save}>保存成 v{ref.version + 1}</button> <button onClick={close}>不改了</button>
+    <button className="primary" data-testid="lib-facts-save" disabled={!v.title.trim() || odd || draft.stale} onClick={save}>保存成 v{draft.base + 1}</button> <button onClick={close}>收起，草稿留着</button>
   </fieldset><Outcome write={write} again={save} /></article>
 }
 
 function StatusForm({ paper, lib, close }: { paper: Paper; lib: Library; close: () => void }) {
-  const [status, setStatus] = useState(''), [why, setWhy] = useState(''), [reach, setReach] = useState('')
-  const [picked, setPicked] = useState<string[]>([]), [other, setOther] = useState('')
   const quotes = lib.passages.filter(q => q.content.source.id === paper.ref.id), others = lib.sources.filter(s => s.ref.id !== paper.ref.id)
-  const write = useWrite<unknown>('library/sources/' + paper.ref.id + '/status', lib.study)
+  const write = useWrite<unknown>('library/sources/' + paper.ref.id + '/status', lib.study, () => lib.reload())
+  const name = drafts.about(lib.study, 'status', paper.ref.id)
+  const [v, edit] = useDraft(name, { status: '', why: '', reach: '', picked: [] as string[], other: '' }, write.waiting), { status, why, reach, picked, other } = v
+  const lost = picked.filter(id => !quotes.some(q => q.ref.id === id))
   const by = others.find(s => s.ref.id === other)
-  const ready = !!status && !!why.trim() && (reach === 'all' || reach === 'passages' && !!picked.length || reach === 'by_diff' && !!by)
+  const ready = !!status && !!why.trim() && (reach === 'all' || reach === 'passages' && !!picked.length && !lost.length || reach === 'by_diff' && !!by)
   const save = async () => {
-    const made = await write.send({ status, reason: why, affected: reach === 'all' ? 'all' : reach === 'by_diff' ? { by_diff: by?.ref } : { passages: quotes.filter(q => picked.includes(q.ref.id)).map(q => q.ref) } })
-    if (made) await lib.reload().then(close)
+    const made = await write.send({ status, reason: why, affected: reach === 'all' ? 'all' : reach === 'by_diff' ? { by_diff: by?.ref } : { passages: quotes.filter(q => picked.includes(q.ref.id)).map(q => q.ref) } }, { draft: [name, v] })
+    if (made) close()
   }
-  return <article data-testid="lib-status-form"><fieldset disabled={!!write.waiting}>
-    <div className="pair"><Choice id="lib-status-kind" label="发生了什么" empty="请选择" value={status} set={setStatus} options={{ corrected: '有更正', retracted: '已撤稿', active: '恢复有效' }} />
-      <Choice id="lib-status-reach" label="影响到哪里" empty="请选择" value={reach} set={setReach} options={{ all: '整篇', ...quotes.length && { passages: '其中几条摘录' }, ...others.length && { by_diff: '与更正版不同的地方，由核心比较' } }} /></div>
+  return <article data-testid="lib-status-form"><fieldset disabled={write.shut}>
+    <div className="pair"><Choice id="lib-status-kind" label="发生了什么" empty="请选择" value={status} set={status => edit({ status })} options={{ corrected: '有更正', retracted: '已撤稿', active: '恢复有效' }} />
+      <Choice id="lib-status-reach" label="影响到哪里" empty="请选择" value={reach} set={reach => edit({ reach })} options={{ all: '整篇', ...quotes.length && { passages: '其中几条摘录' }, ...others.length && { by_diff: '与更正版不同的地方，由核心比较' } }} /></div>
     {reach === 'passages' && quotes.map(q => <label key={q.ref.id}><input type="checkbox" checked={picked.includes(q.ref.id)} data-testid={'lib-affected-' + q.ref.id}
-      onChange={() => setPicked(picked.includes(q.ref.id) ? picked.filter(x => x !== q.ref.id) : [...picked, q.ref.id])} />{q.content.quote} <small>{place(q)}</small></label>)}
-    {reach === 'by_diff' && <Choice id="lib-status-by" label="更正版是哪一篇" empty="请选择" value={other} set={setOther} options={Object.fromEntries(others.map(s => [s.ref.id, s.content.title]))} />}
-    <Field id="lib-status-reason" label="依据，例如更正通告的说法" value={why} set={setWhy} />
+      onChange={() => edit({ picked: picked.includes(q.ref.id) ? picked.filter(x => x !== q.ref.id) : [...picked, q.ref.id] })} />{q.content.quote} <small>{place(q)}</small></label>)}
+    {reach === 'by_diff' && <Choice id="lib-status-by" label="更正版是哪一篇" empty="请选择" value={other} set={other => edit({ other })} options={Object.fromEntries(others.map(s => [s.ref.id, s.content.title]))} />}
+    {reach === 'passages' && !!lost.length && <p className="lack">勾选过的摘录没有读到（{lost.join('、')}），现在不能记下。 <button onClick={() => edit({ picked: picked.filter(id => !lost.includes(id)) })}>不再勾选它们</button></p>}
+    <Field id="lib-status-reason" label="依据，例如更正通告的说法" value={why} set={why => edit({ why })} />
     <p className="faint">保存后，引用受影响段落的主张会进入待复核，在你复核之前不能当证据用。</p>
-    <button className="primary" data-testid="lib-status-save" disabled={!ready} onClick={save}>记下</button> <button onClick={close}>不记了</button>
+    <button className="primary" data-testid="lib-status-save" disabled={!ready} onClick={save}>记下</button> <button onClick={close}>收起，草稿留着</button>
   </fieldset><Outcome write={write} again={save} /></article>
 }
 

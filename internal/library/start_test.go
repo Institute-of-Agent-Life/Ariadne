@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -231,6 +232,32 @@ func TestP10_R04_02_Observation(t *testing.T) {
 		t.Fatalf("%+v", x.Phenomenon)
 	}
 	l.direct(t, 0, plan(whole.Ref))
+}
+
+// What is asked is not what was seen, and files alone show nothing.
+func TestObservationIsNeeded(t *testing.T) {
+	t.Parallel()
+	for name, q := range map[string]StartRequest{
+		"question": {Kind: "question", Original: "回复会影响录用吗？"},
+		"data":     {Kind: "data", Data: []Named{{"a.csv", 1, fs.Hash(nil)}}},
+	} {
+		l := fresh(t)
+		seen := Observed{Scene: "选择页", Falsifiers: []string{"自行选择也抱怨"}}
+		q.Phenomenon = &seen
+		o := l.begin(t, 0, q)
+		if x := decode[Start](t, o); x.Phenomenon.State != Note || x.Phenomenon.Observation != "" {
+			t.Errorf("%s: %+v", name, x.Phenomenon)
+		}
+		_, err := l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)})
+		refused(t, err, "phenomenon_incomplete")
+		seen.Observation = "有人抱怨被代选"
+		q.Phenomenon = &seen
+		o = l.begin(t, 1, q)
+		if x := decode[Start](t, o); x.Phenomenon.State != Complete || x.Original != q.Original {
+			t.Errorf("%s: %+v", name, x)
+		}
+		l.direct(t, 0, plan(o.Ref))
+	}
 }
 
 func TestP10_R03_04_Idea(t *testing.T) {
@@ -510,12 +537,23 @@ func TestRunEvidence(t *testing.T) {
 	o, err := l.AddEvidence(study, me, EvidenceRequest{l.head("d", 1), "o", Cite{Ref: run}, "a", "看过结果"})
 	must(t, err)
 	d := decode[Direction](t, o)
-	if out := l.outlook(t, d); out.Undecided {
+	if out := l.outlook(t, d); out.Undecided || !reflect.DeepEqual(out.Evidence, []Standing{{"o", run, true, nil}}) {
 		t.Fatalf("%+v", out)
 	}
-	// A run that is quarantined later decides nothing any more.
+	// A run that is quarantined later decides nothing any more. The judgment
+	// about it stays.
 	archive.err = refs.ErrDigest
-	if out := l.outlook(t, d); !out.Undecided {
+	if out := l.outlook(t, d); !out.Undecided || !reflect.DeepEqual(out.Evidence, []Standing{{"o", run, false, []string{"run_unavailable"}}}) {
+		t.Fatalf("%+v", out)
+	}
+	if len(d.Observations[0].Evidence) != 1 {
+		t.Fatalf("%+v", d.Observations)
+	}
+	// So it is with an observation that tells nothing apart.
+	for i := range d.Explanations {
+		d.Explanations[i].Predictions = nil
+	}
+	if out := l.outlook(t, d); out.Theory["o"] != Unknown || len(out.Evidence) != 1 || out.Evidence[0].OK {
 		t.Fatalf("%+v", out)
 	}
 	run.ID = "r2"

@@ -1,14 +1,14 @@
 import { useState } from 'react'
-import { api, studyKey } from '../../api'
+import { api } from '../../api'
 import type { Grant, Job, Policy } from '../../desk'
 import type { Database, Query, Search, SearchState } from '../../library'
 import { Amount, Chip, Choice, Field, Problem } from '../desk/parts'
 import { ask, decide, newID, type Kept } from '../desk/requests'
 import { Settle, SettleCost } from '../desk/Settle'
-import { useAction, useSaved } from '../desk/useDesk'
+import { useAction } from '../desk/useDesk'
 import { whole, type Mark } from '../../desk'
 import { Act } from '../research/fields'
-import { about, Outcome, useWrite } from '../research/writes'
+import { drafts, Outcome, Outdated, useDraft, useDraftOn, useWrite } from '../research/writes'
 import { day, Empty, Missing, titled, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
@@ -34,29 +34,30 @@ const requestOf = (lib: Library, id: string, q: Query): Kept => ({ id, method: '
   body: { library: q.library, discipline: q.discipline, query: q.query, filters: q.filters ?? {}, study: lib.study } })
 
 function Ask({ lib }: { lib: Library }) {
-  const [draft, setDraft] = useSaved('search.' + studyKey(lib.study), { library: '', discipline: '', query: '' })
+  const name = drafts.about(lib.study, 'search')
+  const write = useWrite('library/searches', lib.study, () => lib.reload('searches'))
+  const [draft, change] = useDraft(name, { library: '', discipline: '', query: '' }, write.waiting)
   const [shown, setShown] = useState(false)
-  const write = useWrite('library/searches', lib.study)
   const db = lib.databases.find(d => d.id === draft.library)
   const only = lib.databases.length === 1 ? lib.databases[0] : undefined
   const chosen = db ?? only, discipline = chosen?.disciplines.includes(draft.discipline) ? draft.discipline : chosen?.disciplines.length === 1 ? chosen.disciplines[0] : ''
   const allowed = !!chosen && chosen.allowed.includes(discipline)
-  const edit = (next: Partial<typeof draft>) => { setShown(false); setDraft({ ...draft, ...next }) }
+  const edit = (next: Partial<typeof draft>) => { setShown(false); change(next) }
   const send = async () => {
-    await write.send({ library: chosen?.id, discipline, query: draft.query, filters: {} })
+    const made = await write.send({ library: chosen?.id, discipline, query: draft.query, filters: {} }, { draft: [name, { ...draft, library: chosen?.id, discipline }] })
+    if (made) change({ library: chosen!.id, discipline, query: '' }) // the next one most likely goes there too
     setShown(false)
-    await lib.reload('searches')
+    await lib.reload('searches') // one that waits for its price is there too
   }
   if (lib.read.databases && !lib.databases.length) return <section data-testid="lib-ask"><h3>检索文献库</h3>
     <p>现在没有接通的文献库，所以还不能从这里检索。</p><p className="faint">可以在别处检索，再把文件导入到“文献”。</p></section>
   if (!lib.databases.length) return null
-  const sent = write.waiting?.body as unknown as Query | undefined
   const due = !!write.error && lib.searches.some(s => s.asks !== null && s.query.library === chosen?.id && s.query.query === draft.query)
   return <section data-testid="lib-ask"><h3>新的检索</h3>
-    <fieldset disabled={!!write.waiting}>
-      <div className="pair"><Choice id="lib-database" label="数据库" empty={only ? undefined : '请选择'} value={sent?.library ?? chosen?.id ?? ''} set={library => edit({ library, discipline: '' })} options={Object.fromEntries(lib.databases.map(d => [d.id, d.id]))} />
-        {chosen && <Choice id="lib-discipline" label="学科" empty={chosen.disciplines.length === 1 ? undefined : '请选择'} value={sent?.discipline ?? discipline} set={discipline => edit({ discipline })} options={Object.fromEntries(chosen.disciplines.map(d => [d, d]))} />}</div>
-      <Field id="lib-query" label="检索式" value={sent?.query ?? draft.query} set={query => edit({ query })} />
+    <fieldset disabled={write.shut}>
+      <div className="pair"><Choice id="lib-database" label="数据库" empty={only ? undefined : '请选择'} value={chosen?.id ?? draft.library} set={library => edit({ library, discipline: '' })} options={Object.fromEntries(lib.databases.map(d => [d.id, d.id]))} />
+        {chosen && <Choice id="lib-discipline" label="学科" empty={chosen.disciplines.length === 1 ? undefined : '请选择'} value={discipline} set={discipline => edit({ discipline })} options={Object.fromEntries(chosen.disciplines.map(d => [d, d]))} />}</div>
+      <Field id="lib-query" label="检索式" value={draft.query} set={query => edit({ query })} />
       {chosen && <p className="faint" data-testid="lib-price">每次请求{price(chosen.price)}。{chosen.lookup ? '答复丢失时，可以向它查下落。' : '它不能查下落：答复丢失时，要你自己到账单里核对。'}</p>}
       {chosen && discipline && !allowed && <Allow key={chosen.id + discipline} lib={lib} database={chosen} discipline={discipline} />}
       {allowed && !shown && <button data-testid="lib-preview" disabled={!draft.query.trim()} onClick={() => setShown(true)}>先看会送出什么</button>}
@@ -135,15 +136,19 @@ function Results({ search: s, lib }: { search: Search; lib: Library }) {
 function Screening({ search: s, lib }: { search: Search; lib: Library }) {
   const base = s.screening?.ref.version ?? 0, results = s.record!.results!
   const was = Object.fromEntries((s.screening?.content ?? []).map(x => [x.result, { decision: x.decision as string, reason: x.reason }]))
-  const [v, setV] = useState<Record<number, { decision: string; reason: string }>>(was)
-  const write = useWrite('library/searches/' + s.job + '/screening', lib.study)
+  type Made = Record<number, { decision: string; reason: string }>
+  const write = useWrite('library/searches/' + s.job + '/screening', lib.study, () => lib.reload('searches'))
+  const draft = useDraftOn<{ made: Made }>(drafts.about(lib.study, 'screening', s.job), base, () => ({ made: was }), write.waiting)
+  const v = draft.value.made, setV = (made: Made) => draft.edit({ made })
   const made = Object.entries(v).filter(([, x]) => x.decision)
   const same = JSON.stringify(made) === JSON.stringify(Object.entries(was))
-  const save = async () => { if (await write.send({ base_version: base, results: made.map(([i, x]) => ({ result: Number(i), ...x })) })) await lib.reload('searches') }
+  const save = () => write.send({ base_version: draft.base, results: made.map(([i, x]) => ({ result: Number(i), ...x })) }, { draft: draft.source })
   return <details data-testid="lib-screening"><summary>{base ? '筛选记录 v' + base + ' · 已决定 ' + Object.keys(was).length + ' / ' + results.length : '记下筛选'}</summary>
-    <fieldset disabled={!!write.waiting}>{results.map((r, i) => <div className="choosing" key={i}><div><b>{r.title}</b></div>
+    <Outdated draft={draft} latest={base} />
+    {draft.stale && <p data-testid="lib-screening-now">v{base} · {Object.entries(was).map(([i, x]) => (results[Number(i)]?.title ?? '第 ' + i + ' 条') + '：' + (x.decision === 'include' ? '纳入' : '不纳入') + '，' + x.reason).join('；')}</p>}
+    <fieldset disabled={write.shut}>{results.map((r, i) => <div className="choosing" key={i}><div><b>{r.title}</b></div>
       <Choice id={'lib-screen-' + i} label="决定" empty="还没有决定" value={v[i]?.decision ?? ''} options={{ include: '纳入', exclude: '不纳入' }} set={decision => setV({ ...v, [i]: { reason: v[i]?.reason ?? '', decision } })} />
       {!!v[i]?.decision && <Field id={'lib-screen-why-' + i} label="理由" value={v[i].reason} set={reason => setV({ ...v, [i]: { ...v[i], reason } })} />}</div>)}
-      <button className="primary" data-testid="lib-screen-save" disabled={same || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成 v{base + 1}</button></fieldset>
+      <button className="primary" data-testid="lib-screen-save" disabled={same || draft.stale || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成 v{draft.base + 1}</button></fieldset>
     <Outcome write={write} again={save} /></details>
 }

@@ -1,4 +1,4 @@
-import type { Obj, Ref, Source } from './research'
+import { held, list, named, none, sound, texts, type Any, type Obj, type Ref, type Source } from './research'
 
 // What the core keeps about the literature of a study. Spans count code points.
 export type Span = [number, number]
@@ -89,3 +89,15 @@ export interface Changes {
 }
 
 export const sameRef = (a: Ref, b: Ref) => a.kind === b.kind && a.id === b.id && a.version === b.version && a.sha256 === b.sha256
+
+const judged = (x: Any) => typeof x?.usable?.ok === 'boolean'
+// Whether an entry has what the page cannot do without. The core checks more.
+export const shaped: Record<string, (x: any) => boolean> = {
+  sources: sound.sources,
+  passages: x => judged(x) && held(c => named(c.source) && texts(c, 'quote', 'check') && texts(c.context, 'before', 'after') && Number.isInteger(c.loc?.page))(x),
+  claims: x => judged(x) && held(c => texts(c, 'text', 'relation', 'strength', 'status') && !!c.scope && none(c.passages, p => named(p?.ref)) && none(c.statistics, s => texts(s, 'kind', 'value')))(x),
+  alignments: held(c => list(c.claims, named) && list(c.rows, r => texts(r, 'dimension') && list(r!.cells, e => texts(e, 'text', 'state') && named(e!.claim))) && none(c.conflicts, k => list(k?.claims, named))),
+  reviews: x => Number.isInteger(x?.seq) && texts(x, 'kind', 'state') && named(x.target),
+  searches: x => texts(x, 'job', 'state') && texts(x.query, 'library', 'query'),
+  databases: x => texts(x, 'id') && list(x.disciplines) && list(x.allowed)
+}
