@@ -1,13 +1,18 @@
 package branch
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
 func smallSweep(t *testing.T) *fixture {
@@ -148,7 +153,95 @@ func TestReadOnlyInterrupted(t *testing.T) {
 				if len(s.Authorizations) != 1 || s.Authorizations[0].Used != want {
 					t.Fatal(s)
 				}
+				all, e := f.Quotas()
+				must(t, e)
+				i := slices.IndexFunc(all, func(q Quota) bool { return q.Authorization == req.Authorization })
+				runs := 0
+				for _, r := range s.Authorizations[0].Runs {
+					if r.Result != nil {
+						runs++
+					}
+				}
+				if q := all[i]; q.Err != nil || q.Used != want || q.Limit != 1 || q.Proposal != req.Proposal || len(q.Runs) != runs {
+					t.Fatalf("%+v", q)
+				}
 			})
 		})
 	}
+}
+
+// Each authorization is counted for itself. What does not hold together leaves the
+// others as they were, and is never counted as nothing.
+func TestReadOnlyQuotas(t *testing.T) {
+	t.Parallel()
+	f := setup(t, "v86", "merge", nil)
+	reqs := []Request{f.independent(t, "one"), f.independent(t, "two")}
+	slices.SortFunc(reqs, func(a, b Request) int { return strings.Compare(a.Authorization, b.Authorization) })
+	runs := []string{}
+	for _, req := range reqs {
+		runs = append(runs, f.execute(t, req, 0).Run)
+	}
+	use := func(i int) string {
+		return filepath.Join(f.work, "authorizations", reqs[i].Authorization, "uses/0", reqs[i].RequestID+".json")
+	}
+	check := func(when string, used ...int) {
+		t.Helper()
+		all, e := f.Quotas()
+		must(t, e)
+		if len(all) != 2 {
+			t.Fatal(when, all)
+		}
+		for i, q := range all {
+			if q.Authorization != reqs[i].Authorization || q.Index != 0 || q.Limit != 1 {
+				t.Errorf("%s: %+v", when, q)
+			}
+			if used[i] < 0 {
+				if q.Err == nil {
+					t.Errorf("%s: %d is counted: %+v", when, i, q)
+				}
+			} else if q.Err != nil || q.Used != used[i] || !slices.Equal(q.Runs, runs[i:i+1]) {
+				t.Errorf("%s: %d: %+v", when, i, q)
+			}
+		}
+	}
+	check("used", 1, 1)
+
+	name := use(0)
+	whole := read(t, name)
+	var r Reservation
+	must(t, json.Unmarshal(whole, &r))
+	junk := filepath.Join(filepath.Dir(name), "x.json")
+	must(t, os.WriteFile(junk, []byte("{}"), 0600))
+	check("a use that says nothing", -1, 1)
+	must(t, os.Remove(junk))
+	other := r
+	other.Result = new(Result)
+	*other.Result = *r.Result
+	other.Result.Run = runs[1]
+	must(t, os.WriteFile(name, encode(other), 0600))
+	check("the result of another run", -1, 1)
+	must(t, os.WriteFile(name, whole, 0600))
+	// The second one says that the request of the first was made with it.
+	other = r
+	other.Authorization = reqs[1].Authorization
+	wrong := filepath.Join(filepath.Dir(use(1)), r.RequestID+".json")
+	must(t, os.WriteFile(wrong, encode(other), 0600))
+	check("one request with two authorizations", -1, -1)
+	must(t, os.Remove(wrong))
+
+	b := r.Binding
+	b.RequestID = "held"
+	args := encode(b)
+	j := jobs.Job{ID: jobs.ID("held"), Schema: "ariadne.job/v1", Exec: "registered", Runs: "run-held",
+		Binding: jobs.Binding{RequestID: "held", Kind: "run", Proposal: b.Proposal, ContentSHA256: b.ContentSHA256, Executor: policy.Local(), Args: args}}
+	must(t, os.MkdirAll(filepath.Join(f.work, "jobs/conflicts"), 0700))
+	held := filepath.Join(f.work, "jobs/conflicts", jobs.ID("held")+".json")
+	must(t, os.WriteFile(held, encode(j), 0600))
+	check("a contradicted registration holds a place", 2, 1)
+	must(t, os.WriteFile(held, []byte("{}"), 0600))
+	if all, e := f.Quotas(); e == nil {
+		t.Error("nobody knows whose place that is:", all)
+	}
+	must(t, os.Remove(held))
+	check("as before", 1, 1)
 }
