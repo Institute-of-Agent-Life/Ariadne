@@ -20,7 +20,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -45,6 +44,14 @@ type previewed struct {
 	stamp    string
 	pin      pin
 	versions []int
+	// digests has the previews that something refers to, once they were verified.
+	digests map[int]string
+}
+
+// cited is a preview as a job, an authorization, a run or a decision refers to it.
+type cited struct {
+	version int
+	sha256  string
 }
 
 // tick is how long the clock of a file system can stand still. A file that was
@@ -60,13 +67,17 @@ const readers = 4
 // uses a run as evidence still verifies all of it.
 type archive struct {
 	id, stamp string
-	study     *refs.Study // nil if the run does not say
-	question  string
-	branch    lineage.Branch
-	target    lineage.Target
-	origin    *baseline.Derivation
-	sha256    string
-	ended     string
+	// receipts is what the shared receipts said of it, and ledger the digest of all
+	// of them when that was last compared.
+	receipts, ledger string
+
+	study    *refs.Study // nil if the run does not say
+	question string
+	branch   lineage.Branch
+	target   lineage.Target
+	origin   *baseline.Derivation
+	sha256   string
+	ended    string
 	ineligible,
 	problem string
 }
@@ -87,16 +98,15 @@ type reading struct {
 	results   map[string][]*archive // by proposal
 	// told says which study a run or a proposal belongs to, by any record that
 	// names both.
-	told map[Key]refs.Study
-	pins map[string]pin
-	past map[string][]Identity // what each job ever waited for
-	// named are the previews that a job, an authorization or a run refers to.
-	named  map[string][]int
-	waited bool // for a preview that was just being published
+	told   map[Key]refs.Study
+	pins   map[string]pin
+	past   map[string][]Identity // what each job ever waited for
+	named  map[string][]cited    // by proposal
+	waited bool                  // for a preview that was just being published
 }
 
 func (r *Records) Read(study refs.Study) []Part {
-	x := &reading{Records: r, study: study, told: map[Key]refs.Study{}, proposals: map[string]*branch.Proposal{}, broken: map[string]error{}, results: map[string][]*archive{}, pins: map[string]pin{}, named: map[string][]int{}}
+	x := &reading{Records: r, study: study, told: map[Key]refs.Study{}, proposals: map[string]*branch.Proposal{}, broken: map[string]error{}, results: map[string][]*archive{}, pins: map[string]pin{}, named: map[string][]cited{}}
 	decisions, jobs := x.decisions(), x.readJobs()
 	proposals := x.readProposals()
 	runs := x.readRuns()
@@ -137,6 +147,7 @@ func (x *reading) readRuns() Part {
 	dirs = slices.DeleteFunc(dirs, func(d os.DirEntry) bool { return !d.IsDir() || !files.ID(d.Name()) })
 	slices.Reverse(dirs)
 	x.runs = make([]*archive, len(dirs))
+	beside := baseline.ReadReceipts(x.Runs)
 	var all sync.WaitGroup
 	room := make(chan bool, readers)
 	for i, d := range dirs {
@@ -145,10 +156,11 @@ func (x *reading) readRuns() Part {
 			defer func() { <-room }()
 			now := stamp(os.DirFS(x.Runs), d.Name())
 			a := known[d.Name()]
-			if a == nil || a.stamp == "" || a.stamp != now {
+			if a == nil || a.stamp == "" || a.stamp != now || a.ledger != beside.SHA256 && a.receipts != beside.Of(a.id) || beside.SHA256 == "" {
 				a = verify(filepath.Join(x.Runs, d.Name()))
-				a.stamp = now
+				a.stamp, a.receipts = now, beside.Of(a.id)
 			}
+			a.ledger = beside.SHA256
 			x.runs[i] = a
 		})
 	}
@@ -373,9 +385,17 @@ func (x *reading) proposalParts(p *Part) {
 	allowed := x.authorizations(p)
 	for _, j := range x.work.last {
 		if j.Kind == "preview" && j.Receipt != nil && j.Receipt.Version > 0 {
-			x.named[j.Proposal] = append(x.named[j.Proposal], j.Receipt.Version)
+			x.cite(j.Proposal, j.Receipt.Version, j.Receipt.PreviewSHA256)
 		}
 	}
+	for _, d := range x.log.Of(x.study) {
+		for _, r := range slices.Concat(d.Inputs, d.Evidence) {
+			if r.Kind == "preview" {
+				x.cite(r.ID, r.Version, r.SHA256)
+			}
+		}
+	}
+	x.sweeps(p, allowed)
 	for _, id := range slices.Sorted(maps.Keys(x.broken)) {
 		k := Key{Proposal, id}
 		if s, known := x.told[k]; !known || s == x.study {
@@ -395,7 +415,10 @@ func (x *reading) proposalParts(p *Part) {
 			x.proposalPart(p, q, k, allowed)
 		}
 	}
-	x.sweeps(p, allowed)
+}
+
+func (x *reading) cite(proposal string, version int, sha256 string) {
+	x.named[proposal] = append(x.named[proposal], cited{version, sha256})
 }
 
 func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[branch.Item]grant) {
@@ -410,7 +433,7 @@ func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[b
 		p.Edges = append(p.Edges, Edge{k, base, DerivedFrom, from})
 	}
 	for _, a := range x.results[q.ID] {
-		x.named[q.ID] = append(x.named[q.ID], a.origin.Preview.Version)
+		x.cite(q.ID, a.origin.Preview.Version, a.origin.Preview.SHA256)
 	}
 	now, e := x.preview(q, allowed)
 	if e != nil {
@@ -442,7 +465,8 @@ func (x *reading) authorization(q *branch.Proposal, now pin) Identity {
 	return Identity{Obligation: RunAuthorization, Object: x.ref(Proposal, q.ID, 0, q.ContentSHA256), BindingSHA256: now.sha256}
 }
 
-// preview finds the latest preview, if it can be authorized.
+// preview finds the latest preview, if it can be authorized. An error says that a
+// preview is damaged, which can be an older one.
 func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pin, error) {
 	dir := "proposals/" + q.ID + "/previews"
 	x.mu.Lock()
@@ -463,19 +487,48 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 			if x.previews == nil {
 				x.previews = map[string]previewed{}
 			}
-			old.stamp = now
+			old.stamp, old.digests = now, map[int]string{}
 			x.previews[q.ID] = old
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return pin{}, e
 	}
-	for _, n := range x.named[q.ID] {
-		if !slices.Contains(old.versions, n) {
-			return pin{}, fmt.Errorf("预览不完整：工作、授权或运行提到的第 %d 次预览不见了", n)
+	for _, c := range x.named[q.ID] {
+		if !slices.Contains(old.versions, c.version) {
+			return pin{}, fmt.Errorf("预览不完整：别的记录提到的第 %d 次预览不见了", c.version)
 		}
 	}
 	old.pin.grant = allowed[branch.Item{Proposal: q.ID, Version: old.pin.version, PreviewSHA256: old.pin.sha256}]
-	return old.pin, nil
+	var wrong error
+	for _, c := range x.named[q.ID] {
+		now, e := old.digests[c.version], error(nil)
+		if now == "" {
+			if now, e = x.digest(q.ID, c.version); e == nil {
+				old.digests[c.version] = now
+			}
+		}
+		if e == nil && c.sha256 != "" && c.sha256 != now {
+			e = errors.New("内容与提到它的记录不符")
+		}
+		if e == nil {
+			continue
+		}
+		if wrong == nil {
+			wrong = fmt.Errorf("第 %d 次预览无法核对：%w", c.version, e)
+		}
+		if c.version == old.pin.version {
+			old.pin = pin{}
+		}
+	}
+	return old.pin, wrong
+}
+
+func (x *reading) digest(id string, version int) (string, error) {
+	if _, e := x.Dispatcher.ReadPreview(id, version); e != nil {
+		return "", e
+	}
+	r, e := x.Dispatcher.Pin(record.Ref{Kind: "preview", ID: id, Version: version})
+	return r.SHA256, e
 }
 
 // completed lists the previews of a proposal. Each says itself that it is complete,
@@ -514,7 +567,7 @@ func (x *reading) latestPreview(q *branch.Proposal, all []int) (pin, error) {
 	}
 	n := slices.Max(all)
 	v, e := x.Dispatcher.ReadPreview(q.ID, n)
-	if e != nil || v.ContentSHA256 != q.ContentSHA256 || !v.InScope || v.Status != "succeeded" && v.Status != "gap" {
+	if e != nil || !v.Runnable(q) {
 		return pin{}, e
 	}
 	r, e := x.Dispatcher.Pin(record.Ref{Kind: "preview", ID: q.ID, Version: n})
@@ -529,9 +582,9 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 		p.damaged("authorizations", nil, e)
 	}
 	out := map[branch.Item]grant{}
-	held, e := x.held()
+	left, e := x.quotas()
 	if e != nil {
-		p.damaged("jobs/conflicts", nil, e)
+		p.damaged("authorizations", nil, unsureQuota(e))
 	}
 	spent := x.spent()
 	for _, b := range spent {
@@ -542,9 +595,9 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 	for _, id := range ids {
 		a, e := x.Dispatcher.Authorization(id)
 		if e != nil {
-			var left branch.Authorization
-			x.spoilt(p, "authorizations/"+id+"/authorization.json", "authorizations/"+id, e, &left, func() (about []Key) {
-				for _, i := range left.Items {
+			var rest branch.Authorization
+			x.spoilt(p, "authorizations/"+id+"/authorization.json", "authorizations/"+id, e, &rest, func() (about []Key) {
+				for _, i := range rest.Items {
 					about = append(about, Key{Proposal, i.Proposal})
 				}
 				return about
@@ -552,25 +605,19 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 			continue
 		}
 		for n, i := range a.Items {
-			used, e := x.names(fmt.Sprintf("authorizations/%s/uses/%d", id, n))
-			if e != nil {
-				p.damaged("authorizations/"+id, nil, e)
-			}
 			for _, b := range spent {
-				if b.Authorization == id && b.Item == n && !slices.Contains(used, b.use()) {
-					used = append(used, b.use())
+				if b.Authorization == id && b.Item == n && x.gone(fmt.Sprintf("authorizations/%s/uses/%d/%s", id, n, b.use())) {
 					p.aside("authorizations/"+id, []Key{{Proposal, b.Proposal}}, fmt.Errorf("运行 %s 用过这份授权，使用记录却不见了", b.run))
 				}
 			}
-			for _, b := range held {
-				if b.Authorization == id && b.Item == n && !slices.Contains(used, b.RequestID+".json") {
-					used = append(used, b.RequestID)
-				}
+			q := left[place{id, n}]
+			if of := (Key{Proposal, i.Proposal}); q.Err != nil && x.told[of] == x.study {
+				p.aside("authorizations/"+id, []Key{of}, unsureQuota(q.Err))
 			}
 			at := branch.Item{Proposal: i.Proposal, Version: i.Version, PreviewSHA256: i.PreviewSHA256, Sweep: i.Sweep, SweepSHA256: i.SweepSHA256}
-			out[at] = grant{true, out[at].usable || e == nil && len(used) < a.Limit}
+			out[at] = grant{true, out[at].usable || x.usable(q)}
 			if i.Proposal != "" {
-				x.named[i.Proposal] = append(x.named[i.Proposal], i.Version)
+				x.cite(i.Proposal, i.Version, i.PreviewSHA256)
 				if x.gone("proposals/"+i.Proposal+"/proposal.json") && x.broken[i.Proposal] == nil {
 					x.broken[i.Proposal] = ErrNotFound
 				}
@@ -580,6 +627,31 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 		}
 	}
 	return out
+}
+
+// place is one item of an authorization.
+type place struct {
+	authorization string
+	index         int
+}
+
+// quotas asks the dispatcher how much is left of each authorization. The tree does
+// not count for itself.
+func (x *reading) quotas() (map[place]branch.Quota, error) {
+	all, e := x.Dispatcher.Quotas()
+	out := map[place]branch.Quota{}
+	for _, q := range all {
+		out[place{q.Authorization, q.Index}] = q
+	}
+	return out, e
+}
+
+func unsureQuota(e error) error { return fmt.Errorf("授权还剩多少次无法确认：%w", e) }
+
+// usable says whether one more run is allowed. The dispatcher starts none as long as
+// a run that used the authorization cannot be verified.
+func (x *reading) usable(q branch.Quota) bool {
+	return q.Err == nil && q.Used < q.Limit && !slices.ContainsFunc(x.runs, func(a *archive) bool { return a.problem != "" && slices.Contains(q.Runs, a.id) })
 }
 
 func (x *reading) gone(file string) bool {
@@ -624,28 +696,6 @@ func (x *reading) spoilt(p *Part, file, record string, e error, left any, about 
 	p.damaged(record, nil, e)
 }
 
-// held lists the runs whose registration was contradicted. Until somebody resolves
-// that, each still takes one run of its authorization.
-func (x *reading) held() (out []branch.Binding, e error) {
-	names, e := x.names("jobs/conflicts")
-	for _, name := range names {
-		id, ok := strings.CutSuffix(name, ".json")
-		if !ok || !strings.HasPrefix(id, "job-") || strings.Contains(id, ".") {
-			continue
-		}
-		c, bad := (&jobs.Store{Root: x.Dispatcher.Workspace()}).Conflict(id)
-		if bad != nil {
-			e = errors.Join(e, bad)
-			continue
-		}
-		var b branch.Binding
-		if j := c.Registration; c.Resolution == nil && j.Kind == "run" && json.Unmarshal(j.Args, &b) == nil {
-			out = append(out, b)
-		}
-	}
-	return out, e
-}
-
 func (x *reading) sweeps(p *Part, allowed map[branch.Item]grant) {
 	ids, e := x.names("sweeps")
 	if e != nil {
@@ -659,6 +709,9 @@ func (x *reading) sweeps(p *Part, allowed map[branch.Item]grant) {
 			continue
 		}
 		if base := (Key{Run, s.Base.Run}); x.ours(base) {
+			for _, i := range s.Entries {
+				x.cite(i.Proposal, i.Version, i.PreviewSHA256)
+			}
 			p.Duties = append(p.Duties, Duty{Identity: Identity{Obligation: RunAuthorization, Object: x.ref("sweep", id, 0, s.SweepSHA256), BindingSHA256: s.SweepSHA256},
 				From: Origin{ID: "sweeps/" + id}, Nodes: []Key{base}, Settled: allowed[branch.Item{Sweep: id, SweepSHA256: s.SweepSHA256}].ever})
 		}

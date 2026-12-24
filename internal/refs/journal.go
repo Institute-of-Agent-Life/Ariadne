@@ -3,6 +3,7 @@ package refs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -273,6 +274,9 @@ func (j *Journal) Observe(s Study, fn func(*View) error) error {
 	if slices.ContainsFunc(open, func(it *intent) bool { return it.State == prepared || it.State == committed }) {
 		return ErrBusy
 	}
+	if err = j.unmarked(s, before); err != nil {
+		return err
+	}
 	err = fn(&View{Study: s, journal: j, locks: levels, past: before})
 	// What looked damaged may have been half of a change, so this comes first.
 	if after, e := j.history(s); e != nil {
@@ -283,6 +287,21 @@ func (j *Journal) Observe(s Study, fn func(*View) error) error {
 	return err
 }
 
+// unmarked looks for a change that is decided and not finished, and yet not among
+// the open ones. No writer finds it to finish it, so it is not one to wait for.
+func (j *Journal) unmarked(s Study, h *history) error {
+	for name, state := range h.states {
+		if state != committed {
+			continue
+		}
+		if it, err := j.load(path.Join("intents", s.Dir(), name)); err != nil || it.State != committed {
+			return ErrBusy // it was finished since
+		}
+		return fmt.Errorf("%w：有一次写入没有完成，它的标记却不见了", ErrDamaged)
+	}
+	return nil
+}
+
 // history is what the intents of a study say.
 type history struct {
 	// states says how far each has come. An intent is never removed and never
@@ -291,7 +310,7 @@ type history struct {
 	states map[string]string
 	// stored has the last version of each object by kind, and is nil if nothing was
 	// published.
-	stored  map[string]map[string]int
+	stored  map[string]map[string]Ref
 	damaged bool
 }
 
@@ -303,34 +322,38 @@ func (j *Journal) history(s Study) (*history, error) {
 		if name == "open" {
 			continue
 		}
-		var it struct {
-			Study              Study
-			State              string
-			Outputs, Decisions []struct {
-				Kind, ID string
-				Version  int
-			}
-		}
 		// A finished intent that is damaged leaves what it published as it is. One
 		// that is not finished has a mark, and open refuses it.
-		b, err := read(j.Root, path.Join(dir, name))
-		if err != nil || json.Unmarshal(b, &it) != nil || it.Study != s || !slices.Contains([]string{prepared, committed, published, void}, it.State) {
-			h.damaged = true
+		it, err := j.load(path.Join(dir, name))
+		if err != nil || !it.whole() {
+			h.states[name], h.damaged = "", true
+			continue
 		}
 		if h.states[name] = it.State; it.State != published {
 			continue
 		}
 		if h.stored == nil {
-			h.stored = map[string]map[string]int{}
+			h.stored = map[string]map[string]Ref{}
 		}
-		for _, x := range slices.Concat(it.Outputs, it.Decisions) {
+		for _, x := range it.files() {
 			if h.stored[x.Kind] == nil {
-				h.stored[x.Kind] = map[string]int{}
+				h.stored[x.Kind] = map[string]Ref{}
 			}
-			h.stored[x.Kind][x.ID] = max(h.stored[x.Kind][x.ID], x.Version)
+			if r := x.object(s).Ref; r.Version >= h.stored[x.Kind][x.ID].Version {
+				h.stored[x.Kind][x.ID] = r
+			}
 		}
 	}
 	return h, err
+}
+
+// whole checks that an intent says what it stored and where. A writer leaves none of
+// the lists out.
+func (it *intent) whole() bool {
+	return it.Outputs != nil && it.Decisions != nil && it.Proposals != nil && !slices.ContainsFunc(it.files(), func(x Stored) bool {
+		p, ok := placeOf(x.Kind)
+		return !ok || x.ID == "" || p.shape != lines && x.Path != p.file(it.Study, x.ID, x.Version)
+	})
 }
 
 // recover finishes the open intents that the held locks guard. It returns the

@@ -3,16 +3,23 @@ package tree
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	papers "github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func (v *View) asks(object string) []string {
@@ -37,6 +44,205 @@ func TestAuthorizationUsedUp(t *testing.T) {
 	same(t, "used up", d.see(t, t01).asks(p.ID), []string{RunAuthorization, ToolGrant})
 	d.authorize(t, p)
 	same(t, "authorized again", d.see(t, t01).asks(p.ID), []string{ToolGrant})
+
+	// One of two runs is left, but none can start as long as the other is damaged.
+	d = setup(t)
+	p = d.previewed(t, d.propose(t, every))
+	a, e := d.Authorize("authorizer", "合成授权", []branch.Item{{Proposal: p.ID, Version: 1}}, 2)
+	must(t, e)
+	r, e := d.Run(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "one", RequestedBy: "authorizer"})
+	must(t, e)
+	d.ask(t, jobs.Synthetic, "task-1", p)
+	same(t, "one is left", d.see(t, t01).asks(p.ID), []string{ToolGrant})
+	mend := d.spoil(t, d.runs+"/"+r.Run+"/run.json")
+	same(t, "its run is damaged", d.see(t, t01).asks(p.ID), []string{RunAuthorization, ToolGrant})
+	mend()
+	same(t, "mended", d.see(t, t01).asks(p.ID), []string{ToolGrant})
+}
+
+// binding is what a run registers before it takes a place of an authorization.
+func (d *desk) binding(t *testing.T, p *branch.Proposal, authorization, request string) branch.Binding {
+	t.Helper()
+	a, e := d.Authorization(authorization)
+	must(t, e)
+	i := a.Items[0]
+	return branch.Binding{RequestID: request, Authorization: authorization, Proposal: p.ID, ContentSHA256: i.ContentSHA256, BaseRun: p.Base.Run, BaseRunSHA256: i.BaseRunSHA256,
+		Preview: baseline.PreviewBinding{Version: i.Version, SHA256: i.PreviewSHA256}}
+}
+
+// A run that was cut short right after it reserved its place leaves only its journal
+// behind, and still nobody gets that place. What was missing is looked up each time.
+func TestReservedPlaces(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	d.request(t, jobs.Synthetic, "task-1", "step", p, "run_derived")
+	check := func(when string, want ...string) {
+		t.Helper()
+		v := d.see(t, t01)
+		same(t, when, v.asks(p.ID), want)
+		if len(v.Problems) != 0 {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+	}
+	check("never authorized", RunAuthorization, ToolGrant)
+	one := d.authorize(t, p)
+	check("authorized since", ToolGrant)
+	stage := func(authorization, request string, stages ...string) (back func()) {
+		t.Helper()
+		all := ""
+		for _, at := range stages {
+			raw, e := json.Marshal(struct {
+				branch.Binding
+				Stage string `json:"stage"`
+			}{d.binding(t, p, authorization, request), at})
+			must(t, e)
+			all += string(raw) + "\n"
+		}
+		name := d.work + "/ledger/" + request + ".jsonl"
+		must(t, os.MkdirAll(filepath.Dir(name), 0700))
+		must(t, os.WriteFile(name, []byte(all), 0600))
+		return func() { must(t, os.Remove(name)) }
+	}
+	back := stage(one, "cut", "registered")
+	check("registered only", ToolGrant)
+	back()
+	back = stage(one, "cut", "registered", "reserved")
+	check("the only place is reserved", RunAuthorization, ToolGrant)
+	d.authorize(t, p)
+	check("another authorization", ToolGrant)
+	back()
+
+	// Nobody can count what does not hold together, so nothing is settled by it.
+	d = setup(t)
+	p = d.previewed(t, d.propose(t, every))
+	d.request(t, jobs.Synthetic, "task-1", "step", p, "run_derived")
+	one = d.authorize(t, p)
+	dir := d.work + "/authorizations/" + one + "/uses/0"
+	must(t, os.MkdirAll(dir, 0700))
+	must(t, os.WriteFile(dir+"/x.json", []byte("{}"), 0600))
+	v := d.see(t, t01)
+	if same(t, "not to be counted", v.asks(p.ID), []string{RunAuthorization, ToolGrant}); !v.tells("authorizations/" + one) {
+		t.Errorf("%+v", v.Problems)
+	}
+	must(t, os.Remove(dir+"/x.json"))
+	must(t, os.MkdirAll(d.work+"/jobs/conflicts", 0700))
+	must(t, os.WriteFile(d.work+"/jobs/conflicts/"+jobs.ID("x")+".json", []byte("{}"), 0600))
+	v = d.see(t, t01)
+	if same(t, "no count at all", v.asks(p.ID), []string{RunAuthorization, ToolGrant}); !v.tells("authorizations") {
+		t.Errorf("%+v", v.Problems)
+	}
+}
+
+// Another task goes on with the step of one that was stopped. That it does not ask
+// any more is no answer to the other one.
+func TestHandedOver(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		used        bool
+		first, last string
+	}{{false, "old", "new"}, {true, "old", "new"}, {false, "new", "old"}} {
+		used := c.used
+		d := setup(t)
+		p := d.previewed(t, d.propose(t, every))
+		if used {
+			d.run(t, p)
+		}
+		d.request(t, jobs.Synthetic, "old", "step", p, "authorization", "run_derived")
+		first := d.see(t, t01).asks(p.ID)
+		d.request(t, jobs.Synthetic, "new", "step", p, "authorization", "run_derived")
+		g, to := given{}, item(t, d.see(t, t01), ToolGrant).Identity
+		g.part(Night).Notices = []Notice{{Origin: Origin{ID: "n"}, RefersTo: &to, Decision: true}}
+		d.Tree.Sources = append(d.Tree.Sources, g)
+		stop := func(task string) { must(t, os.WriteFile(d.work+"/"+jobs.TaskStopFile(task), []byte("{}"), 0600)) }
+		stop(c.first)
+		v := d.see(t, t01)
+		same(t, "the other task still asks", v.asks(p.ID), first)
+		if x := item(t, v, ToolGrant); len(x.AlsoFrom) != 1 || x.OriginUnknown {
+			t.Errorf("its notice is lost: %+v", x)
+		}
+		stop(c.last)
+		want := []string{RunAuthorization} // by the proposal itself, if nobody ever answered
+		if used {
+			want = []string{}
+		}
+		v = d.see(t, t01)
+		if same(t, "nobody asks", v.asks(p.ID), want); slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginUnknown }) {
+			t.Errorf("a late notice is a new question: %+v", v.items)
+		}
+	}
+}
+
+// Whoever keeps a question at one price is asked again at another.
+func TestPriceChanges(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	s := &jobs.Store{Root: d.Workspace(), Reserve: func(*jobs.Job) error { return jobs.ErrBudget }}
+	x := jobs.SearchBinding{Library: "one", QuerySHA256: "q", FiltersSHA256: "f", Disciplines: []string{"d"}, Egress: "e", Price: 3}
+	x.Study.ID, x.Study.Synthetic = t01.ID, true
+	raw, e := json.Marshal(x)
+	must(t, e)
+	b := jobs.Binding{RequestID: "find", Kind: jobs.LibrarySearch, TaskID: "find", StepKey: "find", OriginStep: "find", Executor: strings.Repeat("1", 64), Args: raw, ArgumentsSHA256: fs.Hash(raw)}
+	j, e := s.PrepareSearch(t.Context(), b, jobs.Task{ID: "find", Study: t01.ID, Synthetic: jobs.Synthetic, Branch: "base", Goal: "合成检索", Channel: "me", By: "me"})
+	must(t, e)
+	if j.Waiting != "budget_confirm" {
+		t.Fatalf("%+v", j)
+	}
+	quote := func(n int64) Item {
+		t.Helper()
+		_, e := s.QuoteSearch(j.ID, func() (int64, error) { return n, nil })
+		must(t, e)
+		x := item(t, d.see(t, t01), BudgetConfirm)
+		raw, e := json.Marshal(x)
+		must(t, e)
+		if !strings.Contains(string(raw), fmt.Sprintf(`"price":%d,`, n)) {
+			t.Errorf("%d is not said: %s", n, raw)
+		}
+		return x
+	}
+	later := clock.Add(time.Hour)
+	for _, kind := range []string{KeepAll, Later} {
+		for _, n := range []int64{5, 1, 0} {
+			old := quote(3)
+			a := Action{RequestID: d.id("hold"), Kind: kind, Target: old.ID, SourceVersion: old.Version}
+			if d.Tree.Now = func() time.Time { return clock }; kind == Later {
+				a.Until = &later
+			}
+			_, e = d.Tree.Act(t01, refs.Researcher(), a)
+			must(t, e)
+			if again := quote(3); again.Remind || again.Version != old.Version {
+				t.Errorf("the same price counts as a new one: %+v", again)
+			}
+			if now := quote(n); !now.Remind || now.Version == old.Version || now.ID != old.ID {
+				t.Errorf("%s at 3, and nobody hears of %d: %+v", kind, n, now)
+			}
+			a.RequestID = d.id("hold")
+			if _, e = d.Tree.Act(t01, refs.Researcher(), a); !errors.Is(e, ErrChanged) {
+				t.Error("held at a price that is no more", e)
+			}
+		}
+	}
+	// Its own binding says for which study it searches.
+	task := d.work + "/tasks/find/task.json"
+	back := edit(t, task, func(m map[string]any) { m["synthetic"] = false })
+	if v := d.see(t, t01); len(v.items) != 0 || !v.tells("jobs/"+j.ID) {
+		t.Errorf("%+v %+v", v.items, v.Problems)
+	}
+	back()
+}
+
+// edit changes the members of a JSON file until it is put back.
+func edit(t *testing.T, name string, change func(map[string]any)) (back func()) {
+	t.Helper()
+	raw, e := os.ReadFile(name)
+	must(t, e)
+	var m map[string]any
+	must(t, json.Unmarshal(raw, &m))
+	change(m)
+	now, e := json.Marshal(m)
+	must(t, e)
+	must(t, os.WriteFile(name, now, 0600))
+	return func() { must(t, os.WriteFile(name, raw, 0600)) }
 }
 
 // A run whose registration was contradicted holds its place until that is resolved.
@@ -49,9 +255,11 @@ func TestHeldRuns(t *testing.T) {
 	hold := func(authorization string) string {
 		t.Helper()
 		request := d.id("held")
-		args, e := json.Marshal(branch.Binding{Authorization: authorization, RequestID: request})
+		b := d.binding(t, p, authorization, request)
+		args, e := json.Marshal(b)
 		must(t, e)
-		raw, e := json.Marshal(jobs.Job{ID: jobs.ID(request), Schema: "ariadne.job/v1", Exec: "registered", Binding: jobs.Binding{RequestID: request, Kind: "run", Args: args}})
+		raw, e := json.Marshal(jobs.Job{ID: jobs.ID(request), Schema: "ariadne.job/v1", Exec: "registered", Runs: "run-held",
+			Binding: jobs.Binding{RequestID: request, Kind: "run", Proposal: b.Proposal, ContentSHA256: b.ContentSHA256, Executor: policy.Local(), Args: args}})
 		must(t, e)
 		must(t, os.MkdirAll(d.work+"/jobs/conflicts", 0700))
 		name := d.work + "/jobs/conflicts/" + jobs.ID(request)
@@ -253,6 +461,142 @@ func TestStoppedAgain(t *testing.T) {
 	}
 	if a, b := stateOf(&jobs.Job{Exec: "registered", Waiting: "paused"}), stateOf(&jobs.Job{Exec: "started", Waiting: "paused"}); a != Waiting || b != Paused {
 		t.Error(a, b)
+	}
+}
+
+// Somebody looks at everything in the moment after a price was confirmed, before it is
+// known whether work goes on. If it does, that is news later on.
+func TestSeenBeforeItMoved(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		risk, again bool
+		scope       []Key
+		news        int
+	}{
+		"the price":                 {false, false, nil, 1},
+		"the price, in its branch":  {false, false, []Key{{Branch, "base"}}, 1},
+		"a risk":                    {true, false, nil, 1},
+		"the same price once more":  {false, true, nil, 0},
+		"the same risk once more":   {true, true, nil, 0},
+		"the same risk, one branch": {true, true, []Key{{Branch, "base"}}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := setup(t)
+			s := &jobs.Store{Root: d.Workspace()}
+			must(t, s.Task(jobs.Task{ID: "task", Study: t01.ID, Synthetic: jobs.Synthetic, Branch: "base", Goal: "合成目标", Channel: "assistant-a", By: "me"}))
+			b := jobs.Binding{RequestID: "turn", Kind: "model_turn", TaskID: "task", StepKey: "one", OriginStep: "one", Executor: strings.Repeat("1", 64), ContextID: "c", ContextSHA256: strings.Repeat("0", 64)}
+			moment := t.TempDir() + "/moment"
+			stops, answer := error(jobs.ErrBudget), func(id string) error {
+				_, e := s.ContinueExternal(id, func(j *jobs.Job) error { return s.Accept(j.ID, "synthetic") })
+				return e
+			}
+			hook := &s.Reserve
+			if c.risk {
+				stops, hook = jobs.ErrRisk, &s.Check
+				answer = func(id string) error {
+					_, e := s.ContinueRiskExternal(id, func(*jobs.Job) error { return nil }, func(j *jobs.Job) error { return s.Accept(j.ID, "synthetic") })
+					return e
+				}
+			}
+			*hook = func(*jobs.Job) error { return stops }
+			j, e := s.Dispatch(b)
+			must(t, e)
+			g, e := d.Tree.Global(t01)
+			must(t, e)
+			look := func(snapshot string) {
+				t.Helper()
+				_, e = d.Tree.Act(t01, refs.Researcher(), Action{RequestID: d.id("look"), Kind: Viewed, Snapshot: snapshot, Scope: c.scope})
+				must(t, e)
+			}
+			look(*g.SnapshotID)
+			// The answer is on record, and what follows from it is not yet.
+			*hook = func(*jobs.Job) error {
+				must(t, os.CopyFS(moment, os.DirFS(d.work)))
+				if c.again {
+					return stops
+				}
+				return nil
+			}
+			must(t, answer(j.ID))
+			then := d.at(t, moment)
+			g, e = then.Tree.Global(t01)
+			must(t, e)
+			raw, e := os.ReadFile(moment + "/" + snapshotFile(*g.SnapshotID))
+			must(t, e)
+			must(t, os.WriteFile(d.work+"/"+snapshotFile(*g.SnapshotID), raw, 0600))
+			look(*g.SnapshotID)
+			decided := func() int {
+				t.Helper()
+				g, e = d.Tree.Global(t01)
+				must(t, e)
+				n := 0
+				for _, l := range append(g.Lanes, g.Elsewhere) {
+					for _, m := range l.News {
+						if m.Event == Decision {
+							n++
+						}
+					}
+				}
+				return n
+			}
+			same(t, "news", decided(), c.news)
+			look(*g.SnapshotID)
+			same(t, "seen by now", decided(), 0)
+		})
+	}
+}
+
+// at opens a copy of the workspace.
+func (d *desk) at(t *testing.T, work string) *desk {
+	t.Helper()
+	x := &desk{runs: d.runs, work: work, base: d.base}
+	var e error
+	x.Dispatcher, e = branch.Open(x.runs, x.work)
+	must(t, e)
+	t.Cleanup(func() { x.Dispatcher.Close() })
+	root := x.Workspace()
+	x.from = &Records{Dispatcher: x.Dispatcher, Runs: x.runs, Library: &papers.Store{Journal: &refs.Journal{Root: root}}}
+	x.Tree = &Tree{Root: root, Sources: []Source{x.from}}
+	return x
+}
+
+// Work that nobody could assign to a study was never shown, so a look at everything
+// does not cover it.
+func TestSeenBeforeItWasOurs(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p, q := d.previewed(t, d.propose(t, every)), d.previewed(t, d.propose(t, users))
+	d.ask(t, jobs.Synthetic, "first", p)
+	d.ask(t, jobs.Synthetic, "second", q)
+	news := func() (int, string) {
+		t.Helper()
+		g, e := d.Tree.Global(t01)
+		must(t, e)
+		n := 0
+		for _, l := range append(g.Lanes, g.Elsewhere) {
+			for _, m := range l.News {
+				if m.Log != "" {
+					n++
+				}
+			}
+		}
+		return n, *g.SnapshotID
+	}
+	all, _ := news()
+	back := edit(t, d.work+"/tasks/first/task.json", func(m map[string]any) { m["synthetic"] = false })
+	some, shown := news()
+	if some == 0 || some >= all {
+		t.Fatal(some, all)
+	}
+	_, e := d.Tree.Act(t01, refs.Researcher(), Action{RequestID: "look", Kind: Viewed, Snapshot: shown})
+	must(t, e)
+	if left, _ := news(); left != 0 {
+		t.Error("seen, and still news:", left)
+	}
+	back()
+	if left, _ := news(); left != all-some {
+		t.Errorf("%d of %d were not shown, and %d are news", all-some, all, left)
 	}
 }
 

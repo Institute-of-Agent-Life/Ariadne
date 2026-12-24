@@ -154,13 +154,14 @@ func (v *View) Latest(kind, id string) (Object, error) {
 	return v.Version(kind, id, n)
 }
 
-// Published returns the last version of each object of a kind that the intents of
-// the study say was stored, so that a reader can tell what is missing. It is nil if
-// there is no published intent to compare with, as in a workspace that came without
-// them. An intent writes only to its own study, so those of others do not count.
+// Stored returns the last version of each object of a kind that the intents of
+// the study say was stored, so that a reader can tell what is missing or was
+// changed. It is nil if there is no published intent to compare with, as in a
+// workspace that came without them. An intent writes only to its own study, so
+// those of others do not count.
 // Once content can be erased on purpose, the record of that has to tell what was
 // erased from what is lost. Until then all that is not there is lost.
-func (v *View) Published(kind string) (map[string]int, error) {
+func (v *View) Stored(kind string) (map[string]Ref, error) {
 	p, ok := placeOf(kind)
 	if !ok || p.shape == lines {
 		return nil, ErrKind
@@ -181,7 +182,7 @@ func (v *View) Published(kind string) (map[string]int, error) {
 	if v.past.stored == nil {
 		return nil, nil
 	}
-	out := map[string]int{}
+	out := map[string]Ref{}
 	maps.Copy(out, v.past.stored[kind])
 	return out, nil
 }

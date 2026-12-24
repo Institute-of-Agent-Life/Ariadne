@@ -50,6 +50,7 @@ type Asked struct {
 	Reason   *string    `json:"reason"`
 	Delay    *string    `json:"delay"`
 	DecideBy *string    `json:"decide_by"`
+	Price    *int64     `json:"price"`
 	Evidence []refs.Ref `json:"evidence"`
 }
 
@@ -74,14 +75,18 @@ type Voice struct {
 }
 
 // Duty is something that only the researcher can do. A source goes on reporting
-// a settled one, so that a late notice of it is not taken for a new question.
+// one that ended, so that a late notice of it is not taken for a new question.
 type Duty struct {
 	Identity
 	Asked
-	From    Origin
-	Nodes   []Key
-	At      string
+	From  Origin
+	Nodes []Key
+	At    string
+	// Settled says that it is done, whoever else asks for the same.
 	Settled bool
+	// Dropped says only that this one does not ask any more. The duty goes on as
+	// long as somebody else does.
+	Dropped bool
 }
 
 // Notice points to a duty. Decision and Important say why it was sent.
@@ -139,7 +144,7 @@ const (
 
 func (v *View) pending() []Item {
 	all := map[Identity]*question{}
-	settled := map[Identity]bool{}
+	settled, asked := map[Identity]bool{}, map[Identity]bool{}
 	add := func(x Item, asked Asked, from Origin, nodes []Key, at string, rank int) {
 		q := all[x.Identity]
 		if q == nil {
@@ -152,9 +157,12 @@ func (v *View) pending() []Item {
 		if d.Settled || v.settles(d.Identity, d.Nodes, d.From.Source) {
 			settled[d.Identity] = true
 		}
+		asked[d.Identity] = asked[d.Identity] || !d.Dropped
 	}
 	for _, d := range v.duties {
-		if !settled[d.Identity] {
+		if !asked[d.Identity] {
+			settled[d.Identity] = true
+		} else if !settled[d.Identity] && !d.Dropped {
 			add(Item{Identity: d.Identity}, d.Asked, d.From, d.Nodes, d.At, owing)
 		}
 	}
@@ -238,7 +246,7 @@ func (q *question) join() {
 }
 
 func (a *Asked) empty() bool {
-	return a.Question == nil && a.Original == nil && a.Options == nil && a.Reason == nil && a.Delay == nil && a.DecideBy == nil && len(a.Evidence) == 0
+	return a.Question == nil && a.Original == nil && a.Options == nil && a.Reason == nil && a.Delay == nil && a.DecideBy == nil && a.Price == nil && len(a.Evidence) == 0
 }
 
 // into fills in what no earlier source has said, and notes each different thing
@@ -258,6 +266,11 @@ func (a *Asked) into(all *Asked, said map[string][]string) {
 		}
 		if note(x.field, **x.from); *x.to == nil {
 			*x.to = *x.from
+		}
+	}
+	if a.Price != nil {
+		if note("price", *a.Price); all.Price == nil {
+			all.Price = a.Price
 		}
 	}
 	if a.Options != nil {

@@ -110,8 +110,9 @@ func (v *View) home(nodes []Key) (Key, bool) {
 }
 
 // shown is all that the view has and that was not seen before. A log is covered up
-// to its last number only for who looked at everything. In one lane each event
-// counts by itself, since others with lower numbers are in other lanes.
+// to its last number only for who looked at everything, and not past an event that
+// nobody can judge yet. Behind that one, and in one lane, each event counts by
+// itself, since what was not shown can have a lower number.
 func (v *View) shown() snapshot {
 	out := snapshot{v.Study, newSeen(), map[string]Seen{}}
 	for _, n := range v.nodes {
@@ -129,7 +130,7 @@ func (v *View) shown() snapshot {
 			switch {
 			case m.Log == "":
 				s.Objects[m.Object.Kind] = append(s.Objects[m.Object.Kind], m.Object.ID)
-			case i == 0:
+			case i == 0 && !v.behind(m):
 				s.Logs[m.Log] = max(s.Logs[m.Log], m.Seq)
 			case events[m.Event]:
 				s.Events[m.Log] = append(s.Events[m.Log], m.Seq)
@@ -149,6 +150,12 @@ func (v *View) shown() snapshot {
 		out.Lanes[lane] = newSeen().with(s)
 	}
 	return out
+}
+
+// behind says whether an event comes after one that nobody can judge yet, or is it.
+func (v *View) behind(m Moment) bool {
+	first, ok := v.undecided[m.Log]
+	return ok && m.Seq >= first
 }
 
 func (n Notice) moment() Moment {

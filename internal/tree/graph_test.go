@@ -47,7 +47,7 @@ func TestStates(t *testing.T) {
 	// what was decided before.
 	g[Decisions].Problems = []Problem{{Source: Decisions, Record: "decisions/d1", Reason: "损坏"}}
 	v := view(t, x).Graph()
-	if v.Nodes[0].State != Open || v.Nodes[1].State != Unknown || v.Nodes[1].Verdict == nil || v.Nodes[1].Unverified == "" || v.Nodes[2].State != Unknown {
+	if v.Nodes[0].State != Unknown || v.Nodes[1].State != Unknown || v.Nodes[1].Verdict == nil || v.Nodes[1].Unverified == "" || v.Nodes[2].State != Unknown {
 		t.Errorf("%+v", v.Nodes)
 	}
 	g[Decisions].Problems[0].Node = &b1

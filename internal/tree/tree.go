@@ -7,6 +7,7 @@ package tree
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -183,6 +184,18 @@ type Part struct {
 	Todos    []Todo
 	Texts    []Text
 	Problems []Problem
+	// Undecided has for each log the first event of which nobody can tell yet
+	// whether it is progress of this study.
+	Undecided map[string]int64
+}
+
+func (p *Part) undecided(log string, seq int64) {
+	if p.Undecided == nil {
+		p.Undecided = map[string]int64{}
+	}
+	if old, ok := p.Undecided[log]; !ok || seq < old {
+		p.Undecided[log] = seq
+	}
 }
 
 func (p *Part) damaged(record string, node *Key, e error) {
@@ -192,6 +205,11 @@ func (p *Part) damaged(record string, node *Key, e error) {
 // aside reports a record that is about some nodes and is none of their own.
 func (p *Part) aside(record string, nodes []Key, e error) {
 	p.Problems = append(p.Problems, Problem{Source: p.Source, Record: record, Reason: e.Error(), Node: &nodes[0], also: nodes[1:], aside: true})
+}
+
+// anywhere says whether a record is damaged that may be about any node.
+func (p *Part) anywhere() bool {
+	return slices.ContainsFunc(p.Problems, func(x Problem) bool { return x.Node == nil })
 }
 
 // Source reads the parts of one study without changing anything. A part that a
@@ -281,8 +299,10 @@ type View struct {
 	cited   map[refs.Ref]bool
 	texts   []Text
 	items   []Item
-	decided bool // no decision is damaged that could be about any node
-	unsure  map[Key]bool
+	// undecided is where a look at everything stops covering each log as a whole.
+	undecided map[string]int64
+	decided   bool // no decision is damaged that could be about any node
+	unsure    map[Key]bool
 }
 
 type node struct {
@@ -315,7 +335,7 @@ func (t *Tree) Open(study refs.Study) (*View, error) {
 }
 
 func (t *Tree) view(study refs.Study, s state) *View {
-	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, state: s, unsure: map[Key]bool{}, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
+	v := &View{Basis: Basis{Study: study, Sources: []SourceState{}, Problems: []Problem{}}, now: t.now(), access: t.Access, state: s, unsure: map[Key]bool{}, undecided: map[string]int64{}, nodes: map[Key]*node{}, latest: map[refs.Ref]int{}, cited: map[refs.Ref]bool{}}
 	have := map[string]*Part{}
 	for _, s := range t.Sources {
 		for _, p := range s.Read(study) {
@@ -346,7 +366,7 @@ func (v *View) report(have map[string]*Part) {
 		v.Sources = append(v.Sources, s)
 	}
 	p := have[Decisions]
-	v.decided = p != nil && p.Unreadable == "" && !slices.ContainsFunc(p.Problems, func(x Problem) bool { return x.Node == nil })
+	v.decided = p != nil && p.Unreadable == "" && !p.anywhere()
 }
 
 func (v *View) add(p *Part) {
@@ -393,6 +413,7 @@ func (v *View) add(p *Part) {
 		v.cited[r] = true
 	}
 	v.texts = append(v.texts, p.Texts...)
+	maps.Copy(v.undecided, p.Undecided)
 	for _, x := range p.Problems {
 		if x.Of != nil {
 			v.hidden = append(v.hidden, x)

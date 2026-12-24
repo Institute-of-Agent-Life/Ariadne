@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	files "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -24,10 +25,6 @@ type hurt struct {
 	// copies are what can be believed of it. If two of them differ, one is right.
 	// None means that nobody can tell what it was about.
 	copies []record.Decision
-	// planned are the files that its request was to write. Without a finished
-	// index they are not known.
-	planned []string
-	known   bool
 }
 
 // decisions reads the log and the mainlines that it chose. If the log as a whole
@@ -121,10 +118,9 @@ func (x *reading) sound() {
 
 // index is what a request says about the decision that it led to.
 type index struct {
-	Complete bool     `json:"complete"`
-	Planned  []string `json:"planned"`
-	Result   string   `json:"result_sha256"`
-	Decision string   `json:"decision_sha256"`
+	Complete bool   `json:"complete"`
+	Result   string `json:"result_sha256"`
+	Decision string `json:"decision_sha256"`
 }
 
 func (x *reading) index(kind, request string) (i index, e error) {
@@ -158,7 +154,6 @@ func (x *reading) examine(id, request string, why error) hurt {
 		if e != nil || !i.Complete {
 			continue
 		}
-		h.known, h.planned = true, i.Planned
 		for _, d := range all {
 			if sum := digest(d); sum == i.Result || sum == i.Decision {
 				h.copies = []record.Decision{d}
@@ -250,15 +245,15 @@ func (x *reading) decisionParts(p *Part) {
 }
 
 // report tells of the damaged decisions of this study, and of those that may
-// belong to any.
+// belong to any. One of which nobody can tell what it was about gets no node, and
+// then no state of any node is certain, and no mainline. See anywhere.
 func (x *reading) report(p *Part) {
 	for _, h := range x.hurt {
 		known, nodes := len(h.copies) > 0, []Key{}
 		for _, c := range h.copies {
-			about := x.about(c)
-			known = known && len(about) > 0
 			if c.Study == x.study {
-				nodes = append(nodes, about...)
+				about := x.about(c)
+				known, nodes = known && len(about) > 0, append(nodes, about...)
 			}
 		}
 		if !known {
@@ -273,8 +268,8 @@ func verdict(k Key, state string, d record.Decision) Verdict {
 	return Verdict{Node: k, State: state, Reason: d.Reason, By: d.DecidedBy, At: d.At, Decision: d.ID}
 }
 
-// adoptions takes those that apply, each by what is on record about it. One with a
-// conflict never applied. Those from before decisions existed have none.
+// adoptions takes those that apply, each by what is on record about it. Those from
+// before decisions existed have none, and only their own record counts.
 func (x *reading) adoptions(p *Part, log record.Log) {
 	put := func(nodes []Key, v Verdict) {
 		for _, v.Node = range nodes {
@@ -286,7 +281,14 @@ func (x *reading) adoptions(p *Part, log record.Log) {
 			continue
 		}
 		id := d.Output("adoption").ID
-		if a, e := x.adoption(id); e != nil {
+		a, e := x.adoption(id)
+		if e == nil {
+			var of []refs.Study
+			if of, _, e = x.owners(a); e == nil && of[0] != x.study {
+				e = a.wrong("写明的研究与它的决定不一致")
+			}
+		}
+		if e != nil {
 			p.aside("adoptions/"+id, x.about(d), e)
 		} else if a.Status == "adopted" {
 			put(x.about(d), verdict(Key{}, Adopted, d))
@@ -306,15 +308,93 @@ func (x *reading) adoptions(p *Part, log record.Log) {
 			p.damaged("adoptions/"+id, nil, e)
 			continue
 		}
-		nodes := x.twins([]Key{{Proposal, a.Proposal}, {Run, a.Run}})
+		of, nodes, e := x.owners(a)
+		if !slices.Contains(of, x.study) {
+			continue
+		}
+		nodes = x.twins(slices.DeleteFunc(nodes, func(k Key) bool { s, known := x.told[k]; return known && s != x.study }))
 		switch {
-		case a.Study != x.study.ID || a.Synthetic != x.study.Synthetic:
+		case e != nil:
+			// Where it is about no node of this study, it says so and changes nothing.
+			p.aside("adoptions/"+id, append(nodes, Key{"adoption", id}), e)
 		case a.DecisionRequestID == "" && a.Status == "adopted":
 			put(nodes, Verdict{State: Adopted, Reason: a.Reason, By: a.By, At: a.At})
 		case a.DecisionRequestID != "" && !x.arriving(a.DecisionRequestID):
-			p.aside("adoptions/"+id, nodes, fmt.Errorf("%w：采纳 %s 没有决定", record.ErrDamaged, id))
+			p.aside("adoptions/"+id, nodes, a.wrong("没有决定"))
 		}
 	}
+}
+
+// adoption is one as it stands on disk. An old one may not say whether its study
+// is a synthetic one.
+type adoption struct {
+	branch.Adoption
+	Synthetic *bool `json:"synthetic"`
+}
+
+func (a adoption) wrong(why string) error {
+	return fmt.Errorf("%w：采纳 %s %s", record.ErrDamaged, a.ID, why)
+}
+
+func (x *reading) adoption(id string) (adoption, error) {
+	var a adoption
+	e := files.Read(x.Dispatcher.Workspace(), "adoptions/"+id+".json", &a)
+	if e == nil && (a.ID != id || !files.ID(a.Study) || !files.ID(a.Proposal) || !files.ID(a.Run)) {
+		e = record.ErrDamaged
+	}
+	return a, e
+}
+
+// owners finds the study of an adoption and the nodes that it is about. The proposal
+// and the run belong to one study, which has to agree with what the adoption says
+// itself. An adoption that contradicts them, or that nothing assigns to the real or
+// to the synthetic study of that id, comes with an error and with every study that
+// it may belong to.
+func (x *reading) owners(a adoption) (of []refs.Study, about []Key, e error) {
+	about = []Key{{Proposal, a.Proposal}, {Run, a.Run}}
+	add := func(s refs.Study) {
+		if !slices.Contains(of, s) {
+			of = append(of, s)
+		}
+	}
+	for _, k := range about {
+		if s, known := x.told[k]; known {
+			add(s)
+		}
+	}
+	either := []refs.Study{{ID: a.Study}, {ID: a.Study, Synthetic: true}}
+	if a.Synthetic != nil {
+		either = []refs.Study{{ID: a.Study, Synthetic: *a.Synthetic}}
+	} else if len(of) == 0 {
+		return either, about, a.wrong("没有写明是真实研究还是合成研究，也无从核对")
+	}
+	if a.Synthetic != nil || of[0].ID != a.Study {
+		for _, s := range either {
+			add(s)
+		}
+	}
+	if len(of) > 1 {
+		return of, about, a.wrong("写明的研究与它的提案、运行不一致")
+	}
+	if a.Schema != "ariadne.adoption/v1" || !a.Identified() || strings.TrimSpace(a.Reason) == "" || a.Conflicts == nil || a.Status == "adopted" && len(a.Conflicts) > 0 {
+		return of, about, a.wrong("缺少内容，或自相矛盾")
+	}
+	for _, r := range x.runs {
+		if r.id != a.Run {
+			continue
+		}
+		if o := r.origin; r.sha256 != "" && (o == nil || o.Proposal != a.Proposal || r.sha256 != a.RunSHA256) {
+			if o != nil && o.Proposal != a.Proposal {
+				about = append(about, Key{Proposal, o.Proposal})
+			}
+			return of, about, a.wrong("写明的运行不是由它的提案做出的那一个")
+		}
+		return of, about, nil
+	}
+	if a.DecisionRequestID == "" { // nothing else says what was adopted
+		return of, about, a.wrong("写明的运行没有记录")
+	}
+	return of, about, nil
 }
 
 // decided says whether a decision wrote an adoption. If that one is damaged, it is
@@ -335,20 +415,14 @@ func (x *reading) arriving(request string) bool {
 	return e == nil
 }
 
-func (x *reading) adoption(id string) (branch.Adoption, error) {
-	var a branch.Adoption
-	e := files.Read(x.Dispatcher.Workspace(), "adoptions/"+id+".json", &a)
-	if e == nil && (a.ID != id || !files.ID(a.Study) || !files.ID(a.Proposal) || !files.ID(a.Run) || a.Status != "adopted" && a.Status != "undetermined") {
-		e = record.ErrDamaged
-	}
-	return a, e
-}
-
 // mainline marks the run that the study rests on now. Before the first choice
 // that is one which the researcher never adopted. If any choice cannot be read,
 // nobody knows which run it is, and no earlier one takes its place.
 func (x *reading) mainline(p *Part, log record.Log) {
 	e := x.unchosen()
+	if e == nil && p.anywhere() {
+		e = fmt.Errorf("%w：有的决定不知道是关于什么的，可能选过主线", record.ErrDamaged)
+	}
 	run := ""
 	if e == nil && len(x.chosen) > 0 {
 		run = x.chosen[len(x.chosen)-1].Run
@@ -396,12 +470,6 @@ func (x *reading) unchosen() error {
 			return fmt.Errorf("%w：选定主线的决定 %s 无法核对", record.ErrDamaged, d.ID)
 		}
 	}
-	dir := path.Dir(record.MainlineFile(x.study, 1)) + "/"
-	for _, h := range x.hurt {
-		if len(h.copies) == 0 && (!h.known || slices.ContainsFunc(h.planned, func(file string) bool { return strings.HasPrefix(file, dir) })) {
-			return fmt.Errorf("%w：不知道决定 %s 是否选过主线", record.ErrDamaged, h.id)
-		}
-	}
 	return nil
 }
 
@@ -431,7 +499,7 @@ func (x *reading) implicit(p *Part) (string, error) {
 	}
 	derived := map[string]bool{}
 	for _, j := range x.work.last {
-		if j.Receipt != nil && j.Proposal != "" {
+		if j.Receipt != nil && j.Proposal != "" && x.work.torn[j.ID] == nil {
 			derived[j.Receipt.Run] = true
 		}
 	}

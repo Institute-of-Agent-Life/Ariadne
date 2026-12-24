@@ -59,9 +59,9 @@ var folders = map[string]string{Direction: "directions", "idea": "ideas"}
 
 func (x *reading) libraryParts(p *Part, v *refs.View, r *library.Reader) {
 	root := Key{Start, refs.Sole}
-	kept := &stored{last: map[string]map[string]int{}}
+	kept := &stored{last: map[string]map[string]refs.Ref{}}
 	for _, kind := range []string{Start, Direction, "idea"} {
-		known, e := v.Published(kind)
+		known, e := v.Stored(kind)
 		kept.last[kind] = known
 		kept.unsure = kept.unsure || e != nil
 	}
@@ -112,7 +112,7 @@ func (x *reading) libraryParts(p *Part, v *refs.View, r *library.Reader) {
 // stored is the last version of each object that the library says it wrote. It is
 // unsure when that is not said of all there is.
 type stored struct {
-	last   map[string]map[string]int
+	last   map[string]map[string]refs.Ref
 	unsure bool
 }
 
@@ -121,11 +121,15 @@ type stored struct {
 func latest[T any](r *library.Reader, kind, id string, kept *stored) (refs.Object, T, error) {
 	var x T
 	o, e := r.Latest(kind, id)
-	n := kept.last[kind][id]
-	if n > 0 && (errors.Is(e, refs.ErrNotFound) || e == nil && o.Ref.Version < n) {
+	want := kept.last[kind][id]
+	switch n := want.Version; {
+	case n > 0 && (errors.Is(e, refs.ErrNotFound) || e == nil && o.Ref.Version < n):
 		return o, x, fmt.Errorf("%w：第 %d 版不见了", refs.ErrDamaged, n)
+	case e == nil && o.Ref.Version == n && o.Ref != want:
+		return o, x, fmt.Errorf("%w：第 %d 版与写入时的内容不符", refs.ErrDamaged, n)
+	case e == nil && o.Ref.Version > n:
+		kept.unsure = true
 	}
-	kept.unsure = kept.unsure || e == nil && o.Ref.Version > n
 	if e == nil {
 		x, e = refs.Read[T](o)
 	}

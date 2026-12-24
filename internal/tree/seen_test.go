@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Something about two branches is shown in the first one. Who looks at the other
@@ -68,8 +69,8 @@ func TestIncompleteLines(t *testing.T) {
 		"another kind":                 `{"seq":2,"request_id":"x","kind":"adopt","target":"proposal/p1","by":"researcher","at":"2025-05-02T00:00:00Z"}`,
 		"by nobody":                    `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","at":"2025-05-02T00:00:00Z"}`,
 		"by an assistant":              `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","by":{"job":"j","seat":"s"},"at":"2025-05-02T00:00:00Z"}`,
-		"at no time":                   `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","by":"researcher"}`,
-		"a view in another line":       `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","seen":{"logs":{},"objects":{}},"by":"researcher","at":"2025-05-02T00:00:00Z"}`,
+		"at no time":                   `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","by":"researcher","at":"0001-01-01T00:00:00Z"}`,
+		"a view in another line":       `{"seq":2,"request_id":"x","kind":"unarchive","target":"proposal/p1","seen":{"logs":{},"events":{},"objects":{}},"by":"researcher","at":"2025-05-02T00:00:00Z"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -95,6 +96,96 @@ func TestIncompleteLines(t *testing.T) {
 			unchanged(t, x.Root.Name(), before)
 		})
 	}
+}
+
+// Every member of what was seen has to be there. One that is gone would let events
+// that were seen come back as news, or the other way round.
+func TestIncompleteViews(t *testing.T) {
+	t.Parallel()
+	for _, scope := range [][]Key{nil, {p1}} {
+		g := waiting()
+		g[Jobs].Moments = []Moment{{Nodes: []Key{p1}, Event: Receipt, Log: "l", Seq: 4}}
+		g[Decisions].Moments = []Moment{{Nodes: []Key{p1}, Event: Decision, Object: Key{Decision, "d1"}}}
+		x := open(t, g)
+		all, e := x.Global(study)
+		must(t, e)
+		act(t, x, Action{Kind: Viewed, Snapshot: *all.SnapshotID, Scope: scope})
+		file := filepath.Join(x.Root.Name(), stateFile(study))
+		whole, e := os.ReadFile(file)
+		must(t, e)
+		var line map[string]any
+		check := func(name string, change func(line, seen map[string]any)) {
+			t.Helper()
+			must(t, json.Unmarshal(whole, &line))
+			change(line, line["seen"].(map[string]any))
+			raw := ordered(t, whole, line)
+			if string(raw) == string(whole) {
+				t.Fatal(name, "changes nothing")
+			}
+			must(t, os.WriteFile(file, raw, 0600))
+			if v := view(t, x); len(v.Problems) != 1 || v.Problems[0].Source != stateDir || len(v.news()) != 2 {
+				t.Errorf("%s: %+v", name, v.Problems)
+			}
+			for _, id := range []string{line["request_id"].(string), "z"} {
+				if _, e = x.Act(study, refs.Researcher(), Action{RequestID: id, Kind: Viewed, Snapshot: *all.SnapshotID, Scope: scope}); !errors.Is(e, ErrDamaged) {
+					t.Error(name, "wrote after damage", e)
+				}
+			}
+			if now, e := os.ReadFile(file); e != nil || string(now) != string(raw) {
+				t.Error(name, "changed the file", e)
+			}
+		}
+		for _, name := range []string{"logs", "events", "objects"} {
+			check(name+" is missing", func(_, seen map[string]any) { delete(seen, name) })
+			check(name+" is null", func(_, seen map[string]any) { seen[name] = nil })
+		}
+		check("nothing in it", func(line, _ map[string]any) { line["seen"] = map[string]any{} })
+		check("a list in it is null", func(_, seen map[string]any) { seen["objects"].(map[string]any)["decision"] = nil })
+		if scope == nil {
+			check("a number in it is null", func(_, seen map[string]any) { seen["logs"].(map[string]any)["l"] = nil })
+		} else {
+			check("a lane without its kind", func(line, _ map[string]any) { delete(line["scope"].([]any)[0].(map[string]any), "kind") })
+		}
+		must(t, os.WriteFile(file, whole, 0600))
+		if v := view(t, x); len(v.Problems) != 0 || len(v.news()) != 0 {
+			t.Errorf("%+v", v.Problems)
+		}
+	}
+}
+
+// ordered writes the members of a line in the order that they had before, so that
+// nothing but the change is different.
+func ordered(t *testing.T, whole []byte, line map[string]any) []byte {
+	t.Helper()
+	var write func(from json.RawMessage, now any) string
+	write = func(from json.RawMessage, now any) string {
+		m, ok := now.(map[string]any)
+		if !ok {
+			if list, ok := now.([]any); ok && len(list) == 1 {
+				var was []json.RawMessage
+				must(t, json.Unmarshal(from, &was))
+				return "[" + write(was[0], list[0]) + "]"
+			}
+			raw, e := json.Marshal(now)
+			must(t, e)
+			return string(raw)
+		}
+		d := json.NewDecoder(strings.NewReader(string(from)))
+		_, e := d.Token()
+		must(t, e)
+		out := []string{}
+		for d.More() {
+			name, e := d.Token()
+			must(t, e)
+			var was json.RawMessage
+			must(t, d.Decode(&was))
+			if x, ok := m[name.(string)]; ok {
+				out = append(out, fmt.Sprintf("%q:%s", name, write(was, x)))
+			}
+		}
+		return "{" + strings.Join(out, ",") + "}"
+	}
+	return []byte(write(whole, line) + "\n")
 }
 
 // A snapshot that was changed on disk is made again, and not handed out.
@@ -211,6 +302,13 @@ func TestStudyOfWork(t *testing.T) {
 		}
 		return j
 	}
+	search := job("a", "", "")
+	search.Kind, search.Proposal = jobs.LibrarySearch, ""
+	asked := jobs.SearchBinding{Library: "one", QuerySHA256: "q", FiltersSHA256: "f", Disciplines: []string{"d"}, Egress: "e"}
+	asked.Study.ID = study.ID // the real one
+	raw, e := json.Marshal(asked)
+	must(t, e)
+	search.Args, search.ArgumentsSHA256 = raw, fs.Hash(raw)
 	for _, c := range []struct {
 		name string
 		all  []*jobs.Job
@@ -220,6 +318,7 @@ func TestStudyOfWork(t *testing.T) {
 		{"the run is of the other study", []*jobs.Job{job("a", "ours", "theirs")}, nil},
 		{"the proposal is of the other study", []*jobs.Job{job("a", "theirs", "ours")}, nil},
 		{"each job by itself", []*jobs.Job{job("a", "", "ours"), job("b", "", "theirs"), job("c", "", "")}, map[refs.Study]string{study: "a c"}},
+		{"a search says the other one itself", []*jobs.Job{search}, nil},
 		{"in another order", []*jobs.Job{job("b", "", "theirs"), job("a", "", "ours")}, map[refs.Study]string{study: "a"}},
 	} {
 		for _, s := range []refs.Study{study, real} {

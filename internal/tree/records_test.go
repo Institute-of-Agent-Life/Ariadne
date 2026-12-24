@@ -615,6 +615,13 @@ func TestDamagedRecords(t *testing.T) {
 // ask writes the jobs of an assistant that wants to run a proposal.
 func (d *desk) ask(t *testing.T, kind jobs.StudyKind, task string, p *branch.Proposal) *jobs.Job {
 	t.Helper()
+	return d.request(t, kind, task, task+"-step", p, "authorization", "run_derived")
+}
+
+// request is ask for a step that can have begun in another task, with what the
+// request lacked at the time.
+func (d *desk) request(t *testing.T, kind jobs.StudyKind, task, step string, p *branch.Proposal, lacks ...string) *jobs.Job {
+	t.Helper()
 	s := &jobs.Store{Root: d.Workspace()}
 	x := jobs.Task{ID: task, Study: t01.ID, Synthetic: kind, Branch: "base", Goal: "合成目标", Channel: "assistant-a", By: "me"}
 	if kind == jobs.Unsaid { // no task is made like this any more
@@ -631,8 +638,8 @@ func (d *desk) ask(t *testing.T, kind jobs.StudyKind, task string, p *branch.Pro
 		return s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"})
 	})
 	must(t, e)
-	j, e := s.BlockRun(jobs.Binding{RequestID: task + "-tool", Kind: "tool_call", TaskID: task, Parent: parent.ID, StepKey: "tool", OriginStep: task + "-step", Executor: b.Executor, Proposal: p.ID, ContentSHA256: p.ContentSHA256, Tool: "request_run", CallID: "call", ArgumentsSHA256: strings.Repeat("2", 64)},
-		[]string{"authorization", "run_derived"})
+	j, e := s.BlockRun(jobs.Binding{RequestID: task + "-tool", Kind: "tool_call", TaskID: task, Parent: parent.ID, StepKey: "tool", OriginStep: step, Executor: b.Executor, Proposal: p.ID, ContentSHA256: p.ContentSHA256, Tool: "request_run", CallID: "call", ArgumentsSHA256: strings.Repeat("2", 64)},
+		lacks)
 	must(t, e)
 	b.RequestID, b.StepKey, b.OriginStep = task+"-budget", "budget", task+"-budget"
 	s.Reserve = func(*jobs.Job) error { return jobs.ErrBudget }
@@ -717,6 +724,36 @@ func TestTwins(t *testing.T) {
 			t.Errorf("%+v", v.Problems)
 		}
 	}
+	// A task is on record twice. If the two name different studies, its work belongs
+	// to neither, and both hear of it.
+	name := d.work + "/" + jobLog
+	raw, e := os.ReadFile(name)
+	must(t, e)
+	lines := strings.SplitAfter(string(raw), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, `"type":"task"`) && strings.Contains(line, `"task_id":"synthetic"`) {
+			lines[i] = strings.Replace(line, `"synthetic":true`, `"synthetic":false`, 1)
+		}
+	}
+	changed := strings.Join(lines, "")
+	if changed == string(raw) {
+		t.Fatal("nothing to change")
+	}
+	must(t, os.WriteFile(name, []byte(changed), 0600))
+	apart := func(when string) {
+		t.Helper()
+		for _, s := range []refs.Study{real, t01} {
+			v := d.see(t, s)
+			if slices.ContainsFunc(v.items, func(x Item) bool { return strings.HasPrefix(x.OriginStep, "synthetic") }) || !v.tells("jobs/") {
+				t.Errorf("%s, %v: %+v %+v", when, s, v.items, v.Problems)
+			}
+		}
+	}
+	apart("the log was changed")
+	must(t, os.WriteFile(name, raw, 0600))
+	back := edit(t, d.work+"/tasks/synthetic/task.json", func(m map[string]any) { m["synthetic"] = false })
+	apart("the record of the task was changed")
+	back()
 	// The old task is not lost where its proposal says which study it is.
 	if v := d.see(t, t01); !slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginStep == "old-step" }) {
 		t.Errorf("%+v", v.items)

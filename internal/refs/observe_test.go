@@ -1,6 +1,7 @@
 package refs
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -54,6 +55,18 @@ func TestObserveCutShort(t *testing.T) {
 			}
 			if now := everything(t, dir); !reflect.DeepEqual(now, before) {
 				t.Errorf("changed: %v\n%v", now, before)
+			}
+			// Without its mark, what was decided is not finished either, and nobody will
+			// finish it.
+			marks, err := filepath.Glob(path.Join(dir, "intents", study.Dir(), "open", "*"))
+			must(t, err)
+			for _, mark := range marks {
+				must(t, os.Remove(mark))
+				err = j.Observe(study, func(*View) error { return nil })
+				if decided := at != "marked" && at != "published"; errors.Is(err, ErrDamaged) != decided || !decided && err != nil {
+					t.Error("without a mark", err)
+				}
+				must(t, os.WriteFile(mark, nil, 0600))
 			}
 			// The next writer finishes it, and then it can be observed.
 			_, err = put(j, "c", "idea", "other", 0, text{"丙"})
@@ -125,8 +138,19 @@ func TestObserveRefuses(t *testing.T) {
 	}
 }
 
+func versions(all map[string]Ref) map[string]int {
+	if all == nil {
+		return nil
+	}
+	out := map[string]int{}
+	for id, r := range all {
+		out[id] = r.Version
+	}
+	return out
+}
+
 // What was stored is told from the intents, whatever became of the files.
-func TestPublished(t *testing.T) {
+func TestStored(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	j := open(t, dir)
@@ -140,11 +164,12 @@ func TestPublished(t *testing.T) {
 	check := func(when string, want map[string]int, bad error) {
 		t.Helper()
 		must(t, j.Observe(study, func(v *View) error {
-			got, err := v.Published("idea")
+			all, err := v.Stored("idea")
+			got := versions(all)
 			if !errors.Is(err, bad) || !reflect.DeepEqual(got, want) {
 				t.Error(when, got, err)
 			}
-			none, err := v.Published("direction")
+			none, err := v.Stored("direction")
 			if !errors.Is(err, bad) || len(none) != 0 || (none == nil) != (want == nil) {
 				t.Error(when, "of another kind", none, err)
 			}
@@ -163,12 +188,20 @@ func TestPublished(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(intents, whole[:len(whole)/2], 0600))
 	check("a damaged intent", nil, ErrDamaged)
+	must(t, os.WriteFile(intents, member(t, whole, "", false), 0600))
+	check("the members in another order", all, nil)
+	for _, name := range []string{"outputs", "decisions", "proposals", "kind", "id", "version", "path", "sha256", "content", "state", "request_id"} {
+		for _, null := range []bool{false, true} {
+			must(t, os.WriteFile(intents, member(t, whole, name, null), 0600))
+			check(fmt.Sprintf("an intent without its %s, null %v", name, null), nil, ErrDamaged)
+		}
+	}
 	must(t, os.RemoveAll(path.Dir(intents)))
 	check("no intents", nil, nil)
 }
 
 // Only what was published counts, and only for the study that wrote it.
-func TestPublishedOnly(t *testing.T) {
+func TestStoredOnly(t *testing.T) {
 	t.Parallel()
 	for at, want := range map[string]int{"prepared": 1, "marked": 1, "committed": 1, "published": 2} {
 		j := fresh(t)
@@ -177,7 +210,7 @@ func TestPublishedOnly(t *testing.T) {
 		interrupted(t, j, at, func() error { _, err := put(j, "b", "idea", "i", 1, text{"乙"}); return err })
 		h, err := j.history(study)
 		must(t, err)
-		if h.damaged || h.stored["idea"]["i"] != want {
+		if h.damaged || h.stored["idea"]["i"].Version != want {
 			t.Error(at, h)
 		}
 		if at != "marked" {
@@ -186,7 +219,7 @@ func TestPublishedOnly(t *testing.T) {
 		// The next writer makes it void.
 		_, err = put(j, "c", "idea", "other", 0, text{"丙"})
 		must(t, err)
-		if h, err = j.history(study); err != nil || h.states[path.Base(intentName(study, "b"))] != void || h.stored["idea"]["i"] != 1 {
+		if h, err = j.history(study); err != nil || h.states[path.Base(intentName(study, "b"))] != void || h.stored["idea"]["i"].Version != 1 {
 			t.Error(h, err)
 		}
 	}
@@ -194,30 +227,30 @@ func TestPublishedOnly(t *testing.T) {
 	_, err := put(j, "a", "idea", "i", 0, text{"甲"})
 	must(t, err)
 	must(t, j.Observe(Study{ID: study.ID}, func(v *View) error {
-		if got, err := v.Published("idea"); got != nil || err != nil {
+		if got, err := v.Stored("idea"); got != nil || err != nil {
 			t.Error("of the real study with the same id", got, err)
 		}
 		return nil
 	}))
 	must(t, j.Read(study, []Lock{Papers}, func(v *View) error {
-		if _, err := v.Published("idea"); !errors.Is(err, errUnlocked) {
+		if _, err := v.Stored("idea"); !errors.Is(err, errUnlocked) {
 			t.Error(err)
 		}
-		if _, err := v.Published("nothing"); !errors.Is(err, ErrKind) {
+		if _, err := v.Stored("nothing"); !errors.Is(err, ErrKind) {
 			t.Error(err)
 		}
 		return nil
 	}))
 	must(t, j.Read(study, []Lock{Library}, func(v *View) error {
-		if got, err := v.Published("idea"); got["i"] != 1 || err != nil {
+		if got, err := v.Stored("idea"); got["i"].Version != 1 || err != nil {
 			t.Error("with the lock", got, err)
 		}
 		return nil
 	}))
 }
 
-// BenchmarkPublished observes a study with 1000 intents.
-func BenchmarkPublished(b *testing.B) {
+// BenchmarkStored observes a study with 1000 intents.
+func BenchmarkStored(b *testing.B) {
 	j := fresh(b)
 	for i := range 1000 {
 		_, err := put(j, fmt.Sprint("r", i), "idea", fmt.Sprint("i", i%50), i/50, text{"甲"})
@@ -226,11 +259,32 @@ func BenchmarkPublished(b *testing.B) {
 	for b.Loop() {
 		must(b, j.Observe(study, func(v *View) error {
 			for _, kind := range []string{"idea", "direction", "start"} {
-				if _, err := v.Published(kind); err != nil {
+				if _, err := v.Stored(kind); err != nil {
 					return err
 				}
 			}
 			return nil
 		}))
 	}
+}
+
+// member writes the text without that member of the change, or of its first output,
+// or with null for it. Without a name it stays the same.
+func member(t *testing.T, text []byte, name string, null bool) []byte {
+	t.Helper()
+	var whole map[string]any
+	must(t, json.Unmarshal(text, &whole))
+	in := whole
+	if _, ok := whole[name]; !ok {
+		in = whole["outputs"].([]any)[0].(map[string]any)
+	}
+	if _, ok := in[name]; !ok && name != "" {
+		t.Fatal("no member", name)
+	}
+	if delete(in, name); null {
+		in[name] = nil
+	}
+	out, err := json.Marshal(whole)
+	must(t, err)
+	return out
 }

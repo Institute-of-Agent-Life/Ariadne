@@ -1,7 +1,9 @@
 package tree
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +15,9 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	papers "github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func (v *View) tells(record string) bool {
@@ -69,6 +73,8 @@ func states(v *View, keys ...Key) string {
 func TestDamageRevivesNoAdoption(t *testing.T) {
 	t.Parallel()
 	d := setup(t)
+	_, e := d.from.Library.SaveStart(t01, refs.Researcher(), papers.StartRequest{RequestID: "s", Kind: "question", Original: "起点的问题"})
+	must(t, e)
 	other := d.propose(t, users)
 	p := d.previewed(t, d.restore(t))
 	run := d.run(t, p)
@@ -102,8 +108,21 @@ func TestDamageRevivesNoAdoption(t *testing.T) {
 	if n := v.nodes[proposal(p)]; n.verdict == nil || v.unverified(n) == "" {
 		t.Errorf("%+v", n)
 	}
+	// It can have been about anything, so nothing stays certain, whatever its index
+	// says about the files that it wrote.
+	for k, n := range v.nodes {
+		if n.Mainline || n.state != Unknown {
+			t.Errorf("nobody knows, and still %v is %s, mainline %v", k, n.state, n.Mainline)
+		}
+	}
+	if !v.tells("mainline") || v.nodes[Key{Start, refs.Sole}] == nil {
+		t.Errorf("%+v", v.Problems)
+	}
 	again()
 	mend()
+	if v = d.see(t, t01); !v.nodes[Key{Run, d.base}].Mainline || v.nodes[Key{Start, refs.Sole}].state != Open || len(v.Problems) != 0 {
+		t.Errorf("mended: %+v", v.Problems)
+	}
 
 	// The file of an adoption is gone, or says something else.
 	d.adopt(t, p, run)
@@ -259,6 +278,90 @@ func TestIncompletePreviews(t *testing.T) {
 	if v := d.see(t, t01); len(v.Problems) != 0 {
 		t.Errorf("%+v", v.Problems)
 	}
+
+	// The authorization is for the first one. A second one does not stand for it.
+	d.previewed(t, p)
+	last := d.see(t, t01).nodes[proposal(p)].Evidence
+	both, e := os.ReadFile(dir + "index.json")
+	must(t, e)
+	index := raw
+	must(t, os.WriteFile(dir+"index.json", index, 0600))
+	if v := d.see(t, t01); !v.tells("proposals/" + p.ID + "/previews") {
+		t.Errorf("the index is older than the second one: %+v", v.Problems)
+	}
+	log, records := d.away(t, d.work+"/"+jobLog), d.away(t, d.work+"/jobs") // which name both as well
+	if v := d.see(t, t01); !v.tells("proposals/" + p.ID + "/previews") {
+		t.Errorf("only the second one says that it is there: %+v", v.Problems)
+	}
+	records()
+	log()
+	must(t, os.WriteFile(dir+"index.json", both, 0600))
+	first := func(when string, bad bool) {
+		t.Helper()
+		v := d.see(t, t01)
+		told := slices.ContainsFunc(v.Problems, func(x Problem) bool { return strings.Contains(x.Reason, "第 1 次预览") })
+		if told != bad || !bad && len(v.Problems) != 0 {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+		same(t, when, v.nodes[proposal(p)].Evidence, last)
+	}
+	first("whole", false)
+	for _, name := range []string{"1", "1/complete", "1/preview.json"} {
+		back := d.away(t, dir+name)
+		first(name+" is gone", true)
+		back()
+	}
+	back = edit(t, dir+"1/preview.json", func(m map[string]any) { m["status"] = "failed" })
+	first("one member was changed", true)
+	back()
+	// The second one under the name of the first agrees with itself.
+	whole, e := os.ReadFile(dir + "1/preview.json")
+	must(t, e)
+	mark, e := os.ReadFile(dir + "1/complete")
+	must(t, e)
+	var other branch.Preview
+	must(t, json.Unmarshal(whole, &other))
+	other.UnchangedCount++
+	raw, e = json.Marshal(other)
+	must(t, e)
+	must(t, os.WriteFile(dir+"1/preview.json", raw, 0600))
+	must(t, os.WriteFile(dir+"1/complete", []byte(fs.Hash(raw)), 0600))
+	first("another preview has its name", true)
+	if v := d.see(t, t01); len(v.Problems) == 0 || !strings.Contains(v.Problems[0].Reason, "不符") {
+		t.Errorf("%+v", v.Problems)
+	}
+	must(t, os.WriteFile(dir+"1/preview.json", whole, 0600))
+	must(t, os.WriteFile(dir+"1/complete", mark, 0600))
+	first("all is back", false)
+
+	// The one that is shown was lost, or changed, since it was authorized. Neither
+	// the one before it nor what has its name now is shown in its place.
+	d.authorize(t, p)
+	shown := func(v *View) bool {
+		return slices.ContainsFunc(v.nodes[proposal(p)].Evidence, func(r refs.Ref) bool { return r.Kind == "preview" })
+	}
+	if v := d.see(t, t01); len(v.Problems) != 0 || !shown(v) {
+		t.Errorf("%+v", v.Problems)
+	}
+	back = d.away(t, dir+"2")
+	must(t, os.WriteFile(dir+"index.json", index, 0600))
+	if v := d.see(t, t01); !v.tells("proposals/"+p.ID+"/previews") || shown(v) {
+		t.Errorf("the last one is lost: %+v %+v", v.nodes[proposal(p)].Evidence, v.Problems)
+	}
+	back()
+	must(t, os.WriteFile(dir+"index.json", both, 0600))
+	whole, e = os.ReadFile(dir + "2/preview.json")
+	must(t, e)
+	other = branch.Preview{}
+	must(t, json.Unmarshal(whole, &other))
+	other.UnchangedCount++
+	raw, e = json.Marshal(other)
+	must(t, e)
+	must(t, os.WriteFile(dir+"2/preview.json", raw, 0600))
+	must(t, os.WriteFile(dir+"2/complete", []byte(fs.Hash(raw)), 0600))
+	if v := d.see(t, t01); !v.tells("proposals/"+p.ID+"/previews") || shown(v) {
+		t.Errorf("the last one is another: %+v %+v", v.nodes[proposal(p)].Evidence, v.Problems)
+	}
 }
 
 func TestIncompleteJobs(t *testing.T) {
@@ -282,7 +385,39 @@ func TestIncompleteJobs(t *testing.T) {
 		}
 	}
 	look("whole", Waiting)
-	back := d.away(t, name)
+	// The record of a job alone does not end it, and with it what it waits for.
+	stuck := item(t, d.see(t, t01), BudgetConfirm)
+	for _, change := range []map[string]any{{"exec": "exited", "waiting": nil}, {"exec": "abandoned", "waiting": nil}, {"waiting": nil}} {
+		back := edit(t, d.work+"/jobs/"+stuck.Object.ID+"/job.json", func(m map[string]any) { maps.Copy(m, change) })
+		look("the job itself says something else", Unknown)
+		if now := item(t, d.see(t, t01), BudgetConfirm); now.ID != stuck.ID {
+			t.Errorf("%+v", now)
+		}
+		back()
+	}
+	call := item(t, d.see(t, t01), ToolGrant).From.ID
+	back := edit(t, d.work+"/"+call+"/job.json", func(m map[string]any) { m["outcome"], m["required"] = "succeeded", nil })
+	if v := d.see(t, t01); !v.tells(jobLog) { // the other job is still known to wait
+		t.Errorf("a request says that it is done: %+v", v.Problems)
+	}
+	same(t, "what it lacks", d.see(t, t01).asks(p.ID), []string{RunAuthorization, ToolGrant})
+	sum, e := d.see(t, t01).Summary(proposal(p))
+	must(t, e)
+	if i := slices.IndexFunc(sum.Activity.Works, func(w Work) bool { return "jobs/"+w.ID == call }); i < 0 || sum.Activity.Works[i].State != Unknown {
+		t.Errorf("the log and the job disagree on how it ended: %+v", sum.Activity.Works)
+	}
+	back()
+	// What happened, and when, is said once.
+	for _, c := range [][2]string{{`"at":"2`, `"at":"x`}, {`"at":"`, `"then":"`}, {`"type":"`, `"was":"`}, {`"type":"`, `"type":"x`}} {
+		last := bytes.LastIndexByte(whole[:len(whole)-1], '\n') + 1
+		bad := append(slices.Clone(whole[:last]), bytes.Replace(whole[last:], []byte(c[0]), []byte(c[1]), 1)...)
+		must(t, os.WriteFile(name, bad, 0600))
+		if v := d.see(t, t01); !v.tells(jobLog) {
+			t.Errorf("%s instead of %s went unnoticed", c[1], c[0])
+		}
+	}
+	must(t, os.WriteFile(name, whole, 0600))
+	back = d.away(t, name)
 	look("no log", Unknown)
 	back()
 
@@ -322,7 +457,7 @@ func TestIncompleteJobs(t *testing.T) {
 
 	// Behind a line that cannot be read there may be a newer state.
 	must(t, os.WriteFile(name, append(slices.Clone(whole), "x\n"...), 0600))
-	sum, e := d.see(t, t01).Summary(at)
+	sum, e = d.see(t, t01).Summary(at)
 	must(t, e)
 	same(t, "the log breaks off", sum.Activity.State, Unknown)
 }
@@ -348,34 +483,81 @@ func TestOneCopyIsNoProof(t *testing.T) {
 	}
 }
 
-// Adoptions from before decisions existed have only their own record.
+// Adoptions from before decisions existed have only their own record. Which study an
+// adoption belongs to is told by the proposal and the run as well, and all has to
+// agree.
 func TestLegacyAdoptions(t *testing.T) {
 	t.Parallel()
 	d := setup(t)
-	p := d.previewed(t, d.propose(t, every))
+	p, other := d.previewed(t, d.propose(t, every)), d.propose(t, users)
 	run := Key{Run, d.run(t, p)}
-	old := branch.Adoption{Study: t01.ID, Synthetic: true, ID: "adopt-old", Proposal: p.ID, Run: run.ID, By: "decider", At: "2025-05-01T00:00:00Z", Status: "adopted", Reason: "旧的理由"}
+	facts, e := d.Facts(d.base)
+	must(t, e)
+	sha := d.see(t, t01).nodes[run].Evidence[0].SHA256
+	old := branch.Adoption{Schema: "ariadne.adoption/v1", Study: t01.ID, Synthetic: true, ID: "adopt-old", Proposal: p.ID, Run: run.ID, RunSHA256: sha, By: "decider", At: "2025-05-01T00:00:00Z", Status: "adopted", Reason: "旧的理由", Conflicts: []string{}}
+	must(t, os.MkdirAll(d.work+"/adoptions", 0700))
+	name := d.work + "/adoptions/adopt-old.json"
+	unknown := "unknown unknown open"
 	for _, c := range []struct {
 		name string
-		edit func(*branch.Adoption)
+		edit func(map[string]any)
 		want string
-		told bool
+		// told says in which trees there is a problem, that of the real study with the
+		// same id being the other one.
+		told, elsewhere bool
 	}{
-		{"adopted", func(*branch.Adoption) {}, "adopted adopted", false},
-		{"never settled", func(a *branch.Adoption) { a.Status = "undetermined" }, "open open", false},
-		{"of the real study with the same id", func(a *branch.Adoption) { a.Synthetic = false }, "open open", false},
-		{"by a decision that is not there", func(a *branch.Adoption) { a.DecisionRequestID = "nobody" }, "unknown unknown", true},
+		{"adopted", func(map[string]any) {}, "adopted adopted open", false, false},
+		{"never settled", func(m map[string]any) { m["status"], m["conflicts"] = "undetermined", []string{"x"} }, "open open open", false, false},
+		{"it does not say which of the two studies", func(m map[string]any) { delete(m, "synthetic") }, "adopted adopted open", false, false},
+		{"it says null", func(m map[string]any) { m["synthetic"] = nil }, "adopted adopted open", false, false},
+		{"it says the real study", func(m map[string]any) { m["synthetic"] = false }, unknown, true, true},
+		{"it says another study", func(m map[string]any) { m["study"] = "t02" }, unknown, true, false},
+		{"adopted against another one", func(m map[string]any) { m["conflicts"] = []string{"x"} }, unknown, true, false},
+		{"it does not say whether it conflicts", func(m map[string]any) { delete(m, "conflicts") }, unknown, true, false},
+		{"it names a run that is not there", func(m map[string]any) { m["run"] = "r-gone" }, "unknown open open", true, false},
+		{"it names another proposal", func(m map[string]any) { m["proposal"] = other.ID }, "unknown unknown unknown", true, false},
+		{"it names the base", func(m map[string]any) { m["run"], m["run_sha256"] = d.base, facts.RunSHA256 }, "unknown open open", true, false},
+		{"it names another run of that name", func(m map[string]any) { m["run_sha256"] = strings.Repeat("0", 64) }, unknown, true, false},
+		{"it does not say which run it was", func(m map[string]any) { delete(m, "run_sha256") }, unknown, true, false},
+		{"it does not say who", func(m map[string]any) { delete(m, "by") }, unknown, true, false},
+		{"it does not say why", func(m map[string]any) { delete(m, "reason") }, unknown, true, false},
+		{"it is of another format", func(m map[string]any) { m["schema"] = "ariadne.adoption/v9" }, unknown, true, false},
+		{"it does not say how it ended", func(m map[string]any) { delete(m, "status") }, unknown, true, false},
+		{"by a decision that is not there", func(m map[string]any) { m["decision_request_id"] = "nobody" }, unknown, true, false},
 	} {
-		a := old
-		c.edit(&a)
-		raw, e := json.Marshal(a)
+		raw, e := json.Marshal(old)
 		must(t, e)
-		must(t, os.MkdirAll(d.work+"/adoptions", 0700))
-		must(t, os.WriteFile(d.work+"/adoptions/adopt-old.json", raw, 0600))
+		must(t, os.WriteFile(name, raw, 0600))
+		edit(t, name, c.edit)
 		v := d.see(t, t01)
-		same(t, c.name, states(v, proposal(p), run), c.want)
+		same(t, c.name, states(v, proposal(p), run, proposal(other)), c.want)
 		if v.tells("adoptions/adopt-old") != c.told {
 			t.Errorf("%s: %+v", c.name, v.Problems)
+		}
+		f, e := v.Search(Query{Text: "合成"})
+		must(t, e)
+		for _, h := range f.Hits {
+			if h.Node == proposal(p) && (h.State == Adopted) != strings.HasPrefix(c.want, Adopted) {
+				t.Errorf("%s: %+v", c.name, h)
+			}
+		}
+		v = d.see(t, refs.Study{ID: t01.ID})
+		if len(v.nodes) != 0 || v.tells("adoptions/adopt-old") != c.elsewhere {
+			t.Errorf("%s, in the real study: %d nodes, %+v", c.name, len(v.nodes), v.Problems)
+		}
+	}
+	// Nothing is left to tell which of the two it is.
+	old.Proposal, old.Run = "p-gone", "r-gone"
+	raw, e := json.Marshal(old)
+	must(t, e)
+	must(t, os.WriteFile(name, raw, 0600))
+	if v := d.see(t, t01); v.nodes[Key{Run, "r-gone"}].state != Unknown || !v.tells("adoptions/adopt-old") || v.nodes[run].state != Open {
+		t.Errorf("it says which study, and nothing bears it out: %+v", v.Problems)
+	}
+	edit(t, name, func(m map[string]any) { delete(m, "synthetic") })
+	for _, s := range []refs.Study{t01, {ID: t01.ID}} {
+		if v := d.see(t, s); v.nodes[Key{Run, "r-gone"}].state != Unknown || !v.tells("adoptions/adopt-old") || s == t01 && v.nodes[run].state != Open {
+			t.Errorf("%v: %+v", s, v.Problems)
 		}
 	}
 }
@@ -477,15 +659,43 @@ func TestCacheNotFooled(t *testing.T) {
 	if d.see(t, t01); d.from.archives[made] != kept {
 		t.Fatal("verified again, although nothing changed")
 	}
+	// The receipts of all runs lie beside them.
+	receipts := d.runs + "/RECEIPTS.jsonl"
+	raw, e := os.ReadFile(receipts)
+	must(t, e)
+	agrees := func(when string, damaged bool) *View {
+		t.Helper()
+		v := d.see(t, t01)
+		fresh := &Tree{Root: d.Workspace(), Sources: []Source{&Records{Dispatcher: d.Dispatcher, Runs: d.runs, Library: d.from.Library}}}
+		w, e := fresh.Open(t01)
+		must(t, e)
+		k := Key{Run, made}
+		one, e := v.Summary(k)
+		must(t, e)
+		two, e := w.Summary(k)
+		must(t, e)
+		same(t, when, []any{v.Graph(), one, v.Problems}, []any{w.Graph(), two, w.Problems})
+		if v.tells("runs/"+made) != damaged || v.tells("runs/"+d.base) {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+		return v
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.Contains(line, `"run_id":"`+made+`"`) })
+	must(t, os.WriteFile(receipts, []byte(strings.Join(lines, "")), 0600))
+	agrees("its receipt is gone", true)
+	must(t, os.WriteFile(receipts, raw, 0600))
+	agrees("its receipt is back", false)
+	kept = d.from.archives[made]
+	must(t, os.WriteFile(receipts, append(raw, `{"type":"run","run_id":"another"}`+"\n"...), 0600))
+	agrees("a receipt of another run", false)
+	if d.from.archives[made] != kept {
+		t.Error("verified again for the receipt of another run")
+	}
 	swap(t, d.runs+"/"+made+"/run.json")
 	swap(t, d.work+"/proposals/"+p.ID+"/previews/1/preview.json")
 	time.Sleep(tick + 100*time.Millisecond) // so that it is not read for being new
-	v := d.see(t, t01)
-	fresh := &Tree{Root: d.Workspace(), Sources: []Source{&Records{Dispatcher: d.Dispatcher, Runs: d.runs, Library: d.from.Library}}}
-	w, e := fresh.Open(t01)
-	must(t, e)
-	same(t, "a reader that knew the files before", v.Graph(), w.Graph())
-	if !v.tells("runs/"+made) || !v.tells("proposals/"+p.ID+"/previews") {
+	if v := agrees("a reader that knew the files before", true); !v.tells("proposals/" + p.ID + "/previews") {
 		t.Errorf("%+v", v.Problems)
 	}
 }

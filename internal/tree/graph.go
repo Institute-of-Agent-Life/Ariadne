@@ -246,7 +246,7 @@ func (v *View) stateOf(n *node) string {
 }
 
 func (v *View) unverified(n *node) string {
-	if v.decided && !v.unsure[n.Key] || n.Kind == Start {
+	if v.decided && !v.unsure[n.Key] {
 		return ""
 	}
 	return "有决定无法读取，这个状态可能已经改变"

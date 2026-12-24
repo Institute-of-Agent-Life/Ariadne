@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -22,8 +23,11 @@ type work struct {
 	states []*jobs.Job // of each event, if it has one
 	tasks  map[string]jobs.Task
 	last   map[string]*jobs.Job
-	at     map[string]string // of the last state
-	order  []string          // of the jobs, the oldest first
+	// claimed is what the record of a job says if the log does not bear it out.
+	claimed map[string]*jobs.Job
+	split   map[string][]string // tasks whose two records name different studies, with the ids
+	at      map[string]string   // of the last state
+	order   []string            // of the jobs, the oldest first
 	// torn has the jobs whose last state the log does not say, and cut that this
 	// can be any of them. gaps has those with any event that says too little.
 	torn, gaps map[string]error
@@ -49,7 +53,7 @@ func (x *reading) scan() Part {
 	// A job is in the log before it has a record of its own.
 	recorded, e := x.names("jobs")
 	events, bad := s.Read(&jobs.Cursor{})
-	w := work{events: events, states: make([]*jobs.Job, len(events)), tasks: map[string]jobs.Task{}, last: map[string]*jobs.Job{}, at: map[string]string{}, torn: map[string]error{}, gaps: map[string]error{}}
+	w := work{events: events, states: make([]*jobs.Job, len(events)), tasks: map[string]jobs.Task{}, last: map[string]*jobs.Job{}, claimed: map[string]*jobs.Job{}, split: map[string][]string{}, at: map[string]string{}, torn: map[string]error{}, gaps: map[string]error{}}
 	if errors.Is(bad, jobs.ErrUnverified) {
 		p.damaged(jobLog, nil, fmt.Errorf("第 %d 条以后无法读取：%w", len(events), bad))
 		w.cut = true
@@ -61,6 +65,9 @@ func (x *reading) scan() Part {
 		if ev.Type == "task" && json.Unmarshal(ev.Data, &t) == nil {
 			w.tasks[t.ID] = t
 		}
+		if _, e := time.Parse(time.RFC3339Nano, ev.At); e != nil || ev.Type == "" {
+			w.gaps[ev.JobID] = fmt.Errorf("第 %d 条没有写明时间或种类", ev.Seq)
+		}
 		var j jobs.Job
 		if json.Unmarshal(ev.Data, &j) != nil || j.Schema != "ariadne.job/v1" || j.ID != ev.JobID {
 			if slices.Contains(stateful, ev.Type) {
@@ -68,6 +75,9 @@ func (x *reading) scan() Part {
 				w.torn[ev.JobID] = w.gaps[ev.JobID]
 			}
 			continue
+		}
+		if !slices.Contains(stateful, ev.Type) {
+			w.gaps[j.ID] = fmt.Errorf("第 %d 条的种类无法识别", ev.Seq)
 		}
 		delete(w.torn, j.ID)
 		if w.last[j.ID] == nil {
@@ -77,7 +87,7 @@ func (x *reading) scan() Part {
 	}
 	for _, id := range recorded {
 		old := w.last[id]
-		if old != nil && w.torn[id] == nil && stateOf(old) == Done {
+		if old != nil && w.torn[id] == nil && stateOf(old) == Done && len(old.Required) == 0 {
 			continue
 		}
 		var j jobs.Job
@@ -93,17 +103,35 @@ func (x *reading) scan() Part {
 		if slices.ContainsFunc(events, func(ev jobs.Event) bool { return ev.JobID == id && bytes.Equal(ev.Data, raw) }) {
 			continue
 		}
-		w.last[id], w.torn[id] = &j, errors.New("工作日志不完整，缺少工作记录里已有的状态")
-		if old == nil {
-			w.order = append(w.order, id)
+		w.torn[id] = errors.New("工作日志不完整，缺少工作记录里已有的状态")
+		if w.claimed[id] = &j; old == nil {
+			w.last[id], w.order = &j, append(w.order, id)
 		}
-		var t jobs.Task
-		if raw, e = s.Root.ReadFile("tasks/" + j.TaskID + "/task.json"); e == nil && json.Unmarshal(raw, &t) == nil && w.tasks[t.ID].ID == "" {
-			w.tasks[t.ID] = t
+	}
+	looked := map[string]bool{}
+	for _, j := range w.last {
+		if !looked[j.TaskID] {
+			looked[j.TaskID] = true
+			w.compare(s, j.TaskID)
 		}
 	}
 	x.work = w
 	return p
+}
+
+// compare looks at the record that a task has besides the log. One that is lost
+// takes nothing away, but the two must not name different studies.
+func (w *work) compare(s *jobs.Store, id string) {
+	var t jobs.Task
+	raw, e := s.Root.ReadFile("tasks/" + id + "/task.json")
+	if e != nil || json.Unmarshal(raw, &t) != nil || t.ID != id {
+		return
+	}
+	if old := w.tasks[id]; old.ID == "" {
+		w.tasks[id] = t
+	} else if old.Study != t.Study || old.Synthetic != t.Synthetic {
+		w.split[id] = []string{old.Study, t.Study}
+	}
 }
 
 var errClash = errors.New("任务、提案与运行写明的研究不一致，这个工作没有计入任何一个")
@@ -113,6 +141,9 @@ var errClash = errors.New("任务、提案与运行写明的研究不一致，�
 // a real and a synthetic study can share. Unless one of the others tells them
 // apart, the job counts for neither. In doubt it returns the ids that were named.
 func (x *reading) studyOf(j *jobs.Job) (refs.Study, []string, error) {
+	if ids := x.work.split[j.TaskID]; ids != nil {
+		return refs.Study{}, ids, errClash
+	}
 	t := x.work.tasks[j.TaskID]
 	said, ids, unsaid := []refs.Study{}, []string{}, t.Identified()
 	if t.Study != "" {
@@ -120,6 +151,10 @@ func (x *reading) studyOf(j *jobs.Job) (refs.Study, []string, error) {
 		if unsaid == nil {
 			said = append(said, refs.Study{ID: t.Study, Synthetic: t.Synthetic == jobs.Synthetic})
 		}
+	}
+	// A search has the study in its own binding as well.
+	if s, e := j.Search(); e == nil {
+		said, ids = append(said, refs.Study(s.Study)), append(ids, s.Study.ID)
 	}
 	keys := []Key{{Proposal, j.Proposal}}
 	if j.Receipt != nil {
@@ -142,7 +177,7 @@ func (x *reading) studyOf(j *jobs.Job) (refs.Study, []string, error) {
 }
 
 func (x *reading) jobParts(p *Part) {
-	mine := map[string][]Key{}
+	mine, doubtful := map[string][]Key{}, map[string]bool{}
 	x.past = map[string][]Identity{}
 	for _, j := range x.work.states {
 		if j == nil {
@@ -157,8 +192,11 @@ func (x *reading) jobParts(p *Part) {
 		s, ids, e := x.studyOf(j)
 		if e != nil {
 			// Finished work that says too little needs nobody to look at it.
-			if (e == errClash || stateOf(j) != Done) && (ids == nil || slices.Contains(ids, x.study.ID)) {
-				p.damaged("jobs/"+id, nil, e)
+			if ids == nil || slices.Contains(ids, x.study.ID) {
+				if e == errClash || stateOf(j) != Done {
+					p.damaged("jobs/"+id, nil, e)
+				}
+				doubtful[id] = true
 			}
 			continue
 		}
@@ -171,17 +209,28 @@ func (x *reading) jobParts(p *Part) {
 	for i, ev := range x.work.events {
 		nodes, ok := mine[ev.JobID]
 		if !ok {
+			if doubtful[ev.JobID] {
+				p.undecided(jobLog, ev.Seq)
+			}
 			continue
 		}
 		m := Moment{Nodes: nodes, Event: ev.Type, By: x.work.tasks[ev.TaskID].Channel, At: ev.At, Log: jobLog, Seq: ev.Seq}
 		if j := x.work.states[i]; j != nil {
 			m.Event = eventOf(ev.Type, j)
-			if m.Event == Decision && !x.moved(i) {
-				m.Event = ev.Type
+			if m.Event == Decision {
+				moved, known := x.moved(i)
+				if !known {
+					p.undecided(jobLog, ev.Seq)
+				}
+				if !moved {
+					m.Event = ev.Type
+				}
 			}
 			if m.Event == Result {
 				m.Object = Key{Run, j.Receipt.Run}
 			}
+		} else if slices.Contains(stateful, ev.Type) {
+			p.undecided(jobLog, ev.Seq)
 		}
 		p.Moments = append(p.Moments, m)
 	}
@@ -202,18 +251,19 @@ func (x *reading) tears(p *Part, mine map[string][]Key) {
 }
 
 // moved says whether work got past what the researcher confirmed. If the very same
-// thing stops it again, nothing came of it. The last state may still be on its way.
-func (x *reading) moved(i int) bool {
+// thing stops it again, nothing came of it. Until the next state is there nobody
+// knows.
+func (x *reading) moved(i int) (moved, known bool) {
 	kind := map[string]jobs.Wait{"budget_confirmed": "budget_confirm", "risk_approved": "paused"}[x.work.events[i].Type]
 	if kind == "" {
-		return true
+		return true, true
 	}
 	for n := i + 1; n < len(x.work.events); n++ {
 		if j := x.work.states[n]; j != nil && j.ID == x.work.events[i].JobID {
-			return j.Waiting != kind
+			return j.Waiting != kind, true
 		}
 	}
-	return false
+	return false, false
 }
 
 // nodesOf lists what a job works on, what it made first.
@@ -304,22 +354,47 @@ func (x *reading) owed(j *jobs.Job) (Identity, bool) {
 
 func (x *reading) jobPart(p *Part, j *jobs.Job, nodes []Key) {
 	t, now := x.work.tasks[j.TaskID], stateOf(j)
-	if now != Done && (x.work.cut || x.work.torn[j.ID] != nil) {
+	if now != Done && x.work.cut || x.work.torn[j.ID] != nil {
 		now = Unknown
 	}
 	p.Works = append(p.Works, Work{ID: j.ID, Kind: j.Kind, Nodes: nodes, Seat: t.Channel, State: now, At: x.work.at[j.ID]})
-	add := func(i Identity, settled bool) {
-		p.Duties = append(p.Duties, Duty{Identity: i, Asked: Asked{Evidence: []refs.Ref{x.ref("job", j.ID, 0, "")}}, From: Origin{ID: "jobs/" + j.ID}, Nodes: nodes, At: x.work.at[j.ID], Settled: settled})
+	add := func(d Duty) {
+		d.Evidence, d.From, d.Nodes, d.At = []refs.Ref{x.ref("job", j.ID, 0, "")}, Origin{ID: "jobs/" + j.ID}, nodes, x.work.at[j.ID]
+		p.Duties = append(p.Duties, d)
 	}
-	open, waits := x.owed(j)
-	if waits {
-		add(open, false)
+	// Where the log and the record of the job disagree, either may be right, and
+	// neither ends what the other waits for.
+	said, open := []*jobs.Job{j}, []Identity{}
+	if c := x.work.claimed[j.ID]; c != nil && c != j {
+		said = append(said, c)
+	}
+	for _, j := range said {
+		if i, waits := x.owed(j); waits {
+			open = append(open, i)
+			add(Duty{Identity: i, Asked: Asked{Price: price(j)}})
+		}
+		x.requested(p, j, add)
 	}
 	for _, i := range x.past[j.ID] {
-		if !waits || i != open {
-			add(i, true)
+		if !slices.Contains(open, i) {
+			add(Duty{Identity: i, Settled: true})
 		}
 	}
+}
+
+// price is what the job costs as the researcher is asked now. Only a search has
+// one of its own.
+func price(j *jobs.Job) *int64 {
+	if n, ok := j.Asked(); ok {
+		return &n
+	}
+	return nil
+}
+
+// requested says what a run that an assistant asked for still needs. Authorizations
+// are used up by others meanwhile, so that is looked up again and not only taken
+// from the refusal.
+func (x *reading) requested(p *Part, j *jobs.Job, add func(Duty)) {
 	if len(j.Required) == 0 {
 		return
 	}
@@ -328,16 +403,23 @@ func (x *reading) jobPart(p *Part, j *jobs.Job, nodes []Key) {
 		p.damaged("jobs/"+j.ID, nil, e)
 		asks = true
 	}
+	lacks, now := []string{}, x.pins[j.Proposal]
 	for _, need := range j.Required {
-		i := Identity{Object: x.ref(Proposal, j.Proposal, 0, j.ContentSHA256), OriginStep: j.OriginStep}
-		switch needs[need] {
+		lacks = append(lacks, needs[need])
+	}
+	if asks && !now.usable {
+		lacks = append(lacks, RunAuthorization)
+	}
+	slices.Sort(lacks)
+	for _, kind := range slices.Compact(lacks) {
+		d := Duty{Identity: Identity{Obligation: kind, Object: x.ref(Proposal, j.Proposal, 0, j.ContentSHA256), OriginStep: j.OriginStep}, Dropped: !asks}
+		switch kind {
 		case RunAuthorization:
-			pin := x.pins[j.Proposal]
-			i.Obligation, i.BindingSHA256 = RunAuthorization, pin.sha256
-			add(i, !asks || pin.usable)
+			d.BindingSHA256, d.Settled = now.sha256, now.usable
+			add(d)
 		case ToolGrant:
-			i.Obligation, i.BindingSHA256 = ToolGrant, j.ArgumentsSHA256
-			add(i, !asks)
+			d.BindingSHA256 = j.ArgumentsSHA256
+			add(d)
 		}
 	}
 }

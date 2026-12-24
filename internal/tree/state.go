@@ -54,6 +54,18 @@ func newSeen() Seen {
 	return Seen{map[string]int64{}, map[string][]int64{}, map[string][]string{}}
 }
 
+// whole says whether nothing in it is null, which would read like empty.
+func (s *Seen) whole() bool {
+	null := s.Logs == nil || s.Events == nil || s.Objects == nil
+	for _, list := range s.Events {
+		null = null || list == nil
+	}
+	for _, list := range s.Objects {
+		null = null || list == nil
+	}
+	return !null
+}
+
 type Record struct {
 	Seq int `json:"seq"`
 	Action
@@ -113,7 +125,7 @@ func lines(r *os.Root, name string) ([]Record, int64, error) {
 			break
 		}
 		var x Record
-		if fs.Decode(line, &x) != nil || x.Seq != len(out)+1 || !x.whole() {
+		if fs.Decode(line, &x) != nil || x.Seq != len(out)+1 || !x.whole() || !x.exact(line) {
 			return out, end, ErrDamaged
 		}
 		out, end = append(out, x), end+int64(len(line))
@@ -127,7 +139,14 @@ func lines(r *os.Root, name string) ([]Record, int64, error) {
 // whole checks that a line has what its kind needs. One that lacks something was
 // not written by Act.
 func (x Record) whole() bool {
-	return x.Action.valid() && x.By.IsResearcher() && !x.At.IsZero() && (x.Kind == Viewed) == (x.Seen != nil) && (len(x.Scope) == 0 || len(x.Seen.Logs) == 0)
+	return x.Action.valid() && x.By.IsResearcher() && !x.At.IsZero() && (x.Kind == Viewed) == (x.Seen != nil) && (x.Seen == nil || x.Seen.whole()) && (len(x.Scope) == 0 || len(x.Seen.Logs) == 0)
+}
+
+// exact says whether the line is what Act writes for this record. A member that is
+// missing reads like one that is empty or null, and only here the difference shows.
+func (x Record) exact(line []byte) bool {
+	raw, e := json.Marshal(x)
+	return e == nil && bytes.Equal(append(raw, '\n'), line)
 }
 
 func (t *Tree) load(s refs.Study) (state, error) {

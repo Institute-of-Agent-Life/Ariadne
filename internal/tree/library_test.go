@@ -60,6 +60,21 @@ func TestInterruptedWriter(t *testing.T) {
 			} else if s.State != Unreadable || !strings.Contains(s.Reason, "重新打开") || v.nodes[Key{Run, d.base}] == nil {
 				t.Errorf("%+v", s)
 			}
+			if at != "committed" {
+				return
+			}
+			// Without its mark no writer will finish it, so the tree does not say so.
+			marks, e := filepath.Glob(d.work + "/intents/" + t01.Dir() + "/open/*")
+			must(t, e)
+			if len(marks) != 1 {
+				t.Fatal(marks)
+			}
+			must(t, os.Remove(marks[0]))
+			v = d.see(t, t01)
+			s = v.Sources[slices.IndexFunc(v.Sources, func(s SourceState) bool { return s.Name == Library })]
+			if s.State != Unreadable || strings.Contains(s.Reason, "重新打开") || v.nodes[Key{Start, refs.Sole}] != nil {
+				t.Errorf("without a mark: %+v", s)
+			}
 		})
 	}
 }
@@ -114,6 +129,11 @@ func TestDamagedLibrary(t *testing.T) {
 	if v = d.see(t, t01); !v.tells("direction/d2") || v.nodes[d1].Problem != "" {
 		t.Errorf("an idea names a direction that is gone: %+v", v.Problems)
 	}
+	list := d.away(t, in("intents")) // nothing else says that it was there
+	if v = d.see(t, t01); !v.tells("direction/d2") || v.nodes[d2] == nil || v.nodes[d2].Problem == "" {
+		t.Errorf("only an idea names a direction that is gone: %+v", v.Problems)
+	}
+	list()
 	back()
 	// The version before the last one does not take its place, and what is lost
 	// altogether is not said never to have been.
@@ -131,6 +151,21 @@ func TestDamagedLibrary(t *testing.T) {
 			t.Errorf("ideas%s is gone: %+v", name, v.Problems)
 		}
 		back()
+	}
+	// A version that was changed since it was stored is not what was stored.
+	for _, name := range []string{"/d1/v2.json", "/d1/v1.json"} {
+		raw, e := os.ReadFile(in("directions") + name)
+		must(t, e)
+		changed := strings.Replace(string(raw), "再看一次", "改过的下一步", 1)
+		if changed == string(raw) {
+			t.Fatal("nothing to change")
+		}
+		must(t, os.WriteFile(in("directions")+name, []byte(changed), 0600))
+		v = d.see(t, t01)
+		if bad := name == "/d1/v2.json"; v.tells("direction/d1") != bad || (v.nodes[d1].Problem != "") != bad || v.nodes[d2].Problem != "" || finds(v, "改过的下一步") {
+			t.Errorf("%s was changed: %+v", name, v.Problems)
+		}
+		must(t, os.WriteFile(in("directions")+name, raw, 0600))
 	}
 	// Without the intents, or some of them, nobody knows whether this is all.
 	names, e := filepath.Glob(in("intents") + "/i-*.json")
