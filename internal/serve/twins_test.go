@@ -2,9 +2,11 @@ package serve
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -165,6 +168,29 @@ func TestEarlierTaskHandedBack(t *testing.T) {
 			if back.Handback.At == "" || back.Handback.TakeoverID != took.Takeover.ID || (back.Budget != nil) != (id == "new") {
 				t.Error(id, back)
 			}
+		}
+	}
+}
+
+// A grant to search for one study does not serve the other one with its id. What an
+// assistant asks for is for the study of its own task.
+func TestTwinSearch(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	x := searching{t, b, work, b.d.Jobs()}
+	allow(t, x.s, refs.Study{ID: v86.ID})
+	if out, e := x.ask("early", "one", "reply speed"); !errors.Is(e, policy.ErrDenied) || x.requests("one") != 0 {
+		t.Fatal(out, e)
+	}
+	for kind, want := range map[string]error{`"synthetic":true,`: nil, `"synthetic":false,`: jobs.ErrConflict, "": jobs.ErrUnverified} {
+		name := fmt.Sprintf("turn-%x", kind)
+		id := jobs.ID(name)
+		saveJSON(t, filepath.Join(work, "tasks", name, "task.json"), json.RawMessage(`{"id":"`+name+`","study":"v86",`+kind+`"channel":"a"}`))
+		saveJSON(t, filepath.Join(work, "jobs", id, "job.json"), jobs.Job{Schema: "ariadne.job/v1", ID: id, Binding: jobs.Binding{RequestID: name, TaskID: name, Kind: "model_turn", Executor: "agent"}})
+		bound, task, e := b.Search().Ledger.(ledger).bind(library.Task{RequestID: "asked", Study: v86, Parent: id, Library: "one"})
+		if want == nil && (e != nil || bound.TaskID != name || task.Synthetic != jobs.Synthetic) || !errors.Is(e, want) {
+			t.Error(kind, bound.TaskID, e)
 		}
 	}
 }

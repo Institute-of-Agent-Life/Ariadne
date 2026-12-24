@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -181,7 +182,15 @@ func (a *api) tree(w http.ResponseWriter) {
 		}
 		runs = append(runs, run)
 	}
-	reply(w, 200, lineage.BuildTree(runs))
+	estimated := []string{}
+	for _, run := range runs {
+		if run.Eligibility.OK() {
+			estimated = append(estimated, run.ID)
+		}
+	}
+	if a.shown(w, "tree", estimated...) {
+		reply(w, 200, lineage.BuildTree(runs))
+	}
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -274,8 +283,14 @@ func (a *api) paths(w http.ResponseWriter, q url.Values, id string, parts []stri
 	var err error
 	switch {
 	case len(parts) == 1 && parts[0] == "maps":
-		result, err = run.Maps()
+		var maps *lineage.Maps
+		if maps, err = run.Maps(); err == nil {
+			result, err = a.withBound(id, maps)
+		}
 	case len(parts) == 1 && parts[0] == "coefficient":
+		if !a.shown(w, "coefficient", id) {
+			return
+		}
 		result, err = run.Coefficient()
 	case len(parts) == 2 && parts[0] == "units":
 		var unit *lineage.Unit
@@ -307,14 +322,19 @@ func (a *api) locate(w http.ResponseWriter, data []byte) {
 	var input struct {
 		Context lineage.Context `json:"context"`
 		To      string          `json:"to"`
+		Theory  string          `json:"theory,omitempty"`
 	}
-	if !decode(data, &input) || !validContext(input.Context) {
+	if !decode(data, &input) || !validContext(input.Context) || !slices.Contains([]string{"", "declared", "bound"}, input.Theory) {
 		failure(w, lineage.ErrBadRequest)
 		return
 	}
 	ctx := input.Context
 	run := a.eligible(w, ctx.Run)
 	if run == nil {
+		return
+	}
+	if input.Theory == "bound" {
+		a.locateBound(w, ctx, input.To)
 		return
 	}
 	var records []string

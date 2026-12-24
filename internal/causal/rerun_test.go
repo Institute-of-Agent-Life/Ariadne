@@ -161,6 +161,14 @@ func TestRerun(t *testing.T) {
 	}
 	_, err = l.LocateBound(study, run, "nothing", "flow")
 	is(t, err, refs.ErrNotFound)
+	drawn, state, err := l.BoundTheory(study, run)
+	must(t, err)
+	has := func(id string) bool {
+		return slices.ContainsFunc(drawn.Edges, func(e lineage.TheoryEdge) bool { return e.ID == id })
+	}
+	if state != "" || !has("w-urgency") || has("w-trust") {
+		t.Fatalf("%s %+v", state, drawn)
+	}
 }
 
 func TestRerunLater(t *testing.T) {

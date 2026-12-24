@@ -130,7 +130,7 @@ func TestP10_R05_11_Preview(t *testing.T) {
 	if !links[0].Outdated {
 		t.Fatal("the run still looks current")
 	}
-	d, err := l.Draft(study, "draft")
+	d, err := l.Draft(l.newest(t, "experiment", "draft"))
 	must(t, err)
 	equal(t, d.Experiment.Model, three.Ref)
 	// Evidence that was withdrawn cannot be used anew.
@@ -258,7 +258,7 @@ func (l *lab) judged(t testing.TB) (string, []Judgment) {
 		id = all[0]
 		return err
 	}))
-	out, err := l.JudgeFork(study, id)
+	out, err := l.JudgeFork(l.newest(t, "fork", id))
 	must(t, err)
 	return id, out
 }

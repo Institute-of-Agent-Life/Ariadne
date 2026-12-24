@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestStudyKind(t *testing.T) {
@@ -394,5 +395,16 @@ func TestEarlierTask(t *testing.T) {
 	must(t, e)
 	if n := len(slices.DeleteFunc(log, func(ev Event) bool { return ev.Type != "task" || ev.TaskID != "old" })); n != 1 {
 		t.Fatal("registered again", n)
+	}
+}
+
+// A search that does not say which study it is for is none.
+func TestSearchSaysItsStudy(t *testing.T) {
+	for text, want := range map[string]bool{`,"synthetic":true`: true, `,"synthetic":false`: true, `,"synthetic":null`: false, "": false} {
+		args := []byte(`{"study":{"id":"s"` + text + `},"library":"one","query_sha256":"q","filters_sha256":"f","disciplines":["d"],"egress":"e","price":0}`)
+		x, e := (&Job{Binding: Binding{Kind: LibrarySearch, Args: args, ArgumentsSHA256: sum(args)}}).Search()
+		if (e == nil) != want || want && x.Owner() != (refs.Study{ID: "s", Synthetic: text == `,"synthetic":true`}) {
+			t.Error(text, x.Study, e)
+		}
 	}
 }

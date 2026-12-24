@@ -278,10 +278,12 @@ func combos(rows map[string][]jobs.Wait) map[string]bool {
 // save. A new place, or one that saves under another type, fails the test
 // until someone has read what it writes. The waits follow from the code: only
 // finish, issue, continueWaiting, cancelUnstarted, resume and the abandoning
-// branch of Resolve clear them, so a job that was lost keeps its own.
+// branch of resolve clear them, so a job that was lost keeps its own.
 var jobWriters = map[string]string{
 	"register registered":                 "registered/ registered/researcher_input",
 	"issue waiting":                       "registered/paused registered/budget_confirm",
+	"askAgain waiting":                    "registered/budget_confirm",
+	"QuoteSearch waiting":                 "registered/budget_confirm",
 	"block blocked":                       "exited/",
 	"issue reserved":                      "reserved/",
 	"issue intent":                        "intent/",
@@ -293,7 +295,7 @@ var jobWriters = map[string]string{
 	"ContinueRisk risk_approved":          "registered/",
 	"ContinueRiskExternal risk_approved":  "registered/",
 	"AwaitResearcher researcher_answered": "registered/",
-	"acceptAt started":                    "started/",
+	"start started":                       "started/",
 	"external started":                    "started/",
 	"Supervise started":                   "started/",
 	"Control paused":                      "started/paused",
@@ -304,8 +306,8 @@ var jobWriters = map[string]string{
 	"lost unverified":                     "unverified/ unverified/paused unverified/budget_confirm unverified/researcher_input",
 	"finish exited":                       "exited/",
 	"settle settled":                      "exited/ exited/paused exited/budget_confirm exited/researcher_input unverified/ unverified/paused unverified/budget_confirm unverified/researcher_input",
-	"Resolve abandoned":                   "abandoned/",
-	"Resolve resolved":                    "exited/ exited/paused exited/budget_confirm exited/researcher_input",
+	"resolve abandoned":                   "abandoned/",
+	"resolve resolved":                    "exited/ exited/paused exited/budget_confirm exited/researcher_input",
 	"cancelUnstarted blocked":             "exited/",
 	"cancelUnstarted abandoned":           "abandoned/",
 	"pending blocked":                     "exited/",

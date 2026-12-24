@@ -43,6 +43,9 @@ type Object struct {
 	ChangeSHA256     string   `json:"code_change_sha256,omitempty"`
 	// Records from before this was written say nothing here.
 	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
+	// Runless is the object of a grant for a study that has no run yet. All that
+	// belongs to a run stays empty then.
+	Runless json.RawMessage `json:"runless,omitempty"`
 }
 
 // Owner is the study of the object that a record holds.
@@ -277,6 +280,9 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 			if !safe.MatchString(g.ID) || ids[g.ID] || g.Fingerprint == "" || g.Object.Study != p.Study || g.Object.Synthetic != p.Synthetic || g.Limits.Count < 0 || g.Limits.Cost < 0 || g.Limits.Seconds < 0 || g.Limits.Processes < 0 {
 				return ErrDenied
 			}
+			if !g.sound() {
+				return ErrDenied
+			}
 			if !seen[g.Fingerprint] && g.Fingerprint != Local() {
 				if _, e := recorded(s, g.Fingerprint); e != nil {
 					return e
@@ -430,6 +436,8 @@ func Action(j *jobs.Job, excerpt bool) string {
 		return "assist_code"
 	case "yuki":
 		return "yuki_delegate"
+	case jobs.LibrarySearch:
+		return "search_library"
 	case "tool_call":
 		switch j.Tool {
 		case "describe_run", "contrast":
@@ -460,7 +468,7 @@ func covers(allowed, needed []string) bool {
 }
 
 var ranks = map[string]int{"suggest": 1, "branch": 2, "simulate": 3, "trial": 4, "explore": 5}
-var required = map[string]int{"model_call": 1, "read_summary": 1, "read_excerpt": 1, "propose": 2, "assist_code": 2, "preview": 3, "run_derived": 4, "background": 5, "yuki_delegate": 5}
+var required = map[string]int{"model_call": 1, "read_summary": 1, "read_excerpt": 1, "read_source": 1, "search_library": 1, "propose": 2, "assist_code": 2, "preview": 3, "run_derived": 4, "background": 5, "yuki_delegate": 5}
 
 func Allows(level, action string) bool {
 	return action == "resume_after_risk" || required[action] > 0 && ranks[level] >= required[action]
@@ -488,7 +496,7 @@ func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (
 	local := j.Kind == "preview" || j.Kind == "run"
 	r.Study, r.Synthetic = o.Study, o.Synthetic
 	r.Local = budget.LocalProcess(j.Kind)
-	if j.Executor == Local() && local {
+	if j.Executor == Local() && (local || j.Kind == jobs.LibrarySearch) {
 		r.Channel = "local"
 	} else {
 		if j.PolicyVersion < 1 {
@@ -515,6 +523,13 @@ func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (
 			continue
 		}
 		a := g.Object
+		if len(a.Runless)+len(o.Runless) > 0 {
+			if !a.coversRunless(action, o) {
+				continue
+			}
+			r.Grant, r.Limits, r.Seconds = g.ID, g.Limits, max(1, o.WallSeconds)
+			return r, nil
+		}
 		if o.SelectionSHA256 != "" && a.SelectionSHA256 != o.SelectionSHA256 || action == "read_excerpt" && (o.SelectionSHA256 == "" || o.Selection == "" || o.SelectionVersion != 0) {
 			continue
 		}
@@ -569,6 +584,9 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 	// an exact review binding, never for a caller-chosen origin prefix.
 	source := resolve
 	resolve = func(j *jobs.Job) (Object, error) {
+		if j.Kind == jobs.LibrarySearch {
+			return searched(j)
+		}
 		if j.Kind == "model_turn" && safe.MatchString(j.ContextID) {
 			if r, e := RiskState(s, j.ContextID); e == nil && r.Review.RequestID != "" && same(r.Review, j.Binding) {
 				return r.Object, nil

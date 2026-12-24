@@ -278,6 +278,9 @@ func (s *Store) recoverOne(j *Job) error {
 		if r := j.Resolution; r != nil && r.Usage != nil && j.CostState != "settled" {
 			return s.settle(j, r.ProviderID, *r.Usage)
 		}
+		if r := j.Receipt; j.Kind == LibrarySearch && r != nil && r.Amount != nil && j.CostState != "settled" {
+			return s.settle(j, j.Accepted, *r.Amount)
+		}
 		if j.Kind == "model_turn" && j.Outcome == "succeeded" && j.CostState != "settled" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 			// FinishExternal can precede the adapter's own Settle call.
 			lease, e := s.lock(j.dir()+"run.lock", true)
@@ -295,6 +298,12 @@ func (s *Store) recoverOne(j *Job) error {
 		}
 		return nil
 	case "started", "intent":
+		if j.Kind == LibrarySearch {
+			if j.Exec == "intent" && j.StopRequested && s.voidable(j) == nil {
+				return s.abandon(j)
+			}
+			return nil // only whoever has the database can say what became of it
+		}
 	default:
 		return nil
 	}

@@ -40,7 +40,7 @@ func TestServeRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer
 			code := run([]string{"serve", "-runs", tc.dir, "-workspace", tc.ws, "-addr", tc.addr}, &out, &stderr)
-			if code != 2 || out.Len() != 0 || stderr.Len() == 0 || strings.Contains(stderr.String(), "usage: ariadne baseline") {
+			if code != 2 || out.Len() != 0 || stderr.Len() == 0 || strings.Contains(stderr.String(), commands) {
 				t.Fatalf("exit %d %q %q", code, out.String(), stderr.String())
 			}
 		})

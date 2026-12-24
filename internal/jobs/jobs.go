@@ -96,6 +96,8 @@ type Job struct {
 	Note          string            `json:"note,omitempty"`
 	Cause         *Cause            `json:"cause,omitempty"`
 	Receipt       *Receipt          `json:"receipt,omitempty"`
+	Price         *int64            `json:"price,omitempty"`   // of a search, if the database raised or lowered it since
+	Records       string            `json:"records,omitempty"` // where the database would find a search, as it was sent
 	Resolution    *Resolution       `json:"resolution,omitempty"`
 	// Wall time is charged from these two marks. An empty end means that
 	// nothing recorded when the work stopped.
@@ -116,6 +118,7 @@ type Receipt struct {
 	Reason        string            `json:"reason,omitempty"`
 	Keys          []string          `json:"keys,omitempty"`
 	Ended         string            `json:"ended_at,omitempty"`
+	Amount        *int64            `json:"amount,omitempty"` // what a search costs, until it is settled
 	// Evidence says for a remote job which layers were proven. Without it the
 	// end of the job counts as proof, as it does for a local process.
 	Evidence map[string]string `json:"evidence,omitempty"`
@@ -429,7 +432,7 @@ func (s *Store) dispatch(b Binding, run func(*Job) error) (*Job, error) {
 // Begin is called under dispatch.lock. A P03 caller supplies the legacy
 // registration writer to keep its exact authorization binding readable.
 func (s *Store) Begin(b Binding, t Task, runs string, version int, register func() error) (*Job, string, error) {
-	if !safe.MatchString(b.RequestID) || !safe.MatchString(t.ID) || t.ID != b.TaskID || b.StepKey == "" || b.OriginStep == "" || !slices.Contains([]string{"run", "preview", "model_turn", "tool_call", "assist", "yuki"}, b.Kind) {
+	if !safe.MatchString(b.RequestID) || !safe.MatchString(t.ID) || t.ID != b.TaskID || b.StepKey == "" || b.OriginStep == "" || !slices.Contains([]string{"run", "preview", "model_turn", "tool_call", "assist", "yuki", LibrarySearch}, b.Kind) {
 		return nil, "", ErrConflict
 	}
 	if _, err := json.Marshal(b); err != nil {
@@ -438,6 +441,7 @@ func (s *Store) Begin(b Binding, t Task, runs string, version int, register func
 	if b.Kind == "model_turn" && (b.ContextID == "" || b.ContextSHA256 == "") ||
 		b.Kind == "tool_call" && (b.Tool == "" || b.ArgumentsSHA256 == "" || b.CallID == "") ||
 		b.Kind == "assist" && (b.CopySHA256 == "" || b.InstructionSHA256 == "") ||
+		b.Kind == LibrarySearch && !b.searches() ||
 		b.Kind == "yuki" && (b.Yuki == nil || b.Yuki.Origin == "" || b.Yuki.Operation == "" || b.Yuki.PayloadHash == "") {
 		return nil, "", ErrConflict
 	}
@@ -764,7 +768,15 @@ func (s *Store) Enter(id, name string) error {
 }
 func (s *Store) accept(j *Job, provider string) error { return s.acceptAt(j, provider, now()) }
 func (s *Store) acceptAt(j *Job, provider, at string) error {
-	if provider == "" || j.script() || j.Exec != "intent" {
+	if provider == "" {
+		return ErrConflict
+	}
+	return s.start(j, provider, at)
+}
+
+// start records that work left. What the provider calls it may not be known yet.
+func (s *Store) start(j *Job, provider, at string) error {
+	if j.script() || j.Exec != "intent" {
 		return ErrConflict
 	}
 	j.Accepted = provider
@@ -893,6 +905,9 @@ func (j *Job) OneCharge() bool {
 // checkUsage compares a charge with the saved reply. A reply that cannot be
 // read now may still show another amount later, so it settles nothing.
 func (s *Store) checkUsage(j *Job, source string, amount int64) error {
+	if j.Kind == LibrarySearch && j.Receipt != nil && j.Receipt.Amount != nil && (source != j.Accepted || amount != *j.Receipt.Amount) {
+		return ErrConflict
+	}
 	if !j.OneCharge() {
 		return nil
 	}
@@ -1010,7 +1025,13 @@ func (g Grant) matches(j *Job) bool {
 	return g.Nonce != "" && sum([]byte(g.Nonce)) == j.GrantNonceSHA256 && g.Digest == sum(raw(j.Binding))
 }
 
-func (s *Store) Resolve(id string, r Resolution) error {
+func (s *Store) Resolve(id string, r Resolution) error { return s.resolve(id, r, false) }
+
+// ResolveHeld is Resolve for a caller that holds the search since before it looked
+// for stored results.
+func (s *Store) ResolveHeld(id string, r Resolution) error { return s.resolve(id, r, true) }
+
+func (s *Store) resolve(id string, r Resolution, held bool) error {
 	if _, err := s.Conflict(id); err == nil {
 		return s.resolveConflict(id, r)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -1031,6 +1052,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 				return ErrUnverified
 			}
 			for _, name := range []string{"grant.json", "started"} {
+				if name == "grant.json" && j.Kind == LibrarySearch {
+					continue // it had one when its price changed, and only its start says that it left
+				}
 				if _, err := s.Root.Lstat(j.dir() + name); !errors.Is(err, os.ErrNotExist) {
 					return ErrUnverified
 				}
@@ -1044,9 +1068,16 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			j.Exec, j.Outcome, j.Waiting, j.CostState = "abandoned", "abandoned", "", "settled"
 			return s.save(j, "abandoned")
 		}
+		if j.Kind == LibrarySearch {
+			release, e := s.closing(j, r, held)
+			if e != nil {
+				return e
+			}
+			defer release()
+		}
 		if j.Exec == "exited" && j.CostState == "unknown" && !j.script() {
 			// The job has ended and only its cost is open.
-			if r.Usage == nil || *r.Usage < 0 || r.ProviderID == "" || r.ProviderID != j.Accepted || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
+			if r.Usage == nil || *r.Usage < 0 || !j.called(r.ProviderID) || !r.ConfirmUsage || strings.TrimSpace(r.Reason) == "" {
 				return ErrUnverified
 			}
 			if r != (Resolution{ConfirmUsage: true, Outcome: j.Outcome, ProviderID: r.ProviderID, Usage: r.Usage, Reason: r.Reason}) {
@@ -1060,7 +1091,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			}
 			// The decision is kept before the charge. A charge that is found later
 			// then still says why.
-			j.Resolution = &r
+			j.Resolution, j.Accepted = &r, r.ProviderID
 			if e := s.save(j, "resolved"); e != nil {
 				return e
 			}
@@ -1074,7 +1105,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 		}
 		proof := false
 		if r.Usage != nil || r.ProviderID != "" {
-			if j.script() || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || j.Accepted != r.ProviderID {
+			if j.script() || r.Outcome == "abandoned" || r.Usage == nil || *r.Usage < 0 || strings.TrimSpace(r.ProviderID) == "" || !j.called(r.ProviderID) {
 				return ErrUnverified
 			}
 			if len(j.Usage) > 0 {
@@ -1141,7 +1172,7 @@ func (s *Store) Resolve(id string, r Resolution) error {
 			// Resolve the origin only. The reservation remains outstanding.
 			proof = true
 		}
-		if !j.script() && (r.Outcome == "failed" || r.Outcome == "stopped") {
+		if !j.script() && j.Kind != LibrarySearch && (r.Outcome == "failed" || r.Outcome == "stopped") {
 			proof = true
 		}
 		if !proof && !r.AcceptRisk {
@@ -1154,6 +1185,9 @@ func (s *Store) Resolve(id string, r Resolution) error {
 				return e
 			}
 			return s.finish(j, verified)
+		}
+		if j.Kind == LibrarySearch {
+			j.Accepted = r.ProviderID
 		}
 		j.Exec = "exited"
 		j.Outcome = r.Outcome

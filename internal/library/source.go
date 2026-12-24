@@ -68,18 +68,40 @@ func (a *Article) check(r *Reader, id string) error {
 	return nil
 }
 
+func (a Article) stated() error {
+	switch {
+	case blank(a.Title):
+		return invalid("title")
+	case !one(a.Edition, "preprint", "published", "correction", "other"):
+		return invalid("edition")
+	case !one(a.File.Kind, "pdf", "html", "text"), !digest(a.File.SHA256):
+		return invalid("file")
+	}
+	return nil
+}
+
+// CheckSource says what AddSource would refuse, before anybody keeps the file.
+func (s *Store) CheckSource(study refs.Study, q SourceRequest) error {
+	if err := q.stated(); err != nil {
+		return err
+	}
+	return s.Journal.Read(study, []refs.Lock{refs.Library}, func(v *refs.View) error {
+		r := s.At(v)
+		if err := r.sameReading(q.name("source"), q.File); err != nil {
+			return err
+		}
+		return q.check(r, q.name("source"))
+	})
+}
+
 // AddSource registers an article, or a new version of it. The text of its file
 // is read on the first import.
 func (s *Store) AddSource(study refs.Study, by refs.Actor, q SourceRequest) (refs.Object, error) {
-	switch {
-	case !by.IsResearcher():
+	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
-	case blank(q.Title):
-		return refs.Object{}, invalid("title")
-	case !one(q.Edition, "preprint", "published", "correction", "other"):
-		return refs.Object{}, invalid("edition")
-	case !one(q.File.Kind, "pdf", "html", "text"), !digest(q.File.SHA256):
-		return refs.Object{}, invalid("file")
+	}
+	if err := q.stated(); err != nil {
+		return refs.Object{}, err
 	}
 	text, err := s.text(study, q.File)
 	if err != nil {
