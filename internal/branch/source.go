@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -24,7 +25,16 @@ func (b *baseData) arguments(p *Proposal) []string {
 		x := b.levers[c.Lever]
 		switch x.Kind {
 		case "enum":
-			argv[x.Position] = x.Values[c.New].Argv
+			argv[x.Position] = x.Values[c.New].Argv.Word
+		case scopeModel:
+			word := x.Values[c.New].Argv.Word
+			if _, at, _ := x.Setting(argv); at < 0 {
+				tail = append(tail, x.Flag, word)
+			} else if strings.Contains(argv[at], "=") {
+				argv[at] = x.Flag + "=" + word
+			} else {
+				argv[at+1] = word
+			}
 		case "option":
 			flags[x.Flag] = true
 			if c.New != x.Default {
@@ -84,15 +94,15 @@ func (b *baseData) derive(p *Proposal) (baseline.Manifest, map[string][]byte, er
 			decl.Flow.Nodes[i].Label += note
 		}
 	}
-	rule := b.levers["dedupe"].Values[b.values["dedupe"]].Argv
+	rule := b.levers["dedupe"].Values[b.values["dedupe"]].Argv.Word
 	restored := b.sets["restore"]
 	for _, c := range p.Changes {
 		l := b.levers[c.Lever]
 		switch l.Kind {
 		case "enum":
 			v := l.Values[c.New]
-			decl.Rules[v.Argv] = *v.Rule
-			rule = v.Argv
+			decl.Rules[v.Argv.Word] = *v.Rule
+			rule = v.Argv.Word
 		case "option":
 			cols := decl.Levels["membership"].Columns
 			for k := range l.Values[c.Old].MembershipColumns {
@@ -122,6 +132,9 @@ func (b *baseData) derive(p *Proposal) (baseline.Manifest, map[string][]byte, er
 		}
 	}
 	files[b.declarationFile] = encode(decl)
+	if p.Scope == scopeModel {
+		files[b.declarationFile] = relabeled(b.files[b.declarationFile], decl)
+	}
 	for i, f := range m.Files {
 		if f.Path == b.declarationFile {
 			m.Files[i].SHA256 = hash(files[f.Path])

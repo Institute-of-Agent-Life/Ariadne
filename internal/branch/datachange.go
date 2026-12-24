@@ -475,8 +475,11 @@ func arrival(kind string, old, next row) string {
 
 // reachedBy follows the declared flow from the replaced files. A script, or a
 // table without a place in the flow, can alter every step. The coefficient is
-// only reached through an estimate.
-func (b *baseData) reachedBy(p *Proposal) []Reached {
+// only reached through an estimate. A model acts after the cleaning.
+func (b *baseData) reachedBy(p *Proposal, v *Preview) []Reached {
+	if p.Scope == scopeModel {
+		return b.reachedByModel(p, v)
+	}
 	if p.Scope != scopeInputs {
 		return b.reaches()
 	}

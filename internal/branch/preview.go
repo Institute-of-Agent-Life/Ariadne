@@ -343,7 +343,7 @@ func (b *baseData) valuesFor(data tables, level, id string, fields ...string) ro
 type Reached struct{ Kind, ID string }
 
 // reaches follows the declared flow from the nodes that a change acts on. Every
-// lever and every change of code acts on the cleaning, as derive does.
+// lever of the cleaning and every change of code acts there, as derive does.
 func (b *baseData) reaches() (out []Reached) {
 	return b.downstream(func(n lineage.FlowNode) bool { return n.Kind == "cleaning" })
 }
@@ -405,7 +405,7 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 			continue
 		}
 		v.Units = append(v.Units, UnitDiff{k, old, next})
-		if !p.allows(b, "", k) {
+		if !p.allows(b, "", k) || p.Scope == scopeModel && !b.resampled(b.data["unit"][k], t["unit"][k]) {
 			outside[k] = true
 		}
 	}
@@ -425,7 +425,7 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	}
 	v.Outside = sorted(outside)
 	v.InScope = len(outside) == 0
-	for _, x := range b.reachedBy(p) {
+	for _, x := range b.reachedBy(p, v) {
 		v.Downstream = append(v.Downstream, Downstream{x.ID, "未重算"})
 	}
 	scope, delta := p.reach()

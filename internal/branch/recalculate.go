@@ -127,8 +127,7 @@ func (d *Dispatcher) Declarations(run refs.Ref) (levers, model string, err error
 	case sha256 != run.SHA256:
 		return "", "", refs.ErrDigest
 	}
-	// A declaration that this dispatcher cannot read has no lever to turn. No
-	// kind of lever changes a model yet.
+	// A declaration that this dispatcher cannot read has no lever to turn.
 	if _, e = d.pastBase(run.ID); errors.Is(e, ErrInvalid) {
 		return "", "", &refs.Refusal{Reason: "model_lever_missing"}
 	} else if e != nil {

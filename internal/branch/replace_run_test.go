@@ -893,7 +893,7 @@ func TestReplaceAbsent(t *testing.T) {
 	if !maps.Equal(v.Counts, map[string]int{"entered": v.Counts["entered"], "left": 0, "relabeled": v.Counts["relabeled"], "reweighted": 0}) {
 		t.Error(v.Counts)
 	}
-	if want := b.reaches(); !reflect.DeepEqual(b.reachedBy(p), want) {
+	if want := b.reaches(); !reflect.DeepEqual(b.reachedBy(p, nil), want) {
 		t.Error(want)
 	}
 }

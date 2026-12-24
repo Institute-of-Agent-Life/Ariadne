@@ -16,23 +16,7 @@ import (
 )
 
 // Field is fixed by the comparison contract, independently of model.json.
-func Field(flag string) string {
-	switch flag {
-	case "--spec":
-		return "terms"
-	case "--sample":
-		return "sample"
-	case "--engine":
-		return "engine"
-	case "--vcov":
-		return "inference"
-	case "--products":
-		return "products"
-	case "--joint":
-		return "joint"
-	}
-	return ""
-}
+func Field(flag string) string { return studydecl.Field(flag) }
 
 func apply(s *Settings, flag, value string, p Patch) error {
 	field := Field(flag)
@@ -112,20 +96,25 @@ func inherited(v *baseline.VerifiedRun) *baseline.Derivation {
 	}
 }
 
-func checkCleaning(lever branch.Lever, values []string, x *baseline.Derivation) bool {
-	var change *baseline.LeverChange
+// changeOf finds what a derivation says about a lever. Two changes say nothing.
+func changeOf(lever branch.Lever, x *baseline.Derivation) (change *baseline.LeverChange, ok bool) {
 	if x != nil && x.Mode == "run" {
 		for i := range x.Changes {
 			if x.Changes[i].Lever == lever.ID {
 				if change != nil {
-					return false
+					return nil, false
 				}
 				change = &x.Changes[i]
 			}
 		}
 	}
-	if change == nil {
-		return len(values) == 0
+	return change, true
+}
+
+func checkCleaning(lever branch.Lever, values []string, x *baseline.Derivation) bool {
+	change, ok := changeOf(lever, x)
+	if !ok || change == nil {
+		return ok && len(values) == 0
 	}
 	switch lever.Kind {
 	case "option":
@@ -175,8 +164,15 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 	if !validWeight(d, s.Weights) {
 		issues = append(issues, "base.weights")
 	}
-	clean := map[string]branch.Lever{}
+	clean, models := map[string]branch.Lever{}, map[string]branch.Lever{}
 	for _, lever := range l.Levers {
+		if lever.Kind == "model" {
+			if _, twice := models[lever.Flag]; twice || lever.Declares(d) != nil {
+				issues = append(issues, "levers."+lever.ID)
+			}
+			models[lever.Flag] = lever
+			continue
+		}
 		if _, exists := d.Flags[lever.Flag]; exists {
 			issues = append(issues, "levers."+lever.ID+".flag")
 		} else if lever.Flag != "" {
@@ -254,6 +250,18 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 					return s, nil, nil, err
 				}
 				flags[f] = v
+			}
+			if modelHere {
+				for _, f := range slices.Sorted(maps.Keys(models)) {
+					m := models[f]
+					// A command that leaves the flag out has the default.
+					if _, given := flags[f]; !given {
+						flags[f] = m.Values[m.Default].Argv.Word
+					}
+					if c, ok := changeOf(m, x); !ok || c != nil && m.Values[c.New].Argv.Word != flags[f] {
+						issues = append(issues, prefix+f)
+					}
+				}
 			}
 			if cleanHere {
 				for _, f := range slices.Sorted(maps.Keys(clean)) {

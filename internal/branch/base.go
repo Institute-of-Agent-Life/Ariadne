@@ -57,12 +57,41 @@ type Lever struct {
 	Values   map[string]Value `json:"values,omitempty"`
 }
 type Value struct {
-	Argv              string            `json:"argv,omitempty"`
+	Argv              Argument          `json:"argv,omitzero"`
 	Rule              *lineage.Rule     `json:"rule,omitempty"`
 	Label             string            `json:"label,omitempty"`
 	MembershipColumns map[string]string `json:"membership_columns,omitempty"`
 	File              string            `json:"file,omitempty"`
 }
+
+// Argument is the one word that a value puts into the command. A lever of a model
+// declares it as a list.
+type Argument struct {
+	Word string
+	List bool
+}
+
+func (a *Argument) UnmarshalJSON(raw []byte) error {
+	var list []string
+	if json.Unmarshal(raw, &list) != nil {
+		return json.Unmarshal(raw, &a.Word)
+	}
+	if list == nil {
+		return nil
+	}
+	if len(list) != 1 {
+		return fmt.Errorf("%w: argv 只能有一个值", ErrInvalid)
+	}
+	*a = Argument{list[0], true}
+	return nil
+}
+func (a Argument) MarshalJSON() ([]byte, error) {
+	if a.List {
+		return json.Marshal([]string{a.Word})
+	}
+	return json.Marshal(a.Word)
+}
+
 type row map[string]string
 type table map[string]row
 type tables map[string]table
@@ -466,12 +495,12 @@ func (b *baseData) parseLevers() error {
 	argv := step.Pipeline[l.Stage]
 	positions := map[int]bool{}
 	for _, x := range l.Levers {
-		if b.levers[x.ID].ID != "" || strings.TrimSpace(x.Label) == "" {
+		if b.levers[x.ID].ID != "" || strings.TrimSpace(x.Label) == "" && x.Kind != scopeModel {
 			return ErrInvalid
 		}
 		b.levers[x.ID] = x
 		for id, v := range x.Values {
-			if !valid(id) || v.File != "" && b.files[v.File] == nil {
+			if !valid(id) || v.File != "" && b.files[v.File] == nil || v.Argv.List != (x.Kind == scopeModel) {
 				return ErrInvalid
 			}
 			for k, val := range v.MembershipColumns {
@@ -488,7 +517,7 @@ func (b *baseData) parseLevers() error {
 			positions[x.Position] = true
 			seen := map[string]bool{}
 			for key, v := range x.Values {
-				if seen[v.Argv] || v.Rule == nil || !slices.Contains([]string{"text", "all", "user", "exclude"}, v.Argv) {
+				if seen[v.Argv.Word] || v.Rule == nil || !slices.Contains([]string{"text", "all", "user", "exclude"}, v.Argv.Word) {
 					return ErrInvalid
 				}
 				for _, s := range []string{v.Rule.Label, v.Rule.Dedupe, v.Rule.Weights, v.Rule.Missing, v.Rule.Threshold, v.Rule.Restore} {
@@ -496,19 +525,25 @@ func (b *baseData) parseLevers() error {
 						return ErrInvalid
 					}
 				}
-				seen[v.Argv] = true
-				if v.Argv == argv[x.Position] {
+				seen[v.Argv.Word] = true
+				if v.Argv.Word == argv[x.Position] {
 					b.values[x.ID] = key
 				}
 			}
 			if b.values[x.ID] == "" {
 				return ErrInvalid
 			}
-		case "set", "option":
+		case "set", "option", scopeModel:
 			if flags[x.Flag] || !strings.HasPrefix(x.Flag, "--") || strings.ContainsAny(x.Flag, " =\x00") {
 				return ErrInvalid
 			}
 			flags[x.Flag] = true
+			if x.Kind == scopeModel {
+				if e := b.parseModel(x, argv, positions); e != nil {
+					return e
+				}
+				continue
+			}
 			if x.Kind == "set" {
 				domain := map[string]string{"restore": "unit", "restore_record": "record", "exclude_product": "product"}[x.ID]
 				if domain == "" || domain != x.Domain || x.ID == "restore" && x.Rule != "all" || x.ID != "restore" && x.Rule != "" {
@@ -582,7 +617,7 @@ func (x *Batch) overlaps(units table) string {
 }
 func (b *baseData) rule(argv string) *lineage.Rule {
 	for _, v := range b.levers["dedupe"].Values {
-		if v.Argv == argv {
+		if v.Argv.Word == argv {
 			return v.Rule
 		}
 	}

@@ -124,6 +124,30 @@ p.parse_args()`}
 	run("R11-F1/collision", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "levers.json", "--restore-record", "--spec")
 	}, "levers.restore_record.flag")
+	// A lever of the model says what model.json does.
+	lever := func(edit func(map[string]any)) t04.Edit {
+		return func(t *testing.T, s t04.Source) {
+			var l map[string]any
+			t04.Must(t, json.Unmarshal(t04.Read(t, s.Dir+"/levers.json"), &l))
+			i := slices.IndexFunc(l["levers"].([]any), func(x any) bool { return x.(map[string]any)["id"] == "spec" })
+			edit(l["levers"].([]any)[i].(map[string]any))
+			t04.Write(t, s.Dir+"/levers.json", t04.JSON(t, l))
+		}
+	}
+	run("model/no label", lever(func(x map[string]any) { delete(x, "label") }))
+	run("model/value", lever(func(x map[string]any) { delete(x["values"].(map[string]any), "new") }), "levers.spec")
+	run("model/word", lever(func(x map[string]any) { x["values"].(map[string]any)["new"] = map[string]any{"argv": "new"} }), "levers.spec")
+	run("model/default", lever(func(x map[string]any) { x["default"] = "new" }), "levers.spec")
+	run("model/flag of another", lever(func(x map[string]any) { x["flag"] = "--sample" }), "levers.spec")
+	run("model/twice", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "levers.json", `"levers": [`, `"levers": [{"id":"again","kind":"model","flag":"--spec","values":{"old":{"argv":["old"]},"new":{"argv":["new"]}},"default":"old"},`)
+	}, "levers.spec")
+	run("model/left out", func(t *testing.T, s t04.Source) {
+		s.Script(t, `required=flag!="--joint"`, `required=False`)
+		p := s.M.Steps[0].Pipeline
+		i := slices.Index(p[0], "--spec")
+		p[0] = slices.Delete(p[0], i, i+2)
+	})
 	run("R11-F2/override", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "model.json", `"new": {`, `"new": {"weights":["w"],`)
 	}, "flags.--spec.new.weights")

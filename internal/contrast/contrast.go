@@ -12,6 +12,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 type Request struct {
@@ -108,8 +109,12 @@ func incompatible(base, ref, r *observation) []string {
 	if ref.Term != r.Term {
 		reasons = append(reasons, "目標項不同")
 	}
-	if ref.Model != r.Model {
+	hint := modelHint(ref, r)
+	if ref.Model != r.Model || hint != "" {
 		reasons = append(reasons, "模型不同")
+	}
+	if hint != "" {
+		reasons = append(reasons, hint)
 	}
 	if ref.Workdir != r.Workdir || ref.leversHash != r.leversHash || !reflect.DeepEqual(ref.normalized, r.normalized) {
 		reasons = append(reasons, "估計命令不同")
@@ -126,6 +131,29 @@ func incompatible(base, ref, r *observation) []string {
 		reasons = append(reasons, "單位鍵定義不同")
 	}
 	return slices.Compact(reasons)
+}
+
+// comparisons are the ones that are made for two models, by the setting that differs.
+var comparisons = map[string]string{"terms": "分步比較", "sample": "分步比較", "inference": "誤差處理並列", "products": "名單進出", "engine": "雙引擎比較"}
+
+// modelHint says how the levers of the model differ, and what to use instead.
+func modelHint(ref, r *observation) string {
+	var changes, use []string
+	for _, id := range slices.Sorted(maps.Keys(r.models)) {
+		if !slices.Equal(ref.Levers[id], r.Levers[id]) {
+			changes = append(changes, fmt.Sprintf("%s %v → %v", id, ref.Levers[id], r.Levers[id]))
+			use = append(use, comparisons[studydecl.Field(r.models[id])])
+		}
+	}
+	if len(changes) == 0 {
+		return ""
+	}
+	slices.Sort(use)
+	hint := strings.Join(changes, "，") + "，請改用"
+	if use = slices.Compact(use); len(use) > 1 {
+		hint += "（每次只比一種差別）"
+	}
+	return hint + strings.Join(use, "、")
 }
 func delta(old, next []string) KeyDelta {
 	d := KeyDelta{[]string{}, []string{}}
@@ -175,9 +203,14 @@ func compare(base, ref, r *observation, trace string, sweep *SweepEvidence) Row 
 		d.Model = append(d.Model, "目標項不同")
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.Levers)) {
-		if !slices.Equal(ref.Levers[k], r.Levers[k]) {
-			d.Definition = append(d.Definition, fmt.Sprintf("%s %v → %v", k, ref.Levers[k], r.Levers[k]))
+		if slices.Equal(ref.Levers[k], r.Levers[k]) {
+			continue
 		}
+		in := &d.Definition
+		if r.models[k] != "" {
+			in = &d.Model
+		}
+		*in = append(*in, fmt.Sprintf("%s %v → %v", k, ref.Levers[k], r.Levers[k]))
 	}
 	issues := incompatible(base, ref, r)
 	row.Reasons = append(row.Reasons, issues...)
@@ -275,8 +308,11 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 		byID[id] = r
 	}
 	base, ref := byID[q.Base], byID[q.Ref]
-	if base.x == nil || len(base.Reasons) > 0 || ref == nil || ref.x == nil || len(ref.Reasons) > 0 || len(incompatible(base, base, ref)) > 0 {
+	if base.x == nil || len(base.Reasons) > 0 || ref == nil || ref.x == nil || len(ref.Reasons) > 0 {
 		return nil, fmt.Errorf("共同祖先或差值基準無效")
+	}
+	if reasons := incompatible(base, base, ref); len(reasons) > 0 {
+		return nil, fmt.Errorf("共同祖先或差值基準無效：%s", strings.Join(reasons, "；"))
 	}
 	t := &Table{Schema: "ariadne.contrast/v1", Request: q, Notice: "差值只描述估計對清洗口徑的敏感度，不是用戶行為的因果效應。"}
 	if q.Sweep != "" {

@@ -488,7 +488,7 @@ func (f *Facts) Member(key, column string) string { return f.data.member(key, co
 // flow leads from the change to an estimate. With other inputs it is what the
 // preview shows. For any other change it is empty if there is no such way.
 func (f *Facts) Reaches(p *Proposal, v *Preview) ([]Reached, bool) {
-	out := f.data.reachedBy(p)
+	out := f.data.reachedBy(p, v)
 	if p.Scope == scopeInputs && v != nil {
 		out = slices.DeleteFunc(out, func(x Reached) bool {
 			return !slices.ContainsFunc(v.Downstream, func(d Downstream) bool { return d.ID == x.ID })

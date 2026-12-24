@@ -59,6 +59,25 @@ type Sample struct {
 }
 type Patch map[string]json.RawMessage
 
+// Field is the one setting that a flag changes, whatever model.json says.
+func Field(flag string) string {
+	switch flag {
+	case "--spec":
+		return "terms"
+	case "--sample":
+		return "sample"
+	case "--engine":
+		return "engine"
+	case "--vcov":
+		return "inference"
+	case "--products":
+		return "products"
+	case "--joint":
+		return "joint"
+	}
+	return ""
+}
+
 // ModelDecl is model.json.
 type ModelDecl struct {
 	Schema    string                      `json:"schema"`

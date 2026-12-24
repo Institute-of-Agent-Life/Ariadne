@@ -171,6 +171,50 @@ func TestRerun(t *testing.T) {
 	}
 }
 
+// With the real dispatcher, the published change becomes a proposal that can be
+// looked at, allowed and run, and its run is that of the new model.
+func TestRerunByTheDispatcher(t *testing.T) {
+	l := fixture(t)
+	two := l.full(t)
+	runs, work := filepath.Join(t.TempDir(), "runs"), t.TempDir()
+	must(t, os.CopyFS(runs, os.DirFS(stocked.runs)))
+	d, err := branch.Open(runs, work)
+	must(t, err)
+	t.Cleanup(d.Close)
+	l.Journal.Proposer, l.Journal.Baseline = d, d
+	trusted := refs.Archive{Runs: runs, Trust: d.Trusted}
+	l.Journal.External, l.Runs = trusted, Archive{Archive: trusted, Request: d.Request}
+
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	done, err := l.confirm("story", p, p.After[0].Reruns[0].Options[0].ID)
+	must(t, err)
+	if len(done.Proposals) != 1 || done.Proposals[0].State != refs.Proposed {
+		t.Fatalf("%+v", done.Proposals)
+	}
+	made, err := d.Proposal(done.Proposals[0].Proposal.ID)
+	must(t, err)
+	equal(t, made.Changes, []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}})
+	v, err := d.Preview(made.ID)
+	must(t, err)
+	if v.Status != "succeeded" || !v.InScope {
+		t.Fatalf("%+v", v)
+	}
+	allowed, err := d.Authorize("tester", "合成", []branch.Item{{Proposal: made.ID, Version: v.Version}}, 1)
+	must(t, err)
+	x, err := d.Run(branch.Request{Proposal: made.ID, Authorization: allowed.ID, RequestID: "run-reduced", RequestedBy: "tester"})
+	must(t, err)
+	if x.Status != "succeeded" {
+		t.Fatalf("%+v", x)
+	}
+	run := refs.Ref{Study: study, Kind: "run", ID: x.Run, SHA256: x.RunSHA256}
+	if now := l.matched(t, done.Outputs[0].Ref, "resp", run); now.State != Match {
+		t.Fatalf("%+v", now)
+	}
+	if old := l.matched(t, two.Ref, "resp", run); old.State != Mismatch {
+		t.Fatalf("%+v", old)
+	}
+}
+
 func TestRerunLater(t *testing.T) {
 	for name, c := range map[string]struct {
 		edit   func(*dispatcher)

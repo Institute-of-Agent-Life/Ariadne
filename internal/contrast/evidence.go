@@ -38,6 +38,7 @@ type observation struct {
 	paths      *lineage.Run
 	unitKey    string
 	normalized [][]string
+	models     map[string]string // the flags of the levers that turn the model
 	exempt     map[string]bool
 	x          *big.Rat
 	kept       []string
@@ -96,7 +97,7 @@ func (r *observation) bind(d *branch.Dispatcher) error {
 // Remove only declared lever arguments, preserving stage boundaries and argv order.
 func (r *observation) command(m baseline.Manifest, l branch.Levers) error {
 	r.Levers = map[string][]string{}
-	r.exempt = map[string]bool{}
+	r.exempt, r.models = map[string]bool{}, map[string]string{}
 	if l.Batch != nil {
 		r.exempt[l.Batch.File] = true
 	}
@@ -127,12 +128,24 @@ func (r *observation) command(m baseline.Manifest, l branch.Levers) error {
 				}
 				positions[i] = true
 				for id, v := range lever.Values {
-					if args[i] == v.Argv {
+					if args[i] == v.Argv.Word {
 						r.Levers[lever.ID] = append(r.Levers[lever.ID], id)
 					}
 				}
 				if len(r.Levers[lever.ID]) != 1 {
 					return fmt.Errorf("槓桿值無效 %s", lever.ID)
+				}
+			case "model":
+				value, at, e := lever.Setting(args)
+				if e != nil {
+					return e
+				}
+				r.Levers[lever.ID], r.models[lever.ID] = []string{value}, lever.Flag
+				if at >= 0 {
+					positions[at] = true
+					if !strings.Contains(args[at], "=") {
+						positions[at+1] = true
+					}
 				}
 			case "set", "option":
 				flags[lever.Flag] = lever
