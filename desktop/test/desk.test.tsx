@@ -1549,6 +1549,43 @@ test('检索没有读到现价时不能确认，也不能自己填一个数', as
   expect(el('job-accept-job-s').textContent).toBe('接受费用 4')
 })
 
+test('报价只认最近一次读到的非负整数，读取失败或被拒绝之后要重新读取', async () => {
+  const search = (over: Partial<Job>) => ({ jobs: [job({ job_id: 'job-s', task_id: 'search-1', kind: 'library_search', exec: 'registered', waiting: 'budget_confirm', args: { library: 'one', price: 3 }, ...over })] })
+  for (const over of [{ price: null }, { args: { library: 'one', price: null } }, { price: 9007199254740993 }, { price: -1 }, { price: 1.5 }, { price: '3' as never }]) {
+    replies.set('/v1/jobs', search(over))
+    await act(async () => root.unmount())
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    await desk()
+    expect(find('job-accept-job-s'), JSON.stringify(over)).toBeNull()
+    expect(el('job-price-job-s'), JSON.stringify(over)).toBeTruthy()
+  }
+  replies.set('/v1/jobs', search({}))
+  await click('job-price-job-s')
+  expect(el('job-accept-job-s').textContent).toBe('接受费用 3')
+  // The core refuses, and then nothing can be read. The price on screen was refused.
+  replies.set('CONFIRM /v1/budget/confirm', () => { replies.set('/v1/jobs', fail('internal', '读不到')); return fail('conflict', '工作绑定冲突') })
+  await click('job-accept-job-s')
+  expect(find('job-accept-job-s')).toBeNull()
+  expect(el('job-cost-job-s').textContent).toContain('工作绑定冲突')
+  expect(el('desk-stale').textContent).toContain('读不到最新状态')
+  expect(sent('CONFIRM /v1/budget/confirm')).toHaveLength(1)
+  replies.set('/v1/jobs', search({ price: 0 }))
+  await click('job-price-job-s')
+  expect(find('desk-stale')).toBeNull()
+  expect(el('job-accept-job-s').textContent).toBe('确认免费检索')
+})
+
+test('任务读过一次空的，再读失败时，不说没有任务', async () => {
+  replies.set('/v1/tasks', { tasks: [] })
+  replies.set('/v1/jobs', { jobs: [job({ job_id: 'job-s', task_id: 'search-1', kind: 'library_search', exec: 'registered', waiting: 'budget_confirm', args: { library: 'one' } })] })
+  await desk()
+  expect(document.body.textContent).toContain('还没有交给助手的任务')
+  replies.set('/v1/jobs', fail('internal', '读不到'))
+  await click('job-price-job-s')
+  expect(document.body.textContent).not.toContain('还没有交给助手的任务')
+  expect(document.body.textContent).toContain('任务还没有读到')
+})
+
 test('任务没有读到时，不说没有等你决定的', async () => {
   replies.set('/v1/ideas', { drafts: [], queries: [{ id: 'q', study: 't01', received_at: '' }] })
   replies.set('/v1/tasks', fail('internal', '读不到'))

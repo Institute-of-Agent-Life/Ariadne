@@ -72,6 +72,7 @@ export function Desk({ place, hidden, lead, onMade }: {
     })
     return () => { live = false }
   }, [hidden, ended])
+  const fresh = desk.reads && !desk.error ? desk.reads : undefined
   const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
   // Runs and previews that a helper finished belong on the map as well.
   const made = desk.jobs.filter(j => j.exec === 'exited' && ['run', 'preview'].includes(j.kind)).length
@@ -111,8 +112,8 @@ export function Desk({ place, hidden, lead, onMade }: {
       {unread && <p className="warning" role="alert" data-testid="desk-adoptions">没有读到采纳记录 · {unread}</p>}
       <Problem>{error}</Problem>
       <Unanswered after={desk.refresh} enter={enter} />
-      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} after={desk.refresh} lead={lead} enter={enter} />
-        : <p className="empty">{desk.ready ? '还没有交给助手的任务' : desk.error ? '任务还没有读到' : '正在读取…'}</p>)}
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} fresh={fresh} after={desk.refresh} lead={lead} enter={enter} />
+        : <p className="empty">{fresh ? '还没有交给助手的任务' : desk.error ? '任务还没有读到' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>
         <Channels place={place} list={channels} after={readChannels} />
@@ -121,7 +122,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </>}
       {view === 'drafts' && <>
         <Drafts tasks={desk.tasks} lead={lead} />
-        <Ideas studies={place.studies} studyOf={place.studyOf} tick={tick} tasks={desk.tasks} known={desk.ready && !desk.error} lead={lead} open={enter} />
+        <Ideas studies={place.studies} studyOf={place.studyOf} tick={tick} tasks={desk.tasks} known={!!fresh} lead={lead} open={enter} />
       </>}
     </div>
     <aside>
@@ -134,7 +135,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </section>
       {open.length > 0 && <section data-testid="job-list">
         <h2>不属于助手任务的工作</h2>
-        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels} after={desk.refresh} />)}
+        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels} fresh={fresh} after={desk.refresh} />)}
       </section>}
       <AcceptancePanel tick={tick} />
     </aside>

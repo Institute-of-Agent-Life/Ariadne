@@ -4,8 +4,9 @@ import { running, type Job, type Task } from '../../desk'
 import type { ProposalState } from '../../branch'
 import { persist } from '../persist'
 
-// withheld counts what the log tells without its content.
-export interface DeskState { tasks: Task[]; jobs: Job[]; error: string; ready: boolean; withheld: number }
+// withheld counts what the log tells without its content, and reads the readings that
+// went well.
+export interface DeskState { reads: number; tasks: Task[]; jobs: Job[]; error: string; ready: boolean; withheld: number }
 interface Happened { seq: number; task_id?: string; withheld?: boolean }
 
 export async function readWork() {
@@ -16,19 +17,23 @@ export async function readWork() {
 // The event log says cheaply whether anything changed. A task that is being
 // advanced also changes without an event.
 export function useDesk(pause = 1500) {
-  const [state, setState] = useState<DeskState>({ tasks: [], jobs: [], error: '', ready: false, withheld: 0 })
+  const [state, setState] = useState<DeskState>({ tasks: [], jobs: [], error: '', ready: false, withheld: 0, reads: 0 })
   const version = useRef(0)
   const moving = useRef(true)
   const began = useRef(new Map<string, number>())
   const refresh = useCallback(async () => {
     const mine = ++version.current
-    const next = await readWork()
+    const next = await readWork().catch(e => {
+      // What is on screen is older than this from now on.
+      if (mine === version.current) setState(s => ({ ...s, error: (e as Error).message }))
+      throw e
+    })
     if (mine !== version.current) return
     moving.current = next.tasks.some(t => t.state.state === 'running') || next.jobs.some(running)
     // Task ids are random. The log tells which came first.
     const order = (t: Task) => began.current.get(t.task.task_id) ?? Infinity
     next.tasks.sort((a, b) => order(a) === order(b) ? 0 : order(a) - order(b))
-    setState(s => ({ ...next, error: '', ready: true, withheld: s.withheld }))
+    setState(s => ({ ...next, error: '', ready: true, withheld: s.withheld, reads: s.reads + 1 }))
   }, [])
   useEffect(() => {
     let live = true
