@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -26,7 +27,8 @@ var Needed = []string{
 
 // Source is one package that keeps files or refers to those of others. It is
 // asked with the locks that Hold takes, and takes none itself. An erased run is
-// not damaged for it, see Erased.
+// not damaged for it, see Erased. It gives every path as it is spelled on disk,
+// and is asked with that spelling.
 type Source interface {
 	// Uses lists what rests directly on an object, in any study: the dataset of a
 	// batch, the run on a dataset, what was derived from a run, an excerpt of it.
@@ -34,10 +36,12 @@ type Source interface {
 	Uses(of refs.Ref) ([]Dependent, error)
 	// Files lists the files that hold content of an object, as it is on record.
 	Files(of refs.Ref) ([]Stored, error)
-	// Holders lists the objects that need a file.
+	// Holders lists the objects that need a file, also those that have nothing to do
+	// with what was withdrawn. No other answer tells of them, and a file goes if none
+	// is left whose permission still runs.
 	Holders(of Place) ([]refs.Ref, error)
 	// Same lists the files with one of these digests, each with all that Files would
-	// say of it.
+	// say of it. It does not tell who else needs them.
 	Same(sha256 []string) ([]Stored, error)
 	// Cited tells what else would lose its ground with a run: the mainline, an
 	// adoption, a decision, a manuscript.
@@ -90,12 +94,15 @@ type Item struct {
 	ID string `json:"id"`
 	Stored
 	// Via tells how it rests on the subject, step by step, for each object of the
-	// plan that it is stored for.
-	Via     [][]refs.Ref `json:"via"`
-	Bytes   int64        `json:"bytes"`
-	Verdict string       `json:"verdict"`
-	Reason  string       `json:"reason"`
-	Holders []Holder     `json:"referrers"`
+	// plan that it is stored for. It is one of the shortest ways and there can be
+	// others, which change nothing: all that needs the file is in Holders.
+	Via [][]refs.Ref `json:"via"`
+	// Ends are all that lie on its content, whoever needs it.
+	Ends    []End    `json:"ends"`
+	Bytes   int64    `json:"bytes"`
+	Verdict string   `json:"verdict"`
+	Reason  string   `json:"reason"`
+	Holders []Holder `json:"referrers"`
 	// KeptBy lists the ends that ask to keep it.
 	KeptBy []End `json:"kept_by"`
 }
@@ -126,10 +133,12 @@ type Plan struct {
 
 func itemID(p Place) string { return "f-" + fs.Hash([]byte(p.Root + "/" + p.Path))[:24] }
 
-// own are the records of this package, which no source can offer for erasure.
+// own are the records of this package, which no source can offer for erasure. The
+// disk may not tell letter case apart.
 func own(p Place) bool {
 	top, _, _ := strings.Cut(p.Path, "/")
-	return p.Root == inWork && slices.Contains([]string{"access", endDir, "erasures", "leases"}, top) || path.Base(p.Path) == Marker
+	mine := slices.ContainsFunc([]string{"access", endDir, "erasures", "leases"}, func(dir string) bool { return strings.EqualFold(dir, top) })
+	return p.Root == inWork && mine || strings.EqualFold(path.Base(p.Path), Marker)
 }
 
 // PlanLocked lists what is stored of a withdrawn material and what may be erased
@@ -181,6 +190,9 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	}
 	for _, x := range ends {
 		p.spread(x, x.is(ends[i]))
+		if x.Subject.Kind == kindFile {
+			p.content = append(p.content, x)
+		}
 	}
 	out := &Plan{Study: study, Seq: seq, Basis: ends[i], Items: []Item{}, Affected: []Loss{}, Outside: []string{}, Missing: []string{}}
 	if e = p.files(out); e != nil {
@@ -208,7 +220,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	if out.SHA256, e = refs.Digest(out); e != nil {
 		return nil, nil, e
 	}
-	out.InFlight, p.items = flights, out.Items
+	out.InFlight, p.items, p.affected = flights, out.Items, out.Affected
 	return out, p, nil
 }
 
@@ -250,13 +262,15 @@ func (s *Store) inFlight() ([]Flight, error) {
 }
 
 type planner struct {
-	s       *Store
-	reach   map[mark][]End    // which ends lie on an object
-	scope   []refs.Ref        // what the plan is about, the subject first
-	from    map[mark]refs.Ref // the step before, for each but the subject
-	erased  map[Place]bool
-	items   []Item
-	missing []string
+	s        *Store
+	reach    map[mark][]End    // which ends lie on an object
+	content  []End             // those of a content, wherever it is stored
+	scope    []refs.Ref        // what the plan is about, the subject first
+	from     map[mark]refs.Ref // the step before, for each but the subject
+	erased   map[Place]bool
+	items    []Item
+	affected []Loss
+	missing  []string
 }
 
 func (p *planner) fail(name string) {
@@ -361,6 +375,32 @@ func gather(found, twins []Stored) []claim {
 	return out
 }
 
+// apart finds names that lead to one file, as on a disk that does not tell letter
+// case apart. What the sources say of either is not all that there is to say.
+func (s *Store) apart(list []claim) []claim {
+	type file struct {
+		dev int32
+		ino uint64
+	}
+	seen := map[file]int{}
+	for i, c := range list {
+		r, e := s.root(c.Place)
+		if e != nil {
+			continue // it is refused later, as is what cannot be read
+		}
+		at, e := lstat(r, c.Path)
+		if e != nil {
+			continue
+		}
+		x := at.Sys().(*syscall.Stat_t)
+		if j, twice := seen[file{x.Dev, x.Ino}]; twice {
+			list[i].only, list[j].only = Unsure, Unsure
+		}
+		seen[file{x.Dev, x.Ino}] = i
+	}
+	return list
+}
+
 // files gathers and judges every file of the scope, and those that have the content
 // of an original without any record that connects them.
 func (p *planner) files(out *Plan) error {
@@ -395,7 +435,7 @@ func (p *planner) files(out *Plan) error {
 			return e
 		})
 	}
-	for _, c := range gather(found, twins) {
+	for _, c := range p.s.apart(gather(found, twins)) {
 		// A copy of which nobody knows the origin is known by its content only.
 		bare := c.Kind != Derived && len(c.Holds) == 0 && slices.Contains(shas, c.SHA256)
 		if c.only == "" && !c.Script && (bare || !c.tied) {
@@ -418,7 +458,7 @@ func (p *planner) files(out *Plan) error {
 // item judges one file. It is not listed if nothing in it was withdrawn, or if it
 // was erased before.
 func (p *planner) item(c claim) (Item, bool, error) {
-	x := Item{ID: itemID(c.Place), Stored: c.Stored, Via: [][]refs.Ref{}, Holders: []Holder{}, KeptBy: []End{}}
+	x := Item{ID: itemID(c.Place), Stored: c.Stored, Via: [][]refs.Ref{}, Ends: p.ends(c), Holders: []Holder{}, KeptBy: []End{}}
 	if !slices.Contains([]Use{Original, Fragment, Derived, Copy}, c.Kind) || !digest(c.SHA256) || own(c.Place) {
 		return x, true, refs.ErrDamaged
 	}
@@ -446,6 +486,28 @@ func (p *planner) item(c claim) (Item, bool, error) {
 	p.holders(&x)
 	x.Verdict, x.Reason = p.verdict(&x, state, c.only)
 	return x, true, nil
+}
+
+// ends lists what lies on the content of a file: on whatever it has records of, and
+// on the content itself, in any study.
+func (p *planner) ends(c claim) []End {
+	out := []End{}
+	add := func(list []End) {
+		for _, x := range list {
+			if !slices.ContainsFunc(out, x.is) {
+				out = append(out, x)
+			}
+		}
+	}
+	for _, r := range c.Holds {
+		add(p.reach[at(r)])
+	}
+	for _, x := range p.content {
+		if x.of(c.SHA256) {
+			add([]End{x})
+		}
+	}
+	return out
 }
 
 func (p *planner) hold(x *Item, list ...refs.Ref) {
@@ -483,7 +545,7 @@ func (p *planner) allows(at Place) (bool, error) {
 func (p *planner) verdict(x *Item, state, only string) (string, string) {
 	switch {
 	case only == Unsure:
-		return Unsure, "来源之间的记录不一致"
+		return Unsure, "来源之间的记录不一致，或同一文件有两种写法"
 	case only != "":
 		return SameContent, "内容相同，但没有记录说明它来自所撤的材料"
 	case x.Script:
@@ -493,15 +555,12 @@ func (p *planner) verdict(x *Item, state, only string) (string, string) {
 	case x.Kind != Derived && len(x.Holds) == 0:
 		return Unsure, "没有记录说明其中内容的来源"
 	}
-	var ends []End
+	ends := slices.Clone(x.Ends)
 	for _, h := range x.Holders {
 		if len(h.Ends) == 0 {
 			return Shared, "另有许可仍有效的引用者"
 		}
 		ends = append(ends, h.Ends...)
-	}
-	for _, r := range x.Holds {
-		ends = append(ends, p.reach[at(r)]...)
 	}
 	for _, e := range ends {
 		keep := e.Keep.Original
@@ -587,16 +646,17 @@ func (p *planner) aside() ([]Stored, error) {
 			read = append(read, p.scope[0])
 		}
 		for i, t := range x.Temps {
-			files, e := s.under(t.Root, path.Join(quarantine(t.Root, id), strconv.Itoa(i)))
+			files, e := s.under(t.Root, path.Join(quarantine(t.Root, id), strconv.Itoa(i)), nil)
 			if e != nil {
 				return nil, unknown("隔离区", e)
 			}
 			for _, f := range files {
-				f.Of, f.Kind, f.Holds = holder, Use(t.Holds), read
+				in, ok := known[f.SHA256]
+				f.Of, f.Kind, f.Holds, f.Script = holder, Use(t.Holds), read, in.Script
 				if t.Holds == kindRun {
 					f.Kind = Derived
-					if in, ok := known[f.SHA256]; ok {
-						f.Kind, f.Script, f.Holds = Copy, in.Script, in.Of
+					if ok {
+						f.Kind, f.Holds = Copy, in.Of
 					}
 				}
 				out = append(out, f)
@@ -718,8 +778,9 @@ func (x registration) ends(s *Store) ([]End, error) {
 	return out, nil
 }
 
-// under lists the regular files of a folder with the content that they have now.
-func (s *Store) under(root, dir string) ([]Stored, error) {
+// under lists the regular files of a folder, but for some, with the content that
+// they have now.
+func (s *Store) under(root, dir string, but func(r *os.Root, name string) bool) ([]Stored, error) {
 	r, e := s.root(Place{root, dir})
 	if e != nil {
 		return nil, e
@@ -734,6 +795,9 @@ func (s *Store) under(root, dir string) ([]Stored, error) {
 		}
 		if !d.Type().IsRegular() {
 			return refs.ErrDamaged
+		}
+		if but != nil && but(r, name) {
+			return nil
 		}
 		f, e := r.Open(name)
 		if e != nil {

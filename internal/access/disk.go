@@ -219,7 +219,9 @@ func (s *Store) look(p Place, sha string) (dir *os.Root, state string, size int6
 
 // unlink removes a file if it is still the one on record, from the folder in which
 // it was found. What is left of the moment between the two needs no more care: no
-// program of ours writes while the erasure has all locks.
+// program of ours writes while the erasure has all locks. A file that was put there
+// again with the same content goes too: the researcher chose a place and a content,
+// and to spare it would leave what was withdrawn.
 func (s *Store) unlink(p Place, sha string) (state string, e error) {
 	dir, state, _, e := s.look(p, sha)
 	if e != nil {

@@ -172,25 +172,21 @@ func (s *Store) Check(study *refs.Study, use Use, t Target) error {
 	if !slices.Contains(uses, use) {
 		return fmt.Errorf("%w：use", refs.ErrInvalid)
 	}
-	ends, e := s.against(study, t)
+	w, e := s.follow(study, t)
 	if e == nil {
-		e = refusal(ends, use)
+		e = refusal(w.found, use)
 	}
-	if e != nil || t.Run == "" || use != Rerun {
+	if e != nil || use != Rerun {
 		return e
 	}
-	return s.complete(Run{Base: t.Run})
+	return s.complete(w.runs)
 }
 
-// complete refuses to build on a run if files of it or of what it was derived
-// from were erased, also after the permission was given again.
-func (s *Store) complete(x Run) error {
-	chain, e := s.chain(x)
-	if e != nil {
-		return e
-	}
-	for _, r := range chain[1:] {
-		old, e := s.Erased(r.ID)
+// complete refuses to build on runs of which files were erased, also after the
+// permission was given again.
+func (s *Store) complete(runs []string) error {
+	for _, id := range runs {
+		old, e := s.Erased(id)
 		if e != nil {
 			return unknown("删除记录", e)
 		}
@@ -219,7 +215,7 @@ func (s *Store) CheckRun(study *refs.Study, use Use, x Run) error {
 	if e != nil || use != Rerun {
 		return e
 	}
-	return s.complete(x)
+	return s.complete(w.runs[1:])
 }
 
 // CheckVersion allows a version of a text as long as one capture that shows it
@@ -245,6 +241,14 @@ func (s *Store) CheckVersion(study *refs.Study, use Use, version refs.Ref) (refs
 
 // against lists the ends that lie on whatever the target rests on.
 func (s *Store) against(study *refs.Study, t Target) ([]End, error) {
+	w, e := s.follow(study, t)
+	if e != nil {
+		return nil, e
+	}
+	return w.found, nil
+}
+
+func (s *Store) follow(study *refs.Study, t Target) (*walk, error) {
 	w, e := s.walk(study)
 	if e != nil {
 		return nil, e
@@ -257,7 +261,7 @@ func (s *Store) against(study *refs.Study, t Target) ([]End, error) {
 		if e == nil {
 			e = w.run(x, t.Path, study)
 		}
-		return w.found, e
+		return w, e
 	}
 	under, e := s.Origins.Under(t)
 	if e != nil {
@@ -269,7 +273,11 @@ func (s *Store) against(study *refs.Study, t Target) ([]End, error) {
 	if t.Source != nil {
 		under = append(under, *t.Source)
 	}
-	return w.found, w.origin(under)
+	var where []refs.Study
+	if study != nil {
+		where = append(where, *study)
+	}
+	return w, w.origin(under, nil, where)
 }
 
 // walk follows a target down to what it was taken from.
@@ -279,10 +287,11 @@ type walk struct {
 	known map[refs.Study][]End
 	seen  map[mark]bool
 	found []End
+	runs  []string // every one that it came to, in that order
 }
 
 func (s *Store) walk(study *refs.Study) (*walk, error) {
-	if e := s.wired(s.Origins != nil); e != nil {
+	if e := s.wired(s.Runs != nil, s.Origins != nil); e != nil {
 		return nil, e
 	}
 	if study != nil && !fs.ID(study.ID) {
@@ -292,13 +301,8 @@ func (s *Store) walk(study *refs.Study) (*walk, error) {
 }
 
 // in lists what is over in some studies. Only their logs are read, so that one
-// that is damaged stops nothing but its own study. Without any it is all of them.
-func (w *walk) in(list ...refs.Study) (out []End, e error) {
-	if len(list) == 0 {
-		if list, e = w.s.studies(); e != nil {
-			return nil, unknown("许可记录", e)
-		}
-	}
+// that is damaged stops nothing but its own study.
+func (w *walk) in(list ...refs.Study) (out []End, _ error) {
 	for _, study := range list {
 		if _, ok := w.known[study]; !ok {
 			b, e := w.s.open(study)
@@ -321,28 +325,21 @@ func (w *walk) hit(e End) {
 // origin goes through what something is on record to have been taken from. Where
 // that is a source, a batch or a run, those tell whether it is withdrawn, also if
 // a batch that is has a file with the same content. Files alone do not tell where
-// they came from, so their content is compared.
-func (w *walk) origin(of []refs.Ref) error {
-	bare := []string{}
+// they came from, so their content is compared, and that of what was made from them
+// (shas). It counts in the studies where it is used and in those of the files.
+func (w *walk) origin(of []refs.Ref, shas []string, where []refs.Study) error {
+	bare, where := true, slices.Clone(where)
 	for _, r := range of {
 		if e := w.ref(r); e != nil {
 			return e
 		}
-		if r.Kind == kindFile {
-			bare = append(bare, r.SHA256)
-		}
+		bare = bare && r.Kind == kindFile
+		shas, where = append(shas, r.SHA256), append(where, r.Study)
 	}
-	if len(bare) < len(of) {
+	if !bare {
 		return nil
 	}
-	where := []refs.Study{}
-	for _, r := range of {
-		where = append(where, r.Study)
-	}
-	if w.study != nil {
-		where = append(where, *w.study)
-	}
-	return w.content(bare, where...)
+	return w.content(shas, where...)
 }
 
 // content compares digests with those of everything that is over in some studies.
@@ -419,9 +416,14 @@ func (w *walk) run(x Run, only string, named *refs.Study) error {
 		return unknown("运行内的文件", refs.ErrNotFound)
 	}
 	for i, x := range chain {
-		var where []refs.Study
+		if !slices.Contains(w.runs, x.ID) {
+			w.runs = append(w.runs, x.ID)
+		}
+		where := []refs.Study{}
 		if studies[i] != nil {
 			where = append(where, *studies[i])
+		} else if where, e = w.s.studies(); e != nil {
+			return unknown("许可记录", e)
 		}
 		ends, e := w.in(where...)
 		if e != nil {
@@ -432,13 +434,10 @@ func (w *walk) run(x Run, only string, named *refs.Study) error {
 			if !digest(in.SHA256) {
 				return unknown("运行的输入", refs.ErrDamaged)
 			}
-			if files = append(files, in.SHA256); !slices.ContainsFunc(in.Of, func(r refs.Ref) bool { return r.Kind != kindFile }) {
+			if files = append(files, in.SHA256); len(in.Of) == 0 {
 				bare = append(bare, in.SHA256)
-			}
-			for _, r := range in.Of {
-				if e = w.ref(r); e != nil {
-					return e
-				}
+			} else if e = w.origin(in.Of, []string{in.SHA256}, where); e != nil {
+				return e
 			}
 		}
 		for _, out := range append(x.record(), x.Outputs...) {
@@ -492,6 +491,9 @@ func (s *Store) contents(r refs.Ref) ([]string, error) {
 	list, e := s.Origins.Contents(r)
 	if e != nil {
 		return nil, unknown("所撤内容的摘要", e)
+	}
+	if slices.ContainsFunc(list, func(sha string) bool { return !digest(sha) }) {
+		return nil, unknown("所撤内容的摘要", refs.ErrDamaged)
 	}
 	return slices.DeleteFunc(slices.Clone(list), func(sha string) bool { return sha == empty }), nil
 }

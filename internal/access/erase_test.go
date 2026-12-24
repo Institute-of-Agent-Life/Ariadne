@@ -179,8 +179,8 @@ func TestS01_R18_08_ChangedSince(t *testing.T) {
 		c.change(s, w)
 		text := w.text(mayFile)
 		must(t, w.open().ResumeLocked())
-		var got ledger
-		must(t, load(s.Work, requestDir(t01, "e1")+"/files.json", &got))
+		var got loose
+		must(t, s.kept(requestDir(t01, "e1")+"/files.json", &got))
 		if last := got.Events[len(got.Events)-1]; last.State != c.want || w.there(mayFile) != (c.want != deleted) || c.want != deleted && w.text(mayFile) != text {
 			t.Errorf("%s: %s, want %s", name, last.State, c.want)
 		}
@@ -503,7 +503,7 @@ func TestS01_R18_08_Ancestors(t *testing.T) {
 
 	// What is on record already says something else.
 	s, w, p := start()
-	must(t, s.save(s.Work, baseName("r3"), bases{"r3", []BasePin{{"r3", "r1", named("x", "x").SHA256, 7, named("x", "x").SHA256}}}))
+	must(t, s.keep(baseName("r3"), &bases{Run: "r3", Erased: []BasePin{{"r3", "r1", named("x", "x").SHA256, 7, named("x", "x").SHA256}}}))
 	_, e = erase(s, "e1", p, tableFile)
 	if is(t, "another base", e, refs.ErrDamaged); !w.there(tableFile) || w.there(Place{inWork, requestDir(t01, "e1")}) {
 		t.Error("it was begun")
@@ -592,7 +592,7 @@ func TestS01_R18_08_ChangedBesideErased(t *testing.T) {
 	old, e := s.erasure("r1")
 	must(t, e)
 	old.Planned[0].SHA256, old.Events[0].SHA256, old.Events[1].SHA256 = old.Pin.SHA256, old.Pin.SHA256, old.Pin.SHA256
-	must(t, s.save(s.Work, erasureName("r1"), old))
+	must(t, s.keep(erasureName("r1"), old))
 	if old, e := s.Erased("r1"); old.State != Damaged || e != nil {
 		t.Error("another content", old.State, e)
 	}
@@ -659,7 +659,7 @@ func TestS01_R18_08_Unwired(t *testing.T) {
 		who  []string
 	}{
 		"work":    {func(s *Store) { s.Work = nil }, all},
-		"runs":    {func(s *Store) { s.Runs = nil }, []string{"begin", "sweep", "mark", "plan", "erase", "resume", "erased"}},
+		"runs":    {func(s *Store) { s.Runs = nil }, []string{"check", "run", "version", "begin", "sweep", "mark", "plan", "erase", "resume", "erased"}},
 		"origins": {func(s *Store) { s.Origins = nil }, origins},
 		"hold":    {func(s *Store) { s.Hold = nil }, []string{"plan", "erase", "resume"}},
 		"jobs":    {func(s *Store) { s.Jobs = nil }, []string{"plan", "erase", "resume"}},

@@ -325,7 +325,7 @@ func TestS01_R18_08_WrongLedger(t *testing.T) {
 		old, e := s.erasure("r1")
 		must(t, e)
 		change(old)
-		must(t, s.save(s.Work, "erasures/r1.json", old))
+		must(t, s.keep("erasures/r1.json", old))
 		_, e = s.Erased("r1")
 		is(t, name, e, refs.ErrDamaged)
 		is(t, name+", rerun", s.Check(&t01, Rerun, Target{Run: "r1"}), ErrRevoked)
@@ -335,14 +335,14 @@ func TestS01_R18_08_WrongLedger(t *testing.T) {
 	}
 	s, _ := lab(t)
 	good := BasePin{Run: "r2", Base: "r1", SHA256: files.Hash(nil), Commands: files.Hash(nil)}
-	must(t, s.save(s.Work, baseName("r2"), bases{"r2", []BasePin{good}}))
+	must(t, s.keep(baseName("r2"), &bases{Run: "r2", Erased: []BasePin{good}}))
 	_, e := s.Bases("r2")
 	must(t, e)
 	other, bare := good, good
 	other.Run, bare.Commands = "r3", ""
-	for name, x := range map[string]bases{"of another run": {"r3", []BasePin{good}}, "about another run": {"r2", []BasePin{other}},
-		"none": {"r2", []BasePin{}}, "no commands": {"r2", []BasePin{bare}}, "one twice": {"r2", []BasePin{good, good}}} {
-		must(t, s.save(s.Work, baseName("r2"), x))
+	for name, x := range map[string]bases{"of another run": {Run: "r3", Erased: []BasePin{good}}, "about another run": {Run: "r2", Erased: []BasePin{other}},
+		"none": {Run: "r2", Erased: []BasePin{}}, "no commands": {Run: "r2", Erased: []BasePin{bare}}, "one twice": {Run: "r2", Erased: []BasePin{good, good}}} {
+		must(t, s.keep(baseName("r2"), &x))
 		_, e = s.Bases("r2")
 		is(t, name, e, refs.ErrDamaged)
 	}

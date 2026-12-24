@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	files "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // copied is the same world with files of its own.
@@ -198,6 +199,22 @@ func parsed(t testing.TB, raw string) any {
 	return v
 }
 
+// resealed gives a record the digest that it would have had like this.
+func resealed(t testing.TB, v any) any {
+	t.Helper()
+	x, _ := v.(object)
+	i := slices.IndexFunc(x, func(m member) bool { return m.name == "record_sha256" })
+	if i < 0 {
+		return v
+	}
+	x = slices.Clone(x)
+	x[i].v = ""
+	raw, e := json.Marshal(x)
+	must(t, e)
+	x[i].v = files.Hash(raw)
+	return x
+}
+
 // without gives the value with each of its members taken away or null in turn.
 func without(v any, path string, yield func(what string, v any)) {
 	switch x := v.(type) {
@@ -244,12 +261,14 @@ func TestS01_R18_08_MissingMembers(t *testing.T) {
 			rel, _ := filepath.Rel(w.dir, name)
 			without(parsed(t, string(raw)), rel, func(what string, v any) {
 				seen++
-				bad, e := json.Marshal(v)
-				must(t, e)
-				next := w.copied(t)
-				must(t, os.WriteFile(filepath.Join(next.dir, rel), bad, 0600))
-				if now, unsure := next.look(t); now != whole && unsure == 0 {
-					t.Errorf("%s: nobody is told", what)
+				for _, v := range []any{v, resealed(t, v)} { // its digest alone would tell, and the rest must too
+					bad, e := json.Marshal(v)
+					must(t, e)
+					next := w.copied(t)
+					must(t, os.WriteFile(filepath.Join(next.dir, rel), bad, 0600))
+					if now, unsure := next.look(t); now != whole && unsure == 0 {
+						t.Errorf("%s: nobody is told", what)
+					}
 				}
 			})
 			return nil
