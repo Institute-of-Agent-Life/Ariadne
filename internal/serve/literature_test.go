@@ -743,7 +743,7 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		open                  int
 		never                 []string // null
 	}{
-		{at("library", "sources/b/v1.json"), "library/sources", "sources", "b", 1, []string{"title", "file"}},
+		{at("library", "sources/b/v1.json"), "library/sources", "sources", "b", 1, []string{"title", "file", "doi"}},
 		{at("library", "passages/q/v1.json"), "library/passages", "passages", "q", 1, nil},
 		{at("library", "claims/c/v2.json"), "library/claims", "claims", "c", 0, []string{"passages", "statistics"}},
 		{at("ideas", "d/v1.json"), "ideas", "objects", "d", 1, nil},
