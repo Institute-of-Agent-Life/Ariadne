@@ -223,7 +223,7 @@ func (l *stataLexer) simple() error {
 		}
 		l.pos++
 	}
-	if l.end() || l.src[l.pos] == '\n' || l.pos != from+1+end {
+	if l.pos != from+1+end { // also if there is no such quote in this line
 		return unsure(from, `"`, "引号没有结束，或和宏的引号混在一起")
 	}
 	if l.pos++; l.has("'") {
