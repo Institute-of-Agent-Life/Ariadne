@@ -30,20 +30,26 @@ func published(s *jobs.Store, study refs.Study) (Policy, error) {
 	if _, e := s.Root.Lstat("policy/" + study.ID); e == nil && !slices.Contains(own, study.ID) {
 		return Policy{}, &jobs.UnsaidError{Record: "policy/" + study.ID, Study: study.ID}
 	}
+	x, e := settled(func() (standing, error) { return look(s, study) })
+	last := slices.Max(append(x.files, x.listed))
+	if e == nil && (x.unlisted || last > 0 && !slices.Contains(x.files, last)) {
+		e = x.loss(study, last)
+	}
+	if e != nil || last == 0 {
+		return Policy{}, e
+	}
+	return Version(s, study, last)
+}
+
+// settled looks again while the list moves, as somebody without our lock may just
+// have published what is not in it.
+func settled(look func() (standing, error)) (standing, error) {
 	for before := -1; ; {
-		x, e := look(s, study)
-		if e == nil && x.unlisted && x.listed != before {
-			before = x.listed // somebody without our lock may just have published
-			continue
+		x, e := look()
+		if e != nil || !x.unlisted || x.listed == before {
+			return x, e
 		}
-		last := slices.Max(append(x.files, x.listed))
-		if e == nil && (x.unlisted || last > 0 && !slices.Contains(x.files, last)) {
-			e = x.loss(study, last)
-		}
-		if e != nil || last == 0 {
-			return Policy{}, e
-		}
-		return Version(s, study, last)
+		before = x.listed
 	}
 }
 
@@ -109,12 +115,15 @@ func (x standing) loss(study refs.Study, last int) *jobs.Loss {
 	return out
 }
 
-// latest reads the list. It is nil if there is none, or nothing in it.
-func latest(s *jobs.Store) (last map[string]int, e error) {
-	if e = load(s, latestFile, &last); errors.Is(e, os.ErrNotExist) {
+// latest reads the list. It is nil if there is none, or none that can be read.
+func latest(s *jobs.Store) (map[string]int, error) {
+	var last map[string]int
+	if e := load(s, latestFile, &last); errors.Is(e, os.ErrNotExist) {
 		return nil, nil
+	} else if e != nil {
+		return nil, e
 	}
-	return last, e
+	return last, nil
 }
 
 func look(s *jobs.Store, study refs.Study) (x standing, e error) {

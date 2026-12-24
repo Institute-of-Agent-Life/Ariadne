@@ -821,7 +821,7 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	want := in.Policy
 	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
 	want.Listed, want.Repaired = made.Listed, made.Repaired
-	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
+	if !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -839,7 +839,7 @@ func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
 	}
 	want := in.Config
 	want.Schema, want.Version, want.Listed, want.Repaired = made.Schema, made.Version, made.Listed, made.Repaired
-	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
+	if !same(made, want) {
 		return nil, nil
 	}
 	return made, nil

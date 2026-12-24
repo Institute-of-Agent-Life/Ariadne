@@ -280,6 +280,10 @@ func TestLostShortcut(t *testing.T) {
 	}
 	s := openBudget(t)
 	check(t, Publish(s, config(6), true, 0))
+	check(t, s.Root.WriteFile(name, []byte("null"), 0600))
+	if _, e := Current(s); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal("nothing tells whether there was another", e)
+	}
 	raw, e := s.Root.ReadFile("budget/v1.json")
 	check(t, e)
 	earlier := bytes.Replace(raw, []byte(`,"listed":true`), nil, 1)

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -243,9 +244,15 @@ func TestLostVersion(t *testing.T) {
 func TestLostList(t *testing.T) {
 	another := refs.Study{ID: "another"}
 	for what, damage := range map[string]func(twins){
-		"gone":            func(w twins) { requireOK(t, w.Root.Remove(latestFile)) },
-		"null":            func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte("null"), 0600)) },
-		"half":            func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@`), 0600)) },
+		"gone": func(w twins) { requireOK(t, w.Root.Remove(latestFile)) },
+		"null": func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte("null"), 0600)) },
+		"half": func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@`), 0600)) },
+		"not a number": func(w twins) {
+			requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@real":1,"study@synthetic":"2"}`), 0600))
+		},
+		"half, and no version": func(w twins) {
+			requireOK(t, errors.Join(w.Root.WriteFile(latestFile, []byte(`{"study@`), 0600), w.Root.RemoveAll("policy/study@synthetic"), w.Root.RemoveAll("policy/study@real")))
+		},
 		"without a study": func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@real":1}`), 0600)) },
 		"an earlier one": func(w twins) {
 			requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@real":1,"study@synthetic":1}`), 0600))
@@ -564,8 +571,54 @@ func TestPublicationCutOff(t *testing.T) {
 	}
 }
 
+// A version that is not the one that the researcher confirmed is not put in force.
+func TestPublicationChanged(t *testing.T) {
+	const name = "policy/study@synthetic/v1.json"
+	w := openTwins(t)
+	w.Fault = func(at string) error {
+		if at == "policy-version" {
+			return errors.New("cut")
+		}
+		return nil
+	}
+	if Publish(w.Store, w.allowing(practice), true, 0) == nil {
+		t.Fatal("not cut off")
+	}
+	w.Fault = nil
+	raw, e := w.Root.ReadFile(name)
+	requireOK(t, e)
+	other := bytes.Replace(raw, []byte(`"summary"`), []byte(`"restricted"`), 1)
+	if bytes.Equal(raw, other) {
+		t.Fatal(string(raw))
+	}
+	requireOK(t, w.Root.WriteFile(name, other, 0600))
+	for range 2 {
+		if _, e := w.call("synthetic", "after", func() { t.Error("sent") }); !errors.Is(e, jobs.ErrConflict) {
+			t.Fatal(e)
+		}
+	}
+	if p, e := Current(&jobs.Store{Root: w.Root}, practice); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal(p, e)
+	}
+}
+
 // Who only reads can do so while another process publishes.
 func TestReadWhilePublishing(t *testing.T) {
+	for _, x := range []struct {
+		seen []standing
+		want standing
+	}{
+		{[]standing{{listed: 1, unlisted: true}, {listed: 2, unlisted: true}, {listed: 3}}, standing{listed: 3}},
+		{[]standing{{listed: 1, unlisted: true}, {listed: 1, unlisted: true}}, standing{listed: 1, unlisted: true}},
+	} {
+		got, e := settled(func() (now standing, e error) {
+			now, x.seen = x.seen[0], x.seen[1:]
+			return now, nil
+		})
+		if e != nil || len(x.seen) != 0 || got.listed != x.want.listed || got.unlisted != x.want.unlisted {
+			t.Fatalf("%+v %+v %v", got, x, e)
+		}
+	}
 	w := openTwins(t)
 	done := make(chan error, 1)
 	go func() {
