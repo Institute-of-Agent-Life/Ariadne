@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -79,4 +80,34 @@ func TestBaselineCLI(t *testing.T) {
 	check(0, "accepted", "baseline", "accept", dir, "-by", "synthetic", "-note", "manual")
 	check(2, "", "baseline", "accept", dir, "-by", "another", "-note", "manual")
 	check(0, "runs ", "baseline", "compare", dir)
+}
+
+// Without a command that it knows, the program names all that there are, and each of
+// them says more about itself.
+func TestUsage(t *testing.T) {
+	said := func(args ...string) string {
+		var out, diag bytes.Buffer
+		if code := run(args, &out, &diag); code != 2 || out.Len() != 0 {
+			t.Errorf("%q: exit %d %q", args, code, out.String())
+		}
+		return strings.TrimSpace(diag.String())
+	}
+	if said() != commands || said("nothing") != commands {
+		t.Error(said(), said("nothing"))
+	}
+	list, _, _ := strings.Cut(strings.TrimPrefix(commands, "usage: ariadne {"), "}")
+	names := strings.Split(list, "|")
+	for name := range studyCommands {
+		if !slices.Contains(names, name) {
+			t.Error("nobody is told about", name)
+		}
+	}
+	for _, name := range names {
+		if got := said(name); got == "" || got == commands {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := said("baseline", "other"); !strings.Contains(got, "run|digest|compare|accept") {
+		t.Error(got)
+	}
 }

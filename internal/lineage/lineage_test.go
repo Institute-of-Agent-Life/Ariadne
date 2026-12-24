@@ -88,6 +88,9 @@ func (e example) run(t *testing.T) string {
 	if e.mode == "failed" {
 		body += "exit 9\n"
 	}
+	if e.mode == "early" {
+		body = "exit 9\n" + body
+	}
 	if e.mode == "timeout" {
 		body += "sleep 8\n"
 	}
@@ -125,6 +128,12 @@ func (e example) run(t *testing.T) string {
 		}
 		m.Steps = append(m.Steps, baseline.Step{Name: "alter", Role: "adapter", Workdir: ".", Pipeline: [][]string{argv}, Outputs: []string{}, TimeoutSeconds: 4})
 	}
+	if e.mode == "refused" {
+		put(t, filepath.Join(src, "data/units.csv"), "changed after it was registered")
+	}
+	if e.mode == "edited" {
+		put(t, filepath.Join(src, "base.lineage.json"), e.decl+"\n")
+	}
 	raw, err := json.Marshal(m)
 	check(t, err)
 	p := filepath.Join(src, "m.json")
@@ -132,8 +141,11 @@ func (e example) run(t *testing.T) string {
 	line, code, err := baseline.Run(p, runs)
 	check(t, err)
 	want := 0
-	if e.mode == "failed" || e.mode == "timeout" || e.mode == "changed" {
+	if e.mode == "failed" || e.mode == "early" || e.mode == "timeout" || e.mode == "changed" {
 		want = 1
+	}
+	if e.mode == "refused" || e.mode == "edited" {
+		want = 2
 	}
 	if code != want {
 		t.Fatalf("run exit %d: %s", code, line)

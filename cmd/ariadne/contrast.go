@@ -10,7 +10,39 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bounds"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
+
+// noteShown writes down whose estimates a command is about to print. If that
+// fails, it must not print them.
+func noteShown(runs, workspace string, seen func(*serve.ShownLog) ([]serve.Seen, error)) error {
+	log := serve.OpenShownLog(runs, workspace)
+	list, e := seen(log)
+	if e == nil && len(list) > 0 {
+		if e = os.MkdirAll(workspace, 0700); e == nil {
+			e = log.Note("command", list...)
+		}
+	}
+	return e
+}
+
+// said does so for an answer that quotes what somebody wrote about a study. An
+// error may do so too.
+func said(runs, workspace, study string) func(any, error) (any, error) {
+	return func(v any, e error) (any, error) {
+		return serve.OpenShownLog(runs, workspace).Said("command", study, v, e)
+	}
+}
+
+// taskStudy names the study of a task, or none if nobody can tell.
+func taskStudy(workspace, task string) string {
+	root, e := os.OpenRoot(workspace)
+	if e != nil {
+		return ""
+	}
+	defer root.Close()
+	return serve.TaskStudy(root, task)
+}
 
 func comparisonCommand(args []string, out, stderr io.Writer) int {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -99,6 +131,9 @@ func comparisonCommand(args []string, out, stderr io.Writer) int {
 		q.Grid = strings.Split(*grid, ",")
 	}
 	result, e := contrast.Generate(*runs, *workspace, q)
+	if e == nil {
+		e = noteShown(*runs, *workspace, func(*serve.ShownLog) ([]serve.Seen, error) { return serve.SeenIn(result), nil })
+	}
 	if e != nil {
 		return fail(e)
 	}

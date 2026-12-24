@@ -100,6 +100,12 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 	default:
 		err = lineage.ErrNotFound
 	}
+	if err == nil && a.desk != nil {
+		if e := a.desk.bench.Shown.Quoted("", value); e != nil {
+			refuse(w, e)
+			return
+		}
+	}
 	switch {
 	case err == nil:
 		if v, ok := value.(*branch.Preview); ok && strings.Contains(v.Error, "/") {

@@ -56,7 +56,7 @@ func (l *lab) factorial(model refs.Ref, base int) ExperimentRequest {
 
 func (l *lab) draft(t testing.TB) Draft {
 	t.Helper()
-	d, err := l.Draft(study, "draft")
+	d, err := l.Draft(l.newest(t, "experiment", "draft"))
 	must(t, err)
 	return d
 }
@@ -333,7 +333,7 @@ func TestAdoptExperiment(t *testing.T) {
 	if x.Sample.N != nil || len(x.Groups) != 4 || *x.Origin.Origin != o.Ref || x.Rule.SetAt != nil {
 		t.Fatalf("%+v", x)
 	}
-	d, err := l.Draft(study, done.Outputs[0].Ref.ID)
+	d, err := l.Draft(done.Outputs[0].Ref)
 	must(t, err)
 	if d.Timing != Unknown {
 		t.Fatal(d.Timing)
@@ -872,7 +872,7 @@ func TestRuleBelongs(t *testing.T) {
 		q.ID, q.Edges = element, []string{element}
 		o, err := l.SaveExperiment(study, me, q)
 		must(t, err)
-		d, err := l.Draft(study, o.Ref.ID)
+		d, err := l.Draft(o.Ref)
 		must(t, err)
 		equal(t, d.Timing, want)
 	}

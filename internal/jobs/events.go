@@ -327,7 +327,10 @@ func (s *Store) Read(c *Cursor) ([]Event, error) {
 		out = append(out, v)
 	}
 }
-func (s *Store) Handler() http.Handler {
+
+// Handler serves the log. Before anybody gets to read events, show says whether
+// their content may be read now. Without it they only tell that something happened.
+func (s *Store) Handler(show func([]Event) error) http.Handler {
 	mux := http.NewServeMux()
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		var after int64
@@ -355,6 +358,7 @@ func (s *Store) Handler() http.Handler {
 			for len(rows) > 0 && rows[0].Seq <= after {
 				rows = rows[1:]
 			}
+			withhold(rows, show)
 			if !stream {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]any{"events": rows})
@@ -380,4 +384,15 @@ func (s *Store) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", serve)
 	mux.HandleFunc("GET /v1/events/stream", serve)
 	return mux
+}
+
+func withhold(rows []Event, show func([]Event) error) {
+	if show(rows) == nil {
+		return
+	}
+	for i := range rows {
+		if show(rows[i:i+1]) != nil {
+			rows[i].Data = nil
+		}
+	}
 }
