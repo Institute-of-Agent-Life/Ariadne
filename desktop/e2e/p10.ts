@@ -40,6 +40,13 @@ export class Lab {
     expect(reply, path).not.toHaveProperty('error')
     return reply as T
   }
+  // What somebody else writes meanwhile, in another window of the same core.
+  async post<T>(path: string, body: object) {
+    const reply = await this.page.evaluate(([path, body]) => window.ariadne.request('POST', '/v1/' + path, body), [path, { request_id: 'other-' + ++this.others, ...body }] as const)
+    expect(reply, path).not.toHaveProperty('error')
+    return reply as Obj<T>
+  }
+  private others = 0
   async study(): Promise<StudyId> { return (await this.get<{ studies: { study: StudyId }[] }>('starts')).studies[0].study }
   async objects<T>(kind: string) {
     const s = await this.study()

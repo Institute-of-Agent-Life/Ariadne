@@ -295,3 +295,97 @@ test('P10 R18.02 Reread', async ({ lab }) => {
   await lab.id('start-back').click()
   await expect(lab.node('idea')).toHaveCount(1)
 })
+
+// Somebody else saves first. Everything that the draft would replace is on screen
+// before the researcher can go on, and nothing goes on while it cannot be read.
+test('P10 R18.02 Conflict', async ({ lab }) => {
+  await complain(lab)
+  const study = await lab.study()
+  const seen = { scene: '选择页', falsifiers: ['自行选择也抱怨'], observation: '有人抱怨被代选。' }
+  await lab.id('start-edit').click()
+  await lab.id('start-scene').fill('我填的场景')
+  await lab.post('starts', { study, base_version: 1, kind: 'phenomenon', original: '有人抱怨被代选。', phenomenon: { ...seen, scene: '别人改的场景' }, question: { subject: '应聘者', comparison: '自选与代选' } })
+  await lab.id('start-revise').click()
+  await expect(lab.id('start-newer')).toContainText('应聘者')
+  await expect(lab.id('start-newer')).toContainText('别人改的场景')
+  await expect(lab.id('start-revise')).toBeDisabled()
+  await lab.shot('42-conflict', lab.id('start-outdated'))
+
+  // A third version is there, and then the start cannot be read.
+  await lab.page.getByRole('button', { name: '看过 v2 了，按我填的保存成下一版' }).click()
+  const [last] = await lab.objects<Start>('starts')
+  await lab.post('starts', { study, base_version: 2, kind: 'phenomenon', original: '有人抱怨被代选。', phenomenon: seen, question: last.content.question })
+  const starts = join(lab.workspace, 'starts'), [dir] = readdirSync(starts).filter(name => !name.startsWith('.'))
+  const file = join(starts, dir, 'v3.json'), whole = readFileSync(file)
+  writeFileSync(file, whole.subarray(0, 40))
+  await lab.id('start-back').click()
+  await lab.page.getByRole('button', { name: '重新读取' }).click()
+  await expect(lab.id('tree-dock')).toContainText('起点没有读到')
+  await lab.id('start-edit').click()
+  await expect(lab.id('start-revise')).toBeDisabled()
+  await expect(lab.id('start-scene')).toHaveValue('我填的场景')
+  await lab.shot('43-base-unread', lab.id('start-base-unread'))
+  writeFileSync(file, whole)
+  await lab.id('start-base-unread').getByRole('button', { name: '重读' }).click()
+  await lab.page.getByRole('button', { name: '看过 v3 了，按我填的保存成下一版' }).click()
+  await lab.id('start-revise').click()
+  await expect(lab.id('start-version')).toContainText('v4')
+
+  // Files with the name of one that is registered already.
+  const mine = join(lab.root, 'mine'), theirs = join(lab.root, 'theirs')
+  for (const [folder, text] of [[theirs, 'unit,y\n1,2\n'], [mine, 'unit,y\n1,2\n2,3\n']]) {
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'panel.csv'), text)
+  }
+  await lab.id('start-edit').click()
+  for (const folder of [theirs, mine]) {
+    await lab.choose(folder)
+    await lab.id('start-pick-folder').click()
+    await expect(lab.id('start-files').last().getByRole('listitem')).toHaveCount(1)
+    if (folder === theirs) {
+      await lab.id('start-add-files').click()
+      await expect(lab.page.getByText('现在的起点 · v5')).toBeVisible()
+    }
+  }
+  await expect(lab.id('start-add-files')).toBeDisabled()
+  await expect(lab.id('start-files-outdated')).toContainText(/11 字节 · 摘要 [a-f0-9]{8} → 换成 15 字节 · 摘要 [a-f0-9]{8}/)
+  await lab.shot('46-files-replaced', lab.id('start-files-outdated'))
+  await lab.page.getByRole('button', { name: '看过了，按我选的登记' }).click()
+  await lab.id('start-add-files').click()
+  await expect(lab.page.getByText('现在的起点 · v6')).toBeVisible()
+})
+
+test('P10 R05.02 Duplicate', async ({ lab }) => {
+  const file = join(sources, 's5.html')
+  const bring = async (id: string, title: string) => {
+    await lab.id('start-kind-literature').click()
+    await lab.open('研究编号')
+    await lab.id('start-id').fill(id)
+    await lab.id('start-synthetic').check()
+    await lab.choose(file)
+    await lab.id('start-pick-papers').click()
+    await lab.id('start-paper-title').fill(title)
+    await lab.id('start-save').click()
+  }
+  // Nothing can be written where the starts would be, so the article is in and the study is not there.
+  const starts = join(lab.workspace, 'starts')
+  rmSync(starts, { recursive: true, force: true })
+  writeFileSync(starts, '')
+  await bring('twice', '第一次起的题名')
+  await expect(lab.id('start-unanswered')).toBeVisible({ timeout: 60_000 })
+  await lab.id('start-unanswered').getByRole('button', { name: '不再追问' }).click()
+  await expect(lab.id('start-paper-done')).toBeVisible()
+  rmSync(starts)
+  await lab.page.getByRole('button', { name: '不导入 s5.html' }).click()
+  await lab.choose(file)
+  await lab.id('start-pick-papers').click()
+  await lab.id('start-paper-title').fill('第二次起的题名')
+  await lab.id('start-save').click()
+  await expect(lab.id('start-paper-there')).toContainText('《第一次起的题名》', { timeout: 60_000 })
+  await expect(lab.id('start-save')).toBeDisabled()
+  await lab.shot('44-duplicate-paper', lab.id('start-paper-there'))
+  await lab.page.getByRole('button', { name: '用已有的' }).click()
+  await lab.id('start-save').click()
+  await expect(lab.node('papers')).toContainText('1 篇', { timeout: 60_000 })
+  await expect(lab.id('start-waiting')).toHaveCount(0)
+})
