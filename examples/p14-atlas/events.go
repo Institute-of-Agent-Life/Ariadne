@@ -39,12 +39,12 @@ func main() {
 		for _, study := range []string{"甲", "丁", "乙"} {
 			if study == "丁" {
 				if i != 0 {
-					must(store.Task(jobs.Task{ID: "ding", Study: study, Goal: "合成"}))
+					must(store.Task(jobs.Task{ID: "ding", Study: study, Synthetic: jobs.Synthetic, Goal: "合成"}))
 				}
 				continue
 			}
 			key := fmt.Sprintf("s%x", sha256.Sum256([]byte(study+"\x00req")))[:41]
-			t := jobs.Task{ID: "task-" + key, Study: study, Goal: "合成"}
+			t := jobs.Task{ID: "task-" + key, Study: study, Synthetic: jobs.Synthetic, Goal: "合成"}
 			b := jobs.Binding{RequestID: key, Kind: "run", TaskID: t.ID, StepKey: key, OriginStep: key}
 			must(store.Locked(func() error {
 				job, _, err := store.Begin(b, t, "", 1, nil)

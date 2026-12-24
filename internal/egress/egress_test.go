@@ -218,7 +218,7 @@ func TestArchivedDisclosure(t *testing.T) {
 	if _, e := c.Publish(s, "none", none, r); e == nil {
 		t.Fatal("none")
 	}
-	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "t01"}) }))
+	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic}) }))
 	inputID, e := RecordInput(s, "task", "researcher", second[6])
 	must(t, e)
 	if _, e = c.Stage(s, "bad", summary, []Reference{{Kind: "input", TaskID: "task", ID: inputID}}); e == nil {

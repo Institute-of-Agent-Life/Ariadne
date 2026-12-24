@@ -20,7 +20,7 @@ func (s *Store) tasks(t *testing.T, list ...Task) {
 func TestTakeover(t *testing.T) {
 	s := setup(t)
 	at := func(id, branch, selection, from string) Task {
-		return Task{ID: id, Study: "study", Branch: branch, Selection: selection, Goal: "goal", Channel: "local", By: "r", ContinuesFrom: from}
+		return Task{ID: id, Study: "study", Synthetic: Synthetic, Branch: branch, Selection: selection, Goal: "goal", Channel: "local", By: "r", ContinuesFrom: from}
 	}
 	s.tasks(t, at("task", "main", "sel", ""), at("next", "side", "", "task"), at("same", "main", "sel", ""), at("other", "main", "sel-2", ""), at("side", "side", "", ""))
 	done := func(j *Job) error {
@@ -106,12 +106,14 @@ func TestDamagedTakeover(t *testing.T) {
 	for name, change := range map[string]func([]byte) []byte{
 		"cut": text(`{"schema":`), "empty": text(`{}`), "other": text(`{"schema":"ariadne.takeover/v1","takeover_id":"take-x","task_id":"task"}`),
 		"no study":      edit(func(x *Takeover) { x.Study = "" }),
+		"other kind":    edit(func(x *Takeover) { x.Synthetic = Real }),
+		"no kind":       edit(func(x *Takeover) { x.Synthetic = Unsaid }),
 		"no branch":     edit(func(x *Takeover) { x.Branch = "" }),
 		"new selection": edit(func(x *Takeover) { x.Selection = "sel-2" }),
 		"new task":      edit(func(x *Takeover) { x.TaskID = "side" }),
 	} {
 		s := setup(t)
-		scope := Task{ID: "task", Study: "study", Branch: "main", Selection: "sel"}
+		scope := Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main", Selection: "sel"}
 		same, side := scope, scope
 		same.ID, side.ID, side.Branch = "same", "side", "side"
 		s.tasks(t, scope, same, side)
@@ -145,7 +147,7 @@ func TestDamagedTakeover(t *testing.T) {
 // Whose work a job is cannot be told without the tasks that it continues.
 func TestTakeoverLostTask(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study"}, Task{ID: "next", Study: "study", Branch: "b", ContinuesFrom: "gone"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic}, Task{ID: "next", Study: "study", Synthetic: Synthetic, Branch: "b", ContinuesFrom: "gone"})
 	_, e := s.TakeOver("take", "task", "r", "researcher")
 	must(t, e)
 	q := turn("one")
@@ -166,7 +168,7 @@ func TestInterruptedDecisions(t *testing.T) {
 			for _, again := range []bool{false, true} {
 				t.Run(fmt.Sprint(kind, "/", at, "/", again), func(t *testing.T) {
 					s := setup(t)
-					s.tasks(t, Task{ID: "task", Study: "study"})
+					s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 					q := turn("running")
 					q.Executor = "model"
 					j, e := s.Dispatch(q)
@@ -237,7 +239,7 @@ func TestInterruptedDecisions(t *testing.T) {
 // Work is given up if nobody can tell whether it was taken over.
 func TestEnterUnreadable(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 	q := turn("late")
 	q.Executor = "model"
 	j, e := s.Dispatch(q)
@@ -257,7 +259,7 @@ func TestEnterUnreadable(t *testing.T) {
 // Only the task that was taken over can be handed back.
 func TestHandBackOther(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study"}, Task{ID: "free", Study: "study", Branch: "b"}, Task{ID: "ended", Study: "study", Branch: "c"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic}, Task{ID: "free", Study: "study", Synthetic: Synthetic, Branch: "b"}, Task{ID: "ended", Study: "study", Synthetic: Synthetic, Branch: "c"})
 	_, e := s.TakeOver("old", "ended", "r", "researcher")
 	must(t, e)
 	_, e = s.HandBack("ended", Handback{TakeoverID: TakeoverID("old"), RequestID: "back", By: "r"})
@@ -305,7 +307,7 @@ func TestEnter(t *testing.T) {
 		name := cause
 		cause, _, _ = strings.Cut(cause, ",")
 		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
+		s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"})
 		q := turn("one")
 		q.Executor = "model"
 		j, e := s.Dispatch(q)
@@ -324,7 +326,7 @@ func TestEnter(t *testing.T) {
 // saves it.
 func TestDraftTakeover(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study"}, Task{ID: "side", Study: "study", Branch: "b"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic}, Task{ID: "side", Study: "study", Synthetic: Synthetic, Branch: "b"})
 	save := func(id, task string, base int, want string) {
 		t.Helper()
 		d, e := s.SaveDraft(Draft{ID: id, RequestID: id + string(rune('a'+base)), TaskID: task, By: "r", Base: base, Content: map[string]json.RawMessage{"n": raw(base)}, Takeover: "take-guess"})
@@ -439,7 +441,7 @@ func TestHandBackFinishesTakeover(t *testing.T) {
 	for _, at := range []string{tookOver + "-synced", tookOver} {
 		t.Run(at, func(t *testing.T) {
 			s := setup(t)
-			s.tasks(t, Task{ID: "task", Study: "study"})
+			s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 			q := turn("running")
 			q.Executor = "model"
 			j, e := s.Dispatch(q)

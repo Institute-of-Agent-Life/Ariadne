@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 var safe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
@@ -37,6 +39,21 @@ func JSON(x any) []byte {
 		return nil
 	}
 	return b
+}
+
+// Seal is the digest of the index in a manifest, whatever its fields are. The
+// manifest itself adds the three that are left out.
+func Seal(raw []byte) string {
+	var tree map[string]any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&tree) != nil {
+		return ""
+	}
+	for _, own := range []string{"schema", "created_at", "preview_sha256"} {
+		delete(tree, own)
+	}
+	return versionfs.Hash(JSON(tree))
 }
 
 func Parents(r *os.Root, p string, create bool) error {

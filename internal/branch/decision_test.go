@@ -235,7 +235,7 @@ func TestExecutor(t *testing.T) {
 	defer other.Close()
 	by(other, v.Run, decisions.Unknown, "a run from elsewhere")
 	s := other.Jobs()
-	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "v86"}) }))
+	must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "v86", Synthetic: jobs.Synthetic}) }))
 	raw := &jobs.Store{Root: s.Root}
 	_, e = raw.ExecuteExternal(jobs.Binding{TaskID: "task", Kind: "model_turn", RequestID: req.RequestID, StepKey: "p", OriginStep: "p", Executor: "somebody", ContextID: "ctx", ContextSHA256: hash(nil)}, func(j *jobs.Job) error {
 		return errors.Join(raw.Accept(j.ID, "p"), raw.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), raw.Settle(j.ID, "p", 0))

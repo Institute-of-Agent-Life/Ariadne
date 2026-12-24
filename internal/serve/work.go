@@ -25,9 +25,12 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/suggest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 )
 
@@ -37,14 +40,18 @@ type desk struct {
 	*agent.Runner
 	s        *jobs.Store
 	branches *branch.Dispatcher // for the stores of delegated tasks
+	bench    *Bench
 	picks    *store
 	runs     string
 	work     *os.Root
 	engine   *engine
 	ending   context.Context // ends the event streams
+	asking   sync.WaitGroup  // for searches that an earlier core left
 
 	mu    sync.Mutex
 	turns map[string]*sync.Mutex // one per request id
+
+	uploads sync.Mutex
 }
 
 func openDesk(ctx context.Context, a *api) (*desk, error) {
@@ -58,11 +65,19 @@ func openDesk(ctx context.Context, a *api) (*desk, error) {
 		r.Close()
 		return nil, e
 	}
-	d := &desk{Runner: r, s: r.Jobs(), branches: b, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
+	bench, e := OpenBench(b, runs.Name(), work.Name())
+	if e != nil {
+		b.Close()
+		r.Close()
+		return nil, e
+	}
+	d := &desk{Runner: r, s: r.Jobs(), branches: b, bench: bench, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
 	return d, nil
 }
 func (d *desk) Close() {
+	d.asking.Wait()
+	d.bench.Close()
 	d.branches.Close()
 	d.Runner.Close()
 }
@@ -87,7 +102,7 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
-	for _, known := range []error{errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict} {
+	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -96,17 +111,24 @@ func describe(e error) string {
 }
 
 func status(e error) (int, string) {
+	if code := detailed(e); code != "" {
+		return 409, code
+	}
 	for _, x := range []struct {
 		error
 		status int
 		code   string
 	}{
+		{errUnrecorded, 503, "unrecorded"}, {errNotSent, 503, "cancelled"}, {lineage.ErrIneligible, 409, "ineligible"},
 		{lineage.ErrBadRequest, 400, "bad_request"}, {agent.ErrInvalid, 400, "bad_request"}, {agent.ErrAccess, 409, "access"}, {branch.ErrInvalid, 400, "bad_request"}, {branch.ErrStale, 409, "stale"}, {model.ErrSettings, 400, "bad_request"}, {yuki.ErrChannel, 400, "settings"}, {assist.ErrSetting, 400, "settings"},
 		{yuki.ErrOffline, 503, "offline"}, {assist.ErrSandbox, 409, "sandbox"}, {assist.ErrCopy, 409, "stale"},
 		{lineage.ErrNotFound, 404, "not_found"}, {os.ErrNotExist, 404, "not_found"},
 		{jobs.ErrTaken, 409, "taken_over"}, {jobs.ErrRisk, 409, "risk"}, {jobs.ErrBudget, 409, "budget"}, {budget.ErrLimit, 409, "limit"},
 		{policy.ErrDenied, 403, "unauthorized"}, {egress.ErrRestricted, 403, "restricted"},
 		{jobs.ErrUnverified, 409, "unverified"}, {jobs.ErrConflict, 409, "conflict"},
+		{refs.ErrNotFound, 404, "not_found"}, {refs.ErrInvalid, 400, "bad_request"}, {refs.ErrIdentity, 403, "unauthorized"}, {refs.ErrConflict, 409, "conflict"},
+		{refs.ErrDigest, 409, "digest"}, {refs.ErrStudy, 409, "study"}, {refs.ErrKind, 409, "unsupported"}, {refs.ErrDecision, 409, "stale"},
+		{library.ErrFile, 400, "file"}, {library.ErrTooLarge, 413, "payload_too_large"}, {suggest.ErrNotSupported, 409, "unsupported"}, {suggest.ErrAssistant, 403, "unauthorized"},
 	} {
 		if errors.Is(e, x.error) {
 			return x.status, x.code
@@ -123,6 +145,11 @@ func refuse(w http.ResponseWriter, e error) {
 		text = "請求內容無效"
 	case "not_found":
 		text = "找不到請求的對象"
+	}
+	if said, more := detail(e); said != "" {
+		more["error"] = problem{Code: code, Message: said}
+		reply(w, status, more)
+		return
 	}
 	reject(w, status, code, text, nil)
 }
@@ -276,6 +303,57 @@ type route struct {
 	run          func(*visit) (any, error)
 }
 
+// answer is the only way out of a route. What it says about one study is searched
+// for results here. The other routes do that themselves, for each study in their
+// answer, or have nothing that anybody wrote.
+func (x route) answer(c *visit) (any, error) {
+	if e := Named(c.body); e != nil {
+		return nil, e
+	}
+	v, e := x.run(c)
+	if study, one := c.about(); one {
+		return c.bench.Shown.Said("task", study, v, e)
+	}
+	return v, e
+}
+
+// about finds the study of a request: the one that it names, or that of its task.
+func (c *visit) about() (study string, one bool) {
+	if q := c.r.URL.Query(); q.Has("study") {
+		return q.Get("study"), true
+	}
+	if study = studyIn(c.body); study != "" {
+		return study, true
+	}
+	if strings.HasPrefix(c.path, "tasks/") {
+		return c.studyOf(c.id), true
+	}
+	return "", false
+}
+
+// studyIn reads the study that a document names, by its id or as a whole.
+func studyIn(raw []byte) string {
+	var x struct {
+		Study json.RawMessage `json:"study"`
+	}
+	var study refs.Study
+	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(x.Study, &study.ID) != nil && json.Unmarshal(x.Study, &study) != nil {
+		return ""
+	}
+	return study.ID
+}
+
+// studyOf names the study of a task, or none if nobody can tell.
+func (d *desk) studyOf(task string) string { return TaskStudy(d.work, task) }
+
+func TaskStudy(work *os.Root, task string) string {
+	raw, e := work.ReadFile("tasks/" + task + "/task.json")
+	if e != nil {
+		return ""
+	}
+	return studyIn(raw)
+}
+
 type visit struct {
 	*desk
 	r    *http.Request
@@ -333,7 +411,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = []route{
+var routes = slices.Concat(libraryRoutes, modelRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},
@@ -366,10 +444,9 @@ var routes = []route{
 	{"GET", "drafts", (*visit).drafts},
 	{"GET", "drafts/*", (*visit).draft},
 	{"POST", "drafts", write((*visit).saveDraft)},
-	{"GET", "ideas", (*visit).ideas},
 	{"GET", "egress/*", (*visit).sent},
 	{"GET", "acceptance", (*visit).acceptance},
-}
+})
 
 // match returns what stands in place of the star.
 func match(pattern string, path []string) (string, bool) {
@@ -393,7 +470,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(d.ending, cancel)()
-		d.s.Handler().ServeHTTP(w, r.WithContext(ctx))
+		d.s.Handler(func(rows []jobs.Event) error { return d.bench.Shown.NoteReply("task", "", rows) }).ServeHTTP(w, r.WithContext(ctx))
 		return true
 	}
 	for _, x := range routes {
@@ -401,7 +478,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		v, e := x.run(&visit{d, r, strings.Join(path, "/"), id, body})
+		v, e := x.answer(&visit{d, r, strings.Join(path, "/"), id, body})
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):
@@ -464,7 +541,10 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 		id, e = c.Continue(in.From, q)
 	case in.Copy == "":
 		shown, e := c.Preview(q)
-		return map[string]any{"created": false, "visible_copy": shown}, e
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"created": false, "visible_copy": shown}, nil
 	default:
 		id, e = c.Create(q)
 	}
@@ -496,6 +576,31 @@ type taskView struct {
 }
 
 func (c *visit) task(id string) (*taskView, error) {
+	v, e := c.taskOf(id)
+	if e == nil {
+		e = c.told(v)
+	}
+	if e != nil {
+		return nil, e
+	}
+	return v, nil
+}
+
+// told writes down the results that the tasks quote, before they are shown.
+func (c *visit) told(tasks ...*taskView) error {
+	of := map[string][]*taskView{}
+	for _, v := range tasks {
+		of[v.Task.Study] = append(of[v.Task.Study], v)
+	}
+	for study, list := range of {
+		if e := c.bench.Shown.NoteReply("task", study, list); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (c *visit) taskOf(id string) (*taskView, error) {
 	data, e := c.work.ReadFile("tasks/" + id + "/task.json")
 	if e != nil {
 		return nil, e
@@ -554,7 +659,7 @@ func (c *visit) tasks() (any, error) {
 		return nil, e
 	}
 	for _, id := range dirs {
-		v, e := c.task(id)
+		v, e := c.taskOf(id)
 		if errors.Is(e, os.ErrNotExist) {
 			continue // interrupted before it was registered
 		}
@@ -563,22 +668,15 @@ func (c *visit) tasks() (any, error) {
 		}
 		out = append(out, v)
 	}
+	if e = c.told(out...); e != nil {
+		return nil, e
+	}
 	return map[string]any{"tasks": out}, nil
 }
 
 func (c *visit) dir(name string) ([]string, error) {
-	f, e := c.work.Open(name)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	names, e := f.Readdirnames(-1)
-	names = slices.DeleteFunc(names, func(s string) bool { return !plainID.MatchString(strings.TrimSuffix(s, ".json")) })
-	slices.Sort(names)
-	return names, e
+	names, e := entriesOf(c.work, name)
+	return slices.DeleteFunc(names, func(s string) bool { return !plainID.MatchString(strings.TrimSuffix(s, ".json")) }), e
 }
 
 func (c *visit) addInput(request string, in struct {
@@ -730,7 +828,7 @@ func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
 	if !plainID.MatchString(in.Job) {
 		return nil, lineage.ErrBadRequest
 	}
-	if in.Confirm != confirmCost || in.Amount <= 0 {
+	if in.Confirm != confirmCost || in.Amount < 0 {
 		return nil, nil // it cannot have been accepted
 	}
 	j, e := c.s.Get(in.Job)
@@ -738,7 +836,7 @@ func (c *visit) budgetConfirmed(_ string, in costRequest) (any, error) {
 		return nil, e
 	}
 	// Confirming the same amount again does no harm and lets the job go on.
-	if n, e := budget.Confirmed(c.s, in.Job); e != nil || n != in.Amount || j.Waiting != "" {
+	if n, ok, e := budget.Confirmed(c.s, in.Job); e != nil || !ok || n != in.Amount || j.Waiting != "" {
 		return nil, e
 	}
 	return c.job(in.Job)
@@ -813,13 +911,13 @@ func (c *visit) takeOver(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	stopping, cost := []jobView{}, int64(0)
+	stopping, cost := []*jobs.Job{}, int64(0)
 	for _, id := range t.Jobs {
 		j, e := c.s.Get(id)
 		if e != nil {
 			return nil, e
 		}
-		stopping = append(stopping, c.view(j))
+		stopping = append(stopping, j)
 		if j.Kind == "yuki" {
 			c.next(j, "") // the service goes on, and its end still counts
 		}
@@ -832,7 +930,11 @@ func (c *visit) takeOver(request string, in struct {
 		cost += j.Cost
 	}
 	drafts, e := c.draftsOf(c.id)
-	return map[string]any{"takeover": t, "jobs": stopping, "cost": cost, "drafts": drafts}, e
+	if e != nil {
+		return nil, e
+	}
+	views, e := c.views(stopping)
+	return map[string]any{"takeover": t, "jobs": views, "cost": cost, "drafts": drafts}, e
 }
 
 func (c *visit) handBack(request string, in struct {
@@ -847,7 +949,7 @@ func (c *visit) handBack(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	v, e := c.task(c.id)
+	v, e := c.taskOf(c.id)
 	if e != nil {
 		return nil, e
 	}
@@ -903,11 +1005,28 @@ func (c *visit) jobs() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	out := []jobView{}
-	for _, j := range list {
-		out = append(out, c.view(j))
+	out, e := c.views(list)
+	if e != nil {
+		return nil, e
 	}
 	return map[string]any{"jobs": out}, nil
+}
+
+// views also has what a reviewer said, and why somebody decided what, so the
+// results in that are written down.
+func (c *visit) views(list []*jobs.Job) ([]jobView, error) {
+	out, of := []jobView{}, map[string][]jobView{}
+	for _, j := range list {
+		v := c.view(j)
+		out = append(out, v)
+		of[j.TaskID] = append(of[j.TaskID], v)
+	}
+	for task, list := range of {
+		if e := c.bench.Shown.NoteReply("task", c.studyOf(task), list); e != nil {
+			return nil, e
+		}
+	}
+	return out, nil
 }
 
 func (c *visit) job(id string) (any, error) {
@@ -919,7 +1038,11 @@ func (c *visit) job(id string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return c.view(j), nil
+	v, e := c.views([]*jobs.Job{j})
+	if e != nil {
+		return nil, e
+	}
+	return v[0], nil
 }
 
 func (c *visit) pauseJob(_ string, _ nothing) (any, error) {
@@ -997,10 +1120,10 @@ func (c *visit) next(j *jobs.Job, seen string) {
 
 func (c *visit) resolveJob(_ string, in jobs.Resolution) (any, error) {
 	j, e := c.s.Get(c.id)
-	if e == nil && delegated(j.TaskID) {
+	if e == nil && delegated(j.TaskID) && j.Kind != jobs.LibrarySearch {
 		e = c.settle(j, in)
 	} else if e == nil || errors.Is(e, os.ErrNotExist) {
-		e = c.s.Resolve(c.id, in) // a registration that conflicted has no job
+		e = ResolveJob(c.work, c.s, c.id, in)
 	}
 	if e != nil {
 		return nil, e
@@ -1307,7 +1430,7 @@ func (c *visit) codeChange() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil
+	return c.bench.Shown.Said("task", "", map[string]any{"id": c.id, "sha256": digest(string(raw)), "change": raw}, nil)
 }
 
 // codeGrant says what a permission has to name before this machine may run the
@@ -1329,6 +1452,10 @@ func (c *visit) codeGrant() (any, error) {
 
 // sent shows a delivery: what was checked and exactly what was let out.
 func (c *visit) sent() (any, error) {
+	if strings.HasPrefix(c.id, "search-") {
+		record, e := c.document(outgoingFile(c.id), "id", c.id)
+		return c.bench.Shown.Said("task", studyIn(record), map[string]any{"record": record, "content": nil}, e)
+	}
 	record, e := c.document("egress/"+c.id+".json", "id", c.id)
 	if e != nil {
 		return nil, e
@@ -1337,7 +1464,19 @@ func (c *visit) sent() (any, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return map[string]any{"record": record, "content": nil}, nil
 	}
-	return map[string]any{"record": record, "content": string(content)}, e
+	if e != nil {
+		return nil, e
+	}
+	var of struct {
+		Study string `json:"study"`
+	}
+	if e = json.Unmarshal(record, &of); e == nil {
+		e = c.bench.Shown.noteDelivery(of.Study, content)
+	}
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"record": record, "content": string(content)}, nil
 }
 
 type draftView struct {
@@ -1401,7 +1540,15 @@ func (c *visit) draftsOf(task string) ([]draftView, error) {
 func (c *visit) drafts() (any, error) {
 	var out []draftView
 	e := c.s.Locked(func() (e error) { out, e = c.draftsOf(c.r.URL.Query().Get("task")); return e })
-	return map[string]any{"drafts": out}, e
+	if e != nil {
+		return nil, e
+	}
+	for _, x := range out {
+		if e = c.bench.Shown.NoteReply("task", c.studyOf(x.TaskID), x); e != nil {
+			return nil, e
+		}
+	}
+	return map[string]any{"drafts": out}, nil
 }
 
 func (c *visit) draft() (any, error) {
@@ -1413,7 +1560,7 @@ func (c *visit) draft() (any, error) {
 		}
 		return e
 	})
-	return map[string]any{"latest": v, "versions": all}, e
+	return c.bench.Shown.Said("task", c.studyOf(v.TaskID), map[string]any{"latest": v, "versions": all}, e)
 }
 
 // saveDraft leaves it to the store whether the edit belongs to a takeover.
@@ -1424,13 +1571,22 @@ func (c *visit) saveDraft(request string, in struct {
 	By      string                     `json:"by"`
 	Content map[string]json.RawMessage `json:"content"`
 }) (any, error) {
-	return c.s.SaveDraft(jobs.Draft{ID: in.ID, RequestID: request, TaskID: in.Task, By: in.By, Base: in.Base, Content: in.Content})
+	d, e := c.s.SaveDraft(jobs.Draft{ID: in.ID, RequestID: request, TaskID: in.Task, By: in.By, Base: in.Base, Content: in.Content})
+	return c.bench.Shown.Said("task", c.studyOf(in.Task), d, e)
 }
 
 func (c *visit) ideas() (any, error) {
+	if c.r.URL.Query().Has("study") {
+		return c.objects("idea")
+	}
 	drafts, e := ideas.Drafts(c.s)
 	if e != nil {
 		return nil, e
+	}
+	for _, x := range drafts {
+		if e = c.bench.Shown.NoteReply("task", x.Target.Study, x); e != nil {
+			return nil, e
+		}
 	}
 	queries, e := ideas.Queries(c.s)
 	return map[string]any{"drafts": drafts, "queries": queries}, e

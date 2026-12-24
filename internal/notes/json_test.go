@@ -45,7 +45,7 @@ func TestNoteMemberIdentity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				d := filepath.Join(dir, "notes/t01/base/x")
+				d := filepath.Join(dir, "notes/t01@synthetic/base/x")
 				file := filepath.Join(d, "v1.json")
 				if kind == "conflict" {
 					_, err = Save(dir, req("other"))
