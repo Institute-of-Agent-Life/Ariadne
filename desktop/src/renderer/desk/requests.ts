@@ -13,7 +13,9 @@ export const newID = () => letters(crypto.randomUUID().replaceAll('-', ''))
 // Everything else may have had an effect.
 const refused = ['bad_request', 'unauthorized', 'forbidden', 'restricted', 'not_found', 'ineligible', 'conflict', 'stale', 'access', 'settings', 'sandbox',
   'taken_over', 'risk', 'budget', 'limit', 'draft_conflict', 'refused', 'digest', 'study', 'unsupported', 'file', 'payload_too_large', 'incomplete']
-export const definite = (error: unknown) => refused.includes((error as { code?: string }).code ?? '')
+// open_job is an earlier search for the same that is still open. The new one was
+// not even registered.
+export const definite = (error: unknown) => refused.includes((error as { code?: string }).code ?? '') || !!(error as { reply?: { open_job?: string } }).reply?.open_job
 
 // A request that makes something new or costs money, as it was sent. It stays on
 // this machine until the core has answered it, also when the window is gone.

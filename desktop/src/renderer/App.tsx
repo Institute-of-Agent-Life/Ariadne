@@ -375,6 +375,8 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
               disabled={desk === 'open' ? !known && map !== name : name === 'tree' && page ? false : !known || map === name && !page && (!direct || history.length > 0)}
               onClick={() => turn(name)}><Icon name={name} />{names[name]}</button>
           })}
+          <button data-testid="lib-switch" aria-pressed={page?.kind === 'library' && desk !== 'open'} disabled={!study || !named} title={study ? undefined : '先在科技树里选一个研究'}
+            onClick={() => { if (desk === 'open') leaveDesk(); if (study) turnTo({ kind: 'library', study: { id: study.id, synthetic: study.synthetic } }) }}><Icon name="book" />文献</button>
           <button data-testid="desk-switch" aria-pressed={desk === 'open'}
             onClick={() => desk === 'open' ? leaveDesk() : setDesk('open')}>
             <Icon name={desk === 'open' ? 'undo' : 'desk'} />{desk === 'open' ? '回到研究图' : '工作'}</button>

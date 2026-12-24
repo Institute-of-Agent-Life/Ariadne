@@ -72,6 +72,8 @@ export const actions = {
   run_derived: '派生运行', assist_code: '编程助手改码', yuki_delegate: '委派 Yuki', background: '关窗后继续',
   resume_after_risk: '风险暂停后恢复'
 }
+// Granted from the page of the literature, for a study with or without runs.
+export const besides: Record<string, string> = { search_library: '检索文献库' }
 // The core refuses these below a level. The form says so before it matters.
 const least: Record<string, keyof typeof levels> = {
   propose: 'branch', assist_code: 'branch', preview: 'simulate', run_derived: 'trial', background: 'explore', yuki_delegate: 'explore'
@@ -86,7 +88,9 @@ export interface Grant {
   id: string; executor_fingerprint: string; action: string; limits: Limits; expires_at: string
   object: { study: string; base_run_sha256: string; selection: string; selection_version: number
     selection_sha256?: string; scopes: string[] | null; scripts: string[] | null; wall_seconds?: number; excerpt?: boolean
-    code_change_sha256?: string }
+    code_change_sha256?: string
+    // What a grant names that belongs to no run.
+    runless?: { libraries?: { id: string; disciplines: string[] }[] } }
 }
 export interface Policy {
   schema: string; study: string; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]

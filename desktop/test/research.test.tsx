@@ -208,7 +208,7 @@ test('重开窗口只自动重问不花钱的请求，检索要研究者自己�
   answer = (path, body) => path === '/v1/starts' ? put(body) : {}
   await show()
   expect(writes.map(w => w.path)).toEqual(['/v1/starts'])
-  expect(el('start-waiting').textContent).toContain('文献 · reply · 没有收到答复')
+  expect(el('start-waiting').textContent).toContain('检索 · 回复速度 · 没有收到答复')
   await press(button('用原请求再问一次'))
   expect(writes.map(w => [w.path, w.body.request_id])).toEqual([['/v1/starts', 'a'], ['/v1/library/searches', 'b']])
 })

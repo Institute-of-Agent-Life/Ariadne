@@ -162,15 +162,21 @@ test('起点、想法、方向和导入的路径逐项放行，分块只能由�
   const send = vi.fn().mockImplementation(async () => new Response('{}'))
   vi.stubGlobal('fetch', send)
   const of = '?study=reply&synthetic=true', upload = '/v1/library/uploads/upload-' + 'a'.repeat(32)
-  const read = ['/v1/starts', '/v1/starts' + of, '/v1/starts' + of + '&id=start&version=2', '/v1/ideas' + of, '/v1/directions' + of, '/v1/library/sources' + of]
-  const written = ['/v1/starts', '/v1/starts/reply/files', '/v1/ideas', '/v1/directions', '/v1/library/uploads', upload + '/finish', '/v1/library/sources']
+  const read = ['/v1/starts', '/v1/starts' + of, '/v1/starts' + of + '&id=start&version=2', '/v1/ideas' + of, '/v1/directions' + of, '/v1/library/sources' + of,
+    ...['sources', 'passages', 'claims', 'alignments'].map(k => '/v1/library/' + k + of + '&id=x1&version=2'), ...['reviews', 'searches', 'databases'].map(k => '/v1/library/' + k + of),
+    '/v1/library/sources/s1/pages/12' + of + '&part=text&version=1', '/v1/library/sources/s1/pages/1' + of + '&part=image', '/v1/library/sources/s1/changes' + of + '&from=s0&from_version=1&version=2']
+  const written = ['/v1/starts', '/v1/starts/reply/files', '/v1/ideas', '/v1/directions', '/v1/library/uploads', upload + '/finish', '/v1/library/sources',
+    '/v1/library/passages', '/v1/library/claims', '/v1/library/claims/c1/adopt', '/v1/library/alignments', '/v1/library/reviews', '/v1/library/searches', '/v1/library/searches/job-1/screening', '/v1/library/sources/s1/status']
   for (const path of read) await requestCore(address, 'GET', path)
   for (const path of written) await requestCore(address, 'POST', path, {})
   await requestCore(address, 'CHUNK', upload + '/chunks', { index: 0, data: '' })
   expect(send).toHaveBeenCalledTimes(read.length + written.length + 1)
   for (const [method, path] of [['GET', '/v1/starts?study=reply'], ['GET', '/v1/starts' + of + '&version=2'], ['GET', '/v1/ideas' + of + '&x=1'],
     ['GET', '/v1/starts?study=a/b&synthetic=true'], ['GET', '/v1/starts/reply'], ['POST', '/v1/starts/reply'], ['POST', '/v1/ideas' + of],
-    ['POST', upload + '/chunks'], ['POST', upload], ['GET', upload], ['CHUNK', '/v1/starts'], ['CHUNK', upload + '/finish'], ['POST', '/v1/library/sources/s1/status'],
+    ['POST', upload + '/chunks'], ['POST', upload], ['GET', upload], ['CHUNK', '/v1/starts'], ['CHUNK', upload + '/finish'], ['POST', '/v1/library/sources/s1'],
+    ['GET', '/v1/library/reviews' + of + '&id=1'], ['GET', '/v1/library/sources/s1/pages/0' + of + '&part=text'], ['GET', '/v1/library/sources/s1/pages/1' + of + '&part=file'], ['GET', '/v1/library/sources/s1/pages/1' + of],
+    ['GET', '/v1/library/sources/s1/changes' + of], ['GET', '/v1/library/sources/../../core' + of], ['GET', '/v1/library/coding' + of], ['POST', '/v1/library/databases'], ['POST', '/v1/library/claims/c1/delete'],
+    ['POST', '/v1/library/searches/job-1'], ['GET', '/v1/library/claims'], ['GET', '/v1/research-decisions' + of], ['POST', '/v1/suggestions'],
     ['PICK', 'papers']]) {
     await expect(requestCore(address, method, path, {}), method + ' ' + path).rejects.toThrow('接口路径或方法无效')
   }

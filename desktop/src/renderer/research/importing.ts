@@ -1,5 +1,5 @@
 import { api, unwrap } from '../../api'
-import { chunkSize, type Obj, type Picked, type Ref, type Source, type Sourced, type StudyId } from '../../research'
+import { chunkSize, type Obj, type Picked, type Ref, type Source, type Sourced, type StudyId, type Unread } from '../../research'
 import { about } from './writes'
 
 export type Paper = Picked['files'][number] & { title: string; edition: string }
@@ -26,12 +26,14 @@ async function upload(study: StudyId, { name, bytes, sha256, handle }: Paper, pr
 }
 
 // importPaper brings one file into the library of a study and returns what the
-// core calls it. A file that is there already is not added a second time.
-export async function importPaper(study: StudyId, paper: Paper, progress: (part: number) => void): Promise<Ref> {
+// core calls it. A file that is there already is not added a second time. sure says
+// that the researcher knows it is none of those that cannot be read.
+export async function importPaper(study: StudyId, paper: Paper, progress: (part: number) => void, sure = false): Promise<Ref> {
   await upload(study, paper, progress)
-  const { sources } = await api<{ sources: Sourced[] }>('library/sources?' + about(study))
+  const { sources, unread } = await api<{ sources: Sourced[]; unread?: Unread[] }>('library/sources?' + about(study))
   const there = sources.find(s => s.content.file.sha256 === paper.sha256)
   if (there) return there.ref
+  if (unread?.length && !sure) throw Error('有 ' + unread.length + ' 篇文献读不到，不知道这个文件是不是已经在里面')
   const { title, edition, sha256 } = paper
   const file = { sha256, kind: paper.kind! }
   const made = await api<Obj<Source>>('library/sources', { request_id: await named('source', study.id, String(study.synthetic), title, edition, sha256), study,

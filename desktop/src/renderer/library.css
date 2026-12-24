@@ -1,0 +1,77 @@
+/* The literature of a study: files, pages, passages, claims, reviews, searches and tables. */
+.library { max-width: 1380px; margin: 0 auto }
+.library h3 small { color: var(--mint); font-weight: 600; margin-right: 6px }
+.library .claim h3 small, .library .found h3 small { color: var(--soft); margin: 0 }
+.library h4 { margin: 14px 0 4px; font-size: 13.5px; font-weight: 600; color: var(--soft) }
+.library .add { align-self: end; margin-bottom: 10px; justify-self: start }
+.tabs { flex: none }
+.tabs button { padding: 5px 11px }
+.tabs [aria-current] { background: #203346; border-color: #35506a; color: var(--mint) }
+.count { min-width: 18px; padding: 0 5px; border-radius: 999px; font-size: 11.5px; line-height: 18px; text-align: center; color: #231a08; background: var(--gold) }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 12px; align-items: start }
+.cards > section { height: calc(100% - 24px) }
+.cards:has(.paper-row) > section { height: auto }
+.cards .paper-row { padding: 6px 12px }
+.cards .zone { width: 100%; min-height: 104px; flex-direction: column; gap: 4px }
+.cards .zone span { text-align: center }
+.cards .paper-row > :nth-child(n+4) { grid-column: 1 / -1; margin-top: 0 }
+.cards .act { margin-top: 4px }
+
+.entry { border-top: 1px solid var(--line) }
+.entry > summary { padding: 9px 2px; color: var(--ink); font-weight: 500 }
+.entry > summary::marker { color: var(--mint) }
+.entry > summary small { margin: 0 6px }
+.entry > summary .chip { margin-left: 6px }
+.entry .body { padding: 2px 0 12px 18px }
+.library .line { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #a98142 }
+.library .acts { align-items: center; margin: 10px 0 0; padding: 0; position: static; background: none; border: 0 }
+.library .warning button { margin-left: 0 }
+.library .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 6px 0; border-top: 1px solid var(--line) }
+.library .diff p { white-space: pre-wrap; overflow-wrap: anywhere }
+.library .diff small, .choosing small, .quoted small { display: block }
+
+.library .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 4px }
+.library .bar b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.library .bar > :is(small, span) { white-space: nowrap }
+.library .bar .gap { flex: 1 }
+.reader { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap: 0 14px; align-items: start }
+.sheetpage { min-height: 320px }
+.sheetpage img { display: block; width: 100%; border-radius: var(--r1); background: #fff }
+.para { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 8px; align-items: start; margin: 4px 0 }
+.para button { padding: 3px 0; text-align: center; font-size: 12px; color: var(--faint) }
+.para [aria-pressed=true], .sheetpage td [aria-pressed=true] { color: var(--mint); border-color: var(--mint); background: var(--mint-deep) }
+.para p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; font-size: 15px; line-height: 1.75 }
+.para mark { color: inherit; background: #75efd62e; border-bottom: 1px solid #75efd699 }
+.para mark[data-now=true] { background: #ffcf7c4d; border-bottom: 2px solid var(--gold) }
+.sheetpage td button { padding: 3px 10px }
+.sheetpage td [data-kept=true] { background: #75efd62e; border-color: #75efd699 }
+
+.quoted { margin: 10px 0 }
+.quoted blockquote { margin: 5px 0; padding: 8px 12px }
+.quoted[data-bad=true] blockquote { border-left-color: #b0675b }
+.quoted .around { color: var(--faint) }
+.quoted .cite { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin: 0 }
+.quoted .cite small { display: inline }
+.stages { display: flex; flex-wrap: wrap; gap: 6px }
+.library .jotted { flex-basis: 100% }
+.choosing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, 180px); gap: 4px 14px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line) }
+.choosing > :nth-child(3) { grid-column: 1 / -1 }
+.choosing select { margin-bottom: 0 }
+.weighed { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start }
+.weighed > :only-child { grid-column: 1 / -1 }
+.sending { margin-top: 8px; padding: 10px 14px; border: 1px solid #685639; border-radius: var(--r2); background: #2d2821e6 }
+.found[data-state=unverified], .found[data-state=awaiting_adapter] { border-color: #70464b }
+.hits { padding-left: 22px }
+.hits li { padding: 5px 0 }
+.hits small { display: block }
+.library td small { display: block; margin-top: 4px }
+.library td .state { font-weight: 600 }
+.library td[data-state=different] .state { color: var(--gold) }
+.library td[data-state=same] .state { color: var(--mint) }
+.library td[data-state=unknown] .state { color: var(--faint) }
+@media (max-width: 1100px) {
+  .reader { grid-template-columns: minmax(0, 1fr) minmax(300px, .9fr) }
+  .tabs button { padding: 5px 8px }
+}
+[data-testid=lib-allow] input { max-width: 220px }

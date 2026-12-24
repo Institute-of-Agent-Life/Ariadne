@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { Obj, StudyId } from '../src/research'
@@ -66,11 +66,25 @@ export class Lab {
   }
 }
 
-export const test = base.extend<{ lab: Lab }>({
-  lab: async ({}, use, info) => {
+// Two scripted databases for synthetic studies. The answer to "lost" goes missing,
+// and only the first can be asked what became of it.
+function connect(workspace: string) {
+  mkdirSync(join(workspace, 'library-scripts'))
+  const hits = [['full', '合成文章甲'], ['abstract', '合成文章乙'], ['none', '合成文章丙']].map(([access, title], i) => ({ title, doi: '10.1/synthetic-' + (i + 1), access }))
+  const found = { hits, usage: { requests: 1 }, provider_request_id: 'p-1' }
+  for (const [id, lookup] of [['synthetic-one', true], ['synthetic-two', false]] as const) {
+    writeFileSync(join(workspace, 'library-scripts', id + '.json'), JSON.stringify({ schema: 'ariadne.library-script/v1',
+      about: { id, disciplines: ['psychology'], lookup, price: 3 }, answers: { 'reply speed': found, lost: found, nothing: { ...found, hits: [] } }, lose: ['lost'] }))
+  }
+}
+
+export const test = base.extend<{ lab: Lab; databases: boolean }>({
+  databases: [false, { option: true }],
+  lab: async ({ databases }, use, info) => {
     if (!process.env.ARIADNE_WORKSPACE) throw Error('缺少 ARIADNE_WORKSPACE')
     const root = mkdtempSync(join(process.env.ARIADNE_WORKSPACE, 'p10-'))
     const lab = new Lab(root, info)
+    if (databases) connect(lab.workspace)
     try {
       await lab.launch()
       await use(lab)

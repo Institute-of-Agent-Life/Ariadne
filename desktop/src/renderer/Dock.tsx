@@ -182,7 +182,7 @@ export function Dock({ node, nodes, plans, context, highlight, ...actions }: Tre
     {node.kind !== 'idea' && node.study?.start && <AddIdea key={node.key} study={node.study.start.study} node={node.key} research={actions.research} />}
     {node.kind === 'idea' && <IdeaPart key={node.key} node={node} {...shared} />}
     {node.kind === 'direction' && <DirectionPart node={node} {...shared} />}
-    {node.kind === 'papers' && <PapersPart notes={node.notes} />}
+    {node.kind === 'papers' && <PapersPart notes={node.notes} study={node.study} {...shared} />}
     {node.kind === 'study' && <StudyPart node={node} plans={plans} {...shared} />}
     {node.kind === 'branch' && <BranchPart node={node} {...shared} />}
     {node.kind === 'run' && <RunPart node={node} adoptions={plans?.adoptions ?? []} unread={plans?.unread} {...shared} />}

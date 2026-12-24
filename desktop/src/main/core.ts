@@ -53,8 +53,11 @@ const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pau
 
 const study = `study=${id}&synthetic=(true|false)`
 const version = '&version=[1-9]\\d{0,8}'
-const researchRead = RegExp(`^/v1/(starts|(starts|directions)\\?${study}(&id=${id}(${version})?)?|(ideas|library/sources)\\?${study})$`)
-const researchWrite = RegExp(`^/v1/(starts|starts/${id}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish|library/sources)$`)
+const researchRead = RegExp(`^/v1/(starts|(starts|directions|library/(sources|passages|claims|alignments))\\?${study}(&id=${id}(${version})?)?|ideas\\?${study}` +
+  `|library/(reviews|searches|databases)\\?${study}|library/sources/${id}/pages/[1-9]\\d{0,5}\\?${study}&part=(text|image)(${version})?` +
+  `|library/sources/${id}/changes\\?${study}&from=${id}(&from_version=[1-9]\\d{0,8})?(${version})?)$`)
+const researchWrite = RegExp(`^/v1/(starts|starts/${id}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish` +
+  `|library/(sources|passages|claims|alignments|reviews|searches)|library/sources/${id}/status|library/claims/${id}/adopt|library/searches/${id}/screening)$`)
 const chunks = /^\/v1\/library\/uploads\/upload-[a-f0-9]{32}\/chunks$/
 
 // A decision that widens what others may do names only its object and content.
@@ -99,7 +102,7 @@ function authorization(id: string, intent: Intent) {
 }
 
 // These answer only after a script, a program or a model did.
-const slow = /^\/v1\/(library\/(uploads|sources)$|library\/uploads\/[^/]+\/finish$|sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/(resume|review)|budget\/confirm)/
+const slow = /^\/v1\/(library\/(uploads|sources|searches)$|library\/sources\/[^/]+\/pages\/|library\/uploads\/[^/]+\/finish$|sweeps|contrast|proposals|delegations|channels\/|jobs\/[^/]+\/(resume|review)|budget\/confirm)/
 
 export async function requestCore(address: Address, method: string, path: string, body?: unknown, wait = slow.test(path) ? 600_000 : 60_000) {
   if (typeof path !== 'string') throw Error('接口路径无效')

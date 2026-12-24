@@ -1,0 +1,494 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { Claim, Claimed, Paper, Passage, Quoted, ReviewLine, Search } from '../src/library'
+import type { Ref, StudyId } from '../src/research'
+import { LibraryPage } from '../src/renderer/library/LibraryPage'
+import { intervals, numbers } from '../src/renderer/library/numbers'
+import { pieces, places } from '../src/renderer/library/text'
+import { nothing, type Research } from '../src/renderer/research/useResearch'
+
+const study: StudyId = { id: 'reply', synthetic: true }, q = '?study=reply&synthetic=true'
+const ref = (kind: string, id: string, version = 1): Ref => ({ study, kind, id, version, sha256: kind + id + version })
+const paper = (id: string, more: Partial<Paper['content']> = {}, status: unknown[] = []) => ({ ref: ref('source', id), status, content: { title: id + ' 文', authors: ['甲'], year: null, venue: '', doi: '', edition: 'published',
+  file: { sha256: 'f-' + id, kind: 'text' }, data_id: '', relations: [], allow_full_egress: false, ...more } }) as Paper
+const quoted = (id: string, quote: string, more: Partial<Passage> = {}, reasons: string[] = []): Quoted => ({ ref: ref('passage', id), usable: { ok: !reasons.length, reasons }, content: { source: ref('source', 's1'),
+  loc: { page: 1, paragraph: 2, table: null, figure: null }, quote, span: [0, [...quote].length], corrected: null, row_label_span: null, column_confirmed: false, context: { before: '', after: '' }, check: 'ok', table_check: null, ...more } })
+const claimed = (id: string, more: Partial<Claim> = {}, view: Partial<Claimed> = {}, version = 1): Claimed => ({ ref: ref('claim', id, version), direction: '', missing: [], usable: { ok: false, reasons: ['not_adopted'] }, ...view,
+  content: { text: id + ' 说', relation: 'theoretical', constructs: [], measure: null, scope: { population: '', setting: '', time: '', design: 'survey', n: null }, passages: [{ ref: ref('passage', 'p1'), role: 'support' }],
+    boundary: '', strength: 'weak', refutes: null, inference_scope: '', measurable: 'pending', statistics: [], status: 'draft', ...more } })
+const opened = (seq: number, target: Ref): ReviewLine => ({ seq, kind: 'opened', target, state: 'needs_review', correction: ref('status', 's1'), passages: [ref('passage', 'p1')] })
+const search = (over: Partial<Search>): Search => ({ job: 'job-1', state: 'finished', query: { library: 'one', discipline: '心理学', query: '回复速度', filters: {} }, record: null, labels: [], empty: '', problem: '', request_id: '', asks: null, screening: null, ...over })
+const fail = (code: string, message: string, more = {}) => ({ error: { code, message, run: null }, ...more })
+const lost = fail('internal', '没有答复')
+
+let root: Root
+let lists: Record<string, Record<string, unknown>>
+let other: Record<string, unknown>
+let writes: { method: string; path: string; body: Record<string, unknown> }[]
+let answer: (path: string, body: Record<string, unknown>) => unknown
+const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
+  if (method === 'GET') {
+    const name = /^\/v1\/library\/(\w+)\?study=reply&synthetic=true$/.exec(path)?.[1]
+    if (name && lists[name]) return lists[name]
+    if (path in other) return other[path]
+    throw Error('意外请求 ' + path)
+  }
+  writes.push({ method, path, body: structuredClone(body) as Record<string, unknown> })
+  return answer(path, body as Record<string, unknown>)
+})
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  window.ariadne = { request }
+  localStorage.clear()
+  writes = []
+  other = {}
+  lists = { sources: { sources: [paper('s1')], works: { articles: 1, independent: 1, work: { s1: 's1' } }, unread: [] }, passages: { passages: [], unread: [] }, claims: { claims: [], unread: [] },
+    alignments: { alignments: [], unread: [] }, reviews: { reviews: [], unread: [] }, searches: { searches: [], unread: [] }, databases: { databases: [], executor: 'fp-local' } }
+  answer = path => { throw Error('意外写入 ' + path) }
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+const research = { list: [], unlisted: [], notes: { x: nothing }, error: '', read: async () => undefined } as unknown as Research
+const show = () => act(async () => root.render(<LibraryPage study={study} name="回复快慢" research={research} close={() => undefined} />))
+async function reopen() {
+  await act(async () => root.unmount())
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+  await show()
+}
+const all = (id: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="' + id + '"]')]
+const el = <T extends HTMLElement = HTMLButtonElement>(id: string) => {
+  expect(all(id), id).toHaveLength(1)
+  return all(id)[0] as T
+}
+const press = (node: Element | null | undefined) => act(async () => (node as HTMLElement).click())
+const click = (id: string) => press(el(id))
+const button = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent === name)
+const type = (id: string, value: string) => act(async () => {
+  const node = el<HTMLInputElement>(id)
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')!.set!.call(node, value)
+  node.dispatchEvent(new Event(node.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+})
+const tab = (name: string) => click('lib-tab-' + name)
+const text = () => document.body.textContent
+const page = (paragraphs: string[], more = {}, cells: unknown[] = []) => ({ page: { page: 1, text: 'layer', paragraphs: paragraphs.map(text => ({ text, sha256: 'x', lines: [[0, [...text].length]] })), ...more }, pages: 2, cells })
+const pageAt = (n: number, part = 'text', source = 's1', version = 1) => '/v1/library/sources/' + source + '/pages/' + n + q + '&part=' + part + '&version=' + version
+
+test('码点数出来的位置与核心一致', () => {
+  expect(places('甲𠮷乙，甲𠮷乙', '乙')).toEqual([[2, 3], [6, 7]])
+  expect(pieces('甲𠮷乙丙', [{ span: [1, 3], id: 'a' }]).map(x => [x.text, x.ids.length])).toEqual([['甲', 0], ['𠮷乙', 1], ['丙', 0]])
+  expect(numbers('β = −0.21，95% CI [−0.37, −0.05]').map(x => [x.value, x.span])).toEqual([['−0.21', [4, 9]], ['95%', [10, 13]], ['−0.37', [18, 23]], ['−0.05', [25, 30]]])
+  expect(intervals('β = −0.21，95% CI [−0.37, −0.05]')).toEqual([{ pair: ['−0.37', '−0.05'], span: [17, 31] }])
+})
+
+test('有文献读不到时说明是哪一篇，独立来源数不照算；其余照列', async () => {
+  lists.sources = { sources: [paper('s1')], works: null, unread: [{ id: 's2', code: 'internal', message: '记录损坏' }] }
+  await show()
+  expect(el('lib-unread').textContent).toContain('1 条文献读不到（s2） · 记录损坏')
+  expect(el('lib-works').textContent).toContain('独立来源数无法核实')
+  expect(el('lib-works').textContent).not.toMatch(/\d/)
+  expect(all('lib-paper-s1')).toHaveLength(1)
+  expect(all('lib-empty')).toHaveLength(0)
+  lists.sources = { sources: [], works: { articles: 0, independent: 0 }, unread: [] }
+  await press(button('重读'))
+  expect(all('lib-unread')).toHaveLength(0)
+  expect(el('lib-empty').textContent).toContain('还没有文献')
+})
+
+test('核心把空清单写成 null 时照常显示', async () => {
+  lists.sources = { sources: [{ ...paper('s1', { authors: null, relations: null }), status: null }], works: { articles: 1, independent: 1, work: null }, unread: null }
+  lists.claims = { claims: [{ ...claimed('c1', { passages: null as never, statistics: null as never, constructs: null }), missing: null, usable: { ok: false, reasons: null } }], unread: [] }
+  await show()
+  expect(all('lib-paper-s1')).toHaveLength(1)
+  await tab('claims')
+  expect(el('claim-c1').textContent).toContain('还没有依据')
+  await click('claim-edit')
+  expect(all('claim-form')).toHaveLength(1)
+})
+
+test('整类读不到时不说没有，上次读到的照留并说明可能旧了', async () => {
+  await show()
+  const good = lists.sources
+  lists.sources = fail('unrecorded', '活动日志写不进')
+  lists.claims = fail('internal', '读不到')
+  answer = () => ({})
+  await reopen()
+  expect(el('lib-unread').textContent).toContain('文献没有读到 · 内容暂时不能显示 · 活动日志写不进')
+  expect(all('lib-empty')).toHaveLength(0)
+  expect(all('lib-works')).toHaveLength(0)
+  lists.sources = good
+  await press(button('重读'))
+  expect(all('lib-paper-s1')).toHaveLength(1)
+  await tab('claims')
+  expect(el('lib-unread').textContent).toContain('主张没有读到')
+  expect(all('lib-empty')).toHaveLength(0)
+  expect(el('claim-new').disabled).toBe(true)
+})
+
+test('同一份资料合并计数，可以展开看是哪几篇', async () => {
+  lists.sources = { sources: [paper('s1'), paper('s2', { relations: [{ kind: 'corrects', source: ref('source', 's1') }], edition: 'correction' })], works: { articles: 2, independent: 1, work: { s1: 's1', s2: 's1' } }, unread: [] }
+  await show()
+  expect(el('lib-works').textContent).toContain('2 篇文章，1 份独立来源')
+  expect(el('lib-works').textContent).toContain('s1 文 ＝ s2 文')
+  expect(el('lib-paper-s1').textContent).toContain('有新版本')
+  expect(el('lib-paper-s2').textContent).not.toContain('有新版本')
+})
+
+test('有文献读不到时，不能确认是不是导入过，要研究者自己确认才继续；一篇失败不挡下一篇', async () => {
+  const file = (name: string) => ({ name, bytes: 3, sha256: 'sha-' + name, handle: 'h-' + name, kind: 'text' })
+  lists.sources = { sources: [paper('s1')], works: null, unread: [{ id: 's2', code: 'internal', message: '记录损坏' }] }
+  answer = (path, body) => path === 'papers' ? { files: [file('a.txt'), file('b.txt')], skipped: ['c.doc · 只能读 PDF、HTML 和纯文本'] }
+    : path === '/v1/library/uploads' ? body.name === 'a.txt' && !body.again ? { upload_id: 'upload-a', received: [0] } : fail('internal', '磁盘写不进')
+      : path === '/v1/library/sources' ? { ref: ref('source', 's9'), content: body } : {}
+  await show()
+  await click('lib-pick')
+  expect(text()).toContain('没有选入 · c.doc')
+  // Only the page tells when an import is over.
+  const settled = (...states: string[]) => vi.waitFor(async () => {
+    await act(async () => undefined)
+    expect(all('lib-chosen').map(x => x.dataset.state)).toEqual(states)
+  }, { timeout: 5000 })
+  await click('lib-import-go')
+  await settled('failed', 'failed')
+  expect(all('lib-chosen-note').map(x => x.textContent)).toEqual([expect.stringContaining('有 1 篇文献读不到，不知道这个文件是不是已经在里面'), expect.stringContaining('磁盘写不进')])
+  expect(writes.some(w => w.path === '/v1/library/sources')).toBe(false)
+  await press(all('lib-import-sure')[0])
+  await settled('done', 'failed')
+  expect(writes.filter(w => w.path === '/v1/library/sources')).toHaveLength(1)
+})
+
+const read = async () => { await press(document.querySelector('[data-testid=lib-read]')) }
+test('逐页文字：点段落选整段，可以改短；位置按码点算；答复没到时用原请求再问', async () => {
+  other[pageAt(1)] = page(['第一段', '𠮷系数 0.42。另一句。'])
+  other[pageAt(2)] = page(['第二页'])
+  await show()
+  await read()
+  expect(el('lib-page').textContent).toBe('第 1 / 2 页')
+  expect(el('lib-quote-save').disabled).toBe(true)
+  await click('lib-paragraph-2')
+  await type('lib-quote', '系数 0.42。')
+  answer = () => lost
+  await click('lib-quote-save')
+  expect(writes[0].body).toMatchObject({ source: ref('source', 's1'), loc: { page: 1, paragraph: 2, table: null }, quote: '系数 0.42。', span: [1, 9], corrected: null, base_version: 0 })
+  expect(el('lib-quote').matches(':disabled')).toBe(true)
+  const kept = quoted('p9', '系数 0.42。', { span: [1, 9] })
+  other['/v1/library/passages' + q + '&id=' + writes[0].body.id] = { passages: [kept] }
+  answer = () => { lists.passages = { passages: [kept], unread: [] }; return { ...kept, ref: { ...kept.ref, id: String(writes[0].body.id) } } }
+  await press(button('用原请求再问一次'))
+  expect(writes[1]).toEqual(writes[0])
+  expect(el('lib-kept').textContent).toBe('已保存 · 引文与原文相符')
+  expect([...document.querySelectorAll('mark')].map(m => m.textContent)).toEqual(['系数 0.42。'])
+  await click('lib-next')
+  expect(el('lib-page').textContent).toBe('第 2 / 2 页')
+  expect(document.querySelectorAll('mark')).toHaveLength(0)
+})
+
+test('原文里没有的句子先说明，存下后标不符，不能引用', async () => {
+  other[pageAt(1)] = page(['系数 0.42。'])
+  await show()
+  await read()
+  await click('lib-paragraph-1')
+  await type('lib-quote', '系数 0.24。')
+  expect(el('lib-no-place').textContent).toContain('引文与原文不符')
+  const bad = quoted('p1', '系数 0.24。', { check: 'quote_mismatch', loc: { page: 1, paragraph: 1, table: null, figure: null } }, ['quote_mismatch'])
+  other['/v1/library/passages' + q + '&id=p1'] = { passages: [bad] }
+  answer = () => { lists.passages = { passages: [bad], unread: [] }; return bad }
+  await click('lib-quote-save')
+  expect(el('lib-check').textContent).toBe('引文与原文不符')
+  expect(el('lib-passage-p1').textContent).toContain('不能连到任何路径')
+  expect(document.querySelectorAll('mark')).toHaveLength(0)
+  await tab('claims')
+  await click('claim-new')
+  expect(all('claim-role-p1')).toHaveLength(0)
+  expect(el('claim-form').textContent).toContain('引文与原文不符，不能引用')
+})
+
+test('表格的格子连同行名和列名记下；位置没有核对的不说相符', async () => {
+  const cell = { table: 1, row: 1, col: 1, start: [1, 1], row_header: '短期', col_header: '相关', text: '−0.21' }
+  other[pageAt(1)] = page(['一段'], {}, [cell])
+  await show()
+  await read()
+  await click('lib-cell-1-1-1')
+  answer = () => lost
+  await click('lib-quote-save')
+  expect(writes[0].body).toMatchObject({ quote: '−0.21', span: [0, 5], loc: { page: 1, table: { table: 1, row: 1, col: 1, row_header: '短期', col_header: '相关' } } })
+  lists.passages = { passages: [quoted('p1', '0.42', { table_check: 'unverifiable', loc: { page: 1, paragraph: 1, table: { ...cell, row_header: '时延', col_header: '系数' }, figure: null } }, ['table_unverified'])], unread: [] }
+  await reopen()
+  await read()
+  expect(el('lib-check').textContent).toBe('表格位置未核')
+})
+
+test('只有图的一页要照原页抄录，核心记明是谁抄的', async () => {
+  lists.sources = { sources: [paper('s1', { file: { sha256: 'x', kind: 'pdf' } })], works: { articles: 1, independent: 1 }, unread: [] }
+  other[pageAt(1)] = page([], { text: 'none', paragraphs: null })
+  other[pageAt(1, 'image')] = { png: 'AAAA' }
+  await show()
+  await read()
+  expect(document.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,AAAA')
+  await type('lib-corrected', '样本 7 人')
+  await type('lib-quote', '7')
+  answer = () => lost
+  await click('lib-quote-save')
+  expect(writes[0].body).toMatchObject({ corrected: { text: '样本 7 人' }, quote: '7', span: [3, 4], loc: { page: 1, paragraph: 1 } })
+  lists.passages = { passages: [quoted('p1', '7', { corrected: { text: '样本 7 人' } as Passage['corrected'] })], unread: [] }
+  await reopen()
+  await read()
+  expect(el('lib-check').textContent).toBe('与你抄录的文字相符')
+})
+
+test('一页读不到时说明原因，不给空白也不给标句', async () => {
+  other[pageAt(1)] = fail('internal', '记录损坏')
+  await show()
+  await read()
+  expect(el('lib-page-unread').textContent).toContain('这一页没有读到 · 记录损坏')
+  expect(all('lib-mark')).toHaveLength(0)
+  other[pageAt(1)] = page(['一段'])
+  await press(button('重新读取'))
+  expect(all('lib-mark')).toHaveLength(1)
+})
+
+test('摘录引用旧版记录时，从它自己的那一版读原页', async () => {
+  lists.sources = { sources: [{ ...paper('s1'), ref: ref('source', 's1', 3) }], works: { articles: 1, independent: 1 }, unread: [] }
+  lists.passages = { passages: [quoted('p1', '一句', { loc: { page: 2, paragraph: 1, table: null, figure: null } })], unread: [] }
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  other[pageAt(2)] = page(['一句'], { page: 2 })
+  await show()
+  await tab('claims')
+  await press(button('看原页'))
+  expect(el('lib-page').textContent).toBe('第 2 / 2 页')
+})
+
+test('主张把来源、核验和采纳分开说；相关只标方向待检验；不能采纳时说明原因', async () => {
+  lists.passages = { passages: [quoted('p1', '系数 0.42。')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { relation: 'association', origin: ref('suggestion', 'g1') }, { direction: 'unverified' }),
+    claimed('c2', { status: 'adopted' }, { usable: { ok: true, reasons: [] } }), claimed('c3', {}, { missing: ['quote_mismatch'], usable: { ok: false, reasons: ['not_adopted'] } }),
+    claimed('c4', { passages: [{ ref: ref('passage', 'p1'), role: 'background' }] })], unread: [] }
+  await show()
+  await tab('claims')
+  const words = (id: string) => el('claim-' + id).textContent
+  expect(words('c1')).toContain('提出 · 模型提议')
+  expect(words('c1')).toContain('证据核验 · 相符')
+  expect(words('c1')).toContain('研究者 · 还没有采纳')
+  expect(el('claim-direction').textContent).toBe('因果方向待检验')
+  expect(words('c2')).toContain('提出 · 你写的')
+  expect(words('c2')).toContain('证据核验 · 相符，可用')
+  expect(words('c2')).toContain('研究者 · 已采纳')
+  expect(words('c3')).toContain('还不能采纳 · 引文与原文不符')
+  expect(el('claim-c3').querySelector('[data-testid=claim-adopt]')).toBeNull()
+  expect(words('c4')).toContain('只作背景')
+})
+
+test('写主张时不替研究者填：该选的都没选就不能存；数从原句里选；收起后草稿还在', async () => {
+  lists.passages = { passages: [quoted('p1', 'β = −0.21，95% CI [−0.37, −0.05]')], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-new')
+  for (const id of ['claim-relation', 'claim-design', 'claim-strength', 'claim-n']) expect(el<HTMLInputElement>(id).value).toBe('')
+  expect(el('claim-lacks').textContent).toBe('还要填 · 主张、是哪种关系、研究设计、力度')
+  expect(el('claim-save').disabled).toBe(true)
+  await type('claim-text', '两者相关')
+  await type('claim-relation', 'association')
+  await type('claim-design', 'survey')
+  await type('claim-strength', 'weak')
+  await type('claim-role-p1', 'support')
+  await type('claim-number', 'p1:4-9')
+  await type('claim-number-kind', 'corr')
+  await type('claim-number-range', '0')
+  await click('claim-number-add')
+  await press(button('收起，草稿留着'))
+  await click('claim-new')
+  expect(el<HTMLTextAreaElement>('claim-text').value).toBe('两者相关')
+  answer = () => fail('bad_request', '无效的字段')
+  await click('claim-save')
+  expect(writes[0].body).toMatchObject({ base_version: 0, relation: 'association', measurable: 'pending', scope: { population: '', design: 'survey', n: null }, passages: [{ ref: ref('passage', 'p1'), role: 'support' }],
+    statistics: [{ kind: 'corr', value: '−0.21', unit: 'raw', interval: ['−0.37', '−0.05'], value_span: [4, 9], interval_span: [17, 31], passage: ref('passage', 'p1') }], refutes: null })
+  await type('claim-design', 'interview')
+  expect([...el('claim-number-kind').querySelectorAll('option')].map(o => o.textContent)).not.toContain('比例')
+})
+
+const correction = { seq: 1, status: 'corrected', reason: '系数误植', through: 1, at: '2026-12-01T00:00:00Z', affected: [], impact: { passages: [ref('passage', 'p1')], claims: [{ claim: ref('claim', 'c1'), state: 'needs_review', hint: false }], direct: [], indirect: [] } }
+test('更正写明影响；待复核只留勾选的依据，没有支持的依据不能保留', async () => {
+  const two = { passages: [{ ref: ref('passage', 'p1'), role: 'support' as const }, { ref: ref('passage', 'p2'), role: 'background' as const }, { ref: ref('passage', 'p3'), role: 'support' as const }] }
+  lists.sources = { sources: [paper('s1', {}, [correction])], works: { articles: 1, independent: 1 }, unread: [] }
+  lists.passages = { passages: [quoted('p1', '一'), quoted('p2', '二'), quoted('p3', '三')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { ...two, status: 'adopted' }, { usable: { ok: false, reasons: ['review_open'] } }, 1)], unread: [] }
+  lists.reviews = { reviews: [opened(1, ref('claim', 'c1')), opened(2, ref('claim', 'c1'))], unread: [] }
+  await show()
+  expect(el('lib-status-line').textContent).toContain('更正 · 系数误植')
+  expect(el('lib-status-line').textContent).toContain('影响到 1 条摘录、1 条主张')
+  expect(el('lib-tab-reviews').textContent).toContain('2')
+  await tab('reviews')
+  await type('lib-review-state', 'kept')
+  await type('lib-review-reason', '第三句没有变')
+  await click('lib-keep-1')
+  expect(el('lib-review-save').disabled).toBe(true)
+  await click('lib-keep-2')
+  answer = () => ({})
+  await click('lib-review-save')
+  expect(writes[0].body).toMatchObject({ target: ref('claim', 'c1'), base_seq: 2, settles: [1, 2], state: 'kept', keep: { passages: [1, 2], statistics: [] }, reason: '第三句没有变' })
+})
+
+test('复核记录有一条读不到时，说明可能已经办结，不能办理', async () => {
+  lists.claims = { claims: [claimed('c1', { status: 'adopted' })], unread: [] }
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
+  lists.reviews = { reviews: [opened(1, ref('claim', 'c1'))], unread: [{ id: '2', code: 'internal', message: '记录损坏' }] }
+  await show()
+  await tab('reviews')
+  expect(el('lib-reviews-hurt').textContent).toContain('可能其实已经办结')
+  await act(async () => undefined)
+  expect(el('lib-review-state').matches(':disabled')).toBe(true)
+  expect(el('lib-review-save').matches(':disabled')).toBe(true)
+  lists.reviews = { reviews: [], unread: [{ id: '1', code: 'internal', message: '记录损坏' }] }
+  await reopen()
+  await tab('reviews')
+  expect(all('lib-empty')).toHaveLength(0)
+  expect(all('lib-reviews-done')).toHaveLength(0)
+})
+
+const one = { id: 'one', disciplines: ['心理学'], lookup: true, price: 3, allowed: ['心理学'] }
+test('没有获准的数据库先授权；授权写明研究、数据库、学科和期限，其余策略不动', async () => {
+  lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
+  const policy = { schema: 'p', study: 'reply', version: 4, grants: [{ id: 'g-old' }], always_ask: null, channels: null }
+  other['/v1/policy/reply'] = policy
+  await show()
+  await tab('searches')
+  await type('lib-query', '回复速度')
+  expect(all('lib-preview')).toHaveLength(0)
+  expect(el('lib-allow-save').disabled).toBe(true)
+  await type('lib-allow-hours', '24')
+  answer = () => { lists.databases = { databases: [one], executor: 'fp-local' }; return policy }
+  await click('lib-allow-save')
+  const sent = writes[0].body.body as { base_version: number; policy: { grants: Record<string, any>[] } }
+  expect([writes[0].method, writes[0].path, sent.base_version]).toEqual(['CONFIRM', '/v1/policy/reply', 4])
+  expect(sent.policy.grants).toHaveLength(2)
+  expect(sent.policy.grants[1]).toMatchObject({ action: 'search_library', executor_fingerprint: 'fp-local', object: { study: 'reply', runless: { study, run: null, libraries: [{ id: 'one', disciplines: ['心理学'] }] } } })
+  expect(all('lib-preview')).toHaveLength(1)
+})
+
+test('送出前看清内容和费用；等费用时用同一个请求接着送，不另起一笔', async () => {
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  await show()
+  await tab('searches')
+  await type('lib-query', '回复速度')
+  await click('lib-preview')
+  expect(writes).toHaveLength(0)
+  expect(el('lib-leaving').textContent).toContain('回复速度')
+  expect(el('lib-leaving').textContent).toContain('收费 3')
+  answer = (_, body) => { lists.searches = { searches: [search({ state: 'prepared', asks: 5, request_id: String(body.request_id) })], unread: [] }; return fail('budget', '等待费用确认') }
+  await click('lib-send')
+  const first = writes[0].body
+  expect(el('lib-search-state').textContent).toBe('等你确认费用')
+  expect(el('lib-search-job-1').textContent).toContain('收费 5')
+  expect(el('lib-ask').textContent).toContain('已经登记，还没有送出')
+  expect(el('lib-ask').textContent).not.toContain('等待费用确认')
+  answer = () => ({})
+  await click('lib-accept')
+  expect(writes.slice(1).map(w => [w.method, w.path])).toEqual([['CONFIRM', '/v1/budget/confirm'], ['POST', '/v1/library/searches']])
+  expect(writes[1].body.body).toEqual({ job_id: 'job-1', amount: 5 })
+  expect(writes[2].body).toEqual(first)
+})
+
+const unknown = { job_id: 'job-1', kind: 'library_search', exec: 'unverified', outcome: '', cost_state: 'unknown' }
+test('下落不明的检索不自动重发；要么填账单上的编号与费用，要么承担风险', async () => {
+  lists.databases = { databases: [{ ...one, lookup: false }], executor: 'fp-local' }
+  lists.searches = { searches: [search({ state: 'unverified', request_id: 'r1' })], unread: [] }
+  other['/v1/jobs/job-1'] = unknown
+  await show()
+  await tab('searches')
+  expect(writes).toHaveLength(0)
+  expect(el('lib-search-state').textContent).toBe('下落不明')
+  expect(el('lib-lost').textContent).toContain('可能已经收费')
+  expect(all('lib-lookup')).toHaveLength(0) // this one cannot be asked
+  await click('lib-settle')
+  await click('job-settle-bill')
+  await type('job-settle-provider_id', 'job-1')
+  await type('job-settle-usage', '3')
+  await type('job-settle-reason', '账单第 2 行')
+  expect(el('job-settle-send').disabled).toBe(true)
+  await type('job-settle-provider_id', 'p-77')
+  answer = () => ({})
+  await click('job-settle-send')
+  expect(writes[0]).toMatchObject({ path: '/v1/jobs/job-1/resolve', body: { body: { outcome: 'succeeded', provider_id: 'p-77', usage: 3, confirm_usage: true, accept_risk: false, reason: '账单第 2 行' } } })
+})
+
+test('承担风险要写理由并勾明白；能查下落的用原请求去查', async () => {
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  lists.searches = { searches: [search({ state: 'unverified', request_id: 'r1' })], unread: [] }
+  other['/v1/jobs/job-1'] = unknown
+  answer = () => ({})
+  await show()
+  await tab('searches')
+  await click('lib-lookup')
+  expect(writes[0].body).toEqual({ request_id: 'r1', library: 'one', discipline: '心理学', query: '回复速度', filters: {}, study })
+  await click('lib-settle')
+  await click('job-settle-risk')
+  await type('job-settle-reason', '账单里没有')
+  expect(el('job-settle-send').disabled).toBe(true)
+  await click('job-settle-sure')
+  await click('job-settle-send')
+  expect(writes[1].body.body).toMatchObject({ outcome: 'failed', accept_risk: true, provider_id: '', usage: null, reason: '账单里没有' })
+})
+
+test('同样的检索还没有查清时，新的一笔没有登记，表单不锁', async () => {
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  await show()
+  await tab('searches')
+  await type('lib-query', '回复速度')
+  await click('lib-preview')
+  answer = () => fail('unverified', '同样的检索还有一笔没有查清（job-0）', { open_job: 'job-0' })
+  await click('lib-send')
+  expect(el('lib-query').matches(':disabled')).toBe(false)
+  expect(text()).toContain('同样的检索还有一笔没有查清')
+  expect(JSON.parse(localStorage.getItem('ariadne.unanswered') ?? '[]')).toEqual([])
+})
+
+test('没有结果只说这个范围内未找到；仅摘要照核心的说法标明；外发记录损坏时说明', async () => {
+  const record = { library: 'one', discipline: '心理学', query: '回复速度', filters: {}, at: '2026-12-01T00:00:00Z', results: [], not_obtained: [], usage: {}, provider_request_id: 'p' }
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  lists.searches = { searches: [search({ record, empty: '在此检索范围内未找到：数据库 one，检索式「回复速度」，2026-12-01' }),
+    search({ job: 'job-2', record: { ...record, results: [{ title: '乙文', doi: '10.1/b', access: 'abstract', source: null }] }, labels: ['仅摘要'] }),
+    search({ job: 'job-3', state: 'unverified', query: { library: 'one', discipline: '', query: '', filters: {} }, problem: '外发记录缺失、损坏或与工作不符，无法核对这次检索' })], unread: [] }
+  await show()
+  await tab('searches')
+  expect(el('lib-nothing').textContent).toContain('在此检索范围内未找到：数据库 one')
+  expect(text()).not.toContain('空白')
+  expect(el('lib-hit').textContent).toContain('仅摘要')
+  expect(el('lib-search-job-3').textContent).toContain('外发记录缺失、损坏或与工作不符')
+  await type('lib-screen-0', 'include')
+  expect(el('lib-screen-save').disabled).toBe(true)
+  await type('lib-screen-why-0', '同一情境')
+  answer = () => ({})
+  await click('lib-screen-save')
+  expect(writes[0]).toMatchObject({ path: '/v1/library/searches/job-2/screening', body: { base_version: 0, results: [{ result: 0, decision: 'include', reason: '同一情境' }] } })
+})
+
+test('对齐表每格都要表态，说得出异同就要有依据；不数赞成反对各几篇', async () => {
+  lists.passages = { passages: [quoted('p1', '一'), quoted('p2', '二', { check: 'quote_mismatch' })], unread: [] }
+  lists.claims = { claims: [claimed('c1'), claimed('c2', { passages: [{ ref: ref('passage', 'p2'), role: 'support' }] })], unread: [] }
+  await show()
+  await tab('alignments')
+  await click('lib-align-new')
+  await click('lib-align-c1')
+  await click('lib-align-c2')
+  const rows = ['population', 'definition', 'time', 'design', 'statistic', 'proposition']
+  expect(el('lib-align-open').textContent).toContain('还有 12 格没有选完')
+  for (const r of rows) for (const c of ['c1', 'c2']) await type('lib-cell-state-' + r + '-' + c, 'unknown')
+  await type('lib-cell-state-time-c1', 'different')
+  expect(el('lib-align-save').disabled).toBe(true)
+  await click('lib-cell-cite-time-c1')
+  await type('lib-cell-state-time-c2', 'different')
+  expect(all('lib-cell-cite-time-c2')).toHaveLength(0) // its only passage does not match
+  await type('lib-cell-state-time-c2', 'unknown')
+  answer = () => ({})
+  await click('lib-align-save')
+  const sent = writes[0].body as { claims: Ref[]; rows: { dimension: string; cells: { state: string; passages: Ref[] }[] }[] }
+  expect(sent.claims).toEqual([ref('claim', 'c1'), ref('claim', 'c2')])
+  expect(sent.rows.map(r => r.dimension)).toEqual(rows)
+  expect(sent.rows[2].cells).toMatchObject([{ state: 'different', passages: [ref('passage', 'p1')] }, { state: 'unknown', passages: [] }])
+  expect(text()).not.toMatch(/\d+ ?篇(支持|反对)/)
+})

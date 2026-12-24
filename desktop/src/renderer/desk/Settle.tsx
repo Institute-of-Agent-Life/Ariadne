@@ -4,11 +4,44 @@ import { Amount, Choice, Field, Problem } from './parts'
 import { write } from './requests'
 import { useAction } from './useDesk'
 
-type Props = { job: Job; after: () => Promise<unknown> }
+type Props = { job: Job; after: () => Promise<unknown>; open?: boolean }
 
 // Nobody knows what became of this work, so the core will not send it again.
 // Each kind of work shows only what the core takes as a proof for it.
-export function Settle({ job, after }: Props) {
+export function Settle(props: Props) {
+  return props.job.kind === 'library_search' ? <SettleSearch {...props} /> : <SettleWork {...props} />
+}
+
+// An answer of a database was lost. Either its bill says what it cost, or the
+// researcher takes the risk that a new search is paid for twice. late is for one
+// that was given up in that way, whose bill came after all.
+export function SettleSearch({ job, after, late, open }: Props & { late?: boolean }) {
+  const { busy, error, run } = useAction(after)
+  const [way, setWay] = useState(late ? 'bill' : '')
+  const [form, setForm] = useState({ provider_id: '', usage: '', reason: '' })
+  const [sure, setSure] = useState(false)
+  const usage = whole(form.usage, 0), id = form.provider_id.trim(), bill = way === 'bill', own = id === job.job_id
+  const field = (key: keyof typeof form, label: string, Kind = Field) =>
+    <Kind id={'job-settle-' + key} label={label} value={form[key]} set={v => setForm({ ...form, [key]: v })} />
+  return <details data-testid={'job-settle-' + job.job_id} open={late || open || undefined}>
+    <summary>{late ? '补上账单' : '核对后了结'}</summary>
+    {!late && <><p>先到数据库的账户或账单里找这一次。找到了，就填它的编号和费用。找不到，也可以承担风险，再检索一次。</p>
+      <label><input type="radio" name={'way-' + job.job_id} data-testid="job-settle-bill" checked={bill} onChange={() => setWay('bill')} />账单上有这一笔</label>
+      <label><input type="radio" name={'way-' + job.job_id} data-testid="job-settle-risk" checked={way === 'risk'} onChange={() => setWay('risk')} />没有找到，放弃等这次的结果</label></>}
+    {bill && <>{field('provider_id', '供应方给这次请求的编号')}
+      {own && <p className="warning">这是本机给它的编号，不是供应方的。</p>}
+      {field('usage', '实际费用', Amount)}</>}
+    {way === 'risk' && <label><input type="checkbox" data-testid="job-settle-sure" checked={sure} onChange={e => setSure(e.target.checked)} />我知道它可能已经执行，再检索一次可能重复付费。这一笔仍按预留额度计，以后找到账单可以补</label>}
+    {!!way && <>{field('reason', '依据')}
+      <button className="primary" data-testid="job-settle-send" disabled={busy || !form.reason.trim() || (bill ? !id || own || !(usage! >= 0) : !sure)} onClick={() => run(() => write('jobs/' + job.job_id + '/resolve', {
+        outcome: late ? job.outcome : bill ? 'succeeded' : 'failed', provider_id: bill ? id : '', usage: bill ? usage : null, ...bill && { confirm_usage: true },
+        accept_risk: !bill, reason: form.reason.trim(), not_found: false, exit_evidence: '', artifact: ''
+      }))}>{bill ? '确认这笔费用' : '承担风险，了结这一次'}</button></>}
+    <Problem>{error}</Problem>
+  </details>
+}
+
+function SettleWork({ job, after }: Props) {
   const { busy, error, run } = useAction(after)
   const [outcome, setOutcome] = useState('')
   const [form, setForm] = useState({ provider_id: '', artifact: '', usage: '', reason: '' })
@@ -69,6 +102,7 @@ export function SettleCost({ job, after }: Props) {
     const old = typeof job.resolution?.usage === 'number' ? job.resolution : undefined
     return { provider_id: old?.provider_id ?? '', usage: old ? String(old.usage) : '', reason: old?.reason ?? '' }
   })
+  if (!job.accepted && job.kind === 'library_search') return <SettleSearch job={job} after={after} late />
   if (!job.accepted) return <p>核心没有执行方的编号，无法核实这笔费用。额度继续按预留占用。</p>
   const field = (key: keyof typeof form, label: string, Kind = Field) =>
     <Kind id={'job-settle-' + key} label={label} value={form[key]} set={v => setForm({ ...form, [key]: v })} />

@@ -6,6 +6,9 @@ import { settled, studyOf } from './writes'
 const named = ({ path, body }: Kept) => {
   if (path === 'ideas') return '想法 · ' + body.text
   if (path === 'directions') return '方向 · ' + (body.explanations as { text: string }[]).map(e => e.text).join(' / ')
+  if (path === 'library/searches') return '检索 · ' + body.query
+  if (path === 'library/passages') return '摘录 · ' + body.quote
+  if (path === 'library/claims') return '主张 · ' + body.text
   if (path !== 'starts') return '文献 · ' + studyOf({ body } as Kept).id
   return '研究的起点 · ' + (body.original || studyOf({ body } as Kept).id)
 }

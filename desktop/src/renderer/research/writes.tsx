@@ -17,13 +17,17 @@ export const drafts = {
   begin: 'start',
   start: (s: StudyId) => 'start.' + studyKey(s),
   idea: (s: StudyId, node: string) => 'idea.' + studyKey(s) + '.' + node,
-  direction: (s: StudyId, id = '') => 'direction.' + studyKey(s) + '.' + id
+  direction: (s: StudyId, id = '') => 'direction.' + studyKey(s) + '.' + id,
+  claim: (s: StudyId, id = 'new') => 'claim.' + studyKey(s) + '.' + id,
+  alignment: (s: StudyId, id = 'new') => 'alignment.' + studyKey(s) + '.' + id
 }
 // Once the core has a request, the draft that it came from is done with.
 export function settled(k: Kept) {
   const study = studyOf(k)
   if (k.path === 'directions') unsave(drafts.direction(study, String(k.body.id)))
   else if (k.path === 'ideas' && !k.body.base_version) unsave(drafts.idea(study, String(k.body.node)))
+  else if (k.path === 'library/claims') unsave(drafts.claim(study, k.body.base_version ? String(k.body.id) : undefined))
+  else if (k.path === 'library/alignments') unsave(drafts.alignment(study, k.body.base_version ? String(k.body.id) : undefined))
   else if (k.path === 'starts') {
     unsave(drafts.start(study))
     if (savedAs<{ id?: string }>(drafts.begin)?.id === study.id) unsave(drafts.begin)

@@ -49,7 +49,8 @@ export type Directed = Obj<Direction> & { outlook: Outlook }
 
 export interface Source { title: string; year: number | null; edition: string; file: { sha256: string; kind: string } }
 export type Sourced = Obj<Source> & { status: unknown[] }
-export interface Works { articles: number; independent: number }
+// work names the group that each source belongs to. One group counts once.
+export interface Works { articles: number; independent: number; work?: Record<string, string> }
 
 // Files that the researcher chose in a dialog of the system. The page never
 // learns where they are, only a handle for those that it may import.
