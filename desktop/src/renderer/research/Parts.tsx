@@ -32,8 +32,9 @@ export function StartFacts({ start, title, brief }: { start: Start; title?: stri
 // Which studies have a start that nobody could read, and why. They are not studies
 // without a start.
 export const Lost = ({ list, reread, className = 'warning' }: { list: Unlisted[]; reread: () => void; className?: string }) => list.length ? <div className={className} role="alert" data-testid="start-unlisted">
-  {list.map(u => <p key={studyKey(u.study)}>研究 {u.study.id}（{u.study.synthetic ? '合成样例' : '真实研究'}）的起点没有读到 · {said(u)}</p>)}
-  <button onClick={reread}>重读</button></div> : null
+  {list.map((u, i) => <p key={studyKey(u.study)}>研究 {u.study.id}（{u.study.synthetic ? '合成样例' : '真实研究'}）的起点没有读到 · {said(u)}
+    {i === list.length - 1 && <button onClick={reread}>重读</button>}</p>)}
+</div> : null
 
 export function StartPart({ study, research, page, summary, children }: { study: Of<'study'>['study']; summary: ReactNode; children?: ReactNode } & Pick<TreeActions, 'research' | 'page'>) {
   const id = { id: study.id, synthetic: study.synthetic }
