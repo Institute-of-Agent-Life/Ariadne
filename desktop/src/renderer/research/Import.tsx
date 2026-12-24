@@ -6,7 +6,7 @@ import { savedAs, useSaved } from '../desk/useDesk'
 import { importOf, note, request, type Bringing, type Paper } from './asking'
 import { Pick } from './fields'
 import { heldAs, hold, useHeld } from './held'
-import { basis, handleOf, importing, importPaper, pick, Undecided, type Question } from './importing'
+import { basis, handleOf, importing, importPaper, pick, Undecided, type Named, type Question } from './importing'
 import { useWaiting } from './writes'
 import { editions, size } from './words'
 
@@ -38,8 +38,12 @@ export function useImport(form: string, study: StudyId) {
   return {
     papers, setPapers, skipped, setSkipped, busy, error, waiting, attempt, shut: !!busy || !!waiting, question, done,
     chosen: (p: Paper) => p.sha256 in handles,
-    change: (p: Paper, next: Partial<Paper>) => note(form, p.sha256, next),
-    answer: (q: Question, how: 'keep' | 'renew' | 'new', ref?: Ref) => setAsks({ ...asks, [q.sha256]: { ...q, answer: { how, ref, of: basis(q) } } }),
+    // Other words need another decision.
+    change: (p: Paper, next: Partial<Named>) => {
+      note(form, p.sha256, next)
+      if (asks[p.sha256]) setAsks({ ...asks, [p.sha256]: { ...asks[p.sha256], answer: undefined } })
+    },
+    answer: (q: Question, how: 'keep' | 'renew' | 'new', as: Named, ref?: Ref) => setAsks({ ...asks, [q.sha256]: { ...q, answer: { how, ref, of: basis(q, as) } } }),
     reask: () => setAsks(nobody),
     remove: (p: Paper) => {
       const { [p.sha256]: _, ...rest } = asks
@@ -68,7 +72,10 @@ export function useImport(form: string, study: StudyId) {
           note(form, paper.sha256, { done: { ref, title: paper.title, edition: paper.edition } })
           refs.push(ref)
         } catch (e) {
-          if (e instanceof Undecided) setAsks({ ...heldAs('asks.' + form), [paper.sha256]: e.question })
+          if (e instanceof Undecided) {
+            note(form, paper.sha256, { asked: true })
+            setAsks({ ...heldAs('asks.' + form), [paper.sha256]: e.question })
+          }
           throw Error(paper.name + ((e as { answered?: boolean }).answered === false ? ' 还不清楚是否导入了 · ' : ' 没有导入 · ') + (e as Error).message)
         }
       }
@@ -98,10 +105,11 @@ export function PaperRows({ bring }: { bring: ReturnType<typeof useImport> }) {
           {q.there.map(s => <p key={s.ref.id}>库里已经有这个文件：{title(s)}。{!agreed && <>
             <button onClick={() => {
               change(p, { title: s.content.title, edition: s.content.edition })
-              answer(q, 'keep', s.ref)
+              answer(q, 'keep', s.content, s.ref)
             }}>用已有的</button>
-            <button disabled={!p.title.trim()} onClick={() => answer(q, 'renew', s.ref)}>按我填的改过再导入</button></>}</p>)}
-          {!!q.unread.length && <p>有 {q.unread.length} 篇文献读不到，不知道这个文件是不是已经在里面。{!agreed && !q.there.length && <button onClick={() => answer(q, 'new')}>确定不在里面，照样导入</button>}</p>}
+            <button disabled={!p.title.trim()} onClick={() => answer(q, 'renew', p, s.ref)}>按我填的改过再导入</button></>}</p>)}
+          {!!q.unread.length && <p>有 {q.unread.length} 篇文献读不到，不知道这个文件是不是已经在里面。{!agreed && !q.there.length && <button onClick={() => answer(q, 'new', p)}>确定不在里面，照样导入</button>}</p>}
+          {!agreed && !q.there.length && !q.unread.length && <p>这次没有在库里找到这个文件，和问你的时候不一样。<button onClick={() => answer(q, 'new', p)}>当作新的一篇导入</button></p>}
           {agreed && <p>{agreed.how === 'keep' ? '会用库里已有的这一份，不改它。' : agreed.how === 'new' ? '会当作新的一篇导入。'
             : '会把 ' + title(q.there.find(s => s.ref.id === agreed.ref!.id)!) + ' 改成你填的题名和版本，存成 v' + (agreed.ref!.version + 1) + '。'}</p>}
         </div>}

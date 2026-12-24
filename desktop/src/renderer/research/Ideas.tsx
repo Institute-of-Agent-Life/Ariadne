@@ -6,9 +6,9 @@ import { savedAs } from '../desk/useDesk'
 import { Icon } from '../icons'
 import type { TreeActions } from '../Dock'
 import type { Node } from '../treeGraph'
-import { noteKey } from '../treeGraph'
+import { noteKey, studyNode } from '../treeGraph'
 import { runContext } from '../treeNode'
-import { baseOf, unborn, type Place } from './asking'
+import { baseOf, fresh, unborn, type Place } from './asking'
 import { Act } from './fields'
 import type { Research } from './useResearch'
 import { drafts, Outcome, useDraft, useWrite } from './writes'
@@ -29,22 +29,25 @@ export function AddIdea({ study, node, research }: { study: StudyId; node: Node;
   const name = drafts.idea(study, node.key), at: Place = { path: 'ideas', study, use: 'new', target: noteKey(study, 'idea'), form: name }
   const [form, setForm] = useDraft<Form>(at, blank)
   const [open, setOpen] = useState(!!form.text)
-  const now = node.kind === 'direction' ? node.direction.ref : research.notes[studyKey(study)]?.start?.ref
+  const read = research.notes[studyKey(study)]?.now
+  const now = (node.kind === 'direction' ? fresh(read?.directions.find(d => d.ref.id === node.direction.ref.id), noteKey(study, 'direction', node.direction.ref.id))
+    : fresh(read?.start, studyNode(study)))?.ref
   const anchor = form.anchor ?? now
   const write = useWrite<Thought>(at, research.read)
   const edit = (next: Partial<Form>) => setForm({ ...savedAs<Form>(name)?.text.trim() ? undefined : { anchor: now }, ...next })
   async function save() {
-    if (await write.send({ id: '', base_version: unborn, text: form.text, anchor, node: node.key, kind: form.kind }, { draft: [name, { ...form, anchor }] })) setOpen(false)
+    if (now && await write.send({ id: '', base_version: unborn, text: form.text, anchor, node: node.key, kind: form.kind }, { draft: [name, { ...form, anchor }] })) setOpen(false)
   }
   if (!open && !write.waiting) return <div className="jot"><button data-testid="idea-add" disabled={!anchor} onClick={() => setOpen(true)}><Icon name="chat" />加入想法</button></div>
   return <div className="jot" data-open="true">
-    <fieldset disabled={write.shut}>
+    {!now && !write.waiting && <p className="warning" role="alert" data-testid="idea-unread">现在读不到它要挂的内容。{form.text.trim() && '你写的还留着，'}读到之前不能记下。 <button onClick={() => void research.read(study)}>重读</button></p>}
+    <fieldset disabled={write.shut || !anchor}>
       <Field id="idea-text" label="想到什么就写什么。只会记在这里，不会改动模型，也不会运行" area autoFocus={!form.text} value={form.text} set={text => edit({ text })} />
       {anchor && now && anchor.version !== now.version && <p className="faint" data-testid="idea-older">动笔时是{naming(anchor)}，会记在它旁边。现在已经是 v{now.version}。
         <button onClick={() => edit({ anchor: now })}>改记在 v{now.version} 旁边</button></p>}
       <div className="ends"><Leanings id="idea-lean-" value={form.kind} set={kind => edit({ kind })} />
         <button onClick={() => setOpen(false)}>先收起</button>
-        <button className="primary" data-testid="idea-save" disabled={!form.text.trim() || !anchor} onClick={save}>记下</button></div>
+        <button className="primary" data-testid="idea-save" disabled={!form.text.trim() || !now} onClick={save}>记下</button></div>
     </fieldset>
     <Outcome write={write} again={async () => { if (await write.again()) setOpen(false) }} />
   </div>

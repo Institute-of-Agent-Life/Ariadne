@@ -37,6 +37,9 @@ export const waitingOf = (to: Place) => unanswered().find(k => belongs(k, to))
 const outdated = (target: string) => 'outdated.' + target
 export const baseOf = (now: Verified<Obj<unknown>> | undefined, { target }: Pick<Place, 'target'>): Base | undefined =>
   now && now.ref.version > (heldAs<number>(outdated(target)) ?? 0) ? now.ref.version : undefined
+// An object that something new may be about: the latest reading has it, and the core did
+// not say since that there is a later one.
+export const fresh = <T extends Verified<Obj<unknown>>>(now: T | undefined, target: string) => baseOf(now, { target }) === undefined ? undefined : now
 // What is not there yet has no version.
 export const unborn = 0 as Base
 
@@ -44,7 +47,7 @@ export const unborn = 0 as Base
 // among it.
 export interface Paper {
   name: string; bytes: number; sha256: string; kind: string; title: string; edition: string
-  part: number; done?: { ref: Ref; title: string; edition: string }
+  part: number; asked?: boolean; done?: { ref: Ref; title: string; edition: string }
 }
 export interface Bringing { study: StudyId; papers: Paper[] }
 export const importOf = (form: string) => 'import.' + form

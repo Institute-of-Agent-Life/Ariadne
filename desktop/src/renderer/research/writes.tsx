@@ -7,6 +7,8 @@
 //     the words of the next version. seen is what is on screen, now the same object if
 //     the latest reading got it (Notes.now). draft.ready is the base_version, and is
 //     missing until now was read and looked at. <Conflict draft={draft} …> says why.
+//     What the form cannot change goes in a fifth argument: carry(value) gives it as now
+//     has it, for a draft that moves on to that version.
 //   const write = useWrite(at, research.read)
 //     write.send({ base_version: draft.ready, … }, { draft: draft.source }) sends it.
 //     <Outcome write={write} again={…write.again()} /> asks again without an answer.
@@ -122,7 +124,8 @@ export const same = (a: Mark, b: Mark) => a.version === b.version && (!a.sha256 
 
 // A draft of the next version. It remembers the version that the researcher had
 // in front of them, and is not saved on top of another one unseen.
-export function useDraftOn<T extends object>(at: Place, seen: Obj<unknown> | undefined, now: Verified<Obj<unknown>> | undefined, values: () => T) {
+export function useDraftOn<T extends object>(at: Place, seen: Obj<unknown> | undefined, now: Verified<Obj<unknown>> | undefined, values: () => T,
+  carry?: (value: T) => Partial<T>) {
   interface On { base: Mark | number; v: T }
   const waiting = useWaiting(at), first = at.use === 'new'
   const [kept, setSaved] = useSaved<On | null>(at.form, null)
@@ -133,13 +136,13 @@ export function useDraftOn<T extends object>(at: Place, seen: Obj<unknown> | und
   const latest = first ? unborn : baseOf(now, at)
   const behind = !first && latest !== undefined && !same(base, now!.ref)
   return {
-    value, base, waiting: !!waiting, unread: !waiting && latest === undefined, stale: !waiting && behind,
+    value, base, begun: !!saved, waiting: !!waiting, unread: !waiting && latest === undefined, stale: !waiting && behind,
     ready: waiting || behind ? undefined : latest, source: [at.form, { base, v: value }] as [string, On],
     edit: (next: Partial<T>) => { if (!waiting) setSaved({ base: last().base, v: { ...last().v, ...next } }) },
     // Only a draft on the version that is meant moves on.
     rebase: (to: Ref) => {
       const old = savedAs<On | null>(at.form)
-      if (!waiting && old && same(mark(old.base), base)) setSaved({ base: markOf(to), v: old.v })
+      if (!waiting && old && same(mark(old.base), base)) setSaved({ base: markOf(to), v: { ...old.v, ...carry?.({ ...values(), ...old.v }) } })
     },
     drop: () => { if (!waiting) unsave(at.form) }
   }
