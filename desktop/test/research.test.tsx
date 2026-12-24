@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { chunkSize, type Directed, type Listed, type Obj, type Picked, type Ref, type Start, type StudyId, type Thought, type Unlisted } from '../src/research'
 import { App } from '../src/renderer/App'
+import { belongs, placeOf } from '../src/renderer/research/asking'
 import { held } from '../src/renderer/research/held'
 import { grow, rooted } from '../src/renderer/treeGraph'
 import { tree as runs } from './fixtures'
@@ -894,6 +895,15 @@ const five = { subject: null, comparison: null, expected_difference: null, time_
 const shut = (id: string) => el(id).matches(':disabled')
 const waitingFor = (name: string) => all('start-waiting-one').find(e => e.textContent!.includes(name))
 
+test('一笔待答请求的研究、用途、对象、草稿和路径有一项不同，就不属于这张表单', () => {
+  const place = { use: 'revise' as const, target: 'study:reply/false', form: 'start.reply/false' }
+  const sent = { id: 'r', method: 'POST' as const, path: 'starts', body: { study: real, base_version: 1 }, place }, at = placeOf(sent)
+  expect(belongs(sent, at)).toBe(true)
+  for (const other of [{ use: 'new' as const }, { target: 'study:reply/true' }, { form: 'start.new' }, { path: 'ideas' }]) {
+    expect(belongs(sent, { ...at, ...other }), JSON.stringify(other)).toBe(false)
+  }
+})
+
 test('修改起点没有答复时，同编号的新建表单不受影响，待答清单写明是哪一笔', async () => {
   studies = [some(real, '原来的一句')]
   await show()
@@ -1018,6 +1028,46 @@ test('想法这次没有读到时不能换用途', async () => {
   await press(el('idea-kind-note'))
   await press(el('idea-kind-ask'))
   expect(writes).toHaveLength(1)
+  expect(el('tree-dock').textContent).toContain('读到之前不能改用途')
+})
+
+test('先读到、后来又读不到的起点、方向和想法只给人看，不能在上面保存', async () => {
+  const kept = JSON.stringify([{ id: 'x', method: 'POST', path: 'ideas', flat: true, body: { study: real, id: '', base_version: 0, text: '待确认的', node: 'study:reply/false', kind: 'note', anchor: ref(real, 'start', 'start') } }])
+  const again = async (path: string) => {
+    answer = (_, body) => { broken = { [path + q(real)]: '读不到' }; return { ref: ref(real, 'idea', 'i-9'), content: body } }
+    await press([...waitingFor('待确认的')!.querySelectorAll('button')].find(b => b.textContent === '用原请求再问一次'))
+  }
+  const begin = async () => {
+    localStorage.clear()
+    broken = {}
+    withDirection(direction())
+    studies[0].ideas = [thought(real, 'i-1', 'study:reply/false')]
+    localStorage.setItem('ariadne.unanswered', kept)
+    answer = () => lost
+    await reopen()
+    await until(() => !!waitingFor('待确认的'))
+  }
+  await begin()
+  await pick('study:reply/false')
+  await press(el('start-edit'))
+  await type('start-scene', '我填的场景')
+  expect(el('start-revise').disabled).toBe(false)
+  await again('/v1/starts')
+  expect(el('start-revise').disabled).toBe(true)
+  expect(el<HTMLInputElement>('start-scene').value).toBe('我填的场景')
+  await begin()
+  await openDirection()
+  await press(el('start-direction-edit'))
+  await type('start-explanation-0', '我改的解释')
+  expect(el('start-direction-save').disabled).toBe(false)
+  await again('/v1/directions')
+  expect(el('start-direction-save').disabled).toBe(true)
+  await begin()
+  await pick('study:reply/false/idea/i-1')
+  await again('/v1/ideas')
+  const sent = writes.length
+  await press(el('idea-kind-note'))
+  expect(writes).toHaveLength(sent)
   expect(el('tree-dock').textContent).toContain('读到之前不能改用途')
 })
 
@@ -1153,6 +1203,48 @@ test('改过再导入的决定不带到同编号的另一个研究', async () =>
   expect(entered()).toEqual([])
 })
 
+test('换到合成样例再换回来，之前对文件的决定要重新问', async () => {
+  library(real, [paper(real, 's-a', '甲本旧题')])
+  answer = bringing
+  await chooseFor('reply')
+  await press(button('按我填的改过再导入'))
+  await press(el('start-synthetic'))
+  await press(el('start-real'))
+  await press(el('start-save'))
+  await until(() => !!button('按我填的改过再导入'))
+  expect(entered()).toEqual([])
+})
+
+test('库里那一份的版本号没变而内容换了时，之前的决定要重新问', async () => {
+  library(real, [paper(real, 's-a', '甲本旧题')])
+  answer = bringing
+  await chooseFor('reply')
+  await press(button('按我填的改过再导入'))
+  const other = paper(real, 's-a', '丁本旧题')
+  library(real, [{ ...other, ref: { ...other.ref, sha256: 'another' } }])
+  await press(el('start-save'))
+  await until(() => document.body.textContent!.includes('丁本旧题'))
+  expect(entered()).toEqual([])
+})
+
+test('再问之后得到的来源记在草稿里，关窗后不用重选文件', async () => {
+  answer = (path, body) => path === '/v1/library/sources' ? lost : bringing(path, body)
+  library(real, [])
+  await show()
+  await press(el('start-kind-literature'))
+  await type('start-id', 'reply')
+  await press(el('start-pick-papers'))
+  await press(el('start-save'))
+  await until(() => !!all('start-unanswered').length)
+  answer = bringing
+  await press(button('用原请求再问一次'))
+  await until(() => !all('start-unanswered').length)
+  await reopen()
+  await press(el('start-kind-literature'))
+  expect(el('start-paper-done').textContent).toContain('已经在库里')
+  expect(all('start-paper-again')).toHaveLength(0)
+})
+
 test('决定之后换成另一篇同样的文件，或者读不到的变了，都要重新问', async () => {
   library(real, [paper(real, 's-a', '甲本旧题')])
   answer = bringing
@@ -1243,6 +1335,38 @@ test('只重读一个研究时，还没读过的研究也会读到，先后都�
     expect(document.body.textContent, String(order)).not.toContain('正在读取起点')
     expect(node('study:reply/true/idea/i-1'), String(order)).toBeTruthy()
     expect(document.body.textContent).toContain('起点 v1')
+  }
+})
+
+test('整份清单没有读到时，只重读一个研究也会把其余的读到；晚到的旧清单不盖掉新的', async () => {
+  for (const early of ['failed', 'late']) {
+    localStorage.clear()
+    writes = []
+    studies = [some(real, '真实的')]
+    localStorage.setItem('ariadne.unanswered', JSON.stringify([{ id: 'x', method: 'POST', path: 'ideas', flat: true, body: { study: real, id: '', base_version: 0, text: '待确认的', node: 'study:reply/false', kind: 'note', anchor: ref(real, 'start', 'start') } }]))
+    const first = later(), plain = request.getMockImplementation()!
+    let lists = 0
+    answer = (_, body) => {
+      studies = [studies[0], { ...some(practice, '练习的'), ideas: [thought(practice, 'i-1', 'study:reply/true')] }]
+      return { ref: ref(real, 'idea', 'i-9'), content: body }
+    }
+    request.mockImplementation(async (method, path, body) => {
+      if (method !== 'GET' || path !== '/v1/starts') return plain(method, path, body)
+      const mine = ++lists, reply = await plain(method, path, body)
+      if (mine > 1) return reply
+      if (early === 'failed') return lost
+      await first.reply
+      return { studies: [(reply as { studies: Listed[] }).studies[0]], unread: [] }
+    })
+    try {
+      await reopen()
+      await until(() => lists === 2)
+      if (early === 'late') await first.give(undefined)
+    } finally { request.mockImplementation(plain) }
+    expect(node('study:reply/true'), early).toBeTruthy()
+    await pick('study:reply/true')
+    expect(document.body.textContent, early).toContain('起点 v1')
+    expect(node('study:reply/true/idea/i-1'), early).toBeTruthy()
   }
 })
 
@@ -1340,6 +1464,7 @@ test('现象不齐的一版不能写进方向，新建、修改和换过去都�
     await reopen()
     await pick('study:reply/false')
     expect(el('start-direction').disabled, name).toBe(true)
+    expect(el('start-wanting').textContent, name).toContain(name === '没有场景' ? '在什么场景' : '至少一条否定条件')
     await openDirection()
     await press(el('start-direction-edit'))
     expect(button('改按 v2')!.disabled, name).toBe(true)
