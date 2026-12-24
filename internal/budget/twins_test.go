@@ -224,3 +224,26 @@ func TestEarlierUses(t *testing.T) {
 		})
 	}
 }
+
+// Limits that are gone do not bring back the ones before.
+func TestLostLimits(t *testing.T) {
+	for _, lost := range [][]string{{"budget/v2.json"}, {"budget/v1.json", "budget/v2.json"}} {
+		s := openBudget(t)
+		check(t, Publish(s, config(6), true, 0))
+		strict := config(6)
+		strict.Studies = map[string]Limits{"s@synthetic": {Count: 1}}
+		check(t, Publish(s, strict, true, 1))
+		check(t, Reserve(s, &jobs.Job{ID: "one"}, of(kinds["synthetic"])))
+		for _, name := range lost {
+			check(t, s.Root.Remove(name))
+		}
+		for range 2 { // the first look mends nothing
+			if _, e := Current(s); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "budget/v2.json") {
+				t.Fatal(lost, e)
+			}
+		}
+		if e := Reserve(s, &jobs.Job{ID: "two"}, of(kinds["synthetic"])); !errors.Is(e, jobs.ErrUnverified) {
+			t.Fatal(lost, e)
+		}
+	}
+}

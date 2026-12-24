@@ -125,8 +125,12 @@ func currentLocked(s *jobs.Store) (Config, error) {
 			return Config{}, e
 		}
 	}
+	raw, err := s.Root.ReadFile("budget/prices.json")
+	var last Config
+	if err == nil && json.Unmarshal(raw, &last) == nil && last.Version > highest {
+		return Config{}, fmt.Errorf("budget/v%d.json: %w", last.Version, jobs.ErrUnverified) // it was written after that one
+	}
 	if highest > 0 {
-		raw, err := s.Root.ReadFile("budget/prices.json")
 		want, _ := json.Marshal(c)
 		if err != nil || !bytes.Equal(raw, want) {
 			return c, s.SaveLocked("budget/prices.json", c)
