@@ -696,7 +696,7 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 	case r.Outcome != "stopped":
 		r.Outcome = "failed"
 		if p.Scope == scopeInputs {
-			keys, e = d.missed(v, b)
+			keys, e = d.missed(x, v, p, b)
 		}
 	}
 	if e != nil {
@@ -715,7 +715,8 @@ func (d *Dispatcher) runReceipt(x Binding, id string, p *Proposal, b *baseData) 
 }
 
 // drift lists the keys on which a run differs from the preview that x binds,
-// or leaves the scope of the proposal. It records nothing.
+// or leaves the scope of the proposal. It records nothing. Of a run that did not
+// succeed it compares what the archive has.
 func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *baseData) ([]string, error) {
 	prev, e := d.ReadPreview(p.ID, x.Preview.Version)
 	if e != nil || hash(encode(prev)) != x.Preview.SHA256 {
@@ -726,10 +727,6 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 	sample := 0
 	for _, level := range []string{"membership", "unit", "sample"} {
 		spec := b.decl.Levels[level]
-		formal, e := v.Evidence(spec.File)
-		if e != nil {
-			return nil, e
-		}
 		preview, e := readFile(d.work, previewPath(p.ID, prev.Version)+"/"+strings.TrimPrefix(spec.File, "outputs/"))
 		if e != nil {
 			return nil, e
@@ -741,6 +738,14 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		old := shown.table
 		if level == "sample" {
 			sample = len(old)
+		}
+		if v.Record.Status != "succeeded" && collected(v, b.result(level)) == "" {
+			diff[spec.File] = true
+			continue
+		}
+		formal, e := v.Evidence(spec.File)
+		if e != nil {
+			return nil, e
 		}
 		s, e := readSheet(formal, []string{spec.Key})
 		if e != nil {

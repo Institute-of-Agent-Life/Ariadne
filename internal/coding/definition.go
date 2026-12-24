@@ -328,9 +328,11 @@ func (m *Meaning) clash() (steps int, found bool) {
 	return steps, false
 }
 
-// broken names the constraints that a set of labels violates.
-func (m *Meaning) broken(labels []string) []string {
-	out, has := []string{}, map[string]bool{}
+func (c Constraint) String() string { return c.Kind + ":" + strings.Join(c.Labels, ",") }
+
+// Broken finds the constraints that a set of labels violates.
+func (m *Meaning) Broken(labels []string) []Constraint {
+	out, has := []Constraint{}, map[string]bool{}
 	for _, l := range labels {
 		has[l] = true
 	}
@@ -343,7 +345,7 @@ func (m *Meaning) broken(labels []string) []string {
 		}
 		if c.Kind == "exclusive" && n > 1 || c.Kind == "co_occur" && n > 0 && n < len(c.Labels) ||
 			c.Kind == "implies" && has[c.Labels[0]] && n < len(c.Labels) {
-			out = append(out, c.Kind+":"+strings.Join(c.Labels, ","))
+			out = append(out, c)
 		}
 	}
 	return out
@@ -395,8 +397,8 @@ func (d *Definition) Validity(x *Item) Validity {
 	return out
 }
 
-// judgeable says why an item cannot be judged by a definition, if so.
-func (d *Definition) judgeable(x *Item) []string {
+// Judgeable says why an item cannot be judged by a definition, if so.
+func (d *Definition) Judgeable(x *Item) []string {
 	if why := x.judgeable(); why != "" {
 		return []string{why}
 	}
@@ -411,7 +413,7 @@ func (d *Definition) judgeable(x *Item) []string {
 // researcher, an assistant, a rule or a script. No labels at all are valid and
 // say that none applies.
 func ValidateLabels(d *Definition, x *Item, claims []LabelClaim) error {
-	reasons := d.judgeable(x)
+	reasons := d.Judgeable(x)
 	if len(reasons) > 0 {
 		return refuse(reasons...)
 	}
@@ -430,7 +432,9 @@ func ValidateLabels(d *Definition, x *Item, claims []LabelClaim) error {
 			reasons = append(reasons, why+":"+c.Label)
 		}
 	}
-	reasons = append(reasons, d.broken(labels)...)
+	for _, c := range d.Broken(labels) {
+		reasons = append(reasons, c.String())
+	}
 	if len(reasons) > 0 {
 		return refuse(reasons...)
 	}

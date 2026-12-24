@@ -117,7 +117,7 @@ func (b *baseData) replaceable(name string) (*baseline.Source, error) {
 	if e != nil {
 		return nil, fmt.Errorf("%w: 不能确定 %q 是不是登记的表：%w", ErrScope, name, e)
 	}
-	ok := f.Role == "script" && !table && slices.Contains(languages, path.Ext(name))
+	ok := f.Role == "script" && !table && !b.input(f.SHA256) && slices.Contains(languages, path.Ext(name))
 	if f.Role == "input" {
 		ok = table || isSidecar(name) || slices.Contains([]string{".csv", ".tsv"}, path.Ext(key))
 	}
@@ -143,6 +143,41 @@ func (b *baseData) table(sha string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// input reports whether a registered input has this content. An empty file has none.
+func (b *baseData) input(sha string) bool {
+	return sha != hash(nil) && slices.ContainsFunc(b.manifest.Files, func(f baseline.Source) bool { return f.Role == "input" && f.SHA256 == sha })
+}
+
+// apart refuses a script with the content of data, whichever of the two is new.
+// The record of a changed script repeats its whole text, the old and the new.
+func (b *baseData) apart(list []Replace) error {
+	data, by := map[string]string{}, map[string]Replace{}
+	for _, r := range list {
+		by[r.Path] = r
+		if r.Role == "input" && r.SHA256 != hash(nil) {
+			data[r.SHA256] = r.Path
+		}
+	}
+	for _, f := range b.manifest.Files {
+		if f.Role != "script" {
+			continue
+		}
+		for _, sha := range []string{f.SHA256, by[f.Path].SHA256} {
+			if name := data[sha]; name != "" {
+				return fmt.Errorf("%w: %q 的新内容与脚本 %q 相同，资料不能作为脚本", ErrScope, name, f.Path)
+			}
+		}
+		r, ok := by[f.Path]
+		if !ok {
+			continue
+		}
+		if table, e := b.table(r.SHA256); e != nil || table || b.input(r.SHA256) {
+			return errors.Join(e, fmt.Errorf("%w: %q 的新内容是登记过的资料，不是脚本", ErrScope, r.Path))
+		}
+	}
+	return nil
 }
 
 // exchanged states the change by the digests of the list of files, so that every
@@ -179,11 +214,9 @@ func (b *baseData) admitsReplace(p *Proposal) error {
 		if r.Role != f.Role || !r.Source.from(r, b.study()) || !contentHash.MatchString(r.SHA256) || r.SHA256 == r.Old && r.Source.Measurement == nil {
 			return fmt.Errorf("%w: %q 的替换来源不符", ErrScope, r.Path)
 		}
-		if r.Role == "script" {
-			if table, e := b.table(r.SHA256); e != nil || table {
-				return errors.Join(e, fmt.Errorf("%w: %q 的新内容是登记过的表，不是脚本", ErrScope, r.Path))
-			}
-		}
+	}
+	if e := b.apart(p.Replace); e != nil {
+		return e
 	}
 	want := b.exchanged(p.Replace)
 	if want[0].Old == want[0].New || !reflect.DeepEqual(p.Changes, want) {
@@ -241,9 +274,6 @@ func (b *baseData) paired(p *Proposal) error {
 			}
 			if exact(p.inputs[f.Path], &next) != nil || next.CSV != table.SHA256 || next.Measurement != *from || next.Study != from.Study {
 				return fmt.Errorf("%w: %q 的说明与所换的表不符", ErrStale, f.Path)
-			}
-			if slices.ContainsFunc(p.Replace, func(r Replace) bool { return r.Role == "script" && r.SHA256 == next.CSV }) {
-				return fmt.Errorf("%w: %q 说明的表不能作为脚本", ErrScope, f.Path)
 			}
 		}
 	}
