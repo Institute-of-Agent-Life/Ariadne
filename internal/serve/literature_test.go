@@ -847,6 +847,35 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 	}
 }
 
+// The longest id that the core allows goes all the way.
+func TestLongestStudy(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	id := "A." + strings.Repeat("b_", 99)
+	study, of := object{"id": id, "synthetic": false}, "?study="+id+"&synthetic=false"
+	write := func(path string, body object) {
+		w.n++
+		w.ask("POST", path, with(object{"study": study, "request_id": fmt.Sprint("r-", w.n)}, body), 200, "")
+	}
+	write("starts", object{"kind": "question", "original": "回复会影响录用吗？"})
+	got := list(t, w.get("starts"+of), "objects")[0].(object)
+	if got["ref"].(object)["version"] != 1.0 || got["content"].(object)["original"] != "回复会影响录用吗？" {
+		t.Fatal(got)
+	}
+	write("starts", object{"base_version": 1, "kind": "question", "original": "回复会影响录用吗？", "question": object{"subject": "应聘者"}})
+	write("starts/"+id+"/files", object{"base_version": 2, "files": []object{{"name": "a.csv", "bytes": 1, "sha256": hashed([]byte("a"))}}})
+	got = list(t, w.get("starts"+of), "objects")[0].(object)
+	if got["ref"].(object)["version"] != 3.0 || len(got["content"].(object)["data"].([]any)) != 1 {
+		t.Error(got)
+	}
+	if all := list(t, w.get("starts"), "studies"); len(all) != 1 {
+		t.Error(all)
+	}
+	if got := w.get("policy/" + id); got["version"] != 0.0 {
+		t.Error(got)
+	}
+	w.ask("GET", "policy/"+id+"b", nil, 404, "not_found")
+}
+
 // A route is either about one study, which its answer is searched for, or somebody
 // thought about what its answer may quote.
 func TestEveryAnswerIsSearched(t *testing.T) {
