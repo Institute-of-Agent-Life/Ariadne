@@ -1882,6 +1882,13 @@ test.each([['local', 'tasks'], ['helper', 'delegations']])('确认后断线，�
 test('复核、样例和换通道的请求重开后也只交给原来的执行程序', async () => {
   // The core names the job of a review after the request that asked for it.
   const id = 'h'.repeat(32), review = 'review-pkjiuqurjtjlvspmojmgllspoouklrtg'
+  // That name is a digest, which another thread works out while the clock stands still.
+  const digest = vi.spyOn(crypto.subtle, 'digest')
+  const again = async () => {
+    await reopen()
+    await act(async () => { await Promise.all(digest.mock.results.map(r => r.value)) })
+    await wait()
+  }
   const requests = [
     { path: 'jobs/job-r/review', body: { channel: 'local' }, seen: ['/v1/jobs', { jobs: [job({ request_id: review })] }] },
     { path: 'channels/local/capability', body: { sample: 'x' }, seen: ['/v1/tasks', { tasks: [task({ agent: { ...task().agent!, spec: { ...task().agent!.spec, request_id: id } } })] }] },
@@ -1894,17 +1901,17 @@ test('复核、样例和换通道的请求重开后也只交给原来的执行�
     swap('local', 'fp-other')
     for (const executor of ['fp-local', undefined]) { // an older window kept no program
       keep(executor)
-      await reopen()
+      await again()
       expect(sent('POST /v1/' + k.path), k.path).toEqual([])
       expect(stored(), k.path).toHaveLength(1)
     }
     replies.set(...seen as unknown as [string, unknown])
-    await reopen()
+    await again()
     expect(sent('POST /v1/' + k.path), k.path).toEqual([])
     expect(stored(), k.path).toEqual([])
     swap('local', 'fp-local')
     keep('fp-local')
-    await reopen()
+    await again()
     expect(sent('POST /v1/' + k.path), k.path).toHaveLength(1)
     expect(stored(), k.path).toEqual([])
     request.mockClear()
