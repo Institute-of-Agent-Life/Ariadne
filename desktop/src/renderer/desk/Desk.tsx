@@ -121,7 +121,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </>}
       {view === 'drafts' && <>
         <Drafts tasks={desk.tasks} lead={lead} />
-        <Ideas studies={place.studies} studyOf={place.studyOf} tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
+        <Ideas studies={place.studies} studyOf={place.studyOf} tick={tick} tasks={desk.tasks} known={desk.ready && !desk.error} lead={lead} open={enter} />
       </>}
     </div>
     <aside>

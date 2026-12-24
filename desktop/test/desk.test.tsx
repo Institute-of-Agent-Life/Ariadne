@@ -1537,6 +1537,28 @@ test('检索只能按数据库现在的报价确认，免费的也要确认', as
   expect(find('job-cost-job-s')).toBeNull()
 })
 
+test('检索没有读到现价时不能确认，也不能自己填一个数', async () => {
+  const search = (args: object, over: Partial<Job> = {}) => ({ jobs: [job({ job_id: 'job-s', task_id: 'search-1', kind: 'library_search', exec: 'registered', waiting: 'budget_confirm', args, ...over })] })
+  replies.set('/v1/jobs', search({ library: 'one' }))
+  await desk()
+  expect(el('job-cost-job-s').textContent).toContain('没有读到数据库现在的报价')
+  expect(find('job-accept-job-s')).toBeNull()
+  expect(find('job-amount-job-s')).toBeNull()
+  replies.set('/v1/jobs', search({ library: 'one' }, { price: 4 }))
+  await click('job-price-job-s')
+  expect(el('job-accept-job-s').textContent).toBe('接受费用 4')
+})
+
+test('任务没有读到时，不说没有等你决定的', async () => {
+  replies.set('/v1/ideas', { drafts: [], queries: [{ id: 'q', study: 't01', received_at: '' }] })
+  replies.set('/v1/tasks', fail('internal', '读不到'))
+  replies.set('/v1/proposals', { proposals: [] })
+  await show(<Desk place={{ ...place, studies: [{ id: 't01', synthetic: true }], studyOf: () => undefined }} hidden={false} lead={vi.fn()} />)
+  await click('desk-view-drafts')
+  expect(document.body.textContent).toContain('不知道有没有等你决定的')
+  expect(document.body.textContent).not.toContain('现在没有等你决定的任务或方案')
+})
+
 test('核心记不下看过的结果时，说读不到，不说还在读', async () => {
   replies.set('/v1/tasks', fail('unrecorded', '活动日志写不进，所以不显示估计值'))
   await desk()

@@ -8,13 +8,14 @@ import { Chip, kindOf, Problem } from './parts'
 import { useAction } from './useDesk'
 
 const asks = (t: Task) => ['waiting', 'unverified', 'blocked'].includes(taskMark(t)[0])
-interface Doors { tasks: Task[]; lead: Lead; open: (task: string) => unknown }
-const Asking = ({ tasks, open }: Omit<Doors, 'lead'>) => tasks.map(t => <p key={t.task.task_id}>任务 · {t.task.goal || t.task.task_id} · {taskMark(t)[1]}
+// known says that the tasks are those of now, so that none can be said to be left.
+interface Doors { tasks: Task[]; known: boolean; lead: Lead; open: (task: string) => unknown }
+const Asking = ({ tasks, open }: Pick<Doors, 'tasks' | 'open'>) => tasks.map(t => <p key={t.task.task_id}>任务 · {t.task.goal || t.task.task_id} · {taskMark(t)[1]}
   <button data-testid={'pending-task-' + t.task.task_id} onClick={() => open(t.task.task_id)}>去看</button></p>)
 
 // What still needs the researcher. A question from a conversation is answered
 // here only, because nothing is sent back.
-function Open({ study, studyOf, tasks, lead, open }: { study: StudyId } & Doors & Pick<Place, 'studyOf'>) {
+function Open({ study, studyOf, tasks, known, lead, open }: { study: StudyId } & Doors & Pick<Place, 'studyOf'>) {
   const [proposals, setProposals] = useState<ProposalState[]>()
   const { error, run } = useAction()
   useEffect(() => { void run(async () => setProposals((await api<{ proposals: ProposalState[] | null }>('proposals')).proposals ?? [])) }, [])
@@ -28,7 +29,8 @@ function Open({ study, studyOf, tasks, lead, open }: { study: StudyId } & Doors 
     {undecided.map(({ proposal: p }) => <p key={p.id}>方案 · {p.label} · 预览过，还没有授权
       <button data-testid={'pending-proposal-' + p.id} onClick={() => lead(p.base.run, p.id)}>去看</button></p>)}
     {unknown > 0 && <p>还有 {unknown} 个方案的基准运行不在科技树里，不知道属于哪个研究</p>}
-    {proposals && !mine.length && !undecided.length && !unknown && <p>现在没有等你决定的任务或方案</p>}
+    {!known && <p className="lack">这次没有读到任务，不知道有没有等你决定的</p>}
+    {known && proposals && !mine.length && !undecided.length && !unknown && <p>现在没有等你决定的任务或方案</p>}
     <Problem>{error}</Problem>
   </>
 }

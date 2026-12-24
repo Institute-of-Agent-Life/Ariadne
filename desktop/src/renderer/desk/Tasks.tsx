@@ -72,7 +72,10 @@ export function JobCard({ job, channels, after }: { job: Job; channels: Channel[
       {!job.pausable && <small>已送出的外部工作不支持暂停。停止只是请求，是否生效以回执为准。</small>}
     </div>}
     {job.waiting === 'budget_confirm' && asks !== undefined && <SearchCost key={asks} job={job} price={asks} after={after} />}
-    {job.waiting === 'budget_confirm' && asks === undefined && <div data-testid={'job-cost-' + job.job_id}>
+    {job.waiting === 'budget_confirm' && job.kind === 'library_search' && asks === undefined && <div data-testid={'job-cost-' + job.job_id}>
+      <p className="warning">没有读到数据库现在的报价，所以还不能确认。检索只能按数据库的报价确认，不能自己填一个数。</p>
+      <button disabled={busy} data-testid={'job-price-' + job.job_id} onClick={() => run(async () => undefined)}>重新读取报价</button></div>}
+    {job.waiting === 'budget_confirm' && job.kind !== 'library_search' && <div data-testid={'job-cost-' + job.job_id}>
       <Amount id={'job-amount-' + job.job_id} label="这项工作没有已知价格。愿意接受的最高费用"
         value={amount} set={setAmount} />
       <button className="primary" disabled={busy || !cost} data-testid={'job-accept-' + job.job_id}
