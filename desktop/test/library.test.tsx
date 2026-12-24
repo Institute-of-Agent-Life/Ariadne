@@ -967,3 +967,124 @@ test('核对过的导入收走，没有核对的留下，重开窗口后题名�
   expect(el<HTMLInputElement>('start-paper-title').value).toBe('自己起的题名')
   expect(writes).toHaveLength(0)
 })
+
+// ---- What a form does not show, what may be cited anew, and decisions on a file.
+const again = () => act(async () => { for (const f of alsoRead) await f(study) })
+test('改写主张时，表单上没有的测量方式和概念引用照新版送出，不换回旧的', async () => {
+  const concept = (version: number) => ref('construct', 'k', version)
+  lists.passages = { passages: [quoted('p1', '一 0.42')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { measure: '旧量表', constructs: [concept(1), '拥有感'] })], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-edit')
+  await type('claim-text', '我的说法')
+  const number = { kind: 'coef', value: '0.42', unit: 'raw', interval: null, passage: ref('passage', 'p1'), value_span: [2, 6], interval_span: null, check: 'ok' }
+  answer = () => {
+    lists.claims = { claims: [claimed('c1', { measure: '新量表', measurable: 'yes', constructs: [concept(2), '拥有感'], statistics: [number] as never }, {}, 2)], unread: [] }
+    return fail('stale', '已有新版本')
+  }
+  await click('claim-save')
+  for (const now of ['新量表', '能测', '取自 p1 v1 第 3 至 6 字']) expect(el('start-newer').textContent).toContain(now)
+  await press(button('看过 v2 了，按我填的保存成下一版'))
+  answer = () => claimed('c1', {}, {}, 3)
+  await click('claim-save')
+  expect(writes[1].body).toMatchObject({ base_version: 2, text: '我的说法', measure: '新量表', measurable: 'yes', constructs: [concept(2), '拥有感'] })
+})
+
+test('摘录这次没有读到时不能新引用，已经引用的照留；读到新版后引用新版', async () => {
+  for (const [name, bad] of Object.entries(gone)) if (name !== 'unread') {
+    localStorage.clear()
+    writes = []
+    lists.claims = { claims: [], unread: [] }
+    lists.passages = { passages: [quoted('p1', '一'), quoted('p2', '二')], unread: [] }
+    await reopen()
+    await tab('claims')
+    await click('claim-new')
+    await type('claim-text', '我的说法')
+    await type('claim-role-p1', 'support')
+    lists.passages = bad
+    await again()
+    expect(el('claim-cite-old').textContent, name).toContain('现在不能新引用')
+    expect(el('claim-role-p2').matches(':disabled'), name).toBe(true)
+    expect(el<HTMLSelectElement>('claim-role-p1').value, name).toBe('support')
+    lists.passages = { passages: [quoted('p1', '一'), { ...quoted('p2', '二'), ref: ref('passage', 'p2', 2) }], unread: [] }
+    await press(el('claim-cite-old').querySelector('button'))
+    await type('claim-role-p2', 'background')
+    for (const [id, value] of [['claim-relation', 'theoretical'], ['claim-design', 'survey'], ['claim-strength', 'weak']]) await type(id, value)
+    answer = () => lost
+    await click('claim-save')
+    expect(writes[0].body.passages, name).toEqual([{ ref: ref('passage', 'p1'), role: 'support' }, { ref: ref('passage', 'p2', 2), role: 'background' }])
+  }
+})
+
+test('文献这次没有读到时不能新加版本关系；读到新版后关联新版', async () => {
+  lists.sources = { sources: [paper('s1'), paper('s2')], works: null, unread: [] }
+  await show()
+  await press(all('lib-facts')[0])
+  await type('lib-relation', 'corrects')
+  await type('lib-related', 's2')
+  expect(el('lib-relate').disabled).toBe(false)
+  const list = lists.sources
+  lists.sources = fail('internal', '读不到')
+  await again()
+  expect(el('lib-relate').disabled).toBe(true)
+  await click('lib-relate')
+  lists.sources = { ...list, sources: [paper('s1'), { ...paper('s2'), ref: ref('source', 's2', 2) }] }
+  await again()
+  await click('lib-relate')
+  answer = () => lost
+  await click('lib-facts-save')
+  expect(writes[0].body.relations).toEqual([{ kind: 'corrects', source: ref('source', 's2', 2) }])
+})
+
+test('检索这次没有读到时，不能给它新存筛选；数据库没有读到时，不能新授权', async () => {
+  const record = { at: '2026-12-01T00:00:00Z', results: [{ title: '一篇', doi: '', access: 'abstract', source: null }], not_obtained: [] }
+  lists.searches = { searches: [search({ record: record as never, labels: ['仅摘要'] })], unread: [] }
+  lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
+  await show()
+  await tab('searches')
+  await type('lib-screen-0', 'include')
+  await type('lib-screen-why-0', '相关')
+  await type('lib-allow-hours', '1')
+  expect(el('lib-screen-save').disabled).toBe(false)
+  expect(el('lib-allow-save').disabled).toBe(false)
+  const read = { ...lists }
+  lists.searches = lists.databases = fail('internal', '读不到')
+  await again()
+  expect(el('lib-screen-save').disabled).toBe(true)
+  expect(el('lib-screen-unread').textContent).toContain('现在不能保存筛选')
+  expect(el<HTMLInputElement>('lib-screen-why-0').value).toBe('相关')
+  expect(el('lib-allow-save').disabled).toBe(true)
+  await click('lib-screen-save')
+  await click('lib-allow-save')
+  expect(writes).toEqual([])
+  Object.assign(lists, read)
+  await again()
+  expect(el('lib-screen-save').disabled).toBe(false)
+})
+
+test('文献页导入时，决定之后改了题名或库里换了版本，都要重新问', async () => {
+  const settled = (done: () => void) => vi.waitFor(async () => { await act(async () => undefined); done() }, { timeout: 5000 })
+  answer = (path, body) => path === 'papers' ? { files: [{ name: 'x.txt', bytes: 3, sha256: 'f-s1', handle: 'h', kind: 'text' }], skipped: [] }
+    : path === '/v1/library/uploads' ? { upload_id: 'u', received: [0], bytes: 3 } : path === '/v1/library/sources' ? { ref: ref('source', 's1', 3), content: body } : {}
+  const brought = () => writes.filter(w => w.path === '/v1/library/sources')
+  await show()
+  await click('start-pick-papers')
+  await click('lib-import-go')
+  await settled(() => expect(all('start-paper-there')).toHaveLength(1))
+  await press(button('用已有的'))
+  expect(el('lib-import-go').disabled).toBe(false)
+  await type('start-paper-title', '又改的题名')
+  expect(el('lib-import-go').disabled).toBe(true)
+  await press(button('用已有的'))
+  // The same words in another version of the record.
+  lists.sources = { sources: [{ ...paper('s1'), ref: ref('source', 's1', 2) }], works: { articles: 1, independent: 1 }, unread: [] }
+  await click('lib-import-go')
+  await settled(() => expect(el('start-paper-there').textContent).toContain('v2'))
+  expect(button('用已有的')).toBeTruthy()
+  expect(all('start-paper')).toHaveLength(1)
+  await press(button('用已有的'))
+  await click('lib-import-go')
+  await settled(() => expect(all('start-paper')).toHaveLength(0))
+  expect(brought()).toEqual([])
+})

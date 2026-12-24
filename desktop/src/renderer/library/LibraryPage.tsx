@@ -26,6 +26,6 @@ export function LibraryPage({ study, name, research, close }: { study: StudyId; 
   return <Sheet crumb={'文献 / ' + name} title={titles[view.tab]} close={close}
     acts={<nav className="tabs" aria-label="文献的几个部分">{(Object.keys(tabs) as Tab[]).map(tab => <button key={tab} data-testid={'lib-tab-' + tab} aria-current={view.tab === tab ? 'page' : undefined}
       onClick={() => setView({ tab })}>{tabs[tab]}{tab === 'reviews' && !!due && <b className="count">{due}</b>}{tab === 'reviews' && lib.lacks.reviews && <span className="lack"> ?</span>}</button>)}</nav>}>
-    <div className="library">{view.source ? <Reader key={view.source.id + view.source.version} lib={lib} at={view.source} page={view.page} go={setView} /> : <Part lib={lib} go={setView} study={study} />}</div>
+    <div className="library">{view.source ? <Reader key={JSON.stringify(view.source)} lib={lib} at={view.source} page={view.page} go={setView} /> : <Part lib={lib} go={setView} study={study} />}</div>
   </Sheet>
 }

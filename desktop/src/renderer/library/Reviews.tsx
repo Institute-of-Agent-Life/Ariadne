@@ -17,7 +17,7 @@ export function Reviews({ lib, go }: TabProps) {
     {hurt && lib.reviews.length > 0 && <p className="lack" data-testid="lib-reviews-hurt">复核记录不完整，下面的“待复核”可能其实已经办结，也可能还缺几条。记录修好之前不能办理。</p>}
     <Empty lib={lib} name="reviews">没有待复核的主张。文献有更正或撤稿时，受影响的主张会出现在这里。</Empty>
     {!!lib.reviews.length && !open.length && !hurt && <p className="faint" data-testid="lib-reviews-done">都复核完了。</p>}
-    {targets.map(t => <Review key={t.id + t.version} lib={lib} lines={open.filter(l => sameRef(l.target, t))} shut={hurt} open={q => go({ tab: 'papers', source: q.content.source, page: q.content.loc.page })} />)}
+    {targets.map(t => <Review key={JSON.stringify(t)} lib={lib} lines={open.filter(l => sameRef(l.target, t))} shut={hurt} open={q => go({ tab: 'papers', source: q.content.source, page: q.content.loc.page })} />)}
     {!!done.length && <section><details><summary>已经办结的 {done.length} 条</summary>{done.map(l => <p key={l.seq}><b>{l.state === 'kept' ? '仍然成立' : '需要改写'}</b> · {claimName(lib, l.target)} v{l.target.version} · {l.reason} <small>{l.at && day(l.at)}</small></p>)}</details></section>}
   </>
 }

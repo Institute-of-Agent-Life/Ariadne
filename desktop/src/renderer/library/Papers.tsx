@@ -111,7 +111,7 @@ function Line({ line, lib, go }: { line: StatusLine; lib: Library } & Pick<TabPr
   const uses = (impact.direct?.length ?? 0) + (impact.indirect?.length ?? 0)
   return <div className="line" data-testid="lib-status-line"><p><b>{standings[line.status]}</b> · {line.reason} <small>{day(line.at)}</small></p>
     <p className="faint">影响到 {impact.passages?.length ?? 0} 条摘录、{hit.length} 条主张{uses > 0 && '，另有 ' + uses + ' 处引用它们'}</p>
-    {hit.map(c => <p key={c.claim.id + c.claim.version}>{c.state === 'needs_review' ? '要复核' : '部分受影响'} · {claimName(lib, c.claim)}</p>)}
+    {hit.map(c => <p key={JSON.stringify(c.claim)}>{c.state === 'needs_review' ? '要复核' : '部分受影响'} · {claimName(lib, c.claim)}</p>)}
     {!!hit.length && <button onClick={() => go({ tab: 'reviews' })}>去复核</button>}</div>
 }
 
@@ -125,7 +125,7 @@ function Facts({ paper, lib, close }: { paper: Paper; lib: Library; close: () =>
     venue: c.venue, doi: c.doi, edition: c.edition, data_id: c.data_id, links: c.relations ?? [] }))
   const { value: v, edit: set } = draft, { links } = v
   const year = v.year.trim(), odd = !!year && !/^\d{4}$/.test(year)
-  const others = lib.sources.filter(s => s.ref.id !== ref.id)
+  const others = lib.sources.filter(s => s.ref.id !== ref.id), related = lib.now.sources?.find(s => s.ref.id === other)?.ref
   const again = async () => { if (await write.again()) close() }
   const save = async () => {
     const made = await write.send({ id: ref.id, base_version: draft.ready, title: v.title, authors: lines(v.authors), year: year ? Number(year) : null, venue: v.venue, doi: v.doi.trim(),
@@ -134,18 +134,18 @@ function Facts({ paper, lib, close }: { paper: Paper; lib: Library; close: () =>
   }
   return <article data-testid="lib-facts-form"><Conflict draft={draft} now={now} reread={() => void lib.reload('sources')}>
     <p data-testid="lib-facts-now">v{ref.version} · {[c.title, c.authors?.join('、'), c.venue, c.year, editions[c.edition] ?? c.edition, c.doi && 'DOI ' + c.doi, c.data_id && '数据 ' + c.data_id,
-      ...(c.relations ?? []).map(r => relationsOf[r.kind] + ' ' + titled(lib, r.source))].filter(Boolean).join(' · ')}</p></Conflict>
+      ...(c.relations ?? []).map(r => relationsOf[r.kind] + ' ' + titled(lib, r.source) + ' v' + r.source.version)].filter(Boolean).join(' · ')}</p></Conflict>
     <fieldset disabled={write.shut}>
     <div className="pair"><Field id="lib-title" label="题名" value={v.title} set={title => set({ title })} /><Field id="lib-venue" label="刊物" value={v.venue} set={venue => set({ venue })} />
       <Field id="lib-year" label="年份" value={v.year} set={year => set({ year })} inputMode="numeric" /><Field id="lib-doi" label="DOI" value={v.doi} set={doi => set({ doi })} />
       <Choice id="lib-edition" label="版本" value={v.edition} options={editions} set={edition => set({ edition })} /><Field id="lib-data" label="数据编号，两篇写同一个，就算同一份数据" value={v.data_id} set={data_id => set({ data_id })} /></div>
     <Field id="lib-authors" label="作者，一行一位" area value={v.authors} set={authors => set({ authors })} />
-    {links.map((r, i) => <p key={i}>{relationsOf[r.kind]} · {lib.sources.find(s => s.ref.id === r.source.id)?.content.title ?? r.source.id} <button onClick={() => set({ links: links.filter(x => x !== r) })}>去掉</button></p>)}
+    {links.map((r, i) => <p key={i}>{relationsOf[r.kind]} · {lib.sources.find(s => s.ref.id === r.source.id)?.content.title ?? r.source.id} v{r.source.version} <button onClick={() => set({ links: links.filter(x => x !== r) })}>去掉</button></p>)}
     {!!others.length && <div className="pair">
       <Choice id="lib-relation" label="与另一篇的关系" empty="不添加" value={kind} set={setKind} options={{ published_as: '这篇后来正式发表为', preprint_of: '这篇是它的预印本', corrects: '这篇更正了', shares_data: '与它用同一份数据' }} />
       <Choice id="lib-related" label="哪一篇" empty="请选择" value={other} set={setOther} options={Object.fromEntries(others.map(s => [s.ref.id, s.content.title]))} />
-      <button className="add" data-testid="lib-relate" disabled={!kind || !other || links.some(r => r.kind === kind && r.source.id === other)} onClick={() => {
-        set({ links: [...links, { kind: kind as Relation['kind'], source: others.find(s => s.ref.id === other)!.ref }] }); setKind(''); setOther('') }}>加上</button></div>}
+      <button className="add" data-testid="lib-relate" disabled={!kind || !related || links.some(r => r.kind === kind && r.source.id === other)} onClick={() => {
+        set({ links: [...links, { kind: kind as Relation['kind'], source: related! }] }); setKind(''); setOther('') }}>加上</button></div>}
     {odd && <p className="lack">年份要写四位数字，不知道就留空。</p>}
     <button className="primary" data-testid="lib-facts-save" disabled={!v.title.trim() || odd || draft.ready === undefined} onClick={save}>保存成{nextOf(draft)}</button> <button onClick={close}>收起，草稿留着</button>
   </fieldset><Outcome write={write} again={again} /></article>

@@ -67,7 +67,7 @@ function Ask({ lib }: { lib: Library }) {
         {chosen && <Choice id="lib-discipline" label="学科" empty={chosen.disciplines.length === 1 ? undefined : '请选择'} value={discipline} set={discipline => edit({ discipline })} options={Object.fromEntries(chosen.disciplines.map(d => [d, d]))} />}</div>
       <Field id="lib-query" label="检索式" value={draft.query} set={query => edit({ query })} />
       {chosen && <p className="faint" data-testid="lib-price">每次请求{price(chosen.price)}。{chosen.lookup ? '答复丢失时，可以向它查下落。' : '它不能查下落：答复丢失时，要你自己到账单里核对。'}</p>}
-      {chosen && discipline && !allowed && <Allow key={chosen.id + discipline} lib={lib} database={chosen} discipline={discipline} />}
+      {chosen && discipline && !allowed && <Allow key={JSON.stringify([chosen.id, discipline])} lib={lib} database={chosen} discipline={discipline} />}
       {allowed && !known && <p className="warning" data-testid="lib-price-unread">没有读到这个数据库现在的费用，所以还不能送出。 <button onClick={() => void lib.reload('databases')}>重新读取</button></p>}
       {allowed && known && !shown && <button data-testid="lib-preview" disabled={!draft.query.trim()} onClick={() => setShown(true)}>先看会送出什么</button>}
       {allowed && known && shown && <div className="sending" data-testid="lib-leaving"><p>会离开这台电脑的只有这些：</p><blockquote>{draft.query}</blockquote><p>送到 <b>{chosen.id}</b>（{discipline}），<b>{price(chosen.price)}</b>。核心会先查一遍：检索式里带了文献原文或研究数据，就不送出。</p>
@@ -93,7 +93,7 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
   })
   return <div className="warning" data-testid="lib-allow"><p>你还没有允许这个研究检索 {database.id} 的 {discipline}。</p>
     <Amount id="lib-allow-hours" label="允许多少小时" value={hours} set={setHours} />
-    <button className="primary" data-testid="lib-allow-save" disabled={busy || !(n! > 0) || !lib.executor} onClick={allow}>允许检索</button> <small>随时可以在“工作”页的策略里撤销。</small><Problem>{error}</Problem></div>
+    <button className="primary" data-testid="lib-allow-save" disabled={busy || !(n! > 0) || !lib.executor || !lib.now.databases} onClick={allow}>允许检索</button> <small>随时可以在“工作”页的策略里撤销。</small><Problem>{error}</Problem></div>
 }
 
 function Found({ search: s, lib }: { search: Search; lib: Library }) {
@@ -157,7 +157,7 @@ function Screening({ search: s, lib }: { search: Search; lib: Library }) {
   const was = Object.fromEntries((s.screening?.content ?? []).map(x => [x.result, { decision: x.decision as string, reason: x.reason }]))
   type Made = Record<number, { decision: string; reason: string }>
   const at: Place = { path: 'library/searches/' + s.job + '/screening', study: lib.study, use: s.screening ? 'revise' : 'new', target: noteKey(lib.study, 'search', s.job), form: drafts.about(lib.study, 'screening', s.job) }
-  const now = lib.now.searches?.find(x => x.job === s.job)?.screening ?? undefined
+  const read = lib.now.searches?.find(x => x.job === s.job), now = read?.screening ?? undefined
   const write = useWrite(at, () => lib.reload('searches'))
   const draft = useDraftOn<{ made: Made }>(at, s.screening ?? undefined, now, () => ({ made: was }))
   const v = draft.value.made, setV = (made: Made) => draft.edit({ made })
@@ -166,9 +166,10 @@ function Screening({ search: s, lib }: { search: Search; lib: Library }) {
   const save = () => write.send({ base_version: draft.ready, results: made.map(([i, x]) => ({ result: Number(i), ...x })) }, { draft: draft.source })
   return <details data-testid="lib-screening"><summary>{base ? '筛选记录 v' + base + ' · 已决定 ' + Object.keys(was).length + ' / ' + results.length : '记下筛选'}</summary>
     <Conflict draft={draft} now={now} reread={() => void lib.reload('searches')}><p data-testid="lib-screening-now">v{base} · {Object.entries(was).map(([i, x]) => (results[Number(i)]?.title ?? '第 ' + i + ' 条') + '：' + (x.decision === 'include' ? '纳入' : '不纳入') + '，' + x.reason).join('；')}</p></Conflict>
+    {!read && !write.waiting && !s.screening && <p className="lack" data-testid="lib-screen-unread">这次没有读到这笔检索，现在不能保存筛选。</p>}
     <fieldset disabled={write.shut}>{results.map((r, i) => <div className="choosing" key={i}><div><b>{r.title}</b></div>
       <Choice id={'lib-screen-' + i} label="决定" empty="还没有决定" value={v[i]?.decision ?? ''} options={{ include: '纳入', exclude: '不纳入' }} set={decision => setV({ ...v, [i]: { reason: v[i]?.reason ?? '', decision } })} />
       {!!v[i]?.decision && <Field id={'lib-screen-why-' + i} label="理由" value={v[i].reason} set={reason => setV({ ...v, [i]: { ...v[i], reason } })} />}</div>)}
-      <button className="primary" data-testid="lib-screen-save" disabled={same || draft.ready === undefined || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成{nextOf(draft)}</button></fieldset>
+      <button className="primary" data-testid="lib-screen-save" disabled={same || !read || draft.ready === undefined || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成{nextOf(draft)}</button></fieldset>
     <Outcome write={write} again={() => void write.again()} /></details>
 }

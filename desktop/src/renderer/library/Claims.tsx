@@ -45,10 +45,10 @@ function ClaimCard({ claim, lib, open, edit, review }: { claim: Claimed; lib: Li
     <p><Chip mark="ended">{relations[c.relation]}</Chip> {claim.direction === 'unverified' && <Chip id="claim-direction" mark="waiting">因果方向待检验</Chip>} {only && <Chip mark="waiting">只作背景</Chip>} <small>力度 {strengths[c.strength]} · {scopeOf(c)}</small></p>
     {c.boundary && <p><small>边界</small> {c.boundary}</p>}
     {c.refutes && <p data-testid="claim-refutes"><small>反例</small> 不符合“{c.refutes.proposition}”。只能推到：{c.inference_scope}。这不说明反例有多常见。</p>}
-    {c.statistics.map((s, i) => <p key={i} data-testid="claim-statistic"><small>{statistics[s.kind]}</small> <b>{s.value}</b>{s.unit === 'percent' && !/[%％]/.test(s.value) && '%'}{s.interval && ' [' + s.interval.join(', ') + ']'} <Chip mark={s.check === 'ok' ? 'done' : 'blocked'}>{s.check === 'ok' ? '与原文相符' : '统计量与原文不符'}</Chip></p>)}
+    {c.statistics.map((s, i) => <p key={i} data-testid="claim-statistic"><small>{statistics[s.kind]}</small> <b>{s.value}</b>{s.unit === 'percent' && !/[%％]/.test(s.value) && '%'}{s.interval && ' [' + s.interval.join(', ') + ']'} {!edit && <small>取自 {s.passage.id} v{s.passage.version} 第 {s.value_span[0] + 1} 至 {s.value_span[1]} 字</small>} <Chip mark={s.check === 'ok' ? 'done' : 'blocked'}>{s.check === 'ok' ? '与原文相符' : '统计量与原文不符'}</Chip></p>)}
     {!edit && <p><small>怎么测量</small> {c.measure || '没有写'} · {measurable[c.measurable]}</p>}
     {!edit && !!c.constructs?.length && <p><small>概念</small> {c.constructs.map(x => typeof x === 'string' ? x : x.id).join('、')}</p>}
-    <details open={!edit || undefined}><summary>{c.passages.length ? c.passages.length + ' 条依据' : '还没有依据'}</summary>{c.passages.map(p => <Cited key={p.ref.id + p.ref.version} lib={lib} at={p.ref} role={p.role} open={open} />)}</details>
+    <details open={!edit || undefined}><summary>{c.passages.length ? c.passages.length + ' 条依据' : '还没有依据'}</summary>{c.passages.map(p => <Cited key={JSON.stringify(p.ref)} lib={lib} at={p.ref} role={p.role} open={open} />)}</details>
     {edit && <div className="acts"><Act icon="pen" id="claim-edit" onClick={edit}>改写成 v{ref.version + 1}</Act>
       {review && claim.usable.reasons?.includes('review_open') && <Act icon="alert" id="claim-to-review" onClick={review}>去复核</Act>}
       {!adopted && <Adopt claim={claim} lib={lib} />}</div>}
@@ -84,7 +84,8 @@ function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; o
   const at: Place = { path: 'library/claims', study: lib.study, use: seen ? 'revise' : 'new', target: noteKey(lib.study, 'claim', seen?.ref.id), form: drafts.about(lib.study, 'claim', seen?.ref.id) }
   const now = seen && lib.now.claims?.find(c => c.ref.id === seen.ref.id)
   const write = useWrite<Claim>(at, () => lib.reload('claims'))
-  const draft = useDraftOn<Draft>(at, seen, now, () => draftOf(seen?.content))
+  const draft = useDraftOn<Draft>(at, seen, now, () => draftOf(seen?.content),
+    () => now ? { measure: now.content.measure, measurable: now.content.measurable } : {})
   const { value: v, edit } = draft
   const n = v.n.trim(), odd = !!n && !/^[1-9]\d{0,8}$/.test(n)
   const lacks = [!v.text.trim() && '主张', !v.relation && '是哪种关系', !v.design && '研究设计', !v.strength && '力度', v.refuted.trim() && !v.inference_scope.trim() && '反例能推到哪里'].filter(Boolean)
@@ -95,6 +96,8 @@ function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; o
     if (made) close()
   }
   const again = async () => { if (await write.again()) close() }
+  // Only what the latest reading has is cited anew. What the draft cites already stays.
+  const listed = (ref: Ref) => !!lib.now.passages?.some(q => sameRef(q.ref, ref))
   const cite = (ref: Ref, role: string) => {
     const rest = v.passages.filter(p => p.ref.id !== ref.id)
     edit({ passages: role ? [...rest, { ref, role: role as Role }] : rest, statistics: v.statistics.filter(s => s.passage.id !== ref.id || role === 'support') })
@@ -110,8 +113,9 @@ function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; o
       {v.relation === 'association' && <p className="faint">只报告相关，方向会一直标成“因果方向待检验”。</p>}
       <h4>依据</h4>
       {!lib.passages.length && <p className="faint">还没有摘录。可以先存草稿，标出原句后再补。</p>}
+      {!lib.now.passages && !!lib.passages.length && <p className="lack" data-testid="claim-cite-old">这次没有读到摘录，下面是上次读到的，现在不能新引用。 <button onClick={() => void lib.reload('passages')}>重读</button></p>}
       {lib.passages.map(q => <div key={q.ref.id} className="choosing"><div><b>{q.content.quote}</b><small>{titled(lib, q.content.source)} · {place(q)}</small>{q.content.check === 'ok' && passageMark(q)[1] !== 'done' && <Chip mark="waiting">{passageMark(q)[0]}</Chip>}</div>
-        {q.content.check === 'ok' ? <Choice id={'claim-role-' + q.ref.id} label="作用" empty="不引用" value={v.passages.find(p => sameRef(p.ref, q.ref))?.role ?? ''} options={roles} set={role => cite(q.ref, role)} />
+        {q.content.check === 'ok' ? <Choice id={'claim-role-' + q.ref.id} label="作用" empty="不引用" value={v.passages.find(p => sameRef(p.ref, q.ref))?.role ?? ''} options={roles} disabled={!listed(q.ref) && !v.passages.some(p => sameRef(p.ref, q.ref))} set={role => cite(q.ref, role)} />
           : <Chip mark="blocked">{passageMark(q)[0]}，不能引用</Chip>}</div>)}
       {v.passages.filter(p => !lib.passages.some(q => sameRef(q.ref, p.ref))).map(p => <p key={p.ref.id} className="lack" data-testid="claim-cite-gone">
         你引用的 {p.ref.id} v{p.ref.version}（{roles[p.role]}）{latestOf(lib.passages, p.ref) ? '已经有新的一版，上面列的是新版。重新选一次作用，才会改引新版。' : '没有读到。保存时仍会照原样引用它。'} <button onClick={() => cite(p.ref, '')}>不再引用</button></p>)}
