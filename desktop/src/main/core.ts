@@ -48,18 +48,20 @@ const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\
 const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
 
 const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
-const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|policy|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${id}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
+// A study that is there already may have any name that the core allows.
+const known = '[A-Za-z0-9][A-Za-z0-9._-]{0,199}'
+const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|code-changes|code-grants)/${id}|policy/${known}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${known}(&channel=${id})?|grant-objects/${id}\\?study=${known}(&selection=${id})?|events\\?after=\\d{1,15})$`)
 const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve|review)|channels/${id}/(probe|capability|ideas))$`)
 
-const study = `study=${id}&synthetic=(true|false)`
+const study = `study=${known}&synthetic=(true|false)`
 const version = '&version=[1-9]\\d{0,8}'
 const researchRead = RegExp(`^/v1/(starts|(starts|directions)\\?${study}(&id=${id}(${version})?)?|(ideas|library/sources)\\?${study})$`)
-const researchWrite = RegExp(`^/v1/(starts|starts/${id}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish|library/sources)$`)
+const researchWrite = RegExp(`^/v1/(starts|starts/${known}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish|library/sources)$`)
 const chunks = /^\/v1\/library\/uploads\/upload-[a-f0-9]{32}\/chunks$/
 
 // A decision that widens what others may do names only its object and content.
 const phrases: [RegExp, string][] = [
-  [RegExp(`^/v1/policy/${id}$`), '我確認這份策略'],
+  [RegExp(`^/v1/policy/${known}$`), '我確認這份策略'],
   [/^\/v1\/budget$/, '我確認這份額度與價格'],
   [/^\/v1\/budget\/confirm$/, '我接受這次費用'],
   [RegExp(`^/v1/jobs/${id}/resume$`), '我批准繼續這項工作']
