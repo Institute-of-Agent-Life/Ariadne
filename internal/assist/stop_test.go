@@ -864,7 +864,7 @@ func TestSweep(t *testing.T) {
 	was, e := os.ReadFile(mark)
 	must(t, e)
 	must(t, os.WriteFile(mark, []byte(marked(jobs.ID("request"), secretName, "replaced")), 0600))
-	if e = f.r.Sweep(); !errors.Is(e, ErrSetting) {
+	if e = f.cleaned(); !errors.Is(e, ErrSetting) {
 		t.Error("cleaned with another value", e)
 	}
 	must(t, os.WriteFile(mark, was, 0600))
@@ -872,7 +872,19 @@ func TestSweep(t *testing.T) {
 		t.Fatal(e, j)
 	}
 	f.noSecret()
-	must(t, f.r.Sweep())
+	must(t, f.cleaned())
+}
+
+// cleaned sweeps again while some process has a part of a copy open. On a busy machine
+// one was seen for a moment after the last file had been closed, and a Sweep leaves
+// the copy to the next one then.
+func (f *fixture) cleaned() (e error) {
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if e = f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
+			break
+		}
+	}
+	return e
 }
 
 // A program that starts elsewhere in the core shares every open file for a
