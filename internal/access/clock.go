@@ -9,10 +9,6 @@ import (
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
-// often is how far the clock may run on before it is written down again although
-// no license expired. Every expiry is written at once.
-const often = time.Minute
-
 type highWater struct {
 	HighWater time.Time `json:"high_water"`
 }
@@ -25,8 +21,8 @@ func later(a, b time.Time) time.Time {
 }
 
 // time never runs backwards for a study: a license that was seen to expire stays
-// expired after the system clock was set back. A study without a log has nothing
-// that could expire.
+// expired after the system clock was set back. What was seen is written down once
+// for each second. A study without a log has nothing that could expire.
 func (s *Store) time(study refs.Study, lines []Entry) (time.Time, error) {
 	now := s.clock()
 	if len(lines) == 0 {
@@ -61,7 +57,7 @@ func (s *Store) seen(study refs.Study) (time.Time, error) {
 }
 
 func due(lines []Entry, seen, now time.Time) bool {
-	if now.Sub(seen) >= often {
+	if now.Unix() > seen.Unix() {
 		return true
 	}
 	for _, x := range lines {

@@ -78,6 +78,14 @@ type Store struct {
 	fault func(string) // of tests, after each step that changes the disk
 }
 
+// wired refuses before anything is written.
+func (s *Store) wired(needs ...bool) error {
+	if s.Work == nil || slices.Contains(needs, false) {
+		return ErrUnwired
+	}
+	return nil
+}
+
 func (s *Store) step(at string) {
 	if s.fault != nil {
 		s.fault(at)

@@ -207,3 +207,33 @@ func TestS01_R18_08_RevokeInterrupted(t *testing.T) {
 	withdraw(t, s, "q2", may, Keep{})
 	is(t, "after it", s.Check(&t01, Original, capture(mays)), ErrRevoked)
 }
+
+// How far the clock was seen is kept for every second, so it cannot be set back
+// between two checks without a license coming back.
+func TestS01_R18_08_EverySecond(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	until := day.Add(time.Hour)
+	must(t, s.Check(&t01, Original, capture(mays)))
+	if w.there(Place{inWork, "access"}) {
+		t.Error("a study without a log has a clock")
+	}
+	permit(t, s, "q1", may, &until, Keep{})
+	at := Place{inWork, "access/t01@synthetic/clock.json"}
+	for _, later := range []time.Duration{0, time.Second, 90 * time.Second} {
+		w.now = day.Add(later)
+		must(t, s.Check(&t01, Original, capture(mays)))
+		if x, e := s.seen(t01); e != nil || !x.Equal(w.now) {
+			t.Error(later, x, e)
+		}
+	}
+	text := w.text(at)
+	w.now = w.now.Add(999 * time.Millisecond)
+	if must(t, s.Check(&t01, Original, capture(mays))); w.text(at) != text {
+		t.Error("written twice in a second")
+	}
+	w.now = w.now.Add(time.Second)
+	must(t, os.Chmod(filepath.Dir(w.name(logFile)), 0500))
+	is(t, "cannot be written", s.Check(&t01, Original, capture(mays)), ErrUnknown)
+	must(t, os.Chmod(filepath.Dir(w.name(logFile)), 0700))
+}

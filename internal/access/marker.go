@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -38,23 +39,38 @@ func workspaceID(work *os.Root) (string, error) {
 // MarkLocked marks the runs as those of this workspace. Runs that belong to
 // another one are refused, and a workspace that was moved is marked again.
 func (s *Store) MarkLocked() error {
-	if s.Work == nil || s.Runs == nil {
-		return ErrUnwired
+	if e := s.wired(s.Runs != nil); e != nil {
+		return e
 	}
 	id, e := workspaceID(s.Work)
 	if e != nil {
 		return unknown("工作区标记", e)
 	}
-	var old marker
-	e = load(s.Runs, Marker, &old)
-	if none := errors.Is(e, os.ErrNotExist); e != nil && !none || !none && (id == "" || old.ID != id) {
-		return unknown("工作区标记", errors.Join(e, ErrOther))
+	if _, e = s.marked(id); e != nil {
+		return e
 	}
 	if id == "" {
 		id = "work-" + strings.ToLower(rand.Text())
 		if e = s.save(s.Work, identity, marker{ID: id}); e != nil {
 			return e
 		}
+	}
+	// Another workspace holds another dispatch.lock. The folder is locked itself,
+	// because a file for that would count as one of the runs.
+	dir, e := s.Runs.Open(".")
+	if e != nil {
+		return e
+	}
+	for e = syscall.EINTR; e == syscall.EINTR; {
+		e = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX)
+	}
+	if e != nil {
+		return errors.Join(e, dir.Close())
+	}
+	defer fs.Unlock(dir)
+	old, e := s.marked(id)
+	if e != nil {
+		return e
 	}
 	name, e := filepath.Abs(s.Work.Name())
 	if e == nil {
@@ -67,6 +83,16 @@ func (s *Store) MarkLocked() error {
 		return s.save(s.Runs, Marker, now)
 	}
 	return nil
+}
+
+// marked reads the marker, if there is one, and refuses that of another workspace.
+func (s *Store) marked(id string) (marker, error) {
+	var old marker
+	e := load(s.Runs, Marker, &old)
+	if none := errors.Is(e, os.ErrNotExist); e != nil && !none || !none && (id == "" || old.ID != id) {
+		return old, unknown("工作区标记", errors.Join(e, ErrOther))
+	}
+	return old, nil
 }
 
 // ErrOther says that the runs belong to another workspace.

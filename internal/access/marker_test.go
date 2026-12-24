@@ -3,7 +3,9 @@ package access
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestS01_R18_08_Marker(t *testing.T) {
@@ -75,5 +77,42 @@ func TestS01_R18_08_MarkerInterrupted(t *testing.T) {
 	must(t, w.open().MarkLocked())
 	if _, e := Workspace(s.Runs, ""); e != nil {
 		t.Error(e)
+	}
+}
+
+// Another workspace has locks of its own, so only the runs can tell the two apart.
+func TestS01_R18_08_TwoMarkers(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	other, _ := lab(t)
+	other.Runs = w.open().Runs
+	s.fault = func(at string) {
+		if at == "wrote .workspace.json" {
+			must(t, other.MarkLocked())
+		}
+	}
+	is(t, "the second", s.MarkLocked(), ErrOther)
+	must(t, other.MarkLocked())
+	list, e := os.ReadDir(s.Runs.Name())
+	must(t, e)
+	for _, d := range list {
+		if !d.IsDir() && d.Name() != Marker {
+			t.Error("left among the runs:", d.Name())
+		}
+	}
+
+	// It waits as long as another one is at it.
+	dir, e := s.Runs.Open(".")
+	must(t, e)
+	defer dir.Close()
+	must(t, syscall.Flock(int(dir.Fd()), syscall.LOCK_SH)) // which only a lock for writing waits for
+	done := make(chan error, 1)
+	go func() { done <- other.MarkLocked() }()
+	select {
+	case e = <-done:
+		t.Error("did not wait:", e)
+	case <-time.After(300 * time.Millisecond):
+		must(t, syscall.Flock(int(dir.Fd()), syscall.LOCK_UN))
+		must(t, <-done)
 	}
 }
