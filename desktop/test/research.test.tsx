@@ -132,6 +132,23 @@ test('核心不肯给结果时，起点、方向和图上都说明内容暂时�
   expect(node('study:reply/false')).toBeTruthy()
 })
 
+test('空树上重新读取失败时说明原因，不再说没有运行', async () => {
+  await show()
+  expect(document.body.textContent).toContain('还没有可追溯的运行')
+  withheld = ['/v1/tree']
+  await press(button('重新读取'))
+  expect(document.body.textContent).toContain('科技树没有更新 · 内容暂时不能显示 · 活动日志写不进，所以不显示估计值')
+  expect(document.body.textContent).not.toContain('还没有可追溯的运行')
+  expect(all('start-begin')).toHaveLength(1)
+  withheld = ['/v1/proposals']
+  await press(button('重读'))
+  expect(document.body.textContent).toContain('提案或采纳记录没有读到')
+  expect(document.body.textContent).toContain('还没有可追溯的运行')
+  withheld = []
+  await press(button('重读'))
+  expect(document.querySelector('[role=alert]')).toBeNull()
+})
+
 test('没有收到答复时内容锁住，只用同一个请求再问', async () => {
   answer = () => lost
   await show()
@@ -296,6 +313,11 @@ test('新方向缺什么就说什么，说不准是默认的预期', async () =>
   expect(all('start-undecided')).toHaveLength(1) // and the page now shows what was kept
 })
 
+// Digests are made on another thread, so a click does not wait for them.
+const until = (done: () => boolean) => vi.waitFor(async () => {
+  await act(async () => {})
+  if (!done()) throw Error('还没有做完')
+})
 const file = (name: string, bytes: number, handle = name): Picked['files'][number] => ({ name, bytes, sha256: 'sha-' + name, handle, kind: 'pdf' })
 test('文献分块导入，已收到的块不再送，全部导入后才建立起点', async () => {
   const picked = file('a.pdf', chunkSize * 2 + 1)
@@ -311,6 +333,7 @@ test('文献分块导入，已收到的块不再送，全部导入后才建立�
   expect(document.body.textContent).toContain('没有读 1 项')
   await type('start-paper-title', '回复速度')
   await press(el('start-save'))
+  await until(() => writes.some(w => w.path === '/v1/starts'))
   expect(writes.slice(1).map(w => [w.path, w.body.index])).toEqual([['/v1/library/uploads', undefined], ['a.pdf', 1], ['a.pdf', 2],
     ['/v1/library/uploads/upload-1/finish', undefined], ['/v1/library/sources', undefined], ['/v1/starts', undefined]])
   const study = writes[1].body.study
@@ -326,6 +349,7 @@ test('有一篇导入失败时不建立起点，说明是哪一篇', async () =>
   await press(el('start-kind-literature'))
   await press(el('start-pick-papers'))
   await press(el('start-save'))
+  await until(() => !!document.querySelector('[role=alert]'))
   expect(document.querySelector('[role=alert]')?.textContent).toContain('a.pdf 没有导入 · 摘要不符')
   expect(writes.some(w => w.path === '/v1/starts')).toBe(false)
 })

@@ -5,7 +5,8 @@ import type { IconName } from './icons'
 import type { Notes } from './research/useResearch'
 
 // unread: the latest reading of the adoptions failed, so one that is not here says nothing.
-export interface Plans { states: ProposalState[]; adoptions: Adoption[]; error?: string; unread?: boolean }
+// stale: the tree itself was not read again, so it says nothing about now.
+export interface Plans { states: ProposalState[]; adoptions: Adoption[]; error?: string; unread?: boolean; stale?: boolean }
 type Study = Tree['studies'][number]
 type Branch = Study['branches'][number]
 

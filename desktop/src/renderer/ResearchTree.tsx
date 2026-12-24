@@ -26,8 +26,9 @@ export function ResearchTree(props: Props) {
   // Without the list of starts nobody can say that there is no study.
   const { list, error } = props.research
   if (list) return <Begin starts={list} open={props.begun}>
-    <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
-      <button className="link" onClick={props.reread}>重新读取</button></p>
+    {props.plans?.error && <p className="warning" role="alert">{props.plans.error} <button onClick={props.reread}>重读</button></p>}
+    {!props.plans?.stale && <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
+      <button className="link" onClick={props.reread}>重新读取</button></p>}
   </Begin>
   return error ? <div className="blank" role="alert">
     <Icon name="alert" />

@@ -179,7 +179,7 @@ test('P10 Q57.77 Unrecorded', async ({ lab }) => {
   await expect(lab.page.getByRole('alert')).toContainText('内容暂时不能显示 · 活动日志写不进')
   await lab.shot('12-unrecorded')
   rmSync(log)
-  await lab.page.getByRole('button', { name: '重新连接' }).click()
+  await lab.page.getByRole('button', { name: '重读' }).click()
   await expect(lab.node('run')).toHaveCount(1)
   await expect(lab.page.getByRole('alert')).toHaveCount(0)
 })

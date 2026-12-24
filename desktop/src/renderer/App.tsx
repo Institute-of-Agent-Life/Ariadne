@@ -155,13 +155,13 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     }
   }
 
-  function learn(states: ProposalState[], adoptions: Adoption[], problem?: string, unread?: boolean) {
+  function learn(states: ProposalState[], adoptions: Adoption[], problem?: string, unread?: boolean, stale = false) {
     // Neither archive forgets an entry, so what one reader found is added to
     // what is already known.
     setPlans(old => ({
       states: [...new Map([...old?.states ?? [], ...states].map(s => [s.proposal.id, s])).values()],
       adoptions: [...new Map([...old?.adoptions ?? [], ...adoptions].map(a => [a.id, a])).values()],
-      error: problem ?? old?.error, unread: unread ?? old?.unread
+      error: problem ?? old?.error, unread: unread ?? old?.unread, stale: problem === undefined ? old?.stale : stale
     }))
   }
   async function readPlans() {
@@ -175,7 +175,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     try {
       await refresh().then(() => Promise.all([readPlans(), research.read()]))
     } catch (error) {
-      learn([], [], '科技树没有更新 · ' + (error as Error).message)
+      learn([], [], '科技树没有更新 · ' + (error as Error).message, undefined, true)
     }
   }
 
