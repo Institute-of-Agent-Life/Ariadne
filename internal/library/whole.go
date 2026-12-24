@@ -20,7 +20,7 @@ func Whole(o refs.Object) error {
 			return x.Source.Kind == "source" && one(x.Check, OK, QuoteMismatch)
 		}),
 		"claim": as(func(x Claim) bool {
-			return x.check() == nil && x.Constructs != nil && x.Passages != nil && x.Statistics != nil && one(x.Status, Draft, Adopted)
+			return x.check() == nil && x.Constructs != nil && !slices.ContainsFunc(x.Constructs, func(c RefOrText) bool { return !c.names("construct") }) && x.Passages != nil && x.Statistics != nil && one(x.Status, Draft, Adopted)
 		}),
 		"alignment": as(func(x Alignment) bool {
 			return len(x.Claims) > 1 && len(x.Rows) == len(dimensions)
@@ -52,10 +52,14 @@ func as[T any](sound func(T) bool) func(json.RawMessage) bool {
 
 // has says whether every member that t is written with is there.
 func has(raw json.RawMessage, t reflect.Type) bool {
-	if reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) {
-		return true // it reads itself
-	}
 	null := bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+	switch {
+	case t == reflect.TypeFor[RefOrText]():
+		var text string
+		return !null && (json.Unmarshal(raw, &text) == nil || has(raw, reflect.TypeFor[refs.Ref]()))
+	case reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()):
+		return !null // it reads itself, and most of those take null for nothing said
+	}
 	switch t.Kind() {
 	case reflect.Pointer:
 		return null || has(raw, t.Elem())
@@ -79,6 +83,18 @@ func has(raw json.RawMessage, t reflect.Type) bool {
 		return true
 	}
 	return !null
+}
+
+// Corrections reads the log of a source. A line that lacks something may be a
+// withdrawal, so it does not pass for less than that.
+func (r *Reader) Corrections(id string) ([]json.RawMessage, error) {
+	log, err := r.Lines("status", id)
+	if err == nil && slices.ContainsFunc(log, func(line json.RawMessage) bool {
+		return !as(func(x StatusLine) bool { return one(x.Status, Active, Amended, Retracted) })(line)
+	}) {
+		err = refs.ErrDamaged
+	}
+	return log, err
 }
 
 func (x Start) whole() bool {
@@ -105,5 +121,7 @@ func (d Direction) whole() bool {
 			return false
 		}
 	}
-	return d.Phenomenon.Kind == "start" && d.Observations != nil && p.check() == nil
+	cited := slices.ContainsFunc(d.Explanations, func(e Explanation) bool { return len(e.Support)+len(e.Against) > 0 })
+	return d.Phenomenon.Kind == "start" && d.Observations != nil && p.check() == nil && (cited || len(d.Searched) > 0) &&
+		!slices.ContainsFunc(d.Searched, func(x RefOrText) bool { return !x.names("search") })
 }

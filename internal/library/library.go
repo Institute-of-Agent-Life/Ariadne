@@ -211,6 +211,14 @@ func (x *RefOrText) UnmarshalJSON(b []byte) error {
 	return fs.Decode(b, x.Ref)
 }
 
+// names says whether x is words, or a complete reference to one of a kind.
+func (x RefOrText) names(kind string) bool {
+	if x.Ref == nil {
+		return !blank(x.Text)
+	}
+	return x.Ref.Kind == kind && x.Ref.Study.ID != "" && x.Ref.ID != "" && x.Ref.Version > 0 && x.Ref.SHA256 != ""
+}
+
 func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 func one[T comparable](x T, of ...T) bool { return slices.Contains(of, x) }
