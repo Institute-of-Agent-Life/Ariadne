@@ -192,9 +192,14 @@ func (s *Store) Export(study refs.Study, by refs.Actor, q ExportRequest) (*Expor
 	return out, err
 }
 
+// export notes what the table says before it is stored, so the same request can be
+// answered again without that.
 func (s *Store) export(study refs.Study, by refs.Actor, q ExportRequest) (none refs.Result, err error) {
 	r, err := s.result(study, q.Measurement)
 	if err != nil {
+		return none, err
+	}
+	if err = s.noting(study, by, r.told(r.lone(r.Rows...))); err != nil {
 		return none, err
 	}
 	csv, note, bare, err := r.files()

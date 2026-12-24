@@ -270,8 +270,8 @@ func TestEmptyRequests(t *testing.T) {
 		"axis": func() (any, error) {
 			return l.Cross(study, me, CrossRequest{x.old, Axis{Component: "definition"}, Axis{Component: "identity"}})
 		},
-		"difference":      func() (any, error) { return l.Difference(study, x.old, "", "") },
-		"errors":          func() (any, error) { return l.Errors(study, ErrorRequest{}) },
+		"difference":      func() (any, error) { return l.Difference(study, me, x.old, "", "") },
+		"errors":          func() (any, error) { return l.Errors(study, me, ErrorRequest{}) },
 		"export":          func() (any, error) { return l.Export(study, me, ExportRequest{RequestID: "empty"}) },
 		"note":            func() (any, error) { return l.Annotate(study, me, NoteRequest{RequestID: "empty"}) },
 		"uses":            func() (any, error) { a, _, err := l.Uses(study, none); return a, err },
@@ -539,7 +539,7 @@ func TestClosedSets(t *testing.T) {
 			q.Reference.PrefixSHA256, err = r.prefix(dataset, q.Reference.UptoSeq)
 			return err
 		})
-		_, wrong := l.Errors(study, q)
+		_, wrong := l.Errors(study, me, q)
 		refused(t, wrong, "set_not_opened")
 		train := leaks
 		train.Train = o.Ref

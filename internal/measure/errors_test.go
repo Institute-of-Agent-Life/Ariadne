@@ -3,6 +3,8 @@ package measure
 import (
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -154,7 +156,7 @@ func (x *checked) asked() ErrorRequest {
 
 func (x *checked) errors(q ErrorRequest) *ErrorTable {
 	x.t.Helper()
-	out, err := x.Errors(study, q)
+	out, err := x.Errors(study, me, q)
 	must(x.t, err)
 	for _, id := range x.id {
 		if strings.Contains(text(x.t, out), id) {
@@ -202,16 +204,16 @@ func TestP11_R08_07_Errors(t *testing.T) {
 	x.judge(x.dataset, &x.set, x.definition, "b1", "crash") // the first judgment stays the reference
 	equal(t, x.errors(early).tally(coding.Independent, "", "", "slow"), "7 1 0 1 0 -\n")
 	early.Reference.PrefixSHA256 = strings.Repeat("0", 64)
-	_, err := x.Errors(study, early)
+	_, err := x.Errors(study, me, early)
 	is(t, err, refs.ErrDigest)
 	bad := q
 	bad.GroupBy = []string{"nobody"}
-	_, err = x.Errors(study, bad)
+	_, err = x.Errors(study, me, bad)
 	names(t, err, "group_by")
 	for _, costs := range [][]Cost{{{"fast", "1", "1"}}, {{"slow", "1", "1"}, {"slow", "1", "1"}}, {{"slow", "-1", "1"}}, {{Label: "slow", Miss: "1"}}} {
 		bad = q
 		bad.Costs = costs
-		_, err = x.Errors(study, bad)
+		_, err = x.Errors(study, me, bad)
 		names(t, err, "costs")
 	}
 
@@ -226,12 +228,12 @@ func TestP11_R08_07_Errors(t *testing.T) {
 	must(t, err)
 	own := q
 	own.Prediction.Coding = o.Ref
-	_, err = x.Errors(study, own)
+	_, err = x.Errors(study, me, own)
 	refused(t, err, "reference_in_prediction")
 	learnt := x.rule(x.definition, ruleset.Expr{ContainsAny: []string{"慢"}}, "slow", x.event(x.state(x.dataset, x.definition, "b4").Event))
 	run := x.ran(x.approved(x.data("id,text\nn1,新来的也很慢\n"), x.definition, learnt), x.dataset)
 	own.Prediction.Coding = x.byRule(x.dataset, x.definition, run)
-	_, err = x.Errors(study, own)
+	_, err = x.Errors(study, me, own)
 	refused(t, err, "rule_from_reference")
 }
 
@@ -283,16 +285,66 @@ func TestErrorsOfAll(t *testing.T) {
 	}
 }
 
+// A mistake that is counted among one case alone says what the rules made of it. A case
+// that nobody has judged tells nothing about them.
+func TestErrorsOfOne(t *testing.T) {
+	t.Parallel()
+	x := check(t, 0, 0, "b1", "b2", "b5", "b6")
+	x.opened()
+	for _, name := range []string{"b1", "b2", "b5"} {
+		x.judge(x.dataset, &x.set, x.definition, name, truth[name]...)
+	}
+	q, names, before := x.asked(), map[refs.Ref]string{x.ruleset: "X"}, x.last(x.dataset)
+	all, err := x.Errors(study, bot, q)
+	must(t, err)
+	equal(t, all, x.errors(q))
+	equal(t, x.last(x.dataset), before)
+	_, err = x.Errors(study, refs.Actor{}, q)
+	is(t, err, refs.ErrIdentity)
+
+	q.GroupBy = []string{"app"}
+	none, err := x.Errors(study, bot, q)
+	if is(t, err, refs.ErrIdentity); none != nil {
+		t.Fatal("shown", none)
+	}
+	open := filepath.Join(x.dir, "intents", study.Dir())
+	must(t, os.Chmod(open, 0500))
+	none, err = x.Errors(study, me, q)
+	must(t, os.Chmod(open, 0700))
+	if err == nil || none != nil {
+		t.Fatal("told without a note", none, err)
+	}
+	equal(t, x.last(x.dataset), before)
+	first := x.errors(q)
+	equal(t, first.tally(coding.Independent, "app", "2", "fine"), "1 0 0 0 1 -\n")
+	equal(t, x.seen(x.dataset, names), []string{"Xb5"})
+	equal(t, x.errors(q), first) // and what was judged before stays independent
+	equal(t, x.last(x.dataset), before+1)
+
+	// So does an estimate that rests on the only case that was drawn by chance.
+	x = check(t, 0, 1, "b1", "b2")
+	x.opened()
+	x.judged()
+	chance := ""
+	for name, prob := range x.drawn() {
+		if prob != "" {
+			chance = name
+		}
+	}
+	equal(t, x.errors(x.asked()).Population[0].Cases, 1)
+	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"X" + chance})
+}
+
 // Somebody who saw what the rules say can no longer measure them.
 func TestErrorsSeen(t *testing.T) {
 	t.Parallel()
 	x := check(t, 0, 8)
 	early := x.asked()
-	_, err := x.Errors(study, early)
+	_, err := x.Errors(study, me, early)
 	refused(t, err, "set_not_opened")
 	x.opened()
 	early.Reference.Set = x.set
-	_, err = x.Errors(study, early) // until that line it was still closed
+	_, err = x.Errors(study, me, early) // until that line it was still closed
 	refused(t, err, "set_not_opened")
 	before := x.asked()
 	x.judge(x.dataset, &x.set, x.definition, "b5", truth["b5"]...)
@@ -315,7 +367,7 @@ func TestErrorsSeen(t *testing.T) {
 	loose.judge(loose.dataset, nil, loose.definition, "b5", truth["b5"]...)
 	q := loose.asked()
 	q.Prediction.Coding = loose.snap(loose.dataset, loose.definition)
-	_, err = loose.Errors(study, q)
+	_, err = loose.Errors(study, me, q)
 	refused(t, err, "reference_in_prediction")
 
 	// What is for development measures nothing.
@@ -332,10 +384,10 @@ func TestErrorsSeen(t *testing.T) {
 	must(t, err)
 	q = x.asked()
 	q.Reference.Set = far.Ref
-	_, err = x.Errors(study, q)
+	_, err = x.Errors(study, me, q)
 	refused(t, err, "other_dataset")
 	q = x.asked()
 	q.Prediction.Definition = x.define("", 0, tone("slow"))
-	_, err = x.Errors(study, q)
+	_, err = x.Errors(study, me, q)
 	refused(t, err, "layer_missing")
 }

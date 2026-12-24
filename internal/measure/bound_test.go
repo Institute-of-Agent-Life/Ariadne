@@ -96,7 +96,7 @@ func TestP11_T03_Cases(t *testing.T) {
 		}
 		x.spec.Policy = l.policy(h)
 		m := l.measure("", 0, x.spec)
-		d, err := l.Difference(study, m, "a", "b")
+		d, err := l.Difference(study, me, m, "a", "b")
 		must(t, err)
 		o := d.Outcome
 		t.Log(name, *o)
@@ -106,14 +106,14 @@ func TestP11_T03_Cases(t *testing.T) {
 	// Without any bounds the groups cannot be compared, and they can without what
 	// nobody could tell.
 	x.spec.Policy = l.policy(Handling{Kind: Keep})
-	_, err := l.Difference(study, l.measure("", 0, x.spec), "a", "b")
+	_, err := l.Difference(study, me, l.measure("", 0, x.spec), "a", "b")
 	refused(t, err, HasOpen)
 	x.spec.Policy = l.policy(Handling{Kind: Without})
 	m := l.measure("", 0, x.spec)
-	d, err := l.Difference(study, m, "a", "b")
+	d, err := l.Difference(study, me, m, "a", "b")
 	must(t, err)
 	equal(t, []any{*d.Low, *d.High, d.Outcome.Legal}, []any{100.0 / 3, 100.0 / 3, 1})
-	_, err = l.Difference(study, m, "a", "c")
+	_, err = l.Difference(study, me, m, "a", "c")
 	is(t, err, refs.ErrNotFound)
 }
 
@@ -150,7 +150,7 @@ func TestP11_R08_11_Bounds(t *testing.T) {
 	r, a, b = rows(x.spec, x.handling(a1, l.alikeTexts(x, "a1", "b1"), l.fixed(x, "b1", false)))
 	equal(t, []string{a, b}, []string{"- - - - 4 0 3 约束互相矛盾", "- - - - 4 0 3 约束互相矛盾"})
 	equal(t, r.row(t, "a").Reasons, []string{HasOpen, Contradiction})
-	d, err := r.difference("a", "b")
+	d, _, err := r.difference("a", "b")
 	must(t, err)
 	equal(t, []any{d.Low, d.High, d.Outcome, d.Note, len(d.Used)}, []any{nil, nil, nil, "约束互相矛盾", 3})
 
@@ -170,10 +170,10 @@ func TestP11_R08_11_Bounds(t *testing.T) {
 	mean.Score.Aggregate, mean.Policy = Mean, l.policy(Handling{Kind: Bound})
 	row := l.computed(l.measure("", 0, mean)).row(t, "a")
 	equal(t, []any{row.Reasons, row.Bounds}, []any{[]string{HasOpen, Unsupported}, nil})
-	_, err = l.Difference(study, l.measure("", 0, mean), "a", "b")
+	_, err = l.Difference(study, me, l.measure("", 0, mean), "a", "b")
 	refused(t, err, Unsupported)
 	mean.Policy = l.policy(Handling{Kind: Without}) // even if nothing is open
-	_, err = l.Difference(study, l.measure("", 0, mean), "a", "b")
+	_, err = l.Difference(study, me, l.measure("", 0, mean), "a", "b")
 	refused(t, err, Unsupported)
 }
 
@@ -244,7 +244,7 @@ func TestBoundsOfMany(t *testing.T) {
 		other.Policy = l.policy(x.handling(l.fixed(x, "z1", true)))
 		b = l.computed(l.measure("", 0, other)).row(t, "a").Bounds
 		equal(t, []any{b.Wide, b.Note, len(b.Used)}, []any{false, "", 0})
-		d, err := r.difference("a", "b")
+		d, _, err := r.difference("a", "b")
 		must(t, err)
 		equal(t, []any{d.Wide, d.Note != "", d.Outcome == nil, *d.High}, []any{wide, wide, wide, 50.0})
 	}

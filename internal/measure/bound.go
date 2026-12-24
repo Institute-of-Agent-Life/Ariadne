@@ -242,18 +242,25 @@ type Gap struct {
 	Notice  string          `json:"notice"`
 }
 
-// Difference compares two units of a measurement of a share.
-func (s *Store) Difference(study refs.Study, measurement refs.Ref, a, b string) (*Gap, error) {
+// Difference compares two units of a measurement of a share. It names the items that
+// are open, and those can be open because of what rules say.
+func (s *Store) Difference(study refs.Study, by refs.Actor, measurement refs.Ref, a, b string) (*Gap, error) {
 	r, err := s.result(study, measurement)
 	if err != nil {
 		return nil, err
 	}
-	return r.difference(a, b)
+	out, items, err := r.difference(a, b)
+	if no := s.noting(study, by, r.told(items)); no != nil {
+		return nil, no
+	}
+	return out, err
 }
 
-func (r *Result) difference(a, b string) (*Gap, error) {
+// difference also gives the items that the answer says something about, and a refusal
+// is an answer too.
+func (r *Result) difference(a, b string) (_ *Gap, told []string, _ error) {
 	if r.Score.Aggregate != Share {
-		return nil, refuse(Unsupported)
+		return nil, nil, refuse(Unsupported)
 	}
 	out := &Gap{A: a, B: b, Used: []Constraint{}, Unused: []Constraint{}}
 	spec := bounds.Spec{Schema: "ariadne.bounds/v1", Synthetic: r.Dataset.Study.Synthetic}
@@ -261,12 +268,14 @@ func (r *Result) difference(a, b string) (*Gap, error) {
 	for _, unit := range []string{a, b} {
 		i := slices.IndexFunc(r.Rows, func(x Row) bool { return x.Unit == unit })
 		if i < 0 {
-			return nil, refs.ErrNotFound
+			return nil, told, refs.ErrNotFound
 		}
+		told = append(told, r.lone(r.Rows[i])...)
 		g, err := r.group(&r.Rows[i])
 		if err != nil {
-			return nil, err
+			return nil, told, err
 		}
+		told = append(told, g.Unknown...)
 		for _, id := range g.Unknown {
 			in[id] = true
 		}
@@ -274,6 +283,7 @@ func (r *Result) difference(a, b string) (*Gap, error) {
 	}
 	rules, wrong := []bounds.Constraint{}, false
 	for _, c := range r.constraints() {
+		told = append(told, c.items()...) // that one is not listed says that its items are not open
 		simple, no := r.simple(c)
 		if slices.ContainsFunc(simple, func(x bounds.Constraint) bool { return !in[x.Item] || x.Other != "" && !in[x.Other] }) {
 			out.Unused = append(out.Unused, c)
@@ -290,20 +300,20 @@ func (r *Result) difference(a, b string) (*Gap, error) {
 		if out.Wide {
 			out.Note = tooMany
 		}
-		return out, nil
+		return out, told, nil
 	}
 	spec.Cases = []bounds.Case{{ID: "case", Constraints: rules}}
 	x, err := bounds.Calculate(spec)
 	if err != nil {
-		return nil, invalid("groups")
+		return nil, told, invalid("groups")
 	}
 	out.Outcome, out.Notice = &x.Cases[0], x.Notice
 	if wrong || out.Outcome.Legal == 0 {
 		out.Outcome, out.Note = nil, contradiction
-		return out, nil
+		return out, told, nil
 	}
 	out.Low, out.High = out.Outcome.MinPP, out.Outcome.MaxPP
-	return out, nil
+	return out, told, nil
 }
 
 // group hands a unit to the comparison, if only undetermined items are open.

@@ -38,9 +38,29 @@ func shownIn(rows ...Row) (items []string) {
 	return items
 }
 
-// told is what somebody who sees some items of a result learns about the rules. A
-// label that the researcher gave says nothing about them, and one that is missing
-// says that no rule gave any.
+// lone finds the items that a number is about alone. It says of such an item what its
+// labels are, whether or not it names it. One that is left out whatever its labels are
+// does not hide the one that counts.
+func (r *Result) lone(rows ...Row) (items []string) {
+	for _, row := range rows {
+		in := []string{}
+		for _, e := range row.Entries {
+			for _, id := range e.Items {
+				s := r.standing[id]
+				aside := e.Status == coding.Excluded && e.Reason != filtered || s.status == coding.Excluded && (s.reason != filtered || s.without)
+				if !aside && !slices.Contains(in, id) {
+					in = append(in, id)
+				}
+			}
+		}
+		if len(in) == 1 {
+			items = append(items, in[0])
+		}
+	}
+	return items
+}
+
+// told is what somebody who sees some items of a result learns about the rules.
 func (r *Result) told(items []string) []ruleset.Sighting {
 	in := map[string]bool{}
 	for _, id := range items {
@@ -53,16 +73,22 @@ func (r *Result) told(items []string) []ruleset.Sighting {
 			}
 		}
 	}
+	return r.parts.layer.told(r.Dataset, r.given.States, in)
+}
+
+// told is about the rules of a layer. A label that the researcher gave says nothing
+// about them, and one that is missing says that no rule gave any.
+func (l *Layer) told(dataset refs.Ref, states []label, items map[string]bool) []ruleset.Sighting {
 	by := map[string]*label{}
-	for i := range r.given.States {
-		by[r.given.States[i].Item] = &r.given.States[i]
+	for i := range states {
+		by[states[i].Item] = &states[i]
 	}
 	out := []ruleset.Sighting{}
-	for _, rules := range r.parts.layer.Rulesets {
-		x := ruleset.Sighting{Ruleset: rules, Dataset: r.Dataset}
-		for id := range in {
+	for _, rules := range l.Rulesets {
+		x := ruleset.Sighting{Ruleset: rules, Dataset: dataset}
+		for id := range items {
 			s := by[id]
-			if s == nil && !slices.Contains(r.parts.layer.LeftOut, id) || s != nil && s.Rule != nil && *s.Rule == rules {
+			if s == nil && !slices.Contains(l.LeftOut, id) || s != nil && s.Rule != nil && *s.Rule == rules {
 				x.Items = append(x.Items, id)
 			}
 		}

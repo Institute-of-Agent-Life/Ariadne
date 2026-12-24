@@ -168,6 +168,8 @@ type standing struct {
 	reason string
 	lacks  []string
 	into   string // the item that stands for it
+	// without says that the filter leaves it out whatever its labels are.
+	without bool
 }
 
 // standings applies the identity, the definition and the filter to every item.
@@ -277,6 +279,8 @@ func (p *parts) filter(s *standing) error {
 	switch is {
 	case ruleset.No:
 		s.status, s.reason, s.labels = coding.Excluded, filtered, []string{}
+		is, _, err = p.denominator.Filter.Ask(s.item, templates, nil)
+		s.without = is == ruleset.No
 	case ruleset.Unknown:
 		s.status, s.lacks, s.labels = Unclear, lacks, []string{}
 	}

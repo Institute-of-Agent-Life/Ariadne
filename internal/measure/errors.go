@@ -81,7 +81,8 @@ type Population struct {
 	Text    string   `json:"text"`
 }
 
-// ErrorTable has numbers only. It does not say which items were cases.
+// ErrorTable has numbers only. It does not say which items were cases, but a number
+// about a single one says what the rules made of it.
 type ErrorTable struct {
 	Independent bool         `json:"independent"`
 	Note        string       `json:"note"`
@@ -100,7 +101,7 @@ const (
 // Errors tells how wrong the labels of a snapshot are. Labels that were made with
 // the cases cannot be measured by them, so that is refused instead of shown as
 // no mistakes.
-func (s *Store) Errors(study refs.Study, q ErrorRequest) (*ErrorTable, error) {
+func (s *Store) Errors(study refs.Study, by refs.Actor, q ErrorRequest) (*ErrorTable, error) {
 	var l *Layer
 	var dataset refs.Ref
 	err := s.Read(study, func(r *Reader) error {
@@ -126,17 +127,19 @@ func (s *Store) Errors(study refs.Study, q ErrorRequest) (*ErrorTable, error) {
 			beside = append(beside, x.Study)
 		}
 	}
-	var out *ErrorTable
+	var t table
 	err = s.Rules.Read(study, beside, func(r *ruleset.Reader) error {
-		t := table{q: q, layer: l, dataset: dataset, given: map[string]*label{}, ErrorTable: ErrorTable{Independent: true,
+		t = table{q: q, layer: l, dataset: dataset, given: map[string]*label{}, lone: map[string]bool{}, ErrorTable: ErrorTable{Independent: true,
 			Tallies: []Tally{}, Accuracy: []Accuracy{}, Population: []Population{}, Reasons: []string{}}}
 		for i := range given.States {
 			t.given[given.States[i].Item] = &given.States[i]
 		}
-		out = &t.ErrorTable
 		return t.fill(&Reader{r.Reader, s}, r)
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return show(s, study, by, &t.ErrorTable, l.told(dataset, given.States, t.lone))
 }
 
 type table struct {
@@ -147,6 +150,7 @@ type table struct {
 	definition coding.Definition
 	given      map[string]*label
 	cases      []reference
+	lone       map[string]bool // items that a number is about alone
 }
 
 // reference is a case with what both sides say of it.
@@ -197,6 +201,7 @@ func (t *table) fill(r *Reader, rules *ruleset.Reader) error {
 			}
 			slices.Sort(order)
 			for _, value := range order {
+				t.about(groups[value])
 				for _, l := range t.definition.Labels {
 					x := count(l.ID, groups[value])
 					x.Standing, x.By, x.Value = standing, by, value
@@ -211,6 +216,15 @@ func (t *table) fill(r *Reader, rules *ruleset.Reader) error {
 		}
 	}
 	return t.population(r)
+}
+
+// about remembers an item that a number is about alone. A case that nobody has judged
+// is only counted, so it does not hide the other.
+func (t *table) about(cases []reference) {
+	judged := slices.DeleteFunc(slices.Clone(cases), func(c reference) bool { return c.Status == coding.NotCovered })
+	if len(judged) == 1 {
+		t.lone[judged[0].Item] = true
+	}
 }
 
 // read finds the cases, and refuses labels that were made with them.
@@ -369,6 +383,7 @@ func (t *table) population(r *Reader) error {
 	if len(t.Reasons) > 0 {
 		return nil
 	}
+	t.about(slices.DeleteFunc(slices.Clone(t.cases), func(c reference) bool { return !c.drawn }))
 	at := map[string]*reference{}
 	for i := range t.cases {
 		at[t.cases[i].Item] = &t.cases[i]
