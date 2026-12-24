@@ -96,7 +96,15 @@ type PublicReport struct {
 
 func (o *op) publicReport(r Report) (*PublicReport, error) {
 	snapshot, err := o.public(r.Snapshot)
-	return &PublicReport{r.Run, r.Analysis, snapshot, r.Results, r.Deviations}, err
+	if err != nil {
+		return nil, err
+	}
+	return &PublicReport{r.Run, r.Analysis, snapshot, r.Results, r.Deviations}, nil
+}
+
+// report is the one that a public report was made of.
+func (r PublicReport) report(snapshot refs.Ref) Report {
+	return Report{r.Run, r.Analysis, snapshot, r.Results, r.Deviations}
 }
 
 // Outcome is one arm on the page of a reveal.
@@ -155,13 +163,12 @@ func (s *Store) Reveal(study refs.Study, by refs.Actor, q RevealRequest) (Reveal
 		return none, design.ErrNotWired
 	}
 	// Who was assigned to what never changes, and reading it takes the locks.
-	var received *refs.Ref
-	err := s.read(study, func(o *op) error {
+	received, err := answer(s, study, func(o *op) (*refs.Ref, error) {
 		x, err := o.state(q.ID, q.Version)
-		if err == nil {
-			received = x.received
+		if err != nil {
+			return nil, err
 		}
-		return err
+		return x.received, nil
 	})
 	if err != nil {
 		return none, err
@@ -182,7 +189,7 @@ func (s *Store) Reveal(study refs.Study, by refs.Actor, q RevealRequest) (Reveal
 		if err = x.can("reveal"); err != nil {
 			return err
 		}
-		absent, err := o.met(x, identity(by))
+		absent, err := o.met(x, IdentityOf(by))
 		if err != nil {
 			return err
 		}
@@ -203,7 +210,10 @@ func (s *Store) Reveal(study refs.Study, by refs.Actor, q RevealRequest) (Reveal
 		return none, err
 	}
 	out, _, err := output[Reveal](r, "reveal")
-	return out, err
+	if err != nil {
+		return none, err
+	}
+	return out, nil
 }
 
 // departures says who did not get what was assigned, and who was lost.
@@ -222,7 +232,7 @@ func departures(a design.Assigned) []Deviation {
 
 // met checks the rule that was locked. How the runs went does not matter, so a
 // refusal says nothing about it.
-func (o *op) met(x *state, who string) ([]Required, error) {
+func (o *op) met(x *state, who Identity) ([]Required, error) {
 	reasons, dispatched := []string{}, false
 	for _, a := range x.arms {
 		u := a.last()
@@ -263,7 +273,14 @@ func (o *op) met(x *state, who string) ([]Required, error) {
 	if len(reasons) > 0 {
 		return nil, &Unmet{Reasons: reasons}
 	}
-	return absent, o.unsealed(who, *x.p.Data.Snapshot)
+	uses := []Use{}
+	for _, a := range x.arms {
+		uses = append(uses, a.uses...)
+	}
+	if err := o.unsealed(who, x.data(uses...)...); err != nil {
+		return nil, err
+	}
+	return absent, nil
 }
 
 // Unmet lists what a reveal still waits for.
@@ -281,7 +298,7 @@ func (o *op) reveal(x *state, by refs.Actor, out Reveal, strayed []Deviation) er
 		u := a.last()
 		var r *Report
 		if u != nil {
-			e := Exposure{View: View{Identity: identity(by), What: "reveal", Via: "reveal"}}
+			e := Exposure{View: View{Identity: IdentityOf(by), What: "reveal", Via: "reveal"}}
 			var err error
 			if e.Content, e.Shown, r, err = o.disclose(*u, true); err != nil {
 				return err
@@ -313,10 +330,11 @@ func (o *op) reveal(x *state, by refs.Actor, out Reveal, strayed []Deviation) er
 			return err
 		}
 	}
-	if _, err := o.put("reveal", versioned(x.id, x.version), 0, out); err != nil {
+	ref, err := o.put("reveal", versioned(x.id, x.version), 0, out)
+	if err != nil {
 		return err
 	}
-	return o.happen(x, Event{Op: "reveal"})
+	return o.happen(x, Event{Op: "reveal", Bound: &ref})
 }
 
 // deviations compares a run with what was locked.
@@ -338,6 +356,9 @@ func (o *op) deviations(x *state, a *armState, u *Use, r Report) ([]Deviation, e
 		return nil, err
 	}
 	now, err := o.current(x)
+	if err != nil {
+		return nil, err
+	}
 	for _, l := range h.order[u.Order:] {
 		if l.Op != seenOp || !slices.ContainsFunc(now.Affected, func(y Affected) bool { return y.Exposure == l.Exposure && y.Arm == a.id }) {
 			continue
@@ -350,27 +371,38 @@ func (o *op) deviations(x *state, a *armState, u *Use, r Report) ([]Deviation, e
 		}
 		out = append(out, Deviation{kind, strconv.Itoa(l.Exposure)})
 	}
-	return append(out, r.Deviations...), err
+	return append(out, r.Deviations...), nil
+}
+
+// judged is a version as one of its runs really was. A criterion of some version
+// may judge that run only where it was given exactly what was locked, down to the
+// name and the digest of both, and where the words mean the same in both versions.
+// What came of anything else meets no standard.
+func (x *state) judged(from *state, k Criterion, used *Inputs) (Protocol, bool) {
+	out := x.p.with(k.Arm, used)
+	fits := used != nil && *used == x.p.inputs(*x.p.arm(k.Arm))
+	return out, fits && same(out.standard(x.id, k), from.p.standard(from.id, k))
 }
 
 // findings puts the criteria and the judgments beside the result. A judgment has
-// no place in the order of the study, so it goes by its time. A criterion says
-// something about an estimate only if that comes from the analysis it is about.
+// no place in the order of the study, so it goes by its time.
 func (o *op) findings(x *state, a *armState, r *Report, y *Outcome) error {
-	arm, judged := a.id, x.p
+	arm := a.id
+	var used *Inputs
 	if r != nil {
-		judged = x.p.with(arm, a.last().Used)
+		used = a.last().Used
 	}
 	for _, k := range x.p.RevisionCriteria {
 		if k.Arm != arm {
 			continue
 		}
+		judged, fits := x.judged(x, k, used)
 		order, err := o.stood(x, k, judged)
 		if err != nil {
 			return err
 		}
 		f := Finding{ID: k.ID, Order: order}
-		if r != nil && same(judged.standard(x.id, k), x.p.standard(x.id, k)) {
+		if fits {
 			f.Met = k.met(r.Results)
 		}
 		y.Criteria = append(y.Criteria, f)
@@ -384,7 +416,7 @@ func (o *op) findings(x *state, a *armState, r *Report, y *Outcome) error {
 			if j.Arm != "" && j.Arm != arm {
 				continue
 			}
-			order, err := o.precedes(x.id, judged, arm, 0, j.Moment)
+			order, err := o.precedes(x.id, x.p.with(arm, used), arm, 0, j.Moment)
 			if err != nil {
 				return err
 			}

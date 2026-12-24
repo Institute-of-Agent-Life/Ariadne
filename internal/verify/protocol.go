@@ -203,12 +203,13 @@ func (s *Store) save(study refs.Study, by refs.Actor, h design.Head, what string
 	if err != nil {
 		return Saved{}, err
 	}
-	out := Saved{ID: ref.ID, Version: ref.Version}
-	err = s.read(study, func(o *op) (err error) {
-		out.ProtocolSHA256, err = o.seal(p)
-		return err
+	return answer(s, study, func(o *op) (Saved, error) {
+		sha, err := o.seal(p)
+		if err != nil {
+			return Saved{}, err
+		}
+		return Saved{ref.ID, ref.Version, sha}, nil
 	})
-	return out, err
 }
 
 // seal is the digest of what may be seen of a protocol.
@@ -234,6 +235,20 @@ func (o *op) save(id string, base int, p Protocol) error {
 	if err = o.wellFormed(&p); err != nil {
 		return err
 	}
+	if p.Corrects == nil && last > 0 {
+		x, err := o.state(id, last)
+		if err != nil {
+			return err
+		}
+		if x.phase == Drafted {
+			p.Corrects = x.p.Corrects // what the core said about a draft stays with it
+		}
+	}
+	if p.Corrects != nil {
+		if err = o.corrects(p); err != nil {
+			return err
+		}
+	}
 	x, err := o.independence(p, p.Arms, nil)
 	if err != nil {
 		return err
@@ -247,13 +262,38 @@ func (o *op) save(id string, base int, p Protocol) error {
 	return o.hide(ref)
 }
 
-// latest is the number of versions, and zero for a new protocol.
+// latest is the number of versions, and zero for a new protocol. The token of a
+// version stays when the version is lost.
 func (o *op) latest(id string) (int, error) {
 	x, err := o.Latest("protocol", id)
-	if errors.Is(err, refs.ErrNotFound) {
-		return 0, nil
+	if err != nil && !errors.Is(err, refs.ErrNotFound) {
+		return 0, err
 	}
-	return x.Ref.Version, err
+	n := x.Ref.Version
+	named, err := o.named("protocol")
+	if err != nil {
+		return 0, err
+	}
+	if slices.ContainsFunc(named, func(r refs.Ref) bool { return r.ID == id && r.Version > n }) {
+		return 0, refs.ErrDamaged
+	}
+	return n, nil
+}
+
+// protocols lists the protocols of the study.
+func (o *op) protocols() ([]string, error) {
+	ids, err := o.IDs("protocol")
+	if err != nil {
+		return nil, err
+	}
+	named, err := o.named("protocol")
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(named, func(r refs.Ref) bool { return !slices.Contains(ids, r.ID) }) {
+		return nil, refs.ErrDamaged
+	}
+	return ids, nil
 }
 
 // locked finds the last version up to n that was locked.
@@ -271,12 +311,23 @@ func (o *op) locked(id string, n int) (*refs.Ref, error) {
 }
 
 func (o *op) protocol(id string, version int) (Protocol, refs.Ref, error) {
+	named, err := o.named("protocol")
+	if err != nil {
+		return Protocol{}, refs.Ref{}, err
+	}
 	x, err := o.Version("protocol", id, version)
+	// Its token knows of every version that there was, and with which content.
+	if (err == nil || errors.Is(err, refs.ErrNotFound)) && slices.ContainsFunc(named, func(r refs.Ref) bool { return r.ID == id && r.Version == version && r != x.Ref }) {
+		err = refs.ErrDamaged
+	}
 	if err != nil {
 		return Protocol{}, refs.Ref{}, err
 	}
 	p, err := refs.Read[Protocol](x)
-	return p, x.Ref, err
+	if err != nil {
+		return Protocol{}, refs.Ref{}, err
+	}
+	return p, x.Ref, nil
 }
 
 // wellFormed refuses what could never be locked, and references that lead

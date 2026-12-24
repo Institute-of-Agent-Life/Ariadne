@@ -2,6 +2,7 @@ package verify
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -26,7 +27,10 @@ type tokened struct {
 
 func tokenID(r refs.Ref) (string, error) {
 	sha, err := refs.Digest([]any{r.Kind, r.ID, r.Version})
-	return "t-" + sha[:min(40, len(sha))], err
+	if err != nil {
+		return "", err
+	}
+	return "t-" + sha[:40], nil
 }
 
 func (o *op) tokened(r refs.Ref) (*tokened, error) {
@@ -42,10 +46,43 @@ func (o *op) tokened(r refs.Ref) (*tokened, error) {
 		return nil, err
 	}
 	t, err := refs.Read[tokened](x)
+	if err == nil && !drawn.MatchString(t.Token) {
+		err = refs.ErrDamaged
+	}
 	if err == nil && t.Ref != r {
 		err = ErrChanged
 	}
-	return &t, err
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+var drawn = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// named lists what has a token, of one kind. Each was stored together with its
+// token, so one that is not there any more is lost and was not never there.
+func (o *op) named(kind string) ([]refs.Ref, error) {
+	if o.tokens == nil {
+		ids, err := o.IDs("ref_token")
+		if err != nil {
+			return nil, err
+		}
+		list := []refs.Ref{}
+		for _, id := range ids {
+			x, err := o.Version("ref_token", id, 0)
+			if err != nil {
+				return nil, err
+			}
+			t, err := refs.Read[tokened](x)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, t.Ref)
+		}
+		o.tokens = list
+	}
+	return slices.DeleteFunc(slices.Clone(o.tokens), func(r refs.Ref) bool { return r.Kind != kind }), nil
 }
 
 // hide gives a reference its token, once.
@@ -60,6 +97,7 @@ func (o *op) hide(r refs.Ref) error {
 	token, err := o.store.token()
 	if err == nil {
 		_, err = o.put("ref_token", id, 0, tokened{token, r})
+		o.tokens = nil
 	}
 	return err
 }
@@ -68,12 +106,12 @@ func (o *op) hide(r refs.Ref) error {
 // sealed could be told from.
 func (o *op) public(r refs.Ref) (PublicRef, error) {
 	out := PublicRef{Study: r.Study, Kind: r.Kind, ID: r.ID, Version: r.Version}
-	if secret, err := o.covers(r); err != nil || secret {
-		return out, err
+	if slices.Contains(covering, r.Kind) {
+		return out, nil
 	}
 	t, err := o.tokened(r)
 	if err != nil {
-		return out, err
+		return PublicRef{}, err
 	}
 	if t != nil {
 		out.Token = t.Token
@@ -84,37 +122,30 @@ func (o *op) public(r refs.Ref) (PublicRef, error) {
 		closed, err = o.sealed(r)
 	}
 	if closed || err != nil {
-		return out, errors.Join(refs.ErrDamaged, err) // its token is lost
+		return PublicRef{}, errors.Join(refs.ErrDamaged, err) // its token is lost
 	}
 	out.SHA256 = r.SHA256
 	return out, nil
 }
 
-// covers says that the content of an object can name the digest of something
-// sealed, or was made from it. Its own digest is left out, and nothing stands in
-// for it.
-func (o *op) covers(r refs.Ref) (bool, error) {
-	if r.Kind == "run" {
-		u, err := o.find(func(u Use) bool { return u.Run == r.ID })
-		return u != nil, err
-	}
-	return slices.Contains([]string{"exposure", "unit_domain", "research_decision"}, r.Kind), nil
-}
+// covering are the kinds whose content can name the digest of something sealed, or
+// was made from it. Their own digest is left out, and nothing stands in for it.
+// Whether a run is one of a protocol makes no difference, or that would show.
+var covering = []string{"run", "exposure", "unit_domain", "research_decision"}
 
 // sealed reports whether a snapshot was made of a source.
 func (o *op) sealed(source refs.Ref) (bool, error) {
-	ids, err := o.IDs("snapshot")
+	all, err := o.snapshots()
 	if err != nil {
 		return false, err
 	}
-	for _, id := range ids {
-		v, err := o.Version("snapshot", id, 0)
+	for _, ref := range all {
+		x, err := o.snapshot(ref)
 		if err != nil {
-			return false, err
+			return false, gone(err)
 		}
-		x, err := refs.Read[Snapshot](v)
-		if err != nil || x.Source == source {
-			return err == nil, err
+		if x.Source == source {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -137,7 +168,10 @@ func (o *op) publicOr(r *refs.Ref) (*PublicRef, error) {
 		return nil, nil
 	}
 	x, err := o.public(*r)
-	return &x, err
+	if err != nil {
+		return nil, err
+	}
+	return &x, nil
 }
 
 // PublicProtocol lists what may be seen of a protocol, member by member. A new
@@ -193,20 +227,25 @@ func (o *op) project(p Protocol) (PublicProtocol, error) {
 	out.Data.PublishedN = p.Data.PublishedN
 	var err error
 	if out.Origin.Exploration, err = o.publics(p.Origin.Exploration); err != nil {
-		return out, err
+		return PublicProtocol{}, err
 	}
 	if out.Data.Snapshot, err = o.publicOr(p.Data.Snapshot); err != nil {
-		return out, err
+		return PublicProtocol{}, err
 	}
 	if out.PilotOverlap, err = o.overlaps(p.PilotOverlap); err != nil {
-		return out, err
+		return PublicProtocol{}, err
 	}
-	if out.Amends, err = o.publicOr(p.Amends); err != nil || p.Corrects == nil {
-		return out, err
+	if out.Amends, err = o.publicOr(p.Amends); err != nil {
+		return PublicProtocol{}, err
 	}
-	wrong, err := o.public(p.Corrects.Protocol)
-	out.Corrects = &PublicWrong{wrong, p.Corrects.Slot, p.Corrects.Reason}
-	return out, err
+	if p.Corrects != nil {
+		wrong, err := o.public(p.Corrects.Protocol)
+		if err != nil {
+			return PublicProtocol{}, err
+		}
+		out.Corrects = &PublicWrong{wrong, p.Corrects.Slot, p.Corrects.Reason}
+	}
+	return out, nil
 }
 
 func (o *op) overlaps(list []Overlap) ([]PublicOverlap, error) {

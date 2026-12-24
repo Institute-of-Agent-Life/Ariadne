@@ -47,15 +47,6 @@ type Authorization struct {
 	By refs.Actor `json:"by"`
 }
 
-func (o *op) authorization(protocol, id string) (*Authorization, error) {
-	x, err := o.Version("authorization", protocol+"/"+id, 0)
-	if err != nil {
-		return nil, err
-	}
-	a, err := refs.Read[Authorization](x)
-	return &a, err
-}
-
 func (x *state) bound(a Arm, c Caps) bound {
 	return bound{x.ref, a.ID, *x.p.Data.Snapshot, *a.Analysis, x.launch, x.received, Confirm, c}
 }
@@ -64,16 +55,19 @@ func (o *op) binding(x *state, a Arm, c Caps) (Binding, string, error) {
 	out := Binding{Study: o.Study, Arm: a.ID, Analysis: *a.Analysis, Launch: x.launch, Received: x.received, Purpose: Confirm, Caps: c}
 	var err error
 	if out.Protocol, err = o.public(x.ref); err != nil {
-		return out, "", err
+		return Binding{}, "", err
 	}
 	if out.Content, err = o.seal(x.p); err != nil {
-		return out, "", err
+		return Binding{}, "", err
 	}
 	if out.Snapshot, err = o.public(*x.p.Data.Snapshot); err != nil {
-		return out, "", err
+		return Binding{}, "", err
 	}
 	sha, err := digest(out)
-	return out, sha, err
+	if err != nil {
+		return Binding{}, "", err
+	}
+	return out, sha, nil
 }
 
 type BindRequest struct {
@@ -178,13 +172,16 @@ func (s *Store) Authorize(study refs.Study, by refs.Actor, q AuthorizeRequest) (
 		if err = o.hide(ref); err != nil {
 			return err
 		}
-		return o.happen(x, Event{Op: "authorize", Arm: q.Arm, Authorization: id})
+		return o.happen(x, Event{Op: "authorize", Arm: q.Arm, Authorization: id, Bound: &ref})
 	})
 	if err != nil {
 		return Authorized{}, err
 	}
 	a, _, err := output[Authorization](r, "authorization")
-	return Authorized{a.ID, a.Moment, a.BindingSHA256, a.Eligibility.SHA256}, err
+	if err != nil {
+		return Authorized{}, err
+	}
+	return Authorized{a.ID, a.Moment, a.BindingSHA256, a.Eligibility.SHA256}, nil
 }
 
 // mayStart checks once more all that a version refers to, and lists what is
@@ -356,41 +353,41 @@ type Readiness struct {
 }
 
 func (s *Store) Readiness(study refs.Study, id string, version int, arm string, caps *Caps) (Readiness, error) {
-	var out Readiness
-	err := s.read(study, func(o *op) error {
+	return answer(s, study, func(o *op) (Readiness, error) {
+		var out Readiness
 		x, err := o.state(id, version)
 		if err != nil {
-			return err
+			return Readiness{}, err
 		}
 		if !x.secret() {
-			return ErrPhase
+			return Readiness{}, ErrPhase
 		}
 		a := x.p.arm(arm)
 		if a == nil {
-			return invalid("arm")
+			return Readiness{}, invalid("arm")
 		}
 		if caps == nil {
 			caps = &x.p.Caps
 		}
 		if out.Binding, out.BindingSHA256, err = o.binding(x, *a, *caps); err != nil {
-			return err
+			return Readiness{}, err
 		}
 		if out.Eligibility, err = o.current(x); err != nil {
-			return err
+			return Readiness{}, err
 		}
 		out.PublishedN, out.Changed = x.p.Data.PublishedN, x.confirmed != nil && out.Eligibility.of(arm).worse(x.confirmed.of(arm))
 		if s.Design.Simulated == nil {
-			return design.ErrNotWired
+			return Readiness{}, design.ErrNotWired
 		}
 		if out.Simulation, err = s.Design.Simulated.At(o.Reader, *a.SimulationResult); err != nil {
-			return err
+			return Readiness{}, err
 		}
 		y, err := o.analysis(*a.Analysis)
 		if err != nil {
-			return err
+			return Readiness{}, err
 		}
 		if out.Inputs, out.Scripts, err = reads(y); err != nil {
-			return err
+			return Readiness{}, err
 		}
 		out.Risks = []design.Note{note("checked_when_sealed")}
 		if out.Eligibility.Independence != New {
@@ -402,9 +399,8 @@ func (s *Store) Readiness(study refs.Study, id string, version int, arm string, 
 		if err = o.mayStart(x); err != nil {
 			out.Risks = append(out.Risks, note("not_ready"))
 		}
-		return nil
+		return out, nil
 	})
-	return out, err
 }
 
 var texts = map[string]string{

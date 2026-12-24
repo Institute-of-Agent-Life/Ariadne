@@ -93,11 +93,12 @@ func (o *op) precedes(id string, p Protocol, arm string, place int, at Moment) (
 		if err != nil {
 			return "", err
 		}
-		told := slices.ContainsFunc(t.kinds, func(kind string) bool { return kind != byJudgment })
-		if t.known && !told {
+		if t.known && len(t.kinds) == 0 {
 			continue
 		}
 		when, sure := e.when()
+		// Without its time nobody knows whether a judgment was still closed.
+		told := slices.ContainsFunc(t.kinds, func(kind string) bool { return kind != byJudgment || sure })
 		// One that was noted without its time was seen before it was noted.
 		first := places[e.Seq] < place || at.Trusted && e.Trusted && (e.At.Before(at.At) || sure && !when.After(at.At))
 		if first && told {
@@ -161,12 +162,19 @@ type Revision struct {
 	By refs.Actor `json:"by"`
 }
 
+// PublicRevision is one as others see it. The evidence may be of a protocol that is
+// not revealed.
+type PublicRevision struct {
+	Revision
+	Evidence []PublicRef `json:"evidence"`
+}
+
 // Revise writes down why a conclusion should change. Which standard came first
 // is for the core to say.
-func (s *Store) Revise(study refs.Study, by refs.Actor, q RevisionRequest) (refs.Ref, Revision, error) {
+func (s *Store) Revise(study refs.Study, by refs.Actor, q RevisionRequest) (refs.Ref, PublicRevision, error) {
 	id := name(q.Head, "revision")
 	if !partID.MatchString(id) {
-		return refs.Ref{}, Revision{}, invalid("id")
+		return refs.Ref{}, PublicRevision{}, invalid("id")
 	}
 	r, err := s.write(study, by, q.RequestID, "revise", q, func(o *op) error {
 		x, err := o.uncovered(q.Protocol, q.Version)
@@ -195,10 +203,18 @@ func (s *Store) Revise(study refs.Study, by refs.Actor, q RevisionRequest) (refs
 		return err
 	})
 	if err != nil {
-		return refs.Ref{}, Revision{}, err
+		return refs.Ref{}, PublicRevision{}, err
 	}
-	out, ref, err := output[Revision](r, "revision")
-	return ref, out, err
+	x, ref, err := output[Revision](r, "revision")
+	if err != nil {
+		return refs.Ref{}, PublicRevision{}, err
+	}
+	evidence, err := answer(s, study, func(o *op) ([]PublicRef, error) { return o.publics(x.Evidence) })
+	if err != nil {
+		return refs.Ref{}, PublicRevision{}, err
+	}
+	x.Evidence = nil
+	return ref, PublicRevision{x, evidence}, nil
 }
 
 // uncovered finds a version whose results the researcher may know.
@@ -207,22 +223,10 @@ func (o *op) uncovered(id string, version int) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err = o.revealed(x); err != nil {
-		return nil, err
+	if x.reveal == nil {
+		return nil, ErrPhase
 	}
 	return x, nil
-}
-
-func (o *op) revealed(x *state) (Reveal, refs.Ref, error) {
-	y, err := o.Version("reveal", versioned(x.id, x.version), 0)
-	if errors.Is(err, refs.ErrNotFound) {
-		return Reveal{}, y.Ref, ErrPhase
-	}
-	if err != nil {
-		return Reveal{}, y.Ref, err
-	}
-	r, err := refs.Read[Reveal](y)
-	return r, y.Ref, err
 }
 
 // later takes the worse of two orders.
@@ -246,8 +250,13 @@ func (c confirmation) same(value json.RawMessage) bool {
 // cite checks a criterion against the results of the version that is revised.
 // The criterion judges that result, so it has to be older than what was seen of
 // both versions, and to mean the same in both.
-func (o *op) cite(x *state, c Cite) (Cited, error) {
-	out := Cited{Cite: c}
+func (o *op) cite(x *state, c Cite) (out Cited, err error) {
+	defer func() {
+		if err != nil {
+			out = Cited{}
+		}
+	}()
+	out.Cite = c
 	y, err := o.state(x.id, c.Version)
 	if err != nil {
 		return out, err
@@ -270,32 +279,37 @@ func (o *op) cite(x *state, c Cite) (Cited, error) {
 		out.Order, err = o.stood(y, k)
 		return out, err
 	}
-	r, ref, err := o.revealed(x)
-	if err != nil {
-		return out, err
+	if x.reveal == nil {
+		return out, ErrPhase
 	}
-	j := slices.IndexFunc(r.Outcomes, func(a Outcome) bool { return a.Arm == k.Arm && a.Report != nil })
+	shown := x.reveal.Outcomes
+	j := slices.IndexFunc(shown, func(a Outcome) bool { return a.Arm == k.Arm && a.Report != nil })
 	if j < 0 { // nothing came out that could meet it
 		out.Order, err = o.stood(y, k, x.p)
 		return out, err
 	}
 	uses := x.arm(k.Arm).uses
-	n := slices.IndexFunc(uses, func(u Use) bool { return u.Slot == r.Outcomes[j].Slot })
-	if n < 0 {
+	n := slices.IndexFunc(uses, func(u Use) bool { return u.Slot == shown[j].Slot })
+	if n < 0 || uses[n].Used == nil {
 		return out, refs.ErrDamaged
 	}
-	judged := x.p.with(k.Arm, uses[n].Used)
+	// It is judged as it was settled in the ledger, whatever the reveal says.
+	sha, err := refs.Digest(shown[j].Report.report(uses[n].Used.Snapshot))
+	if err != nil || sha != uses[n].ReportSHA256 {
+		return out, errors.Join(refs.ErrDamaged, err)
+	}
+	judged, fits := x.judged(y, k, uses[n].Used)
 	if out.Order, err = o.stood(y, k, x.p, judged); err != nil {
 		return out, err
 	}
-	if !same(judged.standard(x.id, k), y.p.standard(y.id, k)) {
-		return out, nil // the same words about another analysis
-	}
-	if k.Kind == Mechanical {
-		out.Met = k.met(r.Outcomes[j].Report.Results)
+	if !fits {
 		return out, nil
 	}
-	d, err := o.Standing("criterion_confirmed", out.Ref, confirmation{Reveal: ref}.same)
+	if k.Kind == Mechanical {
+		out.Met = k.met(shown[j].Report.Results)
+		return out, nil
+	}
+	d, err := o.Standing("criterion_confirmed", out.Ref, confirmation{Reveal: x.shown}.same)
 	yes := false
 	if out.Met = &yes; err != nil || d == nil {
 		return out, err
@@ -358,11 +372,7 @@ func (s *Store) Decide(study refs.Study, by refs.Actor, q DecideRequest) (refs.R
 		var content any = q.Value
 		var same func(json.RawMessage) bool
 		if q.Kind == "criterion_confirmed" {
-			_, reveal, err := o.revealed(x)
-			if err != nil {
-				return err
-			}
-			c := confirmation{q.Value, reveal}
+			c := confirmation{q.Value, x.shown}
 			content, same = c, c.same
 		}
 		value, err := json.Marshal(content)
@@ -391,7 +401,10 @@ func (o *op) target(x *state, q DecideRequest) (refs.Ref, error) {
 		if err == nil && !slices.ContainsFunc(y.p.RevisionCriteria, func(k Criterion) bool { return k.ID == c.ID && k.Arm == c.Arm && k.Kind == Judgment }) {
 			err = invalid("criterion") // the core judges the mechanical ones
 		}
-		return c.Ref, err
+		if err != nil {
+			return refs.Ref{}, err
+		}
+		return c.Ref, nil
 	case q.Kind == "mechanism_interpretation" && q.Model != nil && q.Model.Kind == "model":
 		return *q.Model, nil
 	case q.Kind == "revision_adopted" && q.Revision != nil && q.Revision.Kind == "revision":
@@ -403,23 +416,23 @@ func (o *op) target(x *state, q DecideRequest) (refs.Ref, error) {
 		if err == nil && (r.Protocol != x.ref || last.Ref != *q.Revision) {
 			err = invalid("revision")
 		}
-		return *q.Revision, err
+		if err != nil {
+			return refs.Ref{}, err
+		}
+		return *q.Revision, nil
 	}
 	return refs.Ref{}, invalid("kind")
 }
 
 // Adopted reports whether a version of a revision is what the researcher goes by.
 func (s *Store) Adopted(revision refs.Ref) (bool, error) {
-	out := false
-	err := s.read(revision.Study, func(o *op) error {
+	return answer(s, revision.Study, func(o *op) (bool, error) {
 		if _, err := load[Revision](o, "revision", revision); err != nil {
-			return err
+			return false, err
 		}
 		d, err := o.Standing("revision_adopted", revision, nil)
-		out = d != nil && d.Target == revision && string(d.Value) == "true"
-		return err
+		return d != nil && d.Target == revision && string(d.Value) == "true", err
 	})
-	return out, err
 }
 
 type CorrectRequest struct {
@@ -445,7 +458,7 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, q CorrectRequest) (Save
 		}
 		arm := armOf(q.Slot)
 		a := x.arm(arm)
-		if a == nil || blank(q.Reason) || blank(q.Branch) || q.Branch == x.p.Origin.Branch {
+		if a == nil || blank(q.Reason) || blank(q.Branch) {
 			return Protocol{}, invalid("slot, reason, branch")
 		}
 		i := slices.IndexFunc(a.uses, func(u Use) bool { return u.Slot == q.Slot && u.Run != "" && u.Used != nil })
@@ -454,13 +467,47 @@ func (s *Store) Correct(study refs.Study, by refs.Actor, q CorrectRequest) (Save
 		}
 		p := x.p
 		p.Arms = slices.Clone(p.Arms)
-		// What counts is what the run really used, and not what was locked.
-		if *a.uses[i].Used == (Inputs{q.Analysis, *p.Data.Snapshot}) {
-			return Protocol{}, refuse("same_analysis")
-		}
 		p.arm(arm).Analysis, p.arm(arm).SimulationResult = &q.Analysis, q.SimulationResult
 		p.Origin.Branch, p.Origin.Reason = q.Branch, q.Reason
 		p.Corrects = &Wrong{x.ref, q.Slot, a.uses[i].Run, q.Reason}
+		// What was received belongs to one version, and an assignment to one analysis.
+		p.Received = nil
+		if p.Launch != nil {
+			reasons, err := o.launching(p, q.Version+1, p.Launch, nil)
+			if err != nil {
+				return Protocol{}, err
+			}
+			if len(reasons) > 0 {
+				p.Launch = nil
+			}
+		}
 		return p, nil
 	})
+}
+
+// corrects holds a draft to the run that it corrects. Whatever else is filled in,
+// it may not go back to what that run used, or to its branch.
+func (o *op) corrects(p Protocol) error {
+	w := p.Corrects
+	x, err := o.state(w.Protocol.ID, w.Protocol.Version)
+	if err != nil {
+		return err
+	}
+	arm := armOf(w.Slot)
+	a := x.arm(arm)
+	if a == nil || x.ref != w.Protocol {
+		return refs.ErrDamaged
+	}
+	i := slices.IndexFunc(a.uses, func(u Use) bool { return u.Slot == w.Slot && u.Run == w.Run && u.Used != nil })
+	if i < 0 {
+		return refs.ErrDamaged
+	}
+	if p.Origin.Branch == x.p.Origin.Branch {
+		return invalid("branch")
+	}
+	// What counts is what the run really used, and not what was locked.
+	if b := p.arm(arm); b != nil && b.Analysis != nil && p.Data.Snapshot != nil && p.inputs(*b) == *a.uses[i].Used {
+		return refuse("same_analysis")
+	}
+	return nil
 }

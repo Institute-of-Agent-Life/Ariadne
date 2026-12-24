@@ -260,7 +260,7 @@ func TestPeek(t *testing.T) {
 
 	p, err := l.PreviewPeek(study, me, item, ScopeStatus)
 	must(t, err)
-	if len(p.Impacts) != 0 {
+	if len(p.Impacts) != 1 || p.Impacts[0].Independence != New || !slices.Equal(p.Impacts[0].Kinds, []string{byStatus}) || !slices.Equal(p.Impacts[0].Arms, []string{"main"}) {
 		t.Fatal(text(t, p))
 	}
 	_, err = l.Peek(study, bot, PeekRequest{l.id(), item, ScopeStatus, p.SHA256})
@@ -413,7 +413,7 @@ func TestRevealShowsWhatWentOtherwise(t *testing.T) {
 	first, err := l.Reveal(study, me, q)
 	must(t, err)
 	equal(t, first.Outcomes[0].Deviations, []Deviation{{"sample", "3"}, {"settings", "wrong"}, {"exclusion", "one row"}})
-	if !*first.Outcomes[0].Criteria[0].Met || first.Outcomes[0].Criteria[0].Order != Before {
+	if first.Outcomes[0].Criteria[0].Met != nil || first.Outcomes[0].Criteria[0].Order != Before {
 		t.Fatal(text(t, first))
 	}
 	again, err := l.Reveal(study, me, q)
@@ -487,7 +487,7 @@ func (l *lab) cites(x Saved, version int, ids ...string) []Cite {
 	return out
 }
 
-func (l *lab) revise(x Saved, cites []Cite, more bool) Revision {
+func (l *lab) revise(x Saved, cites []Cite, more bool) PublicRevision {
 	l.t.Helper()
 	_, r, err := l.Revise(study, me, RevisionRequest{Head: design.Head{RequestID: l.id()}, Protocol: x.ID, Version: x.Version, Cites: cites, NewEvidence: more, Reason: "it fell short"})
 	must(l.t, err)

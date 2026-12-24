@@ -29,10 +29,18 @@ type Impact struct {
 	Pending      []Required `json:"pending"` // judgments that are not in yet
 }
 
-// Position says how far a version had come.
+// byStatus says that somebody learns how a run ended. No estimate comes with that, so
+// nothing becomes less independent by it.
+const byStatus = "execution_status"
+
+// Position says how far a version had come, as everybody may see it: what the
+// researcher did, and every dispatch with its time of publication. How a run went
+// is not in it, or the digest of a preview would tell.
 type Position struct {
 	Target
-	Events int `json:"events"`
+	Phase  string `json:"phase"`
+	Events int    `json:"events"`
+	Runs   []Run  `json:"runs"`
 }
 
 // Preview is what a look would cost. Token stands for exactly what would be
@@ -41,7 +49,7 @@ type Position struct {
 type Preview struct {
 	Item      Item       `json:"item"`
 	Scope     string     `json:"scope"`
-	Identity  string     `json:"identity"`
+	Identity  Identity   `json:"identity"`
 	Token     string     `json:"ref_token"`
 	Impacts   []Impact   `json:"impacts"`
 	Positions []Position `json:"positions"`
@@ -53,19 +61,17 @@ func (s *Store) PreviewPeek(study refs.Study, by refs.Actor, item Item, scope st
 	if !by.IsResearcher() {
 		return Preview{}, refs.ErrIdentity
 	}
-	var out Preview
-	err := s.read(study, func(o *op) (err error) {
-		out, _, _, err = o.preview(identity(by), item, scope)
-		return err
+	return answer(s, study, func(o *op) (Preview, error) {
+		p, _, _, err := o.preview(IdentityOf(by), item, scope)
+		return p, err
 	})
-	return out, err
 }
 
-func (o *op) preview(who string, item Item, scope string) (Preview, Exposure, *Use, error) {
+func (o *op) preview(who Identity, item Item, scope string) (Preview, Exposure, *Use, error) {
 	out := Preview{Item: item, Scope: scope, Identity: who, Impacts: []Impact{}, Positions: []Position{}}
 	e, u, token, err := o.look(who, item, scope)
 	if err != nil {
-		return out, e, nil, err
+		return Preview{}, Exposure{}, nil, err
 	}
 	out.Token = token
 	err = o.each(func(x *state) error {
@@ -87,19 +93,36 @@ func (o *op) preview(who string, item Item, scope string) (Preview, Exposure, *U
 			}
 		}
 		if owner {
-			out.Positions = append(out.Positions, Position{Target{x.id, x.version}, len(x.events)})
+			out.Positions = append(out.Positions, o.position(x))
 		}
 		return nil
 	})
 	if err != nil {
-		return out, e, nil, err
+		return Preview{}, Exposure{}, nil, err
 	}
-	out.SHA256, err = digest([]any{out.Item, out.Scope, out.Identity, out.Token, out.Impacts, out.Positions})
-	return out, e, u, err
+	if out.SHA256, err = digest([]any{out.Item, out.Scope, out.Identity, out.Token, out.Impacts, out.Positions}); err != nil {
+		return Preview{}, Exposure{}, nil, err
+	}
+	return out, e, u, nil
+}
+
+func (o *op) position(x *state) Position {
+	out := Position{Target{x.id, x.version}, o.publicPhase(x), len(x.events), []Run{}}
+	for _, a := range x.arms {
+		for _, u := range a.uses {
+			out.Runs = append(out.Runs, o.shown(u))
+		}
+	}
+	return out
 }
 
 // look finds what an item would show, whatever its run came to.
-func (o *op) look(who string, item Item, scope string) (e Exposure, u *Use, token string, err error) {
+func (o *op) look(who Identity, item Item, scope string) (e Exposure, u *Use, token string, err error) {
+	defer func() {
+		if err != nil {
+			e, u, token = Exposure{}, nil, ""
+		}
+	}()
 	e = Exposure{View: View{Identity: who, What: "peek", Via: "peek"}}
 	if o.store.Seals == nil || o.store.Origins == nil {
 		return e, nil, "", design.ErrNotWired
@@ -141,7 +164,7 @@ func (o *op) look(who string, item Item, scope string) (e Exposure, u *Use, toke
 	if o.now.At.Before(u.PublishAt) {
 		return e, nil, "", &NotYet{u.PublishAt}
 	}
-	if err = o.unsealed(who, *x.p.Data.Snapshot); err != nil {
+	if err = o.unsealed(who, x.data(*u)...); err != nil {
 		return e, nil, "", err
 	}
 	e.Content = Content{Status: item.Slot}
@@ -151,17 +174,33 @@ func (o *op) look(who string, item Item, scope string) (e Exposure, u *Use, toke
 	return e, u, u.Token, err
 }
 
-func (o *op) unsealed(who string, r refs.Ref) error {
-	code, err := o.store.Seals.Sealed(o.View, who, r)
-	switch {
-	case err != nil:
-		return err
-	case code == ErrSealedRound.Code:
-		return ErrSealedRound
-	case code != "":
-		return ErrSealedSet
+// unsealed asks whether somebody may see all of these snapshots. The answer is the
+// same for each of them.
+func (o *op) unsealed(who Identity, list ...refs.Ref) error {
+	for _, r := range list {
+		code, err := o.store.Seals.Sealed(o.View, who, r)
+		switch {
+		case err != nil:
+			return err
+		case code == ErrSealedRound.Code:
+			return ErrSealedRound
+		case code != "":
+			return ErrSealedSet
+		}
 	}
 	return nil
+}
+
+// data lists the snapshots that a result comes from: the one that was locked, and
+// what the runs were really given.
+func (x *state) data(uses ...Use) []refs.Ref {
+	out := []refs.Ref{*x.p.Data.Snapshot}
+	for _, u := range uses {
+		if u.Used != nil && !slices.Contains(out, u.Used.Snapshot) {
+			out = append(out, u.Used.Snapshot)
+		}
+	}
+	return out
 }
 
 // impact compares a protocol with and without one more view.
@@ -171,9 +210,20 @@ func (o *op) impact(x *state, e Exposure) (*Impact, error) {
 		return nil, err
 	}
 	after, err := o.eligibility(x.id, x.version, x.p, &e)
-	more, doubts := after.since(before)
-	if err != nil || len(more)+len(doubts) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	learns := false
+	if s := e.Content.Status; s != nil && s.Protocol == x.id && s.Version == x.version {
+		known, err := o.known(x, s.Slot)
+		if err != nil {
+			return nil, err
+		}
+		learns = !known
+	}
+	more, doubts := after.since(before)
+	if len(more)+len(doubts) == 0 && !learns {
+		return nil, nil
 	}
 	out := &Impact{Protocol: x.id, Version: x.version, Arms: []string{}, Kinds: []string{}, Independence: after.Independence, Pending: []Required{}}
 	for _, a := range more {
@@ -184,6 +234,9 @@ func (o *op) impact(x *state, e Exposure) (*Impact, error) {
 	}
 	for _, r := range doubts {
 		out.Arms = append(out.Arms, r.Arm)
+	}
+	if learns {
+		out.Arms, out.Kinds = append(out.Arms, armOf(e.Content.Status.Slot)), append(out.Kinds, byStatus)
 	}
 	slices.Sort(out.Arms)
 	out.Arms = slices.Compact(out.Arms)
@@ -222,7 +275,7 @@ func (s *Store) Peek(study refs.Study, by refs.Actor, q PeekRequest) (Peeked, er
 		return Peeked{}, design.ErrNotWired
 	}
 	r, err := s.write(study, by, q.RequestID, "peek", q, func(o *op) error {
-		p, e, u, err := o.preview(identity(by), q.Item, q.Scope)
+		p, e, u, err := o.preview(IdentityOf(by), q.Item, q.Scope)
 		if err != nil {
 			return err
 		}
@@ -248,20 +301,19 @@ func (s *Store) Peek(study refs.Study, by refs.Actor, q PeekRequest) (Peeked, er
 	if e.Shown.ReportSHA256 == "" {
 		return out, nil
 	}
-	err = s.read(study, func(o *op) error {
+	out.Report, err = answer(s, study, func(o *op) (*PublicReport, error) {
 		u, err := o.find(func(u Use) bool { return slices.Contains(e.Content.Runs, u.Run) })
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if u == nil || u.ReportSHA256 != e.Shown.ReportSHA256 {
-			return refs.ErrDamaged
+			return nil, refs.ErrDamaged
 		}
 		y, _, err := o.report(*u)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		out.Report, err = o.publicReport(y)
-		return err
+		return o.publicReport(y)
 	})
 	if err != nil {
 		return Peeked{}, err
@@ -279,10 +331,12 @@ func (o *op) disclose(u Use, content bool) (Content, *Shown, *Report, error) {
 	}
 	r, sha, err := o.report(u)
 	if err != nil {
-		return c, nil, nil, err
+		return Content{}, nil, nil, err
 	}
 	shown.ReportSHA256 = sha
-	c, err = o.shownBy(u)
+	if c, err = o.shownBy(u); err != nil {
+		return Content{}, nil, nil, err
+	}
 	c.Runs = []string{u.Run}
-	return c, shown, &r, err
+	return c, shown, &r, nil
 }

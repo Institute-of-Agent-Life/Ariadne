@@ -11,7 +11,7 @@ import (
 // not opened, and sets that nobody may see yet. Code is sealed_round or
 // sealed_set, and empty for what is open.
 type Seals interface {
-	Sealed(v *refs.View, identity string, object refs.Ref) (code string, err error)
+	Sealed(v *refs.View, who Identity, object refs.Ref) (code string, err error)
 }
 
 // Origins lists everything that an object was made from, down to the first.
@@ -43,7 +43,7 @@ func (s *Store) Visibility(study refs.Study, by refs.Actor, object refs.Ref) (Sc
 		return Scope{Mode: Sealed, By: []string{}}, refs.ErrStudy
 	}
 	err := s.read(study, func(o *op) error {
-		code, err := s.Seals.Sealed(o.View, identity(by), object)
+		code, err := s.Seals.Sealed(o.View, IdentityOf(by), object)
 		if err != nil {
 			return err
 		}
@@ -51,7 +51,7 @@ func (s *Store) Visibility(study refs.Study, by refs.Actor, object refs.Ref) (Sc
 			out = Scope{Mode: Sealed, By: []string{code}}
 			return nil
 		}
-		if out.By, err = o.closed(identity(by), object); err != nil || len(out.By) == 0 {
+		if out.By, err = o.closed(IdentityOf(by), object); err != nil || len(out.By) == 0 {
 			return err
 		}
 		out.Mode = Sealed
@@ -73,11 +73,14 @@ func object(r refs.Ref) refs.Ref { r.SHA256 = ""; return r }
 // stand in for another, so it does not count.
 func (o *op) lineage(r refs.Ref) ([]refs.Ref, error) {
 	list, err := o.store.Origins.Of(o.View, r)
+	if err != nil {
+		return nil, err
+	}
 	out := []refs.Ref{object(r)}
 	for _, x := range list {
 		out = append(out, object(x))
 	}
-	return out, err
+	return out, nil
 }
 
 func meet(a, b []refs.Ref) bool {
@@ -86,7 +89,7 @@ func meet(a, b []refs.Ref) bool {
 
 // closed names what keeps an object from one person: protocols that are not
 // revealed, and snapshots that no protocol has opened.
-func (o *op) closed(who string, r refs.Ref) ([]string, error) {
+func (o *op) closed(who Identity, r refs.Ref) ([]string, error) {
 	mine, err := o.lineage(r)
 	if err != nil {
 		return nil, err
@@ -105,7 +108,7 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 			return nil
 		}
 		snapshot := x.p.Data.Snapshot.ID
-		opened[snapshot] = opened[snapshot] || x.has("reveal")
+		opened[snapshot] = opened[snapshot] || x.reveal != nil
 		held[snapshot] = held[snapshot] || x.secret()
 		if !x.secret() {
 			return nil
@@ -129,21 +132,18 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids, err := o.IDs("snapshot")
+	all, err := o.snapshots()
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
+	for _, ref := range all {
+		id := ref.ID
 		if opened[id] && !held[id] {
 			continue
 		}
-		v, err := o.Version("snapshot", id, 0)
+		x, err := o.snapshot(ref)
 		if err != nil {
-			return nil, err
-		}
-		x, err := refs.Read[Snapshot](v)
-		if err != nil {
-			return nil, err
+			return nil, gone(err)
 		}
 		theirs, err := o.lineage(x.Source)
 		if err != nil {
@@ -152,7 +152,7 @@ func (o *op) closed(who string, r refs.Ref) ([]string, error) {
 		seen := looked(func(e Exposure) bool {
 			return e.Content.Everything && e.Content.Snapshot != nil && e.Content.Snapshot.ID == id
 		})
-		if meet(mine, append(theirs, object(v.Ref))) && !seen {
+		if meet(mine, append(theirs, object(ref))) && !seen {
 			out = append(out, "snapshot."+id)
 		}
 	}

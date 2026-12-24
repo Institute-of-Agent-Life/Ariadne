@@ -83,7 +83,7 @@ func TestAgreementEndsWithAChange(t *testing.T) {
 	item := slot(x, "main-1")
 	p, err := l.PreviewPeek(study, me, item, ScopeStatus)
 	must(t, err)
-	if len(p.Impacts) != 0 {
+	if len(p.Impacts) != 1 || !slices.Equal(p.Impacts[0].Kinds, []string{byStatus}) {
 		t.Fatal(text(t, p))
 	}
 	must(t, l.Revoke(study, me, RevokeRequest{l.id(), "p", 1, g, "no"}))
@@ -204,7 +204,7 @@ func TestNoteOpensNothing(t *testing.T) {
 	d := l.protocol("p")
 	x := l.finishedAs("p", d, "2")
 	run := refs.Ref{Study: study, Kind: "run", ID: "run-job-p"}
-	for _, who := range []string{"seat-1", "researcher"} {
+	for _, who := range []Identity{SeatIdentity("seat-1"), IdentityOf(me)} {
 		_, err := l.Note(study, me, NoteRequest{RequestID: l.id(), Identity: who, What: "copy", Note: "it was there", SeenAt: &start,
 			Content: Content{Everything: true, Snapshot: d.Data.Snapshot, Runs: []string{"run-job-p"}, Status: slot(x, "main-1").Slot}})
 		must(t, err)
@@ -224,9 +224,10 @@ func TestNoteOpensNothing(t *testing.T) {
 	if l.fit(x).Independence != Seen {
 		t.Error("the note counts for nothing")
 	}
-	// The digest of a run that confirms would give its result away.
+	// The digest of a run that confirms would give its result away, and one that is
+	// left out only there would tell which runs those are.
 	must(t, l.read(study, func(o *op) error {
-		for id, sha := range map[string]string{run.ID: "", "explored": "sha"} {
+		for id, sha := range map[string]string{run.ID: "", "explored": ""} {
 			if p, err := o.public(refs.Ref{Study: study, Kind: "run", ID: id, SHA256: "sha"}); err != nil || p.SHA256 != sha || p.Token != "" {
 				t.Error(text(t, p), err)
 			}

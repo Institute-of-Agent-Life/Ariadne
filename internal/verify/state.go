@@ -27,6 +27,9 @@ type Event struct {
 	Received      *refs.Ref    `json:"received,omitempty"`
 	Eligibility   *Eligibility `json:"eligibility,omitempty"` // what the researcher knows of
 	Version       int          `json:"superseded_by,omitempty"`
+	// Bound is what was stored with the event: the lock, the authorization or the
+	// reveal. Its digest keeps that from changing on its own.
+	Bound *refs.Ref `json:"bound,omitempty"`
 }
 
 // States of an arm.
@@ -92,6 +95,8 @@ type state struct {
 	p         Protocol
 	phase     string
 	lock      *Lock
+	reveal    *Reveal
+	shown     refs.Ref // of the reveal
 	events    []Event
 	arms      []*armState
 	confirmed *Eligibility // what the researcher last agreed to go on with
@@ -133,15 +138,16 @@ func (o *op) state(id string, version int) (*state, error) {
 	for _, a := range x.p.Arms {
 		x.arms = append(x.arms, &armState{id: a.ID, state: ready})
 	}
-	if x.events, err = o.events(id, version); err != nil {
+	var places []int
+	if x.events, places, err = o.events(id, version); err != nil {
 		return nil, err
 	}
-	for _, e := range x.events {
-		if err = o.follow(x, e); err != nil {
+	for i, e := range x.events {
+		if err = o.follow(x, e, places[i]); err != nil {
 			return nil, err
 		}
 	}
-	for kind, has := range map[string]bool{"protocol_lock": x.lock != nil, "reveal": x.has("reveal")} {
+	for kind, has := range map[string]bool{"protocol_lock": x.lock != nil, "reveal": x.reveal != nil} {
 		_, err := o.Version(kind, key, 0)
 		if err != nil && !errors.Is(err, refs.ErrNotFound) {
 			return nil, err
@@ -159,9 +165,14 @@ func (o *op) state(id string, version int) (*state, error) {
 		return nil, err
 	}
 	for _, u := range all {
-		if a := x.arm(u.Arm); u.Version == version && a != nil {
-			a.uses = append(a.uses, u)
+		if u.Version != version {
+			continue
 		}
+		if !slices.ContainsFunc(x.events, func(e Event) bool { return e.Op == "authorize" && e.Authorization == u.Authorization && e.Arm == u.Arm }) {
+			return nil, refs.ErrDamaged
+		}
+		a := x.arm(u.Arm)
+		a.uses = append(a.uses, u)
 	}
 	for _, a := range x.arms {
 		a.settle()
@@ -176,35 +187,52 @@ func (x *state) has(op string) bool {
 	return slices.ContainsFunc(x.events, func(e Event) bool { return e.Op == op })
 }
 
-// events reads the log of a version and holds it to the order of the study.
-func (o *op) events(id string, version int) ([]Event, error) {
+// events reads the log of a version and holds it to the order of the study, in
+// which each event has its place.
+func (o *op) events(id string, version int) (out []Event, places []int, err error) {
 	h, err := o.history()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []Event{}
 	digests, err := entries(o, "protocol_event", versioned(id, version), &out)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	n, prev := 0, ""
 	for _, x := range h.order {
 		if x.Protocol != id || x.Version != version {
 			continue
 		}
-		if n == len(out) || x.Lines != n+1 || x.SHA256 != digests[n] || out[n].Prev != prev {
-			return nil, refs.ErrDamaged
+		if n == len(out) || x.Lines != n+1 || x.SHA256 != digests[n] || out[n].Prev != prev || x.Op != out[n].Op || !same(x.Moment, out[n].Moment) {
+			return nil, nil, refs.ErrDamaged
 		}
-		n, prev = n+1, digests[n]
+		n, prev, places = n+1, digests[n], append(places, x.Seq)
 	}
 	if n != len(out) {
-		return nil, refs.ErrDamaged
+		return nil, nil, refs.ErrDamaged
 	}
-	return out, nil
+	return out, places, nil
 }
 
-// follow applies what the researcher did.
-func (o *op) follow(x *state, e Event) error {
+// attached reads what was stored with an event. It has to be the very thing, from
+// the same moment and about the same version.
+func attached[T any](o *op, x *state, e Event, kind, id string, about func(T) (refs.Ref, Moment)) (*T, error) {
+	v, err := o.Version(kind, id, 0)
+	if err != nil {
+		return nil, errors.Join(refs.ErrDamaged, err)
+	}
+	out, err := refs.Read[T](v)
+	if err != nil {
+		return nil, err
+	}
+	if of, at := about(out); e.Bound == nil || *e.Bound != v.Ref || of != x.ref || !same(at, e.Moment) {
+		return nil, refs.ErrDamaged
+	}
+	return &out, nil
+}
+
+// follow applies what the researcher did. Place is that of the event in the order.
+func (o *op) follow(x *state, e Event, place int) (err error) {
 	if e.Eligibility != nil {
 		x.confirmed = e.Eligibility
 	}
@@ -215,25 +243,19 @@ func (o *op) follow(x *state, e Event) error {
 	switch e.Op {
 	case "lock":
 		x.phase = Locked
-		l, err := o.Version("protocol_lock", versioned(x.id, x.version), 0)
-		if err != nil {
-			return errors.Join(refs.ErrDamaged, err)
-		}
-		lock, err := refs.Read[Lock](l)
-		if err != nil {
-			return err
-		}
-		h, err := o.history()
-		if err == nil && (lock.Protocol != x.ref || lock.Order > len(h.order)) {
+		x.lock, err = attached(o, x, e, "protocol_lock", versioned(x.id, x.version), func(l Lock) (refs.Ref, Moment) { return l.Protocol, l.Moment })
+		if err == nil && x.lock.Order != place {
 			err = refs.ErrDamaged
 		}
-		x.lock = &lock
-		return err
 	case "authorize":
-		y, err := o.authorization(x.id, e.Authorization)
-		a.authorization = y
-		return err
+		a.authorization, err = attached(o, x, e, "authorization", x.id+"/"+e.Authorization, func(g Authorization) (refs.Ref, Moment) { return g.Protocol, g.Moment })
+		if err == nil && (a.authorization.ID != e.Authorization || a.authorization.Arm != e.Arm) {
+			err = refs.ErrDamaged
+		}
 	case "revoke":
+		if a.authorization == nil || a.authorization.ID != e.Authorization {
+			return refs.ErrDamaged
+		}
 		a.authorization = nil
 	case "abandon":
 		a.state, a.reason = abandoned, e.Reason
@@ -246,10 +268,14 @@ func (o *op) follow(x *state, e Event) error {
 		}
 	case "reveal":
 		x.phase = Revealed
+		x.reveal, err = attached(o, x, e, "reveal", versioned(x.id, x.version), func(r Reveal) (refs.Ref, Moment) { return r.Protocol, r.Moment })
+		if err == nil {
+			x.shown = *e.Bound
+		}
 	case "close":
 		x.phase = Closed
 	}
-	return nil
+	return err
 }
 
 // settle derives how an arm stands from its uses and its authorization. Whether
@@ -293,7 +319,10 @@ func (o *op) standing(x *state, a *armState) (string, error) {
 	if err == ErrEligibility {
 		return ready, nil
 	}
-	return a.state, err
+	if err != nil {
+		return "", err
+	}
+	return a.state, nil
 }
 
 // left counts the uses that the authorization still allows.
@@ -311,7 +340,7 @@ func (o *op) current(x *state) (Eligibility, error) {
 	if x.now == nil {
 		e, err := o.eligibility(x.id, x.version, x.p, nil)
 		if err != nil {
-			return e, err
+			return Eligibility{}, err
 		}
 		x.now = &e
 	}
@@ -469,7 +498,10 @@ func (s *Store) Lock(study refs.Study, by refs.Actor, q LockRequest) (LockReceip
 		return LockReceipt{}, err
 	}
 	l, _, err := output[Lock](r, "protocol_lock")
-	return LockReceipt{q.ID, q.BaseVersion, l.Moment, l.Eligibility}, err
+	if err != nil {
+		return LockReceipt{}, err
+	}
+	return LockReceipt{q.ID, q.BaseVersion, l.Moment, l.Eligibility}, nil
 }
 
 func (o *op) lock(x *state) error {
@@ -505,11 +537,17 @@ func (o *op) lock(x *state) error {
 	if err != nil {
 		return err
 	}
-	if err = o.happen(x, Event{Op: "lock", Eligibility: &e}); err != nil {
-		return err
-	}
 	h, err := o.history()
 	if err != nil {
+		return err
+	}
+	// The event names the lock by its digest, so it comes after it, and takes the
+	// next place in the order.
+	ref, err := o.put("protocol_lock", versioned(x.id, x.version), 0, Lock{x.ref, len(h.order) + 1, o.now, e, overlaps})
+	if err != nil {
+		return err
+	}
+	if err = o.happen(x, Event{Op: "lock", Eligibility: &e, Bound: &ref}); err != nil {
 		return err
 	}
 	for _, k := range x.p.RevisionCriteria {
@@ -521,8 +559,8 @@ func (o *op) lock(x *state) error {
 			return err
 		}
 	}
-	if _, err = o.put("protocol_lock", versioned(x.id, x.version), 0, Lock{x.ref, len(h.order), o.now, e, overlaps}); err != nil || x.p.Amends == nil {
-		return err
+	if x.p.Amends == nil {
+		return nil
 	}
 	old, err := o.state(x.id, x.p.Amends.Version)
 	if err == nil {
@@ -571,5 +609,8 @@ func (o *op) standard(x *state, k Criterion) (refs.Ref, error) {
 	if err == nil && sha != c.Ref.SHA256 {
 		err = refs.ErrDamaged
 	}
-	return c.Ref, err
+	if err != nil {
+		return refs.Ref{}, err
+	}
+	return c.Ref, nil
 }

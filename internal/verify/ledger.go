@@ -114,34 +114,67 @@ func (o *op) ledger(id string) (ledger, error) {
 		if granted {
 			err = refs.ErrDamaged
 		}
-		return l, err
+		return ledger{}, err
 	}
-	if err == nil && l.Last != nil && l.find(*l.Last) < 0 {
-		err = refs.ErrDamaged
+	if err == nil {
+		err = o.whole(id, l)
 	}
 	if err != nil {
-		return l, err
+		return ledger{}, err
 	}
 	dir := usesDir(o.Study, id)
 	if _, err = o.store.root().Lstat(dir); err != nil {
-		return l, errors.Join(err, missing(err))
+		return ledger{}, errors.Join(err, missing(err))
 	}
 	grants, err := o.store.names(dir)
 	if err != nil {
-		return l, err
+		return ledger{}, err
 	}
 	for _, grant := range grants {
 		files, err := o.store.names(path.Join(dir, grant))
 		if err != nil {
-			return l, err
+			return ledger{}, err
 		}
 		for _, name := range files {
 			if !slices.ContainsFunc(l.Uses, func(e entry) bool { return e.Authorization == grant && fmt.Sprintf("%d.json", e.N) == name }) {
-				return l, refs.ErrDamaged
+				return ledger{}, refs.ErrDamaged
 			}
 		}
 	}
 	return l, nil
+}
+
+// whole holds the use that a list has in full to its own line, and to the file that
+// is there: the one of that use, or the one that it was going to replace. Nothing is
+// taken from it or written by it before.
+func (o *op) whole(id string, l ledger) error {
+	seen := []entry{}
+	for _, e := range l.Uses {
+		at := entry{Authorization: e.Authorization, N: e.N}
+		if slices.Contains(seen, at) {
+			return refs.ErrDamaged
+		}
+		seen = append(seen, at)
+	}
+	if l.Last == nil {
+		if len(l.Uses) > 0 {
+			return refs.ErrDamaged
+		}
+		return nil
+	}
+	b, err := json.Marshal(l.Last)
+	if err != nil {
+		return refs.ErrDamaged
+	}
+	i := l.find(*l.Last)
+	if i < 0 || l.Last.Protocol != id || l.Uses[i].Job != l.Last.Job || l.Uses[i].SHA256 != fs.Hash(b) {
+		return refs.ErrDamaged
+	}
+	_, sha, err := o.store.stored(l.Last.file(o.Study))
+	if err == nil && sha != l.Uses[i].SHA256 && sha != l.Before {
+		err = refs.ErrDamaged
+	}
+	return err
 }
 
 // granted reports whether a protocol was ever authorized.
@@ -179,7 +212,10 @@ func (s *Store) stored(name string) ([]byte, string, error) {
 	}
 	defer f.Close()
 	b, err := io.ReadAll(f)
-	return b, fs.Hash(b), err
+	if err != nil {
+		return nil, "", err
+	}
+	return b, fs.Hash(b), nil
 }
 
 // uses reads the ledger of a protocol. Those of one arm are in the order in which
@@ -236,7 +272,7 @@ func missing(err error) error {
 
 // find looks for a use in all the protocols of the study.
 func (o *op) find(is func(Use) bool) (*Use, error) {
-	ids, err := o.IDs("protocol")
+	ids, err := o.protocols()
 	if err != nil {
 		return nil, err
 	}
@@ -341,19 +377,19 @@ type Dispatched struct {
 // the first answer of a job that is registered, whatever has happened to the
 // authorization since.
 func (s *Store) Reserve(study refs.Study, by refs.Actor, job string, q RunRequest) (Dispatched, error) {
-	var out Dispatched
+	var out, none Dispatched
 	if !by.IsResearcher() {
-		return out, refs.ErrIdentity
+		return none, refs.ErrIdentity
 	}
 	if s.Work == nil {
-		return out, design.ErrNotWired
+		return none, design.ErrNotWired
 	}
 	if !fs.ID(q.RequestID) || !fs.ID(job) {
-		return out, refs.ErrInvalid
+		return none, refs.ErrInvalid
 	}
 	sha, err := refs.Digest(q)
 	if err != nil {
-		return out, err
+		return none, err
 	}
 	err = s.direct(study, func(o *op) error {
 		if err := o.returnUncommitted(); err != nil {
@@ -381,7 +417,10 @@ func (s *Store) Reserve(study refs.Study, by refs.Actor, job string, q RunReques
 		out = Dispatched{u.Slot, u.PublishAt}
 		return o.record(*u)
 	})
-	return out, err
+	if err != nil {
+		return none, err
+	}
+	return out, nil
 }
 
 // returnUncommitted gives back what was reserved for jobs that do not exist. Only
@@ -440,8 +479,10 @@ func (o *op) conclude(u *Use, f Facts) (Verdict, error) {
 		u.CostActual = &cost
 		if u.Result {
 			_, sha, err := o.report(*u)
+			if err != nil {
+				return Unknown, err
+			}
 			u.ReportSHA256 = sha
-			return out, err
 		}
 	}
 	return out, nil
@@ -455,13 +496,16 @@ func (o *op) report(u Use) (Report, string, error) {
 	}
 	r, err := o.store.Reports.Report(o.Study, u.Run)
 	if err != nil {
-		return r, "", err
+		return Report{}, "", err
 	}
 	sha, err := refs.Digest(r)
 	if err == nil && (r.Run != u.Run || u.Used == nil || *u.Used != Inputs{r.Analysis, r.Snapshot} || u.ReportSHA256 != "" && u.ReportSHA256 != sha) {
 		err = refs.ErrDamaged
 	}
-	return r, sha, err
+	if err != nil {
+		return Report{}, "", err
+	}
+	return r, sha, nil
 }
 
 // complete writes the file of the last use, if a crash kept it from being written.
@@ -678,5 +722,8 @@ func (s *Store) Reconcile(study refs.Study, job string) (Verdict, error) {
 		out = v
 		return err
 	})
-	return out, err
+	if err != nil {
+		return Unknown, err // nobody has settled it yet
+	}
+	return out, nil
 }

@@ -69,7 +69,7 @@ func TestNamesAndWindowsChangeNothing(t *testing.T) {
 	l, _, b, _ := three(t)
 	domain := l.stored("unit_domain", "units", 1)
 	c := Content{Outcomes: []string{"y"}, Domain: &domain, Keys: []string{"u4"}, Complete: true}
-	for i, v := range []View{{"researcher", "table", "window 1", nil, c}, {"researcher", "chart", "window 2", nil, c}, {"researcher", "renamed.csv", "export", nil, c}, {"seat-9", "summary", "mail", nil, c}} {
+	for i, v := range []View{{IdentityOf(me), "table", "window 1", nil, c}, {IdentityOf(me), "chart", "window 2", nil, c}, {IdentityOf(me), "renamed.csv", "export", nil, c}, {SeatIdentity("seat-9"), "summary", "mail", nil, c}} {
 		l.logs["views"].lines = []Record{{Seq: 1, SHA256: fmt.Sprint(i), At: l.time, Trusted: true, View: &v}}
 		if e := l.fit(b); e.Independence != Seen || e.Affected[0].Identity != v.Identity {
 			t.Fatal(text(t, e))
@@ -170,7 +170,7 @@ func TestDoubtfulTimeOfAView(t *testing.T) {
 func TestEventsKeepTheirNames(t *testing.T) {
 	l, _, _, _ := three(t)
 	l.saw(Content{Outcomes: []string{"age"}})
-	l.logs["activity"].lines = []Record{{Seq: 1, SHA256: "a", At: l.time, Trusted: true}, {Seq: 2, SHA256: "b", At: l.time, Trusted: true, View: &View{Identity: "researcher"}}}
+	l.logs["activity"].lines = []Record{{Seq: 1, SHA256: "a", At: l.time, Trusted: true}, {Seq: 2, SHA256: "b", At: l.time, Trusted: true, View: &View{Identity: IdentityOf(me)}}}
 	note := func() {
 		_, err := l.Note(study, me, NoteRequest{RequestID: l.id(), What: "talk", Note: "about age", Content: Content{Outcomes: []string{"age"}}})
 		must(t, err)
@@ -402,25 +402,25 @@ func TestIsolationList(t *testing.T) {
 	l.rounds["blind"] = &Round{Seats: []string{"first", "second"}}
 	d.Reveal = Rule{When: allJudged, Absent: wait, Required: []Required{{round, []string{"first", "second"}}}}
 	l.locked("p", 0, d)
-	l.shared = []Shared{{"researcher", "notes", "n.md", "1", "", false, true}, {"first", "guide", "a.md", "2", "topic", true, true}, {"second", "指南", "b.md", "3", "topic", false, true},
-		{"third", "copy", "c.md", "1", "", false, false}}
+	l.shared = []Shared{{IdentityOf(me), "notes", "n.md", "1", "", false, true}, {SeatIdentity("first"), "guide", "a.md", "2", "topic", true, true}, {SeatIdentity("second"), "指南", "b.md", "3", "topic", false, true},
+		{SeatIdentity("third"), "copy", "c.md", "1", "", false, false}}
 	l.saw(Content{Outcomes: []string{"age"}})
 	list, err := l.Isolation(study, "p", 1)
 	must(t, err)
 	got := map[string]Seat{}
 	for _, s := range list {
-		got[s.Identity] = s
+		got[s.Identity.String()] = s
 	}
-	if len(got) != 4 || !slices.Equal(got["first"].Shares, []string{"second"}) || !slices.Equal(got["third"].Shares, []string{"researcher"}) {
+	if len(got) != 4 || !slices.Equal(got["seat:first"].Shares, []Identity{SeatIdentity("second")}) || !slices.Equal(got["seat:third"].Shares, []Identity{IdentityOf(me)}) {
 		t.Fatal(text(t, list))
 	}
-	if !got["first"].Verified || got["third"].Verified || got["third"].Note.Text != "独立性未证实" || !slices.Equal(got["researcher"].Seen, []int{1}) {
+	if !got["seat:first"].Verified || got["seat:third"].Verified || got["seat:third"].Note.Text != "独立性未证实" || !slices.Equal(got["researcher"].Seen, []int{1}) {
 		t.Fatal(text(t, list))
 	}
 	l.shared = l.shared[:2]
 	list, err = l.Isolation(study, "p", 1)
 	must(t, err)
-	if i := slices.IndexFunc(list, func(s Seat) bool { return s.Identity == "second" }); list[i].Verified {
+	if i := slices.IndexFunc(list, func(s Seat) bool { return s.Identity == SeatIdentity("second") }); list[i].Verified {
 		t.Fatal("nothing known was taken for nothing seen")
 	}
 	l.logs["views"].fails = errors.New("no")

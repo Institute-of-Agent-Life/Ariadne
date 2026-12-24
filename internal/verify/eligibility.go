@@ -21,7 +21,7 @@ type Affected struct {
 	Kind     string    `json:"kind"`
 	Arm      string    `json:"arm"`
 	Exposure int       `json:"exposure"`
-	Identity string    `json:"identity"`
+	Identity Identity  `json:"identity"`
 	Source   PublicRef `json:"source"`
 	Count    int       `json:"count"`
 	Keys     []string  `json:"keys"`
@@ -83,22 +83,25 @@ func (o *op) independence(p Protocol, arms []Arm, extra *Exposure) (independence
 		return out, nil
 	}
 	i, x, err := o.index(*p.Data.Snapshot)
-	if err != nil || i == nil || x.Domain == nil {
-		return out, err
+	if err != nil {
+		return independence{}, gone(err)
+	}
+	if i == nil || x.Domain == nil {
+		return out, nil
 	}
 	if out.sample = o.samples[p.Data.Snapshot.ID]; out.sample == nil {
 		if out.sample, err = o.Sample(*x.Domain, x.Source, i.Keys); err != nil {
-			return out, err
+			return independence{}, err
 		}
 		o.samples[p.Data.Snapshot.ID] = out.sample
 	}
 	main, err := o.primaries(arms)
 	if err != nil {
-		return out, err
+		return independence{}, err
 	}
 	list, err := o.views(extra)
 	if err != nil {
-		return out, err
+		return independence{}, err
 	}
 	seen := []design.Batch{}
 	for _, e := range list {
@@ -107,15 +110,17 @@ func (o *op) independence(p Protocol, arms []Arm, extra *Exposure) (independence
 		}
 		b, err := o.batch(e)
 		if err != nil {
-			return out, err
+			return independence{}, err
 		}
 		seen = append(seen, b)
 	}
-	out.Independence, err = out.sample.Independence(seen, true)
+	if out.Independence, err = out.sample.Independence(seen, true); err != nil {
+		return independence{}, err
+	}
 	if out.whole = i.Complete; !out.whole {
 		out.State = Unverified
 	}
-	return out, err
+	return out, nil
 }
 
 // views lists all that was shown, with one more view that is only considered.
@@ -168,7 +173,7 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 	t, c := touch{known: !e.Content.Unknown}, e.Content
 	an, err := o.analysis(*a.Analysis)
 	if err != nil {
-		return t, err
+		return touch{}, err
 	}
 	mine := c.Status != nil && c.Status.Protocol == id && armOf(c.Status.Slot) == a.ID && (c.tells() || c.Unknown)
 	if mine || c.Snapshot != nil && same(c.Snapshot, p.Data.Snapshot) && c.shows(an.Primary) {
@@ -177,7 +182,7 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 	for _, j := range c.Judgments {
 		early, err := o.unopened(p, j, e)
 		if err != nil {
-			return t, err
+			return touch{}, err
 		}
 		if early {
 			t.kinds = append(t.kinds, byJudgment)
@@ -193,14 +198,17 @@ func (o *op) touches(id string, p Protocol, a Arm, x independence, e Exposure) (
 	}
 	b, err := o.batch(e)
 	if err != nil {
-		return t, err
+		return touch{}, err
 	}
 	found, whole, err := x.sample.Compare(b)
+	if err != nil {
+		return touch{}, err
+	}
 	if t.count, t.keys = found.Count, found.Keys; t.count > 0 {
 		t.kinds = append(t.kinds, bySample)
 	}
 	t.known = t.known && whole && x.whole
-	return t, err
+	return t, nil
 }
 
 // unopened reports whether a judgment that belongs to a protocol may have been
@@ -210,8 +218,11 @@ func (o *op) unopened(p Protocol, j Judged, e Exposure) (bool, error) {
 		return false, nil
 	}
 	r, err := o.round(j.Round)
+	if err != nil {
+		return false, err
+	}
 	at, sure := e.when()
-	return r.Opened == nil || !sure || at.Before(*r.Opened), err
+	return r.Opened == nil || !sure || at.Before(*r.Opened), nil
 }
 
 // eligibility goes through everything that was seen. Extra is a view that is only
@@ -225,11 +236,11 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 	}
 	x, err := o.independence(p, nil, nil)
 	if err != nil {
-		return out, err
+		return Eligibility{}, err
 	}
 	h, err := o.history()
 	if err != nil {
-		return out, err
+		return Eligibility{}, err
 	}
 	for _, g := range h.gaps {
 		unsure("log."+g, "")
@@ -242,17 +253,17 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 	}
 	uses, err := o.uses(id)
 	if err != nil {
-		return out, err
+		return Eligibility{}, err
 	}
 	list, err := o.views(extra)
 	if err != nil {
-		return out, err
+		return Eligibility{}, err
 	}
 	for _, b := range x.Batches {
 		if b.Use == "pilot" && b.Count > 0 {
 			source, err := o.public(b.Source)
 			if err != nil {
-				return out, err
+				return Eligibility{}, err
 			}
 			out.Affected = append(out.Affected, Affected{Kind: byPilot, Source: source, Count: b.Count, Keys: b.Keys})
 		}
@@ -264,7 +275,7 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 		}
 		own, err := o.independence(p, []Arm{a}, extra)
 		if err != nil {
-			return out, err
+			return Eligibility{}, err
 		}
 		if own.State == Unverified && x.State != Unverified {
 			unsure("units", a.ID)
@@ -282,7 +293,7 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 			}
 			t, err := o.touches(id, p, a, x, e)
 			if err != nil {
-				return out, err
+				return Eligibility{}, err
 			}
 			if !t.known {
 				unsure(fmt.Sprintf("exposure.%d", e.Seq), a.ID)
@@ -295,11 +306,11 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 			}
 			b, err := o.batch(e)
 			if err != nil {
-				return out, err
+				return Eligibility{}, err
 			}
 			source, err := o.public(b.Source)
 			if err != nil {
-				return out, err
+				return Eligibility{}, err
 			}
 			for _, kind := range t.kinds {
 				y := Affected{Kind: kind, Arm: a.ID, Exposure: e.Seq, Identity: e.Identity, Source: source, Keys: []string{}}
@@ -324,8 +335,10 @@ func (o *op) eligibility(id string, version int, p Protocol, extra *Exposure) (E
 		}
 	}
 	// A log that grows without touching this protocol leaves the digest alone.
-	out.SHA256, err = digest([]any{out.Independence, out.Affected, out.Reasons, out.Status})
-	return out, err
+	if out.SHA256, err = digest([]any{out.Independence, out.Affected, out.Reasons, out.Status}); err != nil {
+		return Eligibility{}, err
+	}
+	return out, nil
 }
 
 func (e Eligibility) sum() string {
@@ -373,8 +386,9 @@ func (o *op) analysis(ref refs.Ref) (design.Analysis, error) {
 		return x, nil
 	}
 	x, err := o.Analysis(ref)
-	if err == nil {
-		o.read[ref] = x
+	if err != nil {
+		return design.Analysis{}, err
 	}
-	return x, err
+	o.read[ref] = x
+	return x, nil
 }

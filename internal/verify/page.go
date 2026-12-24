@@ -64,29 +64,27 @@ type Page struct {
 }
 
 func (s *Store) Page(study refs.Study, id string, version int) (Page, error) {
-	var out Page
-	err := s.read(study, func(o *op) error {
+	return answer(s, study, func(o *op) (Page, error) {
 		x, err := o.state(id, version)
-		if err == nil {
-			out, err = o.page(x)
+		if err != nil {
+			return Page{}, err
 		}
-		return err
+		return o.page(x)
 	})
-	return out, err
 }
 
 func (o *op) page(x *state) (Page, error) {
-	out := Page{ID: x.id, Version: x.version, Phase: x.phase, Lacks: []string{}, Criteria: []PublicCriterion{}, Launch: x.launch, Received: x.received,
+	out := Page{ID: x.id, Version: x.version, Phase: o.publicPhase(x), Lacks: []string{}, Criteria: []PublicCriterion{}, Launch: x.launch, Received: x.received,
 		Arms: []PublicArm{}, Refs: []refs.Ref{}}
 	var err error
 	if out.Ref, err = o.public(x.ref); err != nil {
-		return out, err
+		return Page{}, err
 	}
 	if out.Protocol, err = o.project(x.p); err != nil {
-		return out, err
+		return Page{}, err
 	}
 	if out.ProtocolSHA256, err = digest(out.Protocol); err != nil {
-		return out, err
+		return Page{}, err
 	}
 	if x.phase == Drafted {
 		out.Lacks, err = o.lacks(x.p, x.version)
@@ -95,10 +93,10 @@ func (o *op) page(x *state) (Page, error) {
 		out.Criteria, err = o.standards(x)
 	}
 	if err != nil {
-		return out, err
+		return Page{}, err
 	}
 	if out.Eligibility, err = o.current(x); err != nil {
-		return out, err
+		return Page{}, err
 	}
 	out.Changed = x.confirmed != nil && out.Eligibility.worse(*x.confirmed)
 	for _, e := range x.events {
@@ -107,12 +105,9 @@ func (o *op) page(x *state) (Page, error) {
 	for _, a := range x.arms {
 		y, err := o.publicArm(x, a)
 		if err != nil {
-			return out, err
+			return Page{}, err
 		}
 		out.Arms = append(out.Arms, y)
-	}
-	if x.secret() {
-		out.Phase = o.publicPhase(x)
 	}
 	if x.phase == Revealed {
 		out.Refs = append(out.Refs, x.ref, *x.p.Data.Snapshot)
@@ -121,8 +116,11 @@ func (o *op) page(x *state) (Page, error) {
 }
 
 // publicPhase goes by the time that was fixed at the dispatch and not by how the
-// runs went.
+// runs went, until they are revealed.
 func (o *op) publicPhase(x *state) string {
+	if !x.secret() {
+		return x.phase
+	}
 	phase := Locked
 	for _, a := range x.arms {
 		if u := a.last(); u != nil && o.now.At.Before(u.PublishAt) {
@@ -155,27 +153,33 @@ func (o *op) publicArm(x *state, a *armState) (PublicArm, error) {
 	if g := a.authorization; g != nil {
 		v, err := o.Version("authorization", x.id+"/"+g.ID, 0)
 		if err != nil {
-			return out, err
+			return PublicArm{}, err
 		}
 		y, err := o.public(v.Ref)
 		if err != nil {
-			return out, err
+			return PublicArm{}, err
 		}
 		out.Authorization = &y
 	}
 	for i := range a.uses {
 		out.Runs = append(out.Runs, o.shown(a.uses[i]))
 	}
-	var err error
 	if u := a.last(); u != nil && x.secret() && a.state != abandoned {
 		out.State = o.shown(*u).Phase
-		if known, err := o.known(x, u.Slot); err != nil || !known || out.State != ended {
-			return out, err
+		known, err := o.known(x, u.Slot)
+		if err != nil {
+			return PublicArm{}, err
+		}
+		if !known || out.State != ended {
+			return out, nil
 		}
 		out.Status = u.status()
 	}
-	out.State, err = o.standing(x, a)
-	return out, err
+	var err error
+	if out.State, err = o.standing(x, a); err != nil {
+		return PublicArm{}, err
+	}
+	return out, nil
 }
 
 func (o *op) shown(u Use) Run {
@@ -193,15 +197,18 @@ func (u Use) status() *Status { return &Status{u.Slot, u.Result, u.State, u.Reas
 
 // List names the versions of all protocols of a study.
 func (s *Store) List(study refs.Study) ([]Page, error) {
-	out := []Page{}
-	err := s.read(study, func(o *op) error {
-		return o.each(func(x *state) error {
+	return answer(s, study, func(o *op) ([]Page, error) {
+		out := []Page{}
+		err := o.each(func(x *state) error {
 			p, err := o.page(x)
 			out = append(out, p)
 			return err
 		})
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
 	})
-	return out, err
 }
 
 // each goes through every version of every protocol.
@@ -210,7 +217,7 @@ func (o *op) each(fn func(*state) error) error {
 	if _, err := o.history(); err != nil {
 		return err
 	}
-	ids, err := o.IDs("protocol")
+	ids, err := o.protocols()
 	if err != nil {
 		return err
 	}

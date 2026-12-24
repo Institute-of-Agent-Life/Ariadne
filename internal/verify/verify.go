@@ -84,13 +84,18 @@ func (s *Store) point(at string) {
 	}
 }
 
+// token draws a new name for something. Tokens come from the randomness of the
+// system and have nothing to do with each other, so the order in which they are
+// drawn tells nothing. Only a source with a fixed seed, as in a test, repeats.
 func (s *Store) token() (string, error) {
 	b, from := make([]byte, 16), s.Rand
 	if from == nil {
 		from = rand.Reader
 	}
-	_, err := io.ReadFull(from, b)
-	return hex.EncodeToString(b), err
+	if _, err := io.ReadFull(from, b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // Moment is when something was written. At is the time to go by, and Wall what
@@ -138,6 +143,7 @@ type op struct {
 	read    map[refs.Ref]design.Analysis
 	used    map[string][]Use
 	grants  []string // the authorizations of the study
+	tokens  []refs.Ref
 	samples map[string]*design.Sample
 }
 
@@ -150,6 +156,17 @@ func (s *Store) at(v *refs.View, tx *refs.Tx) (*op, error) {
 // A protocol refers to data and rules of the library and to a hypothesis of the
 // models, and all of that is read again whenever it matters.
 var every = []refs.Lock{refs.Library, refs.Models, refs.Protocols}
+
+// answer reads something for somebody. An error comes with nothing else: what was
+// put together until then came from what nobody may see yet.
+func answer[T any](s *Store, study refs.Study, fn func(*op) (T, error)) (T, error) {
+	var out, none T
+	err := s.read(study, func(o *op) (err error) { out, err = fn(o); return err })
+	if err != nil {
+		return none, err
+	}
+	return out, nil
+}
 
 func (s *Store) read(study refs.Study, fn func(*op) error) error {
 	return s.journal().Read(study, every, func(v *refs.View) error {
@@ -234,7 +251,10 @@ func output[T any](r refs.Result, kind string) (T, refs.Ref, error) {
 	for _, o := range r.Outputs {
 		if o.Ref.Kind == kind {
 			x, err := refs.Read[T](o)
-			return x, o.Ref, err
+			if err != nil {
+				return none, refs.Ref{}, err
+			}
+			return x, o.Ref, nil
 		}
 	}
 	return none, refs.Ref{}, refs.ErrDamaged
@@ -257,12 +277,37 @@ func (o *op) put(kind, id string, base int, content any) (refs.Ref, error) {
 	return x.Ref, err
 }
 
-func identity(by refs.Actor) string {
+// Identity is the one name of whoever sees something, whatever name, window or
+// channel they use. A seat has a prefix, so none can pass for the researcher. An
+// empty one says that nobody knows who it was.
+type Identity struct{ name string }
+
+const (
+	person = "researcher"
+	seated = "seat:"
+)
+
+// IdentityOf names whoever asks. This and SeatIdentity are the only ways to make
+// one, also for the logs of other packages.
+func IdentityOf(by refs.Actor) Identity {
 	if by.IsResearcher() {
-		return "researcher"
+		return Identity{person}
 	}
 	_, seat := by.Seat()
-	return seat
+	return SeatIdentity(seat)
+}
+
+func SeatIdentity(seat string) Identity { return Identity{seated + seat} }
+
+func (i Identity) String() string               { return i.name }
+func (i Identity) MarshalText() ([]byte, error) { return []byte(i.name), nil }
+func (i *Identity) UnmarshalText(b []byte) error {
+	seat, ok := strings.CutPrefix(string(b), seated)
+	if len(b) > 0 && string(b) != person && (!ok || blank(seat)) {
+		return invalid("identity")
+	}
+	i.name = string(b)
+	return nil
 }
 
 func versioned(id string, version int) string { return fmt.Sprintf("%s/v%d", id, version) }
@@ -328,7 +373,10 @@ func (s *Store) names(dir string) ([]string, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
 	list = slices.DeleteFunc(list, func(n string) bool { return strings.HasPrefix(n, ".") })
 	slices.Sort(list)
-	return list, err
+	return list, nil
 }

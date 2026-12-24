@@ -127,11 +127,13 @@ func (l *lab) Round(_ *refs.View, r refs.Ref) (Round, error) {
 	}
 	return Round{}, refs.ErrNotFound
 }
-func (l *lab) Sealed(_ *refs.View, _ string, r refs.Ref) (string, error) { return l.sealed[r.ID], nil }
-func (l *lab) Of(_ *refs.View, r refs.Ref) ([]refs.Ref, error)           { return l.origins[r.ID], nil }
-func (l *lab) Draft(_ *refs.View, r refs.Ref) (bool, error)              { return l.drafts[r.ID], nil }
-func (l *lab) Report(_ refs.Study, run string) (Report, error)           { return l.reports[run], nil }
-func (l *lab) List(refs.Ref) ([]Shared, error)                           { return l.shared, nil }
+func (l *lab) Sealed(_ *refs.View, _ Identity, r refs.Ref) (string, error) {
+	return l.sealed[r.ID], nil
+}
+func (l *lab) Of(_ *refs.View, r refs.Ref) ([]refs.Ref, error) { return l.origins[r.ID], nil }
+func (l *lab) Draft(_ *refs.View, r refs.Ref) (bool, error)    { return l.drafts[r.ID], nil }
+func (l *lab) Report(_ refs.Study, run string) (Report, error) { return l.reports[run], nil }
+func (l *lab) List(refs.Ref) ([]Shared, error)                 { return l.shared, nil }
 func (l *lab) Facts(job string) (Facts, error) {
 	switch f, ok := l.jobs[job]; {
 	case f != nil:
@@ -413,7 +415,7 @@ func (l *lab) acknowledge(x Saved) {
 func (l *lab) saw(c Content) {
 	b := l.logs["views"]
 	b.lines = append(b.lines, Record{SHA256: fs.Hash([]byte(fmt.Sprint(len(b.lines)))), At: l.time, Trusted: true,
-		View: &View{Identity: "researcher", What: "table", Via: "window", Content: c}})
+		View: &View{Identity: IdentityOf(me), What: "table", Via: "window", Content: c}})
 }
 
 func (l *lab) peek(item Item, scope string) (Peeked, error) {

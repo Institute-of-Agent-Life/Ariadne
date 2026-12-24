@@ -3,6 +3,7 @@ package verify
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/design"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -41,20 +42,20 @@ type Comparison struct {
 // Compare sets protocols side by side. What was seen of one counts for another
 // only as far as their content overlaps.
 func (s *Store) Compare(study refs.Study, list []Target) (Comparison, error) {
-	out := Comparison{Sides: []Side{}, Dimensions: []Dimension{}}
 	if len(list) < 2 {
-		return out, invalid("ids")
+		return Comparison{}, invalid("ids")
 	}
-	err := s.read(study, func(o *op) error {
+	return answer(s, study, func(o *op) (Comparison, error) {
+		out := Comparison{Sides: []Side{}, Dimensions: []Dimension{}}
 		rows := map[string][]json.RawMessage{}
 		for _, t := range list {
 			x, err := o.state(t.ID, t.Version)
 			if err != nil {
-				return err
+				return Comparison{}, err
 			}
 			p, err := o.page(x)
 			if err != nil {
-				return err
+				return Comparison{}, err
 			}
 			side := Side{Target: t, Phase: p.Phase, Independence: p.Eligibility.Independence, Shown: []string{}, Views: p.Eligibility.Affected, Risks: []design.Note{}}
 			if x.phase == Revealed {
@@ -67,7 +68,7 @@ func (s *Store) Compare(study refs.Study, list []Target) (Comparison, error) {
 			}
 			out.Sides = append(out.Sides, side)
 			if err = o.dimensions(p, x.p, rows); err != nil {
-				return err
+				return Comparison{}, err
 			}
 		}
 		for _, name := range dimensions {
@@ -77,9 +78,8 @@ func (s *Store) Compare(study refs.Study, list []Target) (Comparison, error) {
 			}
 			out.Dimensions = append(out.Dimensions, d)
 		}
-		return nil
+		return out, nil
 	})
-	return out, err
 }
 
 var dimensions = []string{"hypothesis", "data", "sample", "definitions", "model", "test"}
@@ -120,22 +120,22 @@ type Materials interface {
 // translations of a text. Memory says that a channel keeps it for later. Verified
 // is false when nobody could check that this is all.
 type Shared struct {
-	Identity string `json:"identity"`
-	Name     string `json:"name"`
-	File     string `json:"file"`
-	SHA256   string `json:"sha256"`
-	Topic    string `json:"topic"`
-	Memory   bool   `json:"memory"`
-	Verified bool   `json:"verified"`
+	Identity Identity `json:"identity"`
+	Name     string   `json:"name"`
+	File     string   `json:"file"`
+	SHA256   string   `json:"sha256"`
+	Topic    string   `json:"topic"`
+	Memory   bool     `json:"memory"`
+	Verified bool     `json:"verified"`
 }
 
 // Seat is one line of the list: what was visible, what was really seen, and with
 // whom it shares something.
 type Seat struct {
-	Identity string       `json:"identity"`
+	Identity Identity     `json:"identity"`
 	Visible  []Shared     `json:"visible"`
 	Seen     []int        `json:"seen"`
-	Shares   []string     `json:"shares"`
+	Shares   []Identity   `json:"shares"`
 	Verified bool         `json:"verified"`
 	Note     *design.Note `json:"note"`
 }
@@ -143,24 +143,28 @@ type Seat struct {
 // Isolation lists who could see what. A seat that nothing is known of is not
 // taken for one that saw nothing.
 func (s *Store) Isolation(study refs.Study, id string, version int) ([]Seat, error) {
-	out := []Seat{}
-	err := s.read(study, func(o *op) error {
+	return answer(s, study, func(o *op) ([]Seat, error) {
+		out := []Seat{}
 		x, err := o.state(id, version)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		h, err := o.history()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		list, complete := []Shared{}, false
 		if s.Materials != nil {
-			list, err = s.Materials.List(x.ref)
+			if list, err = s.Materials.List(x.ref); err != nil {
+				list = nil
+			}
 			complete = err == nil
 		}
-		who := []string{identity(refs.Researcher())}
+		who := []Identity{IdentityOf(refs.Researcher())}
 		for _, r := range x.p.Reveal.Required {
-			who = append(who, r.Seats...)
+			for _, seat := range r.Seats {
+				who = append(who, SeatIdentity(seat))
+			}
 		}
 		for _, m := range list {
 			who = append(who, m.Identity)
@@ -168,17 +172,18 @@ func (s *Store) Isolation(study refs.Study, id string, version int) ([]Seat, err
 		for _, e := range h.exposures {
 			who = append(who, e.Identity)
 		}
-		slices.Sort(who)
+		slices.SortFunc(who, byName)
 		for _, name := range slices.Compact(who) {
 			out = append(out, seat(name, list, h, complete && len(h.gaps) == 0))
 		}
-		return nil
+		return out, nil
 	})
-	return out, err
 }
 
-func seat(name string, list []Shared, h *history, complete bool) Seat {
-	out := Seat{Identity: name, Visible: []Shared{}, Seen: []int{}, Shares: []string{}, Verified: complete}
+func byName(a, b Identity) int { return strings.Compare(a.name, b.name) }
+
+func seat(name Identity, list []Shared, h *history, complete bool) Seat {
+	out := Seat{Identity: name, Visible: []Shared{}, Seen: []int{}, Shares: []Identity{}, Verified: complete}
 	for _, m := range list {
 		if m.Identity != name {
 			continue
@@ -202,6 +207,6 @@ func seat(name string, list []Shared, h *history, complete bool) Seat {
 		n := note("independence_unverified")
 		out.Note = &n
 	}
-	slices.Sort(out.Shares)
+	slices.SortFunc(out.Shares, byName)
 	return out
 }

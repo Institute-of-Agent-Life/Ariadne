@@ -110,29 +110,27 @@ func (s *Store) Seal(study refs.Study, by refs.Actor, q SealRequest) (PublicSnap
 	if err != nil {
 		return PublicSnapshot{}, err
 	}
-	out := PublicSnapshot{Columns: x.Columns}
-	err = s.read(study, func(o *op) error {
+	return answer(s, study, func(o *op) (PublicSnapshot, error) {
 		both, err := o.publics([]refs.Ref{ref, x.Source})
 		if err != nil {
-			return err
+			return PublicSnapshot{}, err
 		}
-		out.Snapshot, out.Source = both[0], both[1]
-		out.Domain, err = o.publicOr(x.Domain)
-		return err
+		domain, err := o.publicOr(x.Domain)
+		if err != nil {
+			return PublicSnapshot{}, err
+		}
+		return PublicSnapshot{both[0], both[1], domain, x.Columns}, nil
 	})
-	return out, err
 }
 
 func (s *Store) seal(study refs.Study, by refs.Actor, q SealRequest) (refs.Result, error) {
 	var none refs.Result
 	x := Snapshot{Source: q.Source, Domain: q.Domain}
-	err := s.read(study, func(o *op) (err error) {
-		x.Columns, err = o.columns(q)
-		return err
-	})
+	columns, err := answer(s, study, func(o *op) ([]string, error) { return o.columns(q) })
 	if err != nil {
 		return none, err
 	}
+	x.Columns = columns
 	id := "snapshot-" + fs.Hash([]byte(q.RequestID))[:16]
 	base := path.Join("sealed", study.Dir())
 	if err = s.folder(base); err != nil {
@@ -152,6 +150,14 @@ func (s *Store) seal(study refs.Study, by refs.Actor, q SealRequest) (refs.Resul
 	if r, done, err := s.journal().Answered(request(study, by, q.RequestID, "seal", q)); err != nil || done {
 		return r, err
 	}
+	// Nor is what they stored to be replaced when only their answer is lost.
+	old, err := answer(s, study, func(o *op) (*refs.Object, error) { return o.stored(id, x) })
+	if err != nil {
+		return none, err
+	}
+	if old != nil {
+		return refs.Result{Outputs: []refs.Object{*old}}, nil
+	}
 	tmp := path.Join(base, ".tmp-"+id)
 	if err = s.root().RemoveAll(tmp); err != nil {
 		return none, err
@@ -165,13 +171,93 @@ func (s *Store) seal(study refs.Study, by refs.Actor, q SealRequest) (refs.Resul
 		if _, err := o.columns(q); err != nil {
 			return err
 		}
-		err := o.install(id, tmp, x, found)
-		if err != nil {
-			err = errors.Join(err, s.root().RemoveAll(sealedDir(study, id)), s.root().RemoveAll(indexFile(study, id)))
-		}
-		return err
+		return o.install(id, tmp, x, found)
 	})
-	return r, errors.Join(err, s.root().RemoveAll(tmp))
+	if err != nil {
+		return none, errors.Join(err, s.root().RemoveAll(tmp), s.withdraw(request(study, by, q.RequestID, "seal", q), id))
+	}
+	if err = s.root().RemoveAll(tmp); err != nil {
+		return none, err
+	}
+	return r, nil
+}
+
+// withdraw takes away what a seal that failed has put into place. The caller holds
+// the lock of that id and found nothing stored under it. Where the change was made
+// all the same, or nobody can tell, it stays.
+func (s *Store) withdraw(r refs.Request, id string) error {
+	if _, done, err := s.journal().Answered(r); err != nil || done {
+		return err
+	}
+	return errors.Join(s.root().RemoveAll(sealedDir(r.Study, id)), s.root().RemoveAll(indexFile(r.Study, id)))
+}
+
+// stored finds the snapshot that a request made before. Everything that names it
+// speaks for it, so one that is lost does not make room for another.
+func (o *op) stored(id string, want Snapshot) (*refs.Object, error) {
+	all, err := o.snapshots()
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(all, func(r refs.Ref) bool { return r.ID == id })
+	if i < 0 {
+		return nil, nil
+	}
+	v, err := o.Resolve(all[i])
+	if err != nil {
+		return nil, gone(err)
+	}
+	x, err := refs.Read[Snapshot](v)
+	if err != nil {
+		return nil, err
+	}
+	if !same([]any{x.Source, x.Domain, x.Columns}, []any{want.Source, want.Domain, want.Columns}) {
+		return nil, ErrConflict
+	}
+	return &v, nil
+}
+
+// snapshots lists every snapshot that is stored, or that its token or a protocol
+// still names. Whoever goes through them resolves each, so one that is lost is
+// damage and not an open one.
+func (o *op) snapshots() ([]refs.Ref, error) {
+	out, err := o.named("snapshot")
+	if err != nil {
+		return nil, err
+	}
+	protocols, err := o.protocols()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range protocols {
+		n, err := o.latest(id)
+		if err != nil {
+			return nil, err
+		}
+		for v := range n {
+			p, _, err := o.protocol(id, v+1)
+			if err != nil {
+				return nil, err
+			}
+			if s := p.Data.Snapshot; s != nil && !slices.Contains(out, *s) {
+				out = append(out, *s)
+			}
+		}
+	}
+	ids, err := o.IDs("snapshot")
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		v, err := o.Version("snapshot", id, 0)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, v.Ref) {
+			out = append(out, v.Ref)
+		}
+	}
+	return out, nil
 }
 
 // columns finds the columns with the keys, and checks that the source is there.
@@ -227,7 +313,10 @@ func (s *Store) copy(tmp string, x *Snapshot) (*index, error) {
 	}
 	slices.Sort(out.Keys)
 	out.Complete = out.Complete && len(out.Keys) > 0
-	return out, s.replace(path.Join(tmp, "rows.json"), rows)
+	if err = s.replace(path.Join(tmp, "rows.json"), rows); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // faithful keeps the first error of a reader. A reader that fails once and then
@@ -254,7 +343,11 @@ func (s *Store) copyFile(name string, m Material, columns []string, keys map[str
 	if err != nil {
 		return f, 0, false, err
 	}
-	defer func() { err = errors.Join(err, from.Close()) }()
+	defer func() {
+		if err = errors.Join(err, from.Close()); err != nil {
+			f, rows, whole = File{}, 0, false
+		}
+	}()
 	to, err := s.root().OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return f, 0, false, err
@@ -310,8 +403,8 @@ type counter struct{ n int64 }
 
 func (c *counter) Write(b []byte) (int, error) { c.n += int64(len(b)); return len(b), nil }
 
-// install gives the copy its place and says that it is there. The folder of an
-// earlier attempt has no snapshot, or this request would have been answered.
+// install gives the copy its place and says that it is there. Nothing is stored
+// under that id, so a folder that is there already is what a crash left.
 func (o *op) install(id, tmp string, x Snapshot, found *index) error {
 	s, dir := o.store, sealedDir(o.Study, id)
 	if err := s.root().RemoveAll(dir); err != nil {
@@ -360,7 +453,7 @@ func (o *op) snapshot(ref refs.Ref) (Snapshot, error) { return load[Snapshot](o,
 func (o *op) index(ref refs.Ref) (*index, Snapshot, error) {
 	x, err := o.snapshot(ref)
 	if err != nil {
-		return nil, x, err
+		return nil, Snapshot{}, err
 	}
 	if i, ok := o.units[ref.ID]; ok {
 		return i, x, nil
@@ -372,13 +465,16 @@ func (o *op) index(ref refs.Ref) (*index, Snapshot, error) {
 		return nil, x, nil
 	}
 	if err != nil {
-		return nil, x, err
+		return nil, Snapshot{}, err
 	}
 	sha, err := refs.Digest(i)
-	if err == nil && sha == x.IndexSHA256 {
+	if err != nil {
+		return nil, Snapshot{}, err
+	}
+	if sha == x.IndexSHA256 {
 		o.units[ref.ID] = &i
 	}
-	return o.units[ref.ID], x, err
+	return o.units[ref.ID], x, nil
 }
 
 // untouched compares the sealed files with what was noted about them. It opens
@@ -392,5 +488,5 @@ func (o *op) untouched(ref refs.Ref) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, refs.ErrDamaged) {
 		return false, nil
 	}
-	return same(now, i.Files), err
+	return err == nil && same(now, i.Files), err
 }
