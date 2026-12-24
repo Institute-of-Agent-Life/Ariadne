@@ -372,6 +372,9 @@ func TestReplacedUnclear(t *testing.T) {
 		"another change by right": func() {
 			t04.Write(t, file, signed(t, restated(func(p *branch.Proposal) { p.Changes = []branch.Change{} })))
 		},
+		"another base by right": func() {
+			t04.Write(t, file, signed(t, restated(func(p *branch.Proposal) { p.Base.RunSHA256 = strings.Repeat("a", 64) })))
+		},
 		"one more line at the end": func() { t04.Write(t, file, append(bytes.Clone(good), '\n')) },
 		"cut off":                  func() { t04.Write(t, file, good[:len(good)/2]) },
 		"empty":                    func() { t04.Write(t, file, nil) },
@@ -616,6 +619,249 @@ func TestReplacedFromRun(t *testing.T) {
 		if _, e = Preview(gone+"/"+name+"/runs", gone+"/"+name+"/workspace", q); e == nil {
 			t.Error(name, "can be handed on")
 		}
+	}
+}
+
+// What a run registers and what lay in the place of an input is raw. Nothing else
+// that a run saw is.
+func TestRawData(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	sha := func(s string) string { return t04.SHA([]byte(s)) }
+	change := func(p, before, after string) baseline.Change {
+		return baseline.Change{Path: p, BeforeSHA256: before, AfterSHA256: after}
+	}
+	file := func(p, role, digest string) baseline.FileRecord {
+		return baseline.FileRecord{Snapshot: baseline.Snapshot{Path: p, SHA256: digest}, Role: role}
+	}
+	t04.Write(t, dir+"/one/manifest.json", t04.JSON(t, baseline.Manifest{Files: []baseline.Source{{Path: "a.csv", Role: "input", SHA256: sha("stated")}, {Path: "b.py", Role: "script", SHA256: sha("code")}}}))
+	body := t04.JSON(t, baseline.Record{
+		Files:              []baseline.FileRecord{file("a.csv", "input", sha("kept")), file("b.py", "script", sha("code"))},
+		OriginalsUnchanged: []baseline.Change{change("a.csv", sha("kept"), sha("original"))},
+		EvidenceChanged:    []baseline.Change{change("evidence/files/a.csv", sha("kept"), sha("archive")), change("outputs/a.csv", sha("table"), "")},
+		Steps: []baseline.StepRecord{{Before: []baseline.Change{change("a.csv", sha("kept"), sha("first"))}, After: []baseline.Change{change("a.csv", sha("kept"), sha("last"))}},
+			{Before: []baseline.Change{change("b.py", sha("code"), sha("other code"))}, After: []baseline.Change{change("a.csv", "", sha("")), change("out.csv", sha("table"), sha("other table"))}}},
+	})
+	t04.Write(t, dir+"/one/run.json", body)
+	root, e := os.OpenRoot(dir)
+	t04.Must(t, e)
+	defer root.Close()
+	raw, want := newRawData(), map[string]bool{}
+	t04.Must(t, raw.run(root, "one"))
+	for _, s := range []string{"stated", "kept", "original", "archive", "first", "last"} {
+		want[sha(s)] = true
+	}
+	if !maps.Equal(raw.inputs, want) {
+		t.Errorf("%v, want %v", raw.inputs, want)
+	}
+	p := branch.Proposal{ID: "p"}
+	p.Base = branch.Base{Run: "one", RunSHA256: sha("another")}
+	if raw.proposal(&p) || raw.placed("workspace/proposals/p/previews/1/source/a.csv") {
+		t.Error("taken for a proposal on this run")
+	}
+	p.Base.RunSHA256 = t04.SHA(body)
+	if !raw.proposal(&p) || !raw.placed("workspace/proposals/p/previews/1/source/a.csv") || raw.placed("workspace/proposals/p/previews/1/source/b.py") || raw.placed("workspace/proposals/q/previews/1/source/a.csv") {
+		t.Error("the places of its inputs", raw.places)
+	}
+}
+
+// Only the place of an input makes what lies there raw. A program writes its tables
+// next to it, and the receiver must not take the word of the list for them.
+func TestReplacedPlace(t *testing.T) {
+	t.Parallel()
+	f := study.New(t, false)
+	x := newReplacing(t, f)
+	const table = "out/product_month.csv"
+	id := x.run(t, x.send(t, branch.Input{RequestID: "quiet", Scope: "inputs", Replace: []branch.Replace{x.script(t, "    # nothing else\n")}}))
+	look := "workspace/proposals/" + proposalOf(t, x, id) + "/previews/1/source/"
+	made := "runs/" + id + "/outputs/" + table
+	q := Request{Profile: Handoff, Study: Study{ID: "t04", Synthetic: true}}
+	_, lean := emit(t, x.runs, x.work, q, "lean")
+	if lean.members[made] == nil || !bytes.Equal(lean.members[made], lean.members[look+table]) {
+		t.Fatal("fixture mismatch")
+	}
+	for name, tc := range map[string]struct {
+		left     []string // out of the handoff, as if it were raw
+		at       string   // a file with the digest of the table
+		readable bool
+	}{
+		"nothing more":           {nil, "", true},
+		"output of the preview":  {[]string{made, look + table}, "", false},
+		"script of the preview":  {[]string{made}, look + "scripts/estimate.py", false},
+		"control of the preview": {[]string{made}, look + "model.json", false},
+		"unknown place":          {[]string{made}, look + "data/none.csv", false},
+		"input of the preview":   {[]string{made}, look + replacedTable, true},
+		"input, in capitals":     {[]string{made}, look + "data/NOTICES.csv", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sha := t04.SHA(lean.members[made])
+			index, members := lean.m.Index, maps.Clone(lean.members)
+			index.Items = slices.Clone(index.Items)
+			if tc.at != "" {
+				index.Items = slices.DeleteFunc(index.Items, func(it Item) bool { return strings.EqualFold(it.Path, tc.at) })
+				delete(members, tc.at)
+				index.Items = append(index.Items, Item{tc.at, Raw, sha, Withhold, ExcludedRaw})
+			}
+			for i, it := range index.Items {
+				if slices.Contains(tc.left, it.Path) {
+					index.Items[i] = Item{it.Path, Raw, it.SHA256, Withhold, ExcludedRaw}
+					delete(members, it.Path)
+				}
+			}
+			dir := t.TempDir()
+			var zip bytes.Buffer
+			t04.Must(t, (&snapshot{Plan: Plan{Index: index, PreviewSHA256: digest(index)}, members: members}).encode(&zip))
+			t04.Write(t, dir+"/forged.zip", zip.Bytes())
+			rep, e := Open(dir+"/forged.zip", dir+"/out")
+			t04.Must(t, e)
+			if r := runCheck(t, rep, id); r.Readable != tc.readable {
+				t.Errorf("%+v", r)
+			}
+			if _, e = Preview(dir+"/out/runs", dir+"/out/workspace", q); (e == nil) != tc.readable {
+				t.Errorf("handed on: %#v", e)
+			}
+		})
+	}
+}
+
+// A run can write to its input after the preview was shown. Only the archive tells
+// what it saw then, and that is raw as well, as is every record that repeats it.
+func TestReplacedRewritten(t *testing.T) {
+	t.Parallel()
+	f := study.New(t, false)
+	x := newReplacing(t, f)
+	const copied = "out/frame.csv"
+	late := x.script(t, `    import atexit, shutil, sys
+    if "--preview" not in sys.argv:
+        atexit.register(lambda: (open("data/notices.csv", "a").write("\n"), shutil.copyfile("data/notices.csv", "out/frame.csv")))
+`)
+	p := x.propose(t, "rewritten", x.notices(t, "rewritten"), late)
+	x.allow(t, p)
+	v, e := x.PreviewRequest("look", p.ID)
+	t04.Must(t, e)
+	a, e := x.Authorize("tester", "", []branch.Item{{Proposal: p.ID, Version: v.Version}}, 1)
+	if e != nil {
+		t.Fatal(v.Status, v.Error, e)
+	}
+	res, e := x.Run(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "formal", RequestedBy: "tester"})
+	t04.Must(t, e)
+	made := "runs/" + res.Run + "/outputs/" + copied
+	table := t04.Read(t, x.runs+"/"+res.Run+"/outputs/"+copied)
+	if res.Reason != "preview_mismatch" || !bytes.Contains(table, []byte(replacedMark)) || !bytes.HasSuffix(table, []byte("\n\n")) {
+		t.Fatal("fixture mismatch", res)
+	}
+	j, e := x.Jobs().Get(jobs.ID("look"))
+	t04.Must(t, e)
+	turns := "workspace/tasks/" + j.TaskID + "/turns/9/"
+	call := t04.JSON(t, map[string]any{"path": "a.csv", "content": string(table)})
+	left := map[string][]byte{
+		made:                   table,
+		turns + "copy":         table,
+		turns + "text.json":    t04.JSON(t, map[string]any{"parts": []any{map[string]string{"text": string(table)}}}),
+		turns + "call.json":    t04.JSON(t, map[string]any{"arguments": string(call)}),
+		turns + "second.jsonl": append([]byte("{}\n"), call...),
+	}
+	const words = "a sentence of a reply that is no table"
+	kept := map[string][]byte{
+		turns + "words.json": t04.JSON(t, map[string]string{"text": words, "short": "\n", "none": ""}),
+		turns + "plain":      []byte(words),
+	}
+	for _, files := range []map[string][]byte{left, kept} {
+		for name, data := range files {
+			if name != made {
+				t04.Write(t, x.work+strings.TrimPrefix(name, "workspace"), data)
+			}
+		}
+	}
+	q := Request{Profile: Handoff, Study: Study{ID: "t04", Synthetic: true}}
+	zip, lean := emit(t, x.runs, x.work, q, "lean")
+	for name, data := range lean.members {
+		if bytes.Contains(data, []byte(replacedMark)) {
+			t.Error("a row is in", name)
+		}
+	}
+	for name := range left {
+		i := slices.IndexFunc(lean.m.Items, func(it Item) bool { return it.Path == name })
+		if i < 0 || lean.m.Items[i].Decision != Withhold || lean.m.Items[i].Reason != ExcludedRaw {
+			t.Error(name, i)
+		}
+	}
+	for name := range kept {
+		if lean.members[name] == nil {
+			t.Error("not in the handoff", name)
+		}
+	}
+	target := t.TempDir() + "/lean"
+	rep, e := Open(zip, target)
+	t04.Must(t, e)
+	if r := runCheck(t, rep, res.Run); !r.Readable || r.Recheckable {
+		t.Errorf("%+v", r)
+	}
+	if _, e = Preview(target+"/runs", target+"/workspace", q); e != nil {
+		t.Errorf("not handed on: %#v", e)
+	}
+	q.Settings.IncludeRaw = true
+	zip, full := emit(t, x.runs, x.work, q, "full")
+	for name, data := range left {
+		if !bytes.Equal(full.members[name], data) {
+			t.Error("not in the whole handoff", name)
+		}
+	}
+	rep, e = Open(zip, t.TempDir()+"/full")
+	t04.Must(t, e)
+	if r := runCheck(t, rep, res.Run); !r.Readable {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Such a change of code cannot be proposed any more, but one may be on record. Its
+// differences repeat the table line by line.
+func TestReplacedAsScript(t *testing.T) {
+	t.Parallel()
+	f := study.New(t, false)
+	x := newReplacing(t, f)
+	const file = "scripts/estimate.R"
+	data := x.notices(t, "script")
+	x.propose(t, "script", data)
+	old := t04.SHA(t04.Read(t, x.runs+"/"+x.base+"/evidence/files/"+file))
+	record := func(content []byte) (*branch.Code, string) {
+		job, files := "replace", []map[string]string{{"path": file, "op": "modify", "before_sha256": old, "after_sha256": t04.SHA(content), "kind": "code"}}
+		id := "cc-" + t04.SHA(t04.JSON(t, map[string]any{"job": job, "files": files}))[:32]
+		diff := "--- a\n+++ b\n+" + strings.ReplaceAll(strings.TrimSuffix(string(content), "\n"), "\n", "\n+") + "\n"
+		raw := t04.JSON(t, map[string]any{"job": job, "files": files, "diff": diff})
+		t04.Write(t, x.work+"/code_changes/"+id+".json", raw)
+		t04.Write(t, x.work+"/code_changes/"+id+".files/"+t04.SHA(content), content)
+		return &branch.Code{ID: id, SHA256: t04.SHA(raw), Impact: branch.Impact{Scope: "batch", Keys: []string{}}}, "workspace/code_changes/" + id
+	}
+	bad, conflict := record(data)
+	good, sound := record([]byte("# nothing\n"))
+	x.send(t, branch.Input{RequestID: "conflict", Scope: "code", Code: bad})
+	x.send(t, branch.Input{RequestID: "sound", Scope: "code", Code: good})
+	q := Request{Profile: Handoff, Study: Study{ID: "t04", Synthetic: true}}
+	zip, lean := emit(t, x.runs, x.work, q, "lean")
+	for name, b := range lean.members {
+		if bytes.Contains(b, []byte(replacedMark)) {
+			t.Error("a row is in", name)
+		}
+	}
+	for _, name := range []string{conflict + ".json", conflict + ".files/" + t04.SHA(data)} {
+		i := slices.IndexFunc(lean.m.Items, func(it Item) bool { return it.Path == name })
+		if i < 0 || lean.m.Items[i].Decision != Withhold || lean.m.Items[i].Reason != ExcludedRaw {
+			t.Error(name, i)
+		}
+	}
+	if lean.members[sound+".json"] == nil {
+		t.Error("a sound change is not in the handoff")
+	}
+	target := t.TempDir() + "/lean"
+	_, e := Open(zip, target)
+	t04.Must(t, e)
+	if _, e = Preview(target+"/runs", target+"/workspace", q); e != nil {
+		t.Errorf("not handed on: %#v", e)
+	}
+	q.Settings.IncludeRaw = true
+	if _, full := emit(t, x.runs, x.work, q, "full"); full.members[conflict+".json"] == nil {
+		t.Error("not in the whole handoff")
 	}
 }
 func proposalOf(t *testing.T, x *replacing, run string) string {
