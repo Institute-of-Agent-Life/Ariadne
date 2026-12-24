@@ -223,7 +223,7 @@ func TestReplacedData(t *testing.T) {
 	// Copies under names that say nothing.
 	j, e := x.Jobs().Get(jobs.ID("look-1"))
 	t04.Must(t, e)
-	places := []string{"tasks/" + j.TaskID + "/inputs/", "proposals/" + f.Proposal + "/previews/1/", "drafts/", "worktrees/one/", "notes/t04/"}
+	places := []string{"tasks/" + j.TaskID + "/inputs/", "proposals/" + f.Proposal + "/previews/1/", "drafts/", "worktrees/one/", "notes/t04@synthetic/"}
 	copies := map[string]string{}
 	for name, b := range x.raw {
 		for _, dir := range places {
