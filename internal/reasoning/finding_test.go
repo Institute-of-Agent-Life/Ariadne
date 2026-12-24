@@ -121,7 +121,7 @@ func TestPromote(t *testing.T) {
 	next := q
 	next.RequestID, next.BaseVersion = l.next("up"), 2
 	_, e = l.Promote(study, me, f.ID, next)
-	refused(t, e, ErrSettled)
+	refused(t, e, ErrEstablished)
 
 	// The other step of the same table is about the common sample.
 	g := l.find(l.finding())

@@ -45,6 +45,7 @@ var (
 	ErrNotAnswered  = &Refusal{Code: "reason_not_answered", Text: "这条理由没有绑定任何新材料，不能确认"}
 	ErrNovelty      = &Refusal{Code: "novelty_required", Text: "材料出自已考虑过的研究，须写明新增了什么"}
 	ErrSettled      = &Refusal{Code: "request_settled", Text: "这次重开请求已经有结果"}
+	ErrEstablished  = &Refusal{Code: "already_established", Text: "这个异常群体已经升为已成立"}
 	ErrEquivalence  = &Refusal{Code: "equivalence_required", Text: "预测为零时必须给出等效界限"}
 	ErrContradicted = &Refusal{Code: "contradicted", Text: "证据已违背这一版预测，不能写成成立"}
 	ErrUnsupported  = &Refusal{Code: "not_supported", Text: "现有结果不足以写成成立"}

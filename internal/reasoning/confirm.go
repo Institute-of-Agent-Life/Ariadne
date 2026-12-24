@@ -91,14 +91,21 @@ func (o *op) confirmation(id string) (Confirmation, error) {
 		c.State = Created
 		return c, nil
 	}
+	var lost error
 	for _, p := range o.ids(link) {
 		x, _, err := load[linked](o, link, p, 1)
 		if err != nil {
-			return c, err
-		}
-		if x.Reopening == id {
+			// The proposal still says which request made it, so a damaged link of
+			// another confirmation is no matter here.
+			if y, bad := o.store.Dispatcher.Proposal(p); bad != nil || y.RequestID == c.Output.ChildRequestID {
+				lost = err
+			}
+		} else if x.Reopening == id {
 			c.Proposal = &x.Proposal
 		}
+	}
+	if c.Proposal == nil && lost != nil {
+		return c, lost
 	}
 	return c, o.store.explain(o.Study, &c)
 }

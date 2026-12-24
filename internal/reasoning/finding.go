@@ -293,7 +293,7 @@ func (s *Store) Promote(study refs.Study, by refs.Actor, id string, q PromoteReq
 			return FindingView{}, err
 		}
 		if x.Status != Exploratory {
-			return FindingView{}, ErrSettled
+			return FindingView{}, ErrEstablished
 		}
 		p, err := s.proven(study, x.Finding, q)
 		if err != nil {
@@ -305,7 +305,7 @@ func (s *Store) Promote(study refs.Study, by refs.Actor, id string, q PromoteReq
 				return err
 			}
 			if sha != x.SHA256 {
-				return ErrSettled
+				return ErrEstablished
 			}
 			p.By, p.Moment = by, o.now
 			now.placed, now.Status, now.Established = o.here(), Established, p

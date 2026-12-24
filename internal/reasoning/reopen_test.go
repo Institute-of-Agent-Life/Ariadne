@@ -3,6 +3,7 @@ package reasoning
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -611,6 +612,59 @@ func TestConfirmProposalCrash(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A damaged link takes away what is known of its own confirmation, and of no other.
+func TestConfirmLostLink(t *testing.T) {
+	l := setup(t, "minus")
+	var ids, made []string
+	for i := range 4 { // the first has no grant and so no proposal
+		p, _, r := l.proposal("proposal")
+		if i == 1 {
+			l.grant(p, "batch")
+		}
+		x := l.reopen(r, answer("short", l.material(fmt.Sprint("data", i), fmt.Sprint("study-", i), "dataset").ID))
+		c, e := l.confirm(x.ID, []string{"short"})
+		app.Must(t, e)
+		if (c.Proposal != nil) != (i > 0) {
+			t.Fatalf("%+v", c)
+		}
+		id := ""
+		if i > 0 {
+			id = c.Proposal.ID
+		}
+		ids, made = append(ids, x.ID), append(made, id)
+	}
+	sound := func(which ...int) {
+		t.Helper()
+		for i, id := range ids {
+			x, e := l.Reopening(study, id)
+			switch {
+			case !slices.Contains(which, i):
+				refused(t, e, refs.ErrDamaged)
+			case e != nil:
+				t.Fatal(i, e)
+			case i == 0 && (x.Confirmation.State != Prepared || x.Confirmation.Proposal != nil), i > 0 && (x.Confirmation.Proposal == nil || x.Confirmation.Proposal.ID != made[i]):
+				t.Fatalf("%d: %+v", i, x.Confirmation)
+			}
+		}
+	}
+	garbled := func([]byte) []byte { return []byte("{}") }
+	for _, edit := range []func([]byte) []byte{removed, garbled} {
+		back := l.spoil("reasoning/"+study.Dir()+"/links/"+made[2]+".json", edit)
+		sound(0, 1, 3)
+		list, bad, e := l.Reopenings(study)
+		if e != nil || len(list) != 3 || len(bad) != 1 || bad[0].ID != ids[2] {
+			t.Fatal(len(list), bad, e)
+		}
+		// If the proposal is lost as well, nobody can tell whose the link was. Those
+		// that have their own are none the worse.
+		too := l.spoil("proposals/"+made[2]+"/proposal.json", garbled)
+		sound(1, 3)
+		too()
+		back()
+	}
+	sound(0, 1, 2, 3)
 }
 
 // Nothing is made any more when the rejection was withdrawn before the grant came.
