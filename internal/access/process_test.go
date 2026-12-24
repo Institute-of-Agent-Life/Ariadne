@@ -32,7 +32,8 @@ func TestS01_R18_08_KilledHolder(t *testing.T) {
 	t.Parallel()
 	s, w := lab(t)
 	c := exec.Command(os.Args[0], "-test.run=^TestS01_R18_08_KilledHolder$")
-	c.Env = append(os.Environ(), "S01A_LEASE="+w.dir)
+	// It cannot clear its own folder.
+	c.Env = append(os.Environ(), "S01A_LEASE="+w.dir, "TMPDIR="+t.TempDir())
 	in, e := c.StdinPipe()
 	must(t, e)
 	defer in.Close()
