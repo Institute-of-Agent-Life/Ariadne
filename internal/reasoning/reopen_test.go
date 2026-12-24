@@ -1,6 +1,7 @@
 package reasoning
 
 import (
+	"bytes"
 	"errors"
 	"maps"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust/testdata/app"
 )
@@ -219,6 +221,24 @@ func TestReasons(t *testing.T) {
 	var old *refs.Stale
 	if _, e = l.WriteReasons(study, me, d.ID, stale); !errors.As(e, &old) {
 		t.Fatal(e)
+	}
+	// The grounds are about the decision as it was, even if every record of it
+	// agrees on another one.
+	file := l.Workspace + "/" + record.Path(d.ID)
+	was := versionfs.Hash(readFile(t, file))
+	reworded := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte("合成理由"), []byte("别的理由")) }
+	back := []func(){l.spoil(record.Path(d.ID), reworded)}
+	now := versionfs.Hash(readFile(t, file))
+	for _, name := range []string{"decisions/intents/" + d.RequestID + ".json", record.IndexFile("decision", d.RequestID)} {
+		back = append(back, l.spoil(name, func(b []byte) []byte { return bytes.ReplaceAll(reworded(b), []byte(was), []byte(now)) }))
+	}
+	if x, e := record.All(l.Journal.Root); e != nil || x.Find(d.ID).Reason != "别的理由" {
+		t.Fatal("the other decision is not consistent", e)
+	}
+	_, e = l.Rejection(study, d.ID)
+	refused(t, e, refs.ErrDamaged)
+	for _, undo := range back {
+		undo()
 	}
 	// A deferral is no rejection.
 	later := l.decide(decision.Request{Kind: record.Defer, Hold: &decision.Hold{Target: &record.Ref{Kind: "hypothesis", ID: h.ID, Version: 1}, ReopenCondition: "以后", Impact: record.Impact{Scope: "hypothesis", ID: h.ID}}})
@@ -499,6 +519,48 @@ func TestConfirmProposal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// upload is the one script that a proposal can put in the place of another.
+type upload []byte
+
+func (u upload) Open(branch.Source) ([]byte, string, refs.Study, error) {
+	return u, versionfs.Hash(u), study, nil
+}
+
+// A rejected proposal with another script is made again with all that it had. What
+// the answer says is missing is what the grant has to be.
+func TestConfirmReplacedScript(t *testing.T) {
+	l := setup(t, "minus")
+	const name = "scripts/pipeline.py"
+	old := readFile(t, l.Runs+"/"+l.id("minus")+"/evidence/files/"+name)
+	next := upload(append(slices.Clone(old), "\n# 合成改动\n"...))
+	l.Dispatcher.Inputs = next
+	sha := versionfs.Hash(next)
+	p, e := l.Dispatcher.Propose(branch.Input{RequestID: l.next("prop"), Base: branch.Base{Run: l.id("minus")}, Scope: "inputs",
+		Replace: []branch.Replace{{Path: name, Role: "script", Old: versionfs.Hash(old), SHA256: sha, Source: branch.Source{Script: &branch.ScriptSource{Upload: sha}}}},
+		Reason:  "合成理由", Label: "合成", Purpose: "核对", CreatedBy: "tester"})
+	app.Must(t, e)
+	d := l.decide(decision.Request{Kind: record.Reject, Hold: &decision.Hold{Proposal: p.ID, ReopenCondition: "补齐材料", Impact: record.Impact{Scope: "proposal", ID: p.ID}}})
+	x := l.reopen(l.grounds(d), answer("short", l.material("data", "study-C", "dataset").ID))
+	c, e := l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	if c.State != Prepared || c.Lacks == nil || c.Lacks.Object.ChangeSHA256 == "" {
+		t.Fatalf("%+v", c)
+	}
+	s := l.Dispatcher.Jobs()
+	now, e := policy.Current(s, study.ID)
+	app.Must(t, e)
+	app.Must(t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "mine", Fingerprint: c.Lacks.Executor, Action: c.Lacks.Action,
+		Object: c.Lacks.Object, ExpiresAt: time.Now().Add(time.Hour)}}}, true, now.Version))
+	c, e = l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	if c.State != Created || c.Proposal == nil {
+		t.Fatalf("%+v", c)
+	}
+	again := l.proposals()[c.Proposal.ID]
+	equal(t, again.Replace, p.Replace)
+	equal(t, again.Code, p.Code)
 }
 
 func TestConfirmProposalCrash(t *testing.T) {

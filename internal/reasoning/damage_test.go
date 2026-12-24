@@ -67,6 +67,13 @@ func TestDamage(t *testing.T) {
 		t.Fatal(bad, e)
 	}
 
+	// A version that nobody wrote is none.
+	extra := l.Workspace + "/" + dir + "hypotheses/" + keep.ID + "/v2.json"
+	app.Must(t, os.WriteFile(extra, readFile(t, l.Workspace+"/"+last), 0600))
+	_, _, e = l.Hypotheses(study)
+	refused(t, e, refs.ErrDamaged)
+	app.Must(t, os.Remove(extra))
+
 	// The whole folder is gone, which is not the same as an empty study.
 	app.Must(t, os.RemoveAll(l.Workspace+"/"+dir))
 	_, _, e = l.Hypotheses(study)

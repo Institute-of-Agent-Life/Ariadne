@@ -45,6 +45,9 @@ var set = sync.OnceValues(func() (*app.Set, error) {
 		"settings": {Manifest: "s004"},
 		"level":    {Manifest: "s020"},
 		"wide":     {Manifest: "s018"},
+		"bent":     {Manifest: "s018", Files: script(`x_dev3=x[k]*int(r["dev3"])`, `x_dev3=1.5*x[k]*int(r["dev3"])`)},
+		"less":     {Manifest: "s018", Files: script(`    frames = {"base":frame}`+"\n", `    (OUT/"frame.csv").write_text("\n".join((OUT/"frame.csv").read_text().splitlines()[:-1])+"\n")`+"\n"+`    frames = {"base":frame}`+"\n")},
+		"miscount": {Manifest: "s018", Files: script(`interaction[item] = {k:b[k] for k in ("estimate","ci","n")}`, `interaction[item] = dict({k:b[k] for k in ("estimate","ci")},n=b["n"]-(item!=term))`)},
 		"common":   {Manifest: "s002", Flags: common},
 		"split":    {Manifest: "s018", Flags: common},
 		"common2":  {Manifest: "s002", Flags: common, Files: more},
@@ -61,13 +64,19 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// script changes the program of a run. What it writes is then wrong in one way.
+func script(old, next string) map[string]func([]byte) []byte {
+	return map[string]func([]byte) []byte{"scripts/pipeline.py": app.Swap(old, next)}
+}
+
 type fakeClock struct {
 	at        time.Time
 	untrusted bool
+	lost      bool
 }
 
 func (c *fakeClock) Effective() (clock.Reading, error) {
-	return clock.Reading{At: c.at, Wall: c.at, Trusted: !c.untrusted}, nil
+	return clock.Reading{At: c.at, Wall: c.at, Trusted: !c.untrusted, Lost: c.lost}, nil
 }
 
 type lab struct {

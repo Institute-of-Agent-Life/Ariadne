@@ -62,6 +62,10 @@ func TestTimingUnknown(t *testing.T) {
 		t.Fatal("clock", h.Timing)
 	}
 	l.clock.untrusted = false
+	l.clock.lost = true // so there is no time to write down
+	_, bad := l.Hypothesize(study, me, l.hypothesis(q))
+	refused(t, bad, ErrClock)
+	l.clock.lost = false
 
 	l.arrive("minus")
 	app.Quarantine(t, l.Workspace, l.id("minus"))

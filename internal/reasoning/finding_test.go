@@ -139,7 +139,7 @@ func TestPromote(t *testing.T) {
 }
 
 func TestPromoteRefuses(t *testing.T) {
-	l := setup(t, "minus", "common", "split", "wide", "settings", "again", "minus2", "common2", "split2")
+	l := setup(t, "minus", "common", "split", "wide", "settings", "again", "minus2", "common2", "split2", "bent", "less", "miscount")
 	table := l.compare("main", l.cells())
 	cut := l.cells()
 	cut.OriginalNew = ""
@@ -175,27 +175,34 @@ func TestPromoteRefuses(t *testing.T) {
 		test    Tested
 		table   string
 		want    error
+		why     string
 	}{
-		"digest":            {l.finding(), Tested{wide.Run, base.RunSHA256}, table, refs.ErrDigest},
-		"no such run":       {l.finding(), Tested{"nobody", wide.RunSHA256}, table, refs.ErrNotFound},
-		"no interaction":    {l.finding(), base, table, ErrPromote},
-		"fewer members":     {wrong(func(q *FindingRequest) { q.Group.Products = members[1:] }), wide, table, ErrPromote},
-		"more members":      {wrong(func(q *FindingRequest) { q.Group.Products = append(members, "a99") }), wide, table, ErrPromote},
-		"other members":     {wrong(func(q *FindingRequest) { q.Group.Products = append(members, "a01") }), wide, table, ErrPromote},
-		"no indicator":      {wrong(func(q *FindingRequest) { q.TestSpec.Indicator = "dev9" }), wide, table, ErrPromote},
-		"other indicator":   {wrong(func(q *FindingRequest) { q.TestSpec.Indicator = "y" }), wide, table, ErrPromote},
-		"other interaction": {wrong(func(q *FindingRequest) { q.TestSpec.InteractionColumn = "y" }), wide, table, ErrPromote},
-		"other runs":        {l.finding(), wide, short, ErrPromote}, // which compares the runs of the common sample only
-		"no table":          {l.finding(), wide, "nobody", ErrPromote},
-		"edited table":      {l.finding(), wide, "edited", ErrPromote},
-		"other table":       {l.finding(), wide, "other", ErrPromote},
-		"other sample":      {l.finding(), l.run("split"), "sample", ErrPromote},
-		"other model":       {l.finding(), l.run("split2"), terms, ErrPromote}, // which differs by two terms
+		"other product":     {l.finding(), l.run("bent"), table, ErrPromote, "交互栏不等于"},
+		"row left out":      {l.finding(), l.run("less"), table, ErrPromote, "模型框与估计样本不同"},
+		"other count":       {l.finding(), l.run("miscount"), table, ErrPromote, "样本量"},
+		"digest":            {l.finding(), Tested{wide.Run, base.RunSHA256}, table, refs.ErrDigest, ""},
+		"no such run":       {l.finding(), Tested{"nobody", wide.RunSHA256}, table, refs.ErrNotFound, ""},
+		"no interaction":    {l.finding(), base, table, ErrPromote, "报告没有"},
+		"fewer members":     {wrong(func(q *FindingRequest) { q.Group.Products = members[1:] }), wide, table, ErrPromote, "群体成员"},
+		"more members":      {wrong(func(q *FindingRequest) { q.Group.Products = append(members, "a99") }), wide, table, ErrPromote, "群体成员"},
+		"other members":     {wrong(func(q *FindingRequest) { q.Group.Products = append(members, "a01") }), wide, table, ErrPromote, "群体成员"},
+		"no indicator":      {wrong(func(q *FindingRequest) { q.TestSpec.Indicator = "dev9" }), wide, table, ErrPromote, "模型框没有 dev9"},
+		"other indicator":   {wrong(func(q *FindingRequest) { q.TestSpec.Indicator = "y" }), wide, table, ErrPromote, "群体成员"},
+		"other interaction": {wrong(func(q *FindingRequest) { q.TestSpec.InteractionColumn = "y" }), wide, table, ErrPromote, "报告没有 y"},
+		"other runs":        {l.finding(), wide, short, ErrPromote, "没有引用"}, // which compares the runs of the common sample only
+		"no table":          {l.finding(), wide, "nobody", ErrPromote, "比较表"},
+		"edited table":      {l.finding(), wide, "edited", ErrPromote, "比较表"},
+		"other table":       {l.finding(), wide, "other", ErrPromote, "比较表"},
+		"other sample":      {l.finding(), l.run("split"), "sample", ErrPromote, "比较表"},
+		"other model":       {l.finding(), l.run("split2"), terms, ErrPromote, "同一模型"}, // which differs by two terms
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := l.find(x.finding)
 			_, e := l.Promote(study, me, f.ID, PromoteRequest{l.next("up"), 1, x.test, x.table, "合成理由"})
 			refused(t, e, x.want)
+			if e == nil || !strings.Contains(e.Error(), x.why) {
+				t.Error(e)
+			}
 			if now, e := l.Finding(study, f.ID); e != nil || now.Status != Exploratory || now.Version != 1 {
 				t.Fatalf("%+v %v", now, e)
 			}

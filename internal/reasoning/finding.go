@@ -350,7 +350,7 @@ func (s *Store) proven(study refs.Study, f Finding, q PromoteRequest) (*Promotio
 	if err != nil {
 		return nil, fmt.Errorf("%w：比较表：%w", ErrPromote, err)
 	}
-	base, err := s.opposite(raw, study, q.Test)
+	base, err := s.opposite(raw, q.Test)
 	if err != nil {
 		return nil, err
 	}
@@ -363,9 +363,6 @@ func (s *Store) proven(study refs.Study, f Finding, q PromoteRequest) (*Promotio
 	want.Terms = slices.DeleteFunc(slices.Clone(want.Terms), func(t string) bool { return t == f.TestSpec.InteractionColumn })
 	if len(want.Terms) != len(m.Expected.Terms)-1 || !sameSettings(want, without.Expected) || m.Report.Term != without.Report.Term {
 		return nil, unproven("对照运行不是去掉交互项的同一模型")
-	}
-	if keysSHA(m.Keys) != keysSHA(without.Keys) {
-		return nil, unproven("两个运行的样本不同")
 	}
 	return &Promotion{Test: q.Test, Base: base, Comparison: q.Comparison, ComparisonSHA256: fs.Hash(raw), Reason: q.Reason}, nil
 }
@@ -467,8 +464,9 @@ func framed(v *baseline.VerifiedRun, m *estmodel.Model, f Finding) error {
 }
 
 // opposite replays a comparison and returns the run that stands against the test
-// where only the specification changes.
-func (s *Store) opposite(raw []byte, study refs.Study, test Tested) (Tested, error) {
+// where only the specification changes. Such a step is there only if both have the
+// same sample.
+func (s *Store) opposite(raw []byte, test Tested) (Tested, error) {
 	changed, err := specdiff.Verify(s.Runs, s.Workspace, raw)
 	if err != nil {
 		return Tested{}, fmt.Errorf("%w：比较表：%w", ErrPromote, err)
@@ -476,9 +474,6 @@ func (s *Store) opposite(raw []byte, study refs.Study, test Tested) (Tested, err
 	var t specdiff.SequenceTable
 	if len(changed) > 0 || json.Unmarshal(raw, &t) != nil || t.Schema != specdiff.SequenceSchema {
 		return Tested{}, unproven("比较表核对不通过，或不是同一样本的规格比较")
-	}
-	if t.Study != (specdiff.Study{ID: study.ID, Synthetic: study.Synthetic}) {
-		return Tested{}, refs.ErrStudy
 	}
 	cells := map[string]Tested{}
 	for _, c := range t.Cells {

@@ -342,6 +342,9 @@ func (s *Store) repropose(study refs.Study, by refs.Actor, id, child, proposal s
 	}
 	in := p.Input
 	in.RequestID = ""
+	if len(in.Replace) > 0 {
+		in.Code = nil // the dispatcher records the replaced scripts itself
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return err
