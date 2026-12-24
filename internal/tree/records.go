@@ -1,6 +1,7 @@
 package tree
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -89,7 +90,7 @@ type reading struct {
 	told map[Key]refs.Study
 	pins map[string]pin
 	past map[string][]Identity // what each job ever waited for
-	// named are the previews that an authorization or a run refers to.
+	// named are the previews that a job, an authorization or a run refers to.
 	named  map[string][]int
 	waited bool // for a preview that was just being published
 }
@@ -370,6 +371,11 @@ type grant struct{ ever, usable bool }
 
 func (x *reading) proposalParts(p *Part) {
 	allowed := x.authorizations(p)
+	for _, j := range x.work.last {
+		if j.Kind == "preview" && j.Receipt != nil && j.Receipt.Version > 0 {
+			x.named[j.Proposal] = append(x.named[j.Proposal], j.Receipt.Version)
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(x.broken)) {
 		k := Key{Proposal, id}
 		if s, known := x.told[k]; !known || s == x.study {
@@ -465,7 +471,7 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 	}
 	for _, n := range x.named[q.ID] {
 		if !slices.Contains(old.versions, n) {
-			return pin{}, fmt.Errorf("预览不完整：授权或运行用到的第 %d 次预览不见了", n)
+			return pin{}, fmt.Errorf("预览不完整：工作、授权或运行提到的第 %d 次预览不见了", n)
 		}
 	}
 	old.pin.grant = allowed[branch.Item{Proposal: q.ID, Version: old.pin.version, PreviewSHA256: old.pin.sha256}]
@@ -527,6 +533,12 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 	if e != nil {
 		p.damaged("jobs/conflicts", nil, e)
 	}
+	spent := x.spent()
+	for _, b := range spent {
+		if !slices.Contains(ids, b.Authorization) {
+			ids = append(ids, b.Authorization)
+		}
+	}
 	for _, id := range ids {
 		a, e := x.Dispatcher.Authorization(id)
 		if e != nil {
@@ -544,6 +556,12 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 			if e != nil {
 				p.damaged("authorizations/"+id, nil, e)
 			}
+			for _, b := range spent {
+				if b.Authorization == id && b.Item == n && !slices.Contains(used, b.use()) {
+					used = append(used, b.use())
+					p.aside("authorizations/"+id, []Key{{Proposal, b.Proposal}}, fmt.Errorf("运行 %s 用过这份授权，使用记录却不见了", b.run))
+				}
+			}
 			for _, b := range held {
 				if b.Authorization == id && b.Item == n && !slices.Contains(used, b.RequestID+".json") {
 					used = append(used, b.RequestID)
@@ -553,11 +571,45 @@ func (x *reading) authorizations(p *Part) map[branch.Item]grant {
 			out[at] = grant{true, out[at].usable || e == nil && len(used) < a.Limit}
 			if i.Proposal != "" {
 				x.named[i.Proposal] = append(x.named[i.Proposal], i.Version)
+				if x.gone("proposals/"+i.Proposal+"/proposal.json") && x.broken[i.Proposal] == nil {
+					x.broken[i.Proposal] = ErrNotFound
+				}
+			} else if x.gone("sweeps/" + i.Sweep + "/sweep.json") {
+				p.damaged("sweeps/"+i.Sweep, nil, ErrNotFound)
 			}
 		}
 	}
 	return out
 }
+
+func (x *reading) gone(file string) bool {
+	_, e := x.Dispatcher.Workspace().Lstat(file)
+	return errors.Is(e, os.ErrNotExist)
+}
+
+// spent lists the runs of this study that were made here with an authorization, by
+// what their jobs say. Each has to be on record with the authorization as well.
+func (x *reading) spent() (out []spending) {
+	for _, id := range x.work.order {
+		j := x.work.last[id]
+		var s spending
+		if j.Kind != "run" || j.ReuseFrom != "" || j.Receipt == nil || j.Receipt.Run == "" || json.Unmarshal(j.Args, &s.Binding) != nil || s.Authorization == "" {
+			continue
+		}
+		if s.run = j.Receipt.Run; x.told[Key{Proposal, s.Proposal}] == x.study {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+type spending struct {
+	branch.Binding
+	run string
+}
+
+// use is the name of the record of it.
+func (s spending) use() string { return cmp.Or(s.SweepKey, s.RequestID) + ".json" }
 
 // spoilt reports a damaged record, unless all that is left of it speaks of another
 // study. That one is told of it.

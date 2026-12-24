@@ -437,6 +437,10 @@ func TestSweep(t *testing.T) {
 	if v = d.see(t, t01); len(v.items) != 0 || len(v.Problems) != 0 {
 		t.Errorf("%+v %+v", v.items, v.Problems)
 	}
+	d.away(t, d.work+"/sweeps/"+s.ID)
+	if v = d.see(t, t01); !v.tells("sweeps/" + s.ID) {
+		t.Errorf("an authorized sweep is lost: %+v", v.Problems)
+	}
 }
 
 func TestIneligible(t *testing.T) {

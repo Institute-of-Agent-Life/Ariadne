@@ -2,6 +2,8 @@ package tree
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,7 +39,7 @@ func (x *reading) libraryPart() Part {
 	var e error
 	busy := patiently(func() error {
 		p = Part{Source: Library}
-		e = x.Library.Journal.Observe(x.study, func(v *refs.View) error { x.libraryParts(&p, x.Library.At(v)); return nil })
+		e = x.Library.Journal.Observe(x.study, func(v *refs.View) error { x.libraryParts(&p, v, x.Library.At(v)); return nil })
 		if errors.Is(e, refs.ErrBusy) {
 			return e
 		}
@@ -55,17 +57,23 @@ func (x *reading) libraryPart() Part {
 // makes an object unreadable, and the others are listed all the same.
 var folders = map[string]string{Direction: "directions", "idea": "ideas"}
 
-func (x *reading) libraryParts(p *Part, r *library.Reader) {
+func (x *reading) libraryParts(p *Part, v *refs.View, r *library.Reader) {
 	root := Key{Start, refs.Sole}
-	o, s, bad := latest[library.Start](r, Start, refs.Sole)
+	kept := &stored{last: map[string]map[string]int{}}
+	for _, kind := range []string{Start, Direction, "idea"} {
+		known, e := v.Published(kind)
+		kept.last[kind] = known
+		kept.unsure = kept.unsure || e != nil || known == nil
+	}
+	o, s, bad := latest[library.Start](r, Start, refs.Sole, kept)
 	if bad == nil {
 		p.Facts = append(p.Facts, Fact{Key: root, Label: startLabel(s), Question: s.Original, Testing: s.Original, Standing: NoEvidence, Evidence: []refs.Ref{o.Ref}})
 		p.Moments = append(p.Moments, written(root, o))
 	}
 	begun := !errors.Is(bad, refs.ErrNotFound)
-	x.each(p, Direction, func(k Key, id string) error {
+	x.each(p, Direction, kept, func(k Key, id string) error {
 		begun = true
-		o, d, e := latest[library.Direction](r, Direction, id)
+		o, d, e := latest[library.Direction](r, Direction, id, kept)
 		if e != nil {
 			p.Facts = append(p.Facts, Fact{Key: k, Label: id, Problem: e.Error()})
 			p.Edges = append(p.Edges, Edge{k, root, DirectionOf, "directions/" + id})
@@ -74,8 +82,8 @@ func (x *reading) libraryParts(p *Part, r *library.Reader) {
 		x.direction(p, r, k, o, d)
 		return nil
 	})
-	x.each(p, "idea", func(_ Key, id string) error {
-		_, i, e := latest[library.Idea](r, "idea", id)
+	x.each(p, "idea", kept, func(_ Key, id string) error {
+		_, i, e := latest[library.Idea](r, "idea", id, kept)
 		if e != nil {
 			return e
 		}
@@ -96,11 +104,28 @@ func (x *reading) libraryParts(p *Part, r *library.Reader) {
 		p.damaged("starts", &root, bad)
 		p.Facts = append(p.Facts, Fact{Key: root, Problem: bad.Error()})
 	}
+	if kept.unsure && begun {
+		p.damaged("intents", nil, errors.New("写入记录缺失或损坏，无法核对起点、方向与想法是否齐全"))
+	}
 }
 
-func latest[T any](r *library.Reader, kind, id string) (refs.Object, T, error) {
+// stored is the last version of each object that the library says it wrote. It is
+// unsure when that is not said of all there is.
+type stored struct {
+	last   map[string]map[string]int
+	unsure bool
+}
+
+// latest reads the newest version. If a newer one was stored and is lost, the one
+// before it does not take its place.
+func latest[T any](r *library.Reader, kind, id string, kept *stored) (refs.Object, T, error) {
 	var x T
 	o, e := r.Latest(kind, id)
+	n := kept.last[kind][id]
+	if n > 0 && (errors.Is(e, refs.ErrNotFound) || e == nil && o.Ref.Version < n) {
+		return o, x, fmt.Errorf("%w：第 %d 版不见了", refs.ErrDamaged, n)
+	}
+	kept.unsure = kept.unsure || e == nil && o.Ref.Version > n
 	if e == nil {
 		x, e = refs.Read[T](o)
 	}
@@ -108,12 +133,12 @@ func latest[T any](r *library.Reader, kind, id string) (refs.Object, T, error) {
 }
 
 // each reads all objects of a kind. One that cannot be read is said to be so.
-func (x *reading) each(p *Part, kind string, fn func(Key, string) error) {
+func (x *reading) each(p *Part, kind string, kept *stored, fn func(Key, string) error) {
 	ids, e := x.names(folders[kind] + "/" + x.study.Dir())
 	if e != nil {
 		p.damaged(kind, nil, e)
 	}
-	for _, id := range ids {
+	for _, id := range union(ids, slices.Collect(maps.Keys(kept.last[kind]))) {
 		k := Key{kind, id}
 		if e := fn(k, id); e != nil {
 			p.damaged(kind+"/"+id, &k, e)

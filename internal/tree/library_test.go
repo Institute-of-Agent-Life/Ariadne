@@ -115,6 +115,49 @@ func TestDamagedLibrary(t *testing.T) {
 		t.Errorf("an idea names a direction that is gone: %+v", v.Problems)
 	}
 	back()
+	// The version before the last one does not take its place, and what is lost
+	// altogether is not said never to have been.
+	for _, name := range []string{"/d1/v2.json", "/d1", ""} {
+		back = d.away(t, in("directions")+name)
+		v = d.see(t, t01)
+		if n := v.nodes[d1]; n == nil || n.Problem == "" || n.Label != "d1" || !v.tells("direction/d1") || (v.nodes[d2].Problem != "") != (name == "") {
+			t.Errorf("directions%s is gone: %+v", name, v.Problems)
+		}
+		back()
+	}
+	for _, name := range []string{"/i1", ""} {
+		back = d.away(t, in("ideas")+name)
+		if v = d.see(t, t01); !v.tells("idea/i1") || v.tells("idea/i2") != (name == "") {
+			t.Errorf("ideas%s is gone: %+v", name, v.Problems)
+		}
+		back()
+	}
+	// Without the intents, or some of them, nobody knows whether this is all.
+	names, e := filepath.Glob(in("intents") + "/i-*.json")
+	must(t, e)
+	for _, name := range append(names, in("intents")) {
+		back = d.away(t, name)
+		if v = d.see(t, t01); v.nodes[d2] == nil || v.nodes[d2].Problem != "" || !v.tells("intents") && name == in("intents") {
+			t.Errorf("%s is gone: %+v", filepath.Base(name), v.Problems)
+		}
+		back()
+	}
+	last["d3"], e = l.SaveDirection(t01, me, papers.DirectionRequest{Head: papers.Head{RequestID: "d3", ID: "d3"}, Plan: papers.Plan{Phenomenon: start.Ref, StopWhen: "够了", Searched: []papers.RefOrText{{Text: "合成检索"}}, NextTest: papers.NextTest{What: "再看一次"}, Explanations: []papers.Explanation{{ID: "a", Text: "解释d3"}}}})
+	must(t, e)
+	now, e := filepath.Glob(in("intents") + "/i-*.json")
+	must(t, e)
+	for _, name := range now {
+		if !slices.Contains(names, name) {
+			back = d.away(t, name)
+		}
+	}
+	if v = d.see(t, t01); !v.tells("intents") || v.nodes[Key{Direction, "d3"}] == nil {
+		t.Errorf("one intent is gone: %+v", v.Problems)
+	}
+	back()
+	if v = d.see(t, t01); len(v.Problems) != 0 {
+		t.Errorf("all is back: %+v", v.Problems)
+	}
 	if v = d.see(t, refs.Study{ID: "t02"}); len(v.nodes) != 0 || len(v.Problems) != 0 {
 		t.Errorf("a study without a start: %+v", v.Problems)
 	}

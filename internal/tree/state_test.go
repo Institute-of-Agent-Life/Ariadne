@@ -129,6 +129,46 @@ func TestStateLog(t *testing.T) {
 	}
 }
 
+// A line that was confirmed and is lost, or the whole log, does not bring back what
+// was before it.
+func TestLostStateLines(t *testing.T) {
+	t.Parallel()
+	x := open(t, waiting())
+	name := filepath.Join(x.Root.Name(), stateFile(study))
+	act(t, x, Action{Kind: Archive, Target: p1.String()})
+	one, e := os.ReadFile(name)
+	must(t, e)
+	act(t, x, Action{Kind: Unarchive, Target: p1.String()})
+	both, e := os.ReadFile(name)
+	must(t, e)
+	for what, left := range map[string][]byte{"the last line": one, "all lines": {}, "the file": nil} {
+		if must(t, os.Remove(name)); left != nil {
+			must(t, os.WriteFile(name, left, 0600))
+		}
+		if v := view(t, x); len(v.Problems) != 1 || v.Problems[0].Source != stateDir {
+			t.Errorf("%s: %+v", what, v.Problems)
+		}
+		if _, e = x.Act(study, refs.Researcher(), Action{RequestID: "z", Kind: Archive, Target: p1.String()}); !errors.Is(e, ErrDamaged) {
+			t.Error(what, "wrote after damage", e)
+		}
+		must(t, os.WriteFile(name, both, 0600))
+	}
+	// A power cut between a line and its number leaves the number behind.
+	end := filepath.Join(x.Root.Name(), endFile(stateFile(study)))
+	must(t, os.WriteFile(end, []byte("1"), 0600))
+	if v := view(t, x); len(v.Problems) != 0 {
+		t.Errorf("%+v", v.Problems)
+	}
+	act(t, x, Action{Kind: Archive, Target: p1.String()})
+	if raw, e := os.ReadFile(end); e != nil || string(raw) != "3" {
+		t.Error(string(raw), e)
+	}
+	must(t, os.WriteFile(end, []byte("x"), 0600))
+	if v := view(t, x); len(v.Problems) != 1 {
+		t.Errorf("a number that is none: %+v", v.Problems)
+	}
+}
+
 func TestActTogether(t *testing.T) {
 	t.Parallel()
 	x := open(t, waiting())

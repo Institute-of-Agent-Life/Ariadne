@@ -400,6 +400,58 @@ func TestSpoiltAuthorization(t *testing.T) {
 	}
 }
 
+// What another record still points to was there, so it is lost and not missing.
+func TestLostRecords(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	auth := d.authorize(t, p)
+	_, e := d.Run(branch.Request{Proposal: p.ID, Authorization: auth, RequestID: d.id("run"), RequestedBy: "authorizer"})
+	must(t, e)
+	q := d.previewed(t, d.propose(t, users))
+	d.ask(t, jobs.Synthetic, "task-1", p)
+	check := func(when, record string, want ...string) {
+		t.Helper()
+		v := d.see(t, t01)
+		if record == "" && len(v.Problems) != 0 || record != "" && !v.tells(record) {
+			t.Errorf("%s: %+v", when, v.Problems)
+		}
+		if want != nil {
+			same(t, when, v.asks(p.ID), want)
+		}
+	}
+	check("whole", "", RunAuthorization, ToolGrant)
+	uses, e := filepath.Glob(d.work + "/authorizations/" + auth + "/uses/0/*.json")
+	must(t, e)
+	if len(uses) != 1 {
+		t.Fatal(uses)
+	}
+	for _, name := range []string{uses[0], filepath.Dir(uses[0]), d.work + "/authorizations/" + auth + "/uses"} {
+		back := d.away(t, name)
+		check("a use is lost", "authorizations/"+auth, RunAuthorization, ToolGrant)
+		back()
+	}
+	for _, name := range []string{"/authorization.json", ""} {
+		back := d.away(t, d.work+"/authorizations/"+auth+name)
+		check("the authorization is lost"+name, "authorizations/"+auth)
+		back()
+	}
+	back := d.away(t, d.work+"/authorizations")
+	check("all authorizations are lost", "authorizations/"+auth)
+	back()
+
+	// Nothing but the job of it speaks of the preview.
+	back = d.away(t, d.work+"/proposals/"+q.ID+"/previews")
+	check("a preview is lost", "proposals/"+q.ID+"/previews")
+	back()
+
+	d.authorize(t, q)
+	back = d.away(t, d.work+"/proposals/"+q.ID)
+	check("a proposal is lost", "proposals/"+q.ID)
+	back()
+	check("all is back", "")
+}
+
 // swap changes one byte of a file and puts its time back.
 func swap(t *testing.T, name string) {
 	t.Helper()

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -70,13 +72,31 @@ type state struct {
 
 const stateDir = "tree-state"
 
+// endFile has the number of the last line, so that one that is lost is missed.
+func endFile(log string) string { return strings.TrimSuffix(log, ".jsonl") + ".end" }
+
 func stateFile(s refs.Study) string { return stateDir + "/" + s.Dir() + ".jsonl" }
 
 // lines reads the whole lines of the log and says where they end. What follows
 // was never confirmed to anybody.
 func lines(r *os.Root, name string) ([]Record, int64, error) {
+	// Each line is written before its number. Read the other way round, the log can
+	// only have more.
+	least := 0
+	mark, e := r.ReadFile(endFile(name))
+	if e == nil {
+		least, e = strconv.Atoi(string(mark))
+	} else if errors.Is(e, os.ErrNotExist) {
+		e = nil
+	}
+	if e != nil || least < 0 {
+		least = math.MaxInt
+	}
 	f, e := fs.File(r, name, os.O_RDONLY)
 	if errors.Is(e, os.ErrNotExist) {
+		if least > 0 {
+			return nil, 0, ErrDamaged
+		}
 		return nil, 0, nil
 	}
 	if e != nil {
@@ -97,6 +117,9 @@ func lines(r *os.Root, name string) ([]Record, int64, error) {
 			return out, end, ErrDamaged
 		}
 		out, end = append(out, x), end+int64(len(line))
+	}
+	if len(out) < least {
+		return out, end, ErrDamaged
 	}
 	return out, end, nil
 }
@@ -278,5 +301,20 @@ func (t *Tree) append(name string, end int64, x Record) error {
 	if e = errors.Join(e, f.Sync()); e != nil {
 		return errors.Join(e, f.Truncate(end))
 	}
-	return errors.Join(fs.Sync(t.Root, stateDir), fs.Sync(t.Root, "."))
+	return errors.Join(fs.Sync(t.Root, stateDir), fs.Sync(t.Root, "."), t.mark(endFile(name), x.Seq))
+}
+
+// mark replaces the number of the last line. If that fails, the line is there all
+// the same, and the request finds it when it is sent again.
+func (t *Tree) mark(name string, seq int) error {
+	tmp := name + ".tmp"
+	f, e := fs.File(t.Root, tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY)
+	if e != nil {
+		return e
+	}
+	_, e = f.WriteString(strconv.Itoa(seq))
+	if e = errors.Join(e, f.Sync(), f.Close()); e != nil {
+		return e
+	}
+	return errors.Join(t.Root.Rename(tmp, name), fs.Sync(t.Root, stateDir))
 }
