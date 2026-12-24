@@ -390,7 +390,10 @@ func (e event) occurrences(w written, on func(days int) Span, local *time.Locati
 		}
 		count++
 		if !slices.ContainsFunc(except, func(y written) bool {
-			return y.zone.String() == w.zone.String() && y.Equal(shown) || y.on(0).Equal(x.Start)
+			if y.zone.String() == w.zone.String() {
+				return y.Equal(shown)
+			}
+			return y.on(0).Equal(x.Start)
 		}) {
 			out = append(out, x)
 		}
