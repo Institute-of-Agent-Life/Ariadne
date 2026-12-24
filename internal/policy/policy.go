@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -72,6 +73,8 @@ type Policy struct {
 	AlwaysAsk []string           `json:"always_ask"`
 	Risks     []string           `json:"risks,omitempty"`
 	Synthetic jobs.StudyKind     `json:"synthetic,omitzero"`
+	// Listed says that latestFile was kept when this was published.
+	Listed bool `json:"listed,omitempty"`
 }
 
 var safe = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$")
@@ -105,50 +108,107 @@ func versionFile(study refs.Study, n int) string {
 	return fmt.Sprintf("policy/%s/v%d.json", study.Dir(), n)
 }
 
+// published is the last version, without one that is still being published.
 func published(s *jobs.Store, study refs.Study) (Policy, error) {
-	var p Policy
 	if !safe.MatchString(study.ID) {
-		return p, ErrDenied
+		return Policy{}, ErrDenied
 	}
 	if _, e := s.Root.Lstat("policy/" + study.ID); e == nil && !slices.Contains(own, study.ID) {
-		return p, &jobs.UnsaidError{Record: "policy/" + study.ID, Study: study.ID}
+		return Policy{}, &jobs.UnsaidError{Record: "policy/" + study.ID, Study: study.ID}
 	}
-	dir := "policy/" + study.Dir()
-	files, e := fs.ReadDir(s.Root.FS(), dir)
+	for before := -1; ; {
+		n, listed, e := highest(s, study)
+		if errors.Is(e, errUnlisted) && listed != before {
+			before = listed // somebody without our lock may just have published
+			continue
+		}
+		if e != nil || n == 0 {
+			return Policy{}, e
+		}
+		return Version(s, study, n)
+	}
+}
+
+// latestFile tells how many versions the policy of each study has, so that a lost
+// one is missed. A version is written before it is listed, and the pending file goes
+// last. Work from before the list has no version that says it was Listed.
+var errUnlisted = fmt.Errorf("%s: %w", latestFile, jobs.ErrUnverified)
+
+// latest reads the list. It is nil if there is none.
+func latest(s *jobs.Store) (last map[string]int, e error) {
+	if e = load(s, latestFile, &last); errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	} else if e != nil || last == nil {
+		return nil, errUnlisted
+	}
+	return last, nil
+}
+
+// highest finds the last version of a study, and what the list says it is.
+func highest(s *jobs.Store, study refs.Study) (n, listed int, e error) {
+	var m Change // read first, as it goes last
+	if e = load(s, pendingFile, &m); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return 0, 0, jobs.ErrUnverified
+	}
+	last, e := latest(s)
+	if e != nil {
+		return 0, 0, e
+	}
+	mine, unfinished := study.Dir(), refs.Study{ID: m.Policy.Study, Synthetic: m.Policy.Synthetic == jobs.Synthetic}.Dir()
+	if listed = last[mine]; mine == unfinished {
+		listed = min(listed, m.Version-1)
+	}
+	dirs := []string{mine}
+	if last == nil { // if any study was in it, nobody knows what else was
+		all, e := fs.ReadDir(s.Root.FS(), "policy")
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return 0, 0, e
+		}
+		for _, d := range all {
+			if _, _, ok := versionfs.ParseStudy(d.Name()); ok && d.Name() != mine {
+				dirs = append(dirs, d.Name())
+			}
+		}
+	}
+	for _, dir := range dirs {
+		versions, e := versionsIn(s, dir)
+		if e != nil {
+			return 0, 0, e
+		}
+		for _, i := range versions {
+			if dir == unfinished && i == m.Version {
+				continue
+			}
+			if dir == mine {
+				n = max(n, i)
+			}
+			var v Policy
+			if i > listed && load(s, fmt.Sprintf("policy/%s/v%d.json", dir, i), &v) == nil && v.Listed {
+				return 0, listed, errUnlisted
+			}
+		}
+	}
+	if listed > n {
+		return 0, listed, fmt.Errorf("%s: %w", versionFile(study, listed), jobs.ErrUnverified)
+	}
+	return n, listed, nil
+}
+
+func versionsIn(s *jobs.Store, dir string) (out []int, e error) {
+	files, e := fs.ReadDir(s.Root.FS(), "policy/"+dir)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return p, e
+		return nil, e
 	}
-	n := 0
 	for _, f := range files {
 		if strings.HasPrefix(f.Name(), "v") && strings.HasSuffix(f.Name(), ".json") {
 			i, e := strconv.Atoi(strings.TrimSuffix(f.Name()[1:], ".json"))
 			if e != nil {
-				return p, e
+				return nil, e
 			}
-			n = max(n, i)
+			out = append(out, i)
 		}
 	}
-	last, e := latest(s)
-	if e != nil {
-		return p, e
-	}
-	if name := versionFile(study, last[study.Dir()]); last[study.Dir()] > n {
-		return p, fmt.Errorf("%s: %w", name, jobs.ErrUnverified)
-	}
-	if n == 0 {
-		return p, nil
-	}
-	return Version(s, study, n)
-}
-
-// latest tells how many versions the policy of each study has, so that a lost one
-// is missed. A study is not in it until its next publication if it is from before.
-func latest(s *jobs.Store) (map[string]int, error) {
-	last := map[string]int{}
-	if e := load(s, latestFile, &last); e != nil && !errors.Is(e, os.ErrNotExist) || last == nil {
-		return nil, fmt.Errorf("%s: %w", latestFile, jobs.ErrUnverified)
-	}
-	return last, nil
+	return out, nil
 }
 
 // Version reads one publication, which never changes.
@@ -197,7 +257,7 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 			return jobs.ErrConflict
 		}
 		p.Schema = "ariadne.policy/v1"
-		p.Version = old.Version + 1
+		p.Version, p.Listed = old.Version+1, true
 		p.AlwaysAsk = []string{"关键清洗", "模型设置", "正式验证", "写回主线", "采纳结论", "新增付费", "扩大外发"}
 		seen := map[string]bool{}
 		for id, ch := range p.Channels {
@@ -260,13 +320,18 @@ func replay(s *jobs.Store) error {
 	if e != nil {
 		return e
 	}
-	name := versionFile(study, p.Version)
-	if old.Version == p.Version-1 {
-		if e = s.SaveLocked(name, p); e != nil {
-			return e
-		}
-	} else if b, e := s.Root.ReadFile(name); e != nil || old.Version != p.Version || digest(b) != m.SHA256 {
+	if old.Version != p.Version-1 {
 		return jobs.ErrConflict
+	}
+	name := versionFile(study, p.Version)
+	b, e := s.Root.ReadFile(name)
+	if errors.Is(e, os.ErrNotExist) {
+		e = s.SaveLocked(name, p)
+	} else if e == nil && digest(b) != m.SHA256 {
+		e = jobs.ErrConflict
+	}
+	if e != nil {
+		return e
 	}
 	if e = s.Boundary("policy-version"); e != nil {
 		return e
@@ -274,6 +339,9 @@ func replay(s *jobs.Store) error {
 	last, e := latest(s)
 	if e != nil {
 		return e
+	}
+	if last == nil {
+		last = map[string]int{}
 	}
 	last[study.Dir()] = p.Version
 	if e = s.SaveLocked(latestFile, last); e != nil {

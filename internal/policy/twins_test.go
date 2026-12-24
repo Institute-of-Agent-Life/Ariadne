@@ -176,6 +176,7 @@ func TestEarlierPolicy(t *testing.T) {
 	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
 	rewrite(t, w.Store, "policy/study@synthetic/v1.json", "policy/study/v1.json", func(p map[string]any) {
 		delete(p, "synthetic")
+		delete(p, "listed")
 		delete(p["grants"].([]any)[0].(map[string]any)["object"].(map[string]any), "synthetic")
 	})
 	for _, study := range []refs.Study{practice, real} {
@@ -234,9 +235,152 @@ func TestLostVersion(t *testing.T) {
 		if p, e := Current(w.Store, real); e != nil || p.Version != 1 {
 			t.Error(lost, p, e)
 		}
-		requireOK(t, w.Root.WriteFile("policy/latest.json", []byte("null"), 0600))
-		if _, e := Current(w.Store, real); !errors.Is(e, jobs.ErrUnverified) {
-			t.Error("an empty list", e)
+	}
+}
+
+// Without the list nobody knows what was published last. Only a workspace from
+// before there was one goes on as it is.
+func TestLostList(t *testing.T) {
+	another := refs.Study{ID: "another"}
+	for what, damage := range map[string]func(twins){
+		"gone":            func(w twins) { requireOK(t, w.Root.Remove(latestFile)) },
+		"null":            func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte("null"), 0600)) },
+		"half":            func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@`), 0600)) },
+		"without a study": func(w twins) { requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@real":1}`), 0600)) },
+		"an earlier one": func(w twins) {
+			requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@real":1,"study@synthetic":1}`), 0600))
+		},
+		"with the version": func(w twins) {
+			requireOK(t, errors.Join(w.Root.Remove(latestFile), w.Root.Remove("policy/study@synthetic/v2.json")))
+		},
+	} {
+		w := openTwins(t)
+		requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+		none := w.allowing(practice)
+		none.Grants = nil
+		requireOK(t, Publish(w.Store, none, true, 1))
+		damage(w)
+		for range 2 {
+			if p, e := Current(w.Store, practice); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), latestFile) || strings.Contains(e.Error(), "real") || len(p.Grants) != 0 {
+				t.Error(what, p, e)
+			}
+		}
+		if _, e := w.call("synthetic", "after", func() { t.Error("sent") }); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error(what, e)
+		}
+		for base := range 3 {
+			if e := Publish(w.Store, none, true, base); !errors.Is(e, jobs.ErrUnverified) {
+				t.Error(what, "published over it", base, e)
+			}
+		}
+		// The list still speaks for the others if it can be read.
+		for _, study := range []refs.Study{real, another} {
+			if _, e := Current(w.Store, study); (e == nil) != (what == "without a study" || what == "an earlier one") {
+				t.Error(what, study, e)
+			}
+		}
+	}
+	w := openTwins(t)
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	rewrite(t, w.Store, "policy/study@synthetic/v1.json", "policy/study@synthetic/v1.json", func(p map[string]any) { delete(p, "listed") })
+	requireOK(t, w.Root.Remove(latestFile))
+	if p, e := Current(w.Store, practice); e != nil || p.Version != 1 {
+		t.Fatal("from before", p, e)
+	}
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 1))
+	requireOK(t, w.Root.Remove("policy/study@synthetic/v2.json"))
+	if _, e := Current(w.Store, practice); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal("not listed", e)
+	}
+}
+
+// The version and the list are two files. Whatever comes between them, the next one
+// to publish or to work finishes it, and until then the old grant is not used.
+func TestPublicationCutOff(t *testing.T) {
+	cut := errors.New("cut")
+	for _, first := range []bool{true, false} {
+		for _, stage := range []string{"policy-pending", "policy-version", "policy-stopped", "policy-complete"} {
+			w := openTwins(t)
+			requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+			base := 0
+			if first { // of all, so there is no list yet
+				requireOK(t, w.Root.RemoveAll("policy/study@real"))
+				requireOK(t, w.Root.Remove(latestFile))
+			} else {
+				requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+				base = 1
+			}
+			next := w.allowing(practice)
+			if !first {
+				next.Grants = nil
+			}
+			bare := &jobs.Store{Root: w.Root} // cannot finish it
+			interrupt := func() {
+				w.Fault = func(at string) error {
+					if at == stage {
+						return cut
+					}
+					return nil
+				}
+				e := Publish(w.Store, next, true, base)
+				w.Fault = nil
+				if (e != nil) != (stage != "policy-stopped" || !first) {
+					t.Fatal(first, stage, e)
+				}
+				if p, now := Current(bare, practice); e != nil && (!errors.Is(now, jobs.ErrUnverified) || len(p.Grants) != 0) {
+					t.Fatal(first, stage, p, now)
+				}
+				if p, e := Current(bare, real); e != nil || (p.Version == 0) != first {
+					t.Fatal(first, stage, p, e)
+				}
+			}
+			if first {
+				interrupt()
+			} else if _, e := w.call("synthetic", "running", interrupt); e != nil {
+				t.Log(first, stage, e)
+			}
+			sent := false
+			if _, e := w.call("synthetic", "after", func() { sent = true }); sent != first {
+				t.Fatal(first, stage, sent, e)
+			}
+			if p, e := Current(bare, practice); e != nil || p.Version != base+1 || len(p.Grants) != len(next.Grants) {
+				t.Fatal(first, stage, p, e)
+			}
+			requireOK(t, Publish(w.Store, next, true, base+1))
+		}
+	}
+}
+
+// Who only reads can do so while another process publishes.
+func TestReadWhilePublishing(t *testing.T) {
+	w := openTwins(t)
+	done := make(chan error, 1)
+	go func() {
+		var e error
+		for base := 0; base < 30 && e == nil; base++ {
+			e = Publish(w.Store, w.allowing(practice), true, base)
+		}
+		done <- e
+	}()
+	bare := &jobs.Store{Root: w.Root}
+	for last, reads := 0, 0; ; reads++ {
+		select {
+		case e := <-done:
+			requireOK(t, e)
+			t.Log(reads)
+			return
+		default:
+		}
+		p, e := Current(bare, practice)
+		if e != nil && !strings.Contains(e.Error(), "策略發布未完成") || e == nil && p.Version < last {
+			t.Fatal(last, p.Version, e)
+		}
+		if e == nil {
+			last = p.Version
+		}
+		if _, e = Current(bare, real); e != nil {
+			t.Fatal(e)
 		}
 	}
 }
