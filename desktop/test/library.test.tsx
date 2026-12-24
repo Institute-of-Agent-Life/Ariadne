@@ -757,6 +757,33 @@ test.each(Object.entries(gone))('主张被拒绝后读不到新版时，草稿�
   expect(writes.map(w => w.body.base_version)).toEqual([1, 2])
 })
 
+test('先读到、后来又读不到的主张、书目和费用只给人看，不能在上面保存或确认', async () => {
+  const again = () => act(async () => { for (const f of alsoRead) await f(study) })
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  lists.searches = { searches: [search({ state: 'prepared', asks: 7, request_id: 'r1' })], unread: [] }
+  await show()
+  await click('lib-facts')
+  await type('lib-title', '我的题名')
+  expect(el('lib-facts-save').disabled).toBe(false)
+  lists.sources = fail('internal', '读不到')
+  await again()
+  expect(el('lib-facts-save').disabled).toBe(true)
+  await tab('claims')
+  await click('claim-edit')
+  await type('claim-text', '我的说法')
+  expect(el('claim-save').disabled).toBe(false)
+  lists.claims = fail('internal', '读不到')
+  await again()
+  expect(el('claim-save').disabled).toBe(true)
+  await tab('searches')
+  expect(all('lib-accept')).toHaveLength(1)
+  lists.searches = fail('internal', '读不到')
+  await again()
+  expect(all('lib-accept')).toHaveLength(0)
+  expect(writes).toHaveLength(0)
+})
+
 test('新版引用的摘录读不到时，不能说看过', async () => {
   lists.claims = { claims: [claimed('c1')], unread: [] }
   await show()
@@ -870,11 +897,11 @@ test('要显示的内容缺了一处，只少这一条，写明是哪一条', as
   const cases: [string, string, unknown, string][] = [
     ['sources', 'sources', { ...s, content: { ...s.content, relations: [null] } }, 's2'], ['sources', 'sources', { ...s, content: { ...s.content, doi: null } }, 's2'],
     ['sources', 'sources', { ...s, status: [{ ...correction, impact: null }] }, 's2'], ['sources', 'sources', { ...s, status: [{ ...correction, status: 'other' }] }, 's2'],
-    ['passages', 'passages', { ...p, content: { ...p.content, loc: null } }, 'p2'], ['passages', 'passages', { ...p, content: { ...p.content, source: { ...p.content.source, sha256: '' } } }, 'p2'],
+    ['passages', 'passages', { ...p, content: { ...p.content, loc: null } }, 'p2'], ['passages', 'passages', { ...p, content: { ...p.content, loc: { ...p.content.loc, table: {} } } }, 'p2'], ['passages', 'passages', { ...p, content: { ...p.content, source: { ...p.content.source, sha256: '' } } }, 'p2'],
     ['claims', 'claims', { ...c, content: { ...c.content, scope: null } }, 'c2'], ['claims', 'claims', { ...c, content: { ...c.content, constructs: [null] } }, 'c2'],
     ['claims', 'claims', { ...c, content: { ...c.content, passages: [{ ref: null, role: 'support' }] } }, 'c2'], ['claims', 'claims', { ...c, content: { ...c.content, relation: 'other' } }, 'c2'],
     ['alignments', 'objects', { ...a, content: { ...a.content, rows: [{ dimension: 'time', cells: [null] }] } }, 'a2'], ['alignments', 'objects', { ...a, content: { ...a.content, conflicts: [{ text: '矛盾', claims: null }] } }, 'a2'],
-    ['searches', 'searches', search({ job: 'j2', record: { at: 'x', results: [null] } as never }), 'j2'], ['databases', 'databases', { ...one, disciplines: [null] }, 'one']]
+    ['searches', 'searches', search({ job: 'j2', record: { at: 'x', results: [null], not_obtained: null } as never }), 'j2'], ['databases', 'databases', { ...one, disciplines: [null] }, 'one']]
   const where: Record<string, string> = { sources: 'papers', passages: 'papers', databases: 'searches' }
   const good = structuredClone(lists)
   for (const [list, key, bad, id] of cases) {

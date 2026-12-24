@@ -6,7 +6,7 @@ import { newID } from '../desk/requests'
 import { Act } from '../research/fields'
 import { measurable } from '../research/words'
 import { noteKey } from '../treeGraph'
-import { Conflict, drafts, Outcome, useDraftOn, useWrite } from '../research/writes'
+import { Conflict, drafts, nextOf, Outcome, useDraftOn, useWrite } from '../research/writes'
 import { unborn, type Place } from '../research/asking'
 import { Cited, Empty, latestOf, Missing, passageMark, Stages, titled, why, type TabProps } from './bits'
 import { intervals, numbers } from './numbers'
@@ -99,7 +99,7 @@ function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; o
     const rest = v.passages.filter(p => p.ref.id !== ref.id)
     edit({ passages: role ? [...rest, { ref, role: role as Role }] : rest, statistics: v.statistics.filter(s => s.passage.id !== ref.id || role === 'support') })
   }
-  return <section data-testid="claim-form"><h3>{seen ? '改写主张 · 保存成 v' + (draft.base.version + 1) : '写一条主张'}</h3>
+  return <section data-testid="claim-form"><h3>{seen ? '改写主张 · 保存成' + nextOf(draft) : '写一条主张'}</h3>
     {seen?.content.status === 'adopted' && <p className="lack">改写后的新版本是草稿，要重新采纳。</p>}
     <Conflict draft={draft} now={now} whole={now?.content.passages.every(p => lib.now.passages && latestOf(lib.now.passages, p.ref))} reread={() => void lib.reload('claims', 'passages')}>{now && <ClaimCard claim={now} lib={lib} open={open} />}</Conflict>
     <fieldset disabled={write.shut}>

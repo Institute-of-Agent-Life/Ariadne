@@ -9,7 +9,7 @@ import { PaperRows, Stuck, useImport } from '../research/Import'
 import { editions } from '../research/words'
 import { noteKey } from '../treeGraph'
 import type { Place } from '../research/asking'
-import { about, Conflict, drafts, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
+import { about, Conflict, drafts, nextOf, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
 import { claimName, day, Empty, Missing, titled, type TabProps } from './bits'
 import { place } from './text'
 import type { Library } from './useLibrary'
@@ -147,7 +147,7 @@ function Facts({ paper, lib, close }: { paper: Paper; lib: Library; close: () =>
       <button className="add" data-testid="lib-relate" disabled={!kind || !other || links.some(r => r.kind === kind && r.source.id === other)} onClick={() => {
         set({ links: [...links, { kind: kind as Relation['kind'], source: others.find(s => s.ref.id === other)!.ref }] }); setKind(''); setOther('') }}>加上</button></div>}
     {odd && <p className="lack">年份要写四位数字，不知道就留空。</p>}
-    <button className="primary" data-testid="lib-facts-save" disabled={!v.title.trim() || odd || draft.ready === undefined} onClick={save}>保存成 v{draft.base.version + 1}</button> <button onClick={close}>收起，草稿留着</button>
+    <button className="primary" data-testid="lib-facts-save" disabled={!v.title.trim() || odd || draft.ready === undefined} onClick={save}>保存成{nextOf(draft)}</button> <button onClick={close}>收起，草稿留着</button>
   </fieldset><Outcome write={write} again={again} /></article>
 }
 

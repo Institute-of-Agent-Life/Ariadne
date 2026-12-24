@@ -10,7 +10,7 @@ import { Settle, SettleCost } from '../desk/Settle'
 import { useAction } from '../desk/useDesk'
 import { priced, whole, type Mark } from '../../desk'
 import { Act } from '../research/fields'
-import { Conflict, drafts, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
+import { Conflict, drafts, nextOf, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
 import { day, Empty, Missing, titled, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
@@ -169,6 +169,6 @@ function Screening({ search: s, lib }: { search: Search; lib: Library }) {
     <fieldset disabled={write.shut}>{results.map((r, i) => <div className="choosing" key={i}><div><b>{r.title}</b></div>
       <Choice id={'lib-screen-' + i} label="决定" empty="还没有决定" value={v[i]?.decision ?? ''} options={{ include: '纳入', exclude: '不纳入' }} set={decision => setV({ ...v, [i]: { reason: v[i]?.reason ?? '', decision } })} />
       {!!v[i]?.decision && <Field id={'lib-screen-why-' + i} label="理由" value={v[i].reason} set={reason => setV({ ...v, [i]: { ...v[i], reason } })} />}</div>)}
-      <button className="primary" data-testid="lib-screen-save" disabled={same || draft.ready === undefined || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成 v{draft.base.version + 1}</button></fieldset>
+      <button className="primary" data-testid="lib-screen-save" disabled={same || draft.ready === undefined || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成{nextOf(draft)}</button></fieldset>
     <Outcome write={write} again={() => void write.again()} /></details>
 }
