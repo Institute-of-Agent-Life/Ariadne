@@ -414,7 +414,7 @@ func TestCorrect(t *testing.T) {
 	l.approves(asks(ruleset, dataset))
 	l.ran(ruleset, dataset)
 	l.act(dataset, definition, coding.LockedEvent, "b", "核对过")
-	l.made.list = []Use{{"measure", jia, "m", 1}}
+	l.made.list = []Use{{"measure", jia, "m", 1, ""}}
 	was := tree(t, l.dir)
 
 	w.Expr = Expr{All: []Expr{words("慢"), not(words("慢工"))}}
