@@ -12,6 +12,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 func jobCommand(args []string, out, stderr io.Writer) int {
@@ -97,7 +98,7 @@ func jobCommand(args []string, out, stderr io.Writer) int {
 			*runs = j.Runs
 			if *runs == "" && !supervisor {
 				defer root.Close()
-				return applyJob(&s, op, *id, *file, out, fail)
+				return applyJob(&s, "", op, *id, *file, out, fail)
 			}
 		}
 		root.Close()
@@ -132,10 +133,10 @@ func jobCommand(args []string, out, stderr io.Writer) int {
 		}
 		return 0
 	}
-	return applyJob(s, op, *id, *file, out, fail)
+	return applyJob(s, *runs, op, *id, *file, out, fail)
 }
 
-func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error) int) int {
+func applyJob(s *jobs.Store, runs, op, id, file string, out io.Writer, fail func(error) int) int {
 	var e error
 	switch op {
 	case "recover":
@@ -151,7 +152,7 @@ func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error
 			e = json.Unmarshal(data, &v)
 		}
 		if e == nil {
-			e = s.Resolve(id, v)
+			e = serve.ResolveJob(s.Root, s, id, v)
 		}
 	default:
 		return 2
@@ -169,6 +170,9 @@ func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error
 			var value any = c
 			if op == "resolve" {
 				value = c.Resolution
+			}
+			if value, err = jobSaid(s, runs, c.Registration.TaskID, value); err != nil {
+				return fail(err)
 			}
 			if err = json.NewEncoder(out).Encode(value); err != nil {
 				return fail(err)
@@ -194,9 +198,21 @@ func applyJob(s *jobs.Store, op, id, file string, out io.Writer, fail func(error
 		if op == "show" && j.Conditions != nil && j.Conditions.RandomBasis == "declared" {
 			j.Note = strings.TrimSpace(j.Note + " 沒有隨機性由宣告者聲明，未經核驗")
 		}
-		if e = json.NewEncoder(out).Encode(j); e != nil {
+		value, e := jobSaid(s, runs, j.TaskID, j)
+		if e != nil {
+			return fail(e)
+		}
+		if e = json.NewEncoder(out).Encode(value); e != nil {
 			return fail(e)
 		}
 	}
 	return 0
+}
+
+// jobSaid knows no results without the runs, and then it cannot tell one.
+func jobSaid(s *jobs.Store, runs, task string, v any) (any, error) {
+	if runs == "" {
+		return v, nil
+	}
+	return said(runs, s.Root.Name(), serve.TaskStudy(s.Root, task))(v, nil)
 }

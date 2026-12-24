@@ -27,6 +27,7 @@ type book struct {
 	fail     bool             // the process ends before the receipt
 	egress   map[string]Query // records of what may leave, by request
 	checked  int
+	held     map[string]bool
 }
 
 func (b *book) Find(x Task) (string, string, error) {
@@ -45,7 +46,7 @@ func (b *book) find(x Task) (string, string, error) {
 	}
 	return job, b.states[job], nil
 }
-func (b *book) Register(x Task) (string, string, error) {
+func (b *book) Register(_ context.Context, x Task) (string, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.refuse != nil {
@@ -59,14 +60,47 @@ func (b *book) Register(x Task) (string, string, error) {
 	b.tasks[job], b.states[job] = x, Prepared
 	return job, Prepared, nil
 }
-func (b *book) Send(job string) (bool, error) {
+func (b *book) Open(x Task) (jobs []string, _ error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	mine := b.states[job] == Prepared
-	if mine {
-		b.states[job] = Sent
+	for job, y := range b.tasks {
+		if y.Library == x.Library && y.QuerySHA256 == x.QuerySHA256 && y.FiltersSHA256 == x.FiltersSHA256 && y.RequestID != x.RequestID && one(b.states[job], Sent, Unverified) {
+			jobs = append(jobs, job)
+		}
 	}
-	return mine, nil
+	return jobs, nil
+}
+func (b *book) Send(_ context.Context, job string) (func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.states[job] != Prepared {
+		return nil, nil
+	}
+	b.states[job] = Sent
+	return b.hold(job), nil
+}
+func (b *book) Hold(job string) (func(), string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	state := b.states[job]
+	if state == "" {
+		state = Sent // under an earlier book
+	}
+	if b.held[job] {
+		return nil, state, nil
+	}
+	return b.hold(job), state, nil
+}
+func (b *book) hold(job string) func() {
+	b.held[job] = true
+	return func() { b.gone(job) }
+}
+
+// gone is what the end of a process does as well.
+func (b *book) gone(job string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held[job] = false
 }
 
 // move takes a job on, unless it came to its end before.
@@ -79,15 +113,15 @@ func (b *book) move(job, state string, keep func()) error {
 	}
 	return nil
 }
-func (b *book) Finish(job string, r Receipt) error {
+func (b *book) Finish(job string, r Receipt) (string, error) {
 	if b.fail {
-		return errors.New("stopped")
+		return "", errors.New("stopped")
 	}
-	return b.move(job, Finished, func() { b.receipts[job] = r })
+	return Finished, b.move(job, Finished, func() { b.receipts[job] = r })
 }
 func (b *book) Lost(job string) error { return b.move(job, Unverified, func() {}) }
-func (b *book) NotRun(job string, e LookupNotFound) error {
-	return b.move(job, NotRun, func() { b.evidence[job] = e })
+func (b *book) NotRun(job string, e LookupNotFound) (string, error) {
+	return NotRun, b.move(job, NotRun, func() { b.evidence[job] = e })
 }
 
 var noon = time.Date(2026, 10, 1, 12, 1, 0, 0, time.UTC)
@@ -97,7 +131,7 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 	t.Helper()
 	s, err := script()
 	must(t, err)
-	b := &book{tasks: map[string]Task{}, states: map[string]string{}, receipts: map[string]Receipt{}, evidence: map[string]LookupNotFound{}, egress: map[string]Query{}}
+	b := &book{tasks: map[string]Task{}, states: map[string]string{}, receipts: map[string]Receipt{}, evidence: map[string]LookupNotFound{}, egress: map[string]Query{}, held: map[string]bool{}}
 	adapters, scripts := map[string]Searcher{}, map[string]*Scripted{}
 	for id, disciplines := range s.Story.Libraries {
 		x := &Scripted{About: Describe{ID: id, Disciplines: disciplines, Lookup: id != "offline"}, Answers: map[string]Results{}, Lose: map[string]bool{"lost": true}}
@@ -106,6 +140,7 @@ func (l *lab) desk(t testing.TB) (*Search, *book, map[string]*Scripted) {
 		x.Taken, err = os.OpenRoot(dir)
 		must(t, err)
 		t.Cleanup(func() { x.Taken.Close() })
+		must(t, BeginArrivals(x.Taken))
 		var hits []Hit
 		for _, access := range s.Story.Searches[0].Access {
 			hits = append(hits, Hit{Title: access, DOI: "10.1/" + access, Access: access})
@@ -294,19 +329,26 @@ func TestSearchFields(t *testing.T) {
 	}
 }
 
-// raced is a ledger where another caller claimed the job just before.
-type raced struct{ *book }
+// raced is a ledger where somebody else moved the job on just before.
+type raced struct {
+	*book
+	to string
+}
 
-func (raced) Send(string) (bool, error) { return false, nil }
+func (r raced) Send(_ context.Context, job string) (func(), error) {
+	return nil, r.move(job, r.to, func() {})
+}
 
 func TestSearchRace(t *testing.T) {
 	t.Parallel()
-	l := fresh(t)
-	search, b, scripts := l.desk(t)
-	search.Ledger = raced{b}
-	out, err := search.Run(t.Context(), study, me, SearchRequest{"q", Query{"fixture", "psychology", "reply", nil}})
-	if err != nil || out.State != Sent || scripts["fixture"].Requests() != 0 {
-		t.Fatal(out, err)
+	for _, to := range []string{Sent, Unverified, NotRun, Closed} {
+		l := fresh(t)
+		search, b, scripts := l.desk(t)
+		search.Ledger = raced{b, to}
+		out, err := search.Run(t.Context(), study, me, SearchRequest{"q", Query{"fixture", "psychology", "reply", nil}})
+		if err != nil || out.State != to || scripts["fixture"].Requests() != 0 {
+			t.Fatal(to, out, err)
+		}
 	}
 }
 
@@ -356,16 +398,16 @@ func TestSearchTogether(t *testing.T) {
 // another has sent already.
 func TestLedgerOnce(t *testing.T) {
 	t.Parallel()
-	b := &book{tasks: map[string]Task{}, states: map[string]string{}}
+	b := &book{tasks: map[string]Task{}, states: map[string]string{}, held: map[string]bool{}}
 	for i := range 20000 {
 		x := Task{RequestID: fmt.Sprint(i)}
 		var sent atomic.Int32
 		var wait sync.WaitGroup
 		for range 2 {
 			wait.Go(func() {
-				job, state, err := b.Register(x)
+				job, state, err := b.Register(t.Context(), x)
 				if err == nil && state == Prepared {
-					if mine, _ := b.Send(job); mine {
+					if release, _ := b.Send(t.Context(), job); release != nil {
 						sent.Add(1)
 					}
 				}
@@ -388,8 +430,9 @@ func (a looked) Lookup(ctx context.Context, clientToken string) (string, Results
 	return a.Scripted.Lookup(ctx, clientToken)
 }
 
-// The provider took the request and has not written its reply down yet. Whoever
-// looks it up then learns nothing that would close it as not run.
+// The provider took the request and has not written its reply down yet, and whoever
+// sent it seems to be gone. Whoever looks it up then learns nothing that would close
+// it as not run.
 func TestLookupMeanwhile(t *testing.T) {
 	t.Parallel()
 	for _, words := range []string{"reply", "lost"} {
@@ -407,6 +450,7 @@ func TestLookupMeanwhile(t *testing.T) {
 				if at != "before-rename" {
 					return
 				}
+				b.gone("job-one")
 				go func() {
 					out, err := search.Reconcile(t.Context(), p)
 					if err != nil {
@@ -439,6 +483,173 @@ func TestLookupMeanwhile(t *testing.T) {
 				t.Fatal(state, found, err)
 			}
 		})
+	}
+}
+
+// The provider took a request, and its process ends before the reply is there.
+// Whoever asks later does not hear that the request never came.
+func TestLookupAfterAnEnd(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"writing", "before-rename"} {
+		l := fresh(t)
+		search, b, scripts := l.desk(t)
+		q := Query{"fixture", "psychology", "reply", nil}
+		scripts["fixture"].stage = func(s string) {
+			if s == at {
+				panic(at)
+			}
+		}
+		func() {
+			defer func() {
+				if recover() != at {
+					t.Error("it did not end", at)
+				}
+			}()
+			search.Run(t.Context(), study, me, SearchRequest{"one", q})
+		}()
+		b.gone("job-one")
+		l.Store = open(t, l.dir)
+		search, b, scripts = l.desk(t)
+		for range 2 {
+			out, err := search.Reconcile(t.Context(), Pending{"job-one", study, me, q})
+			if err != nil || out.State == NotRun || len(b.evidence) != 0 || scripts["fixture"].Requests() != 0 {
+				t.Fatal(at, out, err, b.evidence)
+			}
+		}
+	}
+}
+
+// A record only says that a request never came if nothing of it is missing.
+func TestLookupNeedsTheWholeRecord(t *testing.T) {
+	t.Parallel()
+	q := Query{"fixture", "psychology", "reply", nil}
+	cut := func(n int) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			log, err := os.ReadFile(dir + "/" + ArrivalsFile)
+			must(t, err)
+			lines := strings.SplitAfter(string(log), "\n")
+			must(t, os.WriteFile(dir+"/"+ArrivalsFile, []byte(strings.Join(lines[:len(lines)-1-n], "")), 0600))
+		}
+	}
+	remove := func(names ...string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			for _, name := range names {
+				must(t, os.Remove(dir+"/"+name))
+			}
+		}
+	}
+	add := func(text string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			f, err := os.OpenFile(dir+"/"+ArrivalsFile, os.O_APPEND|os.O_WRONLY, 0600)
+			must(t, err)
+			_, err = f.WriteString(text)
+			must(t, errors.Join(err, f.Close()))
+		}
+	}
+	reply := takenName("job-one")
+	for name, c := range map[string]struct {
+		change       func(*testing.T, string)
+		taken, never string // empty if nobody can tell
+	}{
+		"whole":                        {func(*testing.T, string) {}, Found, NotAccepted},
+		"no reply":                     {remove(reply), "", NotAccepted},
+		"no log":                       {remove(ArrivalsFile), "", ""},
+		"no seal":                      {remove(SealFile), "", ""},
+		"neither":                      {remove(ArrivalsFile, SealFile), "", ""},
+		"the last line is gone":        {cut(1), "", ""},
+		"both lines are gone":          {cut(2), "", ""},
+		"and so is the reply":          {func(t *testing.T, dir string) { cut(2)(t, dir); remove(reply)(t, dir) }, "", ""},
+		"nothing is left":              {cut(3), "", ""},
+		"half a line":                  {add(`{"token":"job-`), "", ""},
+		"no request":                   {add("{}\n"), "", ""},
+		"a request twice":              {add(`{"token":"job-one"}` + "\n"), "", ""},
+		"one that ended before a seal": {add(`{"token":"job-three"}` + "\n"), Found, NotAccepted},
+		"another request": {func(t *testing.T, dir string) {
+			log, err := os.ReadFile(dir + "/" + ArrivalsFile)
+			must(t, err)
+			must(t, os.WriteFile(dir+"/"+ArrivalsFile, []byte(strings.Replace(string(log), "job-one", "job-0ne", 1)), 0600))
+		}, "", ""},
+		"a reply without a request": {func(t *testing.T, dir string) {
+			raw, err := os.ReadFile(dir + "/" + reply)
+			must(t, err)
+			must(t, os.WriteFile(dir+"/"+takenName("job-never"), raw, 0600))
+		}, Found, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			search, _, scripts := l.desk(t)
+			x := scripts["fixture"]
+			for _, id := range []string{"one", "two"} {
+				_, err := search.Run(t.Context(), study, me, SearchRequest{id, q})
+				must(t, err)
+			}
+			before := x.Describe().Records
+			c.change(t, l.dir+"/provider-fixture")
+			for token, want := range map[string]string{"job-one": c.taken, "job-never": c.never} {
+				state, found, err := x.Lookup(t.Context(), token)
+				if state != want || (err == nil) != (want != "") || (len(found.Hits) > 0) != (want == Found) {
+					t.Errorf("%s: %q %v %+v", token, state, err, found)
+				}
+			}
+			// Whoever starts again begins a new log only if the old one is gone, and it
+			// has another name. A damaged one takes no further request.
+			must(t, BeginArrivals(x.Taken))
+			after := x.Describe().Records
+			if gone := strings.Contains(name, "no log") || name == "neither"; before == "" || after == "" && name != "nothing is left" || (after != before) != (gone || name == "nothing is left") {
+				t.Errorf("the log was called %q and now %q", before, after)
+			}
+			_, err := x.Search(t.Context(), "job-new", q)
+			if state, _, bad := x.Lookup(t.Context(), "job-new"); (err == nil) != (state == Found) || err != nil && bad == nil {
+				t.Error(err, state, bad)
+			}
+		})
+	}
+}
+
+// away is a database that a request has not reached yet.
+type away struct {
+	*Scripted
+	meanwhile func()
+}
+
+func (a away) Search(ctx context.Context, clientToken string, q Query) (Results, error) {
+	a.meanwhile()
+	return a.Scripted.Search(ctx, clientToken, q)
+}
+
+// The database knows nothing of a request that is still on its way to it. That
+// does not close it while whoever sent it is there.
+func TestReconcileOnTheWay(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	search, b, scripts := l.desk(t)
+	q := Query{"fixture", "psychology", "reply", nil}
+	reconcile := func() Outcome {
+		out, err := search.Reconcile(t.Context(), Pending{"job-one", study, me, q})
+		must(t, err)
+		return out
+	}
+	search.Adapters["fixture"] = away{scripts["fixture"], func() {
+		if out := reconcile(); out.State != Sent || b.states["job-one"] != Sent || len(b.evidence) != 0 {
+			t.Error(out, b.states, b.evidence)
+		}
+	}}
+	out, err := search.Run(t.Context(), study, me, SearchRequest{"one", q})
+	if err != nil || out.State != Finished || len(b.receipts) != 1 || b.held["job-one"] {
+		t.Fatal(out, err, b.receipts, b.held)
+	}
+
+	// Once that process is gone, the answer of the database counts.
+	b.tasks["job-two"], b.states["job-two"] = Task{RequestID: "two"}, Prepared
+	_, err = b.Send(t.Context(), "job-two")
+	must(t, err)
+	p := Pending{"job-two", study, me, q}
+	for _, want := range []string{Sent, NotRun} {
+		if out, err := search.Reconcile(t.Context(), p); err != nil || out.State != want || b.states["job-two"] != want {
+			t.Fatal(want, out, err, b.states)
+		}
+		b.gone("job-two")
 	}
 }
 
@@ -531,16 +742,20 @@ func (s *stopping) stop(at string) error {
 	}
 	return nil
 }
-func (s *stopping) Register(x Task) (string, string, error) {
-	job, state, err := s.book.Register(x)
+func (s *stopping) Register(ctx context.Context, x Task) (string, string, error) {
+	job, state, err := s.book.Register(ctx, x)
 	return job, state, errors.Join(err, s.stop("registered"))
 }
-func (s *stopping) Send(job string) (bool, error) {
+func (s *stopping) Send(ctx context.Context, job string) (func(), error) {
 	if err := s.stop("unsent"); err != nil {
-		return false, err
+		return nil, err
 	}
-	mine, err := s.book.Send(job)
-	return mine, errors.Join(err, s.stop("sent"))
+	release, err := s.book.Send(ctx, job)
+	if x := s.stop("sent"); x != nil {
+		s.gone(job)
+		return nil, x
+	}
+	return release, err
 }
 
 // Wherever a request was interrupted, it has one record of what left, one job

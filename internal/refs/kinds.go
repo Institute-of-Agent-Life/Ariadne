@@ -22,6 +22,9 @@ const (
 // levels are all locks in the only order in which they may be taken.
 var levels = []Lock{Library, Models, Protocols, Papers}
 
+// Everything is for whoever reads records under any of the locks.
+func Everything() []Lock { return slices.Clone(levels) }
+
 type shape int
 
 const (
@@ -82,6 +85,20 @@ var kinds = map[string]place{
 	"identity":          {lock: Library, top: "coding", group: "identities"},
 	"identity_judgment": {lock: Library, top: "coding", group: "identity-judgments"},
 
+	"rule":            {lock: Library, top: "coding", group: "rules"},
+	"ruleset":         {lock: Library, top: "coding", group: "rulesets"},
+	"rule_list":       {lock: Library, top: "coding", tail: "rule-list.jsonl", shape: lines, sole: true, seq: true},
+	"rule_effect":     {lock: Library, top: "coding", tail: "rule-effects.jsonl", shape: lines, sole: true, seq: true},
+	"rule_log_end":    {lock: Library, top: "coding", group: "rule-log-ends"},
+	"rule_run":        {lock: Library, top: "coding", group: "rule-runs", shape: single},
+	"rule_adoption":   {lock: Library, top: "coding", group: "rule-adoptions"},
+	"rule_correction": {lock: Library, top: "coding", group: "rule-corrections", shape: single},
+	"rule_suggestion": {lock: Library, top: "coding", group: "rule-suggestions", shape: single},
+	"similar":         {lock: Library, top: "coding", group: "similar"},
+	"audit_policy":    {lock: Library, top: "coding", group: "audit-policies"},
+	"audit":           {lock: Library, top: "coding", group: "audits", tail: "events.jsonl", shape: lines, seq: true},
+	"recheck":         {lock: Library, top: "coding", group: "rechecks", tail: "events.jsonl", shape: lines, seq: true},
+
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
 	"model":      {lock: Models, top: "models"},
@@ -99,6 +116,20 @@ var kinds = map[string]place{
 	"launch":        {lock: Protocols, top: "launch"},
 	"received":      {lock: Protocols, top: "exposures"},
 	"alignment_map": {lock: Protocols, top: "alignments"},
+
+	// What belongs to one protocol is inside its folder. A folder that starts with
+	// an underscore is of the whole study, and no object can have such a name.
+	"snapshot":       {lock: Protocols, top: "snapshots", shape: single},
+	"protocol":       {lock: Protocols, top: "protocols"},
+	"protocol_lock":  {lock: Protocols, top: "protocols", group: "locks", owned: true, shape: single},
+	"protocol_event": {lock: Protocols, top: "protocols", group: "events", owned: true, shape: lines},
+	"criterion":      {lock: Protocols, top: "protocols", group: "criteria", owned: true, shape: single},
+	"authorization":  {lock: Protocols, top: "protocols", group: "authorizations", owned: true, shape: single},
+	"reveal":         {lock: Protocols, top: "protocols", group: "reveals", owned: true, shape: single},
+	"revision":       {lock: Protocols, top: "protocols", group: "revisions", owned: true},
+	"exposure":       {lock: Protocols, top: "protocols", group: "_study", tail: "exposures.jsonl", shape: lines, sole: true, seq: true},
+	"order":          {lock: Protocols, top: "protocols", group: "_study", tail: "order.jsonl", shape: lines, sole: true, seq: true},
+	"ref_token":      {lock: Protocols, top: "protocols", group: "_tokens", shape: single},
 
 	"paper":       {lock: Papers, top: "papers"},
 	"document":    {lock: Papers, top: "papers", group: "documents", owned: true},

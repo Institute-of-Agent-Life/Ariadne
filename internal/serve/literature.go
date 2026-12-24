@@ -1,0 +1,531 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// Every write below is the researcher's: these routes need the token of the
+// window. The stores keep the answer to each request id themselves.
+var libraryRoutes = []route{
+	{"GET", "starts", (*visit).starts},
+	{"POST", "starts", change(func(c *visit, study refs.Study, q library.StartRequest) (any, error) {
+		return c.bench.Begin(study, refs.Researcher(), q)
+	})},
+	{"POST", "starts/*/files", change((*visit).addFiles)},
+	{"GET", "ideas", (*visit).ideas},
+	{"POST", "ideas", change(stored((*library.Store).SaveIdea))},
+	{"GET", "directions", (*visit).directions},
+	{"POST", "directions", change(stored((*library.Store).SaveDirection))},
+	{"POST", "directions/*/evidence", changeOne("id", stored((*library.Store).AddEvidence))},
+	{"POST", "library/uploads", change((*visit).startUpload)},
+	{"POST", "library/uploads/*/chunks", (*visit).addChunk},
+	{"POST", "library/uploads/*/finish", (*visit).finishUpload},
+	{"GET", "library/sources", (*visit).sources},
+	{"POST", "library/sources", change(stored((*library.Store).AddSource))},
+	{"POST", "library/sources/*/status", changeOne("id", stored((*library.Store).SetStatus))},
+	{"GET", "library/sources/*/changes", (*visit).editions},
+	{"GET", "library/sources/*/pages/*", about((*visit).page)},
+	{"GET", "library/passages", (*visit).passages},
+	{"POST", "library/passages", change(stored((*library.Store).AddPassage))},
+	{"GET", "library/claims", (*visit).claims},
+	{"POST", "library/claims", change(stored((*library.Store).AddClaim))},
+	{"POST", "library/claims/*/adopt", changeOne("id", stored((*library.Store).AdoptClaim))},
+	{"POST", "library/claims/*/measurable", changeOne("id", stored((*library.Store).SetMeasurable))},
+	{"GET", "library/alignments", func(c *visit) (any, error) { return c.objects("alignment") }},
+	{"POST", "library/alignments", change(stored((*library.Store).SaveAlignment))},
+	{"GET", "library/reviews", (*visit).reviews},
+	{"POST", "library/reviews", change(stored((*library.Store).Settle))},
+	{"GET", "library/searches", about((*visit).searches)},
+	{"POST", "library/searches", change((*visit).search)},
+	{"POST", "library/searches/*/screening", changeOne("id", stored((*library.Store).SaveScreening))},
+	{"GET", "research-decisions", (*visit).decisions},
+}
+
+// change reads a write. The study stands beside what the store is asked for.
+func change[T any](f func(*visit, refs.Study, T) (any, error)) func(*visit) (any, error) {
+	return changeOne("", f)
+}
+
+// changeOne also hands on the id in the path, as the member of that name.
+func changeOne[T any](member string, f func(*visit, refs.Study, T) (any, error)) func(*visit) (any, error) {
+	return func(c *visit) (any, error) { return changed(c, member, f) }
+}
+
+func changed[T any](c *visit, member string, f func(*visit, refs.Study, T) (any, error)) (any, error) {
+	// Looked at as a whole first, so that no member is lost when it is taken apart.
+	if e := refs.Reserved(c.body, nil); e != nil {
+		return nil, e
+	}
+	var parts map[string]json.RawMessage
+	var study refs.Study
+	if json.Unmarshal(c.body, &parts) != nil {
+		return nil, lineage.ErrBadRequest
+	}
+	if refs.Parse(parts["study"], &study) != nil || study.ID == "" {
+		return nil, errWhoseStudy
+	}
+	delete(parts, "study")
+	if member != "" {
+		if parts[member] != nil {
+			return nil, lineage.ErrBadRequest
+		}
+		parts[member], _ = json.Marshal(c.id)
+	}
+	raw, e := json.Marshal(parts)
+	if e != nil {
+		return nil, e
+	}
+	var q T
+	if e = refs.Parse(raw, &q); e != nil {
+		return nil, e
+	}
+	return f(c, study, q)
+}
+
+func stored[Q, V any](f func(*library.Store, refs.Study, refs.Actor, Q) (V, error)) func(*visit, refs.Study, Q) (any, error) {
+	return func(c *visit, study refs.Study, q Q) (any, error) {
+		return f(c.bench.Library, study, refs.Researcher(), q)
+	}
+}
+
+// study says which study is asked about. A synthetic one may have the name of a
+// real one, so nobody has to guess.
+func (c *visit) study() (s refs.Study, e error) {
+	q := c.r.URL.Query()
+	s = refs.Study{ID: q.Get("study"), Synthetic: q.Get("synthetic") == "true"}
+	if len(q["study"]) != 1 || s.ID == "" || len(q["synthetic"]) != 1 || !s.Synthetic && q.Get("synthetic") != "false" {
+		e = lineage.ErrBadRequest
+	}
+	return s, e
+}
+
+func about(f func(*visit, refs.Study) (any, error)) func(*visit) (any, error) {
+	return func(c *visit) (any, error) {
+		study, e := c.study()
+		if e != nil {
+			return nil, e
+		}
+		return f(c, study)
+	}
+}
+
+// look reads the study of a request with everything held still.
+func (c *visit) look(f func(*library.Reader) error) error {
+	study, e := c.study()
+	if e != nil {
+		return e
+	}
+	return c.bench.look(study, f)
+}
+
+func (b *Bench) look(study refs.Study, f func(*library.Reader) error) error {
+	return b.Journal.Read(study, []refs.Lock{refs.Library, refs.Models}, func(v *refs.View) error { return f(b.Library.At(v)) })
+}
+
+func number(text string) (int, error) {
+	if text == "" {
+		return 0, nil
+	}
+	n, e := strconv.Atoi(text)
+	if e != nil || n < 1 {
+		return 0, lineage.ErrBadRequest
+	}
+	return n, nil
+}
+
+// whole refuses to answer about one object, or one version, with a list of all.
+func (c *visit) whole() error {
+	if q := c.r.URL.Query(); q.Get("id") != "" || q.Get("version") != "" {
+		return lineage.ErrBadRequest
+	}
+	return nil
+}
+
+// version finds the version that a query asks for, or the latest one.
+func version(r *library.Reader, kind, id, wanted string) (refs.Object, error) {
+	n, e := number(wanted)
+	if e != nil {
+		return refs.Object{}, e
+	}
+	if n > 0 {
+		return r.Version(kind, id, n)
+	}
+	return r.Latest(kind, id)
+}
+
+// wanted finds the latest version of each object of a kind, or the one that the
+// query names. A version of no object in particular is no question.
+func wanted(r *library.Reader, kind string, q url.Values) ([]refs.Object, error) {
+	if id := q.Get("id"); id != "" {
+		o, e := version(r, kind, id, q.Get("version"))
+		if e != nil {
+			return nil, e
+		}
+		return []refs.Object{o}, nil
+	}
+	if q.Get("version") != "" {
+		return nil, lineage.ErrBadRequest
+	}
+	ids, e := r.IDs(kind)
+	if e != nil {
+		return nil, e
+	}
+	out := []refs.Object{}
+	for _, id := range ids {
+		o, e := r.Latest(kind, id)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+func (b *Bench) wanted(study refs.Study, kind string, q url.Values) (list []refs.Object, e error) {
+	e = b.look(study, func(r *library.Reader) (e error) {
+		list, e = wanted(r, kind, q)
+		return e
+	})
+	return list, e
+}
+
+// each adds what the core can say now about every object that is wanted.
+func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T, error)) ([]T, error) {
+	out := []T{}
+	e := c.look(func(r *library.Reader) error {
+		list, e := wanted(r, kind, c.r.URL.Query())
+		if e != nil {
+			return e
+		}
+		for _, o := range list {
+			x, e := f(r, o)
+			if e != nil {
+				return e
+			}
+			out = append(out, x)
+		}
+		return nil
+	})
+	return out, e
+}
+
+func (c *visit) objects(kind string) (any, error) {
+	list, e := each(c, kind, func(_ *library.Reader, o refs.Object) (refs.Object, error) { return o, nil })
+	return map[string]any{"objects": list}, e
+}
+
+func (c *visit) starts() (any, error) {
+	if c.r.URL.Query().Has("study") {
+		return c.objects("start")
+	}
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
+	list, e := c.bench.Library.Starts()
+	if list == nil {
+		list = []library.Listed{}
+	}
+	for _, x := range list {
+		if _, bad := c.bench.Shown.Said("task", x.Study.ID, x, nil); bad != nil {
+			return nil, bad
+		}
+	}
+	return map[string]any{"studies": list}, e
+}
+
+func (c *visit) addFiles(study refs.Study, q library.FilesRequest) (any, error) {
+	if study.ID != c.id {
+		return nil, lineage.ErrBadRequest
+	}
+	return c.bench.BeginWithFiles(study, refs.Researcher(), q)
+}
+
+type directionView struct {
+	refs.Object
+	Outlook library.Outlook `json:"outlook"`
+}
+
+func (c *visit) directions() (any, error) {
+	list, e := each(c, "direction", func(r *library.Reader, o refs.Object) (x directionView, e error) {
+		x.Object = o
+		d, e := refs.Read[library.Direction](o)
+		if e == nil {
+			x.Outlook, e = r.Outlook(d)
+		}
+		return x, e
+	})
+	return map[string]any{"directions": list}, e
+}
+
+type sourceView struct {
+	refs.Object
+	Status []json.RawMessage `json:"status"` // every correction, with what it touched
+}
+
+func (c *visit) sources() (any, error) {
+	var works library.Works
+	list, e := each(c, "source", func(r *library.Reader, o refs.Object) (x sourceView, e error) {
+		x.Object = o
+		if works, e = r.Works(); e != nil {
+			return x, e
+		}
+		x.Status, e = r.Lines("status", o.Ref.ID)
+		x.Status = slices.Concat([]json.RawMessage{}, x.Status)
+		return x, e
+	})
+	return map[string]any{"sources": list, "works": works}, e
+}
+
+// editions compares a source with an earlier one, such as its preprint.
+func (c *visit) editions() (any, error) {
+	var out library.Changes
+	q := c.r.URL.Query()
+	from := q.Get("from")
+	if from == "" {
+		return nil, lineage.ErrBadRequest
+	}
+	e := c.look(func(r *library.Reader) error {
+		old, e := version(r, "source", from, q.Get("from_version"))
+		if e != nil {
+			return e
+		}
+		now, e := version(r, "source", c.id, q.Get("version"))
+		if e == nil {
+			out, e = r.Changes(old.Ref, now.Ref)
+		}
+		return e
+	})
+	return out, e
+}
+
+func (c *visit) page(study refs.Study) (any, error) {
+	n, e := strconv.Atoi(c.id)
+	if e != nil {
+		return nil, lineage.ErrBadRequest
+	}
+	var file library.File
+	e = c.look(func(r *library.Reader) error {
+		o, e := version(r, "source", strings.Split(c.path, "/")[2], c.r.URL.Query().Get("version"))
+		if e != nil {
+			return e
+		}
+		s, e := refs.Read[library.Source](o)
+		file = s.File
+		return e
+	})
+	if e != nil {
+		return nil, e
+	}
+	switch c.r.URL.Query().Get("part") {
+	case "image":
+		png, e := c.bench.Library.Image(study, file, n)
+		return map[string]any{"png": png}, e
+	case "text":
+		t, e := c.bench.Library.Reading(study, file)
+		if e != nil {
+			return nil, e
+		}
+		if n < 1 || n > len(t.Pages) {
+			return nil, refs.ErrNotFound
+		}
+		return map[string]any{"page": t.Pages[n-1], "pages": len(t.Pages), "cells": t.Cells}, nil
+	}
+	return nil, lineage.ErrBadRequest
+}
+
+type passageView struct {
+	refs.Object
+	Usable library.Verdict `json:"usable"`
+}
+
+func (c *visit) passages() (any, error) {
+	list, e := each(c, "passage", func(r *library.Reader, o refs.Object) (x passageView, e error) {
+		x.Object = o
+		x.Usable, e = r.Admissible(o.Ref, "", library.Parts{})
+		return x, e
+	})
+	return map[string]any{"passages": list}, e
+}
+
+type claimView struct {
+	refs.Object
+	Direction string `json:"direction"`
+	// Missing is what stands between the claim and its adoption, and Usable
+	// whether all of it may serve as evidence now.
+	Missing []string        `json:"missing"`
+	Usable  library.Verdict `json:"usable"`
+}
+
+func (c *visit) claims() (any, error) {
+	list, e := each(c, "claim", func(r *library.Reader, o refs.Object) (x claimView, e error) {
+		x.Object = o
+		claim, e := refs.Read[library.Claim](o)
+		if e != nil {
+			return x, e
+		}
+		x.Direction = claim.Direction()
+		if x.Missing, e = r.Unadoptable(claim); e != nil {
+			return x, e
+		}
+		var all library.Parts
+		for i := range claim.Passages {
+			all.Passages = append(all.Passages, i)
+		}
+		for i := range claim.Statistics {
+			all.Statistics = append(all.Statistics, i)
+		}
+		x.Usable, e = r.Admissible(o.Ref, "background", all)
+		return x, e
+	})
+	return map[string]any{"claims": list}, e
+}
+
+func (c *visit) reviews() (any, error) {
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
+	list := []library.ReviewLine{}
+	e := c.look(func(r *library.Reader) error {
+		got, e := r.Reviews()
+		list = append(list, got...)
+		return e
+	})
+	return map[string]any{"reviews": list}, e
+}
+
+func (c *visit) decisions() (any, error) {
+	if e := c.whole(); e != nil {
+		return nil, e
+	}
+	study, e := c.study()
+	if e != nil {
+		return nil, e
+	}
+	var list []refs.Decided
+	// They are about objects under any of the locks.
+	e = c.bench.Journal.Read(study, refs.Everything(), func(v *refs.View) (e error) {
+		list, e = v.Decisions("", "")
+		return e
+	})
+	return map[string]any{"decisions": list}, e
+}
+
+var errNotSent = errors.New("检索已取消，没有送出")
+
+// Ask runs a search of the researcher. If the answer to an earlier try was lost,
+// or whoever sent it is gone, the database is asked what became of that one.
+// Nothing is sent again.
+func (b *Bench) Ask(ctx context.Context, study refs.Study, q library.SearchRequest) (library.Outcome, error) {
+	if ctx.Err() != nil {
+		return library.Outcome{}, errNotSent // before anything is registered
+	}
+	s := b.Search()
+	before, e := b.d.Jobs().Searched(q.RequestID)
+	if e != nil {
+		return library.Outcome{}, e
+	}
+	out, e := s.Run(ctx, study, refs.Researcher(), q)
+	if e != nil || before == nil || !slices.Contains([]string{library.Unverified, library.Sent, library.Unsettled}, out.State) {
+		return out, e
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return s.Reconcile(ctx, library.Pending{Job: out.Job, Study: study, By: refs.Researcher(), Query: q.Query})
+}
+
+// search goes on when the window closes: what was sent is paid for.
+func (c *visit) search(study refs.Study, q library.SearchRequest) (any, error) {
+	return c.bench.Ask(c.ending, study, q)
+}
+
+// SearchView is a finished search, or one whose outcome is still open.
+type SearchView struct {
+	Job       string          `json:"job"`
+	State     string          `json:"state"`
+	Query     library.Query   `json:"query"`
+	Record    *library.Record `json:"record"`
+	Labels    []string        `json:"labels"` // how much there is of each result
+	Empty     string          `json:"empty"`
+	Screening *refs.Object    `json:"screening"`
+	// Problem says why nobody can tell what an open search asked for.
+	Problem string `json:"problem"`
+}
+
+func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
+	out := []SearchView{}
+	e := b.look(study, func(r *library.Reader) error {
+		list, e := wanted(r, "search", nil)
+		if e != nil {
+			return e
+		}
+		for _, o := range list {
+			rec, e := refs.Read[library.Record](o)
+			if e != nil {
+				return e
+			}
+			v := SearchView{Job: o.Ref.ID, State: library.Finished, Query: rec.Query, Record: &rec, Labels: []string{}, Empty: rec.Empty()}
+			for _, x := range rec.Results {
+				v.Labels = append(v.Labels, x.Label())
+			}
+			x, e := r.Latest("screening", o.Ref.ID)
+			if e == nil {
+				v.Screening = &x
+			} else if !errors.Is(e, refs.ErrNotFound) {
+				return e
+			}
+			out = append(out, v)
+		}
+		return nil
+	})
+	if e != nil {
+		return nil, e
+	}
+	list, e := ledger{b, b.d.Jobs()}.pending()
+	for _, p := range list {
+		if p.Study != study {
+			continue
+		}
+		v := SearchView{Job: p.Job, State: state(p.job), Query: p.Query, Labels: []string{}}
+		if i := slices.IndexFunc(out, func(x SearchView) bool { return x.Job == p.Job }); i >= 0 {
+			// The results are here, whatever is still to be settled.
+			if v.State != library.Finished {
+				out[i].State = library.Unsettled
+			}
+			continue
+		}
+		switch {
+		case p.problem != nil:
+			v.Query.Filters = map[string]string{}
+			v.Problem = "外发记录缺失、损坏或与工作不符，无法核对这次检索"
+		case v.State == library.Sent && b.adapters[p.Query.Library] == nil:
+			v.State = library.AwaitingAdapter
+		}
+		out = append(out, v)
+	}
+	return out, e
+}
+
+func (c *visit) searches(study refs.Study) (any, error) {
+	q := c.r.URL.Query()
+	if q.Get("version") != "" {
+		return nil, lineage.ErrBadRequest // a search has none
+	}
+	list, e := c.bench.Searches(study)
+	if id := q.Get("id"); id != "" && e == nil {
+		if list = slices.DeleteFunc(list, func(x SearchView) bool { return x.Job != id }); len(list) == 0 {
+			e = refs.ErrNotFound
+		}
+	}
+	return map[string]any{"searches": list}, e
+}

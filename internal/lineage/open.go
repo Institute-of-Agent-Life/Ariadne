@@ -1,6 +1,7 @@
 package lineage
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
@@ -103,12 +105,7 @@ func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
 	}
 
 	// An intact declaration can still identify a failed run on the tree.
-	var declarations []string
-	for _, f := range m.Files {
-		if f.Role == "support" && strings.HasSuffix(f.Path, ".lineage.json") {
-			declarations = append(declarations, "evidence/files/"+f.Path)
-		}
-	}
+	registered := declarations(m)
 	inv := map[string]bool{}
 	for _, entry := range rec.Inventory {
 		inv[entry.Path] = true
@@ -140,7 +137,7 @@ func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
 	default:
 		q.Extract = Check{OK: true}
 	}
-	switch len(declarations) {
+	switch len(registered) {
 	case 0:
 		q.Lineage = fail("missing: 未登记来源声明")
 		return nil
@@ -149,11 +146,11 @@ func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
 		q.Lineage = fail("invalid: $.files 存在多份来源声明")
 		return nil
 	}
-	if !inv[declarations[0]] {
+	if !inv[archived(registered[0])] {
 		q.Lineage = fail("missing: 声明未入册")
 		return nil
 	}
-	raw, err := v.Evidence(declarations[0])
+	raw, err := v.Evidence(archived(registered[0]))
 	if err != nil {
 		return err
 	}
@@ -201,11 +198,49 @@ type problem struct {
 	reason, detail string
 	keys           []string
 }
+
+// TableError says what is wrong with a table and where, without any of its cells.
+type TableError struct {
+	File, Column string // Column is empty if the whole row or table is concerned
+	Row          int    // counts the rows below the header from 1, and is 0 for the header
+	Reason       string
+}
+
+func (e *TableError) Error() string {
+	at := e.File
+	if e.Row > 0 {
+		at += fmt.Sprintf(" 第 %d 行", e.Row)
+	}
+	if e.Column != "" {
+		at += " 列 " + e.Column
+	}
+	return at + "：" + e.Reason
+}
+
+// CheckTable finds in the bytes of one table what opening a run would find.
+func CheckTable(raw []byte, name string, l Level, rules map[string]Rule) error {
+	var reader *csv.Reader
+	if utf8.Valid(raw) {
+		reader = baseline.NewCSVReader(raw)
+	}
+	t := readTable(reader, name, l, rules)
+	if t.issue == nil {
+		return nil
+	}
+	e := t.fault
+	e.File = l.File
+	if e.Reason == "" {
+		e.Reason = t.issue.detail
+	}
+	return &e
+}
+
 type row map[string]string
 type table struct {
 	keys  []string
 	rows  map[string]row
 	issue *problem
+	fault TableError // the place of an issue in a row
 }
 
 func broken(reason, detail string, keys ...string) *table {
@@ -220,60 +255,62 @@ func loadTable(v *baseline.VerifiedRun, name string, l Level, rules map[string]R
 	if err != nil {
 		return nil, err
 	}
+	return readTable(reader, name, l, rules), nil
+}
+
+// readTable is given no reader for bytes that are not valid UTF-8 CSV.
+func readTable(reader *csv.Reader, name string, l Level, rules map[string]Rule) *table {
 	if reader == nil {
-		return broken("invalid_value", "无效的 UTF-8 或 CSV 换行"), nil
+		return broken("invalid_value", "无效的 UTF-8 或 CSV 换行")
 	}
 	header, err := reader.Read()
 	if err != nil {
-		return broken("invalid_value", "CSV 表头无法解析"), nil
+		return broken("invalid_value", "CSV 表头无法解析")
 	}
 	positions := map[string]int{}
 	for i, k := range header {
 		if _, ok := positions[k]; ok {
-			return broken("invalid_value", "表头重复 "+k), nil
+			return broken("invalid_value", "表头重复 "+k)
 		}
 		positions[k] = i
 	}
 	index := map[string]int{}
 	for _, k := range append([]string{"key", "unit"}, columns[name]...) {
-		col := l.Columns[k]
-		if k == "key" {
-			col = l.Key
-		} else if k == "unit" {
-			col = l.Unit
-		}
+		col := l.column(k)
 		if col == "" {
 			continue
 		}
 		i, ok := positions[col]
 		if !ok {
-			return broken("missing_column", "缺少列 "+col), nil
+			return broken("missing_column", "缺少列 "+col)
 		}
 		index[k] = i
 	}
 	t := &table{rows: map[string]row{}}
 	var invalid []string
 	var detail string
-	for {
+	var first TableError
+	for n := 1; ; n++ {
 		cells, err := reader.Read()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return broken("invalid_value", "CSV 无法解析 "+err.Error()), nil
+			return broken("invalid_value", "CSV 无法解析 "+err.Error())
 		}
 		x := row{}
 		for k, i := range index {
 			x[k] = cells[i]
 		}
 		id := x["key"]
-		problem := validateRow(name, x, rules)
+		column, reason, value := validateRow(name, x, rules)
 		if id == "" || t.rows[id] != nil {
-			problem = "键为空或重复"
+			column, reason, value = "key", "键为空或重复", ""
 		}
-		if problem != "" {
+		if reason != "" {
 			if detail == "" {
-				detail = problem
+				detail = reason + value
+				first = TableError{Column: l.column(column), Row: n, Reason: reason}
 			}
 			if !slices.Contains(invalid, id) {
 				invalid = append(invalid, id)
@@ -283,9 +320,20 @@ func loadTable(v *baseline.VerifiedRun, name string, l Level, rules map[string]R
 		t.keys = append(t.keys, id)
 	}
 	if len(invalid) > 0 {
-		return broken("invalid_value", detail, invalid...), nil
+		t = broken("invalid_value", detail, invalid...)
+		t.fault = first
 	}
-	return t, nil
+	return t
+}
+
+func (l Level) column(k string) string {
+	switch k {
+	case "key":
+		return l.Key
+	case "unit":
+		return l.Unit
+	}
+	return l.Columns[k]
 }
 
 var decimalPattern = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
@@ -297,32 +345,45 @@ func number(s string) *big.Rat {
 	n, _ := new(big.Rat).SetString(s)
 	return n
 }
-func validateRow(name string, x row, rules map[string]Rule) string {
+
+// validateRow names the first column with a cell that its level does not allow.
+// Only the third result, which ends the reason, quotes the table.
+func validateRow(name string, x row, rules map[string]Rule) (column, reason, value string) {
 	if one(name, "membership", "record") && x["unit"] == "" {
-		return "缺少单位键"
+		return "unit", "缺少单位键", ""
+	}
+	flag := func(k string) bool { return one(x[k], "0", "1") }
+	numeric := func(k string) bool { return number(x[k]) != nil }
+	failing := func(ok func(string) bool, columns ...string) bool {
+		i := slices.IndexFunc(columns, func(k string) bool { return !ok(k) })
+		if i >= 0 {
+			column = columns[i]
+		}
+		return i >= 0
 	}
 	switch name {
 	case "unit":
-		if !one(x["in_sample"], "0", "1") || !one(x["status"], "computable", "not_computable") {
-			return "无效的入样标志或状态"
+		status := func(k string) bool { return one(x[k], "computable", "not_computable") }
+		if failing(flag, "in_sample") || failing(status, "status") {
+			return column, "无效的入样标志或状态", ""
 		}
-		if number(x["numerator"]) == nil || number(x["denominator"]) == nil || x["value"] != "" && number(x["value"]) == nil {
-			return "无效的分子、分母或比例"
+		if failing(numeric, "numerator", "denominator") || x["value"] != "" && failing(numeric, "value") {
+			return column, "无效的分子、分母或比例", ""
 		}
 	case "membership":
 		if !one(x["label_state"], "", "determined", "undetermined") {
-			return "无效的标签状态"
+			return "label_state", "无效的标签状态", ""
 		}
-		if !one(x["kept"], "0", "1") || !one(x["in_numerator"], "0", "1") || number(x["weight"]) == nil {
-			return "无效的保留标志、分子标志或权重"
+		if failing(flag, "kept", "in_numerator") || failing(numeric, "weight") {
+			return column, "无效的保留标志、分子标志或权重", ""
 		}
 		if _, ok := rules[x["rule"]]; !ok {
-			return "未定义的规则 " + x["rule"]
+			return "rule", "未定义的规则", " " + x["rule"]
 		}
 	case "record":
 		if n, err := strconv.ParseUint(x["order"], 10, 64); err != nil || n == 0 {
-			return "无效的原始顺序"
+			return "order", "无效的原始顺序", ""
 		}
 	}
-	return ""
+	return "", "", ""
 }

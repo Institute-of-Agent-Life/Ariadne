@@ -182,8 +182,9 @@ def check_p08():
 def check_p10(results):
     with tempfile.TemporaryDirectory(prefix="ariadne-p10-") as tmp:
         env = dict(os.environ, TMPDIR=tmp)
-        # The generation and live-run tests each build their own binary under tmp.
+        # The comparison, generation and live-run tests each build their own binary under tmp.
         subprocess.run([sys.executable, "-I", P10/"check.py"], env=env, check=True)
+        subprocess.run([sys.executable, "-I", P10/"compare.py"], env=env, check=True)
         for path in sorted(P10.glob("test_*.py")):
             collect_python(path, results, env)
 

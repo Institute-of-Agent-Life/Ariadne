@@ -11,18 +11,22 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
 type obj = map[string]any
@@ -30,8 +34,7 @@ type obj = map[string]any
 // ask calls a route and requires the status.
 func (a apiClient) ask(t *testing.T, want int, route string, body, out any) {
 	t.Helper()
-	var raw json.RawMessage
-	code, e := a.call(route, body, &raw)
+	code, raw, e := a.answer(route, body, want != 409)
 	if e != nil || code != want {
 		t.Fatalf("%s: %d %v %s", route, code, e, raw)
 	}
@@ -49,9 +52,30 @@ func (a apiClient) refused(t *testing.T, status int, code, route string, body an
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	a.ask(t, status, route, body, &x)
+	got, raw, e := a.answer(route, body, code != "unverified")
+	if e != nil || got != status {
+		t.Fatalf("%s: %d %v %s", route, got, e, raw)
+	}
+	require(t, json.Unmarshal(raw, &x))
 	if x.Error.Code != code || strings.Contains(x.Error.Message, "/") {
 		t.Fatalf("%s: %+v", route, x)
+	}
+}
+
+// answer sends a request. While the core cannot tell yet whether confirmed work was
+// taken, it says to ask again, and patient does.
+func (a apiClient) answer(route string, body any, patient bool) (code int, raw json.RawMessage, e error) {
+	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		var x struct {
+			Error struct {
+				Code, Message string
+			}
+		}
+		raw = nil
+		code, e = a.call(route, body, &raw)
+		if !patient || e != nil || code != 409 || json.Unmarshal(raw, &x) != nil || x.Error.Code != "unverified" || !strings.Contains(x.Error.Message, "還不知道對方是否接下") || time.Now().After(end) {
+			return code, raw, e
+		}
 	}
 }
 
@@ -240,6 +264,26 @@ func TestDesk(t *testing.T) {
 	api.ask(t, 200, "tasks/"+id+"/resume", obj{"request_id": "go"}, nil)
 	if v = f.settled(t, id); v.State.State != "completed" || len(v.Agent.Turns) != 8 || v.Agent.Usage.Settled != 1032 {
 		t.Fatal(string(encodeTest(v)))
+	}
+	// A result counts as seen once somebody reads the delivery that has it.
+	noted := func() bool {
+		log, e := os.ReadFile(filepath.Join(f.work, "sessions", x.Study+"@synthetic", "activity.jsonl"))
+		return e == nil && strings.Contains(string(log), `"surface":"task"`)
+	}
+	if noted() {
+		t.Fatal("nobody read a result, and it was written down")
+	}
+	records, e := filepath.Glob(filepath.Join(f.work, "egress", "*.json"))
+	require(t, e)
+	with := 0
+	for _, file := range records {
+		api.ask(t, 200, "egress/"+strings.TrimSuffix(filepath.Base(file), ".json"), nil, &sent)
+		if strings.Contains(sent.Content, `"coefficient":`) {
+			with++
+		}
+	}
+	if with == 0 || !noted() {
+		t.Fatal("deliveries with a result:", with, "written down:", noted())
 	}
 	// Late copies of earlier requests change nothing.
 	api.ask(t, 200, "tasks/"+id+"/pause", obj{"request_id": "pause"}, nil)
@@ -520,8 +564,12 @@ func TestDeskRisk(t *testing.T) {
 	f.api.refused(t, 409, "risk", review, ask("r1", "local"))
 	f.api.refused(t, 409, "access", review, ask("r2", "peer"))
 	require(t, agent.PassTrial(s, "peer", peer.Executor, "synthetic", "合成樣例"))
+	verdict := "先核对同文评论的账号，系数约为 " + f.quoted(t) + "。"
 	f.write(t, "peer-script.json", obj{"turns": []any{obj{"expect": obj{"tools": []string{}, "contains": "08-2025-05"},
-		"response": obj{"text": "Disagree\n先核对同文评论的账号。", "tool_calls": []any{}, "usage": obj{"input_tokens": 3, "output_tokens": 4}, "request_id": "synthetic-review-1"}}}})
+		"response": obj{"text": "Disagree\n" + verdict, "tool_calls": []any{}, "usage": obj{"input_tokens": 3, "output_tokens": 4}, "request_id": "synthetic-review-1"}}}})
+	if got := f.surfaces(t); len(got) != 0 {
+		t.Fatal("no result was shown yet:", got)
+	}
 	var got jobView
 	f.api.ask(t, 200, review, ask("r3", "peer"), &got)
 	// The price of the reviewer is not known, so the review waits first.
@@ -533,8 +581,12 @@ func TestDeskRisk(t *testing.T) {
 	}
 	f.api.ask(t, 200, "budget/confirm", obj{"request_id": "r4", "body": obj{"job_id": asked, "amount": 50, "confirm": "我接受這次費用"}}, nil)
 	f.api.ask(t, 200, "jobs/"+job, nil, &got)
-	if got.Verdict == nil || got.Verdict.Conclusion != policy.Disagree || got.Verdict.Reason != "先核对同文评论的账号。" || got.Verdict.Reviewer != peer.Executor {
+	if got.Verdict == nil || got.Verdict.Conclusion != policy.Disagree || got.Verdict.Reason != verdict || got.Verdict.Reviewer != peer.Executor {
 		t.Fatal(string(encodeTest(got)))
+	}
+	// The reviewer repeats a result, and with that the researcher has seen it.
+	if got := f.surfaces(t); !slices.Equal(got, []string{"task"}) {
+		t.Fatal(got)
 	}
 	f.api.ask(t, 200, "jobs/"+asked, nil, &waits)
 	if waits.Outcome != "succeeded" || waits.Cost != 7 || waits.CostState != "settled" {
@@ -603,6 +655,113 @@ func TestDeskCutReply(t *testing.T) {
 			f.forget(t, x.request)
 			f.api.ask(t, 200, "tasks/"+id+"/"+x.op, ask, nil)
 		}
+	}
+}
+
+// quoted is the result of the base run as an assistant would write it.
+func (f *taskFixture) quoted(t *testing.T) string {
+	t.Helper()
+	c, e := lineage.Open(filepath.Join(f.runs, f.base)).Coefficient()
+	require(t, e)
+	x, e := strconv.ParseFloat(c.Estimate, 64)
+	require(t, e)
+	return strconv.FormatFloat(x, 'e', 2, 64)
+}
+
+// surfaces are the places where a result was shown.
+func (f *taskFixture) surfaces(t *testing.T) (out []string) {
+	t.Helper()
+	log, e := (&session.Store{Workspace: f.work, Study: archived}).Events()
+	require(t, e)
+	for _, x := range log {
+		if x.Type == session.ResultShown {
+			out = append(out, x.Surface)
+		}
+	}
+	return out
+}
+
+// An assistant repeats a result in its reply. Whoever reads that, in whatever
+// way, has seen the result.
+func TestTaskQuotesResult(t *testing.T) {
+	t.Parallel()
+	f := taskSetup(t)
+	f.share(t)
+	f.qualify(t)
+	said := f.quoted(t)
+	var script map[string]any
+	require(t, json.Unmarshal(data(t, "../../examples/p04-agents/model/normal.json"), &script))
+	turn := script["turns"].([]any)[0].(obj)
+	turn["response"].(obj)["text"], turn["response"].(obj)["tool_calls"] = "系数约为 "+said+"。", []any{}
+	f.write(t, "script.json", obj{"synthetic": true, "turns": []any{turn}})
+	id := f.create(t, f.input("quote", "核对产品月 08-2025-05 的规则。"))
+	var st agent.State
+	f.task(t, &st, "run", "-task", id)
+	if got := f.surfaces(t); len(got) != 0 {
+		t.Fatal("nobody read the reply yet:", got)
+	}
+
+	log := filepath.Join(f.work, "sessions", archived.Dir())
+	stop := func() {
+		t.Helper()
+		var core serve.Core
+		f.api.ask(t, 200, "core", nil, &core)
+		require(t, syscall.Kill(core.PID, syscall.SIGTERM))
+		ended(t, f.api)
+	}
+	command := func(op string) func() {
+		return func() {
+			raw, e := f.command("task", op, "-task", id).Output()
+			require(t, e)
+			if !strings.Contains(string(raw), said) {
+				t.Errorf("%s: %s", op, raw)
+			}
+		}
+	}
+	ask := func(path string) func() {
+		return func() {
+			f.api = f.serve(t) // a new one has nothing written down yet
+			var got any
+			f.api.ask(t, 200, path, nil, &got)
+			if !strings.Contains(string(encodeTest(got)), said) {
+				t.Errorf("%s: %s", path, encodeTest(got))
+			}
+			stop()
+		}
+	}
+	stop()
+	for _, x := range []struct {
+		name, surface string
+		look          func()
+	}{{"task show", "command", command("show")}, {"list", "task", ask("tasks")}, {"detail", "task", ask("tasks/" + id)}, {"task stop", "command", command("stop")}} {
+		require(t, os.RemoveAll(log))
+		x.look()
+		if got := f.surfaces(t); !slices.Equal(got, []string{x.surface}) {
+			t.Errorf("%s: %v", x.name, got)
+		}
+	}
+
+	// Nobody can write it down, so nobody gets to read it.
+	require(t, os.RemoveAll(log))
+	require(t, os.MkdirAll(filepath.Join(log, "activity.jsonl"), 0700))
+	for _, op := range []string{"show", "stop"} {
+		c := f.command("task", op, "-task", id)
+		c.Stderr = nil
+		if raw, e := c.Output(); e == nil || len(raw) != 0 {
+			t.Errorf("%s: %v %s", op, e, raw)
+		}
+	}
+	f.api = f.serve(t)
+	for _, path := range []string{"tasks", "tasks/" + id} {
+		f.api.refused(t, 503, "unrecorded", path, nil)
+	}
+	f.api.refused(t, 503, "unrecorded", "tasks/"+id+"/stop", obj{"request_id": "stop"})
+	// What has no reply is still there.
+	f.api.ask(t, 200, "jobs?task="+id, nil, nil)
+	var list struct{ Tasks []any }
+	f.task(t, &list, "list")
+	if !strings.Contains(string(encodeTest(list)), id) {
+		t.Fatal(list)
 	}
 }
 

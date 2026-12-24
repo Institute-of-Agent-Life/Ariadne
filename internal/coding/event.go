@@ -115,7 +115,7 @@ const (
 )
 
 // State is what the last event about an item came to. Rule says that no
-// researcher has judged it.
+// researcher has judged it, or returned it for its own sake.
 type State struct {
 	Key
 	Seq        int       `json:"seq"`
@@ -126,6 +126,12 @@ type State struct {
 	ReasonCode string    `json:"reason_code"`
 	Rule       *refs.Ref `json:"rule"`
 	Locked     *Lock     `json:"locked"`
+	// By and At are of the judgment and not of a lock on it, and the set is the one
+	// whose list has the code. What was resolved about a group goes by the digest of
+	// its states, so they are no part of the text.
+	By      refs.Actor `json:"-"`
+	At      time.Time  `json:"-"`
+	CodeSet *refs.Ref  `json:"-"`
 }
 
 // Lock keeps the reason why nobody may change a judgment.
@@ -312,6 +318,9 @@ type (
 	Change struct {
 		Definition refs.Ref `json:"definition"`
 		Reason     string   `json:"reason"`
+		// Ruleset is what labelled an item that is returned because the ruleset
+		// was withdrawn, and not because of the item.
+		Ruleset *refs.Ref `json:"ruleset,omitempty"`
 	}
 	Applied struct {
 		Definition refs.Ref     `json:"definition"`
@@ -361,7 +370,7 @@ func (l Labels) IDs() []string {
 
 // fold applies one event to the states.
 func (l *Log) fold(e Event) error {
-	next, at := State{Seq: e.Seq, Event: e.ID}, len(l.Events)
+	next, at := State{Seq: e.Seq, Event: e.ID, By: e.By, At: e.At}, len(l.Events)
 	switch e.Type {
 	case JudgedEvent:
 		var x Judgment
@@ -371,6 +380,9 @@ func (l *Log) fold(e Event) error {
 		next.Key, next.Status, next.Labels, next.Reason, next.ReasonCode = Key{e.Item, x.Definition}, Labelled, x.Labels, x.Reason, x.ReasonCode
 		if x.Labels == nil {
 			next.Status, next.Reason = Undetermined, x.UndeterminedReason
+		}
+		if x.ReasonCode != "" {
+			next.CodeSet = e.Set
 		}
 	case AppliedEvent:
 		var x Applied
@@ -387,8 +399,11 @@ func (l *Log) fold(e Event) error {
 		if old == nil {
 			return refs.ErrDamaged
 		}
+		if x.Ruleset != nil && (e.Type != ReturnedEvent || old.Rule == nil || *old.Rule != *x.Ruleset) {
+			return refs.ErrDamaged
+		}
 		if e.Type == ReturnedEvent {
-			next.Key, next.Status, next.Reason = old.Key, Returned, x.Reason
+			next.Key, next.Status, next.Reason, next.Rule = old.Key, Returned, x.Reason, x.Ruleset
 			break
 		}
 		next = *old

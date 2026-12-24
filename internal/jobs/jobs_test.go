@@ -53,7 +53,7 @@ func TestTail(t *testing.T) {
 	if len(es) != 2 || es[0].Type != "log_repaired" || es[1].Seq != 3 {
 		t.Fatal(es)
 	}
-	srv := httptest.NewServer(s.Handler())
+	srv := httptest.NewServer(s.Handler(func([]Event) error { return nil }))
 	defer srv.Close()
 	res, e := srv.Client().Get(srv.URL + "/v1/events/stream?after=2")
 	must(t, e)
@@ -306,7 +306,7 @@ func TestReconnectWindow(t *testing.T) {
 	s := setup(t)
 	must(t, s.Locked(func() error { return s.Emit("backlog", "", "", nil) }))
 	injected := make(chan error, 1)
-	handler := s.Handler()
+	handler := s.Handler(func([]Event) error { return nil })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(&appendOnFlush{ResponseWriter: w, append: func() {
 			injected <- s.Locked(func() error { return s.Emit("between", "", "", nil) })
