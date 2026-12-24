@@ -896,7 +896,7 @@ test('V342 从 Yuki 对话回到原分支；断开后，树、旧版和手动运
   await expect(ideas.first()).toContainText('对话 notes · 事件 e')
   study.record.did('重复提交只有一份草稿')
   await expect(study.page.locator('[data-testid^="query-"]')).toHaveCount(1)
-  await expect(study.id('pending-t01')).toContainText('恢复一组 · 预览过，还没有授权')
+  await expect(study.id('pending-t01/true')).toContainText('恢复一组 · 预览过，还没有授权')
   expect(study.yuki.posts()).toBe(0)
   study.record.did('待决查询只在本机显示')
 

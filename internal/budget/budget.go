@@ -143,7 +143,11 @@ func currentLocked(s *jobs.Store) (Config, error) {
 	if !known {
 		last = Config{}
 	}
-	gone := jobs.Loss{Of: "额度与价格", Dir: "budget", Last: max(highest, last.Version)}
+	uses, e := s.Uses()
+	if e != nil {
+		return c, e
+	}
+	gone := jobs.Loss{Of: "额度与价格", Dir: "budget", Last: max(highest, last.Version, uses.Limits)}
 	listed, repaired := 0, false
 	for i := 1; i <= gone.Last; i++ {
 		v, e := Version(s, i)
@@ -164,10 +168,16 @@ func currentLocked(s *jobs.Store) (Config, error) {
 	}
 	// Republish leaves the loss in the shortcut until its version is there.
 	begun := last.Repaired != nil && last.Version == last.Repaired.Last && highest <= last.Version
-	if begun || listed > 0 && (!known || last.Version < listed-1) {
+	if begun || !known && max(listed, uses.Limits) > 0 || last.Version < listed-1 {
 		gone.List = "budget/prices.json"
 	}
-	if gone.List != "" || len(gone.Missing) > 0 {
+	var unmetered *jobs.Loss
+	if _, e = metered(s, new(Metering)); errors.As(e, &unmetered) {
+		gone.Exempt = unmetered.Exempt
+	} else if e != nil {
+		return Config{}, e
+	}
+	if gone.List+gone.Exempt != "" || len(gone.Missing) > 0 {
 		return Config{}, &gone
 	}
 	if highest > 0 {
@@ -218,7 +228,7 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 				return ErrLimit
 			}
 		}
-		for _, m := range [][2]map[string]Limits{{c.Studies, old.Studies}, {c.Channels, old.Channels}} {
+		for i, m := range [][2]map[string]Limits{{c.Studies, old.Studies}, {c.Channels, old.Channels}} {
 			for key, l := range m[0] {
 				if l.Cost < 0 || l.Seconds < 0 || l.Processes < 0 || l.Count < 0 {
 					return ErrLimit
@@ -227,15 +237,23 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 				if was, ok := m[1][key]; ok && was == l {
 					continue
 				}
-				study, _, _ := strings.Cut(key, "/")
+				study, channel, one := strings.Cut(key, "/")
 				if _, _, ok := versionfs.ParseStudy(study); !ok {
 					return &jobs.UnsaidError{Record: "額度上限 " + key, Study: study}
+				}
+				if one != (i == 1) || one && !versionfs.ID(channel) {
+					return fmt.Errorf("%w：額度上限 %s 沒有對應的研究或通道", jobs.ErrConflict, key)
 				}
 			}
 		}
 		name := fmt.Sprintf("budget/v%d.json", c.Version)
 		if _, e = s.Root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
 			return jobs.ErrConflict
+		}
+		if lost && c.Repaired.Exempt != "" { // from now on no work is excused for its age
+			if e = s.SaveLocked(meteringFile, Metering{Schema: "ariadne.metering/v1", Legacy: []string{}}); e != nil {
+				return e
+			}
 		}
 		if base == 0 || lost { // so that it is only missing if somebody lost it
 			if e = s.SaveLocked("budget/prices.json", Config{Schema: c.Schema, Version: base, Repaired: c.Repaired}); e != nil {
@@ -263,6 +281,9 @@ const (
 type Commitment struct {
 	Schema string `json:"schema"`
 	JobID  string `json:"job_id"`
+	// Version is that of the limits that the work was let out under, if there were
+	// any. Earlier commitments do not say it.
+	Version int `json:"budget_version,omitempty"`
 	Request
 	Amount  int64     `json:"amount"`
 	Start   time.Time `json:"start"`
@@ -437,7 +458,10 @@ func totals(s *jobs.Store, r Request, except string, display bool) (out [3]Summa
 		}
 		return nil
 	}
-	e = scan(s, r.owner(), except, func(c Commitment, j *jobs.Job) error {
+	e = scan(s, r.owner(), except, func(c Commitment, j *jobs.Job, e error) error {
+		if e != nil {
+			return e
+		}
 		v := projection(c)
 		ended := len(v.Usage) > 0
 		if j != nil {
@@ -487,13 +511,24 @@ func totals(s *jobs.Store, r Request, except string, display bool) (out [3]Summa
 }
 
 func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
-	if _, e := jobs.Owner("工作 "+j.ID, r.Study, r.Synthetic); e != nil {
-		return 0, e
+	cost, _, e := allow(s, j, r)
+	return cost, e
+}
+
+// allow also returns the version of the limits that the work would keep.
+func allow(s *jobs.Store, j *jobs.Job, r Request) (cost int64, version int, e error) {
+	if _, e = jobs.Owner("工作 "+j.ID, r.Study, r.Synthetic); e != nil {
+		return 0, 0, e
 	}
 	c, e := currentLocked(s)
 	if e != nil {
-		return 0, e
+		return 0, 0, e
 	}
+	cost, e = c.allow(s, j, r)
+	return cost, c.Version, e
+}
+
+func (c Config) allow(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 	var cost int64
 	confirmed, accepted, e := Confirmed(s, j.ID)
 	if e != nil {
@@ -573,7 +608,7 @@ func Queue(s *jobs.Store, j *jobs.Job, r Request) error {
 	return jobs.ErrBudget
 }
 func Reserve(s *jobs.Store, j *jobs.Job, r Request) error {
-	cost, e := Check(s, j, r)
+	cost, version, e := allow(s, j, r)
 	if e != nil {
 		return e
 	}
@@ -585,7 +620,7 @@ func Reserve(s *jobs.Store, j *jobs.Job, r Request) error {
 	} else if v.identify(taskOf(s, j)); v.State != Reserved || v.Request != r {
 		return jobs.ErrConflict
 	}
-	v.Amount = max(v.Amount, cost)
+	v.Amount, v.Version = max(v.Amount, cost), version
 	return persist(s, v)
 }
 func Release(s *jobs.Store, j *jobs.Job) error {

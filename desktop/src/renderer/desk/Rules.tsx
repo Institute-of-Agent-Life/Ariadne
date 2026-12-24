@@ -26,7 +26,8 @@ const Lost = ({ id, loss, children }: { id: string; loss: Loss; children: ReactN
   <div className="warning" role="alert" data-testid={id}>
     <p>{[...loss.missing?.length ? [`第 ${loss.missing.join('、')} 版遗失或读不懂`] : [],
       ...loss.list ? [`版本清单遗失、读不懂或已过时，${loss.last ? `第 ${loss.last} 版之后可能还有` : '不知道发布过哪些版本'}`] : [],
-      ...loss.unread_jobs?.length ? [`有 ${loss.unread_jobs.length} 项工作读不出用过哪一版`] : []].join('；')}。重新发布之前，要用到它的新工作都会被拒绝。</p>
+      ...loss.unread_jobs?.length ? [`有 ${loss.unread_jobs.length} 项工作读不出用过哪一版`] : [],
+      ...loss.exempt ? ['计量前旧工作的名单遗失或读不懂'] : []].join('；')}。重新发布之前，要用到它的新工作都会被拒绝。</p>
     {children}
     <p>重新发布会成为第 {loss.last + 1} 版，并记下缺了什么。</p>
   </div>
@@ -177,15 +178,18 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
 }
 
 const names: Record<keyof Limits, string> = { cost: '费用', seconds: '机器秒数', processes: '同时进程', count: '次数' }
+const stated = (l: Limits = {}) => (Object.keys(names) as (keyof Limits)[]).filter(k => l[k]).map(k => names[k] + ' ' + l[k]).join('，')
 function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const [now, setNow] = useState<Budget>()
   const [loss, setLoss] = useState<Loss>()
   const [study, setStudy] = useState<Record<string, string>>({})
   const [prices, setPrices] = useState<Record<string, string>>({})
+  const [free, setFree] = useState(false)
   const { busy, error, run } = useAction()
   const load = () => run(async () => {
     setNow(undefined)
     setLoss(undefined)
+    setFree(false)
     const b = await api<Budget>('budget?study=' + encodeURIComponent(place.study) + '&synthetic=' + !!place.synthetic).catch(e => {
       const gone = lossOf(e)
       if (!gone?.loss || !gone.name) throw e
@@ -208,10 +212,17 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const wrong = (from: Record<string, string>, least: number) => Object.values(from).some(v => Number.isNaN(whole(v, least)))
   const bad = wrong(study, 1) || wrong(prices, 0)
   const odd = inexact(now.config)
-  // An earlier limit names only the id. It holds until this study gets its own,
-  // so a form that was left empty does not take it away. After a loss an empty form
-  // says that there is none.
-  const own = Object.keys(numbers(study)).length || now.config.studies?.[now.name] || loss || now.unsaid ? { [now.name]: numbers(study) } : {}
+  // An earlier limit names only the id. It holds until this study gets its own, so a
+  // form that was left empty takes it away only if the researcher says so. After a loss
+  // an empty form says that there is none.
+  const typed = Object.keys(numbers(study)).length > 0
+  const { studies, channels: each } = now.config
+  const older = loss || now.unsaid || studies?.[now.name] ? '' : stated(studies?.[place.study])
+  const olderEach = loss || now.unsaid ? [] : Object.entries(each ?? {}).flatMap(([key, l]) => {
+    const [id, channel] = key.split('/')
+    return id === place.study && !each![now.name + '/' + channel] && stated(l) ? [channel + '：' + stated(l)] : []
+  })
+  const own = typed || studies?.[now.name] || loss || now.unsaid || older && free ? { [now.name]: numbers(study) } : {}
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>{loss ? '有版本遗失' : '版本 ' + now.config.version}</small></h2>
     <Study place={place} />
@@ -222,6 +233,12 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
     {s && <><p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed}{s.Unknown > 0 && `（其中费用未知 ${s.Unknown}）`} · 排队 {s.Queued}</p>
     <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p></>}
     <h3>本研究上限</h3>
+    {older && <div className="warning" data-testid="budget-older">
+      <p>本研究还没有自己的上限，正在沿用以前只写编号「{place.study}」的上限：{older}。填写下面任何一项，就改用本研究自己的上限，没填的项不设上限。</p>
+      <label><input type="checkbox" data-testid="budget-free" disabled={busy || typed} checked={free && !typed}
+        onChange={e => setFree(e.target.checked)} />本研究不设上限，不再沿用</label>
+    </div>}
+    {olderEach.length > 0 && <p className="warning" data-testid="budget-older-channels">这些通道正在沿用以前只写编号「{place.study}」的上限 · {olderEach.join('；')}</p>}
     {(Object.keys(names) as (keyof Limits)[]).map(k => <Amount key={k} id={'budget-' + k} label={names[k] + '，留空为不设'}
       disabled={busy} value={study[k] ?? ''} set={v => setStudy({ ...study, [k]: v })} />)}
     <h3>单次价格</h3>

@@ -192,8 +192,8 @@ func TestEarlierLimits(t *testing.T) {
 // A use from before counts for the study of its task. If that does not say the
 // kind either, it is in the way of both studies, but only at their limit.
 func TestEarlierUses(t *testing.T) {
-	for _, known := range []bool{true, false} {
-		t.Run(map[bool]string{true: "task says", false: "nothing says"}[known], func(t *testing.T) {
+	for how, known := range map[string]bool{"task says": true, "its base run says": true, "nothing says": false} {
+		t.Run(how, func(t *testing.T) {
 			s := openBudget(t)
 			wire(s, req)
 			check(t, Publish(s, Config{Prices: map[string]int64{"c/call": 6}, Studies: map[string]Limits{"s@synthetic": {Count: 2}, "s@real": {Count: 2}}}, true, 0))
@@ -203,8 +203,11 @@ func TestEarlierUses(t *testing.T) {
 			j, e := s.Dispatch(model("old"))
 			check(t, e)
 			unsay(t, s, authority(j.ID))
-			if !known {
+			if how != "task says" {
 				unsay(t, s, "tasks/t/task.json")
+			}
+			if how == "its base run says" {
+				s.Identify = func(t jobs.Task) jobs.Task { t.Synthetic = jobs.Synthetic; return t }
 			}
 			for name, study := range kinds {
 				check(t, Reserve(s, &jobs.Job{ID: name}, of(study)))
@@ -247,6 +250,185 @@ func TestLostLimits(t *testing.T) {
 		}
 		if e := Reserve(s, &jobs.Job{ID: "two"}, of(kinds["synthetic"])); !errors.Is(e, jobs.ErrUnverified) {
 			t.Fatal(lost, e)
+		}
+	}
+}
+
+// Work says which limits it was let out under. So without a single file of them it is
+// known that there were some, and what was used up stays used up.
+func TestLostLimitsThatWorkUsed(t *testing.T) {
+	const v1, v2 = "budget/v1.json", "budget/v2.json"
+	free := req
+	free.Price = "" // nothing asks for its price
+	other := free
+	other.Synthetic = jobs.Real
+	for what, x := range map[string]struct {
+		gone []string
+		says []string
+	}{
+		"the last version, and an earlier shortcut": {[]string{v2}, []string{v2}},
+		"all versions and the shortcut":             {[]string{v1, v2, "budget/prices.json"}, []string{v1, v2, "budget/prices.json"}},
+		"the whole directory":                       {[]string{"budget"}, []string{v1, v2, "budget/prices.json", meteringFile}},
+		"the log as well":                           {[]string{"budget", "events.jsonl"}, []string{v1, v2, meteringFile}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			s := openBudget(t)
+			wire(s, free)
+			limits := Config{Studies: map[string]Limits{"s@synthetic": {Count: 1}, "s@real": {Count: 3}}}
+			check(t, Publish(s, limits, true, 0))
+			early, e := s.Root.ReadFile("budget/prices.json")
+			check(t, e)
+			check(t, Publish(s, limits, true, 1))
+			j, e := s.Dispatch(model("first"))
+			check(t, e)
+			check(t, s.Accept(j.ID, "p"))
+			check(t, s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}))
+			check(t, s.Settle(j.ID, "p", 0))
+			for _, name := range x.gone {
+				check(t, s.Root.RemoveAll(name))
+			}
+			if len(x.gone) == 1 && x.gone[0] == v2 {
+				check(t, s.Root.WriteFile("budget/prices.json", early, 0600))
+			}
+			var lost *jobs.Loss
+			for _, look := range []*jobs.Store{s, {Root: s.Root}} {
+				_, e := Current(look)
+				if !errors.As(e, &lost) || lost.Last != 2 {
+					t.Fatal(e)
+				}
+				for _, part := range x.says {
+					if !strings.Contains(e.Error(), part) {
+						t.Error("does not name", part, e)
+					}
+				}
+			}
+			if j, e := s.Dispatch(model("second")); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal("no limit", j, e)
+			}
+			for base := range 4 {
+				if e := Publish(s, limits, true, base); !errors.Is(e, jobs.ErrUnverified) {
+					t.Fatal("published over it", base, e)
+				}
+			}
+			check(t, s.Recover()) // the program has to start
+			check(t, Republish(s, Config{Studies: map[string]Limits{"s@synthetic": {Count: 1}}}, true, 2))
+			check(t, s.Recover())
+			if c, e := Current(s); e != nil || c.Version != 3 {
+				t.Fatal(c, e)
+			}
+			if st, e := Status(s, kinds["synthetic"], ""); e != nil || st.Count != 1 {
+				t.Fatal("forgot what was used", st, e)
+			}
+			if _, e := s.Dispatch(model("third")); !errors.Is(e, ErrLimit) {
+				t.Fatal(e)
+			}
+			if e := Reserve(s, &jobs.Job{ID: "real"}, other); !errors.Is(e, ErrUnsaid) {
+				t.Fatal(e)
+			}
+		})
+	}
+	// Work that lost its commitment is not taken for work from before metering, when
+	// local work needed none.
+	s := openBudget(t)
+	wire(s, free)
+	s.Reserve = func(j *jobs.Job) error {
+		r := free
+		if j.Kind == "preview" {
+			r = Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "local", Local: true, Seconds: 1}
+		}
+		return Reserve(s, j, r)
+	}
+	check(t, Publish(s, Config{}, true, 0))
+	j, e := s.Dispatch(jobs.Binding{RequestID: "first", TaskID: "t", StepKey: "first", OriginStep: "first", Kind: "preview", Executor: "here"})
+	check(t, e)
+	_, e = s.Dispatch(model("second"))
+	check(t, e)
+	check(t, errors.Join(s.Root.RemoveAll("budget"), s.Root.Remove(authority(j.ID))))
+	check(t, Republish(s, Config{Studies: map[string]Limits{"s@synthetic": {}}}, true, 1))
+	if _, e := Status(s, kinds["synthetic"], ""); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), authority(j.ID)) {
+		t.Fatal(e)
+	}
+}
+
+// The start leaves work alone whose policy nobody can read, and mends the rest. A
+// damaged commitment still stops it.
+func TestRepairPastLostPolicy(t *testing.T) {
+	for lost, other := range map[string]string{"one": "two", "two": "one"} {
+		s := openBudget(t)
+		wire(s, req)
+		c := config(6)
+		c.Studies = nil
+		check(t, Publish(s, c, true, 0))
+		cut := errors.New("cut")
+		for _, id := range []string{lost, other} {
+			j, e := s.Dispatch(model(id))
+			check(t, e)
+			check(t, errors.Join(s.Accept(j.ID, "p"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"})))
+			if id == other {
+				s.Fault = func(at string) error {
+					if at == "commitment-settled" {
+						return cut
+					}
+					return nil
+				}
+			}
+			if e = s.Settle(j.ID, "p", 6); (e != nil) != (id == other) {
+				t.Fatal(id, e)
+			}
+		}
+		s.Fault = nil
+		s.CheckAllocation = func(j *jobs.Job, _ refs.Study, _, _ string) error {
+			if j.RequestID == lost {
+				return &jobs.Loss{Dir: "policy/s@synthetic", Last: 1}
+			}
+			return nil
+		}
+		check(t, s.Recover())
+		if j, e := s.Get(jobs.ID(other)); e != nil || j.Cost != 6 {
+			t.Error("not mended", other, j, e)
+		}
+		check(t, s.Root.WriteFile(authority(jobs.ID(other)), []byte("{"), 0600))
+		if e := s.Recover(); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), jobs.ID(other)) {
+			t.Error("starts with damage", e)
+		}
+	}
+}
+
+// A limit under a name that no study and no channel has would stop nothing.
+func TestMisplacedLimits(t *testing.T) {
+	for _, x := range []struct {
+		part string
+		keys []string
+	}{
+		{"studies", []string{"s@synthetic/c", "s@synthetic/", "/", "", "s@synthetic/c/d", "c/s@synthetic", "s@other", "s"}},
+		{"channels", []string{"s@synthetic", "s@synthetic/", "/c", "s@synthetic//c", "s@synthetic/c/d", "s@synthetic/a b", "s@synthetic/..", "s/c", "c"}},
+	} {
+		for _, key := range x.keys {
+			s := openBudget(t)
+			check(t, Publish(s, config(6), true, 0))
+			set := func(n int) Config {
+				c := config(6)
+				if x.part == "studies" {
+					c.Studies[key] = Limits{Count: n}
+				} else {
+					c.Channels = map[string]Limits{key: {Count: n}}
+				}
+				return c
+			}
+			if e := Publish(s, set(1), true, 1); !errors.Is(e, jobs.ErrConflict) && !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "額度上限 "+key) {
+				t.Errorf("%s %q: %v", x.part, key, e)
+			}
+			if c, e := Current(s); e != nil || c.Version != 1 {
+				t.Error(key, c, e)
+			}
+			// One from before stays as long as nobody changes it.
+			old := set(1)
+			old.Schema, old.Version, old.Listed = "ariadne.budget/v1", 1, true
+			check(t, s.Locked(func() error { return s.SaveLocked("budget/v1.json", old) }))
+			check(t, Publish(s, set(1), true, 1))
+			if e := Publish(s, set(2), true, 2); e == nil {
+				t.Errorf("%s %q was changed", x.part, key)
+			}
 		}
 	}
 }

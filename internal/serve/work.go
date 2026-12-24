@@ -359,7 +359,11 @@ func studyIn(raw []byte) (study About) {
 }
 
 // studyOf names the study of a task, or none if nobody can tell.
-func (d *desk) studyOf(task string) About { return TaskStudy(d.work, task) }
+func (d *desk) studyOf(task string) About {
+	a := TaskStudy(d.work, task)
+	t := lineage.Identify(d.work, d.runs, jobs.Task{ID: task, Study: a.ID, Synthetic: a.Kind})
+	return About{t.Study, t.Synthetic}
+}
 
 func TaskStudy(work *os.Root, task string) About {
 	raw, e := work.ReadFile("tasks/" + task + "/task.json")
@@ -485,7 +489,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(d.ending, cancel)()
-		d.s.Handler(func(rows []jobs.Event) error { return d.bench.Shown.NoteReply("task", About{}, rows) }).ServeHTTP(w, r.WithContext(ctx))
+		d.s.Handler(d.eventsShown).ServeHTTP(w, r.WithContext(ctx))
 		return true
 	}
 	for _, x := range routes {
@@ -506,6 +510,26 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		return true
 	}
 	return false
+}
+
+// eventsShown writes down the results that a part of the log quotes, for the study of
+// the task that each event is about.
+func (d *desk) eventsShown(rows []jobs.Event) error {
+	of, studies := map[About][]jobs.Event{}, map[string]About{}
+	for _, ev := range rows {
+		study, known := studies[ev.TaskID]
+		if !known {
+			study = d.studyOf(ev.TaskID)
+			studies[ev.TaskID] = study
+		}
+		of[study] = append(of[study], ev)
+	}
+	for study, list := range of {
+		if e := d.bench.Shown.NoteReply("task", study, list); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // fields names the columns of a study.
@@ -625,6 +649,7 @@ func (c *visit) taskOf(id string) (*taskView, error) {
 	if json.Unmarshal(data, &v.Task) != nil || v.Task.ID != id {
 		return nil, jobs.ErrUnverified
 	}
+	v.Task = lineage.Identify(c.work, c.runs, v.Task)
 	if strings.HasPrefix(id, "agent-") {
 		// Read first: a task that ends meanwhile then looks as if it still ran,
 		// and not as if it had ended with an unfinished turn.
@@ -780,7 +805,7 @@ func (c *visit) resumedJob(request string, in approval) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Confirm == confirmRisk && in.Reason != "" && r.Approval == in.Reason && j.Waiting != "paused" {
+	if r, e := policy.RiskState(c.s, c.id); e == nil && r.Approved && in.Confirm == confirmRisk && in.Reason != "" && r.Approval == in.Reason && (in.Dissent || !r.DissentSeen) && j.Waiting != "paused" {
 		return c.job(c.id)
 	}
 	return c.pausedJob(request, nothing{})
@@ -821,7 +846,7 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	want := in.Policy
 	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
 	want.Listed, want.Repaired = made.Listed, made.Repaired
-	if !same(made, want) {
+	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -839,7 +864,7 @@ func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
 	}
 	want := in.Config
 	want.Schema, want.Version, want.Listed, want.Repaired = made.Schema, made.Version, made.Listed, made.Repaired
-	if !same(made, want) {
+	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -974,13 +999,7 @@ func (c *visit) handBack(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
-	base := ""
-	if v.Agent != nil {
-		base = v.Agent.Spec.Base
-	} else if v.Errand != nil {
-		base = v.Errand.Base
-	}
-	study, e := c.owner(v.Task, base)
+	study, e := v.Task.Owner()
 	if e != nil { // it is handed back all the same
 		return map[string]any{"handback": b, "budget": nil}, nil
 	}
@@ -1015,7 +1034,7 @@ func (c *visit) unattended(j *jobs.Job) bool {
 		if e != nil {
 			return false
 		}
-		study, e := c.owner(t, x.Base)
+		study, e := t.Owner()
 		if e != nil {
 			return false
 		}
@@ -1393,12 +1412,8 @@ func (c *visit) reviewer(j *jobs.Job) (q agent.Reviewer, ok bool, e error) {
 	if e != nil || r.Review.RequestID != j.RequestID {
 		return q, false, nil
 	}
-	data, e := c.work.ReadFile("tasks/" + j.TaskID + "/task.json")
+	t, e := c.s.TaskOf(j.TaskID)
 	if e != nil {
-		return q, true, e
-	}
-	var t jobs.Task
-	if e = json.Unmarshal(data, &t); e != nil {
 		return q, true, e
 	}
 	of, e := c.s.Get(r.Job)
@@ -1447,6 +1462,12 @@ func (c *visit) channels() (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	var study refs.Study
+	if q := c.r.URL.Query(); q.Has("study") {
+		if study, e = c.asked(q.Get("study")); e != nil {
+			return nil, e
+		}
+	}
 	out := []channelView{}
 	for _, name := range names {
 		id, ok := strings.CutSuffix(name, ".json")
@@ -1466,10 +1487,8 @@ func (c *visit) channels() (any, error) {
 				v.Access, e = c.Evidence(s)
 			}
 		}
-		// The other steps are kept from the last probe. The policy may have
-		// changed since then.
-		if e == nil && v.Access != nil && v.Access.Study != "" {
-			e = c.granted(v.Access, action)
+		if e == nil && v.Access != nil && study.ID != "" {
+			*v.Access, e = v.Access.For(c.s, study, action)
 		}
 		if e != nil {
 			v.Problem = describe(e)
@@ -1477,18 +1496,6 @@ func (c *visit) channels() (any, error) {
 		out = append(out, v)
 	}
 	return map[string]any{"channels": out}, nil
-}
-
-// granted brings up to date what the policy lets a channel do. A record from
-// before the kind was written may be about either of two studies.
-func (c *visit) granted(a *agent.Access, action string) error {
-	study, e := jobs.Owner("通道 "+a.Channel+" 的探測紀錄", a.Study, a.Synthetic)
-	if e != nil {
-		a.Authorized = agent.NewAccess(a.Channel, study, a.Executor).Authorized
-		return e
-	}
-	a.Authorized, e = agent.Granted(c.s, study, a.Channel, a.Executor, action)
-	return e
 }
 
 func (c *visit) probe(_ string, in struct {

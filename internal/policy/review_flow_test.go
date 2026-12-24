@@ -474,10 +474,16 @@ func TestReviewFlow(t *testing.T) {
 // Simulate a changed price at the last durable boundary before issuance.
 // The injected snapshot is written under the dispatch lock already held here.
 // A review is a task in the study of the job that it looks at. If the task of
-// that job does not say which study this is, no review of it can start.
+// that job does not say which study this is, and nothing else does, no review of it
+// can start.
 func TestReviewTask(t *testing.T) {
-	for said, want := range map[string]jobs.StudyKind{`"synthetic":true,`: jobs.Synthetic, `"synthetic":false,`: jobs.Real, "": jobs.Unsaid} {
+	for how, want := range map[string]jobs.StudyKind{`"synthetic":true,`: jobs.Synthetic, `"synthetic":false,`: jobs.Real, "": jobs.Unsaid, "its base run says": jobs.Synthetic} {
 		s, b, peer := setupFlow(t, "review-task")
+		said := how
+		if how == "its base run says" {
+			said = ""
+			s.Identify = func(t jobs.Task) jobs.Task { t.Synthetic = jobs.Synthetic; return t }
+		}
 		raw, e := s.Root.ReadFile("tasks/task/task.json")
 		requireOK(t, e)
 		requireOK(t, s.Root.WriteFile("tasks/task/task.json", []byte(strings.Replace(string(raw), `"synthetic":true,`, said, 1)), 0600))
@@ -500,7 +506,7 @@ func TestReviewTask(t *testing.T) {
 			var of jobs.Task
 			requireOK(t, load(s, "tasks/"+bind.TaskID+"/task.json", &of))
 			if of.Study != "study" || of.Synthetic != want {
-				t.Errorf("%s: %+v", said, of)
+				t.Errorf("%s: %+v", how, of)
 			}
 			return s.ExecuteExternal(bind, flowRun(s, &reviews))
 		})
@@ -509,7 +515,7 @@ func TestReviewTask(t *testing.T) {
 				t.Error(e, reviews)
 			}
 		} else if e != nil || reviews != 1 {
-			t.Error(said, e, reviews)
+			t.Error(how, e, reviews)
 		}
 	}
 }

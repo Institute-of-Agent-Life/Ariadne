@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
@@ -95,49 +96,61 @@ func TestIdeaForTwin(t *testing.T) {
 			t.Error(x.study, e)
 		}
 	}
-	// The run says the kind for a task from before, and nothing else does.
-	if study, e := l.desk.owner(jobs.Task{ID: "old", Study: "t01"}, run); e != nil || study != (refs.Study{ID: "t01"}) {
-		t.Error(study, e)
-	}
-	var unsaid *jobs.UnsaidError
-	if _, e := l.desk.owner(jobs.Task{ID: "old", Study: "t01"}, "gone"); !errors.As(e, &unsaid) || !strings.Contains(describe(e), "old") {
-		t.Error(e)
-	}
 }
 
-// The permission of a channel is shown for the study of its last probe. An
-// earlier record does not say which that was.
-func TestEarlierAccess(t *testing.T) {
+// What is known of a channel holds for every study. Whether it may be used is told for
+// the study that the window asks about, and a probe for one changes nothing in the other.
+func TestTwinChannels(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
-	file := l.work + "/channels/yuki/" + l.fps["yuki"] + ".json"
-	view := func() channelView {
+	asked := func(query string) agent.Access {
 		t.Helper()
-		for _, v := range l.channels() {
-			if v.ID == "yuki" {
-				return v
+		var v struct{ Channels []channelView }
+		l.ask("channels"+query, nil, &v)
+		for _, x := range v.Channels {
+			if x.ID == "yuki" {
+				if x.Problem != "" || x.Access == nil {
+					t.Fatal(string(encoded(x)))
+				}
+				return *x.Access
 			}
 		}
 		t.Fatal("no channel")
-		return channelView{}
+		return agent.Access{}
 	}
-	if v := view(); v.Problem != "" || !v.Access.Authorized.Passed || v.Access.Synthetic != jobs.Synthetic {
-		t.Fatal(string(encoded(v)))
+	const practice, real = "?study=t01&synthetic=true", "?study=t01&synthetic=false"
+	must(t, agent.PassTrial(l.desk.s, "yuki", l.fps["yuki"], "job", "合成樣例"))
+	check := func() {
+		t.Helper()
+		for query, want := range map[string]struct {
+			kind       jobs.StudyKind
+			study      string
+			authorized bool
+		}{practice: {jobs.Synthetic, "t01", true}, real: {jobs.Real, "t01", false}, "": {}} {
+			if a := asked(query); a.Synthetic != want.kind || a.Study != want.study || a.Authorized.Passed != want.authorized || !a.Found.Passed || !a.SamplePassed.Passed {
+				t.Fatal(query, string(encoded(a)))
+			}
+		}
 	}
-	l.probe("yuki") // from now on the record itself says that it is authorized
-	whole := contents(t, file)
-	old := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
-	if bytes.Equal(old, whole) {
-		t.Fatal(string(whole))
+	check()
+	for i, synthetic := range []bool{false, true, false} {
+		var a agent.Access
+		l.ask("channels/yuki/probe", object{"request_id": fmt.Sprint("again-", i), "body": object{"study": "t01", "synthetic": synthetic}}, &a)
+		if a.Authorized.Passed != synthetic || !a.SamplePassed.Passed {
+			t.Fatal(synthetic, string(encoded(a)))
+		}
+		check()
 	}
+	for _, query := range []string{"?study=t01", "?study=t01&synthetic=maybe", "?study=&synthetic=true"} {
+		if code, got := l.call("channels"+query, nil); code != 400 {
+			t.Error(query, code, string(got))
+		}
+	}
+	// A record from before says for whom it was probed last, and may be wrong by now.
+	file := l.work + "/channels/yuki/" + l.fps["yuki"] + ".json"
+	old := bytes.Replace(contents(t, file), []byte(`"executor":`), []byte(`"study":"t01","authorized":{"passed":true,"without":""},"executor":`), 1)
 	must(t, os.WriteFile(file, old, 0600))
-	if v := view(); !strings.Contains(v.Problem, "通道 yuki 的探測紀錄") || v.Access.Authorized.Passed || !v.Access.Found.Passed {
-		t.Fatal(string(encoded(v)))
-	}
-	l.probe("yuki")
-	if v := view(); v.Problem != "" || !v.Access.Authorized.Passed {
-		t.Fatal(string(encoded(v)))
-	}
+	check()
 }
 
 // Work on a task from before can be handed back, though nobody knows whose budget
@@ -263,8 +276,11 @@ func TestRepublishAfterLoss(t *testing.T) {
 				t.Fatal(code, string(got))
 			}
 		}
-		if code, got := send("other", last, false); code != 409 {
-			t.Fatal("a plain request passes for that one", code, string(got))
+		// A plain request did not decide that, also if it asked for the same before.
+		for _, id := range []string{"other", fmt.Sprint("plain-", last)} {
+			if code, got := send(id, last, false); code != 409 {
+				t.Fatal(id, "passes for that one", code, string(got))
+			}
 		}
 		l.ask(x.read, nil, &now)
 		if max(now.Version, now.Config.Version) != last+1 || now.Unsaid {
@@ -276,5 +292,24 @@ func TestRepublishAfterLoss(t *testing.T) {
 	l.ask("budget?study=t01&synthetic=false", nil, &other)
 	if !other.Unsaid {
 		t.Fatal("looks as if it had no limits")
+	}
+}
+
+// An approval that says the researcher saw the other opinion is not the one of a
+// request that does not say so.
+func TestApprovalWithDissent(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	j, e := (&jobs.Store{Root: l.desk.work}).Dispatch(jobs.Binding{RequestID: "turn", TaskID: "task", StepKey: "turn", OriginStep: "turn", Kind: "model_turn", ContextID: "c", ContextSHA256: "d"})
+	must(t, e)
+	what := "jobs/" + j.ID + "/resume"
+	_, e = l.desk.once("asked", "POST /v1/"+what, nil, nil, func() (any, error) { return true, nil })
+	must(t, e)
+	for _, x := range []struct{ kept, says, done bool }{{true, true, true}, {true, false, false}, {false, false, true}} {
+		must(t, l.desk.keep("policy/risks/"+j.ID+".json", policy.Risk{Job: j.ID, Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic}, Approved: true, Approval: "已核對", DissentSeen: x.kept}))
+		c := &visit{desk: l.desk, id: j.ID, path: what}
+		if got, e := c.resumedJob("asked", approval{Confirm: confirmRisk, Reason: "已核對", Dissent: x.says}); e != nil || (got != nil) != x.done {
+			t.Error(x, got, e)
+		}
 	}
 }

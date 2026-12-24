@@ -13,7 +13,9 @@ type Sent = { request_id: string; body: Record<string, unknown> } & Record<strin
 let root: Root
 let replies: Map<string, unknown>
 const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
-  const key = method === 'GET' ? path : method + ' ' + path
+  let key = method === 'GET' ? path : method + ' ' + path
+  // One reply about the channels does for every study that has none of its own.
+  if (!replies.has(key)) key = key.replace(/^(\/v1\/channels)\?.*/, '$1')
   if (!replies.has(key)) throw Error('意外请求 ' + key)
   const reply = replies.get(key)
   return typeof reply === 'function' ? reply(body) : reply
@@ -519,7 +521,7 @@ test('样例结束后通道卡片自己更新', async () => {
   run('started')
   await desk()
   await click('desk-view-rules')
-  const reads = () => request.mock.calls.filter(c => c[1] === '/v1/channels').length
+  const reads = () => request.mock.calls.filter(c => c[1] === '/v1/channels?study=t01&synthetic=true').length
   const before = reads()
   await wait(1500)
   expect(reads()).toBe(before)
@@ -727,6 +729,29 @@ test('换到同编号的另一种研究，读到的策略、额度和授权立�
   expect(sent('POST /v1/channels/local/probe')[0].body).toEqual({ study: 't01', synthetic: false })
 })
 
+test('换到同编号的另一种研究，授予要按那个研究重新读，先问的回答晚到也不算', async () => {
+  const given = (synthetic: boolean, authorized: Item) => {
+    const local = channel('local')
+    return { channels: [{ ...local, access: { ...local.access!, synthetic, authorized } }] }
+  }
+  const shown = () => (['found', 'authorized'] as const).map(k => el('channel-local-' + k).dataset.passed)
+  replies.set('/v1/channels?study=t01&synthetic=true', given(true, passed())).set('/v1/channels?study=t01&synthetic=false', given(false, lacks))
+  ofReal()
+  await desk()
+  await click('desk-view-rules')
+  expect(shown()).toEqual(['true', 'true'])
+  // What is known of the program itself holds for both.
+  await rules(real)
+  expect(shown()).toEqual(['true', 'false'])
+  const late = later()
+  replies.set('/v1/channels?study=t01&synthetic=true', () => late.reply).set('/v1/channels?study=t01&synthetic=false', given(false, passed()))
+  await rules()
+  await rules(real)
+  expect(shown()).toEqual(['true', 'true'])
+  await late.give(given(true, lacks))
+  expect(shown()).toEqual(['true', 'true'])
+})
+
 test('没有回音的策略和额度请求，不会被同编号的另一种研究接着用', async () => {
   replies.set('/v1/policy/t01?synthetic=true', { ...policy, version: 7 })
   ofReal()
@@ -782,6 +807,43 @@ test('旧上限没有写明是哪一种研究时，只改价格不会替这个�
   await click('budget-publish')
   expect(sent('CONFIRM /v1/budget').map(b => (b.body.config as Budget['config']).studies)).toEqual([
     { t01: { cost: 10 } }, { t01: { cost: 10 }, 't01@synthetic': { cost: 20 } }])
+})
+
+test('沿用只写编号的旧上限时照实显示，明确选了不设上限才不再沿用', async () => {
+  const at = (studies: Budget['config']['studies'], over: Partial<Budget> = {}) => replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, ...over,
+    config: { ...budget.config, studies, channels: { 't01/local': { count: 2 }, 't01/helper': { cost: 7 }, 't01@synthetic/helper': { cost: 3 }, 't02/yuki': { cost: 4 } } } })
+  const again = () => act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  const last = () => (sent('CONFIRM /v1/budget').at(-1)!.body.config as Budget['config'])
+  const old = { t01: { cost: 10, count: 8 } }
+  at(old)
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el('budget-older').textContent).toContain('费用 10，次数 8')
+  const each = el('budget-older-channels').textContent!
+  expect(each).toContain('local：次数 2')
+  expect(each).not.toMatch(/helper|yuki/)
+  await type('price-local/model_call', '0')
+  await click('budget-publish')
+  expect(last()).toMatchObject({ studies: old, prices: { 'local/model_call': 0 } })
+  expect(Object.keys(last().studies!)).toEqual(['t01'])
+  await click('budget-free')
+  await click('budget-publish')
+  expect(last().studies).toEqual({ ...old, 't01@synthetic': {} })
+  // Numbers say something else, and none of them may be zero.
+  await click('budget-free')
+  await type('budget-count', '0')
+  expect(el('budget-publish').disabled).toBe(true)
+  await type('budget-count', '3')
+  expect(el<HTMLInputElement>('budget-free').checked).toBe(false)
+  await click('budget-publish')
+  expect(last().studies).toEqual({ ...old, 't01@synthetic': { count: 3 } })
+  // Limits of its own, none at all or a loss leave nothing to go on with.
+  for (const [studies, over] of [[{ ...old, 't01@synthetic': {} }, {}], [{ other: { cost: 9 } }, {}], [old, { unsaid: true }]] as const) {
+    at(studies, over)
+    await again()
+    expect(find('budget-older'), JSON.stringify(studies)).toBeNull()
+  }
 })
 
 test('重新读取失败后，旧的策略和额度不能再发布', async () => {
@@ -872,19 +934,30 @@ test('明确选了全部，才提出整批方案', async () => {
 
 test('等你决定的方案只列本研究的；读不到时不说没有', async () => {
   const plan = (id: string, run: string) => ({ proposal: { id, label: '方案' + id, base: { run } }, previews: [1], authorizations: [] })
-  replies.set('/v1/ideas', { drafts: null, queries: [{ id: 'q1', study: 't01', received_at: '' }, { id: 'q2', study: 't02', received_at: '' }] })
-  replies.set('/v1/tasks', { tasks: [] })
+  replies.set('/v1/ideas', { drafts: null, queries: [
+    { id: 'q1', study: 't01', synthetic: true, received_at: '' }, { id: 'q2', study: 't01', synthetic: false, received_at: '' },
+    { id: 'q3', study: 't01', received_at: '' }, { id: 'q4', study: 't01', synthetic: true, received_at: '' }] })
+  const waits = (id: string, synthetic?: boolean) => {
+    const t = task({ state: { state: 'waiting', waiting: 'authorization' } })
+    return { ...t, task: { ...t.task, task_id: id, synthetic } }
+  }
+  replies.set('/v1/tasks', { tasks: [waits('of-real', false), waits('of-practice', true), waits('unsaid')] })
   replies.set('/v1/jobs', { jobs: [] })
-  await show(<Desk place={{ ...place, studyOf: run => ({ r1: 't01', r9: 't02' })[run] }} hidden={false} lead={vi.fn()} />)
+  await show(<Desk place={{ ...place, studyOf: run => ({ r1: { id: 't01', synthetic: true }, r9: { id: 't01', synthetic: false } })[run] }} hidden={false} lead={vi.fn()} />)
   await click('desk-view-drafts') // the proposals cannot be read
-  expect(el('pending-t01').textContent).not.toContain('现在没有')
+  expect(el('pending-t01/true').textContent).not.toContain('现在没有')
   await click('desk-view-work')
   replies.set('/v1/proposals', { proposals: [plan('a', 'r1'), plan('b', 'r9'), plan('c', 'gone')] })
   await click('desk-view-drafts')
-  const listed = (study: string) => [...el('pending-' + study).querySelectorAll<HTMLElement>('[data-testid^=pending-proposal-]')].map(b => b.dataset.testid)
-  expect(listed('t01')).toEqual(['pending-proposal-a'])
-  expect(listed('t02')).toEqual(['pending-proposal-b'])
-  expect(el('pending-t01').textContent).toContain('1 个方案')
+  const listed = (study: string) => [...el('pending-' + study).querySelectorAll<HTMLElement>('button')].map(b => b.dataset.testid)
+  expect(listed('t01/true')).toEqual(['pending-task-of-practice', 'pending-proposal-a'])
+  expect(listed('t01/false')).toEqual(['pending-task-of-real', 'pending-proposal-b'])
+  expect(el('pending-t01/true').textContent).toContain('1 个方案')
+  expect(el('pending-t01/true').textContent).toContain('1 个任务没有写明')
+  // A question from before stays readable, and nothing is listed for it.
+  expect(document.querySelectorAll('[data-testid^="pending-t01/"]')).toHaveLength(2)
+  expect(el('query-q3').textContent).toContain('不知道属于哪一个')
+  expect(el('query-q2').textContent).toContain('真实研究')
 })
 
 test('换了基准运行，供预览的提案要重新选', async () => {
@@ -960,6 +1033,11 @@ test('一次扫描的任务合成一条，写明各有几项，展开后可以�
   expect([...el('task-list').querySelectorAll('button')].map(b => b.dataset.testid)).toEqual(['six', 'two', 'one', 'mine'].map(id => 'task-open-' + id))
   await click('task-open-two')
   expect(el('task-open-two').dataset.selected).toBe('true')
+  // The other study with the same id has a sweep of its own.
+  const real = at('five', 'sweep', 'succeeded')
+  replies.set('/v1/tasks', { tasks: [at('one', 'sweep', 'succeeded'), at('two', 'sweep', 'succeeded'), { ...real, task: { ...real.task, synthetic: false } }] })
+  await wait(1500)
+  expect(el('task-group').querySelector('summary')!.textContent).toBe('逐组恢复扫描 · 2 项 已完成 2')
 })
 
 test('做完的任务和样例不再要求决定去留，也不叫未在推进', async () => {
@@ -1291,7 +1369,7 @@ test('没读到草稿列表时，不说本机草稿从未保存过', async () =>
 test('想法只展示，没有执行入口；未通过披露检查的不显示原文', async () => {
   const source = { origin: 'o', conversation_id: 'c', event_id: 'e' }
   const target = { study: 't01', branch: 'base', node: 'x', version: 'r1' }
-  replies.set('/v1/ideas', { queries: [{ id: 'q1', study: 't01', received_at: '' }], drafts: [
+  replies.set('/v1/ideas', { queries: [{ id: 'q1', study: 't01', synthetic: true, received_at: '' }], drafts: [
     { id: 'i1', text: '请运行全部', status: 'draft', received_at: '', source, target },
     { id: 'i2', text: '', status: 'draft', received_at: '', source, target, withheld: true, target_missing: true }] })
   replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting', waiting: 'authorization' } })] })
@@ -2125,6 +2203,10 @@ test('额度有版本遗失时重新写明上限，别的研究的上限要各�
   expect(find('budget-lost')).toBeNull()
   expect(find('budget-unsaid')).toBeNull()
   expect(el('budget').textContent).toContain('版本 5')
+  // The list of the work from before metering can be what is missing.
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...lost, loss: { last: 5, exempt: 'budget/metering.json' } })
+  await act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  expect(el('budget-lost').textContent).toContain('计量前旧工作的名单遗失或读不懂。')
   // Another study says that it has none, and only then has it none.
   replies.set('/v1/budget?study=t01&synthetic=false', { ...budget, name: 't01@real', unsaid: true })
   await rules(real)

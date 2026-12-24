@@ -124,10 +124,11 @@ func TestBrokenCommitment(t *testing.T) {
 			check(t, e)
 			v, e := lookup(s, j.ID)
 			check(t, e)
-			name := authority(j.ID)
+			name, blamed := authority(j.ID), j.ID
 			switch bad {
 			case "metering":
-				check(t, s.Root.Remove("budget/metering.json"))
+				blamed = meteringFile
+				check(t, s.Root.Remove(meteringFile))
 			case "missing":
 				check(t, s.Root.Remove(name))
 			case "broken":
@@ -144,7 +145,7 @@ func TestBrokenCommitment(t *testing.T) {
 				check(t, s.SaveLocked(name, v))
 			}
 			e = Reserve(s, &jobs.Job{ID: "second"}, req)
-			if e == nil || !strings.Contains(e.Error(), j.ID) {
+			if e == nil || !strings.Contains(e.Error(), blamed) {
 				t.Fatal(e)
 			}
 			t.Log(e)

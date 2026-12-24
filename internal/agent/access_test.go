@@ -97,8 +97,8 @@ func TestCapability(t *testing.T) {
 	}
 }
 
-// What was found out about a channel in a synthetic study is not taken for the
-// real study with the same id.
+// What is found out about a channel holds for the program, whichever study it was asked
+// in. What the program may do is told by the policy of each study.
 func TestTwinAccess(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -106,37 +106,55 @@ func TestTwinAccess(t *testing.T) {
 	f.permit("summary", actions, q.Settings)
 	_, e := f.Capability(t.Context(), q)
 	must(t, e)
-	const all, none = "found handshake authenticated authorized sample_passed", "found handshake authenticated"
+	const all, none = "found handshake authenticated authorized sample_passed", "found handshake authenticated sample_passed"
 	probe := func(synthetic bool, want string) {
 		t.Helper()
 		a, e := f.Probe(t.Context(), q.Settings, refs.Study{ID: "t01", Synthetic: synthetic})
-		if must(t, e); passedItems(a) != want || a.Synthetic != jobs.KindOf(synthetic) {
+		if must(t, e); passedItems(a) != want || a.Study != "t01" || a.Synthetic != jobs.KindOf(synthetic) {
 			t.Fatal(string(encode(a)))
 		}
 	}
-	probe(true, all)
-	probe(false, none)
-	// A record from before does not say which of the two it is about.
-	probe(true, none+" authorized")
+	for range 2 {
+		probe(true, all)
+		probe(false, none)
+	}
 	a, e := f.Evidence(q.Settings)
 	must(t, e)
-	must(t, PassTrial(f.s, a.Channel, a.Executor, "job", "合成樣例"))
-	probe(true, all)
+	for _, synthetic := range []bool{true, false} {
+		x, e := a.For(f.s, refs.Study{ID: "t01", Synthetic: synthetic}, "model_call")
+		if must(t, e); x.Authorized.Passed != synthetic || !x.SamplePassed.Passed {
+			t.Fatal(string(encode(x)))
+		}
+	}
+	must(t, passed(f.s, a.Channel, a.Executor))
 	file := f.work + "/" + accessFile(a.Channel, a.Executor)
-	old := bytes.Replace(read(t, file), []byte(`"synthetic":true,`), nil, 1)
+	raw := read(t, file)
+	for _, part := range []string{`"study"`, `"synthetic":`, `"authorized"`} {
+		if bytes.Contains(raw, []byte(part)) {
+			t.Error("kept", part)
+		}
+	}
+	// A record from before names the study of its last probe.
+	old := bytes.Replace(raw, []byte(`"executor":`), []byte(`"study":"t01","synthetic":false,"authorized":{"passed":true,"without":""},"executor":`), 1)
 	must(t, os.WriteFile(file, old, 0600))
-	probe(true, none+" authorized")
+	if x, e := f.Evidence(q.Settings); e != nil || x.Authorized.Passed || x.Study != "" {
+		t.Fatal(x, e)
+	}
+	probe(false, none)
+	probe(true, all)
 
 	// The same holds for a channel that something else probes.
-	keep := func(synthetic bool) bool {
-		x, e := Keep(f.s, NewAccess("peer", refs.Study{ID: "t01", Synthetic: synthetic}, a.Executor))
+	keep := func(synthetic bool, fp string) bool {
+		x, e := Keep(f.s, NewAccess("peer", refs.Study{ID: "t01", Synthetic: synthetic}, fp))
 		must(t, e)
 		return x.SamplePassed.Passed
 	}
-	keep(true)
+	if keep(true, a.Executor) {
+		t.Fatal("nothing was passed yet")
+	}
 	must(t, PassTrial(f.s, "peer", a.Executor, "job", "合成樣例"))
-	if !keep(true) || keep(false) {
-		t.Fatal("a sample counts only in the study that it was passed in")
+	if !keep(true, a.Executor) || !keep(false, a.Executor) || keep(true, strings.Repeat("0", 64)) {
+		t.Fatal("a sample counts for the program that passed it")
 	}
 }
 

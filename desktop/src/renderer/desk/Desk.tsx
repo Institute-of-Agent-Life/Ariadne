@@ -21,8 +21,8 @@ const views = { work: '任务', new: '新任务', rules: '通道与权限', draf
 function grouped(tasks: Task[]) {
   const out = new Map<string, Task[]>()
   for (const t of tasks.toReversed()) {
-    const { by, study, branch, task_id } = t.task
-    const key = by === 'sweep' ? JSON.stringify([study, branch]) : task_id
+    const { by, study, synthetic, branch, task_id } = t.task
+    const key = by === 'sweep' ? JSON.stringify([study, synthetic, branch]) : task_id
     out.set(key, [...out.get(key) ?? [], t])
   }
   return [...out.values()]
@@ -43,10 +43,17 @@ export function Desk({ place, hidden, lead, onMade }: {
   const [channels, setChannels] = useState<Channel[]>([])
   const [tick, setTick] = useState(0)
   const { error, run } = useAction()
+  // What a channel may do is read for one study. An answer about the one before it
+  // comes too late.
+  const { study, synthetic } = place
+  const asked = useRef(0)
   const readChannels = useCallback(async () => {
-    setChannels((await api<{ channels: Channel[] }>('channels')).channels)
+    const n = ++asked.current
+    const r = await api<{ channels: Channel[] }>('channels' + (study && '?study=' + encodeURIComponent(study) + '&synthetic=' + !!synthetic))
+    if (n !== asked.current) return
+    setChannels(r.channels)
     setTick(n => n + 1)
-  }, [])
+  }, [study, synthetic])
   // A sample that ended changes what its channel may do.
   const ended = desk.jobs.filter(j => ['exited', 'unverified', 'abandoned'].includes(j.exec)).length
   useEffect(() => { void run(readChannels) }, [readChannels, ended])

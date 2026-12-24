@@ -171,18 +171,20 @@ func TestTwinStudies(t *testing.T) {
 	}
 }
 
-// An earlier task did not say which of the two studies it belongs to.
+// An earlier task did not say which of the two studies it belongs to. The run that it
+// was made on does, as long as that is still the same.
 func TestEarlierTaskCited(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	old := f.task("old", "model/normal.json")
 	f.advance(old, "waiting", "authorization")
 	plan := f.show(old).Turns[2].Calls[0].JobID
-	file := f.work + "/tasks/" + old + "/task.json"
+	file, base := f.work+"/tasks/"+old+"/task.json", f.work+"/"+specFile(old)
 	var task jobs.Task
 	must(t, json.Unmarshal(read(t, file), &task))
 	task.Synthetic = jobs.Unsaid
-	must(t, os.WriteFile(file, encode(task), 0600))
+	before := encode(task)
+	must(t, os.WriteFile(file, before, 0600))
 	f.edit = func(n int, r *model.Response) {
 		r.ToolCalls = nil
 		if n == 1 {
@@ -191,15 +193,54 @@ func TestEarlierTaskCited(t *testing.T) {
 	}
 	id := f.task("new", "model/normal.json")
 	f.advance(id, "waiting", "researcher_input")
-	if c := f.show(id).Turns[0].Calls[0]; c.Outcome != "blocked" || c.Reason != "kind" || !strings.Contains(string(f.bodies[len(f.bodies)-1]), reasons["kind"]) {
+	if c := f.show(id).Turns[0].Calls[0]; c.Outcome != "succeeded" || c.Reason != "" {
 		t.Error(string(encode(c)))
 	}
-	if v := f.show(old); v.Task.ID != old {
-		t.Error("the earlier task cannot be read")
+	if j, e := f.cited(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Real}, plan, "propose"); j != nil || e != nil {
+		t.Error("cited in the other study", j, e)
 	}
-	next := f.request("next", "model/handoff_b.json")
-	if _, e := f.Continue(old, next); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), old) || f.stopped(old) {
+	kept := read(t, base)
+	for what, spoil := range map[string]func() error{
+		"another digest": func() error {
+			return os.WriteFile(base, bytes.Replace(kept, []byte(f.digest), []byte(strings.Repeat("0", 64)), -1), 0600)
+		},
+		"no base": func() error { return os.WriteFile(base, bytes.Replace(kept, []byte(f.base), []byte("gone"), -1), 0600) },
+		"other study": func() error {
+			other := task
+			other.Study = "t09"
+			return errors.Join(os.WriteFile(base, kept, 0600), os.WriteFile(file, encode(other), 0600))
+		},
+	} {
+		must(t, spoil())
+		var unsaid *jobs.UnsaidError
+		of := jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic}
+		if what == "other study" {
+			of.Study = "t09"
+		}
+		if j, e := f.cited(of, plan, "propose"); j != nil || !errors.As(e, &unsaid) || !strings.Contains(e.Error(), old) {
+			t.Error(what, j, e)
+		}
+		if _, e := f.Continue(old, f.request("late", "model/handoff_b.json")); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), old) || f.stopped(old) {
+			t.Error(what, e)
+		}
+		must(t, errors.Join(os.WriteFile(base, kept, 0600), os.WriteFile(file, before, 0600)))
+	}
+	// The turn that cites it names the task, and does not say that there is none.
+	must(t, os.WriteFile(base, bytes.Replace(kept, []byte(f.digest), []byte(strings.Repeat("0", 64)), -1), 0600))
+	f.bodies = nil
+	if _, e := f.Advance(t.Context(), f.task("again", "model/normal.json")); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), old) {
 		t.Error(e)
+	}
+	must(t, os.WriteFile(base, kept, 0600))
+	q := f.request("next", "model/handoff_b.json")
+	f.permit("summary", actions, q.Settings)
+	f.trust(q.Settings)
+	next, e := f.Continue(old, q)
+	if must(t, e); f.show(next).Task.Synthetic != jobs.Synthetic || !f.stopped(old) {
+		t.Error(string(encode(f.show(next).Task)))
+	}
+	if v := f.show(old); v.Task.Synthetic != jobs.Synthetic || !bytes.Equal(read(t, file), before) {
+		t.Error("it is read with its kind, and stays as it was written", v.Task)
 	}
 }
 

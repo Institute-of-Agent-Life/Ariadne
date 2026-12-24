@@ -85,11 +85,27 @@ func (t Task) apart(o Task) bool {
 	return t.Study != "" && o.Study != "" && e == nil && !same
 }
 
+// TaskOf reads a task, with the kind of its study as far as anything tells it.
+func (s *Store) TaskOf(id string) (t Task, e error) {
+	e = s.load("tasks/"+id+"/task.json", &t)
+	return s.identify(t), e
+}
+
+func (s *Store) identify(t Task) Task {
+	if s.Identify != nil {
+		return s.Identify(t)
+	}
+	return t
+}
+
 // follows returns ErrConflict if the task that t continues is of another study. One
 // that is missing or cannot be read says nothing.
 func (s *Store) follows(t Task) error {
-	var from Task
-	if t.ContinuesFrom == "" || s.load("tasks/"+t.ContinuesFrom+"/task.json", &from) != nil || from.ID != t.ContinuesFrom || !t.apart(from) {
+	if t.ContinuesFrom == "" {
+		return nil
+	}
+	from, e := s.TaskOf(t.ContinuesFrom)
+	if e != nil || from.ID != t.ContinuesFrom || !t.apart(from) {
 		return nil
 	}
 	return fmt.Errorf("%w：任务 %s 不能接续任务 %s，两者属于不同的研究", ErrConflict, t.ID, from.ID)
@@ -98,8 +114,8 @@ func (s *Store) follows(t Task) error {
 // elsewhere reports a job whose own task is known to be of another study than what
 // is decided there. Then it does not matter which tasks that one continues.
 func (s *Store) elsewhere(j *Job, decided Task) bool {
-	var of Task
-	return s.load("tasks/"+j.TaskID+"/task.json", &of) == nil && of.ID == j.TaskID && of.apart(decided)
+	of, e := s.TaskOf(j.TaskID)
+	return e == nil && of.ID == j.TaskID && of.apart(decided)
 }
 
 // Repeats reports whether a task is the one that was stored before. One that was

@@ -29,6 +29,7 @@ const plan = (id: string, n: number, result?: Partial<Result> | null, more: obje
 let root: Root
 let replies: Map<string, unknown>
 const request = vi.fn(async (_method: string, path: string, _body?: unknown): Promise<unknown> => {
+  if (!replies.has(path)) path = path.replace(/^(\/v1\/channels)\?.*/, '$1')
   if (!replies.has(path)) throw Error('意外请求 ' + path)
   return replies.get(path)
 })

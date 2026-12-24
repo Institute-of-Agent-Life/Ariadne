@@ -138,18 +138,14 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 			}
 			result.Rules[code] = rule
 		}
-		if st.unsure != nil {
-			return nil, nil, st.unsure
-		}
-		ix := newIndex(st.history)
+		judge := st.judge(sel.allowed)
 		var accepted []aggregate
-		accept := func(x aggregate) string {
-			reason := ix.consider(x, sel.allowed)
-			if reason == "" && len(x.Positive)+len(x.Negative) > 0 {
+		accept := func(x aggregate) (string, error) {
+			reason, e := judge(x)
+			if e == nil && reason == "" && len(x.Positive)+len(x.Negative) > 0 {
 				accepted = append(accepted, x)
-
 			}
-			return reason
+			return reason, e
 		}
 		units := slices.Compact(report.Units)
 		if len(units) == 0 {
@@ -168,7 +164,9 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 				return nil, nil, e
 			}
 			row := map[string]any{"unit": key}
-			if reason := accept(x); reason != "" {
+			if reason, e := accept(x); e != nil {
+				return nil, nil, e
+			} else if reason != "" {
 				row["reason"] = reason
 			} else {
 				if u.Value == nil {
@@ -189,14 +187,18 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 			if e != nil {
 				return nil, nil, e
 			}
-			count := func(name string, v vector) any {
-				if reason := accept(aggregate{Count: true, Table: current.table, Unit: name, Positive: v}); reason != "" {
-					return reason
+			count := func(name string, v vector) (any, error) {
+				if reason, e := accept(aggregate{Count: true, Table: current.table, Unit: name, Positive: v}); reason != "" || e != nil {
+					return reason, e
 				}
-				return len(v)
+				return len(v), nil
 			}
-			result.Added = count("added", difference(current.kept, other.kept))
-			result.Removed = count("removed", difference(other.kept, current.kept))
+			if result.Added, e = count("added", difference(current.kept, other.kept)); e != nil {
+				return nil, nil, e
+			}
+			if result.Removed, e = count("removed", difference(other.kept, current.kept)); e != nil {
+				return nil, nil, e
+			}
 		}
 		body, e := json.Marshal(result)
 		if e != nil {

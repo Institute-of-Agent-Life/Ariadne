@@ -181,6 +181,9 @@ func TestEarlierDeliveries(t *testing.T) {
 	next := another(t, c)
 	s := workspace(t)
 	report := Report{Run: next.run.ID, Units: []string{"01-2025-03"}}
+	// One about other records comes first. It is never the reason.
+	publish(t, c, s, "aside", summary, Report{Run: c.run.ID, Units: []string{"02-2025-03"}})
+	earlier(t, s, "aside")
 	old, e := c.Publish(s, "old", summary, Report{Run: c.run.ID, Units: report.Units})
 	must(t, e)
 	earlier(t, s, "old")
@@ -219,6 +222,14 @@ func TestEarlierDeliveries(t *testing.T) {
 	if a, b := c.Settle(s.Root, rec), next.Settle(s.Root, rec); a.Synthetic != jobs.Synthetic || b.Synthetic != jobs.Unsaid {
 		t.Error("settled by another run", a.Synthetic, b.Synthetic)
 	}
+
+	// It shares no record with another unit, so there it does not matter.
+	apart := Report{Run: next.run.ID, Units: []string{"08-2025-05"}}
+	if b := publish(t, next, s, "apart", summary, apart); !strings.Contains(b, `"numerator"`) || strings.Contains(b, "抑制") {
+		t.Error("held up by a delivery about other records", b)
+	}
+	_, e = next.Publish(s, "mixed", summary, Report{Run: next.run.ID, Units: append(apart.Units, report.Units...)})
+	unclear("mixed", e)
 
 	// The researcher completes the receipt, and the same requests pass.
 	raw := read(t, s, receipt("old"))

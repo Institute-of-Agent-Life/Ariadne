@@ -311,6 +311,7 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 		if raw, e := l.root.ReadFile("tasks/" + parent.TaskID + "/task.json"); e != nil || json.Unmarshal(raw, &task) != nil {
 			return b, task, errors.Join(jobs.ErrUnverified, e)
 		}
+		task = lineage.Identify(l.root, l.runs, task)
 		study, e := task.Owner()
 		if e == nil && study != t.Study {
 			e = jobs.ErrConflict // an assistant asks for its own study only

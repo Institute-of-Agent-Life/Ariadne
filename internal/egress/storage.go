@@ -2,11 +2,13 @@ package egress
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -31,9 +33,60 @@ type entry struct {
 type state struct {
 	records  map[string]Record
 	requests map[string]request
-	history  []aggregate
+	given    []given
 	lines    map[string]entry
-	unsure   error // the history may lack what this names
+}
+
+// given is a delivery that the same recipient had. The doubt names one that may be of
+// the other study with that id.
+type given struct {
+	cells []aggregate
+	doubt error
+}
+
+// history lists what the recipient has. Of the deliveries in doubt it has those that
+// with accepts.
+func (st *state) history(with func(int) bool) (out []aggregate) {
+	for i, g := range st.given {
+		if g.doubt == nil || with(i) {
+			out = append(out, g.cells...)
+		}
+	}
+	return out
+}
+
+// judge decides about each aggregate with the deliveries in doubt and without them. All
+// of those were judged together when they were made, so no part of them tells more. The
+// doubt matters only where the two answers differ.
+func (st *state) judge(allow map[string]bool) func(aggregate) (string, error) {
+	none := func(int) bool { return false }
+	sure := newIndex(st.history(none))
+	if !slices.ContainsFunc(st.given, func(g given) bool { return g.doubt != nil }) {
+		return func(x aggregate) (string, error) { return sure.consider(x, allow), nil }
+	}
+	all := newIndex(st.history(func(int) bool { return true }))
+	var accepted []aggregate
+	return func(x aggregate) (string, error) {
+		reason := sure.consider(x, allow)
+		if all.consider(x, allow) == reason {
+			if reason == "" {
+				accepted = append(accepted, x)
+			}
+			return reason, nil
+		}
+		var first error
+		for i, g := range st.given {
+			if g.doubt == nil {
+				continue
+			}
+			first = cmp.Or(first, g.doubt)
+			alone := newIndex(append(st.history(func(n int) bool { return n == i }), accepted...))
+			if alone.consider(x, allow) != reason {
+				return "", g.doubt
+			}
+		}
+		return "", first
+	}
 }
 
 func invalid(name string) error {
@@ -151,10 +204,8 @@ func (c *Catalog) audit(root *os.Root, a Access) (*state, error) {
 					}
 					st.lines[key] = x
 					if r, ok := st.records[x.ID]; ok && r.Passed && r.Recipient == recipient && r.LedgerSHA256 == digest && recipient == a.Recipient {
-						if same, e := r.same(a); same {
-							st.history = append(st.history, x.Cells...)
-						} else if e != nil && st.unsure == nil {
-							st.unsure = e
+						if same, e := r.same(a); same || e != nil {
+							st.given = append(st.given, given{x.Cells, e})
 						}
 					}
 					off += len(line) + 1

@@ -57,14 +57,15 @@ type Draft struct {
 }
 
 // Query records that the researcher asked for the open decisions of a study. The
-// question names the id alone, so it may mean either of two studies.
+// question names the id alone, and the study that it was read for says the kind.
 // Ariadne shows them locally and never answers in the conversation.
 type Query struct {
-	Schema     string    `json:"schema"`
-	ID         string    `json:"id"`
-	Source     Source    `json:"source"`
-	Study      string    `json:"study"`
-	ReceivedAt time.Time `json:"received_at"`
+	Schema     string         `json:"schema"`
+	ID         string         `json:"id"`
+	Source     Source         `json:"source"`
+	Study      string         `json:"study"`
+	Synthetic  jobs.StudyKind `json:"synthetic,omitzero"`
+	ReceivedAt time.Time      `json:"received_at"`
 }
 
 // ErrOtherStudy is what Known returns for a run of the study that has the same
@@ -287,9 +288,22 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 	}
 	if first.ID != "" || old.ID != "" {
 		n.Repeated++
+		if first.ID == "" || first.SourceChanged {
+			return nil
+		}
 		was := first.Target
-		was.Synthetic = draft.Target.Synthetic // the message does not say it
-		if first.ID == "" || first.SourceChanged || was == draft.Target && first.Text == draft.Text && first.Withheld == draft.Withheld && first.WithheldID == draft.WithheldID {
+		if was.Synthetic == jobs.Unsaid { // it may be of the other study
+			was.Synthetic = c.Object.Synthetic
+			if known, e := c.Known(was); e != nil && !errors.Is(e, ErrOtherStudy) {
+				return e
+			} else if !known {
+				return nil
+			}
+		}
+		if was.Study != c.Object.Study || was.Synthetic != c.Object.Synthetic {
+			return nil // what another study keeps is not changed for this one
+		}
+		if was == draft.Target && first.Text == draft.Text && first.Withheld == draft.Withheld && first.WithheldID == draft.WithheldID {
 			return nil
 		}
 		first.SourceChanged = true
@@ -308,7 +322,7 @@ func (c *Connector) keep(ev yuki.Event, source Source, me yuki.Me, hidden bool, 
 		return nil
 	case asked != "":
 		n.Queries++
-		return c.Store.CreateLocked(query, Query{"ariadne.idea-query/v1", "query-" + source.id(), source, asked, now})
+		return c.Store.CreateLocked(query, Query{"ariadne.idea-query/v1", "query-" + source.id(), source, asked, c.Object.Synthetic, now})
 	}
 	known, e := c.Known(draft.Target)
 	if errors.Is(e, ErrOtherStudy) {

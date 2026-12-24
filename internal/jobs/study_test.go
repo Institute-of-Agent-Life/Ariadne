@@ -319,6 +319,46 @@ func TestContinuedTwins(t *testing.T) {
 	}
 }
 
+// Where something tells the kind of the study of a task that does not say it, the task
+// is one of that study to all who ask, and the file stays as it is.
+func TestIdentifiedTask(t *testing.T) {
+	for _, kind := range []StudyKind{Synthetic, Real} {
+		for _, how := range []string{"held", "taken"} {
+			s := setup(t)
+			s.Identify = func(t Task) Task {
+				if t.ID == "old" && t.Synthetic == Unsaid {
+					t.Synthetic = Synthetic
+				}
+				return t
+			}
+			stored := s.earlier(t, Task{ID: "old", Study: "study", Branch: "main"})
+			next := Task{ID: "next", Study: "study", Synthetic: kind, Branch: "main", ContinuesFrom: "old"}
+			if e := s.Locked(func() error { return s.Task(next) }); errors.Is(e, ErrConflict) != (kind == Real) || kind == Synthetic && e != nil {
+				t.Error(kind, "goes on", e)
+			}
+			next.ID, next.ContinuesFrom = "beside", ""
+			s.tasks(t, next)
+			asks, want := "beside", ErrTaken
+			if how == "held" {
+				asks, want = "old", ErrHeld
+				s.decideOn(t, filled(record.Decision{RequestID: "hold", Study: record.Study{ID: "study", Synthetic: kind == Synthetic}, Kind: record.Defer, Hold: &record.Hold{Impact: record.Impact{Scope: "branch", ID: "main"}}}))
+			} else {
+				_, e := s.TakeOver("take", "old", "r", "researcher")
+				must(t, e)
+			}
+			if kind == Real {
+				want = nil
+			}
+			if e := s.send(asks, nil); !errors.Is(e, want) {
+				t.Error(kind, how, e)
+			}
+			if b, e := s.Root.ReadFile("tasks/old/task.json"); e != nil || string(b) != string(stored) {
+				t.Error("changed", string(b), e)
+			}
+		}
+	}
+}
+
 // A task from before the kind was recorded stays as it is. It is read, repeated
 // and recovered as before. Only a question whose answer depends on the kind has
 // no answer, and says so.

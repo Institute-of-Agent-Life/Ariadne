@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
 func uniqueJSON(b []byte) bool { return jobs.UniqueJSON(b) }
@@ -43,6 +44,14 @@ type input struct {
 	Takeover string `json:"takeover_id,omitempty"`
 }
 
+// owned reads a task that a delivery refers to. It has to be of the same study.
+func (c *Catalog) owned(s *jobs.Store, id string, a Access) error {
+	t, e := taskFor(s, id)
+	if e != nil {
+		return e
+	}
+	return a.owns(lineage.Identify(s.Root, c.runs, t))
+}
 func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
 	var t jobs.Task
 	if !identifier.MatchString(id) {
@@ -175,11 +184,7 @@ func (c *Catalog) risk(s *jobs.Store, id string, a Access, st *state) (any, erro
 	if e != nil {
 		return nil, ErrRestricted
 	}
-	task, e := taskFor(s, j.TaskID)
-	if e == nil {
-		e = a.owns(task)
-	}
-	if e != nil {
+	if e = c.owned(s, j.TaskID, a); e != nil {
 		return nil, e
 	}
 	var why struct {
@@ -238,11 +243,7 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 			return instructions, nil
 		}
 	case "input":
-		task, e := taskFor(s, ref.TaskID)
-		if e == nil {
-			e = a.owns(task)
-		}
-		if e != nil {
+		if e := c.owned(s, ref.TaskID, a); e != nil {
 			return nil, e
 		}
 		var x input
@@ -255,11 +256,7 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 		if e != nil {
 			return nil, ErrRestricted
 		}
-		task, e := taskFor(s, j.TaskID)
-		if e == nil {
-			e = a.owns(task)
-		}
-		if e != nil {
+		if e = c.owned(s, j.TaskID, a); e != nil {
 			return nil, e
 		}
 		if ref.Kind == "status" {

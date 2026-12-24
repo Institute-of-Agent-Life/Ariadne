@@ -110,29 +110,47 @@ func Initialize(s *jobs.Store) error {
 }
 
 func meter(s *jobs.Store, except string) (Metering, error) {
-	var m Metering
-	e := read(s, "metering", &m)
-	if errors.Is(e, os.ErrNotExist) {
-		m.Schema = "ariadne.metering/v1"
-		m.Legacy = []string{}
-		names, err := ids(s)
-		if err != nil {
-			return m, err
-		}
-		for _, id := range names {
-			if _, err = s.Root.Lstat(authority(id)); !errors.Is(err, os.ErrNotExist) {
-				return m, fmt.Errorf("budget/metering.json missing for %s: %w", id, jobs.ErrUnverified)
-			}
-			if id != except {
-				m.Legacy = append(m.Legacy, id)
-			}
-		}
-		return m, s.SaveLocked("budget/metering.json", m)
+	m := Metering{Schema: "ariadne.metering/v1", Legacy: []string{}}
+	kept, e := metered(s, &m)
+	if kept || e != nil {
+		return m, e
 	}
-	if e != nil || m.Schema != "ariadne.metering/v1" || m.Legacy == nil {
-		return m, fmt.Errorf("budget/metering.json: %w", jobs.ErrUnverified)
+	names, e := ids(s)
+	if e != nil {
+		return m, e
 	}
-	return m, nil
+	m.Legacy = append(m.Legacy, slices.DeleteFunc(names, func(id string) bool { return id == except })...)
+	return m, s.SaveLocked(meteringFile, m)
+}
+
+const meteringFile = "budget/metering.json"
+
+// metered reports whether there is a list of the work from before metering. That
+// list is made once, so where work has a commitment already it is not made again:
+// then it is lost.
+func metered(s *jobs.Store, m *Metering) (bool, error) {
+	gone := &jobs.Loss{Of: "额度的计量", Dir: "budget", Exempt: meteringFile}
+	raw, e := s.Root.ReadFile(meteringFile)
+	if e == nil {
+		*m = Metering{}
+		if json.Unmarshal(raw, m) != nil || m.Schema != "ariadne.metering/v1" || m.Legacy == nil {
+			return false, gone
+		}
+		return true, nil
+	}
+	if !errors.Is(e, os.ErrNotExist) {
+		return false, e
+	}
+	names, e := ids(s)
+	if e != nil {
+		return false, e
+	}
+	for _, id := range names {
+		if _, e = s.Root.Lstat(authority(id)); !errors.Is(e, os.ErrNotExist) {
+			return false, errors.Join(gone, e)
+		}
+	}
+	return false, nil
 }
 
 func legacy(s *jobs.Store, id string, j *jobs.Job, t jobs.Task) (Commitment, error) {
@@ -156,11 +174,10 @@ func legacy(s *jobs.Store, id string, j *jobs.Job, t jobs.Task) (Commitment, err
 }
 
 func taskOf(s *jobs.Store, j *jobs.Job) jobs.Task {
-	var t jobs.Task
-	if j != nil {
-		raw, _ := s.Root.ReadFile("tasks/" + j.TaskID + "/task.json")
-		json.Unmarshal(raw, &t)
+	if j == nil {
+		return jobs.Task{}
 	}
+	t, _ := s.TaskOf(j.TaskID)
 	return t
 }
 
@@ -182,7 +199,8 @@ func ungranted(j *jobs.Job, t jobs.Task) bool {
 	return j.Executor == "" && t.ID == j.TaskID && t.Study == "" && j.Kind == "model_turn"
 }
 
-func scan(s *jobs.Store, study refs.Study, except string, visit func(Commitment, *jobs.Job) error) error {
+// scan also visits work whose commitment does not hold, with the error.
+func scan(s *jobs.Store, study refs.Study, except string, visit func(Commitment, *jobs.Job, error) error) error {
 	m, e := meter(s, except)
 	if e != nil {
 		return e
@@ -212,11 +230,8 @@ func scan(s *jobs.Store, study refs.Study, except string, visit func(Commitment,
 	}
 	wg.Wait()
 	for _, row := range rows {
-		if row.err != nil {
-			return row.err
-		}
-		if visit != nil && row.c.JobID != "" && row.c.State != Released {
-			if e = visit(row.c, row.j); e != nil {
+		if row.err != nil || row.c.JobID != "" && row.c.State != Released {
+			if e = visit(row.c, row.j, row.err); e != nil {
 				return e
 			}
 		}
@@ -237,7 +252,7 @@ func RepairCharge(s *jobs.Store, j *jobs.Job) error {
 		return nil
 	}
 	if err := validate(s, c, j, taskOf(s, j)); err != nil {
-		return err
+		return unlessLost(err)
 	}
 	if e = project(s, c); e != nil {
 		return e
@@ -245,14 +260,28 @@ func RepairCharge(s *jobs.Store, j *jobs.Job) error {
 	return s.RestoreUsageLocked(j, c.Settled.Usage)
 }
 
+// Repair is for the start. What is lost waits for the researcher, who publishes again
+// once the program runs, and until then no work of the study goes on.
 func Repair(s *jobs.Store) error {
-	return scan(s, refs.Study{}, "", func(v Commitment, j *jobs.Job) error {
+	return unlessLost(scan(s, refs.Study{}, "", func(v Commitment, j *jobs.Job, e error) error {
+		if e != nil {
+			return unlessLost(e)
+		}
 		if j == nil || v.State != Settled {
 			return nil
 		}
 		return s.RestoreUsageLocked(j, v.Settled.Usage)
-	})
+	}))
 }
+
+func unlessLost(e error) error {
+	if gone := (*jobs.Loss)(nil); errors.Is(e, errPolicy) || errors.As(e, &gone) {
+		return nil
+	}
+	return e
+}
+
+var errPolicy = fmt.Errorf("%w：工作依据的策略遗失或读不懂", jobs.ErrUnverified)
 
 // elsewhere reports a record that certainly belongs to another study.
 func elsewhere(study refs.Study, id string, kind jobs.StudyKind) bool {
@@ -296,8 +325,11 @@ func readEntry(s *jobs.Store, study refs.Study, m Metering, id string) (Commitme
 			}
 		}
 	}
-	if err != nil || validate(s, c, job, t) != nil {
-		return Commitment{}, nil, fmt.Errorf("%s missing, damaged or inconsistent: %w", authority(id), jobs.ErrUnverified)
+	if err != nil {
+		return Commitment{}, nil, fmt.Errorf("%s missing or damaged: %w", authority(id), jobs.ErrUnverified)
+	}
+	if err = validate(s, c, job, t); err != nil {
+		return Commitment{}, nil, err
 	}
 	if c.Schema != "" {
 		if e := project(s, c); e != nil {
@@ -327,9 +359,16 @@ func validate(s *jobs.Store, c Commitment, j *jobs.Job, t jobs.Task) error {
 			if c.Synthetic == jobs.Unsaid {
 				kinds = []jobs.StudyKind{jobs.Real, jobs.Synthetic}
 			}
+			var gone *jobs.Loss
 			if !slices.ContainsFunc(kinds, func(k jobs.StudyKind) bool {
-				return s.CheckAllocation(j, refs.Study{ID: c.Study, Synthetic: k == jobs.Synthetic}, c.Channel, c.Grant) == nil
+				e := s.CheckAllocation(j, refs.Study{ID: c.Study, Synthetic: k == jobs.Synthetic}, c.Channel, c.Grant)
+				errors.As(e, &gone)
+				// What has ended still counts when nobody has the policy any more.
+				return e == nil || c.State != Reserved && errors.Is(e, os.ErrNotExist)
 			}) {
+				if gone != nil {
+					return fmt.Errorf("%s: %w（%s/v%d.json）", authority(j.ID), errPolicy, gone.Dir, gone.Last)
+				}
 				return invalid()
 			}
 		}

@@ -233,20 +233,17 @@ func replay(s *jobs.Store) error {
 	if e != nil {
 		return e
 	}
-	old, e := published(s, study)
-	// The researcher confirmed a version that comes after all that is known, so what
-	// was lost before it does not stop it.
-	if gone, _ := lost(s, study); gone != nil && gone.Last < p.Version {
-		old.Version, e = p.Version-1, nil
-	}
+	// The researcher confirmed a version that comes after all that was known then. So
+	// what is lost before it does not stop it, only one that came later does.
+	x, e := known(s, study)
 	if e != nil {
 		return e
 	}
-	if old.Version != p.Version-1 {
-		return jobs.ErrConflict
-	}
 	name := versionFile(study, p.Version)
 	b, e := s.Root.ReadFile(name)
+	if last := x.last(); last > p.Version || last == p.Version && e != nil {
+		return fmt.Errorf("%w：%s 是第 %d 版，但已经有第 %d 版", jobs.ErrConflict, pendingFile, p.Version, last)
+	}
 	if errors.Is(e, os.ErrNotExist) {
 		e = s.SaveLocked(name, p)
 	} else if e == nil && digest(b) != m.SHA256 {
@@ -271,11 +268,13 @@ func replay(s *jobs.Store) error {
 		return e
 	}
 	for _, j := range active {
-		if exempt(j) || j.Terminal() || j.StopRequested && !j.Unstarted() {
+		// A change of the policy says nothing about local work. After a loss all of
+		// the study stops.
+		if p.Repaired == nil && exempt(j) || j.Terminal() || j.StopRequested && !j.Unstarted() {
 			continue
 		}
-		var t jobs.Task
-		if e = load(s, "tasks/"+j.TaskID+"/task.json", &t); e != nil {
+		t, e := s.TaskOf(j.TaskID)
+		if e != nil {
 			return e
 		}
 		// Work that does not say its kind may lose its grant here.
@@ -286,7 +285,7 @@ func replay(s *jobs.Store) error {
 		if load(s, "jobs/"+j.ID+"/commitment.json", &r) == nil && (r.Study != p.Study || r.Synthetic == other(study)) {
 			continue
 		}
-		if t.Study == "" && r.Study == "" {
+		if t.Study == "" && r.Study == "" && (p.Repaired == nil || j.Executor == "" || !uses(s, j, study)) {
 			continue
 		}
 		// Compare the policy change, independent of the passage of time.
@@ -305,6 +304,15 @@ func replay(s *jobs.Store) error {
 	}
 	return s.RemoveLocked(pendingFile)
 }
+
+// uses reports work on this study by what it reads, for work that names no study. It
+// is taken for work on this one where that cannot be told either.
+func uses(s *jobs.Store, j *jobs.Job, study refs.Study) bool {
+	raw, e := s.ResourceObject(j)
+	var o Object
+	return e != nil || json.Unmarshal(raw, &o) != nil || o.Study == study.ID && o.Synthetic != other(study)
+}
+
 func retained(s *jobs.Store, j *jobs.Job, p Policy, grant string) bool {
 	before, e := Version(s, refs.Study{ID: p.Study, Synthetic: p.Synthetic == jobs.Synthetic}, p.Version-1)
 	if e != nil {
@@ -480,7 +488,15 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 		// so its channel alone does not identify the bound agent.
 		if j.Executor != Local() {
 			p, e := Version(s, study, j.PolicyVersion)
-			if e != nil || p.Channels[channel].Fingerprint != j.Executor {
+			if e != nil {
+				gone := lossOf(study)
+				gone.Last, gone.Missing = j.PolicyVersion, []int{j.PolicyVersion}
+				if forgotten(s, study, j.PolicyVersion) {
+					return errors.Join(gone, os.ErrNotExist)
+				}
+				return gone
+			}
+			if p.Channels[channel].Fingerprint != j.Executor {
 				return jobs.ErrUnverified
 			}
 			for _, g := range p.Grants {
@@ -562,6 +578,12 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 		r, e := p.Authorize(j, o, Action(j, o.Excerpt))
 		if e != nil {
 			return r, e
+		}
+		if j.Executor != Local() && j.PolicyVersion != p.Version {
+			// The commitment is checked against the version that the work names.
+			if _, e = Version(s, study, j.PolicyVersion); e != nil {
+				return r, fmt.Errorf("%w：工作依据的策略第 %d 版不在了", ErrDenied, j.PolicyVersion)
+			}
 		}
 		if risks {
 			if e = gate(s, j, p, o, false); e != nil {
@@ -669,8 +691,8 @@ func Withdrawn(s *jobs.Store, study refs.Study) ([]*jobs.Job, error) {
 		if j.Note != "授予已撤销" {
 			continue
 		}
-		var task jobs.Task
-		if err = load(s, "tasks/"+ev.TaskID+"/task.json", &task); err != nil {
+		task, err := s.TaskOf(ev.TaskID)
+		if err != nil {
 			return nil, err
 		}
 		if task.Study == study.ID && task.Synthetic != other(study) {

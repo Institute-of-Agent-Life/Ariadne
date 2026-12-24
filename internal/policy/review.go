@@ -253,8 +253,8 @@ func ReviewAs(s *jobs.Store, request, id, peer string, probe Probe, run func(job
 		if e != nil || j.Terminal() {
 			return errors.Join(jobs.ErrConflict, e)
 		}
-		var of jobs.Task
-		if e = load(s, "tasks/"+j.TaskID+"/task.json", &of); e != nil {
+		of, e := s.TaskOf(j.TaskID)
+		if e != nil {
 			return e
 		}
 		study, e := r.study()

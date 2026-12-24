@@ -50,7 +50,7 @@ const shapes: [RegExp, Shape][] = [
   [/^jobs(\?.*)?$/, { jobs: [job] }],
   [/^(jobs\/.+|budget\/confirm)$/, job],
   [/^events\?/, { events: [names('seq', 'type', 'task_id', 'job_id')] }],
-  [/^channels$/, { channels: [{ ...names('id', 'provider', 'endpoint', 'problem', 'model'), access }] }],
+  [/^channels(\?.*)?$/, { channels: [{ ...names('id', 'provider', 'endpoint', 'problem', 'model'), access }] }],
   [/^channels\/[^/]+\/(probe|capability)$/, access],
   [/^egress\//, names('content')]
 ]

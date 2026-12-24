@@ -172,11 +172,11 @@ func (d *desk) probeTool(t tool, study refs.Study) (agent.Access, error) {
 		return a, e
 	}
 	a.Executor = x.Fingerprint()
-	var e error
-	if a.Authorized, e = agent.Granted(d.s, study, t.ID, a.Executor, t.action()); e != nil {
+	a, e := agent.Keep(d.s, a)
+	if e != nil {
 		return a, e
 	}
-	return agent.Keep(d.s, a)
+	return a.For(d.s, study, t.action())
 }
 
 // errand is one piece of work for such a channel. The task and its only job are
@@ -242,7 +242,7 @@ func (d *desk) errand(task string) (errand, jobs.Task, error) {
 	if x.Schema != "ariadne.delegation/v1" || x.Task != task || t.ID != task || task != errands+agent.Letters(x.RequestID) || x.Access.Study != t.Study || x.Access.Channel != t.Channel || x.Channel != t.Channel {
 		return x, t, jobs.ErrUnverified
 	}
-	return x, t, nil
+	return x, lineage.Identify(d.work, d.runs, t), nil
 }
 
 // jobIn returns the id of the only job of a delegated task, also while the rest
@@ -282,7 +282,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	if e != nil {
 		return nil, e
 	}
-	study, e := d.owner(task, x.Base)
+	study, e := task.Owner()
 	if e != nil {
 		return nil, e
 	}
@@ -1171,16 +1171,6 @@ func (c *visit) pullIdeas(_ string, in struct {
 
 func studyOf(run *lineage.Run) refs.Study {
 	return refs.Study{ID: run.Declaration.Study.ID, Synthetic: run.Declaration.Synthetic}
-}
-
-// owner is the study of a task. The base run says it for an earlier task, which
-// does not tell whether its study is synthetic.
-func (d *desk) owner(t jobs.Task, base string) (refs.Study, error) {
-	study, e := t.Owner()
-	if run := d.runOf(base, t.Study); e != nil && run != nil {
-		return studyOf(run), nil
-	}
-	return study, e
 }
 
 // runOf returns a usable run of a study, or nil.

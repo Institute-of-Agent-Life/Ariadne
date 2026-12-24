@@ -141,7 +141,7 @@ test('任务、通道和草稿的读写路径逐项放行', async () => {
   const send = vi.fn().mockImplementation(async () => new Response('{}'))
   vi.stubGlobal('fetch', send)
   const reads = ['core', 'tasks', 'tasks/agent-1', 'jobs', 'jobs?task=agent-1', 'jobs/job-1', 'events?after=0', 'drafts', 'ideas',
-    'channels', 'acceptance', 'egress/e-1', 'policy/t01?synthetic=true', 'policy/t01?synthetic=false',
+    'channels', 'channels?study=t01&synthetic=true', 'channels?study=t01&synthetic=false', 'acceptance', 'egress/e-1', 'policy/t01?synthetic=true', 'policy/t01?synthetic=false',
     'budget?study=t01&synthetic=true', 'budget?study=t01&synthetic=false&channel=local', 'grant-objects/r1?study=t01&selection=sel-1']
   const writes = ['tasks', 'delegations', 'drafts', 'tasks/a/inputs', 'tasks/a/pause', 'tasks/a/resume', 'tasks/a/stop',
     'tasks/a/takeover', 'tasks/a/handback', 'jobs/j/stop', 'jobs/j/pause', 'jobs/j/resolve', 'jobs/j/review', 'channels/c/probe',
@@ -151,7 +151,8 @@ test('任务、通道和草稿的读写路径逐项放行', async () => {
   expect(send).toHaveBeenCalledTimes(reads.length + writes.length)
   for (const path of ['events/stream', 'tasks/../core', 'jobs?task=a&x=1', 'tasks/a/inputs', 'grant-objects/r1',
     'policy/t01', 'policy/t01?synthetic=', 'policy/t01?synthetic=1', 'policy/t01?synthetic=true&x=1', 'policy/t01?synthetic=true&synthetic=false',
-    'budget?study=t01', 'budget?study=t01&synthetic=yes', 'budget?synthetic=true', 'tasks/a?synthetic=true']) {
+    'budget?study=t01', 'budget?study=t01&synthetic=yes', 'budget?synthetic=true', 'tasks/a?synthetic=true',
+    'channels?study=t01', 'channels?synthetic=true', 'channels?study=t01&synthetic=1', 'channels?study=t01&synthetic=true&x=1']) {
     await expect(requestCore(address, 'GET', '/v1/' + path)).rejects.toThrow()
   }
   for (const path of ['core', 'jobs', 'channels', 'tasks/a', 'ideas']) {
@@ -244,6 +245,7 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
     'GET /v1/events?after=0': { events: [{ seq: 7, task_id: 'agent-1', type: 'exited', data: jobRecord }] },
     'GET /v1/channels': { channels: [{ id: 'local', provider: 'assist', problem: '', endpoint: '', model: { name: 'm' },
       access: { executor: 'fp', study: 't01', synthetic: true, found: { passed: true, detail: '有' }, identity: { executor: { tool: { path: secret } } } } }] },
+    'GET /v1/channels?study=t01&synthetic=true': { channels: [{ id: 'local', access: { executor: 'fp', authorized: { passed: true }, identity: { path: secret } } }] },
     'POST /v1/channels/local/probe': { executor: 'fp', identity: { path: secret } },
     'GET /v1/egress/e1': { record: { path: secret }, content: '发出的原文' }
   }

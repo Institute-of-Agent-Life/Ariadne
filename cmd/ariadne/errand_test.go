@@ -266,7 +266,7 @@ func (f *errandFixture) shown(t *testing.T, id string) agent.Access {
 			Access *agent.Access `json:"access"`
 		} `json:"channels"`
 	}
-	f.api.ask(t, 200, "channels", nil, &v)
+	f.api.ask(t, 200, "channels?study=t01&synthetic=true", nil, &v)
 	for _, c := range v.Channels {
 		if c.ID == id && c.Access != nil {
 			return *c.Access

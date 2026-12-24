@@ -239,6 +239,107 @@ func TestLostVersion(t *testing.T) {
 	}
 }
 
+// The files and the list can go back together, to an earlier backup or to nothing.
+// Work that went by a later version still tells of it, also when what is kept about
+// that work is damaged.
+func TestLostVersionThatWorkUsed(t *testing.T) {
+	const v1, v2 = "policy/study@synthetic/v1.json", "policy/study@synthetic/v2.json"
+	for what, x := range map[string]struct {
+		damage  func(t *testing.T, w twins, job *jobs.Job) error
+		missing string
+	}{
+		"an earlier list": {func(t *testing.T, w twins, _ *jobs.Job) error {
+			return errors.Join(w.Root.WriteFile(latestFile, []byte(`{"study@synthetic":1}`), 0600), w.Root.Remove(v2))
+		}, v2},
+		"no list": {func(t *testing.T, w twins, _ *jobs.Job) error {
+			rewrite(t, w.Store, v1, v1, func(p map[string]any) { delete(p, "listed") }) // as from before the list
+			return errors.Join(w.Root.Remove(latestFile), w.Root.Remove(v2))
+		}, v2},
+		"nothing at all": {func(t *testing.T, w twins, _ *jobs.Job) error { return w.Root.RemoveAll("policy") }, "第 1、2 版"},
+		"a damaged job": {func(t *testing.T, w twins, j *jobs.Job) error {
+			return errors.Join(w.Root.RemoveAll("policy"), w.Root.WriteFile("jobs/"+j.ID+"/job.json", []byte("{"), 0600))
+		}, "第 1、2 版"},
+		"a damaged job without a log": {func(t *testing.T, w twins, j *jobs.Job) error {
+			return errors.Join(w.Root.RemoveAll("policy"), w.Root.WriteFile("jobs/"+j.ID+"/job.json", []byte("{"), 0600), w.Root.Remove("events.jsonl"))
+		}, "第 1、2 版"},
+		"no log": {func(t *testing.T, w twins, j *jobs.Job) error {
+			return errors.Join(w.Root.RemoveAll("policy"), w.Root.Remove("events.jsonl"))
+		}, "第 1、2 版"},
+		"work that does not say the kind": {func(t *testing.T, w twins, j *jobs.Job) error {
+			rewrite(t, w.Store, "tasks/synthetic/task.json", "tasks/synthetic/task.json", func(x map[string]any) { delete(x, "synthetic") })
+			return errors.Join(w.Root.RemoveAll("policy"), w.Root.Remove("events.jsonl"))
+		}, "第 1、2 版"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := openTwins(t)
+			requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+			requireOK(t, Publish(w.Store, w.allowing(practice), true, 1))
+			j, e := w.used("synthetic", "one", 2)
+			requireOK(t, e)
+			requireOK(t, w.Settle(j.ID, "provider", 0))
+			whole, e := w.Root.ReadFile("jobs/" + j.ID + "/job.json")
+			requireOK(t, e)
+			keep, e := w.Root.ReadFile("policy/executors/" + w.agent + ".json")
+			requireOK(t, e)
+			if p, e := Current(w.Store, practice); e != nil || p.Version != 2 {
+				t.Fatal(p, e)
+			}
+			requireOK(t, x.damage(t, w, j))
+			bare := &jobs.Store{Root: w.Root}
+			// Without the list nobody knows of the other study either.
+			if _, e := w.Root.Stat(latestFile); e != nil {
+				if p, e := Current(bare, real); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), latestFile) {
+					t.Fatal("looks as if it never had a policy", p, e)
+				}
+			}
+			for range 2 {
+				if p, e := Current(bare, practice); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), x.missing) || len(p.Grants) != 0 {
+					t.Fatal(p, e)
+				}
+			}
+			requireOK(t, w.Root.MkdirAll("policy/executors", 0700))
+			requireOK(t, w.Root.WriteFile("policy/executors/"+w.agent+".json", keep, 0600))
+			for base := range 3 {
+				if e := Publish(w.Store, w.allowing(practice), true, base); !errors.Is(e, jobs.ErrUnverified) {
+					t.Fatal("published over it", base, e)
+				}
+			}
+			lost, e := Lost(w.Store, practice)
+			if requireOK(t, e); lost == nil || lost.Last != 2 {
+				t.Fatalf("%+v", lost)
+			}
+			requireOK(t, w.Root.WriteFile("jobs/"+j.ID+"/job.json", whole, 0600))
+			requireOK(t, Republish(w.Store, w.allowing(practice), true, 2))
+			if p, e := Current(w.Store, practice); e != nil || p.Version != 3 {
+				t.Fatal(p, e)
+			}
+			_, e = w.used("synthetic", "two", 3)
+			requireOK(t, e)
+		})
+	}
+	// Work that was refused may name any version, and tells nothing.
+	w := openTwins(t)
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	if _, e := w.used("synthetic", "refused", 7); !errors.Is(e, ErrDenied) {
+		t.Fatal(e)
+	}
+	if p, e := Current(w.Store, practice); e != nil || p.Version != 1 {
+		t.Fatal(p, e)
+	}
+	// One that is missing before the last one brings nothing back.
+	w = openTwins(t)
+	for base := range 3 {
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, base))
+		_, e := w.used("synthetic", "by-"+string(rune('a'+base)), base+1)
+		requireOK(t, e)
+	}
+	requireOK(t, w.Root.Remove(v2))
+	if p, e := Current(w.Store, practice); e != nil || p.Version != 3 {
+		t.Fatal(p, e)
+	}
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 3))
+}
+
 // Without the list nobody knows what was published last. Only a workspace from
 // before there was one goes on as it is.
 func TestLostList(t *testing.T) {
@@ -410,8 +511,8 @@ func TestRepublishAfterWork(t *testing.T) {
 	if requireOK(t, e); lost.Last != 2 || !slices.Equal(lost.Missing, []int{2}) || lost.Unread != nil {
 		t.Fatalf("%+v", lost)
 	}
-	// Work that cannot be read may know of a later one, and the version says so.
-	requireOK(t, w.Root.WriteFile("jobs/"+ended.ID+"/job.json", []byte("{"), 0600))
+	// Work that nothing tells of any more may know of a later one, and the version says so.
+	requireOK(t, errors.Join(w.Root.WriteFile("jobs/"+ended.ID+"/job.json", []byte("{"), 0600), w.Root.Remove("events.jsonl"), w.Root.Remove("requests/ended.json")))
 	if lost, e = Lost(w.Store, practice); e != nil || lost.Last != 1 || !slices.Equal(lost.Unread, []string{ended.ID}) || !strings.Contains(lost.Error(), "有 1 项工作读不出") {
 		t.Fatalf("%+v %v", lost, e)
 	}
@@ -464,6 +565,170 @@ func TestRepublishStopsWork(t *testing.T) {
 	requireOK(t, e)
 }
 
+// Work on this machine needs no grant, so a change of the policy leaves it alone.
+// After a loss it stops like all the rest.
+func TestRepublishStopsLocalWork(t *testing.T) {
+	for _, lost := range []bool{true, false} {
+		w := openTwins(t)
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+		requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+		begin := func(task, kind, state string) string {
+			id := task + "-" + kind + "-" + state
+			w.Fault = func(at string) error {
+				if state == "reserved" && at == "reserved" {
+					return errors.New("cut")
+				}
+				return nil
+			}
+			b := jobs.Binding{Kind: kind, Executor: Local(), TaskID: task, RequestID: id, StepKey: id, OriginStep: id}
+			of := jobs.Task{ID: task, Study: "study", Synthetic: jobs.KindOf(task == "synthetic-local"), Channel: "local"}
+			e := w.Locked(func() error { _, _, e := w.Begin(b, of, "", 1, nil); return e })
+			if w.Fault = nil; (e != nil) != (state == "reserved") {
+				t.Fatal(id, e)
+			}
+			file := "jobs/" + jobs.ID(id) + "/job.json"
+			if state == "started" {
+				rewrite(t, w.Store, file, file, func(j map[string]any) { j["exec"] = "started" })
+			}
+			if j, e := w.Get(jobs.ID(id)); e != nil || j.Exec != state {
+				t.Fatal(id, j, e)
+			}
+			return id
+		}
+		var ids []string
+		for _, task := range []string{"synthetic-local", "real-local"} {
+			for _, kind := range []string{"preview", "run"} {
+				for _, state := range []string{"reserved", "intent", "started"} {
+					ids = append(ids, begin(task, kind, state))
+				}
+			}
+		}
+		// These tasks name no study, and the work is older than metering. What it reads
+		// still tells of two of them.
+		nameless := map[string]bool{"nameless-synthetic": lost, "nameless-real": false, "nameless": lost}
+		legacy := []string{}
+		for task := range nameless {
+			b := jobs.Binding{Kind: "preview", Executor: Local(), TaskID: task, RequestID: task, StepKey: task, OriginStep: task}
+			requireOK(t, w.Locked(func() error { _, _, e := w.Begin(b, jobs.Task{ID: task}, "", 1, nil); return e }))
+			legacy = append(legacy, jobs.ID(task))
+		}
+		for _, id := range legacy {
+			requireOK(t, errors.Join(w.Root.Remove("jobs/"+id+"/commitment.json"), w.Root.RemoveAll("budget/reservations/"+id+".json")))
+		}
+		rewrite(t, w.Store, "budget/metering.json", "budget/metering.json", func(m map[string]any) { m["legacy"] = legacy })
+		read := w.ResourceObject
+		w.ResourceObject = func(j *jobs.Job) (json.RawMessage, error) {
+			if j.TaskID == "nameless" {
+				return nil, ErrDenied
+			}
+			return read(j)
+		}
+		again := Publish
+		if lost {
+			again = Republish
+			requireOK(t, w.Root.WriteFile("policy/study@synthetic/v1.json", nil, 0600))
+		}
+		requireOK(t, again(w.Store, w.allowing(practice), true, 1))
+		for _, id := range ids {
+			j, e := w.Get(jobs.ID(id))
+			requireOK(t, e)
+			stopped := j.StopRequested || j.Terminal()
+			if stopped != (lost && strings.HasPrefix(id, "synthetic")) || strings.HasSuffix(id, "reserved") && stopped != j.Terminal() {
+				t.Error(lost, id, j.Exec, j.Outcome, j.StopRequested)
+			}
+		}
+		for task, want := range nameless {
+			if j, e := w.Get(jobs.ID(task)); e != nil || (j.StopRequested || j.Terminal()) != want {
+				t.Error(lost, task, j, e)
+			}
+		}
+	}
+}
+
+// What was used under a version that is gone still counts, by what the work itself
+// kept, and in its own study only. It brings no grant back.
+func TestUsesOfLostVersion(t *testing.T) {
+	const v1 = "policy/study@synthetic/v1.json"
+	count := func(w twins, study refs.Study, want int) {
+		t.Helper()
+		if x, e := budget.Status(w.Store, study, "a"); e != nil || x.Count != want {
+			t.Fatal(study, x, e)
+		}
+	}
+	for _, half := range []bool{false, true} {
+		w := openTwins(t)
+		requireOK(t, budget.Publish(w.Store, budget.Config{Prices: map[string]int64{"a/model_call": 5}, Studies: map[string]budget.Limits{"study@synthetic": {Count: 2}, "study@real": {Count: 9}}}, true, 1))
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+		requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+		j, e := w.used("synthetic", "old", 1)
+		requireOK(t, e)
+		requireOK(t, w.Settle(j.ID, "provider", 5))
+		count(w, practice, 1)
+		if half {
+			requireOK(t, w.Root.WriteFile(v1, []byte("{"), 0600))
+		} else {
+			requireOK(t, w.Root.Remove(v1))
+		}
+		requireOK(t, w.Recover()) // the program has to start, so that somebody can publish again
+		count(w, real, 0)
+		_, e = w.used("real", "other", 1)
+		requireOK(t, e)
+		if half {
+			// The file is there and says something else, until the researcher has seen that.
+			if _, e := budget.Status(w.Store, practice, "a"); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), v1) {
+				t.Fatal(e)
+			}
+		} else {
+			count(w, practice, 1)
+		}
+		if _, e = w.used("synthetic", "too-early", 1); !errors.Is(e, jobs.ErrUnverified) && !errors.Is(e, ErrDenied) {
+			t.Fatal(e)
+		}
+		requireOK(t, Republish(w.Store, w.allowing(practice), true, 1))
+		requireOK(t, w.Recover())
+		count(w, practice, 1)
+		if _, e = w.used("synthetic", "by-the-old-one", 1); !errors.Is(e, ErrDenied) {
+			t.Fatal("the lost version still grants", e)
+		}
+		_, e = w.used("synthetic", "new", 2)
+		requireOK(t, e)
+		count(w, practice, 2)
+		if _, e = w.used("synthetic", "over", 2); !errors.Is(e, budget.ErrLimit) {
+			t.Fatal(e)
+		}
+		requireOK(t, w.Recover())
+		count(w, practice, 2)
+	}
+	// A version that is there but does not fit the work is damage, and stays so.
+	w := openTwins(t)
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	j, e := w.used("synthetic", "old", 1)
+	requireOK(t, e)
+	requireOK(t, w.Settle(j.ID, "provider", 0))
+	rewrite(t, w.Store, v1, v1, func(p map[string]any) {
+		p["channels"].(map[string]any)["a"].(map[string]any)["executor_fingerprint"] = strings.Repeat("0", 64)
+	})
+	if _, e := budget.Status(w.Store, practice, "a"); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "commitment.json") {
+		t.Fatal(e)
+	}
+	// Work that has not ended may still cost something, so it is not let off.
+	w = openTwins(t)
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+	_, e = w.call("synthetic", "open", func() {
+		requireOK(t, w.Root.Remove(v1))
+		if _, e := budget.Status(w.Store, practice, "a"); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), v1) {
+			t.Fatal(e)
+		}
+		requireOK(t, w.Recover())
+		count(w, real, 0)
+		requireOK(t, Republish(w.Store, w.allowing(practice), true, 1))
+	})
+	requireOK(t, e)
+	requireOK(t, w.Settle(jobs.ID("open"), "provider", 0))
+	count(w, practice, 1)
+}
+
 // A publication that was cut off is finished, also if a loss came before it or in
 // the middle.
 func TestRepublishCutOff(t *testing.T) {
@@ -513,8 +778,76 @@ func TestRepublishCutOff(t *testing.T) {
 	}
 	w.Fault = nil
 	requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@synthetic":3}`), 0600))
-	if e := w.Locked(func() error { return nil }); !errors.Is(e, jobs.ErrUnverified) {
+	if e := w.Locked(func() error { return nil }); !errors.Is(e, jobs.ErrConflict) || !strings.Contains(e.Error(), "已经有第 3 版") {
 		t.Fatal(e)
+	}
+	// Nor is a version made again that work went by and that is gone.
+	w = openTwins(t)
+	w.Fault = func(at string) error {
+		if at == "policy-pending" {
+			return errors.New("cut")
+		}
+		return nil
+	}
+	if Publish(w.Store, w.allowing(practice), true, 0) == nil {
+		t.Fatal("not cut")
+	}
+	w.Fault = nil
+	begun, e := w.Root.ReadFile(pendingFile)
+	requireOK(t, e)
+	_, e = w.used("synthetic", "one", 1)
+	requireOK(t, e)
+	requireOK(t, errors.Join(w.Root.WriteFile(pendingFile, begun, 0600), w.Root.Remove("policy/study@synthetic/v1.json")))
+	if e := w.Locked(func() error { return nil }); !errors.Is(e, jobs.ErrConflict) || !strings.Contains(e.Error(), "已经有第 1 版") {
+		t.Fatal(e)
+	}
+}
+
+// The only study there is, so without the list nothing else tells that there were
+// versions. What the researcher confirmed says it itself.
+func TestRepublishCutOffAlone(t *testing.T) {
+	for _, stage := range []string{"policy-pending", "policy-version", "policy-stopped", "policy-complete"} {
+		w := openTwins(t)
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+		stops := 0
+		cut := func() {
+			requireOK(t, w.Root.Remove("policy/study@synthetic/v1.json"))
+			w.Fault = func(at string) error {
+				if at == stage {
+					return errors.New("cut")
+				}
+				return nil
+			}
+			if Republish(w.Store, w.allowing(practice), true, 1) == nil {
+				t.Fatal("not cut")
+			}
+			w.Fault = func(at string) error {
+				if at == "policy-stopped" {
+					stops++
+				}
+				return nil
+			}
+			requireOK(t, w.Root.RemoveAll(latestFile))
+			for range 2 { // starts of the program
+				if e := w.Recover(); e != nil {
+					t.Fatal(stage, e)
+				}
+				p, e := Current(w.Store, practice)
+				if e != nil || p.Version != 2 || p.Repaired == nil || p.Repaired.Last != 1 {
+					t.Fatalf("%s %+v %v", stage, p, e)
+				}
+			}
+		}
+		if _, e := w.call("synthetic", "running", cut); e != nil {
+			t.Log(stage, e)
+		}
+		if want := map[bool]int{true: 1}[stage == "policy-pending" || stage == "policy-version"]; stops != want {
+			t.Error(stage, "stopped again", stops)
+		}
+		if j, e := w.Get(jobs.ID("running")); e != nil || !j.StopRequested {
+			t.Error(stage, "goes on", e)
+		}
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 2))
 	}
 }
 
@@ -612,8 +945,9 @@ func TestReadWhilePublishing(t *testing.T) {
 		seen []standing
 		want standing
 	}{
-		{[]standing{{listed: 1, unlisted: true}, {listed: 2, unlisted: true}, {listed: 3}}, standing{listed: 3}},
+		{[]standing{{listed: 1, unlisted: true}, {listed: 2, unlisted: true}, {listed: 3, files: []int{3}}}, standing{listed: 3}},
 		{[]standing{{listed: 1, unlisted: true}, {listed: 1, unlisted: true}}, standing{listed: 1, unlisted: true}},
+		{[]standing{{listed: 2, files: []int{1}}, {listed: 2, files: []int{1, 2}}}, standing{listed: 2}},
 	} {
 		got, e := settled(func() (now standing, e error) {
 			now, x.seen = x.seen[0], x.seen[1:]
@@ -691,9 +1025,14 @@ func TestTwinRisk(t *testing.T) {
 // An earlier risk belongs to the study of its task. If that does not say the
 // kind either, it is not approved, and it counts as a use of both grants.
 func TestEarlierRisk(t *testing.T) {
-	for _, known := range []bool{true, false} {
-		t.Run(map[bool]string{true: "task says", false: "nothing says"}[known], func(t *testing.T) {
+	for how, known := range map[string]bool{"task says": true, "its base run says": true, "nothing says": false} {
+		t.Run(how, func(t *testing.T) {
 			s, paused, approve := risky(t)
+			if based := how == "its base run says"; based {
+				known = false
+				s.Identify = func(of jobs.Task) jobs.Task { of.Synthetic = jobs.Synthetic; return of }
+				defer func() { s.Identify = nil }()
+			}
 			old := paused("old")
 			forget := func() {
 				rewrite(t, s, riskFile(old.ID), riskFile(old.ID), func(r map[string]any) { delete(r["object"].(map[string]any), "synthetic") })
@@ -704,6 +1043,7 @@ func TestEarlierRisk(t *testing.T) {
 			forget()
 			r, e := RiskState(s, old.ID)
 			requireOK(t, e)
+			known = how != "nothing says"
 			if want := map[bool]jobs.StudyKind{true: jobs.Synthetic}[known]; r.Object.Synthetic != want {
 				t.Fatal(r.Object.Synthetic)
 			}
@@ -715,7 +1055,7 @@ func TestEarlierRisk(t *testing.T) {
 			requireOK(t, e)
 			// The grant allows one, and that was it.
 			next := paused("next")
-			known = false
+			known, s.Identify = false, nil
 			forget()
 			e = approve(next)
 			unsaid(t, e, riskFile(old.ID))

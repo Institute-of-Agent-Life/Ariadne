@@ -55,7 +55,7 @@ export interface Takeover { takeover_id: string; by: string; at: string; jobs: s
 export interface Item { passed: boolean; at?: string; version?: string; command?: string; request_id?: string; detail?: string; without: string }
 export const steps = { found: '发现程序或端点', handshake: '握手', authenticated: '登录', authorized: '策略授予', sample_passed: '样例通过' }
 export interface Access extends Record<keyof typeof steps, Item> {
-  executor: string; study: string; synthetic?: boolean; steps?: { name: string; passed: boolean; detail: string }[]
+  executor: string; study?: string; synthetic?: boolean; steps?: { name: string; passed: boolean; detail: string }[]
 }
 export interface Channel {
   id: string; provider: string; endpoint: string; problem: string; access: Access | null
@@ -96,7 +96,7 @@ export interface Budget {
   unsaid?: boolean // limits were lost, and nobody has stated those of this study again
 }
 // Versions that are gone. The researcher goes on after the last one.
-export interface Loss { last: number; missing?: number[]; list?: string; unread_jobs?: string[] }
+export interface Loss { last: number; missing?: number[]; list?: string; unread_jobs?: string[]; exempt?: string }
 // Unknown is a part of Committed.
 export interface Status {
   Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number; Count: number; Limits: Limits
@@ -119,18 +119,18 @@ export interface Idea {
   source: { origin: string; conversation_id: string; event_id: string }
   target: { study: string; branch: string; node: string; version: string }
 }
-export interface Query { id: string; study: string; received_at: string }
+export interface Query { id: string; study: string; synthetic?: boolean; received_at: string }
 type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null; missing: string[] | null }
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
 export interface Place {
   study: string; synthetic?: boolean; question?: string; run: string; selections: { id: string; note: string; units: string[] }[]
-  studyOf?: (run: string) => string | undefined // a proposal names only its run
+  studyOf?: (run: string) => { id: string; synthetic: boolean } | undefined // a proposal names only its run
 }
 
 // A real study and a synthetic one can have the same id. What does not say which
 // of the two it is about belongs to neither.
-export const about = (x: { study: string; synthetic?: boolean } | null | undefined, place: Place) =>
+export const about = (x: { study?: string; synthetic?: boolean } | null | undefined, place: { study: string; synthetic?: boolean }) =>
   !!x && x.study === place.study && x.synthetic === !!place.synthetic
 
 // An amount as it was typed. Blank is undefined and sets no limit. NaN stands

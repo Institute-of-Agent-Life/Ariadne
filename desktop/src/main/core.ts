@@ -50,7 +50,7 @@ const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|prop
 const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 // A real study and a synthetic one can have the same id.
 const kind = 'synthetic=(true|false)'
-const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|policy/${id}\\?${kind}|budget\\?study=${id}&${kind}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
+const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels(\\?study=${id}&${kind})?|ideas|acceptance|policy/${id}\\?${kind}|budget\\?study=${id}&${kind}(&channel=${id})?|grant-objects/${id}\\?study=${id}(&selection=${id})?|events\\?after=\\d{1,15})$`)
 const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve|review)|channels/${id}/(probe|capability|ideas))$`)
 
 // A decision that widens what others may do names only its object and content.

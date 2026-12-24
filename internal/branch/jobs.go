@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
@@ -117,6 +118,7 @@ func (d *Dispatcher) registrationStore(p *Proposal, b *baseData) *jobs.Store {
 }
 func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	s.Identify = func(t jobs.Task) jobs.Task { return lineage.Identify(d.work, d.runs.Name(), t) }
 	policy.Attach(s, resolve)
 	s.CheckConflict = d.checkConflict
 	s.CheckDebit = d.checkDebit
@@ -933,15 +935,16 @@ func (d *Dispatcher) agentReady(request, id string) error {
 // agentTask reads the task of an agent that asks for work on a proposal. The
 // proposal has to be of the same study.
 func (d *Dispatcher) agentTask(id string, own jobs.Task) (jobs.Task, error) {
-	t, e := readJSON[jobs.Task](d.work, "tasks/"+id+"/task.json")
+	stored, e := readJSON[jobs.Task](d.work, "tasks/"+id+"/task.json")
 	if e != nil {
 		return own, ErrConflict
 	}
+	t := lineage.Identify(d.work, d.runs.Name(), *stored)
 	same, e := t.SameStudy(own)
 	if e == nil && !same {
 		e = ErrConflict
 	}
-	return *t, e
+	return t, e
 }
 func (d *Dispatcher) boundTask(p *Proposal, b *baseData, j jobs.Binding) (jobs.Task, error) {
 	t := task(p, b, j)

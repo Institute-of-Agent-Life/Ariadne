@@ -1,6 +1,7 @@
 package ideas
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -428,10 +429,51 @@ func TestTwinStudies(t *testing.T) {
 	must(t, e)
 	p.Synthetic, p.Grants[0].Object.Synthetic = jobs.Real, jobs.Real
 	must(t, policy.Publish(c.Store, p, true, 0))
-	n, e = own.Pull(t.Context())
-	must(t, e)
-	if want := (Counts{Drafts: 1, Repeated: 2}); n != want {
-		t.Errorf("%+v", n)
+	// The real study reads the first message after its author changed it. What the
+	// synthetic one keeps stays as it is, also where that does not say its kind.
+	kept := func() (name string, raw []byte) {
+		for name, text := range files(t, c.Store, "") {
+			if strings.HasPrefix(name, "ideas/idea-") && strings.Contains(text, "練手") {
+				return name, []byte(text)
+			}
+		}
+		t.Fatal("no draft")
+		return "", nil
+	}
+	cursor := func(study refs.Study) string {
+		return "ideas/cursors/" + digest([]string{c.Client.Origin(), c.Client.Entry(), "notes", study.Dir()}) + ".json"
+	}
+	svc.set(say("e-1", "#ariadne idea t01/base/x@practice 練手，改過"), say("e-2", "#ariadne idea t01/base/x@real 正式"), say("e-3", "#ariadne pending t01"))
+	name, whole := kept()
+	unsaid := bytes.Replace(whole, []byte(`,"synthetic":true`), nil, 1)
+	if bytes.Equal(whole, unsaid) {
+		t.Fatal(string(whole))
+	}
+	for i, was := range [][]byte{unsaid, whole} {
+		must(t, c.Store.Root.WriteFile(name, was, 0600))
+		n, e = own.Pull(t.Context())
+		must(t, e)
+		if want := (Counts{Drafts: 1 - i, Repeated: 2 + i}); n != want {
+			t.Errorf("%+v", n)
+		}
+		if _, now := kept(); !bytes.Equal(now, was) {
+			t.Error("another study changed it to", string(now))
+		}
+		must(t, c.Store.Root.Remove(cursor(refs.Study{ID: "t01"})))
+	}
+	// Its own study notices the change.
+	for _, was := range [][]byte{unsaid, whole} {
+		must(t, errors.Join(c.Store.Root.WriteFile(name, was, 0600), c.Store.Root.Remove(cursor(refs.Study{ID: "t01", Synthetic: true}))))
+		_, e = c.Pull(t.Context())
+		must(t, e)
+		if _, now := kept(); !bytes.Contains(now, []byte(`"source_changed":true`)) {
+			t.Error("not noticed", string(now))
+		}
+	}
+	must(t, c.Store.Root.WriteFile(name, whole, 0600))
+	asked, e := Queries(c.Store)
+	if must(t, e); len(asked) != 1 || asked[0].Study != "t01" || asked[0].Synthetic != jobs.Synthetic {
+		t.Errorf("%+v", asked)
 	}
 	got := map[string]jobs.StudyKind{}
 	for _, d := range drafts(t, c.Store) {

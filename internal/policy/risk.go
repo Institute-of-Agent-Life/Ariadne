@@ -93,9 +93,10 @@ func RiskState(s *jobs.Store, id string) (Risk, error) {
 	}
 	if err == nil && r.Object.Synthetic == jobs.Unsaid {
 		// A risk from before may have a task that says the kind.
-		var t jobs.Task
-		if j, e := s.Get(id); e == nil && load(s, "tasks/"+j.TaskID+"/task.json", &t) == nil && t.Study == r.Object.Study {
-			r.Object.Synthetic = t.Synthetic
+		if j, e := s.Get(id); e == nil {
+			if t, e := s.TaskOf(j.TaskID); e == nil && t.Study == r.Object.Study {
+				r.Object.Synthetic = t.Synthetic
+			}
 		}
 	}
 	return r, err

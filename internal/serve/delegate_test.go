@@ -903,7 +903,7 @@ func (l *lab) channels() []channelView {
 	var v struct {
 		Channels []channelView `json:"channels"`
 	}
-	l.ask("channels", nil, &v)
+	l.ask("channels?study=t01&synthetic=true", nil, &v)
 	return v.Channels
 }
 

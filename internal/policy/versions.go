@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,95 +25,120 @@ var own = []string{"pending.json", "latest.json", "volumes.json", "risks", "wait
 
 // published is the last version, without one that is still being published.
 func published(s *jobs.Store, study refs.Study) (Policy, error) {
-	if !safe.MatchString(study.ID) {
-		return Policy{}, ErrDenied
-	}
-	if _, e := s.Root.Lstat("policy/" + study.ID); e == nil && !slices.Contains(own, study.ID) {
-		return Policy{}, &jobs.UnsaidError{Record: "policy/" + study.ID, Study: study.ID}
-	}
-	x, e := settled(func() (standing, error) { return look(s, study) })
-	last := slices.Max(append(x.files, x.listed))
-	if e == nil && (x.unlisted || last > 0 && !slices.Contains(x.files, last)) {
-		e = x.loss(study, last)
-	}
-	if e != nil || last == 0 {
+	x, e := known(s, study)
+	if e != nil {
 		return Policy{}, e
 	}
-	return Version(s, study, last)
+	if !x.whole() {
+		return Policy{}, x.loss(study)
+	}
+	if x.last() == 0 {
+		return Policy{}, nil
+	}
+	return Version(s, study, x.last())
 }
 
-// settled looks again while the list moves, as somebody without our lock may just
-// have published what is not in it.
+func known(s *jobs.Store, study refs.Study) (standing, error) {
+	if !safe.MatchString(study.ID) {
+		return standing{}, ErrDenied
+	}
+	if _, e := s.Root.Lstat("policy/" + study.ID); e == nil && !slices.Contains(own, study.ID) {
+		return standing{}, &jobs.UnsaidError{Record: "policy/" + study.ID, Study: study.ID}
+	}
+	return settled(func() (standing, error) { return look(s, study) })
+}
+
+// settled looks again before it says that something is gone, as somebody without
+// our lock may see the files of a publication one after another.
 func settled(look func() (standing, error)) (standing, error) {
-	for before := -1; ; {
-		x, e := look()
-		if e != nil || !x.unlisted || x.listed == before {
-			return x, e
+	x, e := look()
+	for e == nil && !x.whole() {
+		before := x
+		if x, e = look(); reflect.DeepEqual(x, before) {
+			break
 		}
-		before = x.listed
 	}
+	return x, e
 }
 
-// lost is what is gone of the policy of a study, or nil. A last version that cannot
-// be read is gone too.
-func lost(s *jobs.Store, study refs.Study) (*jobs.Loss, error) {
-	_, e := published(s, study)
-	var gone *jobs.Loss
-	if !errors.Is(e, ErrDenied) || !safe.MatchString(study.ID) {
-		if errors.As(e, &gone) {
-			return gone, nil
-		}
-		return nil, e
-	}
-	x, e := look(s, study)
-	if e != nil {
-		return nil, e
-	}
-	last := slices.Max(append(x.files, x.listed))
-	x.files = slices.DeleteFunc(x.files, func(i int) bool { return i == last })
-	return x.loss(study, last), nil
-}
-
-// Lost also asks all work that there ever was, so that the next version does not take
-// the number of a lost one.
+// Lost is what is gone of the policy of a study, or nil. A last version that cannot
+// be read is gone too. All work is asked for its version, also work that may be of
+// another study, so that the next one does not take the number of a lost one.
 func Lost(s *jobs.Store, study refs.Study) (*jobs.Loss, error) {
-	gone, e := lost(s, study)
-	if gone == nil {
-		return nil, e
-	}
-	known, unread, e := s.PolicyKnown(study)
+	x, e := known(s, study)
 	if e != nil {
 		return nil, e
 	}
-	for ; gone.Last < known; gone.Last++ {
-		gone.Missing = append(gone.Missing, gone.Last+1)
+	if last := x.last(); last > 0 && x.whole() {
+		if _, e = Version(s, study, last); !errors.Is(e, ErrDenied) {
+			return nil, e
+		}
+		x.files = slices.DeleteFunc(x.files, func(i int) bool { return i == last })
 	}
-	gone.Unread = unread
+	if x.whole() {
+		return nil, nil
+	}
+	u, e := s.Uses()
+	if e != nil {
+		return nil, e
+	}
+	x.used = max(x.used, u.Policies[study.ID], u.Policies[""])
+	gone := x.loss(study)
+	gone.Unread = u.Unread
 	return gone, nil
 }
 
+// forgotten reports a version that is gone for certain: it has no file, or the
+// researcher published another one because it could not be read.
+func forgotten(s *jobs.Store, study refs.Study, n int) bool {
+	if _, e := s.Root.Lstat(versionFile(study, n)); errors.Is(e, os.ErrNotExist) {
+		return true
+	}
+	later, _ := versionsIn(s, study.Dir())
+	return slices.ContainsFunc(later, func(i int) bool {
+		p, e := Version(s, study, i)
+		return e == nil && p.Repaired != nil && slices.Contains(p.Repaired.Missing, n)
+	})
+}
+
 // standing is what there is of the versions of a study: the files, the number in the
-// list, and whether a version should be in the list that is not.
+// list, the one that work went by, and whether a version should be in the list that
+// is not.
 type standing struct {
 	files    []int
 	listed   int
+	used     int
 	unlisted bool
 }
 
-func (x standing) loss(study refs.Study, last int) *jobs.Loss {
-	out := &jobs.Loss{Of: "研究 " + study.ID + "（真实）的策略", Dir: "policy/" + study.Dir(), Last: last}
-	if study.Synthetic {
-		out.Of = "研究 " + study.ID + "（合成）的策略"
-	}
+func (x standing) last() int { return slices.Max(append(x.files, x.listed, x.used)) }
+
+// whole reports that the last version is there, as far as anything can tell. One
+// that is missing before it brings no grant back.
+func (x standing) whole() bool {
+	return !x.unlisted && (x.last() == 0 || slices.Contains(x.files, x.last()))
+}
+
+func (x standing) loss(study refs.Study) *jobs.Loss {
+	out := lossOf(study)
+	out.Last = x.last()
 	if x.unlisted {
 		out.List = latestFile
 	}
-	for i := 1; i <= last; i++ {
+	for i := 1; i <= out.Last; i++ {
 		if !slices.Contains(x.files, i) {
 			out.Missing = append(out.Missing, i)
 		}
 	}
 	return out
+}
+
+func lossOf(study refs.Study) *jobs.Loss {
+	kind := "真实"
+	if study.Synthetic {
+		kind = "合成"
+	}
+	return &jobs.Loss{Of: "研究 " + study.ID + "（" + kind + "）的策略", Dir: "policy/" + study.Dir()}
 }
 
 // latest reads the list. It is nil if there is none, or none that can be read.
@@ -131,9 +157,24 @@ func look(s *jobs.Store, study refs.Study) (x standing, e error) {
 	if e = load(s, pendingFile, &m); e != nil && !errors.Is(e, os.ErrNotExist) {
 		return x, jobs.ErrUnverified
 	}
+	uses, e := s.Uses() // before the versions, as no work goes by one that is not there
+	if e != nil {
+		return x, e
+	}
 	last, damaged := latest(s)
 	mine, unfinished := study.Dir(), refs.Study{ID: m.Policy.Study, Synthetic: m.Policy.Synthetic == jobs.Synthetic}.Dir()
-	x.listed, x.unlisted = last[mine], damaged != nil
+	x.listed, x.used, x.unlisted = last[mine], uses.Policies[mine], damaged != nil
+	if old := uses.Policies[study.ID]; old > x.used {
+		// Work that does not say the kind went by a version of one of the two.
+		theirs := refs.Study{ID: study.ID, Synthetic: !study.Synthetic}.Dir()
+		versions, e := versionsIn(s, theirs)
+		if e != nil {
+			return x, e
+		}
+		if old > slices.Max(append(versions, last[theirs])) {
+			x.used = old
+		}
+	}
 	if mine == unfinished && x.listed == m.Version {
 		x.listed--
 	}
@@ -147,6 +188,20 @@ func look(s *jobs.Store, study refs.Study) (x standing, e error) {
 			if _, _, ok := versionfs.ParseStudy(d.Name()); ok && d.Name() != mine {
 				dirs = append(dirs, d.Name())
 			}
+		}
+		for dir, n := range uses.Policies { // nor if a version that work went by is gone
+			if dir == "" {
+				continue // no study at all
+			}
+			there := []int{0}
+			for _, name := range []string{dir, versionfs.StudyName(dir, false), versionfs.StudyName(dir, true)} {
+				versions, e := versionsIn(s, name)
+				if e != nil {
+					return x, e
+				}
+				there = append(there, versions...)
+			}
+			x.unlisted = x.unlisted || n > slices.Max(there)
 		}
 	}
 	for _, dir := range dirs {

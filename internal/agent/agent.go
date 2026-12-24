@@ -204,7 +204,7 @@ func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	if e := load(r.s, specFile(task), &spec); e != nil {
 		return spec, t, e
 	}
-	e := load(r.s, "tasks/"+task+"/task.json", &t)
+	t, e := r.s.TaskOf(task)
 	if e == nil && (spec.TaskID != task || t.ID != task || spec.Schema != "ariadne.agent-task/v1") {
 		e = jobs.ErrUnverified
 	}
