@@ -9,7 +9,7 @@ import { Act, Sheet } from './fields'
 import { undecided } from './Parts'
 import type { Notes, Research } from './useResearch'
 import { measurable, noRuns, reason, signs, theory } from './words'
-import { Conflict, drafts, Outcome, useDraftOn, useWrite, version } from './writes'
+import { Conflict, drafts, nextOf, Outcome, useDraftOn, useWrite, version } from './writes'
 
 const expected = (e: Explanation, observation: string): Sign => e.predictions?.find(p => p.observation === observation)?.expected ?? '?'
 const refers = (x: Ref | string): x is Ref => typeof x !== 'string'
@@ -215,7 +215,7 @@ function DirectionForm({ study, start, id = '', old, latest, runs, notes, resear
           {f.searches.map(s => <p key={s.id}>检索 {s.id}</p>)}</section>
       </div>
       <div className="save">
-      <button className="primary" data-testid="start-direction-save" disabled={!!lack.length || draft.ready === undefined || !at.start} onClick={save}>{id ? '保存成 v' + (draft.base.version + 1) : '保存方向'}</button>
+      <button className="primary" data-testid="start-direction-save" disabled={!!lack.length || draft.ready === undefined || !at.start} onClick={save}>{id ? '保存成' + nextOf(draft) : '保存方向'}</button>
       {cancel && <button onClick={cancel}>先不改，回去看</button>}
       {!!lack.length && <span className="faint" data-testid="start-lacking">还差：{lack.join('、')}</span>}</div>
     </fieldset>

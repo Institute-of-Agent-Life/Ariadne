@@ -319,7 +319,9 @@ test('P10 R18.02 Conflict', async ({ lab }) => {
   const file = join(starts, dir, 'v3.json'), whole = readFileSync(file)
   writeFileSync(file, whole.subarray(0, 40))
   await lab.id('start-back').click()
-  await lab.page.getByRole('button', { name: '重新读取' }).click()
+  await lab.id('idea-add').click() // an idea makes the window read the study again
+  await lab.id('idea-text').fill('先记一条')
+  await lab.id('idea-save').click()
   await expect(lab.id('tree-dock')).toContainText('起点没有读到')
   await lab.id('start-edit').click()
   await expect(lab.id('start-revise')).toBeDisabled()
@@ -368,6 +370,7 @@ test('P10 R05.02 Duplicate', async ({ lab }) => {
     await lab.id('start-save').click()
   }
   // Nothing can be written where the starts would be, so the article is in and the study is not there.
+  await expect(lab.id('start-kind-literature')).toBeVisible()
   const starts = join(lab.workspace, 'starts')
   rmSync(starts, { recursive: true, force: true })
   writeFileSync(starts, '')

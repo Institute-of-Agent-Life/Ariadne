@@ -9,7 +9,7 @@ import { pick } from './importing'
 import { StartFacts } from './Parts'
 import type { Research } from './useResearch'
 import { size } from './words'
-import { Conflict, drafts, markOf, Outcome, same, useDraftOn, useWrite, type Mark } from './writes'
+import { Conflict, drafts, markOf, nextOf, Outcome, same, useDraftOn, useWrite, type Mark } from './writes'
 
 // The words of the start stay as they were. Everything around them can grow. start is
 // what was read last, and latest the same if the latest reading got it.
@@ -44,7 +44,7 @@ export function StartForm({ study, start, latest, research, close }: { study: St
         {copied && <label className="warning" data-testid="start-copied"><input type="checkbox" data-testid="start-sure" checked={sure} onChange={e => draft.edit({ sure: e.target.checked })} />
           「你看到了什么」和原话一样。原话如果是一个问题，请改写成看到的事；如果这就是你看到的，请勾选确认。</label>}</section>
       <section><h3>问题的五栏</h3><FiveFields value={five} set={five => draft.edit({ five })} /></section>
-      <div className="save"><button className="primary" data-testid="start-revise" disabled={!draft.ready || unsure} onClick={save}>保存成 v{draft.base.version + 1}</button>
+      <div className="save"><button className="primary" data-testid="start-revise" disabled={!draft.ready || unsure} onClick={save}>保存成{nextOf(draft)}</button>
         {unsure && <span className="faint">还差：确认看到了什么</span>}</div>
     </fieldset>
     <Outcome write={write} again={async () => { if (await write.again()) close() }} />
