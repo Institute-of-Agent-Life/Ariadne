@@ -27,11 +27,12 @@ func TestP11_R07_09_Preview(t *testing.T) {
 	w.Exceptions = []Exception{{Dataset: dataset, Item: l.items(dataset, "b")[0], Keep: coding.Undetermined, Reason: "说的是别的应用", Recheck: "下一版发布后"}}
 	ruleset := l.set(definition, drops(words("慢慢来")), labelling(l.rule(w)))
 	l.made.list = []Use{{"measure", jia, "m1", 2}, {"study", yi, "yi", 0}, {"measure", jia, "m1", 2}, {"run", jia, "r1", 0}, {"model", jia, "x", 1}}
+	l.made.unread = []Use{{"study", yi, "yi", 0}, {"run", jia, "r2", 0}}
 
 	q := asks(ruleset, dataset)
 	p := l.preview(q)
 	equal(t, l.made.from, []refs.Ref{ruleset, dataset, definition})
-	equal(t, p.Affected, Affected{[]Use{{"measure", jia, "m1", 2}}, []Use{{"model", jia, "x", 1}}, []Use{{"run", jia, "r1", 0}}, []Use{{"study", yi, "yi", 0}}})
+	equal(t, p.Affected, Affected{[]Use{{"measure", jia, "m1", 2}}, []Use{{"model", jia, "x", 1}}, []Use{{"run", jia, "r1", 0}}, []Use{{"study", yi, "yi", 0}}, []Use{{"run", jia, "r2", 0}, {"study", yi, "yi", 0}}, usesUnread})
 	equal(t, p.Denominators, Denominators{6, 5})
 	equal(t, p.Destinations, map[string]int{Applied: 1, Conflict: 1, Excepted: 1, Filtered: 1, NoMatch: 2, Merged: 0, Ambiguous: 0, OutOfScope: 0})
 	equal(t, []any{l.short(dataset, p.Hits[0].Item), p.Hits[0].Old, p.Hits[0].New.IDs(), p.Hits[0].New[0].Spans[0].Quote}, []any{"a", nil, []string{"negative"}, "更新"})

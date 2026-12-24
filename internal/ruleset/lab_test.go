@@ -80,13 +80,14 @@ func day(s string) time.Time {
 
 // made stands in for the package that measures.
 type made struct {
-	list []Use
-	from []refs.Ref
+	list, unread []Use
+	from         []refs.Ref
+	err          error
 }
 
-func (m *made) Affected(_ refs.Study, from []refs.Ref) ([]Use, error) {
+func (m *made) Affected(_ refs.Study, from []refs.Ref) (uses, unread []Use, err error) {
 	m.from = from
-	return m.list, nil
+	return m.list, m.unread, m.err
 }
 
 // lab works in one study. Several labs can share a workspace.

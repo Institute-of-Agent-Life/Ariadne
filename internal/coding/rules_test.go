@@ -2,6 +2,7 @@ package coding
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -83,6 +84,84 @@ func TestShownByRules(t *testing.T) {
 	l.judge(dataset, &set, definition, "i02", "good")
 	equal(t, saw("i02"), true) // too late to change the judgment
 	equal(t, l.standings(set, definition), map[string]string{"i01": SeenBefore, "i02": Independent, "i03": Independent})
+}
+
+// What several rulesets say is noted as one event, each thing once. The line is
+// written as it always was, and older ones count the same.
+func TestShownTogether(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data(twelve), l.define(tone())
+	other := aRuleset
+	other.Version = 2
+	id := l.ids("a", "b", "c")
+	lines := func() (out []string) {
+		must(t, l.Read(study, func(r *Reader) error {
+			all, err := r.Lines("coding_log", dataset.ID)
+			for _, x := range all {
+				out = append(out, string(x))
+			}
+			return err
+		}))
+		return out
+	}
+	record := func(item string) (out string) {
+		must(t, l.Read(study, func(r *Reader) error {
+			f, err := r.Frame(dataset)
+			if err == nil {
+				out = f.at[item].Record
+			}
+			return err
+		}))
+		return out
+	}
+	was := len(lines())
+	must(t, l.within(me, func(r *Reader, tx *refs.Tx) error {
+		return r.append(tx, dataset, nil, Act{Item: id[0], Type: SeenEvent, Body: body(Seen{aRuleset, definition, record(id[0])})})
+	}))
+	saw := func(list ...Sight) error {
+		return l.within(me, func(r *Reader, tx *refs.Tx) error {
+			if fresh, err := r.SawAll(tx, dataset, nil, list...); err != nil || fresh {
+				return err
+			}
+			return errSeen
+		})
+	}
+	is(t, saw(Sight{aRuleset, definition, id[:1]}), errSeen)
+	must(t, saw(Sight{aRuleset, definition, id[1:2]}))
+	// The two lines say the same of two items, member for member.
+	shape := func(line, item string) map[string]any {
+		var x map[string]any
+		must(t, json.Unmarshal([]byte(strings.NewReplacer(item, "item", record(item), "record").Replace(line)), &x))
+		for _, own := range []string{"seq", "at", "request"} {
+			if x[own] == nil {
+				t.Fatal("no", own, line)
+			}
+			delete(x, own)
+		}
+		return x
+	}
+	now := lines()[was:]
+	equal(t, shape(now[1], id[1]), shape(now[0], id[0]))
+
+	must(t, saw(Sight{aRuleset, definition, id}, Sight{other, definition, []string{id[0], id[2], id[2]}}, Sight{other, definition, id[:1]}))
+	equal(t, len(lines()), was+3)
+	seen := []string{}
+	must(t, l.Read(study, func(r *Reader) error {
+		g, err := r.Log(dataset)
+		for _, e := range g.Events {
+			var x Seen
+			if e.Seq == g.Last {
+				must(t, json.Unmarshal(e.Body, &x))
+				seen = append(seen, fmt.Sprint(x.Suggestion.Version, " ", slices.Index(id, e.Item)))
+			}
+		}
+		return err
+	}))
+	equal(t, seen, []string{fmt.Sprint(aRuleset.Version, " ", 2), "2 0", "2 2"})
+	is(t, saw(Sight{aRuleset, definition, id}, Sight{other, definition, []string{id[0], id[2]}}), errSeen)
+	is(t, saw(Sight{aRuleset, definition, []string{"nobody"}}), refs.ErrNotFound)
+	equal(t, len(lines()), was+3)
 }
 
 // The labels of a withdrawn ruleset can be returned together. Another one may

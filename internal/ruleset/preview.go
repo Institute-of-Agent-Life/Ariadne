@@ -481,7 +481,9 @@ type Use struct {
 // ruleset, a dataset and a definition. It is called with the lock of the study held
 // and must not take it.
 type AffectedSource interface {
-	Affected(study refs.Study, from []refs.Ref) ([]Use, error)
+	// Unread are those of which nobody can tell, because something of theirs is
+	// damaged. All others are found just the same.
+	Affected(study refs.Study, from []refs.Ref) (uses, unread []Use, err error)
 }
 
 // Affected are the uses by their kind, each once.
@@ -490,17 +492,26 @@ type Affected struct {
 	Models   []Use `json:"models"`
 	Runs     []Use `json:"runs"`
 	Studies  []Use `json:"studies"`
+	// Unread are those of which nobody can tell, and Text says so. No list is known
+	// to be complete then, even if it is empty.
+	Unread []Use  `json:"unread"`
+	Text   string `json:"text"`
 }
+
+const usesUnread = "有内容读不出来，可能还有用途没有列出"
 
 func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 	if r.store.Affected == nil {
 		return nil, nil
 	}
-	list, err := r.store.Affected.Affected(r.Study, from)
+	list, unread, err := r.store.Affected.Affected(r.Study, from)
 	if err != nil {
 		return nil, err
 	}
-	out := &Affected{[]Use{}, []Use{}, []Use{}, []Use{}}
+	out := &Affected{[]Use{}, []Use{}, []Use{}, []Use{}, append([]Use{}, unread...), ""}
+	if len(unread) > 0 {
+		out.Text = usesUnread
+	}
 	of := map[string]*[]Use{"measure": &out.Measures, "model": &out.Models, "run": &out.Runs, "study": &out.Studies}
 	for _, u := range list {
 		at := of[u.Kind]
@@ -511,9 +522,9 @@ func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 			*at = append(*at, u)
 		}
 	}
-	for _, at := range of {
+	for _, at := range []*[]Use{&out.Measures, &out.Models, &out.Runs, &out.Studies, &out.Unread} {
 		slices.SortFunc(*at, func(a, b Use) int {
-			return cmp.Or(a.Study.Compare(b.Study), strings.Compare(a.ID, b.ID), a.Version-b.Version)
+			return cmp.Or(a.Study.Compare(b.Study), strings.Compare(a.Kind, b.Kind), strings.Compare(a.ID, b.ID), a.Version-b.Version)
 		})
 	}
 	return out, nil
@@ -558,11 +569,19 @@ func (s *Store) showing(study refs.Study, by refs.Actor, beside []refs.Study, fn
 }
 
 // note writes down that the researcher sees some answers with what is written here,
-// and says whether there was anything new in them.
+// and says whether there was anything new in them. The log of a dataset gets one
+// event for all of them.
 func (r *Reader) note(tx *refs.Tx, list []answer) (bool, error) {
-	any := false
+	of, order := map[refs.Ref][]coding.Sight{}, []refs.Ref{}
 	for _, x := range list {
-		fresh, err := r.Saw(tx, x.dataset, nil, x.definition, x.ruleset, x.items)
+		if of[x.dataset] == nil {
+			order = append(order, x.dataset)
+		}
+		of[x.dataset] = append(of[x.dataset], coding.Sight{What: x.ruleset, Definition: x.definition, Items: x.items})
+	}
+	any := false
+	for _, dataset := range order {
+		fresh, err := r.SawAll(tx, dataset, nil, of[dataset]...)
 		if err != nil {
 			return false, err
 		}

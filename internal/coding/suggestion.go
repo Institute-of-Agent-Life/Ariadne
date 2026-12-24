@@ -260,18 +260,37 @@ func (s *Store) Open(study refs.Study, by refs.Actor, q OpenRequest) (out Card, 
 // from now on. It adds nothing about what was seen before, and says whether there
 // was anything to add.
 func (r *Reader) Saw(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, definition, what refs.Ref, items []string) (bool, error) {
+	return r.SawAll(tx, dataset, set, Sight{what, definition, items})
+}
+
+// Sight is a suggestion or a ruleset with the items about which somebody was shown
+// what it says.
+type Sight struct {
+	What, Definition refs.Ref
+	Items            []string
+}
+
+// SawAll notes several of them about one dataset as one event of its log.
+func (r *Reader) SawAll(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, list ...Sight) (bool, error) {
 	p, err := r.place(dataset, set)
 	if err != nil {
 		return false, err
 	}
-	fresh := []Act{}
-	for _, item := range items {
-		x, err := p.item(item)
-		if err != nil {
-			return false, err
-		}
-		if !p.log.seen(what, item) {
-			fresh = append(fresh, Act{Item: item, Type: SeenEvent, Body: body(Seen{what, definition, x.Record})})
+	type sight struct {
+		what refs.Ref
+		item string
+	}
+	fresh, listed := []Act{}, map[sight]bool{}
+	for _, s := range list {
+		for _, item := range s.Items {
+			x, err := p.item(item)
+			if err != nil {
+				return false, err
+			}
+			if at := (sight{s.What, item}); !listed[at] && !p.log.seen(s.What, item) {
+				listed[at] = true
+				fresh = append(fresh, Act{Item: item, Type: SeenEvent, Body: body(Seen{s.What, s.Definition, x.Record})})
+			}
 		}
 	}
 	if len(fresh) == 0 {
