@@ -240,6 +240,27 @@ func links(t *testing.T, f *study.Fixture) {
 	b.passed(t, original)
 }
 
+// unfounded ends the very first choice in a study without a baseline, where nothing
+// applied before.
+func unfounded(t *testing.T, f *study.Fixture) {
+	b := newBench(t, f)
+	g := t04.Suite{Bin: f.Bin, Runs: t.TempDir(), IDs: map[string]string{}, Oracle: f.Oracle}
+	b.Runs = g.Runs
+	var made []*record.Decision
+	for i, fixture := range []string{"A", "C"} {
+		run := g.Add(t, fixture, fixture, func(t *testing.T, s t04.Source) {
+			s.Replace(t, "t04.lineage.json", `"id": "base"`, `"id": "aside"`)
+		})
+		made = append(made, b.choose(t, run, i))
+	}
+	x := b.withdraw(t, made[0], 2)
+	if first := made[0].Output("mainline").Version; first != 1 {
+		t.Fatal("something applied before", first)
+	}
+	end := window(t, b.Store, "unfounded", b.before, b.after, Demo)
+	t04.Must(t, b.VerifyEvidence("unfounded", end, *bind(t, b.Store, "unfounded", "withdrawn", Withdraw, b.cite(t, x))))
+}
+
 // undetermined withdraws an adoption that never applied, because it conflicted with
 // another one. Once that one is gone, the same adoption applies and can be undone.
 func undetermined(t *testing.T, f *study.Fixture) {
