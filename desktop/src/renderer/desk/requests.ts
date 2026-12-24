@@ -20,10 +20,11 @@ export const definite = (error: unknown) => refused.includes((error as { code?: 
 // task is known if the core named it before the request. executor is the program
 // that the researcher decided on. The request itself only names its channel.
 // draft is the form that the request was made from, as it stood then, and names
-// are the files that it is about. The core gets neither, and of a bare one nothing.
+// are the files that it is about. place says which form it belongs to. The core gets
+// none of these, and of a bare one nothing.
 export interface Kept {
   id: string; method: Method; path: string; body: Record<string, unknown>; flat?: boolean; bare?: boolean; task?: string; executor?: string
-  draft?: { name: string; text: string }; names?: string[]
+  draft?: { name: string; text: string }; names?: string[]; place?: { use: string; target: string; form: string }
 }
 const box = 'ariadne.unanswered'
 const lasting = /^(proposals|tasks|delegations|tasks\/[^/]+\/inputs|jobs\/[^/]+\/review|channels\/[^/]+\/capability)$/
@@ -112,8 +113,8 @@ export async function ask<T>(k: Kept): Promise<T> {
 // It is kept before anything else, so that a second press finds it, and is let go
 // if it turns out that it may not be sent.
 async function first<T>(k: Kept) {
-  const { id, method, path, body, flat, bare, task, executor, draft, names } = k
-  persist(box, [...unanswered(), { id, method, path, body, flat, bare, task, executor, draft, names }])
+  const { id, method, path, body, flat, bare, task, executor, draft, names, place } = k
+  persist(box, [...unanswered(), { id, method, path, body, flat, bare, task, executor, draft, names, place }])
   const why = await swapped(k).then(why => why && why + '，没有送出。请重新查看后再决定',
     e => '没有核对到通道的执行程序，所以没有送出 · ' + (e as Error).message)
   if (!why) return settle<T>(k)

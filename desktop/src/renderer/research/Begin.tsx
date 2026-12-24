@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { studyKey } from '../../api'
 import { starting, type Beginning, type Named, type Start, type StudyId } from '../../research'
 import { Field, lines, Problem } from '../desk/parts'
-import { newID, useUnanswered } from '../desk/requests'
+import { newID } from '../desk/requests'
 import { Gem } from '../treeNode'
 import { blankFive, FileList, FiveFields, Pick, questionOf, SceneFields } from './fields'
 import { PaperRows, Stuck, useImport } from './Import'
 import { pick } from './importing'
+import { unborn, type Place } from './asking'
+import { studyNode } from '../treeGraph'
+import { useSaved } from '../desk/useDesk'
 import type { Research } from './useResearch'
 import { drafts, Outcome, useDraft, useWrite } from './writes'
 import { beginIcons } from './words'
@@ -29,16 +32,21 @@ export function Begin({ research, study, open, headed, children }: {
 }) {
   const name = drafts.begin(study)
   const [first] = useState(fresh)
-  const waiting = useUnanswered().find(k => k.draft?.name === name)
-  const [draft, edit] = useDraft<Draft>(name, first, waiting)
-  const me = study ?? { id: draft.id, synthetic: draft.synthetic }
-  const write = useWrite<Start>('starts', me, research.read)
+  const [{ id, synthetic }] = useSaved<Draft>(name, first)
+  const me = study ?? { id, synthetic }, at: Place = { path: 'starts', study: me, use: 'new', target: studyNode(me), form: name }
+  const [draft, edit] = useDraft<Draft>(at, first)
+  const write = useWrite<Start>(at, research.read)
   const bring = useImport(name, me)
   const foot = useRef<HTMLDivElement>(null)
   const mine = (s: { study: StudyId }) => studyKey(s.study) === studyKey(me)
   const lost = research.unlisted.some(mine), taken = lost || !!research.list?.some(mine)
   const wrong = !study && !/^[a-z0-9][a-z0-9-]{0,47}$/.test(me.id)
   const { kind } = draft
+  // What was agreed about a file was about the study that this was going to be.
+  const become = (next: Partial<StudyId>) => {
+    edit(next)
+    bring.reask()
+  }
   const words = kind === 'question' || kind === 'phenomenon'
   const ready = !taken && !wrong && (words ? !!draft.text.trim() : kind === 'data' ? !!draft.data.length : bring.ready)
   const shut = write.shut || bring.shut
@@ -52,12 +60,16 @@ export function Begin({ research, study, open, headed, children }: {
   })
   const save = () => bring.attempt('正在保存…', async () => {
     edit({}) // the id of the study outlives the window, so that nothing is imported twice
-    const literature = kind === 'literature' && !write.waiting ? (await bring.bring()).map(ref => ({ ref })) : null
-    const made = await write.send({ base_version: 0, kind, original: draft.text, question: kind === 'question' ? questionOf(draft.five) : null,
+    const literature = kind === 'literature' ? (await bring.bring()).map(ref => ({ ref })) : null
+    const made = await write.send({ base_version: unborn, kind, original: draft.text, question: kind === 'question' ? questionOf(draft.five) : null,
       phenomenon: kind === 'phenomenon' ? { scene: draft.scene, observation: '', falsifiers: lines(draft.falsifiers) } : null,
-      literature, data: kind === 'data' ? draft.data : null }, { draft: [name, draft], done: () => { bring.setPapers([]); bring.setSkipped([]) } })
+      literature, data: kind === 'data' ? draft.data : null }, { draft: [name, draft], done: () => bring.setSkipped([]) })
     if (made) open(made.ref.study)
   })
+  const again = async () => {
+    const made = await write.again()
+    if (made) open(made.ref.study)
+  }
 
   return <div className="begin" data-testid="start-begin">
     {!headed && <><h2>今天想研究什么？</h2><p>一句话就能开始，其余都可以以后补。</p></>}
@@ -82,10 +94,10 @@ export function Begin({ research, study, open, headed, children }: {
         {taken && !shut && <p className="warning">{lost ? '这个编号的研究已经有起点，只是现在读不到。' : '这个编号的研究已经有起点了。'}</p>}
         <div className="nature">
           {!study && <>
-            <label><input type="radio" name="nature" data-testid="start-real" checked={!draft.synthetic} onChange={() => edit({ synthetic: false })} />真实研究</label>
-            <label><input type="radio" name="nature" data-testid="start-synthetic" checked={draft.synthetic} onChange={() => edit({ synthetic: true })} />合成样例，用来练习</label>
+            <label><input type="radio" name="nature" data-testid="start-real" checked={!draft.synthetic} onChange={() => become({ synthetic: false })} />真实研究</label>
+            <label><input type="radio" name="nature" data-testid="start-synthetic" checked={draft.synthetic} onChange={() => become({ synthetic: true })} />合成样例，用来练习</label>
             <details><summary>研究编号</summary>
-              <Field id="start-id" label="运行声明里写同样的编号，运行就会接到这个研究下面" value={draft.id} set={id => edit({ id })} />
+              <Field id="start-id" label="运行声明里写同样的编号，运行就会接到这个研究下面" value={draft.id} set={id => become({ id })} />
             </details>
           </>}
           <button className="primary" data-testid="start-save" disabled={!ready} onClick={save}>{study ? '保存起点' : '建立研究'}</button>
@@ -96,7 +108,7 @@ export function Begin({ research, study, open, headed, children }: {
       {bring.busy && !write.waiting && <p role="status" data-testid="start-busy">{bring.busy}</p>}
       {!bring.busy && <Problem>{bring.error}</Problem>}
       <Stuck bring={bring} />
-      <Outcome write={write} again={save} />
+      <Outcome write={write} again={again} />
     </div>
     {children}
   </div>

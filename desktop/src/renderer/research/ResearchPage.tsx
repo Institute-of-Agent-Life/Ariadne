@@ -19,7 +19,7 @@ export function ResearchPage({ page, research, runs, turn, begun }: {
   const lost = research.unlisted.find(u => studyKey(u.study) === studyKey(page.study))
   if (!notes?.start) return notes?.state.start === 'failed' || notes?.state.start === 'withheld' || notes?.unread.length || lost ? <div className="blank" role="alert"><h2>这个研究的起点没有读到</h2><p>{notes?.why || lost && said(lost)}</p>
     <button onClick={() => void research.read(lost ? undefined : page.study)}>重新读取</button> <button onClick={close}>回科技树</button></div> : <Outline />
-  return page.kind === 'start' ? <StartForm study={page.study} start={notes.start} research={research} close={close} />
+  return page.kind === 'start' ? <StartForm study={page.study} start={notes.start} latest={notes.now.start} research={research} close={close} />
     : <DirectionPage study={page.study} id={page.id} notes={{ ...notes, start: notes.start }} runs={runs} research={research} close={close}
       opened={id => turn({ ...page, id })} />
 }

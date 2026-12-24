@@ -12,17 +12,17 @@ type Of<K extends Node['kind']> = Extract<Node, { kind: K }>
 const Fact = ({ name, children }: { name: string; children?: ReactNode }) =>
   <p className="fact"><small>{name}</small> {children || <span className="lack">待补</span>}</p>
 
-// A start, in full unless a form around it already asks for the rest. What nobody has
-// written yet is named as missing.
+// A start, without the rest if a form around it already asks for that. In full it has
+// everything that a form could replace. What nobody has written yet is named as missing.
 export function StartFacts({ start, title, brief, full }: { start: Start; title?: string; brief?: boolean; full?: boolean }) {
   const { question, phenomenon: p, data, literature } = start
   return <div data-testid="start-facts">
     {start.original && start.original !== title && <blockquote data-testid="start-original">{start.original}</blockquote>}
-    {!brief && start.kind === 'question' && (Object.keys(asked) as (keyof typeof asked)[]).map(k => <Fact key={k} name={asked[k]}>{question?.[k]}</Fact>)}
-    {p && <>
-      {p.observation !== start.original && <Fact name="观察">{p.observation}</Fact>}
-      {!brief && <><Fact name="场景">{p.scene}</Fact>
-        <Fact name="看到就说明不对">{p.falsifiers.join('；')}</Fact></>}
+    {(full || !brief && start.kind === 'question') && (Object.keys(asked) as (keyof typeof asked)[]).map(k => <Fact key={k} name={asked[k]}>{question?.[k]}</Fact>)}
+    {(p || full) && <>
+      {(full || p!.observation !== start.original || start.kind !== 'phenomenon') && <Fact name="观察">{p?.observation}</Fact>}
+      {!brief && <><Fact name="场景">{p?.scene}</Fact>
+        <Fact name="看到就说明不对">{p?.falsifiers.join('；')}</Fact></>}
     </>}
     {!!literature?.length && <Fact name="从文献开始">{literature.length} 份</Fact>}
     {!!data?.length && <details open={full}><summary>{data.length} 个资料文件，只登记了名称和摘要，还没有解析</summary><FileList files={data} /></details>}
@@ -46,7 +46,7 @@ export function StartPart({ study, research, page, summary, children }: { study:
     {/* Until the starts were read, this one may only be unknown. */}
     {research.list && !research.error && !lost.length && <Act icon="pen" id="start-attach" onClick={() => page({ kind: 'begin', study: id })}>写下研究的起点</Act>}</div></>
   const start = notes?.start
-  const lacks = start ? wanting(start.content) : []
+  const lacks = start ? wanting(start.content.phenomenon) : []
   return <>
     <div>
       {start ? <><p><small data-testid="start-version">起点 v{start.ref.version}</small></p><StartFacts start={start.content} title={study.question} /></>

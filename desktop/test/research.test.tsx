@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { chunkSize, type Directed, type Listed, type Obj, type Picked, type Ref, type Start, type StudyId, type Thought, type Unlisted } from '../src/research'
 import { App } from '../src/renderer/App'
-import { held } from '../src/renderer/research/importing'
+import { held } from '../src/renderer/research/held'
 import { grow, rooted } from '../src/renderer/treeGraph'
 import { tree as runs } from './fixtures'
 import { studyKey, type Tree } from '../src/api'
@@ -214,7 +214,7 @@ test('重开窗口只自动重问不花钱的请求，检索要研究者自己�
   answer = (path, body) => path === '/v1/starts' ? put(body) : {}
   await show()
   expect(writes.map(w => w.path)).toEqual(['/v1/starts'])
-  expect(el('start-waiting').textContent).toContain('文献 · reply · 没有收到答复')
+  expect(el('start-waiting').textContent).toContain('文献 · 研究 reply（真实研究） · 没有收到答复')
   await press(button('用原请求再问一次'))
   expect(writes.map(w => [w.path, w.body.request_id])).toEqual([['/v1/starts', 'a'], ['/v1/library/searches', 'b']])
 })
@@ -569,7 +569,7 @@ test('清草稿只清这次请求来的那一份', async () => {
 const thought = (study: StudyId, id: string, node: string, anchor: Ref = ref(study, 'start', 'start')): Obj<Thought> =>
   ({ ref: ref(study, 'idea', id), content: { text: '想法 ' + id, anchor, node, kind: 'unspecified' } })
 const parentOf = (key: string) => grow(rooted({ studies: [], unassigned: [] }, studies.map(s => ({ study: s.start.ref.study, start: s.start.ref, text: '', has_runs: false }))), undefined,
-  Object.fromEntries(studies.map(s => [studyKey(s.start.ref.study), { start: s.start, ideas: s.ideas, directions: s.directions, sources: s.sources as never[], works: { articles: s.sources.length, independent: 1 }, unread: [], why: '',
+  Object.fromEntries(studies.map(s => [studyKey(s.start.ref.study), { start: s.start, ideas: s.ideas, directions: s.directions, sources: s.sources as never[], works: { articles: s.sources.length, independent: 1 }, now: { ideas: [], directions: [] }, unread: [], why: '',
     state: { start: 'read', ideas: 'read', directions: 'read', sources: 'read' } }]))).find(n => n.key === key)
 const source = (id: string, title = '甲文', edition = 'other', sha256 = 'a') => ({ ref: ref(real, 'source', id), content: { title, year: null, edition, authors: ['甲'], file: { sha256, kind: 'pdf' } }, status: [] })
 test('同编号的方向、想法和文献各在各的位置，想法只挂在本研究的节点上', async () => {
@@ -679,15 +679,19 @@ test('正在改的方向读不到时留住草稿，不会变成新建', async ()
   answer = () => stale
   await press(el('start-direction-save'))
   expect(writes[0].body).toMatchObject({ id: 'd-1', base_version: 1 })
-  expect(el('start-direction-gone').textContent).toContain('现在读不到')
+  expect(el('start-base-unread').textContent).toContain('现在读不到')
   expect(el('start-direction-save').disabled).toBe(true)
   expect(el<HTMLTextAreaElement>('start-explanation-0').value).toBe('我改的解释')
   leftOut = {}
-  studies[0].directions = [d]
+  studies[0].directions = [d] // still the one that was refused
   await press(button('重读'))
+  expect(el('start-direction-save').disabled).toBe(true)
+  studies[0].directions = [{ ...d, ref: ref(real, 'direction', 'd-1', 2) }]
+  await press(button('重读'))
+  await press(button('看过 v2 了，按我填的保存成下一版'))
   answer = () => lost
   await press(el('start-direction-save'))
-  expect(writes[1].body).toMatchObject({ id: 'd-1', base_version: 1 })
+  expect(writes[1].body).toMatchObject({ id: 'd-1', base_version: 2 })
 })
 
 test('读过空清单之后再读失败，不再说没有研究', async () => {
@@ -788,7 +792,7 @@ test('来源登记没有收到答复时锁住题名，只用原请求再问，�
   expect(el('start-paper-title').matches(':disabled')).toBe(true)
   await reopen()
   expect(writes.filter(w => w.path === '/v1/library/sources').map(w => w.body)).toEqual([made, made])
-  expect(el('start-waiting').textContent).toContain('导入文献 · a.pdf《回复速度》 · 核心已确认')
+  expect(el('start-waiting').textContent).toMatch(/导入文献 · 研究 s-.*（真实研究） · a\.pdf《回复速度》 · 核心已确认/)
 })
 
 test('同一个文件换了题名时说明库里已有的那一份，由研究者决定', async () => {
@@ -815,6 +819,8 @@ test('同一个文件换了题名时说明库里已有的那一份，由研究�
   expect(writes.at(-1)!.body).toMatchObject({ kind: 'literature', literature: [{ ref: ref(real, 'source', 's1', 2) }] })
   // The other answer takes what is there as it is.
   await press(button('不再追问'))
+  expect(all('start-paper-done')).toHaveLength(1) // it is in, so nothing asks about it again
+  await press(document.querySelector('[aria-label="不导入 a.pdf"]'))
   await press(el('start-pick-papers'))
   await press(el('start-save'))
   await until(() => !!all('start-paper-there').length)
@@ -831,8 +837,9 @@ test('重开后登记资料的请求写明是登记资料，列出文件名', as
   localStorage.setItem('ariadne.unanswered', JSON.stringify([{ id: 'a', method: 'POST', path: 'starts/reply/files', flat: true, body: { study: real, base_version: 1, files: [{ name: 'panel.csv', bytes: 1, sha256: 'a' }, { name: 'raw/b.csv', bytes: 1, sha256: 'b' }] } }]))
   answer = () => lost
   await show()
-  expect(el('start-waiting').textContent).toContain('登记资料 · panel.csv、raw/b.csv · 没有收到答复')
+  expect(el('start-waiting').textContent).toContain('登记资料 · 研究 reply（真实研究） · panel.csv、raw/b.csv · 没有收到答复')
   await press(el('start-edit'))
+  expect(all('start-waiting')).toHaveLength(0) // the form itself tells of it now
   expect([...el('start-files').querySelectorAll('b')].map(b => b.textContent)).toEqual(['panel.csv', 'raw/b.csv'])
   expect(el('start-add-files').matches(':disabled')).toBe(true)
 })
@@ -858,21 +865,18 @@ test('收到的块和文件对不上时换一个上传重来，不会一直卡�
 })
 
 test('没有观察的起点要先写看到了什么，才能列竞争解释', async () => {
-  for (const start of [begun(real, '', { kind: 'data', data: [{ name: 'a.csv', bytes: 1, sha256: 'a', status: 'not_parsed' }], phenomenon: { ...complete, observation: '' } }),
-    begun(real, '回复会影响录用吗', { phenomenon: { ...complete, observation: '回复会影响录用吗' } })]) {
-    localStorage.clear()
-    studies = [{ start, ideas: [], directions: [], sources: [] }]
-    await reopen()
-    expect(el('start-direction').disabled).toBe(true)
-    expect(el('start-wanting').textContent).toContain('看到了什么')
-    await press(el('start-edit'))
-    expect(el<HTMLTextAreaElement>('start-seen').value).toBe('')
-    await type('start-seen', '有人抱怨被代选')
-    answer = (_, body) => studies[0].start = { ...start, ref: ref(real, 'start', 'start', 2), content: { ...start.content, phenomenon: { ...body.phenomenon as object, state: 'complete' } as Start['phenomenon'] } }
-    await press(el('start-revise'))
-    expect(writes.at(-1)!.body).toMatchObject({ original: start.content.original, phenomenon: { observation: '有人抱怨被代选', scene: '选择页' } })
-    expect(el('start-direction').disabled).toBe(false)
-  }
+  const start = begun(real, '', { kind: 'data', data: [{ name: 'a.csv', bytes: 1, sha256: 'a', status: 'not_parsed' }], phenomenon: { ...complete, observation: '', state: 'note' } })
+  studies = [{ start, ideas: [], directions: [], sources: [] }]
+  await show()
+  await pick('study:reply/false')
+  expect(el('start-direction').disabled).toBe(true)
+  expect(el('start-wanting').textContent).toContain('看到了什么')
+  await press(el('start-edit'))
+  await type('start-seen', '有人抱怨被代选')
+  answer = (_, body) => studies[0].start = { ...start, ref: ref(real, 'start', 'start', 2), content: { ...start.content, phenomenon: { ...body.phenomenon as object, state: 'complete' } as Start['phenomenon'] } }
+  await press(el('start-revise'))
+  expect(writes.at(-1)!.body).toMatchObject({ original: '', phenomenon: { observation: '有人抱怨被代选', scene: '选择页' } })
+  expect(el('start-direction').disabled).toBe(false)
 })
 
 test('新研究的编号只收运行声明认得的', async () => {
@@ -882,4 +886,488 @@ test('新研究的编号只收运行声明认得的', async () => {
     await type('start-id', id)
     expect(el('start-save').disabled, id).toBe(!good)
   }
+})
+
+// ---- What stands on screen, what is locked and what is sent are one and the same.
+const some = (study: StudyId, original: string, more: Partial<Start> = {}, version = 1) => ({ start: begun(study, original, more, version), ideas: [], directions: [], sources: [] })
+const five = { subject: null, comparison: null, expected_difference: null, time_order: null, missing_evidence: null }
+const shut = (id: string) => el(id).matches(':disabled')
+const waitingFor = (name: string) => all('start-waiting-one').find(e => e.textContent!.includes(name))
+
+test('修改起点没有答复时，同编号的新建表单不受影响，待答清单写明是哪一笔', async () => {
+  studies = [some(real, '原来的一句')]
+  await show()
+  await press(el('start-edit'))
+  await type('start-question-subject', '应聘者')
+  answer = () => lost
+  await press(el('start-revise'))
+  await press(el('start-back'))
+  await press(el('start-new'))
+  await type('start-id', 'reply')
+  await type('start-text', '另一个研究的一句')
+  expect(shut('start-text')).toBe(false)
+  expect(el<HTMLTextAreaElement>('start-text').value).toBe('另一个研究的一句')
+  expect(all('start-unanswered')).toHaveLength(0)
+  const item = waitingFor('修改研究的起点 · 研究 reply（真实研究） · 原来的一句')!
+  expect(item.textContent).toContain('研究对象 应聘者')
+  await press([...item.querySelectorAll('button')].find(b => b.textContent === '用原请求再问一次'))
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual(writes[0])
+})
+
+test('新建没有答复而起点已经在时，修改表单照常能改，再问的不是它', async () => {
+  await show()
+  await type('start-text', '新建时的一句')
+  await type('start-id', 'reply')
+  answer = () => lost
+  await press(el('start-save'))
+  studies = [some(real, '新建时的一句', { question: { ...five, subject: '别人写的' } }, 2)]
+  answer = () => lost
+  await reopen()
+  await press(el('start-edit'))
+  expect(all('start-unanswered')).toHaveLength(0)
+  expect(waitingFor('新建研究的起点 · 研究 reply（真实研究） · 新建时的一句')).toBeTruthy()
+  await type('start-question-comparison', '与谁比')
+  await press(el('start-revise'))
+  expect(writes.at(-1)!.body).toMatchObject({ base_version: 2, question: { subject: '别人写的', comparison: '与谁比' } })
+  expect(el('start-unanswered')).toBeTruthy()
+  expect(all('start-waiting-one')).toHaveLength(1)
+})
+
+test('合成研究的待答请求不锁同编号的真实研究', async () => {
+  studies = [some(real, '真实的'), some(practice, '练习的')]
+  await show()
+  await pick('study:reply/true')
+  await press(el('start-edit'))
+  await type('start-scene', '练习的场景')
+  answer = () => lost
+  await press(el('start-revise'))
+  await press(el('start-back'))
+  await pick('study:reply/false')
+  await press(el('start-edit'))
+  expect(shut('start-scene')).toBe(false)
+  expect(el<HTMLInputElement>('start-scene').value).toBe('')
+  expect(waitingFor('研究 reply（合成样例）')).toBeTruthy()
+})
+
+// ---- Only what the latest good reading got can be written on.
+test('起点被拒绝后读不到新版时，草稿留着，不能保存，读到并看过才行', async () => {
+  const at = '/v1/starts' + q(real)
+  for (const [name, close, open] of [
+    ['读不到这一项', () => { leftOut = { [at]: [{ id: 'start', ...damaged }] }; studies[0].start = null as never }, () => { leftOut = {} }],
+    ['暂扣', () => { withheld = [at] }, () => { withheld = [] }], ['出错', () => { broken = { [at]: '读不到' } }, () => { broken = {} }]
+  ] as [string, () => void, () => void][]) {
+    localStorage.clear()
+    writes = []
+    studies = [some(real, '问题')]
+    await reopen()
+    await pick('study:reply/false')
+    await press(el('start-edit'))
+    await type('start-scene', '我填的场景')
+    const listed = olds['/v1/starts'] = { studies: [{ study: real, start: ref(real, 'start', 'start'), text: '问题', has_runs: false }], unread: [] }
+    answer = () => { close(); return stale }
+    await press(el('start-revise'))
+    expect(el('start-revise').disabled, name).toBe(true)
+    expect(el('start-base-unread').textContent, name).toContain('读到之前不能保存')
+    expect(el<HTMLInputElement>('start-scene').value, name).toBe('我填的场景')
+    expect(shut('start-pick-data'), name).toBe(true) // files would build on the same version
+    await press(el('start-revise'))
+    expect(writes, name).toHaveLength(1)
+    open()
+    studies[0] = some(real, '问题', { question: { ...five, subject: '别人写的' } }, 2)
+    await press(button('重读'))
+    expect(el('start-revise').disabled, name).toBe(true)
+    await press(button('看过 v2 了，按我填的保存成下一版'))
+    answer = () => lost
+    await press(el('start-revise'))
+    expect(writes[1].body, name).toMatchObject({ base_version: 2, phenomenon: { scene: '我填的场景' } })
+    expect(listed.studies).toHaveLength(1)
+  }
+})
+
+test('方向被拒绝后清单暂扣时不能保存，待答的原请求仍能再问', async () => {
+  const d = direction()
+  withDirection(d)
+  await openDirection()
+  await press(el('start-direction-edit'))
+  await type('start-explanation-0', '我改的解释')
+  answer = () => { withheld = ['/v1/directions' + q(real)]; return stale }
+  await press(el('start-direction-save'))
+  expect(el('start-direction-save').disabled).toBe(true)
+  expect(el('start-base-unread')).toBeTruthy()
+  await press(el('start-direction-save'))
+  expect(writes).toHaveLength(1)
+  withheld = []
+  studies[0].directions = [{ ...d, ref: ref(real, 'direction', 'd-1', 2) }]
+  await press(button('重读'))
+  await press(button('看过 v2 了，按我填的保存成下一版'))
+  answer = () => lost
+  await press(el('start-direction-save'))
+  // Without an answer the very same request may go out again, whatever can be read.
+  withheld = ['/v1/directions' + q(real)]
+  await press(button('用原请求再问一次'))
+  expect(writes).toHaveLength(3)
+  expect(writes[2]).toEqual(writes[1])
+})
+
+test('想法这次没有读到时不能换用途', async () => {
+  studies = [{ ...some(real, '问题'), ideas: [thought(real, 'i-1', 'study:reply/false')] }]
+  await show()
+  await pick('study:reply/false/idea/i-1')
+  answer = () => { broken = { ['/v1/ideas' + q(real)]: '读不到' }; return stale }
+  await press(el('idea-kind-note'))
+  await press(el('idea-kind-ask'))
+  expect(writes).toHaveLength(1)
+  expect(el('tree-dock').textContent).toContain('读到之前不能改用途')
+})
+
+// ---- Before somebody agrees, all that would be replaced is there.
+test('现象起点的新版补了五栏时，确认之前五栏都看得到', async () => {
+  studies = [some(real, '有人抱怨被代选', { kind: 'phenomenon', phenomenon: complete })]
+  await show()
+  await press(el('start-edit'))
+  await type('start-scene', '我填的场景')
+  answer = () => {
+    studies[0] = some(real, '有人抱怨被代选', { kind: 'phenomenon', phenomenon: { ...complete, falsifiers: ['新加的条件'] }, question: { ...five, subject: '应聘者', comparison: '自选与代选' } }, 2)
+    return stale
+  }
+  await press(el('start-revise'))
+  const shown = el('start-newer').textContent!
+  for (const x of ['研究对象 应聘者', '与什么比较 自选与代选', '预期的差异 待补', '时间先后 待补', '还缺的证据 待补', '观察 有人抱怨被代选', '场景 选择页', '新加的条件']) expect(shown).toContain(x)
+})
+
+test('方向的新版换了现象时，确认之前两版现象都写明，读不到就不能确认', async () => {
+  const d = direction(), seen = (version: number, scene: string) => whole(real, version, { phenomenon: { ...complete, scene } })
+  studies = [{ start: whole(real), ideas: [], directions: [d], sources: [] }]
+  await openDirection()
+  await press(el('start-direction-edit'))
+  await type('start-explanation-0', '我改的解释')
+  old(real, whole(real))
+  const second = '/v1/starts' + q(real) + '&id=start&version=2'
+  broken = { [second]: '读不到' }
+  answer = () => {
+    studies[0] = { ...studies[0], start: seen(3, '第三版的场景'), directions: [{ ...d, ref: ref(real, 'direction', 'd-1', 2), content: { ...d.content, phenomenon: ref(real, 'start', 'start', 2) } }] }
+    return stale
+  }
+  await press(el('start-direction-save'))
+  const agree = () => button('看过 v2 了，按我填的保存成下一版')!
+  expect(el('start-direction-newer').textContent).toContain('它按现象 v2，你填的按现象 v1')
+  expect(agree().disabled).toBe(true)
+  broken = {}
+  old(real, seen(2, '第二版的场景'))
+  await press([...el('start-direction-newer').querySelectorAll('button')].find(b => b.textContent === '重读'))
+  expect(el('start-direction-newer').textContent).toContain('第二版的场景')
+  expect(agree().disabled).toBe(false)
+  // A third version arrives before anything is saved, so what was agreed to is void.
+  await press(agree())
+  answer = () => {
+    studies[0].directions = [{ ...studies[0].directions[0], ref: ref(real, 'direction', 'd-1', 3) }]
+    return stale
+  }
+  await press(el('start-direction-save'))
+  expect(writes[1].body).toMatchObject({ base_version: 2, phenomenon: { version: 1 } })
+  expect(el('start-direction-save').disabled).toBe(true)
+  expect(button('看过 v3 了，按我填的保存成下一版')).toBeTruthy()
+})
+
+test('同一版本号换了内容时，看过的不算看过这一份', async () => {
+  studies = [some(real, '问题')]
+  await show()
+  await press(el('start-edit'))
+  await type('start-scene', '我填的场景')
+  studies[0].start = { ...studies[0].start, ref: { ...studies[0].start.ref, sha256: '另一份' } }
+  await press(el('start-back'))
+  await reopen()
+  await press(el('start-edit'))
+  expect(el('start-revise').disabled).toBe(true)
+  expect(el('start-outdated')).toBeTruthy()
+})
+
+test('登记资料时别人先登记了同名文件，看过大小和摘要才能换掉', async () => {
+  const row = (sha256: string, bytes: number) => ({ name: 'a.csv', bytes, sha256, status: 'not_parsed' })
+  studies = [some(real, '问题')]
+  await show()
+  await press(el('start-edit'))
+  answer = path => {
+    if (path === 'data') return { files: [{ name: 'a.csv', bytes: 2048, sha256: 'bbbbbbbbbbbb' }], skipped: [] }
+    studies[0].start = begun(real, '问题', { data: [row('aaaaaaaaaaaa', 512)] }, 2)
+    return stale
+  }
+  await press(el('start-pick-data'))
+  await press(el('start-add-files'))
+  expect(writes.at(-1)).toMatchObject({ path: '/v1/starts/reply/files', body: { base_version: 1 } })
+  const sent = writes.length
+  expect(el('start-files-outdated').textContent).toMatch(/起点是 v1，现在已经是 v2.*512 字节 · 摘要 aaaaaaaa → 换成 2\.0 KB · 摘要 bbbbbbbb/)
+  expect(el('start-add-files').disabled).toBe(true)
+  await press(el('start-add-files'))
+  expect(writes).toHaveLength(sent)
+  // What was agreed to is this version. Another one asks again.
+  await press(button('看过了，按我选的登记'))
+  answer = () => {
+    studies[0].start = begun(real, '问题', { data: [row('cccccccccccc', 512)] }, 3)
+    return stale
+  }
+  await press(el('start-add-files'))
+  expect(writes.at(-1)!.body).toMatchObject({ base_version: 2 })
+  expect(el('start-files-outdated').textContent).toContain('摘要 cccccccc')
+  expect(el('start-add-files').disabled).toBe(true)
+})
+
+// ---- What was decided about a file holds for what was on screen.
+const library = (study: StudyId, sources: unknown[], unread: unknown[] = []) => { olds['/v1/library/sources' + q(study)] = { sources, works: null, unread } }
+const paper = (study: StudyId, id: string, title: string, version = 1) => ({ ...source(id, title, 'preprint', 'sha-a.pdf'), ref: ref(study, 'source', id, version) })
+const bringing = (path: string, body: Record<string, unknown>): unknown => path === 'papers' ? { files: [file('a.pdf', 10)], skipped: [] }
+  : path === '/v1/library/uploads' ? { upload_id: 'upload-1', received: [0], bytes: 10, size: 10 }
+    : path === '/v1/library/sources' ? { ref: ref(body.study as StudyId, 'source', String(body.id || 's-new'), Number(body.base_version) + 1), content: body } : path === '/v1/starts' ? lost : {}
+const entered = () => writes.filter(w => w.path === '/v1/library/sources')
+async function chooseFor(id: string, title = '新题名') {
+  await show()
+  await press(el('start-kind-literature'))
+  await type('start-id', id)
+  await press(el('start-pick-papers'))
+  await type('start-paper-title', title)
+  await press(el('start-save'))
+  await until(() => !!all('start-paper-there').length || !!all('start-paper-unread').length)
+}
+
+test('改过再导入的决定不带到同编号的另一个研究', async () => {
+  library(real, [paper(real, 's-a', '甲本旧题')])
+  library(practice, [paper(practice, 's-b', '乙本旧题')])
+  answer = bringing
+  await chooseFor('reply')
+  expect(el('start-paper-there').textContent).toContain('甲本旧题')
+  await press(button('按我填的改过再导入'))
+  await press(el('start-synthetic'))
+  expect(document.body.textContent).not.toContain('甲本旧题')
+  expect(all('start-paper')).toHaveLength(1) // the file stays chosen
+  await press(el('start-save'))
+  await until(() => !!all('start-paper-there').length)
+  expect(el('start-paper-there').textContent).toContain('乙本旧题')
+  expect(entered()).toEqual([])
+  await press(el('start-real'))
+  await press(el('start-save')) // back in the first study it is asked again as well
+  await until(() => !!all('start-paper-there').length)
+  expect(entered()).toEqual([])
+})
+
+test('决定之后换成另一篇同样的文件，或者读不到的变了，都要重新问', async () => {
+  library(real, [paper(real, 's-a', '甲本旧题')])
+  answer = bringing
+  await chooseFor('reply')
+  await press(button('按我填的改过再导入'))
+  library(real, [paper(real, 's-b', '丙本旧题')], [{ id: 's-a', ...damaged }])
+  await press(el('start-save'))
+  await until(() => document.body.textContent!.includes('丙本旧题'))
+  expect(entered()).toEqual([])
+  library(real, [], [{ id: 's-a', ...damaged }])
+  await press(button('按我填的改过再导入'))
+  await press(el('start-save'))
+  await until(() => !!all('start-paper-unread').length)
+  expect(entered()).toEqual([])
+  await press(button('确定不在里面，照样导入'))
+  library(real, [], [{ id: 's-c', ...damaged }]) // another one now
+  await press(el('start-save'))
+  await until(() => !!button('确定不在里面，照样导入'))
+  expect(entered()).toEqual([])
+  await press(button('确定不在里面，照样导入'))
+  await press(el('start-save'))
+  await until(() => entered().length === 1)
+  expect(entered()[0].body).toMatchObject({ study: real, id: '', base_version: 0, title: '新题名' })
+})
+
+test('导入停在哪一步都能接着做，重选同一个文件时题名和版本还在', async () => {
+  const steps: Record<string, (path: string) => boolean> = { 建立上传: p => p === '/v1/library/uploads', 传一块: p => p === 'a.pdf', 收尾: p => p.endsWith('/finish'),
+    登记来源: p => p === '/v1/library/sources', 建立起点: p => p === '/v1/starts' }
+  for (const [name, at] of Object.entries(steps)) {
+    localStorage.clear()
+    writes = []
+    studies = []
+    let broke = false
+    const good = (path: string, body: Record<string, unknown>) => path === '/v1/library/uploads' ? { upload_id: 'upload-1', received: broke && name !== '建立上传' && name !== '传一块' ? [0] : [], bytes: broke && name !== '建立上传' && name !== '传一块' ? 10 : 0, size: 10 }
+      : path === '/v1/starts' ? put(body) : bringing(path, body)
+    answer = (path, body) => { if (at(path)) { broke = true; return lost } return good(path, body) }
+    await reopen()
+    await press(el('start-kind-literature'))
+    await press(el('start-pick-papers'))
+    await type('start-paper-title', '自己起的题名')
+    await type('start-paper-edition', 'published')
+    await press(el('start-save'))
+    await until(() => broke && !all('start-busy').length)
+    const study = writes.find(w => w.path === '/v1/library/uploads')!.body.study
+    // Where the file is must not outlive the window.
+    const box = Object.entries(localStorage).filter(([k]) => k.startsWith('ariadne.import.'))
+    expect(box, name).toHaveLength(1)
+    expect(box[0][1], name).not.toContain('handle')
+    answer = good
+    await reopen()
+    if (name !== '建立起点') {
+      await press(el('start-kind-literature'))
+      expect(el<HTMLInputElement>('start-paper-title').value, name).toBe('自己起的题名')
+      await press(el('start-pick-papers'))
+      expect(el<HTMLInputElement>('start-paper-title').value, name).toBe('自己起的题名')
+      expect(el<HTMLSelectElement>('start-paper-edition').value, name).toBe('published')
+      await press(el('start-save'))
+    }
+    await until(() => studies.length === 1)
+    expect(writes.at(-1)!.body, name).toMatchObject({ study, kind: 'literature', literature: [{ ref: { id: 's-new' } }] })
+    expect(new Set(entered().map(w => w.body.request_id)).size, name).toBe(1)
+    expect(entered()[0].body, name).toMatchObject({ title: '自己起的题名', edition: 'published' })
+    await until(() => !Object.keys(localStorage).some(k => k.startsWith('ariadne.import.')))
+  }
+})
+
+// ---- One study that is read again must not leave another one unread.
+test('只重读一个研究时，还没读过的研究也会读到，先后都一样', async () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    localStorage.clear()
+    studies = [some(real, '真实的'), { ...some(practice, '练习的'), ideas: [thought(practice, 'i-1', 'study:reply/true')] }]
+    localStorage.setItem('ariadne.unanswered', JSON.stringify([{ id: 'x', method: 'POST', path: 'ideas', flat: true, body: { study: real, id: '', base_version: 0, text: '待确认的', node: 'study:reply/false', kind: 'note', anchor: ref(real, 'start', 'start') } }]))
+    answer = (_, body) => ({ ref: ref(real, 'idea', 'i-9'), content: body })
+    const lists: ReturnType<typeof later>[] = [], plain = request.getMockImplementation()!
+    request.mockImplementation(async (method, path, body) => {
+      const reply = await plain(method, path, body)
+      if (method !== 'GET' || path !== '/v1/starts') return reply
+      lists.push(later())
+      await lists.at(-1)!.reply
+      return reply
+    })
+    try {
+      await reopen()
+      await until(() => lists.length === 2)
+      for (const i of order) await lists[i].give(undefined)
+    } finally { request.mockImplementation(plain) }
+    await pick('study:reply/true')
+    expect(document.body.textContent, String(order)).not.toContain('正在读取起点')
+    expect(node('study:reply/true/idea/i-1'), String(order)).toBeTruthy()
+    expect(document.body.textContent).toContain('起点 v1')
+  }
+})
+
+// ---- What cannot be drawn is named, and the rest stays.
+test('方向、起点和文献里缺了要显示的内容时，点名读不到，其余照常打开', async () => {
+  const d = direction(), at = (id: string, more: object, outlook: object = {}) => ({ ...d, ref: ref(real, 'direction', id), content: { ...d.content, ...more }, outlook: { ...d.outlook, ...outlook } }) as Directed
+  const [e, f] = d.content.explanations, [o] = d.content.observations
+  const bad: [object, object?][] = [[{ searched: [null] }], [{ searched: [] }], [{ searched: [' '] }], [{ searched: [{ kind: 'search', id: 's' }] }], [{ gaps: [null] }],
+    [{ explanations: [{ ...e, support: [null] }, f] }], [{ explanations: [{ ...e, predictions: [null] }, f] }], [{ observations: [{ ...o, evidence: [null] }] }], [{ observations: [{ ...o, evidence: [{ ref: null }] }] }],
+    [{ observations: [{ ...o, measurable: null }] }], [{ next_test: { ...d.content.next_test, observations: [null] } }], [{ phenomenon: null }],
+    [{}, { unusable: [null] }], [{}, { evidence: [{ observation: 'o', ref: null }] }], [{}, { theory: {} }], [{}, { supported: [null] }]]
+  for (const [content, outlook] of bad) {
+    studies = [{ start: whole(real), ideas: [], directions: [at('d-9', { ...content, stop_when: '损坏那条里的字' }, outlook), d], sources: [] }]
+    const name = JSON.stringify([content, outlook])
+    await reopen()
+    await pick('study:reply/false')
+    expect(el('tree-dock').textContent, name).toContain('方向（d-9）没有读到')
+    expect(document.body.textContent, name).not.toContain('损坏那条里的字')
+    await pick('study:reply/false/direction/d-1')
+    await press(el('start-open-direction'))
+    expect(el('start-stop').textContent, name).toBe('拿不到记录就停')
+    await press(el('start-back'))
+  }
+  for (const more of [{ data: [{ name: 'a.csv', bytes: null, sha256: 'a' }] }, { data: [null] }, { literature: [null] }, { phenomenon: { ...complete, falsifiers: [null] } }, { question: { ...five, subject: 3 } }, { question: {} }] as unknown as Partial<Start>[]) {
+    studies = [some(real, '问题', more)]
+    await reopen()
+    await pick('study:reply/false')
+    expect(el('tree-dock').textContent, JSON.stringify(more)).toContain('起点没有读到')
+    expect(all('start-edit')).toHaveLength(0)
+  }
+  studies = [{ ...some(real, '问题'), sources: [source('s1'), { ...source('s2'), content: { ...source('s2').content, year: '今年' } }, null] }]
+  await reopen()
+  expect(node('study:reply/false/papers')?.textContent).toContain('读到 1 篇 · 独立来源数无法核实')
+})
+
+test('一页画不出来时别的还在，草稿也在', async () => {
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  studies = [some(real, '问题')]
+  // A draft that no form of this program could have written.
+  localStorage.setItem('ariadne.start.reply/false', JSON.stringify({ v: { base: 1, v: { five: null, scene: '填过的' } } }))
+  await show()
+  await press(el('start-edit'))
+  expect(el('page-broken').textContent).toContain('这一页没能显示')
+  await press(button('回科技树'))
+  expect(node('study:reply/false')).toBeTruthy()
+  expect(localStorage.getItem('ariadne.start.reply/false')).toContain('填过的')
+  quiet.mockRestore()
+})
+
+test('文献清单有一篇读不到时，核心给了篇数也不照写', async () => {
+  studies = [{ ...some(real, '问题'), sources: [source('s1')] }]
+  olds['/v1/library/sources' + q(real)] = { sources: [source('s1')], works: { articles: 2, independent: 1 }, unread: [{ id: 's2', ...damaged }] }
+  await show()
+  const papers = node('study:reply/false/papers')!
+  expect(papers.textContent).toContain('读到 1 篇 · 独立来源数无法核实')
+  expect(papers.textContent).not.toContain('2 篇')
+  await pick('study:reply/false/papers')
+  expect(el('tree-dock').textContent).toContain('独立来源数无法核实')
+})
+
+// ---- One rule for what a phenomenon still lacks.
+test('和原话相同的观察不清空：核心标完整的照算，标笔记的提示确认', async () => {
+  const same = '回复越快抱怨越少'
+  studies = [some(real, same, { kind: 'data', data: [{ name: 'a.csv', bytes: 1, sha256: 'a', status: 'not_parsed' }], phenomenon: { ...complete, observation: same } })]
+  await show()
+  await pick('study:reply/false')
+  expect(el('start-direction').disabled).toBe(false)
+  await press(el('start-edit'))
+  expect(el<HTMLTextAreaElement>('start-seen').value).toBe(same)
+  expect(all('start-copied')).toHaveLength(0)
+  studies = [some(practice, same, { phenomenon: { scene: '', observation: same, falsifiers: [], state: 'note' } })]
+  await reopen()
+  await pick('study:reply/true')
+  expect(el('start-wanting').textContent).toContain('在什么场景、至少一条否定条件')
+  await press(el('start-edit'))
+  expect(el<HTMLTextAreaElement>('start-seen').value).toBe(same)
+  expect(el('start-copied')).toBeTruthy()
+  await type('start-scene', '选择页')
+  expect(el('start-revise').disabled).toBe(false) // still a note, whatever it says
+  await type('start-falsifiers', '慢回复也不抱怨')
+  expect(el('start-revise').disabled).toBe(true)
+  await press(el('start-sure'))
+  answer = () => lost
+  await press(el('start-revise'))
+  expect(writes[0].body).toMatchObject({ phenomenon: { observation: same, scene: '选择页', falsifiers: ['慢回复也不抱怨'] } })
+})
+
+test('现象不齐的一版不能写进方向，新建、修改和换过去都一样，页面照常打开', async () => {
+  const lacking: [string, Partial<Start>][] = [['没有现象', { kind: 'question', phenomenon: null }], ['没有场景', { phenomenon: { ...complete, scene: ' ', state: 'note' } }],
+    ['否定条件是空的', { phenomenon: { ...complete, falsifiers: [' '], state: 'note' } }]]
+  for (const [name, more] of lacking) {
+    // The direction is about a whole one, and the newer one is not.
+    studies = [{ start: whole(real, 2, more), ideas: [], directions: [direction()], sources: [] }]
+    old(real, whole(real))
+    await reopen()
+    await pick('study:reply/false')
+    expect(el('start-direction').disabled, name).toBe(true)
+    await openDirection()
+    await press(el('start-direction-edit'))
+    expect(button('改按 v2')!.disabled, name).toBe(true)
+    expect(el('start-phenomenon-newer').textContent, name).toContain('这一版的现象还不齐')
+    expect(el('start-direction-save').disabled, name).toBe(false)
+    answer = () => lost
+    await press(el('start-direction-save'))
+    expect(writes.at(-1)!.body.phenomenon, name).toEqual(ref(real, 'start', 'start'))
+    localStorage.clear()
+    // And here the one that it is about lacks something.
+    studies = [{ start: whole(real, 1, more), ideas: [], directions: [direction()], sources: [] }]
+    await reopen()
+    await openDirection()
+    await press(el('start-direction-edit'))
+    expect(el('start-direction-save').disabled, name).toBe(true)
+    expect(el('start-lacking').textContent, name).toContain('现象里')
+  }
+})
+
+test('研究编号长到两百个字也读得到、改得了、登记得了', async () => {
+  const long = { id: 'A.' + 'b_'.repeat(99), synthetic: false }
+  studies = [some(long, '问题')]
+  await show()
+  await press(el('start-edit'))
+  await type('start-scene', '场景')
+  answer = () => studies[0].start = begun(long, '问题', {}, 2)
+  await press(el('start-revise'))
+  expect(writes[0].body.study).toEqual(long)
+  await press(el('start-edit'))
+  answer = path => path === 'data' ? { files: [{ name: 'a.csv', bytes: 1, sha256: 'a' }], skipped: [] } : lost
+  await press(el('start-pick-data'))
+  await press(el('start-add-files'))
+  expect(writes.at(-1)).toMatchObject({ path: '/v1/starts/' + long.id + '/files', body: { base_version: 2 } })
 })

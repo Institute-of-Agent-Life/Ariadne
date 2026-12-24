@@ -9,6 +9,7 @@ import { Icon, Logo } from './icons'
 import { Diagram } from './Maps'
 import { Outline, ResearchTree } from './ResearchTree'
 import type { StudyId } from '../research'
+import { Boundary } from './Boundary'
 import { ResearchPage } from './research/ResearchPage'
 import type { Page } from './research/pages'
 import { useResearch } from './research/useResearch'
@@ -412,11 +413,11 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
           {location.candidates.map(item => <button key={item.id} data-testid={'candidate-' + item.id}
             onClick={() => accept(item.id)}>{item.label} · {item.relation}</button>)}
         </section>}
-        {whole && !page && <Waiting read={research.read} told={!whole.studies.length && !whole.unassigned.length} />}
-        {page && <ResearchPage key={JSON.stringify(page)} page={page} research={research} turn={setPage} begun={begun}
-          runs={ran(page.study && whole?.studies.find(s => studyKey(s) === studyKey(page.study!)), plans?.stale)} />}
-        {whole && !page && map === 'tree' && <ResearchTree tree={whole} research={research} page={turnTo} begun={begun} plans={plans} study={key} enter={enter} context={ctx} highlight={highlight} camera={camera}
-          reread={() => void regrow()} open={open} go={(to, from) => locate(to, undefined, from)} aside={point} desk={() => setDesk('open')} />}
+        {whole && <Waiting read={research.read} />}
+        {page && <Boundary key={JSON.stringify(page)} leave={() => setPage(undefined)}><ResearchPage page={page} research={research} turn={setPage} begun={begun}
+          runs={ran(page.study && whole?.studies.find(s => studyKey(s) === studyKey(page.study!)), plans?.stale)} /></Boundary>}
+        {whole && !page && map === 'tree' && <Boundary><ResearchTree tree={whole} research={research} page={turnTo} begun={begun} plans={plans} study={key} enter={enter} context={ctx} highlight={highlight} camera={camera}
+          reread={() => void regrow()} open={open} go={(to, from) => locate(to, undefined, from)} aside={point} desk={() => setDesk('open')} /></Boundary>}
         {ctx && maps && !page && <Diagram maps={maps} context={ctx} highlight={highlight}
           select={(object, term) => choose(object, term ? { term } : null)} />}
       </div>

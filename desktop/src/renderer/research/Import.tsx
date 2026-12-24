@@ -1,46 +1,74 @@
 import { studyKey } from '../../api'
 import { largest, type Ref, type StudyId } from '../../research'
 import { Choice, Field } from '../desk/parts'
-import { ask, drop, underway, useUnanswered } from '../desk/requests'
+import { drop, underway } from '../desk/requests'
+import { savedAs, useSaved } from '../desk/useDesk'
+import { importOf, note, request, type Bringing, type Paper } from './asking'
 import { Pick } from './fields'
-import { brings, heldAs, importPaper, pick, Undecided, useHeld, type Paper } from './importing'
-import { settled, studyOf } from './writes'
+import { heldAs, hold, useHeld } from './held'
+import { basis, handleOf, importing, importPaper, pick, Undecided, type Question } from './importing'
+import { useWaiting } from './writes'
 import { editions, size } from './words'
 
-const none: never[] = []
+const none: string[] = [], nobody: Record<string, Question> = {}
 
 // useImport holds the articles that were chosen in one form until all of them are
-// in the library. name is that of the form.
-export function useImport(name: string, study: StudyId) {
-  const [papers, setPapers] = useHeld<Paper[]>('papers.' + name, none)
-  const [skipped, setSkipped] = useHeld<string[]>('skipped.' + name, none)
-  const [busy, setBusy] = useHeld('busy.' + name, '')
-  const [error, setError] = useHeld('error.' + name, '')
-  const waiting = useUnanswered().find(k => brings(k) && studyKey(studyOf(k)) === studyKey(study))
-  const change = (paper: Paper, next: Partial<Paper>) =>
-    setPapers((heldAs<Paper[]>('papers.' + name) ?? none).map(p => p.sha256 === paper.sha256 ? { ...p, ...next } : p))
+// in the library. form is the name of its draft. What was typed and what the library
+// has of them already outlives the window. The files have to be chosen again then.
+export function useImport(form: string, study: StudyId) {
+  const [{ papers }, store] = useSaved<Bringing>(importOf(form), { study, papers: [] })
+  const [handles] = useHeld<Record<string, string>>('handles', {})
+  const [asks, setAsks] = useHeld('asks.' + form, nobody)
+  const [skipped, setSkipped] = useHeld('skipped.' + form, none)
+  const [busy, setBusy] = useHeld('busy.' + form, '')
+  const [error, setError] = useHeld('error.' + form, '')
+  const waiting = useWaiting(importing(study, form))
+  const now = () => savedAs<Bringing>(importOf(form))?.papers ?? []
+  const setPapers = (papers: Paper[]) => store({ study, papers })
+  const mine = (ref: Ref) => studyKey(ref.study) === studyKey(study)
+  const done = (p: Paper) => p.done && mine(p.done.ref) && p.done.title === p.title && p.done.edition === p.edition ? p.done.ref : undefined
+  // A question is about one study. In another one it was never asked.
+  const question = (p: Paper) => asks[p.sha256] && studyKey(asks[p.sha256].study) === studyKey(study) ? asks[p.sha256] : undefined
   async function attempt(what: string, action: () => Promise<void>) {
-    if (heldAs('busy.' + name)) return
+    if (heldAs('busy.' + form)) return
     setBusy(what)
     setError('')
     try { await action() } catch (e) { setError((e as Error).message) } finally { setBusy('') }
   }
   return {
-    papers, setPapers, change, skipped, setSkipped, busy, error, waiting, attempt, shut: !!busy || !!waiting,
-    ready: !!papers.length && papers.every(p => p.title.trim() && (p.answer || !p.there && !p.unread)),
+    papers, setPapers, skipped, setSkipped, busy, error, waiting, attempt, shut: !!busy || !!waiting, question, done,
+    chosen: (p: Paper) => p.sha256 in handles,
+    change: (p: Paper, next: Partial<Paper>) => note(form, p.sha256, next),
+    answer: (q: Question, how: 'keep' | 'renew' | 'new', ref?: Ref) => setAsks({ ...asks, [q.sha256]: { ...q, answer: { how, ref, of: basis(q) } } }),
+    reask: () => setAsks(nobody),
+    remove: (p: Paper) => {
+      const { [p.sha256]: _, ...rest } = asks
+      setAsks(rest)
+      setPapers(papers.filter(x => x.sha256 !== p.sha256))
+    },
+    ready: !!papers.length && papers.every(p => done(p) || p.title.trim() && p.sha256 in handles && (!question(p) || question(p)!.answer)),
     choose: () => attempt('正在读取所选文件…', async () => {
-      const got = await pick('papers'), list = got.files.filter(f => f.bytes <= largest && f.bytes)
+      const got = await pick('papers'), list = got.files.filter(f => f.bytes <= largest && f.bytes), old = now()
       setSkipped([...got.skipped, ...got.files.filter(f => f.bytes > largest).map(f => f.name + ' · 超过 ' + size(largest))])
-      setPapers([...papers.filter(p => !list.some(f => f.sha256 === p.sha256)), ...list.map(f => ({ ...f, title: f.name.replace(/\.[^.]+$/, ''), edition: 'other' }))])
+      hold('handles', { ...handles, ...Object.fromEntries(list.map(f => [f.sha256, f.handle!])) })
+      // One that was chosen before goes on where it stopped, whatever its file is called now.
+      setPapers([...old, ...list.filter(f => !old.some(p => p.sha256 === f.sha256)).map(f => (
+        { name: f.name, bytes: f.bytes, sha256: f.sha256, kind: f.kind!, title: f.name.replace(/\.[^.]+$/, ''), edition: 'other', part: 0 }))])
     }),
     async bring() {
-      const refs: Ref[] = []
-      for (const [i, paper] of papers.entries()) {
-        const where = '正在导入 ' + (i + 1) + ' / ' + papers.length + ' · ' + paper.name
+      const refs: Ref[] = [], all = now()
+      setPapers(all) // with the study that they are for
+      for (const [i, paper] of all.entries()) {
+        const where = '正在导入 ' + (i + 1) + ' / ' + all.length + ' · ' + paper.name
         try {
-          refs.push(await importPaper(study, paper, part => setBusy(where + ' · ' + Math.floor(part * 100) + '%')))
+          const ref = done(paper) ?? await importPaper(study, form, paper, question(paper)?.answer, part => {
+            note(form, paper.sha256, { part })
+            setBusy(where + ' · ' + Math.floor(part * 100) + '%')
+          })
+          note(form, paper.sha256, { done: { ref, title: paper.title, edition: paper.edition } })
+          refs.push(ref)
         } catch (e) {
-          if (e instanceof Undecided) change(paper, { there: undefined, unread: undefined, answer: undefined, ...e.about })
+          if (e instanceof Undecided) setAsks({ ...heldAs('asks.' + form), [paper.sha256]: e.question })
           throw Error(paper.name + ((e as { answered?: boolean }).answered === false ? ' 还不清楚是否导入了 · ' : ' 没有导入 · ') + (e as Error).message)
         }
       }
@@ -48,32 +76,37 @@ export function useImport(name: string, study: StudyId) {
     },
     // The step that is without an answer, once more. What comes after it follows
     // when the researcher saves.
-    again: () => attempt('正在核对…', async () => {
-      if (!waiting) return
-      await ask(waiting)
-      settled(waiting)
-    }),
+    again: () => attempt('正在核对…', async () => { if (waiting) await request(waiting) }),
     asking: !!waiting && underway(waiting.id),
     forget: () => { if (waiting) drop(waiting.id) }
   }
 }
 
-export function PaperRows({ bring: { papers, setPapers, change, choose } }: { bring: ReturnType<typeof useImport> }) {
+export function PaperRows({ bring }: { bring: ReturnType<typeof useImport> }) {
+  const { papers, change, choose, answer, shut } = bring
   return <>
     <div className="zones"><Pick icon="book" id="start-pick-papers" name="选择文献" takes="PDF、网页或纯文本 · 可以多选" onClick={choose} /></div>
-    {papers.map(p => <article key={p.sha256} className="paper-row" data-testid="start-paper">
-      <Field id="start-paper-title" label={'题名 · ' + p.name + ' · ' + size(p.bytes)} value={p.title} set={title => change(p, { title })} />
-      <Choice id="start-paper-edition" label="版本" value={p.edition} options={editions} set={edition => change(p, { edition })} />
-      <button aria-label={'不导入 ' + p.name} onClick={() => setPapers(papers.filter(x => x !== p))}>移除</button>
-      {p.there && <div className="warning" role="status" data-testid="start-paper-there">
-        库里已经有这个文件：《{p.there.content.title}》 · {editions[p.there.content.edition] ?? p.there.content.edition} · v{p.there.ref.version}。
-        {p.answer ? <p>会把这一份改成你填的题名和版本，存成 v{p.there.ref.version + 1}。</p> : <>
-          <button onClick={() => change(p, { title: p.there!.content.title, edition: p.there!.content.edition, there: undefined })}>用已有的</button>
-          <button disabled={!p.title.trim()} onClick={() => change(p, { answer: 'renew' })}>按我填的改过再导入</button></>}
-      </div>}
-      {!!p.unread && <div className="warning" role="status" data-testid="start-paper-unread">有 {p.unread} 篇文献读不到，不知道这个文件是不是已经在里面。
-        {p.answer ? <p>会当作新的一篇导入。</p> : <button onClick={() => change(p, { answer: 'new' })}>确定不在里面，照样导入</button>}</div>}
-    </article>)}
+    {papers.map(p => {
+      const q = bring.question(p), agreed = q?.answer, title = (s: Question['there'][number]) => '《' + s.content.title + '》 · ' + (editions[s.content.edition] ?? s.content.edition) + ' · v' + s.ref.version
+      return <article key={p.sha256} className="paper-row" data-testid="start-paper">
+        <Field id="start-paper-title" label={'题名 · ' + p.name + ' · ' + size(p.bytes)} value={p.title} set={title => change(p, { title })} />
+        <Choice id="start-paper-edition" label="版本" value={p.edition} options={editions} set={edition => change(p, { edition })} />
+        <button aria-label={'不导入 ' + p.name} onClick={() => bring.remove(p)}>移除</button>
+        {bring.done(p) ? <p className="faint" data-testid="start-paper-done">已经在库里，起点还没有建立。</p>
+          : !bring.chosen(p) && !shut && <p className="warning" role="status" data-testid="start-paper-again">{p.part > 0 ? '上次传到 ' + Math.floor(p.part * 100) + '%。' : ''}窗口关过，请重新选择这个文件，再接着导入。填过的题名和版本还在。</p>}
+        {q && <div className="warning" role="status" data-testid={q.there.length ? 'start-paper-there' : 'start-paper-unread'}>
+          {q.there.map(s => <p key={s.ref.id}>库里已经有这个文件：{title(s)}。{!agreed && <>
+            <button onClick={() => {
+              change(p, { title: s.content.title, edition: s.content.edition })
+              answer(q, 'keep', s.ref)
+            }}>用已有的</button>
+            <button disabled={!p.title.trim()} onClick={() => answer(q, 'renew', s.ref)}>按我填的改过再导入</button></>}</p>)}
+          {!!q.unread.length && <p>有 {q.unread.length} 篇文献读不到，不知道这个文件是不是已经在里面。{!agreed && !q.there.length && <button onClick={() => answer(q, 'new')}>确定不在里面，照样导入</button>}</p>}
+          {agreed && <p>{agreed.how === 'keep' ? '会用库里已有的这一份，不改它。' : agreed.how === 'new' ? '会当作新的一篇导入。'
+            : '会把 ' + title(q.there.find(s => s.ref.id === agreed.ref!.id)!) + ' 改成你填的题名和版本，存成 v' + (agreed.ref!.version + 1) + '。'}</p>}
+        </div>}
+      </article>
+    })}
   </>
 }
 
