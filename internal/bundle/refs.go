@@ -141,7 +141,12 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 			if file := text(x["file"]); file != "" {
 				// Notes and mainlines have no identifier. Their file names them.
-				n.owner |= c.place(classify("workspace/"+file, nil))
+				from := classify("workspace/"+file, nil)
+				if rest, is := strings.CutPrefix(file, "reasoning/"); is {
+					dir, _, _ := strings.Cut(rest, "/")
+					from = source{rule: rule{via: "folder"}, id: dir}
+				}
+				n.owner |= c.place(from)
 			}
 			for k, item := range x {
 				if class == Task && k == "response" {
