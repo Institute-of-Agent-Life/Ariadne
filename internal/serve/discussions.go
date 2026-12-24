@@ -87,8 +87,7 @@ func (d *desk) remark(name string) (*remark, error) {
 		return nil, e
 	}
 	var x remark
-	var says struct{ Study struct{ Synthetic *bool } }
-	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(raw, &says) != nil || says.Study.Synthetic == nil || !x.valid() || !strings.HasSuffix(name, "/"+x.RequestID+".json") {
+	if json.Unmarshal(raw, &x) != nil || !x.valid() || !strings.HasSuffix(name, "/"+x.RequestID+".json") {
 		return nil, fmt.Errorf("讨论请求：%w", record.ErrDamaged)
 	}
 	return &x, nil
