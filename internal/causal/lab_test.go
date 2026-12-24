@@ -20,7 +20,7 @@ import (
 const examples = "../../examples/p10-literature/"
 
 var (
-	study = refs.Study{ID: "t10", Synthetic: true}
+	study = refs.Study{ID: "p10-literature", Synthetic: true} // as the archived runs say
 	me    = refs.Researcher()
 	bot   = refs.Assistant("job-1", "seat-1")
 )
