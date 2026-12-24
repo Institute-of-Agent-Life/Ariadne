@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { studyKey } from '../../api'
-import { largest, starting, type Beginning, type Listed, type Named, type Start, type StudyId } from '../../research'
+import { largest, starting, type Beginning, type Named, type Start, type StudyId } from '../../research'
 import { Choice, Field, lines } from '../desk/parts'
 import { newID } from '../desk/requests'
 import { useSaved } from '../desk/useDesk'
 import { Gem } from '../treeNode'
 import { blankFive, FileList, FiveFields, Pick, questionOf, SceneFields } from './fields'
 import { importPaper, pick, type Paper } from './importing'
+import type { Research } from './useResearch'
 import { drafts, Outcome, useWrite } from './writes'
 import { beginIcons, editions, size } from './words'
 
@@ -23,8 +24,8 @@ type Draft = ReturnType<typeof fresh>
 
 // Any of the four is enough to begin. A study that only has runs so far gets a
 // start of its own in the same way.
-export function Begin({ starts, study, open, headed, children }: {
-  starts: Listed[]; study?: StudyId; open: (study: StudyId) => void; headed?: boolean; children?: ReactNode
+export function Begin({ research, study, open, headed, children }: {
+  research: Pick<Research, 'list' | 'unlisted'>; study?: StudyId; open: (study: StudyId) => void; headed?: boolean; children?: ReactNode
 }) {
   const [draft, setDraft] = useSaved<Draft>(study ? drafts.start(study) : drafts.begin, fresh())
   const [papers, setPapers] = useState<Paper[]>([])
@@ -33,7 +34,8 @@ export function Begin({ starts, study, open, headed, children }: {
   const me = study ?? { id: draft.id, synthetic: draft.synthetic }
   const write = useWrite<Start>('starts', me)
   const edit = (next: Partial<Draft>) => setDraft({ ...draft, ...next })
-  const taken = starts.some(s => studyKey(s.study) === studyKey(me))
+  const mine = (s: { study: StudyId }) => studyKey(s.study) === studyKey(me)
+  const lost = research.unlisted.some(mine), taken = lost || !!research.list?.some(mine)
   const wrong = !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(me.id) && !study
   const { kind } = draft
   const words = kind === 'question' || kind === 'phenomenon'
@@ -104,7 +106,7 @@ export function Begin({ starts, study, open, headed, children }: {
           <FileList files={[]} skipped={skipped} />
         </>}
         {wrong && <p className="warning">编号只能用小写字母、数字、点、横线和下划线，以字母或数字开头。</p>}
-        {taken && !shut && <p className="warning">这个编号的研究已经有起点了。</p>}
+        {taken && !shut && <p className="warning">{lost ? '这个编号的研究已经有起点，只是现在读不到。' : '这个编号的研究已经有起点了。'}</p>}
         <div className="nature">
           {!study && <>
             <label><input type="radio" name="nature" data-testid="start-real" checked={!draft.synthetic} onChange={() => edit({ synthetic: false })} />真实研究</label>

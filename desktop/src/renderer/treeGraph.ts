@@ -135,7 +135,7 @@ export function grow(tree: Tree, known?: Plans, notes: Record<string, Notes> = {
     const own = notes[studyKey(study)]
     if (!own) continue
     const band = 'study:' + studyKey(study), late = { band, born: '~' }
-    if (own.sources.length) nodes.push({ kind: 'papers', key: band + '/papers', parent: band, study, notes: own, ...late })
+    if (own.sources.length || own.works === null || own.works?.articles) nodes.push({ kind: 'papers', key: band + '/papers', parent: band, study, notes: own, ...late })
     for (const direction of own.directions) nodes.push({ kind: 'direction', key: band + '/' + direction.ref.id, parent: band, study, direction, ...late })
     const keys = new Set(nodes.map(n => n.key))
     for (const idea of own.ideas) {

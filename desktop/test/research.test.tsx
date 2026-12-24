@@ -2,11 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { chunkSize, type Directed, type Listed, type Obj, type Picked, type Ref, type Start, type StudyId, type Thought } from '../src/research'
+import { chunkSize, type Directed, type Listed, type Obj, type Picked, type Ref, type Start, type StudyId, type Thought, type Unlisted } from '../src/research'
 import { App } from '../src/renderer/App'
 import { grow, rooted } from '../src/renderer/treeGraph'
 import { tree as runs } from './fixtures'
-import type { Tree } from '../src/api'
+import { studyKey, type Tree } from '../src/api'
 
 const real = { id: 'reply', synthetic: false }, practice = { id: 'reply', synthetic: true }
 const ref = (study: StudyId, kind: string, id: string, version = 1): Ref => ({ study, kind, id, version, sha256: kind + version })
@@ -22,6 +22,8 @@ let tree: Tree
 let writes: { path: string; body: Record<string, unknown> }[]
 let broken: Record<string, string>
 let withheld: string[]
+let unlisted: Unlisted[]
+let leftOut: Record<string, { id: string; code: string; message: string }[]>
 let answer: (path: string, body: Record<string, unknown>) => unknown
 const lost = { error: { code: 'internal', message: '没有答复', run: null } }
 const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
@@ -35,12 +37,13 @@ const request = vi.fn(async (method: string, path: string, body?: unknown): Prom
   if (path === '/v1/selections') return { selections: [], damaged: [] }
   if (path === '/v1/proposals') return { proposals: [] }
   if (path === '/v1/adoptions') return { adoptions: [] }
-  if (path === '/v1/starts') return { studies: studies.map((s): Listed => ({ study: s.start.ref.study, start: { ...s.start.ref, version: 1 }, text: s.start.content.original, has_runs: false })) }
+  if (path === '/v1/starts') return { studies: studies.filter(s => !unlisted.some(u => studyKey(u.study) === studyKey(s.start.ref.study))).map((s): Listed => ({ study: s.start.ref.study, start: { ...s.start.ref, version: 1 }, text: s.start.content.original, has_runs: false })), unread: unlisted }
   const one = studies.find(s => path.includes(q(s.start.ref.study)))
-  if (path.startsWith('/v1/starts?')) return { objects: one ? [one.start] : [] }
-  if (path.startsWith('/v1/ideas?')) return { objects: one?.ideas ?? [] }
-  if (path.startsWith('/v1/directions?')) return { directions: one?.directions ?? [] }
-  if (path.startsWith('/v1/library/sources?')) return { sources: one?.sources ?? [], works: { articles: one?.sources.length ?? 0, independent: 1 } }
+  const unread = leftOut[path] ?? []
+  if (path.startsWith('/v1/starts?')) return { objects: one ? [one.start] : [], unread }
+  if (path.startsWith('/v1/ideas?')) return { objects: one?.ideas ?? [], unread }
+  if (path.startsWith('/v1/directions?')) return { directions: one?.directions ?? [], unread }
+  if (path.startsWith('/v1/library/sources?')) return { sources: one?.sources ?? [], works: unread.length ? null : { articles: one?.sources.length ?? 0, independent: 1 }, unread }
   throw Error('意外请求 ' + path)
 })
 beforeEach(() => {
@@ -51,6 +54,8 @@ beforeEach(() => {
   writes = []
   broken = {}
   withheld = []
+  unlisted = []
+  leftOut = {}
   tree = { studies: [], unassigned: [] }
   answer = path => { throw Error('意外写入 ' + path) }
   root = createRoot(document.body.appendChild(document.createElement('div')))
@@ -147,6 +152,65 @@ test('空树上重新读取失败时说明原因，不再说没有运行', async
   withheld = []
   await press(button('重读'))
   expect(document.querySelector('[role=alert]')).toBeNull()
+})
+
+const damaged = { code: 'internal', message: '记录损坏' }
+test('一个研究的起点读不到时，其余照画，说明是哪一个；不能给它另写起点', async () => {
+  studies = [{ start: begun(real, '真实的问题'), ideas: [], directions: [], sources: [] },
+    { start: begun(practice, '读不到'), ideas: [], directions: [{ ...direction(), ref: ref(practice, 'direction', 'd-1') }], sources: [] }]
+  unlisted = [{ study: practice, ...damaged }]
+  leftOut = { ['/v1/ideas' + q(practice)]: [{ id: 'i-1', ...damaged }] }
+  tree = { ...runs, studies: [{ ...(runs as unknown as Tree).studies[0], id: 'reply', synthetic: true }] } as unknown as Tree
+  await show()
+  expect(node('study:reply/false')?.textContent).toContain('真实的问题')
+  expect(el('start-unlisted').textContent).toContain('研究 reply（合成样例）的起点没有读到 · 记录损坏')
+  expect(node('study:reply/true/d-1')).toBeTruthy() // what else is known of it stays
+  await pick('study:reply/true')
+  expect(document.body.textContent).toContain('想法 i-1没有读到，下面可能不全 · 记录损坏')
+  expect(all('start-attach')).toHaveLength(0)
+  expect(all('start-unlisted')).toHaveLength(2) // on the tree and next to the study
+  unlisted = []
+  await press(button('重读'))
+  expect(all('start-unlisted')).toHaveLength(0)
+  expect(document.body.textContent).toContain('起点 v1')
+})
+
+test('唯一的起点读不到时，空树不说没有研究，同样的编号不能再用', async () => {
+  unlisted = [{ study: real, code: 'unrecorded', message: '活动日志写不进' }]
+  await show()
+  expect(el('start-unlisted').textContent).toContain('研究 reply（真实研究）的起点没有读到 · 内容暂时不能显示 · 活动日志写不进')
+  expect(document.body.textContent).not.toContain('还没有可追溯的运行')
+  await type('start-text', '另一句')
+  await type('start-id', 'reply')
+  expect(el('start-save').disabled).toBe(true)
+  expect(document.body.textContent).toContain('这个编号的研究已经有起点，只是现在读不到')
+  await press(el('start-synthetic')) // the other study of this name is not there yet
+  expect(el('start-save').disabled).toBe(false)
+})
+
+test('有一项读不到时说明是哪一项，独立来源数不照算', async () => {
+  const source = { ref: ref(real, 'source', 's1'), content: { title: '甲文', year: null, edition: 'other', file: { sha256: 'a', kind: 'pdf' } }, status: [] }
+  studies = [{ start: begun(real, '问题'), ideas: [], directions: [direction()], sources: [source] }]
+  leftOut = { ['/v1/library/sources' + q(real)]: [{ id: 's2', ...damaged }], ['/v1/directions' + q(real)]: [{ id: 'd-2', ...damaged }] }
+  await show()
+  expect(node('study:reply/false/d-1')).toBeTruthy()
+  await pick('study:reply/false')
+  expect(document.body.textContent).toContain('方向 d-2、文献 s2没有读到，下面可能不全 · 记录损坏')
+  await pick('study:reply/false/papers')
+  expect(node('study:reply/false/papers')?.textContent).toContain('读到 1 篇 · 独立来源数无法核实')
+  expect(document.body.textContent).toContain('有文献没有读到，独立来源数无法核实')
+})
+
+test('重开窗口只自动重问不花钱的请求，检索要研究者自己按', async () => {
+  const kept = (id: string, path: string, body: object) => ({ id, method: 'POST', path, flat: true, body: { study: real, ...body } })
+  localStorage.setItem('ariadne.unanswered', JSON.stringify([kept('a', 'starts', { base_version: 0, kind: 'question', original: '第一句' }),
+    kept('b', 'library/searches', { library: 'one', query: '回复速度' })]))
+  answer = (path, body) => path === '/v1/starts' ? put(body) : {}
+  await show()
+  expect(writes.map(w => w.path)).toEqual(['/v1/starts'])
+  expect(el('start-waiting').textContent).toContain('文献 · reply · 没有收到答复')
+  await press(button('用原请求再问一次'))
+  expect(writes.map(w => [w.path, w.body.request_id])).toEqual([['/v1/starts', 'a'], ['/v1/library/searches', 'b']])
 })
 
 test('没有收到答复时内容锁住，只用同一个请求再问', async () => {

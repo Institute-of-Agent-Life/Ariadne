@@ -77,7 +77,10 @@ export function caption(node: Exclude<Node, { kind: 'run' }>): [title: string, s
       const { explanations } = node.direction.content
       return [explanations.map(e => e.text).join(' / '), node.direction.outlook.competing ? explanations.length + ' 个竞争解释 · 预期' : '1 个解释 · 预期', node.direction.ref.id]
     }
-    case 'papers': return ['文献', node.notes.sources.length + ' 篇' + (node.notes.works ? ' · ' + node.notes.works.independent + ' 份独立来源' : '')]
+    case 'papers': {
+      const { sources, works } = node.notes
+      return ['文献', works ? works.articles + ' 篇 · ' + works.independent + ' 份独立来源' : '读到 ' + sources.length + ' 篇 · 独立来源数无法核实']
+    }
     case 'branch': return [node.branch.label, node.plan ? scopeName(node.plan.proposal.scope) : node.branch.runs.length + ' 次运行', node.branch.id]
     case 'proposal': return [node.plan.proposal.label, scopeName(node.plan.proposal.scope), node.plan.proposal.id]
     case 'sweep': return ['逐组恢复扫描', '已运行 ' + node.items.filter(i => i.mark !== 'proposal').length + ' / ' + node.items.length]

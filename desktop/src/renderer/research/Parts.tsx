@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { studyKey } from '../../api'
-import { asked, type Start } from '../../research'
+import { said, studyKey } from '../../api'
+import { asked, type Start, type Unlisted } from '../../research'
 import type { TreeActions } from '../Dock'
 import type { Node } from '../treeGraph'
 import { Act, FileList } from './fields'
@@ -29,19 +29,28 @@ export function StartFacts({ start, title, brief }: { start: Start; title?: stri
   </div>
 }
 
+// Which studies have a start that nobody could read, and why. They are not studies
+// without a start.
+export const Lost = ({ list, reread, className = 'warning' }: { list: Unlisted[]; reread: () => void; className?: string }) => list.length ? <div className={className} role="alert" data-testid="start-unlisted">
+  {list.map(u => <p key={studyKey(u.study)}>研究 {u.study.id}（{u.study.synthetic ? '合成样例' : '真实研究'}）的起点没有读到 · {said(u)}</p>)}
+  <button onClick={reread}>重读</button></div> : null
+
 export function StartPart({ study, research, page, summary, children }: { study: Of<'study'>['study']; summary: ReactNode; children?: ReactNode } & Pick<TreeActions, 'research' | 'page'>) {
   const id = { id: study.id, synthetic: study.synthetic }
   const notes = research.notes[studyKey(study)]
-  if (!study.start) return <>{summary}<div className="acts">{children}
+  const lost = research.unlisted.filter(u => studyKey(u.study) === studyKey(id))
+  const others = notes?.unread.filter(name => !lost.length || name !== '起点') ?? []
+  const gaps = !!others.length && <p className="warning" role="alert">{others.join('、')}没有读到，下面可能不全 · {notes.why} <button onClick={() => void research.read(id)}>重读</button></p>
+  if (!study.start) return <>{summary}<div><Lost list={lost} reread={() => void research.read()} />{gaps}</div><div className="acts">{children}
     {/* Until the starts were read, this one may only be unknown. */}
-    {research.list && !research.error && <Act icon="pen" id="start-attach" onClick={() => page({ kind: 'begin', study: id })}>写下研究的起点</Act>}</div></>
+    {research.list && !research.error && !lost.length && <Act icon="pen" id="start-attach" onClick={() => page({ kind: 'begin', study: id })}>写下研究的起点</Act>}</div></>
   const start = notes?.start
   const complete = start?.content.phenomenon?.state === 'complete'
   return <>
     <div>
       {start ? <><p><small data-testid="start-version">起点 v{start.ref.version}</small></p><StartFacts start={start.content} title={study.question} /></>
         : !notes?.unread.length && <p role="status">正在读取起点…</p>}
-      {!!notes?.unread.length && <p className="warning" role="alert">{notes.unread.join('、')}没有读到，下面可能不全 · {notes.why} <button onClick={() => void research.read(id)}>重读</button></p>}
+      {gaps}
     </div>
     {summary}
     <div className="acts">{children}
@@ -71,6 +80,6 @@ export const undecided = (n: number) => (n === 2 ? '两种' : '这几种') + '�
 export function PapersPart({ notes }: { notes: Notes }) {
   return <>
     <div>{notes.sources.map(s => <p key={s.ref.id} data-testid="start-source">{s.content.title} <small>{editions[s.content.edition] ?? s.content.edition}{s.content.year ? ' · ' + s.content.year : ''}</small></p>)}</div>
-    <div className="side">{!!notes.works && notes.works.independent < notes.sources.length && <p>有几篇是同一份资料，合并后只算 {notes.works.independent} 份独立来源。</p>}</div>
+    <div className="side">{notes.works === null && <p className="lack">有文献没有读到，独立来源数无法核实。</p>}{!!notes.works && notes.works.independent < notes.works.articles && <p>有几篇是同一份资料，合并后只算 {notes.works.independent} 份独立来源。</p>}</div>
   </>
 }

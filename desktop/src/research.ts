@@ -18,6 +18,9 @@ export interface Start {
 }
 // text is what the study began with, whatever kind of beginning that was.
 export interface Listed { study: StudyId; start: Ref; text: string; has_runs: boolean }
+// What a list had to leave out: a study, or an object of the study that was asked about.
+export interface Unread { id: string; code: string; message: string }
+export interface Unlisted { study: StudyId; code: string; message: string }
 
 export const leanings = { unspecified: '先放着', note: '笔记', ask: '想讨论', propose: '想改模型', run: '想跑一次' }
 export type Leaning = keyof typeof leanings

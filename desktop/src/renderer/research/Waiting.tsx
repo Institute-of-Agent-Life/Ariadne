@@ -6,8 +6,13 @@ import { settled, studyOf } from './writes'
 const named = ({ path, body }: Kept) => {
   if (path === 'ideas') return '想法 · ' + body.text
   if (path === 'directions') return '方向 · ' + (body.explanations as { text: string }[]).map(e => e.text).join(' / ')
+  if (path !== 'starts') return '文献 · ' + studyOf({ body } as Kept).id
   return '研究的起点 · ' + (body.original || studyOf({ body } as Kept).id)
 }
+
+// These only keep what the researcher wrote. Anything that could cost money, such as
+// a search, is never sent again without the researcher.
+const free = /^(starts|ideas|directions)$/
 
 // What an earlier window sent without hearing back. The same request takes
 // effect only once, so a new window asks again by itself.
@@ -26,8 +31,8 @@ export function Waiting({ read, told }: { read: (study: StudyId) => Promise<void
       if ((e as { answered?: boolean }).answered) setEnds(old => [...old, { id: k.id, text: named(k) + ' · 没有接受 · ' + (e as Error).message }])
     }
   }
-  useEffect(() => { for (const k of open) if (!k.flying) void again(k) }, [])
-  const left = told ? [] : open.filter(k => !k.flying && (k.path !== 'ideas' || mine.includes(k.id)))
+  useEffect(() => { for (const k of open) if (!k.flying && free.test(k.path)) void again(k) }, [])
+  const left = open.filter(k => !k.flying && (!free.test(k.path) || !told && (k.path !== 'ideas' || mine.includes(k.id))))
   if (!left.length && !ends.length) return null
   return <section className="warning" role="status" data-testid="start-waiting">
     {left.map(k => <p key={k.id}>{named(k)} · 没有收到答复，不知道核心是否已经接下。

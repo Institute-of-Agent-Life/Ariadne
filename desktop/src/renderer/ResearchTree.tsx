@@ -4,6 +4,7 @@ import type { StudyId } from '../research'
 import { Dock, type TreeActions } from './Dock'
 import { Icon } from './icons'
 import { Begin } from './research/Begin'
+import { Lost } from './research/Parts'
 import { grow, place, runKey, type Node, type Plans } from './treeGraph'
 import { dashed, Spot } from './treeNode'
 import { pad, pitch, useField, type Camera } from './useField'
@@ -24,10 +25,11 @@ type Props = TreeActions & {
 export function ResearchTree(props: Props) {
   if (props.tree.studies?.length || props.tree.unassigned?.length) return <Field {...props} />
   // Without the list of starts nobody can say that there is no study.
-  const { list, error } = props.research
-  if (list) return <Begin starts={list} open={props.begun}>
+  const { list, unlisted, error } = props.research
+  if (list) return <Begin research={props.research} open={props.begun}>
+    <Lost list={unlisted} reread={props.reread} />
     {props.plans?.error && <p className="warning" role="alert">{props.plans.error} <button onClick={props.reread}>重读</button></p>}
-    {!props.plans?.stale && <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
+    {!props.plans?.stale && !unlisted.length && <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
       <button className="link" onClick={props.reread}>重新读取</button></p>}
   </Begin>
   return error ? <div className="blank" role="alert">
@@ -39,7 +41,7 @@ export function ResearchTree(props: Props) {
 }
 
 function Field({ tree, plans, study, enter, context, highlight, camera, reread, begun, ...actions }: Props) {
-  const { notes, error } = actions.research
+  const { notes, error, unlisted } = actions.research
   const nodes = useMemo(() => grow(tree, plans, notes), [tree, plans, notes])
   const cells = useMemo(() => camera.current.cells = place(nodes, camera.current.cells), [nodes])
   const byKey = new Map(nodes.map(n => [n.key, n]))
@@ -154,6 +156,7 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
     </div>
     <button className="new" data-testid="start-new" onClick={() => actions.page({ kind: 'begin' })}><Icon name="add" />新研究</button>
     {error && <p className="unread" role="alert"><Icon name="alert" /> 研究的起点没有读到，图上可能缺少研究 · {error} <button onClick={reread}>重读</button></p>}
+    {!error && <Lost className="unread" list={unlisted} reread={reread} />}
     <div className="overlay"><p className="hint">{!plans ? <span role="status">正在读取提案、派生分支和采纳记录…</span> : plans.error
       ? <><Icon name="alert" /> <span role="status">{plans.error}</span> <button onClick={reread}>重读</button></>
       : '拖动平移，滚轮缩放，方向键换节点'}</p>

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Direction, Start, Thought } from '../src/research'
@@ -182,4 +182,37 @@ test('P10 Q57.77 Unrecorded', async ({ lab }) => {
   await lab.page.getByRole('button', { name: '重读' }).click()
   await expect(lab.node('run')).toHaveCount(1)
   await expect(lab.page.getByRole('alert')).toHaveCount(0)
+})
+
+test('P10 R18.02 Damaged', async ({ lab }) => {
+  await lab.begin('question', '读不到的问题')
+  await lab.id('start-new').click()
+  await lab.id('start-kind-question').click()
+  await lab.id('start-text').fill('另一个问题')
+  await lab.id('start-synthetic').check()
+  await lab.id('start-save').click()
+  await expect(lab.node('study')).toHaveCount(2)
+
+  const starts = join(lab.workspace, 'starts')
+  const files = readdirSync(starts).filter(name => !name.startsWith('.')).map(name => join(starts, name, 'v1.json'))
+  const file = files.find(f => readFileSync(f, 'utf8').includes('读不到的问题'))!
+  const whole = readFileSync(file)
+  writeFileSync(file, whole.subarray(0, 40))
+  await lab.reopen()
+  await expect(lab.node('study')).toHaveText([/另一个问题/])
+  await expect(lab.id('start-unlisted')).toContainText('的起点没有读到')
+  await lab.shot('13-damaged')
+
+  const other = files.find(f => f !== file)!
+  const text = readFileSync(other)
+  writeFileSync(other, 'null')
+  await lab.reopen()
+  await expect(lab.id('start-unlisted').locator('p')).toHaveCount(2)
+  await expect(lab.page.getByText('没有可追溯的运行')).toHaveCount(0)
+  await lab.shot('14-all-damaged')
+  writeFileSync(file, whole)
+  writeFileSync(other, text)
+  await lab.page.getByRole('button', { name: '重读' }).click()
+  await expect(lab.node('study')).toHaveCount(2)
+  await expect(lab.id('start-unlisted')).toHaveCount(0)
 })

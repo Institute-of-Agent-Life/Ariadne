@@ -1,4 +1,4 @@
-import { studyKey } from '../../api'
+import { said, studyKey } from '../../api'
 import type { StudyId } from '../../research'
 import { Outline } from '../ResearchTree'
 import { Begin } from './Begin'
@@ -13,10 +13,11 @@ export function ResearchPage({ page, research, runs, turn, begun }: {
 }) {
   const close = () => turn(undefined)
   if (page.kind === 'begin') return <Sheet crumb="一句话就能开始，其余都可以以后补" title={page.study ? '写下这个研究的起点' : '新研究'} close={close}>
-    <Begin starts={research.list ?? []} study={page.study} open={begun} headed /></Sheet>
+    <Begin research={research} study={page.study} open={begun} headed /></Sheet>
   const notes = research.notes[studyKey(page.study)]
-  if (!notes?.start) return notes?.unread.length ? <div className="blank" role="alert"><h2>这个研究的起点没有读到</h2><p>{notes.why}</p>
-    <button onClick={() => void research.read(page.study)}>重新读取</button> <button onClick={close}>回科技树</button></div> : <Outline />
+  const lost = research.unlisted.find(u => studyKey(u.study) === studyKey(page.study))
+  if (!notes?.start) return notes?.unread.length || lost ? <div className="blank" role="alert"><h2>这个研究的起点没有读到</h2><p>{notes?.why || lost && said(lost)}</p>
+    <button onClick={() => void research.read(lost ? undefined : page.study)}>重新读取</button> <button onClick={close}>回科技树</button></div> : <Outline />
   return page.kind === 'start' ? <StartForm study={page.study} start={notes.start} research={research} close={close} />
     : <DirectionPage study={page.study} id={page.id} notes={notes} runs={runs} research={research} close={close}
       opened={id => turn({ ...page, id })} />
