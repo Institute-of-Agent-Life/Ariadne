@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -128,8 +127,8 @@ func RunStudy(runs, id string) (Study, error) {
 	return studyOf(d), nil
 }
 
-// verify checks a whole archive. Only the inputs that an opened handoff lists
-// as left out may be absent.
+// verify checks a whole archive. Only raw data that an opened handoff lists as
+// left out may be absent.
 func (c *catalog) verify(runs, id string) (*baseline.VerifiedRun, error) {
 	left := map[string]string{}
 	for p, it := range c.omitted {
@@ -140,7 +139,7 @@ func (c *catalog) verify(runs, id string) (*baseline.VerifiedRun, error) {
 	if len(left) == 0 {
 		return estmodel.Archive(runs, id)
 	}
-	v, _, e := baseline.OpenPartial(filepath.Join(runs, id), left)
+	v, _, e := c.raw.open(runs, id, left)
 	return v, e
 }
 
@@ -189,17 +188,15 @@ func (c *catalog) identities(root *os.Root, runs string) error {
 			c.runs[id] = v.Record
 			c.decl[id] = d
 		}
-		// These are the digests of the archived bytes. A refused run may hold a
-		// changed input that its manifest lists under another digest.
 		for _, f := range v.Record.Files {
-			switch f.Role {
-			case "input":
-				c.inputs[f.SHA256] = true
-			case "script":
+			if f.Role == "script" {
 				c.scripts[f.SHA256] = true
 			}
 		}
 		v.Close()
+		if e = c.raw.run(root, id); e != nil {
+			return e
+		}
 	}
 	return nil
 }

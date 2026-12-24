@@ -186,7 +186,7 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 			return found, e
 		}
 	}
-	if fields := d.reportFields(tree, s.Inference.Cluster != nil, found.State != Estimated); len(fields) > 0 {
+	if fields := reportFields(d, tree, s.Inference.Cluster != nil, found.State != Estimated); len(fields) > 0 {
 		return found, mismatch(fields...)
 	}
 	if err != nil {
@@ -222,7 +222,7 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 	check(p.Formula.Outcome == s.Outcome, "report.formula.outcome")
 	check(reflect.DeepEqual(p.Formula.Terms, s.Terms), "report.formula.terms")
 	check(reflect.DeepEqual(p.Formula.FixedEffects, s.FixedEffects), "report.formula.fixed_effects")
-	check(d.validWeight(p.Weights) && reflect.DeepEqual(p.Weights, s.Weights), "report.weights")
+	check(validWeight(d, p.Weights) && reflect.DeepEqual(p.Weights, s.Weights), "report.weights")
 	check(p.Sample == s.Sample, "report.sample")
 	check(p.Products == s.Products, "report.products")
 	check(p.N == n, "report.n")
@@ -261,7 +261,7 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 // JSON decoding into integers accepts null, and json.Number also accepts
 // quoted numbers. Check the original tokens before admitting either.
 // Without an estimate the fields of one may be absent, but not malformed.
-func (d Declaration) reportFields(tree any, clustered, unestimated bool) []string {
+func reportFields(d Declaration, tree any, clustered, unestimated bool) []string {
 	var fields []string
 	number := func(path string, value any, integer bool) {
 		n, ok := value.(json.Number)
@@ -319,7 +319,7 @@ func (d Declaration) reportFields(tree any, clustered, unestimated bool) []strin
 		for i, cell := range cells {
 			c, _ := cell.(map[string]any)
 			settings, _ := c["settings"].(map[string]any)
-			if weight, present := settings["weights"]; !present || !d.validWeight(weight) {
+			if weight, present := settings["weights"]; !present || !validWeight(d, weight) {
 				fields = append(fields, fmt.Sprintf("report.joint.cells[%d].settings.weights", i))
 			}
 			for _, name := range []string{"estimate", "se", "n"} {

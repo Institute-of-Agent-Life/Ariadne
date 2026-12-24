@@ -3,6 +3,7 @@ package audit
 
 import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 type Kind string
@@ -85,25 +86,8 @@ func (a *Result) OK() bool {
 	return true
 }
 
-type candidates struct{ Table, Key, Entity, Time string }
-type origin struct {
-	By          string
-	Files       map[string]string
-	Key, Values []string
-}
-type sourceSpec struct {
-	ID, Table   string
-	Key, Values []string
-	Label       struct{ Product, Month string }
-	From        *origin
-}
-type declaration struct {
-	Schema string
-	Time   struct {
-		Column, Format string
-		Range          []string
-	}
-	Candidates candidates
-	Sources    []sourceSpec
-	Frame      struct{ File, Key string }
-}
+type (
+	candidates  = studydecl.Candidates
+	sourceSpec  = studydecl.Source
+	declaration = studydecl.AuditDecl
+)
