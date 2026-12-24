@@ -70,8 +70,9 @@ func (t turnState) shown() *Shown {
 // answered reports a turn whose saved reply belongs to the conversation.
 func (t turnState) answered() bool { return t.turn != nil && t.job.Outcome == "succeeded" }
 
+func turnBase(spec Spec, n int) string { return fmt.Sprintf("%s-turn-%d", spec.TaskID, n) }
 func (r *Runner) turnName(spec Spec, n int) (string, error) {
-	return r.name(spec, fmt.Sprintf("%s-turn-%d", spec.TaskID, n))
+	return r.name(spec, turnBase(spec, n))
 }
 
 // history reads the turns and their calls back from the job store.
@@ -82,11 +83,7 @@ func (r *Runner) history(task string) ([]turnState, error) {
 	}
 	var out []turnState
 	for n := 1; ; n++ {
-		request, e := r.turnName(spec, n)
-		if e != nil {
-			return nil, e
-		}
-		j, e := r.own(jobs.ID(request))
+		j, e := r.saved(turnBase(spec, n))
 		if errors.Is(e, os.ErrNotExist) {
 			return out, nil
 		}
@@ -101,11 +98,7 @@ func (r *Runner) history(task string) ([]turnState, error) {
 			}
 			x.turn = &t
 			for _, c := range t.Response.ToolCalls {
-				request, e := r.callName(spec, j, c.ID)
-				if e != nil {
-					return nil, e
-				}
-				call, e := r.own(jobs.ID(request))
+				call, e := r.saved(callBase(j, c.ID))
 				if e != nil && !errors.Is(e, os.ErrNotExist) {
 					return nil, e
 				}
@@ -392,6 +385,9 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 	if e = r.s.Boundary("turn-launch"); e != nil {
 		return nil, e
 	}
+	if e = r.standing(spec, j); e != nil {
+		return nil, e
+	}
 	var answered func() (model.Response, error)
 	e = r.s.Locked(func() error {
 		now, e := r.s.Get(j.ID)
@@ -405,6 +401,9 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 			return fmt.Errorf("%w: %w", policy.ErrDenied, e)
 		}
 		if e = errors.Join(r.s.TakenLocked(now), r.waits(spec), known(r.s, now.Executor)); e != nil {
+			return e
+		}
+		if _, e = r.pinned(spec, now); e != nil {
 			return e
 		}
 		sent, e := c.Standing(r.s, now.ContextID, now.ContextSHA256)

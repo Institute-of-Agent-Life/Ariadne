@@ -246,6 +246,40 @@ func (j *Job) executed() bool {
 	return j.Executed || j.Accepted != "" || j.Exec == "started" || j.CostState == "committed" || len(j.Usage) > 0
 }
 
+// Named lists the ids that jobs have been given, also those of registrations that
+// were interrupted.
+func (s *Store) Named() ([]string, error) { return s.names("jobs") }
+
+// Forgotten reports a request that was registered and whose job is gone. A request
+// that is being registered, or that was in conflict, has no job because none was
+// saved. The files are looked at in the order in which a registration writes them.
+func (s *Store) Forgotten(request string) (bool, error) {
+	id := ID(request)
+	if _, e := s.Root.Lstat("requests/" + request + ".json"); e != nil {
+		return false, missing(e)
+	}
+	var now Job
+	if e := s.load(registering, &now); e == nil && now.ID == id {
+		return false, nil
+	} else if missing(e) != nil {
+		return false, e
+	}
+	for _, name := range []string{conflictDir + id + ".json", "jobs/" + id + "/job.json"} {
+		if _, e := s.Root.Lstat(name); e == nil || missing(e) != nil {
+			return false, missing(e)
+		}
+	}
+	return true, nil
+}
+
+// missing leaves only the errors that do not just say that a file is not there.
+func missing(e error) error {
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	return e
+}
+
 func (s *Store) save(j *Job, kind string) error {
 	j.Executed = j.executed()
 	if e := s.Root.MkdirAll(j.dir(), 0700); e != nil {

@@ -75,6 +75,7 @@ func openDesk(ctx context.Context, a *api) (*desk, error) {
 	}
 	d := &desk{Runner: r, s: r.Jobs(), branches: b, bench: bench, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
+	d.Whole = func(task string) error { _, e := (&visit{desk: d}).talk(task); return e }
 	return d, nil
 }
 func (d *desk) Close() {

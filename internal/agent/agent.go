@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -111,6 +112,9 @@ type Runner struct {
 	Provider func(model.Settings) (model.Provider, error)
 	// Halt stops an advance before its next step.
 	Halt func() bool
+	// Whole refuses a discussion of which a part is lost or changed. Who keeps the
+	// messages knows, and without that nothing is sent in a discussion.
+	Whole func(task string) error
 
 	d        *branch.Dispatcher
 	s        *jobs.Store
@@ -265,6 +269,47 @@ func (r *Runner) shown(id string) (egress.Proposal, error) {
 	return egress.Proposal{SHA256: p.ContentSHA256, Scope: p.Scope, Changes: p.Changes, Purpose: p.Purpose, Reason: p.Reason}, nil
 }
 
+// names are the ids that can be derived from one, in the order in which they are tried.
+func names(base string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for n := range 100 {
+			id := base
+			if n > 0 {
+				id += "-" + Letters(fmt.Sprint(n))[:4]
+			}
+			if !yield(id) {
+				return
+			}
+		}
+	}
+}
+
+// saved finds the job that got one of the names of base, or returns os.ErrNotExist.
+// The run that decided on the name is not needed for that.
+func (r *Runner) saved(base string) (*jobs.Job, error) {
+	j, e := r.own(jobs.ID(base))
+	if !errors.Is(e, os.ErrNotExist) {
+		return j, e
+	}
+	given, e := r.s.Named()
+	if e != nil {
+		return nil, e
+	}
+	for request := range names(base) {
+		id := jobs.ID(request)
+		if request != base && !slices.Contains(given, id) {
+			continue
+		}
+		if j, e = r.own(id); !errors.Is(e, os.ErrNotExist) {
+			return j, e
+		}
+		if lost, e := r.s.Forgotten(request); e != nil || lost {
+			return nil, Broken("jobs/"+id+"/job.json", id, e)
+		}
+	}
+	return nil, os.ErrNotExist
+}
+
 // name derives a stable id. Job ids are hexadecimal digests and can contain a
 // short record key by chance, which the egress check would refuse for ever. A
 // "task-" prefix does not work either: its end reads like an API key.
@@ -273,11 +318,7 @@ func (r *Runner) name(spec Spec, base string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	for n := range 100 {
-		id := base
-		if n > 0 {
-			id += "-" + Letters(fmt.Sprint(n))[:4]
-		}
+	for id := range names(base) {
 		if c.Log([]byte(id+" "+jobs.ID(id))) != "" {
 			return id, nil
 		}
@@ -620,6 +661,23 @@ func (r *Runner) inputs(task string) ([]Input, error) {
 		e = nil
 	}
 	return list, e
+}
+
+// Handed checks that every input is there once and says what it was registered as.
+func (r *Runner) Handed(task string, list []Input) error {
+	for i, x := range list {
+		if slices.ContainsFunc(list[:i], func(old Input) bool { return old.ID == x.ID || old.RequestID == x.RequestID }) {
+			return Broken(inputsFile(task), "", nil)
+		}
+		text, e := egress.Words(r.s, task, x.ID)
+		if e != nil {
+			return Broken(egress.InputFile(task, x.ID), "", e)
+		}
+		if hash([]byte(text)) != x.SHA256 {
+			return Broken(inputsFile(task), "", nil)
+		}
+	}
+	return nil
 }
 
 // AddInput queues the researcher's words for the next turn. A request id adds

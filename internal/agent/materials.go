@@ -19,6 +19,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Material is one thing that the researcher puts before a model in a discussion,
@@ -61,11 +62,13 @@ type Materials struct {
 
 // Shown says what of the materials one turn could see, and at which level.
 type Shown struct {
-	Materials  int       `json:"materials"`
-	Level      string    `json:"level"`
-	Omitted    []Omitted `json:"omitted"`
-	Copy       string    `json:"copy_id,omitempty"`
-	CopySHA256 string    `json:"copy_sha256,omitempty"`
+	Materials int `json:"materials"`
+	// MaterialsSHA256 is the digest of that version.
+	MaterialsSHA256 string    `json:"materials_sha256"`
+	Level           string    `json:"level"`
+	Omitted         []Omitted `json:"omitted"`
+	Copy            string    `json:"copy_id,omitempty"`
+	CopySHA256      string    `json:"copy_sha256,omitempty"`
 }
 
 // Omitted is a material, counted from 0, that a turn did not see.
@@ -77,6 +80,7 @@ type Omitted struct {
 const maxMaterials = 20
 
 var ErrMaterial = errors.New("材料和加入讨论时不同")
+var errNoRun = fmt.Errorf("%w：运行找不到，或没有通过核验", ErrMaterial)
 var materialNames = map[string]string{"record": "记录", "variable": "变量", "relation": "关系", "coefficient": "系数", "excerpt": "文献片段"}
 
 func materialsDir(task string) string { return "discussions/" + task + "/materials" }
@@ -146,6 +150,51 @@ func (r *Runner) unchanged(base string, list []Kept) error {
 	return nil
 }
 
+// digest pins one version of the materials in the turns that are about it.
+func (x Materials) digest() string { return versionfs.Digest(x) }
+
+// complete refuses a discussion that is not complete.
+func (r *Runner) complete(spec Spec) error {
+	if !spec.Discussion {
+		return nil
+	}
+	if r.Whole == nil {
+		return fmt.Errorf("%w：讨论只能在工作台里继续", ErrInvalid)
+	}
+	return r.Whole(spec.TaskID)
+}
+
+// standing refuses a turn if its discussion is not complete, or if its materials or
+// what they come from are not as they were when it was composed. This reads runs, so
+// it comes before any lock is taken.
+func (r *Runner) standing(spec Spec, j *jobs.Job) error {
+	if e := r.complete(spec); e != nil {
+		return e
+	}
+	about, e := r.pinned(spec, j)
+	if e != nil || about == nil {
+		return e
+	}
+	return r.unchanged(spec.Base, about.Items)
+}
+
+// pinned returns the version of the materials that a turn is about, or nil if it has
+// none to be about.
+func (r *Runner) pinned(spec Spec, j *jobs.Job) (*Materials, error) {
+	if !spec.Discussion {
+		return nil, nil
+	}
+	x := turnState{job: j}.shown()
+	if x == nil || x.Materials < 1 {
+		return nil, jobs.ErrUnverified
+	}
+	about, e := r.version(spec.TaskID, x.Materials)
+	if e == nil && about.digest() != x.MaterialsSHA256 {
+		e = ErrMaterial
+	}
+	return &about, e
+}
+
 // materialReader reads materials of the study that a run belongs to.
 type materialReader struct {
 	r     *Runner
@@ -169,7 +218,7 @@ func (x *materialReader) run(id string) (*lineage.Run, error) {
 	dir := filepath.Join(x.r.runs, id)
 	v, e := baseline.OpenVerified(dir)
 	if e != nil {
-		return nil, fmt.Errorf("%w：运行找不到，或没有通过核验", ErrMaterial)
+		return nil, errNoRun
 	}
 	defer v.Close()
 	run := lineage.Open(dir)
@@ -315,16 +364,48 @@ func (r *Runner) Discuss(q Request) (string, error) {
 	return spec.TaskID, r.create(q, spec, t, nil)
 }
 
-// MayDiscuss says why a discussion that was not registered yet cannot start now.
-func (r *Runner) MayDiscuss(q Request, list []Kept) error {
-	spec, t, e := r.begin(q, "task", "")
-	if e == nil {
-		e = passed(r.s, spec.Settings.ID, spec.Executor)
+// Missing lists the runs of these that are not in the archive now.
+func (r *Runner) Missing(runs ...string) (out []string) {
+	for _, id := range runs {
+		if id == "" || slices.Contains(out, id) {
+			continue
+		}
+		if _, e := os.Lstat(filepath.Join(r.runs, id)); errors.Is(e, os.ErrNotExist) {
+			out = append(out, id)
+		}
 	}
-	if e != nil {
+	return out
+}
+
+// Waiting says what would keep words in a discussion back now, as far as that can be
+// told without opening a run. The task may not be registered yet.
+func (r *Runner) Waiting(task, channel, executor string, study refs.Study, base string, list []Kept) error {
+	if r.stopped(task) {
+		return errStopped
+	}
+	if ids, e := r.s.HeldByLocked(&jobs.Job{Binding: jobs.Binding{TaskID: task}}); e != nil {
+		return e
+	} else if len(ids) > 0 {
+		return &jobs.Held{Decisions: ids}
+	}
+	if e := errors.Join(known(r.s, executor), passed(r.s, channel, executor)); e != nil {
 		return e
 	}
-	return r.speakable(spec, t, q.Goal, list)
+	if _, e := Terms(r.s, study.ID, channel, executor, ""); e != nil {
+		return e
+	}
+	if len(r.Missing(base)) > 0 {
+		return errNoRun
+	}
+	for i, m := range list {
+		if len(r.Missing(m.Run)) > 0 {
+			return fmt.Errorf("%w：第 %d 项。%w", ErrMaterial, i+1, errNoRun)
+		}
+	}
+	if _, _, e := r.spec(task); errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	return r.mayTurn(study.ID, task, executor)
 }
 
 // Plan names the task that a request would create, and the program behind its
@@ -421,12 +502,18 @@ func (r *Runner) Sayable(task, text string, items []Kept) error {
 	if e = r.speakable(spec, t, text, items); e != nil {
 		return e
 	}
-	b := jobs.Binding{Kind: "model_turn", TaskID: t.ID, RequestID: "say-" + t.ID, Executor: spec.Executor}
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "model_call"); e != nil {
+	return r.mayTurn(t.Study, task, spec.Executor)
+}
+
+// mayTurn asks the policy whether the task may have another turn.
+func (r *Runner) mayTurn(study, task, executor string) error {
+	b := jobs.Binding{Kind: "model_turn", TaskID: task, RequestID: "say-" + task, Executor: executor}
+	var e error
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(study, executor, "model_call"); e != nil {
 		return e
 	}
 	return r.s.Locked(func() error {
-		if ok, e := r.allowed(t.Study, b); e != nil || !ok {
+		if ok, e := r.allowed(study, b); e != nil || !ok {
 			return errors.Join(policy.ErrDenied, e)
 		}
 		return nil
@@ -469,7 +556,7 @@ func (r *Runner) offer(m *message, spec Spec, t jobs.Task, version int) error {
 	if e != nil {
 		return e
 	}
-	m.shown = &Shown{Materials: about.Version, Level: a.Level, Omitted: []Omitted{}}
+	m.shown = &Shown{Materials: about.Version, MaterialsSHA256: about.digest(), Level: a.Level, Omitted: []Omitted{}}
 	if p.Channels[t.Channel].Egress == "full" {
 		m.shown.Level = "full"
 		m.line("另有一条消息是获准的完整副本，数据和脚本都是原样。")
@@ -585,19 +672,28 @@ func (r *Runner) whole(c *egress.Catalog, t jobs.Task, a egress.Access, secret s
 // request. It can repeat what the turn saw, so the ledger decides.
 func (r *Runner) withheld(m *message, spec Spec, a egress.Access, x turnState) (bool, error) {
 	was := x.shown()
-	if m.shown == nil || was == nil {
+	if m.shown == nil {
 		return false, nil
+	}
+	if was == nil {
+		return false, Broken("jobs/"+x.job.ID+"/job.json", x.job.ID, nil)
 	}
 	c, e := r.catalog(spec)
 	if e != nil {
 		return false, e
 	}
-	ok, e := c.Inherits(r.s, x.job.ContextID, a)
-	if e == nil && ok && was.Copy != "" {
-		if m.shown.Level == "full" {
-			a.Level, a.Selection, a.GrantID = "full", "", ""
-		}
-		ok, e = c.Inherits(r.s, was.Copy, a)
+	level := was.Level
+	if level == "full" {
+		level = "summary" // the originals are in the copy
 	}
-	return !ok, e
+	ok, e := c.Inherits(r.s, x.job.ContextID, x.job.ContextSHA256, level, a)
+	if e != nil || was.Copy == "" {
+		return !ok, e
+	}
+	// The copy has to be proven even if the rest already keeps the reply back.
+	if m.shown.Level == "full" {
+		a.Level, a.Selection, a.GrantID = "full", "", ""
+	}
+	whole, e := c.Inherits(r.s, was.Copy, was.CopySHA256, "full", a)
+	return !ok || !whole, e
 }

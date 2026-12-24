@@ -317,6 +317,9 @@ func (r *Runner) proceed(ctx context.Context, task string, seen []string) (State
 		if r.Halt != nil && r.Halt() {
 			return State{State: "halted", Detail: errHalted.Error()}, nil
 		}
+		if e = r.complete(spec); e != nil {
+			return State{}, e
+		}
 		hist, e := r.history(task)
 		if e != nil {
 			return State{}, e
@@ -486,7 +489,11 @@ func (r *Runner) unfinished(ctx context.Context, spec Spec, t jobs.Task, hist []
 		}
 		return r.answer(ctx, spec, t, done, j)
 	case j.Exec == "registered" && j.Waiting == "budget_confirm" && retry:
-		got, e := r.s.ContinueExternal(j.ID, r.Deliver(ctx))
+		// A turn that waits is not given up for this. It goes on waiting.
+		got, e := j, r.standing(spec, j)
+		if e == nil {
+			got, e = r.s.ContinueExternal(j.ID, r.Deliver(ctx))
+		}
 		if e != nil {
 			st, e := r.refusedState(t, e)
 			return st, false, e
@@ -595,6 +602,13 @@ func (r *Runner) Approve(ctx context.Context, id string, c policy.Checks, approv
 		return policy.Resume(r.s, id, c, approved, reason)
 	}
 	if j.Kind == "model_turn" {
+		spec, _, e := r.spec(j.TaskID)
+		if e == nil {
+			e = r.standing(spec, j)
+		}
+		if e != nil {
+			return nil, e
+		}
 		return policy.ResumeExternal(r.s, id, c, approved, reason, r.Deliver(ctx))
 	}
 	return policy.ResumeExternal(r.s, id, c, approved, reason, func(j *jobs.Job) error { return r.repeat(ctx, j) })

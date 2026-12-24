@@ -68,6 +68,49 @@ func (f *taskFixture) useInstrumented(t *testing.T) {
 	require(t, policy.Publish(f.Jobs(), p, true, p.Version))
 }
 
+// unsentWithoutRun starts another core while the archive lacks the run. It knows of
+// the discussion only what is in the workspace.
+func (f *taskFixture) unsentWithoutRun(t *testing.T, id, text, route string, body any) {
+	t.Helper()
+	run := filepath.Join(f.runs, f.base)
+	require(t, os.Rename(run, run+"-away"))
+	defer func() { require(t, os.Rename(run+"-away", run)) }()
+	api := f.serve(t)
+	defer quit(t, api)
+	var list struct {
+		Discussions []struct {
+			TaskID string `json:"task_id"`
+			Unsent int
+		}
+	}
+	api.ask(t, 200, "discussions?study=t01&synthetic=true", nil, &list)
+	found := false
+	for _, d := range list.Discussions {
+		if d.Unsent == 0 {
+			continue
+		}
+		var got talkView
+		api.ask(t, 200, "discussions/"+d.TaskID, nil, &got)
+		last := got.Discussion.Messages[len(got.Discussion.Messages)-1]
+		if last.ID != id || last.Text != text || last.State != "unsent" || string(encodeTest(last.Request)) != string(encodeTest(body)) {
+			t.Fatalf("%+v", last)
+		}
+		found = true
+		var old struct {
+			State    string
+			Material struct{ Content string }
+		}
+		api.ask(t, 200, "discussions/"+d.TaskID+"/materials?version=1&item=0", nil, &old)
+		if old.State != "missing" || old.Material.Content == "" {
+			t.Fatalf("%+v", old)
+		}
+	}
+	if !found {
+		t.Fatal(id, "is not in the list", list)
+	}
+	api.refused(t, 409, "unsent", route, body)
+}
+
 // The core is killed after each step of a discussion and of a later message. The
 // next core finds the whole message in the workspace. Whoever sends it again, also
 // twice at once, sends it to the model once, and it is no new activity.
@@ -117,6 +160,12 @@ func TestDiscussAfterKill(t *testing.T) {
 			half := f.sends(t)
 			if n := len(half) - len(before); n != map[bool]int{true: 1, false: 0}[stage == "event" || stage == "input"] {
 				t.Fatal(id, n)
+			}
+			if stage == "event" {
+				f.unsentWithoutRun(t, id, text.(string), route, body)
+				if n := f.sends(t); !reflect.DeepEqual(n, half) {
+					t.Fatal(id, "another activity", len(n))
+				}
 			}
 			api := f.serve(t)
 			var got talkView

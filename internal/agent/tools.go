@@ -330,11 +330,7 @@ func (r *Runner) derived(spec Spec, study, ref string) string {
 
 // child returns the preview or the run that a call started.
 func (r *Runner) child(spec Spec, call *jobs.Job, kind string) (*jobs.Job, error) {
-	id, e := r.name(spec, call.RequestID+"-"+kind)
-	if e != nil {
-		return nil, e
-	}
-	j, e := r.own(jobs.ID(id))
+	j, e := r.saved(call.RequestID + "-" + kind)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -607,9 +603,11 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 	return e
 }
 
+func callBase(turn *jobs.Job, id string) string { return turn.RequestID + "-" + Letters(id)[:16] }
+
 // callName is the request id of a tool call.
 func (r *Runner) callName(spec Spec, turn *jobs.Job, id string) (string, error) {
-	return r.name(spec, turn.RequestID+"-"+Letters(id)[:16])
+	return r.name(spec, callBase(turn, id))
 }
 
 // CallJob names the job of a tool call, also before the call exists.
