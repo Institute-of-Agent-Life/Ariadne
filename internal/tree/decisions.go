@@ -325,8 +325,8 @@ func (x *reading) adoptions(p *Part, log record.Log) {
 	}
 }
 
-// adoption is one as it stands on disk. An old one may not say whether its study
-// is a synthetic one.
+// adoption is one as it stands on disk, where it always says whether its study is a
+// synthetic one.
 type adoption struct {
 	branch.Adoption
 	Synthetic *bool `json:"synthetic"`
@@ -347,9 +347,9 @@ func (x *reading) adoption(id string) (adoption, error) {
 
 // owners finds the study of an adoption and the nodes that it is about. The proposal
 // and the run belong to one study, which has to agree with what the adoption says
-// itself. An adoption that contradicts them, or that nothing assigns to the real or
-// to the synthetic study of that id, comes with an error and with every study that
-// it may belong to.
+// itself. An adoption that contradicts them, or that does not say whether it is the
+// real or the synthetic study of that id, comes with an error and with every study
+// that it may belong to.
 func (x *reading) owners(a adoption) (of []refs.Study, about []Key, e error) {
 	about = []Key{{Proposal, a.Proposal}, {Run, a.Run}}
 	add := func(s refs.Study) {
@@ -362,17 +362,12 @@ func (x *reading) owners(a adoption) (of []refs.Study, about []Key, e error) {
 			add(s)
 		}
 	}
-	either := []refs.Study{{ID: a.Study}, {ID: a.Study, Synthetic: true}}
-	if a.Synthetic != nil {
-		either = []refs.Study{{ID: a.Study, Synthetic: *a.Synthetic}}
-	} else if len(of) == 0 {
-		return either, about, a.wrong("没有写明是真实研究还是合成研究，也无从核对")
+	if a.Synthetic == nil {
+		add(refs.Study{ID: a.Study})
+		add(refs.Study{ID: a.Study, Synthetic: true})
+		return of, about, a.wrong("没有写明是真实研究还是合成研究")
 	}
-	if a.Synthetic != nil || of[0].ID != a.Study {
-		for _, s := range either {
-			add(s)
-		}
-	}
+	add(refs.Study{ID: a.Study, Synthetic: *a.Synthetic})
 	if len(of) > 1 {
 		return of, about, a.wrong("写明的研究与它的提案、运行不一致")
 	}

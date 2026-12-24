@@ -508,8 +508,8 @@ func TestLegacyAdoptions(t *testing.T) {
 	}{
 		{"adopted", func(map[string]any) {}, "adopted adopted open", false, false},
 		{"never settled", func(m map[string]any) { m["status"], m["conflicts"] = "undetermined", []string{"x"} }, "open open open", false, false},
-		{"it does not say which of the two studies", func(m map[string]any) { delete(m, "synthetic") }, "adopted adopted open", false, false},
-		{"it says null", func(m map[string]any) { m["synthetic"] = nil }, "adopted adopted open", false, false},
+		{"it does not say which of the two studies", func(m map[string]any) { delete(m, "synthetic") }, unknown, true, true},
+		{"it says null", func(m map[string]any) { m["synthetic"] = nil }, unknown, true, true},
 		{"it says the real study", func(m map[string]any) { m["synthetic"] = false }, unknown, true, true},
 		{"it says another study", func(m map[string]any) { m["study"] = "t02" }, unknown, true, false},
 		{"adopted against another one", func(m map[string]any) { m["conflicts"] = []string{"x"} }, unknown, true, false},
@@ -556,7 +556,7 @@ func TestLegacyAdoptions(t *testing.T) {
 	}
 	edit(t, name, func(m map[string]any) { delete(m, "synthetic") })
 	for _, s := range []refs.Study{t01, {ID: t01.ID}} {
-		if v := d.see(t, s); v.nodes[Key{Run, "r-gone"}].state != Unknown || !v.tells("adoptions/adopt-old") || s == t01 && v.nodes[run].state != Open {
+		if v := d.see(t, s); v.nodes[Key{Run, "r-gone"}] == nil || v.nodes[Key{Run, "r-gone"}].state != Unknown || !v.tells("adoptions/adopt-old") || s == t01 && v.nodes[run].state != Open {
 			t.Errorf("%v: %+v", s, v.Problems)
 		}
 	}
