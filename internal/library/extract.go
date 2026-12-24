@@ -223,8 +223,8 @@ func (s *Store) Reading(study refs.Study, file File) (*Text, error) {
 		return nil, err
 	}
 	var t Text
-	if err = fs.Decode(b, &t); err != nil {
-		return nil, err
+	if fs.Decode(b, &t) != nil || t.SHA256 != file.SHA256 {
+		return nil, refs.ErrDamaged
 	}
 	for _, p := range t.Pages {
 		for _, x := range p.Paragraphs {
@@ -364,5 +364,9 @@ func (s *Store) Image(study refs.Study, file File, n int) ([]byte, error) {
 	if n < 1 || n > len(t.Pages) || t.Pages[n-1].Image == "" {
 		return nil, refs.ErrNotFound
 	}
-	return s.Journal.Kept(study, "text/"+t.Pages[n-1].Image+".png")
+	b, err := s.Journal.Kept(study, "text/"+t.Pages[n-1].Image+".png")
+	if err != nil || fs.Hash(b) != t.Pages[n-1].Image {
+		return nil, refs.ErrDamaged
+	}
+	return b, nil
 }

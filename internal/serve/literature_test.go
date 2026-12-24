@@ -794,6 +794,24 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 	}
 }
 
+// A page whose text is damaged or gone is not a page that does not exist.
+func TestPageWithoutItsText(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	w.brought()
+	page := "library/sources/a/pages/1" + ofV86 + "&part=text"
+	files, e := filepath.Glob(filepath.Join(w.work, "library", v86.Dir(), "text", "*.json"))
+	must(t, e)
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	for _, spoil := range []func() error{func() error { return os.WriteFile(files[0], []byte("{"), 0600) }, func() error { return os.Remove(files[0]) }} {
+		must(t, spoil())
+		if got := w.ask("GET", page, nil, 500, "internal")["error"].(object); !strings.Contains(got["message"].(string), "损坏") {
+			t.Error(got)
+		}
+	}
+}
+
 // A damaged line of the reviews, or a damaged decision, is named. The others are
 // still there, but nothing is settled by a log that is not whole.
 func TestLogsNameWhatIsUnread(t *testing.T) {

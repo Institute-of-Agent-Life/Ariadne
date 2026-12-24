@@ -418,6 +418,9 @@ func (c *visit) page(study refs.Study) (any, error) {
 		return map[string]any{"png": png}, e
 	case "text":
 		t, e := c.bench.Library.Reading(study, file)
+		if errors.Is(e, refs.ErrNotFound) {
+			e = refs.ErrDamaged // no source is stored without its text
+		}
 		if e != nil {
 			return nil, e
 		}

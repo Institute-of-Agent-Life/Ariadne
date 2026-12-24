@@ -663,6 +663,31 @@ func TestTables(t *testing.T) {
 	}
 }
 
+// Whatever happened to the stored text or picture of a page, it is damage. It is
+// neither a page without words nor one that was never there.
+func TestDamagedPage(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	file := l.file(t, l.source["s7"])
+	whole, err := l.Reading(study, file)
+	must(t, err)
+	folder := l.dir + "/library/" + study.Dir() + "/"
+	picture := folder + "text/" + whole.Pages[0].Image + ".png"
+	for _, bad := range []string{"", "not a picture"} {
+		must(t, os.WriteFile(picture, []byte(bad), 0600))
+		_, err = l.Image(study, file, 1)
+		is(t, err, refs.ErrDamaged)
+	}
+	must(t, os.Remove(picture))
+	_, err = l.Image(study, file, 1)
+	is(t, err, refs.ErrDamaged)
+	for _, bad := range []string{"", "{", "null", "{}"} {
+		must(t, os.WriteFile(folder+textName(file), []byte(bad), 0600))
+		_, err = l.Reading(study, file)
+		is(t, err, refs.ErrDamaged)
+	}
+}
+
 func TestP10_R04_06_page_image_Scan(t *testing.T) {
 	t.Parallel()
 	l := fixture(t)
