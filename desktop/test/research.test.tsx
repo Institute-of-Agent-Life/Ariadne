@@ -1034,6 +1034,9 @@ test('现象起点的新版补了五栏时，确认之前五栏都看得到', as
   await press(el('start-revise'))
   const shown = el('start-newer').textContent!
   for (const x of ['研究对象 应聘者', '与什么比较 自选与代选', '预期的差异 待补', '时间先后 待补', '还缺的证据 待补', '观察 有人抱怨被代选', '场景 选择页', '新加的条件']) expect(shown).toContain(x)
+  expect(el('start-revise').textContent).toBe('保存成下一版')
+  await press(button('看过 v2 了，按我填的保存成下一版'))
+  expect(el('start-revise').textContent).toBe('保存成 v3')
 })
 
 test('方向的新版换了现象时，确认之前两版现象都写明，读不到就不能确认', async () => {

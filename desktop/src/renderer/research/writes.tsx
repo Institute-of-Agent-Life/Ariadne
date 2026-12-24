@@ -145,6 +145,9 @@ export function useDraftOn<T extends object>(at: Place, seen: Obj<unknown> | und
   }
 }
 
+// What saving makes. Until the latest version is known and was seen, it has no number.
+export const nextOf = ({ ready }: { ready?: Base }) => ready === undefined ? '下一版' : ' v' + (ready + 1)
+
 // Why a draft cannot be saved now. children is all of the newer version that the draft
 // would replace, and whole says whether it could be read. Whoever agrees has seen that
 // very version, so a later one is looked at again.
