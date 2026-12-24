@@ -1147,7 +1147,7 @@ func TestOrphan(t *testing.T) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
 	pid := cmd.Process.Pid
-	began, e := startOf(pid)
+	began, e := jobs.StartOf(pid)
 	must(t, e)
 	if time.Since(began).Abs() > time.Minute {
 		t.Fatal(began)
@@ -1221,7 +1221,7 @@ func TestOrphanGroup(t *testing.T) {
 	gone := make(chan struct{})
 	go func() { cmd.Wait(); close(gone) }()
 	t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-gone })
-	began, e := startOf(pid)
+	began, e := jobs.StartOf(pid)
 	must(t, e)
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, e := os.Stat(dir + "/up"); e == nil {
