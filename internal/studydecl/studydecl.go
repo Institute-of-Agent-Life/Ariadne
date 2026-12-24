@@ -6,6 +6,9 @@ package studydecl
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 )
 
 type Inference struct {
@@ -57,7 +60,54 @@ type Variable struct {
 type Sample struct {
 	Require []string `json:"require"`
 }
+
+// Patch is what one value of a flag sets, by the names of patched. Which of them a
+// flag may set is for the reader that applies it.
 type Patch map[string]json.RawMessage
+type patched struct {
+	Terms     []string  `json:"terms"`
+	Sample    string    `json:"sample"`
+	Inference Inference `json:"inference"`
+	Engine    string    `json:"engine"`
+	Products  string    `json:"products"`
+	Joint     string    `json:"joint"`
+}
+
+// check reads the known fields by their types, so that no reader sees another
+// setting than the next.
+func (p Patch) check() error {
+	raw, e := json.Marshal(p)
+	if e != nil {
+		return e
+	}
+	v, e := DecodeUnique(raw, &patched{})
+	if e != nil {
+		return e
+	}
+	return given(v)
+}
+
+// given refuses a null, which decodes as an empty value. Only the cluster can be none.
+func given(v any) error {
+	fields, ok := v.(map[string]any)
+	if !ok {
+		return fmt.Errorf("$ 不能為 null")
+	}
+	known := reflect.TypeFor[patched]()
+	for i := range known.NumField() {
+		name := known.Field(i).Tag.Get("json")
+		set, there := fields[name]
+		if x, ok := set.(map[string]any); ok {
+			set, there = x["se_type"]
+			name += ".se_type"
+		}
+		list, _ := set.([]any)
+		if there && set == nil || slices.Contains(list, nil) {
+			return fmt.Errorf("$.%s 不能為 null", name)
+		}
+	}
+	return nil
+}
 
 // ModelDecl is model.json.
 type ModelDecl struct {
@@ -119,7 +169,17 @@ func Model(raw []byte) (d ModelDecl, _ error) {
 	d.Stage = Stage{-1, -1}
 	d.Base.Weights = ""
 	_, e := DecodeUnique(raw, &d)
-	return d, typed(e, d.Schema, "ariadne.model-decl/v1")
+	if e = typed(e, d.Schema, "ariadne.model-decl/v1"); e != nil {
+		return d, e
+	}
+	for _, flag := range slices.Sorted(maps.Keys(d.Flags)) {
+		for _, value := range slices.Sorted(maps.Keys(d.Flags[flag])) {
+			if e = d.Flags[flag][value].check(); e != nil {
+				return d, fmt.Errorf("$.flags.%s.%s: %w", flag, value, e)
+			}
+		}
+	}
+	return d, nil
 }
 
 // Audit reads audit.json.
