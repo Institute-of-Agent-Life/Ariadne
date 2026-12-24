@@ -846,7 +846,8 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 	}
 }
 
-// The longest id that the core allows goes all the way.
+// A line of a source that lacks something may be a withdrawal, so the source is
+// named as unread and counts nowhere.
 func TestIncompleteCorrection(t *testing.T) {
 	w := newWindow(t, t.TempDir())
 	w.brought()
@@ -896,6 +897,7 @@ func TestIncompleteCorrection(t *testing.T) {
 	}
 }
 
+// The longest id that the core allows goes all the way.
 func TestLongestStudy(t *testing.T) {
 	w := newWindow(t, t.TempDir())
 	id := "A." + strings.Repeat("b_", 99)
