@@ -149,6 +149,9 @@ func TestChannelComesBackThroughTheBoard(t *testing.T) {
 	next.Start, next.End = after(4), after(4)
 	r.work["a"] = Activity{Start: start, Calls: []Call{call("note"), next}}
 	say(4, "a continue, b done insufficient, c wait slot")
+	if results, _, _ := r.at(t, after(4)); results["a"].Status != "running" {
+		t.Errorf("it went on, and is %s", results["a"].Status)
+	}
 	r.exhausted = []string{"model-a"}
 	say(5, "a stop budget_exhausted, b done insufficient, c dispatch")
 	if got := r.records(); got != "channel model-a budget_exhausted, channel model-a budget_exhausted" {
@@ -446,6 +449,13 @@ func TestFailureReachesTheForecast(t *testing.T) {
 	if e != nil || strings.Join(f.Order, " ") != "d" || f.Deferred["c"] != "dependency_failed" {
 		t.Errorf("forecast %v, %v, %v", f.Order, f.Deferred, e)
 	}
+	// The board sees that by itself too, when the item was looked at before.
+	early := results["c"]
+	early.Status, early.Reasons = "queued", []string{}
+	results["c"] = early
+	if f, e = Predict(p, Estimates(p, nil), results, Ledger{}, after(2)); e != nil || strings.Join(f.Order, " ") != "d" || f.Deferred["c"] != "dependency_failed" {
+		t.Errorf("forecast %v, %v, %v", f.Order, f.Deferred, e)
+	}
 	done := call("describe_run", run("base"))
 	r.work["b"] = Activity{Start: start, Closed: true, Calls: []Call{done}}
 	if _, d, got := r.at(t, after(4)); strings.Join(d.Dispatch, " ") != "d" {
@@ -513,5 +523,152 @@ func TestConflictIsToldAgainWhenItGrows(t *testing.T) {
 	}
 	if n, changed := Post(&seen, of(9)); !changed || n.Version != 2 || n.State != "pending" {
 		t.Errorf("a longer delay is not told: %+v", n)
+	}
+}
+
+// A stop is recorded again only when something that it covers went on since.
+func TestStopIsRecordedOnce(t *testing.T) {
+	step := func(job string, minute int) Call {
+		c := call("note")
+		c.Job, c.Start, c.End = job, after(minute), after(minute)
+		return c
+	}
+	on := func(channel string) func(*Item) { return func(i *Item) { i.Channel = channel } }
+	for want, x := range map[string]struct {
+		budget    int64
+		a, b      Activity
+		exhausted []string
+	}{
+		"channel model-a budget_exhausted":          {100, Activity{Calls: []Call{step("a", 0)}}, Activity{Calls: []Call{step("b", 0)}}, []string{"model-a"}},
+		"item a needs_decision":                     {100, Activity{Calls: []Call{step("a", 0)}, Waiting: "unknown_price"}, Activity{Calls: []Call{step("b", 0)}}, nil},
+		"plan np-0123456789abcdef budget_exhausted": {21, Activity{Calls: []Call{step("a", 0)}, Cost: Cost{Settled: 1}}, Activity{Calls: []Call{step("b", 0)}, Cost: Cost{Settled: 1}}, nil},
+	} {
+		p := night(t, priced(x.budget, 2), item("a", takes(60, 10), on("model-a")), item("b", takes(60, 10), on("model-b")), item("c", takes(60, 20), on("model-c")))
+		x.a.Start, x.b.Start = start, start
+		r := begin(p, map[string]Activity{"a": x.a, "b": x.b})
+		r.exhausted = x.exhausted
+		r.at(t, after(1))
+		x.b.Calls = append(x.b.Calls, step("b2", 2))
+		if x.a.Waiting != "" {
+			x.a.Calls = append(x.a.Calls, step("a2", 2)) // it was registered before
+		}
+		r.work["a"], r.work["b"] = x.a, x.b
+		r.at(t, after(3))
+		if got := r.records(); got != want {
+			t.Errorf("recorded %s, want %s", got, want)
+		}
+	}
+	// One of another batch says nothing about this one.
+	r := begin(night(t, nil, item("a")), map[string]Activity{"a": {Start: start, Calls: []Call{step("a", 0)}}})
+	r.stops = []Stop{{Batch: "np-0123456789abcdef@7", Scope: "item", Target: "a", Reason: "needs_decision", At: after(0)}}
+	if _, _, got := r.at(t, after(1)); got != "a continue" {
+		t.Errorf("another batch: %s", got)
+	}
+}
+
+func TestStoppedItemStaysStopped(t *testing.T) {
+	two := func(i *Item) { i.Exit = []Exit{{Kind: "tool_calls", Max: 2}} }
+	read, late := call("describe_run", run("base")), call("note")
+	late.Start, late.End = after(1), after(3)
+	spent := Activity{Start: start, Cost: Cost{Settled: 10}, Calls: []Call{read, flight("t", 1)}}
+	r := begin(night(t, nil, item("a", two)), map[string]Activity{"a": spent})
+	r.at(t, after(2))
+	// Its last work ends, and reaches the exit too late.
+	for minute, calls := range [][]Call{{read, late, flight("t", 1)}, {read, late}} {
+		spent.Calls = calls
+		r.work["a"] = spent
+		if results, _, got := r.at(t, after(3+minute)); got != "a stop budget_exhausted" || results["a"].Status != "stopped" {
+			t.Errorf("%d: %s, %s", minute, got, results["a"].Status)
+		}
+	}
+	// One that has what it was meant to find does not wait for an answer.
+	r = begin(night(t, nil, item("a", two)), map[string]Activity{"a": {Start: start, Waiting: "unknown_price", Calls: []Call{read, late}}})
+	if _, _, got := r.at(t, after(3)); got != "a done no_hit" || len(r.stops) != 0 {
+		t.Errorf("%s, recorded %s", got, r.records())
+	}
+	// The time of a pause does not count, and what follows it does.
+	next := call("note")
+	next.Start, next.End = after(4), after(4)
+	a := Activity{Start: start, Calls: []Call{read}}
+	r = begin(night(t, nil, item("a")), map[string]Activity{"a": a})
+	r.exhausted = []string{"model-a"}
+	r.at(t, after(1))
+	r.exhausted, a.Calls = nil, []Call{read, next}
+	r.work["a"] = a
+	for minute, want := range map[int]string{7: "a continue", 8: "a stop budget_exhausted"} {
+		saved := r.stops
+		if _, _, got := r.at(t, after(minute)); got != want {
+			t.Errorf("minute %d: %s, want %s", minute, got, want)
+		}
+		r.stops = saved
+	}
+}
+
+func TestMoneyOfWhatStillWorks(t *testing.T) {
+	// A closed item gives back what it does not need.
+	a := Activity{Start: start, Closed: true, Cost: Cost{Committed: 1}, Calls: []Call{flight("t", 1)}}
+	r := begin(night(t, priced(12, 2), item("a"), item("b")), map[string]Activity{"a": a})
+	r.limit = 2
+	if _, _, got := r.at(t, after(2)); got != "a finish closed, b dispatch" {
+		t.Errorf("closed: %s", got)
+	}
+	// One that comes back pays only for what is not set aside yet.
+	a = Activity{Start: start, Cost: Cost{Committed: 3}, Calls: []Call{flight("t", 1)}}
+	r = begin(night(t, priced(10, 1), item("a")), map[string]Activity{"a": a})
+	r.exhausted = []string{"model-a"}
+	r.at(t, after(2))
+	r.exhausted = nil
+	if _, _, got := r.at(t, after(3)); got != "a continue" {
+		t.Errorf("back again: %s", got)
+	}
+	results, e := Assess(r.p, r.work, facts(nil), Scene{Phase: "active", Now: after(3), Stops: r.stops})
+	if e != nil {
+		t.Fatal(e)
+	}
+	f, e := Predict(r.p, map[string]Estimate{"a": {Duration: 10 * time.Hour}}, results, Ledger{}, after(3))
+	if e != nil || len(f.Stops) != 1 || strings.Join(f.Stops[0].InFlight, " ") != "a" {
+		t.Errorf("under way at the end: %+v %v", f.Stops, e)
+	}
+	// It gets no place while its network is gone, or its work is lost.
+	p := night(t, nil, item("a"))
+	s := scene(p, 3)
+	s.Results, s.Stops, s.Host.Network, s.Needs = results, r.stops, false, map[string]Needs{"a": {Network: true}}
+	if _, got := decide(t, p, s); got != "a wait network_offline" {
+		t.Errorf("without a network: %s", got)
+	}
+	a.Calls[0].Exec = "unverified"
+	if results, _, got := r.at(t, after(3)); got != "a wait unverified" || Tally(r.p, results).Committed != 10 {
+		t.Errorf("lost: %s, %+v", got, Tally(r.p, results))
+	}
+	// The channel ran dry after the item was looked at.
+	p = night(t, priced(10, 1), item("a"), item("b", func(i *Item) { i.Channel = "model-b" }))
+	s = scene(p, 1)
+	s.Results["a"] = Result{Batch: p.Batch(), Item: "a", Status: "running", Start: start}
+	s.Exhausted = []string{"model-a"}
+	if _, got := decide(t, p, s); got != "a stop budget_exhausted, b dispatch" {
+		t.Errorf("since then: %s", got)
+	}
+	// What stopped and still works does not end the share that is kept back.
+	p = night(t, func(p *Plan) { p.Budget, p.Concurrency = Budget{100, 200}, Concurrency{1, 1} }, item("a", reserved), item("b", takes(5, 85)))
+	results, _, _ = begin(p, map[string]Activity{"a": {Start: start, Cost: Cost{Settled: 10}, Calls: []Call{flight("t", 1)}}}).at(t, after(2))
+	if f, e := Predict(p, Estimates(p, nil), results, Ledger{}, after(2)); e != nil || len(f.Order) != 0 {
+		t.Errorf("forecast %v %v", f.Order, e)
+	}
+}
+
+func TestCarriedClassKeepsItsTime(t *testing.T) {
+	p := night(t, nil, item("a", both, func(i *Item) { i.Exit = []Exit{{Kind: "verified_claims", Count: 1}} }))
+	c := Carried{Item: "a", From: "np-0123456789abcdef@0", Reads: []Unit{run("other")}, Calls: 1, End: after(4)}
+	if r := one(t, p.Items[0], Activity{Carried: &c}, facts(nil), Scene{Now: after(9)}); r.Status != "evidence" || !r.End.Equal(after(4)) {
+		t.Errorf("%s, ended %s", r.Status, stamp(r.End))
+	}
+}
+
+func TestReserveNeedsRealEstimates(t *testing.T) {
+	p := night(t, nil, item("a", reserved))
+	for _, micros := range []int64{-1, mostMicros + 1, math.MinInt64} {
+		if g, e := ReserveGap(p, map[string]Estimate{"a": {Micros: micros}}); !errors.Is(e, ErrState) {
+			t.Errorf("%d: %+v %v", micros, g, e)
+		}
 	}
 }

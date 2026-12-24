@@ -263,6 +263,7 @@ func (b *board) fits(id string, open []string) bool {
 
 func (b *board) begin(id string) {
 	price := b.price(id)
+	delete(b.flying, id)
 	b.order = append(b.order, id)
 	b.finish[id] = b.now.Add(b.g.duration[id])
 	b.total += price

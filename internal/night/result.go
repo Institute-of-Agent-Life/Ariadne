@@ -235,20 +235,22 @@ func (r *Result) bar(p Plan, i Item, stops []Stop, exhausted []string, now time.
 		}
 		return nil
 	}
-	cut := r.Status == "offline" || r.Status == "blocked"
-	used := func(at time.Duration) bool { return r.exit(i, at) == "" && r.used(i, at) } // one that reached its exit is done
+	// One that is cut off keeps its money, whatever else holds it back.
+	cut := r.Status == "offline" || r.Status == "blocked" || r.away
+	at := r.elapsed(p, now)
+	reached := r.Dispatched() && r.exit(i, at) != "" // it needs neither money nor an answer
 	switch pause := stopped("channel", "budget_exhausted"); {
 	case r.ended() || r.Status == unreadable:
 	case r.Dispatched() && r.Closing != "":
 		r.Standing = Standing{Barred: r.Closing, Final: true}
-	case r.Waiting != "" || stopped("item", "needs_decision") != nil:
+	case r.Waiting != "" && !reached || stopped("item", "needs_decision") != nil:
 		r.Standing = Standing{Barred: "needs_decision", Final: true}
-	case stopped("item", "budget_exhausted") != nil || r.Dispatched() && !cut && used(r.elapsed(p, now)):
+	case stopped("item", "budget_exhausted") != nil || !cut && !reached && r.used(i, at):
 		r.Standing = Standing{Barred: "budget_exhausted", Final: true}
 	case slices.Contains(exhausted, i.Channel):
-		r.Standing = Standing{Barred: "budget_exhausted", Paused: r.Dispatched()}
+		r.Standing = Standing{Barred: "budget_exhausted", Paused: r.Dispatched() && !cut}
 	default:
-		r.Paused = r.Dispatched() && pause != nil && !pause.At.Before(r.step())
+		r.Paused = r.Dispatched() && !cut && pause != nil && !pause.At.Before(r.step())
 	}
 }
 
@@ -592,10 +594,10 @@ func (r *Result) classify() {
 // settle finds the state of an item that was dispatched.
 func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
 	r.Suspended = s.suspended(p, r.Start, s.pauses(p, i, a.Calls))
-	finished := r.Closing != "" || r.exit(i, r.elapsed(p, s.Now)) != ""
 	r.cutOff(a, s)
 	r.bar(p, i, s.Stops, s.Exhausted, s.Now)
-	if r.InFlight == 0 && (finished || r.Final) {
+	finished := r.Closing != "" || !r.Final && r.exit(i, r.elapsed(p, s.Now)) != ""
+	if finished || r.Final {
 		r.fail(a)
 	}
 	switch {
