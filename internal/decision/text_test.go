@@ -11,6 +11,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // passage asks to put characters of the note on the user branch into the same
@@ -46,7 +47,7 @@ func TestAdoptText(t *testing.T) {
 	if got := f.note(t, "base", "idea", 0); got != "一二三丙甲五" {
 		t.Fatal(got)
 	}
-	if _, e := notes.Read(f.work, notes.Key{Study: "t01", Branch: "base", Node: "rule"}, 0); e == nil {
+	if _, e := notes.Read(f.work, notes.Key{Study: refs.Study(study), Branch: "base", Node: "rule"}, 0); e == nil {
 		t.Fatal("another note of the branch came along")
 	}
 	if got := f.note(t, "user", "idea", 0); got != "甲乙丙丁戊己" {
@@ -121,7 +122,7 @@ func TestLostPassage(t *testing.T) {
 	p := f.propose(t, f.base, "group", restore)
 	r := f.passage("insert", 1, [2]int{0, 1}, [2]int{0, 0})
 	r.PreviewSHA256 = f.examine(t, r).SHA256
-	whole, key := f.work, notes.Key{Study: "t01", Branch: "base", Node: "idea"}
+	whole, key := f.work, notes.Key{Study: refs.Study(study), Branch: "base", Node: "idea"}
 	for _, first := range []string{"a reader", "a writer", "the same request"} {
 		for _, lost := range []bool{false, true} {
 			f.work = t.TempDir()
@@ -241,7 +242,7 @@ func TestPreviewBinding(t *testing.T) {
 	f.save(t, "user", "idea", "甲乙丙丁", 0)
 	f.save(t, "user", "idea", "甲乙丙丁", 1)
 	f.save(t, "base", "idea", "一二三一二三", 0)
-	note := record.Ref{Kind: "note", File: "notes/t01/user/idea/v1.json", Version: 1}
+	note := record.Ref{Kind: "note", File: "notes/t01@synthetic/user/idea/v1.json", Version: 1}
 	text := f.passage("replace", 1, [2]int{0, 1}, [2]int{0, 1})
 	line := f.choice(f.user, 0)
 	check := func(name string, base Request, change func(*Request)) {
@@ -315,7 +316,7 @@ func TestTextPlaces(t *testing.T) {
 		if at[0] == at[1] {
 			op = "insert"
 		}
-		latest, e := notes.Read(f.work, notes.Key{Study: "t01", Branch: "base", Node: "idea"}, 0)
+		latest, e := notes.Read(f.work, notes.Key{Study: refs.Study(study), Branch: "base", Node: "idea"}, 0)
 		must(t, e)
 		p := f.examine(t, f.passage(op, latest.Version, [2]int{3, 4}, at)).Passage
 		if !slices.Equal(p.Overlaps, append([]string{}, overlaps...)) || !slices.Equal(p.Review, append([]string{}, review...)) {
@@ -390,7 +391,7 @@ func TestUnseenChange(t *testing.T) {
 	s := calls(f.Dispatcher)
 	for _, id := range []string{"task", "ended", "busy"} {
 		must(t, s.Locked(func() error {
-			return s.Task(jobs.Task{ID: id, Study: "t01", Branch: "elsewhere", Channel: "synthetic"})
+			return s.Task(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic, Branch: "elsewhere", Channel: "synthetic"})
 		}))
 	}
 	f.save(t, "base", "idea", "初稿", 0)

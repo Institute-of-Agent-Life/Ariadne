@@ -7,7 +7,8 @@ import (
 	"sort"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Study struct {
@@ -16,14 +17,9 @@ type Study struct {
 }
 
 func (s *Study) UnmarshalJSON(raw []byte) error {
-	var x struct {
-		ID        string `json:"id"`
-		Synthetic *bool  `json:"synthetic"`
-	}
-	if _, e := contrast.DecodeUnique(raw, &x); e != nil || x.Synthetic == nil || !storage.ID(x.ID) {
+	if (*refs.Study)(s).UnmarshalJSON(raw) != nil || !storage.ID(s.ID) {
 		return errors.New("invalid_study")
 	}
-	*s = Study{x.ID, *x.Synthetic}
 	return nil
 }
 
@@ -106,6 +102,7 @@ const (
 	Unavailable     Reason = "replay_unavailable"
 	ProbeFailed     Reason = "probe_failed"
 	Incomplete      Reason = "incomplete_archive"
+	Interrupted     Reason = "incomplete_mainline"
 )
 
 type Level string
@@ -182,6 +179,9 @@ type Index struct {
 	Settings Settings   `json:"settings"`
 	Items    []Item     `json:"items"`
 	Boundary []Boundary `json:"boundary"`
+	// Mainline is the one that applies at the sender's although nobody chose it.
+	// The recipient cannot always derive it. A share does not tell it.
+	Mainline *decision.Mainline `json:"mainline,omitempty"`
 }
 type Manifest struct {
 	Index

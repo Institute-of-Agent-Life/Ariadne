@@ -35,7 +35,7 @@ func childProcess(t *testing.T) {
 	}
 	var op operation
 	must(t, json.NewDecoder(os.Stdin).Decode(&op))
-	s := &Store{Workspace: os.Getenv("P05_WORK"), Study: "t01", stage: func(at string) {
+	s := &Store{Workspace: os.Getenv("P05_WORK"), Study: t01, stage: func(at string) {
 		if op.Kill == at {
 			// Remain inside the hook with the lock held until the parent
 			// observes this exact phase and sends SIGKILL.
@@ -141,7 +141,7 @@ func TestCrashRetry(t *testing.T) {
 			s := fresh(t)
 			w := edit("old", "base", 1)
 			workers(t, s, operation{Write: &w, Kill: phase})
-			dir := filepath.Join(s.Workspace, "sessions/t01")
+			dir := filepath.Join(s.Workspace, "sessions/t01@synthetic")
 			var p []pending
 			raw, e := os.ReadFile(filepath.Join(dir, "pending.json"))
 			must(t, e)
@@ -285,7 +285,7 @@ func TestTwoProcesses(t *testing.T) {
 				if !reflect.DeepEqual(r[0].Version, r[1].Conflict.Latest) {
 					t.Fatal("missing latest")
 				}
-				data, e := os.ReadFile(filepath.Join(s.Workspace, "sessions/t01/breakpoints/bp/conflicts/1.json"))
+				data, e := os.ReadFile(filepath.Join(s.Workspace, "sessions/t01@synthetic/breakpoints/bp/conflicts/1.json"))
 				must(t, e)
 				var v Version
 				must(t, json.Unmarshal(data, &v))
