@@ -509,7 +509,7 @@ func (s *Store) SaveScreening(study refs.Study, by refs.Actor, q ScreeningReques
 			}
 			seen[x.Result] = true
 		}
-		return q.Results, nil
+		return append([]Screened{}, q.Results...), nil // none is not null, which says nothing
 	})
 }
 

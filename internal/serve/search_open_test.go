@@ -1004,7 +1004,10 @@ func TestOneDamagedResult(t *testing.T) {
 	for name, c := range map[string]struct{ file, text string }{
 		"cut off":       {"searches/%s.json", `{"library":`},
 		"nothing in it": {"searches/%s.json", "null"},
+		"a part gone":   {"searches/%s.json", `{"library":"one","discipline":"","query":"reply speed","filters":null,"at":"2026-01-02T00:00:00Z","job":"j","not_obtained":[],"usage":null,"provider_request_id":""}`},
 		"its screening": {"searches/%s/screening/v1.json", `[{"result":`},
+		"no screening":  {"searches/%s/screening/v1.json", "null"},
+		"no decision":   {"searches/%s/screening/v1.json", `[{"result":0,"reason":"相关"}]`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := newSearching(t)

@@ -620,7 +620,7 @@ func recorded(r *library.Reader, id string) (v SearchView, e error) {
 		return v, nil
 	}
 	if e == nil {
-		_, e = refs.Read[[]library.Screened](x)
+		e = library.Whole(x)
 	}
 	v.Screening = &x
 	return v, e

@@ -30,6 +30,12 @@ func Whole(o refs.Object) error {
 			return !blank(x.Text) && !blank(x.Anchor.Kind) && !blank(x.Anchor.ID) && one(x.Kind, "unspecified", "note", "ask", "propose", "run")
 		}),
 		"direction": as(Direction.whole),
+		"search": as(func(x Record) bool {
+			return !blank(x.Query.Query) && x.Results != nil && !slices.ContainsFunc(x.Results, func(l Listing) bool { return l.Label() == "" })
+		}),
+		"screening": as(func(list []Screened) bool {
+			return list != nil && !slices.ContainsFunc(list, func(x Screened) bool { return !one(x.Decision, "include", "exclude") })
+		}),
 	}[o.Ref.Kind]
 	if !known {
 		sound = func(raw json.RawMessage) bool {
@@ -59,6 +65,8 @@ func has(raw json.RawMessage, t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Pointer:
 		return null || has(raw, t.Elem())
+	case reflect.Map:
+		return true
 	case reflect.Slice:
 		var list []json.RawMessage
 		return json.Unmarshal(raw, &list) == nil && !slices.ContainsFunc(list, func(x json.RawMessage) bool { return !has(x, t.Elem()) })
