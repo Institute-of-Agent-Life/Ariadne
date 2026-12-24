@@ -1,7 +1,7 @@
 package serve
 
 import (
-	"cmp"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,10 +87,21 @@ func (d *desk) remark(name string) (*remark, error) {
 		return nil, e
 	}
 	var x remark
-	if json.Unmarshal(raw, &x) != nil || x.Schema != "ariadne.discussion-message/v1" || !strings.HasSuffix(name, "/"+x.RequestID+".json") {
+	var says struct{ Study struct{ Synthetic *bool } }
+	if json.Unmarshal(raw, &x) != nil || json.Unmarshal(raw, &says) != nil || says.Study.Synthetic == nil || !x.valid() || !strings.HasSuffix(name, "/"+x.RequestID+".json") {
 		return nil, fmt.Errorf("讨论请求：%w", record.ErrDamaged)
 	}
 	return &x, nil
+}
+
+func (x *remark) valid() bool {
+	return x.Schema == "ariadne.discussion-message/v1" && x.RequestID != "" && x.MessageID == x.RequestID && x.TaskID != "" && x.Text != "" && x.Channel != "" && x.Executor != "" && x.SHA256 != "" &&
+		x.Selection.ID != "" && x.Study.ID != "" && x.Pos.Place.Run != "" && x.Materials > 0 && !x.when().IsZero() && bytes.HasPrefix(x.Request, []byte("{"))
+}
+
+func (x *remark) when() time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, x.At) // whose digits do not sort as text
+	return t
 }
 
 // asked returns the message of an earlier request with this id, or nil.
@@ -154,6 +165,9 @@ func (c *visit) asRequest(in discussionRequest, study, base string) (agent.Reque
 // opening fixes everything that the first message of a discussion is about.
 func (c *visit) opening(in discussionRequest) (*remark, error) {
 	s, raw, e := c.picks.load(in.Selection.ID)
+	if errors.Is(e, errDamaged) {
+		return nil, tell(409, "damaged", "选区的记录损坏，或没有写明属于真实研究还是合成研究，没有送出。请重新选取", nil)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -298,10 +312,11 @@ func (c *visit) say() (any, error) {
 
 // reply fixes what a later message of a discussion is about.
 func (c *visit) reply(first *remark, in messageRequest) (*remark, error) {
-	now, e := c.Materials(first.TaskID)
+	was, e := c.talk(first.TaskID)
 	if e != nil {
 		return nil, e
 	}
+	now := was.Materials
 	if len(now) == 0 {
 		return nil, tell(409, "unsent", "这段讨论的第一条发言还没有送出，请先补发它", nil)
 	}
@@ -434,24 +449,19 @@ func (x *remark) breakpoint() session.Write {
 // remarks lists the messages of the researcher, first the one that opened the
 // discussion.
 func (c *visit) remarks(task string) ([]*remark, error) {
-	names, e := c.dir("discussions/requests")
+	all, broken, e := c.openings()
 	if e != nil {
 		return nil, e
 	}
-	var out []*remark
-	for _, name := range names {
-		x, e := c.remark("discussions/requests/" + name)
-		if e != nil {
-			return nil, e
-		}
-		if x.TaskID == task {
-			out = append(out, x)
-		}
+	out := slices.DeleteFunc(all, func(x *remark) bool { return x.TaskID != task })
+	if len(out) == 0 {
+		return nil, c.unopened(task, len(broken) > 0)
 	}
-	if len(out) != 1 {
-		return nil, os.ErrNotExist
+	if len(out) > 1 {
+		return nil, record.ErrDamaged
 	}
-	if names, e = c.dir(remarksDir(task)); e != nil {
+	names, e := c.dir(remarksDir(task))
+	if e != nil {
 		return nil, e
 	}
 	for _, name := range names {
@@ -461,8 +471,35 @@ func (c *visit) remarks(task string) ([]*remark, error) {
 		}
 		out = append(out, x)
 	}
-	slices.SortStableFunc(out[1:], func(a, b *remark) int { return strings.Compare(a.At, b.At) })
+	slices.SortStableFunc(out[1:], func(a, b *remark) int { return a.when().Compare(b.when()) })
 	return out, nil
+}
+
+// openings reads what opened every discussion. One that cannot be read is named and
+// hides no other.
+func (c *visit) openings() (out []*remark, broken []string, e error) {
+	names, e := c.dir("discussions/requests")
+	for _, name := range names {
+		x, bad := c.remark("discussions/requests/" + name)
+		if bad != nil {
+			broken = append(broken, strings.TrimSuffix(name, ".json"))
+			continue
+		}
+		out = append(out, x)
+	}
+	return out, broken, e
+}
+
+// unopened says why nothing opened a discussion: there is none, or that is lost.
+func (c *visit) unopened(task string, broken bool) error {
+	talk, e := c.Discusses(task)
+	if talk || broken && errors.Is(e, os.ErrNotExist) {
+		return record.ErrDamaged
+	}
+	if e == nil || errors.Is(e, agent.ErrInvalid) {
+		return os.ErrNotExist
+	}
+	return e
 }
 
 // messageView is a message with how far it got. An unsent one comes with its whole
@@ -492,14 +529,11 @@ type discussionView struct {
 }
 
 func (c *visit) talk(task string) (*discussionView, error) {
-	list, e := c.remarks(task)
-	if e != nil {
-		return nil, e
-	}
-	first := list[0]
-	v := &discussionView{TaskID: task, Study: first.Study, Selection: first.Selection, Channel: first.Channel, Executor: first.Executor, State: agent.State{State: "idle"}, Messages: []messageView{}, Turns: []agent.TurnView{}}
+	v := &discussionView{TaskID: task, State: agent.State{State: "idle"}, Messages: []messageView{}, Turns: []agent.TurnView{}}
 	inputs := []agent.Input{}
-	if _, e = c.work.Stat("tasks/" + task + "/agent.json"); e == nil {
+	// The files are read in the order opposite to that in which they are written.
+	// Then what is missing was lost, and is not just on its way.
+	if _, e := c.work.Stat("tasks/" + task + "/agent.json"); e == nil {
 		t, e := c.task(task)
 		if e != nil {
 			return nil, e
@@ -513,8 +547,22 @@ func (c *visit) talk(task string) (*discussionView, error) {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
+	list, e := c.remarks(task)
+	if e != nil {
+		return nil, e
+	}
+	first := list[0]
+	v.Study, v.Selection, v.Channel, v.Executor = first.Study, first.Selection, first.Channel, first.Executor
 	if v.Materials, e = c.Materials(task); e != nil {
 		return nil, e
+	}
+	if len(v.Materials) > 0 {
+		if _, e = c.work.Stat("tasks/" + task + "/agent.json"); e != nil {
+			return nil, errors.Join(record.ErrDamaged, e)
+		}
+	}
+	if !v.whole(list, inputs) {
+		return nil, record.ErrDamaged
 	}
 	for _, x := range list {
 		m := messageView{ID: x.MessageID, Text: x.Text, At: x.At, Materials: x.Materials, State: "queued"}
@@ -534,6 +582,30 @@ func (c *visit) talk(task string) (*discussionView, error) {
 		v.Messages = append(v.Messages, m)
 	}
 	return v, nil
+}
+
+// whole reports that nothing which the rest tells of is gone: a message, a version of
+// the materials or what was handed to the model.
+func (v *discussionView) whole(list []*remark, inputs []agent.Input) bool {
+	for _, in := range inputs {
+		if in.Typed() && !slices.ContainsFunc(list, func(x *remark) bool { return in.Said(x.RequestID) }) {
+			return false
+		}
+	}
+	for _, x := range list {
+		given := x.Items == nil || slices.ContainsFunc(inputs, func(in agent.Input) bool { return in.Said(x.RequestID) })
+		if given && x.Materials > len(v.Materials) {
+			return false
+		}
+	}
+	for _, turn := range v.Turns {
+		for _, id := range turn.Inputs {
+			if !slices.ContainsFunc(inputs, func(in agent.Input) bool { return in.ID == id }) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // sendable says what would keep an unsent message back if it was sent now.
@@ -571,6 +643,8 @@ type discussionLine struct {
 	At        string            `json:"at"`
 	State     agent.State       `json:"state"`
 	Unsent    int               `json:"unsent"`
+
+	at time.Time
 }
 
 // discussions finds the discussions of a study without anything that a window
@@ -580,24 +654,31 @@ func (c *visit) discussions() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	names, e := c.dir("discussions/requests")
+	all, broken, e := c.openings()
 	if e != nil {
 		return nil, e
 	}
-	out := []discussionLine{}
-	for _, name := range names {
-		x, e := c.remark("discussions/requests/" + name)
-		if e != nil {
-			return nil, e
-		}
+	out, lost := []discussionLine{}, []damaged{}
+	for _, name := range broken {
+		lost = append(lost, damaged{name, c.why(record.ErrDamaged)})
+	}
+	gone, e := c.lostOpenings(s, all)
+	if e != nil {
+		return nil, e
+	}
+	for _, task := range gone {
+		lost = append(lost, damaged{task, c.why(record.ErrDamaged)})
+	}
+	for _, x := range all {
 		if x.Study != s {
 			continue
 		}
 		v, e := c.talk(x.TaskID)
 		if e != nil {
-			return nil, e
+			lost = append(lost, damaged{x.TaskID, c.why(e)})
+			continue
 		}
-		line := discussionLine{TaskID: x.TaskID, Selection: x.Selection, Channel: x.Channel, Question: x.Text, At: x.At, State: v.State}
+		line := discussionLine{TaskID: x.TaskID, Selection: x.Selection, Channel: x.Channel, Question: x.Text, At: x.At, State: v.State, at: x.when()}
 		for _, m := range v.Messages {
 			if m.State == "unsent" {
 				line.Unsent++
@@ -605,8 +686,26 @@ func (c *visit) discussions() (any, error) {
 		}
 		out = append(out, line)
 	}
-	slices.SortFunc(out, func(a, b discussionLine) int { return cmp.Compare(b.At, a.At) })
-	return map[string]any{"discussions": out}, nil
+	slices.SortFunc(out, func(a, b discussionLine) int { return b.at.Compare(a.at) })
+	return map[string]any{"discussions": out, "damaged": lost}, nil
+}
+
+// lostOpenings finds the discussions of a study that nothing opened any more. Their
+// tasks still say what they were.
+func (c *visit) lostOpenings(s record.Study, all []*remark) (out []string, e error) {
+	tasks, e := c.dir("tasks")
+	for _, task := range tasks {
+		if !strings.HasPrefix(task, "agent-") || slices.ContainsFunc(all, func(x *remark) bool { return x.TaskID == task }) {
+			continue
+		}
+		if talk, bad := c.Discusses(task); bad != nil || !talk {
+			continue // a task that cannot be read shows as damaged among the tasks
+		}
+		if mine, bad := c.about(s, task); mine || bad != nil {
+			out = append(out, task)
+		}
+	}
+	return out, e
 }
 
 // material goes back from a discussion to what one of its materials says now.

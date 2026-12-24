@@ -617,6 +617,13 @@ func (r *Runner) inputs(task string) ([]Input, error) {
 // AddInput queues the researcher's words for the next turn. A request id adds
 // its text once. Turns that were already sent never change.
 func (r *Runner) AddInput(task, request, text string) (Input, error) {
+	if talk, e := r.Discusses(task); talk || e != nil {
+		return Input{}, errors.Join(ErrInvalid, e) // its messages are kept and checked by Say
+	}
+	return r.addInput(task, request, text)
+}
+
+func (r *Runner) addInput(task, request, text string) (Input, error) {
 	spec, t, e := r.spec(task)
 	if e != nil {
 		return Input{}, e

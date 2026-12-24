@@ -341,13 +341,16 @@ func (r *Runner) Say(task, request, text string) (Input, error) {
 			return Input{}, e
 		}
 	}
-	return r.AddInput(task, request, text)
+	return r.addInput(task, request, text)
 }
 
 func said(request string) string { return "add " + request }
 
 // Said reports whether an input holds the words of a request.
 func (x Input) Said(request string) bool { return x.RequestID == said(request) }
+
+// Typed reports an input that the researcher typed, not a note at a handback.
+func (x Input) Typed() bool { return strings.HasPrefix(x.RequestID, said("")) }
 
 // Discusses reports whether a task is a discussion.
 func (r *Runner) Discusses(task string) (bool, error) {

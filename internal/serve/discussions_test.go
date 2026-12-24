@@ -224,6 +224,9 @@ func TestDiscussion(t *testing.T) {
 	l.refused(409, "conflict", "discussions/"+task+"/messages", other)
 	l.refused(409, "conflict", "discussions", l.topic("d1", "别的问题"))
 	l.refused(409, "discussion", "tasks/"+task+"/inputs", object{"request_id": "x1", "body": object{"text": "绕过去"}})
+	if _, e := l.desk.AddInput(task, "x1", "绕过去"); !errors.Is(e, agent.ErrInvalid) {
+		t.Fatal(e)
+	}
 	// A discussion that is damaged is no reason to hold back any other task.
 	plain := object{"request_id": "t1", "channel": "talk", "study": "t01", "base_run": l.base, "goal": "核对", "by": "tester", "limits": object{"turns": 1}, "fields": in["fields"]}
 	must(t, os.WriteFile(l.work+"/discussions/requests/broken.json", []byte("{"), 0600))
@@ -400,6 +403,17 @@ func TestRefusedTopics(t *testing.T) {
 			t.Fatal(name, "was kept", e)
 		}
 	}
+	// A selection that does not say which study it is from belongs to neither.
+	file := l.work + "/selections/" + l.selection.ID + "/selection.json"
+	mute := unpack[object](t, contents(t, file))
+	delete(mute, "synthetic")
+	must(t, os.WriteFile(file, raw(t, mute), 0600))
+	in := l.topic("bad", "这个系数稳不稳？")
+	in["selection"] = session.Selection{ID: l.selection.ID, SHA256: digest(string(raw(t, mute)))}
+	l.refused(409, "damaged", "discussions", in)
+	if _, e := os.Lstat(l.work + "/discussions"); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("kept", e)
+	}
 }
 
 // What was confirmed for one program is not given to another one behind the same
@@ -543,6 +557,100 @@ func TestUnsentWithNewMaterials(t *testing.T) {
 	away(true)
 	if got := reason(); !strings.Contains(got, "材料") {
 		t.Fatal(got)
+	}
+}
+
+// Whatever is lost or broken of a discussion shows as damaged, never as new, unsent
+// or as it was before. Nothing more is said in it, and the other one is still there.
+func TestLostParts(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	task := l.talk("discussions", l.topic("d1", "这个系数稳不稳？")).Discussion.TaskID
+	l.answered(task)
+	path := "discussions/" + task + "/messages"
+	l.talk(path, object{"request_id": "m1", "text": "只看这条", "materials": []agent.Material{l.about("record", "c00650")}, "materials_base": 1})
+	l.answered(task)
+	other := l.talk("discussions", l.topic("d2", "另一个问题")).Discussion.TaskID
+	l.answered(other)
+	type listed struct {
+		Discussions []discussionLine
+		Damaged     []damaged
+	}
+	list := func() (x listed) {
+		t.Helper()
+		l.ask("discussions?study=t01&synthetic=true", nil, &x)
+		return x
+	}
+	if x := list(); len(x.Discussions) != 2 || x.Discussions[0].TaskID != other || len(x.Damaged) != 0 {
+		t.Fatalf("%+v", x)
+	}
+	opened, said := "discussions/requests/d1.json", "discussions/"+task+"/messages/m1.json"
+	without := func(name string, edit func(object)) func() {
+		return func() {
+			x := unpack[object](t, contents(t, l.work+"/"+name))
+			edit(x)
+			must(t, os.WriteFile(l.work+"/"+name, raw(t, x), 0600))
+		}
+	}
+	gone := func(name string) func() { return func() { must(t, os.RemoveAll(l.work+"/"+name)) } }
+	whole := t.TempDir()
+	must(t, os.CopyFS(whole, os.DirFS(l.work)))
+	calls, sends := len(l.partner.sent()), len(l.sends())
+	for name, x := range map[string]struct {
+		left int
+		do   func()
+	}{
+		"opening":          {1, gone(opened)},
+		"opening torn":     {1, func() { must(t, os.WriteFile(l.work+"/"+opened, []byte("{"), 0600)) }},
+		"opening of whom":  {1, without(opened, func(x object) { delete(x["study"].(object), "synthetic") })},
+		"opening of null":  {1, without(opened, func(x object) { x["pos"] = nil })},
+		"request of null":  {1, without(opened, func(x object) { x["request"] = nil })},
+		"last message":     {1, gone(said)},
+		"message of null":  {1, without(said, func(x object) { x["materials"] = nil })},
+		"last materials":   {1, gone("discussions/" + task + "/materials/v2.json")},
+		"all materials":    {1, gone("discussions/" + task + "/materials")},
+		"no items":         {1, without("discussions/"+task+"/materials/v2.json", func(x object) { x["items"] = nil })},
+		"inputs":           {1, gone("tasks/" + task + "/agent-inputs.json")},
+		"the task's model": {1, gone("tasks/" + task + "/agent.json")},
+		"all discussions":  {0, gone("discussions")},
+	} {
+		code := "damaged"
+		if name == "no items" {
+			code = "unverified"
+		}
+		x.do()
+		l.refused(409, code, "discussions/"+task, nil)
+		l.refused(409, code, path, object{"request_id": "m2", "text": "继续"})
+		if got := list(); len(got.Discussions) != x.left || x.left == 1 && got.Discussions[0].TaskID != other || len(got.Damaged) == 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if _, e := os.Lstat(l.work + "/discussions/" + task + "/messages/m2.json"); !errors.Is(e, os.ErrNotExist) {
+			t.Error(name, "a message was kept", e)
+		}
+		for _, dir := range []string{"discussions", "tasks/" + task} {
+			must(t, os.RemoveAll(l.work+"/"+dir))
+			must(t, os.CopyFS(l.work+"/"+dir, os.DirFS(whole+"/"+dir)))
+		}
+	}
+	if len(l.partner.sent()) != calls || len(l.sends()) != sends {
+		t.Fatal("something was sent")
+	}
+	if x := list(); len(x.Discussions) != 2 || len(x.Damaged) != 0 {
+		t.Fatalf("%+v", x)
+	}
+	// A tenth of a second comes before fifteen hundredths, though not as text.
+	l.talk(path, object{"request_id": "m2", "text": "继续"})
+	l.answered(task)
+	for id, at := range map[string]string{"m1": "2031-01-02T03:04:05.1Z", "m2": "2031-01-02T03:04:05.15Z"} {
+		without("discussions/"+task+"/messages/"+id+".json", func(x object) { x["at"] = at })()
+	}
+	without(opened, func(x object) { x["at"] = "2031-01-02T03:04:05.1Z" })()
+	without("discussions/requests/d2.json", func(x object) { x["at"] = "2031-01-02T03:04:05.15Z" })()
+	if v := l.talk("discussions/"+task, nil).Discussion; v.Messages[1].ID != "m1" || v.Messages[2].ID != "m2" {
+		t.Fatal(string(encoded(v.Messages)))
+	}
+	if x := list(); x.Discussions[0].TaskID != other {
+		t.Fatalf("%+v", x)
 	}
 }
 

@@ -110,6 +110,8 @@ func TestChanges(t *testing.T) {
 	if l.ask("changes?study=t01&synthetic=false&after_seq=0", nil, &other); len(other.Changes) != 0 {
 		t.Fatal(string(encoded(other)))
 	}
+	// The journal that the researcher left had more than this one.
+	l.refused(409, "damaged", fmt.Sprintf("changes?study=t01&synthetic=true&after_seq=%d", l.changes(0).Last+1), nil)
 	for _, path := range []string{"changes?study=t01&after_seq=0", "changes?study=t01&synthetic=true", "changes?study=t01&synthetic=true&after_seq=-1"} {
 		l.refused(400, "bad_request", path, nil)
 	}
@@ -198,6 +200,14 @@ func TestChangesInWork(t *testing.T) {
 	}
 	l.ask("jobs/"+made.Job+"/resolve", object{"request_id": "closed", "body": object{"outcome": "failed", "accept_risk": true, "reason": "已核对"}}, nil)
 	if x = l.changes(last); len(x.of("unverified")) != 1 || x.of("unverified")[0].Open || len(x.of("result")) != 1 || x.of("result")[0].Outcome != "failed" {
+		t.Fatal(string(encoded(x)))
+	}
+	// A job that cannot be read any more hides nothing else.
+	must(t, os.WriteFile(l.work+"/jobs/"+made.Job+"/job.json", []byte("{"), 0600))
+	if again := l.changes(0).of("pending"); len(again) == 0 || again[0].Damaged {
+		t.Fatal(string(encoded(again)))
+	}
+	if x = l.changes(last); len(x.of("unverified")) != 1 || !x.of("unverified")[0].Damaged {
 		t.Fatal(string(encoded(x)))
 	}
 }

@@ -3,6 +3,7 @@ package serve
 import (
 	"strconv"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
@@ -31,6 +32,9 @@ func (c *visit) changes() (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if after > last {
+		return nil, record.ErrDamaged // the journal had more when the researcher left
+	}
 	for len(list) > 0 && list[0].Seq <= after {
 		list = list[1:]
 	}
@@ -40,12 +44,10 @@ func (c *visit) changes() (any, error) {
 		v := happening{hintView: hintView{entry: x}}
 		switch x.Kind {
 		case "hint":
-			v.hintView, e = c.hint(x)
+			v.hintView = c.hint(x)
 		case "pending", "unverified":
-			v.Open, e = c.stillOpen(x)
-		}
-		if e != nil {
-			return nil, e
+			open, bad := c.stillOpen(x)
+			v.Open, v.Damaged = open, bad != nil
 		}
 		out = append(out, v)
 	}

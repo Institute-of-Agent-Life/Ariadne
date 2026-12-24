@@ -144,20 +144,17 @@ func (d *desk) of(s record.Study, list []entry) ([]entry, error) {
 	return out, bad
 }
 
-// hintView is a hint of a model. Damaged says that its content cannot be proven
-// any more; that there was one still can.
+// hintView is a hint of a model. Damaged says that its job, or what it said, cannot
+// be proven any more; that there was one still can.
 type hintView struct {
 	entry
 	*agent.Hint
 	Damaged bool `json:"damaged,omitempty"`
 }
 
-func (d *desk) hint(x entry) (hintView, error) {
+func (d *desk) hint(x entry) hintView {
 	h, e := d.Hint(x.Job)
-	if h == nil && e == nil || errors.Is(e, jobs.ErrUnverified) || errors.Is(e, os.ErrNotExist) {
-		return hintView{entry: x, Damaged: true}, nil
-	}
-	return hintView{entry: x, Hint: h}, e
+	return hintView{entry: x, Hint: h, Damaged: h == nil || e != nil}
 }
 
 // hints lists what the models pointed out in a study, oldest first.
@@ -171,11 +168,7 @@ func (d *desk) hints(s record.Study) ([]hintView, error) {
 		if x.Kind != "hint" {
 			continue
 		}
-		h, e := d.hint(x)
-		if e != nil {
-			return nil, e
-		}
-		out = append(out, h)
+		out = append(out, d.hint(x))
 	}
 	return out, e
 }

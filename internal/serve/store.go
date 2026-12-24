@@ -119,7 +119,8 @@ func (s *store) load(id string) (*selection, []byte, error) {
 		return nil, nil, err
 	}
 	var saved selection
-	if !decode(data, &saved) || !saved.valid(id) {
+	var says struct{ Synthetic *bool }
+	if !decode(data, &saved) || !saved.valid(id) || json.Unmarshal(data, &says) != nil || says.Synthetic == nil {
 		return nil, nil, errDamaged
 	}
 	return &saved, data, nil
