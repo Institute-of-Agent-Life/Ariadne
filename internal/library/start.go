@@ -205,37 +205,49 @@ type Listed struct {
 	HasRuns bool       `json:"has_runs"`
 }
 
-// Starts lists every study that has a start, whether or not anything ran.
-func (s *Store) Starts() ([]Listed, error) {
+// Unlisted is a study that has a start which cannot be listed, and why.
+type Unlisted struct {
+	Study refs.Study
+	Err   error
+}
+
+// Starts lists every study that has a start, whether or not anything ran. What is
+// wrong with one of them does not hide the others.
+func (s *Store) Starts() ([]Listed, []Unlisted, error) {
 	studies, err := s.Journal.Studies("start")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []Listed{}
+	out, left := []Listed{}, []Unlisted{}
 	for _, study := range studies {
-		l := Listed{Study: study}
-		err := s.Read(study, func(r *Reader) error {
-			o, err := r.Version("start", refs.Sole, 1)
-			if err != nil {
-				return err
-			}
-			l.Start = o.Ref
-			x, err := refs.Read[Start](o)
-			if err != nil {
-				return err
-			}
-			l.Text, err = r.title(x)
-			return err
-		})
-		if err == nil && s.HasRuns != nil {
-			l.HasRuns, err = s.HasRuns(study)
+		if l, err := s.listed(study); err != nil {
+			left = append(left, Unlisted{study, err})
+		} else {
+			out = append(out, l)
 		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, l)
 	}
-	return out, nil
+	return out, left, nil
+}
+
+func (s *Store) listed(study refs.Study) (Listed, error) {
+	l := Listed{Study: study}
+	err := s.Read(study, func(r *Reader) error {
+		o, err := r.Version("start", refs.Sole, 1)
+		if err != nil {
+			return err
+		}
+		l.Start = o.Ref
+		x, err := refs.Read[Start](o)
+		if err != nil {
+			return err
+		}
+		l.Text, err = r.title(x)
+		return err
+	})
+	if err == nil && s.HasRuns != nil {
+		l.HasRuns, err = s.HasRuns(study)
+	}
+	return l, err
 }
 
 func (r *Reader) title(x Start) (string, error) {
@@ -244,6 +256,8 @@ func (r *Reader) title(x Start) (string, error) {
 		return x.Original, nil
 	case len(x.Data) > 0:
 		return x.Data[0].Name, nil
+	case len(x.Literature) == 0:
+		return "", refs.ErrDamaged // no start is saved with nothing in it
 	}
 	ref := x.Literature[0].Ref
 	if ref.Kind == "passage" {

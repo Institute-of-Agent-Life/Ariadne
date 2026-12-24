@@ -674,7 +674,24 @@ func TestAnswersQuoteResult(t *testing.T) {
 	quotes("the ideas", "ideas"+ofV86, nil, 200)
 	quotes("a start", "starts", object{"study": v86, "request_id": "start", "kind": "question", "original": words}, 200)
 	quotes("the starts", "starts"+ofV86, nil, 200)
-	quotes("the start of each study", "starts", nil, 200)
+
+	// Without the log, the start of this study is held back, and those of others are not.
+	begin := object{"study": object{"id": "other", "synthetic": true}, "request_id": "other", "kind": "question", "original": "别的问题"}
+	w.ask("POST", "starts", begin, 200, "")
+	again(false)
+	code, text := answer("starts", nil)
+	if code != 200 || strings.Contains(text, said) {
+		t.Errorf("%d %.400s", code, text)
+	}
+	got := unpack[object](t, []byte(text))
+	if open, held := list(t, got, "studies"), list(t, got, "unread"); len(open) != 1 || open[0].(object)["text"] != "别的问题" ||
+		len(held) != 1 || !reflect.DeepEqual(held[0].(object)["study"], object{"id": "v86", "synthetic": true}) || held[0].(object)["code"] != "unrecorded" {
+		t.Errorf("%.400s", text)
+	}
+	again(true)
+	if code, text = answer("starts", nil); code != 200 || !strings.Contains(text, said) || !strings.Contains(text, `"unread":[]`) || !slices.Equal(w.surfaces(v86), []string{"task"}) {
+		t.Errorf("%d %.400s", code, text)
+	}
 
 	// The draft of a task may quote it too, and so may what somebody else saved first.
 	saveJSON(t, filepath.Join(w.work, "tasks", "t-1", "task.json"), object{"id": "t-1", "study": "v86"})
@@ -696,6 +713,84 @@ func TestAnswersQuoteResult(t *testing.T) {
 	again(true)
 	if code, text := answer("events", nil); code != 200 || !strings.Contains(text, said) || !slices.Equal(w.surfaces(v86), []string{"task"}) {
 		t.Errorf("%d %.400s %v", code, text, w.surfaces(v86))
+	}
+}
+
+// What cannot be read is named in a list. The others are still there, and no count
+// or judgement passes over it.
+func TestListsNameWhatIsUnread(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	if got := w.get("library/sources" + ofV86); got["works"].(object)["articles"] != 0.0 || len(list(t, got, "unread")) != 0 {
+		t.Fatal(got)
+	}
+	source, _, _ := w.brought()
+	w.send("library/sources", object{"id": "b", "title": "预印本", "edition": "preprint", "file": object{"sha256": hashed([]byte(articleText)), "kind": "text"}, "relations": []object{{"kind": "preprint_of", "source": source}}})
+	w.send("library/passages", object{"id": "q", "source": source, "loc": object{"page": 1, "paragraph": 1}, "quote": "第一段", "span": []int{0, 3}})
+	start := w.send("starts", object{"kind": "phenomenon", "original": "有人抱怨", "phenomenon": object{"scene": "选择页", "falsifiers": []string{"自行选择也抱怨"}}})["ref"].(object)
+	adopted := w.send("library/claims/c/adopt", object{"base_version": 1, "reason": "看过原文"})["ref"].(object)
+	for _, id := range []string{"d", "e"} {
+		w.send("ideas", object{"id": id, "text": "想法 " + id, "anchor": start})
+		w.send("directions", object{"id": id, "phenomenon": start, "explanations": []object{{"id": "x", "text": "自主", "predictions": []object{{"observation": "o", "expected": "+"}}}, {"id": "y", "text": "隐私", "predictions": []object{{"observation": "o", "expected": "-"}}}},
+			"observations": []object{{"id": "o", "text": "恢复选择后抱怨减少", "measurable": "yes"}}, "next_test": object{"what": "恢复选择", "cost": "低", "observations": []string{"o"}}, "stop_when": "没有纪录", "searched": []string{"合成数据库"}})
+	}
+	w.send("directions/d/evidence", object{"base_version": 1, "observation": "o", "ref": adopted, "parts": object{"passages": []int{0}}, "favors": "x", "reason": "引文支持"})
+
+	at := func(top, file string) string { return filepath.Join(w.work, top, v86.Dir(), file) }
+	for name, c := range map[string]struct {
+		files       []string
+		text        string
+		path, lists string
+		left, open  []string
+		works       any
+	}{
+		"the log of a source":       {[]string{at("library", "sources/a/status.jsonl")}, "x\ny\n", "library/sources", "sources", []string{"a"}, []string{"b"}, object{"articles": 2.0, "independent": 1.0, "work": object{"a": "a", "b": "a"}}},
+		"a source without content":  {[]string{at("library", "sources/b/v1.json")}, "null", "library/sources", "sources", []string{"b"}, []string{"a"}, nil},
+		"a source that is cut off":  {[]string{at("library", "sources/b/v1.json")}, `{"title":`, "library/sources", "sources", []string{"b"}, []string{"a"}, nil},
+		"every source":              {[]string{at("library", "sources/a/v1.json"), at("library", "sources/b/v1.json")}, "null", "library/sources", "sources", []string{"a", "b"}, []string{}, nil},
+		"a passage":                 {[]string{at("library", "passages/p/v1.json")}, "null", "library/passages", "passages", []string{"p"}, []string{"q"}, nil},
+		"what a claim quotes":       {[]string{at("library", "passages/p/v1.json")}, "null", "library/claims", "claims", []string{"c"}, []string{}, nil},
+		"the evidence of direction": {[]string{at("library", "claims/c/v2.json")}, "null", "directions", "directions", []string{"d"}, []string{"e"}, nil},
+		"an idea":                   {[]string{at("ideas", "d/v1.json")}, "null", "ideas", "objects", []string{"d"}, []string{"e"}, nil},
+		"the start":                 {[]string{at("starts", "v1.json")}, "null", "starts", "objects", []string{"start"}, []string{}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, file := range c.files {
+				old, e := os.ReadFile(file)
+				must(t, os.WriteFile(file, []byte(c.text), 0600))
+				defer func() {
+					if e == nil {
+						must(t, os.WriteFile(file, old, 0600))
+					} else {
+						must(t, os.Remove(file))
+					}
+				}()
+			}
+			got := w.get(c.path + ofV86)
+			open, left := []string{}, []string{}
+			for _, x := range list(t, got, c.lists) {
+				open = append(open, x.(object)["ref"].(object)["id"].(string))
+			}
+			for _, x := range list(t, got, "unread") {
+				x := x.(object)
+				left = append(left, x["id"].(string))
+				if x["code"] == "" || x["message"] == "" || strings.Contains(fmt.Sprint(x["message"]), w.work) {
+					t.Error(x)
+				}
+			}
+			if !slices.Equal(open, c.open) || !slices.Equal(left, c.left) || !reflect.DeepEqual(got["works"], c.works) {
+				t.Errorf("%v %v %v", open, left, got["works"])
+			}
+			// Whoever asks for that one gets no empty list.
+			if got := call(w.a, "GET", "/v1/"+c.path+ofV86+"&id="+c.left[0], nil); got.Code < 400 {
+				t.Errorf("%d %s", got.Code, got.Body.String())
+			}
+			// Whoever asks for another one gets no wrong count with it.
+			if len(c.open) > 0 {
+				if got := w.get(c.path + ofV86 + "&id=" + c.open[0]); !reflect.DeepEqual(got["works"], c.works) {
+					t.Error(got["works"])
+				}
+			}
+		})
 	}
 }
 

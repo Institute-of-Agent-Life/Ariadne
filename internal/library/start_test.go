@@ -2,6 +2,9 @@ package library
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -29,17 +32,74 @@ func TestP10_R01_02_Start(t *testing.T) {
 
 	again := open(t, l.dir)
 	again.HasRuns = func(s refs.Study) (bool, error) { return s != study, nil }
-	list, err := again.Starts()
+	list, left, err := again.Starts()
 	must(t, err)
 	equal(t, list, []Listed{{study, root.Ref, text, false}})
+	if len(left) != 0 {
+		t.Fatal(left)
+	}
 
 	_, err = l.SaveStart(refs.Study{ID: "empty", Synthetic: true}, me, StartRequest{RequestID: "r"})
 	is(t, err, refs.ErrInvalid)
-	list, err = l.Starts()
+	list, _, err = l.Starts()
 	must(t, err)
 	if len(list) != 1 {
 		t.Fatal("an empty start made a study", list)
 	}
+}
+
+// What is wrong with one study is said of that study. The others are listed, also
+// the one with the same id that is of the other kind.
+func TestStartsApart(t *testing.T) {
+	t.Parallel()
+	bad, twin, other := refs.Study{ID: "a", Synthetic: true}, refs.Study{ID: "a"}, refs.Study{ID: "b", Synthetic: true}
+	write := func(text string) func(*testing.T, *lab, string) {
+		return func(t *testing.T, _ *lab, file string) { must(t, os.WriteFile(file, []byte(text), 0600)) }
+	}
+	for name, spoil := range map[string]func(*testing.T, *lab, string){
+		"cut off":      write(`{"kind":"question","orig`),
+		"empty file":   write(""),
+		"null":         write("null"),
+		"no member":    write("{}"),
+		"null members": write(`{"kind":null,"original":null,"question":null,"phenomenon":null,"literature":null,"data":null,"wordings":null}`),
+		"no version":   func(t *testing.T, _ *lab, file string) { must(t, os.Remove(file)) },
+		"no first one": func(t *testing.T, _ *lab, file string) {
+			must(t, os.Rename(file, filepath.Join(filepath.Dir(file), "v2.json")))
+		},
+		"a folder": func(t *testing.T, _ *lab, file string) { must(t, os.Remove(file)); must(t, os.Mkdir(file, 0700)) },
+		"unknown runs": func(t *testing.T, l *lab, _ string) {
+			l.HasRuns = func(s refs.Study) (bool, error) {
+				if s == bad {
+					return false, errors.New("unreadable")
+				}
+				return true, nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := fresh(t)
+			for i, s := range []refs.Study{bad, twin, other} {
+				_, err := l.SaveStart(s, me, StartRequest{RequestID: fmt.Sprint(i), Kind: "question", Original: "合成问题"})
+				must(t, err)
+			}
+			spoil(t, l, filepath.Join(l.dir, "starts", bad.Dir(), "v1.json"))
+			list, left, err := l.Starts()
+			must(t, err)
+			if len(list) != 2 || !slices.ContainsFunc(list, func(x Listed) bool { return x.Study == twin }) || !slices.ContainsFunc(list, func(x Listed) bool { return x.Study == other }) {
+				t.Errorf("%+v", list)
+			}
+			if len(left) != 1 || left[0].Study != bad || left[0].Err == nil {
+				t.Errorf("%+v", left)
+			}
+		})
+	}
+	t.Run("no list of studies", func(t *testing.T) {
+		l := fresh(t)
+		must(t, os.WriteFile(filepath.Join(l.dir, "starts"), nil, 0600))
+		if list, left, err := l.Starts(); err == nil {
+			t.Fatal(list, left)
+		}
+	})
 }
 
 func TestStartKinds(t *testing.T) {
@@ -52,7 +112,7 @@ func TestStartKinds(t *testing.T) {
 		q.Literature = append(q.Literature, Reading{l.source[id]})
 	}
 	l.begin(t, 0, q)
-	list, err := l.Starts()
+	list, _, err := l.Starts()
 	must(t, err)
 	if list[0].Text != s.Story.Starts.Literature.Sources[0] {
 		t.Fatal(list)
@@ -245,15 +305,15 @@ func TestP10_R18_02_Empty(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	l.HasRuns = func(refs.Study) (bool, error) { return false, nil }
-	if list, err := l.Starts(); err != nil || len(list) != 0 {
-		t.Fatal(list, err)
+	if list, left, err := l.Starts(); err != nil || len(list)+len(left) != 0 {
+		t.Fatal(list, left, err)
 	}
 	d := decode[Direction](t, l.direct(t, 0, plan(l.notice(t, true))))
 	if out := l.outlook(t, d); !out.Competing || !out.Undecided {
 		t.Fatalf("%+v", out)
 	}
-	if list, err := l.Starts(); err != nil || len(list) != 1 || list[0].HasRuns {
-		t.Fatal(list, err)
+	if list, left, err := l.Starts(); err != nil || len(list) != 1 || len(left) != 0 || list[0].HasRuns {
+		t.Fatal(list, left, err)
 	}
 }
 

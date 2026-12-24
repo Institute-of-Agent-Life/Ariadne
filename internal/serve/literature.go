@@ -200,29 +200,78 @@ func (b *Bench) wanted(study refs.Study, kind string, q url.Values) (list []refs
 	return list, e
 }
 
-// each adds what the core can say now about every object that is wanted.
-func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T, error)) ([]T, error) {
-	out := []T{}
+// unread is what a list has to leave out, and why.
+type unread struct {
+	Study   *refs.Study `json:"study,omitempty"`
+	ID      string      `json:"id,omitempty"`
+	Code    string      `json:"code"`
+	Message string      `json:"message"`
+}
+
+func leftOut(e error) unread {
+	_, code := status(e)
+	text := describe(e)
+	switch code {
+	case "internal":
+		text = "记录或它引用的内容损坏，或无法读取"
+	case "not_found":
+		text = "记录或它引用的内容缺失"
+	}
+	return unread{Code: code, Message: text}
+}
+
+// filled refuses content that would be read as an object with nothing in it.
+func filled(o refs.Object) error {
+	var content map[string]json.RawMessage
+	if json.Unmarshal(o.Content, &content) != nil || content == nil {
+		return refs.ErrDamaged
+	}
+	return nil
+}
+
+// each adds what the core can say now about every object that is wanted. In a list
+// of all, one that cannot be read is named apart from the others.
+func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T, error)) ([]T, []unread, error) {
+	out, left := []T{}, []unread{}
 	e := c.look(func(r *library.Reader) error {
-		list, e := wanted(r, kind, c.r.URL.Query())
-		if e != nil {
-			return e
+		show := func(o refs.Object) (x T, e error) {
+			if e = filled(o); e != nil {
+				return x, e
+			}
+			return f(r, o)
 		}
-		for _, o := range list {
-			x, e := f(r, o)
+		if c.whole() != nil {
+			list, e := wanted(r, kind, c.r.URL.Query())
 			if e != nil {
 				return e
 			}
+			x, e := show(list[0])
+			out = append(out, x)
+			return e
+		}
+		ids, e := r.IDs(kind)
+		for _, id := range ids {
+			var x T
+			o, e := r.Latest(kind, id)
+			if e == nil {
+				x, e = show(o)
+			}
+			if e != nil {
+				u := leftOut(e)
+				u.ID = id
+				left = append(left, u)
+				continue
+			}
 			out = append(out, x)
 		}
-		return nil
+		return e
 	})
-	return out, e
+	return out, left, e
 }
 
 func (c *visit) objects(kind string) (any, error) {
-	list, e := each(c, kind, func(_ *library.Reader, o refs.Object) (refs.Object, error) { return o, nil })
-	return map[string]any{"objects": list}, e
+	list, left, e := each(c, kind, func(_ *library.Reader, o refs.Object) (refs.Object, error) { return o, nil })
+	return map[string]any{"objects": list, "unread": left}, e
 }
 
 func (c *visit) starts() (any, error) {
@@ -232,16 +281,24 @@ func (c *visit) starts() (any, error) {
 	if e := c.whole(); e != nil {
 		return nil, e
 	}
-	list, e := c.bench.Library.Starts()
-	if list == nil {
-		list = []library.Listed{}
+	all, lost, e := c.bench.Library.Starts()
+	if e != nil {
+		return nil, e
 	}
-	for _, x := range list {
+	list, left := []library.Listed{}, []unread{}
+	for _, x := range all {
 		if _, bad := c.bench.Shown.Said("task", x.Study.ID, x, nil); bad != nil {
-			return nil, bad
+			lost = append(lost, library.Unlisted{Study: x.Study, Err: bad})
+		} else {
+			list = append(list, x)
 		}
 	}
-	return map[string]any{"studies": list}, e
+	for _, x := range lost {
+		u := leftOut(x.Err)
+		u.Study = &x.Study
+		left = append(left, u)
+	}
+	return map[string]any{"studies": list, "unread": left}, nil
 }
 
 func (c *visit) addFiles(study refs.Study, q library.FilesRequest) (any, error) {
@@ -257,7 +314,7 @@ type directionView struct {
 }
 
 func (c *visit) directions() (any, error) {
-	list, e := each(c, "direction", func(r *library.Reader, o refs.Object) (x directionView, e error) {
+	list, left, e := each(c, "direction", func(r *library.Reader, o refs.Object) (x directionView, e error) {
 		x.Object = o
 		d, e := refs.Read[library.Direction](o)
 		if e == nil {
@@ -265,7 +322,7 @@ func (c *visit) directions() (any, error) {
 		}
 		return x, e
 	})
-	return map[string]any{"directions": list}, e
+	return map[string]any{"directions": list, "unread": left}, e
 }
 
 type sourceView struct {
@@ -273,18 +330,39 @@ type sourceView struct {
 	Status []json.RawMessage `json:"status"` // every correction, with what it touched
 }
 
+// works counts the sources, or gives nothing if one that cannot be read may change
+// the count.
+func works(r *library.Reader) *library.Works {
+	list, e := wanted(r, "source", nil)
+	if e != nil || slices.ContainsFunc(list, func(o refs.Object) bool { return filled(o) != nil }) {
+		return nil
+	}
+	w, e := r.Works()
+	if e != nil {
+		return nil
+	}
+	return &w
+}
+
 func (c *visit) sources() (any, error) {
-	var works library.Works
-	list, e := each(c, "source", func(r *library.Reader, o refs.Object) (x sourceView, e error) {
+	var count *library.Works
+	counted := false
+	list, left, e := each(c, "source", func(r *library.Reader, o refs.Object) (x sourceView, e error) {
 		x.Object = o
-		if works, e = r.Works(); e != nil {
+		if _, e = refs.Read[library.Source](o); e != nil {
 			return x, e
+		}
+		if !counted {
+			count, counted = works(r), true
 		}
 		x.Status, e = r.Lines("status", o.Ref.ID)
 		x.Status = slices.Concat([]json.RawMessage{}, x.Status)
 		return x, e
 	})
-	return map[string]any{"sources": list, "works": works}, e
+	if len(list)+len(left) == 0 {
+		count = &library.Works{}
+	}
+	return map[string]any{"sources": list, "works": count, "unread": left}, e
 }
 
 // editions compares a source with an earlier one, such as its preprint.
@@ -350,12 +428,12 @@ type passageView struct {
 }
 
 func (c *visit) passages() (any, error) {
-	list, e := each(c, "passage", func(r *library.Reader, o refs.Object) (x passageView, e error) {
+	list, left, e := each(c, "passage", func(r *library.Reader, o refs.Object) (x passageView, e error) {
 		x.Object = o
 		x.Usable, e = r.Admissible(o.Ref, "", library.Parts{})
 		return x, e
 	})
-	return map[string]any{"passages": list}, e
+	return map[string]any{"passages": list, "unread": left}, e
 }
 
 type claimView struct {
@@ -368,7 +446,7 @@ type claimView struct {
 }
 
 func (c *visit) claims() (any, error) {
-	list, e := each(c, "claim", func(r *library.Reader, o refs.Object) (x claimView, e error) {
+	list, left, e := each(c, "claim", func(r *library.Reader, o refs.Object) (x claimView, e error) {
 		x.Object = o
 		claim, e := refs.Read[library.Claim](o)
 		if e != nil {
@@ -388,7 +466,7 @@ func (c *visit) claims() (any, error) {
 		x.Usable, e = r.Admissible(o.Ref, "background", all)
 		return x, e
 	})
-	return map[string]any{"claims": list}, e
+	return map[string]any{"claims": list, "unread": left}, e
 }
 
 func (c *visit) reviews() (any, error) {
