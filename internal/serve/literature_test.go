@@ -751,7 +751,8 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		{at("directions", "e/v1.json"), "directions", "directions", "e", 1, []string{"explanations", "observations", "searched"}, []object{
 			{"searched": []any{}}, {"searched": []any{nil}}, {"searched": []any{"合成数据库", nil}}, {"searched": []any{" "}}, {"searched": []any{object{}}}, {"searched": []any{start}},
 			{"searched": []any{with(start, object{"kind": "search", "id": ""})}}, {"searched": []any{with(start, object{"kind": "search", "version": 0})}},
-			{"searched": []any{with(start, object{"kind": "search", "sha256": ""})}}, {"searched": []any{with(start, object{"kind": "search", "study": nil})}}}},
+			{"searched": []any{with(start, object{"kind": "search", "sha256": ""})}}, {"searched": []any{with(start, object{"kind": "search", "study": nil})}},
+			{"searched": []any{with(start, object{"kind": "search", "study": object{"id": "", "synthetic": true}})}}, {"searched": []any{with(start, object{"kind": "search", "study": object{"id": "v86"}})}}}},
 		{at("starts", "v1.json"), "starts", "objects", "start", 0, []string{"wordings"}, nil},
 	} {
 		old, e := os.ReadFile(c.file)
