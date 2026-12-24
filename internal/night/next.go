@@ -409,11 +409,7 @@ func (d *decision) lasts(x Stop) bool {
 	}
 	return all(d.p.Items, func(i Item) bool {
 		r := d.s.Results[i.ID]
-		at := r.step()
-		if x.Reason == "budget_exhausted" && x.Scope == "plan" {
-			at = r.Start // what runs may go on when nothing new can be paid
-		}
-		return !x.covers(i) || !at.After(x.At)
+		return !x.covers(i) || !r.since(x).After(x.At)
 	})
 }
 

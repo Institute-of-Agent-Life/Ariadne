@@ -45,6 +45,7 @@ type board struct {
 	order    []string             // everything started or ended, in that order
 	finish   map[string]time.Time // expected, for what is not done
 	done     map[string]bool
+	ended    map[string]time.Time // when what is done came to its end, unless nobody can tell
 	failed   map[string]bool
 	gone     map[string]bool   // its work ended, and it goes no further
 	ready    map[string]bool   // waits only for others, since what it took over is enough
@@ -56,6 +57,7 @@ type board struct {
 	total    int64 // settled, unknown and held
 	ordinary int64 // the same without reserved items
 	spent    int64 // settled and unknown
+	dry      bool  // the stop for want of money is on record
 }
 
 // newBoard places every item by its result.
@@ -83,13 +85,16 @@ func newBoard(p Plan, est map[string]Estimate, results map[string]Result, before
 		return nil, e
 	}
 	b := &board{
-		g: g, now: now, finish: map[string]time.Time{}, done: map[string]bool{}, failed: map[string]bool{}, gone: map[string]bool{}, ready: ready,
+		g: g, now: now, finish: map[string]time.Time{}, done: map[string]bool{}, ended: map[string]time.Time{}, failed: map[string]bool{}, gone: map[string]bool{}, ready: ready,
 		flying: map[string]bool{}, veto: map[string]string{}, left: map[string]int64{}, held: map[string]int64{},
 		slots: slots, total: l.sum(), ordinary: l.Ordinary, spent: l.Settled + l.Unknown,
 	}
 	for _, id := range g.sequence {
 		r := p.result(g.items[id], results)
 		b.held[id] = r.held(g.items[id])
+		if r.ended() || ready[id] {
+			b.ended[id] = r.End
+		}
 		if !ready[id] {
 			b.left[id] = r.left(g.items[id])
 		}
@@ -106,6 +111,8 @@ func newBoard(p Plan, est map[string]Estimate, results map[string]Result, before
 		switch {
 		case r.Barred != "" && r.finish() == "":
 			b.veto[id] = r.Barred
+		case r.Status == "queued" && !ready[id] && r.used(g.items[id], 0):
+			b.veto[id] = "budget_exhausted"
 		case slot || r.Paused || r.Status == "queued":
 		default:
 			b.veto[id] = r.reason()
@@ -302,7 +309,7 @@ func Predict(p Plan, est map[string]Estimate, results map[string]Result, earlier
 func Fresh(p Plan) map[string]Result {
 	out := map[string]Result{}
 	for _, i := range p.Items {
-		out[i.ID] = Result{Batch: p.Batch(), Item: i.ID, Status: "queued"}
+		out[i.ID] = Result{Batch: p.Batch(), Item: i.ID, Status: "queued", Scope: len(i.Scope.keys())}
 	}
 	return out
 }
@@ -345,16 +352,25 @@ func predict(p Plan, est map[string]Estimate, results map[string]Result, earlier
 }
 
 // step starts one item or moves to the next moment. It reports false at the end
-// of the night.
+// of the night, or once nothing runs and nothing more can be paid.
 func (b *board) step(f *Forecast) bool {
 	end := b.g.plan.Window.End
 	for id, at := range b.finish {
-		over := !at.After(b.now)
-		b.done[id], b.gone[id] = b.done[id] || over && b.veto[id] == "", over && b.veto[id] != ""
+		if over := !at.After(b.now); over && b.veto[id] != "" {
+			b.gone[id] = true
+		} else if over && !b.done[id] {
+			b.done[id], b.ended[id] = true, at
+		}
 	}
 	for _, id := range b.g.sequence {
 		if b.ready[id] && !b.done[id] && b.veto[id] == "" && b.gate(id) == "" {
-			b.done[id], b.finish[id], b.order = true, b.now, append(b.order, id)
+			b.done[id], b.order = true, append(b.order, id)
+			for _, d := range b.g.items[id].DependsOn {
+				b.ended[id] = joint(b.ended[id], b.ended[d])
+			}
+			if at := b.ended[id]; !at.IsZero() {
+				b.finish[id] = at
+			}
 		}
 	}
 	var line []string
@@ -363,9 +379,7 @@ func (b *board) step(f *Forecast) bool {
 		line, why = b.choose()
 	}
 	for id, reason := range why {
-		if f.Deferred[id] == "" {
-			f.Deferred[id] = reason
-		}
+		f.postpone(reason, []string{id})
 	}
 	if len(line) > 0 {
 		id := line[0]
@@ -375,29 +389,42 @@ func (b *board) step(f *Forecast) bool {
 		return true
 	}
 	running, pending := b.running(), b.pending()
-	reason := ""
-	switch {
-	case !b.now.Before(end) && len(running)+len(pending) > 0:
-		reason = "window_end"
-	case b.broke(pending, b.total, b.price) || b.stuck(why):
-		reason = "budget_exhausted"
-	case !b.now.Before(end) || len(running)+len(pending) == 0:
-		return false
-	default:
-		next := end
-		for _, id := range running {
-			next = earlier(next, b.finish[id])
+	broke, over := b.broke(pending, b.total, b.price), !b.now.Before(end)
+	if !b.dry && !over && (broke || b.stuck(why)) {
+		b.dry = true
+		f.Stops = append(f.Stops, b.stop("budget_exhausted"))
+		if broke {
+			f.postpone("budget_exhausted", slices.DeleteFunc(slices.Clone(pending), func(id string) bool { return b.ready[id] }))
 		}
-		b.now = next
-		return true
 	}
-	f.Stops = append(f.Stops, b.stop(reason))
-	for _, id := range pending {
+	switch {
+	case len(running) == 0 && b.dry:
+		f.postpone("dependency_pending", pending)
+		return false
+	case len(running)+len(pending) == 0:
+		return false
+	case over:
+		if !b.dry { // nothing would have started anyway
+			f.Stops = append(f.Stops, b.stop("window_end"))
+		}
+		f.postpone("window_end", pending)
+		return false
+	}
+	next := end
+	for _, id := range running {
+		next = earlier(next, b.finish[id])
+	}
+	b.now = next
+	return true
+}
+
+// postpone notes why items have to wait, unless there was a reason before.
+func (f *Forecast) postpone(reason string, ids []string) {
+	for _, id := range ids {
 		if f.Deferred[id] == "" {
 			f.Deferred[id] = reason
 		}
 	}
-	return false
 }
 
 // broke reports whether nothing that waits for money could be paid once used is

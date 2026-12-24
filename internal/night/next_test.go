@@ -14,12 +14,12 @@ import (
 
 // scene is a night at one minute with everything available and nothing started.
 func scene(p Plan, minute int) State {
-	needs := map[string]Needs{}
+	needs, results := map[string]Needs{}, map[string]Result{}
 	for _, i := range p.Items {
-		needs[i.ID] = Needs{Network: true}
+		needs[i.ID], results[i.ID] = Needs{Network: true}, made(p, i.ID, "queued")
 	}
 	return State{
-		Phase: "active", Clock: clock.Reading{At: after(minute), Wall: after(minute), Trusted: true}, Results: Fresh(p), Estimates: Estimates(p, nil),
+		Phase: "active", Clock: clock.Reading{At: after(minute), Wall: after(minute), Trusted: true}, Results: results, Estimates: Estimates(p, nil),
 		Host: Host{Workspace: true, Network: true, Limit: p.Concurrency.Max}, Needs: needs,
 	}
 }
@@ -28,7 +28,7 @@ func scene(p Plan, minute int) State {
 // started at the given minute.
 func (s State) becomes(id, status string, minute int, cost Cost) {
 	r := s.Results[id]
-	r.Status, r.Cost = status, cost
+	r.Status, r.Cost, r.InFlight = status, cost, 0
 	if minute >= 0 {
 		r.Start = after(minute)
 	}
@@ -130,7 +130,8 @@ func TestExitEndsTheNextStep(t *testing.T) {
 		calls, carried, hits int
 		want                 string
 	}{{1, 0, 0, "a continue"}, {2, 0, 0, "a finish tool_calls"}, {1, 1, 0, "a finish tool_calls"}, {0, 0, 1, "a finish verified_claims"}} {
-		r.Calls, r.CarriedUse, r.Hits = x.calls, x.carried, make([]Claim, x.hits)
+		found := made(p, "a", []string{"no_hit", "evidence"}[x.hits])
+		r.Calls, r.CarriedUse, r.Reads, r.Hits = x.calls, x.carried, found.Reads, found.Hits
 		s.Results["a"] = r
 		if _, got := decide(t, p, s); got != x.want {
 			t.Errorf("%+v: %s", x, got)
@@ -283,7 +284,7 @@ func TestForecastIsWhatHappens(t *testing.T) {
 					t.Errorf("%s: %s starts at %s, forecast %s", name, id, stamp(now), stamp(f.Start[id]))
 				}
 				order = append(order, id)
-				s.Results[id] = Result{Batch: p.Batch(), Item: id, Status: "running", Start: now, InFlight: 1}
+				s.becomes(id, "running", int(now.Sub(start)/time.Minute), Cost{})
 			}
 		}
 		if !slices.Equal(order, f.Order) {

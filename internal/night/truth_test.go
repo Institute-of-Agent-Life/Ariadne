@@ -123,7 +123,7 @@ func TestImpossibleOutcomesAreNoResults(t *testing.T) {
 	} {
 		c := call("describe_run", run("base"))
 		c.Exec, c.Outcome = x.exec, x.outcome
-		results, e := Assess(p, map[string]Activity{"a": {Start: start, Closed: true, Calls: []Call{c}, Cost: Cost{Settled: 1}}}, facts(nil), Scene{Phase: "active", Now: after(1)})
+		results, e := assess(t, p, map[string]Activity{"a": {Start: start, Closed: true, Calls: []Call{c}, Cost: Cost{Settled: 1}}}, facts(nil), Scene{Phase: "active", Now: after(1)})
 		if e != nil {
 			t.Fatal(e)
 		}

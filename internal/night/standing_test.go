@@ -295,18 +295,24 @@ func TestReserveKeepsWhatItStillNeeds(t *testing.T) {
 
 func TestLostCostsAreNoMoney(t *testing.T) {
 	p := night(t, priced(20, 1), item("a"), item("b"))
-	done := func(cost Cost) Result { return Result{Batch: p.Batch(), Item: "a", Status: "no_hit", Cost: cost} }
+	done := func(cost Cost) Result {
+		r := made(p, "a", "no_hit")
+		r.Cost = cost
+		return r
+	}
 	foreign := done(Cost{})
 	foreign.Batch = "np-0123456789abcdef@9"
 	for name, r := range map[string]map[string]Result{
 		"no result":         {},
 		"of another batch":  {"a": foreign},
-		"of another item":   {"a": {Batch: p.Batch(), Item: "b", Status: "no_hit"}},
+		"of another item":   {"a": made(p, "b", "no_hit")},
 		"below zero":        {"a": done(Cost{Settled: 1, Unknown: -1})},
 		"more than allowed": {"a": done(Cost{Settled: math.MaxInt64})},
-		"without a state":   {"a": {Batch: p.Batch(), Item: "a"}},
+		"without a state":   {"a": made(p, "a", "")},
 	} {
-		r["b"] = Result{Batch: p.Batch(), Item: "b", Status: "no_hit", Cost: Cost{Settled: 2}}
+		b := made(p, "b", "no_hit")
+		b.Cost.Settled = 2
+		r["b"] = b
 		for _, l := range []Ledger{Tally(p, r), TallyEnded(p, r)} {
 			if l != (Ledger{Settled: 2, Committed: 10, Ordinary: 12}) {
 				t.Errorf("%s: %+v", name, l)
@@ -354,12 +360,14 @@ func TestVersionsInBetweenHideNothing(t *testing.T) {
 		return night(t, func(p *Plan) { p.Version = n }, items...)
 	}
 	one, three := v(1, "a", "x"), v(3, "a", "x")
-	ended := Result{Batch: one.Batch(), Item: "a", Status: "no_hit", Start: start, End: after(2), Calls: 1, Reads: []Judgment{{Unit: run("base")}}}
-	other := Result{Batch: one.Batch(), Item: "x", Status: "queued"}
+	ended, other := made(one, "a", "no_hit"), made(one, "x", "queued")
+	ended.Start, ended.End, ended.Calls = start, after(2), 1
 	for name, two := range map[string]Plan{"blocked in between": v(2, "a", "x"), "left out in between": v(2, "x")} {
 		between := Past{two, map[string]Result{}, map[string][]string{}}
 		for _, i := range two.Items {
-			between.Results[i.ID] = Result{Batch: two.Batch(), Item: i.ID, Status: "blocked", Reasons: []string{"prior_unverified"}}
+			r := made(two, i.ID, "blocked")
+			r.Reasons = []string{"prior_unverified"}
+			between.Results[i.ID] = r
 			between.Executions[i.ID] = []string{}
 		}
 		for state, want := range map[string]string{"unverified": "a stop prior_unverified, x dispatch", "abandoned": "a dispatch, x wait slot"} {
@@ -402,7 +410,7 @@ func TestDraftStartsAsItWouldAfterItsConfirmation(t *testing.T) {
 	read.End = after(2)
 	work := map[string]Activity{"a": {Start: start, Calls: []Call{read}, Report: says("no_hit")}}
 	s := Scene{Phase: "active", Now: after(2)}
-	results, e := Assess(a, work, facts(nil), s)
+	results, e := assess(t, a, work, facts(nil), s)
 	if e != nil || results["a"].Status != "no_hit" || !results["a"].End.Equal(after(2)) {
 		t.Fatalf("%+v %v", results, e)
 	}
@@ -429,7 +437,7 @@ func TestDuesGoByTheRealEnd(t *testing.T) {
 	for minute, want := range map[int]string{5: "[a] [] []", 9: "[] [{a 3m0s}] []"} {
 		c := call("describe_run", run("base"))
 		c.End = after(minute)
-		results, e := Assess(p, map[string]Activity{"a": {Start: start, Calls: []Call{c}, Closed: true}}, facts(nil), Scene{Phase: "active", Now: after(20)})
+		results, e := assess(t, p, map[string]Activity{"a": {Start: start, Calls: []Call{c}, Closed: true}}, facts(nil), Scene{Phase: "active", Now: after(20)})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -627,7 +635,7 @@ func TestMoneyOfWhatStillWorks(t *testing.T) {
 	if _, _, got := r.at(t, after(3)); got != "a continue" {
 		t.Errorf("back again: %s", got)
 	}
-	results, e := Assess(r.p, r.work, facts(nil), Scene{Phase: "active", Now: after(3), Stops: r.stops})
+	results, e := assess(t, r.p, r.work, facts(nil), Scene{Phase: "active", Now: after(3), Stops: r.stops})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -653,7 +661,7 @@ func TestMoneyOfWhatStillWorks(t *testing.T) {
 	// The channel ran dry after the item was looked at.
 	p = night(t, priced(10, 1), item("a"), item("b", func(i *Item) { i.Channel = "model-b" }))
 	s = scene(p, 1)
-	s.Results["a"] = Result{Batch: p.Batch(), Item: "a", Status: "running", Start: start}
+	s.becomes("a", "running", 0, Cost{})
 	s.Exhausted = []string{"model-a"}
 	if _, got := decide(t, p, s); got != "a stop budget_exhausted, b dispatch" {
 		t.Errorf("since then: %s", got)

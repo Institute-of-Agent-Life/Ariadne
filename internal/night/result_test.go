@@ -44,7 +44,7 @@ func one(t *testing.T, i Item, a Activity, ev Evidence, s Scene) Result {
 	if s.Now.IsZero() {
 		s.Now = after(2)
 	}
-	out, e := Assess(night(t, nil, i), map[string]Activity{i.ID: a}, ev, s)
+	out, e := assess(t, night(t, nil, i), map[string]Activity{i.ID: a}, ev, s)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -295,7 +295,7 @@ func TestSuspendedTimeIsNotUsed(t *testing.T) {
 		p := night(t, nil, i)
 		s.Now = after(x.now)
 		assess := func(calls ...Call) map[string]Result {
-			out, e := Assess(p, map[string]Activity{"a": {Start: start, Calls: calls}}, facts(nil), s)
+			out, e := assess(t, p, map[string]Activity{"a": {Start: start, Calls: calls}}, facts(nil), s)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -379,7 +379,7 @@ func TestStateOfWaitingItems(t *testing.T) {
 			x.change(&i)
 		}
 		p := night(t, nil, item("a", long), i)
-		out, e := Assess(p, map[string]Activity{"a": x.first, "b": x.b}, facts(nil), x.s)
+		out, e := assess(t, p, map[string]Activity{"a": x.first, "b": x.b}, facts(nil), x.s)
 		if e != nil {
 			t.Fatal(name, e)
 		}
@@ -419,7 +419,7 @@ func TestLostRecordsAreNotEmptyOnes(t *testing.T) {
 		"evidence of another":    {"a": {}, "b": {Carried: &Carried{Item: "a"}}},
 	}
 	for name, work := range bad {
-		out, e := Assess(p, work, facts(nil), s)
+		out, e := assess(t, p, work, facts(nil), s)
 		if e != nil || out["b"].Status != "unreadable" || out["a"].Status != "queued" {
 			t.Errorf("%s: %+v %v", name, out, e)
 			continue
@@ -434,7 +434,7 @@ func TestLostRecordsAreNotEmptyOnes(t *testing.T) {
 		}
 	}
 	for name, s := range map[string]Scene{"no state": {Now: after(1)}, "no time": {Phase: "active"}} {
-		if _, e := Assess(p, map[string]Activity{"a": {}, "b": {}}, facts(nil), s); !errors.Is(e, ErrState) {
+		if _, e := assess(t, p, map[string]Activity{"a": {}, "b": {}}, facts(nil), s); !errors.Is(e, ErrState) {
 			t.Errorf("%s: %v", name, e)
 		}
 	}

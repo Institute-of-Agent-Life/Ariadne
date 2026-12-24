@@ -269,7 +269,7 @@ func TestRecordedCoreRuns(t *testing.T) {
 // unstarted is the state of an item that never ran that night.
 func unstarted(t *testing.T, p Plan, gaps []Interval) object {
 	t.Helper()
-	r, e := Assess(p, map[string]Activity{"i1": {}, "i2": {}, "i3": {}}, output{}, Scene{Phase: "active", Now: p.Window.End, Interruptions: gaps})
+	r, e := assess(t, p, map[string]Activity{"i1": {}, "i2": {}, "i3": {}}, output{}, Scene{Phase: "active", Now: p.Window.End, Interruptions: gaps})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -289,6 +289,42 @@ func proposed(a, b Plan, est map[string]Estimate, now time.Time) (Conflict, erro
 	return Compare([]Past{{a, Fresh(a), jobs}}, b, est, facts(nil), Scene{Phase: "active", Now: now}, Ledger{})
 }
 
+// assess is Assess, for every scenario of these tests. All that it gives has to be
+// believed, also after it was stored.
+func assess(t *testing.T, p Plan, work map[string]Activity, ev Evidence, s Scene) (map[string]Result, error) {
+	t.Helper()
+	out, e := Assess(p, work, ev, s)
+	stored := map[string]Result{}
+	if b, e := json.Marshal(out); e != nil || json.Unmarshal(b, &stored) != nil {
+		t.Fatal(e)
+	}
+	for id, r := range out {
+		i, _ := p.item(id)
+		if r.Status != unreadable && (p.result(i, out).Status != r.Status || p.result(i, stored).Status != r.Status) {
+			t.Errorf("not believed: %s", text(r))
+		}
+	}
+	return out, e
+}
+
+// made is an item that came to this state after its whole scope was read.
+func made(p Plan, id, status string) Result {
+	i, _ := p.item(id)
+	r := Result{Batch: p.Batch(), Item: id, Status: status, Scope: len(i.Scope.Units), Covered: len(i.Scope.Units)}
+	for _, u := range i.Scope.Units {
+		j := Judgment{Unit: u, Checks: map[string]string{}, Precision: Enough}
+		for _, c := range i.Checks {
+			j.Checks[c.ID] = verdict(status == "evidence")
+		}
+		if status == "insufficient" {
+			j.Precision = Insufficient
+		}
+		r.Reads = append(r.Reads, j)
+	}
+	r.Hits = i.found(r.Reads)
+	return r
+}
+
 // rounds feeds each decision into the next one, as the core does.
 type rounds struct {
 	p         Plan
@@ -314,7 +350,7 @@ func begin(p Plan, work map[string]Activity) *rounds {
 
 func (r *rounds) at(t *testing.T, now time.Time) (map[string]Result, Decision, string) {
 	t.Helper()
-	results, e := Assess(r.p, r.work, r.ev, Scene{Phase: r.phase, Now: now, Interruptions: r.gaps, Stops: r.stops, Exhausted: r.exhausted})
+	results, e := assess(t, r.p, r.work, r.ev, Scene{Phase: r.phase, Now: now, Interruptions: r.gaps, Stops: r.stops, Exhausted: r.exhausted})
 	if e != nil {
 		t.Fatal(e)
 	}

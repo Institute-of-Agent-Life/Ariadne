@@ -43,8 +43,10 @@ var outcomes = map[string][]string{
 	"unverified": {"", "succeeded", "failed", "stopped", "blocked", "abandoned"},
 }
 
-func (c Call) over() bool   { return c.Exec == "exited" || c.Exec == "abandoned" }
-func (c Call) sent() bool   { return c.Exec != "registered" && c.Exec != "reserved" }
+func (c Call) over() bool { return c.Exec == "exited" || c.Exec == "abandoned" }
+func (c Call) sent() bool {
+	return !slices.Contains([]string{"registered", "reserved", "abandoned"}, c.Exec)
+}
 func (c Call) worked() bool { return c.Exec == "exited" && c.Outcome == "succeeded" }
 func (c Call) failed() bool {
 	return c.Exec == "exited" && c.Outcome != "succeeded" && c.Outcome != "abandoned"
@@ -173,6 +175,7 @@ type Result struct {
 	Start       time.Time     `json:"start"`
 	Reads       []Judgment    `json:"reads"`
 	Attempts    []bool        `json:"attempts"` // for each read, whether a check held
+	Previews    []Unit        `json:"previews"` // the ones that it made itself, and may read outside of its scope
 	Covered     int           `json:"covered"`
 	Scope       int           `json:"scope"`
 	Hits        []Claim       `json:"hits"`
@@ -196,7 +199,7 @@ type Result struct {
 	CarriedUse  int           `json:"carried_calls"`
 	Last        time.Time     `json:"last"`    // when its last step began
 	Resumed     time.Time     `json:"resumed"` // when the workspace came back while a step went on
-	End         time.Time     `json:"end"`     // when it came to its class, or zero when that is not on record
+	End         time.Time     `json:"end"`     // when it came to its class, or zero when nobody can tell
 	// Closing is report or closed once the model takes no further step by itself.
 	Closing string `json:"closing"`
 	Standing
@@ -230,20 +233,74 @@ func (r Result) finish() string {
 // cut tells whether sight of the item was lost, or of what it found. It has no
 // place then, and what is left of its limit stays set aside.
 func (r Result) cut() bool {
-	return r.away || r.Lost > 0 || len(r.Intervals) > 0 || r.Status == "offline" || r.Status == "blocked"
+	return r.away || r.Lost > 0 || len(r.Intervals) > 0 || r.Status == "offline" || r.Status == "blocked" && r.Dispatched()
 }
 
 const unreadable = "unreadable"
 
 // result gives what is on record for an item, or an unreadable one when that cannot
-// be true: it belongs to another item or batch, or its state or its costs are none
-// that Assess gives. Everyone who counts results reads them here.
+// be true: it belongs to another item or batch, or it is none that Assess gives.
+// Everyone who counts results reads them here.
 func (p Plan) result(i Item, results map[string]Result) Result {
 	r := results[i.ID]
-	if r.Item != i.ID || r.Batch != p.Batch() || section[r.Status] == "" || !r.Cost.valid() {
+	if r.Item != i.ID || r.Batch != p.Batch() || section[r.Status] == "" || !r.Cost.valid() || !r.consistent(i) {
 		return Result{Batch: p.Batch(), Item: i.ID, Status: unreadable, Reasons: []string{unreadable}}
 	}
 	return r
+}
+
+// consistent holds what a result says against itself and the item. Work is over once
+// there is a class, and the class is the one that follows from what was read. All of
+// that is in the scope, or a preview that the item made.
+func (r Result) consistent(i Item) bool {
+	inside, seen := i.Scope.keys(), map[string]bool{}
+	covered := 0
+	for _, j := range r.Reads {
+		k := j.Unit.Key()
+		own := j.Unit.Kind == "preview" && slices.ContainsFunc(r.Previews, func(u Unit) bool { return u.Key() == k })
+		if seen[k] || !inside[k] && !own {
+			return false
+		}
+		if seen[k] = true; inside[k] {
+			covered++
+		}
+	}
+	if r.Scope != len(inside) || r.Covered != covered || !slices.EqualFunc(r.Hits, i.found(r.Reads), func(a, b Claim) bool { return a.key() == b.key() }) {
+		return false
+	}
+	switch {
+	case !r.ended():
+		return true
+	case r.InFlight > 0:
+		return false
+	case r.Status == "failed":
+		return len(r.Hits) == 0
+	}
+	x := r
+	x.away = false
+	x.classify()
+	return x.Status == r.Status
+}
+
+func (s Scope) keys() map[string]bool {
+	out := map[string]bool{}
+	for _, u := range s.Units {
+		out[u.Key()] = true
+	}
+	return out
+}
+
+// found lists the checks that held on what was read.
+func (i Item) found(reads []Judgment) []Claim {
+	out := []Claim{}
+	for _, j := range reads {
+		for _, c := range i.Checks {
+			if j.Checks[c.ID] == True {
+				out = append(out, Claim{c.ID, j.Unit})
+			}
+		}
+	}
+	return out
 }
 
 var classes = []string{"evidence", "no_hit", "insufficient", "failed"}
@@ -284,8 +341,9 @@ func (r *Result) bar(p Plan, i Item, stops []Stop, exhausted []string, now time.
 		r.Standing = Standing{Barred: reached, Final: true, Reached: reached}
 	case r.Waiting != "" || last("item", "needs_decision") != nil:
 		r.Standing = Standing{Barred: "needs_decision", Final: true}
-	// One that is cut off keeps its money, whatever else holds it back.
-	case last("item", "budget_exhausted") != nil || !r.cut() && r.used(i, at):
+	// One that is cut off keeps its money, whatever else holds it back, and one that
+	// took over enough needs none.
+	case last("item", "budget_exhausted") != nil || !r.cut() && (begun || reached == "") && r.used(i, at):
 		r.Standing = Standing{Barred: "budget_exhausted", Final: true}
 	case late != "":
 		r.Standing = Standing{Barred: late, Final: true, Reached: reached}
@@ -303,14 +361,10 @@ func (r *Result) bar(p Plan, i Item, stops []Stop, exhausted []string, now time.
 // item meets only afterwards, as when a cost is settled, does not undo the stop.
 func (r Result) late(p Plan, i Item, stops []Stop) string {
 	for _, x := range stops {
-		since := r.step()
-		if x.Reason == "workspace_offline" {
-			since = later(since, r.Resumed)
-		}
 		switch {
 		case x.Batch != p.Batch() || !x.covers(i) || x.Scope == "place" || x.Scope == "plan" && x.Reason == "budget_exhausted":
 		case slices.Contains(x.Reached, i.ID) || slices.Contains(x.Completed, i.ID):
-		case x.lasting() || !x.At.Before(since):
+		case x.lasting() || !x.At.Before(r.since(x)):
 			return x.Reason
 		}
 	}
@@ -324,6 +378,19 @@ func (x Stop) lasting() bool {
 
 // step is when the item last began something.
 func (r Result) step() time.Time { return later(r.Start, r.Last) }
+
+// since is when the item last went on, as far as a stop like x is concerned. Work that
+// outlives an interruption of the workspace goes on when it is back. When nothing new
+// can be paid, what runs may go on.
+func (r Result) since(x Stop) time.Time {
+	switch {
+	case x.Reason == "workspace_offline":
+		return later(r.step(), r.Resumed)
+	case x.Scope == "plan" && x.Reason == "budget_exhausted":
+		return r.Start
+	}
+	return r.step()
+}
 
 // claims tells whether an item that was dispatched takes a place, and whether what
 // is left of its limit stays set aside. What is settled, unknown or committed counts
@@ -411,8 +478,8 @@ func (a Activity) valid() bool {
 // gather evaluates what was read and compares it with what the model claims.
 func gather(i Item, a Activity, ev Evidence) Result {
 	r := Result{
-		Item: i.ID, Reasons: []string{}, Flags: []string{}, Start: a.Start, Reads: []Judgment{}, Attempts: []bool{},
-		Hits: []Claim{}, Unreported: []Claim{}, FalseClaims: []Claim{}, Guesses: []Guess{}, Speculation: []string{}, Delivery: []Product{},
+		Item: i.ID, Reasons: []string{}, Flags: []string{}, Start: a.Start, Reads: []Judgment{}, Attempts: []bool{}, Previews: []Unit{},
+		Unreported: []Claim{}, FalseClaims: []Claim{}, Guesses: []Guess{}, Speculation: []string{}, Delivery: []Product{},
 		Prepared: []string{}, Cost: a.Cost, Intervals: []Interval{}, Waiting: a.Waiting, End: lastEnd(a.Calls),
 	}
 	switch {
@@ -422,17 +489,19 @@ func gather(i Item, a Activity, ev Evidence) Result {
 		r.Closing = "closed"
 	}
 	source := newReader(ev)
-	inside := map[string]bool{}
-	for _, u := range i.Scope.Units {
-		inside[u.Key()] = true
-	}
+	inside := i.Scope.keys()
 	r.Scope = len(inside)
 	// A preview that the item made itself may support a claim, but the scope
 	// that has to be searched stays the one that was planned.
 	allowed := map[string]bool{}
+	own := func(u Unit) {
+		if k := u.Key(); u.Kind == "preview" && !allowed[k] {
+			allowed[k], r.Previews = true, append(r.Previews, u)
+		}
+	}
 	for _, c := range a.Calls {
 		if c.Preview != nil && c.worked() {
-			allowed[c.Preview.Key()] = true
+			own(*c.Preview)
 		}
 	}
 	read := func(u Unit) {
@@ -456,7 +525,9 @@ func gather(i Item, a Activity, ev Evidence) Result {
 			r.End = c.End
 		}
 		for _, u := range c.Reads {
-			allowed[u.Key()] = true
+			if !inside[u.Key()] {
+				own(u)
+			}
 			read(u)
 		}
 		r.Attempts = []bool{}
@@ -469,13 +540,7 @@ func gather(i Item, a Activity, ev Evidence) Result {
 			}
 		}
 	}
-	for _, j := range r.Reads {
-		for _, c := range i.Checks {
-			if j.Checks[c.ID] == True {
-				r.Hits = append(r.Hits, Claim{c.ID, j.Unit})
-			}
-		}
-	}
+	r.Hits = i.found(r.Reads)
 	r.deliver(i, source)
 	r.away = source.away
 	r.Unreported = append(r.Unreported, r.Hits...)
@@ -590,9 +655,12 @@ func (r Result) elapsed(p Plan, now time.Time) time.Duration {
 
 // pauses are the times in which an item was stopped by itself: for the rest of the
 // batch, or without its channel or a place until its next step. Without them it
-// would come to another end only because time goes by.
+// would come to another end only because time goes by. While its own work is cut off
+// an item does not wait for a place yet, and uses up its time.
 func (s Scene) pauses(p Plan, i Item, calls []Call) []Interval {
 	var out []Interval
+	cuts := slices.DeleteFunc(slices.Clone(s.Interruptions), func(v Interval) bool { return !slices.ContainsFunc(calls, v.hits) })
+	slices.SortFunc(cuts, func(a, b Interval) int { return a.From.Compare(b.From) })
 	for _, x := range s.Stops {
 		if x.Batch != p.Batch() || x.Scope == "plan" || !x.covers(i) {
 			continue
@@ -603,15 +671,38 @@ func (s Scene) pauses(p Plan, i Item, calls []Call) []Interval {
 				v.To = c.Start
 			}
 		}
-		out = append(out, v)
+		if x.Scope != "place" {
+			out = append(out, v)
+			continue
+		}
+		if v.To.IsZero() {
+			v.To = s.Now
+		}
+		out = append(out, v.without(cuts)...)
 	}
 	return out
 }
 
-// suspended is the time since from in which nothing at all could be done, up to
-// the end that elapsed uses. Interruptions that overlap count once.
-func (s Scene) suspended(p Plan, from time.Time, pauses []Interval) time.Duration {
-	var sum time.Duration
+// without is what is left of an interval that has an end. The others are in the order
+// in which they began.
+func (v Interval) without(others []Interval) (out []Interval) {
+	for _, x := range others {
+		if !x.meets(v.From, v.To) {
+			continue
+		}
+		if x.From.After(v.From) {
+			out = append(out, Interval{Reason: v.Reason, From: v.From, To: x.From})
+		}
+		if v.From = x.To; x.To.IsZero() {
+			v.From = v.To
+		}
+	}
+	return append(out, v)
+}
+
+// idle lists the times since from in which nothing at all could be done, up to the
+// end that elapsed uses. They come in order, and those that overlap count once.
+func (s Scene) idle(p Plan, from time.Time, pauses []Interval) (out []Span) {
 	end := earlier(p.Window.End, s.Now)
 	list := append(slices.DeleteFunc(slices.Clone(s.Interruptions), func(v Interval) bool { return !v.whole() }), pauses...)
 	slices.SortFunc(list, func(a, b Interval) int { return a.From.Compare(b.From) })
@@ -624,10 +715,28 @@ func (s Scene) suspended(p Plan, from time.Time, pauses []Interval) time.Duratio
 			from = v.From
 		}
 		if to.After(from) {
-			sum, from = sum+to.Sub(from), to
+			out, from = append(out, Span{from, to}), to
 		}
 	}
+	return out
+}
+
+func total(list []Span) (sum time.Duration) {
+	for _, x := range list {
+		sum += x.End.Sub(x.Start)
+	}
 	return sum
+}
+
+// reach is when an item that began at from has used that much time.
+func reach(from time.Time, used time.Duration, idle []Span) time.Time {
+	at := from.Add(used)
+	for _, x := range idle {
+		if x.Start.Before(at) {
+			at = at.Add(x.End.Sub(x.Start))
+		}
+	}
+	return at
 }
 
 // exit names the exit condition that is reached, if any.
@@ -651,9 +760,20 @@ func (r Result) exit(i Item, elapsed time.Duration) string {
 	return ""
 }
 
+// minutes is the time after which the item has met its exit condition.
+func (i Item) minutes() time.Duration {
+	least := int64(mostMinutes)
+	for _, e := range i.Exit {
+		if e.Kind == "minutes" {
+			least = min(least, e.Max)
+		}
+	}
+	return time.Duration(least) * time.Minute
+}
+
 // used reports whether the budget of the item itself is gone.
 func (r Result) used(i Item, elapsed time.Duration) bool {
-	return r.Dispatched() && (r.spent() >= i.Budget.MaxMicros || elapsed >= time.Duration(i.Budget.MaxMinutes)*time.Minute)
+	return r.spent() >= i.Budget.MaxMicros || r.Dispatched() && elapsed >= time.Duration(i.Budget.MaxMinutes)*time.Minute
 }
 
 func (r *Result) set(status string, reasons ...string) {
@@ -697,10 +817,15 @@ func (r *Result) classify() {
 
 // settle finds the state of an item that was dispatched.
 func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
-	r.Suspended = s.suspended(p, r.Start, s.pauses(p, i, a.Calls))
+	idle := s.idle(p, r.Start, s.pauses(p, i, a.Calls))
+	r.Suspended = total(idle)
 	r.cutOff(a, s)
 	r.bar(p, i, s.Stops, s.Exhausted, s.Now)
 	finished, why := r.finish() != "", ""
+	// Only its time brought it here, and not the last work.
+	if r.finish() == "minutes" && r.exit(i, 0) == "" && !r.End.IsZero() {
+		r.End = later(r.End, reach(r.Start, i.minutes(), idle))
+	}
 	if r.Final {
 		why = r.fail(a.Calls)
 	}
@@ -865,11 +990,7 @@ func (r *Result) wait(p Plan, i Item, s Scene, results map[string]Result) {
 		r.classify()
 		// It had to wait for the others, so it did not come to its class before them.
 		for _, d := range i.DependsOn {
-			if end := results[d].End; r.End.IsZero() || end.IsZero() {
-				r.End = time.Time{}
-			} else {
-				r.End = later(r.End, end)
-			}
+			r.End = joint(r.End, results[d].End)
 		}
 	case s.Phase != "confirmed" && s.Phase != "active" && s.Phase != "ended":
 		r.set("not_scheduled")
@@ -880,6 +1001,14 @@ func (r *Result) wait(p Plan, i Item, s Scene, results map[string]Result) {
 	default:
 		r.set("queued")
 	}
+}
+
+// joint is when two things are done. Nobody can tell when one of the times is missing.
+func joint(a, b time.Time) time.Time {
+	if a.IsZero() || b.IsZero() {
+		return time.Time{}
+	}
+	return later(a, b)
 }
 
 // causes lists why an item was never started, the earliest first.

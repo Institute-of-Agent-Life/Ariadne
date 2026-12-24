@@ -339,8 +339,8 @@ func TestWorkNeedsItsOwnGrant(t *testing.T) {
 
 func TestCarryKeepsEvidenceOnly(t *testing.T) {
 	old := night(t, nil, item("a"), item("b"))
-	done := Result{Batch: old.Batch(), Item: "a", Status: "evidence", Calls: 3, End: after(4), Reads: []Judgment{{Unit: run("base")}}}
-	idle := Result{Batch: old.Batch(), Item: "b", Status: "stopped"}
+	done, idle := made(old, "a", "evidence"), made(old, "b", "stopped")
+	done.Calls, done.End = 3, after(4)
 	results := map[string]Result{"a": done, "b": idle}
 	jobs := map[string][]string{"a": {"exited"}, "b": {"abandoned"}}
 	next := old

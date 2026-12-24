@@ -61,7 +61,7 @@ func rehearse(t *testing.T, name string, gaps []Interval) *rehearsal {
 
 func (r *rehearsal) results() map[string]Result {
 	r.t.Helper()
-	out, e := Assess(r.p, r.work, r.ev, Scene{Phase: "active", Now: r.now, Interruptions: r.gaps, Stops: r.stops})
+	out, e := assess(r.t, r.p, r.work, r.ev, Scene{Phase: "active", Now: r.now, Interruptions: r.gaps, Stops: r.stops})
 	if e != nil {
 		r.t.Fatal(e)
 	}
@@ -344,7 +344,7 @@ func TestRecordedCarry(t *testing.T) {
 			work[c.Item] = Activity{Carried: &x}
 		}
 		now := p.Window.Start
-		after, e := Assess(p, work, outputs(t), Scene{Phase: "active", Now: now})
+		after, e := assess(t, p, work, outputs(t), Scene{Phase: "active", Now: now})
 		if e != nil {
 			t.Fatal(name, e)
 		}

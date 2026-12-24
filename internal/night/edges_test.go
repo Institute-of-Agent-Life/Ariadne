@@ -435,7 +435,8 @@ func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 	p := night(t, func(p *Plan) {
 		p.Budget, p.Deadlines = Budget{10, 0}, []Deadline{{"d", "submission", true, after(500)}}
 	}, item("a", due("d")), item("b"))
-	good := Result{Batch: p.Batch(), Item: "a", Status: "no_hit", Start: start, End: after(1)}
+	good := made(p, "a", "no_hit")
+	good.Start, good.End = start, after(1)
 	for name, change := range map[string]func(*Result){
 		"unknown state": func(r *Result) { r.Status = "fine" },
 		"no state":      func(r *Result) { r.Status = "" },
@@ -476,8 +477,8 @@ func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 		last.Version = 3
 		between := bad
 		between.Batch, between.Start, between.End = next.Batch(), time.Time{}, time.Time{}
-		found := map[string]Result{"a": good, "b": {Batch: p.Batch(), Item: "b", Status: "queued"}}
-		if c, e := Carry([]Past{{p, found, past[0].Executions}, {next, map[string]Result{"a": between, "b": {Batch: next.Batch(), Item: "b", Status: "queued"}}, past[0].Executions}}, last); e != nil || len(c) != 0 {
+		found := map[string]Result{"a": good, "b": made(p, "b", "queued")}
+		if c, e := Carry([]Past{{p, found, past[0].Executions}, {next, map[string]Result{"a": between, "b": made(next, "b", "queued")}, past[0].Executions}}, last); e != nil || len(c) != 0 {
 			t.Errorf("%s: takes over %+v from before it %v", name, c, e)
 		}
 		more := next
@@ -490,8 +491,8 @@ func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 		}
 	}
 	// Two amounts that no number holds together never become a complete account.
-	big, small := good, Result{Batch: p.Batch(), Item: "b", Status: "no_hit", Cost: Cost{Settled: 1}}
-	big.Cost.Settled = math.MaxInt64
+	big, small := good, made(p, "b", "no_hit")
+	big.Cost.Settled, small.Cost.Settled = math.MaxInt64, 1
 	if x := Reconcile(p, map[string]Result{"a": big, "b": small}, nil, nil); x.Complete || x.Cost != (Cost{Settled: 1}) {
 		t.Errorf("%+v", x)
 	}
@@ -551,7 +552,7 @@ func TestCarriedEvidenceWaitsForNothingElse(t *testing.T) {
 	read.End = after(1)
 	work := map[string]Activity{"a": {Start: start, Calls: []Call{read}, Report: says("no_hit")}, "b": {Start: start, Calls: []Call{read}}}
 	s := Scene{Phase: "active", Now: after(2)}
-	results, e := Assess(a, work, facts(nil), s)
+	results, e := assess(t, a, work, facts(nil), s)
 	if e != nil || results["b"].Status != "evidence" {
 		t.Fatal(results["b"], e)
 	}
@@ -605,7 +606,7 @@ func TestCarriedEvidenceWaitsForNothingElse(t *testing.T) {
 	p := night(t, at(2), items()...)
 	open := call("describe_run", run("base"))
 	open.End = time.Time{}
-	results, e = Assess(p, map[string]Activity{"a": {Start: after(2), Closed: true, Calls: []Call{open}}, "b": {Carried: &kept}}, facts(nil), Scene{Phase: "active", Now: after(8)})
+	results, e = assess(t, p, map[string]Activity{"a": {Start: after(2), Closed: true, Calls: []Call{open}}, "b": {Carried: &kept}}, facts(nil), Scene{Phase: "active", Now: after(8)})
 	if e != nil || results["b"].Status != "evidence" || !results["b"].End.IsZero() {
 		t.Errorf("%s, ended %s, %v", results["b"].Status, stamp(results["b"].End), e)
 	}
@@ -645,7 +646,7 @@ func TestUnknownEndIsNotInTime(t *testing.T) {
 		"an earlier job repeated":    {[]Call{read, reused}, false},
 		"no work at all":             {nil, false},
 	} {
-		results, e := Assess(p, map[string]Activity{"a": {Start: start, Calls: x.calls, Report: says("no_hit")}}, facts(nil), Scene{Phase: "active", Now: after(9)})
+		results, e := assess(t, p, map[string]Activity{"a": {Start: start, Calls: x.calls, Report: says("no_hit")}}, facts(nil), Scene{Phase: "active", Now: after(9)})
 		if e != nil || !results["a"].ended() {
 			t.Fatal(name, results["a"].Status, e)
 		}

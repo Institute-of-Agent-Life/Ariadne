@@ -23,7 +23,8 @@ func TestWhatIsWorthTelling(t *testing.T) {
 		{"core", "evidence", "no_valid_claim", "probe", "important"}, {"near", "evidence", "no_valid_claim", "probe", ""}, {"core", "no_hit", "no_valid_claim", "probe", ""},
 		{"core", "evidence", "call_failed", "input", "important"}, {"a", "evidence", "call_failed", "", "progress"},
 	} {
-		r := Result{Batch: p.Batch(), Item: x.item, Status: x.status, Flags: []string{x.flag}}
+		r := made(p, x.item, x.status)
+		r.Flags = []string{x.flag}
 		n, send, e := ResultNotice(p, r, x.found)
 		if e != nil || n.Kind != x.want || send != (x.want != "") {
 			t.Errorf("%+v: %q %v %v", x, n.Kind, send, e)
@@ -36,7 +37,8 @@ func TestWhatIsWorthTelling(t *testing.T) {
 
 func TestNoticesAreSentOnce(t *testing.T) {
 	p := night(t, nil, item("a"))
-	r := Result{Batch: p.Batch(), Item: "a", Status: "failed", Reasons: []string{"tool_error"}}
+	r := made(p, "a", "failed")
+	r.Reasons = []string{"tool_error"}
 	of := func(p Plan, r Result) Notice {
 		r.Batch = p.Batch()
 		n, _, e := ResultNotice(p, r, "")
@@ -107,16 +109,16 @@ func TestHostIsReported(t *testing.T) {
 
 func TestReconciliationListsEveryItem(t *testing.T) {
 	p := night(t, nil, item("found"), item("late"), item("stuck"), item("cut"), item("lost"), item("odd"))
-	claim := Claim{"c1", run("other")}
 	results := map[string]Result{
-		"found": {Status: "evidence", Hits: []Claim{claim}, Prepared: []string{"proposal"}, Cost: Cost{Settled: 3}, CarriedFrom: "np-0123456789abcdef@0"},
+		"found": {Status: "evidence", Prepared: []string{"proposal"}, Cost: Cost{Settled: 3}, CarriedFrom: "np-0123456789abcdef@0"},
 		"late":  {Status: "not_started", Reasons: []string{"asleep", "window_end"}},
 		"stuck": {Status: "blocked"},
 		"cut":   {Status: "offline", Cost: Cost{Unknown: 2, Committed: 5}},
 		"odd":   {Status: "fine"},
 	}
 	for id, r := range results {
-		r.Item, r.Batch = id, p.Batch()
+		x := made(p, id, r.Status)
+		r.Item, r.Batch, r.Scope, r.Covered, r.Reads, r.Hits = id, p.Batch(), x.Scope, x.Covered, x.Reads, x.Hits
 		results[id] = r
 	}
 	gaps := []Interval{{Reason: "asleep", From: after(-60), To: after(0)}, {Reason: "core_down", From: after(500), To: after(600)}, {Reason: "network_offline", From: after(3)}}
@@ -145,7 +147,7 @@ func TestReconciliationListsEveryItem(t *testing.T) {
 		t.Errorf("results of another batch are counted: %+v", y)
 	}
 	for _, id := range []string{"found", "lost", "odd"} {
-		results[id] = Result{Batch: p.Batch(), Item: id, Status: "no_hit"}
+		results[id] = made(p, id, "no_hit")
 	}
 	if !Reconcile(p, results, nil, nil).Complete {
 		t.Error("a complete batch is called incomplete")
