@@ -635,7 +635,7 @@ test('一条缺了内容的不拖垮整页，写明是哪一条，来源数不�
   expect(el('lib-unread').textContent).toContain('主张读不到（c2）')
 })
 
-test('对齐表里没有读到的主张不会被悄悄去掉，换了版本的要看过', async () => {
+test.each([['看过 v2 了，按它对齐', '不再对齐它'], ['不再对齐它', '看过 v2 了，按它对齐']])('对齐表里没有读到的主张不会被悄悄去掉，换了版本的要看过：先按“%s”还不能保存', async (first, second) => {
   const cells = (state: string) => ['c1', 'c2'].map(c => ({ claim: ref('claim', c), text: '', state, passages: null }))
   lists.claims = { claims: [claimed('c1'), claimed('c2', {}, {}, 2), claimed('c3')], unread: [] }
   lists.alignments = { objects: [{ ref: ref('alignment', 'a1'), content: { claims: [ref('claim', 'c1'), ref('claim', 'c2'), ref('claim', 'c9')], conflicts: null,
@@ -646,9 +646,9 @@ test('对齐表里没有读到的主张不会被悄悄去掉，换了版本的�
   expect(el('lib-align-gone').textContent).toContain('c9 v1 没有读到')
   expect(el('lib-align-moved').textContent).toContain('现在的 v2')
   expect(el('lib-align-save').disabled).toBe(true)
-  await press(button('看过 v2 了，按它对齐'))
+  await press(button(first))
   expect(el('lib-align-save').disabled).toBe(true)
-  await press(button('不再对齐它'))
+  await press(button(second))
   answer = () => ({ ref: ref('alignment', 'a1', 2), content: {} })
   await click('lib-align-save')
   expect(writes[0].body).toMatchObject({ id: 'a1', base_version: 1, claims: [ref('claim', 'c1'), ref('claim', 'c2', 2)] })
