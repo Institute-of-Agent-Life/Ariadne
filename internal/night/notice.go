@@ -47,6 +47,9 @@ var Troubleshooting = []string{"verification", "input", "probe"}
 // to an end.
 func ResultNotice(p Plan, r Result, found string) (Notice, bool, error) {
 	i, ok := p.item(r.Item)
+	if ok && r.Batch == p.Batch() {
+		r = p.result(i, map[string]Result{i.ID: r})
+	}
 	if !ok || r.Batch != p.Batch() || found != "" && !slices.Contains(Troubleshooting, found) {
 		return Notice{}, false, ErrState
 	}
@@ -162,7 +165,8 @@ type Counterexample struct {
 }
 
 // Reconciliation holds a batch against its own order and no other. Complete is
-// false when a record is missing, and then the costs are only a lower bound.
+// false when a record is missing or cannot be true, or when no number holds the sum,
+// and then the costs are only a lower bound.
 type Reconciliation struct {
 	Batch           string           `json:"batch"`
 	Study           refs.Study       `json:"study"`
@@ -183,16 +187,20 @@ func Reconcile(p Plan, results map[string]Result, interruptions []Interval, stop
 		Alternatives: []string{}, Interruptions: []Interval{}, Stops: []Stop{},
 	}
 	for _, i := range p.Items {
-		r, ok := results[i.ID]
-		if !ok || r.Item != i.ID || r.Batch != p.Batch() || section[r.Status] == "" {
+		r := p.result(i, results)
+		if r.Status == unreadable {
 			out.Complete = false
 			out.Items = append(out.Items, Entry{i, unreadable, nil})
 			continue
 		}
 		out.Items = append(out.Items, Entry{i, section[r.Status], &r})
-		out.Cost.Settled += r.Cost.Settled
-		out.Cost.Unknown += r.Cost.Unknown
-		out.Cost.Committed += r.Cost.Committed
+		for _, x := range [][2]*int64{{&out.Cost.Settled, &r.Cost.Settled}, {&out.Cost.Unknown, &r.Cost.Unknown}, {&out.Cost.Committed, &r.Cost.Committed}} {
+			if sum, ok := plus(*x[0], *x[1]); ok {
+				*x[0] = sum
+			} else {
+				out.Complete = false
+			}
+		}
 		for _, c := range r.Hits {
 			out.Counterexamples = append(out.Counterexamples, Counterexample{i.ID, c})
 		}

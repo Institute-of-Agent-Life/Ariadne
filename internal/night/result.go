@@ -15,7 +15,9 @@ type Needs struct {
 // Call is one piece of work of an item, as the job store recorded it. Role is
 // model_turn, tool_call or preview. Exec and Outcome are the states of the job.
 // Units are taken from the arguments that were actually used, and Response is
-// the digest of the answer. An empty Response means that nothing was read.
+// the digest of the answer. An empty Response means that nothing was read. Start
+// and End are zero when the store has no such time: work that was lost before it
+// was accepted, or that only repeats an earlier job, never got a beginning.
 type Call struct {
 	Job      string    `json:"job"`
 	Role     string    `json:"role"`
@@ -32,21 +34,21 @@ type Call struct {
 	Preview  *Unit     `json:"preview"` // the verified preview that this work made
 }
 
-// outcomes lists every state of a job with the outcomes that go with it.
+// outcomes lists every state of a job with the outcomes that go with it. A job
+// that ends as exited and abandoned was lost, and the researcher gave it up without
+// knowing what it cost. One that is doubted after it ended keeps its outcome.
 var outcomes = map[string][]string{
-	"registered": {""}, "reserved": {""}, "intent": {""}, "started": {""}, "unverified": {""},
-	"exited": {"succeeded", "failed", "stopped", "blocked"}, "abandoned": {"abandoned"},
-}
-
-// begins tells whether work in this state was started for sure.
-func (c Call) begins() bool {
-	return c.Exec == "started" || c.Exec == "unverified" || c.Exec == "exited" && c.Outcome != "blocked"
+	"registered": {""}, "reserved": {""}, "intent": {""}, "started": {""}, "abandoned": {"abandoned"},
+	"exited":     {"succeeded", "failed", "stopped", "blocked", "abandoned"},
+	"unverified": {"", "succeeded", "failed", "stopped", "blocked", "abandoned"},
 }
 
 func (c Call) over() bool   { return c.Exec == "exited" || c.Exec == "abandoned" }
 func (c Call) sent() bool   { return c.Exec != "registered" && c.Exec != "reserved" }
 func (c Call) worked() bool { return c.Exec == "exited" && c.Outcome == "succeeded" }
-func (c Call) failed() bool { return c.Exec == "exited" && c.Outcome != "succeeded" }
+func (c Call) failed() bool {
+	return c.Exec == "exited" && c.Outcome != "succeeded" && c.Outcome != "abandoned"
+}
 func (c Call) reads() bool {
 	return c.Role == "tool_call" && slices.Contains([]string{"describe_run", "describe_unit", "contrast"}, c.Tool)
 }
@@ -184,6 +186,7 @@ type Result struct {
 	Succeeded   int           `json:"succeeded"`
 	Failed      int           `json:"failed"`
 	InFlight    int           `json:"in_flight"`
+	Lost        int           `json:"lost"` // the ones in flight of which nobody knows whether they still run
 	Cost        Cost          `json:"cost"`
 	Suspended   time.Duration `json:"suspended"` // time since Start in which the computer could not work
 	Intervals   []Interval    `json:"intervals"`
@@ -191,8 +194,9 @@ type Result struct {
 	Waiting     string        `json:"waiting"`
 	CarriedFrom string        `json:"carried_from"`
 	CarriedUse  int           `json:"carried_calls"`
-	Last        time.Time     `json:"last"` // when its last step began
-	End         time.Time     `json:"end"`  // when the last work ended, for an item that has a class
+	Last        time.Time     `json:"last"`    // when its last step began
+	Resumed     time.Time     `json:"resumed"` // when the workspace came back while a step went on
+	End         time.Time     `json:"end"`     // when it came to its class, or zero when that is not on record
 	// Closing is report or closed once the model takes no further step by itself.
 	Closing string `json:"closing"`
 	Standing
@@ -203,15 +207,44 @@ type Result struct {
 
 // Standing says whether an item may take a further step. Barred is the reason why
 // not, and Final that this holds for the rest of the batch. Paused is set for an
-// item that stopped with its channel and took no step since. It needs a place and
-// money again.
+// item that gave its place away and took no step since: it has to be given one
+// again. It needs money again too, unless that was Kept. Reached names the exit
+// condition that the item meets.
 type Standing struct {
-	Barred string `json:"barred"`
-	Final  bool   `json:"final"`
-	Paused bool   `json:"paused"`
+	Barred  string `json:"barred"`
+	Final   bool   `json:"final"`
+	Paused  bool   `json:"paused"`
+	Kept    bool   `json:"kept"`
+	Reached string `json:"reached"`
+}
+
+// finish is why an item takes no further step by itself: it reported, its model
+// stopped, or it met its exit condition before anything stopped it.
+func (r Result) finish() string {
+	if r.Final && (r.Barred == r.Closing || r.Barred == r.Reached) {
+		return r.Barred
+	}
+	return ""
+}
+
+// cut tells whether sight of the item was lost, or of what it found. It has no
+// place then, and what is left of its limit stays set aside.
+func (r Result) cut() bool {
+	return r.away || r.Lost > 0 || len(r.Intervals) > 0 || r.Status == "offline" || r.Status == "blocked"
 }
 
 const unreadable = "unreadable"
+
+// result gives what is on record for an item, or an unreadable one when that cannot
+// be true: it belongs to another item or batch, or its state or its costs are none
+// that Assess gives. Everyone who counts results reads them here.
+func (p Plan) result(i Item, results map[string]Result) Result {
+	r := results[i.ID]
+	if r.Item != i.ID || r.Batch != p.Batch() || section[r.Status] == "" || !r.Cost.valid() {
+		return Result{Batch: p.Batch(), Item: i.ID, Status: unreadable, Reasons: []string{unreadable}}
+	}
+	return r
+}
 
 var classes = []string{"evidence", "no_hit", "insufficient", "failed"}
 
@@ -227,31 +260,66 @@ func (r Result) active() bool {
 // that decides this, for what is now as for what is simulated.
 func (r *Result) bar(p Plan, i Item, stops []Stop, exhausted []string, now time.Time) {
 	r.Standing = Standing{}
-	stopped := func(scope, reason string) *Stop {
+	if r.ended() || r.Status == unreadable {
+		return
+	}
+	last := func(scope, reason string) *Stop {
 		for n := range slices.Backward(stops) {
-			if x := &stops[n]; x.Batch == p.Batch() && x.Scope == scope && x.Reason == reason && x.covers(i) {
+			if x := &stops[n]; x.Batch == p.Batch() && x.Scope == scope && (x.Reason == reason || reason == "") && x.covers(i) {
 				return x
 			}
 		}
 		return nil
 	}
-	// One that is cut off keeps its money, whatever else holds it back.
-	cut := r.Status == "offline" || r.Status == "blocked" || r.away
-	at := r.elapsed(p, now)
-	reached := r.Dispatched() && r.exit(i, at) != "" // it needs neither money nor an answer
-	switch pause := stopped("channel", "budget_exhausted"); {
-	case r.ended() || r.Status == unreadable:
-	case r.Dispatched() && r.Closing != "":
-		r.Standing = Standing{Barred: r.Closing, Final: true}
-	case r.Waiting != "" && !reached || stopped("item", "needs_decision") != nil:
-		r.Standing = Standing{Barred: "needs_decision", Final: true}
-	case stopped("item", "budget_exhausted") != nil || !cut && !reached && r.used(i, at):
-		r.Standing = Standing{Barred: "budget_exhausted", Final: true}
-	case slices.Contains(exhausted, i.Channel):
-		r.Standing = Standing{Barred: "budget_exhausted", Paused: r.Dispatched() && !cut}
-	default:
-		r.Paused = r.Dispatched() && !cut && pause != nil && !pause.At.Before(r.step())
+	since := func(x *Stop) bool { return x != nil && !x.At.Before(r.step()) }
+	at, begun := r.elapsed(p, now), r.Dispatched()
+	reached, late := r.exit(i, at), ""
+	if begun && reached != "" {
+		late = r.late(p, i, stops)
 	}
+	switch {
+	case begun && r.Closing != "":
+		r.Standing = Standing{Barred: r.Closing, Final: true}
+	case begun && reached != "" && late == "": // it needs neither money nor an answer
+		r.Standing = Standing{Barred: reached, Final: true, Reached: reached}
+	case r.Waiting != "" || last("item", "needs_decision") != nil:
+		r.Standing = Standing{Barred: "needs_decision", Final: true}
+	// One that is cut off keeps its money, whatever else holds it back.
+	case last("item", "budget_exhausted") != nil || !r.cut() && r.used(i, at):
+		r.Standing = Standing{Barred: "budget_exhausted", Final: true}
+	case late != "":
+		r.Standing = Standing{Barred: late, Final: true, Reached: reached}
+	case reached != "": // by what it took over, so it waits only for others
+		r.Standing = Standing{Reached: reached}
+	case slices.Contains(exhausted, i.Channel):
+		r.Standing = Standing{Barred: "budget_exhausted", Paused: begun && !r.cut()}
+	case begun && !r.cut():
+		channel, place := since(last("channel", "budget_exhausted")), since(last("place", ""))
+		r.Standing = Standing{Paused: channel || place, Kept: place && !channel}
+	}
+}
+
+// late finds the stop that came before the item met its exit condition. What an
+// item meets only afterwards, as when a cost is settled, does not undo the stop.
+func (r Result) late(p Plan, i Item, stops []Stop) string {
+	for _, x := range stops {
+		since := r.step()
+		if x.Reason == "workspace_offline" {
+			since = later(since, r.Resumed)
+		}
+		switch {
+		case x.Batch != p.Batch() || !x.covers(i) || x.Scope == "place" || x.Scope == "plan" && x.Reason == "budget_exhausted":
+		case slices.Contains(x.Reached, i.ID) || slices.Contains(x.Completed, i.ID):
+		case x.lasting() || !x.At.Before(since):
+			return x.Reason
+		}
+	}
+	return ""
+}
+
+// lasting tells whether nothing that a stop covers goes on in the same batch.
+func (x Stop) lasting() bool {
+	return x.Scope == "item" || slices.Contains([]string{"window_end", "superseded", "revoked"}, x.Reason)
 }
 
 // step is when the item last began something.
@@ -262,14 +330,24 @@ func (r Result) step() time.Time { return later(r.Start, r.Last) }
 // in any case.
 func (r Result) claims() (slot, money bool) {
 	switch {
-	case !r.Dispatched() || r.ended() || r.Status == unreadable || r.Paused:
+	case !r.Dispatched() || r.ended() || r.Status == unreadable:
 		return false, false
 	case r.Final:
-		return r.InFlight > 0 && r.Barred != "needs_decision", false
-	case r.Status == "offline" || r.Status == "blocked":
-		return false, true
+		return r.InFlight > 0 && !r.cut() && r.Barred != "needs_decision", false
+	case r.Paused:
+		return false, r.Kept
+	case r.Status == "stopped":
+		return false, false
 	}
-	return r.Status != "stopped", r.Status != "stopped"
+	return !r.cut(), true
+}
+
+// held is what has to stay set aside for an item, besides what it has spent.
+func (r Result) held(i Item) int64 {
+	if _, money := r.claims(); money {
+		return max(r.Cost.Committed, r.left(i))
+	}
+	return r.Cost.Committed
 }
 
 func (r Result) reason() string {
@@ -309,7 +387,7 @@ func Assess(p Plan, work map[string]Activity, ev Evidence, s Scene) (map[string]
 		i, _ := p.item(id)
 		a, ok := work[id]
 		if !ok || !a.valid() || a.Carried != nil && a.Carried.Item != id {
-			out[id] = Result{Batch: p.Batch(), Item: id, Status: unreadable, Reasons: []string{unreadable}}
+			out[id] = p.result(i, nil)
 			continue
 		}
 		r := gather(i, a, ev)
@@ -326,7 +404,7 @@ func Assess(p Plan, work map[string]Activity, ev Evidence, s Scene) (map[string]
 
 func (a Activity) valid() bool {
 	return a.Cost.valid() && (!a.Start.IsZero() || len(a.Calls) == 0 && a.Report == nil) && all(a.Calls, func(c Call) bool {
-		return slices.Contains(outcomes[c.Exec], c.Outcome) && (!c.begins() || !c.Start.IsZero()) && slices.Contains([]string{"model_turn", "tool_call", "preview"}, c.Role)
+		return slices.Contains(outcomes[c.Exec], c.Outcome) && (c.Exec != "started" || !c.Start.IsZero()) && slices.Contains([]string{"model_turn", "tool_call", "preview"}, c.Role)
 	})
 }
 
@@ -335,7 +413,7 @@ func gather(i Item, a Activity, ev Evidence) Result {
 	r := Result{
 		Item: i.ID, Reasons: []string{}, Flags: []string{}, Start: a.Start, Reads: []Judgment{}, Attempts: []bool{},
 		Hits: []Claim{}, Unreported: []Claim{}, FalseClaims: []Claim{}, Guesses: []Guess{}, Speculation: []string{}, Delivery: []Product{},
-		Prepared: []string{}, Cost: a.Cost, Intervals: []Interval{}, Waiting: a.Waiting, End: a.Start,
+		Prepared: []string{}, Cost: a.Cost, Intervals: []Interval{}, Waiting: a.Waiting, End: lastEnd(a.Calls),
 	}
 	switch {
 	case a.Report != nil:
@@ -374,7 +452,9 @@ func gather(i Item, a Activity, ev Evidence) Result {
 	}
 	if c := a.Carried; c != nil {
 		r.carried = c
-		r.CarriedFrom, r.CarriedUse, r.End = c.From, c.Calls, later(r.End, c.End)
+		if r.CarriedFrom, r.CarriedUse = c.From, c.Calls; a.Start.IsZero() {
+			r.End = c.End
+		}
 		for _, u := range c.Reads {
 			allowed[u.Key()] = true
 			read(u)
@@ -395,8 +475,8 @@ func gather(i Item, a Activity, ev Evidence) Result {
 				r.Hits = append(r.Hits, Claim{c.ID, j.Unit})
 			}
 		}
-		r.deliver(i, j.Unit, source)
 	}
+	r.deliver(i, source)
 	r.away = source.away
 	r.Unreported = append(r.Unreported, r.Hits...)
 	if a.Report != nil {
@@ -406,9 +486,12 @@ func gather(i Item, a Activity, ev Evidence) Result {
 }
 
 func (r *Result) count(c Call) {
-	r.Last, r.End = later(r.Last, c.Start), later(r.End, c.End)
+	r.Last = later(r.Last, c.Start)
 	if !c.over() {
 		r.InFlight++
+	}
+	if c.Exec == "unverified" {
+		r.Lost++
 	}
 	if c.Role == "tool_call" && c.sent() {
 		r.Calls++
@@ -423,24 +506,45 @@ func (r *Result) count(c Call) {
 	}
 }
 
-func (r *Result) deliver(i Item, u Unit, ev *reader) {
-	for _, path := range i.paths() {
+// lastEnd is when the last work ended. It is zero as soon as work ran of which the
+// end is not on record, since that may have been the last. What was refused before
+// it began ends nothing, unless nothing came after it.
+func lastEnd(calls []Call) (end time.Time) {
+	for n, c := range calls {
+		never := c.Start.IsZero() && (c.Outcome == "blocked" || c.Exec == "abandoned")
+		if c.End.IsZero() && (!never || n == len(calls)-1) {
+			return time.Time{}
+		}
+		end = later(end, c.End)
+	}
+	return end
+}
+
+// deliver lists the files that the evaluations rest on: those of each unit that was
+// read, and those that it was compared with.
+func (r *Result) deliver(i Item, ev *reader) {
+	add := func(u Unit, path string) {
 		digest, _ := ev.verified(u, path)
 		r.Delivery = append(r.Delivery, Product{u, path, digest})
 	}
-}
-
-// paths lists the files of a unit that the item reads its fields from.
-func (i Item) paths() []string {
-	var out []string
+	for _, j := range r.Reads {
+		for _, path := range i.files(j.Unit) {
+			add(j.Unit, path)
+		}
+	}
+	if !slices.ContainsFunc(r.Reads, func(j Judgment) bool { return ev.whole(i, j.Unit) }) {
+		return // then nothing was compared
+	}
 	for _, c := range i.Checks {
-		out = append(out, c.Field.Path)
+		if !c.compares() {
+			continue
+		}
+		b := c.Baseline
+		digest, _ := ev.verified(b.unit(), b.Path)
+		if !slices.ContainsFunc(r.Delivery, func(x Product) bool { return x.Unit.Run == b.Run && x.Path == b.Path && x.SHA256 == digest }) {
+			add(b.unit(), b.Path)
+		}
 	}
-	if i.Precision != nil {
-		out = append(out, i.Precision.Field.Path)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }
 
 // compare sets the claims of the model against what the core found.
@@ -485,8 +589,8 @@ func (r Result) elapsed(p Plan, now time.Time) time.Duration {
 }
 
 // pauses are the times in which an item was stopped by itself: for the rest of the
-// batch, or with its channel until its next step. Without them it would come to
-// another end only because time goes by.
+// batch, or without its channel or a place until its next step. Without them it
+// would come to another end only because time goes by.
 func (s Scene) pauses(p Plan, i Item, calls []Call) []Interval {
 	var out []Interval
 	for _, x := range s.Stops {
@@ -495,7 +599,7 @@ func (s Scene) pauses(p Plan, i Item, calls []Call) []Interval {
 		}
 		v := Interval{Reason: x.Reason, From: x.At}
 		for _, c := range calls {
-			if x.Scope == "channel" && c.Start.After(x.At) && (v.To.IsZero() || c.Start.Before(v.To)) {
+			if x.Scope != "item" && c.Start.After(x.At) && (v.To.IsZero() || c.Start.Before(v.To)) {
 				v.To = c.Start
 			}
 		}
@@ -596,15 +700,16 @@ func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
 	r.Suspended = s.suspended(p, r.Start, s.pauses(p, i, a.Calls))
 	r.cutOff(a, s)
 	r.bar(p, i, s.Stops, s.Exhausted, s.Now)
-	finished := r.Closing != "" || !r.Final && r.exit(i, r.elapsed(p, s.Now)) != ""
-	if finished || r.Final {
-		r.fail(a)
+	finished, why := r.finish() != "", ""
+	if r.Final {
+		why = r.fail(a.Calls)
 	}
 	switch {
 	case finished && r.InFlight == 0:
-		// What was found stands, and what is out of reach may hold a hit.
-		if r.Failure != nil && len(r.Hits) == 0 && !r.away {
-			r.set("failed", r.why(a))
+		// What was found stands, and what is out of reach may hold a hit. A model
+		// that reported came to its end by itself, whatever failed on the way.
+		if r.Failure != nil && a.Report == nil && len(r.Hits) == 0 && !r.away {
+			r.set("failed", why)
 			break
 		}
 		if r.Failure != nil {
@@ -616,17 +721,19 @@ func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
 		r.classify()
 	case r.Final && r.Barred == "needs_decision" && r.Waiting != "":
 		r.set("blocked", r.Waiting)
-	case r.Final && r.Closing == "":
+	case r.Final && !finished:
 		r.set("stopped", r.Barred)
 	case r.Status == "offline":
 	case !s.Now.Before(p.Window.End):
 		r.set("stopped", "window_end")
 	case s.Phase != "confirmed" && s.Phase != "active":
 		r.set("stopped", s.Phase)
-	case r.Paused:
+	case r.Paused && !r.Kept:
 		r.set("stopped", "budget_exhausted")
 	case r.away:
 		r.set("offline", "evidence_offline")
+	case r.Paused:
+		r.set("running", "slot")
 	}
 	if r.ended() {
 		r.Standing = Standing{}
@@ -637,9 +744,15 @@ func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
 func (r *Result) cutOff(a Activity, s Scene) {
 	var why []string
 	for _, v := range s.Interruptions {
+		// Without a beginning nobody can tell what the work met with.
 		hit := slices.ContainsFunc(a.Calls, func(c Call) bool {
-			return !c.over() && c.sent() && v.hits(c) && v.meets(c.Start, s.Now)
+			return !c.over() && c.sent() && !c.Start.IsZero() && v.hits(c) && v.meets(c.Start, s.Now)
 		})
+		if v.Reason == "workspace_offline" && slices.ContainsFunc(a.Calls, func(c Call) bool {
+			return !c.Start.IsZero() && c.Start.Before(v.To) && (!c.over() || c.End.After(v.To))
+		}) {
+			r.Resumed = later(r.Resumed, v.To)
+		}
 		if hit || v.Reason == "workspace_offline" && v.To.IsZero() && !v.From.After(s.Now) {
 			r.Intervals = append(r.Intervals, v)
 			why = append(why, v.Reason)
@@ -656,23 +769,29 @@ func (r *Result) cutOff(a Activity, s Scene) {
 	}
 }
 
-// fail notes the step at which an item came to its end. It is final because nothing
-// follows it, whoever decided that.
-func (r *Result) fail(a Activity) {
-	if len(a.Calls) == 0 || a.Report != nil {
-		return
+// fail notes the step at which an item came to its end, and names its kind. It is
+// final because nothing follows it, whoever decided that. The turn in which a model
+// reports may fail after the report, so what ended last counts too.
+func (r *Result) fail(calls []Call) string {
+	if len(calls) == 0 {
+		return ""
 	}
-	if c := a.Calls[len(a.Calls)-1]; c.failed() {
-		r.Failure = &Failure{c.Job, c.Tool, c.Error}
-		if c.Tool == "" {
-			r.Failure.Step = c.Role
+	last := len(calls) - 1
+	if !calls[last].failed() {
+		for n, c := range calls {
+			if !c.End.Before(calls[last].End) {
+				last = n
+			}
 		}
 	}
-}
-
-// why names the kind of the last call, which failed.
-func (r *Result) why(a Activity) string {
-	c := a.Calls[len(a.Calls)-1]
+	c := calls[last]
+	if !c.failed() || slices.ContainsFunc(calls[last+1:], func(x Call) bool { return !x.over() || !x.Start.Before(c.End) }) {
+		return "" // or something came after it
+	}
+	r.Failure = &Failure{c.Job, c.Tool, c.Error}
+	if c.Tool == "" {
+		r.Failure.Step = c.Role
+	}
 	if c.Outcome == "blocked" {
 		return "night_forbidden"
 	}
@@ -680,7 +799,7 @@ func (r *Result) why(a Activity) string {
 }
 
 func (x Stop) covers(i Item) bool {
-	return x.Scope == "plan" || x.Scope == "item" && x.Target == i.ID || x.Scope == "channel" && x.Target == i.Channel
+	return x.Scope == "plan" || (x.Scope == "item" || x.Scope == "place") && x.Target == i.ID || x.Scope == "channel" && x.Target == i.Channel
 }
 
 // gate tells whether what comes before an item lets it start, and why not. state
@@ -712,7 +831,7 @@ func (r Result) before() string {
 		return "failed"
 	case r.ended():
 		return "ended"
-	case r.Status == unreadable || r.Final && r.Closing == "":
+	case r.Status == unreadable || r.Final && r.finish() == "":
 		return "stuck"
 	case r.Status == "queued" || r.Status == "offline" || r.Dispatched() && (r.Status != "stopped" || r.Paused):
 		return "open"
@@ -744,6 +863,14 @@ func (r *Result) wait(p Plan, i Item, s Scene, results map[string]Result) {
 		r.set("blocked", "dependency_pending")
 	case gate == "" && r.carried != nil && r.exit(i, 0) != "":
 		r.classify()
+		// It had to wait for the others, so it did not come to its class before them.
+		for _, d := range i.DependsOn {
+			if end := results[d].End; r.End.IsZero() || end.IsZero() {
+				r.End = time.Time{}
+			} else {
+				r.End = later(r.End, end)
+			}
+		}
 	case s.Phase != "confirmed" && s.Phase != "active" && s.Phase != "ended":
 		r.set("not_scheduled")
 	case over || s.Phase == "ended":

@@ -55,13 +55,13 @@ func TallyEnded(p Plan, results map[string]Result) Ledger { return tally(p, resu
 func tally(p Plan, results map[string]Result, live bool) (l Ledger) {
 	reserved := closure(p)
 	for _, i := range p.Items {
-		r := results[i.ID]
+		r := p.result(i, results)
 		held := r.Cost.Committed
-		if _, money := r.claims(); live && money {
-			held = max(held, r.left(i))
-		}
-		if r.Item != i.ID || r.Batch != p.Batch() || r.Status == "" || r.Status == unreadable || !r.Cost.valid() {
-			r.Cost, held = Cost{}, i.Budget.MaxMicros
+		switch {
+		case r.Status == unreadable:
+			held = i.Budget.MaxMicros
+		case live:
+			held = r.held(i)
 		}
 		l.Settled += r.Cost.Settled
 		l.Unknown += r.Cost.Unknown
@@ -173,8 +173,8 @@ type State struct {
 
 // Choice is the decision for one item. Do is dispatch, continue, finish, stop,
 // wait or done. After finish and stop an item takes no further step, and work
-// that is under way may end. An item that had stopped with its channel gets a
-// place like a new one, so its continue has a priority too.
+// that is under way may end. An item that had given its place away gets one like a
+// new item, so its continue has a priority too.
 type Choice struct {
 	Item     string    `json:"item"`
 	Do       string    `json:"do"`
@@ -183,8 +183,9 @@ type Choice struct {
 }
 
 // Decision covers every item once, in the order of the plan. Dispatch repeats
-// the ones to start, first things first. Force holds the stops in effect, and
-// Record the ones among them that are new and have to be stored.
+// the ones to start, first things first. Force holds the stops in effect. Record
+// holds the ones among them that are new and have to be stored, and a mark of the
+// scope place for each item that gives its place away. Such a mark stops nothing.
 type Decision struct {
 	Items    []Choice `json:"items"`
 	Dispatch []string `json:"dispatch"`
@@ -201,8 +202,10 @@ func Next(p Plan, s State) (Decision, error) {
 	now := s.Clock.At
 	s.Results = maps.Clone(s.Results)
 	for _, i := range p.Items {
-		if r, ok := s.Results[i.ID]; ok && !s.Clock.Lost {
-			r.bar(p, i, s.Stops, s.Exhausted, now)
+		if r, ok := s.Results[i.ID]; ok && r.Item == i.ID && r.Batch == p.Batch() {
+			if r = p.result(i, s.Results); !s.Clock.Lost {
+				r.bar(p, i, s.Stops, s.Exhausted, now)
+			}
 			s.Results[i.ID] = r
 		}
 	}
@@ -246,6 +249,9 @@ func (d *decision) gate() (do, reason string) {
 	now, w := d.b.now, d.p.Window
 	switch {
 	case d.s.Phase != "confirmed" && d.s.Phase != "active":
+		if (d.s.Phase == "superseded" || d.s.Phase == "revoked") && !d.s.Clock.Lost {
+			d.halt("plan", d.p.ID, d.s.Phase)
+		}
 		return "stop", d.s.Phase
 	case d.s.Clock.Lost:
 		return "stop", "clock_lost"
@@ -267,11 +273,15 @@ func (d *decision) holds() {
 	for _, i := range d.p.Items {
 		r := d.s.Results[i.ID]
 		switch {
-		case r.ended() || r.Barred == "" || r.Closing != "" && r.Dispatched():
+		case r.ended() || r.Barred == "" || r.finish() != "":
+		case r.Final && r.Reached != "": // that stop is on record
 		case r.Final:
 			d.halt("item", i.ID, r.Barred)
 		case r.Dispatched() || r.Status == "queued":
 			d.halt("channel", i.Channel, r.Barred)
+		}
+		if slot, money := r.claims(); money && !slot && !r.Paused {
+			d.halt("place", i.ID, r.reason())
 		}
 	}
 }
@@ -296,7 +306,7 @@ func (d *decision) standing(i Item, do, reason string) error {
 	case !r.Dispatched() && !listed:
 		return ErrState
 	default:
-		if why := d.s.Host.offers(n); why != "" {
+		if why := d.s.Host.offers(n); why != "" && !d.b.ready[i.ID] {
 			d.b.veto[i.ID] = why
 			d.say(i.ID, "wait", why)
 		}
@@ -305,11 +315,7 @@ func (d *decision) standing(i Item, do, reason string) error {
 }
 
 func (d *decision) running(i Item, r Result) {
-	why := r.Closing
-	if why == "" && !r.Final {
-		why = r.exit(i, r.elapsed(d.p, d.b.now))
-	}
-	switch {
+	switch why := r.finish(); {
 	case why != "":
 		d.say(i.ID, "finish", why)
 	case r.Barred != "":
@@ -341,13 +347,16 @@ func (d *decision) dispatch() {
 		why = map[string]string{}
 	}
 	pending := d.b.pending()
-	broke := d.b.broke(pending, d.b.spent)
+	// What others have set aside may still come back, so only what is spent counts.
+	broke := d.b.broke(pending, d.b.spent, func(id string) int64 { return d.b.left[id] })
 	stuck := d.b.stuck(why)
 	if broke || stuck {
 		d.halt("plan", d.p.ID, "budget_exhausted")
 	}
 	for _, id := range pending {
 		switch {
+		case d.b.ready[id]:
+			d.say(id, "wait", "dependency_pending")
 		case broke || stuck && why[id] == "budget_exhausted":
 			d.say(id, "stop", "budget_exhausted")
 		case d.b.gate(id) != "":
@@ -369,7 +378,7 @@ func (d *decision) halt(scope, target, reason string) {
 	}
 	for n := range slices.Backward(d.s.Stops) {
 		if y := d.s.Stops[n]; x.same(y) && d.lasts(y) {
-			d.force = append(d.force, y)
+			d.keep(y)
 			return
 		}
 	}
@@ -377,13 +386,25 @@ func (d *decision) halt(scope, target, reason string) {
 	x.Completed = slices.DeleteFunc(x.Completed, outside)
 	x.InFlight = slices.DeleteFunc(x.InFlight, outside)
 	x.Pending = slices.DeleteFunc(x.Pending, outside)
-	d.force, d.record = append(d.force, x), append(d.record, x)
+	for _, i := range d.p.Items {
+		if r := d.s.Results[i.ID]; x.covers(i) && r.Reached != "" && r.finish() != "" {
+			x.Reached = append(x.Reached, i.ID)
+		}
+	}
+	d.keep(x)
+	d.record = append(d.record, x)
+}
+
+func (d *decision) keep(x Stop) {
+	if x.Scope != "place" {
+		d.force = append(d.force, x)
+	}
 }
 
 // lasts tells whether a stop that holds now is the one on record. It is another one
 // when something that it covers went on in between.
 func (d *decision) lasts(x Stop) bool {
-	if x.Scope == "item" || x.Reason == "window_end" {
+	if x.lasting() {
 		return true
 	}
 	return all(d.p.Items, func(i Item) bool {

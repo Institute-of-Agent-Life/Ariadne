@@ -59,7 +59,8 @@ func Carry(past []Past, next Plan) (map[string]Carried, error) {
 func carry(past []Past, next Item) (*Carried, error) {
 	blocked, last := "", -1
 	for n, b := range past {
-		if _, ok := b.Plan.item(next.ID); !ok {
+		i, ok := b.Plan.item(next.ID)
+		if !ok {
 			continue
 		}
 		r, known := b.Results[next.ID]
@@ -77,7 +78,7 @@ func carry(past []Past, next Item) (*Carried, error) {
 				blocked = "prior_running"
 			}
 		}
-		if r.Dispatched() || r.ended() || r.Status == unreadable {
+		if r = b.Plan.result(i, b.Results); r.Dispatched() || r.ended() || r.Status == unreadable {
 			last = n
 		}
 	}
@@ -88,7 +89,7 @@ func carry(past []Past, next Item) (*Carried, error) {
 		return nil, nil
 	}
 	old, _ := past[last].Plan.item(next.ID)
-	r := past[last].Results[next.ID]
+	r := past[last].Plan.result(old, past[last].Results)
 	if !same(old.content(), next.content()) || !r.ended() {
 		return nil, nil
 	}

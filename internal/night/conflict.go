@@ -15,7 +15,8 @@ type Delay struct {
 
 // Due lists the items that one deadline waits for. Short are the ones among Met
 // that take some of the time to review and to repair, and how much. Unfinished
-// ones would not end within the window, so no delay can be given for them.
+// ones would not end within the window, or have a class and nobody knows since
+// when, so no delay can be given for them.
 type Due struct {
 	Deadline   Deadline `json:"deadline"`
 	Met        []string `json:"met"`
@@ -46,8 +47,11 @@ func Dues(p Plan, f Forecast, results map[string]Result) []Due {
 				continue
 			}
 			at, planned := f.Finish[i.ID]
-			r := results[i.ID]
-			if r.ended() {
+			r := Result{}
+			if _, known := results[i.ID]; known {
+				r = p.result(i, results)
+			}
+			if r.ended() || r.Status == unreadable {
 				at, planned = r.End, !r.End.IsZero()
 			}
 			switch {

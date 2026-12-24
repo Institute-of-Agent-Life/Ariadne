@@ -118,8 +118,8 @@ func TestImpossibleOutcomesAreNoResults(t *testing.T) {
 	}{
 		{"exited", "succeeded", true}, {"exited", "failed", true}, {"exited", "stopped", true}, {"exited", "blocked", true}, {"abandoned", "abandoned", true},
 		{"registered", "", true}, {"reserved", "", true}, {"intent", "", true}, {"started", "", true}, {"unverified", "", true},
-		{"exited", "", false}, {"exited", "unknown", false}, {"exited", "abandoned", false}, {"abandoned", "", false}, {"abandoned", "succeeded", false},
-		{"started", "succeeded", false}, {"unverified", "failed", false}, {"registered", "blocked", false},
+		{"exited", "", false}, {"exited", "unknown", false}, {"exited", "abandoned", true}, {"abandoned", "", false}, {"abandoned", "succeeded", false},
+		{"started", "succeeded", false}, {"unverified", "failed", true}, {"unverified", "unknown", false}, {"registered", "blocked", false},
 	} {
 		c := call("describe_run", run("base"))
 		c.Exec, c.Outcome = x.exec, x.outcome

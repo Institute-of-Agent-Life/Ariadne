@@ -213,8 +213,9 @@ func TestRecordedNights(t *testing.T) {
 			}
 			compare(t, got, "results", name)
 			// The script of t09 looks at i3 again after its five minutes, when the
-			// volume is still away. It keeps what is left until the volume is back.
-			want := map[string]string{"v284": "plan window_end [queued]"}[name]
+			// volume is still away. It keeps what is left until the volume is back, and
+			// needs a new place then.
+			want := map[string]string{"t09": "place volume_offline []", "v284": "plan window_end [queued]"}[name]
 			var stops []string
 			for _, x := range r.stops {
 				stops = append(stops, fmt.Sprint(x.Scope, " ", x.Reason, " ", x.Pending))

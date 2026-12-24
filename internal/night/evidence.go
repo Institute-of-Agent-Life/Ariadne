@@ -91,17 +91,43 @@ func (j Judgment) hit() bool {
 	return false
 }
 
+// compares tells whether a check reads its baseline.
+func (c Check) compares() bool { return c.Op != "ci_excludes_zero" }
+
+// files lists every file of a unit that the item reads: for its checks, for its
+// precision, and where other units are compared with it.
+func (i Item) files(u Unit) []string {
+	var out []string
+	for _, c := range i.Checks {
+		out = append(out, c.Field.Path)
+		if c.compares() && c.Baseline.unit().Key() == u.Key() {
+			out = append(out, c.Baseline.Path)
+		}
+	}
+	if i.Precision != nil {
+		out = append(out, i.Precision.Field.Path)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// whole tells whether all that the item reads of a unit can be verified.
+func (r *reader) whole(i Item, u Unit) bool {
+	ok := true
+	for _, path := range i.files(u) {
+		_, e := r.verified(u, path)
+		ok = ok && e == nil
+	}
+	return ok
+}
+
 // judge evaluates every check of an item on one unit. A unit of which one file
-// cannot be verified supports nothing.
+// cannot be verified supports nothing, and nothing can be compared with it.
 func judge(i Item, u Unit, ev *reader) Judgment {
 	j := Judgment{Unit: u, Checks: map[string]string{}, Precision: Enough}
-	whole := true
-	for _, path := range i.paths() {
-		_, e := ev.verified(u, path)
-		whole = whole && e == nil
-	}
+	whole := ev.whole(i, u)
 	for _, c := range i.Checks {
-		if j.Checks[c.ID] = Undecidable; whole {
+		if j.Checks[c.ID] = Undecidable; whole && (!c.compares() || ev.whole(i, c.Baseline.unit())) {
 			j.Checks[c.ID] = evaluate(c, u, ev)
 		}
 	}
@@ -121,7 +147,7 @@ func judge(i Item, u Unit, ev *reader) Judgment {
 var tolerance = big.NewRat(1, 1_000_000_000)
 
 func evaluate(c Check, u Unit, ev Evidence) string {
-	if c.Op == "ci_excludes_zero" {
+	if !c.compares() {
 		low, high, ok := interval(ev, u, c.Field)
 		if !ok {
 			return Undecidable

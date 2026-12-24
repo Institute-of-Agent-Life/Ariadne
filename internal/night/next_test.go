@@ -68,7 +68,7 @@ func TestNextWaitsAndStops(t *testing.T) {
 		"clock lost":              {1, func(p *Plan, s *State) { s.Clock.Lost = true }, "a stop clock_lost, b stop clock_lost, c stop clock_lost", ""},
 		"clock derived":           {1, func(p *Plan, s *State) { s.Clock.Trusted = false }, "a dispatch, b wait slot, c wait dependency_pending", ""},
 		"derived time is decided": {1, func(p *Plan, s *State) { s.Clock = clock.Reading{At: after(540), Wall: after(1)} }, "a stop window_end, b stop window_end, c stop window_end", "plan window_end"},
-		"revoked":                 {1, func(p *Plan, s *State) { s.Phase = "revoked" }, "a stop revoked, b stop revoked, c stop revoked", ""},
+		"revoked":                 {1, func(p *Plan, s *State) { s.Phase = "revoked" }, "a stop revoked, b stop revoked, c stop revoked", "plan revoked"},
 		"draft":                   {1, func(p *Plan, s *State) { s.Phase = "draft" }, "a stop draft, b stop draft, c stop draft", ""},
 		"no network":              {1, func(p *Plan, s *State) { s.Host.Network = false; s.Needs["b"] = Needs{} }, "a wait network_offline, b dispatch, c wait network_offline", ""},
 		"volume gone":             {1, func(p *Plan, s *State) { s.Needs["a"] = Needs{Volumes: []string{"disk"}} }, "a wait volume_offline, b dispatch, c wait dependency_pending", ""},
@@ -85,7 +85,7 @@ func TestNextWaitsAndStops(t *testing.T) {
 		"one runs":           {1, func(p *Plan, s *State) { s.becomes("a", "running", 0, Cost{}) }, "a continue, b wait slot, c wait dependency_pending", ""},
 		"one used its time":  {5, func(p *Plan, s *State) { s.becomes("a", "running", 0, Cost{}) }, "a stop budget_exhausted, b wait slot, c wait dependency_pending", "item budget_exhausted"},
 		"one used its money": {1, func(p *Plan, s *State) { s.becomes("a", "running", 0, Cost{Settled: 9, Unknown: 1}) }, "a stop budget_exhausted, b wait slot, c wait dependency_pending", "item budget_exhausted"},
-		"one is cut off":     {1, func(p *Plan, s *State) { s.becomes("a", "offline", 0, Cost{}) }, "a wait offline, b dispatch, c wait dependency_pending", ""},
+		"one is cut off":     {1, func(p *Plan, s *State) { s.becomes("a", "offline", 0, Cost{}) }, "a wait offline, b dispatch, c wait dependency_pending", "place offline"},
 		"one stops, still working": {1, func(p *Plan, s *State) {
 			s.becomes("a", "stopped", 0, Cost{Settled: 10})
 			r := s.Results["a"]

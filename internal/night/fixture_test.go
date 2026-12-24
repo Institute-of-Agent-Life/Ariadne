@@ -299,10 +299,12 @@ type rounds struct {
 	stops     []Stop
 	limit     int
 	cut       bool // the workspace is gone
+	phase     string
+	now       time.Time
 }
 
 func begin(p Plan, work map[string]Activity) *rounds {
-	r := &rounds{p: p, work: map[string]Activity{}, ev: facts(nil), limit: 1}
+	r := &rounds{p: p, work: map[string]Activity{}, ev: facts(nil), limit: 1, phase: "active"}
 	for _, i := range p.Items {
 		r.work[i.ID] = work[i.ID]
 	}
@@ -311,13 +313,13 @@ func begin(p Plan, work map[string]Activity) *rounds {
 
 func (r *rounds) at(t *testing.T, now time.Time) (map[string]Result, Decision, string) {
 	t.Helper()
-	results, e := Assess(r.p, r.work, r.ev, Scene{Phase: "active", Now: now, Interruptions: r.gaps, Stops: r.stops, Exhausted: r.exhausted})
+	results, e := Assess(r.p, r.work, r.ev, Scene{Phase: r.phase, Now: now, Interruptions: r.gaps, Stops: r.stops, Exhausted: r.exhausted})
 	if e != nil {
 		t.Fatal(e)
 	}
 	s := scene(r.p, 0)
 	s.Clock.At, s.Clock.Wall, s.Results, s.Stops, s.Exhausted = now, now, results, r.stops, r.exhausted
-	s.Host.Limit, s.Host.Workspace = r.limit, !r.cut
+	s.Phase, s.Host.Limit, s.Host.Workspace = r.phase, r.limit, !r.cut
 	d, said := decide(t, r.p, s)
 	r.stops = append(slices.Clone(r.stops), d.Record...)
 	return results, d, said
@@ -331,3 +333,5 @@ func (r *rounds) records() string {
 	}
 	return strings.Join(out, ", ")
 }
+
+func (r *rounds) minute() int { return int(r.now.Sub(start) / time.Minute) }
