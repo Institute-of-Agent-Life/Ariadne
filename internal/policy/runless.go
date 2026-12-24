@@ -52,7 +52,22 @@ func searched(j *jobs.Job) (Object, error) {
 	if e != nil {
 		return Object{}, e
 	}
+	return searchObject(x)
+}
+
+func searchObject(x jobs.SearchBinding) (Object, error) {
 	raw, e := json.Marshal(map[string]any{"study": x.Study, "run": nil,
 		"libraries": []any{map[string]any{"id": x.Library, "disciplines": x.Disciplines}}})
 	return Object{Study: x.Study.ID, WallSeconds: searchSeconds, Runless: raw}, e
+}
+
+// MaySearch says whether the researcher may ask a database now. It goes by the
+// check that a search meets when it leaves, but for the limits.
+func (p Policy) MaySearch(x jobs.SearchBinding) bool {
+	o, e := searchObject(x)
+	if e == nil {
+		b := jobs.Binding{Kind: jobs.LibrarySearch, Executor: Local(), PolicyVersion: p.Version, GrantIDs: p.Given(Local(), "search_library")}
+		_, e = p.Authorize(&jobs.Job{Binding: b}, o, "search_library")
+	}
+	return e == nil
 }

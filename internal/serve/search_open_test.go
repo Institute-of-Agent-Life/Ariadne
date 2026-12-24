@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -1044,5 +1047,75 @@ func TestUnreadableJobs(t *testing.T) {
 	list, left, e := x.Searches(v86)
 	if e != nil || len(list) != 1 || list[0].Job != out.Job || len(left) != 1 || left[0].ID != "" || left[0].Message == "" {
 		t.Fatalf("%+v %+v %v", list, left, e)
+	}
+}
+
+// Before a search, the researcher hears which databases there are, what they ask
+// and where the grant reaches. The word of the list is that of the search.
+func TestDatabasesSayWhatIsGranted(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	granted := func(study refs.Study) map[string][]string {
+		t.Helper()
+		list, e := b.Databases(study)
+		must(t, e)
+		out := map[string][]string{}
+		for _, d := range list {
+			if d.Price != 3 || d.Lookup != (d.ID == "one") || !slices.Equal(d.Disciplines, []string{"psychology"}) {
+				t.Errorf("%+v", d)
+			}
+			out[d.ID] = d.Allowed
+		}
+		return out
+	}
+	if got := granted(v86); !reflect.DeepEqual(got, map[string][]string{"one": {}, "offline": {}}) {
+		t.Error(got)
+	}
+	if got := granted(refs.Study{ID: "v86"}); len(got) != 0 {
+		t.Error("a real study is offered a script:", got)
+	}
+	s := b.d.Jobs()
+	grant := func(version int, expires time.Time, id string) {
+		object := raw(t, map[string]any{"study": v86, "run": nil, "libraries": []any{map[string]any{"id": id, "disciplines": []string{"psychology"}}}})
+		must(t, policy.Publish(s, policy.Policy{Study: v86.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+			Object: policy.Object{Study: v86.ID, Runless: object}, ExpiresAt: expires}}}, true, version))
+	}
+	grant(0, time.Now().Add(time.Hour), "one")
+	if got := granted(v86); !reflect.DeepEqual(got, map[string][]string{"one": {"psychology"}, "offline": {}}) {
+		t.Error(got)
+	}
+	if got := granted(refs.Study{ID: "other", Synthetic: true}); len(got["one"]) != 0 {
+		t.Error("the grant of another study:", got)
+	}
+	_, e := b.Ask(t.Context(), v86, asking("no", "offline", "reply speed"))
+	if !errors.Is(e, policy.ErrDenied) {
+		t.Error(e)
+	}
+	grant(1, time.Now().Add(-time.Hour), "one")
+	if got := granted(v86); len(got["one"]) != 0 {
+		t.Error("a grant that is over:", got)
+	}
+}
+
+// A search that waits for its price is in the list, with the price and with the
+// request that goes on with it.
+func TestListShowsWhatWaits(t *testing.T) {
+	x := newSearching(t)
+	must(t, budget.Publish(x.s, budget.Config{}, true, 1))
+	if _, e := x.ask("first", "one", "reply speed"); !errors.Is(e, jobs.ErrBudget) {
+		t.Fatal(e)
+	}
+	must(t, x.Reconcile(t.Context()))
+	list, _, e := x.Searches(v86)
+	if e != nil || len(list) != 1 || list[0].State != library.Prepared || list[0].Asks == nil || *list[0].Asks != 3 || list[0].RequestID != "first" || list[0].Query.Query != "reply speed" {
+		t.Fatalf("%+v %v", list, e)
+	}
+	must(t, budget.Confirm(x.s, list[0].Job, 3, true))
+	if _, e = x.ask("first", "one", "reply speed"); e != nil {
+		t.Fatal(e)
+	}
+	if list, _, e = x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Finished || list[0].Asks != nil || x.requests("one") != 1 {
+		t.Fatalf("%+v %v", list, e)
 	}
 }

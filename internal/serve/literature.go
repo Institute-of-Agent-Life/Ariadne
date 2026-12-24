@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -46,6 +48,7 @@ var libraryRoutes = []route{
 	{"POST", "library/alignments", change(stored((*library.Store).SaveAlignment))},
 	{"GET", "library/reviews", (*visit).reviews},
 	{"POST", "library/reviews", change(stored((*library.Store).Settle))},
+	{"GET", "library/databases", about((*visit).databases)},
 	{"GET", "library/searches", about((*visit).searches)},
 	{"POST", "library/searches", change((*visit).search)},
 	{"POST", "library/searches/*/screening", changeOne("id", stored((*library.Store).SaveScreening))},
@@ -561,6 +564,44 @@ type SearchView struct {
 	Screening *refs.Object    `json:"screening"`
 	// Problem says why nobody can tell what an open search asked for.
 	Problem string `json:"problem"`
+	// RequestID goes on with an open search that the researcher asked for.
+	RequestID string `json:"request_id"`
+	// Asks is the price that a search waits for the researcher to accept.
+	Asks *int64 `json:"asks"`
+}
+
+// database is one that can be asked, and what a researcher needs to know before.
+type database struct {
+	library.Describe
+	Allowed []string `json:"allowed"` // the disciplines that are granted now
+}
+
+// Databases lists what a study can ask. The scripts answer only synthetic ones.
+func (b *Bench) Databases(study refs.Study) ([]database, error) {
+	p, e := policy.Current(b.d.Jobs(), study.ID)
+	if e != nil {
+		return nil, e
+	}
+	list := []database{}
+	for _, id := range slices.Sorted(maps.Keys(b.adapters)) {
+		a := b.adapters[id]
+		if _, scripted := a.(*library.Scripted); scripted && !study.Synthetic {
+			continue
+		}
+		d := database{a.Describe(), []string{}}
+		for _, x := range d.Disciplines {
+			if p.MaySearch(binding(library.Task{Study: study, Library: id, Disciplines: []string{x}})) {
+				d.Allowed = append(d.Allowed, x)
+			}
+		}
+		list = append(list, d)
+	}
+	return list, nil
+}
+
+func (c *visit) databases(study refs.Study) (any, error) {
+	list, e := c.bench.Databases(study)
+	return map[string]any{"databases": list, "executor": policy.Local()}, e
 }
 
 // recorded shows the kept results of a search and what the researcher made of them.
@@ -619,10 +660,16 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, []unread, error) {
 			continue
 		}
 		v := SearchView{Job: p.Job, State: state(p.job), Query: p.Query, Labels: []string{}}
+		if p.job.Parent == "" {
+			v.RequestID = p.job.RequestID
+		}
+		if price, ok := p.job.Asked(); ok && p.job.Waiting == "budget_confirm" {
+			v.Asks = &price
+		}
 		if i := slices.IndexFunc(out, func(x SearchView) bool { return x.Job == p.Job }); i >= 0 {
 			// The results are here, whatever is still to be settled.
 			if v.State != library.Finished {
-				out[i].State = library.Unsettled
+				out[i].State, out[i].RequestID = library.Unsettled, v.RequestID
 			}
 			continue
 		}

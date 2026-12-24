@@ -480,8 +480,8 @@ type open struct {
 	problem error
 }
 
-// pending lists the open searches. One with a damaged record says so and keeps
-// none of the others from being listed.
+// pending lists the open searches, with those that wait for the researcher. One
+// with a damaged record says so and keeps none of the others from being listed.
 func (l ledger) pending() ([]open, error) {
 	list, e := l.s.Active()
 	if e != nil {
@@ -490,7 +490,7 @@ func (l ledger) pending() ([]open, error) {
 	out := []open{}
 	for _, j := range list {
 		x, e := j.Search()
-		if e != nil || state(j) == library.Prepared {
+		if e != nil || state(j) == library.Prepared && j.Parked() == nil {
 			continue
 		}
 		p := open{Pending: library.Pending{Job: j.ID, Study: refs.Study{ID: x.Study.ID, Synthetic: x.Study.Synthetic}}, job: j}
@@ -510,6 +510,9 @@ func (b *Bench) Reconcile(ctx context.Context) error {
 	s := b.Search()
 	list, e := s.Ledger.(ledger).pending()
 	for _, p := range list {
+		if p.job.Parked() != nil {
+			continue // it was never sent
+		}
 		if p.problem != nil {
 			out, x := s.Settle(p.Study, p.Job)
 			if x != nil || out.Record == nil {
