@@ -78,6 +78,10 @@ func TestModels(t *testing.T) {
 		{"key-count", "sample.n", func(t *testing.T, s t04.Source) {
 			s.Script(t, `[dict(unit=r["unit"]) for r in frame]`, `[dict(unit=r["unit"]) for r in frame[1:]]`)
 		}},
+		{"two-spellings", "model.json", func(t *testing.T, s t04.Source) {
+			const at = "\"cluster_app\": {\n        \"inference\": {"
+			s.Replace(t, "model.json", at, at+`"SE_TYPE": "iid",`)
+		}},
 		{"smuggle", "flags.--spec.new.sample", func(t *testing.T, s t04.Source) {
 			s.Replace(t, "model.json", `"new": {`, `"new": {"sample":"common_lag",`)
 		}},

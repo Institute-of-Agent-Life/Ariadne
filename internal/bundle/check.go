@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -224,7 +225,8 @@ func Check(target string, probe Probe) (*Report, error) {
 	runs, work := filepath.Join(target, "runs"), filepath.Join(target, "workspace")
 	c := newCatalog(m.Study)
 	bad, shared, isolated := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	raw := map[string]map[string]string{} // withheld inputs of each run
+	raw := map[string]map[string]string{} // what is withheld of each run
+	altered := map[string]bool{}          // runs with content that is not on the list
 	all := false
 	var ids []string
 	for _, it := range m.Items {
@@ -239,6 +241,9 @@ func Check(target string, probe Probe) (*Report, error) {
 			k = Tampered
 		}
 		f := classify(it.Path, data)
+		if strings.HasPrefix(it.Path, "runs/"+f.id+"/") && k == Tampered && (e != nil || estmodel.SHA(data) != it.SHA256) {
+			altered[f.id] = true
+		}
 		if k != "" {
 			rep.Gaps = append(rep.Gaps, Gap{it.Path, k, it.SHA256})
 		} else {
@@ -288,11 +293,21 @@ func Check(target string, probe Probe) (*Report, error) {
 	}
 	defer root.Close()
 	sealed, _ := receipts(root)
+	known := newRawData()
+	if d, e := branch.Open(runs, work); e == nil {
+		known.received(d, runs, m.Items)
+		d.Close()
+	}
 	for _, id := range ids {
 		x := RunCheck{Run: id, Issues: []Issue{}}
 		isShared, gap := false, false
 		issue := func(l Level, reason Reason, fix string) { x.Issues = append(x.Issues, Issue{l, reason, fix}) }
-		v, absent, e := baseline.OpenPartial(filepath.Join(runs, id), raw[id])
+		var v *baseline.VerifiedRun
+		var absent []string
+		e := error(fail(Invalid, "runs/"+id))
+		if !altered[id] {
+			v, absent, e = known.open(runs, id, raw[id])
+		}
 		if e == nil {
 			x.OriginRoot = v.Record.Root
 			if deriv := v.Record.Derivation; deriv != nil {

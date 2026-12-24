@@ -1,6 +1,7 @@
 package decision
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"slices"
@@ -224,7 +225,7 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 		return nil
 	}
 	detail := "未重算"
-	previewed := v != nil
+	previewed, seen := v != nil, v
 	if !previewed {
 		v, detail = &branch.Preview{}, "未计算"
 	} else if ref, e := t.Pin(record.Ref{Kind: "preview", ID: id, Version: v.Version}); e != nil {
@@ -237,8 +238,9 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 		return e
 	}
 	var reached []branch.Reached
+	linked := false
 	if f != nil {
-		reached = f.Reaches()
+		reached, linked = f.Reaches(p, seen)
 	}
 	unit := func(kind, key string) string {
 		if kind == "record" {
@@ -248,7 +250,7 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 	}
 	add := func(c Cause, touches func(kind, key string) bool) {
 		c.Proposal, c.Leaves = id, leaves
-		g := Group{Cause: c, Previewed: previewed, Untraceable: len(reached) == 0, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}}
+		g := Group{Cause: c, Previewed: previewed, Untraceable: !linked, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}}
 		if f == nil {
 			t.p.Groups = append(t.p.Groups, g)
 			return
@@ -269,6 +271,15 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 			if touches(kind, key) {
 				g.Computed = append(g.Computed, Affected{kind, key, detail})
 			}
+		}
+		if len(p.Replace) > 0 {
+			for _, x := range v.DataChanges {
+				if kind := tables[x.Level]; kind != "" {
+					computed(kind, x.Key, differs(x))
+				}
+			}
+			t.p.Groups = append(t.p.Groups, g)
+			return
 		}
 		for _, x := range v.Records {
 			computed("record", x.Key, x.Change)
@@ -311,6 +322,28 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 		}
 	}
 	return nil
+}
+
+// tables names the rows of the three tables that a run with other inputs compares.
+var tables = map[string]string{"membership": "record", "unit": "unit", "sample": "sample"}
+
+// differs tells how one row differs. Any column can, not only those that count.
+func differs(x branch.DataChange) string {
+	value := func(s *string) string {
+		if s == nil {
+			return "—"
+		}
+		return *s
+	}
+	var out []string
+	for _, f := range x.Fields {
+		out = append(out, f.Column+" "+value(f.Old)+" → "+value(f.New))
+	}
+	list := strings.Join(out, "；")
+	if x.Change == "changed" || list == "" {
+		return cmp.Or(list, x.Change)
+	}
+	return x.Change + "：" + list
 }
 
 // near reports whether an object that was left out belongs to one cause.
