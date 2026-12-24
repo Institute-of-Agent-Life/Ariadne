@@ -3,6 +3,7 @@ package refs
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -20,6 +21,7 @@ type View struct {
 	journal *Journal
 	locks   []Lock
 	planned []Stored
+	past    *history // read once, by Observe or when it is first asked for
 }
 
 func missing(err error) error {
@@ -150,6 +152,38 @@ func (v *View) Latest(kind, id string) (Object, error) {
 		}
 	}
 	return v.Version(kind, id, n)
+}
+
+// Published returns the last version of each object of a kind that the intents of
+// the study say was stored, so that a reader can tell what is missing. It is nil if
+// there is no published intent to compare with, as in a workspace that came without
+// them. An intent writes only to its own study, so those of others do not count.
+// Once content can be erased on purpose, the record of that has to tell what was
+// erased from what is lost. Until then all that is not there is lost.
+func (v *View) Published(kind string) (map[string]int, error) {
+	p, ok := placeOf(kind)
+	if !ok || p.shape == lines {
+		return nil, ErrKind
+	}
+	if p.lock != "" && !v.holds(p.lock) {
+		return nil, errUnlocked
+	}
+	if v.past == nil {
+		past, err := v.journal.history(v.Study)
+		if err != nil {
+			return nil, err
+		}
+		v.past = past
+	}
+	if v.past.damaged {
+		return nil, ErrDamaged
+	}
+	if v.past.stored == nil {
+		return nil, nil
+	}
+	out := map[string]int{}
+	maps.Copy(out, v.past.stored[kind])
+	return out, nil
 }
 
 // IDs lists the stored objects of a kind in order.

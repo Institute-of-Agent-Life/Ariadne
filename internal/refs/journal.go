@@ -262,7 +262,7 @@ func (j *Journal) Observe(s Study, fn func(*View) error) error {
 	if err := j.distinct(s); err != nil {
 		return err
 	}
-	before, err := j.states(s)
+	before, err := j.history(s)
 	if err != nil {
 		return err
 	}
@@ -273,38 +273,64 @@ func (j *Journal) Observe(s Study, fn func(*View) error) error {
 	if slices.ContainsFunc(open, func(it *intent) bool { return it.State == prepared || it.State == committed }) {
 		return ErrBusy
 	}
-	err = fn(&View{Study: s, journal: j, locks: levels})
+	err = fn(&View{Study: s, journal: j, locks: levels, past: before})
 	// What looked damaged may have been half of a change, so this comes first.
-	if after, e := j.states(s); e != nil {
+	if after, e := j.history(s); e != nil {
 		return e
-	} else if !maps.Equal(before, after) {
+	} else if !maps.Equal(before.states, after.states) {
 		return ErrBusy
 	}
 	return err
 }
 
-// states says how far each intent of a study has come. An intent is never
-// removed and never changes any more once it is published, so equal states mean
-// that nothing was published in between.
-func (j *Journal) states(s Study) (map[string]string, error) {
+// history is what the intents of a study say.
+type history struct {
+	// states says how far each has come. An intent is never removed and never
+	// changes any more once it is published, so equal states mean that nothing was
+	// published in between.
+	states map[string]string
+	// stored has the last version of each object by kind, and is nil if nothing was
+	// published.
+	stored  map[string]map[string]int
+	damaged bool
+}
+
+func (j *Journal) history(s Study) (*history, error) {
 	dir := path.Join("intents", s.Dir())
 	names, err := list(j.Root, dir)
-	out := map[string]string{}
+	h := &history{states: map[string]string{}}
 	for _, name := range names {
 		if name == "open" {
 			continue
 		}
 		var it struct {
-			State string `json:"state"`
+			Study              Study
+			State              string
+			Outputs, Decisions []struct {
+				Kind, ID string
+				Version  int
+			}
 		}
 		// A finished intent that is damaged leaves what it published as it is. One
 		// that is not finished has a mark, and open refuses it.
-		if b, err := read(j.Root, path.Join(dir, name)); err == nil {
-			_ = json.Unmarshal(b, &it)
+		b, err := read(j.Root, path.Join(dir, name))
+		if err != nil || json.Unmarshal(b, &it) != nil || it.Study != s || !slices.Contains([]string{prepared, committed, published, void}, it.State) {
+			h.damaged = true
 		}
-		out[name] = it.State
+		if h.states[name] = it.State; it.State != published {
+			continue
+		}
+		if h.stored == nil {
+			h.stored = map[string]map[string]int{}
+		}
+		for _, x := range slices.Concat(it.Outputs, it.Decisions) {
+			if h.stored[x.Kind] == nil {
+				h.stored[x.Kind] = map[string]int{}
+			}
+			h.stored[x.Kind][x.ID] = max(h.stored[x.Kind][x.ID], x.Version)
+		}
 	}
-	return out, err
+	return h, err
 }
 
 // recover finishes the open intents that the held locks guard. It returns the
