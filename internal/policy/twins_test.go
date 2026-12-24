@@ -186,6 +186,10 @@ func TestEarlierPolicy(t *testing.T) {
 	if _, e := w.call("synthetic", "a", func() { t.Error("sent") }); !errors.Is(e, jobs.ErrUnverified) {
 		t.Fatal(e)
 	}
+	// It is in the way of nobody else.
+	if p, e := Current(w.Store, refs.Study{ID: "another"}); e != nil || p.Version != 0 {
+		t.Fatal(p, e)
+	}
 	requireOK(t, w.Root.Rename("policy/study", "policy/study@real"))
 	p, e := Current(w.Store, real)
 	if e != nil || p.Version != 1 || p.Synthetic != jobs.Real || p.Grants[0].Object.Synthetic != jobs.Real {
@@ -199,6 +203,41 @@ func TestEarlierPolicy(t *testing.T) {
 	requireOK(t, w.Root.WriteFile("policy/study@real/v1.json", raw, 0600))
 	if _, e = Current(w.Store, real); !errors.Is(e, ErrDenied) {
 		t.Fatal(e)
+	}
+}
+
+// A version that is gone does not bring back the one before, nor does it look as if
+// nothing had been published yet.
+func TestLostVersion(t *testing.T) {
+	for _, lost := range []string{"policy/study@synthetic/v2.json", "policy/study@synthetic"} {
+		w := openTwins(t)
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+		none := w.allowing(practice)
+		none.Grants = nil
+		requireOK(t, Publish(w.Store, none, true, 1))
+		requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+		if _, e := Current(w.Store, practice); e != nil {
+			t.Fatal(e)
+		}
+		requireOK(t, w.Root.RemoveAll(lost))
+		if p, e := Current(w.Store, practice); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "policy/study@synthetic/v2.json") || len(p.Grants) != 0 {
+			t.Error(lost, p, e)
+		}
+		if _, e := w.call("synthetic", "after", func() { t.Error("sent with a grant that was withdrawn") }); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error(lost, e)
+		}
+		for base := range 3 {
+			if e := Publish(w.Store, none, true, base); !errors.Is(e, jobs.ErrUnverified) {
+				t.Error(lost, "published over it", base, e)
+			}
+		}
+		if p, e := Current(w.Store, real); e != nil || p.Version != 1 {
+			t.Error(lost, p, e)
+		}
+		requireOK(t, w.Root.WriteFile("policy/latest.json", []byte("null"), 0600))
+		if _, e := Current(w.Store, real); !errors.Is(e, jobs.ErrUnverified) {
+			t.Error("an empty list", e)
+		}
 	}
 }
 

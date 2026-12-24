@@ -18,7 +18,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -111,8 +110,8 @@ func published(s *jobs.Store, study refs.Study) (Policy, error) {
 	if !safe.MatchString(study.ID) {
 		return p, ErrDenied
 	}
-	if _, e := versionfs.Studies(s.Root, "policy", "pending.json", "volumes.json", "risks", "waiting", "reviews", "answers", "executors"); e != nil {
-		return p, errors.Join(jobs.ErrUnverified, e)
+	if _, e := s.Root.Lstat("policy/" + study.ID); e == nil && !slices.Contains(own, study.ID) {
+		return p, &jobs.UnsaidError{Record: "policy/" + study.ID, Study: study.ID}
 	}
 	dir := "policy/" + study.Dir()
 	files, e := fs.ReadDir(s.Root.FS(), dir)
@@ -129,10 +128,27 @@ func published(s *jobs.Store, study refs.Study) (Policy, error) {
 			n = max(n, i)
 		}
 	}
+	last, e := latest(s)
+	if e != nil {
+		return p, e
+	}
+	if name := versionFile(study, last[study.Dir()]); last[study.Dir()] > n {
+		return p, fmt.Errorf("%s: %w", name, jobs.ErrUnverified)
+	}
 	if n == 0 {
 		return p, nil
 	}
 	return Version(s, study, n)
+}
+
+// latest tells how many versions the policy of each study has, so that a lost one
+// is missed. A study is not in it until its next publication if it is from before.
+func latest(s *jobs.Store) (map[string]int, error) {
+	last := map[string]int{}
+	if e := load(s, latestFile, &last); e != nil && !errors.Is(e, os.ErrNotExist) || last == nil {
+		return nil, fmt.Errorf("%s: %w", latestFile, jobs.ErrUnverified)
+	}
+	return last, nil
 }
 
 // Version reads one publication, which never changes.
@@ -219,7 +235,10 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 	})
 }
 
-const pendingFile = "policy/pending.json"
+const pendingFile, latestFile = "policy/pending.json", "policy/latest.json"
+
+// own are the names in the directory of the policies that are not of a study.
+var own = []string{"pending.json", "latest.json", "volumes.json", "risks", "waiting", "reviews", "answers", "executors"}
 
 func replay(s *jobs.Store) error {
 	var m Change
@@ -250,6 +269,14 @@ func replay(s *jobs.Store) error {
 		return jobs.ErrConflict
 	}
 	if e = s.Boundary("policy-version"); e != nil {
+		return e
+	}
+	last, e := latest(s)
+	if e != nil {
+		return e
+	}
+	last[study.Dir()] = p.Version
+	if e = s.SaveLocked(latestFile, last); e != nil {
 		return e
 	}
 	active, e := s.Active()
