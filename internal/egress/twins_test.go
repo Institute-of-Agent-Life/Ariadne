@@ -270,3 +270,26 @@ func TestEarlierExcerpts(t *testing.T) {
 		t.Error("over the limit", e)
 	}
 }
+
+// A selection that does not say whether its study is synthetic is none of the real
+// study either.
+func TestSelectionWithoutKind(t *testing.T) {
+	c := fixture(t)
+	for kind, c := range map[string]*Catalog{"true": c, "false": twin(t, c)} {
+		s := workspace(t)
+		a := selectText(t, s, c, pick{"c00001", 2, 4})
+		name := "selections/" + a.Selection + "/selection.json"
+		whole, said := read(t, s, name), []byte(`"synthetic":`+kind+`,`)
+		if bytes.Count(whole, said) != 1 {
+			t.Fatal(string(whole))
+		}
+		_, e := c.selection(s, a.Selection)
+		must(t, e)
+		for _, other := range []string{"", `"synthetic":null,`} {
+			must(t, s.Root.WriteFile(name, bytes.Replace(whole, said, []byte(other), 1), 0600))
+			if sel, e := c.selection(s, a.Selection); !errors.Is(e, ErrRestricted) || sel.text != nil {
+				t.Errorf("%s with %q: %v", kind, other, e)
+			}
+		}
+	}
+}

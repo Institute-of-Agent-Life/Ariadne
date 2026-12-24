@@ -176,12 +176,12 @@ func (c *Catalog) selection(s *jobs.Store, id string) (selection, error) {
 		ID        string          `json:"id"`
 		RequestID string          `json:"request_id"`
 		Context   lineage.Context `json:"context"`
-		Synthetic bool            `json:"synthetic"`
+		Synthetic *bool           `json:"synthetic"` // unsaid is not the same as real
 		Items     []fragment      `json:"items"`
 	}
 	raw, e := s.Root.ReadFile("selections/" + id + "/selection.json")
 	d := c.run.Declaration
-	if e != nil || !uniqueJSON(raw) || json.Unmarshal(raw, &file) != nil || file.Schema != "ariadne.selection/v1" || file.ID != id || id != "sel-"+hash([]byte(c.run.ID + "\n" + file.RequestID))[:32] || file.Context.Run != c.run.ID || file.Context.Study != d.Study.ID || file.Context.Branch != d.Branch.ID || file.Synthetic != d.Synthetic || len(file.Items) < 1 || len(file.Items) > 20 {
+	if e != nil || !uniqueJSON(raw) || json.Unmarshal(raw, &file) != nil || file.Schema != "ariadne.selection/v1" || file.ID != id || id != "sel-"+hash([]byte(c.run.ID + "\n" + file.RequestID))[:32] || file.Context.Run != c.run.ID || file.Context.Study != d.Study.ID || file.Context.Branch != d.Branch.ID || file.Synthetic == nil || *file.Synthetic != d.Synthetic || len(file.Items) < 1 || len(file.Items) > 20 {
 		return sel, ErrRestricted
 	}
 	sel = selection{digest: hash(raw), text: map[string]string{}, allowed: map[string]bool{}, labels: map[string]string{}}
