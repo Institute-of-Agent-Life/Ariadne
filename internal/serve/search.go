@@ -307,6 +307,7 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 		if e != nil {
 			return b, task, e
 		}
+		task = jobs.Task{} // what the file does not say stays unsaid
 		if raw, e := l.root.ReadFile("tasks/" + parent.TaskID + "/task.json"); e != nil || json.Unmarshal(raw, &task) != nil {
 			return b, task, errors.Join(jobs.ErrUnverified, e)
 		}
