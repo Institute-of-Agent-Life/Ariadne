@@ -85,21 +85,9 @@ func has(raw json.RawMessage, t reflect.Type) bool {
 	return !null
 }
 
-// Corrections reads the log of a source. A line that lacks something may be a
-// withdrawal, so it does not pass for less than that.
-func (r *Reader) Corrections(id string) ([]json.RawMessage, error) {
-	log, err := r.Lines("status", id)
-	if err == nil && slices.ContainsFunc(log, func(line json.RawMessage) bool {
-		return !as(func(x StatusLine) bool { return one(x.Status, Active, Amended, Retracted) })(line)
-	}) {
-		err = refs.ErrDamaged
-	}
-	return log, err
-}
-
 func (x Start) whole() bool {
 	p := x.Phenomenon
-	if x.Wordings == nil || p != nil && (p.Falsifiers == nil || !one(p.State, Note, Complete)) {
+	if x.Wordings == nil || p != nil && (p.Falsifiers == nil || !one(p.State, Note, Complete) || p.State == Complete && !p.explainable()) {
 		return false
 	}
 	switch x.Kind {

@@ -788,7 +788,6 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		}
 		must(t, os.WriteFile(c.file, old, 0600))
 	}
-	noTime := `{"seq":1,"status":"retracted","reason":"撤稿","through":1,"affected":[],"impact":{"passages":[],"claims":[],"direct":[],"indirect":[],"manuscripts":[]},"by":"researcher","at":null}` + "\n"
 	for name, c := range map[string]struct {
 		files       []string
 		text        string
@@ -797,7 +796,6 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		works       any
 	}{
 		"the log of a source":       {[]string{at("library", "sources/a/status.jsonl")}, "x\ny\n", "library/sources", "sources", []string{"a"}, []string{"b"}, nil},
-		"a correction without time": {[]string{at("library", "sources/a/status.jsonl")}, noTime, "library/sources", "sources", []string{"a"}, []string{"b"}, nil},
 		"a source without content":  {[]string{at("library", "sources/b/v1.json")}, "null", "library/sources", "sources", []string{"b"}, []string{"a"}, nil},
 		"a source that is cut off":  {[]string{at("library", "sources/b/v1.json")}, `{"title":`, "library/sources", "sources", []string{"b"}, []string{"a"}, nil},
 		"every source":              {[]string{at("library", "sources/a/v1.json"), at("library", "sources/b/v1.json")}, "null", "library/sources", "sources", []string{"a", "b"}, []string{}, nil},
@@ -849,6 +847,55 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 }
 
 // The longest id that the core allows goes all the way.
+func TestIncompleteCorrection(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	w.brought()
+	w.send("library/sources", object{"id": "b", "title": "别的文章", "edition": "preprint", "file": object{"sha256": hashed([]byte(articleText)), "kind": "text"}})
+	w.send("library/sources/a/status", object{"status": "retracted", "reason": "合成撤稿理由", "affected": "all"})
+	file := filepath.Join(w.work, "library", v86.Dir(), "sources", "a", "status.jsonl")
+	line, e := os.ReadFile(file)
+	must(t, e)
+	whole := unpack[object](t, line)
+	without := maps.Clone(whole)
+	delete(without, "affected")
+	for name, c := range map[string]struct {
+		line object
+		ok   bool
+	}{
+		"as it was written": {whole, true}, "affected is null": {with(whole, object{"affected": nil}), false}, "affected is empty": {with(whole, object{"affected": []any{}}), false},
+		"affected is not there": {without, false}, "an affected place is null": {with(whole, object{"affected": []any{nil}}), false},
+		"it reaches no version": {with(whole, object{"through": 0}), false}, "there is no time": {with(whole, object{"at": nil}), false},
+		"nobody knows the state": {with(whole, object{"status": "lost"}), false}, "there is an unknown member": {with(whole, object{"extra": 1}), false},
+	} {
+		must(t, os.WriteFile(file, append(raw(t, c.line), '\n'), 0600))
+		got := w.get("library/sources" + ofV86)
+		ids := func(of string) (out []string) {
+			for _, x := range list(t, got, of) {
+				x := x.(object)
+				if ref, ok := x["ref"].(object); ok {
+					x = ref
+				}
+				out = append(out, x["id"].(string))
+			}
+			return out
+		}
+		if c.ok {
+			if !slices.Equal(ids("sources"), []string{"a", "b"}) || len(ids("unread")) != 0 || got["works"] == nil {
+				t.Errorf("%s: %v", name, got)
+			}
+			continue
+		}
+		if !slices.Equal(ids("sources"), []string{"b"}) || !slices.Equal(ids("unread"), []string{"a"}) || got["works"] != nil || strings.Contains(fmt.Sprint(got["unread"]), "合成撤稿理由") {
+			t.Errorf("%s: %v", name, got)
+		}
+		w.ask("GET", "library/sources"+ofV86+"&id=a", nil, 500, "internal")
+		// What quotes the source does not pass for sound either.
+		if got = w.get("library/claims" + ofV86); !slices.Equal(ids("unread"), []string{"c"}) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestLongestStudy(t *testing.T) {
 	w := newWindow(t, t.TempDir())
 	id := "A." + strings.Repeat("b_", 99)
