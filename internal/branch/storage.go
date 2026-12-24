@@ -62,6 +62,7 @@ type Dispatcher struct {
 	held          *os.File
 	group         *jobs.Group
 	Configure     func(*jobs.Store)
+	Inputs        InputSource // nil until a study can replace inputs
 
 	work *os.Root
 	runs *os.Root
