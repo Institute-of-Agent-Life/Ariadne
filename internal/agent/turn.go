@@ -364,7 +364,8 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 		if e != nil {
 			return e
 		}
-		if sent.Study != t.Study || sent.Channel != t.Channel || sent.Recipient != now.Executor {
+		// Standing gives an earlier receipt the kind of the run that it was made from.
+		if sent.Study != t.Study || sent.Synthetic != t.Synthetic || sent.Channel != t.Channel || sent.Recipient != now.Executor {
 			return egress.ErrRestricted
 		}
 		for _, x := range b.Reads {

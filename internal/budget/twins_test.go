@@ -341,6 +341,10 @@ func TestLostLimitsThatWorkUsed(t *testing.T) {
 	check(t, Publish(s, Config{}, true, 0))
 	j, e := s.Dispatch(jobs.Binding{RequestID: "first", TaskID: "t", StepKey: "first", OriginStep: "first", Kind: "preview", Executor: "here"})
 	check(t, e)
+	name := "jobs/" + j.ID + "/job.json"
+	raw, e := s.Root.ReadFile(name)
+	check(t, e)
+	check(t, s.Root.WriteFile(name, []byte(strings.Replace(string(raw), `"exec":"intent"`, `"exec":"started"`, 1)), 0600))
 	_, e = s.Dispatch(model("second"))
 	check(t, e)
 	check(t, errors.Join(s.Root.RemoveAll("budget"), s.Root.Remove(authority(j.ID))))

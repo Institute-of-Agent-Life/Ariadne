@@ -936,7 +936,7 @@ test('等你决定的方案只列本研究的；读不到时不说没有', async
   const plan = (id: string, run: string) => ({ proposal: { id, label: '方案' + id, base: { run } }, previews: [1], authorizations: [] })
   replies.set('/v1/ideas', { drafts: null, queries: [
     { id: 'q1', study: 't01', synthetic: true, received_at: '' }, { id: 'q2', study: 't01', synthetic: false, received_at: '' },
-    { id: 'q3', study: 't01', received_at: '' }, { id: 'q4', study: 't01', synthetic: true, received_at: '' }] })
+    { id: 'q3', study: 't01', received_at: '' }, { id: 'q4', study: 't01', synthetic: true, received_at: '' }, { id: 'q5', study: 't02', received_at: '' }] })
   const waits = (id: string, synthetic?: boolean) => {
     const t = task({ state: { state: 'waiting', waiting: 'authorization' } })
     return { ...t, task: { ...t.task, task_id: id, synthetic } }
@@ -955,7 +955,7 @@ test('等你决定的方案只列本研究的；读不到时不说没有', async
   expect(el('pending-t01/true').textContent).toContain('1 个方案')
   expect(el('pending-t01/true').textContent).toContain('1 个任务没有写明')
   // A question from before stays readable, and nothing is listed for it.
-  expect(document.querySelectorAll('[data-testid^="pending-t01/"]')).toHaveLength(2)
+  expect(document.querySelectorAll('[data-testid^="pending-t0"]')).toHaveLength(2)
   expect(el('query-q3').textContent).toContain('不知道属于哪一个')
   expect(el('query-q2').textContent).toContain('真实研究')
 })
