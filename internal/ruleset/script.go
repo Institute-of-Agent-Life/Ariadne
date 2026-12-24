@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -67,6 +68,14 @@ func (s *Store) KeepScript(study refs.Study, by refs.Actor, script []byte) (stri
 	return sha, s.Journal.Keep(study, scriptFile(sha), script)
 }
 
+func (s *Store) script(study refs.Study, sha string) ([]byte, error) {
+	b, err := s.Journal.Kept(study, scriptFile(sha))
+	if err == nil && fs.Hash(b) != sha {
+		err = refs.ErrDamaged
+	}
+	return b, err
+}
+
 type TrialRequest struct {
 	RequestID string   `json:"request_id"`
 	Ruleset   refs.Ref `json:"ruleset"`
@@ -107,14 +116,19 @@ func (s *Store) Try(study refs.Study, by refs.Actor, q TrialRequest) ([]string, 
 	if len(list) == 0 {
 		return nil, refuse("no_script")
 	}
+	// One request asks for one thing, whatever the sandbox makes of its id.
+	_, err = s.write(study, by, q.RequestID, "rule_try", q, []refs.Study{q.Ruleset.Study}, func(*Reader, *refs.Tx) error { return nil })
+	if err != nil {
+		return nil, err
+	}
 	jobs := []string{}
 	for _, sha := range list {
-		script, err := s.Journal.Kept(q.Ruleset.Study, scriptFile(sha))
+		script, err := s.script(q.Ruleset.Study, sha)
+		if isMissing(err) {
+			err = refs.ErrDamaged // the rule was not saved without it
+		}
 		if err != nil {
 			return nil, err
-		}
-		if fs.Hash(script) != sha {
-			return nil, refs.ErrDamaged
 		}
 		job, err := s.Scripts.Dispatch(ScriptJob{Grant: Grant{study, nil, q.Dataset, q.Ruleset, sha}, RequestID: "s-" + digest([]string{q.RequestID, sha})[:32],
 			InputSHA256: fs.Hash(input), Script: script, Input: input})
@@ -264,8 +278,9 @@ func answers(f *coding.Frame, output []byte) (outputs, error) {
 }
 
 // told reads the answer of a script like that of a condition. It is checked as the
-// script wrote it, before any label is renamed or joined with one of another rule,
-// so an item for which anything is wrong gets nothing from it.
+// script wrote it, with all that its definition asks for, before any label is renamed
+// or joined with one of another rule. So an item for which anything is wrong gets
+// nothing from it, and nobody can take it for right under other names.
 func (m *machine) told(x *coding.Item, labels coding.Labels) (verdict, coding.Labels) {
 	cannot := func(why ...string) (verdict, coding.Labels) { return verdict{is: Unknown, missing: why}, nil }
 	if labels == nil {
@@ -274,8 +289,9 @@ func (m *machine) told(x *coding.Item, labels coding.Labels) (verdict, coding.La
 	if len(labels) == 0 {
 		return verdict{is: No}, nil
 	}
-	if why := unfit(&m.from, x, labels); len(why) > 0 {
-		return cannot(why...)
+	var no *refused
+	if errors.As(coding.ValidateLabels(&m.from, x, labels), &no) {
+		return cannot(no.Reasons...)
 	}
 	out := coding.Labels{}
 	for _, c := range labels {

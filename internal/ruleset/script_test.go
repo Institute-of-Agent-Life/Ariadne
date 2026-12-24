@@ -320,21 +320,32 @@ func TestScriptClaims(t *testing.T) {
 			return out
 		}
 	}
+	says := func(labels ...string) func(inputLine) coding.Labels {
+		return func(x inputLine) coding.Labels { return claims(x, labels...) }
+	}
+	nothing := func(*coding.Meaning) {}
 	for name, c := range map[string]struct {
-		run func(inputLine) coding.Labels
-		why string
+		run  func(inputLine) coding.Labels
+		mean func(*coding.Meaning) // changes the definition of the rule
+		why  string
 	}{
-		"twice":          {func(x inputLine) coding.Labels { return claims(x, "slow", "slow") }, "label_twice:slow"},
-		"no count":       {one(func(c *coding.LabelClaim) { c.Count = 0 }), "count:slow"},
-		"no evidence":    {one(func(c *coding.LabelClaim) { c.Spans = nil }), "evidence_missing:slow"},
-		"another quote":  {one(func(c *coding.LabelClaim) { c.Spans[0].Quote = "快" }), "quote_mismatch:slow"},
-		"an extra label": {func(x inputLine) coding.Labels { return claims(x, "slow", "fast") }, "unknown_label:fast"},
+		"twice":                       {says("slow", "slow"), nothing, "label_twice:slow"},
+		"no count":                    {one(func(c *coding.LabelClaim) { c.Count = 0 }), nothing, "count:slow"},
+		"no evidence":                 {one(func(c *coding.LabelClaim) { c.Spans = nil }), nothing, "evidence_missing:slow"},
+		"another quote":               {one(func(c *coding.LabelClaim) { c.Spans[0].Quote = "快" }), nothing, "quote_mismatch:slow"},
+		"an extra label":              {says("slow", "fast"), nothing, "unknown_label:fast"},
+		"two that exclude each other": {says("slow", "negative", "positive"), nothing, "exclusive:negative,positive"},
+		"without what it implies": {says("slow"), func(m *coding.Meaning) {
+			m.Constraints = append(m.Constraints, coding.Constraint{Kind: "implies", Labels: []string{"slow", "crash"}})
+		}, "implies:slow,crash"},
 	} {
 		for _, after := range []string{"nothing", "filter", "rule"} {
 			t.Run(name+", then "+after, func(t *testing.T) {
 				t.Parallel()
 				l := fresh(t)
-				dataset, definition := l.data("id,text\na,慢\n"), l.define(tone())
+				m := tone()
+				c.mean(&m)
+				dataset, definition := l.data("id,text\na,慢\n"), l.define(m)
 				_, step := l.scripted(definition, c.run, Assign{Label: "slow"})
 				steps := []Step{step}
 				switch after {
@@ -450,6 +461,65 @@ func TestScriptElsewhere(t *testing.T) {
 	equal(t, []int{b.Counts[Applied], b.Counts[Ambiguous]}, []int{1, 1})
 }
 
+// What a script may not say under the definition of its rule is wrong in every study,
+// also where the labels have names that go together.
+func TestScriptUnderItsDefinition(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		says []string
+		mean func(*coding.Meaning)
+		why  string
+	}{
+		"two that exclude each other": {[]string{"negative", "positive"}, func(*coding.Meaning) {}, "exclusive:negative,positive"},
+		"without what it implies": {[]string{"negative"}, func(m *coding.Meaning) {
+			m.Constraints = []coding.Constraint{{Kind: "implies", Labels: []string{"negative", "positive"}}}
+		}, "implies:negative,positive"},
+		"of another language": {[]string{"negative"}, func(m *coding.Meaning) { m.Valid = coding.Valid{Languages: []string{"zh"}} }, "language"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := fresh(t)
+			b := a.at(yi)
+			m := tone()
+			c.mean(&m)
+			from, to := a.define(m), b.define(tone())
+			dataA, dataB := a.data("id,text,language\na,慢,zh\n"), b.data("id,text,language\nd,慢,en\n")
+			_, step := a.scripted(from, func(x inputLine) coding.Labels { return claims(x, c.says...) }, Assign{Label: "slow"})
+			ruleset := a.set(from, step)
+			q := asks(ruleset, dataA)
+			q.Jobs = a.tries(ruleset, dataA)
+			a.approves(q)
+			q = asks(ruleset, dataB)
+			q.Jobs = b.tries(ruleset, dataB)
+			q.Mapping = &Mapping{from, to, renamed("negative", "slow", "positive", "crash", "slow", "slow"), "x"}
+			p := b.preview(q)
+			equal(t, []any{len(p.Hits), len(p.Out), p.Denominators}, []any{0, 1, Denominators{1, 1}})
+			if x := p.Out[0]; x.Destination != Ambiguous || !strings.Contains(strings.Join(x.Reasons, " "), c.why) {
+				t.Fatalf("%+v", x)
+			}
+			b.approves(q)
+			batch, err := b.Run(yi, me, RunRequest{RequestID: b.next(), Ruleset: ruleset, Dataset: dataB, Jobs: q.Jobs})
+			must(t, err)
+			equal(t, []any{batch.Counts[Ambiguous], batch.Denominators, b.state(dataB, to, "d").Seq}, []any{1, Denominators{1, 1}, 0})
+		})
+	}
+}
+
+// Labels that no single rule can give together are still put together by several. Only
+// the last of them has to bring what the first one implies.
+func TestImpliedLater(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	m := tone()
+	m.Constraints = append(m.Constraints, coding.Constraint{Kind: "implies", Labels: []string{"slow", "crash"}})
+	dataset, definition := l.data("id,text\na,慢\n"), l.define(m)
+	slow, crash := l.gives(definition, words("慢"), "slow"), l.gives(definition, words("慢"), "crash")
+	got := l.ends(asks(l.set(definition, slow, crash), dataset), "a:applied")
+	equal(t, got["a"].Labels.IDs(), []string{"crash", "slow"})
+	got = l.ends(asks(l.set(definition, slow), dataset), "a:conflict")
+	equal(t, []any{got["a"].With, got["a"].Reasons}, []any{"rule", []string{"implies:slow,crash"}})
+}
+
 // The same request starts one job, and the input is the same each time.
 func TestTryAgain(t *testing.T) {
 	t.Parallel()
@@ -466,6 +536,11 @@ func TestTryAgain(t *testing.T) {
 	second, err := l.Try(jia, me, q)
 	must(t, err)
 	equal(t, []any{first, len(box.sent)}, []any{second, 1})
+	other := q
+	other.Dataset = l.data("id,text,score\nz,慢,\n")
+	_, err = l.Try(jia, me, other) // nor does it start one about something else
+	is(t, err, refs.ErrConflict)
+	equal(t, len(box.sent), 1)
 	q.RequestID = "twice"
 	_, err = l.Try(jia, me, q)
 	must(t, err)

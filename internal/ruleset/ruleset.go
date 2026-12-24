@@ -12,8 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -83,14 +81,20 @@ func (s *Store) random() uint64 {
 // sees the library of the studies that the operation named.
 type Reader struct {
 	*coding.Reader
-	store *Store
+	store    *Store
+	lists    map[refs.Study][]Stored
+	enlisted bool // whether this change has added to the list
+}
+
+func (s *Store) at(v *refs.View, request string) *Reader {
+	return &Reader{Reader: s.Coding.At(v, request), store: s, lists: map[refs.Study][]Stored{}}
 }
 
 // Read runs fn on the published rules of a study. It can run fn again, so fn
 // starts anew each time. Beside are the studies whose rules this one uses.
 func (s *Store) Read(study refs.Study, beside []refs.Study, fn func(*Reader) error) error {
 	return s.Coding.Retry(func() error {
-		return s.Journal.ReadBeside(study, locks, beside, func(v *refs.View) error { return fn(&Reader{s.Coding.At(v, ""), s}) })
+		return s.Journal.ReadBeside(study, locks, beside, func(v *refs.View) error { return fn(s.at(v, "")) })
 	})
 }
 
@@ -99,11 +103,20 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 	if !by.IsResearcher() {
 		return refs.Result{}, refs.ErrIdentity
 	}
-	return s.submit(study, by, id, op, body, beside, plan)
+	out, err := s.submit(study, by, id, op, body, beside, plan)
+	var told *telling
+	if !errors.As(err, &told) {
+		return out, err
+	}
+	if err = s.show(study, by, beside, func(*Reader) ([]part, error) { return told.parts, nil }); err != nil {
+		return out, err // and nobody hears what it was
+	}
+	return out, told.error
 }
 
 func asked(study refs.Study, by refs.Actor, id, op string, body any, beside []refs.Study) refs.Request {
-	return refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: locks, Beside: others(study, beside)}
+	return refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: locks, Beside: others(study, beside),
+		Empty: one(op, "rule_run", "rule_try")} // the batch can be there, and a job is no file
 }
 
 // answered finds what a request of the researcher came to when it was sent before.
@@ -119,7 +132,13 @@ func (s *Store) answered(study refs.Study, by refs.Actor, id, op string, body an
 func (s *Store) submit(study refs.Study, by refs.Actor, id, op string, body any, beside []refs.Study, plan func(*Reader, *refs.Tx) error) (out refs.Result, err error) {
 	q := asked(study, by, id, op, body, beside)
 	err = s.Coding.Retry(func() error {
-		out, err = s.Journal.Write(q, func(tx *refs.Tx) error { return plan(&Reader{s.Coding.At(&tx.View, id), s}, tx) })
+		out, err = s.Journal.Write(q, func(tx *refs.Tx) error {
+			r := s.at(&tx.View, id)
+			if err := plan(r, tx); err != nil || !r.enlisted {
+				return err
+			}
+			return r.seal(tx, listKind, refs.Sole)
+		})
 		return err
 	})
 	return out, err
@@ -137,13 +156,12 @@ func load[T any](r *Reader, kind string, ref refs.Ref) (T, error) {
 	if ref.Kind != kind {
 		return none, refs.ErrKind
 	}
-	v, err := r.Beside(ref.Study)
+	o, err := r.version(ref.Study, kind, ref.ID, ref.Version)
 	if err != nil {
 		return none, err
 	}
-	o, err := v.Resolve(ref)
-	if err != nil {
-		return none, err
+	if o.Ref != ref {
+		return none, refs.ErrDigest
 	}
 	return refs.Read[T](o)
 }
@@ -154,6 +172,11 @@ func saved(res refs.Result, err error) (refs.Object, error) {
 		return refs.Object{}, err
 	}
 	return res.Outputs[0], nil
+}
+
+// output finds the one of a kind that a write stored one of.
+func output(res refs.Result, kind string) refs.Object {
+	return res.Outputs[slices.IndexFunc(res.Outputs, func(o refs.Object) bool { return o.Ref.Kind == kind })]
 }
 
 // Assign is a label that a rule gives, with what the definition asks for beside
@@ -307,6 +330,14 @@ func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int, cases []Misuse
 			return refs.Object{}, err
 		}
 		x.Authority = old.Authority
+		if sha := x.Authority.Script; sha != "" {
+			if _, err = r.store.script(r.Study, sha); isMissing(err) {
+				err = refs.ErrDamaged // the version before had it
+			}
+			if err != nil {
+				return refs.Object{}, err
+			}
+		}
 		if q.Authority != nil && *q.Authority != old.Authority {
 			// Who decides changes by itself or not at all, so nobody replaces a
 			// script by editing the condition.
@@ -330,12 +361,12 @@ func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int, cases []Misuse
 			return refs.Object{}, err
 		}
 	}
-	o, err := tx.Put("rule", id, q.BaseVersion, x)
+	o, err := r.put(tx, "rule", id, q.BaseVersion, x)
 	if err != nil {
 		return refs.Object{}, err
 	}
 	if q.Suggestion != nil {
-		if err = decide(tx, "suggestion_adopt", *q.Suggestion, o.Ref, "存为规则草稿"); err != nil {
+		if err = r.decide(tx, "suggestion_adopt", *q.Suggestion, o.Ref, "存为规则草稿"); err != nil {
 			return refs.Object{}, err
 		}
 	}
@@ -394,7 +425,7 @@ func (r *Reader) checkRule(x *Rule) error {
 		}
 	}
 	if sha := x.Authority.Script; sha != "" {
-		if b, err := r.store.Journal.Kept(r.Study, scriptFile(sha)); isMissing(err) || err == nil && fs.Hash(b) != sha {
+		if _, err := r.store.script(r.Study, sha); isMissing(err) {
 			return refuse("script_unknown")
 		} else if err != nil {
 			return err
@@ -597,7 +628,7 @@ func (s *Store) SaveRuleset(study refs.Study, by refs.Actor, q RulesetRequest) (
 		if err = r.checkPlan(&x.Plan, &d); err != nil {
 			return err
 		}
-		_, err = tx.Put("ruleset", name(q.Head, "ruleset"), q.BaseVersion, x)
+		_, err = r.put(tx, "ruleset", name(q.Head, "ruleset"), q.BaseVersion, x)
 		return err
 	}))
 }
@@ -683,43 +714,26 @@ var _ coding.RuleOrigins = (*Store)(nil)
 // Used lists what the rules of a study were made from, in every version. Whoever
 // calls it holds the lock of the study, so a rule is there as a whole or not at
 // all.
-func (s *Store) Used(study refs.Study) ([]refs.Ref, error) {
-	out, seen, root := []refs.Ref{}, map[refs.Ref]bool{}, s.Journal.Root
-	dir := path.Join("coding", study.Dir(), "rules")
-	ids, err := entries(root, dir)
+func (s *Store) Used(v *refs.View) ([]refs.Ref, error) {
+	r := s.at(v, "")
+	all, err := r.every("rule")
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		names, err := entries(root, path.Join(dir, id))
+	out, seen := []refs.Ref{}, map[refs.Ref]bool{}
+	for _, x := range all {
+		if _, err = r.Latest("rule", x.Ref.ID); err != nil {
+			return nil, err // there can be one after the last on the list
+		}
+		rule, err := load[Rule](r, "rule", x.Ref)
 		if err != nil {
 			return nil, err
 		}
-		for _, name := range names {
-			b, err := root.ReadFile(path.Join(dir, id, name))
-			if err != nil {
-				return nil, err
-			}
-			var x Rule
-			if err = fs.Decode(b, &x); err != nil {
-				return nil, err
-			}
-			for _, ref := range x.MadeFrom {
-				if !seen[ref] {
-					seen[ref], out = true, append(out, ref)
-				}
+		for _, ref := range rule.MadeFrom {
+			if !seen[ref] {
+				seen[ref], out = true, append(out, ref)
 			}
 		}
 	}
 	return out, nil
-}
-
-func entries(root *os.Root, dir string) ([]string, error) {
-	names, err := fs.Names(root, dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	names = slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, ".") })
-	slices.Sort(names)
-	return names, err
 }

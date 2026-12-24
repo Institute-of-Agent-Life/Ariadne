@@ -12,9 +12,10 @@ import (
 // dataset made of it, and what it is now. To return it to undetermined is a
 // judgment about this one item, which teaches no rule anything.
 type Explanation struct {
-	Dataset refs.Ref  `json:"dataset"`
-	Item    string    `json:"item"`
-	Runs    []Account `json:"runs"`
+	Dataset refs.Ref   `json:"dataset"`
+	Item    string     `json:"item"`
+	Runs    []Account  `json:"runs"`
+	Unread  []refs.Ref `json:"unread"` // runs that are damaged, so nobody knows what they made of it
 }
 
 // Account is the part of one run.
@@ -56,13 +57,14 @@ type Clause struct {
 // sources lists the studies whose rulesets ran in a study.
 func (s *Store) sources(study refs.Study) (out []refs.Study, err error) {
 	err = s.Read(study, nil, func(r *Reader) error {
+		all, err := r.every("rule_run")
 		out = []refs.Study{}
-		return r.runs(func(_ refs.Ref, x *Run) error {
+		for _, x := range all {
 			if !slices.Contains(out, x.Ruleset.Study) {
 				out = append(out, x.Ruleset.Study)
 			}
-			return nil
-		})
+		}
+		return err
 	})
 	return out, err
 }
@@ -72,7 +74,7 @@ func (s *Store) Explain(study refs.Study, by refs.Actor, dataset refs.Ref, item 
 	if err != nil {
 		return nil, err
 	}
-	err = s.showing(study, by, from, func(r *Reader) ([]answer, error) {
+	err = s.show(study, by, from, func(r *Reader) ([]part, error) {
 		f, err := r.Frame(dataset)
 		if err != nil {
 			return nil, err
@@ -81,21 +83,18 @@ func (s *Store) Explain(study refs.Study, by refs.Actor, dataset refs.Ref, item 
 		if err != nil {
 			return nil, err
 		}
-		out = &Explanation{dataset, item, []Account{}}
-		told := []answer{}
-		err = r.runs(func(ref refs.Ref, b *Run) error {
-			if b.Dataset != dataset || !slices.Contains(append(from, study), b.Ruleset.Study) {
-				return nil // one that ran just now is for the next question
-			}
+		out = &Explanation{dataset, item, []Account{}, []refs.Ref{}}
+		here := func(b Stored) bool { // one that ran just now is for the next question
+			return *b.Dataset == dataset && slices.Contains(append(from, study), b.Ruleset.Study)
+		}
+		err = r.runs(here, &out.Unread, func(ref refs.Ref, b *Run) error {
 			a, err := r.account(ref, b, x)
-			if err != nil {
-				return err
+			if err == nil {
+				out.Runs = append(out.Runs, a)
 			}
-			told = append(told, answer{dataset, b.Definition, b.Ruleset, []string{item}})
-			out.Runs = append(out.Runs, a)
-			return nil
+			return err
 		})
-		return told, err
+		return []part{{shown: out}}, err
 	})
 	if err != nil {
 		return nil, err

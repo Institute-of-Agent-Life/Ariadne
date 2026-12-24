@@ -261,7 +261,7 @@ func (r *Reader) used(except string) (*used, error) {
 	if r.store.Rules == nil {
 		return nil, refuse("rule_origins_unknown")
 	}
-	list, err := r.store.Rules.Used(r.Study)
+	list, err := r.store.Rules.Used(r.Published())
 	if err != nil {
 		return nil, err
 	}

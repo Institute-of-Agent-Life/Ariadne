@@ -35,6 +35,13 @@ func (v *View) Beside(s Study) (*View, error) {
 	return &View{Study: s, journal: v.journal, locks: []Lock{Library}}, nil
 }
 
+// Published leaves out what a write has planned so far.
+func (v *View) Published() *View {
+	next := *v
+	next.planned = nil
+	return &next
+}
+
 func missing(err error) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return ErrNotFound

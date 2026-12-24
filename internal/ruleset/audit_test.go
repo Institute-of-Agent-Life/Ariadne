@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -716,6 +717,151 @@ func TestSameClause(t *testing.T) {
 		equal(t, len(s.Labels) > 0, true)
 	}
 	equal(t, len(open().Items), 2) // and it is still one that the mistake reached
+}
+
+// Items share a part of a condition if it made the whole one hold for both of them.
+func TestPartsThatHeld(t *testing.T) {
+	t.Parallel()
+	one, slow, fast := field("score", "1"), words("慢"), words("快")
+	branch := Expr{Any: []Expr{{All: []Expr{words("慢", "卡"), one}}, fast}}
+	for _, c := range []struct {
+		text, score string
+		expr        Expr
+		want        string
+	}{
+		{"慢", "1", slow, "/"},
+		{"快", "1", slow, ""},
+		{"慢", "1", Expr{All: []Expr{slow, one}}, "/all0 /all1"},
+		{"慢", "2", Expr{All: []Expr{slow, one}}, ""},
+		{"慢又卡", "1", words("慢", "卡", "快"), "/any0 /any1"},
+		{"慢", "1", branch, "/any0/all0/any0 /any0/all1"},
+		{"慢但快", "2", branch, "/any1"}, // what is in the branch that failed did nothing
+		{"慢但快", "", branch, "/any1"},  // nor in one that nobody can tell
+		{"慢但快", "1", branch, "/any0/all0/any0 /any0/all1 /any1"},
+		{"慢", "1", not(Expr{Any: []Expr{fast, words("卡")}}), "/"}, // it holds as a whole, as nothing inside does
+		{"慢", "1", Expr{All: []Expr{slow, not(fast)}}, "/all0 /all1"},
+		{"慢", "1", Expr{Any: []Expr{not(slow), one}}, "/any1"},
+		{"慢", "1", Expr{All: []Expr{{Any: []Expr{slow, fast}}, one}}, "/all0/any0 /all1"},
+	} {
+		p, err := c.expr.probe()
+		must(t, err)
+		var out Finding
+		x := subject{Item: &coding.Item{Text: c.text, Values: map[string]rawdata.Value{"score": {Raw: c.score}}}}
+		p.find(x, &out)
+		equal(t, []string{c.text, c.score, jsonOf(c.expr), strings.Join(out.Parts, " ")}, []string{c.text, c.score, jsonOf(c.expr), c.want})
+	}
+
+	// So the copy has what a mistake in that part reached, and nothing else.
+	for name, c := range map[string]struct {
+		expr               Expr
+		table, wrong, want string
+	}{
+		"all of them":            {Expr{All: []Expr{slow, one}}, "id,text,score\na,慢,1\nb,又慢,1\nc,慢,2\n", "a", "a b"},
+		"the branch that held":   {branch, "id,text,score\nboth,慢但快,2\nfast,快,2\nslow,慢,1\n", "both", "both fast"},
+		"the other one":          {branch, "id,text,score\nboth,慢但快,2\nfast,快,2\nslow,慢,1\nstuck,卡,1\n", "slow", "slow stuck"},
+		"none that nobody tells": {branch, "id,text,score\nboth,慢但快,\nfast,快,2\nslow,慢,1\n", "both", "both fast"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := fresh(t)
+			p := ordinary()
+			p.Rate = "1"
+			dataset, definition := l.data(c.table), l.define(tone())
+			ruleset := l.set(definition, l.gives(definition, c.expr, "slow"))
+			l.approves(asks(ruleset, dataset))
+			l.ran(ruleset, dataset)
+			_, err := l.SavePolicy(jia, me, PolicyRequest{l.next(), 0, ruleset, p})
+			must(t, err)
+			l.draws(ruleset, dataset)
+			item := l.items(dataset, c.wrong)[0]
+			must(t, l.looks(ruleset, dataset, item, Wrong))
+			id, err := l.OpenRecheck(jia, me, RecheckRequest{l.next(), ruleset, dataset, item, SameClause, "x"})
+			must(t, err)
+			x, err := l.Rechecked(jia, me, id)
+			must(t, err)
+			got := []string{}
+			for _, i := range x.Items {
+				got = append(got, i.Item)
+			}
+			equal(t, l.short(dataset, got...), c.want)
+		})
+	}
+}
+
+// Only what a ruleset has labelled is in a sample, in a copy to judge anew, or named
+// as risky. So whoever hears that an item is there knows it, and also whoever hears
+// that it is not.
+func TestSampledIsSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	p := ordinary()
+	p.Rate = "1"
+	ruleset, first, definition := l.policed(p, "id,text\nz,别的\n")
+	other := l.set(definition, l.gives(definition, words("慢"), "negative"))
+	l.approves(asks(other, first))
+	look := func(d refs.Ref, name, outcome string) error {
+		return l.Look(jia, me, LookRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: d, Looked: Looked{Item: l.items(d, name)[0], Outcome: outcome, Reason: "x"}})
+	}
+	copied := func(d refs.Ref) (id, sha string) {
+		must(t, look(d, "a", Wrong))
+		id, err := l.OpenRecheck(jia, me, RecheckRequest{l.next(), ruleset, d, l.items(d, "a")[0], SameRule, "x"})
+		must(t, err)
+		n := 0 // nobody is shown the copy
+		l.read(func(r *Reader) error { x, err := r.recheck(id); n = len(x.Items); return err })
+		for i := range n {
+			must(t, l.Rejudge(jia, me, RejudgeRequest{l.next(), id, Rejudged{i + 1, 0, coding.Labels{}, "", "x"}}))
+		}
+		l.read(func(r *Reader) error { x, err := r.recheck(id); sha = x.CopySHA256; return err })
+		return id, sha
+	}
+	given := func(out any, err error) any { must(t, err); return out }
+	var proposal refs.Ref
+	for name, c := range map[string]struct {
+		show       func(refs.Ref) any
+		names, all string
+	}{
+		"sample":            {func(d refs.Ref) any { return given(l.Audit(jia, me, ruleset, d)) }, "a b", "A:a A:b"},
+		"one of the sample": {func(d refs.Ref) any { must(t, look(d, "a", Correct)); return nil }, "", "A:a"},
+		"one that is not": {func(d refs.Ref) any {
+			err := look(d, "c", Correct)
+			refusedFor(t, err, "not_in_sample")
+			return err
+		}, "", "A:c"},
+		"one again": {func(d refs.Ref) any {
+			must(t, look(d, "a", Correct))
+			err := look(d, "b", Correct)
+			must(t, err)
+			refusedFor(t, look(d, "a", Correct), "already_ruled")
+			return nil
+		}, "", "A:a A:b"},
+		"a copy": {func(d refs.Ref) any {
+			l.ran(other, d)
+			id, _ := copied(d)
+			return given(l.Rechecked(jia, me, id))
+		}, "a b", "A:a A:b B:a B:b"},
+		"an outdated copy": {func(d refs.Ref) any {
+			id, sha := copied(d)
+			l.ran(other, d)
+			err := l.WriteBack(jia, me, WriteBackRequest{l.next(), id, sha})
+			is(t, err, refs.ErrConflict)
+			return err
+		}, "a b", "A:a B:a B:b"},
+		"risky items": {func(d refs.Ref) any {
+			a := l.items(d, "a")
+			o, err := l.Propose(jia, bot, coding.Excerpts{Study: jia, Dataset: d, Items: a, Fields: []string{"text"}},
+				ProposalRequest{RequestID: l.next(), Tool: FlagRisky, Dataset: d, Definition: definition, Ruleset: &ruleset, Risks: []Risk{{a[0], "x", "慢"}}})
+			must(t, err)
+			proposal = o.Ref
+			return given(l.Suggested(jia, me, o.Ref))
+		}, "a", "A:a C:a"},
+	} {
+		d := l.data("id,text\na,慢\nb,又慢\nc,好\n")
+		l.ran(ruleset, d)
+		must(t, l.Draw(jia, me, DrawRequest{l.next(), ruleset, d}))
+		equal(t, []string{name, l.noted(d)}, []string{name, ""})
+		out := c.show(d)
+		equal(t, []string{name, l.mentioned(d, out), l.seenOf(d, ruleset, other, proposal)}, []string{name, c.names, c.all})
+	}
 }
 
 // WriteBack is one event for each dataset, also where an item was labelled under

@@ -126,6 +126,10 @@ type State struct {
 	ReasonCode string    `json:"reason_code"`
 	Rule       *refs.Ref `json:"rule"`
 	Locked     *Lock     `json:"locked"`
+	// By and At are of the judgment and not of a lock on it. What was resolved about
+	// a group goes by the digest of its states, so they are no part of the text.
+	By refs.Actor `json:"-"`
+	At time.Time  `json:"-"`
 }
 
 // Lock keeps the reason why nobody may change a judgment.
@@ -364,7 +368,7 @@ func (l Labels) IDs() []string {
 
 // fold applies one event to the states.
 func (l *Log) fold(e Event) error {
-	next, at := State{Seq: e.Seq, Event: e.ID}, len(l.Events)
+	next, at := State{Seq: e.Seq, Event: e.ID, By: e.By, At: e.At}, len(l.Events)
 	switch e.Type {
 	case JudgedEvent:
 		var x Judgment

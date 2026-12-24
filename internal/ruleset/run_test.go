@@ -301,6 +301,42 @@ func TestResearcherStands(t *testing.T) {
 		equal(t, l.state(dataset, definition, name), s)
 	}
 	equal(t, l.state(dataset, definition, "g").Rule, &ruleset)
+
+	// Whatever the researcher says later, the run keeps what stood there then: the
+	// labels, the reason, who said it when, and the lock.
+	said := map[string]time.Time{}
+	for _, e := range l.events(dataset, coding.JudgedEvent) {
+		said[l.short(dataset, e.Item)] = e.At
+	}
+	for name, d := range map[string]string{"a": Excepted, "b": Conflict, "c": Excepted, "d": Conflict} {
+		old, reason := was[name], "因为 "+name
+		if old.Locked != nil {
+			l.act(dataset, definition, coding.UnlockedEvent, name, "可以改")
+		}
+		l.act(dataset, definition, coding.JudgedEvent, name, "新的理由", "crash")
+		l.act(dataset, definition, coding.LockedEvent, name, "新的锁定")
+		list, err := l.Queue(jia, me, ruleset, dataset, d)
+		must(t, err)
+		item := l.items(dataset, name)[0]
+		queued := list[slices.IndexFunc(list, func(q Queued) bool { return q.Item == item })]
+		x, err := l.Explain(jia, me, dataset, item)
+		must(t, err)
+		equal(t, x.Runs[0].Place, queued.Place)
+		equal(t, x.Runs[0].Now, queued.Now)
+		equal(t, queued.Before, Old{old.Seq, coding.Labelled, old.Labels, nil, reason, me, said[name], old.Locked})
+		equal(t, []any{queued.Now.Reason, queued.Now.Labels.IDs(), queued.Now.LockedBy.Reason, queued.Now.By}, []any{"新的理由", []string{"crash"}, "新的锁定", me})
+	}
+	for name, status := range map[string]string{"e": coding.Returned, "f": coding.Undetermined} {
+		x, err := l.Explain(jia, me, dataset, l.items(dataset, name)[0])
+		must(t, err)
+		old := x.Runs[0].Place.Before
+		equal(t, []any{old.Status, old.Seq, len(old.Labels)}, []any{status, was[name].Seq, 0})
+	}
+	x, err := l.Explain(jia, me, dataset, l.items(dataset, "g")[0])
+	must(t, err)
+	if x.Runs[0].Place.Before != nil {
+		t.Fatal("there was nothing before", x.Runs[0].Place.Before)
+	}
 }
 
 // What the researcher said was there first. An item that a rule contradicts leaves

@@ -55,7 +55,7 @@ func TestP11_R07_18_Return(t *testing.T) {
 
 	// It teaches nobody anything: the rule is as it was, and this item is no
 	// source of any rule.
-	from, err := l.Used(jia)
+	from, err := l.used()
 	must(t, err)
 	if slices.Contains(from, l.item(dataset, "a").Capture) {
 		t.Fatal(from)

@@ -2,13 +2,12 @@ package ruleset
 
 import (
 	"cmp"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
@@ -75,13 +74,16 @@ type Question struct {
 
 func (q *Question) beside() []refs.Study { return []refs.Study{q.Ruleset.Study} }
 
-// Old is what an item is before a rule changes it.
+// Old is what an item is before a rule changes it: the judgment with whoever made it
+// or let the rules make it, and the lock on it.
 type Old struct {
 	Seq      int           `json:"seq"`
 	Status   string        `json:"status"`
 	Labels   coding.Labels `json:"labels"`
 	Rule     *refs.Ref     `json:"rule"`
 	Reason   string        `json:"original_reason"`
+	By       refs.Actor    `json:"by"`
+	At       time.Time     `json:"at"`
 	LockedBy *coding.Lock  `json:"locked_by"`
 }
 
@@ -89,7 +91,7 @@ func before(x *coding.State) *Old {
 	if x == nil {
 		return nil
 	}
-	return &Old{x.Seq, x.Status, x.Labels, x.Rule, x.Reason, x.Locked}
+	return &Old{x.Seq, x.Status, x.Labels, x.Rule, x.Reason, x.By, x.At, x.Locked}
 }
 
 // Hit is an item that gets labels.
@@ -211,35 +213,6 @@ type Preview struct {
 	SHA256       string       `json:"preview_sha256"`
 }
 
-// shown are the items of which a preview says what the ruleset makes of them.
-func (p *Preview) shown() []string {
-	out, seen := []string{}, map[string]bool{}
-	add := func(item string) {
-		if !seen[item] {
-			seen[item], out = true, append(out, item)
-		}
-	}
-	for _, x := range p.Hits {
-		add(x.Item)
-	}
-	for _, x := range append(slices.Clone(p.Conflicts), p.Agreed...) {
-		add(x.Item)
-	}
-	for _, x := range p.NearMisses.Candidates {
-		add(x.Item)
-	}
-	for _, x := range p.Differences {
-		add(x.Item)
-	}
-	for _, x := range p.Out {
-		if x.told(p.Steps) {
-			add(x.Item)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // posed prepares a ruleset for what somebody asks about it. An approval is added to
 // those that there are, and a run goes by all of them, so whoever is asked for one
 // sees what they do together.
@@ -289,7 +262,7 @@ func (r *Reader) preview(q Question, receipts []Receipt) (*Preview, error) {
 	}
 	excepted := m.exceptions()
 	for _, p := range x.Items {
-		old := before(m.log.State(p.Item, m.target))
+		old := p.Before
 		switch {
 		case p.Destination == Applied:
 			out.Hits = append(out.Hits, Hit{p.Item, old, p.Labels, p.Rules})
@@ -370,7 +343,7 @@ func (m *machine) missed(x *Execution) []Near {
 		if p.Destination != NoMatch {
 			continue
 		}
-		about, list := m.subject(&passing{place: &x.Items[i]}, m.frame.Items[i]), []Missed{}
+		about, list := m.subject(&passing{old: m.log.State(p.Item, m.target)}, m.frame.Items[i]), []Missed{}
 		for _, s := range m.set.Steps {
 			if s.Rule == nil {
 				continue
@@ -530,79 +503,15 @@ func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 	return out, nil
 }
 
-// errSeen ends an operation that shows nothing new, so that no log gets a line.
-var errSeen = errors.New("已经看过")
-
-// answer is what somebody is about to be shown: what a ruleset makes of some items
-// of a dataset, under a definition.
-type answer struct {
-	dataset, definition, ruleset refs.Ref
-	items                        []string
-}
-
-// show notes what somebody is shown before they see it. The answer of a rule known
-// beforehand makes a later judgment depend on it.
-func (s *Store) show(study refs.Study, by refs.Actor, beside []refs.Study, fn func(*Reader) (answer, error)) error {
-	return s.showing(study, by, beside, func(r *Reader) ([]answer, error) {
-		x, err := fn(r)
-		return []answer{x}, err
-	})
-}
-
-func (s *Store) showing(study refs.Study, by refs.Actor, beside []refs.Study, fn func(*Reader) ([]answer, error)) error {
-	id := make([]byte, 16)
-	rand.Read(id)
-	_, err := s.write(study, by, "show-"+hex.EncodeToString(id), "rule_shown", nil, beside, func(r *Reader, tx *refs.Tx) error {
-		list, err := fn(r)
-		if err != nil {
-			return err
-		}
-		if fresh, err := r.note(tx, list); err != nil || fresh {
-			return err
-		}
-		return errSeen
-	})
-	if errors.Is(err, errSeen) {
-		return nil
-	}
-	return err
-}
-
-// note writes down that the researcher sees some answers with what is written here,
-// and says whether there was anything new in them. The log of a dataset gets one
-// event for all of them.
-func (r *Reader) note(tx *refs.Tx, list []answer) (bool, error) {
-	of, order := map[refs.Ref][]coding.Sight{}, []refs.Ref{}
-	for _, x := range list {
-		if of[x.dataset] == nil {
-			order = append(order, x.dataset)
-		}
-		of[x.dataset] = append(of[x.dataset], coding.Sight{What: x.ruleset, Definition: x.definition, Items: x.items})
-	}
-	any := false
-	for _, dataset := range order {
-		fresh, err := r.SawAll(tx, dataset, nil, of[dataset]...)
-		if err != nil {
-			return false, err
-		}
-		any = any || fresh
-	}
-	return any, nil
-}
-
 // Preview shows what a ruleset would do.
 func (s *Store) Preview(study refs.Study, by refs.Actor, q Question) (out *Preview, err error) {
 	receipts, err := s.receipts(q.Jobs)
 	if err != nil {
 		return nil, err
 	}
-	err = s.show(study, by, q.beside(), func(r *Reader) (answer, error) {
-		p, err := r.preview(q, receipts)
-		if err != nil {
-			return answer{}, err
-		}
-		out = p
-		return answer{q.Dataset, p.Definition, q.Ruleset, p.shown()}, nil
+	err = s.show(study, by, q.beside(), func(r *Reader) ([]part, error) {
+		out, err = r.preview(q, receipts)
+		return []part{{out, about{by: q.Ruleset}}}, err
 	})
 	if err != nil {
 		return nil, err
@@ -744,17 +653,18 @@ func (r *Reader) approve(tx *refs.Tx, q ApproveRequest, p *Preview, own, source 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Put("rule_adoption", id, 0, Adoption{"ariadne.rule-adoption/v1", q.Ruleset, Adopted, q.Reason, []Returned{}, tx.By(), tx.At()})
+	_, err = r.put(tx, "rule_adoption", id, 0, Adoption{"ariadne.rule-adoption/v1", q.Ruleset, Adopted, q.Reason, []Returned{}, tx.By(), tx.At()})
 	return err
 }
 
 // take writes the chosen hits as judgments of the researcher, who saw them first.
 func (r *Reader) take(tx *refs.Tx, q ApproveRequest, p *Preview) error {
+	here := about{p.Dataset, p.Definition, q.Ruleset, ""}
 	hits, err := p.chosen()
 	if err != nil {
-		return err
+		return &telling{err, []part{{err, here}}}
 	}
-	actions, items := []coding.Action{}, []string{}
+	actions := []coding.Action{}
 	reason := q.Reason
 	if blank(reason) {
 		reason = "接受规则集 " + q.Ruleset.ID + " 第 " + strconv.Itoa(q.Ruleset.Version) + " 版的预览结果"
@@ -764,9 +674,9 @@ func (r *Reader) take(tx *refs.Tx, q ApproveRequest, p *Preview) error {
 		if h.Old != nil {
 			a.Prev = h.Old.Seq
 		}
-		actions, items = append(actions, a), append(items, h.Item)
+		actions = append(actions, a)
 	}
-	if _, err = r.Saw(tx, p.Dataset, nil, p.Definition, q.Ruleset, items); err != nil {
+	if _, err = r.note(tx, part{hits, here}); err != nil {
 		return err
 	}
 	return r.Judge(tx, coding.JudgeRequest{RequestID: q.RequestID, Dataset: p.Dataset, Definition: p.Definition, Actions: actions})

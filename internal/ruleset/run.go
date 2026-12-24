@@ -48,10 +48,12 @@ type Place struct {
 	Reasons []string `json:"reasons,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 	// Representative stands for an item that was merged.
-	Representative string        `json:"representative,omitempty"`
-	Rules          []refs.Ref    `json:"rules,omitempty"` // that hit it
-	Was            []string      `json:"was,omitzero"`    // labels that the item had before
-	Labels         coding.Labels `json:"labels,omitzero"`
+	Representative string     `json:"representative,omitempty"`
+	Rules          []refs.Ref `json:"rules,omitempty"` // that hit it
+	// Before is what the item was when the rules came to it, or nothing. It says why
+	// the word of the researcher stood, whatever they say later.
+	Before *Old          `json:"before,omitempty"`
+	Labels coding.Labels `json:"labels,omitzero"`
 	// OtherEvidence says that the researcher means the same as the rules, and has
 	// found it in other places of the text.
 	OtherEvidence bool      `json:"other_evidence,omitempty"`
@@ -65,7 +67,7 @@ type Finding struct {
 	Step    int           `json:"step"`             // counted from one
 	Labels  coding.Labels `json:"labels,omitzero"`  // that the step gave
 	Clauses []Held        `json:"clauses,omitzero"` // of the condition, unless a script decided
-	Parts   []string      `json:"parts,omitzero"`   // of it that held, of which each is enough where it stands
+	Parts   []string      `json:"parts,omitzero"`   // of it that held and made the whole one hold
 }
 
 // Held is what one clause of a condition came to, with what it rests on or lacks.
@@ -73,13 +75,6 @@ type Held struct {
 	Is      Truth             `json:"is"`
 	Quotes  []coding.Evidence `json:"quotes,omitzero"`
 	Missing []string          `json:"missing,omitzero"`
-}
-
-// told says whether a label step looked at an item. Whoever sees where the item
-// ended then knows something of what the rules make of it.
-func (p *Place) told(steps []Stage) bool {
-	i := slices.IndexFunc(steps, func(s Stage) bool { return s.Op == Label })
-	return i >= 0 && p.Left > i
 }
 
 // Stage is one step with how many items came to it and how many went on.
@@ -369,9 +364,7 @@ func (m *machine) run(steps []Step) *Execution {
 	on := []*passing{}
 	for i, x := range m.frame.Items {
 		p := &passing{place: &out.Items[i], old: m.log.State(x.ID, m.target)}
-		if p.place.Item = x.ID; p.old != nil && p.old.Status == coding.Labelled {
-			p.place.Was = p.old.Labels.IDs()
-		}
+		p.place.Item, p.place.Before = x.ID, before(p.old)
 		p.subject = m.subject(p, x)
 		if m.enter(p, excepted) {
 			on = append(on, p)
@@ -416,10 +409,10 @@ func (m *machine) labelled(p *passing, label string) Truth {
 	switch {
 	case slices.Contains(p.claims.IDs(), label):
 		return Yes
-	case p.place == nil || p.place.Was == nil:
+	case p.old == nil || p.old.Status != coding.Labelled:
 		return Unknown
 	}
-	return truth(slices.Contains(p.place.Was, label))
+	return truth(slices.Contains(p.old.Labels.IDs(), label))
 }
 
 func (m *machine) exceptions() map[string]*Exception {

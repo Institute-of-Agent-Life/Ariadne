@@ -2,7 +2,10 @@ package coding
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -115,9 +118,9 @@ func TestShownTogether(t *testing.T) {
 		}))
 		return out
 	}
-	was := len(lines())
+	was, first := len(lines()), body(Seen{aRuleset, definition, record(id[0])})
 	must(t, l.within(me, func(r *Reader, tx *refs.Tx) error {
-		return r.append(tx, dataset, nil, Act{Item: id[0], Type: SeenEvent, Body: body(Seen{aRuleset, definition, record(id[0])})})
+		return r.append(tx, dataset, nil, Act{Item: id[0], Type: SeenEvent, Body: first})
 	}))
 	saw := func(list ...Sight) error {
 		return l.within(me, func(r *Reader, tx *refs.Tx) error {
@@ -133,7 +136,7 @@ func TestShownTogether(t *testing.T) {
 	shape := func(line, item string) map[string]any {
 		var x map[string]any
 		must(t, json.Unmarshal([]byte(strings.NewReplacer(item, "item", record(item), "record").Replace(line)), &x))
-		for _, own := range []string{"seq", "at", "request"} {
+		for _, own := range []string{"seq", "at", "request_id"} {
 			if x[own] == nil {
 				t.Fatal("no", own, line)
 			}
@@ -162,6 +165,89 @@ func TestShownTogether(t *testing.T) {
 	is(t, saw(Sight{aRuleset, definition, id}, Sight{other, definition, []string{id[0], id[2]}}), errSeen)
 	is(t, saw(Sight{aRuleset, definition, []string{"nobody"}}), refs.ErrNotFound)
 	equal(t, len(lines()), was+3)
+}
+
+// A refusal says what the items are now, and that can be what a rule made of them. It
+// is noted before anybody hears of it, once, and nothing else is.
+func TestRefusalIsSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,昨天更新后一直闪退\nb,昨天更新后一直闪退了\nc,今天更新后一直闪退\n"), l.define(tone())
+	identity, err := l.merge(dataset, "a", []refs.Ref{l.compared(dataset, answers("same_event"), "a", "b")}, "a", "b")
+	must(t, err)
+	l.judge(dataset, nil, definition, "b", "good")
+	must(t, l.applies(dataset, definition, aRuleset, "bad", "a", "c"))
+	seen := func() string {
+		items := []string{}
+		l.read(func(r *Reader) error {
+			g, err := r.Log(dataset)
+			for _, e := range g.Events {
+				var x Seen
+				if e.Type == SeenEvent {
+					must(t, json.Unmarshal(e.Body, &x))
+					equal(t, []refs.Ref{x.Suggestion, x.Definition}, []refs.Ref{aRuleset, definition})
+					items = append(items, e.Item)
+				}
+			}
+			return err
+		})
+		return l.short(items)
+	}
+	late := func() error {
+		list := []Action{l.action(dataset, definition, "b", "slow"), l.action(dataset, definition, "c", "slow")}
+		list[0].Prev, list[1].Prev = 0, 0
+		_, err := l.Judge(study, me, JudgeRequest{l.next(), dataset, nil, definition, list})
+		return err
+	}
+	resolve := func() error {
+		return l.ResolveGroup(study, me, ResolveRequest{l.next(), 0, Resolution{identity, 0, definition, strings.Repeat("0", 64), l.says(dataset, "a", "good"), "以此为准"}})
+	}
+	var stale *Stale
+
+	open := filepath.Join(l.dir, "intents", study.Dir())
+	must(t, os.Chmod(open, 0500))
+	err, other := late(), resolve()
+	must(t, os.Chmod(open, 0700))
+	if err == nil || other == nil || errors.As(err, &stale) || errors.As(other, &stale) {
+		t.Fatal("told without a note", err, other)
+	}
+	equal(t, seen(), "")
+	for _, c := range []struct {
+		refuse func() error
+		items  int
+		want   string
+	}{{late, 2, "c"}, {resolve, 2, "a c"}} {
+		err := c.refuse()
+		is(t, err, refs.ErrConflict)
+		if !errors.As(err, &stale) || len(stale.Latest) != c.items {
+			t.Fatal(err)
+		}
+		equal(t, seen(), c.want)
+		last := func() (n int) {
+			l.read(func(r *Reader) error { g, err := r.Log(dataset); n = g.Last; return err })
+			return n
+		}
+		was := last()
+		is(t, c.refuse(), refs.ErrConflict)
+		equal(t, last(), was)
+	}
+}
+
+// Who judged and when is known of a state and is no part of its text. A group was
+// resolved for the digest of what its members were.
+func TestStateText(t *testing.T) {
+	t.Parallel()
+	x := State{Seq: 3, Status: Labelled}
+	was := body(x)
+	x.By, x.At = me, day("2025-12-01")
+	equal(t, body(x), was)
+	l := fresh(t)
+	dataset, definition := l.data(twelve), l.define(tone())
+	e := l.judge(dataset, nil, definition, "a", "good")
+	_, err := l.Judge(study, me, JudgeRequest{l.next(), dataset, nil, definition, []Action{{Type: LockedEvent, Item: l.ids("a")[0], Prev: e.Seq, Reason: "核对过"}}})
+	must(t, err)
+	x = l.state(dataset, definition, "a")
+	equal(t, []any{x.Locked.Reason, x.By, x.At}, []any{"核对过", me, e.At})
 }
 
 // The labels of a withdrawn ruleset can be returned together. Another one may

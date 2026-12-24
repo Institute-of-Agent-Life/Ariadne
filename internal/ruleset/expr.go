@@ -353,7 +353,7 @@ func join(list []verdict, ends, other Truth) verdict {
 type probe struct {
 	clauses     []condition
 	ends, other Truth
-	parts       []part
+	whole       piece
 }
 
 func (e *Expr) probe() (*probe, error) {
@@ -362,8 +362,8 @@ func (e *Expr) probe() (*probe, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts, err := e.parts()
-	return &probe{of, ends, other, parts}, err
+	whole, err := e.pieces("")
+	return &probe{of, ends, other, whole}, err
 }
 
 // find asks the condition about an item and writes down what the answer rests on.
@@ -378,56 +378,59 @@ func (c *probe) find(x subject, out *Finding) verdict {
 			out.Clauses = append(out.Clauses, h)
 		}
 	}
-	v := join(list, c.ends, c.other)
-	if v.is != Yes {
-		return v
-	}
-	for _, p := range c.parts {
-		if p.ask(x).is == Yes {
-			out.Parts = append(out.Parts, p.name)
-		}
-	}
-	return v
+	out.Parts = c.whole.held(x)
+	return join(list, c.ends, c.other)
 }
 
-// part is a condition that can hold without the others beside it.
-type part struct {
+// piece is a condition by its place in the whole one, with those that it is made of.
+type piece struct {
 	name string
 	ask  condition
+	of   []piece
 }
 
-// parts lists the smallest conditions of which each is enough where it stands: the
-// members of any, and single words.
-func (e *Expr) parts() ([]part, error) {
-	out := []part{}
-	var walk func(e *Expr, at string) error
-	walk = func(e *Expr, at string) error {
-		for i := range e.All {
-			if err := walk(&e.All[i], at+"/all"+strconv.Itoa(i)); err != nil {
-				return err
-			}
+// pieces takes a condition apart as far as each part holds or not by itself: the
+// members of all and any, and single words. A not is left whole, since it holds because
+// nothing inside of it does.
+func (e *Expr) pieces(name string) (piece, error) {
+	ask, err := e.compile()
+	out := piece{name: cmp.Or(name, "/"), ask: ask}
+	if err != nil {
+		return out, err
+	}
+	under, list := "/any", e.Any
+	switch {
+	case e.All != nil:
+		under, list = "/all", e.All
+	case len(e.ContainsAny) > 1:
+		for _, w := range e.ContainsAny {
+			list = append(list, Expr{ContainsAny: []string{w}})
 		}
-		list := e.Any
-		if len(e.ContainsAny) > 1 {
-			for _, w := range e.ContainsAny {
-				list = append(list, Expr{ContainsAny: []string{w}})
-			}
+	}
+	for i := range list {
+		p, err := list[i].pieces(name + under + strconv.Itoa(i))
+		if err != nil {
+			return out, err
 		}
-		for i := range list {
-			name := at + "/any" + strconv.Itoa(i)
-			ask, err := list[i].compile()
-			if err != nil {
-				return err
-			}
-			if out = append(out, part{name, ask}); len(e.ContainsAny) == 0 {
-				if err = walk(&list[i], name); err != nil {
-					return err
-				}
-			}
-		}
+		out.of = append(out.of, p)
+	}
+	return out, nil
+}
+
+// held names the parts that made it true. A part of something that failed, or that
+// nobody can tell, did nothing for that.
+func (p *piece) held(x subject) []string {
+	if p.ask(x).is != Yes {
 		return nil
 	}
-	return out, walk(e, "")
+	if len(p.of) == 0 {
+		return []string{p.name}
+	}
+	var out []string
+	for i := range p.of {
+		out = append(out, p.of[i].held(x)...)
+	}
+	return out
 }
 
 // written asks about the text. A pattern can also hold where there is nothing to

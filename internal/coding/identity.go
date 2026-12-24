@@ -438,11 +438,13 @@ func (*Resolved) Is(target error) bool { return target == refs.ErrConflict }
 
 // ResolveGroup says what a merged unit is although its members differ.
 func (s *Store) ResolveGroup(study refs.Study, by refs.Actor, q ResolveRequest) error {
+	var dataset refs.Ref
 	_, err := s.write(study, by, q.RequestID, "coding_resolve_group", q, func(r *Reader, tx *refs.Tx) error {
 		x, err := load[Identity](r, "identity", q.Identity)
 		if err != nil {
 			return err
 		}
+		dataset = x.Dataset
 		if q.Group < 0 || q.Group >= len(x.Groups) || x.Groups[q.Group].Decision != Merge {
 			return invalid("group")
 		}
@@ -473,7 +475,7 @@ func (s *Store) ResolveGroup(study refs.Study, by refs.Actor, q ResolveRequest) 
 		}
 		return r.append(tx, x.Dataset, nil, Act{Item: u.Item, Type: ResolvedEvent, Prev: q.Prev, Body: body(q.Resolution)})
 	})
-	return err
+	return s.telling(study, by, dataset, err)
 }
 
 // Count is how often a label was given. However often a text mentions it, it is

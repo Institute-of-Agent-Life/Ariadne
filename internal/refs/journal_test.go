@@ -290,6 +290,32 @@ func TestInterruptedLine(t *testing.T) {
 	}
 }
 
+// Somebody who decides about a change can look at what there was before it.
+func TestPublished(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	_, err := put(j, "a", "claim", "c", 0, text{"旧"})
+	must(t, err)
+	_, err = j.Write(Request{Study: study, ID: "b", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+		if _, err := tx.Put("claim", "c", 1, text{"新"}); err != nil {
+			return err
+		}
+		if _, err := tx.Put("claim", "d", 0, text{"新"}); err != nil {
+			return err
+		}
+		now, err := tx.Latest("claim", "c")
+		must(t, err)
+		was, err := tx.Published().Latest("claim", "c")
+		must(t, err)
+		if _, err = tx.Published().Latest("claim", "d"); !errors.Is(err, ErrNotFound) || now.Ref.Version != 2 || was.Ref.Version != 1 {
+			t.Error(now.Ref, was.Ref, err)
+		}
+		_, err = tx.Latest("claim", "d") // and the change still knows its own
+		return err
+	})
+	must(t, err)
+}
+
 // Whatever a write reports can be looked up again, a line of a log as well.
 func TestLines(t *testing.T) {
 	t.Parallel()

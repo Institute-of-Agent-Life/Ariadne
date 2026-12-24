@@ -351,12 +351,72 @@ func (l *lab) noted(dataset refs.Ref) string {
 	return l.short(dataset, items...)
 }
 
+// mentioned names the items of which some answers, or refusals, have the ids.
+func (l *lab) mentioned(dataset refs.Ref, said ...any) string {
+	l.t.Helper()
+	text := ""
+	for _, x := range said {
+		b, err := json.Marshal(x)
+		must(l.t, err)
+		if text += string(b); x != nil {
+			if err, ok := x.(error); ok {
+				text += err.Error()
+			}
+		}
+	}
+	items := []string{}
+	for name, id := range l.id {
+		if strings.HasPrefix(name, dataset.ID+" ") && strings.Contains(text, id) {
+			items = append(items, id)
+		}
+	}
+	return l.short(dataset, items...)
+}
+
+// seenOf lists by the place of a ruleset in a list what is noted of it, as "A" and
+// the name of the item for the first one.
+func (l *lab) seenOf(dataset refs.Ref, sets ...refs.Ref) string {
+	l.t.Helper()
+	out := []string{}
+	for _, e := range l.events(dataset, coding.SeenEvent) {
+		var x coding.Seen
+		must(l.t, json.Unmarshal(e.Body, &x))
+		i := slices.Index(sets, x.Suggestion)
+		if i < 0 {
+			l.t.Fatal("noted of something else", x.Suggestion)
+		}
+		out = append(out, string(rune('A'+i))+":"+l.short(dataset, e.Item))
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// computed is the digest of a preview that nobody was shown.
+func (l *lab) computed(q Question) (sha string) {
+	l.t.Helper()
+	receipts, err := l.receipts(q.Jobs)
+	must(l.t, err)
+	l.read(func(r *Reader) error {
+		p, err := r.preview(q, receipts)
+		if err == nil {
+			sha = p.SHA256
+		}
+		return err
+	}, q.Ruleset.Study)
+	return sha
+}
+
+func (l *lab) used() (out []refs.Ref, err error) {
+	err = l.Read(l.study, nil, func(r *Reader) (err error) { out, err = l.Used(r.Published()); return err })
+	return out, err
+}
+
+func whichever(Stored) bool { return true }
+
 // seals says anew how a log ends, as if it had always been what it is now.
 func (l *lab) seals(kind, id string) {
 	l.t.Helper()
-	_, err := l.Journal.Write(refs.Request{Study: l.study, ID: l.next(), Op: "test", By: me, Locks: locks}, func(tx *refs.Tx) error {
-		return (&Reader{l.Coding.At(&tx.View, ""), l.Store}).seal(tx, kind, id)
-	})
+	_, err := l.submit(l.study, me, l.next(), "test", nil, nil, func(r *Reader, tx *refs.Tx) error { return r.seal(tx, kind, id) })
 	must(l.t, err)
 }
 

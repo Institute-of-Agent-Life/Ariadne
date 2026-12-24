@@ -84,6 +84,7 @@ var kinds = map[string]place{
 
 	"rule":            {lock: Library, top: "coding", group: "rules"},
 	"ruleset":         {lock: Library, top: "coding", group: "rulesets"},
+	"rule_list":       {lock: Library, top: "coding", tail: "rule-list.jsonl", shape: lines, sole: true, seq: true},
 	"rule_effect":     {lock: Library, top: "coding", tail: "rule-effects.jsonl", shape: lines, sole: true, seq: true},
 	"rule_log_end":    {lock: Library, top: "coding", group: "rule-log-ends"},
 	"rule_run":        {lock: Library, top: "coding", group: "rule-runs", shape: single},

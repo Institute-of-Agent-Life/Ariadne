@@ -24,10 +24,10 @@ import (
 )
 
 // RuleOrigins finds the judgments and records that the rules of a study were
-// made from, each as a judgment_event, capture or record. Used is called with
-// the lock of the study held and must not take it.
+// made from, each as a judgment_event, capture or record. Used reads the view of
+// whoever asks, who holds the lock of the study.
 type RuleOrigins interface {
-	Used(study refs.Study) ([]refs.Ref, error)
+	Used(*refs.View) ([]refs.Ref, error)
 }
 
 // Store reads and writes the coding of a study.

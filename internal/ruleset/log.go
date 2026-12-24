@@ -38,6 +38,9 @@ func (r *Reader) whole(study refs.Study, kind, id string) ([]json.RawMessage, er
 		return nil, err
 	}
 	o, err := v.Latest(logEndKind, logName(kind, id))
+	if kind != listKind { // where that is gone, all that is stored is on no list
+		o, err = r.held(study, logEndKind, logName(kind, id), last, o, err)
+	}
 	if isMissing(err) && len(lines) == 0 {
 		return nil, nil
 	}
@@ -65,8 +68,11 @@ func (r *Reader) seal(tx *refs.Tx, kind, id string) error {
 	} else if !isMissing(err) {
 		return err
 	}
-	_, err = tx.Put(logEndKind, logName(kind, id), base, endOf(lines))
-	return err
+	o, err := tx.Put(logEndKind, logName(kind, id), base, endOf(lines))
+	if err != nil || kind == listKind {
+		return err
+	}
+	return r.enlist(tx, Stored{Ref: o.Ref})
 }
 
 func logName(kind, id string) string {

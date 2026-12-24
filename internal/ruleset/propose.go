@@ -2,6 +2,7 @@ package ruleset
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -110,7 +111,7 @@ func (s *Store) Propose(study refs.Study, by refs.Actor, g coding.Excerpts, q Pr
 		if err := r.proposable(g, &q, &content); err != nil {
 			return err
 		}
-		_, err := tx.Put("rule_suggestion", name(library.Head{RequestID: q.RequestID}, "suggestion"), 0,
+		_, err := r.put(tx, "rule_suggestion", name(library.Head{RequestID: q.RequestID}, "suggestion"), 0,
 			Suggestion{"ariadne.rule-suggestion/v1", q.Tool, q.Dataset, q.Definition, q.Ruleset, by, sha})
 		return err
 	}))
@@ -231,13 +232,17 @@ func (r *Reader) proposal(ref refs.Ref) (Suggestion, *Content, error) {
 // Suggested shows a proposal: a rule in words first, then the cases for which its
 // readings differ, then how it is computed.
 func (s *Store) Suggested(study refs.Study, by refs.Actor, ref refs.Ref) (out *Content, err error) {
-	err = s.show(study, by, nil, func(r *Reader) (answer, error) {
+	err = s.show(study, by, nil, func(r *Reader) ([]part, error) {
 		x, c, err := r.proposal(ref)
 		if err != nil {
-			return answer{}, err
+			return nil, err
 		}
 		out = c
-		return answer{x.Dataset, x.Definition, ref, c.items()}, nil
+		parts := []part{{c, about{x.Dataset, x.Definition, ref, ""}}}
+		if x.Ruleset != nil { // and only what that has labelled can be risky
+			parts = append(parts, part{c.Risks, about{x.Dataset, x.Definition, *x.Ruleset, ""}})
+		}
+		return parts, nil
 	})
 	if err != nil {
 		return nil, err
@@ -288,22 +293,26 @@ func (s *Store) Review(study refs.Study, by refs.Actor, q ReviewRequest) error {
 			return refuse("reason_missing")
 		}
 		if len(q.Accept) == 0 {
-			return decide(tx, "suggestion_reject", q.Suggestion, nil, q.Reason)
+			return r.decide(tx, "suggestion_reject", q.Suggestion, nil, q.Reason)
 		}
 		if twice(q.Accept) || slices.ContainsFunc(q.Accept, func(i string) bool {
 			return !slices.ContainsFunc(c.Risks, func(x Risk) bool { return x.Item == i })
 		}) {
 			return invalid("accept")
 		}
-		return decide(tx, "suggestion_adopt", q.Suggestion, q.Accept, q.Reason)
+		return r.decide(tx, "suggestion_adopt", q.Suggestion, q.Accept, q.Reason)
 	})
 	return err
 }
 
 // decide records what the researcher makes of a proposal. A rule that was saved
 // from one is there, whatever they think of the proposal later.
-func decide(tx *refs.Tx, kind string, suggestion refs.Ref, value any, reason string) error {
-	old, err := tx.Standing(kind, suggestion, nil)
+func (r *Reader) decide(tx *refs.Tx, kind string, suggestion refs.Ref, value any, reason string) error {
+	x, err := load[Suggestion](r, "rule_suggestion", suggestion)
+	if err != nil {
+		return err
+	}
+	old, err := r.standing(suggestion, x.Ruleset, x.Dataset)
 	if err != nil {
 		return err
 	}
@@ -315,6 +324,29 @@ func decide(tx *refs.Tx, kind string, suggestion refs.Ref, value any, reason str
 	if old != nil {
 		d.Supersedes = &old.Ref.ID
 	}
-	_, err = tx.Decide(d, nil)
-	return err
+	ref, err := tx.Decide(d, nil)
+	if err != nil {
+		return err
+	}
+	return r.enlist(tx, Stored{Ref: ref, Ruleset: x.Ruleset, Dataset: &x.Dataset})
+}
+
+// standing finds the word of the researcher about a proposal. Without one that is lost
+// the word before it would stand again, or none.
+func (r *Reader) standing(suggestion refs.Ref, ruleset *refs.Ref, dataset refs.Ref) (*refs.Decided, error) {
+	all, err := r.list(r.Study)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range all {
+		if x.Ref.Kind != decisionKind || *x.Dataset != dataset || digest(x.Ruleset) != digest(ruleset) {
+			continue
+		}
+		if _, err = r.Resolve(x.Ref); isMissing(err) || errors.Is(err, refs.ErrDigest) {
+			return nil, refs.ErrDamaged
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return r.Standing("suggestion_adopt", suggestion, nil)
 }

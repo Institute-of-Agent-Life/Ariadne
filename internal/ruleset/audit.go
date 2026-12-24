@@ -100,7 +100,7 @@ func (s *Store) SavePolicy(study refs.Study, by refs.Actor, q PolicyRequest) (re
 		if err != nil {
 			return err
 		}
-		_, err = tx.Put("audit_policy", id, q.BaseVersion, AuditPolicy{"ariadne.audit-policy/v1", q.Ruleset, q.Policy})
+		_, err = r.put(tx, "audit_policy", id, q.BaseVersion, AuditPolicy{"ariadne.audit-policy/v1", q.Ruleset, q.Policy})
 		return err
 	}))
 }
@@ -242,12 +242,13 @@ type audit struct {
 	ruling *Ruling
 }
 
-func (r *Reader) audit(id string) (*audit, error) {
-	lines, err := r.whole(r.Study, "audit", id)
+// audit reads that of a run, which has to be the one that it was drawn from.
+func (r *Reader) audit(run refs.Ref) (*audit, error) {
+	lines, err := r.whole(r.Study, "audit", run.ID)
 	if err != nil {
 		return nil, err
 	}
-	out := &audit{id: id, looked: map[string]auditLine{}}
+	out := &audit{id: run.ID, looked: map[string]auditLine{}}
 	for i, b := range lines {
 		x, err := line[auditLine](b)
 		if err != nil || (i == 0) != (x.Drawn != nil) {
@@ -264,28 +265,30 @@ func (r *Reader) audit(id string) (*audit, error) {
 			return nil, refs.ErrDamaged
 		}
 	}
+	if out.Number > 0 && out.Run != run {
+		return nil, refs.ErrDamaged
+	}
 	return out, nil
 }
 
 // audits reads those of a ruleset, in the order in which they were drawn.
 func (r *Reader) audits(ruleset refs.Ref) ([]*audit, error) {
-	out := []*audit{}
-	err := r.runs(func(_ refs.Ref, b *Run) error {
-		if b.Ruleset != ruleset {
-			return nil
-		}
-		id, err := batchID(ruleset, b.Dataset)
-		if err != nil {
-			return err
-		}
-		a, err := r.audit(id)
-		if err == nil && a.Number > 0 {
-			out = append(out, a)
-		}
-		return err
-	})
+	all, err := r.every("rule_run")
 	if err != nil {
 		return nil, err
+	}
+	out := []*audit{}
+	for _, x := range all {
+		if *x.Ruleset != ruleset {
+			continue
+		}
+		a, err := r.audit(x.Ref)
+		if err != nil {
+			return nil, err
+		}
+		if a.Number > 0 {
+			out = append(out, a)
+		}
 	}
 	slices.SortFunc(out, func(a, b *audit) int { return a.Number - b.Number })
 	return out, nil
@@ -298,8 +301,18 @@ func (a *audit) outcome(item string) string {
 	return ""
 }
 
-func (a *audit) has(item string) bool {
-	return slices.Contains(a.Random, item) || slices.ContainsFunc(a.High, func(p Picked) bool { return p.Item == item })
+// takes says whether something can be found about an item now.
+func (a *audit) takes(x *Looked) error {
+	random := slices.Contains(a.Random, x.Item)
+	switch {
+	case !random && !slices.ContainsFunc(a.High, func(p Picked) bool { return p.Item == x.Item }):
+		return refuse("not_in_sample")
+	case random && a.ruling != nil:
+		return refuse("already_ruled")
+	case a.looked[x.Item].Seq != x.Prev:
+		return refs.ErrConflict
+	}
+	return nil
 }
 
 // count sums up the random items. Risky ones were chosen to find mistakes, so they
@@ -478,7 +491,7 @@ func (s *Store) Draw(study refs.Study, by refs.Actor, q DrawRequest) error {
 		if err != nil {
 			return err
 		}
-		if a, err := r.audit(ref.ID); err != nil {
+		if a, err := r.audit(ref); err != nil {
 			return err
 		} else if a.Number > 0 {
 			return refuse("already_drawn")
@@ -576,24 +589,16 @@ func (r *Reader) risky(b *Run, most int) ([]Picked, error) {
 // flagged lists the risky items of a run that the researcher wants sampled, with
 // the proposal that each comes from.
 func (r *Reader) flagged(ruleset, dataset refs.Ref) ([]Picked, error) {
-	ids, err := r.IDs("rule_suggestion")
+	all, err := r.every("rule_suggestion")
 	if err != nil {
 		return nil, err
 	}
 	out := []Picked{}
-	for _, id := range ids {
-		o, err := r.Latest("rule_suggestion", id)
-		if err != nil {
-			return nil, err
-		}
-		x, err := refs.Read[Suggestion](o)
-		if err != nil {
-			return nil, err
-		}
-		if x.Tool != FlagRisky || x.Dataset != dataset || *x.Ruleset != ruleset {
+	for _, x := range all {
+		if !x.about(ruleset, dataset) {
 			continue
 		}
-		d, err := r.Standing("suggestion_adopt", o.Ref, nil)
+		d, err := r.standing(x.Ref, &ruleset, dataset)
 		if err != nil {
 			return nil, err
 		}
@@ -604,13 +609,13 @@ func (r *Reader) flagged(ruleset, dataset refs.Ref) ([]Picked, error) {
 		if err = json.Unmarshal(d.Value, &items); err != nil {
 			return nil, refs.ErrDamaged
 		}
-		_, c, err := r.proposal(o.Ref)
+		_, c, err := r.proposal(x.Ref)
 		if err != nil {
 			return nil, err
 		}
 		for _, risk := range c.Risks {
 			if slices.Contains(items, risk.Item) {
-				out = append(out, Picked{Item: risk.Item, By: "assistant", Reason: risk.Reason, Suggestion: &o.Ref})
+				out = append(out, Picked{Item: risk.Item, By: "assistant", Reason: risk.Reason, Suggestion: &x.Ref})
 			}
 		}
 	}
@@ -689,7 +694,9 @@ type LookRequest struct {
 }
 
 // Look records what the researcher finds about an item of an audit. The last of the
-// random ones brings the ruling, after which they stay as they are.
+// random ones brings the ruling, after which they stay as they are. Whether it is
+// taken or refused says that the item is in the sample or not, and only what the
+// ruleset has labelled is.
 func (s *Store) Look(study refs.Study, by refs.Actor, q LookRequest) error {
 	_, err := s.write(study, by, q.RequestID, "audit_look", q, []refs.Study{q.Ruleset.Study}, func(r *Reader, tx *refs.Tx) error {
 		ref, b, err := r.batch(q.Ruleset, q.Dataset)
@@ -704,21 +711,18 @@ func (s *Store) Look(study refs.Study, by refs.Actor, q LookRequest) error {
 		if i < 0 {
 			return refuse("not_drawn")
 		}
-		a := list[i]
-		if !a.has(q.Item) {
-			return refuse("not_in_sample")
-		}
 		if !one(q.Outcome, Correct, Wrong, coding.Undetermined) {
 			return invalid("outcome")
 		}
 		if q.Outcome != Correct && blank(q.Reason) {
 			return refuse("reason_missing")
 		}
-		if a.ruling != nil && slices.Contains(a.Random, q.Item) {
-			return refuse("already_ruled")
+		a, told := list[i], part{q.Item, about{q.Dataset, b.Definition, q.Ruleset, ""}}
+		if err = a.takes(&q.Looked); err != nil {
+			return &telling{err, []part{told}}
 		}
-		if a.looked[q.Item].Seq != q.Prev {
-			return refs.ErrConflict
+		if _, err = r.note(tx, told); err != nil {
+			return err
 		}
 		p, err := load[AuditPolicy](r, "audit_policy", a.Policy)
 		if err != nil {
@@ -773,21 +777,21 @@ func (a *audit) tally(items []string) Tally {
 
 // Audit shows the sample of a run.
 func (s *Store) Audit(study refs.Study, by refs.Actor, ruleset, dataset refs.Ref) (out *Audit, err error) {
-	err = s.show(study, by, []refs.Study{ruleset.Study}, func(r *Reader) (answer, error) {
+	err = s.show(study, by, []refs.Study{ruleset.Study}, func(r *Reader) ([]part, error) {
 		ref, b, err := r.batch(ruleset, dataset)
 		if err != nil {
-			return answer{}, err
+			return nil, err
 		}
-		a, err := r.audit(ref.ID)
+		a, err := r.audit(ref)
 		if err != nil {
-			return answer{}, err
+			return nil, err
 		}
 		if a.Number == 0 {
-			return answer{}, refuse("not_drawn")
+			return nil, refuse("not_drawn")
 		}
 		p, err := load[AuditPolicy](r, "audit_policy", a.Policy)
 		if err != nil {
-			return answer{}, err
+			return nil, err
 		}
 		risky := []string{}
 		for _, x := range a.High {
@@ -808,7 +812,7 @@ func (s *Store) Audit(study refs.Study, by refs.Actor, ruleset, dataset refs.Ref
 			line := a.looked[item]
 			out.Items = append(out.Items, Sampled{item, places[item].Labels, places[item].Rules, line.Looked, line.Seq})
 		}
-		return answer{dataset, b.Definition, ruleset, items}, nil
+		return []part{{out, about{dataset, b.Definition, ruleset, ""}}}, nil
 	})
 	if err != nil {
 		return nil, err

@@ -1,6 +1,9 @@
 package coding
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -38,6 +41,33 @@ type Stale struct {
 
 func (*Stale) Error() string        { return "判断已有更新的状态" }
 func (*Stale) Is(target error) bool { return target == refs.ErrConflict }
+
+// telling gives a refusal back once it is noted what it says of the rules: a state
+// can have its labels from one that the researcher has not heard of.
+func (s *Store) telling(study refs.Study, by refs.Actor, dataset refs.Ref, refused error) error {
+	var stale *Stale
+	if !errors.As(refused, &stale) {
+		return refused
+	}
+	list := []Sight{}
+	for _, x := range stale.Latest {
+		if x.Rule != nil {
+			list = append(list, Sight{*x.Rule, x.Definition, []string{x.Item}})
+		}
+	}
+	id, nothing := make([]byte, 16), errors.New("没有新的内容")
+	rand.Read(id)
+	_, err := s.write(study, by, "told-"+hex.EncodeToString(id), "rule_shown", nil, func(r *Reader, tx *refs.Tx) error {
+		if fresh, err := r.SawAll(tx, dataset, nil, list...); err != nil || fresh {
+			return err
+		}
+		return nothing
+	})
+	if err != nil && err != nothing {
+		return err
+	}
+	return refused
+}
 
 // Outdated refuses a change of the settings of a set that did not know of the
 // last event.
@@ -106,7 +136,7 @@ func (p *place) current(definition refs.Ref, prev map[string]int, order []string
 func (s *Store) Judge(study refs.Study, by refs.Actor, q JudgeRequest) ([]Event, error) {
 	res, err := s.write(study, by, q.RequestID, "judgment", q, func(r *Reader, tx *refs.Tx) error { return r.Judge(tx, q) })
 	if err != nil {
-		return nil, err
+		return nil, s.telling(study, by, q.Dataset, err)
 	}
 	return parse(q.Dataset.ID, res.Outputs[0].Content)
 }

@@ -38,10 +38,10 @@ func TestShownElsewhere(t *testing.T) {
 	is(t, show(me, Sighting{one, first, l.items(first, "z")}), refs.ErrNotFound) // it never ran there
 	equal(t, tree(t, l.dir), was)
 
-	// One write for all of it. The rule of the first never got to see c.
+	// One write for all of it. That the first took c out says something about c too.
 	must(t, show(me, Sighting{one, dataset, items[:1]}, Sighting{two, dataset, items}, Sighting{one, dataset, items}))
 	list := l.events(dataset, coding.SeenEvent)
-	equal(t, []any{len(lines()), len(list), l.noted(dataset)}, []any{1, 5, "a b c"})
+	equal(t, []any{len(lines()), len(list), l.noted(dataset)}, []any{1, 6, "a b c"})
 	was = tree(t, l.dir)
 	must(t, show(me, Sighting{one, dataset, items}))
 	equal(t, tree(t, l.dir), was)

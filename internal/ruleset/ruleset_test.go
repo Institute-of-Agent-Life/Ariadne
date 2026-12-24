@@ -3,13 +3,13 @@ package ruleset
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -296,12 +296,26 @@ func TestDenominators(t *testing.T) {
 func TestSourceNeverApproved(t *testing.T) {
 	t.Parallel()
 	x := adopted(t)
+	was := tree(t, x.a.dir)
 	x.a.approves(x.questionA)
 	x.b.approves(x.askB)
-	must(t, os.Remove(filepath.Join(x.a.dir, "coding/jia@synthetic/rule-effects.jsonl")))
-	must(t, os.RemoveAll(filepath.Join(x.a.dir, "coding/jia@synthetic/rule-log-ends")))
-	_, err := x.b.runs(x.ruleset, x.dataB)
-	refusedFor(t, err, "source_not_approved")
+	lost, before := map[string]*string{}, map[string]*string{}
+	for name := range tree(t, x.a.dir) {
+		if !strings.HasPrefix(name, "coding/jia@synthetic/") {
+			continue
+		}
+		if before[name] = nil; was[name] != "" {
+			before[name] = new(was[name])
+		}
+		if strings.HasPrefix(name, "coding/jia@synthetic/rule-effects") || strings.HasPrefix(name, "coding/jia@synthetic/rule-log-ends/rule_effect/") {
+			lost[name] = nil
+		}
+	}
+	runs := func() error { _, err := x.b.runs(x.ruleset, x.dataB); return err }
+	x.a.instead(lost, func() { is(t, runs(), refs.ErrDamaged) })
+	// All that the study has is from before it said so.
+	x.a.instead(before, func() { refusedFor(t, runs(), "source_not_approved") })
+	must(t, runs())
 }
 
 // The same question has the same answer, to the byte, and so has the same run in
@@ -459,4 +473,217 @@ func TestSentAgain(t *testing.T) {
 	if _, err = l.Propose(jia, bot, g, propose); err == nil {
 		t.Fatal("an item of a closed set was handed in")
 	}
+}
+
+// A request that asked for a batch which was there got that batch, and it does not ask
+// for another one later. It needs no receipts for that, and neither does a new one.
+func TestSecondRequest(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, other, definition := l.data("id,text\na,慢\n"), l.data("id,text\nb,慢\n"), l.define(tone())
+	box, step := l.scripted(definition, func(x inputLine) coding.Labels { return claims(x, "slow") }, Assign{Label: "slow"})
+	ruleset := l.set(definition, step)
+	q := asks(ruleset, dataset)
+	q.Jobs = l.tries(ruleset, dataset)
+	l.approves(q)
+	run := RunRequest{RequestID: "first", Ruleset: ruleset, Dataset: dataset, Jobs: q.Jobs}
+	first, err := l.Run(jia, me, run)
+	must(t, err)
+	log := func() string { return tree(t, l.dir)["coding/jia@synthetic/datasets/"+dataset.ID+"/events.jsonl"] }
+	labels := log()
+	run.RequestID = "second"
+	second, err := l.Run(jia, me, run)
+	must(t, err)
+	jobs := box.jobs
+	box.jobs = nil
+	was := tree(t, l.dir)
+	again, err := l.Run(jia, me, run)
+	must(t, err)
+	equal(t, tree(t, l.dir), was)
+	run.RequestID = "third"
+	third, err := l.Run(jia, me, run)
+	must(t, err)
+	equal(t, []any{second, again, third, log()}, []any{first, first, first, labels})
+	for _, id := range []string{"first", "second", "third"} {
+		for name, change := range map[string]func(*RunRequest){
+			"dataset": func(q *RunRequest) { q.Dataset = other },
+			"jobs":    func(q *RunRequest) { q.Jobs = nil },
+		} {
+			x := run
+			x.RequestID = id
+			change(&x)
+			if _, err = l.Run(jia, me, x); !errors.Is(err, refs.ErrConflict) {
+				t.Fatal(id, name, err)
+			}
+		}
+	}
+
+	// One that came to nothing is no answer. It can ask for something else.
+	box.jobs = jobs
+	run = RunRequest{RequestID: "early", Ruleset: ruleset, Dataset: other}
+	_, err = l.Run(jia, me, run)
+	refusedFor(t, err, "script_receipt_missing:"+step.Rule.ID)
+	run.Jobs = l.tries(ruleset, other)
+	q = asks(ruleset, other)
+	q.Jobs = run.Jobs
+	l.approves(q)
+	_, err = l.Run(jia, me, run)
+	must(t, err)
+}
+
+// Everything that writes knows a request again. It gives the first answer once more and
+// changes nothing, and it does not take the same request for something else. What
+// another request for the same thing comes to depends on the thing.
+func TestEveryEntry(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\nb,又慢\nc,好\n"), l.define(tone())
+	a, elsewhere := l.items(dataset, "a"), l.data("id,text\nz,慢\n")
+	_, script := l.scripted(definition, func(x inputLine) coding.Labels { return claims(x, "slow") }, Assign{Label: "slow"})
+	scripted := l.set(definition, script)
+	p := ordinary()
+	p.Rate = "1"
+	var rule, ruleset, proposal refs.Ref
+	var recheck string
+	other := func(changed bool, was, now string) string { return map[bool]string{true: now, false: was}[changed] }
+	reason := func(changed bool) string { return other(changed, "因为", "别的") }
+	stored := func(to *refs.Ref, o refs.Object, err error) (any, error) {
+		if err == nil && to != nil {
+			*to = o.Ref
+		}
+		return o.Ref, err
+	}
+	only := func(err error) (any, error) { return nil, err }
+	computed := map[string]string{} // the preview that a request confirms
+	for _, c := range []struct {
+		name    string
+		send    func(id string, changed bool) (any, error)
+		another string // a reason, a conflict, or nothing if it is carried out too
+	}{
+		{"save a rule", func(id string, changed bool) (any, error) {
+			w := wording(definition, words("慢"), "slow")
+			w.Text = reason(changed)
+			o, err := l.SaveRule(jia, me, RuleRequest{Head: library.Head{RequestID: id, ID: "one"}, Wording: w})
+			return stored(&rule, o, err)
+		}, "conflict"},
+		{"save a ruleset", func(id string, changed bool) (any, error) {
+			o, err := l.SaveRuleset(jia, me, RulesetRequest{library.Head{RequestID: id, ID: "one"}, Plan{definition, Scope{}, []Step{{ID: reason(changed), Op: Label, Rule: &rule}}}})
+			return stored(&ruleset, o, err)
+		}, "conflict"},
+		{"try", func(id string, changed bool) (any, error) {
+			q := TrialRequest{id, scripted, dataset}
+			if changed {
+				q.Dataset = elsewhere
+			}
+			return l.Try(jia, me, q)
+		}, ""},
+		{"approve", func(id string, changed bool) (any, error) {
+			q := asks(ruleset, dataset)
+			if len(computed) == 0 {
+				computed["it"] = l.computed(q)
+			}
+			return l.Approve(jia, me, ApproveRequest{id, q, computed["it"], reason(changed)})
+		}, "conflict"}, // the preview does not know of the first one
+		{"run", func(id string, changed bool) (any, error) {
+			q := RunRequest{RequestID: id, Ruleset: ruleset, Dataset: dataset, Jobs: []string{}}
+			if changed {
+				q.Ruleset = scripted
+			}
+			return l.Run(jia, me, q)
+		}, ""},
+		{"save a policy", func(id string, changed bool) (any, error) {
+			q := p
+			q.MinN += len(other(changed, "", "x"))
+			o, err := l.SavePolicy(jia, me, PolicyRequest{id, 0, ruleset, q})
+			return stored(nil, o, err)
+		}, "conflict"},
+		{"draw", func(id string, changed bool) (any, error) {
+			q := DrawRequest{id, ruleset, dataset}
+			if changed {
+				q.Ruleset = scripted
+			}
+			return only(l.Draw(jia, me, q))
+		}, "already_drawn"},
+		{"look", func(id string, changed bool) (any, error) {
+			return only(l.Look(jia, me, LookRequest{RequestID: id, Ruleset: ruleset, Dataset: dataset, Looked: Looked{Item: a[0], Outcome: Wrong, Reason: reason(changed)}}))
+		}, "conflict"},
+		{"propose", func(id string, changed bool) (any, error) {
+			o, err := l.Propose(jia, bot, coding.Excerpts{Study: jia, Dataset: dataset, Items: a, Fields: []string{"text"}},
+				ProposalRequest{RequestID: id, Tool: FlagRisky, Dataset: dataset, Definition: definition, Ruleset: &ruleset, Risks: []Risk{{a[0], reason(changed), "慢"}}})
+			return stored(&proposal, o, err)
+		}, ""},
+		{"review", func(id string, changed bool) (any, error) {
+			return only(l.Review(jia, me, ReviewRequest{id, proposal, a, reason(changed)}))
+		}, ""},
+		{"open a copy", func(id string, changed bool) (any, error) {
+			x, err := l.OpenRecheck(jia, me, RecheckRequest{id, ruleset, dataset, a[0], SameRule, reason(changed)})
+			if err == nil {
+				recheck = x
+			}
+			return x, err
+		}, ""},
+		{"judge in it", func(id string, changed bool) (any, error) {
+			return only(l.Rejudge(jia, me, RejudgeRequest{id, recheck, Rejudged{1, 0, coding.Labels{}, "", reason(changed)}}))
+		}, "conflict"},
+		{"judge the other one", func(id string, changed bool) (any, error) {
+			return only(l.Rejudge(jia, me, RejudgeRequest{id, recheck, Rejudged{2, 0, coding.Labels{}, "", reason(changed)}}))
+		}, "conflict"},
+		{"write it back", func(id string, changed bool) (any, error) {
+			q := WriteBackRequest{id, recheck, ""}
+			l.read(func(r *Reader) error { x, err := r.recheck(recheck); q.CopySHA256 = x.CopySHA256; return err })
+			q.CopySHA256 += other(changed, "", "0")
+			return only(l.WriteBack(jia, me, q))
+		}, "already_applied"},
+		{"curate", func(id string, changed bool) (any, error) {
+			o, err := l.Curate(jia, me, CurateRequest{id, 0, dataset, a[0], []Added{{Item: l.items(dataset, "b")[0], Category: Phenomenon, Reason: reason(changed)}}, nil})
+			return stored(nil, o, err)
+		}, "conflict"},
+		{"correct", func(id string, changed bool) (any, error) {
+			w := wording(definition, words("慢"), "slow")
+			o, err := l.Correct(jia, me, CorrectionRequest{rule, reason(changed), nil, RuleRequest{Head: library.Head{RequestID: id, ID: "one", BaseVersion: 1}, Wording: w}})
+			return stored(nil, o, err)
+		}, "conflict"},
+		{"withdraw", func(id string, changed bool) (any, error) {
+			return only(l.Withdraw(jia, me, WithdrawRequest{id, ruleset, reason(changed)}))
+		}, "rule_withdrawn"},
+		{"choose", func(id string, changed bool) (any, error) {
+			o, err := l.Choose(jia, me, ChooseRequest{id, ruleset, 1, AcceptCorrection, reason(changed)})
+			return stored(nil, o, err)
+		}, "already_corrected"},
+	} {
+		id := strings.ReplaceAll(c.name, " ", "-")
+		first, err := c.send(id, false)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		was := tree(t, l.dir)
+		again, err := c.send(id, false)
+		if err != nil {
+			t.Fatal(c.name, "again", err)
+		}
+		equal(t, []any{c.name, again}, []any{c.name, first})
+		if _, err = c.send(id, true); !errors.Is(err, refs.ErrConflict) {
+			t.Fatal(c.name, "changed", err)
+		}
+		equal(t, tree(t, l.dir), was)
+		_, err = c.send("another-"+id, false)
+		switch c.another {
+		case "":
+			if err != nil {
+				t.Fatal(c.name, "another", err)
+			}
+		case "conflict":
+			if stale := new(refs.Stale); !errors.Is(err, refs.ErrConflict) && !errors.As(err, &stale) {
+				t.Fatal(c.name, "another", err)
+			}
+		default:
+			refusedFor(t, err, c.another)
+		}
+	}
+	sha, err := l.KeepScript(jia, me, []byte("two"))
+	must(t, err)
+	was := tree(t, l.dir)
+	again, err := l.KeepScript(jia, me, []byte("two"))
+	must(t, err)
+	equal(t, []any{again, tree(t, l.dir)}, []any{sha, was}) // it is known by what it says
 }

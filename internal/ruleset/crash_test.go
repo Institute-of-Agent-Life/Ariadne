@@ -3,6 +3,7 @@ package ruleset
 import (
 	"bufio"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"strconv"
@@ -202,7 +203,7 @@ func TestWithdrawWhileRunning(t *testing.T) {
 	}
 	finish(t, c, out)
 	x.b.read(func(r *Reader) error {
-		return r.runs(func(_ refs.Ref, b *Run) error {
+		return r.runs(whichever, nil, func(_ refs.Ref, b *Run) error {
 			source, err := r.force(jia, b.Ruleset)
 			if err == nil && b.Ruleset != x.ruleset && (source.withdrawn == nil || b.SourceSeq == 0 || b.SourceSeq >= source.withdrawn.Seq || !b.At.Before(source.withdrawn.At)) {
 				t.Fatalf("%+v ran after %+v", b.Ruleset, source.withdrawn)
@@ -210,7 +211,12 @@ func TestWithdrawWhileRunning(t *testing.T) {
 			return err
 		})
 	}, jia)
-	was := tree(t, x.a.dir)
+	coded := func() map[string]string {
+		out := tree(t, x.a.dir)
+		maps.DeleteFunc(out, func(name, _ string) bool { return !strings.HasPrefix(name, "coding/") }) // only the request is kept
+		return out
+	}
+	was := coded()
 	for _, ruleset := range list {
 		if b, err := x.b.runs(ruleset, x.dataB); err == nil {
 			equal(t, b.Before, true)
@@ -218,7 +224,7 @@ func TestWithdrawWhileRunning(t *testing.T) {
 			refusedFor(t, err, "rule_withdrawn")
 		}
 	}
-	equal(t, tree(t, x.a.dir), was)
+	equal(t, coded(), was)
 }
 
 // Two studies use the rules of each other at the same time, in two processes.
@@ -273,7 +279,7 @@ func TestAdoptEachOther(t *testing.T) {
 	for l, ruleset := range map[*lab]refs.Ref{a: ofB, b: ofA} {
 		l.read(func(r *Reader) error {
 			n := 0
-			err := r.runs(func(_ refs.Ref, x *Run) error {
+			err := r.runs(whichever, nil, func(_ refs.Ref, x *Run) error {
 				n += map[bool]int{true: 1}[x.Ruleset == ruleset && x.Counts[Applied] == 1]
 				return nil
 			})

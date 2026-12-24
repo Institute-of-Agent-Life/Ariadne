@@ -30,7 +30,9 @@ type Recheck struct {
 	At      time.Time `json:"at"`
 }
 
-// Copied is an item with its state when the copy was made.
+// Copied is an item with its state when the copy was made. The ruleset is the one that
+// the mistake reached it by, and the rule the one that it had these labels from, null
+// if they were the word of the researcher.
 type Copied struct {
 	Dataset    refs.Ref      `json:"dataset"`
 	Definition refs.Ref      `json:"definition"`
@@ -38,6 +40,7 @@ type Copied struct {
 	Item       string        `json:"item"`
 	Seq        int           `json:"state_seq"`
 	Labels     coding.Labels `json:"labels"`
+	Rule       *refs.Ref     `json:"rule"`
 }
 
 // recheckLine is one line of the log of a recheck. The first is the copy.
@@ -84,12 +87,12 @@ type RecheckRequest struct {
 // the mistake. It returns the id of the copy.
 func (s *Store) OpenRecheck(study refs.Study, by refs.Actor, q RecheckRequest) (string, error) {
 	id := "recheck-" + fs.Hash([]byte(q.RequestID))[:16]
-	_, err := s.write(study, by, q.RequestID, "recheck", q, nil, func(r *Reader, tx *refs.Tx) error {
+	_, err := s.write(study, by, q.RequestID, "recheck", q, []refs.Study{q.Ruleset.Study}, func(r *Reader, tx *refs.Tx) error {
 		ref, b, err := r.batch(q.Ruleset, q.Dataset)
 		if err != nil {
 			return err
 		}
-		a, err := r.audit(ref.ID)
+		a, err := r.audit(ref)
 		if err != nil {
 			return err
 		}
@@ -127,8 +130,12 @@ func (r *Reader) reached(b *Run, item, same string) ([]Copied, error) {
 	if len(mine) == 0 {
 		return nil, refuse("no_" + same) // nothing that others could have in common with it
 	}
+	in := r.having(b.Items[slices.IndexFunc(b.Items, func(p Place) bool { return p.Item == item })].Rules)
+	if same == SameTemplate { // which any ruleset can have come across
+		in = func(Stored) bool { return true }
+	}
 	out := []Copied{}
-	err = r.runs(func(_ refs.Ref, x *Run) error {
+	err = r.runs(in, nil, func(_ refs.Ref, x *Run) error {
 		marks, err := r.marks(x, same)
 		if err != nil {
 			return err
@@ -146,7 +153,7 @@ func (r *Reader) reached(b *Run, item, same string) ([]Copied, error) {
 				continue // two versions of a ruleset labelled it, one after the other
 			}
 			if now := l.State(p.Item, x.Definition); now != nil {
-				c.Seq, c.Labels = now.Seq, now.Labels
+				c.Seq, c.Labels, c.Rule = now.Seq, now.Labels, now.Rule
 			}
 			out = append(out, c)
 		}
@@ -285,21 +292,9 @@ func (r *Reader) recheck(id string) (*Rechecked, error) {
 
 // Rechecked shows a copy.
 func (s *Store) Rechecked(study refs.Study, by refs.Actor, id string) (out *Rechecked, err error) {
-	err = s.showing(study, by, nil, func(r *Reader) ([]answer, error) {
-		if out, err = r.recheck(id); err != nil {
-			return nil, err
-		}
-		list := []answer{}
-		for _, c := range out.Items {
-			i := slices.IndexFunc(list, func(a answer) bool {
-				return a.dataset == c.Dataset && a.definition == c.Definition && a.ruleset == c.Ruleset
-			})
-			if i < 0 {
-				i, list = len(list), append(list, answer{c.Dataset, c.Definition, c.Ruleset, nil})
-			}
-			list[i].items = append(list[i].items, c.Item)
-		}
-		return list, nil
+	err = s.show(study, by, nil, func(r *Reader) ([]part, error) {
+		out, err = r.recheck(id)
+		return []part{{shown: out}}, err
 	})
 	if err != nil {
 		return nil, err
@@ -380,7 +375,7 @@ func (s *Store) WriteBack(study refs.Study, by refs.Actor, q WriteBackRequest) e
 		case x.CopySHA256 != q.CopySHA256:
 			return refs.ErrConflict
 		}
-		changed, of := []coding.State{}, map[refs.Ref][]coding.Under{}
+		changed, told, of := []coding.State{}, []part{}, map[refs.Ref][]coding.Under{}
 		for i, c := range x.Items {
 			l, err := r.Log(c.Dataset)
 			if err != nil {
@@ -391,7 +386,7 @@ func (s *Store) WriteBack(study refs.Study, by refs.Actor, q WriteBackRequest) e
 				now = &coding.State{Key: coding.Key{Item: c.Item, Definition: c.Definition}}
 			}
 			if now.Seq != c.Seq || now.Locked != nil {
-				changed = append(changed, *now)
+				changed, told = append(changed, *now), append(told, part{*now, about{dataset: c.Dataset}})
 			}
 			k := slices.IndexFunc(of[c.Dataset], func(u coding.Under) bool { return u.Definition == c.Definition })
 			if k < 0 {
@@ -403,7 +398,7 @@ func (s *Store) WriteBack(study refs.Study, by refs.Actor, q WriteBackRequest) e
 		}
 		if len(changed) > 0 {
 			slices.SortFunc(changed, func(a, b coding.State) int { return cmp.Compare(a.Item, b.Item) })
-			return &coding.Stale{Latest: changed}
+			return &telling{&coding.Stale{Latest: changed}, told}
 		}
 		done := Written{q.CopySHA256, []Sent{}}
 		for _, p := range x.Datasets {

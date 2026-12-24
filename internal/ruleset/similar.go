@@ -142,7 +142,7 @@ func (s *Store) Curate(study refs.Study, by refs.Actor, q CurateRequest) (refs.O
 		if twice(about) {
 			return invalid("similar")
 		}
-		_, err = tx.Put("similar", similarID(q.Dataset, q.Item), q.BaseVersion, x)
+		_, err = r.put(tx, "similar", similarID(q.Dataset, q.Item), q.BaseVersion, x)
 		return err
 	}))
 }

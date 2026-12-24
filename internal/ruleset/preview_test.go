@@ -364,9 +364,9 @@ func TestFilteredIsSeen(t *testing.T) {
 	})
 }
 
-// Whoever is shown where an item ended knows what the rules make of it as soon as
-// one of them has looked at it. That is noted first, and without the note nothing is
-// shown.
+// Whoever is told where an item ended, or hears its name in any answer about a
+// ruleset, knows something of what the rules make of it. That is noted first, and
+// without the note nothing is shown.
 func TestShownIsSeen(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
@@ -383,41 +383,52 @@ func TestShownIsSeen(t *testing.T) {
 	l.ran(ruleset, second)
 	equal(t, l.noted(second), "")
 	want := []string{}
-	for _, c := range [][2]string{{OutOfScope, "out"}, {Excepted, "kept"}, {Filtered, "drop lost"}, {Merged, "twin"}, {Ambiguous, "odd"}, {Applied, "hit"}, {NoMatch, "none"}} {
+	for _, c := range [][2]string{{OutOfScope, "out"}, {Excepted, "kept"}, {Filtered, "drop lost"}, {Merged, "hit twin"}, {Ambiguous, "odd"}, {Applied, "hit"}, {NoMatch, "none"}} {
 		list, err := l.Queue(jia, me, ruleset, second, c[0])
 		must(t, err)
-		items := []string{}
-		for _, x := range list {
-			items = append(items, x.Item)
-		}
-		equal(t, l.short(second, items...), c[1])
-		if c[0] != OutOfScope && c[0] != Excepted { // no rule has looked at these, nor at lost
-			want = append(want, strings.TrimSuffix(c[1], " lost"))
-		}
+		want = append(want, strings.Fields(c[1])...)
 		slices.Sort(want)
-		equal(t, []string{c[0], l.noted(second)}, []string{c[0], strings.Join(want, " ")})
+		want = slices.Compact(want)
+		equal(t, []string{c[0], l.mentioned(second, list), l.noted(second)}, []string{c[0], c[1], strings.Join(want, " ")})
 	}
-	_, err := l.Explain(jia, me, second, l.items(second, "lost")[0])
-	must(t, err)
-	equal(t, l.noted(second), "drop hit lost none odd twin")
 
-	// So does everything else that names items.
+	// So does everything else that names items, and it notes those and no others.
+	on := func(d refs.Ref, items ...string) Question {
+		x := q
+		if x.Dataset = d; len(items) > 0 {
+			x.Accept = Accept{Items: l.items(d, items...)}
+		}
+		return x
+	}
 	for name, c := range map[string]struct {
 		run  bool
-		show func(refs.Ref) error
+		show func(refs.Ref) (any, error)
 		want string
 	}{
-		"preview": {false, func(d refs.Ref) error { x := q; x.Dataset = d; _, err := l.Preview(jia, me, x); return err }, "drop hit kept odd twin"},
-		"swap": {false, func(d refs.Ref) error {
-			x := q
-			x.Dataset = d
-			_, err := l.Swap(jia, me, SwapRequest{x, 2, 3})
-			return err
-		}, "drop odd twin"},
-		"consequences": {true, func(refs.Ref) error { _, err := l.Consequences(me, ruleset); return err }, "hit kept"},
-		"correction": {true, func(refs.Ref) error {
-			_, err := l.Correct(jia, me, CorrectionRequest{rule, "x", nil, RuleRequest{Head: l.head(rule.ID, 1), Wording: w}})
-			return err
+		"preview":     {false, func(d refs.Ref) (any, error) { return l.Preview(jia, me, on(d)) }, "drop hit kept lost odd out twin"},
+		"swap":        {false, func(d refs.Ref) (any, error) { return l.Swap(jia, me, SwapRequest{on(d), 2, 3}) }, "drop hit kept lost none odd twin"},
+		"explanation": {true, func(d refs.Ref) (any, error) { return l.Explain(jia, me, d, l.items(d, "none")[0]) }, "none"},
+		"queue":       {true, func(d refs.Ref) (any, error) { return l.Queue(jia, me, ruleset, d, Filtered) }, "drop lost"},
+		"outdated": {false, func(d refs.Ref) (any, error) {
+			return l.Approve(jia, me, ApproveRequest{l.next(), on(d), "another", ""})
+		}, "drop hit kept lost odd out twin"},
+		"a refusal": {false, func(d refs.Ref) (any, error) {
+			return l.Approve(jia, me, ApproveRequest{l.next(), on(d, "hit", "none", "lost"), l.computed(on(d, "hit", "none", "lost")), ""})
+		}, "lost none"},
+		"taken over": {false, func(d refs.Ref) (any, error) {
+			return l.Approve(jia, me, ApproveRequest{l.next(), on(d, "hit"), l.computed(on(d, "hit")), ""})
+		}, "hit"},
+		"a judgment that comes too late": {true, func(d refs.Ref) (any, error) {
+			return l.Coding.Judge(jia, me, coding.JudgeRequest{RequestID: l.next(), Dataset: d, Definition: definition, Actions: []coding.Action{
+				{Type: coding.JudgedEvent, Item: l.items(d, "hit")[0], Labels: l.says(d, "hit", "slow")}, {Type: coding.JudgedEvent, Item: l.items(d, "none")[0], Labels: coding.Labels{}}}})
+		}, "hit"},
+		"totals": {true, func(d refs.Ref) (any, error) {
+			return l.Run(jia, me, RunRequest{RequestID: l.next(), Ruleset: ruleset, Dataset: d})
+		}, ""},
+		"consequences": {true, func(refs.Ref) (any, error) { return l.Consequences(me, ruleset) }, "hit kept"},
+		"correction": {true, func(refs.Ref) (any, error) {
+			o, err := l.Correct(jia, me, CorrectionRequest{rule, "x", nil, RuleRequest{Head: l.head(rule.ID, 1), Wording: w}})
+			return string(o.Content), err
 		}, "hit kept"},
 	} {
 		d := l.data(table)
@@ -428,26 +439,130 @@ func TestShownIsSeen(t *testing.T) {
 			l.ran(ruleset, d)
 		}
 		equal(t, []string{name, l.noted(d)}, []string{name, ""})
-		must(t, c.show(d))
-		equal(t, []string{name, l.noted(d)}, []string{name, c.want})
+		out, err := c.show(d)
+		equal(t, []string{name, l.mentioned(d, out, err), l.noted(d)}, []string{name, c.want, c.want})
 	}
 	last := l.data(table)
 	l.ran(ruleset, last)
 	l.withdraws(ruleset)
-	must(t, l.chooses(ruleset, AcceptCorrection))
-	equal(t, l.noted(last), "hit kept")
+	o, err := l.Choose(jia, me, ChooseRequest{l.next(), ruleset, 1, AcceptCorrection, "看过"})
+	must(t, err)
+	equal(t, []string{l.mentioned(last, string(o.Content)), l.noted(last)}, []string{"hit kept", "hit kept"})
 
 	again := l.data(table)
 	next := l.set(definition, labelling(rule))
 	l.approves(asks(next, first))
 	l.ran(next, again)
+	missed := ApproveRequest{l.next(), asks(next, again), "", ""}
+	missed.Accept = Accept{Items: l.items(again, "none")}
+	missed.PreviewSHA256 = l.computed(missed.Question)
 	open := filepath.Join(l.dir, "intents/jia@synthetic")
 	must(t, os.Chmod(open, 0500))
 	list, err := l.Queue(jia, me, next, again, Applied)
 	x, err2 := l.Explain(jia, me, again, l.items(again, "hit")[0])
+	_, err3 := l.Approve(jia, me, missed)
+	_, err4 := l.Coding.Judge(jia, me, coding.JudgeRequest{RequestID: l.next(), Dataset: again, Definition: definition,
+		Actions: []coding.Action{{Type: coding.JudgedEvent, Item: l.items(again, "hit")[0], Labels: l.says(again, "hit", "slow")}}})
 	must(t, os.Chmod(open, 0700))
-	if err == nil || list != nil || err2 == nil || x != nil {
-		t.Fatal("shown without a note", err, list, err2, x)
+	if err == nil || list != nil || err2 == nil || x != nil || err3 == nil || err4 == nil || l.mentioned(again, err, err2, err3, err4) != "" {
+		t.Fatal("shown without a note", err, list, err2, x, err3, err4)
+	}
+}
+
+// An answer about one ruleset can show what another one gave an item before, or gives
+// it now. That is noted of the other one as well.
+func TestSeenOfAnother(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		show func(l *lab, a, b, dataset, definition refs.Ref) (any, error)
+		want string
+	}{
+		"preview": {func(l *lab, _, b, d, _ refs.Ref) (any, error) { return l.Preview(jia, me, asks(b, d)) }, "A:x B:x"},
+		"queue": {func(l *lab, _, b, d, _ refs.Ref) (any, error) {
+			l.ran(b, d)
+			return l.Queue(jia, me, b, d, Filtered)
+		}, "A:x B:x"},
+		"queue, labelled since": {func(l *lab, a, _, d, definition refs.Ref) (any, error) {
+			c := l.set(definition, l.gives(definition, words("好"), "crash"))
+			l.approves(asks(c, l.data("id,text\nz,别的\n")))
+			l.ran(c, d) // after a, which found nothing there
+			list, err := l.Queue(jia, me, a, d, NoMatch)
+			equal(l.t, l.seenOf(d, a, c), "A:m A:n B:m B:n")
+			return list, err
+		}, ""},
+		"explanation": {func(l *lab, a, b, d, _ refs.Ref) (any, error) {
+			l.ran(b, d)
+			return l.Explain(jia, me, d, l.items(d, "x")[0])
+		}, "A:x B:x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l, a, b, dataset, definition := twoRulesets(t)
+			_, err := c.show(l, a, b, dataset, definition)
+			if must(t, err); c.want != "" {
+				equal(t, l.seenOf(dataset, a, b), c.want)
+			}
+		})
+	}
+}
+
+// twoRulesets both have an approval. The first ran on a dataset where the second
+// takes out one of its hits before it looks for anything.
+func twoRulesets(t *testing.T) (l *lab, a, b, dataset, definition refs.Ref) {
+	l = fresh(t)
+	first := l.data("id,text\nz,别的\n")
+	dataset, definition = l.data("id,text\nx,慢广告\ny,慢\nn,好\nm,还好\n"), l.define(tone())
+	a = l.set(definition, l.gives(definition, words("慢"), "slow"))
+	b = l.set(definition, drops(words("广告")), l.gives(definition, words("没有"), "crash"))
+	l.approves(asks(a, first))
+	l.approves(asks(b, first))
+	l.ran(a, dataset)
+	return l, a, b, dataset, definition
+}
+
+// So a case of a closed set that any answer names is no blind one, and one that none
+// has named still is.
+func TestNamedCaseIsSeen(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		show func(l *lab, a, b, dataset refs.Ref) (any, error)
+		want string
+	}{
+		"nothing": {func(l *lab, _, b, d refs.Ref) (any, error) { return l.ran(b, d), nil }, ""},
+		"preview": {func(l *lab, _, b, d refs.Ref) (any, error) { return l.Preview(jia, me, asks(b, d)) }, "x"},
+		"queue": {func(l *lab, _, b, d refs.Ref) (any, error) {
+			l.ran(b, d)
+			return l.Queue(jia, me, b, d, Filtered)
+		}, "x"},
+		"refusal": {func(l *lab, _, b, d refs.Ref) (any, error) {
+			q := asks(b, d)
+			q.Accept = Accept{Items: l.items(d, "n")}
+			_, err := l.Approve(jia, me, ApproveRequest{l.next(), q, l.computed(q), ""})
+			refusedFor(l.t, err, "no_match:"+l.items(d, "n")[0])
+			return err, nil
+		}, "n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l, a, b, dataset, definition := twoRulesets(t)
+			set := l.sealed(dataset, "x", "n", "m")
+			out, err := c.show(l, a, b, dataset)
+			must(t, err)
+			equal(t, l.mentioned(dataset, out), c.want)
+			set = l.opened(set)
+			for _, name := range []string{"x", "n", "m"} {
+				l.judge(dataset, definition, name)
+			}
+			l.read(func(r *Reader) error {
+				list, err := r.References(set, definition)
+				equal(t, len(list), 3)
+				for _, x := range list {
+					name := l.short(dataset, x.Item)
+					equal(t, []string{name, x.Standing}, []string{name, map[bool]string{true: coding.SeenBefore, false: coding.Independent}[name == c.want]})
+				}
+				return err
+			})
+		})
 	}
 }
 
