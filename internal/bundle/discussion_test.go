@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,18 @@ func discussionsTest(t *testing.T, f *study.Fixture, q Request) {
 	if holds(a, words) || holds(a, secret) || holds(a, "agent-ours") {
 		t.Fatal("a share tells about a discussion")
 	}
+	// Other words in it change nothing that is public.
+	said := t04.Read(t, w+"/"+ours[1])
+	t04.Write(t, w+"/"+ours[1], bytes.ReplaceAll(said, []byte(words), []byte("完全不同的一句話")))
+	_, again := emit(t, f.Runs, w, sharing(0), "public-again")
+	t04.Write(t, w+"/"+ours[1], said)
+	if again.m.PreviewSHA256 != a.m.PreviewSHA256 || !reflect.DeepEqual(again.members, a.members) {
+		t.Fatal("a share depends on what was said")
+	}
+	share := sharing(0)
+	share.Question = "關於" + words
+	_, e = Preview(f.Runs, w, share)
+	refused(t, e, Restricted, "question")
 
 	t.Run("mixed", func(t *testing.T) {
 		defer edit(t, w+"/"+ours[1], func(v object) { v["pos"].(object)["place"].(object)["run"] = f.TwinDerived })()
