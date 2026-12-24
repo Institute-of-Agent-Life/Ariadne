@@ -287,6 +287,9 @@ func TestResearcherStands(t *testing.T) {
 	p := l.preview(asks(ruleset, dataset))
 	equal(t, []int{len(p.Hits), len(p.Conflicts), len(p.Agreed), len(p.Exceptions)}, []int{1, 4, 2, 0})
 	for _, c := range p.Conflicts {
+		if c.Old == nil || c.Item == l.items(dataset, "d")[0] && c.Old.LockedBy == nil {
+			t.Fatalf("it does not say what stood there: %+v", c)
+		}
 		if c.Item == l.items(dataset, "d")[0] {
 			equal(t, []any{c.Old.Reason, c.Old.LockedBy.Reason, c.Old.LockedBy.By, c.Old.Labels.IDs(), c.New.IDs()}, []any{"因为 d", "引用他人", me, []string{"slow"}, []string{"negative"}})
 		}

@@ -249,8 +249,10 @@ func TestReceipts(t *testing.T) {
 
 	_, err = l.Try(jia, me, TrialRequest{l.next(), l.set(definition, labelling(save(nil))), dataset})
 	refusedFor(t, err, "no_script")
-	_, err = l.Try(jia, bot, TrialRequest{l.next(), ruleset, dataset})
-	is(t, err, refs.ErrIdentity)
+	for _, x := range []refs.Ref{ruleset, l.set(definition, labelling(save(nil)))} {
+		_, err = l.Try(jia, bot, TrialRequest{l.next(), x, dataset}) // which does not say whether there is a script
+		is(t, err, refs.ErrIdentity)
+	}
 	_, err = l.KeepScript(jia, bot, []byte("two"))
 	is(t, err, refs.ErrIdentity)
 	_, err = l.KeepScript(jia, me, []byte(" \n"))

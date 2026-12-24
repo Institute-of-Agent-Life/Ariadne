@@ -146,6 +146,11 @@ func TestRefusePlan(t *testing.T) {
 	refusedFor(t, try(Scope{}, with(drop, func(s *Step) { s.Reason = " " })), "reason_missing")
 	refusedFor(t, try(Scope{}, drops(Expr{Label: "fast"})), "unknown_label:fast")
 	is(t, try(Scope{}, with(give, func(s *Step) { s.Rule = &definition })), refs.ErrKind)
+	is(t, try(Scope{}, with(give, func(s *Step) {
+		rule := *s.Rule
+		rule.SHA256 = strings.Repeat("0", 64)
+		s.Rule = &rule
+	})), refs.ErrDigest)
 	at := day("2025-01-01")
 	for _, s := range []Scope{{Languages: []string{}}, {Sources: []string{" "}}, {AppVersions: []string{"1", "1"}}, {From: &at, To: &at}} {
 		names(t, try(s, give), "scope")

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -237,10 +238,9 @@ func TestRefusalIsSeen(t *testing.T) {
 // resolved for the digest of what its members were.
 func TestStateText(t *testing.T) {
 	t.Parallel()
-	x := State{Seq: 3, Status: Labelled}
-	was := body(x)
-	x.By, x.At = me, day("2025-12-01")
-	equal(t, body(x), was)
+	x, members := State{Seq: 3, Status: Labelled, By: me, At: day("2025-12-01")}, map[string]any{}
+	must(t, json.Unmarshal(body(x), &members))
+	equal(t, slices.Sorted(maps.Keys(members)), strings.Fields("definition event item labels locked reason reason_code rule seq status"))
 	l := fresh(t)
 	dataset, definition := l.data(twelve), l.define(tone())
 	e := l.judge(dataset, nil, definition, "a", "good")

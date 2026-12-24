@@ -255,6 +255,17 @@ func TestEveryFile(t *testing.T) {
 		if covered[c.file] == 0 {
 			t.Error("there is no", c.file)
 		}
+		none := map[string]*string{}
+		for name := range was {
+			if strings.HasPrefix(name, c.file) {
+				none[name] = nil
+			}
+		}
+		x.instead(none, func() {
+			if err := c.check(); !errors.Is(err, refs.ErrDamaged) {
+				t.Error("nothing left of", c.file, err)
+			}
+		})
 	}
 }
 
@@ -347,6 +358,9 @@ func TestDamagedBatch(t *testing.T) {
 			x.ran(own, x.second)
 			x.withdraws(own)
 			must(t, x.chooses(own, KeepOriginal))
+			other := *x.rules(own)[0] // that is in no ruleset of this batch
+			_, err = x.Correct(jia, me, CorrectionRequest{other, "x", nil, RuleRequest{Head: x.head(other.ID, 1), Wording: wording(x.definition, words("很慢"), "slow")}})
+			must(t, err)
 			n++
 		})
 	}
@@ -366,6 +380,24 @@ func TestDamagedBatch(t *testing.T) {
 		}
 	}
 	must(t, x.chooses(x.ruleset, AcceptCorrection))
+}
+
+// Whatever a change has stored is on the list for the rest of the same change.
+func TestReadWithinChange(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data("id,text\na,慢\n")
+	_, err := l.submit(jia, me, l.next(), "test", nil, nil, func(r *Reader, tx *refs.Tx) error {
+		for _, id := range []string{"one", "two"} {
+			o, err := r.put(tx, "similar", id, 0, Curated{Dataset: dataset})
+			must(t, err)
+			last, err := r.Latest("similar", id)
+			must(t, err)
+			equal(t, last.Ref, o.Ref)
+		}
+		return nil
+	})
+	must(t, err)
 }
 
 // What an audit was drawn from is one batch as it was then. A log that names another
@@ -456,6 +488,19 @@ func TestListLines(t *testing.T) {
 	must(t, err)
 	batch := tree(t, x.dir)["coding/jia@synthetic/rule-runs/"+id+".json"]
 	x.instead(map[string]*string{"coding/jia@synthetic/rule-runs/run-another.json": &batch}, func() { is(t, runs(), refs.ErrDamaged) })
+
+	// One after the last on the list, as if only the list were from earlier.
+	folder := ""
+	x.read(func(r *Reader) error {
+		set, err := load[Ruleset](r, "ruleset", x.ruleset)
+		folder = "coding/jia@synthetic/rules/" + set.Steps[0].Rule.ID + "/"
+		return err
+	})
+	rule := tree(t, x.dir)[folder+"v1.json"]
+	x.instead(map[string]*string{folder + "v2.json": &rule}, func() {
+		_, err := x.used()
+		is(t, err, refs.ErrDamaged)
+	})
 }
 
 // Nobody goes on from the version before one that is lost. The next one would take its
@@ -526,7 +571,11 @@ func TestLostVersion(t *testing.T) {
 		must(t, err)
 		x, err := refs.Read[Correction](o)
 		must(t, err)
-		equal(t, l.short(dataset, x.Affected.Items[0].Items...), "a b")
+		got := []string{}
+		for _, a := range x.Affected.Items {
+			got = append(got, a.Items...)
+		}
+		equal(t, l.short(dataset, got...), "a b")
 	})
 
 	// A script that a rule has had is not unknown. It is lost.

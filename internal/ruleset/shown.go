@@ -141,7 +141,7 @@ func (r *Reader) learn(p part, learnt map[about]bool) error {
 			}
 			labelled := at // by a ruleset that need not be the one that was asked
 			labelled.by = refIn(x["rule"], "ruleset", at.by)
-			if err := errors.Join(tells(at), tells(labelled)); err != nil {
+			if err := tells(labelled); err != nil {
 				return err
 			}
 			for _, y := range x {
