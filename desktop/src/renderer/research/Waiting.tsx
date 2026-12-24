@@ -1,25 +1,44 @@
-import { useEffect, useState } from 'react'
-import type { StudyId } from '../../research'
-import { ask, drop, ofResearch, useUnanswered, type Kept } from '../desk/requests'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { relations, standings, type Excerpt, type Standing } from '../../library'
+import { asked, leanings, type Leaning, type Ref, type StudyId } from '../../research'
+import { drop, ofResearch, useUnanswered, type Kept } from '../desk/requests'
+import { alsoRead, belongs, brings, placeOf, request, shownNow, studyOf, watchShown, type Place } from './asking'
 import { naming } from './fields'
-import { settled, studyOf } from './writes'
+import { editions } from './words'
 
-const named = ({ path, body, names = [] }: Kept) => {
-  if (path === 'ideas') return '想法 · ' + body.text
-  if (path === 'directions') return '方向 · ' + (body.explanations as { text: string }[]).map(e => e.text).join(' / ')
-  if (path === 'library/searches') return '检索 · ' + body.query
-  if (path === 'library/passages') return '摘录 · ' + body.quote
-  if (path === 'library/claims') return '主张 · ' + body.text
-  if (/^starts\/.+\/files$/.test(path)) return '登记资料 · ' + naming((body.files as { name: string }[]).map(f => f.name))
-  if (path.startsWith('library/uploads')) return '导入文献 · ' + naming(names)
-  if (path === 'library/sources') return (names.length ? '导入文献 · ' + naming(names) : '书目 · ') + '《' + body.title + '》'
-  if (path === 'library/alignments') return '对齐表'
-  if (path === 'library/reviews') return '复核 · ' + body.reason
-  if (path.endsWith('/adopt')) return '采纳主张 · ' + body.reason
-  if (path.endsWith('/status')) return '更正或撤稿 · ' + body.reason
-  if (path.endsWith('/screening')) return '检索结果的筛选'
-  if (path !== 'starts') return '文献 · ' + studyOf({ body } as Kept).id
-  return '研究的起点 · ' + (body.original || studyOf({ body } as Kept).id)
+const files = (x: unknown) => naming((x as { name: string }[] | null ?? []).map(f => f.name))
+const kinds: Record<string, string> = { 'starts': '研究的起点', 'ideas': '想法', 'directions': '方向', 'library/sources': '书目', 'library/claims': '主张', 'library/alignments': '对齐表' }
+const acts: Record<string, string> = { files: '登记资料', status: '更正或撤稿', adopt: '采纳主张', screening: '检索结果的筛选', passages: '摘录', searches: '检索', reviews: '复核' }
+// What a request is for, about which study, and the first of its words.
+function named(k: Kept) {
+  const { path, body, names = [] } = k, { study, use } = placeOf(k)
+  const what = brings(k) ? '导入文献' : kinds[path] ? (use === 'revise' ? '修改' : '新建') + kinds[path] : acts[path.split('/').at(-1)!] ?? '文献'
+  const words = path === 'directions' ? (body.explanations as { text: string }[]).map(e => e.text).join(' / ') : path.endsWith('/files') ? files(body.files)
+    : brings(k) ? naming(names) + (body.title ? '《' + body.title + '》' : '') : body.original ?? body.text ?? body.title ?? body.query ?? body.quote ?? body.reason
+  return [what, '研究 ' + study?.id + '（' + (study?.synthetic ? '合成样例' : '真实研究') + '）', ...words ? [words] : []].join(' · ')
+}
+// The rest of what it would write, so that nobody has to guess which one it is.
+function content({ path, body }: Kept) {
+  const p = body.phenomenon as { scene: string; observation: string; falsifiers: string[] } | null, q = body.question as Record<string, string | null> | null
+  const list = (x: unknown, name: string) => ((x ?? []) as { text: string }[]).map((e): [string, unknown] => [name, e.text])
+  const refs = (x: unknown) => ((x ?? []) as Ref[]).map(r => r.id + ' v' + r.version).join('、')
+  const kinds: Record<string, () => [string, unknown][]> = {
+    'starts': () => [['原话', body.original], ...Object.entries(asked).map(([k, name]): [string, unknown] => [name, q?.[k]]),
+      ['看到了什么', p?.observation], ['场景', p?.scene], ['看到就说明不对', p?.falsifiers.join('；')], ['资料', files(body.data)]],
+    'ideas': () => [['想法', body.text], ['打算', leanings[body.kind as Leaning]]],
+    'directions': () => [...list(body.explanations, '解释'), ...list(body.observations, '观测'), ['什么时候停下', body.stop_when]],
+    'library/sources': () => [['题名', body.title], ['版本', editions[String(body.edition)]], ['作者', (body.authors as string[] | null)?.join('、')], ['年份', body.year], ['刊物', body.venue], ['DOI', body.doi]],
+    'library/searches': () => [['数据库', body.library], ['学科', body.discipline], ['检索式', body.query]],
+    'library/passages': () => [['原句', body.quote], ['文献', refs([body.source])], ['第几页', (body.loc as Excerpt['loc']).page]],
+    'library/claims': () => [['主张', body.text], ['关系', relations[body.relation as keyof typeof relations]], ['依据', refs((body.passages as { ref: Ref }[]).map(p => p.ref))], ['边界', body.boundary]],
+    'library/alignments': () => [['主张', refs(body.claims)], ...list(body.conflicts, '矛盾')],
+    'library/reviews': () => [['复核的主张', refs([body.target])], ['结果', body.state === 'kept' ? '仍然成立' : '要改写'], ['理由', body.reason]],
+    adopt: () => [['采纳的主张', path.split('/')[2]], ['理由', body.reason]],
+    status: () => [['文献', path.split('/')[2]], ['发生了什么', standings[body.status as Standing]], ['依据', body.reason]],
+    screening: () => [['检索', path.split('/')[2]], ['决定了几条', (body.results as unknown[]).length]]
+  }
+  const base = Number(body.base_version), rows = (kinds[path] ?? kinds[path.split('/').at(-1)!])?.() ?? []
+  return [...base ? [['按哪一版改', 'v' + base] as [string, unknown]] : [], ...rows].filter(([, x]) => x)
 }
 const ended = ({ path }: Kept) => path.startsWith('library/uploads') ? '文件还没有登记成文献，请重新选择它再导入' : '核心已确认'
 
@@ -28,30 +47,34 @@ const ended = ({ path }: Kept) => path.startsWith('library/uploads') ? '文件�
 const free = /^(starts(\/[^/]+\/files)?|ideas|directions|library\/(sources|passages|claims|alignments)|library\/uploads(\/[^/]+\/finish)?)$/
 
 // What an earlier window sent without hearing back. The same request takes
-// effect only once, so a new window asks again by itself.
-// The form that wrote an idea is still there and tells of it.
-export function Waiting({ read, told }: { read: (study: StudyId) => Promise<void>; told: boolean }) {
+// effect only once, so a new window asks again by itself. A form on screen tells of
+// its own request. Every other one is listed here, whatever else is open.
+export function Waiting({ read }: { read: (study: StudyId) => Promise<void> }) {
   const open = useUnanswered().filter(ofResearch)
-  const [mine] = useState(() => open.map(k => k.id))
+  const shown = JSON.parse(useSyncExternalStore(watchShown, shownNow)) as Place[]
   const [ends, setEnds] = useState<{ id: string; text: string }[]>([])
+  const reread = (study: StudyId) => Promise.all([read(study), ...[...alsoRead].map(f => f(study))])
   async function again(k: Kept) {
     try {
-      await ask(k)
-      settled(k)
+      await request(k)
       setEnds(old => [...old, { id: k.id, text: named(k) + ' · ' + ended(k) }])
-      await read(studyOf(k))
+      await reread(studyOf(k))
     } catch (e) {
-      if ((e as { code?: string }).code === 'stale') await read(studyOf(k))
+      if ((e as { code?: string }).code === 'stale') await reread(studyOf(k))
       if ((e as { answered?: boolean }).answered) setEnds(old => [...old, { id: k.id, text: named(k) + ' · 没有接受 · ' + (e as Error).message }])
     }
   }
   useEffect(() => { for (const k of open) if (!k.flying && free.test(k.path)) void again(k) }, [])
-  const left = open.filter(k => !k.flying && (!free.test(k.path) || !told && (k.path !== 'ideas' || mine.includes(k.id))))
+  const left = open.filter(k => !k.flying && !shown.some(at => belongs(k, at)))
   if (!left.length && !ends.length) return null
   return <section className="warning" role="status" data-testid="start-waiting">
-    {left.map(k => <p key={k.id}>{named(k)} · 没有收到答复，不知道核心是否已经接下。
-      <button onClick={() => again(k)}>用原请求再问一次</button>
-      <button title="核心如果已经接下，内容仍会保存" onClick={() => drop(k.id)}>不再追问</button></p>)}
+    {left.map(k => {
+      const rows = content(k)
+      return <div key={k.id} data-testid="start-waiting-one"><p>{named(k)} · 没有收到答复，不知道核心是否已经接下。</p>
+        {!!rows.length && <details><summary>当时送出的内容</summary>{rows.map(([name, x], i) => <p key={i}><small>{name}</small> {String(x)}</p>)}</details>}
+        <button onClick={() => again(k)}>用原请求再问一次</button>
+        <button title="核心如果已经接下，内容仍会保存" onClick={() => drop(k.id)}>不再追问</button></div>
+    })}
     {ends.map(e => <p key={e.id}>{e.text} <button onClick={() => setEnds(ends.filter(x => x !== e))}>知道了</button></p>)}
   </section>
 }

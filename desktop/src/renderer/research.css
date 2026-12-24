@@ -44,6 +44,7 @@
 .files b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500 }
 .files .icon { color: var(--blue) }
 .paper-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 0 12px; align-items: center }
+.paper-row > :is(p, .warning) { grid-column: 1 / -1; margin: 6px 0 0 }
 
 .sheet { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 28px; scroll-padding: 84px 0 70px }
 .sheet > .head { display: flex; align-items: flex-end; gap: 10px; margin: 0 -20px 12px; padding: 8px 20px 10px; position: sticky; top: 0; z-index: 1; background: #0d1829; border-bottom: 1px solid var(--line) }
@@ -88,3 +89,9 @@
 .spot[data-kind=idea] .shape b { font-weight: 500 }
 .spot[data-kind=direction] .shape b { word-break: keep-all; overflow-wrap: anywhere }
 [data-testid=start-waiting] { max-height: 30% }
+[data-testid=start-waiting-one] + [data-testid=start-waiting-one] { margin-top: 8px; padding-top: 8px; border-top: 1px solid #6d4639 }
+.conflict { border-color: #6d4639 }
+.conflict > .warning:first-child { margin-top: 0 }
+.conflict > button { margin: 0 8px 0 0 }
+.sheet .save + * { margin-top: 12px }
+label.warning { display: block }

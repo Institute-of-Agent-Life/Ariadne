@@ -2,23 +2,29 @@ import { useState } from 'react'
 import { designs, relations, sameRef, roles, statistics, strengths, type Claim, type Claimed, type Quoted, type Role, type Statement, type Statistic } from '../../library'
 import type { Ref } from '../../research'
 import { Chip, Choice, Field, lines, Problem } from '../desk/parts'
-import { newID, useUnanswered } from '../desk/requests'
+import { newID } from '../desk/requests'
 import { Act } from '../research/fields'
-import { drafts, Outcome, Outdated, useDraftOn, useWrite } from '../research/writes'
+import { measurable } from '../research/words'
+import { noteKey } from '../treeGraph'
+import { Conflict, drafts, Outcome, useDraftOn, useWrite } from '../research/writes'
+import { unborn, type Place } from '../research/asking'
 import { Cited, Empty, latestOf, Missing, passageMark, Stages, titled, why, type TabProps } from './bits'
 import { intervals, numbers } from './numbers'
 import { place } from './text'
 import type { Library } from './useLibrary'
 
 export function Claims({ lib, go }: TabProps) {
-  const [form, setForm] = useState<string>()
+  // The claim as it was when its form was opened, which stays when it is not read again.
+  const [form, setForm] = useState<Claimed | 'new'>()
+  const own = form && form !== 'new' ? form : undefined
   const open = (q: Quoted) => go({ tab: 'papers', source: q.content.source, page: q.content.loc.page })
   return <>
     <Missing lib={lib} of={['claims', 'passages', 'sources']} />
-    {form === undefined ? <Act main icon="add" id="claim-new" disabled={!lib.read.claims} onClick={() => setForm('')}>写一条主张</Act> : form === '' && <ClaimForm key="new" lib={lib} open={open} close={() => setForm(undefined)} />}
+    {form === undefined ? <Act main icon="add" id="claim-new" disabled={!lib.read.claims} onClick={() => setForm('new')}>写一条主张</Act> : form === 'new' && <ClaimForm key="new" lib={lib} open={open} close={() => setForm(undefined)} />}
+    {own && !lib.claims.some(c => c.ref.id === own.ref.id) && <ClaimForm key={own.ref.id} lib={lib} seen={own} open={open} close={() => setForm(undefined)} />}
     <Empty lib={lib} name="claims">还没有主张。先在文献里标出原句，再写它说了什么。</Empty>
-    {lib.claims.map(c => form === c.ref.id ? <ClaimForm key={c.ref.id} lib={lib} now={c} open={open} close={() => setForm(undefined)} />
-      : <ClaimCard key={c.ref.id} claim={c} lib={lib} open={open} edit={() => setForm(c.ref.id)} review={() => go({ tab: 'reviews' })} />)}
+    {lib.claims.map(c => own?.ref.id === c.ref.id ? <ClaimForm key={c.ref.id} lib={lib} seen={c} open={open} close={() => setForm(undefined)} />
+      : <ClaimCard key={c.ref.id} claim={c} lib={lib} open={open} edit={() => setForm(c)} review={() => go({ tab: 'reviews' })} />)}
   </>
 }
 
@@ -40,6 +46,7 @@ function ClaimCard({ claim, lib, open, edit, review }: { claim: Claimed; lib: Li
     {c.boundary && <p><small>边界</small> {c.boundary}</p>}
     {c.refutes && <p data-testid="claim-refutes"><small>反例</small> 不符合“{c.refutes.proposition}”。只能推到：{c.inference_scope}。这不说明反例有多常见。</p>}
     {c.statistics.map((s, i) => <p key={i} data-testid="claim-statistic"><small>{statistics[s.kind]}</small> <b>{s.value}</b>{s.unit === 'percent' && !/[%％]/.test(s.value) && '%'}{s.interval && ' [' + s.interval.join(', ') + ']'} <Chip mark={s.check === 'ok' ? 'done' : 'blocked'}>{s.check === 'ok' ? '与原文相符' : '统计量与原文不符'}</Chip></p>)}
+    {!edit && <p><small>怎么测量</small> {c.measure || '没有写'} · {measurable[c.measurable]}</p>}
     {!edit && !!c.constructs?.length && <p><small>概念</small> {c.constructs.map(x => typeof x === 'string' ? x : x.id).join('、')}</p>}
     <details open={!edit || undefined}><summary>{c.passages.length ? c.passages.length + ' 条依据' : '还没有依据'}</summary>{c.passages.map(p => <Cited key={p.ref.id + p.ref.version} lib={lib} at={p.ref} role={p.role} open={open} />)}</details>
     {edit && <div className="acts"><Act icon="pen" id="claim-edit" onClick={edit}>改写成 v{ref.version + 1}</Act>
@@ -50,17 +57,18 @@ function ClaimCard({ claim, lib, open, edit, review }: { claim: Claimed; lib: Li
 
 function Adopt({ claim, lib }: { claim: Claimed; lib: Library }) {
   const [open, setOpen] = useState(false)
-  const name = drafts.about(lib.study, 'adopt', claim.ref.id), latest = claim.ref.version
-  const draft = useDraftOn(name, latest, () => ({ reason: '' }), useUnanswered().find(k => k.draft?.name === name))
-  const write = useWrite<Claim>('library/claims/' + claim.ref.id + '/adopt', lib.study, () => lib.reload('claims'))
+  const at: Place = { path: 'library/claims/' + claim.ref.id + '/adopt', study: lib.study, use: 'revise', target: noteKey(lib.study, 'claim', claim.ref.id), form: drafts.about(lib.study, 'adopt', claim.ref.id) }
+  const now = lib.now.claims?.find(c => c.ref.id === claim.ref.id)
+  const draft = useDraftOn(at, claim, now, () => ({ reason: '' }))
+  const write = useWrite<Claim>(at, () => lib.reload('claims'))
   const stops = claim.missing ?? [], { reason } = draft.value
-  const save = () => write.send({ base_version: draft.base, reason }, { draft: draft.source })
+  const save = () => write.send({ base_version: draft.ready, reason }, { draft: draft.source })
   if (stops.length && !write.waiting) return <span className="why" data-testid="claim-stops">还不能采纳 · {why(stops)}</span>
   if (!open && !write.waiting) return <Act main icon="shield" id="claim-adopt" onClick={() => setOpen(true)}>采纳</Act>
-  return <div className="jotted"><Outdated draft={draft} latest={latest} />
+  return <div className="jotted"><Conflict draft={draft} now={now} reread={() => void lib.reload('claims')}><p>{now?.content.text}</p></Conflict>
     <fieldset disabled={write.shut}><Field id="claim-reason" label="为什么采纳，用你自己的话写" value={reason} set={reason => draft.edit({ reason })} />
-      <button className="primary" data-testid="claim-adopt-save" disabled={!reason.trim() || draft.stale} onClick={save}>采纳 v{draft.base}</button> <button onClick={() => setOpen(false)}>先不采纳</button></fieldset>
-    <Outcome write={write} again={save} /></div>
+      <button className="primary" data-testid="claim-adopt-save" disabled={!reason.trim() || draft.ready === undefined} onClick={save}>采纳 v{draft.base.version}</button> <button onClick={() => setOpen(false)}>先不采纳</button></fieldset>
+    <Outcome write={write} again={() => void write.again()} /></div>
 }
 
 type Draft = Omit<Statement, 'constructs' | 'scope' | 'relation' | 'strength' | 'refutes'> & {
@@ -72,27 +80,28 @@ const draftOf = (c?: Claim): Draft => ({ text: c?.text ?? '', relation: c?.relat
   inference_scope: c?.inference_scope ?? '', statistics: (c?.statistics ?? []).map(({ kind, value, unit, interval, passage, value_span, interval_span }) => ({ kind, value, unit, interval, passage, value_span, interval_span })) })
 
 // Nothing is filled in for the researcher: what is not known stays blank.
-function ClaimForm({ lib, now, open, close }: { lib: Library; now?: Claimed; open: (q: Quoted) => void; close: () => void }) {
-  const mine = (b: Record<string, unknown>) => now ? b.id === now.ref.id : b.base_version === 0
-  const write = useWrite<Claim>('library/claims', lib.study, () => lib.reload('claims'), mine)
-  const draft = useDraftOn<Draft>(drafts.about(lib.study, 'claim', now?.ref.id), now?.ref.version ?? 0, () => draftOf(now?.content), write.waiting)
+function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; open: (q: Quoted) => void; close: () => void }) {
+  const at: Place = { path: 'library/claims', study: lib.study, use: seen ? 'revise' : 'new', target: noteKey(lib.study, 'claim', seen?.ref.id), form: drafts.about(lib.study, 'claim', seen?.ref.id) }
+  const now = seen && lib.now.claims?.find(c => c.ref.id === seen.ref.id)
+  const write = useWrite<Claim>(at, () => lib.reload('claims'))
+  const draft = useDraftOn<Draft>(at, seen, now, () => draftOf(seen?.content))
   const { value: v, edit } = draft
   const n = v.n.trim(), odd = !!n && !/^[1-9]\d{0,8}$/.test(n)
   const lacks = [!v.text.trim() && '主张', !v.relation && '是哪种关系', !v.design && '研究设计', !v.strength && '力度', v.refuted.trim() && !v.inference_scope.trim() && '反例能推到哪里'].filter(Boolean)
   const save = async () => {
-    const made = await write.send({ id: now?.ref.id ?? 'c-' + newID().slice(0, 12), base_version: draft.base, text: v.text, relation: v.relation, constructs: [...(now?.content.constructs ?? []).filter(x => typeof x !== 'string'), ...lines(v.constructs)],
+    const made = await write.send({ id: seen?.ref.id ?? 'c-' + newID().slice(0, 12), base_version: draft.ready, text: v.text, relation: v.relation, constructs: [...(seen?.content.constructs ?? []).filter(x => typeof x !== 'string'), ...lines(v.constructs)],
       measure: v.measure, measurable: v.measurable, scope: { population: v.population, setting: v.setting, time: v.time, design: v.design, n: n ? Number(n) : null },
       passages: v.passages, boundary: v.boundary, strength: v.strength, refutes: v.refuted.trim() ? { proposition: v.refuted, form: 'universal' } : null, inference_scope: v.inference_scope, statistics: v.statistics }, { draft: draft.source })
     if (made) close()
   }
+  const again = async () => { if (await write.again()) close() }
   const cite = (ref: Ref, role: string) => {
     const rest = v.passages.filter(p => p.ref.id !== ref.id)
     edit({ passages: role ? [...rest, { ref, role: role as Role }] : rest, statistics: v.statistics.filter(s => s.passage.id !== ref.id || role === 'support') })
   }
-  return <section data-testid="claim-form"><h3>{now ? '改写主张 · 保存成 v' + (draft.base + 1) : '写一条主张'}</h3>
-    {now?.content.status === 'adopted' && <p className="lack">改写后的新版本是草稿，要重新采纳。</p>}
-    <Outdated draft={draft} latest={now?.ref.version ?? 0} />
-    {draft.stale && now && <ClaimCard claim={now} lib={lib} open={open} />}
+  return <section data-testid="claim-form"><h3>{seen ? '改写主张 · 保存成 v' + (draft.base.version + 1) : '写一条主张'}</h3>
+    {seen?.content.status === 'adopted' && <p className="lack">改写后的新版本是草稿，要重新采纳。</p>}
+    <Conflict draft={draft} now={now} whole={now?.content.passages.every(p => lib.now.passages && latestOf(lib.now.passages, p.ref))} reread={() => void lib.reload('claims', 'passages')}>{now && <ClaimCard claim={now} lib={lib} open={open} />}</Conflict>
     <fieldset disabled={write.shut}>
       <Field id="claim-text" label="文献说了什么" area value={v.text} set={text => edit({ text })} />
       <div className="pair"><Choice id="claim-relation" label="是哪种关系" empty="请选择" value={v.relation} options={relations} set={relation => edit({ relation })} />
@@ -117,10 +126,10 @@ function ClaimForm({ lib, now, open, close }: { lib: Library; now?: Claimed; ope
         <Field id="claim-inference" label="反例能推到哪里" value={v.inference_scope} set={inference_scope => edit({ inference_scope })} />
       </details>
       {!!lacks.length && <p className="faint" data-testid="claim-lacks">还要填 · {lacks.join('、')}</p>}
-      <button className="primary" data-testid="claim-save" disabled={!!lacks.length || odd || draft.stale} onClick={save}>保存草稿</button>{' '}
+      <button className="primary" data-testid="claim-save" disabled={!!lacks.length || odd || draft.ready === undefined} onClick={save}>保存草稿</button>{' '}
       <button onClick={close}>收起，草稿留着</button>
     </fieldset>
-    <Outcome write={write} again={save} />
+    <Outcome write={write} again={again} />
   </section>
 }
 

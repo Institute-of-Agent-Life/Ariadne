@@ -7,8 +7,10 @@ import type { Ref, StudyId } from '../src/research'
 import { LibraryPage } from '../src/renderer/library/LibraryPage'
 import { intervals, numbers } from '../src/renderer/library/numbers'
 import { pieces, places } from '../src/renderer/library/text'
-import { held } from '../src/renderer/research/importing'
+import { held } from '../src/renderer/research/held'
 import { nothing, type Research } from '../src/renderer/research/useResearch'
+import { alsoRead } from '../src/renderer/research/asking'
+import { Waiting } from '../src/renderer/research/Waiting'
 
 const study: StudyId = { id: 'reply', synthetic: true }, q = '?study=reply&synthetic=true'
 const ref = (kind: string, id: string, version = 1): Ref => ({ study, kind, id, version, sha256: kind + id + version })
@@ -556,6 +558,7 @@ test('离开之后才到的答复仍更新它自己的研究', async () => {
 })
 
 test('别人先改了主张：草稿按旧版写的，看过新版才能保存', async () => {
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
   lists.claims = { claims: [claimed('c1')], unread: [] }
   await show()
   await tab('claims')
@@ -724,4 +727,216 @@ test('从旧文件里标的一句，不会标到现在这份文件的别的字�
   await show()
   await click('lib-read')
   expect([...document.querySelectorAll('mark')].map(m => m.textContent)).toEqual(['回复快'])
+})
+
+// A write goes by what the latest reading got, and by nothing that is only on screen.
+const gone = { unread: { unread: [{ id: 'c1', code: 'internal', message: '记录损坏' }] }, withheld: fail('unrecorded', '活动日志写不进'), error: fail('internal', '读不到') }
+test.each(Object.entries(gone))('主张被拒绝后读不到新版时，草稿留着，读到新版并看过才能再存 · %s', async (_, bad) => {
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-edit')
+  await type('claim-text', '我的说法')
+  answer = () => { lists.claims = { claims: [], ...bad }; return fail('stale', '已有新版本') }
+  await click('claim-save')
+  expect(el<HTMLTextAreaElement>('claim-text').value).toBe('我的说法')
+  expect(el('start-base-unread').textContent).toContain('读不到最新的版本')
+  expect(el('claim-save').disabled).toBe(true)
+  await click('claim-save')
+  lists.claims = { claims: [claimed('c1')], unread: [] } // a reading that is behind
+  await press(el('start-base-unread').querySelector('button'))
+  expect(el('claim-save').disabled).toBe(true)
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { text: '别人的说法', measurable: 'yes', measure: '量表' }, {}, 2)], unread: [] }
+  await press(el('start-base-unread').querySelector('button'))
+  for (const now of ['别人的说法', '量表', '能测']) expect(el('start-newer').textContent).toContain(now)
+  expect(writes.map(w => w.body.base_version)).toEqual([1])
+  await press(button('看过 v2 了，按我填的保存成下一版'))
+  answer = () => claimed('c1', {}, {}, 3)
+  await click('claim-save')
+  expect(writes.map(w => w.body.base_version)).toEqual([1, 2])
+})
+
+test('新版引用的摘录读不到时，不能说看过', async () => {
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-edit')
+  await type('claim-text', '我的说法')
+  lists.claims = { claims: [claimed('c1', {}, {}, 2)], unread: [] }
+  await reopen()
+  await tab('claims')
+  await click('claim-edit')
+  expect(button('看过 v2 了，按我填的保存成下一版')!.disabled).toBe(true)
+  expect(el('claim-save').disabled).toBe(true)
+})
+
+test('一笔待答请求只锁它自己的表单，别的地方在清单里写明是哪一笔', async () => {
+  const waiting = () => JSON.parse(localStorage.getItem('ariadne.unanswered') ?? '[]') as { path: string }[]
+  lists.claims = { claims: [claimed('c1'), claimed('c2')], unread: [] }
+  await show()
+  await tab('claims')
+  await press(el('claim-c1').querySelector('[data-testid="claim-edit"]'))
+  await type('claim-text', '改过的一')
+  answer = () => lost
+  await click('claim-save')
+  expect(el('claim-text').matches(':disabled')).toBe(true)
+  await press(button('收起，草稿留着'))
+  await reopen()
+  await tab('claims')
+  await click('claim-new')
+  expect(el('claim-text').matches(':disabled')).toBe(false)
+  expect(el<HTMLTextAreaElement>('claim-text').value).toBe('')
+  expect(all('start-unanswered')).toHaveLength(0)
+  await press(button('收起，草稿留着'))
+  await press(el('claim-c2').querySelector('[data-testid="claim-edit"]'))
+  expect(el('claim-text').matches(':disabled')).toBe(false)
+  await press(button('收起，草稿留着'))
+  await press(el('claim-c1').querySelector('[data-testid="claim-adopt"]'))
+  expect(el('claim-reason').matches(':disabled')).toBe(false)
+  expect(waiting()).toHaveLength(1)
+})
+
+test('待答清单写明研究、真实或合成、用途和原内容，再问之后文献页也重读', async () => {
+  const body = { study, request_id: 'k', id: 'c1', base_version: 1, text: '改过的一', relation: 'causal', passages: [{ ref: ref('passage', 'p1'), role: 'support' }], boundary: '小样本' }
+  localStorage.setItem('ariadne.unanswered', JSON.stringify([
+    { id: 'k', method: 'POST', path: 'library/claims', flat: true, body, place: { use: 'revise', target: 'x', form: '' } },
+    { id: 'l', method: 'POST', path: 'library/claims/c1/adopt', flat: true, body: { study: { ...study, synthetic: false }, request_id: 'l', base_version: 2, reason: '看过原文' }, place: { use: 'revise', target: 'x', form: '' } }]))
+  let end = (_: unknown) => {}
+  answer = path => path.endsWith('/adopt') ? lost : new Promise(done => { end = done })
+  const read = vi.fn(async () => undefined)
+  await act(async () => root.render(<><Waiting read={read} /><LibraryPage study={study} name="回复快慢" research={research} close={() => undefined} /></>))
+  expect(writes.map(w => w.path)).toEqual(['/v1/library/claims'])
+  expect(all('start-waiting-one').map(x => x.textContent)).toEqual([expect.stringContaining('采纳主张 · 研究 reply（真实研究） · 看过原文')])
+  await act(async () => end(lost))
+  const [first] = all('start-waiting-one')
+  for (const said of ['修改主张 · 研究 reply（合成样例） · 改过的一', '按哪一版改 v1', '关系 因果', '依据 p1 v1', '边界 小样本']) expect(first.textContent).toContain(said)
+  lists.claims = { claims: [claimed('c1', { text: '改过的一' }, {}, 2)], unread: [] }
+  answer = () => claimed('c1', {}, {}, 2)
+  await press(first.querySelector('button'))
+  await tab('claims')
+  expect(el('claim-c1').textContent).toContain('改过的一')
+})
+
+test('检索的费用只认最近一次读到的非负整数，读取失败或被拒绝之后要重新读取', async () => {
+  const at = (asks: unknown) => ({ searches: [search({ state: 'prepared', asks: asks as number, request_id: 'r1' })], unread: [] })
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  for (const asks of [undefined, -1, 1.5, '3', 2 ** 53]) {
+    lists.searches = at(asks)
+    await reopen()
+    await tab('searches')
+    expect(all('lib-accept'), String(asks)).toHaveLength(0)
+    expect(el('lib-asks-unread').textContent).toContain('没有读到这次检索现在的费用')
+  }
+  lists.searches = at(0)
+  await press(button('重新读取费用'))
+  expect(el('lib-accept').textContent).toBe('确认免费检索并送出')
+  answer = () => { lists.searches = fail('internal', '读不到'); return fail('conflict', '报价变了') }
+  await click('lib-accept')
+  expect(all('lib-accept')).toHaveLength(0)
+  expect(text()).toContain('报价变了')
+  lists.searches = at(7)
+  await press(button('重新读取费用'))
+  answer = () => ({})
+  await click('lib-accept')
+  expect(writes.filter(w => w.method === 'CONFIRM').map(w => (w.body.body as { amount: number }).amount)).toEqual([0, 7])
+})
+
+test('数据库的费用这次没有读到，就不能送出检索', async () => {
+  for (const bad of [{ databases: [{ ...one, price: null }], executor: 'fp-local' }, { databases: [{ ...one, price: -1 }], executor: 'fp-local' }]) {
+    lists.databases = bad
+    await reopen()
+    await tab('searches')
+    await type('lib-query', '回复速度')
+    expect(all('lib-preview')).toHaveLength(0)
+    expect(el('lib-price').textContent).not.toContain('不收费')
+  }
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  await press(el('lib-price-unread').querySelector('button'))
+  await click('lib-preview')
+  expect(all('lib-send')).toHaveLength(1)
+  lists.databases = fail('internal', '读不到')
+  answer = () => fail('conflict', '不行')
+  lists.searches = { searches: [search({ state: 'prepared', asks: 1, request_id: 'r1' })], unread: [] }
+  await tab('papers')
+  await tab('searches')
+  await reopen()
+  await tab('searches')
+  expect(all('lib-send')).toHaveLength(0)
+})
+
+test('要显示的内容缺了一处，只少这一条，写明是哪一条', async () => {
+  const s = paper('s2'), c = claimed('c2'), p = quoted('p2', '二'), a = { ref: ref('alignment', 'a2'), content: { claims: [ref('claim', 'c1')], rows: [], conflicts: null } }
+  const cases: [string, string, unknown, string][] = [
+    ['sources', 'sources', { ...s, content: { ...s.content, relations: [null] } }, 's2'], ['sources', 'sources', { ...s, content: { ...s.content, doi: null } }, 's2'],
+    ['sources', 'sources', { ...s, status: [{ ...correction, impact: null }] }, 's2'], ['sources', 'sources', { ...s, status: [{ ...correction, status: 'other' }] }, 's2'],
+    ['passages', 'passages', { ...p, content: { ...p.content, loc: null } }, 'p2'], ['passages', 'passages', { ...p, content: { ...p.content, source: { ...p.content.source, sha256: '' } } }, 'p2'],
+    ['claims', 'claims', { ...c, content: { ...c.content, scope: null } }, 'c2'], ['claims', 'claims', { ...c, content: { ...c.content, constructs: [null] } }, 'c2'],
+    ['claims', 'claims', { ...c, content: { ...c.content, passages: [{ ref: null, role: 'support' }] } }, 'c2'], ['claims', 'claims', { ...c, content: { ...c.content, relation: 'other' } }, 'c2'],
+    ['alignments', 'objects', { ...a, content: { ...a.content, rows: [{ dimension: 'time', cells: [null] }] } }, 'a2'], ['alignments', 'objects', { ...a, content: { ...a.content, conflicts: [{ text: '矛盾', claims: null }] } }, 'a2'],
+    ['searches', 'searches', search({ job: 'j2', record: { at: 'x', results: [null] } as never }), 'j2'], ['databases', 'databases', { ...one, disciplines: [null] }, 'one']]
+  const where: Record<string, string> = { sources: 'papers', passages: 'papers', databases: 'searches' }
+  const good = structuredClone(lists)
+  for (const [list, key, bad, id] of cases) {
+    lists = { ...structuredClone(good), [list]: { [key]: [bad], works: { articles: 1, independent: 1 }, unread: [], executor: '' } }
+    await reopen()
+    await tab(where[list] ?? list)
+    expect(el('lib-unread').textContent, JSON.stringify(bad)).toContain(id)
+    if (list === 'sources') expect(el('lib-works').dataset.known).toBe('false')
+  }
+})
+
+test('一页缺了内容时按读不到说明，不让整页消失', async () => {
+  for (const bad of [null, {}, page(['一'], { paragraphs: [null] }), page(['一'], { text: 'other' }), page(['一'], {}, [null]), { ...page(['一']), pages: null }]) {
+    other[pageAt(1)] = bad
+    await reopen()
+    await click('lib-read')
+    expect(el('lib-page-unread').textContent, JSON.stringify(bad)).toContain('这一页没有读到')
+  }
+})
+
+test('这次没有读到主张时，对齐表不能保存', async () => {
+  lists.claims = { claims: [claimed('c1'), claimed('c2')], unread: [] }
+  await show()
+  await tab('alignments')
+  await click('lib-align-new')
+  await click('lib-align-c1')
+  await click('lib-align-c2')
+  for (const r of ['population', 'definition', 'time', 'design', 'statistic', 'proposition']) for (const c of ['c1', 'c2']) await type('lib-cell-state-' + r + '-' + c, 'unknown')
+  expect(el('lib-align-save').disabled).toBe(false)
+  lists.claims = fail('internal', '读不到')
+  answer = () => lost
+  await click('lib-align-save')
+  answer = () => fail('conflict', '不行')
+  lists.passages = fail('internal', '读不到')
+  await press(button('用原请求再问一次'))
+  await act(async () => { for (const f of alsoRead) await f(study) })
+  expect(el('lib-align-old').textContent).toContain('现在不能保存')
+  expect(el('lib-align-save').disabled).toBe(true)
+})
+
+test('书目读不到时表单还在，草稿留着，不能保存', async () => {
+  await show()
+  await click('lib-facts')
+  await type('lib-title', '我的题名')
+  answer = () => { lists.sources = { sources: [], works: null, unread: [{ id: 's1', code: 'internal', message: '记录损坏' }] }; return fail('stale', '已有新版本') }
+  await click('lib-facts-save')
+  expect(el<HTMLInputElement>('lib-title').value).toBe('我的题名')
+  expect(el('lib-facts-save').disabled).toBe(true)
+  expect(el('start-base-unread').textContent).toContain('你填的还留着')
+})
+
+test('核对过的导入收走，没有核对的留下，重开窗口后题名还在', async () => {
+  localStorage.setItem('ariadne.import.library.reply/true', JSON.stringify({ v: { study, papers: [
+    { name: 'a.pdf', bytes: 1, sha256: 'fa', kind: 'pdf', title: '甲', edition: 'other', part: 1, done: { ref: ref('source', 's7'), title: '甲', edition: 'other' } },
+    { name: 'b.pdf', bytes: 1, sha256: 'fb', kind: 'pdf', title: '自己起的题名', edition: 'published', part: 0.5 }] } }))
+  await show()
+  expect(all('start-paper')).toHaveLength(2)
+  expect(el('start-paper-done').textContent).toBe('已经在库里。')
+  expect(el('start-paper-again').textContent).toContain('请重新选择这个文件')
+  await click('lib-import-go')
+  expect(el('lib-imported').textContent).toContain('1 篇已在资料库里')
+  expect(all('start-paper')).toHaveLength(1)
+  expect(el<HTMLInputElement>('start-paper-title').value).toBe('自己起的题名')
+  expect(writes).toHaveLength(0)
 })

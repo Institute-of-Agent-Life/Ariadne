@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { pending, sameRef, statistics, type Claimed, type ReviewLine } from '../../library'
 import { Chip, Choice, Field, Problem } from '../desk/parts'
 import { useAction } from '../desk/useDesk'
-import { drafts, Outcome, useDraft, useWrite, version } from '../research/writes'
+import { noteKey } from '../treeGraph'
+import type { Place } from '../research/asking'
+import { drafts, Outcome, useDraft, useWrite } from '../research/writes'
 import { Cited, claimName, day, Empty, latestOf, Missing, titled, type TabProps } from './bits'
-import type { Library } from './useLibrary'
+import { claimAt, type Library } from './useLibrary'
 
 export function Reviews({ lib, go }: TabProps) {
   const open = pending(lib.reviews), hurt = !!lib.lacks.reviews
@@ -27,11 +29,12 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
   const [old, setOld] = useState<Claimed>()
   const read = useAction()
   const claim = now && sameRef(now.ref, target) ? now : old
-  const write = useWrite('library/reviews', lib.study, () => lib.reload('reviews', 'claims'), b => sameRef(b.target as typeof target, target))
   // about are the lines that the draft was written about. One that came later has
   // to be seen before it is settled with the others.
   const name = drafts.about(lib.study, 'review', target.id + '.' + target.version), seqs = lines.map(l => l.seq)
-  const [v, change] = useDraft(name, { state: '', reason: '', passages: [] as number[], statistics: [] as number[], about: seqs }, write.waiting)
+  const at: Place = { path: 'library/reviews', study: lib.study, use: 'new', target: noteKey(lib.study, 'review', target.id), form: name }
+  const write = useWrite(at, () => lib.reload('reviews', 'claims'))
+  const [v, change] = useDraft(at, { state: '', reason: '', passages: [] as number[], statistics: [] as number[], about: seqs })
   const { state, reason } = v, keep = { passages: v.passages, statistics: v.statistics }
   const more = !write.waiting && (!!state || !!reason) ? seqs.filter(x => !v.about.includes(x)) : []
   const edit = (next: Partial<typeof v>) => change({ about: state || reason ? v.about : seqs, ...next })
@@ -39,13 +42,13 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
   const hit = lines.flatMap(l => l.passages ?? [])
   const supported = keep.passages.some(i => claim?.content.passages[i]?.role === 'support')
   const ready = !!reason.trim() && (state === 'revised' || state === 'kept' && supported)
-  const save = () => write.send({ target, base_seq: lib.reviews.length, settles: lines.map(l => l.seq), state, keep: state === 'kept' ? keep : { passages: [], statistics: [] }, reason }, { draft: [name, v] })
+  const save = () => write.send({ target, base_seq: lib.now.reviews!.length, settles: lines.map(l => l.seq), state, keep: state === 'kept' ? keep : { passages: [], statistics: [] }, reason }, { draft: [name, v] })
   return <section data-testid={'lib-review-' + target.id}>
     <p><Chip mark="waiting">待复核</Chip> <small>v{target.version}{lib.study.synthetic && ' · 合成'}</small></p>
     <h3>{claim?.content.text ?? claimName(lib, target)}</h3>
     {lines.map(l => <p key={l.seq}>第 {l.seq} 条 · {l.correction ? '起因是“' + titled(lib, { ...l.correction, kind: 'source' }) + '”的更正或撤稿' : '没有写明起因'}{l.passages?.length ? '，碰到 ' + l.passages.length + ' 条依据' : ''}</p>)}
     {!claim ? <><p>复核的是 v{target.version}，现在列出的{now ? '是 v' + now.ref.version : '主张里没有它'}。</p>
-      <button data-testid="lib-review-read" onClick={() => void read.run(async () => setOld(await version<Claimed>('library/claims', target)))}>读出 v{target.version}</button><Problem>{read.error}</Problem></> : <>
+      <button data-testid="lib-review-read" onClick={() => void read.run(async () => setOld(await claimAt(target)))}>读出 v{target.version}</button><Problem>{read.error}</Problem></> : <>
       {claim.content.passages.map((p, i) => <div key={p.ref.id} className="weighed">
         {state === 'kept' && <label><input type="checkbox" data-testid={'lib-keep-' + i} checked={keep.passages.includes(i)} disabled={write.shut || shut} onChange={() => flip('passages', i)} />仍可用</label>}
         <div>{hit.some(r => sameRef(r, p.ref)) && latestOf(lib.passages, p.ref)?.usable.ok !== false && <Chip mark="blocked">受更正影响</Chip>}<Cited lib={lib} at={p.ref} role={p.role} open={open} /></div></div>)}
@@ -57,6 +60,6 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
         <Field id="lib-review-reason" label="你的理由" value={reason} set={reason => edit({ reason })} />
         <button className="primary" data-testid="lib-review-save" disabled={!ready || !!more.length} onClick={save}>办结这次复核</button>
       </fieldset>
-      <Outcome write={write} again={save} /></>}
+      <Outcome write={write} again={() => void write.again()} /></>}
   </section>
 }

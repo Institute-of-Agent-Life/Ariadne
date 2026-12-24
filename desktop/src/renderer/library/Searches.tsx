@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { api } from '../../api'
 import type { Grant, Job, Policy } from '../../desk'
 import type { Database, Query, Search, SearchState } from '../../library'
+import { noteKey } from '../treeGraph'
+import type { Place } from '../research/asking'
 import { Amount, Chip, Choice, Field, Problem } from '../desk/parts'
 import { ask, decide, newID, type Kept } from '../desk/requests'
 import { Settle, SettleCost } from '../desk/Settle'
 import { useAction } from '../desk/useDesk'
-import { whole, type Mark } from '../../desk'
+import { priced, whole, type Mark } from '../../desk'
 import { Act } from '../research/fields'
-import { drafts, Outcome, Outdated, useDraft, useDraftOn, useWrite } from '../research/writes'
+import { Conflict, drafts, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
 import { day, Empty, Missing, titled, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
@@ -16,7 +18,7 @@ const states: Record<SearchState, [string, Mark]> = {
   prepared: ['还没有送出', 'waiting'], sent: ['已经送出，还没有答复', 'running'], finished: ['已完成', 'done'], unverified: ['下落不明', 'unverified'], not_run: ['没有执行，也没有花费', 'ended'],
   awaiting_adapter: ['数据库没有接通，查不了下落', 'unverified'], unsettled: ['结果已收到，费用没有查清', 'waiting'], closed: ['你已了结，没有结果', 'ended']
 }
-const price = (n: number) => n ? '收费 ' + n : '不收费'
+const price = (n: unknown) => !priced(n) ? '费用没有读到' : n ? '收费 ' + n : '不收费'
 
 export function Searches({ lib }: TabProps) {
   // The newest first. What still needs the researcher comes before that.
@@ -35,17 +37,23 @@ const requestOf = (lib: Library, id: string, q: Query): Kept => ({ id, method: '
 
 function Ask({ lib }: { lib: Library }) {
   const name = drafts.about(lib.study, 'search')
-  const write = useWrite('library/searches', lib.study, () => lib.reload('searches'))
-  const [draft, change] = useDraft(name, { library: '', discipline: '', query: '' }, write.waiting)
+  const at: Place = { path: 'library/searches', study: lib.study, use: 'new', target: noteKey(lib.study, 'search'), form: name }
+  const write = useWrite(at, () => lib.reload('searches'))
+  const [draft, change] = useDraft(at, { library: '', discipline: '', query: '' })
   const [shown, setShown] = useState(false)
   const db = lib.databases.find(d => d.id === draft.library)
   const only = lib.databases.length === 1 ? lib.databases[0] : undefined
   const chosen = db ?? only, discipline = chosen?.disciplines.includes(draft.discipline) ? draft.discipline : chosen?.disciplines.length === 1 ? chosen.disciplines[0] : ''
   const allowed = !!chosen && chosen.allowed.includes(discipline)
+  // What is about to leave is only shown with what the latest reading says of its price.
+  const known = !!lib.now.databases && priced(chosen?.price)
   const edit = (next: Partial<typeof draft>) => { setShown(false); change(next) }
   const send = async () => {
     const made = await write.send({ library: chosen?.id, discipline, query: draft.query, filters: {} }, { draft: [name, { ...draft, library: chosen?.id, discipline }] })
-    if (made) change({ library: chosen!.id, discipline, query: '' }) // the next one most likely goes there too
+    await after(!!made)
+  }
+  const after = async (made: boolean) => {
+    if (made) change({ library: chosen?.id ?? draft.library, discipline, query: '' }) // the next one most likely goes there too
     setShown(false)
     await lib.reload('searches') // one that waits for its price is there too
   }
@@ -60,12 +68,13 @@ function Ask({ lib }: { lib: Library }) {
       <Field id="lib-query" label="检索式" value={draft.query} set={query => edit({ query })} />
       {chosen && <p className="faint" data-testid="lib-price">每次请求{price(chosen.price)}。{chosen.lookup ? '答复丢失时，可以向它查下落。' : '它不能查下落：答复丢失时，要你自己到账单里核对。'}</p>}
       {chosen && discipline && !allowed && <Allow key={chosen.id + discipline} lib={lib} database={chosen} discipline={discipline} />}
-      {allowed && !shown && <button data-testid="lib-preview" disabled={!draft.query.trim()} onClick={() => setShown(true)}>先看会送出什么</button>}
-      {allowed && shown && <div className="sending" data-testid="lib-leaving"><p>会离开这台电脑的只有这些：</p><blockquote>{draft.query}</blockquote><p>送到 <b>{chosen.id}</b>（{discipline}），<b>{price(chosen.price)}</b>。核心会先查一遍：检索式里带了文献原文或研究数据，就不送出。</p>
+      {allowed && !known && <p className="warning" data-testid="lib-price-unread">没有读到这个数据库现在的费用，所以还不能送出。 <button onClick={() => void lib.reload('databases')}>重新读取</button></p>}
+      {allowed && known && !shown && <button data-testid="lib-preview" disabled={!draft.query.trim()} onClick={() => setShown(true)}>先看会送出什么</button>}
+      {allowed && known && shown && <div className="sending" data-testid="lib-leaving"><p>会离开这台电脑的只有这些：</p><blockquote>{draft.query}</blockquote><p>送到 <b>{chosen.id}</b>（{discipline}），<b>{price(chosen.price)}</b>。核心会先查一遍：检索式里带了文献原文或研究数据，就不送出。</p>
         <Act main icon="compass" id="lib-send" onClick={send}>送出检索</Act> <button onClick={() => setShown(false)}>再改改</button></div>}
     </fieldset>
     {due && <p role="status">已经登记，还没有送出。费用在下面确认。</p>}
-    <Outcome write={due ? { ...write, error: '' } : write} again={send} />
+    <Outcome write={due ? { ...write, error: '' } : write} again={async () => after(!!await write.again())} />
   </section>
 }
 
@@ -90,19 +99,29 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
 function Found({ search: s, lib }: { search: Search; lib: Library }) {
   const [text, mark] = s.state === 'prepared' && s.asks !== null ? ['等你确认费用', 'waiting'] as const : states[s.state]
   const { busy, error, run } = useAction(() => lib.reload('searches', 'databases'))
+  // A price counts as the latest reading has it, and after a refusal it takes another one.
+  const [refused, setRefused] = useState(0), fresh = !!lib.now.searches?.includes(s as typeof lib.now.searches[number]) && lib.read.searches! > refused
+  const asks = fresh && priced(s.asks) ? s.asks : undefined
   const results = s.record?.results ?? [], database = lib.databases.find(d => d.id === s.query.library)
   const again = () => ask(requestOf(lib, s.request_id, s.query))
   // Agreeing and sending are two steps of the core. The second goes on with the
   // very request that waits, so that it stays one search.
   const accept = () => run(async () => {
-    await decide('budget/confirm', { job_id: s.job, amount: s.asks })
-    await again()
+    try {
+      await decide('budget/confirm', { job_id: s.job, amount: asks })
+      await again()
+    } catch (e) {
+      setRefused(lib.read.searches!)
+      void lib.reload('searches', 'databases')
+      throw e
+    }
   })
   return <section className="found" data-testid={'lib-search-' + s.job} data-state={s.state}>
     <p><Chip id="lib-search-state" mark={mark}>{text}</Chip> <small>{[s.query.library, s.query.discipline, s.record && day(s.record.at)].filter(Boolean).join(' · ')}{lib.study.synthetic && ' · 合成'}</small></p>
     {s.problem ? <p className="lack">{s.problem}。所以这里显示不出检索式。</p> : <h3>{s.query.query}</h3>}
-    {s.asks !== null && <div><p>这次检索<b>{price(s.asks)}</b>，还没有送出。</p>
-      {s.request_id ? <Act main icon="shield" id="lib-accept" disabled={busy} onClick={accept}>{s.asks ? '接受这次费用并送出' : '确认免费检索并送出'}</Act> : <p>它是助手要求的，请到“工作”页办理。</p>}</div>}
+    {s.asks !== null && (asks === undefined ? <div data-testid="lib-asks-unread"><p className="warning">没有读到这次检索现在的费用，所以还不能确认。它还没有送出。</p>
+      <button disabled={busy} onClick={() => run(async () => undefined)}>重新读取费用</button></div> : <div><p>这次检索<b>{price(asks)}</b>，还没有送出。</p>
+      {s.request_id ? <Act key={asks} main icon="shield" id="lib-accept" disabled={busy} onClick={accept}>{asks ? '接受这次费用并送出' : '确认免费检索并送出'}</Act> : <p>它是助手要求的，请到“工作”页办理。</p>}</div>)}
     {s.state === 'prepared' && s.asks === null && <p>它在等你批准，请到“工作”页办理。</p>}
     {(s.state === 'unverified' || s.state === 'sent' || s.state === 'awaiting_adapter') && <div data-testid="lib-lost">
       <p>{s.state === 'sent' ? '答复还在路上，也可能已经丢失。' : '检索已经送出，但没有收到答复。它可能已经执行，也可能已经收费。'}核心不会自动重发，预留的费用也还没有退回。</p>
@@ -137,18 +156,19 @@ function Screening({ search: s, lib }: { search: Search; lib: Library }) {
   const base = s.screening?.ref.version ?? 0, results = s.record!.results!
   const was = Object.fromEntries((s.screening?.content ?? []).map(x => [x.result, { decision: x.decision as string, reason: x.reason }]))
   type Made = Record<number, { decision: string; reason: string }>
-  const write = useWrite('library/searches/' + s.job + '/screening', lib.study, () => lib.reload('searches'))
-  const draft = useDraftOn<{ made: Made }>(drafts.about(lib.study, 'screening', s.job), base, () => ({ made: was }), write.waiting)
+  const at: Place = { path: 'library/searches/' + s.job + '/screening', study: lib.study, use: s.screening ? 'revise' : 'new', target: noteKey(lib.study, 'search', s.job), form: drafts.about(lib.study, 'screening', s.job) }
+  const now = lib.now.searches?.find(x => x.job === s.job)?.screening ?? undefined
+  const write = useWrite(at, () => lib.reload('searches'))
+  const draft = useDraftOn<{ made: Made }>(at, s.screening ?? undefined, now, () => ({ made: was }))
   const v = draft.value.made, setV = (made: Made) => draft.edit({ made })
   const made = Object.entries(v).filter(([, x]) => x.decision)
   const same = JSON.stringify(made) === JSON.stringify(Object.entries(was))
-  const save = () => write.send({ base_version: draft.base, results: made.map(([i, x]) => ({ result: Number(i), ...x })) }, { draft: draft.source })
+  const save = () => write.send({ base_version: draft.ready, results: made.map(([i, x]) => ({ result: Number(i), ...x })) }, { draft: draft.source })
   return <details data-testid="lib-screening"><summary>{base ? '筛选记录 v' + base + ' · 已决定 ' + Object.keys(was).length + ' / ' + results.length : '记下筛选'}</summary>
-    <Outdated draft={draft} latest={base} />
-    {draft.stale && <p data-testid="lib-screening-now">v{base} · {Object.entries(was).map(([i, x]) => (results[Number(i)]?.title ?? '第 ' + i + ' 条') + '：' + (x.decision === 'include' ? '纳入' : '不纳入') + '，' + x.reason).join('；')}</p>}
+    <Conflict draft={draft} now={now} reread={() => void lib.reload('searches')}><p data-testid="lib-screening-now">v{base} · {Object.entries(was).map(([i, x]) => (results[Number(i)]?.title ?? '第 ' + i + ' 条') + '：' + (x.decision === 'include' ? '纳入' : '不纳入') + '，' + x.reason).join('；')}</p></Conflict>
     <fieldset disabled={write.shut}>{results.map((r, i) => <div className="choosing" key={i}><div><b>{r.title}</b></div>
       <Choice id={'lib-screen-' + i} label="决定" empty="还没有决定" value={v[i]?.decision ?? ''} options={{ include: '纳入', exclude: '不纳入' }} set={decision => setV({ ...v, [i]: { reason: v[i]?.reason ?? '', decision } })} />
       {!!v[i]?.decision && <Field id={'lib-screen-why-' + i} label="理由" value={v[i].reason} set={reason => setV({ ...v, [i]: { ...v[i], reason } })} />}</div>)}
-      <button className="primary" data-testid="lib-screen-save" disabled={same || draft.stale || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成 v{draft.base + 1}</button></fieldset>
-    <Outcome write={write} again={save} /></details>
+      <button className="primary" data-testid="lib-screen-save" disabled={same || draft.ready === undefined || !made.length || made.some(([, x]) => !x.reason.trim())} onClick={save}>保存成 v{draft.base.version + 1}</button></fieldset>
+    <Outcome write={write} again={() => void write.again()} /></details>
 }

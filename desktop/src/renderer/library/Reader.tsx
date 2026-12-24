@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import { longestQuote, type Cell, type Excerpt, type PageText, type Paper, type Passage, type Quoted, type Span } from '../../library'
+import { longestQuote, type Cell, type Excerpt, type PageText, type Paper, type Passage, type Quoted, type Span, shaped, wholePage } from '../../library'
 import type { Ref } from '../../research'
 import { Field, Problem } from '../desk/parts'
 import { newID } from '../desk/requests'
 import { useSaved } from '../desk/useDesk'
 import { Act } from '../research/fields'
 import { editions } from '../research/words'
+import { noteKey } from '../treeGraph'
+import { unborn } from '../research/asking'
 import { about, drafts, Outcome, useWrite, version } from '../research/writes'
 import { Missing, passageMark, PassageCard, type Go } from './bits'
 import { length, lineOf, pieces, places, selected, slice, tables } from './text'
@@ -26,7 +28,7 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
   const turn = useRef(0)
   // One sentence at a time, whatever page is open. Until it is answered the pages
   // can be turned and nothing else can be marked.
-  const write = useWrite<Passage>('library/passages', lib.study, () => lib.reload('passages'), b => (b.source as Ref).id === at.id)
+  const write = useWrite<Passage>({ path: 'library/passages', study: lib.study, use: 'new', target: noteKey(lib.study, 'source', at.id), form: drafts.about(lib.study, 'passage', at.id + '.' + at.version) }, () => lib.reload('passages'))
   async function load(page: number) {
     const mine = ++turn.current
     setN(page)
@@ -38,6 +40,7 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
     try {
       const next = await api<PageText>(path + 'text&version=' + at.version)
       if (mine !== turn.current) return
+      if (!wholePage(next)) throw Error('这一页的内容缺了必要的部分')
       setGot(next)
       const none = next.page.text === 'none'
       setView(none ? 'image' : 'text')
@@ -125,14 +128,16 @@ function Mark({ lib, write, source, paper, got, n, picked, pick }: { lib: Librar
   const place = none || picked.cell || picked.paragraph
   const save = async () => {
     const c = picked.cell
-    const made = await write.send({ id: 'p-' + newID().slice(0, 12), base_version: 0, source, quote, span: span ?? [0, length(quote)],
+    await after(await write.send({ id: 'p-' + newID().slice(0, 12), base_version: unborn, source, quote, span: span ?? [0, length(quote)],
       loc: { page: n, paragraph: none ? 1 : picked.paragraph, figure: null, table: c ? { table: c.table, row: c.row, col: c.col, row_header: c.row_header, col_header: c.col_header }
         : table ? { table: Number(head.number) || 1, row: 0, col: 0, row_header: head.row.trim(), col_header: head.col.trim() } : null },
-      corrected: none ? { text } : null, row_label_span: label, column_confirmed: !!table && !c && head.sure })
+      corrected: none ? { text } : null, row_label_span: label, column_confirmed: !!table && !c && head.sure }))
+  }
+  const after = async (made?: { ref: Ref }) => {
     if (!made) return
     pick(old => old === picked ? blank : old)
     setTable(false)
-    setKept(await version<Quoted>('library/passages', made.ref).catch(() => undefined))
+    setKept(await version<Quoted>('library/passages', made.ref, shaped.passages).catch(() => undefined))
   }
   const [word, mark] = kept ? passageMark(kept) : []
   return <section data-testid="lib-mark"><h3>标一句</h3>
@@ -152,7 +157,7 @@ function Mark({ lib, write, source, paper, got, n, picked, pick }: { lib: Librar
       {table && !picked.cell && !!head.row.trim() && !label && !!paragraph && <p className="lack">这一行里没有找到这个行名，会标成“表格位置未核”。</p>}
       <button className="primary" data-testid="lib-quote-save" disabled={!place || !quote.trim() || long || none && !text.trim()} onClick={save}>保存这一句</button>
     </fieldset>}
-    <Outcome write={write} again={save} />
+    <Outcome write={write} again={async () => after(await write.again())} />
     {kept && <p role="status" data-testid="lib-kept" className={mark === 'done' ? undefined : 'lack'}>已保存 · {word}</p>}
   </section>
 }

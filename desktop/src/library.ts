@@ -1,4 +1,4 @@
-import { held, list, named, none, sound, texts, type Any, type Obj, type Ref, type Source } from './research'
+import { held, isRef, list, none, oneOf, sound, text, texts, words, type Any, type Obj, type Ref, type Source } from './research'
 
 // What the core keeps about the literature of a study. Spans count code points.
 export type Span = [number, number]
@@ -13,7 +13,8 @@ export type Relation = { kind: keyof typeof relationsOf; source: Ref }
 export interface Article extends Source {
   authors: string[] | null; venue: string; doi: string; data_id: string; relations: Relation[] | null; allow_full_egress: boolean
 }
-export type Standing = 'active' | 'corrected' | 'retracted'
+export const standings = { corrected: '更正', retracted: '撤稿', active: '恢复有效' }
+export type Standing = keyof typeof standings
 export interface StatusLine {
   seq: number; status: Standing; reason: string; through: number; at: string
   affected: { source: string; page: number; paragraph: number; cell: [number, number, number] }[] | null
@@ -75,7 +76,8 @@ export function pending(all: ReviewLine[]) {
 
 export interface Database { id: string; disciplines: string[]; lookup: boolean; price: number; allowed: string[] }
 export interface Query { library: string; discipline: string; query: string; filters: Record<string, string> | null }
-export type SearchState = 'prepared' | 'sent' | 'finished' | 'unverified' | 'not_run' | 'awaiting_adapter' | 'unsettled' | 'closed'
+const searchStates = { prepared: 1, sent: 1, finished: 1, unverified: 1, not_run: 1, awaiting_adapter: 1, unsettled: 1, closed: 1 }
+export type SearchState = keyof typeof searchStates
 export interface Listing { title: string; doi: string; access: 'full' | 'abstract' | 'none'; source: Ref | null }
 export interface Search {
   job: string; state: SearchState; query: Query; labels: string[]; empty: string; problem: string; request_id: string; asks: number | null
@@ -90,14 +92,31 @@ export interface Changes {
 
 export const sameRef = (a: Ref, b: Ref) => a.kind === b.kind && a.id === b.id && a.version === b.version && a.sha256 === b.sha256
 
-const judged = (x: Any) => typeof x?.usable?.ok === 'boolean'
-// Whether an entry has what the page cannot do without. The core checks more.
+const whole = (x: unknown) => Number.isInteger(x), span = (x: unknown) => list(x, whole) && (x as Span).length === 2
+const judged = (x: Any) => typeof x?.usable?.ok === 'boolean' && none(x.usable.reasons, text)
+const table = (t: Any) => t === null || [t?.table, t?.row, t?.col].every(whole) && texts(t, 'row_header', 'col_header')
+const impact = (i: Any) => !!i && none(i.passages, isRef) && none(i.claims, c => isRef(c?.claim) && text(c!.state)) && none(i.direct, u => isRef(u?.user)) && none(i.indirect, u => isRef(u?.user))
+// Whether an entry has what the page shows of it. The core checks more.
 export const shaped: Record<string, (x: any) => boolean> = {
-  sources: sound.sources,
-  passages: x => judged(x) && held(c => named(c.source) && list(c.span) && texts(c, 'quote', 'check') && texts(c.context, 'before', 'after') && Number.isInteger(c.loc?.page))(x),
-  claims: x => judged(x) && held(c => texts(c, 'text', 'relation', 'strength', 'status') && !!c.scope && none(c.passages, p => named(p?.ref)) && none(c.statistics, s => texts(s, 'kind', 'value')))(x),
-  alignments: held(c => list(c.claims, named) && list(c.rows, r => texts(r, 'dimension') && list(r!.cells, e => texts(e, 'text', 'state') && named(e!.claim))) && none(c.conflicts, k => list(k?.claims, named))),
-  reviews: x => Number.isInteger(x?.seq) && texts(x, 'kind', 'state') && named(x.target),
-  searches: x => texts(x, 'job', 'state') && texts(x.query, 'library', 'query'),
-  databases: x => texts(x, 'id') && list(x.disciplines) && list(x.allowed)
+  sources: (x: Any) => sound.sources(x) && held(c => texts(c, 'venue', 'doi', 'data_id') && text(c.file.kind) && none(c.authors, text) && none(c.relations, r => oneOf(r?.kind, relationsOf) && isRef(r!.source)))(x) &&
+    none(x!.status, l => whole(l?.seq) && oneOf(l!.status, standings) && texts(l, 'reason', 'at') && impact(l!.impact)),
+  passages: x => judged(x) && held(c => isRef(c.source) && span(c.span) && texts(c, 'quote', 'check') && texts(c.context, 'before', 'after') && whole(c.loc?.page) && whole(c.loc.paragraph) && table(c.loc.table) &&
+    (c.corrected === null || texts(c.corrected, 'text')))(x),
+  claims: x => judged(x) && none(x.missing, text) && held(c => texts(c, 'text', 'boundary', 'inference_scope') && oneOf(c.relation, relations) && oneOf(c.strength, strengths) && oneOf(c.status, { draft: 1, adopted: 1 }) &&
+    texts(c.scope, 'population', 'setting', 'time') && oneOf(c.scope.design, designs) && (c.scope.n === null || whole(c.scope.n)) && (c.refutes === null || texts(c.refutes, 'proposition')) &&
+    none(c.constructs, (k: unknown) => words(k) || isRef(k as Any)) && none(c.passages, p => isRef(p?.ref) && oneOf(p!.role, roles)) &&
+    none(c.statistics, s => oneOf(s?.kind, statistics) && texts(s, 'value', 'unit', 'check') && (s!.interval === null || list(s!.interval, text)) && isRef(s!.passage) && span(s!.value_span) && (s!.interval_span === null || span(s!.interval_span))))(x),
+  alignments: held(c => list(c.claims, isRef) && list(c.rows, r => oneOf(r?.dimension, dimensions) && list(r!.cells, e => text(e?.text) && oneOf(e!.state, cellStates) && isRef(e!.claim) && none(e!.passages, isRef))) &&
+    none(c.conflicts, k => text(k?.text) && list(k!.claims, isRef))),
+  reviews: x => whole(x?.seq) && oneOf(x.kind, { opened: 1, settled: 1 }) && text(x.state) && isRef(x.target) && [x.reason, x.at].every(t => t === undefined || text(t)) &&
+    (x.correction === undefined || isRef(x.correction)) && (x.passages === undefined || list(x.passages, isRef)) && (x.settles === undefined || list(x.settles, whole)),
+  searches: x => texts(x, 'job', 'problem', 'empty', 'request_id') && oneOf(x.state, searchStates) && texts(x.query, 'library', 'discipline', 'query') && none(x.labels, text) &&
+    (x.record === null || texts(x.record, 'at') && none(x.record.results, r => texts(r, 'title', 'doi') && oneOf(r!.access, { full: 1, abstract: 1, none: 1 }) && (r!.source === null || isRef(r!.source))) && none(x.record.not_obtained, text)) &&
+    (x.screening === null || isRef(x.screening?.ref) && none(x.screening.content, y => whole(y?.result) && texts(y, 'decision', 'reason'))),
+  databases: x => texts(x, 'id') && list(x.disciplines, text) && list(x.allowed, text)
 }
+// The same for a page, and for what differs between two versions.
+export const wholePage = (x: Any): x is PageText => whole(x?.pages) && oneOf(x!.page?.text, { layer: 1, none: 1 }) && none(x!.page.paragraphs, p => text(p?.text) && none(p!.lines, span)) &&
+  none(x!.cells, c => table(c) && text(c!.text))
+export const wholeChanges = (x: Any): x is Changes => none(x?.paragraphs, p => !!p && [p.old, p.new].every(y => y === null || text(y?.text) && whole(y.page) && whole(y.paragraph))) &&
+  none(x!.cells, (c: unknown) => list(c, whole) && (c as number[]).length === 3)
