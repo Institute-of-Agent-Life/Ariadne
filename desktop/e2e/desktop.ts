@@ -7,8 +7,17 @@ import { prepare } from './study'
 type Study = ReturnType<typeof prepare>
 type LocateRequest = { context: Context; to: MapName }
 
-// What starts the app with a window that nobody at the computer notices.
-export const quiet = ['-r', join(import.meta.dirname, 'quiet.cjs'), '.']
+// Starts the app with a window that nobody at the computer notices. An error in its
+// main process ends it, and thrown here it fails the test that is running, even one
+// that is only closing the window.
+export async function launch(args: string[], env?: Record<string, string>) {
+  const app = await _electron.launch({ env, args: ['-r', join(import.meta.dirname, 'quiet.cjs'), '.', ...args] })
+  let said = ''
+  app.process().stderr?.on('data', part => { said += part })
+  // Later, so that Playwright has noticed the end as well.
+  app.process().once('exit', code => { if (code === 70) setImmediate(() => { throw Error('主进程出错\n' + said) }) })
+  return app
+}
 
 // Nothing is painted while the window is minimized or hidden, and a picture
 // would wait for it until the test runs out of time.
@@ -27,8 +36,8 @@ class Desktop {
   async launch() {
     const workspace = join(this.profile, 'workspace')
     mkdirSync(workspace, { recursive: true })
-    this.app = await _electron.launch({ args: [...quiet, '--user-data-dir=' + join(this.profile, 'user-data'),
-      '--ARIADNE_RUNS=' + this.study.runs, '--ARIADNE_WORKSPACE=' + workspace] })
+    this.app = await launch(['--user-data-dir=' + join(this.profile, 'user-data'),
+      '--ARIADNE_RUNS=' + this.study.runs, '--ARIADNE_WORKSPACE=' + workspace])
     this.page = await this.app.firstWindow()
     // The context bar doesn't expose anchor. Observe only locate bodies, in
     // the main process, forwarding every request and response unchanged.

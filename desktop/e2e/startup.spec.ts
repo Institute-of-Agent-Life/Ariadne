@@ -1,12 +1,8 @@
-import { _electron as electron, expect, test } from '@playwright/test'
-import { quiet } from './desktop'
-
-async function launch(userData: string, args: string[] = []) {
-  return electron.launch({ args: [...quiet, '--user-data-dir=' + userData, ...args] })
-}
+import { expect, test } from '@playwright/test'
+import { launch } from './desktop'
 
 test('核心不可用时显示启动原因，不显示模拟运行', async ({}, info) => {
-  const app = await launch(info.outputPath('profile'), [
+  const app = await launch(['--user-data-dir=' + info.outputPath('profile'),
     '--ARIADNE_BIN=' + info.outputPath('no-such-ariadne'),
     '--ARIADNE_RUNS=' + info.outputPath('runs'),
     '--ARIADNE_WORKSPACE=' + info.outputPath('workspace')
@@ -31,7 +27,7 @@ test('核心不可用时显示启动原因，不显示模拟运行', async ({}, 
 })
 
 test('连接核心后，空运行目录显示空科技树', async ({}, info) => {
-  const app = await launch(info.outputPath('profile'))
+  const app = await launch(['--user-data-dir=' + info.outputPath('profile')])
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('map-switch-tree')).toBeVisible()
