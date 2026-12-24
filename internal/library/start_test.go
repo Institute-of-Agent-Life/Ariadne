@@ -233,6 +233,32 @@ func TestP10_R04_02_Observation(t *testing.T) {
 	l.direct(t, 0, plan(whole.Ref))
 }
 
+// What is asked is not what was seen, and files alone show nothing.
+func TestObservationIsNeeded(t *testing.T) {
+	t.Parallel()
+	for name, q := range map[string]StartRequest{
+		"question": {Kind: "question", Original: "回复会影响录用吗？"},
+		"data":     {Kind: "data", Data: []Named{{"a.csv", 1, fs.Hash(nil)}}},
+	} {
+		l := fresh(t)
+		seen := Observed{Scene: "选择页", Falsifiers: []string{"自行选择也抱怨"}}
+		q.Phenomenon = &seen
+		o := l.begin(t, 0, q)
+		if x := decode[Start](t, o); x.Phenomenon.State != Note || x.Phenomenon.Observation != "" {
+			t.Errorf("%s: %+v", name, x.Phenomenon)
+		}
+		_, err := l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)})
+		refused(t, err, "phenomenon_incomplete")
+		seen.Observation = "有人抱怨被代选"
+		q.Phenomenon = &seen
+		o = l.begin(t, 1, q)
+		if x := decode[Start](t, o); x.Phenomenon.State != Complete || x.Original != q.Original {
+			t.Errorf("%s: %+v", name, x)
+		}
+		l.direct(t, 0, plan(o.Ref))
+	}
+}
+
 func TestP10_R03_04_Idea(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)

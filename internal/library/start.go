@@ -107,7 +107,10 @@ func (r *Reader) start(q StartRequest) (Start, error) {
 		if p != nil {
 			x.Phenomenon.Observed = *p
 		}
-		x.Phenomenon.settle(q.Original)
+		if q.Kind == "phenomenon" && blank(x.Phenomenon.Observation) {
+			x.Phenomenon.Observation = q.Original
+		}
+		x.Phenomenon.settle()
 	}
 	for _, f := range q.Data {
 		if err := f.check(); err != nil {
@@ -140,13 +143,11 @@ func (r *Reader) start(q StartRequest) (Start, error) {
 	return x, nil
 }
 
-// settle calls a phenomenon complete once it could turn out to be wrong.
-func (p *Phenomenon) settle(original string) {
+// settle calls a phenomenon complete once somebody saw something that could turn
+// out to be wrong. A question is no observation.
+func (p *Phenomenon) settle() {
 	p.Falsifiers = slices.DeleteFunc(append([]string{}, p.Falsifiers...), blank)
-	if blank(p.Observation) {
-		p.Observation = original
-	}
-	if !blank(p.Scene) && len(p.Falsifiers) > 0 {
+	if !blank(p.Scene) && !blank(p.Observation) && len(p.Falsifiers) > 0 {
 		p.State = Complete
 	}
 }

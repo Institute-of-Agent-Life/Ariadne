@@ -161,7 +161,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 	if err != nil {
 		return d, err
 	}
-	if start.Phenomenon == nil || start.Phenomenon.State != Complete {
+	if start.Phenomenon == nil || start.Phenomenon.State != Complete || blank(start.Phenomenon.Observation) {
 		return d, refuse("phenomenon_incomplete")
 	}
 	clues := 0
