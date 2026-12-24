@@ -79,6 +79,7 @@ type Input struct {
 	Of     []refs.Ref `json:"of"`
 }
 
+// run also knows a run whose own record has been erased.
 func (s *Store) run(id string) (Run, error) {
 	x, e := s.Origins.Run(id)
 	if e == nil {
@@ -87,7 +88,11 @@ func (s *Store) run(id string) (Run, error) {
 		}
 		return x, nil
 	}
-	return Run{}, unknown("运行来源", e)
+	old, broken := s.erasure(id)
+	if old != nil {
+		return old.Made, nil
+	}
+	return Run{}, unknown("运行来源", errors.Join(e, broken))
 }
 
 // chain is a run with every run that it was derived from.
@@ -159,7 +164,27 @@ func (s *Store) Check(study *refs.Study, use Use, t Target) error {
 	if e == nil {
 		e = refusal(ends, use)
 	}
-	return e
+	if e != nil || t.Run == "" || use != Rerun {
+		return e
+	}
+	return s.complete(Run{Base: t.Run})
+}
+
+// complete refuses to build on a run if files of it or of what it was derived
+// from were erased, also after the permission was given again.
+func (s *Store) complete(x Run) error {
+	chain, e := s.chain(x)
+	if e != nil {
+		return e
+	}
+	for _, r := range chain[1:] {
+		if old, e := s.Erased(r.ID); e != nil {
+			return unknown("删除记录", e)
+		} else if old != nil {
+			return ErrErased
+		}
+	}
+	return nil
 }
 
 // CheckRun is Check for a run that is not archived yet.
@@ -174,7 +199,10 @@ func (s *Store) CheckRun(study *refs.Study, use Use, x Run) error {
 	if e == nil {
 		e = refusal(w.found, use)
 	}
-	return e
+	if e != nil || use != Rerun {
+		return e
+	}
+	return s.complete(x)
 }
 
 // CheckVersion allows a version of a text as long as one capture that shows it

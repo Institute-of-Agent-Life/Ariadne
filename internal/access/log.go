@@ -51,12 +51,13 @@ type book struct {
 	now   time.Time
 }
 
-// end tells how far the log of a study goes so that what
-// is lost is missed. It is written after it and read before it, and can only be
-// behind. It lies apart from them in case the folder is lost.
+// end tells how far the log of a study goes and how many erasures were decided,
+// so that what is lost is missed. It is written after them and read before them,
+// and can only be behind. It lies apart from them in case the folder is lost.
 type end struct {
-	Lines  int    `json:"lines"`
-	SHA256 string `json:"sha256"` // of these lines
+	Lines    int    `json:"lines"`
+	SHA256   string `json:"sha256"` // of these lines
+	Erasures int    `json:"erasures"`
 }
 
 const endDir = "access-ends"
@@ -69,7 +70,7 @@ func (s *Store) end(study refs.Study) (end, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return x, nil
 	}
-	if e == nil && (x.Lines < 1 || !digest(x.SHA256)) {
+	if e == nil && (x.Lines < 1 || x.Erasures < 0 || !digest(x.SHA256)) {
 		e = refs.ErrDamaged
 	}
 	return x, e
@@ -92,11 +93,18 @@ func (s *Store) mark(b *book) error {
 	if len(b.lines) == 0 {
 		return nil
 	}
+	list, e := s.requests(b.study)
+	if e != nil {
+		return e
+	}
+	if len(list) < b.end.Erasures {
+		return fmt.Errorf("%w：删除记录", refs.ErrDamaged)
+	}
 	text, e := encode(b.lines)
 	if e != nil {
 		return e
 	}
-	now := end{len(b.lines), fs.Hash(text)}
+	now := end{len(b.lines), fs.Hash(text), len(list)}
 	if now == b.end {
 		return nil
 	}
@@ -240,7 +248,7 @@ func (s *Store) studies() ([]refs.Study, error) {
 		return nil, e
 	}
 	var out []refs.Study
-	for _, dir := range slices.Compact(slices.Sorted(slices.Values(append(ended, dirs...)))) {
+	for _, dir := range sorted(append(ended, dirs...)) {
 		id, synthetic, _ := fs.ParseStudy(dir)
 		out = append(out, refs.Study{ID: id, Synthetic: synthetic})
 	}

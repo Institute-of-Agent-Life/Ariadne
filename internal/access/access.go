@@ -1,6 +1,7 @@
 // Package access decides whether material may still be used. The researcher can
 // withdraw the permission for a source, a batch, a run or a file. From then on
-// nothing that rests on it is given out.
+// nothing that rests on it is given out, and what is stored of it can be erased
+// file by file.
 //
 // Whatever cannot be read, cannot be written or is not wired in is a refusal. It
 // is never taken to mean that nothing was withdrawn.
@@ -25,6 +26,10 @@ var (
 	ErrStudy   = errors.New("研究身份不一致")
 	ErrExpired = errors.New("许可已到期，请登记新的许可")
 	ErrSettled = errors.New("所指的一笔不是未结清的撤权")
+	ErrStale   = errors.New("删除清单已改变，请重新查看")
+	ErrChoice  = errors.New("所选项目不可删除")
+	// ErrErased refuses to build on a run of which files were erased.
+	ErrErased = errors.New("运行内容已依撤权删除")
 )
 
 // Use is what somebody wants to do with a material.
@@ -61,6 +66,14 @@ type Store struct {
 	Now  func() time.Time
 
 	Origins Origins
+	// Sources are asked who refers to a file. All that Needed names must be there,
+	// or nothing can be erased.
+	Sources map[string]Source
+	Jobs    Jobs
+	Archive Archive
+	// Hold runs fn with the locks of all studies whose material a source reads,
+	// after dispatch.lock.
+	Hold func(fn func() error) error
 
 	fault func(string) // of tests, after each step that changes the disk
 }
