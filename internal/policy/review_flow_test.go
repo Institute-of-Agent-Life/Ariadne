@@ -88,7 +88,9 @@ func setupFlow(t *testing.T, kind string) (*jobs.Store, jobs.Binding, string) {
 		delete(prices, "a/assist_code")
 	}
 	requireOK(t, budget.Publish(s, budget.Config{Prices: prices}, true, 0))
-	requireOK(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "task", Study: "study", Channel: "a"}) }))
+	requireOK(t, s.Locked(func() error {
+		return s.Task(jobs.Task{ID: "task", Study: "study", Synthetic: jobs.Synthetic, Channel: "a"})
+	}))
 	return s, jobs.Binding{Kind: "assist", TaskID: "task", RequestID: "act", StepKey: "act", OriginStep: "review-forged", GrantIDs: []string{"do", "back"}, Executor: a, PolicyVersion: 1, InstructionSHA256: "cp", CopySHA256: "inputs"}, b
 }
 
@@ -470,6 +472,35 @@ func TestReviewFlow(t *testing.T) {
 
 // Simulate a changed price at the last durable boundary before issuance.
 // The injected snapshot is written under the dispatch lock already held here.
+// A review is a task in the study of the job that it looks at. If the task of
+// that job does not say which study this is, no review of it can start.
+func TestReviewTask(t *testing.T) {
+	for said, want := range map[string]jobs.StudyKind{`"synthetic":true,`: jobs.Synthetic, `"synthetic":false,`: jobs.Real, "": jobs.Unsaid} {
+		s, b, peer := setupFlow(t, "review-task")
+		raw, e := s.Root.ReadFile("tasks/task/task.json")
+		requireOK(t, e)
+		requireOK(t, s.Root.WriteFile("tasks/task/task.json", []byte(strings.Replace(string(raw), `"synthetic":true,`, said, 1)), 0600))
+		calls, reviews := 0, 0
+		j, e := s.ExecuteExternal(b, flowRun(s, &calls))
+		requireOK(t, e)
+		e = Review(s, j.ID, peer, flowChecks(s).Identify, func(bind jobs.Binding) (*jobs.Job, error) {
+			var of jobs.Task
+			requireOK(t, load(s, "tasks/"+bind.TaskID+"/task.json", &of))
+			if of.Study != "study" || of.Synthetic != want {
+				t.Errorf("%s: %+v", said, of)
+			}
+			return s.ExecuteExternal(bind, flowRun(s, &reviews))
+		})
+		if want == jobs.Unsaid {
+			if !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "任务 task ") || reviews != 0 {
+				t.Error(e, reviews)
+			}
+		} else if e != nil || reviews != 1 {
+			t.Error(said, e, reviews)
+		}
+	}
+}
+
 func TestPreIssuePrice(t *testing.T) {
 	for _, kind := range []string{"raised", "removed", "cancel"} {
 		t.Run(kind, func(t *testing.T) {

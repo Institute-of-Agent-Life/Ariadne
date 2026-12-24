@@ -176,10 +176,7 @@ func (c *catalog) identities(root *os.Root, runs string) error {
 			c.undeclared[id] = true
 			continue
 		}
-		s := studyOf(d)
-		n.owner = c.of(s)
-		c.keys[s.Key()] |= n.owner
-		c.keys[s.ID] |= n.owner
+		n.owner = c.of(studyOf(d))
 		if n.owner != local {
 			continue
 		}

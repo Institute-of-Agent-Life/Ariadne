@@ -16,7 +16,10 @@ import (
 // filled completes a decision the way a dispatcher does.
 func filled(d record.Decision) *record.Intent {
 	none := strings.Repeat("0", 64)
-	d.Study, d.At, d.Entry, d.ProposedBy, d.DecidedBy, d.Reason = record.Study{ID: "study", Synthetic: true}, now(), record.EntryDecision, "tester", "tester", "合成"
+	if d.Study.ID == "" {
+		d.Study = record.Study{ID: "study", Synthetic: true}
+	}
+	d.At, d.Entry, d.ProposedBy, d.DecidedBy, d.Reason = now(), record.EntryDecision, "tester", "tester", "合成"
 	d.Seen, d.PreviewSHA256 = &record.Seen{}, &none
 	if d.Hold != nil {
 		d.Hold.Target, d.Hold.ClaimSHA256, d.Hold.ReopenCondition = record.Ref{Kind: "proposal", ID: "p", SHA256: none}, none, "合成"
@@ -63,8 +66,8 @@ func (s *Store) reopen(t *testing.T, request, target string) {
 // refusal names the decision.
 func TestHeldScopes(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "next", Study: "study", Branch: "side", ContinuesFrom: "task"},
-		Task{ID: "side", Study: "study", Branch: "side"}, Task{ID: "twin", Study: "another", Branch: "main"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, Task{ID: "next", Study: "study", Synthetic: Synthetic, Branch: "side", ContinuesFrom: "task"},
+		Task{ID: "side", Study: "study", Synthetic: Synthetic, Branch: "side"}, Task{ID: "twin", Study: "another", Synthetic: Synthetic, Branch: "main"})
 	must(t, s.Locked(func() error {
 		return s.write("proposals/p/proposal.json", map[string]any{"base": map[string]string{"branch": "main"}}, false)
 	}))
@@ -83,7 +86,7 @@ func TestHeldScopes(t *testing.T) {
 	}{
 		{"proposal", "p", []string{"side/p", "twin/p"}},
 		{"branch", "main", []string{"next/", "side/p"}},
-		{"branch", "p", []string{"side/p", "twin/p"}}, // the branch that the proposal makes
+		{"branch", "p", []string{"side/p"}}, // the branch that the proposal makes, in this study only
 		{"task", "task", []string{"next/"}},
 	} {
 		id := s.hold(t, fmt.Sprint("hold-", i), c.scope, c.id)
@@ -118,7 +121,7 @@ func TestHeldScopes(t *testing.T) {
 // A job that waited before the deferral is refused when it goes on.
 func TestHeldContinuation(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"})
 	run := func(*Job) error { t.Error("started"); return nil }
 	wait := func(request string, cause error) *Job {
 		b := turn(request)
@@ -162,7 +165,7 @@ func TestHeldRunning(t *testing.T) {
 	s := setup(t)
 	charged := map[string]int64{}
 	s.Charge = func(j *Job, usage string, n int64) error { charged[j.ID+usage] += n; return nil }
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "side", Study: "study", Branch: "side"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, Task{ID: "side", Study: "study", Synthetic: Synthetic, Branch: "side"})
 	errOut := errors.New("reply lost")
 	// Nobody executes these any more. Their leases are held while they run.
 	start := func(task, request string) *Job {
@@ -276,7 +279,7 @@ func TestDamagedHold(t *testing.T) {
 		"file":            {intent, true, rewrite(`"files":[]`, `"files":[{"path":"adoptions/x.json","data":{}}]`)},
 	} {
 		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
+		s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"})
 		first := s.started(t, "first")
 		errCut := errors.New("cut")
 		must(t, s.Locked(func() error {
@@ -382,7 +385,7 @@ func TestDecidedBeforeDelivery(t *testing.T) {
 		}, ErrTaken, 0, CauseTaken},
 	} {
 		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "other", Study: "study", Branch: "side"})
+		s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, Task{ID: "other", Study: "study", Synthetic: Synthetic, Branch: "side"})
 		send := func(task string, decide func(*testing.T, *Store) error) (ran bool, e error) {
 			b := turn(task + "-call")
 			b.TaskID = task
@@ -421,7 +424,7 @@ func TestDecidedBeforeDelivery(t *testing.T) {
 // the work, so the next one that can does that first.
 func TestHoldLeftOpen(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"})
 	j := s.started(t, "running")
 	errCut := errors.New("cut")
 	if e := s.commit(deferral("hold", "task", "task"), func(string) error { return errCut }); !errors.Is(e, errCut) {
@@ -462,7 +465,7 @@ func TestHoldLeftOpen(t *testing.T) {
 // would let it go on.
 func TestAwaiting(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "ended", Study: "study", Branch: "main"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, Task{ID: "ended", Study: "study", Synthetic: Synthetic, Branch: "main"})
 	ask := func(task, id, proposal string, required ...string) *Job {
 		t.Helper()
 		b := turn(id + "-turn")
@@ -501,7 +504,7 @@ func TestAwaiting(t *testing.T) {
 		t.Fatal(got)
 	}
 	must(t, s.Locked(func() error {
-		j, _, e := s.Begin(Binding{Kind: "run", TaskID: "task", Parent: open.ID, StepKey: "run", Continues: open.ID, RequestID: "open-run", OriginStep: "open", Executor: "fake", Proposal: "p"}, Task{ID: "task", Study: "study", Branch: "main"}, "", 0, nil)
+		j, _, e := s.Begin(Binding{Kind: "run", TaskID: "task", Parent: open.ID, StepKey: "run", Continues: open.ID, RequestID: "open-run", OriginStep: "open", Executor: "fake", Proposal: "p"}, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, "", 0, nil)
 		if e == nil && j == nil {
 			e = errors.New("no run")
 		}
@@ -516,7 +519,7 @@ func TestAwaiting(t *testing.T) {
 // down, but the process that did ended before it asked the script to stop.
 func TestTakenBetweenStages(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "side", Study: "study", Branch: "side"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, Task{ID: "side", Study: "study", Synthetic: Synthetic, Branch: "side"})
 	stage := func(j *Job) (bool, error) {
 		cmd := exec.Command("true")
 		e := (&Group{store: s, JobID: j.ID}).Start(t.Context(), cmd)
@@ -575,7 +578,7 @@ func TestUnverifiedStages(t *testing.T) {
 		"elsewhere, whole 1": {false, "decision-recorded", false, false, false, 0, 0},
 	} {
 		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study", Branch: "main"}, Task{ID: "side", Study: "study", Branch: "side"})
+		s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main"}, Task{ID: "side", Study: "study", Synthetic: Synthetic, Branch: "side"})
 		j := s.started(t, "script")
 		g := &Group{store: s, JobID: j.ID}
 		stage := func() (bool, error) {
@@ -639,5 +642,67 @@ func TestUnverifiedStages(t *testing.T) {
 		if j, e = s.Get(j.ID); e != nil || j.Exec != "exited" || j.Cost != 3 || j.CostState != "settled" {
 			t.Error(name, j, e)
 		}
+	}
+}
+
+// A search that was registered before the deferral does not leave after it, also
+// when nobody asked it to stop yet, and says which decision it was.
+func TestHeldSearch(t *testing.T) {
+	t.Run("task stopped", func(t *testing.T) {
+		s := setup(t)
+		task := Task{ID: "task", Study: "study", Synthetic: Synthetic, Branch: "main", Goal: "goal", Channel: "local", By: "r"}
+		s.tasks(t, task)
+		args := raw(map[string]any{"study": map[string]any{"id": "study", "synthetic": true}, "library": "one", "query_sha256": "q", "filters_sha256": "f", "disciplines": []string{"d"}, "egress": "e", "price": 0})
+		j, e := s.PrepareSearch(t.Context(), Binding{Kind: LibrarySearch, RequestID: "one", TaskID: "task", StepKey: "one", OriginStep: "one", Executor: "researcher", Args: args, ArgumentsSHA256: sum(args)}, task)
+		must(t, e)
+		must(t, s.Locked(func() error { return s.write(TaskStopFile("task"), map[string]any{}, false) }))
+		release, e := s.SendSearch(t.Context(), j.ID, func(*Job) error { return nil })
+		if release != nil || !errors.Is(e, ErrStopped) {
+			t.Fatal("it was sent", e)
+		}
+		if j, e = s.Get(j.ID); e != nil || !j.NeverRan() || j.Cause == nil || j.Cause.Kind != CauseStopped {
+			t.Fatalf("%+v %v", j, e)
+		}
+	})
+	for name, stopped := range map[string]bool{"asked to stop": true, "not asked yet": false} {
+		t.Run(name, func(t *testing.T) {
+			s := setup(t)
+			task := func(id string) Task {
+				return Task{ID: id, Study: "study", Synthetic: Synthetic, Branch: "main", Goal: "goal", Channel: "local", By: "r"}
+			}
+			s.tasks(t, task("task"), task("other"))
+			prepare := func(request, id string) (*Job, error) {
+				args := raw(map[string]any{"study": map[string]any{"id": "study", "synthetic": true}, "library": "one", "query_sha256": request, "filters_sha256": "f", "disciplines": []string{"d"}, "egress": "e", "price": 0})
+				return s.PrepareSearch(t.Context(), Binding{Kind: LibrarySearch, RequestID: request, TaskID: id, StepKey: request, OriginStep: request, Executor: "researcher", Args: args, ArgumentsSHA256: sum(args)}, task(id))
+			}
+			held, e := prepare("held", "task")
+			must(t, e)
+			free, e := prepare("free", "other")
+			must(t, e)
+			id := s.hold(t, "defer", "task", "task")
+			if stopped {
+				must(t, s.Locked(s.StopHeldLocked))
+			}
+			for range 2 {
+				release, e := s.SendSearch(t.Context(), held.ID, func(*Job) error { return nil })
+				if release != nil {
+					t.Fatal("it was sent", e)
+				}
+				j, e := s.Get(held.ID)
+				must(t, e)
+				if !j.NeverRan() || j.Executed || j.Cause == nil || j.Cause.Kind != CauseHeld || !slices.Equal(j.Cause.Decisions, []string{id}) {
+					t.Fatalf("%+v %+v", j, j.Cause)
+				}
+			}
+			release, e := s.SendSearch(t.Context(), free.ID, func(*Job) error { return nil })
+			if e != nil || release == nil {
+				t.Fatal("another direction was held too", e)
+			}
+			release()
+			j, e := prepare("later", "task")
+			if j != nil && j.Exec == "intent" {
+				t.Fatal("registered in a deferred direction", j, e)
+			}
+		})
 	}
 }

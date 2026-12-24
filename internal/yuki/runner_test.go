@@ -1027,7 +1027,7 @@ func TestRevoked(t *testing.T) {
 				}
 				l.fault = nil
 				if name == "takeover" {
-					held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: l.request.TaskID, Study: "t01", By: "r", Researcher: policy.Local()}
+					held := jobs.Takeover{Schema: "ariadne.takeover/v1", ID: jobs.TakeoverID("take"), RequestID: "take", TaskID: l.request.TaskID, Study: "t01", Synthetic: jobs.Synthetic, By: "r", Researcher: policy.Local()}
 					must(t, l.Store.Locked(func() error { return l.Store.CreateLocked("takeovers/"+held.ID+".json", held) }))
 					return
 				}

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -32,15 +33,14 @@ type Study struct {
 	Synthetic bool   `json:"synthetic"`
 }
 
+func (s *Study) UnmarshalJSON(raw []byte) error { return (*refs.Study)(s).UnmarshalJSON(raw) }
+
 // The folder of an unusable id is empty, which no operation accepts.
 func (s Study) folder() string {
 	if !fs.ID(s.ID) {
 		return ""
 	}
-	if s.Synthetic {
-		return s.ID + "@synthetic"
-	}
-	return s.ID + "@real"
+	return fs.StudyName(s.ID, s.Synthetic)
 }
 
 // NamedStudy reads the two query parameters. Neither has a default.

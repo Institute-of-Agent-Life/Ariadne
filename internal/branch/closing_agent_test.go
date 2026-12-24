@@ -241,8 +241,10 @@ func TestAuthorizationContinuation(t *testing.T) {
 	wire := budget.Request{Study: "t01", Channel: "test", Seconds: 1}
 	rawStore.Reserve = func(j *jobs.Job) error { return budget.Reserve(rawStore, j, wire) }
 	rawStore.Charge = func(j *jobs.Job, k string, n int64) error { return budget.Charge(rawStore, j, k, n) }
-	block := func(id, task string) *jobs.Job {
-		must(t, s.Locked(func() error { return s.Task(jobs.Task{ID: task, Study: "t01", Goal: "analyst", Channel: "test"}) }))
+	block := func(id, task string, kind jobs.StudyKind) *jobs.Job {
+		must(t, s.Locked(func() error {
+			return s.Task(jobs.Task{ID: task, Study: "t01", Synthetic: kind, Goal: "analyst", Channel: "test"})
+		}))
 		parent, e := rawStore.ExecuteExternal(jobs.Binding{TaskID: task, Kind: "model_turn", RequestID: "parent-" + id, StepKey: "p", OriginStep: "p-" + id, ContextID: "ctx", ContextSHA256: sum(nil)}, func(j *jobs.Job) error {
 			must(t, rawStore.Accept(j.ID, "p"))
 			must(t, rawStore.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}))
@@ -256,8 +258,8 @@ func TestAuthorizationContinuation(t *testing.T) {
 		}
 		return x
 	}
-	prior := block("request-run", "task")
-	foreign := block("foreign", "other-task")
+	prior := block("request-run", "task", jobs.Synthetic)
+	foreign := block("foreign", "other-task", jobs.Synthetic)
 	unblocked, e := rawStore.ExecuteExternal(jobs.Binding{TaskID: "task", Parent: prior.Parent, Kind: "tool_call", Tool: "request_run", CallID: "ok", ArgumentsSHA256: sum(nil), RequestID: "success", OriginStep: "origin", StepKey: "successful-tool"}, func(j *jobs.Job) error {
 		must(t, rawStore.Accept(j.ID, "synthetic"))
 		must(t, rawStore.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}))
@@ -296,6 +298,39 @@ func TestAuthorizationContinuation(t *testing.T) {
 			}
 			if _, e := s.Root.Stat("requests/continue.json"); !os.IsNotExist(e) {
 				t.Fatal("registered")
+			}
+		})
+	}
+	// The real study with the id of this one is another study, and an earlier
+	// task does not say which of the two it is for.
+	for task, want := range map[string]error{"twin-task": ErrConflict, "earlier-task": jobs.ErrUnverified} {
+		t.Run(task, func(t *testing.T) {
+			tool := block(task, task, map[string]jobs.StudyKind{"twin-task": jobs.Real, "earlier-task": jobs.Synthetic}[task])
+			file := "tasks/" + task + "/task.json"
+			if want != ErrConflict {
+				raw, e := s.Root.ReadFile(file)
+				must(t, e)
+				earlier := strings.Replace(string(raw), `"synthetic":true,`, "", 1)
+				if earlier == string(raw) {
+					t.Fatal(earlier)
+				}
+				must(t, s.Root.WriteFile(file, []byte(earlier), 0600))
+			}
+			wrong := a
+			wrong.Step = &Step{TaskID: task, Parent: tool.ID, StepKey: "formal", OriginStep: tool.OriginStep, Continues: tool.ID}
+			if _, e := f.AgentRun(wrong, req); !errors.Is(e, want) {
+				t.Fatal(e)
+			}
+			if _, e := s.Root.Stat("requests/continue.json"); !os.IsNotExist(e) {
+				t.Fatal("registered")
+			}
+			before, e := os.ReadDir(f.work + "/proposals/" + p.ID + "/http-previews")
+			must(t, e)
+			if _, e = f.AgentPreview(wrong, "view-"+task, p.ID); !errors.Is(e, want) || want != ErrConflict && !strings.Contains(e.Error(), "任务 "+task+" ") {
+				t.Fatal(e)
+			}
+			if after, e := os.ReadDir(f.work + "/proposals/" + p.ID + "/http-previews"); e != nil || len(after) != len(before) {
+				t.Fatal("a preview was reserved", e)
 			}
 		})
 	}

@@ -2,10 +2,8 @@ package session
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,7 +17,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -243,7 +240,7 @@ sys.exit(subprocess.call(sys.argv[1:],stdin=s))`
 				t.Fatal("unknown selection")
 			}
 			keys = []string{"c00638", "c00650"}
-			f.selection, f.selectionFile = selectPair(t, runs, work, ctx, keys)
+			f.selection, f.selectionFile = selectPair(t, bin, runs, work, ctx, keys)
 			ctx.Object.ID = f.selection.ID
 		}
 		loc, e := a.Locate(ctx, p.Map, keys)
@@ -259,16 +256,14 @@ sys.exit(subprocess.call(sys.argv[1:],stdin=s))`
 
 // Exercise the existing P02 owner on a private loopback listener only.
 // No proxy, redirect or remote service is used.
-func selectPair(t *testing.T, runs, work string, c lineage.Context, keys []string) (Selection, string) {
-	in, closeIn := io.Pipe()
-	out, writer := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		e := serve.Run(context.Background(), runs, work, "127.0.0.1:0", in, writer)
-		writer.CloseWithError(e)
-		done <- e
-	}()
-	defer func() { closeIn.Close(); must(t, <-done) }()
+func selectPair(t *testing.T, bin, runs, work string, c lineage.Context, keys []string) (Selection, string) {
+	core := exec.Command(bin, "serve", "-runs", runs, "-workspace", work)
+	closeIn, e := core.StdinPipe()
+	must(t, e)
+	out, e := core.StdoutPipe()
+	must(t, e)
+	must(t, core.Start())
+	defer func() { closeIn.Close(); must(t, core.Wait()) }()
 	var info struct{ URL, Token string }
 	must(t, json.NewDecoder(out).Decode(&info))
 	if !strings.HasPrefix(info.URL, "http://127.0.0.1:") {

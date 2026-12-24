@@ -23,7 +23,7 @@ func local(request string) Binding {
 // the next process.
 func TestStopBeforeRegistration(t *testing.T) {
 	s := setup(t)
-	s.tasks(t, Task{ID: "task", Study: "study"})
+	s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 	id := ID("later")
 	for range 2 {
 		must(t, s.Stop("enough", "task", id))
@@ -81,7 +81,7 @@ func TestStopDecision(t *testing.T) {
 		}, 1},
 	} {
 		s := setup(t)
-		s.tasks(t, Task{ID: "task", Study: "study"})
+		s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 		var id string
 		_, e := s.ExecuteExternal(remote("work"), func(j *Job) error {
 			id = j.ID
@@ -144,7 +144,7 @@ func TestHeldUntilItsStart(t *testing.T) {
 		for _, gives := range []bool{false, true} {
 			s := setup(t)
 			s.Gated, s.Release = c.gated, func(*Job) error { return nil }
-			s.tasks(t, Task{ID: "task", Study: "study"})
+			s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 			if _, e := s.ExecuteExternal(b, func(j *Job) error {
 				if e := c.do(s, j.ID); e != nil {
 					return e
@@ -189,7 +189,7 @@ func TestHeldFromItsFirstIntent(t *testing.T) {
 					s = &Store{Root: s.Root, Gated: gated, Release: func(*Job) error { released++; return nil }}
 				}
 				open()
-				s.tasks(t, Task{ID: "task", Study: "study"})
+				s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 				start := func() error { _, e := s.ExecuteExternal(work("one"), run); return e }
 				if way != "at once" {
 					s.Reserve = func(*Job) error { return ErrBudget }
@@ -238,7 +238,7 @@ func TestIntentWithoutItsMark(t *testing.T) {
 	for _, gone := range []bool{true, false} {
 		s := setup(t)
 		s.Gated, s.Release = true, func(*Job) error { return nil }
-		s.tasks(t, Task{ID: "task", Study: "study"})
+		s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 		s.Fault = func(at string) error {
 			if at == "external-delivery" {
 				return cut
@@ -323,7 +323,7 @@ func TestDecidedButNotAsked(t *testing.T) {
 		for _, how := range []string{"stop_decided-synced", "stop_decided", "task", "unreadable", "other work", "other task"} {
 			s := setup(t)
 			s.Release = func(*Job) error { return nil }
-			s.tasks(t, Task{ID: "task", Study: "study"})
+			s.tasks(t, Task{ID: "task", Study: "study", Synthetic: Synthetic})
 			started, e := c.start(t, s, func() {
 				id := ID(c.binding.RequestID)
 				switch how {

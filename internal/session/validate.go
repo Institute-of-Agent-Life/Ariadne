@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -36,10 +37,10 @@ func boundedID(s string, spaces bool) bool {
 	return true
 }
 
-func (p Place) check(study string) error {
+func (p Place) check(study refs.Study) error {
 	c := p.Context
 	bad := func(field string) error { return fmt.Errorf("%w: place.%s", ErrInvalid, field) }
-	if !fs.ID(study) || c.Study != study {
+	if !fs.ID(study.ID) || c.Study != study.ID {
 		return bad("context.study")
 	}
 	if !fs.ID(p.Branch) || c.Branch != p.Branch {
@@ -85,8 +86,8 @@ func (p Place) check(study string) error {
 	return nil
 }
 
-func (p Place) valid(study string) bool { return p.check(study) == nil }
-func (e Event) checkPosition(study string) error {
+func (p Place) valid(study refs.Study) bool { return p.check(study) == nil }
+func (e Event) checkPosition(study refs.Study) error {
 	if e.Place != nil {
 		return e.Place.check(study)
 	}
@@ -166,7 +167,7 @@ func (p *Position) checkFilters() error {
 	return nil
 }
 
-func (p *Position) valid(study string) bool {
+func (p *Position) valid(study refs.Study) bool {
 	if p == nil || p.checkFilters() != nil || !p.Place.valid(study) || p.Viewport.Map != p.Place.Map || !(p.Viewport.Zoom > 0) {
 		return false
 	}
@@ -184,11 +185,11 @@ func (c *Condition) valid() bool {
 
 // Construct the allowed payload for each event. Extra fields (including
 // free text on a non-todo event) must never reach the journal.
-func (e Event) valid(study string) bool {
-	if e.Actor != "researcher" || !fs.ID(e.RequestID) {
+func (e Event) valid(study refs.Study) bool {
+	if e.Actor != "researcher" || !fs.ID(e.RequestID) || e.Study != study {
 		return false
 	}
-	a := Event{Actor: e.Actor, RequestID: e.RequestID, Type: e.Type, Seq: e.Seq, At: e.At}
+	a := Event{Actor: e.Actor, RequestID: e.RequestID, Study: e.Study, Type: e.Type, Seq: e.Seq, At: e.At}
 	switch e.Type {
 	case "edit", "cursor", "discuss_send", "discuss_draft", "discuss_read", "view":
 		a.Pos = e.Pos
@@ -264,6 +265,11 @@ func (e Event) valid(study string) bool {
 			}
 		}
 		a.Classes, a.ClassesBase = e.Classes, e.ClassesBase
+	case CoverageStarted, ResultShown:
+		if !e.Shown.valid(e.Type, e.Surface) {
+			return false
+		}
+		a.Shown, a.Surface = e.Shown, e.Surface
 	default:
 		return false
 	}
@@ -297,7 +303,7 @@ func (a Anchor) valid() bool {
 		a.Caret >= 0 && a.Caret <= a.End-a.Start &&
 		utf8.RuneCountInString(a.Before) <= 40 && utf8.RuneCountInString(a.After) <= 40
 }
-func (b Breakpoint) valid(study string, n int) bool {
+func (b Breakpoint) valid(study refs.Study, n int) bool {
 	e := b.Editor
 	f := e.Focus
 	if !b.Place.valid(study) || b.Viewport.Map != b.Place.Map || !(b.Viewport.Zoom > 0) || b.EventsSeq < 0 {

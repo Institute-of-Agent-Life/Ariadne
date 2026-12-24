@@ -318,8 +318,7 @@ func (d *Dispatcher) replacing(p *Proposal, b *baseData) error {
 	if p.Code != nil {
 		return ErrScope
 	}
-	p.Replace = slices.Clone(p.Replace)
-	slices.SortStableFunc(p.Replace, func(a, b Replace) int { return strings.Compare(a.Path, b.Path) })
+	p.Replace = inOrder(p.Replace)
 	if len(p.Changes) == 0 {
 		p.Changes = b.exchanged(p.Replace)
 	}
@@ -338,6 +337,12 @@ func (d *Dispatcher) replacing(p *Proposal, b *baseData) error {
 	}
 	p.Code, e = d.recordScripts(p, b)
 	return e
+}
+
+func inOrder(list []Replace) []Replace {
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, func(a, b Replace) int { return strings.Compare(a.Path, b.Path) })
+	return list
 }
 
 // scripts lists the replaced scripts as a recorded change does.

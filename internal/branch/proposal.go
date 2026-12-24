@@ -149,15 +149,7 @@ func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, 
 	if in.Base != (Base{Run: b.Run}) && in.Base != b.Base {
 		return nil, ErrStale
 	}
-	in.Base = b.Base
-	if in.Code != nil {
-		// An omitted list and an empty one, or another key order, are one proposal.
-		code := *in.Code
-		code.Impact.Keys = append([]string{}, code.Impact.Keys...)
-		slices.Sort(code.Impact.Keys)
-		in.Code = &code
-		in.Changes = append([]Change{}, in.Changes...)
-	}
+	in = in.on(b.Base)
 	p := &Proposal{Schema: "ariadne.proposal/v1", ID: proposalID(b.Run, in.RequestID), Input: in, Generated: generated}
 	if in.Scope == "cell" && len(in.Changes) == 0 {
 		for _, id := range in.Parents {
@@ -190,6 +182,58 @@ func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, 
 		return nil, e
 	}
 	return p, nil
+}
+
+// on names the whole base and brings the lists into their order. An omitted list
+// of changed code and an empty one, or another key order, are one proposal.
+func (in Input) on(base Base) Input {
+	in.Base = base
+	if in.Code != nil {
+		code := *in.Code
+		code.Impact.Keys = append([]string{}, code.Impact.Keys...)
+		slices.Sort(code.Impact.Keys)
+		in.Code = &code
+		in.Changes = append([]Change{}, in.Changes...)
+	}
+	in.Changes = slices.Clone(in.Changes)
+	for i := range in.Changes {
+		c := &in.Changes[i]
+		c.Base, c.Add, c.Remove = slices.Clone(c.Base), slices.Clone(c.Add), slices.Clone(c.Remove)
+		slices.Sort(c.Base)
+		slices.Sort(c.Add)
+		slices.Sort(c.Remove)
+	}
+	return in
+}
+
+// asked says whether a proposal is what this input asks for.
+func (p *Proposal) asked(in Input) bool {
+	if in.Base != p.Base && in.Base != (Base{Run: p.Base.Run}) {
+		return false
+	}
+	if in = in.on(p.Base); in.Scope == "cell" && len(in.Changes) == 0 {
+		in.Changes = p.Changes // they follow from the parents, which are compared
+	}
+	if in.Scope == scopeInputs {
+		// They follow from the files, which are compared.
+		in.Replace = inOrder(in.Replace)
+		if len(in.Changes) == 0 {
+			in.Changes = p.Changes
+		}
+		if in.Code == nil {
+			in.Code = p.Code
+		}
+	}
+	in.Selection, in.Judgment = in.Selection.filled(p.Selection), in.Judgment.filled(p.Judgment)
+	return canonical(in) == canonical(p.Input)
+}
+
+// filled is the reference as the proposal keeps it, if that is the one it names.
+func (r *Reference) filled(kept *Reference) *Reference {
+	if r != nil && kept != nil && r.SHA256 == "" && r.ID == kept.ID && r.Version == kept.Version {
+		return kept
+	}
+	return r
 }
 
 // checked verifies what a proposal says about its base. It does not tell
