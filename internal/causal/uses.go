@@ -13,11 +13,11 @@ import (
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
-// Uses finds everything that rests on some passages or claims, directly or
-// through a variable, a measure or a model. The library names every affected
-// version of a claim, so another version is not one of them. It asks while it
-// holds both locks of the study and has no view to pass on, so this reads the
-// published files, whose places it has to know.
+// Uses finds everything that rests on some passages, claims or measurements,
+// directly or through a variable, a measure or a model. The library names every
+// affected version of a claim, so another version is not one of them. It asks
+// while it holds both locks of the study and has no view to pass on, so this
+// reads the published files, whose places it has to know.
 func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 	d := disk{s.Journal.Root, study}
 	verdicts := func(x Experiment) (out []refs.Ref) {
@@ -81,7 +81,8 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 			more, err := parts(d, x.Model, x.elements())
 			use(ref, "", append(rests, more...))
 			return err
-		}))
+		}),
+		d.coded(use))
 	slices.SortFunc(out, func(a, b library.Use) int {
 		return strings.Compare(refText(a.User)+a.Element+refText(a.Of), refText(b.User)+b.Element+refText(b.Of))
 	})
