@@ -156,9 +156,12 @@ type Store struct {
 	// Hooks run under dispatch.lock. Reserve and release are keyed by job;
 	// charging is keyed by (job, usage source) even across a process crash.
 	Check, Reserve, Release func(*Job) error
-	CheckStorage            func(*Job) error
-	CheckGrant              func(*Job) error
-	RequireIdentity         bool
+	// Clear runs last, when everything is reserved and nothing is debited or
+	// issued yet. If it refuses, the reservation is given back.
+	Clear           func(*Job) error
+	CheckStorage    func(*Job) error
+	CheckGrant      func(*Job) error
+	RequireIdentity bool
 	// MayPause reports whether policy can park a job. Paused reports whether
 	// it already recorded a reason to park this one.
 	MayPause        func(*Job) bool
@@ -567,6 +570,16 @@ func (s *Store) block(j *Job, cause error) error {
 	return errors.Join(cause, s.save(j, "blocked"))
 }
 
+// refuse blocks a registration and gives back what it holds.
+func (s *Store) refuse(j *Job, cause error) error {
+	if j.CostState == "reserved" && s.Release != nil {
+		if e := s.Release(j); e != nil {
+			return e
+		}
+	}
+	return s.block(j, cause)
+}
+
 func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 	// The check below can publish a risk record. Save the nonce first, so an
 	// interruption between the two leaves a registration that can be resumed.
@@ -584,12 +597,7 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 			return j, "", s.save(j, "waiting")
 		}
 		// A changed price can park a registration after its first hold.
-		if j.CostState == "reserved" && s.Release != nil {
-			if err := s.Release(j); err != nil {
-				return nil, "", err
-			}
-		}
-		return nil, "", s.block(j, e)
+		return nil, "", s.refuse(j, e)
 	}
 	if s.Reserve != nil {
 		if e := s.Reserve(j); e != nil {
@@ -620,6 +628,11 @@ func (s *Store) issue(j *Job, nonce string) (*Job, string, error) {
 			}
 			j.Waiting = "budget_confirm"
 			return j, "", s.save(j, "waiting")
+		}
+	}
+	if s.Clear != nil {
+		if e := s.Clear(j); e != nil {
+			return nil, "", s.refuse(j, e)
 		}
 	}
 	if j.Kind == "run" && s.Debit != nil {

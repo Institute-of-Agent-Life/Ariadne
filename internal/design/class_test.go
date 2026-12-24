@@ -875,6 +875,8 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 		"terms with a number":                   {flags("--spec", object{"alt": object{"terms": []any{"fast", 1}}}), false, "decl.flags.--spec"},
 		"inference not an object":               {flags("--vcov", object{"hc": object{"inference": "robust"}}), false, "decl.flags.--vcov"},
 		"inference with more":                   {flags("--vcov", object{"hc": object{"inference": object{"se_type": "robust", "level": 1}}}), false, "decl.flags.--vcov"},
+		"inference named otherwise":             {flags("--vcov", object{"hc": object{"inference": object{"SE_TYPE": "robust", "cluster": nil}}}), false, "decl.flags.--vcov"},
+		"inference named twice":                 {flags("--vcov", object{"hc": object{"inference": object{"se_type": "robust", "SE_TYPE": "iid", "cluster": nil}}}), false, "decl.flags.--vcov"},
 		"inference":                             {flags("--vcov", object{"hc": object{"inference": robust}}), true, ""},
 		"joint value differs":                   {flags("--joint", object{"sample": object{"joint": "spec"}}), false, "decl.flags.--joint"},
 		"joint value unknown":                   {flags("--joint", object{"other": object{"joint": "other"}}), false, "decl.flags.--joint"},
@@ -929,7 +931,7 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 	}
 	// Every row was compared with the archive when it was written. A run takes long
 	// to store, so only one of each kind is compared again.
-	again := []string{"unused null", "inference with more", "joint value unknown", "used", "used empties a field", "used fills a field",
+	again := []string{"unused null", "inference named twice", "inference with more", "joint value unknown", "used", "used empties a field", "used fills a field",
 		"used twice", "abbreviated", "abbreviated in another command", "engine without a name", "terms in two cases", "another flag in another command", "flag after another in another command", "step null", "engines alike"}
 	for name, c := range cases {
 		a := analysis(t)

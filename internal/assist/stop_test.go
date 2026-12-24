@@ -172,6 +172,10 @@ func TestStopRunning(t *testing.T) {
 		if name == "too long" {
 			f.r.Channel.Limit = 8 * time.Second // long enough to come up on a busy machine
 		}
+		// Only one that ignores the signal has to use up its time to end.
+		if f.r.Channel.Grace = 20 * time.Second; strings.Contains(c.body, "trap '' TERM") {
+			f.r.Channel.Grace = 300 * time.Millisecond
+		}
 		asked := make(chan error, 1)
 		if c.how == "" {
 			asked <- nil
@@ -869,7 +873,7 @@ func TestSweep(t *testing.T) {
 	was, e := os.ReadFile(mark)
 	must(t, e)
 	must(t, os.WriteFile(mark, []byte(marked(jobs.ID("request"), secretName, "replaced")), 0600))
-	if e = f.r.Sweep(); !errors.Is(e, ErrSetting) {
+	if e = f.cleaned(); !errors.Is(e, ErrSetting) {
 		t.Error("cleaned with another value", e)
 	}
 	must(t, os.WriteFile(mark, was, 0600))
@@ -877,7 +881,20 @@ func TestSweep(t *testing.T) {
 		t.Fatal(e, j)
 	}
 	f.noSecret()
-	must(t, f.r.Sweep())
+	must(t, f.cleaned())
+}
+
+// cleaned sweeps again while some process has a part of a copy open. On a busy machine
+// one was seen for a moment after the last file had been closed, and a Sweep leaves
+// the copy to the next one then.
+func (f *fixture) cleaned() (e error) {
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if e = f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
+			break
+		}
+		f.Log(e)
+	}
+	return e
 }
 
 // A program that starts elsewhere in the core shares every open file for a
@@ -902,16 +919,21 @@ func TestSweepWhileStarting(t *testing.T) {
 			}
 		})
 	}
-	quiet := 0
+	quiet, reached := 0, 0
 	for range 100 {
-		if e := f.r.Sweep(); !errors.Is(e, ErrSetting) {
+		switch e := f.r.Sweep(); {
+		case e == nil:
 			quiet++
+		case errors.Is(e, ErrSetting):
+			reached++
+		default:
+			t.Log(e) // it could not tell who uses the copy, and said so
 		}
 	}
 	close(done)
 	group.Wait()
-	if quiet > 0 {
-		t.Fatal("sweeps that did nothing and said nothing:", quiet)
+	if quiet > 0 || reached < 50 {
+		t.Fatal("sweeps that did nothing and said nothing:", quiet, "that read the mark:", reached)
 	}
 	must(t, os.Remove(mark))
 }
@@ -1140,7 +1162,7 @@ func TestOrphan(t *testing.T) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, cmd.Start())
 	pid := cmd.Process.Pid
-	began, e := startOf(pid)
+	began, e := jobs.StartOf(pid)
 	must(t, e)
 	if time.Since(began).Abs() > time.Minute {
 		t.Fatal(began)
@@ -1214,7 +1236,7 @@ func TestOrphanGroup(t *testing.T) {
 	gone := make(chan struct{})
 	go func() { cmd.Wait(); close(gone) }()
 	t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-gone })
-	began, e := startOf(pid)
+	began, e := jobs.StartOf(pid)
 	must(t, e)
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, e := os.Stat(dir + "/up"); e == nil {

@@ -221,7 +221,7 @@ func (f source) record() (ref, bool) {
 	case "intent":
 		// It holds all that the decision wrote, so neither goes without the other.
 		return ref{"decision", decisions.ID(f.id)}, true
-	case "run", "selection", "judgment", "proposal", "auth", "request", "sweep", "adoption", "job", "task", "table", "decision":
+	case "run", "selection", "judgment", "proposal", "auth", "request", "sweep", "adoption", "job", "task", "table", "decision", "change":
 		return ref{f.via, f.id}, true
 	}
 	return ref{}, false
@@ -449,7 +449,13 @@ func (c *catalog) resolve(p string, f source) owner {
 			n.refs = append(n.refs, r)
 		}
 	}
-	return c.owner(n)
+	o := c.owner(n)
+	if f.via == "change" && o&local != 0 {
+		// Two studies can replace the same script by the same one. The record of
+		// that names neither, and what it holds is in both.
+		return local
+	}
+	return o
 }
 
 // orphan reads the index of a request for a decision. If the decision itself is
@@ -493,6 +499,18 @@ func (c *catalog) link() error {
 			var x struct{ ID string }
 			if json.Unmarshal(f.data, &x); f.via != "table" && f.via != "adoption" && x.ID != "" && x.ID != f.id {
 				c.node(r).owner |= unknown
+			}
+		}
+		if f.via == "proposal" && f.schema != "" || f.via == "job" && f.schema != "" {
+			// A code change does not name its study. Whoever uses it does.
+			var x struct {
+				Code   struct{ ID string }
+				Change string `json:"code_change"`
+			}
+			json.Unmarshal(f.data, &x)
+			if id := cmp.Or(x.Code.ID, x.Change); id != "" {
+				change := c.node(ref{"change", id})
+				change.refs = append(change.refs, r)
 			}
 		}
 		n, to := c.own(p, f), c.node(r)

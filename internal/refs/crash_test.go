@@ -68,8 +68,10 @@ func childOf(request string, i int) string {
 
 // change writes a claim, a decision about it, a model, a review line and one
 // proposal, which need both locks.
-func change(j *Journal, request string) (Result, error) {
-	return j.Write(Request{Study: study, ID: request, Op: "change", By: Researcher(), Locks: []Lock{Models, Library}}, func(tx *Tx) error {
+func change(j *Journal, request string) (Result, error) { return changeBy(j.Write, request) }
+
+func changeBy(write func(Request, func(*Tx) error) (Result, error), request string) (Result, error) {
+	return write(Request{Study: study, ID: request, Op: "change", By: Researcher(), Locks: []Lock{Models, Library}}, func(tx *Tx) error {
 		c, err := tx.Put("claim", "c", 0, text{"主张"})
 		if err != nil {
 			return err

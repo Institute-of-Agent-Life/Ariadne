@@ -475,9 +475,7 @@ func TestErrandRemote(t *testing.T) {
 	f.publish(t, func(p *policy.Policy) { p.Grants = nil })
 	late := f.request("late", "yuki", "撤權之後", true)
 	f.confirm(t, late)
-	if code, e := f.api.call("delegations", late, nil); e != nil || code != 403 {
-		t.Fatal(code, e)
-	}
+	f.api.ask(t, 403, "delegations", late, nil)
 	if f.yuki.Count("POST", "/") != 1 {
 		t.Fatal("sent without a grant")
 	}

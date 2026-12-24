@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -34,8 +35,7 @@ type obj = map[string]any
 // ask calls a route and requires the status.
 func (a apiClient) ask(t *testing.T, want int, route string, body, out any) {
 	t.Helper()
-	var raw json.RawMessage
-	code, e := a.call(route, body, &raw)
+	code, raw, e := a.answer(route, body, want != 409)
 	if e != nil || code != want {
 		t.Fatalf("%s: %d %v %s", route, code, e, raw)
 	}
@@ -53,9 +53,30 @@ func (a apiClient) refused(t *testing.T, status int, code, route string, body an
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	a.ask(t, status, route, body, &x)
+	got, raw, e := a.answer(route, body, code != "unverified")
+	if e != nil || got != status {
+		t.Fatalf("%s: %d %v %s", route, got, e, raw)
+	}
+	require(t, json.Unmarshal(raw, &x))
 	if x.Error.Code != code || strings.Contains(x.Error.Message, "/") {
 		t.Fatalf("%s: %+v", route, x)
+	}
+}
+
+// answer sends a request. While the core cannot tell yet whether confirmed work was
+// taken, it says to ask again, and patient does.
+func (a apiClient) answer(route string, body any, patient bool) (code int, raw json.RawMessage, e error) {
+	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		var x struct {
+			Error struct {
+				Code, Message string
+			}
+		}
+		raw = nil
+		code, e = a.call(route, body, &raw)
+		if !patient || e != nil || code != 409 || json.Unmarshal(raw, &x) != nil || x.Error.Code != "unverified" || !strings.Contains(x.Error.Message, "還不知道對方是否接下") || time.Now().After(end) {
+			return code, raw, e
+		}
 	}
 }
 
