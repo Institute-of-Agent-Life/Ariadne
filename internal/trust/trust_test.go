@@ -18,9 +18,10 @@ const root = "../.."
 
 var set = sync.OnceValues(func() (*app.Set, error) {
 	return app.Build(root, map[string]app.Case{
-		"base":   {Manifest: "s002"},
-		"real":   {Manifest: "s002", Real: true},
-		"failed": {Manifest: "s002", Failed: true, Files: map[string]func([]byte) []byte{"scripts/pipeline.py": app.Swap("def run(args):\n", "def run(args):\n    raise SystemExit(4)\n")}},
+		"base":    {Manifest: "s002"},
+		"real":    {Manifest: "s002", Real: true},
+		"refused": {Manifest: "s002", Refused: true},
+		"failed":  {Manifest: "s002", Failed: true, Files: map[string]func([]byte) []byte{"scripts/pipeline.py": app.Swap("def run(args):\n", "def run(args):\n    raise SystemExit(4)\n")}},
 	})
 })
 
@@ -114,7 +115,7 @@ func TestDerived(t *testing.T) {
 }
 
 func TestEach(t *testing.T) {
-	s, runs, work := setup(t, "base", "real", "failed")
+	s, runs, work := setup(t, "base", "real", "failed", "refused") // nothing ran in the last one
 	list := func() map[string]Found {
 		t.Helper()
 		out, order := map[string]Found{}, []string{}

@@ -67,6 +67,13 @@ func rejectionOf(request, id string) *Intent {
 	return ready(filled(Decision{RequestID: request, Kind: Reject, Hold: &Hold{Target: pinned("proposal", "p"), ClaimSHA256: zeros, Impact: Impact{"proposal", id}}}))
 }
 
+// doubt rejects a version of a hypothesis.
+func doubt(request string) *Intent {
+	at := Thought(Study{ID: "t01", Synthetic: true}, "hypothesis", "h", 1, zeros)
+	claim, _ := at.Claim()
+	return ready(filled(Decision{RequestID: request, Kind: Reject, Hold: &Hold{Target: at, ClaimSHA256: claim, Impact: Impact{"hypothesis", "h"}}}))
+}
+
 // choice writes the first two mainlines of the study.
 func choice(request string) *Intent {
 	files := []File{{"mainline/t01@synthetic/v1.json", []byte(`{"text":"\u003c一\u003e","decision_request_id":"` + request + `"}`)}, {"mainline/t01@synthetic/v2.json", []byte(`{"n":"` + request + `"}`)}}
@@ -421,6 +428,11 @@ func TestIncomplete(t *testing.T) {
 		"evidence":        {rejection("one"), func(d *Decision) { d.Evidence = []Ref{{Kind: "run", ID: "r"}} }},
 		"no evidence":     {rejection("one"), func(d *Decision) { d.Evidence = nil }},
 		"other entry":     {rejection("one"), func(d *Decision) { d.Entry, d.PreviewSHA256 = EntryLegacy, nil }},
+		"thought, claim":  {doubt("one"), func(d *Decision) { hold(d).ClaimSHA256 = zeros }},
+		"thought, file":   {doubt("one"), func(d *Decision) { hold(d).Target.File = "reasoning/t01@real/hypotheses/h/v1.json" }},
+		"thought, scope":  {doubt("one"), func(d *Decision) { hold(d).Impact.Scope = "finding" }},
+		"thought, other":  {doubt("one"), func(d *Decision) { hold(d).Impact.ID = "g" }},
+		"thought, branch": {doubt("one"), func(d *Decision) { hold(d).Impact = Impact{"branch", "base"} }},
 		"no output":       {choice("one"), func(d *Decision) { d.Outputs = []Ref{} }},
 		"one too many":    {choice("one"), func(d *Decision) { d.Outputs = append(d.Outputs, d.Outputs[1]) }},
 		"other output":    {choice("one"), func(d *Decision) { d.Outputs = []Ref{pinned("adoption", "x")} }},

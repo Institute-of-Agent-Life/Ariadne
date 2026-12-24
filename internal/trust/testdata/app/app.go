@@ -37,6 +37,7 @@ type Case struct {
 	Files    map[string]func([]byte) []byte
 	Real     bool // the study that is not synthetic and has the same id
 	Failed   bool
+	Refused  bool // a file is not the one that the manifest names, so nothing ran
 }
 
 // Swap replaces a text that is there.
@@ -157,8 +158,15 @@ func Archive(root, runs string, c Case) (id string, err error) {
 			return "", err
 		}
 	}
+	if c.Refused {
+		m["files"].([]any)[0].(map[string]any)["sha256"] = strings.Repeat("0", 64)
+		b, err := json.Marshal(m)
+		if err = errors.Join(err, os.WriteFile(file, b, 0600)); err != nil {
+			return "", err
+		}
+	}
 	line, code, err := baseline.Run(file, runs)
-	if err != nil || (code != 0) != c.Failed {
+	if err != nil || (code != 0) != (c.Failed || c.Refused) {
 		return "", errors.Join(err, fmt.Errorf("%s: code %d: %s", c.Manifest, code, line))
 	}
 	return strings.Fields(line)[1], nil

@@ -245,8 +245,6 @@ func (s *Store) started(t *testing.T, request string) *Job {
 	return j
 }
 
-// A decision that cannot be read may cover any work, and one that does not say
-// what it covers is as good as unreadable.
 // No job works on a hypothesis, an explanation or a finding. A scope that this
 // program does not know could be any work.
 func TestScopeWithoutWork(t *testing.T) {
@@ -274,6 +272,8 @@ func TestScopeWithoutWork(t *testing.T) {
 	}
 }
 
+// A decision that cannot be read may cover any work, and one that does not say
+// what it covers is as good as unreadable.
 func TestDamagedHold(t *testing.T) {
 	rewrite := func(old, next string) func(string) string {
 		return func(text string) string {
