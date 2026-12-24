@@ -406,6 +406,7 @@ var matters = map[string]string{
 	"sample_n": "sample_n", "discriminant": "discriminant", "order_evidence": "order_evidence",
 	"focal": "focal", "review": "review",
 	"unit_domain_confirmed": "unit_domain_confirmed", "overlap_accepted": "overlap_accepted", "recruit": "recruit", "pay": "pay",
+	"criterion_confirmed": "criterion_confirmed", "mechanism_interpretation": "mechanism_interpretation", "revision_adopted": "revision_adopted",
 }
 
 // Decisions lists the decisions about an object, whichever version they name.

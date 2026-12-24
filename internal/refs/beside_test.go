@@ -328,7 +328,7 @@ func TestBesideIsAsked(t *testing.T) {
 		j := fresh(t)
 		planned := 0
 		send := func(beside ...Study) (Result, error) {
-			return j.Write(asked(empty, beside...), func(tx *Tx) error {
+			return j.Write(scan(empty, beside...), func(tx *Tx) error {
 				if planned++; empty {
 					return nil
 				}
@@ -336,7 +336,7 @@ func TestBesideIsAsked(t *testing.T) {
 				return err
 			})
 		}
-		_, known, err := j.Answered(asked(empty, second, third))
+		_, known, err := j.Answered(scan(empty, second, third))
 		if must(t, err); known {
 			t.Fatal("nobody has sent it yet")
 		}
@@ -346,7 +346,7 @@ func TestBesideIsAsked(t *testing.T) {
 		for _, same := range [][]Study{{second, third}, {third, second}, {second, first, third, second}} {
 			again, err := send(same...)
 			must(t, err)
-			known, ok, err := j.Answered(asked(empty, same...))
+			known, ok, err := j.Answered(scan(empty, same...))
 			must(t, err)
 			if !ok || planned != 1 || len(again.Outputs) != len(made.Outputs) || len(known.Outputs) != len(made.Outputs) {
 				t.Fatal(same, ok, planned)
@@ -355,17 +355,58 @@ func TestBesideIsAsked(t *testing.T) {
 		for _, other := range [][]Study{nil, {second}, {third}, {first}} {
 			_, err = send(other...)
 			is(t, err, ErrConflict)
-			_, _, err = j.Answered(asked(empty, other...))
+			_, _, err = j.Answered(scan(empty, other...))
 			is(t, err, ErrConflict)
 		}
-		_, _, err = j.Answered(asked(empty, Study{ID: "b"}))
+		_, _, err = j.Answered(scan(empty, Study{ID: "b"}))
 		is(t, err, ErrStudy)
-		_, _, err = j.Answered(asked(empty, Study{ID: "../b", Synthetic: true}))
+		_, _, err = j.Answered(scan(empty, Study{ID: "../b", Synthetic: true}))
 		is(t, err, ErrInvalid)
 	}
 }
 
-func asked(empty bool, beside ...Study) Request {
+// Whoever holds dispatch.lock can read other studies too. They stay as they are
+// until its line is there.
+func TestWriteLockedBeside(t *testing.T) {
+	t.Parallel()
+	j := open(t, t.TempDir())
+	line := func(s Study, request string) (Result, error) {
+		return j.Write(Request{Study: s, ID: request, Op: "line", By: Researcher(), Locks: []Lock{Library}}, func(tx *Tx) error {
+			_, err := tx.Append("review", Sole, func(seq int) any { return note{Seq: seq} })
+			return err
+		})
+	}
+	_, err := line(second, "one")
+	must(t, err)
+	done := make(chan error, 1)
+	_, err = j.WriteLocked(Request{Study: first, ID: "r", Op: "heed", By: Researcher(), Locks: []Lock{Library}, Beside: []Study{second}}, func(tx *Tx) error {
+		go func() { _, err := line(second, "two"); done <- err }()
+		select {
+		case err := <-done:
+			t.Error("the other study went on", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		v, err := tx.Beside(second)
+		if err != nil {
+			return err
+		}
+		lines, err := v.Lines("review", Sole)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append("review", Sole, func(seq int) any { return note{seq, len(lines)} })
+		return err
+	})
+	must(t, err)
+	if !t.Failed() {
+		must(t, <-done)
+	}
+	if got := notes(t, j, first); !slices.Equal(got, []note{{1, 1}}) || len(notes(t, j, second)) != 2 {
+		t.Fatal(got)
+	}
+}
+
+func scan(empty bool, beside ...Study) Request {
 	return Request{Study: first, ID: "r", Op: "scan", Body: "a", By: Researcher(), Locks: []Lock{Library, Papers}, Beside: beside, Empty: empty}
 }
 
@@ -374,13 +415,13 @@ func asked(empty bool, beside ...Study) Request {
 func TestRequestDigestStays(t *testing.T) {
 	t.Parallel()
 	for _, beside := range [][]Study{nil, {}, {first}} {
-		it, err := asked(true, beside...).intent()
+		it, err := scan(true, beside...).intent()
 		must(t, err)
 		if it.RequestSHA256 != "d30574ee0fe7b6419b7d73705733d9ad87f45c1df67a37851d2db988b52b03a0" {
 			t.Fatal(beside, it.RequestSHA256)
 		}
 	}
-	it, err := asked(true, second).intent()
+	it, err := scan(true, second).intent()
 	must(t, err)
 	if it.RequestSHA256 == "d30574ee0fe7b6419b7d73705733d9ad87f45c1df67a37851d2db988b52b03a0" {
 		t.Fatal("the study beside is not in it")

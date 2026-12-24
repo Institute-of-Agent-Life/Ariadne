@@ -940,6 +940,8 @@ func (s simulated) Get(r refs.Ref) (SimSummary, error) {
 	return x, nil
 }
 
+func (s simulated) At(_ *Reader, r refs.Ref) (SimSummary, error) { return s.Get(r) }
+
 // Results of a simulation stand beside the design they belong to.
 func TestSimulation(t *testing.T) {
 	t.Parallel()

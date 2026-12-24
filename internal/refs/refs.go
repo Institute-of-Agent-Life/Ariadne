@@ -176,8 +176,11 @@ func Digest(v any) (string, error) {
 
 // Read decodes the content of an object. Unknown members mean damage.
 func Read[T any](o Object) (T, error) {
-	var x T
-	return x, fs.Decode(o.Content, &x)
+	var x, none T
+	if err := fs.Decode(o.Content, &x); err != nil {
+		return none, err
+	}
+	return x, nil
 }
 
 // FieldError lists members that a request must not carry.

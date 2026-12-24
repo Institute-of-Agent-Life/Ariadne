@@ -117,6 +117,20 @@ var kinds = map[string]place{
 	"received":      {lock: Protocols, top: "exposures"},
 	"alignment_map": {lock: Protocols, top: "alignments"},
 
+	// What belongs to one protocol is inside its folder. A folder that starts with
+	// an underscore is of the whole study, and no object can have such a name.
+	"snapshot":       {lock: Protocols, top: "snapshots", shape: single},
+	"protocol":       {lock: Protocols, top: "protocols"},
+	"protocol_lock":  {lock: Protocols, top: "protocols", group: "locks", owned: true, shape: single},
+	"protocol_event": {lock: Protocols, top: "protocols", group: "events", owned: true, shape: lines},
+	"criterion":      {lock: Protocols, top: "protocols", group: "criteria", owned: true, shape: single},
+	"authorization":  {lock: Protocols, top: "protocols", group: "authorizations", owned: true, shape: single},
+	"reveal":         {lock: Protocols, top: "protocols", group: "reveals", owned: true, shape: single},
+	"revision":       {lock: Protocols, top: "protocols", group: "revisions", owned: true},
+	"exposure":       {lock: Protocols, top: "protocols", group: "_study", tail: "exposures.jsonl", shape: lines, sole: true, seq: true},
+	"order":          {lock: Protocols, top: "protocols", group: "_study", tail: "order.jsonl", shape: lines, sole: true, seq: true},
+	"ref_token":      {lock: Protocols, top: "protocols", group: "_tokens", shape: single},
+
 	"paper":       {lock: Papers, top: "papers"},
 	"document":    {lock: Papers, top: "papers", group: "documents", owned: true},
 	"annotation":  {lock: Papers, top: "papers", group: "annotations", owned: true},
