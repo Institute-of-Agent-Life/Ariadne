@@ -847,3 +847,43 @@ func basisTest(t *testing.T, f *study.Fixture, q Request) {
 		t.Fatalf("%+v", bad)
 	}
 }
+
+// A handoff says that the policy of its study stays behind. That there are others,
+// and what the list of all of them says, it does not even hint at.
+func policiesTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	put := func(name, data string) { t04.Write(t, w+"/policy/"+name, []byte(data)) }
+	put("t04@synthetic/v1.json", `{"version":1}`)
+	shared := q
+	shared.Profile, shared.Question, shared.Settings = Share, "合成問題", Settings{SmallCellK: 5}
+	look := func() (string, string) {
+		t.Helper()
+		p, e := Preview(f.Runs, w, q)
+		t04.Must(t, e)
+		s, e := Preview(f.Runs, w, shared)
+		t04.Must(t, e)
+		return string(t04.JSON(t, p.Index)), string(t04.JSON(t, s.Index))
+	}
+	handed, share := look()
+	if !strings.Contains(handed, "workspace/policy/t04@synthetic/v1.json") {
+		t.Fatal(handed)
+	}
+	put("latest.json", `{"t04@synthetic":1,"t04@real":1,"another@real":1}`)
+	put("t04@real/v1.json", `{"version":1}`)
+	put("another@real/v1.json", `{"version":1}`)
+	put("earlier/v1.json", `{"version":1}`)
+	if h, s := look(); h != handed || s != share {
+		t.Fatal("the other studies show", h, s)
+	}
+	_, a := emit(t, f.Runs, w, q, "policies")
+	for p := range a.members {
+		if strings.Contains(p, "/policy/") {
+			t.Fatal("handed over", p)
+		}
+	}
+	for _, it := range a.m.Items {
+		if strings.Contains(it.Path, "/policy/") && (it.Path != "workspace/policy/t04@synthetic/v1.json" || it.Decision != Withhold || it.Reason != NotTransferable) {
+			t.Fatal(it)
+		}
+	}
+}
