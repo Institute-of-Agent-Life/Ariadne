@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 type Error struct {
@@ -16,67 +18,20 @@ type Error struct {
 func (e *Error) Error() string        { return e.Code + " " + strings.Join(e.Fields, ", ") }
 func mismatch(fields ...string) error { return &Error{"model_mismatch", fields} }
 
-type Inference struct {
-	SEType  string  `json:"se_type"`
-	Cluster *string `json:"cluster"`
-}
-type Settings struct {
-	Outcome      string    `json:"outcome"`
-	Terms        []string  `json:"terms"`
-	FixedEffects []string  `json:"fixed_effects"`
-	Weights      any       `json:"weights"`
-	Sample       string    `json:"sample"`
-	Inference    Inference `json:"inference"`
-	Engine       string    `json:"engine"`
-	Products     string    `json:"products"`
-}
-type Stage struct {
-	Step  int `json:"step"`
-	Stage int `json:"stage"`
-}
-type Engine struct {
-	Probe   string   `json:"probe"`
-	Argv    []string `json:"argv"`
-	Version string   `json:"version"`
-	Files   []string `json:"files"`
-}
-type ProductList struct {
-	Column string `json:"column"`
-	RankBy string `json:"rank_by"`
-	Top    int    `json:"top"`
-}
-type Products struct {
-	Table string                 `json:"table"`
-	Key   string                 `json:"key"`
-	Lists map[string]ProductList `json:"lists"`
-}
-type Lag struct {
-	Source string `json:"source"`
-	Value  string `json:"value"`
-	Step   int    `json:"step"`
-}
-type Variable struct {
-	Source string  `json:"source"`
-	Column string  `json:"column"`
-	Unit   string  `json:"unit"`
-	Scale  float64 `json:"scale"`
-	Lag    *Lag    `json:"lag"`
-}
-type Sample struct {
-	Require []string `json:"require"`
-}
-type Patch map[string]json.RawMessage
-type Declaration struct {
-	Schema    string                      `json:"schema"`
-	Output    string                      `json:"output"`
-	Stage     Stage                       `json:"stage"`
-	Base      Settings                    `json:"base"`
-	Flags     map[string]map[string]Patch `json:"flags"`
-	Engines   map[string]Engine           `json:"engines"`
-	Products  Products                    `json:"products"`
-	Variables map[string]Variable         `json:"variables"`
-	Samples   map[string]Sample           `json:"samples"`
-}
+// What a study declares about its model is read in one place for every package.
+type (
+	Inference   = studydecl.Inference
+	Settings    = studydecl.Settings
+	Stage       = studydecl.Stage
+	Engine      = studydecl.Engine
+	ProductList = studydecl.ProductList
+	Products    = studydecl.Products
+	Lag         = studydecl.Lag
+	Variable    = studydecl.Variable
+	Sample      = studydecl.Sample
+	Patch       = studydecl.Patch
+	Declaration = studydecl.ModelDecl
+)
 type Formula struct {
 	Outcome      string   `json:"outcome"`
 	Terms        []string `json:"terms"`
