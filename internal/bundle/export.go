@@ -20,6 +20,7 @@ import (
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type roots struct {
@@ -107,7 +108,9 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 		return nil, e
 	}
 	// What the mainline lacks is told first. Whatever names it is unresolved too.
+	var unread error // why nobody can tell what applies without a choice
 	if q.Profile == Handoff {
+		c.told, unread = c.implicit(runs, work)
 		if e = c.followed(nil); e != nil {
 			return nil, e
 		}
@@ -140,9 +143,10 @@ func capture(runs, work string, q Request, stage string) (*snapshot, error) {
 			return nil, e
 		}
 	} else {
-		if s.Mainline, e = c.unchosen(runs, work, withheld); e != nil {
-			return nil, e
+		if unread != nil { // only the notes can be the reason, after all that was checked
+			return nil, fail(Unclassified, "workspace/notes/"+refs.Study(q.Study).Dir())
 		}
+		s.Mainline = c.told
 		a, e := filepath.Abs(runs)
 		if e != nil {
 			return nil, e

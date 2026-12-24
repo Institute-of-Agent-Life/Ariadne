@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
 type Reference struct {
@@ -47,16 +50,16 @@ type selection struct {
 	Schema    string                              `json:"schema"`
 	ID        string                              `json:"id"`
 	RequestID string                              `json:"request_id"`
-	Synthetic bool                                `json:"synthetic"`
+	Synthetic *bool                               `json:"synthetic"`
 	Context   struct{ Run, Study, Branch string } `json:"context"`
 	Items     []excerpt                           `json:"items"`
 }
 
-func (d *Dispatcher) selection(id string, b *baseData) (*selection, string, error) {
+func readSelection(work *os.Root, id string) (*selection, string, error) {
 	if !valid(id) {
 		return nil, "", ErrInvalid
 	}
-	raw, e := readFile(d.work, "selections/"+id+"/selection.json")
+	raw, e := readFile(work, "selections/"+id+"/selection.json")
 	if e != nil {
 		return nil, "", e
 	}
@@ -64,20 +67,63 @@ func (d *Dispatcher) selection(id string, b *baseData) (*selection, string, erro
 	if json.Unmarshal(raw, &s) != nil || s.Schema != "ariadne.selection/v1" || s.ID != id || id != "sel-"+hash([]byte(s.Context.Run + "\n" + s.RequestID))[:32] || len(s.Items) < 1 || len(s.Items) > 20 {
 		return nil, "", ErrInvalid
 	}
-	if b != nil {
-		if s.Context.Run != b.Run || s.Context.Branch != b.Branch || s.Context.Study != b.decl.Study.ID || s.Synthetic != b.decl.Synthetic {
-			return nil, "", ErrScope
-		}
-		for _, v := range s.Items {
-			x := b.data["record"][v.Record]
-			text := x[b.col("record", "text")]
-			rs := []rune(text)
-			if x == nil || v.Run != b.Run || v.Unit != x[b.col("record", "unit")] || v.RecordSHA256 != hash([]byte(text)) || v.Start < 0 || v.End <= v.Start || v.End > len(rs) || v.Text != string(rs[v.Start:v.End]) {
-				return nil, "", ErrStale
-			}
+	return &s, hash(raw), nil
+}
+
+// made reports an error unless the selection was made in this run, and each item
+// still is what record finds there.
+func (s *selection) made(run string, of *lineage.Declaration, record func(string) (text, unit string, there bool)) error {
+	if s.Context.Run != run || s.Context.Branch != of.Branch.ID || s.Context.Study != of.Study.ID || s.Synthetic == nil || *s.Synthetic != of.Synthetic {
+		return ErrScope
+	}
+	for _, v := range s.Items {
+		text, unit, there := record(v.Record)
+		rs := []rune(text)
+		if !there || v.Run != run || v.Unit != unit || v.RecordSHA256 != hash([]byte(text)) || v.Start < 0 || v.End <= v.Start || v.End > len(rs) || v.Text != string(rs[v.Start:v.End]) {
+			return ErrStale
 		}
 	}
-	return &s, hash(raw), nil
+	return nil
+}
+
+func (d *Dispatcher) selection(id string, b *baseData) (*selection, string, error) {
+	s, sha, e := readSelection(d.work, id)
+	if e == nil && b != nil {
+		e = s.made(b.Run, &b.decl, func(key string) (text, unit string, there bool) {
+			x := b.data["record"][key]
+			return x[b.col("record", "text")], x[b.col("record", "unit")], x != nil
+		})
+	}
+	if e != nil {
+		return nil, "", e
+	}
+	return s, sha, nil
+}
+
+// Selected returns the records of a selection that was made in a run, and the digest
+// of its file. It only reads, and the run needs no levers.
+func Selected(work *os.Root, run *lineage.Run, id string) (records []string, sha string, e error) {
+	s, sha, e := readSelection(work, id)
+	if e != nil {
+		return nil, "", e
+	}
+	if !run.Eligibility.OK() {
+		return nil, "", lineage.ErrIneligible
+	}
+	e = s.made(run.ID, run.Declaration, func(key string) (text, unit string, there bool) {
+		x, e := run.Record(key)
+		if e != nil || x.Text == nil || x.Unit == nil {
+			return "", "", false
+		}
+		return *x.Text, *x.Unit, true
+	})
+	if e != nil {
+		return nil, "", e
+	}
+	for _, v := range s.Items {
+		records = append(records, v.Record)
+	}
+	return records, sha, nil
 }
 func judgmentPath(id string, n int) string { return fmt.Sprintf("judgments/%s/v%d.json", id, n) }
 func (d *Dispatcher) Judgments(selectionID string) ([]Judgment, error) {

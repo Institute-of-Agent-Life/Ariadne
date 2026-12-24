@@ -366,6 +366,61 @@ func wordsTest(t *testing.T, f *study.Fixture, q Request) {
 	}
 }
 
+// typedTest shares a study after the researcher has worked on a task. What they typed
+// is not in the share's log of events, and still nothing may repeat it.
+func typedTest(t *testing.T, f *study.Fixture, q Request) {
+	const goal, draft, note, typed, mixed, theirs = "只在目標裡的句子", "只在草稿裡的句子", "只在交還說明裡的句子", "只在輸入裡的句子", "只在共用事件裡的句子", "只在另一項研究裡的句子"
+	w := copyWork(t, f)
+	root, e := os.OpenRoot(w)
+	t04.Must(t, e)
+	defer root.Close()
+	s := &jobs.Store{Root: root}
+	task := jobs.Task{ID: "talk", Study: "t04", Synthetic: jobs.Synthetic, Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: goal, Channel: "local", By: "tester"}
+	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
+	held, e := s.TakeOver("take", task.ID, "tester", "researcher")
+	t04.Must(t, e)
+	_, e = s.SaveDraft(jobs.Draft{ID: "draft", RequestID: "one", TaskID: task.ID, By: "tester", Content: map[string]json.RawMessage{"rule": t04.JSON(t, draft)}})
+	t04.Must(t, e)
+	_, e = s.HandBack(task.ID, jobs.Handback{TakeoverID: held.ID, RequestID: "back", By: "tester", Open: []string{note}})
+	t04.Must(t, e)
+	_, e = egress.RecordInput(s, task.ID, "tester", typed)
+	t04.Must(t, e)
+	other := jobs.Task{ID: "other", Study: "t04", Synthetic: jobs.Real, Branch: "base", Selection: selectionOf(t, w, f.Twin), Goal: "別的目標", Channel: "local", By: "tester"}
+	t04.Must(t, s.Locked(func() error { return s.Task(other) }))
+	_, e = s.SaveDraft(jobs.Draft{ID: "other", RequestID: "two", TaskID: other.ID, By: "tester", Content: map[string]json.RawMessage{"rule": t04.JSON(t, theirs)}})
+	t04.Must(t, e)
+	// One event is about another study as well.
+	lines := bytes.SplitAfter(t04.Read(t, w+"/events.jsonl"), []byte("\n"))
+	at := slices.IndexFunc(lines, func(line []byte) bool {
+		return bytes.Contains(line, []byte(`"reserved"`)) && bytes.Contains(line, []byte(f.Proposal))
+	})
+	var ev object
+	t04.Must(t, json.Unmarshal(lines[at], &ev))
+	ev["data"].(object)["run"], ev["data"].(object)["note"] = f.IDs["t01"], mixed
+	lines[at] = append(t04.JSON(t, ev), '\n')
+	t04.Write(t, w+"/events.jsonl", bytes.Join(lines, nil))
+	share := sharing(0)
+	share.Study, share.Settings.ExcludeShared = q.Study, true
+	ask := func(at, free string) {
+		t.Helper()
+		for _, text := range []string{goal, draft, note, typed, mixed} {
+			share.Question = "關於" + text
+			_, e := Preview(f.Runs, w, share)
+			refused(t, e, Restricted, "question")
+			_, e = Export(f.Runs, w, ExportRequest{share, at + "-" + t04.SHA([]byte(text))[:8], strings.Repeat("0", 64)})
+			refused(t, e, Restricted, "question")
+		}
+		share.Question = free
+		emit(t, f.Runs, w, share, at)
+	}
+	ask("whole", "合法 0 1")
+	// The log of events tells the words of what is gone, and whose they are.
+	for _, name := range []string{"/drafts", "/takeovers"} {
+		t04.Must(t, os.RemoveAll(w+name))
+	}
+	ask("log", "關於"+theirs)
+}
+
 // archiveRun adds a real run from a changed copy of a manifest.
 func archiveRun(t *testing.T, f *t04.Suite, src, status string, change func(*baseline.Manifest)) string {
 	t.Helper()

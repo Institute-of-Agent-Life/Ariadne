@@ -640,7 +640,9 @@ func (d *desk) note(t *testing.T, work, node, text string) {
 // the decision itself is one that stays behind.
 func passagesTest(t *testing.T, f *study.Fixture, q Request) {
 	const taken, old = "子丑寅卯辰巳", "乙丙丁戊己庚"
-	for name, evidence := range map[string][]decisions.Ref{"own": nil, "shared": {{Kind: "run", ID: f.IDs["twin"]}}} {
+	twin := []decisions.Ref{{Kind: "run", ID: f.IDs["twin"]}}
+	for name, evidence := range map[string][]decisions.Ref{"own": nil, "shared": twin, "insert-own": nil, "insert-shared": twin} {
+		insert := strings.HasPrefix(name, "insert")
 		start := copyWork(t, f)
 		d := openDesk(t, f.Runs, start, q.Study)
 		now, _, e := decision.Mainlines(d.Dispatcher, d.study)
@@ -653,6 +655,9 @@ func passagesTest(t *testing.T, f *study.Fixture, q Request) {
 		x := d.decide(t, decisions.AdoptText, func(r *decision.Request) {
 			r.Evidence = evidence
 			r.Text = &decisions.Text{SourceNote: source, SourceVersion: 1, SourceStart: 1, SourceEnd: 7, TargetNote: target, TargetBaseVersion: 1, TargetStart: 1, TargetEnd: 7, Op: "replace"}
+			if insert { // which replaces nothing, and still rests on the text around it
+				r.Text.TargetEnd, r.Text.Op = 1, "insert"
+			}
 		})
 		share := sharing(0)
 		share.Study, share.Settings.ExcludeShared = q.Study, true
@@ -679,6 +684,11 @@ func passagesTest(t *testing.T, f *study.Fixture, q Request) {
 					refused(t, e, Unclassified, want)
 					_, e = Export(f.Runs, w, ExportRequest{share, "passage", strings.Repeat("0", 64)})
 					refused(t, e, Unclassified, want)
+					if evidence != nil { // the intent says it as well
+						t04.Must(t, os.Remove(w+"/"+decisions.Path(x.ID)))
+						_, e = Preview(f.Runs, w, share)
+						refused(t, e, Unclassified, want)
+					}
 					return
 				}
 				emit(t, f.Runs, w, share, "passage")
@@ -687,8 +697,11 @@ func passagesTest(t *testing.T, f *study.Fixture, q Request) {
 					for _, words := range []string{taken, old} {
 						asked := share
 						asked.Question = "關於" + words
-						_, e := Preview(f.Runs, w, asked)
-						refused(t, e, Restricted, "text")
+						if _, e := Preview(f.Runs, w, asked); words == old && insert {
+							t04.Must(t, e)
+						} else {
+							refused(t, e, Restricted, "question")
+						}
 					}
 				}
 				ask()
@@ -717,7 +730,7 @@ func passagesTest(t *testing.T, f *study.Fixture, q Request) {
 		emit(t, f.Runs, w, share, "passage")
 		share.Question = "關於" + taken
 		_, e = Preview(f.Runs, w, share)
-		refused(t, e, Restricted, "text")
+		refused(t, e, Restricted, "question")
 	})
 }
 
@@ -748,7 +761,9 @@ func restrictedTest(t *testing.T, f *study.Fixture, q Request) {
 		if _, e := Preview(g.Runs, w, q); ok {
 			t04.Must(t, e)
 		} else {
-			refused(t, e, Restricted, "text")
+			refused(t, e, Restricted, "question")
+			_, e = Export(g.Runs, w, ExportRequest{q, "asked-" + t04.SHA([]byte(question))[:8], strings.Repeat("0", 64)})
+			refused(t, e, Restricted, "question")
 		}
 	}
 	scripts := func() error { _, e := Preview(g.Runs, w, sharing(12)); return e }
@@ -795,8 +810,40 @@ func restrictedTest(t *testing.T, f *study.Fixture, q Request) {
 	if e = scripts(); !errors.As(e, &bad) || bad.Code != Restricted || bad.Line != 2 {
 		t.Fatalf("%+v", e)
 	}
+	defer1("A/B")
+	ask("分組A/B2", false)
+	defer1("#AI")
+	ask("追蹤#AI2026", false)
+	ask("a maid about AI2026", true)
 	// Nobody can tell which words were taken from a note that is gone.
 	t04.Must(t, os.Remove(w+"/"+decisions.NoteFile(d.study, source.Branch, source.Node, 1)))
 	_, e = Preview(g.Runs, w, sharing(0))
 	refused(t, e, Unclassified, "workspace/"+decisions.Path(x.Withdraw.TargetDecision))
+}
+
+// basisTest shares the scripts of a study after somebody has judged an event. A short
+// basis is an ordinary word, which scripts hold as well.
+func basisTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	d := openDesk(t, f.Runs, w, q.Study)
+	version := 1
+	judge := func(basis string) error {
+		t.Helper()
+		a := map[string]branch.Answer{}
+		for _, k := range []string{"duplicate_capture", "same_account", "same_event", "same_phenomenon", "original_speaker", "text_source"} {
+			a[k] = branch.Answer{Value: "undetermined", Basis: basis}
+		}
+		_, e := d.JudgeRequest("judge-"+t04.SHA([]byte(basis))[:8], branch.JudgmentInput{Selection: selectionOf(t, w, f.Proposal), Answers: a, Supersedes: version})
+		version++
+		t04.Must(t, e)
+		_, e = Preview(f.Runs, w, sharing(12))
+		return e
+	}
+	const long = "恢复合成转发" // a script has it in a sentence
+	t04.Must(t, judge("合成"))
+	t04.Must(t, judge(string([]rune(long)[1:])))
+	e := judge(long)
+	if bad := refused(t, e, Restricted, "workspace/scripts/1.json"); bad.Line < 1 || strings.Contains(string(t04.JSON(t, bad)), long) {
+		t.Fatalf("%+v", bad)
+	}
 }
