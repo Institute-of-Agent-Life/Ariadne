@@ -212,7 +212,7 @@ func Reconcile(p Plan, results map[string]Result, interruptions []Interval, stop
 		}
 	}
 	for _, x := range stops {
-		if x.Batch == p.Batch() {
+		if x.Batch == p.Batch() && x.Scope != "place" {
 			out.Stops = append(out.Stops, x)
 		}
 	}

@@ -166,7 +166,7 @@ func (b *board) free() bool {
 // start. It is empty when none may. why holds the reason for each item refused.
 func (b *board) choose() (line []string, why map[string]string) {
 	why = map[string]string{}
-	line = slices.DeleteFunc(b.pending(), func(id string) bool { return b.ready[id] || b.gate(id) != "" })
+	line = slices.DeleteFunc(b.pending(), func(id string) bool { return b.gate(id) != "" })
 	b.g.sort(line)
 	open := b.reserve()
 	for n, id := range line {
@@ -251,7 +251,7 @@ func (b *board) fits(id string, open []string) bool {
 			}
 		}
 		n := slices.IndexFunc(left, func(r string) bool { return all(b.g.items[r].DependsOn, over) })
-		if n >= 0 && (b.ready[left[n]] || len(busy) < b.slots) {
+		if n >= 0 && len(busy) < b.slots {
 			ends[left[n]] = t.Add(b.g.duration[left[n]])
 			left = slices.Delete(left, n, n+1)
 		} else if len(busy) > 0 {

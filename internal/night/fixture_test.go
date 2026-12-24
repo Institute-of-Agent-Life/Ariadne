@@ -299,6 +299,7 @@ type rounds struct {
 	stops     []Stop
 	limit     int
 	cut       bool // the workspace is gone
+	dark      bool // and so is the network
 	phase     string
 	now       time.Time
 }
@@ -320,6 +321,12 @@ func (r *rounds) at(t *testing.T, now time.Time) (map[string]Result, Decision, s
 	s := scene(r.p, 0)
 	s.Clock.At, s.Clock.Wall, s.Results, s.Stops, s.Exhausted = now, now, results, r.stops, r.exhausted
 	s.Phase, s.Host.Limit, s.Host.Workspace = r.phase, r.limit, !r.cut
+	if r.dark {
+		s.Host.Network = false
+		for id := range s.Needs {
+			s.Needs[id] = Needs{Network: true}
+		}
+	}
 	d, said := decide(t, r.p, s)
 	r.stops = append(slices.Clone(r.stops), d.Record...)
 	return results, d, said

@@ -156,9 +156,9 @@ func (h Host) offers(n Needs) string {
 }
 
 // State is everything that the next decision depends on. Needs has an entry for
-// each item that is not dispatched yet, and may have one for an item that comes back
-// with its channel. Exhausted lists the channels whose own
-// budget is used up. Stops are all that are on record for this batch.
+// each item that is not dispatched yet, and may have one for an item that waits for
+// a place again. Exhausted lists the channels whose own budget is used up. Stops are
+// all that are on record for this batch, with the marks of the scope place.
 type State struct {
 	Phase     string
 	Clock     clock.Reading

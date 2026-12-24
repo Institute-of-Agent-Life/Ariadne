@@ -127,10 +127,22 @@ func TestClosedWithoutAReportFails(t *testing.T) {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}
-	// A step that failed is not the end when something came after it.
-	r := one(t, item("a"), Activity{Start: start, Closed: true, Calls: []Call{broken(1), call("describe_run", b), step("n", 1, 2)}}, facts(nil), Scene{})
-	if r.Failure != nil || r.Status != "no_hit" {
-		t.Errorf("%s, %+v", r.Status, r.Failure)
+	// A step that failed is not the end when something came after it, or still runs.
+	read, late, open := call("describe_run", b), broken(1), step("open", 5, 0)
+	late.End, open.End = after(4), time.Time{}
+	for name, x := range map[string]struct {
+		calls []Call
+		want  string
+	}{
+		"followed":               {[]Call{broken(1), read, step("n", 1, 2)}, "no_hit"},
+		"followed, no end known": {[]Call{read, late, open, step("n", 1, 2)}, "no_hit"},
+		"while another runs":     {[]Call{read, late, flight("t", 2), step("n", 1, 2)}, "running"},
+		"the last to end":        {[]Call{read, late, step("n", 1, 2)}, "failed"},
+	} {
+		r := one(t, item("a"), Activity{Start: start, Closed: true, Calls: x.calls}, facts(nil), Scene{Now: after(6)})
+		if r.Status != x.want || (r.Failure != nil) != (x.want == "failed") {
+			t.Errorf("%s: %s, %+v", name, r.Status, r.Failure)
+		}
 	}
 }
 
@@ -212,6 +224,29 @@ func TestStopAndExitInTheirOrder(t *testing.T) {
 			if got := r.records(); strings.Contains(got, "item") || strings.Count(got, x.reason) != len(strings.Fields(want)) {
 				t.Errorf("%s, exit %s: recorded %s", name, when, got)
 			}
+		}
+	}
+}
+
+// Work that was under way at the end may still begin something. That does not undo
+// a stop that holds for the rest of the batch.
+func TestLastingStopsOutliveWhatRuns(t *testing.T) {
+	for reason, x := range map[string]struct {
+		from   int
+		change func(*rounds)
+	}{
+		"window_end": {530, func(*rounds) {}}, "revoked": {0, func(r *rounds) { r.phase = "revoked" }}, "superseded": {0, func(r *rounds) { r.phase = "superseded" }},
+	} {
+		first := x.from + 10
+		read, turn := call("describe_run", run("base")), flight("t", x.from+1)
+		read.Start, read.End = after(x.from), after(x.from)
+		r := begin(night(t, nil, item("a", takes(60, 10), leaves(Exit{Kind: "micros", Max: 2}))), map[string]Activity{"a": {Start: after(x.from), Calls: []Call{read, turn}, Cost: Cost{Committed: 2}}})
+		x.change(r)
+		r.at(t, after(first))
+		turn.Exec, turn.Outcome, turn.End = "exited", "succeeded", after(first+2)
+		r.work["a"] = Activity{Start: after(x.from), Calls: []Call{read, turn, step("note", first+1, first+1)}, Cost: Cost{Settled: 2}}
+		if results, _, _ := r.at(t, after(first+3)); results["a"].Status+" "+results["a"].reason() != "stopped "+reason {
+			t.Errorf("%s: %s %v", reason, results["a"].Status, results["a"].Reasons)
 		}
 	}
 }
@@ -327,6 +362,10 @@ func TestPlaceIsGivenAnew(t *testing.T) {
 		if results = say(66, "a continue, b done insufficient, c wait dependency_pending"); results["a"].Paused {
 			t.Errorf("%s: it has its place, and waits for one: %+v", name, results["a"].Standing)
 		}
+		say(130, "a stop budget_exhausted, b done insufficient, c stop dependency_pending") // and its time goes on
+		if x := Reconcile(p, results, nil, r.stops); slices.ContainsFunc(x.Stops, func(x Stop) bool { return x.Scope == "place" }) {
+			t.Errorf("%s: told as a stop: %+v", name, x.Stops)
+		}
 	}
 }
 
@@ -382,6 +421,16 @@ func TestCutOffItemDoesNotEndInTheForecast(t *testing.T) {
 	}
 }
 
+// What a cut off item keeps may still come back, so nobody else is refused for good.
+func TestKeptMoneyMayComeBack(t *testing.T) {
+	p := night(t, priced(10, 1), item("a", takes(60, 10)), item("b", takes(5, 10)))
+	r := begin(p, map[string]Activity{"a": {Start: start, Calls: []Call{call("describe_run", run("base")), step("n", 1, 2)}}})
+	r.ev = unreachable{facts(nil), "run-base", "", ErrAway}
+	if _, d, got := r.at(t, after(3)); got != "a wait evidence_offline, b wait budget_exhausted" || len(d.Force) != 0 {
+		t.Errorf("%s, %+v", got, d.Force)
+	}
+}
+
 func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 	p := night(t, func(p *Plan) {
 		p.Budget, p.Deadlines = Budget{10, 0}, []Deadline{{"d", "submission", true, after(500)}}
@@ -410,6 +459,9 @@ func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 		if e != nil || len(f.Order) != 0 || Dues(p, f, s.Results)[0].kept() {
 			t.Errorf("%s: forecast %v, dues %+v, %v", name, f.Order, Dues(p, f, s.Results), e)
 		}
+		if d := Dues(p, Forecast{Finish: map[string]time.Time{"a": after(3)}}, s.Results)[0]; d.kept() {
+			t.Errorf("%s: an earlier forecast stands for it: %+v", name, d)
+		}
 		if x := Reconcile(p, s.Results, nil, nil); x.Complete || x.Items[0].Section != unreadable || x.Items[0].Result != nil || x.Cost != (Cost{}) {
 			t.Errorf("%s: %+v", name, x)
 		}
@@ -418,6 +470,15 @@ func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 		past := []Past{{p, s.Results, map[string][]string{"a": {"exited"}, "b": {}}}}
 		if c, e := Carry(past, next); e != nil || len(c) != 0 {
 			t.Errorf("%s: takes over %+v %v", name, c, e)
+		}
+		// What nobody can read hides what an older version found.
+		last := next
+		last.Version = 3
+		between := bad
+		between.Batch, between.Start, between.End = next.Batch(), time.Time{}, time.Time{}
+		found := map[string]Result{"a": good, "b": {Batch: p.Batch(), Item: "b", Status: "queued"}}
+		if c, e := Carry([]Past{{p, found, past[0].Executions}, {next, map[string]Result{"a": between, "b": {Batch: next.Batch(), Item: "b", Status: "queued"}}, past[0].Executions}}, last); e != nil || len(c) != 0 {
+			t.Errorf("%s: takes over %+v from before it %v", name, c, e)
 		}
 		more := next
 		more.Items = append(slices.Clone(p.Items), item("c"))
@@ -433,6 +494,16 @@ func TestDamagedResultsCountTheSameEverywhere(t *testing.T) {
 	big.Cost.Settled = math.MaxInt64
 	if x := Reconcile(p, map[string]Result{"a": big, "b": small}, nil, nil); x.Complete || x.Cost != (Cost{Settled: 1}) {
 		t.Errorf("%+v", x)
+	}
+	many, results := p, map[string]Result{}
+	many.Items = nil
+	for n := range math.MaxInt64/mostMicros + 1 {
+		i := Item{ID: fmt.Sprint("i", n), Kind: "check"}
+		many.Items = append(many.Items, i)
+		results[i.ID] = Result{Batch: p.Batch(), Item: i.ID, Status: "no_hit", Cost: Cost{Unknown: mostMicros}}
+	}
+	if x := Reconcile(many, results, nil, nil); x.Complete || x.Cost.Unknown < 0 {
+		t.Errorf("complete %v, %+v", x.Complete, x.Cost)
 	}
 }
 
@@ -508,11 +579,20 @@ func TestCarriedEvidenceWaitsForNothingElse(t *testing.T) {
 	} {
 		p := night(t, at(2), items(x.way)...)
 		r := begin(p, map[string]Activity{"a": {Start: after(2), Calls: []Call{flight("t", 2)}}, "b": {Carried: &kept}})
-		r.exhausted = []string{"model-a"} // it needs neither the channel nor the network
+		// It needs neither the channel nor the network, and no money.
+		r.exhausted, r.dark = []string{"model-a"}, true
 		if _, d, got := r.at(t, after(3)); !strings.HasSuffix(got, "b wait dependency_pending") || len(d.Dispatch) != 0 {
 			t.Errorf("%s: %s", name, got)
 		}
-		r.exhausted = nil
+		r.exhausted, r.dark = nil, false
+		r.p.Items = append(slices.Clone(p.Items), item("dear", takes(5, 20)))
+		r.work["dear"] = Activity{}
+		r.work["a"] = Activity{Start: after(2), Calls: []Call{flight("t", 2)}, Cost: Cost{Settled: 1}}
+		if _, _, got := r.at(t, after(4)); got != "a continue, b wait dependency_pending, dear stop budget_exhausted" {
+			t.Errorf("%s: %s", name, got)
+		}
+		r.p = p
+		delete(r.work, "dear")
 		x.last.Start, x.last.End = after(2), after(7)
 		r.work["a"] = Activity{Start: after(2), Closed: true, Calls: []Call{x.last}}
 		results, _, got := r.at(t, after(7))
