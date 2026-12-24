@@ -398,6 +398,10 @@ func TestAffected(t *testing.T) {
 	model := l.model("story", l.construct("speed"), anger, l.gauge("anger", 0, anger, csv))
 	run := l.made.uses("run-a", csv)
 	l.made.reads("run-b", csv.BareSHA256)
+	q0 := causal.ExperimentRequest{Head: l.head("draft", 0), Model: model}
+	q0.Edges, q0.Measures, q0.Rule.Text = []string{"line"}, []refs.Ref{l.latest("measure", "anger").Ref}, "先查时序"
+	_, err := l.Causal.SaveExperiment(study, me, q0)
+	must(t, err)
 
 	// The other study has its own data and definition, and the rule from here.
 	theirs, dy := yi.data("id,text\nd,很慢\n"), yi.define("", 0, tone("slow"))
@@ -411,14 +415,20 @@ func TestAffected(t *testing.T) {
 	yi.measure("theirs", 0, y)
 
 	want := func(list ...ruleset.Use) *ruleset.Affected {
-		out := &ruleset.Affected{Measures: []ruleset.Use{}, Models: []ruleset.Use{}, Runs: []ruleset.Use{}, Studies: []ruleset.Use{}, Unread: []ruleset.Use{}}
-		of := map[string]*[]ruleset.Use{"measure": &out.Measures, "model": &out.Models, "run": &out.Runs, "study": &out.Studies}
+		out := &ruleset.Affected{Measures: []ruleset.Use{}, Models: []ruleset.Use{}, Experiments: []ruleset.Use{}, Runs: []ruleset.Use{}, Studies: []ruleset.Use{}, Unread: []ruleset.Use{}}
+		of := map[string]*[]ruleset.Use{"measure": &out.Measures, "model": &out.Models, "experiment": &out.Experiments, "run": &out.Runs, "study": &out.Studies}
 		for _, u := range list {
+			if u.Text != "" {
+				out.Unread, out.Text = append(out.Unread, u), "有内容读不出来或无法确定，可能还有用途没有列出"
+				continue
+			}
 			*of[u.Kind] = append(*of[u.Kind], u)
 		}
 		return out
 	}
-	mine := []ruleset.Use{{Kind: "measure", Study: study, ID: "slowness", Version: 1}, {Kind: "model", Study: study, ID: "story", Version: model.Version}, {Kind: "run", Study: study, ID: run.ID}}
+	// Nobody can tell whether the run with the bare numbers has them from here.
+	doubt := ruleset.Use{Kind: "run", Study: study, ID: "run-b", Text: unconfirmed}
+	mine := []ruleset.Use{{Kind: "measure", Study: study, ID: "slowness", Version: 1}, {Kind: "model", Study: study, ID: "story", Version: model.Version}, {Kind: "experiment", Study: study, ID: "draft", Version: 1}, {Kind: "run", Study: study, ID: run.ID}, doubt}
 	all, err := l.Rules.Consequences(me, set)
 	must(t, err)
 	equal(t, len(all), 2)
@@ -436,10 +446,28 @@ func TestAffected(t *testing.T) {
 	p, err = l.Rules.Preview(study, me, l.asks(o.Ref, dataset))
 	must(t, err)
 	equal(t, p.Affected, want(mine...))
+	shown := p.SHA256
 	// One on other comments touches nothing.
 	p, err = l.Rules.Preview(study, me, l.asks(o.Ref, l.data("id,text\nz,还行\n")))
 	must(t, err)
 	equal(t, p.Affected, want())
+
+	// Another such run counts in what is confirmed.
+	l.made.reads("run-c", csv.BareSHA256)
+	p, err = l.Rules.Preview(study, me, l.asks(o.Ref, dataset))
+	must(t, err)
+	further := doubt
+	further.ID = "run-c"
+	equal(t, []any{p.Affected, p.SHA256 == shown}, []any{want(append(mine, further)...), false})
+	// One that used one version for sure is no doubt because of the same numbers in
+	// another.
+	l.made.runs = nil
+	next := l.exported(l.measure("slowness", 1, x))
+	equal(t, next.BareSHA256, csv.BareSHA256)
+	l.made.reads("run-a", csv.CSVSHA256, csv.NoteSHA256, csv.BareSHA256)
+	uses, unread, err := l.Affected(study, []refs.Ref{set})
+	must(t, err)
+	equal(t, []string{briefly(uses), briefly(unread)}, []string{"measure slowness 1, experiment draft 1, model story 1, run run-a 0, measure slowness 2, study yi 0", ""})
 }
 
 // Get is what an entry of the dictionary is checked against.

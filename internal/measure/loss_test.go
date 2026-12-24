@@ -431,6 +431,7 @@ func TestAffectedByLoss(t *testing.T) {
 	told, err := l.Rules.Consequences(me, set)
 	must(t, err)
 	equal(t, briefly(told[0].Affected.Unread), "run broken 0")
+	equal(t, told[0].Affected.Unread[0].Text, "读不出来")
 	// Of a study that has measured something and has no list left nobody knows.
 	l = x.copied(t)
 	must(t, os.Remove(filepath.Join(l.dir, list)))

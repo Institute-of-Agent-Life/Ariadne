@@ -8,6 +8,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
 )
 
+const unreadable = "读不出来"
+
 // Get tells the causal package of a measurement and its exports.
 func (s *Store) Get(measurement refs.Ref) (causal.Measurement, error) {
 	out, d := causal.Measurement{Ref: measurement}, disk{s.Journal.Root, measurement.Study}
@@ -26,11 +28,21 @@ func (s *Store) Get(measurement refs.Ref) (causal.Measurement, error) {
 // Affected finds what was measured with the labels of a ruleset, or from a dataset
 // under a definition, and who uses that. Other studies are named, but not read
 // any further. What is damaged keeps nobody from seeing the rest: it comes as
-// unread, and a whole study does if some of what it has may be missing.
+// unread, and a whole study does if some of what it has may be missing. So does a run
+// of which nobody can tell whether it used the measurement.
 func (s *Store) Affected(study refs.Study, from []refs.Ref) (uses, unread []ruleset.Use, err error) {
-	add := func(to *[]ruleset.Use, kind string, ref refs.Ref) {
-		if u := (ruleset.Use{Kind: kind, Study: ref.Study, ID: ref.ID, Version: ref.Version}); !slices.Contains(*to, u) {
-			*to = append(*to, u)
+	use := func(kind string, ref refs.Ref) ruleset.Use {
+		return ruleset.Use{Kind: kind, Study: ref.Study, ID: ref.ID, Version: ref.Version}
+	}
+	add := func(kind string, ref refs.Ref) {
+		if u := use(kind, ref); !slices.Contains(uses, u) {
+			uses = append(uses, u)
+		}
+	}
+	unsure := func(kind string, ref refs.Ref, why string) {
+		u := use(kind, ref)
+		if u.Text = why; !slices.Contains(unread, u) {
+			unread = append(unread, u)
 		}
 	}
 	entire := func(x refs.Study) refs.Ref { return refs.Ref{Study: x, ID: x.ID} }
@@ -44,24 +56,32 @@ func (s *Store) Affected(study refs.Study, from []refs.Ref) (uses, unread []rule
 	}
 	exports, err2 := logged[Export](disk{s.Journal.Root, study}, "measure_export")
 	if err != nil || err2 != nil {
-		add(&unread, "study", entire(study))
+		unsure("study", entire(study), unreadable)
 	}
 	for _, m := range lost {
-		add(&unread, "measure", m)
+		unsure("measure", m, unreadable)
 	}
+	doubts := []Use{}
 	for _, m := range found {
-		add(&uses, "measure", m)
+		add("measure", m)
 		list, runs, err := s.consumers(study, m, exports)
 		if err != nil {
-			add(&unread, "study", entire(study))
+			unsure("study", entire(study), unreadable)
 		}
 		for _, id := range runs {
-			add(&unread, "run", refs.Ref{Study: study, ID: id})
+			unsure("run", refs.Ref{Study: study, ID: id}, unreadable)
 		}
 		for _, u := range list {
-			if u.Confirmed && one(u.Consumer.Kind, "model", "run") {
-				add(&uses, u.Consumer.Kind, u.Consumer)
+			if !u.Confirmed {
+				doubts = append(doubts, u)
+			} else if one(u.Consumer.Kind, "model", "experiment", "run") {
+				add(u.Consumer.Kind, u.Consumer)
 			}
+		}
+	}
+	for _, u := range doubts { // unless it is known to have used another of them
+		if !slices.Contains(uses, use(u.Consumer.Kind, u.Consumer)) {
+			unsure(u.Consumer.Kind, u.Consumer, u.Text)
 		}
 	}
 	for _, other := range studies {
@@ -70,9 +90,9 @@ func (s *Store) Affected(study refs.Study, from []refs.Ref) (uses, unread []rule
 		}
 		found, lost, err := s.measuredFrom(other, from, studies)
 		if len(found) > 0 {
-			add(&uses, "study", entire(other))
+			add("study", entire(other))
 		} else if err != nil || len(lost) > 0 {
-			add(&unread, "study", entire(other))
+			unsure("study", entire(other), unreadable)
 		}
 	}
 	return uses, unread, nil
