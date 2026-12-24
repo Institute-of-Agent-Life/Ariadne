@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 // DataChange is one difference from the base that replaced inputs may cause.
@@ -217,6 +219,11 @@ func (b *baseData) coherent(t tables) error {
 			return fmt.Errorf("%w: 样本单位 %s 不在单位表", ErrInvalid, k)
 		}
 	}
+	for _, k := range sorted(t["unit"]) {
+		if (b.get(t, "unit", k, "in_sample") == "1") != (t["sample"][k] != nil) {
+			return fmt.Errorf("%w: 单位 %s 的入样标志与样本名单不一致", ErrInvalid, k)
+		}
+	}
 	if x := b.commands.Batch; x != nil {
 		if k := x.overlaps(t["unit"]); k != "" {
 			return fmt.Errorf("%w: 单位 %s 与保留的批次声明重叠", ErrInvalid, k)
@@ -235,19 +242,32 @@ func (b *baseData) inputChanges(p *Proposal) (out []DataChange, _ error) {
 		if r.Role != "input" || isSidecar(r.Path) {
 			continue
 		}
-		key, columns, e := b.described(r.Path)
+		keys, columns, e := b.described(r.Path)
 		if e != nil {
 			return out, e
 		}
-		old, e := readSheet(b.files[r.Path], key)
+		// Whatever reads a declared table takes commas, also under another name.
+		read := readSheet
+		if len(keys) == 0 && path.Ext(fold(r.Path)) == ".tsv" {
+			read = readTabs
+		}
+		old, e := read(b.files[r.Path], nil)
 		if e != nil {
-			// The base never had to be readable as a keyed table.
-			if old, e = readSheet(b.files[r.Path], nil); e != nil {
+			continue // the base never had to be readable as a table
+		}
+		next, e := read(p.inputs[r.Path], nil)
+		// Nor did it have to be unique by every key. What it was, the new data are
+		// too. The rows are listed by the first of these keys.
+		for _, key := range slices.Backward(keys) {
+			was, unlike := readSheet(b.files[r.Path], key)
+			if e != nil || unlike != nil {
 				continue
 			}
-			key = nil
+			old = was
+			if next, e = readSheet(p.inputs[r.Path], key); e != nil {
+				e = fmt.Errorf("键 %s: %w", strings.Join(key, "、"), e)
+			}
 		}
-		next, e := readSheet(p.inputs[r.Path], key)
 		if e != nil {
 			return out, fmt.Errorf("新资料 %q 无法读取: %w", r.Path, e)
 		}
@@ -282,15 +302,16 @@ func (b *baseData) inputChanges(p *Proposal) (out []DataChange, _ error) {
 	return out, nil
 }
 
-// described finds the key of a registered table and the columns that the study
-// says it has. The lineage comes first, then the audit, then the model.
-func (b *baseData) described(name string) (key, columns []string, _ error) {
+// described finds the keys of a registered table and the columns that the study
+// says it has. The keys of the lineage come first, then those of the audit and of
+// the model.
+func (b *baseData) described(name string) (keys [][]string, columns []string, _ error) {
 	add := func(table string, by []string, more ...string) {
 		if table != name {
 			return
 		}
-		if len(key) == 0 {
-			key = by
+		if len(by) > 0 && !slices.Contains(by, "") && !slices.ContainsFunc(keys, func(k []string) bool { return slices.Equal(k, by) }) {
+			keys = append(keys, by)
 		}
 		for _, c := range slices.Concat(by, more) {
 			if c != "" && !slices.Contains(columns, c) {
@@ -305,38 +326,20 @@ func (b *baseData) described(name string) (key, columns []string, _ error) {
 	for _, n := range b.decl.Flow.Nodes {
 		add(strings.TrimPrefix(n.File, "evidence/files/"), []string{n.Key})
 	}
-	var audited struct {
-		Schema     string `json:"schema"`
-		Candidates struct {
-			Table  string `json:"table"`
-			Key    string `json:"key"`
-			Entity string `json:"entity"`
-			Time   string `json:"time"`
-		} `json:"candidates"`
-		Sources []struct {
-			ID     string            `json:"id"`
-			Table  string            `json:"table"`
-			Key    []string          `json:"key"`
-			Values []string          `json:"values,omitempty"`
-			Label  map[string]string `json:"label,omitempty"`
-			From   *struct {
-				By     string            `json:"by"`
-				Files  map[string]string `json:"files"`
-				Key    []string          `json:"key"`
-				Values []string          `json:"values,omitempty"`
-			} `json:"from,omitempty"`
-		} `json:"sources"`
-	}
 	tables := map[string]string{}
 	if raw, ok := b.files["audit.json"]; ok {
-		if exact(raw, &audited) != nil || audited.Schema != "ariadne.audit/v1" {
-			return nil, nil, fmt.Errorf("%w: 核对声明 audit.json 无法读取，不能确定资料的键", ErrInvalid)
+		d, e := studydecl.Audit(raw)
+		if c := d.Candidates; e == nil && slices.Contains([]string{c.Table, c.Key, c.Entity, c.Time}, "") {
+			e = errors.New("$.candidates 不完整")
 		}
-		c := audited.Candidates
+		if e != nil {
+			return nil, nil, fmt.Errorf("%w: 核对声明 audit.json 无法读取，不能确定资料的键：%w", ErrInvalid, e)
+		}
+		c := d.Candidates
 		add(c.Table, []string{c.Key}, c.Entity, c.Time)
-		for _, s := range audited.Sources {
+		for _, s := range d.Sources {
 			tables[s.ID] = s.Table
-			add(s.Table, s.Key, append(slices.Sorted(maps.Values(s.Label)), s.Values...)...)
+			add(s.Table, s.Key, append([]string{s.Label.Product, s.Label.Month}, s.Values...)...)
 			if s.From != nil {
 				add(s.Table, s.Key, s.From.By)
 				for _, file := range s.From.Files {
@@ -345,35 +348,16 @@ func (b *baseData) described(name string) (key, columns []string, _ error) {
 			}
 		}
 	}
-	var model struct {
-		Products *struct {
-			Table string `json:"table"`
-			Key   string `json:"key"`
-			Lists map[string]struct {
-				Column string `json:"column,omitempty"`
-				Rank   string `json:"rank_by,omitempty"`
-			} `json:"lists,omitempty"`
-		} `json:"products,omitempty"`
-		Variables map[string]struct {
-			Source string `json:"source,omitempty"`
-			Column string `json:"column,omitempty"`
-			Lag    *struct {
-				Source string `json:"source"`
-				Value  string `json:"value"`
-			} `json:"lag,omitempty"`
-		} `json:"variables,omitempty"`
-	}
 	if raw, ok := b.files["model.json"]; ok {
-		if exact(raw, &model) != nil {
-			return nil, nil, fmt.Errorf("%w: 模型声明 model.json 无法读取，不能确定资料的键", ErrInvalid)
+		d, e := modelDecl(raw)
+		if e != nil {
+			return nil, nil, e
 		}
-		if x := model.Products; x != nil {
-			add(x.Table, []string{x.Key})
-			for _, l := range x.Lists {
-				add(x.Table, nil, l.Column, l.Rank)
-			}
+		add(d.Products.Table, []string{d.Products.Key})
+		for _, l := range d.Products.Lists {
+			add(d.Products.Table, nil, l.Column, l.RankBy)
 		}
-		for _, v := range model.Variables {
+		for _, v := range d.Variables {
 			add(tables[v.Source], nil, v.Column)
 			if v.Lag != nil {
 				add(tables[v.Lag.Source], nil, v.Lag.Value)
@@ -381,7 +365,20 @@ func (b *baseData) described(name string) (key, columns []string, _ error) {
 		}
 	}
 	slices.Sort(columns)
-	return key, columns, nil
+	return keys, columns, nil
+}
+
+// modelDecl reads a declared model as the check of its report does. Without the
+// place of the report nothing tells what a run estimates.
+func modelDecl(raw []byte) (studydecl.ModelDecl, error) {
+	d, e := studydecl.Model(raw)
+	if e == nil && (d.Output == "" || d.Stage.Step < 0 || d.Stage.Stage < 0) {
+		e = errors.New("$.output 或 $.stage 不完整")
+	}
+	if e != nil {
+		return d, fmt.Errorf("%w: 模型声明 model.json 无法读取，不能核对估计：%w", ErrInvalid, e)
+	}
+	return d, nil
 }
 
 func rowCount(file string, old, next int) []DataChange {
@@ -477,7 +474,8 @@ func arrival(kind string, old, next row) string {
 }
 
 // reachedBy follows the declared flow from the replaced files. A script, or a
-// table without a place in the flow, can alter every step.
+// table without a place in the flow, can alter every step. The coefficient is
+// only reached through an estimate.
 func (b *baseData) reachedBy(p *Proposal) []Reached {
 	if p.Scope != scopeInputs {
 		return b.reaches()
@@ -493,7 +491,8 @@ func (b *baseData) reachedBy(p *Proposal) []Reached {
 	out := b.downstream(func(n lineage.FlowNode) bool {
 		return all && raw(n.Kind) || files[cmp.Or(n.File, b.decl.Levels[n.Level].File)]
 	})
-	return slices.DeleteFunc(out, func(x Reached) bool { return raw(x.Kind) })
+	linked := estimates(out)
+	return slices.DeleteFunc(out, func(x Reached) bool { return raw(x.Kind) || x.Kind == "coefficient" && !linked })
 }
 
 type report struct {
@@ -510,22 +509,16 @@ func reported(v *baseline.VerifiedRun) (*report, error) {
 	if i < 0 {
 		return nil, nil
 	}
-	read := func(name string, x any) error {
-		raw, e := v.Evidence(name)
-		if e == nil {
-			e = exact(raw, x)
-		}
-		return e
+	raw, e := v.Evidence("evidence/files/" + v.Manifest.Files[i].Path)
+	if e != nil {
+		return nil, e
 	}
-	var decl struct {
-		Schema string `json:"schema"`
-		Output string `json:"output"`
-	}
-	if read("evidence/files/"+v.Manifest.Files[i].Path, &decl) != nil || decl.Schema != "ariadne.model-decl/v1" || decl.Output == "" {
-		return nil, fmt.Errorf("%w: 模型声明 model.json 无法读取，不能核对估计", ErrInvalid)
+	decl, e := modelDecl(raw)
+	if e != nil {
+		return nil, e
 	}
 	var r report
-	if read("outputs/"+decl.Output, &r) != nil || r.Schema != "ariadne.model-report/v1" || r.Term == "" {
+	if raw, e = v.Evidence("outputs/" + decl.Output); e != nil || exact(raw, &r) != nil || r.Schema != "ariadne.model-report/v1" || r.Term == "" {
 		return nil, fmt.Errorf("%w: 模型报告 %q 无法读取，不能核对估计", ErrInvalid, decl.Output)
 	}
 	return &r, nil
@@ -540,9 +533,11 @@ func (d *Dispatcher) baseReport(b *baseData) (*report, error) {
 	return reported(v)
 }
 
-// missed names what kept a run from being compared with its preview: content
-// that is not the content of the proposal, or no report of a declared model. A
-// run that failed, was stopped or ran out of time has its own reason.
+// missed names what kept a run from being compared with its preview although
+// every program ended well: content that is not the content of the proposal, a
+// registered file that was written to, or no file that the preview has or report
+// of a declared model. A run that failed, was stopped or ran out of time has its own
+// reason.
 func (d *Dispatcher) missed(v *baseline.VerifiedRun, b *baseData) ([]string, error) {
 	if x := v.Record.Refusal; x != nil && x.Kind == "hash_mismatch" {
 		return slices.Sorted(slices.Values(x.Paths)), nil
@@ -550,20 +545,50 @@ func (d *Dispatcher) missed(v *baseline.VerifiedRun, b *baseData) ([]string, err
 	if v.Record.Status != "failed" || len(v.Record.Steps) == 0 {
 		return nil, nil
 	}
+	diff, watched := map[string]bool{}, map[string]bool{}
+	for _, f := range b.manifest.Files {
+		watched[f.Path] = true
+	}
+	for _, file := range b.commands.Preview.Outputs {
+		watched[file] = true
+	}
 	for _, step := range v.Record.Steps {
 		for _, st := range step.Stages {
 			if st.ExitCode == nil || *st.ExitCode != 0 {
 				return nil, nil
 			}
 		}
+		for _, c := range slices.Concat(step.Before, step.After) {
+			if watched[c.Path] {
+				diff[c.Path] = true
+			}
+		}
 	}
-	if base, e := d.baseReport(b); e != nil || base == nil {
+	for _, file := range b.commands.Preview.Outputs {
+		if collected(v, file) == "" {
+			diff["outputs/"+file] = true
+		}
+	}
+	base, e := d.baseReport(b)
+	if e != nil {
 		return nil, e
 	}
-	if _, e := reported(v); e != nil {
-		return []string{"model_report"}, nil
+	if base != nil {
+		if _, e = reported(v); e != nil {
+			diff["model_report"] = true
+		}
 	}
-	return nil, nil
+	return sorted(diff), nil
+}
+
+// collected is the digest of an output in the archive, or empty without one.
+func collected(v *baseline.VerifiedRun, file string) string {
+	for _, o := range v.Record.Outputs {
+		if o.Path == file && o.Error == "" {
+			return o.SHA256
+		}
+	}
+	return ""
 }
 
 // driftInputs adds what the comparison of the tables cannot see: that the run

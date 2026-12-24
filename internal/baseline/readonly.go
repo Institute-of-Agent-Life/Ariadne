@@ -1,6 +1,7 @@
 package baseline
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -90,7 +91,13 @@ func (r *review) recorded() error {
 		return err
 	}
 	var c Comparison
-	if json.Unmarshal(raw, &c) != nil || c.Schema != r.result.Schema || c.RunJSONSHA256 != r.runHash || c.ManifestSHA256 != r.record.ManifestSHA256 {
+	if json.Unmarshal(raw, &c) != nil {
+		return errComparison
+	}
+	// Written again it is the same, so nothing that is read later is absent. The
+	// two details follow from the manifest and not from the absent file.
+	same, err := document(c)
+	if err != nil || !bytes.Equal(same, raw) || (c.NumericDetails == nil) != (r.result.NumericDetails == nil) || (c.MembershipDetails == nil) != (r.result.MembershipDetails == nil) || c.Schema != r.result.Schema || c.RunJSONSHA256 != r.runHash || c.ManifestSHA256 != r.record.ManifestSHA256 {
 		return errComparison
 	}
 	r.result, r.data = &c, raw

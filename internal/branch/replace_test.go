@@ -617,6 +617,51 @@ func TestReplaceMislabeled(t *testing.T) {
 			f.propose(t, f.input("pair", f.pair(t, units, 2, f.newUnits(t))...))
 		})
 	}
+	// Nothing says that this one is a table but its name.
+	t.Run("exported table", func(t *testing.T) {
+		const export = "data/comments_export.csv"
+		f := inputs(t, func(src string) {
+			register(t, filepath.Join(src, "t01/base.manifest.json"), export, "script", read(t, filepath.Join(src, "t01", export)))
+		})
+		for _, next := range []string{"comment_id\nc1\n", "import sys\nprint(len(sys.argv))\n"} {
+			f.refuses(t, f.input("upload", f.put(t, export, upload(next), []byte(next))), ErrScope, "没有登记为资料或脚本")
+		}
+		if got, e := list(f.Dispatcher.work, "code_changes"); e == nil && len(got) > 0 {
+			t.Error("a change of code is on record", got)
+		}
+	})
+	t.Run("table of a description", func(t *testing.T) {
+		const odd, notes, tabs = "data/extra.dat", "data/notes.dat", "data/tabs.tsv"
+		f := inputs(t, func(src string) {
+			manifest := filepath.Join(src, "t01/base.manifest.json")
+			for name, data := range map[string]string{extra: table, odd: "k,v\n8,9\n", notes: "k,v\n5,6\n", tabs: "k\tv\n1\ta,b\n2\tc\n"} {
+				register(t, manifest, name, "input", []byte(data))
+			}
+			register(t, manifest, about, "input", describe(measured("t01", 4), []byte(table)))
+			register(t, manifest, "odd/measurement.json", "input", describe(measured("t01", 6), []byte("k,v\n8,9\n")))
+			register(t, manifest, "scripts/extra.py", "script", []byte("k,v\n7,7\n"))
+			register(t, manifest, "code/measurement.json", "input", describe(measured("t01", 8), []byte("k,v\n7,7\n")))
+		})
+		pair := func(table, about string, version int, data string) []Replace {
+			ref := measured("t01", version)
+			return []Replace{f.put(t, table, Source{Measurement: ref, File: "csv"}, []byte(data)), f.put(t, about, Source{Measurement: ref, File: "sidecar"}, describe(ref, []byte(data)))}
+		}
+		f.refuses(t, f.input("notes", f.put(t, notes, f.output("n"), []byte("k,v\n5,7\n"))), ErrScope, "没有登记为资料或脚本")
+		// A script cannot have the content of a table, old or new.
+		f.refuses(t, f.input("was", f.put(t, "scripts/extra.py", upload("pass\n"), []byte("pass\n"))), ErrScope, "没有登记为资料或脚本")
+		code := func(data string) Replace { return f.put(t, cleaner, upload(data), []byte(data)) }
+		for _, data := range []string{table, f.original(t, comments)} {
+			f.refuses(t, f.input("code", code(data)), ErrScope, "不是脚本")
+		}
+		f.refuses(t, f.input("both", append(pair(extra, about, 5, "k,v\n1,3\n"), code("k,v\n1,3\n"))...), ErrScope, "不能作为脚本")
+		f.execute(t, f.authorize(t, f.propose(t, f.input("pair", pair(extra, about, 5, "k,v\n1,3\n")...))), 0)
+		f.propose(t, f.input("odd", pair(odd, "odd/measurement.json", 7, "k,v\n8,8\n")...))
+		v, e := f.Preview(f.propose(t, f.input("tabs", f.put(t, tabs, f.output("t"), []byte("k\tv\tw\n1\ta,b\t\n")))).ID)
+		must(t, e)
+		if !v.InScope || find(v.DataChanges, "column", tabs, "w") == nil || find(v.DataChanges, "rows", tabs, "") == nil {
+			t.Error(v.Status, v.Error, v.DataChanges)
+		}
+	})
 	t.Run("declared table", func(t *testing.T) {
 		f := inputs(t, func(src string) {
 			register(t, filepath.Join(src, "t01/base.manifest.json"), comments, "script", read(t, filepath.Join(src, "t01", comments)))

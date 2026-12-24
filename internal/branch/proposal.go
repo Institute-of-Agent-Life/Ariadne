@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -71,16 +70,21 @@ func (p *Proposal) intact(id string) bool {
 	return p.ID == id && p.Schema == "ariadne.proposal/v1" && p.ID == proposalID(p.Base.Run, p.RequestID) && p.ContentSHA256 == p.digest() && p.Prior == nil
 }
 
-// ParseReplacing reads the record of a proposal that replaces inputs, for a reader
-// that has to know which content is data. Anything that could be read in another
-// way is an error.
-func ParseReplacing(raw []byte, id string, study refs.Study) (*Proposal, error) {
+// ParseProposal reads the record of a proposal for a reader that has to know which
+// content is data. Everything that says whether inputs are replaced has to agree,
+// or the content could be taken for something else.
+func ParseProposal(raw []byte, id string, study refs.Study) (*Proposal, error) {
 	var p Proposal
-	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &p) != nil || canonical(json.RawMessage(raw)) != canonical(p) {
+	if json.Unmarshal(raw, &p) != nil || !bytes.Equal(encode(p), raw) {
 		return nil, ErrInvalid
 	}
-	if !p.intact(id) || p.Scope != scopeInputs || len(p.Replace) == 0 {
+	if !p.intact(id) {
 		return nil, ErrStale
+	}
+	inputs := p.Scope == scopeInputs
+	changed := slices.ContainsFunc(p.Changes, func(c Change) bool { return c.Lever == scopeInputs })
+	if inputs != (len(p.Replace) > 0) || inputs != changed || inputs && (p.Code != nil) != (len(p.scripts()) > 0) {
+		return nil, ErrScope
 	}
 	for i, r := range p.Replace {
 		if i > 0 && p.Replace[i-1].Path >= r.Path || !contentHash.MatchString(r.SHA256) || !r.Source.from(r, study) {
@@ -88,6 +92,20 @@ func ParseReplacing(raw []byte, id string, study refs.Study) (*Proposal, error) 
 		}
 	}
 	return &p, nil
+}
+
+// CheckCode verifies the record and the content of the changed scripts that a
+// proposal is bound to. read opens a file of the workspace. The result names the
+// file that is missing or altered.
+func (p *Proposal) CheckCode(read func(string) ([]byte, error)) (string, error) {
+	if p.Code == nil {
+		return "", nil
+	}
+	c, at, e := openChange(p.Code, read)
+	if e == nil && p.Scope == scopeInputs && !slices.Equal(c.Files, p.scripts()) {
+		e = ErrScope
+	}
+	return at, e
 }
 func (d *Dispatcher) Proposals() ([]Proposal, error) {
 	dirs, e := list(d.work, "proposals")

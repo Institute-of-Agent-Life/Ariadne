@@ -1,7 +1,7 @@
 package bundle
 
 import (
-	"encoding/json"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -21,13 +21,15 @@ var (
 )
 
 // replaced adds the data that a proposal puts in the place of an input to the
-// raw inputs. It is raw before any run has read it, wherever a copy lies. Only
-// the digests in the proposal decide. A proposal that does not state them
-// clearly may stand for any data, so it is an error.
+// raw inputs. It is raw before any run has read it, wherever a copy lies. Every
+// proposal is read strictly before it counts as one that replaces nothing. One
+// that does not state its content clearly may stand for any data, so it is an
+// error.
 //
-// A program can also have changed the copy that it was given, and no digest tells
-// that. So whatever lies in the place of an input is raw, for every proposal.
-func (c *catalog) replaced(owners map[string]owner) error {
+// A program can also have changed the copy that it was given, and only the place
+// tells that. So whatever lies in the place of an input is raw, for every
+// proposal, and so is a copy of it.
+func (c *catalog) replaced(owners map[string]owner, q Request) error {
 	kept, stated := map[string][]string{}, map[string]bool{}
 	bad := map[string]bool{}
 	inputs := map[string]map[string]bool{} // of the run of each proposal
@@ -46,8 +48,12 @@ func (c *catalog) replaced(owners map[string]owner) error {
 		if m == nil || owners[p] == foreign {
 			continue
 		}
-		var x branch.Proposal
-		if json.Unmarshal(f.data, &x) != nil {
+		if owners[p] == local|foreign && !q.Settings.ExcludeShared {
+			delete(kept, m[1]) // the export is refused for that
+			continue
+		}
+		x, e := branch.ParseProposal(f.data, m[2], refs.Study{ID: c.study.ID, Synthetic: c.study.Synthetic})
+		if e != nil {
 			bad[p] = true
 			continue
 		}
@@ -58,15 +64,15 @@ func (c *catalog) replaced(owners map[string]owner) error {
 				at[strings.ToLower(f.Path)] = true
 			}
 		}
-		if x.Scope != "inputs" && len(x.Replace) == 0 && len(kept[m[1]]) == 0 {
+		if len(x.Replace) == 0 {
 			continue
 		}
-		y, e := branch.ParseReplacing(f.data, m[2], refs.Study{ID: c.study.ID, Synthetic: c.study.Synthetic})
-		if e != nil {
-			bad[p] = true
-			continue
+		if q.Profile == Handoff {
+			if piece, e := x.CheckCode(c.open); e != nil {
+				bad["workspace/"+piece] = true
+			}
 		}
-		for _, r := range y.Replace {
+		for _, r := range x.Replace {
 			file := m[1] + "/source/replace/" + r.SHA256
 			if !slices.Contains(kept[m[1]], file) {
 				bad[p] = true
@@ -89,9 +95,12 @@ func (c *catalog) replaced(owners map[string]owner) error {
 			}
 		}
 	}
-	for p := range c.files {
+	for p, f := range c.files {
 		if m := executed.FindStringSubmatch(p); m != nil && inputs[m[1]][strings.ToLower(m[2])] {
 			c.placed[p] = true
+			if len(f.data) > 0 { // any empty file would be a copy
+				c.inputs[estmodel.SHA(f.data)] = true
+			}
 		}
 	}
 	if len(bad) > 0 {
@@ -100,9 +109,23 @@ func (c *catalog) replaced(owners map[string]owner) error {
 	return nil
 }
 
-// replacements are the digests of the data that the proposals of a workspace put in.
-func replacements(d *branch.Dispatcher) map[string]bool {
-	out := map[string]bool{}
+func (c *catalog) open(name string) ([]byte, error) {
+	f, ok := c.files["workspace/"+name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return f.data, nil
+}
+
+// replacements are the digests of the data that the proposals of a handoff put in
+// the place of an input, and of what the handoff says lay in such a place later.
+func replacements(d *branch.Dispatcher, items []Item) map[string]bool {
+	out, lay := map[string]bool{}, map[string][]string{}
+	for _, it := range items {
+		if m := executed.FindStringSubmatch(it.Path); m != nil && it.Decision == Withhold && it.Reason == ExcludedRaw {
+			lay[m[1]] = append(lay[m[1]], it.SHA256)
+		}
+	}
 	entries, _ := storage.List(d.Workspace(), "proposals")
 	for _, x := range entries {
 		p, e := d.Proposal(x.Name())
@@ -113,6 +136,9 @@ func replacements(d *branch.Dispatcher) map[string]bool {
 			if r.Role == "input" {
 				out[r.SHA256] = true
 			}
+		}
+		for _, sha := range lay["workspace/proposals/"+p.ID] {
+			out[sha] = true
 		}
 	}
 	return out

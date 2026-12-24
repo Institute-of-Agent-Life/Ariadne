@@ -1,6 +1,7 @@
 package decision
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"slices"
@@ -223,7 +224,7 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 		return nil
 	}
 	detail := "未重算"
-	previewed := v != nil
+	previewed, seen := v != nil, v
 	if !previewed {
 		v, detail = &branch.Preview{}, "未计算"
 	} else if ref, e := t.Pin(record.Ref{Kind: "preview", ID: id, Version: v.Version}); e != nil {
@@ -236,8 +237,9 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 		return e
 	}
 	var reached []branch.Reached
+	linked := false
 	if f != nil {
-		reached = f.Reaches(p)
+		reached, linked = f.Reaches(p, seen)
 	}
 	unit := func(kind, key string) string {
 		if kind == "record" {
@@ -247,7 +249,7 @@ func (t *draft) causes(id string, p *branch.Proposal, v *branch.Preview, leaves 
 	}
 	add := func(c Cause, touches func(kind, key string) bool) {
 		c.Proposal, c.Leaves = id, leaves
-		g := Group{Cause: c, Previewed: previewed, Untraceable: len(reached) == 0, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}}
+		g := Group{Cause: c, Previewed: previewed, Untraceable: !linked, Required: []Affected{}, Candidates: []Affected{}, Computed: []Affected{}}
 		if f == nil {
 			t.p.Groups = append(t.p.Groups, g)
 			return
@@ -326,9 +328,6 @@ var tables = map[string]string{"membership": "record", "unit": "unit", "sample":
 
 // differs tells how one row differs. Any column can, not only those that count.
 func differs(x branch.DataChange) string {
-	if x.Change != "changed" {
-		return x.Change
-	}
 	value := func(s *string) string {
 		if s == nil {
 			return "—"
@@ -339,7 +338,11 @@ func differs(x branch.DataChange) string {
 	for _, f := range x.Fields {
 		out = append(out, f.Column+" "+value(f.Old)+" → "+value(f.New))
 	}
-	return strings.Join(out, "；")
+	list := strings.Join(out, "；")
+	if x.Change == "changed" || list == "" {
+		return cmp.Or(list, x.Change)
+	}
+	return x.Change + "：" + list
 }
 
 // near reports whether an object that was left out belongs to one cause.

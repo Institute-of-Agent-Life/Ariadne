@@ -67,15 +67,22 @@ func ReadChange(work *os.Root, id string) (json.RawMessage, error) {
 }
 
 func (d *Dispatcher) change(ref *Code) (*scriptChange, error) {
+	x, _, e := openChange(ref, func(name string) ([]byte, error) { return readFile(d.work, name) })
+	return x, e
+}
+
+// openChange also names the file that it could not take.
+func openChange(ref *Code, read func(string) ([]byte, error)) (_ *scriptChange, at string, _ error) {
+	at = "code_changes/" + ref.ID + ".json"
 	if !valid(ref.ID) {
-		return nil, ErrInvalid
+		return nil, at, ErrInvalid
 	}
-	raw, e := readFile(d.work, "code_changes/"+ref.ID+".json")
+	raw, e := read(at)
 	if e != nil {
-		return nil, e
+		return nil, at, e
 	}
 	if hash(raw) != ref.SHA256 {
-		return nil, fmt.Errorf("%w: 代码变更 %s", ErrStale, ref.ID)
+		return nil, at, fmt.Errorf("%w: 代码变更 %s", ErrStale, ref.ID)
 	}
 	var c struct {
 		Job   string        `json:"job"`
@@ -85,29 +92,30 @@ func (d *Dispatcher) change(ref *Code) (*scriptChange, error) {
 	// Equal canonical forms leave no room for a missing, unknown or
 	// differently spelled field.
 	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(strings.NewReader(string(raw)))) || json.Unmarshal(raw, &c) != nil || canonical(json.RawMessage(raw)) != canonical(c) {
-		return nil, fmt.Errorf("%w: 代码变更 %s 格式不符", ErrInvalid, ref.ID)
+		return nil, at, fmt.Errorf("%w: 代码变更 %s 格式不符", ErrInvalid, ref.ID)
 	}
 	if ref.ID != "cc-"+canonical(map[string]any{"job": c.Job, "files": c.Files})[:32] {
-		return nil, fmt.Errorf("%w: 代码变更 %s", ErrStale, ref.ID)
+		return nil, at, fmt.Errorf("%w: 代码变更 %s", ErrStale, ref.ID)
 	}
 	if !valid(c.Job) || len(c.Files) == 0 {
-		return nil, ErrInvalid
+		return nil, at, ErrInvalid
 	}
 	x := &scriptChange{Raw: raw, Files: c.Files, Data: map[string][]byte{}}
 	for i, f := range c.Files {
 		if i > 0 && c.Files[i-1].Path >= f.Path || !contentHash.MatchString(f.After) {
-			return nil, fmt.Errorf("%w: 代码变更 %q", ErrInvalid, f.Path)
+			return nil, at, fmt.Errorf("%w: 代码变更 %q", ErrInvalid, f.Path)
 		}
-		data, e := readFile(d.work, "code_changes/"+ref.ID+".files/"+f.After)
+		file := "code_changes/" + ref.ID + ".files/" + f.After
+		data, e := read(file)
 		if e != nil {
-			return nil, e
+			return nil, file, e
 		}
 		if hash(data) != f.After {
-			return nil, fmt.Errorf("%w: 代码变更 %q", ErrStale, f.Path)
+			return nil, file, fmt.Errorf("%w: 代码变更 %q", ErrStale, f.Path)
 		}
 		x.Data[f.Path] = data
 	}
-	return x, nil
+	return x, at, nil
 }
 
 // Case variants name the same file on the default macOS volume.

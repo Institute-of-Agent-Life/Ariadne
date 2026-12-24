@@ -256,7 +256,7 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 				c.omitted[it.Path] = it
 			}
 		}
-		c.put = replacements(d)
+		c.put = replacements(d, m.Items)
 	}
 	for _, x := range [][2]string{{"runs", runs}, {"workspace", work}} {
 		root, e := os.OpenRoot(x[1])
@@ -324,7 +324,7 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	if e := c.history(); e != nil {
 		return nil, e
 	}
-	if e := c.replaced(owners); e != nil {
+	if e := c.replaced(owners, q); e != nil {
 		return nil, e
 	}
 	var sharedLine, unknownLine error
