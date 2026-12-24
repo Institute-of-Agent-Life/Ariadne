@@ -2,7 +2,6 @@ package ruleset
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -229,6 +228,16 @@ func (r *Reader) proposal(ref refs.Ref) (Suggestion, *Content, error) {
 	return x, c, fs.Decode(b, c)
 }
 
+// tells is what somebody learns who hears that a proposal has some items or not. Only
+// what its ruleset has labelled can be risky.
+func (x *Suggestion) tells(ref refs.Ref, said any) []part {
+	out := []part{{said, about{x.Dataset, x.Definition, ref, ""}}}
+	if x.Ruleset != nil {
+		out = append(out, part{said, about{x.Dataset, x.Definition, *x.Ruleset, ""}})
+	}
+	return out
+}
+
 // Suggested shows a proposal: a rule in words first, then the cases for which its
 // readings differ, then how it is computed.
 func (s *Store) Suggested(study refs.Study, by refs.Actor, ref refs.Ref) (out *Content, err error) {
@@ -238,11 +247,7 @@ func (s *Store) Suggested(study refs.Study, by refs.Actor, ref refs.Ref) (out *C
 			return nil, err
 		}
 		out = c
-		parts := []part{{c, about{x.Dataset, x.Definition, ref, ""}}}
-		if x.Ruleset != nil { // and only what that has labelled can be risky
-			parts = append(parts, part{c.Risks, about{x.Dataset, x.Definition, *x.Ruleset, ""}})
-		}
-		return parts, nil
+		return x.tells(ref, c), nil
 	})
 	if err != nil {
 		return nil, err
@@ -251,9 +256,9 @@ func (s *Store) Suggested(study refs.Study, by refs.Actor, ref refs.Ref) (out *C
 }
 
 // follows notes the proposal that a rule comes from. Its cases were looked at even
-// if the researcher left them out.
-func (r *Reader) follows(x *Rule, suggestion refs.Ref) error {
-	_, c, err := r.proposal(suggestion)
+// if the researcher left them out, and the rule says so.
+func (r *Reader) follows(tx *refs.Tx, x *Rule, suggestion refs.Ref) error {
+	s, c, err := r.proposal(suggestion)
 	if err != nil {
 		return err
 	}
@@ -270,7 +275,8 @@ func (r *Reader) follows(x *Rule, suggestion refs.Ref) error {
 		}
 	}
 	x.Suggested = &suggestion
-	return nil
+	_, err = r.note(tx, s.tells(suggestion, c)...)
+	return err
 }
 
 // ReviewRequest is what the researcher makes of a proposal. Accept are risky items
@@ -283,9 +289,11 @@ type ReviewRequest struct {
 	Reason     string   `json:"reason"`
 }
 
+// Review records it. Whether an item is taken or refused says what the assistant
+// named.
 func (s *Store) Review(study refs.Study, by refs.Actor, q ReviewRequest) error {
 	_, err := s.write(study, by, q.RequestID, "rule_suggestion_review", q, nil, func(r *Reader, tx *refs.Tx) error {
-		_, c, err := r.proposal(q.Suggestion)
+		x, c, err := r.proposal(q.Suggestion)
 		if err != nil {
 			return err
 		}
@@ -295,10 +303,17 @@ func (s *Store) Review(study refs.Study, by refs.Actor, q ReviewRequest) error {
 		if len(q.Accept) == 0 {
 			return r.decide(tx, "suggestion_reject", q.Suggestion, nil, q.Reason)
 		}
+		if x.Tool != FlagRisky {
+			return invalid("accept") // of any item
+		}
+		told := x.tells(q.Suggestion, q.Accept)
 		if twice(q.Accept) || slices.ContainsFunc(q.Accept, func(i string) bool {
 			return !slices.ContainsFunc(c.Risks, func(x Risk) bool { return x.Item == i })
 		}) {
-			return invalid("accept")
+			return &telling{invalid("accept"), told}
+		}
+		if _, err = r.note(tx, told...); err != nil {
+			return err
 		}
 		return r.decide(tx, "suggestion_adopt", q.Suggestion, q.Accept, q.Reason)
 	})
@@ -332,7 +347,8 @@ func (r *Reader) decide(tx *refs.Tx, kind string, suggestion refs.Ref, value any
 }
 
 // standing finds the word of the researcher about a proposal. Without one that is lost
-// the word before it would stand again, or none.
+// the word before it would stand again, or none, and so it would if a copy of it lay
+// beside the others.
 func (r *Reader) standing(suggestion refs.Ref, ruleset *refs.Ref, dataset refs.Ref) (*refs.Decided, error) {
 	all, err := r.list(r.Study)
 	if err != nil {
@@ -342,9 +358,16 @@ func (r *Reader) standing(suggestion refs.Ref, ruleset *refs.Ref, dataset refs.R
 		if x.Ref.Kind != decisionKind || *x.Dataset != dataset || digest(x.Ruleset) != digest(ruleset) {
 			continue
 		}
-		if _, err = r.Resolve(x.Ref); isMissing(err) || errors.Is(err, refs.ErrDigest) {
-			return nil, refs.ErrDamaged
-		} else if err != nil {
+		if _, err = load[refs.Decision](r, decisionKind, x.Ref); err != nil {
+			return nil, err
+		}
+	}
+	there, err := r.Decisions(suggestion.Kind, suggestion.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range there {
+		if _, err = r.held(r.Study, decisionKind, d.Ref.ID, d.Ref.Version, refs.Object{Ref: d.Ref}, nil); err != nil {
 			return nil, err
 		}
 	}

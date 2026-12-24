@@ -357,7 +357,7 @@ func (r *Reader) saveRule(tx *refs.Tx, q RuleRequest, parent int, cases []Misuse
 		return refs.Object{}, err
 	}
 	if q.Suggestion != nil {
-		if err = r.follows(&x, *q.Suggestion); err != nil {
+		if err = r.follows(tx, &x, *q.Suggestion); err != nil {
 			return refs.Object{}, err
 		}
 	}

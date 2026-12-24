@@ -1,7 +1,12 @@
 package ruleset
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
@@ -78,4 +83,88 @@ func TestUnreadUses(t *testing.T) {
 	if p = l.preview(q); p.Affected != nil {
 		t.Fatal("nobody knows what was measured", p.Affected)
 	}
+}
+
+// flags is a proposal of an assistant about one item that a ruleset labelled.
+func (l *lab) flags(ruleset, dataset, definition refs.Ref, name string) refs.Ref {
+	l.t.Helper()
+	items := l.items(dataset, name)
+	o, err := l.Propose(jia, bot, coding.Excerpts{Study: jia, Dataset: dataset, Items: items, Fields: []string{"text"}},
+		ProposalRequest{RequestID: l.next(), Tool: FlagRisky, Dataset: dataset, Definition: definition, Ruleset: &ruleset, Risks: []Risk{{items[0], "x", "慢"}}})
+	must(l.t, err)
+	return o.Ref
+}
+
+// Whether an item can be sampled on account of a proposal tells what the assistant
+// named, and that the ruleset labelled it.
+func TestSentIsSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	ruleset, _, definition := l.policed(ordinary(), "id,text\nz,别的\n")
+	dataset := l.data("id,text\na,慢\nb,又慢\nc,好\n")
+	l.ran(ruleset, dataset)
+	proposal := l.flags(ruleset, dataset, definition, "a")
+	review := func(reason string, names ...string) error {
+		return l.Review(jia, me, ReviewRequest{l.next(), proposal, l.items(dataset, names...), reason})
+	}
+	must(t, review("x")) // which says nothing about any item
+	refusedFor(t, review("", "b"), "reason_missing")
+	equal(t, l.seenOf(dataset, ruleset, proposal), "")
+	open := filepath.Join(l.dir, "intents", jia.Dir())
+	must(t, os.Chmod(open, 0500))
+	err := review("x", "c")
+	must(t, os.Chmod(open, 0700))
+	if err == nil || errors.Is(err, refs.ErrInvalid) {
+		t.Fatal("told without a note", err)
+	}
+	equal(t, l.seenOf(dataset, ruleset, proposal), "")
+	names(t, review("x", "b"), "accept")
+	equal(t, l.seenOf(dataset, ruleset, proposal), "A:b B:b")
+	must(t, review("x", "a"))
+	equal(t, l.seenOf(dataset, ruleset, proposal), "A:a A:b B:a B:b")
+	n := len(l.events(dataset, coding.SeenEvent))
+	names(t, review("x", "a", "b"), "accept")
+	equal(t, len(l.events(dataset, coding.SeenEvent)), n)
+	l.judge(dataset, definition, "a", "negative")
+	for _, e := range l.events(dataset, coding.JudgedEvent) {
+		var x coding.Judgment
+		must(t, json.Unmarshal(e.Body, &x))
+		if !slices.Contains(x.Seen, ruleset) || !slices.Contains(x.Seen, proposal) {
+			t.Fatal("it counts as independent", x.Seen)
+		}
+	}
+}
+
+// The sample has the words of the assistant, however the item got there.
+func TestSampledWordsAreSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	ruleset, dataset, definition := l.policed(ordinary(), "id,text\na,慢\nb,又慢\n")
+	l.ran(ruleset, dataset)
+	proposal, a := l.flags(ruleset, dataset, definition, "a"), l.items(dataset, "a")
+	_, err := l.write(jia, me, l.next(), "test", nil, nil, func(r *Reader, tx *refs.Tx) error { return r.decide(tx, "suggestion_adopt", proposal, a, "x") })
+	must(t, err)
+	l.draws(ruleset, dataset)
+	if seen := l.seenOf(dataset, ruleset, proposal); !strings.Contains(seen, "B:a") || strings.Contains(seen, "B:b") {
+		t.Fatal(seen)
+	}
+}
+
+// A rule keeps from which cases it was made, also those that the researcher left out.
+func TestRuleOfProposalIsSeen(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\nc,好\n"), l.define(tone())
+	c := l.items(dataset, "c")
+	w := wording(definition, words("慢"), "negative")
+	mine := w
+	w.Discriminating, w.Readings = []Discriminating{{dataset, c[0], "negative", None}}, &Readings{A: "慢就算", B: "抱怨才算"}
+	o, err := l.Propose(jia, bot, coding.Excerpts{Study: jia, Dataset: dataset, Items: c, Fields: []string{"text"}},
+		ProposalRequest{RequestID: l.next(), Tool: SuggestRule, Dataset: dataset, Definition: definition, Rule: &w})
+	must(t, err)
+	names(t, l.Review(jia, me, ReviewRequest{l.next(), o.Ref, c, "x"}), "accept") // of any item, so that says nothing
+	equal(t, l.seenOf(dataset, o.Ref), "")
+	_, err = l.SaveRule(jia, me, RuleRequest{Head: l.head("", 0), Wording: mine, Suggestion: &o.Ref})
+	must(t, err)
+	equal(t, l.seenOf(dataset, o.Ref), "A:c")
 }

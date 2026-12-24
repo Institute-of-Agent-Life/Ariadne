@@ -139,9 +139,12 @@ func (r *Reader) learn(p part, learnt map[about]bool) error {
 			if item, ok := x["item"].(string); ok {
 				at.item = item
 			}
-			labelled := at // by a ruleset that need not be the one that was asked
+			// Its labels can be from another ruleset than the one that was asked, and
+			// that it was picked from a proposal.
+			labelled, picked := at, at
 			labelled.by = refIn(x["rule"], "ruleset", at.by)
-			if err := tells(labelled); err != nil {
+			picked.by = refIn(x["suggestion"], "rule_suggestion", refs.Ref{})
+			if err := errors.Join(tells(labelled), tells(picked)); err != nil {
 				return err
 			}
 			for _, y := range x {

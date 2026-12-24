@@ -27,8 +27,9 @@ func (x *Stored) about(ruleset, dataset refs.Ref) bool {
 	return x.Ruleset != nil && x.Dataset != nil && *x.Ruleset == ruleset && *x.Dataset == dataset
 }
 
-// onList are the kinds of which every version is on the list.
-var onList = []string{"rule", "ruleset", "rule_run", "rule_adoption", "rule_correction", "rule_suggestion", "similar", "audit_policy", logEndKind}
+// onList are the kinds of which every version is on the list. Of the decisions this
+// package only ever reads those about its own proposals.
+var onList = []string{"rule", "ruleset", "rule_run", "rule_adoption", "rule_correction", "rule_suggestion", "similar", "audit_policy", logEndKind, decisionKind}
 
 // list reads that of this study, or of one beside it.
 func (r *Reader) list(study refs.Study) ([]Stored, error) {
@@ -83,12 +84,10 @@ func (r *Reader) put(tx *refs.Tx, kind, id string, base int, content any) (refs.
 	return o, r.enlist(tx, at)
 }
 
-const last = -1
-
 // Latest reads the last version of something, which has to be the last on the list.
 func (r *Reader) Latest(kind, id string) (refs.Object, error) {
 	o, err := r.Reader.Latest(kind, id)
-	return r.held(r.Study, kind, id, last, o, err)
+	return r.held(r.Study, kind, id, refs.Last, o, err)
 }
 
 // Version reads one version of something.
@@ -114,16 +113,13 @@ func (r *Reader) held(study refs.Study, kind, id string, version int, o refs.Obj
 	if failed != nil {
 		return refs.Object{}, failed
 	}
-	var want refs.Ref
-	for _, x := range all {
-		if x.Ref.Kind == kind && x.Ref.ID == id && (version == last || x.Ref.Version == version) {
-			want = x.Ref
+	return refs.Held(func(yield func(refs.Ref) bool) {
+		for _, x := range all {
+			if !yield(x.Ref) {
+				return
+			}
 		}
-	}
-	if o.Ref != want {
-		return refs.Object{}, refs.ErrDamaged
-	}
-	return o, err
+	}, kind, id, version, o, err)
 }
 
 // every lists what the study has stored of a kind without reading it.

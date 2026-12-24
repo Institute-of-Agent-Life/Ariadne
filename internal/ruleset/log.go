@@ -39,7 +39,7 @@ func (r *Reader) whole(study refs.Study, kind, id string) ([]json.RawMessage, er
 	}
 	o, err := v.Latest(logEndKind, logName(kind, id))
 	if kind != listKind { // where that is gone, all that is stored is on no list
-		o, err = r.held(study, logEndKind, logName(kind, id), last, o, err)
+		o, err = r.held(study, logEndKind, logName(kind, id), refs.Last, o, err)
 	}
 	if isMissing(err) && len(lines) == 0 {
 		return nil, nil

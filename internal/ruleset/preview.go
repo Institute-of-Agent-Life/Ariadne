@@ -77,21 +77,25 @@ func (q *Question) beside() []refs.Study { return []refs.Study{q.Ruleset.Study} 
 // Old is what an item is before a rule changes it: the judgment with whoever made it
 // or let the rules make it, and the lock on it.
 type Old struct {
-	Seq      int           `json:"seq"`
-	Status   string        `json:"status"`
-	Labels   coding.Labels `json:"labels"`
-	Rule     *refs.Ref     `json:"rule"`
-	Reason   string        `json:"original_reason"`
-	By       refs.Actor    `json:"by"`
-	At       time.Time     `json:"at"`
-	LockedBy *coding.Lock  `json:"locked_by"`
+	Seq    int           `json:"seq"`
+	Status string        `json:"status"`
+	Labels coding.Labels `json:"labels"`
+	Rule   *refs.Ref     `json:"rule"`
+	Reason string        `json:"original_reason"`
+	// ReasonCode is a kind of reason, which can stand for the words, and CodeSet the
+	// set whose list says what it means.
+	ReasonCode string       `json:"reason_code"`
+	CodeSet    *refs.Ref    `json:"code_set"`
+	By         refs.Actor   `json:"by"`
+	At         time.Time    `json:"at"`
+	LockedBy   *coding.Lock `json:"locked_by"`
 }
 
 func before(x *coding.State) *Old {
 	if x == nil {
 		return nil
 	}
-	return &Old{x.Seq, x.Status, x.Labels, x.Rule, x.Reason, x.By, x.At, x.Locked}
+	return &Old{x.Seq, x.Status, x.Labels, x.Rule, x.Reason, x.ReasonCode, x.CodeSet, x.By, x.At, x.Locked}
 }
 
 // Hit is an item that gets labels.

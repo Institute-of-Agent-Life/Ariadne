@@ -130,8 +130,9 @@ func (s *Store) Try(study refs.Study, by refs.Actor, q TrialRequest) ([]string, 
 		if err != nil {
 			return nil, err
 		}
-		job, err := s.Scripts.Dispatch(ScriptJob{Grant: Grant{study, nil, q.Dataset, q.Ruleset, sha}, RequestID: "s-" + digest([]string{q.RequestID, sha})[:32],
-			InputSHA256: fs.Hash(input), Script: script, Input: input})
+		// Another study can send the same id, and the sandbox is one for all.
+		g := Grant{study, nil, q.Dataset, q.Ruleset, sha}
+		job, err := s.Scripts.Dispatch(ScriptJob{Grant: g, RequestID: "s-" + digest([]any{q.RequestID, g})[:32], InputSHA256: fs.Hash(input), Script: script, Input: input})
 		if err != nil {
 			return nil, err
 		}
@@ -280,18 +281,19 @@ func answers(f *coding.Frame, output []byte) (outputs, error) {
 // told reads the answer of a script like that of a condition. It is checked as the
 // script wrote it, with all that its definition asks for, before any label is renamed
 // or joined with one of another rule. So an item for which anything is wrong gets
-// nothing from it, and nobody can take it for right under other names.
+// nothing from it, and nobody can take it for right under other names. That none
+// applies is an answer too.
 func (m *machine) told(x *coding.Item, labels coding.Labels) (verdict, coding.Labels) {
 	cannot := func(why ...string) (verdict, coding.Labels) { return verdict{is: Unknown, missing: why}, nil }
 	if labels == nil {
 		return cannot("script_undetermined")
 	}
-	if len(labels) == 0 {
-		return verdict{is: No}, nil
-	}
 	var no *refused
 	if errors.As(coding.ValidateLabels(&m.from, x, labels), &no) {
 		return cannot(no.Reasons...)
+	}
+	if len(labels) == 0 {
+		return verdict{is: No}, nil
 	}
 	out := coding.Labels{}
 	for _, c := range labels {

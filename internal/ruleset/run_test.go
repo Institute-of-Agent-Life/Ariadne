@@ -326,7 +326,7 @@ func TestResearcherStands(t *testing.T) {
 		must(t, err)
 		equal(t, x.Runs[0].Place, queued.Place)
 		equal(t, x.Runs[0].Now, queued.Now)
-		equal(t, queued.Before, Old{old.Seq, coding.Labelled, old.Labels, nil, reason, me, said[name], old.Locked})
+		equal(t, queued.Before, Old{old.Seq, coding.Labelled, old.Labels, nil, reason, "", nil, me, said[name], old.Locked})
 		equal(t, []any{queued.Now.Reason, queued.Now.Labels.IDs(), queued.Now.LockedBy.Reason, queued.Now.By}, []any{"新的理由", []string{"crash"}, "新的锁定", me})
 	}
 	for name, status := range map[string]string{"e": coding.Returned, "f": coding.Undetermined} {
@@ -617,4 +617,47 @@ func TestSwapLabels(t *testing.T) {
 	must(t, err)
 	equal(t, []any{x.Same, x.First, len(x.Changed)}, []any{false, 0, 1})
 	equal(t, []any{x.Changed[0].Original.Labels[0].Count, x.Changed[0].Swapped.Labels[0].Count, l.noted(dataset)}, []any{3, 2, "a"})
+}
+
+// The first judgment about an item can have a code of its set for a reason. That
+// is what stands against a rule as much as words are.
+func TestReasonCodeStands(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset, definition := l.data("id,text\na,慢\nb,好\n"), l.define(tone())
+	item := l.items(dataset, "a")[0]
+	o, err := l.Coding.SaveSet(jia, me, coding.SetRequest{Head: l.head("", 0), Role: coding.Dev, Dataset: dataset, Selection: coding.Selection{Purposive: l.items(dataset, "a", "b")}})
+	must(t, err)
+	set := l.opened(o.Ref)
+	last := 0
+	l.read(func(r *Reader) error { g, err := r.Log(dataset); last = g.Last; return err })
+	must(t, l.Coding.AddReasonCode(jia, me, coding.CodeRequest{RequestID: l.next(), Set: set, LastSeq: last, Code: coding.Code{Code: "speed", Text: "速度"}}))
+	_, err = l.Coding.Judge(jia, me, coding.JudgeRequest{RequestID: l.next(), Dataset: dataset, Set: &set, Definition: definition,
+		Actions: []coding.Action{{Type: coding.JudgedEvent, Item: item, Labels: l.says(dataset, "a", "slow"), ReasonCode: "speed"},
+			{Type: coding.JudgedEvent, Item: l.items(dataset, "b")[0], Labels: l.says(dataset, "b", "crash"), Reason: "新的理由"}}})
+	must(t, err)
+	l.act(dataset, definition, coding.LockedEvent, "a", "核对过")
+
+	coded := func(old *Old) {
+		t.Helper()
+		equal(t, []any{old.ReasonCode, old.CodeSet, old.Reason, old.LockedBy.Reason}, []any{"speed", set, "", "核对过"})
+	}
+	ruleset := l.set(definition, l.gives(definition, words("慢"), "negative"))
+	p := l.preview(asks(ruleset, dataset))
+	coded(p.Conflicts[0].Old)
+	l.approves(asks(ruleset, dataset))
+	l.ran(ruleset, dataset)
+	l.act(dataset, definition, coding.UnlockedEvent, "a", "可以改")
+	l.act(dataset, definition, coding.JudgedEvent, "a", "新的理由", "crash")
+	list, err := l.Queue(jia, me, ruleset, dataset, Conflict)
+	must(t, err)
+	x, err := l.Explain(jia, me, dataset, item)
+	must(t, err)
+	plain, err := l.Explain(jia, me, dataset, l.items(dataset, "b")[0])
+	must(t, err)
+	coded(list[0].Before)
+	coded(x.Runs[0].Place.Before)
+	for _, now := range []*Old{list[0].Now, x.Runs[0].Now, plain.Runs[0].Now} {
+		equal(t, []any{now.Reason, now.ReasonCode, now.CodeSet}, []any{"新的理由", "", nil})
+	}
 }

@@ -476,7 +476,8 @@ func TestScriptUnderItsDefinition(t *testing.T) {
 		"without what it implies": {[]string{"negative"}, func(m *coding.Meaning) {
 			m.Constraints = []coding.Constraint{{Kind: "implies", Labels: []string{"negative", "positive"}}}
 		}, "implies:negative,positive"},
-		"of another language": {[]string{"negative"}, func(m *coding.Meaning) { m.Valid = coding.Valid{Languages: []string{"zh"}} }, "language"},
+		"of another language":                    {[]string{"negative"}, func(m *coding.Meaning) { m.Valid = coding.Valid{Languages: []string{"zh"}} }, "language"},
+		"of another language, without any label": {nil, func(m *coding.Meaning) { m.Valid = coding.Valid{Languages: []string{"zh"}} }, "language"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -487,7 +488,7 @@ func TestScriptUnderItsDefinition(t *testing.T) {
 			from, to := a.define(m), b.define(tone())
 			dataA, dataB := a.data("id,text,language\na,慢,zh\n"), b.data("id,text,language\nd,慢,en\n")
 			_, step := a.scripted(from, func(x inputLine) coding.Labels { return claims(x, c.says...) }, Assign{Label: "slow"})
-			ruleset := a.set(from, step)
+			ruleset := a.set(from, step, drops(words("慢"))) // which no item gets to that the script fails for
 			q := asks(ruleset, dataA)
 			q.Jobs = a.tries(ruleset, dataA)
 			a.approves(q)
@@ -502,7 +503,7 @@ func TestScriptUnderItsDefinition(t *testing.T) {
 			b.approves(q)
 			batch, err := b.Run(yi, me, RunRequest{RequestID: b.next(), Ruleset: ruleset, Dataset: dataB, Jobs: q.Jobs})
 			must(t, err)
-			equal(t, []any{batch.Counts[Ambiguous], batch.Denominators, b.state(dataB, to, "d").Seq}, []any{1, Denominators{1, 1}, 0})
+			equal(t, []any{batch.Counts[Ambiguous], batch.Counts[Filtered], batch.Denominators, b.state(dataB, to, "d").Seq}, []any{1, 0, Denominators{1, 1}, 0})
 		})
 	}
 }
@@ -554,4 +555,30 @@ func TestTryAgain(t *testing.T) {
 		lines[l.short(dataset, x.Item)] = x
 	}
 	equal(t, []any{lines["a"].Text, lines["a"].Values["score"], lines["b"].Text, lines["b"].Missing, lines["b"].Values["score"]}, []any{"慢", nil, nil, "not_collected", "2"})
+}
+
+// Two studies can use one script and send the same id. Each gets a job about its own
+// data.
+func TestTryInTwoStudies(t *testing.T) {
+	t.Parallel()
+	a := fresh(t)
+	b := a.at(yi)
+	from, to := a.define(tone()), b.define(tone())
+	dataA, dataB := a.data("id,text\na,慢\n"), b.data("id,text\nd,很慢\ne,好\n")
+	box, step := a.scripted(from, func(x inputLine) coding.Labels { return claims(x, "slow") }, Assign{Label: "slow"})
+	ruleset := a.set(from, step)
+	try := func(l *lab, dataset refs.Ref) []string {
+		jobs, err := l.Try(l.study, me, TrialRequest{"once", ruleset, dataset})
+		must(t, err)
+		return jobs
+	}
+	q := asks(ruleset, dataA)
+	q.Jobs = try(a, dataA)
+	a.approves(q)
+	other := asks(ruleset, dataB)
+	other.Jobs = try(b, dataB)
+	other.Mapping = &Mapping{from, to, renamed("negative", "negative", "positive", "positive", "slow", "slow", "crash", "crash"), "x"}
+	equal(t, []int{len(box.sent), len(a.preview(q).Agreed) + len(a.preview(q).Hits), len(b.preview(other).Hits)}, []int{2, 1, 2})
+	equal(t, [][]string{try(a, dataA), try(b, dataB)}, [][]string{q.Jobs, other.Jobs})
+	equal(t, len(box.sent), 2)
 }

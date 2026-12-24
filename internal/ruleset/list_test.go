@@ -674,3 +674,49 @@ func TestSameTemplate(t *testing.T) {
 	}
 	equal(t, l.short(dataset, got...), "t0 t1 t2 t3 t4 t5")
 }
+
+// What the researcher decided about a proposal is on the list, and nothing else counts:
+// an earlier word that turns up again under a new name would stand beside the last.
+func TestUnlistedDecision(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	ruleset, dataset, definition := l.policed(ordinary(), "id,text\na,慢\nb,又慢\n")
+	other := l.data("id,text\nc,很慢\n")
+	l.ran(ruleset, dataset)
+	l.ran(ruleset, other)
+	a := l.items(dataset, "a")
+	o, err := l.Propose(jia, bot, coding.Excerpts{Study: jia, Dataset: dataset, Items: a, Fields: []string{"text"}},
+		ProposalRequest{RequestID: l.next(), Tool: FlagRisky, Dataset: dataset, Definition: definition, Ruleset: &ruleset, Risks: []Risk{{a[0], "x", "慢"}}})
+	must(t, err)
+	review := func(items []string) error { return l.Review(jia, me, ReviewRequest{l.next(), o.Ref, items, "x"}) }
+	was := tree(t, l.dir)
+	must(t, review(a))
+	const at = "research-decisions/jia@synthetic/"
+	adopted, more := "", ""
+	for name, text := range tree(t, l.dir) {
+		if _, ok := was[name]; !ok && strings.HasPrefix(name, at) {
+			adopted, more = text, at+"a"+strings.TrimPrefix(name, at)
+		}
+	}
+	must(t, review(nil))
+	flagged := func() (out []Picked, err error) {
+		err = l.Read(jia, nil, func(r *Reader) (err error) { out, err = r.flagged(ruleset, dataset); return err })
+		return out, err
+	}
+	was = tree(t, l.dir)
+	l.instead(map[string]*string{more: &adopted}, func() {
+		_, err := flagged()
+		is(t, err, refs.ErrDamaged)
+		is(t, l.Draw(jia, me, DrawRequest{l.next(), ruleset, dataset}), refs.ErrDamaged)
+		is(t, review(a), refs.ErrDamaged)
+		is(t, review(nil), refs.ErrDamaged)
+	})
+	equal(t, tree(t, l.dir), was)
+	list, err := flagged()
+	must(t, err)
+	equal(t, len(list), 0)
+	l.instead(map[string]*string{more: &adopted}, func() { must(t, l.Draw(jia, me, DrawRequest{l.next(), ruleset, other})) })
+	for _, x := range l.draws(ruleset, dataset).High {
+		equal(t, x.By, "core")
+	}
+}
