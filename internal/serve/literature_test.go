@@ -351,7 +351,7 @@ func TestUpload(t *testing.T) {
 		t.Fatal(left, e)
 	}
 	must(t, os.WriteFile(filepath.Join(w.work, receiptFile(id)), []byte("{}"), 0600))
-	finish(id, 500, "")
+	finish(id, 409, "damaged")
 
 	// All the bytes are there, and yet one chunk is missing.
 	id = w.send("library/uploads", object{"name": "gap.txt", "size": 2, "sha256": hashed([]byte("ab"))})["upload_id"].(string)
@@ -703,6 +703,7 @@ func TestAnswersQuoteResult(t *testing.T) {
 // thought about what its answer may quote.
 func TestEveryAnswerIsSearched(t *testing.T) {
 	others := map[string]string{
+		"POST anchors/resolve": "the text of a record", "POST discussions": "its study",
 		"POST library/uploads/*/chunks": "no text", "POST library/uploads/*/finish": "no text",
 		"GET starts": "each study", "GET ideas": "each study",
 		"GET tasks": "each task", "POST tasks": "its study", "POST delegations": "its study", "POST channels/*/ideas": "no text",
@@ -715,7 +716,8 @@ func TestEveryAnswerIsSearched(t *testing.T) {
 	work, e := os.OpenRoot(t.TempDir())
 	must(t, e)
 	defer work.Close()
-	studies := slices.Concat(libraryRoutes, modelRoutes) // these ask for the study
+	// These ask for the study.
+	studies := slices.Concat(libraryRoutes, modelRoutes, decisionRoutes, newsRoutes, []route{{"GET", "notes", nil}, {"POST", "notes", nil}, {"GET", "discussions", nil}})
 	known := map[string]bool{}
 	for _, x := range routes {
 		name := x.method + " " + x.path

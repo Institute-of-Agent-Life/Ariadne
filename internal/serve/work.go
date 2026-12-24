@@ -238,7 +238,7 @@ func (d *desk) once(id, what string, body []byte, found, run func() (any, error)
 		if v, e = run(); e != nil {
 			// After any other error the effect is as unknown as after a crash, and
 			// a refusal now says nothing about an earlier attempt.
-			if n, code := status(e); n < 500 && code != "unverified" && !cut {
+			if n, code := status(e); n < 500 && code != "unverified" && code != "damaged" && !cut {
 				old.Failed = true
 				e = errors.Join(e, d.keep(name, old))
 			}
