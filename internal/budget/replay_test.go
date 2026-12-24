@@ -376,11 +376,21 @@ func TestThousandCommitments(t *testing.T) {
 	}
 	r := req
 	r.Price = ""
-	start := time.Now()
+	// Other programs on a busy machine must not decide this, so the limit is on
+	// the time that this process itself needed.
+	start, before := time.Now(), spent(t)
 	check(t, s.Locked(func() error { return Reserve(s, &jobs.Job{ID: "final"}, r) }))
-	elapsed := time.Since(start)
-	t.Log("1000", elapsed)
-	if elapsed > time.Second {
-		t.Fatal(elapsed)
+	used := spent(t) - before
+	t.Log("1000", used, "of", time.Since(start))
+	if used > time.Second {
+		t.Fatal(used)
 	}
+}
+
+// spent is the processor time of this process so far.
+func spent(t *testing.T) time.Duration {
+	t.Helper()
+	var u syscall.Rusage
+	check(t, syscall.Getrusage(syscall.RUSAGE_SELF, &u))
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }

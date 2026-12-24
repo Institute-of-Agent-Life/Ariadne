@@ -738,6 +738,11 @@ func TestCoreDies(t *testing.T) {
 				t.Fatal("assistant", started)
 			}
 		}
+		// So can the shell at its gate. Until it is gone the locks of the job may
+		// still be held, and recovery rightly leaves such a job for the next time.
+		for _, name := range []string{"delivery.lock", "run.lock"} {
+			f.unheld("jobs/" + jobs.ID(f.binding.RequestID) + "/" + name)
+		}
 		store, runner := f.s, f.r
 		defer func() { f.s, f.r = store, runner }()
 		for range 2 {

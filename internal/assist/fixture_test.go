@@ -250,6 +250,23 @@ func (f *fixture) body(text string) {
 	must(f.T, os.WriteFile(f.tools+"/body", []byte(text+"\n"), 0600))
 }
 
+// unheld waits until no process holds a lock file. One that stays held fails the test.
+func (f *fixture) unheld(name string) {
+	f.Helper()
+	l, e := f.s.Root.OpenFile(name, os.O_RDWR, 0)
+	if errors.Is(e, os.ErrNotExist) {
+		return
+	}
+	must(f.T, e)
+	defer l.Close()
+	for end := time.Now().Add(20 * time.Second); syscall.Flock(int(l.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			f.Fatal("still held: ", name)
+		}
+	}
+	must(f.T, syscall.Flock(int(l.Fd()), syscall.LOCK_UN))
+}
+
 func (f *fixture) job() *jobs.Job {
 	f.Helper()
 	j, e := f.s.Get(jobs.ID(f.binding.RequestID))
