@@ -171,6 +171,10 @@ func TestStopRunning(t *testing.T) {
 		if name == "too long" {
 			f.r.Channel.Limit = 8 * time.Second // long enough to come up on a busy machine
 		}
+		// Only one that ignores the signal has to use up its time to end.
+		if f.r.Channel.Grace = 20 * time.Second; strings.Contains(c.body, "trap '' TERM") {
+			f.r.Channel.Grace = 300 * time.Millisecond
+		}
 		asked := make(chan error, 1)
 		if c.how == "" {
 			asked <- nil
