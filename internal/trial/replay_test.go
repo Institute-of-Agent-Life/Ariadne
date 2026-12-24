@@ -258,7 +258,11 @@ func unfounded(t *testing.T, f *study.Fixture) {
 		t.Fatal("something applied before", first)
 	}
 	end := window(t, b.Store, "unfounded", b.before, b.after, Demo)
-	t04.Must(t, b.VerifyEvidence("unfounded", end, *bind(t, b.Store, "unfounded", "withdrawn", Withdraw, b.cite(t, x))))
+	ref, yes := *bind(t, b.Store, "unfounded", "withdrawn", Withdraw, b.cite(t, x)), true
+	t04.Must(t, b.VerifyEvidence("unfounded", end, ref))
+	end.Checks = map[Code]Check{Original: {Passed: &yes, ConfirmedBy: "observer", Evidence: []Ref{ref}}}
+	b.end(t, "unfounded", end)
+	b.failed(t, "unfounded", Original, ReplayMismatch) // so nothing is as it was before
 }
 
 // undetermined withdraws an adoption that never applied, because it conflicted with
