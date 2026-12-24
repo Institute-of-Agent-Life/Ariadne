@@ -236,6 +236,11 @@ func TestMeasurements(t *testing.T) {
 	if v := compare(map[string]string{"definition": digest("b"), "coding": digest("b")}); answer(v) != "definition+value" || len(v.Basis) != 2 {
 		t.Errorf("%+v", v)
 	}
+	// What cannot be read does not hide the rest, and is named.
+	if v := compare(map[string]string{"definition": "", "coding": digest("b")}); answer(v) != "undecided" || !slices.Equal(v.Classes, []Class{Value}) ||
+		!slices.ContainsFunc(v.Basis, func(b Basis) bool { return b.Part == "definition" && b.Rule == "missing" }) {
+		t.Errorf("unread component: %+v", v)
+	}
 	if v := compare(nil); answer(v) != "undecided" || len(v.Basis) != 1 {
 		t.Errorf("same components: %+v", v)
 	}

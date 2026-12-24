@@ -12,6 +12,7 @@ import (
 // Measurements gives the digest of each component of a measurement. The parts
 // of the score are components of their own, such as score.weights. Two codings
 // that agree on the labels under the definition in use have the same digest.
+// One that cannot be read is left out, and the others are given just the same.
 type Measurements interface {
 	Components(refs.Ref) (map[string]string, error)
 }
@@ -69,7 +70,7 @@ func CompareMeasurements(m Measurements, old, new refs.Ref) (Verdict, error) {
 	for _, name := range slices.Sorted(maps.Keys(components)) {
 		switch x, y := a[name], b[name]; {
 		case !isDigest(x) || !isDigest(y):
-			out = append(out, unsureOf(name, "missing", "测量没有写明这个组件"))
+			out = append(out, unsureOf(name, "missing", "测量没有写明这个组件，或它读不出来"))
 		case x != y:
 			out = append(out, decided([]Basis{{Part: name, Rule: "component", Reason: "测量的这个组件不同"}}, components[name]))
 		}
