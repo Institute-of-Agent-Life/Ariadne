@@ -13,6 +13,7 @@
 .cards > section { height: calc(100% - 24px) }
 .cards:has(.paper-row) > section { height: auto }
 .cards .paper-row { padding: 6px 12px }
+.cards .zones { margin: 0 }
 .cards .zone { width: 100%; min-height: 104px; flex-direction: column; gap: 4px }
 .cards .zone span { text-align: center }
 .cards .paper-row > :nth-child(n+4) { grid-column: 1 / -1; margin-top: 0 }

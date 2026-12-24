@@ -88,7 +88,7 @@ function AlignForm({ lib, now, close }: { lib: Library; now?: Obj<Aligned>; clos
       {claims.length > 1 && <Act icon="add" id="lib-conflict-add" onClick={() => edit({ conflicts: [...v.conflicts, { text: '', claims: [] }] })}>写下一处矛盾</Act>}
       {open > 0 && <p className="faint" data-testid="lib-align-open">还有 {open} 格没有选完：选“一致”或“不同”时，要勾选依据。</p>}
       {loose && <p className="faint">每处矛盾要写明是什么，并选至少两条主张。</p>}
-      <button className="primary" data-testid="lib-align-save" disabled={claims.length < 2 || open > 0 || loose || unsure || draft.stale} onClick={save}>保存对齐表</button> <button onClick={close}>收起，草稿留着</button>
+      <p><button className="primary" data-testid="lib-align-save" disabled={claims.length < 2 || open > 0 || loose || unsure || draft.stale} onClick={save}>保存对齐表</button> <button onClick={close}>收起，草稿留着</button></p>
     </fieldset><Outcome write={write} again={save} />
   </section>
 }

@@ -55,10 +55,11 @@ export function useLibrary(study: StudyId, left: (study: StudyId) => Promise<unk
       const mine = turns.current[name] = (turns.current[name] ?? 0) + 1
       let next: Partial<typeof state> = {}, lack: Lack | undefined, got = true
       try {
-        const reply = await api<Lists & { works?: Works | null; executor?: string; unread?: Unread[] }>('library/' + name + '?' + about(study))
-        if (!Array.isArray(reply[name])) throw Error('核心的回复里没有' + listNames[name])
+        const reply = await api<Partial<Record<string, unknown>> & { works?: Works | null; executor?: string; unread?: Unread[] }>('library/' + name + '?' + about(study))
+        const list = reply[name === 'alignments' ? 'objects' : name] // these come as they are stored
+        if (!Array.isArray(list)) throw Error('核心的回复里没有' + listNames[name])
         // One that is not whole must not take the page with it.
-        const good = (reply[name] as unknown[]).filter(shaped[name]), bad = (reply[name] as unknown[]).filter(x => !shaped[name](x))
+        const good = list.filter(shaped[name]), bad = list.filter(x => !shaped[name](x))
         const unread = [...reply.unread ?? [], ...bad.map((x): Unread => ({ id: (x as Paper | null)?.ref?.id ?? '一项', code: 'internal', message: '内容缺了必要的部分' }))]
         next = { [name]: whole(name, good), ...name === 'sources' && { works: bad.length ? null : reply.works }, ...name === 'databases' && { executor: reply.executor ?? '' } }
         if (unread.length) lack = { all: false, names: unread.map(u => u.id), why: [...new Set(unread.map(said))].join(' · ') }

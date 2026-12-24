@@ -47,7 +47,7 @@ beforeEach(() => {
   writes = []
   other = {}
   lists = { sources: { sources: [paper('s1')], works: { articles: 1, independent: 1, work: { s1: 's1' } }, unread: [] }, passages: { passages: [], unread: [] }, claims: { claims: [], unread: [] },
-    alignments: { alignments: [], unread: [] }, reviews: { reviews: [], unread: [] }, searches: { searches: [], unread: [] }, databases: { databases: [], executor: 'fp-local' } }
+    alignments: { objects: [], unread: [] }, reviews: { reviews: [], unread: [] }, searches: { searches: [], unread: [] }, databases: { databases: [], executor: 'fp-local' } }
   answer = path => { throw Error('意外写入 ' + path) }
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
@@ -638,7 +638,7 @@ test('一条缺了内容的不拖垮整页，写明是哪一条，来源数不�
 test('对齐表里没有读到的主张不会被悄悄去掉，换了版本的要看过', async () => {
   const cells = (state: string) => ['c1', 'c2'].map(c => ({ claim: ref('claim', c), text: '', state, passages: null }))
   lists.claims = { claims: [claimed('c1'), claimed('c2', {}, {}, 2), claimed('c3')], unread: [] }
-  lists.alignments = { alignments: [{ ref: ref('alignment', 'a1'), content: { claims: [ref('claim', 'c1'), ref('claim', 'c2'), ref('claim', 'c9')], conflicts: null,
+  lists.alignments = { objects: [{ ref: ref('alignment', 'a1'), content: { claims: [ref('claim', 'c1'), ref('claim', 'c2'), ref('claim', 'c9')], conflicts: null,
     rows: ['population', 'definition', 'time', 'design', 'statistic', 'proposition'].map(dimension => ({ dimension, cells: cells('unknown') })) } }], unread: [] }
   await show()
   await tab('alignments')
