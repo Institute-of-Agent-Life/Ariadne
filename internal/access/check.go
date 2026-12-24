@@ -67,19 +67,24 @@ type Run struct {
 	Study    *refs.Study  `json:"study"`
 	Measured []refs.Study `json:"measured"`
 	Base     string       `json:"base"` // of a derived run
-	Inputs   []Input      `json:"inputs"`
-	Outputs  []Input      `json:"outputs"`
+	// Inputs and Outputs are all files of the archive but its own record.
+	Inputs  []Input `json:"inputs"`
+	Outputs []Input `json:"outputs"`
 }
 
-// Input is a file of a run. Of lists what it is on record to have been taken
-// from. An input without it is known by its content only.
+// Input is a file of a run. Of lists the sources, batches, runs and files that it
+// is on record to have been taken from. An input that names no source, batch or run
+// is known by its content only.
 type Input struct {
 	Path   string     `json:"path"`
 	SHA256 string     `json:"sha256"`
 	Of     []refs.Ref `json:"of"`
+	// Script marks what the researcher wrote.
+	Script bool `json:"script"`
 }
 
-// run also knows a run whose own record has been erased.
+// run also knows a run whose record cannot be read because files of it were
+// erased. That is so only if nothing else is wrong with it.
 func (s *Store) run(id string) (Run, error) {
 	x, e := s.Origins.Run(id)
 	if e == nil {
@@ -88,8 +93,8 @@ func (s *Store) run(id string) (Run, error) {
 		}
 		return x, nil
 	}
-	old, broken := s.erasure(id)
-	if old != nil {
+	old, broken := s.Erased(id)
+	if broken == nil && old.State == Gap {
 		return old.Made, nil
 	}
 	return Run{}, unknown("运行来源", errors.Join(e, broken))
@@ -111,25 +116,28 @@ func (s *Store) chain(x Run) ([]Run, error) {
 	return out, nil
 }
 
-// studyOf is the study that the records name. All that name one have to agree,
-// and so does the caller. It is nil if none does: what the caller says is no
-// record.
-func studyOf(chain []Run, named *refs.Study) (*refs.Study, error) {
-	var out *refs.Study
-	for _, x := range chain {
+// studiesOf is the study of each run of a chain, as its own records name it or
+// else those of its base. Where neither do it is nil: a derived run that names one
+// says nothing about its base. All that name one have to agree, and so does the
+// caller. What the caller says is no record.
+func studiesOf(chain []Run, named *refs.Study) ([]*refs.Study, error) {
+	out := make([]*refs.Study, len(chain))
+	var of *refs.Study
+	for i, x := range slices.Backward(chain) {
 		list := x.Measured
 		if x.Study != nil {
 			list = append([]refs.Study{*x.Study}, list...)
 		}
 		for _, study := range list {
-			if out == nil {
-				out = &study
-			} else if *out != study {
+			if of == nil {
+				of = &study
+			} else if *of != study {
 				return nil, ErrStudy
 			}
 		}
+		out[i] = of
 	}
-	if out != nil && named != nil && *out != *named {
+	if of != nil && named != nil && *of != *named {
 		return nil, ErrStudy
 	}
 	return out, nil
@@ -137,8 +145,8 @@ func studyOf(chain []Run, named *refs.Study) (*refs.Study, error) {
 
 // Study is the study of an archived run, or nil if no record names one.
 func (s *Store) Study(run string) (*refs.Study, error) {
-	if s.Origins == nil {
-		return nil, ErrUnwired
+	if e := s.wired(s.Origins != nil); e != nil {
+		return nil, e
 	}
 	if !fs.ID(run) {
 		return nil, refs.ErrInvalid
@@ -151,7 +159,11 @@ func (s *Store) Study(run string) (*refs.Study, error) {
 	if e != nil {
 		return nil, e
 	}
-	return studyOf(chain, nil)
+	of, e := studiesOf(chain, nil)
+	if e != nil {
+		return nil, e
+	}
+	return of[0], nil
 }
 
 // Check refuses a use of something that rests on a material whose permission is
@@ -178,10 +190,15 @@ func (s *Store) complete(x Run) error {
 		return e
 	}
 	for _, r := range chain[1:] {
-		if old, e := s.Erased(r.ID); e != nil {
+		old, e := s.Erased(r.ID)
+		if e != nil {
 			return unknown("删除记录", e)
-		} else if old != nil {
+		}
+		switch old.State {
+		case Gap:
 			return ErrErased
+		case Damaged:
+			return unknown("运行封存", refs.ErrDamaged)
 		}
 	}
 	return nil
@@ -208,8 +225,8 @@ func (s *Store) CheckRun(study *refs.Study, use Use, x Run) error {
 // CheckVersion allows a version of a text as long as one capture that shows it
 // may be used, and names that capture.
 func (s *Store) CheckVersion(study *refs.Study, use Use, version refs.Ref) (refs.Ref, error) {
-	if s.Origins == nil {
-		return refs.Ref{}, ErrUnwired
+	if e := s.wired(s.Origins != nil); e != nil {
+		return refs.Ref{}, e
 	}
 	list, e := s.Origins.Captures(version)
 	if e != nil {
@@ -252,12 +269,7 @@ func (s *Store) against(study *refs.Study, t Target) ([]End, error) {
 	if t.Source != nil {
 		under = append(under, *t.Source)
 	}
-	for _, r := range under {
-		if e = w.ref(r); e != nil {
-			return nil, e
-		}
-	}
-	return w.found, nil
+	return w.found, w.origin(under)
 }
 
 // walk follows a target down to what it was taken from.
@@ -270,8 +282,8 @@ type walk struct {
 }
 
 func (s *Store) walk(study *refs.Study) (*walk, error) {
-	if s.Origins == nil || s.Work == nil {
-		return nil, ErrUnwired
+	if e := s.wired(s.Origins != nil); e != nil {
+		return nil, e
 	}
 	if study != nil && !fs.ID(study.ID) {
 		return nil, refs.ErrInvalid
@@ -301,12 +313,66 @@ func (w *walk) in(list ...refs.Study) (out []End, e error) {
 }
 
 func (w *walk) hit(e End) {
-	if !slices.ContainsFunc(w.found, func(x End) bool { return x == e }) {
+	if !slices.ContainsFunc(w.found, e.is) {
 		w.found = append(w.found, e)
 	}
 }
 
+// origin goes through what something is on record to have been taken from. Where
+// that is a source, a batch or a run, those tell whether it is withdrawn, also if
+// a batch that is has a file with the same content. Files alone do not tell where
+// they came from, so their content is compared.
+func (w *walk) origin(of []refs.Ref) error {
+	bare := []string{}
+	for _, r := range of {
+		if e := w.ref(r); e != nil {
+			return e
+		}
+		if r.Kind == kindFile {
+			bare = append(bare, r.SHA256)
+		}
+	}
+	if len(bare) < len(of) {
+		return nil
+	}
+	where := []refs.Study{}
+	for _, r := range of {
+		where = append(where, r.Study)
+	}
+	if w.study != nil {
+		where = append(where, *w.study)
+	}
+	return w.content(bare, where...)
+}
+
+// content compares digests with those of everything that is over in some studies.
+func (w *walk) content(shas []string, where ...refs.Study) error {
+	if len(shas) == 0 {
+		return nil
+	}
+	ends, e := w.in(where...)
+	if e != nil {
+		return e
+	}
+	for _, end := range ends {
+		list, e := w.s.contents(end.ref())
+		if e != nil {
+			return e
+		}
+		if slices.ContainsFunc(list, func(sha string) bool { return slices.Contains(shas, sha) }) {
+			w.hit(end)
+		}
+	}
+	return nil
+}
+
 func (w *walk) ref(r refs.Ref) error {
+	switch {
+	case r.Kind == kindFile && digest(r.SHA256):
+	case slices.Contains([]string{kindSource, kindBatch, kindRun}, r.Kind) && fs.ID(r.ID):
+	default:
+		return unknown("来源", refs.ErrDamaged) // nothing could be on record about it
+	}
 	m := markOf(r)
 	if w.seen[m] {
 		return nil
@@ -337,61 +403,83 @@ func (w *walk) ref(r refs.Ref) error {
 	return w.run(x, "", nil)
 }
 
-// run compares a run with everything that is over in its study: what its inputs
-// are on record to come from, and their content. If no record names the study,
-// the content is compared with what is over in any, whatever the caller says.
+// run compares a run, and every run that it was derived from, with everything that
+// is over in the study of each. If no record names the study it is all of them,
+// whatever the caller says.
 func (w *walk) run(x Run, only string, named *refs.Study) error {
 	chain, e := w.s.chain(x)
 	if e != nil {
 		return e
 	}
-	study, e := studyOf(chain, named)
+	studies, e := studiesOf(chain, named)
 	if e != nil {
 		return e
 	}
-	var where []refs.Study
-	if study != nil {
-		where = append(where, *study)
+	if only != "" && !x.has(only) {
+		return unknown("运行内的文件", refs.ErrNotFound)
 	}
-	ends, e := w.in(where...)
-	if e != nil {
-		return e
-	}
-	var used, made []string
 	for i, x := range chain {
-		for _, e := range ends {
-			if e.Subject.Kind == kindRun && e.Subject.Ref.ID == x.ID {
-				w.hit(e)
-			}
+		var where []refs.Study
+		if studies[i] != nil {
+			where = append(where, *studies[i])
 		}
+		ends, e := w.in(where...)
+		if e != nil {
+			return e
+		}
+		var files, bare []string
 		for _, in := range x.Inputs {
-			used = append(used, in.SHA256)
+			if !digest(in.SHA256) {
+				return unknown("运行的输入", refs.ErrDamaged)
+			}
+			if files = append(files, in.SHA256); !slices.ContainsFunc(in.Of, func(r refs.Ref) bool { return r.Kind != kindFile }) {
+				bare = append(bare, in.SHA256)
+			}
 			for _, r := range in.Of {
 				if e = w.ref(r); e != nil {
 					return e
 				}
 			}
 		}
-		for _, out := range x.Outputs {
+		for _, out := range append(x.record(), x.Outputs...) {
+			if !digest(out.SHA256) {
+				return unknown("运行的输出", refs.ErrDamaged)
+			}
 			// One of its own files is not made from the others. What was derived from
 			// a run can be made from any of them.
 			if i > 0 || only == "" || out.Path == only {
-				made = append(made, out.SHA256)
+				files = append(files, out.SHA256)
 			}
 		}
-	}
-	for _, e := range ends {
-		list, err := w.s.contents(e.ref())
-		if err != nil {
-			return err
-		}
-		for _, sha := range list {
-			if slices.Contains(used, sha) || e.Subject.Kind == kindFile && slices.Contains(made, sha) {
+		for _, e := range ends {
+			if e.Subject.Kind == kindRun && e.Subject.Ref.ID == x.ID || e.Subject.Kind == kindFile && slices.Contains(files, e.Subject.SHA256) {
 				w.hit(e)
 			}
 		}
+		if e = w.content(bare, where...); e != nil {
+			return e
+		}
 	}
 	return nil
+}
+
+// record is the file that describes the run. One that is about to start has none.
+func (x Run) record() []Input {
+	if x.SHA256 == "" {
+		return nil
+	}
+	return []Input{{Path: "run.json", SHA256: x.SHA256}}
+}
+
+// has says whether a path names one file of the run and no other.
+func (x Run) has(name string) bool {
+	n := 0
+	for _, f := range slices.Concat(x.Inputs, x.Outputs, x.record()) {
+		if f.Path == name {
+			n++
+		}
+	}
+	return n == 1
 }
 
 // Every run has files without content, which come from nowhere.

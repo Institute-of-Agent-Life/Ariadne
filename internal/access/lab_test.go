@@ -134,8 +134,11 @@ func (w *world) InFlight() ([]Flight, error)          { return w.jobs, w.fail("I
 func (w *world) Pin(run string) (Pin, error) {
 	x := Pin{SHA256: w.runs[run].SHA256, Status: "succeeded", GapExit: 7, Commands: files.Hash([]byte("commands " + run)),
 		Uses: json.RawMessage(`[1]`), Bindings: json.RawMessage(`[{"proposal":"p"}]`), Results: json.RawMessage(`[]`), Ancestors: []Ancestor{}}
-	if w.runs[run].Base != "" {
-		x.Derivation = new(baseline.Derivation)
+	for base := w.runs[run].Base; base != ""; base = w.runs[base].Base {
+		x.Ancestors = append(x.Ancestors, Ancestor{base, w.runs[base].SHA256})
+	}
+	if len(x.Ancestors) > 0 {
+		x.Derivation = &baseline.Derivation{BaseRun: x.Ancestors[0].Run, BaseRunSHA256: x.Ancestors[0].SHA256}
 	}
 	top := filepath.Join(w.dir, inRuns, run)
 	e := filepath.WalkDir(top, func(name string, d fs.DirEntry, e error) error {
@@ -222,7 +225,7 @@ func lab(t testing.TB) (*Store, *world) {
 	w.keep(quoteFile, `{"q":"合成摘录"}`, Fragment, excerpt, []refs.Ref{may})
 	w.keep(inputFile, "合成五月\n", Copy, first, []refs.Ref{may})
 	other := w.keep(otherFile, "合成六月\n", Copy, first, []refs.Ref{june})
-	w.keep(scriptFile, "print(1)\n", Copy, first, nil)
+	script := w.keep(scriptFile, "print(1)\n", Copy, first, nil)
 	scripts := w.stored[markOf(first)]
 	scripts[len(scripts)-1].Script = true
 	table := w.keep(tableFile, "0.5\n", Derived, first, nil)
@@ -232,8 +235,9 @@ func lab(t testing.TB) (*Store, *world) {
 	child := w.write(Place{inRuns, "r2/run.json"}, `{"run":"r2"}`)
 
 	w.runs["r1"] = Run{ID: "r1", SHA256: made.SHA256, Study: &t01, Inputs: []Input{
-		{"evidence/may.csv", mine.SHA256, []refs.Ref{may}},
-		{"evidence/june.csv", other.SHA256, []refs.Ref{june}},
+		{Path: "evidence/may.csv", SHA256: mine.SHA256, Of: []refs.Ref{may}},
+		{Path: "evidence/june.csv", SHA256: other.SHA256, Of: []refs.Ref{june}},
+		{Path: "evidence/fit.py", SHA256: script.SHA256, Script: true},
 	}, Outputs: []Input{{Path: "out/table.txt", SHA256: table.SHA256}, {Path: "out/log.txt", SHA256: empty}}}
 	w.runs["r2"] = Run{ID: "r2", SHA256: child, Study: &t01, Base: "r1", Outputs: []Input{{Path: "out/table.txt", SHA256: next.SHA256}}}
 	w.contents[markOf(may)] = []string{mine.SHA256, both.SHA256}

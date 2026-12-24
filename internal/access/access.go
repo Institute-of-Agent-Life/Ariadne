@@ -169,8 +169,20 @@ type End struct {
 	At      time.Time  `json:"at"`
 	Reason  string     `json:"reason"`
 	Keep
-	// License is what the last permission said about keeping, if there was one.
-	License *Keep `json:"license"`
+	// License is the last permission, if there was one.
+	License *Licensed `json:"license"`
+}
+
+// Licensed is a permission as a plan rests on it.
+type Licensed struct {
+	Seq int `json:"seq"`
+	Keep
+	ExpiresAt   *time.Time `json:"expires_at"`
+	BasisSHA256 string     `json:"basis_sha256"`
+}
+
+func (e End) is(o End) bool {
+	return e.Seq == o.Seq && e.Study == o.Study && markOf(e.ref()) == markOf(o.ref())
 }
 
 func (e End) ref() refs.Ref { return e.Subject.ref(e.Study) }

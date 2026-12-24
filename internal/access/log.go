@@ -51,13 +51,19 @@ type book struct {
 	now   time.Time
 }
 
-// end tells how far the log of a study goes and how many erasures were decided,
-// so that what is lost is missed. It is written after them and read before them,
+// end tells how far the log of a study goes and which erasures were decided, so
+// that what is lost or changed is missed. It is written after them and read before them,
 // and can only be behind. It lies apart from them in case the folder is lost.
 type end struct {
-	Lines    int    `json:"lines"`
-	SHA256   string `json:"sha256"` // of these lines
-	Erasures int    `json:"erasures"`
+	Lines    int       `json:"lines"`
+	SHA256   string    `json:"sha256"` // of these lines
+	Erasures []decided `json:"erasures"`
+}
+
+// decided is an erasure that was decided, with the digest of the whole intent.
+type decided struct {
+	Folder string `json:"folder"`
+	SHA256 string `json:"intent_sha256"`
 }
 
 const endDir = "access-ends"
@@ -70,7 +76,7 @@ func (s *Store) end(study refs.Study) (end, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return x, nil
 	}
-	if e == nil && (x.Lines < 1 || x.Erasures < 0 || !digest(x.SHA256)) {
+	if e == nil && (x.Lines < 1 || x.Erasures == nil || !digest(x.SHA256)) {
 		e = refs.ErrDamaged
 	}
 	return x, e
@@ -93,19 +99,19 @@ func (s *Store) mark(b *book) error {
 	if len(b.lines) == 0 {
 		return nil
 	}
-	list, e := s.requests(b.study)
+	list, e := s.intents(b.study, b.end)
 	if e != nil {
 		return e
-	}
-	if len(list) < b.end.Erasures {
-		return fmt.Errorf("%w：删除记录", refs.ErrDamaged)
 	}
 	text, e := encode(b.lines)
 	if e != nil {
 		return e
 	}
-	now := end{len(b.lines), fs.Hash(text), len(list)}
-	if now == b.end {
+	now := end{len(b.lines), fs.Hash(text), []decided{}}
+	for _, it := range list {
+		now.Erasures = append(now.Erasures, decided{it.folder(), it.SHA256})
+	}
+	if now.Lines == b.end.Lines && now.SHA256 == b.end.SHA256 && slices.Equal(now.Erasures, b.end.Erasures) {
 		return nil
 	}
 	if e = s.save(s.Work, endFile(b.study), now); e == nil {
@@ -116,7 +122,10 @@ func (s *Store) mark(b *book) error {
 
 // read gives the log as it is on disk, and nothing if it ends too early.
 func (s *Store) read(study refs.Study) ([]Entry, end, error) {
-	if !fs.ID(study.ID) || s.Work == nil {
+	if e := s.wired(); e != nil {
+		return nil, end{}, e
+	}
+	if !fs.ID(study.ID) {
 		return nil, end{}, refs.ErrInvalid
 	}
 	mark, e := s.end(study)
@@ -219,8 +228,8 @@ func (s *Store) open(study refs.Study) (*book, error) {
 
 // all opens the log of every study that has one.
 func (s *Store) all() ([]*book, error) {
-	if s.Work == nil {
-		return nil, ErrUnwired
+	if e := s.wired(); e != nil {
+		return nil, e
 	}
 	list, e := s.studies()
 	if e != nil {
@@ -282,7 +291,7 @@ func (b *book) ends() []End {
 		}
 		for _, end := range open[m] {
 			if licensed {
-				end.License = x.Keep
+				end.License = &Licensed{x.Seq, *x.Keep, x.ExpiresAt, fs.Hash([]byte(x.Basis))}
 			}
 			out = append(out, end)
 		}
@@ -292,6 +301,27 @@ func (b *book) ends() []End {
 
 func (b *book) over(x Entry) bool {
 	return x.Type == license && x.ExpiresAt != nil && !b.now.Before(*x.ExpiresAt)
+}
+
+// lifted says whether a line that ended a permission does so no more. A withdrawal
+// has to be settled, and a date to be followed by a license that still runs. A line
+// that is neither is damage.
+func (b *book) lifted(seq int) (bool, error) {
+	if seq < 1 || seq > len(b.lines) {
+		return false, refs.ErrDamaged
+	}
+	switch x := b.lines[seq-1]; x.Type {
+	case revoke:
+		return settled(b.lines, seq), nil
+	case expired:
+		old := b.lines[x.License-1]
+		for _, y := range slices.Backward(b.lines) {
+			if y.Type == license && markOf(y.Subject.ref(b.study)) == markOf(old.Subject.ref(b.study)) {
+				return !b.over(y), nil
+			}
+		}
+	}
+	return false, refs.ErrDamaged
 }
 
 // noted is the line that says that a license expired, or zero.
@@ -363,7 +393,14 @@ func (s *Store) write(study refs.Study, by refs.Actor, x Entry, allowed func(*bo
 	if !fs.ID(study.ID) || !fs.ID(x.RequestID) {
 		return Entry{}, refs.ErrInvalid
 	}
+	if e := s.wired(x.Subject == nil || x.Subject.Kind != kindRun || s.Origins != nil); e != nil {
+		return Entry{}, e
+	}
 	x.By = &by
+	x, _, e := fixed(x)
+	if e != nil {
+		return Entry{}, refs.ErrInvalid
+	}
 	b, e := s.current(study)
 	if e != nil {
 		return Entry{}, e
@@ -403,7 +440,23 @@ func (s *Store) LicenseLocked(study refs.Study, by refs.Actor, q LicenseRequest)
 	if q.ExpiresAt != nil {
 		q.ExpiresAt = new(q.ExpiresAt.UTC())
 	}
-	return s.write(study, by, Entry{Type: license, Subject: &q.Subject, Keep: &q.Keep, ExpiresAt: q.ExpiresAt, Basis: q.Basis, RequestID: q.RequestID}, nil)
+	return s.write(study, by, Entry{Type: license, Subject: &q.Subject, Keep: &q.Keep, ExpiresAt: q.ExpiresAt, Basis: q.Basis, RequestID: q.RequestID}, s.belongs(q.Subject))
+}
+
+// belongs lets a permission for a run only be written in the study of the run,
+// because nobody would look for it in another one. A run of which no record names
+// a study is compared with all of them.
+func (s *Store) belongs(x Subject) func(*book) error {
+	return func(b *book) error {
+		if e := x.check(b.study); e != nil || x.Kind != kindRun {
+			return e
+		}
+		of, e := s.Study(x.Ref.ID)
+		if e == nil && of != nil && *of != b.study {
+			e = ErrStudy
+		}
+		return e
+	}
 }
 
 type RevokeRequest struct {
@@ -413,15 +466,9 @@ type RevokeRequest struct {
 }
 
 // RevokeLocked withdraws a permission. Every check that begins after it returns
-// refuses. A run can only be withdrawn in the study that it belongs to, because
-// nobody would look for it in another one.
+// refuses.
 func (s *Store) RevokeLocked(study refs.Study, by refs.Actor, q RevokeRequest) (Entry, error) {
-	if x := q.Subject; by.IsResearcher() && x.Kind == kindRun && x.Ref != nil {
-		if of, e := s.Study(x.Ref.ID); e == nil && of != nil && *of != study {
-			return Entry{}, ErrStudy
-		}
-	}
-	return s.write(study, by, Entry{Type: revoke, Reason: withdrawn, Subject: &q.Subject, Keep: &q.Keep, RequestID: q.RequestID}, nil)
+	return s.write(study, by, Entry{Type: revoke, Reason: withdrawn, Subject: &q.Subject, Keep: &q.Keep, RequestID: q.RequestID}, s.belongs(q.Subject))
 }
 
 type RestoreRequest struct {

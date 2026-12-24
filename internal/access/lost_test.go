@@ -72,7 +72,7 @@ func (w *world) look(t testing.TB) (string, int) {
 	for _, run := range []string{"r1", "r2"} {
 		x, e := s.Erased(run)
 		tell("erased "+run, x, e)
-		b, e := s.Base(run)
+		b, e := s.Bases(run)
 		tell("base "+run, b, e)
 	}
 	lines, e := s.LogLocked(t01)
@@ -100,12 +100,10 @@ func TestS01_R18_08_NothingLostUnnoticed(t *testing.T) {
 	if unsure != 0 {
 		t.Fatal(whole)
 	}
-	// Losing these is told by others: a run without its record is damaged.
-	elsewhere := []string{"work/erasures", "work/erasures/r1.json", "work/erasures/refs", "work/erasures/refs/r2.json"}
 	check := func(what string, take func(w *world) error) {
 		next := w.copied(t)
 		must(t, take(next))
-		if now, unsure := next.look(t); now != whole && unsure == 0 && !slices.Contains(elsewhere, what) {
+		if now, unsure := next.look(t); now != whole && unsure == 0 {
 			t.Errorf("%s is lost, and nobody is told:\n%s\n--- was\n%s", what, now, whole)
 		}
 	}
@@ -250,8 +248,7 @@ func TestS01_R18_08_MissingMembers(t *testing.T) {
 				must(t, e)
 				next := w.copied(t)
 				must(t, os.WriteFile(filepath.Join(next.dir, rel), bad, 0600))
-				if now, unsure := next.look(t); now != whole && unsure == 0 && !strings.HasSuffix(what, "made_from/study") {
-					// A run of no study is compared with what is over in any.
+				if now, unsure := next.look(t); now != whole && unsure == 0 {
 					t.Errorf("%s: nobody is told", what)
 				}
 			})

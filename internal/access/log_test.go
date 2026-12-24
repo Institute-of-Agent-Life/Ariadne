@@ -20,7 +20,7 @@ var logFile = Place{inWork, "access/t01@synthetic/log.jsonl"}
 // can be wrong.
 func (w *world) putLog(text string) {
 	whole := strings.TrimSuffix(text, "\n") + "\n"
-	mark, e := json.Marshal(end{Lines: strings.Count(whole, "\n"), SHA256: files.Hash([]byte(whole))})
+	mark, e := json.Marshal(end{Lines: strings.Count(whole, "\n"), SHA256: files.Hash([]byte(whole)), Erasures: []decided{}})
 	must(w.t, e)
 	w.write(logFile, text)
 	w.write(Place{inWork, endFile(t01)}, string(mark))
@@ -149,6 +149,17 @@ func TestS01_R18_08_Expiry(t *testing.T) {
 	w.now = day
 	is(t, "clock set back", s.Check(&t01, Original, capture(mays)), ErrRevoked)
 	is(t, "another process", w.open().Check(&t01, Original, capture(mays)), ErrRevoked)
+
+	// Also if the clock was already written in the same second.
+	s, w = lab(t)
+	until = day.Add(time.Hour + 500*time.Millisecond)
+	permit(t, s, "q1", may, &until, Keep{})
+	w.now = until.Add(-time.Nanosecond)
+	must(t, s.Check(&t01, Original, capture(mays)))
+	w.now = until
+	is(t, "within a second", s.Check(&t01, Original, capture(mays)), ErrRevoked)
+	w.now = day
+	is(t, "within a second, clock set back", s.Check(&t01, Original, capture(mays)), ErrRevoked)
 }
 
 // A clock that cannot be kept could let a license come back.
@@ -165,6 +176,8 @@ func TestS01_R18_08_ClockUnwritable(t *testing.T) {
 	must(t, s.Check(&t01, Original, capture(mays)))
 	must(t, os.WriteFile(dir+"/clock.json", []byte("{"), 0600))
 	is(t, "cannot be read", s.Check(&t01, Original, capture(mays)), ErrUnknown)
+	w.lose("work/access/t01@synthetic/clock.json")
+	is(t, "is lost", s.Check(&t01, Original, capture(mays)), refs.ErrDamaged)
 }
 
 func TestS01_R18_08_DamagedLog(t *testing.T) {
@@ -206,6 +219,55 @@ func TestS01_R18_08_RevokeInterrupted(t *testing.T) {
 	must(t, s.Check(&t01, Original, capture(mays)))
 	withdraw(t, s, "q2", may, Keep{})
 	is(t, "after it", s.Check(&t01, Original, capture(mays)), ErrRevoked)
+}
+
+// A permission for a run that is kept in the wrong study would be found by nobody.
+func TestS01_R18_08_RunOfAnotherStudy(t *testing.T) {
+	t.Parallel()
+	other := refs.Study{ID: "t02", Synthetic: true}
+	for name, c := range map[string]struct {
+		change func(w *world, s *Store)
+		study  refs.Study
+		want   error
+	}{
+		"its own": {func(*world, *Store) {}, t01, nil}, "another": {func(*world, *Store) {}, other, ErrStudy},
+		"of its base": {func(w *world, _ *Store) {
+			x := w.runs["r1"]
+			x.Study, x.Base = nil, "r2"
+			y := w.runs["r2"]
+			y.Base = ""
+			w.runs["r1"], w.runs["r2"] = x, y
+		}, other, ErrStudy},
+		"nobody can tell":  {func(w *world, _ *Store) { w.fails = "Run" }, t01, ErrUnknown},
+		"nobody is asked":  {func(_ *world, s *Store) { s.Origins = nil }, t01, ErrUnwired},
+		"from before that": {func(w *world, _ *Store) { x := w.runs["r1"]; x.Study = nil; w.runs["r1"] = x }, other, nil},
+	} {
+		for _, act := range []string{"revoke", "license"} {
+			s, w := lab(t)
+			c.change(w, s)
+			r := first
+			r.Study = c.study
+			var e error
+			if act == "revoke" {
+				_, e = s.RevokeLocked(c.study, refs.Researcher(), RevokeRequest{RequestID: "a", Subject: about(r)})
+			} else {
+				_, e = s.LicenseLocked(c.study, refs.Researcher(), LicenseRequest{RequestID: "a", Subject: about(r), Basis: "x"})
+			}
+			if is(t, name+", "+act, e, c.want); c.want != nil && w.there(Place{inWork, "access"}) {
+				t.Error(name, act, "is on record")
+			}
+			if c.want == nil {
+				is(t, name, s.Check(nil, Original, Target{Run: "r1"}), map[string]error{"revoke": ErrRevoked, "license": nil}[act])
+			}
+		}
+	}
+	// It was given while the run could be read, and is sent again.
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", first, Keep{})
+	w.fails = "Run"
+	if y := withdraw(t, s, "q1", first, Keep{}); y.Seq != x.Seq {
+		t.Error(y)
+	}
 }
 
 // How far the clock was seen is kept for every second, so it cannot be set back

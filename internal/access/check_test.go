@@ -169,7 +169,7 @@ func TestS01_R18_08_NoAnswerIsRefusal(t *testing.T) {
 	s, w := lab(t)
 	withdraw(t, s, "q1", june, Keep{})
 	w.write(Place{inRuns, "r4/run.json"}, "r4")
-	w.runs["r4"] = Run{ID: "r4", Study: &t01}
+	w.runs["r4"] = Run{ID: "r4", Study: &t01, Inputs: []Input{{Path: "a", SHA256: files.Hash([]byte("a"))}}}
 	version := named("record", "x")
 	must(t, s.Check(&t01, Original, capture(mays)))
 	must(t, s.Check(&t01, Original, Target{Run: "r4"}))
@@ -211,4 +211,76 @@ func TestS01_R18_08_NoAnswerIsRefusal(t *testing.T) {
 	is(t, "not wired, version", e, ErrUnwired)
 	_, e = s.Study("r1")
 	is(t, "not wired, study", e, ErrUnwired)
+}
+
+// A derived run that names a study says nothing about its base.
+func TestS01_R18_08_StudyOfEachBase(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	other := refs.Study{ID: "t02", Synthetic: true}
+	old := w.runs["r1"]
+	old.Study, old.Inputs = nil, []Input{{Path: "evidence/may.csv", SHA256: old.Inputs[0].SHA256}}
+	child := w.runs["r2"]
+	child.Study = &other
+	w.write(Place{inRuns, "r3/run.json"}, "r3")
+	w.runs["r1"], w.runs["r2"], w.runs["r3"] = old, child, Run{ID: "r3", Base: "r2"}
+	must(t, s.Check(nil, Original, Target{Run: "r3"}))
+	withdraw(t, s, "q1", may, Keep{})
+	for _, id := range []string{"r1", "r2", "r3"} {
+		is(t, id, s.Check(nil, Original, Target{Run: id}), ErrRevoked)
+	}
+	for id, want := range map[string]*refs.Study{"r1": nil, "r2": &other, "r3": &other} {
+		if got, e := s.Study(id); e != nil || (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Error(id, got, e)
+		}
+	}
+}
+
+// Two batches can have a file with the same content. Where it is on record which
+// one it came from, only that one counts.
+func TestS01_R18_08_RecordBeforeContent(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	both, own := files.Hash([]byte("两批共有\n")), files.Hash([]byte("合成五月\n"))
+	of := func(list ...refs.Ref) Run {
+		return Run{Study: &t01, Inputs: []Input{{Path: "a", SHA256: both, Of: list}}}
+	}
+	w.under["loose"] = []refs.Ref{File(t01, own)}
+	loose := capture(named("capture", "loose"))
+	withdraw(t, s, "q1", may, Keep{})
+	must(t, s.CheckRun(&t01, Original, of(june)))
+	must(t, s.CheckRun(&t01, Original, of(june, File(t01, both))))
+	must(t, s.Check(&t01, Original, capture(junes)))
+	is(t, "of the other", s.CheckRun(&t01, Original, of(may)), ErrRevoked)
+	is(t, "of both", s.CheckRun(&t01, Original, of(june, may)), ErrRevoked)
+	is(t, "of a file", s.CheckRun(&t01, Original, of(File(t01, both))), ErrRevoked)
+	is(t, "of nothing", s.CheckRun(&t01, Original, of()), ErrRevoked)
+	is(t, "a capture of a file", s.Check(&t01, Original, loose), ErrRevoked)
+
+	// The content itself can be withdrawn. Then no record helps.
+	s, _ = lab(t)
+	withdraw(t, s, "q1", File(t01, both), Keep{})
+	is(t, "the content", s.CheckRun(&t01, Original, of(june)), ErrRevoked)
+	is(t, "a capture", s.Check(&t01, Original, capture(junes)), ErrRevoked)
+}
+
+func TestS01_R18_08_NotOneFile(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	is(t, "no digest", s.CheckRun(&t01, Original, Run{Study: &t01, Inputs: []Input{{Path: "a"}}}), ErrUnknown)
+	is(t, "a wrong digest", s.CheckRun(&t01, Original, Run{Study: &t01, Outputs: []Input{{Path: "a", SHA256: "x"}}}), ErrUnknown)
+	for name, of := range map[string]refs.Ref{"a dataset": dataset, "no digest": {Study: t01, Kind: kindFile}, "no id": {Study: t01, Kind: kindBatch}, "no study": {Kind: kindBatch, ID: "may"}} {
+		w.under["odd"] = []refs.Ref{of}
+		is(t, "from "+name, s.Check(&t01, Original, capture(named("capture", "odd"))), ErrUnknown)
+	}
+	for _, at := range []string{"out/table.txt", "evidence/may.csv", "run.json"} {
+		must(t, s.Check(&t01, Original, Target{Run: "r1", Path: at}))
+	}
+	for _, at := range []string{"out/./table.txt", "none"} {
+		is(t, at, s.Check(&t01, Original, Target{Run: "r1", Path: at}), ErrUnknown)
+	}
+	x := w.runs["r1"]
+	x.Outputs = append(slices.Clone(x.Outputs), Input{Path: "evidence/may.csv", SHA256: empty})
+	w.runs["r1"] = x
+	is(t, "two files", s.Check(&t01, Original, Target{Run: "r1", Path: "evidence/may.csv"}), ErrUnknown)
 }

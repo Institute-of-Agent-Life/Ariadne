@@ -132,7 +132,7 @@ func TestS01_R18_08_WhatStays(t *testing.T) {
 		if c.original == Retained && len(i.KeptBy) == 0 {
 			t.Error(name, "does not tell who keeps it")
 		}
-		if c.licensed != nil && (p.Basis.License == nil || *p.Basis.License != *c.licensed) {
+		if c.licensed != nil && (p.Basis.License == nil || p.Basis.License.Keep != *c.licensed) {
 			t.Error(name, "does not tell what the license said")
 		}
 	}
@@ -279,5 +279,104 @@ func TestS01_R18_08_OwnRecords(t *testing.T) {
 		if _, e := s.PlanLocked(t01, x.Seq); e == nil {
 			t.Error("offered:", at)
 		}
+	}
+}
+
+// A file is judged once, by all that any source says of it in any answer.
+func TestS01_R18_08_AllThatIsSaid(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(f *Stored)
+		want   string
+	}{
+		"the same":     {func(*Stored) {}, Erasable},
+		"a script":     {func(f *Stored) { f.Script = true }, Retained},
+		"also of june": {func(f *Stored) { f.Of, f.Holds = june, []refs.Ref{june} }, Shared},
+		"rows of june": {func(f *Stored) { f.Holds = []refs.Ref{june} }, Mixed},
+		"another kind": {func(f *Stored) { f.Kind = Copy }, Unsure},
+	} {
+		s, w := lab(t)
+		x := withdraw(t, s, "q1", may, Keep{})
+		twin := w.stored[markOf(may)][0]
+		c.change(&twin)
+		w.twins = []Stored{twin}
+		if i := verdict(t, planned(t, s, x.Seq), mayFile, c.want); t.Failed() {
+			t.Fatal(name, i)
+		}
+	}
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", may, Keep{})
+	stray := Place{inWork, "raw/stray.py"}
+	w.twins = []Stored{{Place: stray, SHA256: w.write(stray, "合成五月\n"), Kind: Copy, Of: june, Script: true}}
+	verdict(t, planned(t, s, x.Seq), stray, Retained)
+}
+
+// Rows of another withdrawal in the file stay if that one says so.
+func TestS01_R18_08_KeptByContent(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", may, Keep{})
+	y := withdraw(t, s, "q2", june, Keep{Original: true})
+	w.stored[markOf(may)][0].Holds = []refs.Ref{may, june}
+	i := verdict(t, planned(t, s, x.Seq), mayFile, Retained)
+	if len(i.KeptBy) != 1 || i.KeptBy[0].Seq != y.Seq {
+		t.Error(i.KeptBy)
+	}
+}
+
+// The list tells why each file is in it.
+func TestS01_R18_08_Via(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", may, Keep{})
+	p := planned(t, s, x.Seq)
+	for at, want := range map[Place][]refs.Ref{mayFile: {may}, mixedFile: {may, dataset}, tableFile: {may, first}, quoteFile: {may, first, excerpt}, childFile: {may, first, second}} {
+		got := p.at(at).Via
+		if len(got) != 1 || !slices.EqualFunc(got[0], want, func(a, b refs.Ref) bool { return a.Kind == b.Kind && a.ID == b.ID }) {
+			t.Error(at.Path, got)
+		}
+	}
+	// It rests on something else now, although the files are the same.
+	w.uses[markOf(may)] = append(w.uses[markOf(may)], Dependent{Fragment, excerpt})
+	if again := planned(t, s, x.Seq); len(again.at(quoteFile).Via[0]) != 2 || again.SHA256 == p.SHA256 {
+		t.Error("the plan is the same", again.at(quoteFile).Via)
+	}
+}
+
+// Another license is another ground, also with the same date or the same words.
+func TestS01_R18_08_LicenseInPlan(t *testing.T) {
+	t.Parallel()
+	until, later := day.Add(time.Hour), day.Add(2*time.Hour)
+	for name, c := range map[string]struct {
+		until *time.Time
+		basis string
+	}{"another date": {&later, "合成许可"}, "no date": {nil, "合成许可"}, "another basis": {&until, "另一份"}, "the same again": {&until, "合成许可"}} {
+		s, w := lab(t)
+		permit(t, s, "q0", may, &until, Keep{})
+		x := withdraw(t, s, "q1", may, Keep{})
+		p := planned(t, s, x.Seq)
+		if l := p.Basis.License; l == nil || l.Seq != 1 || !l.ExpiresAt.Equal(until) || l.BasisSHA256 != files.Hash([]byte("合成许可")) {
+			t.Errorf("%+v", l)
+		}
+		_, e := s.LicenseLocked(t01, refs.Researcher(), LicenseRequest{RequestID: "q2", Subject: about(may), ExpiresAt: c.until, Basis: c.basis})
+		must(t, e)
+		_, e = erase(s, "e1", p, mayFile)
+		if is(t, name, e, ErrStale); !w.there(mayFile) {
+			t.Error(name, "it is gone")
+		}
+	}
+}
+
+// The content that was withdrawn is listed, wherever it is on record to come from.
+func TestS01_R18_08_ContentItself(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	file := File(t01, files.Hash([]byte("合成五月\n")))
+	w.rests(file, first, Derived)
+	x := withdraw(t, s, "q1", file, Keep{})
+	p := planned(t, s, x.Seq)
+	verdict(t, p, inputFile, Mixed)
+	if i := p.at(otherFile); i.ID != "" {
+		t.Error("nothing of it was withdrawn:", i)
 	}
 }

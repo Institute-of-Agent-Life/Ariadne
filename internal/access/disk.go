@@ -155,42 +155,102 @@ const (
 	changed = "changed"
 )
 
-// examine never follows a link. A file with a second name counts as changed: the
-// content would stay under the other one.
+// examine compares a file with what is on record.
 func (s *Store) examine(p Place, sha string) (state string, size int64, e error) {
+	dir, state, size, e := s.look(p, sha)
+	if dir != nil {
+		dir.Close()
+	}
+	return state, size, e
+}
+
+// look never follows a link. A file with a second name counts as changed: the
+// content would stay under the other one. If the file is the same, its folder is
+// open, and is still the one that the path leads to.
+func (s *Store) look(p Place, sha string) (dir *os.Root, state string, size int64, e error) {
 	r, e := s.root(p)
 	if e != nil {
-		return "", 0, e
+		return nil, "", 0, e
 	}
 	at, e := lstat(r, p.Path)
 	if errors.Is(e, os.ErrNotExist) {
-		return gone, 0, nil
+		return nil, gone, 0, nil
 	} else if errors.Is(e, fs.Damaged) {
-		return changed, 0, nil
+		return nil, changed, 0, nil
 	} else if e != nil {
-		return "", 0, e
+		return nil, "", 0, e
 	}
 	if !at.Mode().IsRegular() || at.Sys().(*syscall.Stat_t).Nlink != 1 {
-		return changed, 0, nil
+		return nil, changed, 0, nil
 	}
-	f, e := r.OpenFile(p.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if dir, e = r.OpenRoot(path.Dir(p.Path)); e != nil {
+		return nil, "", 0, e
+	}
+	defer func() {
+		if e != nil || state != same {
+			dir.Close()
+			dir = nil
+		}
+	}()
+	f, e := dir.OpenFile(path.Base(p.Path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
-		return "", 0, e
+		return dir, "", 0, e
 	}
 	defer f.Close()
-	if now, e := f.Stat(); e != nil {
-		return "", 0, e
-	} else if !os.SameFile(at, now) {
-		return changed, 0, nil
-	}
 	now, size, e := sum(f)
 	if e != nil {
-		return "", 0, e
+		return dir, "", 0, e
 	}
-	if now != sha {
-		return changed, size, nil
+	read, e := f.Stat()
+	if e != nil {
+		return dir, "", 0, e
 	}
-	return same, size, nil
+	then, e := lstat(r, p.Path)
+	if errors.Is(e, os.ErrNotExist) || errors.Is(e, fs.Damaged) {
+		return dir, changed, size, nil
+	} else if e != nil {
+		return dir, "", 0, e
+	}
+	if now != sha || !os.SameFile(at, read) || !os.SameFile(at, then) || then.Size() != size || !then.ModTime().Equal(at.ModTime()) {
+		return dir, changed, size, nil
+	}
+	return dir, same, size, nil
+}
+
+// unlink removes a file if it is still the one on record, from the folder in which
+// it was found. What is left of the moment between the two needs no more care: no
+// program of ours writes while the erasure has all locks.
+func (s *Store) unlink(p Place, sha string) (state string, e error) {
+	dir, state, _, e := s.look(p, sha)
+	if e != nil {
+		return "", e
+	}
+	switch state {
+	case gone:
+		return alreadyGone, nil
+	case changed:
+		return changed, nil
+	}
+	defer dir.Close()
+	if e = dir.Remove(path.Base(p.Path)); e != nil {
+		return "", e
+	}
+	s.step("unlinked")
+	return deleted, fs.Sync(dir, ".")
+}
+
+// settle makes sure that a file which is gone stays so after a loss of power. Its
+// folder can be gone as well.
+func (s *Store) settle(p Place) error {
+	r, e := s.root(p)
+	if e != nil {
+		return e
+	}
+	dir := path.Dir(p.Path)
+	for e = fs.Sync(r, dir); errors.Is(e, os.ErrNotExist) && dir != "."; e = fs.Sync(r, dir) {
+		dir = path.Dir(dir)
+	}
+	return e
 }
 
 func sum(f io.Reader) (sha string, size int64, e error) {

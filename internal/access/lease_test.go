@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,10 +84,9 @@ func TestS01_R18_08_WithdrawnBeforePublishing(t *testing.T) {
 		t.Fatal("the content is not put aside")
 	}
 	p := planned(t, s, x.Seq)
-	for _, at := range moved {
-		verdict(t, p, at, Erasable)
-	}
 	// What it read of june can be in there too.
+	verdict(t, p, moved[0], Mixed)
+	verdict(t, p, moved[1], Erasable)
 	y := withdraw(t, s, "q2", june, Keep{Original: true})
 	verdict(t, planned(t, s, x.Seq), moved[0], Retained)
 	verdict(t, planned(t, s, y.Seq), moved[0], Retained)
@@ -232,4 +232,42 @@ func TestS01_R18_08_PlaceOfTheDead(t *testing.T) {
 	if w.there(draft) || !w.there(Place{inWork, "quarantine/" + l.ID() + "/0/content.json"}) {
 		t.Error("the new holder has the content of the old one")
 	}
+}
+
+// The folder of a run that never ended has copies, scripts and results.
+func TestS01_R18_08_RunPutAside(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	made := w.runs["r1"]
+	made.ID, made.SHA256 = "r9", ""
+	made.Inputs = append(slices.Clone(made.Inputs), Input{Path: "a", SHA256: files.Hash([]byte("来源不明"))})
+	l, e := s.BeginLocked(LeaseRequest{Kind: "run", Study: &t01, Run: &made, Temps: []Temp{{draftIn, "run"}}})
+	must(t, e)
+	for name, text := range map[string]string{"may.csv": "合成五月\n", "june.csv": "合成六月\n", "fit.py": "print(1)\n", "a": "来源不明", "table.txt": "0.5\n"} {
+		w.write(Place{inRuns, draftIn.Path + "/" + name}, text)
+	}
+	must(t, l.Close())
+	x := withdraw(t, s, "q1", may, Keep{})
+	at := func(name string) Place { return Place{inRuns, ".quarantine/" + l.ID() + "/0/" + name} }
+	p := planned(t, s, x.Seq)
+	verdict(t, p, at("may.csv"), Erasable)
+	verdict(t, p, at("table.txt"), Erasable)
+	verdict(t, p, at("fit.py"), Retained)
+	verdict(t, p, at("a"), Unsure)
+	if i := p.at(at("june.csv")); i.ID != "" {
+		t.Error("nothing of it was withdrawn:", i)
+	}
+	y := withdraw(t, s, "q2", may, Keep{Derived: true})
+	p = planned(t, s, y.Seq)
+	verdict(t, p, at("may.csv"), Erasable)
+	verdict(t, p, at("table.txt"), Retained)
+	// The folder rests on all that the work read, and what may stay of any stays.
+	withdraw(t, s, "q3", june, Keep{Original: true})
+	z := withdraw(t, s, "q4", may, Keep{})
+	verdict(t, planned(t, s, z.Seq), at("may.csv"), Retained)
+
+	// Nobody can tell what lies where the registration names no place.
+	w.write(Place{inRuns, ".quarantine/" + l.ID() + "/1/x"}, "x")
+	_, e = s.PlanLocked(t01, x.Seq)
+	is(t, "another place", e, ErrUnknown)
 }
