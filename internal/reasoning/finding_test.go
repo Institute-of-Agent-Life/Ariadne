@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,8 +185,8 @@ func TestPromoteRefuses(t *testing.T) {
 		"no such run":       {l.finding(), Tested{"nobody", wide.RunSHA256}, table, refs.ErrNotFound, ""},
 		"no interaction":    {l.finding(), base, table, ErrPromote, "报告没有"},
 		"fewer members":     {wrong(func(q *FindingRequest) { q.Group.Products = members[1:] }), wide, table, ErrPromote, "群体成员"},
-		"more members":      {wrong(func(q *FindingRequest) { q.Group.Products = append(members, "a99") }), wide, table, ErrPromote, "群体成员"},
-		"other members":     {wrong(func(q *FindingRequest) { q.Group.Products = append(members, "a01") }), wide, table, ErrPromote, "群体成员"},
+		"more members":      {wrong(func(q *FindingRequest) { q.Group.Products = append(slices.Clone(members), "a99") }), wide, table, ErrPromote, "群体成员"},
+		"other members":     {wrong(func(q *FindingRequest) { q.Group.Products = append(slices.Clone(members), "a01") }), wide, table, ErrPromote, "群体成员"},
 		"no indicator":      {wrong(func(q *FindingRequest) { q.TestSpec.Indicator = "dev9" }), wide, table, ErrPromote, "模型框没有 dev9"},
 		"other indicator":   {wrong(func(q *FindingRequest) { q.TestSpec.Indicator = "y" }), wide, table, ErrPromote, "群体成员"},
 		"other interaction": {wrong(func(q *FindingRequest) { q.TestSpec.InteractionColumn = "y" }), wide, table, ErrPromote, "报告没有 y"},
