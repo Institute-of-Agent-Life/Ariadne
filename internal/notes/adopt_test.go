@@ -59,7 +59,7 @@ func TestPromisedVersion(t *testing.T) {
 	if _, e = Save(dir, edit); !errors.As(e, &c) || c.Latest.Version != 2 || c.Latest.DecisionRequestID != "take" {
 		t.Fatal(e, c)
 	}
-	if _, e = os.Stat(dir + "/notes/t01/base/x/conflicts/1.json"); e != nil {
+	if _, e = os.Stat(dir + "/notes/t01@synthetic/base/x/conflicts/1.json"); e != nil {
 		t.Fatal("the edit was lost", e)
 	}
 	if v, e := Read(dir, w.Key, 0); e != nil || v.Text != w.Text || v.Version != 2 {
@@ -94,11 +94,11 @@ func TestPrepareRefuses(t *testing.T) {
 	if _, _, e := PrepareLocked(r, w); !errors.Is(e, ErrInvalid) {
 		t.Error("a decision without a request", e)
 	}
-	latest, e := LatestLocked(r, "t01", "base")
+	latest, e := LatestLocked(r, t01, "base")
 	if e != nil || len(latest) != 1 || latest["x"] != 1 {
 		t.Fatal(latest, e)
 	}
-	if latest, e = LatestLocked(r, "t01", "other"); e != nil || len(latest) != 0 {
+	if latest, e = LatestLocked(r, t01, "other"); e != nil || len(latest) != 0 {
 		t.Fatal(latest, e)
 	}
 }

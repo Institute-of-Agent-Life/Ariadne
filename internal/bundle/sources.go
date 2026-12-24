@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bundle/storage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -68,12 +69,12 @@ var sources = []rule{
 	at(`workspace/pending/([^/]+)\.json`, Pending, "job"),
 	at(`workspace/events\.jsonl`, Event, "lines"),
 	at(`workspace/decisions/([^/]+)\.json`, DecisionFile, "decision", "decision"),
-	at(`workspace/decisions/intents/[^/]+\.json`, DecisionFile, "study"),
+	at(`workspace/decisions/intents/([^/]+)\.json`, DecisionFile, "intent"),
 	at(`workspace/sessions/([^/]+)/pending\.json`, Session, "pending"),
-	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "key"),
-	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "key"),
-	at(`workspace/notes/([^/]+)/[^/]+/[^/]+/(v[0-9]+|conflicts/[^/]+)\.json`, Note, "key"),
-	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "key"),
+	at(`workspace/sessions/([^/]+)/session\.lock`, Control, "folder"),
+	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "folder"),
+	at(`workspace/notes/([^/]+)/[^/]+/[^/]+/(v[0-9]+|conflicts/[^/]+)\.json`, Note, "folder"),
+	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "folder"),
 	at(`workspace/discussion-releases/.+`, Discussion, "study"),
 	at(`workspace/comparisons/[^/]+\.lock`, Control, "skip"),
 	at(`workspace/comparisons/([^/]+)\.saving\.json`, Comparison, "saving"),
@@ -93,20 +94,22 @@ type source struct {
 type catalog struct {
 	study           Study
 	files           map[string]source
+	aside           map[string]source // the notes of other studies, which a shared decision may quote
+	unsaid          []byte            // lines that a log goes without, though they are about this study
 	nodes           map[ref]*node
-	keys            map[string]owner
 	found           bool // whether the study has any run
 	undeclared      map[string]bool
 	runs            map[string]baseline.Record
 	decl            map[string]*lineage.Declaration
 	inputs, scripts map[string]bool
 	busy            []string
-	imported        bool            // whether the workspace is an opened handoff
-	omitted         map[string]Item // raw data that this handoff was made without
+	imported        bool               // whether the workspace is an opened handoff
+	omitted         map[string]Item    // raw data that this handoff was made without
+	told            *decision.Mainline // what applies without a choice
 }
 
 func newCatalog(s Study) *catalog {
-	return &catalog{study: s, files: map[string]source{}, nodes: map[ref]*node{}, keys: map[string]owner{}, undeclared: map[string]bool{},
+	return &catalog{study: s, files: map[string]source{}, aside: map[string]source{}, nodes: map[ref]*node{}, undeclared: map[string]bool{},
 		runs: map[string]baseline.Record{}, decl: map[string]*lineage.Declaration{}, inputs: map[string]bool{}, scripts: map[string]bool{}}
 }
 
@@ -174,7 +177,8 @@ func (c *catalog) collect(root *os.Root, prefix string, eventsOnly bool) error {
 }
 
 // lines keeps the lines of this study. shared names the first line that also
-// belongs to another one. Such lines are left out of the result.
+// belongs to another one. Such lines are left out of the result, but a share has to
+// know their words.
 func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared, err error) {
 	idx = EventIndex{}
 	n := 0
@@ -191,6 +195,9 @@ func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared,
 			if ev.Type == "draft_saved" || ev.Type == "handed_back" {
 				// These hold the researcher's own words. Their files are listed
 				// as withheld, so the log must not carry the text instead.
+				if c.owner(node{refs: []ref{{"task", ev.TaskID}}}) != foreign {
+					c.unsaid = append(c.unsaid, line...)
+				}
 				continue
 			}
 		}
@@ -216,6 +223,7 @@ func (c *catalog) lines(p string, f source) (out []byte, idx EventIndex, shared,
 			if shared == nil {
 				shared = atLine(Shared, p, n)
 			}
+			c.unsaid = append(c.unsaid, line...)
 			continue
 		default:
 			return nil, nil, nil, atLine(Unclassified, p, n)
@@ -247,7 +255,7 @@ func scan(runs, work string, s Study, eventsOnly bool) (*catalog, error) {
 		if e != nil {
 			return nil, e
 		}
-		c.omitted = map[string]Item{}
+		c.omitted, c.told = map[string]Item{}, m.Mainline
 		for _, it := range m.Items {
 			if it.Decision == Withhold && it.Reason == ExcludedRaw {
 				c.omitted[it.Path] = it
@@ -324,6 +332,9 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 	for _, p := range slices.Sorted(maps.Keys(owners)) {
 		f, o := c.files[p], owners[p]
 		if o == foreign {
+			if f.class == Note {
+				c.aside[p] = f
+			}
 			delete(c.files, p)
 			continue
 		}
@@ -337,7 +348,7 @@ func (c *catalog) filter(q Request) (map[string]Reason, error) {
 		case f.class == Unknown || o&unknown != 0:
 			withheld[p] = Unclassified
 			// A record that is partly ours must not disappear without a word.
-			if o&local != 0 || f.via == "job" || f.via == "task" || f.class == Job || f.class == Task || f.class == Pending || f.class == Registration || f.class == Authorization || f.class == Event || f.class == Session {
+			if o&local != 0 || f.via == "job" || f.via == "task" || f.class == Job || f.class == Task || f.class == Pending || f.class == Registration || f.class == Authorization || f.class == Event || f.class == Session || f.class == Note {
 				unresolved = append(unresolved, p)
 			}
 		case o == local|foreign:

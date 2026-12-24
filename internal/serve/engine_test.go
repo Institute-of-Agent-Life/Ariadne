@@ -146,7 +146,7 @@ func TestOnce(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer root.Close()
-	d := &desk{s: &jobs.Store{Root: root}, work: root, turns: map[string]*sync.Mutex{}}
+	d := &desk{bench: &Bench{Shown: OpenShownLog(t.TempDir(), root.Name())}, s: &jobs.Store{Root: root}, work: root, turns: map[string]*sync.Mutex{}}
 	n := 0
 	run := func(e error) func() (any, error) {
 		return func() (any, error) { n++; return map[string]int{"n": n}, e }
@@ -217,7 +217,7 @@ func TestOnceInterrupted(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer root.Close()
-	d := &desk{s: &jobs.Store{Root: root}, work: root, turns: map[string]*sync.Mutex{}}
+	d := &desk{bench: &Bench{Shown: OpenShownLog(t.TempDir(), root.Name())}, s: &jobs.Store{Root: root}, work: root, turns: map[string]*sync.Mutex{}}
 	n, state := 0, ""
 	set := func(v string) func() (any, error) {
 		return func() (any, error) { n++; state = v; return v, nil }
@@ -275,7 +275,7 @@ func TestOverruled(t *testing.T) {
 			t.Fatal(e)
 		}
 		defer root.Close()
-		d := &desk{s: &jobs.Store{Root: root}, work: root}
+		d := &desk{bench: &Bench{Shown: OpenShownLog(t.TempDir(), root.Name())}, s: &jobs.Store{Root: root}, work: root}
 		later := strings.Repeat("x", n)
 		for id, x := range map[string]done{
 			"mine":  {What: "POST /v1/tasks/a/resume", At: "2026-01-01T00:00:00.1Z"},
@@ -316,7 +316,7 @@ func TestApprovalInterrupted(t *testing.T) {
 		}
 	}
 	s := &jobs.Store{Root: root}
-	d := &desk{s: s, work: root, turns: map[string]*sync.Mutex{}}
+	d := &desk{bench: &Bench{Shown: OpenShownLog(t.TempDir(), root.Name())}, s: s, work: root, turns: map[string]*sync.Mutex{}}
 	j, e := s.Dispatch(jobs.Binding{Kind: "model_turn", TaskID: "task", RequestID: "r", StepKey: "r", OriginStep: "r", Executor: "fake", ContextID: "ctx", ContextSHA256: strings.Repeat("0", 64)})
 	must(e)
 	must(d.keep("core-requests/again.json", done{What: "POST /v1/jobs/" + j.ID + "/resume", At: "2026-01-01T00:00:00Z"}))
@@ -384,7 +384,7 @@ func TestDecisionInterrupted(t *testing.T) {
 		}
 	}
 	s := &jobs.Store{Root: root}
-	d := &desk{s: s, work: root, turns: map[string]*sync.Mutex{}}
+	d := &desk{bench: &Bench{Shown: OpenShownLog(t.TempDir(), root.Name())}, s: s, work: root, turns: map[string]*sync.Mutex{}}
 	j, e := s.Dispatch(jobs.Binding{Kind: "model_turn", TaskID: "task", RequestID: "ended", StepKey: "ended", OriginStep: "ended", Executor: "fake", ContextID: "ctx", ContextSHA256: strings.Repeat("0", 64)})
 	must(e)
 	must(s.Accept(j.ID, "p"))

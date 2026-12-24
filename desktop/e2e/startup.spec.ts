@@ -1,17 +1,17 @@
-import { _electron as electron, expect, test } from '@playwright/test'
-
-async function launch(userData: string, args: string[] = []) {
-  return electron.launch({ args: ['.', '--user-data-dir=' + userData, ...args] })
-}
+import { expect, test } from '@playwright/test'
+import { launch } from './desktop'
 
 test('核心不可用时显示启动原因，不显示模拟运行', async ({}, info) => {
-  const app = await launch(info.outputPath('profile'), [
+  const app = await launch(['--user-data-dir=' + info.outputPath('profile'),
     '--ARIADNE_BIN=' + info.outputPath('no-such-ariadne'),
     '--ARIADNE_RUNS=' + info.outputPath('runs'),
     '--ARIADNE_WORKSPACE=' + info.outputPath('workspace')
   ])
   try {
     const page = await app.firstWindow()
+    // Nobody who works at this computer may notice the window of a test.
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => [w.getOpacity(), w.isVisible(), w.isFocused()])))
+      .toEqual([[0, true, false]])
     await expect(page.getByRole('alert')).toContainText('ENOENT')
     await expect(page.getByText('没有可追溯的运行')).toHaveCount(0)
     await expect(page.locator('[data-testid^="tree-run-"], [data-testid^="coef-"]')).toHaveCount(0)
@@ -27,7 +27,7 @@ test('核心不可用时显示启动原因，不显示模拟运行', async ({}, 
 })
 
 test('连接核心后，空运行目录显示空科技树', async ({}, info) => {
-  const app = await launch(info.outputPath('profile'))
+  const app = await launch(['--user-data-dir=' + info.outputPath('profile')])
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('map-switch-tree')).toBeVisible()

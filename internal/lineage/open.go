@@ -103,12 +103,7 @@ func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
 	}
 
 	// An intact declaration can still identify a failed run on the tree.
-	var declarations []string
-	for _, f := range m.Files {
-		if f.Role == "support" && strings.HasSuffix(f.Path, ".lineage.json") {
-			declarations = append(declarations, "evidence/files/"+f.Path)
-		}
-	}
+	registered := declarations(m)
 	inv := map[string]bool{}
 	for _, entry := range rec.Inventory {
 		inv[entry.Path] = true
@@ -140,7 +135,7 @@ func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
 	default:
 		q.Extract = Check{OK: true}
 	}
-	switch len(declarations) {
+	switch len(registered) {
 	case 0:
 		q.Lineage = fail("missing: 未登记来源声明")
 		return nil
@@ -149,11 +144,11 @@ func (r *Run) load(v *baseline.VerifiedRun, diagnosis bool) error {
 		q.Lineage = fail("invalid: $.files 存在多份来源声明")
 		return nil
 	}
-	if !inv[declarations[0]] {
+	if !inv[archived(registered[0])] {
 		q.Lineage = fail("missing: 声明未入册")
 		return nil
 	}
-	raw, err := v.Evidence(declarations[0])
+	raw, err := v.Evidence(archived(registered[0]))
 	if err != nil {
 		return err
 	}

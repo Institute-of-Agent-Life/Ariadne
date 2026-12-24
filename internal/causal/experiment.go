@@ -402,16 +402,13 @@ type Draft struct {
 	Order string `json:"order"`
 }
 
-func (s *Store) Draft(study refs.Study, id string) (d Draft, err error) {
-	err = s.read(study, func(r *reader) error {
-		o, err := r.Latest("experiment", id)
-		if err != nil {
+// Draft reads the version of an experiment that ref names.
+func (s *Store) Draft(ref refs.Ref) (d Draft, err error) {
+	err = s.read(ref.Study, func(r *reader) error {
+		if d.Experiment, err = load[Experiment](r, "experiment", ref); err != nil {
 			return err
 		}
-		if d.Experiment, err = refs.Read[Experiment](o); err != nil {
-			return err
-		}
-		d.Ref = o.Ref
+		d.Ref = ref
 		return r.draft(&d)
 	})
 	return d, err

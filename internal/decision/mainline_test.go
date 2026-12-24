@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"syscall"
@@ -16,7 +17,10 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
 // order is what a second real process does with the workspace of a test.
@@ -222,7 +226,7 @@ func TestMainlineHistory(t *testing.T) {
 		t.Fatal("reading wrote a mainline", e)
 	}
 	switched := f.choice(f.user, 0)
-	switched.Evidence = []record.Ref{{Kind: "run", ID: f.user}, {Kind: "note", File: "notes/t01/user/idea/v1.json", Version: 1}}
+	switched.Evidence = []record.Ref{{Kind: "run", ID: f.user}, {Kind: "note", File: "notes/t01@synthetic/user/idea/v1.json", Version: 1}}
 	v := f.examine(t, switched)
 	if len(v.Notes) != 1 || v.Notes[0] != (NoteVersion{"idea", 1, 1}) || v.Versions.Run != f.base {
 		t.Fatalf("%+v", v)
@@ -351,7 +355,7 @@ func TestNoteRace(t *testing.T) {
 	p := f.start(t, order{Op: "decide", Request: r})
 	p.ready(t)
 	p.proceed(t)
-	_, edit := notes.Save(f.work, notes.Write{Key: notes.Key{Study: "t01", Branch: "base", Node: "idea"}, BaseVersion: 1, Note: notes.Note{Text: "一二三", RequestID: "edit"}})
+	_, edit := notes.Save(f.work, notes.Write{Key: notes.Key{Study: refs.Study(study), Branch: "base", Node: "idea"}, BaseVersion: 1, Note: notes.Note{Text: "一二三", RequestID: "edit"}})
 	line := p.says(t)
 	var at *notes.Conflict
 	switch got := f.note(t, "base", "idea", 2); {
@@ -360,7 +364,7 @@ func TestNoteRace(t *testing.T) {
 	default:
 		t.Fatal(got, edit, line)
 	}
-	if v, e := notes.Read(f.work, notes.Key{Study: "t01", Branch: "base", Node: "idea"}, 3); e == nil {
+	if v, e := notes.Read(f.work, notes.Key{Study: refs.Study(study), Branch: "base", Node: "idea"}, 3); e == nil {
 		t.Fatal("both were written", v)
 	}
 }
@@ -412,7 +416,7 @@ func TestMainlineRefusals(t *testing.T) {
 			t.Fatal(r.Kind, e)
 		}
 	}
-	name := f.work + "/mainline/t01/v3.json"
+	name := f.work + "/mainline/t01@synthetic/v3.json"
 	raw = read(t, name)
 	must(t, os.WriteFile(name, []byte(strings.Replace(string(raw), "合成理由", "另一理由", 1)), 0600))
 	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
@@ -428,7 +432,7 @@ func TestMainlineRefusals(t *testing.T) {
 	var m Mainline
 	must(t, json.Unmarshal(raw, &m))
 	m.Version = 4
-	extra := f.work + "/mainline/t01/v4.json"
+	extra := f.work + "/mainline/t01@synthetic/v4.json"
 	must(t, os.WriteFile(extra, encode(m), 0600))
 	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
 		t.Fatal(e)
@@ -439,5 +443,128 @@ func TestMainlineRefusals(t *testing.T) {
 	}
 	if _, _, e = Mainlines(f.Dispatcher, study); !errors.Is(e, record.ErrDamaged) {
 		t.Fatal(e)
+	}
+}
+
+// A real study and a synthetic one can have the same id. Each has a mainline of
+// its own, and neither finds the other's.
+func TestMainlineTwins(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	real := record.Study{ID: study.ID}
+	runs := map[record.Study][2]string{study: {f.user, f.base}}
+	var twins [2]string
+	for i, name := range []string{"user", "base"} {
+		id, e := archive(f.runs, name, "", false)
+		must(t, e)
+		twins[i] = id
+	}
+	runs[real] = twins
+	both := []record.Study{study, real}
+	made := map[record.Study][]string{}
+	for step := range 2 {
+		for _, s := range both {
+			r := f.choice(runs[s][0], 0)
+			if step == 1 {
+				r = f.withdrawal(made[s][0], 1)
+			}
+			r.Study = s
+			made[s] = append(made[s], f.decide(t, r).ID)
+		}
+	}
+	for _, s := range both {
+		now, all, e := Mainlines(f.Dispatcher, s)
+		must(t, e)
+		if len(all) != 3 || now.Version != 3 || now.FromVersion != 1 || all[1].Run != runs[s][0] || now.Run != runs[s][1] {
+			t.Fatalf("%v %+v", s, all)
+		}
+		for i, m := range all {
+			var kept Mainline
+			must(t, json.Unmarshal(read(t, f.work+"/"+record.MainlineFile(s, i+1)), &kept))
+			if m.Study != s || kept.SHA256 != m.SHA256 {
+				t.Fatalf("%v %+v", s, m)
+			}
+		}
+		h, e := History(f.Dispatcher, "mainline:"+path.Base(path.Dir(record.MainlineFile(s, 1))))
+		must(t, e)
+		var ids []string
+		for _, x := range h {
+			ids = append(ids, x.Object.ID)
+		}
+		if !slices.Equal(ids, made[s]) {
+			t.Fatal(s, ids, made)
+		}
+	}
+	// A directory that does not tell which of the two it belongs to hides nothing.
+	old := f.work + "/mainline/" + study.ID
+	must(t, os.Mkdir(old, 0700))
+	for _, s := range both {
+		if _, _, e := Mainlines(f.Dispatcher, s); !errors.Is(e, record.ErrDamaged) || !strings.Contains(e.Error(), study.ID) {
+			t.Fatal(e)
+		}
+		r := f.choice(runs[s][0], 3)
+		r.Study = s
+		if _, e := Examine(f.Dispatcher, r); !errors.Is(e, record.ErrDamaged) {
+			t.Fatal(e)
+		}
+	}
+	// What the file system adds is no study.
+	must(t, os.Rename(old, f.work+"/mainline/.hidden"))
+	_, _, e := Mainlines(f.Dispatcher, study)
+	must(t, e)
+}
+
+// Two studies with the same id each have notes and a session. The mainline of
+// one pins its own notes, and its decisions say what was opened in it.
+func TestTwinsApart(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	real := record.Study{ID: study.ID}
+	run, e := archive(f.runs, "user", "", false)
+	must(t, e)
+	write := func(s record.Study, node, text string, base int) {
+		_, e := notes.Save(f.work, notes.Write{Key: notes.Key{Study: refs.Study(s), Branch: "user", Node: node}, BaseVersion: base, Note: notes.Note{Text: text, RequestID: f.id("note")}})
+		must(t, e)
+	}
+	write(study, "idea", "一", 0)
+	write(study, "idea", "二", 1)
+	write(real, "idea", "三", 0)
+	write(real, "rule", "四", 0)
+	look := func(s record.Study, run string) {
+		x, e := f.Facts(run)
+		must(t, e)
+		at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256}}
+		at.Context = lineage.Context{Study: s.ID, Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}
+		_, e = (&session.Store{Workspace: f.work, Study: refs.Study(s)}).Append(session.Event{Actor: "researcher", Type: "view", RequestID: f.id("view"), Pos: &session.Position{Place: at, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}})
+		must(t, e)
+	}
+	look(study, f.user)
+	look(study, f.base)
+	look(real, run)
+	for _, x := range []struct {
+		study record.Study
+		run   string
+		notes map[string]int
+		seen  []string
+	}{{study, f.user, map[string]int{"idea": 2}, []string{f.user, f.base}}, {real, run, map[string]int{"idea": 1, "rule": 1}, []string{run}}} {
+		r := f.choice(x.run, 0)
+		r.Study = x.study
+		shown := map[string]int{}
+		for _, n := range f.examine(t, r).Notes {
+			shown[n.Node] = n.To
+		}
+		d := f.decide(t, r)
+		now, _, e := Mainlines(f.Dispatcher, x.study)
+		must(t, e)
+		if !maps.Equal(now.Notes, x.notes) || !maps.Equal(shown, x.notes) {
+			t.Fatalf("%v pins %v and shows %v", x.study, now.Notes, shown)
+		}
+		var seen []string
+		for _, o := range d.Seen.Objects {
+			seen = append(seen, o.Run)
+		}
+		if !slices.Equal(seen, x.seen) || d.Seen.Events != int64(len(x.seen)) {
+			t.Fatalf("%v saw %v", x.study, d.Seen)
+		}
 	}
 }

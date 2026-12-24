@@ -129,11 +129,14 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 			return nil, e
 		}
 		q.Sample = string(raw)
-		return r.Capability(ctx, q)
+		return said(*runs, *workspace, q.Study)(r.Capability(ctx, q))
 	case "create":
 		if q.Copy == "" {
 			shown, e := r.Preview(q)
-			return map[string]any{"created": false, "visible_copy": shown}, e
+			if e != nil {
+				return nil, e
+			}
+			return map[string]any{"created": false, "visible_copy": shown}, nil
 		}
 		id, e := r.Create(q)
 		return taskCreated{id}, e
@@ -143,14 +146,14 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 	case "input":
 		return r.AddInput(*task, *request, *words)
 	case "run":
-		return r.Advance(ctx, *task)
-	case "show":
-		return r.Show(*task)
+		return said(*runs, *workspace, taskStudy(*workspace, *task))(r.Advance(ctx, *task))
 	case "stop":
 		if e = r.Stop(*task); e != nil {
 			return nil, e
 		}
-		return r.Show(*task)
+		fallthrough
+	case "show":
+		return said(*runs, *workspace, taskStudy(*workspace, *task))(r.Show(*task))
 	}
 	ids, e := r.Tasks()
 	if e != nil {
@@ -162,7 +165,11 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		list = append(list, map[string]any{"task": v.Task, "kind": v.Spec.Kind, "stopped": v.Stopped, "turns": len(v.Turns), "usage": v.Usage, "evidence": v.Evidence})
+		one, e := said(*runs, *workspace, v.Task.Study)(map[string]any{"task": v.Task, "kind": v.Spec.Kind, "stopped": v.Stopped, "turns": len(v.Turns), "usage": v.Usage, "evidence": v.Evidence}, nil)
+		if e != nil {
+			return nil, e
+		}
+		list = append(list, one)
 	}
 	return map[string]any{"tasks": list}, nil
 }

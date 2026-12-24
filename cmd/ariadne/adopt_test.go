@@ -17,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
@@ -27,7 +28,7 @@ func (f *jobFixture) view(t *testing.T, id, run string) {
 	require(t, e)
 	at := session.Place{Branch: x.Branch, Run: run, RunSHA256: x.RunSHA256, Map: "tree", Object: session.Object{Kind: "run", ID: run, Version: x.RunSHA256},
 		Context: lineage.Context{Study: "t01", Branch: x.Branch, Run: run, Map: "tree", Object: lineage.Object{Kind: "run", ID: run}, Sample: []string{}}}
-	s := session.Store{Workspace: f.work, Study: "t01"}
+	s := session.Store{Workspace: f.work, Study: refs.Study{ID: "t01", Synthetic: true}}
 	_, e = s.Append(session.Event{Actor: "researcher", Type: "view", RequestID: id, Pos: &session.Position{Place: at, Viewport: session.Viewport{Map: "tree", Zoom: 1}, Filters: map[string]json.RawMessage{}}})
 	require(t, e)
 }

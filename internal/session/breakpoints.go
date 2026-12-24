@@ -5,10 +5,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func (v Version) digest() string { v.SHA256 = ""; return fs.Digest(v) }
+func (v Version) valid(study refs.Study) bool {
+	return v.Study == study && v.Breakpoint.valid(study, v.Version)
+}
 func references(e Event, v Version) bool {
 	p := e.Pos
 	return p != nil && p.Breakpoint != nil && *p.Breakpoint == v.BPID && p.Version == v.Version &&
@@ -44,10 +48,11 @@ func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
 		if len(vs) > 0 {
 			conflict.Latest = &vs[len(vs)-1]
 		}
-		v := Version{BPID: w.BPID, RequestID: w.RequestID, Version: w.BaseVersion + 1, Breakpoint: w.Breakpoint}
+		v := Version{BPID: w.BPID, RequestID: w.RequestID, Study: s.Study, Version: w.BaseVersion + 1, Breakpoint: w.Breakpoint}
 		var ev Event
 		if w.Event != nil {
 			ev = *w.Event
+			s.sign(&ev)
 			if ev.RequestID != v.RequestID || !ev.valid(s.Study) || ev.Pos == nil {
 				return ErrInvalid
 			}
@@ -72,7 +77,7 @@ func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
 				break
 			}
 		}
-		if v.Version < 1 || !v.Breakpoint.valid(s.Study, v.Version) || len(vs) > 0 && !sameSurface(v, vs[0]) {
+		if v.Version < 1 || !v.valid(s.Study) || len(vs) > 0 && !sameSurface(v, vs[0]) {
 			return ErrInvalid
 		}
 		if w.Event != nil {
@@ -92,7 +97,7 @@ func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
 			}
 			return conflict
 		}
-		dir, err := fs.Dir(tx.root, true, "sessions", tx.Study, "breakpoints", w.BPID)
+		dir, err := fs.Dir(tx.root, true, "sessions", tx.Study.Dir(), "breakpoints", w.BPID)
 		if err != nil {
 			return err
 		}

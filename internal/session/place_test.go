@@ -57,6 +57,7 @@ func TestPlacePrivacy(t *testing.T) {
 							if route == "replay" {
 								e.Seq = 1
 								e.At = original.At
+								e.Study = t01
 								must(t, os.WriteFile(file, append(marshal(t, e), '\n'), 0600))
 								_, err := s.ReadState()
 								return err
@@ -146,7 +147,7 @@ func TestPlaceLimits(t *testing.T) {
 			case "time":
 				p.Context.Time.To = value
 			}
-			if p.valid("t01") != want {
+			if p.valid(t01) != want {
 				t.Errorf("wrong %s validation, want %t", field, want)
 			}
 		}

@@ -17,7 +17,7 @@ func TestCursor(t *testing.T) {
 
 func TestBundle(t *testing.T) {
 	t.Parallel()
-	f := study.New(t, true)
+	f, alone := study.New(t, true), study.New(t, false)
 	t04.Write(t, f.Work+"/comparisons/sequence.json", f.Sequence)
 	q := Request{Profile: Handoff, Study: Study{ID: "t04", Synthetic: true}, Settings: Settings{IncludeRaw: true}}
 	p, e := Preview(f.Runs, f.Work, q)
@@ -29,9 +29,14 @@ func TestBundle(t *testing.T) {
 	}
 	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Handoff": handoff, "Raw": rawTest, "Shared": sharedTest, "Pending": pendingTest, "Processes": processes,
 		"Ownership": ownershipTest, "Edges": edgesTest, "Contrast": contrastTest, "Steps": stepsTest, "Words": wordsTest, "Absent": absentTest, "Runs": runsTest, "History": historyTest, "Idle": idleTest,
-		"Holes": holesTest, "Sources": sourcesTest, "Boundaries": boundariesTest, "Damage": damageTest, "Lean": leanTest, "Received": receivedTest, "Spelling": spellingTest} {
+		"Holes": holesTest, "Sources": sourcesTest, "Boundaries": boundariesTest, "Damage": damageTest, "Lean": leanTest, "Received": receivedTest, "Spelling": spellingTest,
+		"Gaps": gapsTest, "Earlier": earlierTest, "Parts": partsTest, "Twins": twinsTest, "Evidence": evidenceTest,
+		"Chained": chainedTest, "Cited": citedTest, "Passages": passagesTest, "Undecided": undecidedTest, "Rested": restedTest, "Drafts": draftsTest, "First": firstTest, "Sealed": sealedTest, "Typed": typedTest, "Loose": looseTest, "BrokenLine": brokenLineTest} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, f, q) })
 	}
+	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Interrupted": interruptedTest, "Restricted": restrictedTest, "Basis": basisTest, "Sessions": sessionsTest} {
+		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, alone, q) })
+	}
 	t.Run("Scripts", func(t *testing.T) { t.Parallel(); scriptsTest(t, f.Suite) })
-	t.Run("Projections", func(t *testing.T) { t.Parallel(); projections(t, f) })
+	t.Run("Projections", func(t *testing.T) { t.Parallel(); projections(t, alone) })
 }

@@ -80,7 +80,9 @@ func TestRevocationState(t *testing.T) {
 	fp := testIdentity(t, s, Executor{}).Fingerprint()
 	p := Policy{Study: "s", Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Action: "model_call", Object: o, Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour)}}}
 	must(Publish(s, p, true, 0))
-	must(s.Locked(func() error { return s.Task(jobs.Task{Study: "s", ID: "task", Channel: "c"}) }))
+	must(s.Locked(func() error {
+		return s.Task(jobs.Task{Study: "s", Synthetic: jobs.Synthetic, ID: "task", Channel: "c"})
+	}))
 	b := jobs.Binding{Kind: "model_turn", TaskID: "task", Executor: fp, GrantIDs: []string{"g"}, PolicyVersion: 1, ContextID: "context", ContextSHA256: "hash", RequestID: "waiting", StepKey: "waiting", OriginStep: "waiting"}
 	waiting, e := s.Dispatch(b)
 	must(e)

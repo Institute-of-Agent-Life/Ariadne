@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -39,13 +40,25 @@ type Study struct {
 	Synthetic bool   `json:"synthetic"`
 }
 
-// Dir is the name of the study in every path.
-func (s Study) Dir() string {
-	if s.Synthetic {
-		return s.ID + "@synthetic"
+// UnmarshalJSON refuses a study that does not say its kind. Read as false, that
+// would be the real study.
+func (s *Study) UnmarshalJSON(raw []byte) error {
+	var x struct {
+		ID        string `json:"id"`
+		Synthetic *bool  `json:"synthetic"`
 	}
-	return s.ID + "@real"
+	if e := fs.Decode(raw, &x); e != nil {
+		return e
+	}
+	if x.Synthetic == nil {
+		return fmt.Errorf("%w：研究 %s 没有写明是真实还是合成（synthetic）", fs.Damaged, x.ID)
+	}
+	*s = Study{x.ID, *x.Synthetic}
+	return nil
 }
+
+// Dir is the name of the study in every path.
+func (s Study) Dir() string { return fs.StudyName(s.ID, s.Synthetic) }
 func (s Study) valid() bool { return fs.ID(s.ID) }
 
 // Compare orders studies by the bytes of their ids, and of one id the real study
@@ -61,9 +74,8 @@ func (s Study) Compare(t Study) int {
 }
 
 func parseStudy(dir string) (Study, bool) {
-	id, kind, ok := strings.Cut(dir, "@")
-	s := Study{ID: id, Synthetic: kind == "synthetic"}
-	return s, ok && s.valid() && s.Dir() == dir
+	id, synthetic, ok := fs.ParseStudy(dir)
+	return Study{ID: id, Synthetic: synthetic}, ok
 }
 
 // Ref names one version of one object. Version is zero for a kind that never

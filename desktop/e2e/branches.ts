@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { Authorization, Scope, Sweep } from '../src/branch'
-import { visible } from './desktop'
+import { launch, visible } from './desktop'
 
 export const note = '合成端到端，非研究者授權'
 export const focus = '08-2025-05'
@@ -44,8 +44,8 @@ export class Study {
     }
   }
   async launch(path = process.env.PATH!) {
-    this.app = await _electron.launch({env:{...process.env,PATH:path} as Record<string,string>,args:['.', '--user-data-dir='+join(this.root,'profile'),
-      '--ARIADNE_RUNS='+this.runs,'--ARIADNE_WORKSPACE='+this.workspace]})
+    this.app = await launch(['--user-data-dir='+join(this.root,'profile'),
+      '--ARIADNE_RUNS='+this.runs,'--ARIADNE_WORKSPACE='+this.workspace],{...process.env,PATH:path} as Record<string,string>)
     this.page = await this.app.firstWindow()
     this.page.setDefaultTimeout(15_000)
     // Observe only method and path. No request hooks or changes to fetch/IPC.

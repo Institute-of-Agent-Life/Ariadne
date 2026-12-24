@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +47,45 @@ func selectionOf(t *testing.T, work, proposal string) string {
 	var p struct{ Selection struct{ ID string } }
 	t04.Must(t, json.Unmarshal(t04.Read(t, work+"/proposals/"+proposal+"/proposal.json"), &p))
 	return p.Selection.ID
+}
+
+// earlierTest hands over a workspace whose tasks are from before they said which
+// kind of study they are for. The same files go along as otherwise.
+func earlierTest(t *testing.T, f *study.Fixture, q Request) {
+	w := copyWork(t, f)
+	before, e := Preview(f.Runs, w, q)
+	t04.Must(t, e)
+	kind := regexp.MustCompile(`"synthetic":(true|false),`)
+	tasks, e := filepath.Glob(w + "/tasks/*/task.json")
+	t04.Must(t, e)
+	for _, p := range tasks {
+		b := t04.Read(t, p)
+		if len(kind.FindAll(b, -1)) != 1 {
+			t.Fatal(string(b))
+		}
+		t04.Write(t, p, kind.ReplaceAll(b, nil))
+	}
+	lines, n := bytes.SplitAfter(t04.Read(t, w+"/events.jsonl"), []byte("\n")), 0
+	for i, b := range lines {
+		if bytes.Contains(b, []byte(`"type":"task"`)) {
+			lines[i] = kind.ReplaceAll(b, nil)
+			n++
+		}
+	}
+	if n == 0 || n != len(tasks) {
+		t.Fatal(n, len(tasks))
+	}
+	t04.Write(t, w+"/events.jsonl", bytes.Join(lines, nil))
+	_, a := emit(t, f.Runs, w, q, "earlier")
+	paths := func(items []Item) (out []string) {
+		for _, it := range items {
+			out = append(out, fmt.Sprint(it.Path, it.Class, it.Decision, it.Reason))
+		}
+		return out
+	}
+	if !slices.Equal(paths(before.Items), paths(a.m.Items)) {
+		t.Fatal(paths(before.Items), paths(a.m.Items))
+	}
 }
 
 func ownershipTest(t *testing.T, f *study.Fixture, q Request) {
@@ -88,46 +129,6 @@ func ownershipTest(t *testing.T, f *study.Fixture, q Request) {
 		_, e := Preview(f.Runs, w, open)
 		refused(t, e, Unclassified, "workspace/"+mine)
 	})
-	const decided = "/decisions/first.json"
-	write := func(extra object) {
-		v := object{"schema": "ariadne.decision/v1", "kind": "reject", "study": object{"id": "t04", "synthetic": true}, "decided_by": "tester",
-			"inputs": []any{object{"kind": "proposal", "id": f.Proposal, "version": 1}}, "evidence": []any{f.Derived}, "outputs": []any{}, "target": nil, "at": "2025-01-01T00:00:00Z"}
-		for k, x := range extra {
-			v[k] = x
-		}
-		t04.Write(t, w+decided, t04.JSON(t, v))
-	}
-	defer os.Remove(w + decided)
-	write(nil)
-	_, e := Preview(f.Runs, w, q)
-	t04.Must(t, e)
-	foreign := object{"schema": "ariadne.decision/v1", "study": object{"id": "t01", "synthetic": true}, "kind": "reject"}
-	t04.Write(t, w+"/decisions/other.json", t04.JSON(t, foreign))
-	for name, tc := range map[string]struct {
-		extra object
-		want  Reason
-	}{
-		"inputs":          {object{"inputs": []any{object{"kind": "proposal", "id": f.Other, "version": 1}}}, Shared},
-		"evidence":        {object{"evidence": []any{f.IDs["t01"]}}, Shared},
-		"evidence-object": {object{"evidence": []any{object{"kind": "run", "id": f.IDs["twin"]}}}, Shared},
-		"outputs":         {object{"outputs": []any{object{"kind": "preview", "id": f.Twin}}}, Shared},
-		"target":          {object{"target": object{"kind": "proposal", "id": f.Other}}, Shared},
-		"target-decision": {object{"target_decision": "other"}, Shared},
-		"from-point":      {object{"from_point": object{"kind": "run", "id": f.IDs["t01"]}}, Shared},
-		"twin-study":      {object{"seen": object{"study": object{"id": "t04", "synthetic": false}}}, Shared},
-		"lost-target":     {object{"target_decision": "gone"}, Unclassified},
-		"lost-kind":       {object{"inputs": []any{object{"kind": "mystery", "id": f.Proposal}}}, Unclassified},
-	} {
-		t.Run("decision-"+name, func(t *testing.T) {
-			write(tc.extra)
-			_, e := Preview(f.Runs, w, q)
-			refused(t, e, tc.want, "workspace"+decided)
-			if tc.want == Shared {
-				absent(t, f.Other, f.Twin, f.IDs["t01"], f.IDs["twin"], "decided_by")
-			}
-		})
-	}
-	write(nil)
 	log := t04.Read(t, w+"/events.jsonl")
 	lines := bytes.SplitAfter(log, []byte("\n"))
 	var other jobs.Event
@@ -232,22 +233,6 @@ func edgesTest(t *testing.T, f *study.Fixture, q Request) {
 			request[field] = value
 		})
 	}
-	log := "/sessions/" + q.Study.Key() + "/activity.jsonl"
-	for _, tc := range []struct {
-		text string
-		ok   bool
-	}{
-		{"{\"seq\":1,\"at\":\"x\"}\n\n{\"seq\":2}\n", true}, {"{\"seq\":1\n", false},
-		{"{\"seq\":1,\n\"at\":\"x\"}\n{\"seq\":2}\n", false}, {"{\"seq\":1,\"at\":\"x\"} {\"seq\":2}\n", false},
-	} {
-		t04.Write(t, w+log, []byte(tc.text))
-		if _, e = Preview(f.Runs, w, q); tc.ok && e != nil {
-			t.Fatal(tc.text, e)
-		} else if !tc.ok {
-			refused(t, e, Unclassified, "workspace"+log)
-		}
-	}
-	t04.Must(t, os.Remove(w+log))
 	c := newCatalog(q.Study)
 	whole := t04.Read(t, w+table)
 	for text, bad := range map[string]bool{string(whole): false, string(whole) + "{}": true} {
@@ -304,7 +289,7 @@ func stepsTest(t *testing.T, f *study.Fixture, q Request) {
 	root, e := os.OpenRoot(w)
 	t04.Must(t, e)
 	s := &jobs.Store{Root: root}
-	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
+	task := jobs.Task{ID: "talk", Study: "t04", Synthetic: jobs.Synthetic, Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
 	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
 	turn := jobs.Binding{Kind: "model_turn", TaskID: task.ID, RequestID: "turn-one", StepKey: "think", OriginStep: "think", Executor: "fake", ContextID: "ctx", ContextSHA256: t04.SHA(nil)}
 	j, e := s.ExecuteExternal(turn, func(j *jobs.Job) error {
@@ -335,7 +320,7 @@ func wordsTest(t *testing.T, f *study.Fixture, q Request) {
 	root, e := os.OpenRoot(w)
 	t04.Must(t, e)
 	s := &jobs.Store{Root: root}
-	task := jobs.Task{ID: "talk", Study: "t04", Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
+	task := jobs.Task{ID: "talk", Study: "t04", Synthetic: jobs.Synthetic, Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: "核對", Channel: "local", By: "tester"}
 	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
 	const draft, note = "只在草稿裡的句子", "只在交還說明裡的句子"
 	held, e := s.TakeOver("take", task.ID, "tester", "researcher")
@@ -379,6 +364,61 @@ func wordsTest(t *testing.T, f *study.Fixture, q Request) {
 			t.Error("not listed as withheld", name)
 		}
 	}
+}
+
+// typedTest shares a study after the researcher has worked on a task. What they typed
+// is not in the share's log of events, and still nothing may repeat it.
+func typedTest(t *testing.T, f *study.Fixture, q Request) {
+	const goal, draft, note, typed, mixed, theirs = "只在目標裡的句子", "只在草稿裡的句子", "只在交還說明裡的句子", "只在輸入裡的句子", "只在共用事件裡的句子", "只在另一項研究裡的句子"
+	w := copyWork(t, f)
+	root, e := os.OpenRoot(w)
+	t04.Must(t, e)
+	defer root.Close()
+	s := &jobs.Store{Root: root}
+	task := jobs.Task{ID: "talk", Study: "t04", Synthetic: jobs.Synthetic, Branch: "base", Selection: selectionOf(t, w, f.Proposal), Goal: goal, Channel: "local", By: "tester"}
+	t04.Must(t, s.Locked(func() error { return s.Task(task) }))
+	held, e := s.TakeOver("take", task.ID, "tester", "researcher")
+	t04.Must(t, e)
+	_, e = s.SaveDraft(jobs.Draft{ID: "draft", RequestID: "one", TaskID: task.ID, By: "tester", Content: map[string]json.RawMessage{"rule": t04.JSON(t, draft)}})
+	t04.Must(t, e)
+	_, e = s.HandBack(task.ID, jobs.Handback{TakeoverID: held.ID, RequestID: "back", By: "tester", Open: []string{note}})
+	t04.Must(t, e)
+	_, e = egress.RecordInput(s, task.ID, "tester", typed)
+	t04.Must(t, e)
+	other := jobs.Task{ID: "other", Study: "t04", Synthetic: jobs.Real, Branch: "base", Selection: selectionOf(t, w, f.Twin), Goal: "別的目標", Channel: "local", By: "tester"}
+	t04.Must(t, s.Locked(func() error { return s.Task(other) }))
+	_, e = s.SaveDraft(jobs.Draft{ID: "other", RequestID: "two", TaskID: other.ID, By: "tester", Content: map[string]json.RawMessage{"rule": t04.JSON(t, theirs)}})
+	t04.Must(t, e)
+	// One event is about another study as well.
+	lines := bytes.SplitAfter(t04.Read(t, w+"/events.jsonl"), []byte("\n"))
+	at := slices.IndexFunc(lines, func(line []byte) bool {
+		return bytes.Contains(line, []byte(`"reserved"`)) && bytes.Contains(line, []byte(f.Proposal))
+	})
+	var ev object
+	t04.Must(t, json.Unmarshal(lines[at], &ev))
+	ev["data"].(object)["run"], ev["data"].(object)["note"] = f.IDs["t01"], mixed
+	lines[at] = append(t04.JSON(t, ev), '\n')
+	t04.Write(t, w+"/events.jsonl", bytes.Join(lines, nil))
+	share := sharing(0)
+	share.Study, share.Settings.ExcludeShared = q.Study, true
+	ask := func(at, free string) {
+		t.Helper()
+		for _, text := range []string{goal, draft, note, typed, mixed} {
+			share.Question = "關於" + text
+			_, e := Preview(f.Runs, w, share)
+			refused(t, e, Restricted, "question")
+			_, e = Export(f.Runs, w, ExportRequest{share, at + "-" + t04.SHA([]byte(text))[:8], strings.Repeat("0", 64)})
+			refused(t, e, Restricted, "question")
+		}
+		share.Question = free
+		emit(t, f.Runs, w, share, at)
+	}
+	ask("whole", "合法 0 1")
+	// The log of events tells the words of what is gone, and whose they are.
+	for _, name := range []string{"/drafts", "/takeovers"} {
+		t04.Must(t, os.RemoveAll(w+name))
+	}
+	ask("log", "關於"+theirs)
 }
 
 // archiveRun adds a real run from a changed copy of a manifest.
