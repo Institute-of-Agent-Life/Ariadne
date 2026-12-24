@@ -742,13 +742,17 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		file, path, lists, id string
 		open                  int
 		never                 []string // null
+		odd                   []object // instead of what it was saved with
 	}{
-		{at("library", "sources/b/v1.json"), "library/sources", "sources", "b", 1, []string{"title", "file"}},
-		{at("library", "passages/q/v1.json"), "library/passages", "passages", "q", 1, nil},
-		{at("library", "claims/c/v2.json"), "library/claims", "claims", "c", 0, []string{"passages", "statistics"}},
-		{at("ideas", "d/v1.json"), "ideas", "objects", "d", 1, nil},
-		{at("directions", "e/v1.json"), "directions", "directions", "e", 1, []string{"explanations", "observations"}},
-		{at("starts", "v1.json"), "starts", "objects", "start", 0, []string{"wordings"}},
+		{at("library", "sources/b/v1.json"), "library/sources", "sources", "b", 1, []string{"title", "file", "doi"}, nil},
+		{at("library", "passages/q/v1.json"), "library/passages", "passages", "q", 1, nil, nil},
+		{at("library", "claims/c/v2.json"), "library/claims", "claims", "c", 0, []string{"passages", "statistics"}, []object{{"constructs": []any{nil}}, {"constructs": []any{" "}}}},
+		{at("ideas", "d/v1.json"), "ideas", "objects", "d", 1, nil, []object{{"anchor": with(start, object{"study": nil})}}},
+		{at("directions", "e/v1.json"), "directions", "directions", "e", 1, []string{"explanations", "observations", "searched"}, []object{
+			{"searched": []any{}}, {"searched": []any{nil}}, {"searched": []any{"合成数据库", nil}}, {"searched": []any{" "}}, {"searched": []any{object{}}}, {"searched": []any{start}},
+			{"searched": []any{with(start, object{"kind": "search", "id": ""})}}, {"searched": []any{with(start, object{"kind": "search", "version": 0})}},
+			{"searched": []any{with(start, object{"kind": "search", "sha256": ""})}}, {"searched": []any{with(start, object{"kind": "search", "study": nil})}}}},
+		{at("starts", "v1.json"), "starts", "objects", "start", 0, []string{"wordings"}, nil},
 	} {
 		old, e := os.ReadFile(c.file)
 		must(t, e)
@@ -761,6 +765,9 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		}
 		for _, name := range c.never {
 			bad["null "+name] = with(whole, object{name: nil})
+		}
+		for _, x := range c.odd {
+			bad[string(raw(t, x))] = with(whole, x)
 		}
 		for name, content := range bad {
 			must(t, os.WriteFile(c.file, raw(t, content), 0600))
@@ -780,6 +787,7 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		}
 		must(t, os.WriteFile(c.file, old, 0600))
 	}
+	noTime := `{"seq":1,"status":"retracted","reason":"撤稿","through":1,"affected":[],"impact":{"passages":[],"claims":[],"direct":[],"indirect":[],"manuscripts":[]},"by":"researcher","at":null}` + "\n"
 	for name, c := range map[string]struct {
 		files       []string
 		text        string
@@ -787,7 +795,8 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		left, open  []string
 		works       any
 	}{
-		"the log of a source":       {[]string{at("library", "sources/a/status.jsonl")}, "x\ny\n", "library/sources", "sources", []string{"a"}, []string{"b"}, object{"articles": 2.0, "independent": 1.0, "work": object{"a": "a", "b": "a"}}},
+		"the log of a source":       {[]string{at("library", "sources/a/status.jsonl")}, "x\ny\n", "library/sources", "sources", []string{"a"}, []string{"b"}, nil},
+		"a correction without time": {[]string{at("library", "sources/a/status.jsonl")}, noTime, "library/sources", "sources", []string{"a"}, []string{"b"}, nil},
 		"a source without content":  {[]string{at("library", "sources/b/v1.json")}, "null", "library/sources", "sources", []string{"b"}, []string{"a"}, nil},
 		"a source that is cut off":  {[]string{at("library", "sources/b/v1.json")}, `{"title":`, "library/sources", "sources", []string{"b"}, []string{"a"}, nil},
 		"every source":              {[]string{at("library", "sources/a/v1.json"), at("library", "sources/b/v1.json")}, "null", "library/sources", "sources", []string{"a", "b"}, []string{}, nil},

@@ -321,11 +321,14 @@ type sourceView struct {
 	Status []json.RawMessage `json:"status"` // every correction, with what it touched
 }
 
-// works counts the sources, or gives nothing if one that cannot be read may change
-// the count.
+// works counts the sources, or gives nothing if any of them, or what was said about
+// it since, cannot be read. Nobody could check such a count against the list.
 func works(r *library.Reader) *library.Works {
 	list, e := wanted(r, "source", nil)
-	if e != nil || slices.ContainsFunc(list, func(o refs.Object) bool { return library.Whole(o) != nil }) {
+	if e != nil || slices.ContainsFunc(list, func(o refs.Object) bool {
+		_, e := r.Corrections(o.Ref.ID)
+		return e != nil || library.Whole(o) != nil
+	}) {
 		return nil
 	}
 	w, e := r.Works()
@@ -346,7 +349,7 @@ func (c *visit) sources() (any, error) {
 		if !counted {
 			count, counted = works(r), true
 		}
-		x.Status, e = r.Lines("status", o.Ref.ID)
+		x.Status, e = r.Corrections(o.Ref.ID)
 		x.Status = slices.Concat([]json.RawMessage{}, x.Status)
 		return x, e
 	})
