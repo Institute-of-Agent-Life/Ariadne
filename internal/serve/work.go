@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -106,7 +107,7 @@ func describe(e error) string {
 	if errors.As(e, &unsaid) {
 		return unsaid.Error() // which record it is matters more than what it blocks
 	}
-	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, budget.ErrUnsaid, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
+	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, budget.ErrUnsaid, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, policy.ErrDenied, egress.ErrRestricted, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -128,8 +129,8 @@ func status(e error) (int, string) {
 		{yuki.ErrOffline, 503, "offline"}, {assist.ErrSandbox, 409, "sandbox"}, {assist.ErrCopy, 409, "stale"},
 		{lineage.ErrNotFound, 404, "not_found"}, {os.ErrNotExist, 404, "not_found"},
 		{jobs.ErrTaken, 409, "taken_over"}, {jobs.ErrRisk, 409, "risk"}, {jobs.ErrBudget, 409, "budget"}, {budget.ErrLimit, 409, "limit"},
-		{policy.ErrDenied, 403, "unauthorized"}, {egress.ErrRestricted, 403, "restricted"},
-		{jobs.ErrUnverified, 409, "unverified"}, {jobs.ErrConflict, 409, "conflict"},
+		{jobs.ErrUnverified, 409, "unverified"}, // what can pass later is no refusal
+		{policy.ErrDenied, 403, "unauthorized"}, {egress.ErrRestricted, 403, "restricted"}, {jobs.ErrConflict, 409, "conflict"},
 		{refs.ErrNotFound, 404, "not_found"}, {refs.ErrInvalid, 400, "bad_request"}, {refs.ErrIdentity, 403, "unauthorized"}, {refs.ErrConflict, 409, "conflict"},
 		{refs.ErrDigest, 409, "digest"}, {refs.ErrStudy, 409, "study"}, {refs.ErrKind, 409, "unsupported"}, {refs.ErrDecision, 409, "stale"},
 		{library.ErrFile, 400, "file"}, {library.ErrTooLarge, 413, "payload_too_large"}, {suggest.ErrNotSupported, 409, "unsupported"}, {suggest.ErrAssistant, 403, "unauthorized"},
@@ -358,19 +359,23 @@ func studyIn(raw []byte) (study About) {
 	return study
 }
 
-// studyOf names the study of a task, or none if nobody can tell.
-func (d *desk) studyOf(task string) About {
-	a := TaskStudy(d.work, task)
-	t := lineage.Identify(d.work, d.runs, jobs.Task{ID: task, Study: a.ID, Synthetic: a.Kind})
-	return About{t.Study, t.Synthetic}
-}
+func (d *desk) studyOf(task string) About { return TaskStudy(d.work, d.runs, task) }
 
-func TaskStudy(work *os.Root, task string) About {
+// TaskStudy names the study of a task, or none if nobody can tell.
+func TaskStudy(work *os.Root, runs, task string) About {
 	raw, e := work.ReadFile("tasks/" + task + "/task.json")
-	if e != nil {
-		return About{}
+	if errors.Is(e, os.ErrNotExist) && plainID.MatchString(task) {
+		// The log has a task before there is a file of it.
+		rows, _ := (&jobs.Store{Root: work}).Read(&jobs.Cursor{})
+		for _, ev := range rows {
+			if ev.Type == "task" && ev.TaskID == task {
+				raw = ev.Data
+			}
+		}
 	}
-	return studyIn(raw)
+	a := studyIn(raw)
+	t := lineage.Identify(work, runs, jobs.Task{ID: task, Study: a.ID, Synthetic: a.Kind})
+	return About{t.Study, t.Synthetic}
 }
 
 type visit struct {
@@ -837,7 +842,7 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	made, e := policy.Version(c.s, study, in.Base+1)
+	made, e := policy.Next(c.s, study, in.Base)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	} else if e != nil {
@@ -845,7 +850,7 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	}
 	want := in.Policy
 	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
-	want.Listed, want.Repaired = made.Listed, made.Repaired
+	want.Listed, want.Repaired, want.Since = made.Listed, made.Repaired, made.Since
 	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
@@ -1000,10 +1005,13 @@ func (c *visit) handBack(request string, in struct {
 		return nil, e
 	}
 	study, e := v.Task.Owner()
-	if e != nil { // it is handed back all the same
-		return map[string]any{"handback": b, "budget": nil}, nil
+	var left budget.Standing
+	if e == nil {
+		left, e = budget.Stands(c.s, study, "")
 	}
-	left, e := budget.Status(c.s, study, "")
+	if errors.Is(e, jobs.ErrUnverified) { // it is handed back all the same
+		return map[string]any{"handback": b, "budget": nil, "unverified": e.Error()}, nil
+	}
 	return map[string]any{"handback": b, "budget": left}, e
 }
 
@@ -1034,7 +1042,7 @@ func (c *visit) unattended(j *jobs.Job) bool {
 		if e != nil {
 			return false
 		}
-		study, e := t.Owner()
+		study, e := lineage.Identify(c.work, c.runs, t).Owner()
 		if e != nil {
 			return false
 		}
@@ -1242,12 +1250,14 @@ func (c *visit) policy() (any, error) {
 		return nil, e
 	}
 	p, e := policy.Current(c.s, study)
-	if e != nil {
-		if gone, _ := policy.Lost(c.s, study); gone != nil {
-			return nil, gone
-		}
+	gone, bad := policy.Lost(c.s, study)
+	if e != nil && gone != nil {
+		return nil, gone
 	}
-	return p, e
+	return struct {
+		policy.Policy
+		Loss *jobs.Loss `json:"loss,omitempty"` // that the next publication has to go on after
+	}{p, gone}, cmp.Or(e, bad)
 }
 
 // owner is the study of a policy that was sent to a route.
@@ -1273,7 +1283,7 @@ func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
 	if e := c.s.Boundary("core-published"); e != nil {
 		return nil, e
 	}
-	return policy.Version(c.s, study, in.Base+1) // the current one may be newer
+	return policy.Next(c.s, study, in.Base) // the current one may be newer
 }
 
 func (c *visit) budget() (any, error) {
@@ -1288,9 +1298,10 @@ func (c *visit) budget() (any, error) {
 	} else if e != nil {
 		return nil, e
 	}
-	used, e := budget.Status(c.s, study, q.Get("channel"))
+	used, e := budget.Stands(c.s, study, q.Get("channel"))
+	studies, channels := now.Misplaced()
 	// The name is what the limits of the study are listed under.
-	return map[string]any{"config": now, "status": used, "name": study.Dir(), "unsaid": now.Unsaid(study)}, e
+	return map[string]any{"config": now, "status": used, "name": study.Dir(), "loss": now.Doubt(), "misplaced": map[string]any{"studies": studies, "channels": channels}}, e
 }
 
 // lostLimits also says under which name the study gets its limits back.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -398,15 +399,17 @@ func TestRepairPastLostPolicy(t *testing.T) {
 	}
 }
 
-// A limit under a name that no study and no channel has would stop nothing.
+// A limit under a name that no study and no channel has would stop nothing. Only one
+// from before, which names the study by its id, can stay as it is.
 func TestMisplacedLimits(t *testing.T) {
 	for _, x := range []struct {
-		part string
-		keys []string
+		part, earlier string
+		keys          []string
 	}{
-		{"studies", []string{"s@synthetic/c", "s@synthetic/", "/", "", "s@synthetic/c/d", "c/s@synthetic", "s@other", "s"}},
-		{"channels", []string{"s@synthetic", "s@synthetic/", "/c", "s@synthetic//c", "s@synthetic/c/d", "s@synthetic/a b", "s@synthetic/..", "s/c", "c"}},
+		{"studies", "s", []string{"s@synthetic/c", "s@synthetic/", "/", "", "s@synthetic/c/d", "c/s@synthetic", "s@other", "s/c", "a b"}},
+		{"channels", "s/c", []string{"s@synthetic", "s@synthetic/", "/c", "s@synthetic//c", "s@synthetic/c/d", "s@synthetic/a b", "s@synthetic/..", "s@other/c", "a b/c", "s/", "c"}},
 	} {
+		x.keys = append(x.keys, x.earlier)
 		for _, key := range x.keys {
 			s := openBudget(t)
 			check(t, Publish(s, config(6), true, 0))
@@ -419,20 +422,31 @@ func TestMisplacedLimits(t *testing.T) {
 				}
 				return c
 			}
-			if e := Publish(s, set(1), true, 1); !errors.Is(e, jobs.ErrConflict) && !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "額度上限 "+key) {
+			if e := Publish(s, set(1), true, 1); !errors.Is(e, jobs.ErrConflict) && !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), "額度上限 ") || !strings.Contains(e.Error(), key) {
 				t.Errorf("%s %q: %v", x.part, key, e)
 			}
 			if c, e := Current(s); e != nil || c.Version != 1 {
 				t.Error(key, c, e)
 			}
-			// One from before stays as long as nobody changes it.
+			// It was published when nothing asked for more.
 			old := set(1)
 			old.Schema, old.Version, old.Listed = "ariadne.budget/v1", 1, true
 			check(t, s.Locked(func() error { return s.SaveLocked("budget/v1.json", old) }))
-			check(t, Publish(s, set(1), true, 1))
-			if e := Publish(s, set(2), true, 2); e == nil {
+			same := set(1)
+			same.Prices = map[string]int64{"c/call": 7}
+			if e := Publish(s, same, true, 1); (e == nil) != (key == x.earlier) || e != nil && !strings.Contains(e.Error(), key) {
+				t.Errorf("%s %q as it was: %v", x.part, key, e)
+			}
+			c, e := Current(s)
+			check(t, e)
+			studies, channels := c.Misplaced()
+			if found := append(studies, channels...); key == x.earlier && len(found) > 0 || key != x.earlier && !slices.Equal(found, []string{key}) || len(channels) > 0 && x.part == "studies" {
+				t.Errorf("%s %q: says %q", x.part, key, found)
+			}
+			if e := Publish(s, set(2), true, c.Version); e == nil {
 				t.Errorf("%s %q was changed", x.part, key)
 			}
+			check(t, Publish(s, config(6), true, c.Version)) // without it
 		}
 	}
 }
@@ -533,7 +547,7 @@ func TestRepublish(t *testing.T) {
 					}
 				}
 			}
-			// Cut off before its file is there, it has not happened.
+			// Cut off after it was confirmed, it goes on, also if its file is lost.
 			s.Fault = func(at string) error {
 				if at == "price-version" {
 					return errors.New("cut")
@@ -548,13 +562,11 @@ func TestRepublish(t *testing.T) {
 			raw, e := s.Root.ReadFile(version)
 			check(t, e)
 			check(t, s.Root.Remove(version))
-			if _, e := Current(s); !errors.Is(e, jobs.ErrUnverified) {
-				t.Fatal("forgot the loss", e)
-			}
-			// Cut off after it, it has.
-			check(t, s.Root.WriteFile(version, raw, 0600))
 			c, e := Current(s)
 			check(t, e)
+			if again, e := s.Root.ReadFile(version); e != nil || !bytes.Equal(again, raw) {
+				t.Fatalf("%s, was %s, %v", again, raw, e)
+			}
 			x.want.Of, x.want.Dir = "", ""
 			if c.Version != lost.Last+1 || !reflect.DeepEqual(c.Repaired, &x.want) {
 				t.Fatalf("%+v", c)

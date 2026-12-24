@@ -67,6 +67,9 @@ func (x *work) allowed() error {
 		}
 		r, e := x.Catalog.Standing(x.Store, id, sha)
 		if e != nil {
+			if errors.Is(e, jobs.ErrUnverified) {
+				return e
+			}
 			return errors.Join(ErrWithdrawn, e)
 		}
 		if r.Study != q.Study || r.Synthetic != q.Synthetic || r.Channel != q.Channel || r.Recipient != x.job.Executor {

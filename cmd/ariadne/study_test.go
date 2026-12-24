@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -480,6 +482,48 @@ func TestOlderCommandsQuoteResult(t *testing.T) {
 		if !slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) {
 			t.Fatal("nobody wrote down what this showed: ", args[:2])
 		}
+	}
+	// The task does not say the kind, but the run that it began from does. So nothing
+	// of the real study with this id was shown, though its estimate is the same.
+	baselinetest.Twin(t, f.runs)
+	forget := func(raw []byte) []byte {
+		early := bytes.Replace(raw, []byte(`"synthetic":true,`), nil, 1)
+		if bytes.Equal(early, raw) {
+			t.Fatal(string(raw))
+		}
+		return early
+	}
+	file, log := filepath.Join(f.work, "tasks", asks, "task.json"), filepath.Join(f.work, "events.jsonl")
+	raw, e := os.ReadFile(file)
+	require(t, e)
+	require(t, os.WriteFile(file, forget(raw), 0600))
+	raw, e = os.ReadFile(log) // or it would be written again from there
+	require(t, e)
+	lines := bytes.SplitAfter(raw, []byte("\n"))
+	for i, line := range lines {
+		if bytes.Contains(line, []byte(`"type":"task"`)) && bytes.Contains(line, []byte(asks)) {
+			lines[i] = forget(line)
+		}
+	}
+	require(t, os.WriteFile(log, bytes.Join(lines, nil), 0600))
+	theirs := refs.Study{ID: archived.ID}
+	for _, args := range [][]string{show, list, {"task", "stop", "-task", asks}} {
+		require(t, os.RemoveAll(filepath.Join(f.work, "sessions")))
+		if out, log, e := run(args); e != nil || !strings.Contains(out, said) {
+			t.Fatal(args, out, log, e)
+		}
+		for _, study := range []refs.Study{archived, theirs} {
+			seen, e := (&session.Store{Workspace: f.work, Study: study}).Events()
+			if e != nil && !errors.Is(e, os.ErrNotExist) {
+				t.Fatal(e)
+			}
+			if slices.ContainsFunc(seen, func(v session.Event) bool { return v.Type == session.ResultShown }) != study.Synthetic {
+				t.Error(args[:2], study, seen)
+			}
+		}
+	}
+	if raw, e = os.ReadFile(file); e != nil || bytes.Contains(raw, []byte(`"synthetic"`)) {
+		t.Fatalf("%s %v", raw, e)
 	}
 }
 

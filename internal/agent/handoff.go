@@ -417,6 +417,13 @@ func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Repo
 		if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "read_summary"); e != nil {
 			return Result{}, e
 		}
+		plain := func(a egress.Access) egress.Access {
+			a.Level, a.Selection, a.GrantID = "summary", "", ""
+			return a
+		}
+		if e = r.clear(spec, t, &report, plain); e != nil {
+			return Result{}, e
+		}
 		_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error {
 			if e := r.s.Enter(j.ID, "ariadne"); e != nil {
 				return errors.Join(e, r.abandon(j.ID, "開始前已停止或被接管，沒有執行"))
@@ -425,9 +432,8 @@ func (r *Runner) acquire(spec Spec, t jobs.Task, name string, report egress.Repo
 			if e != nil {
 				return e
 			}
-			a.Level, a.Selection, a.GrantID = "summary", "", ""
 			out := Result{Report: &report}
-			out.Published, e = r.publishTo(spec, a, "pub-"+t.ID+"-"+name, report)
+			out.Published, e = r.publishTo(spec, plain(a), "pub-"+t.ID+"-"+name, report)
 			if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
 				out = Result{Outcome: "blocked", Reason: "restricted"}
 			} else if e != nil {

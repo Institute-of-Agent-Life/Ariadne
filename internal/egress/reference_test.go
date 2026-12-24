@@ -371,7 +371,7 @@ func TestRiskReference(t *testing.T) {
 	for id, kind := range map[string]jobs.StudyKind{"twin": jobs.Real, "earlier": jobs.Unsaid} {
 		job := step(id, "t01")
 		save("tasks/task-"+id+"/task.json", jobs.Task{ID: "task-" + id, Study: "t01", Synthetic: kind, Goal: "核對單位", Channel: "fake", By: "synthetic"})
-		if _, e = c.Stage(s, "risk-"+id, summary, []Reference{{Kind: "risk", ID: job}}); !errors.Is(e, ErrRestricted) || errors.Is(e, jobs.ErrUnverified) != (id == "earlier") {
+		if _, e = c.Stage(s, "risk-"+id, summary, []Reference{{Kind: "risk", ID: job}}); refusal(e) != (id != "earlier") {
 			t.Error("told about the study with the same id", id, e)
 		}
 	}

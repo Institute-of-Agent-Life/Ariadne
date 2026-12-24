@@ -43,7 +43,7 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
   const allow = () => run(async () => {
     const { study, synthetic } = task.task
     if (synthetic === undefined) throw Error('这个任务没有写明研究 ' + study + ' 是真实还是合成，不能写进策略')
-    const [now, need] = await Promise.all([api<Policy>('policy/' + study + '?synthetic=' + synthetic),
+    const [{ loss: _, ...now }, need] = await Promise.all([api<Policy>('policy/' + study + '?synthetic=' + synthetic),
       api<{ executor_fingerprint: string; object: Grant['object'] }>('code-grants/' + made)])
     if (need.object.study !== study || need.object.synthetic !== synthetic) throw Error('这个方案属于另一个研究，没有允许')
     if (need.object.code_change_sha256 !== change!.sha256) throw Error('这个方案里的代码和刚才看过的不同，没有允许。请重新查看改动')

@@ -13,8 +13,8 @@ import (
 )
 
 // Twin archives the synthetic example as a run of the real study with the same
-// id. It returns the id of the run and its digest.
-func Twin(t testing.TB, runs string) (id, sha string) {
+// id. It returns the id of the run and its digest. The declaration can be edited before.
+func Twin(t testing.TB, runs string, edits ...func(string) string) (id, sha string) {
 	t.Helper()
 	must := func(e error) {
 		t.Helper()
@@ -26,7 +26,11 @@ func Twin(t testing.TB, runs string) (id, sha string) {
 	must(os.CopyFS(dir, os.DirFS("../../examples/p02-three-maps/t01")))
 	raw, e := os.ReadFile(dir + "/base.lineage.json")
 	must(e)
-	declared := []byte(strings.Replace(string(raw), `"synthetic": true`, `"synthetic": false`, 1))
+	text := strings.Replace(string(raw), `"synthetic": true`, `"synthetic": false`, 1)
+	for _, edit := range edits {
+		text = edit(text)
+	}
+	declared := []byte(text)
 	must(os.WriteFile(dir+"/base.lineage.json", declared, 0600))
 	file := dir + "/base.manifest.json"
 	raw, e = os.ReadFile(file)

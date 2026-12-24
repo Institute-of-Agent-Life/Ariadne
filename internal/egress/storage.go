@@ -2,11 +2,11 @@ package egress
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -37,56 +37,103 @@ type state struct {
 	lines    map[string]entry
 }
 
-// given is a delivery that the same recipient had. The doubt names one that may be of
-// the other study with that id.
+// given is a delivery that the same recipient had. Its receipt is named if that may be
+// one of the other study with the id.
 type given struct {
 	cells []aggregate
-	doubt error
+	doubt string
 }
 
-// history lists what the recipient has. Of the deliveries in doubt it has those that
-// with accepts.
-func (st *state) history(with func(int) bool) (out []aggregate) {
-	for i, g := range st.given {
-		if g.doubt == nil || with(i) {
-			out = append(out, g.cells...)
+// Every group of deliveries in doubt doubles the histories that there may be.
+const mostDoubt = 6
+
+// judge decides about each aggregate for every history that the recipient may have, which
+// is with any of the deliveries in doubt. An answer that all of them share needs nobody to
+// tell which it was. The next aggregates are then judged with this one in all of them.
+//
+// This leaves out no history that could differ. A delivery that is not even connected to
+// the aggregate if all are there never touches the decision. Deliveries that add the same
+// to what is known make the same histories.
+func (st *state) judge(study string, allow map[string]bool) func(aggregate) (string, error) {
+	ix, of := newIndex(), map[int]string{}
+	for _, g := range st.given {
+		for _, x := range g.cells {
+			if g.doubt != "" {
+				of[len(ix.items)] = g.doubt
+			}
+			ix.add(x)
 		}
 	}
-	return out
-}
-
-// judge decides about each aggregate with the deliveries in doubt and without them. All
-// of those were judged together when they were made, so no part of them tells more. The
-// doubt matters only where the two answers differ.
-func (st *state) judge(allow map[string]bool) func(aggregate) (string, error) {
-	none := func(int) bool { return false }
-	sure := newIndex(st.history(none))
-	if !slices.ContainsFunc(st.given, func(g given) bool { return g.doubt != nil }) {
-		return func(x aggregate) (string, error) { return sure.consider(x, allow), nil }
-	}
-	all := newIndex(st.history(func(int) bool { return true }))
-	var accepted []aggregate
 	return func(x aggregate) (string, error) {
-		reason := sure.consider(x, allow)
-		if all.consider(x, allow) == reason {
-			if reason == "" {
-				accepted = append(accepted, x)
-			}
-			return reason, nil
-		}
-		var first error
-		for i, g := range st.given {
-			if g.doubt == nil {
-				continue
-			}
-			first = cmp.Or(first, g.doubt)
-			alone := newIndex(append(st.history(func(n int) bool { return n == i }), accepted...))
-			if alone.consider(x, allow) != reason {
-				return "", g.doubt
+		var sure []aggregate
+		adds := map[string]map[string]aggregate{}
+		for _, i := range ix.near(x) {
+			if a, name := ix.items[i], of[i]; name == "" {
+				sure = append(sure, a)
+			} else {
+				if adds[name] == nil {
+					adds[name] = map[string]aggregate{}
+				}
+				adds[name][a.key()] = a
 			}
 		}
-		return "", first
+		doubt := alike(sure, adds)
+		if len(doubt) > mostDoubt {
+			return "", unclear(study, slices.Concat(doubt...))
+		}
+		answers := make([]string, 1<<len(doubt))
+		for set := range answers {
+			history := slices.Clone(sure)
+			for i, names := range doubt {
+				if set>>i&1 == 1 {
+					history = slices.AppendSeq(history, maps.Values(adds[names[0]]))
+				}
+			}
+			answers[set] = decision(history, x, allow)
+		}
+		var matter []string
+		for i, names := range doubt {
+			for set, answer := range answers {
+				if answer != answers[set^1<<i] {
+					matter = append(matter, names...)
+					break
+				}
+			}
+		}
+		if len(matter) > 0 {
+			return "", unclear(study, matter)
+		}
+		if answers[0] == "" {
+			ix.add(x)
+		}
+		return answers[0], nil
 	}
+}
+
+// alike puts the deliveries together that add the same, and leaves out what adds nothing.
+func alike(sure []aggregate, adds map[string]map[string]aggregate) [][]string {
+	if len(adds) == 0 {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, a := range sure {
+		known[a.key()] = true
+	}
+	groups := map[string][]string{}
+	for name, cells := range adds {
+		maps.DeleteFunc(cells, func(key string, _ aggregate) bool { return known[key] })
+		if len(cells) > 0 {
+			key := strings.Join(slices.Sorted(maps.Keys(cells)), "\n")
+			groups[key] = append(groups[key], name)
+		}
+	}
+	return slices.Collect(maps.Values(groups))
+}
+
+// unclear names the receipts that have to say of which study they are.
+func unclear(study string, names []string) error {
+	slices.Sort(names)
+	return &jobs.UnsaidError{Record: "外發紀錄 " + strings.Join(names, "、"), Study: study}
 }
 
 func invalid(name string) error {
@@ -204,8 +251,10 @@ func (c *Catalog) audit(root *os.Root, a Access) (*state, error) {
 					}
 					st.lines[key] = x
 					if r, ok := st.records[x.ID]; ok && r.Passed && r.Recipient == recipient && r.LedgerSHA256 == digest && recipient == a.Recipient {
-						if same, e := r.same(a); same || e != nil {
-							st.given = append(st.given, given{x.Cells, e})
+						if same, e := r.same(a); e != nil {
+							st.given = append(st.given, given{x.Cells, receipt(r.ID)})
+						} else if same {
+							st.given = append(st.given, given{cells: x.Cells})
 						}
 					}
 					off += len(line) + 1

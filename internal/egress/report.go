@@ -2,6 +2,7 @@ package egress
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"math/big"
 	"path/filepath"
@@ -119,12 +120,39 @@ func difference(a, b vector) vector {
 	return out
 }
 
+func (r Report) sorted() Report {
+	r.Units, r.Rules = slices.Sorted(slices.Values(r.Units)), slices.Sorted(slices.Values(r.Rules))
+	return r
+}
+
 func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Record, error) {
-	report.Units = slices.Clone(report.Units)
-	report.Rules = slices.Clone(report.Rules)
-	slices.Sort(report.Units)
-	slices.Sort(report.Rules)
-	return c.deliver(s, id, a, "publish", report, func(st *state, sel selection) ([]byte, []aggregate, error) {
+	report = report.sorted()
+	return c.deliver(s, id, a, "publish", report, c.composer(s, a, report))
+}
+
+// Clear fails if somebody has to verify an earlier delivery before the report can be
+// decided. A step that ends with the report asks this first, so that it can still begin
+// once that is done.
+func (c *Catalog) Clear(s *jobs.Store, a Access, report Report) error {
+	return s.Locked(func() error {
+		st, e := c.audit(s.Root, a)
+		if e != nil {
+			return nil // which the report says itself
+		}
+		sel, e := c.authorize(s, a, st.records)
+		if e == nil && slices.ContainsFunc(st.given, func(g given) bool { return g.doubt != "" }) {
+			_, _, e = c.composer(s, a, report.sorted())(st, sel)
+		}
+		if errors.Is(e, jobs.ErrUnverified) {
+			return e
+		}
+		return nil
+	})
+}
+
+// composer makes the text of a report and says what it tells about the records.
+func (c *Catalog) composer(s *jobs.Store, a Access, report Report) build {
+	return func(st *state, sel selection) ([]byte, []aggregate, error) {
 		current, e := c.load(s, report.Run)
 		if e != nil {
 			return nil, nil, e
@@ -138,7 +166,7 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 			}
 			result.Rules[code] = rule
 		}
-		judge := st.judge(sel.allowed)
+		judge := st.judge(a.Study, sel.allowed)
 		var accepted []aggregate
 		accept := func(x aggregate) (string, error) {
 			reason, e := judge(x)
@@ -211,5 +239,5 @@ func (c *Catalog) Publish(s *jobs.Store, id string, a Access, report Report) (Re
 			}
 		}
 		return body, accepted, nil
-	})
+	}
 }

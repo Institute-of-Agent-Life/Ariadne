@@ -3,7 +3,6 @@ package egress
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -98,7 +97,7 @@ func inherits(old Record, a Access, sel selection, reply bool) error {
 		return ErrRestricted
 	}
 	if same, e := old.same(a); e != nil || !same {
-		return errors.Join(ErrRestricted, e)
+		return deny(e)
 	}
 	may := false
 	switch old.Level {

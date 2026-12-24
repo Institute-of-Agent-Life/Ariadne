@@ -251,8 +251,16 @@ func (r *Runner) compose(spec Spec, t jobs.Task, request string, turn int, m mes
 		return b, e
 	}
 	// A crash can leave content that no job took. If something is added before
-	// the next attempt, that is another delivery and needs another name.
-	draft, _ := json.Marshal([]any{a, m.refs})
+	// the next attempt, that is another delivery and needs another name. The name is
+	// that of the task as it was stored, so that content from before the kind of a study
+	// was recorded is found again.
+	var stored jobs.Task
+	if e = load(r.s, "tasks/"+t.ID+"/task.json", &stored); e != nil {
+		return b, e
+	}
+	named := a
+	named.Synthetic = stored.Synthetic
+	draft, _ := json.Marshal([]any{named, m.refs})
 	b.ContextID = fmt.Sprintf("ctx-%s-v%d-%s", request, a.PolicyVersion, Letters(string(draft))[:16])
 	record, e := c.Stage(r.s, b.ContextID, a, m.refs, secret)
 	if e != nil {
@@ -369,8 +377,10 @@ func (r *Runner) launch(ctx context.Context, j *jobs.Job) (func() (model.Respons
 			return egress.ErrRestricted
 		}
 		for _, x := range b.Reads {
-			if ok, e := r.readableLocked(spec, t, x); e != nil || !ok {
-				return errors.Join(policy.ErrDenied, e)
+			if ok, e := r.readableLocked(spec, t, x); e != nil {
+				return e
+			} else if !ok {
+				return policy.ErrDenied
 			}
 		}
 		if e = r.s.CheckPrice(now); e != nil {

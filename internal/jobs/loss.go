@@ -16,6 +16,8 @@ type Loss struct {
 	List    string   `json:"list,omitempty"`        // cannot say what the last one was
 	Exempt  string   `json:"exempt,omitempty"`      // cannot say which work needs no commitment
 	Unread  []string `json:"unread_jobs,omitempty"` // may know of a later one
+	// Stopped is the work of the study that had not ended when it was published again.
+	Stopped []string `json:"stopped_jobs,omitempty"`
 }
 
 func (l *Loss) Error() string {
@@ -36,7 +38,7 @@ func (l *Loss) Error() string {
 		why = append(why, l.Exempt+" 遗失或读不懂，不知道哪些工作在计量之前")
 	}
 	if len(l.Unread) > 0 {
-		why = append(why, fmt.Sprintf("有 %d 项工作读不出用过哪一版", len(l.Unread)))
+		why = append(why, fmt.Sprintf("有 %d 项工作读不出用过哪一版（%s）", len(l.Unread), strings.Join(l.Unread, "、")))
 	}
 	return fmt.Sprintf("%v：%s，%s。要由研究者重新发布", ErrUnverified, l.Of, strings.Join(why, "；"))
 }

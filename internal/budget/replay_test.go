@@ -332,13 +332,9 @@ func TestPricePublication(t *testing.T) {
 				if start(pt)() != -1 {
 					t.Fatal("not killed")
 				}
-				if pt != "price-version" {
-					v, e := Current(s)
-					check(t, e)
-					if v.Version != 1 {
-						t.Fatal(v.Version)
-					}
-					check(t, Publish(s, config(8), true, 1))
+				// It was confirmed, so whoever comes next goes on with it.
+				if v, e := Current(s); e != nil || v.Version != 2 || v.Prices["c/call"] != 9 {
+					t.Fatal(v, e)
 				}
 			}
 			b, e := s.Root.ReadFile("budget/v2.json")

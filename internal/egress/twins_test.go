@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,6 +74,37 @@ func earlier(t *testing.T, s *jobs.Store, id string) {
 	must(t, s.Root.WriteFile(receipt(id), raw, 0600))
 }
 
+// refusal tells a last word from what somebody can still verify. It is never both.
+func refusal(e error) bool {
+	no, later := errors.Is(e, ErrRestricted), errors.Is(e, jobs.ErrUnverified)
+	if no == later {
+		panic(fmt.Sprint("neither or both: ", e))
+	}
+	return no
+}
+
+// Once the researcher went on after a loss, nothing leaves by the terms from before,
+// as nobody knows any more what they were.
+func TestTermsFromBeforeALoss(t *testing.T) {
+	c, s := fixture(t), workspace(t)
+	p, e := policy.Current(s, summary.owner())
+	must(t, e)
+	must(t, policy.Publish(s, p, true, p.Version))
+	must(t, c.Check(s, summary, []byte("可以"))) // an ordinary one leaves them alone
+	last := p.Version + 1
+	must(t, s.Root.Remove(fmt.Sprintf("policy/%s/v%d.json", summary.owner().Dir(), last)))
+	if e := c.Check(s, summary, []byte("可以")); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal(e)
+	}
+	must(t, policy.Republish(s, p, true, last))
+	now := summary
+	for _, now.PolicyVersion = range []int{summary.PolicyVersion, last, last + 1} {
+		if e := c.Check(s, now, []byte("可以")); (e == nil) != (now.PolicyVersion == last+1) || e != nil && !refusal(e) {
+			t.Error(now.PolicyVersion, e)
+		}
+	}
+}
+
 // A synthetic study and a real one can have the same id. Neither delivers, counts
 // or cites what belongs to the other one.
 func TestTwinStudies(t *testing.T) {
@@ -82,7 +116,7 @@ func TestTwinStudies(t *testing.T) {
 	units := []string{"01-2025-03"}
 	denied := func(id string, e error) {
 		t.Helper()
-		if !errors.Is(e, ErrRestricted) {
+		if refusal(e) == strings.Contains(id, "unsaid") {
 			t.Error(id, e)
 		}
 		if _, e := s.Root.Stat("egress/" + id); !os.IsNotExist(e) {
@@ -97,7 +131,7 @@ func TestTwinStudies(t *testing.T) {
 		denied("publish-"+name, e)
 		_, e = x.c.Stage(s, "stage-"+name, x.a, []Reference{template})
 		denied("stage-"+name, e)
-		if e = x.c.Check(s, x.a, []byte("可以")); !errors.Is(e, ErrRestricted) || errors.Is(e, jobs.ErrUnverified) != (x.a == unsaid) {
+		if e = x.c.Check(s, x.a, []byte("可以")); refusal(e) != (x.a != unsaid) {
 			t.Error(name, e)
 		}
 	}
@@ -189,7 +223,7 @@ func TestEarlierDeliveries(t *testing.T) {
 	earlier(t, s, "old")
 	unclear := func(id string, e error) {
 		t.Helper()
-		if !errors.Is(e, ErrRestricted) || !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), receipt("old")) {
+		if refusal(e) || !strings.Contains(e.Error(), receipt("old")) || strings.Contains(e.Error(), receipt("aside")) {
 			t.Error(id, e)
 		}
 		if _, e := s.Root.Stat(receipt(id)); !os.IsNotExist(e) {
@@ -241,6 +275,129 @@ func TestEarlierDeliveries(t *testing.T) {
 	must(t, e)
 }
 
+// One earlier delivery counted five records and another one six. With both or with
+// neither a new count of the six tells nothing. It does if only the first is ours.
+func TestDeliveriesInDoubtTogether(t *testing.T) {
+	c := fixture(t)
+	next := another(t, c)
+	s := workspace(t)
+	counting := func(id string, n int) string {
+		_, e := next.deliver(s, id, summary, "publish", id, func(*state, selection) ([]byte, []aggregate, error) {
+			return []byte(`"ok"`), []aggregate{{Count: true, Table: "table", Unit: "added", Positive: span(1, n)}}, nil
+		})
+		must(t, e)
+		earlier(t, s, id)
+		return string(read(t, s, receipt(id)))
+	}
+	receipts := map[string]string{"five": counting("five", 5), "six": counting("six", 6)}
+	publish(t, next, s, "aside", summary, Report{Run: next.run.ID, Units: []string{"02-2025-03"}})
+	earlier(t, s, "aside")
+	count := func(id string) (reason string, e error) {
+		_, e = c.deliver(s, id, summary, "publish", id, func(st *state, sel selection) ([]byte, []aggregate, error) {
+			x := aggregate{Count: true, Table: "table", Unit: "added", Positive: span(1, 6)}
+			var e error
+			reason, e = st.judge(summary.Study, nil)(x)
+			return []byte(`"ok"`), []aggregate{x}, e
+		})
+		return reason, e
+	}
+	set := func(five, six string) {
+		for id, kind := range map[string]string{"five": five, "six": six} {
+			must(t, s.Root.WriteFile(receipt(id), []byte(strings.Replace(receipts[id], `"study":"t01"`, `"study":"t01"`+kind, 1)), 0600))
+		}
+	}
+	const ours, theirs = `,"synthetic":true`, `,"synthetic":false`
+	for i, x := range []struct{ five, six, want string }{{ours, ours, ""}, {ours, theirs, countReason}, {theirs, ours, ""}, {theirs, theirs, ""}} {
+		set(x.five, x.six)
+		id := fmt.Sprint("known-", i)
+		if got, e := count(id); got != x.want || e != nil {
+			t.Errorf("%+v: %q %v", x, got, e)
+		}
+		for _, name := range []string{receipt(id), requestPath(id), "egress/" + id} { // as if it never was
+			must(t, s.Root.RemoveAll(name))
+		}
+		book := read(t, s, ledger(summary.Recipient))
+		must(t, s.Root.WriteFile(ledger(summary.Recipient), book[:bytes.LastIndexByte(book[:len(book)-1], '\n')+1], 0600))
+	}
+	for i, x := range []struct {
+		five, six string
+		names     []string
+	}{{"", "", []string{"five", "six"}}, {ours, "", []string{"six"}}, {"", theirs, []string{"five"}}} {
+		set(x.five, x.six)
+		id := fmt.Sprint("doubt-", i)
+		_, e := count(id)
+		if e == nil || refusal(e) || strings.Contains(e.Error(), receipt("aside")) {
+			t.Fatal(id, e)
+		}
+		for _, name := range []string{"five", "six"} {
+			if strings.Contains(e.Error(), receipt(name)) != slices.Contains(x.names, name) {
+				t.Errorf("%+v: %v", x, e)
+			}
+		}
+		for _, name := range []string{receipt(id), "egress/" + id} {
+			if _, e := s.Root.Stat(name); !os.IsNotExist(e) {
+				t.Error(name, "is there", e)
+			}
+		}
+	}
+	// Which one the second was of does not matter if the first is not ours.
+	set(theirs, "")
+	if got, e := count("either"); got != "" || e != nil {
+		t.Error(got, e)
+	}
+	set("", "")
+	if b := publish(t, c, s, "apart", summary, Report{Run: c.run.ID, Units: []string{"08-2025-05"}}); !strings.Contains(b, `"numerator"`) {
+		t.Error(b)
+	}
+}
+
+// Clear says so before a report is asked for, and leaves nothing behind.
+func TestClear(t *testing.T) {
+	c := fixture(t)
+	next := another(t, c)
+	s := workspace(t)
+	report := Report{Run: next.run.ID, Units: []string{"01-2025-03"}}
+	publish(t, c, s, "old", summary, Report{Run: c.run.ID, Units: report.Units})
+	must(t, next.Clear(s, summary, report))
+	earlier(t, s, "old")
+	before := tree(t, s)
+	if e := next.Clear(s, summary, report); e == nil || refusal(e) || !strings.Contains(e.Error(), receipt("old")) {
+		t.Error(e)
+	}
+	must(t, next.Clear(s, summary, Report{Run: next.run.ID, Units: []string{"08-2025-05"}}))
+	must(t, c.Clear(s, summary, Report{Run: c.run.ID, Units: report.Units}))
+	must(t, next.Clear(s, summary, Report{Run: "none"})) // for the report itself to refuse
+	if after := tree(t, s); after != before {
+		t.Error("it left something behind", after)
+	}
+	unsaid := summary
+	unsaid.Synthetic = jobs.Unsaid
+	if e := c.Clear(s, unsaid, report); !errors.Is(e, jobs.ErrUnverified) {
+		t.Error(e)
+	}
+	// A grant that was used up perhaps is such a case too.
+	a, b := selectText(t, s, c, pick{"c00001", 2, 4}), selectText(t, s, next, pick{"c00001", 2, 4})
+	grant(t, s, c, a, 1)
+	_, e := send(c, s, "used", a, false)
+	must(t, e)
+	earlier(t, s, "used")
+	grant(t, s, next, b, 1)
+	if e := next.Clear(s, b, report); e == nil || refusal(e) || !strings.Contains(e.Error(), receipt("used")) {
+		t.Error(e)
+	}
+}
+
+func tree(t *testing.T, s *jobs.Store) (all string) {
+	t.Helper()
+	must(t, fs.WalkDir(s.Root.FS(), "egress", func(name string, d fs.DirEntry, e error) error {
+		if e == nil && !d.IsDir() {
+			all += name + " " + hash(read(t, s, name)) + "\n"
+		}
+		return e
+	}))
+	return all
+}
+
 // A delivery that was interrupted before its receipt goes on.
 func TestEarlierRequest(t *testing.T) {
 	c := fixture(t)
@@ -277,8 +434,12 @@ func TestEarlierExcerpts(t *testing.T) {
 	grant(t, s, next, b, 2)
 	_, e = send(next, s, "one", b, false)
 	must(t, e)
-	if _, e = send(next, s, "two", b, false); !errors.Is(e, ErrRestricted) {
-		t.Error("over the limit", e)
+	if _, e = send(next, s, "two", b, false); !errors.Is(e, jobs.ErrUnverified) || errors.Is(e, ErrRestricted) {
+		t.Error("the earlier one decides", e)
+	}
+	grant(t, s, next, b, 1)
+	if _, e = send(next, s, "two", b, false); !errors.Is(e, ErrRestricted) || errors.Is(e, jobs.ErrUnverified) {
+		t.Error("over the limit, whichever it was", e)
 	}
 }
 

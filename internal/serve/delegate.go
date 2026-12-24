@@ -224,6 +224,8 @@ func (x errand) origin(goal string) string {
 	return "delegate-" + digest(strings.Join([]string{x.Access.Study, x.BaseSHA256, x.SelectionSHA256, x.Work, strings.TrimSpace(goal)}, "\n"))[:32]
 }
 
+// errand reads both as they are on record. The digest that the researcher saw covers the
+// task as it was stored, so one from before stays without the kind of its study.
 func (d *desk) errand(task string) (errand, jobs.Task, error) {
 	var x errand
 	var t jobs.Task
@@ -242,7 +244,7 @@ func (d *desk) errand(task string) (errand, jobs.Task, error) {
 	if x.Schema != "ariadne.delegation/v1" || x.Task != task || t.ID != task || task != errands+agent.Letters(x.RequestID) || x.Access.Study != t.Study || x.Access.Channel != t.Channel || x.Channel != t.Channel {
 		return x, t, jobs.ErrUnverified
 	}
-	return x, lineage.Identify(d.work, d.runs, t), nil
+	return x, t, nil
 }
 
 // jobIn returns the id of the only job of a delegated task, also while the rest
@@ -282,7 +284,7 @@ func (d *desk) worker(x errand, task jobs.Task) (*worker, error) {
 	if e != nil {
 		return nil, e
 	}
-	study, e := task.Owner()
+	study, e := lineage.Identify(d.work, d.runs, task).Owner()
 	if e != nil {
 		return nil, e
 	}
@@ -1206,14 +1208,12 @@ func (d *desk) picked(id string, run *lineage.Run) (string, error) {
 
 // known finds the node that a message points at. Its version is a run.
 func (c *visit) known(study refs.Study, x ideas.Target) (bool, error) {
-	run := c.runOf(x.Version, x.Study)
-	if run == nil {
-		return false, nil
-	}
-	if studyOf(run) != study {
+	// A run that is of no use may be one of the other study with this id all the same.
+	if id, synthetic, e := lineage.Owner(filepath.Join(c.runs, x.Version)); e == nil && id == study.ID && synthetic != study.Synthetic {
 		return false, ideas.ErrOtherStudy
 	}
-	if run.Declaration.Branch.ID != x.Branch {
+	run := c.runOf(x.Version, x.Study)
+	if run == nil || run.Declaration.Branch.ID != x.Branch {
 		return false, nil
 	}
 	d := run.Declaration

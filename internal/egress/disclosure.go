@@ -77,12 +77,8 @@ type index struct {
 	byUnit   map[string][]int
 }
 
-func newIndex(history []aggregate) *index {
-	ix := &index{byRecord: map[string][]int{}, byUnit: map[string][]int{}}
-	for _, x := range history {
-		ix.add(x)
-	}
-	return ix
+func newIndex() *index {
+	return &index{byRecord: map[string][]int{}, byUnit: map[string][]int{}}
 }
 func (ix *index) add(x aggregate) {
 	id := len(ix.items)
@@ -96,14 +92,15 @@ func (ix *index) add(x aggregate) {
 		}
 	}
 }
-func (ix *index) consider(x aggregate, allow map[string]bool) string {
+
+// near lists all that may count for an aggregate, in the order in which it came.
+func (ix *index) near(x aggregate) (adjacent []int) {
 	seen := map[int]bool{}
-	var adjacent []aggregate
 	include := func(ids []int) {
 		for _, id := range ids {
 			if !seen[id] {
 				seen[id] = true
-				adjacent = append(adjacent, ix.items[id])
+				adjacent = append(adjacent, id)
 			}
 		}
 	}
@@ -113,7 +110,7 @@ func (ix *index) consider(x aggregate, allow map[string]bool) string {
 	for i := -1; i < len(adjacent); i++ {
 		item := x
 		if i >= 0 {
-			item = adjacent[i]
+			item = ix.items[adjacent[i]]
 		}
 		for _, v := range []vector{item.Positive, item.Negative} {
 			for k := range v {
@@ -121,11 +118,15 @@ func (ix *index) consider(x aggregate, allow map[string]bool) string {
 			}
 		}
 	}
-	reason := decision(adjacent, x, allow)
-	if reason == "" {
-		ix.add(x)
-	}
-	return reason
+	slices.Sort(adjacent)
+	return adjacent
+}
+
+// key is the same for two aggregates that decision cannot tell apart.
+func (a aggregate) key() string {
+	a.Table = ""
+	b, _ := json.Marshal(a)
+	return string(b)
 }
 
 func decision(history []aggregate, next aggregate, allow map[string]bool) string {
@@ -171,6 +172,7 @@ func decision(history []aggregate, next aggregate, allow map[string]bool) string
 		}
 		pending = left
 	}
+	smallest := 5
 	for _, a := range history {
 		if a.Count || next.Count {
 			continue
@@ -187,14 +189,15 @@ func decision(history []aggregate, next aggregate, allow map[string]bool) string
 				continue
 			}
 		}
-		if n := delta(a.Positive, next.Positive, allow); n > 0 {
-			return suppress(n)
-		}
-		if n := delta(a.members(), members, allow); n > 0 {
-			return suppress(n)
+		for _, n := range []int{delta(a.Positive, next.Positive, allow), delta(a.members(), members, allow)} {
+			if n > 0 {
+				smallest = min(smallest, n) // whatever the order of the history
+			}
 		}
 	}
-	smallest := 5
+	if smallest < 5 {
+		return suppress(smallest)
+	}
 	for _, cells := range []bool{false, true} {
 		var rows []vector
 		originals := map[string]bool{}

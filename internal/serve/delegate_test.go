@@ -1425,64 +1425,106 @@ func TestRepeatedRequestSaysHowItStands(t *testing.T) {
 	}
 }
 
+// earlierSeal is the digest under which a delegation was shown before the kind of a study
+// was recorded, from the bytes that were stored then. This is the format of that time.
+func (l *lab) earlierSeal(errand, task []byte, goal, content string) string {
+	origin := "delegate-" + digest(strings.Join([]string{"t01", l.sha, "", "", goal}, "\n"))[:32]
+	channel := `{"id":"yuki","provider":"yuki","credential":{"file":` + string(raw(l.T, l.tools+"/token")) + `},"endpoint":` + string(raw(l.T, l.yuki.URL)) + `,"entry":"synthetic-entry","device_id":"device-1","instance_id":"instance-1"}`
+	return digest(`{"delegation":` + string(errand) + `,"task":` + string(task) + `,"action":"yuki_delegate","origin_step":"` + origin + `","channel":` + channel + `,"content":` + content + `}`)
+}
+
 // The task of a delegation from before the kind of a study was recorded lacks it.
-// The same request finds that task again, whether it was confirmed by then or
-// not, and leaves it as it is.
+// The same request finds that task again, whether it was only shown, confirmed or done
+// by then, and leaves it as it is. What the researcher saw keeps its digest.
 func TestEarlierDelegation(t *testing.T) {
 	t.Parallel()
-	for _, confirmed := range []bool{true, false} {
+	for _, was := range []string{"shown", "confirmed", "done"} {
 		l := newLab(t)
-		in := l.want("work", "yuki", "核對產品月的規則。")
-		made := l.shown(in)
-		if confirmed {
+		const goal = "核對產品月的規則。"
+		in := l.want("work", "yuki", goal)
+		var made struct {
+			labAnswer
+			Content json.RawMessage `json:"content"`
+		}
+		l.ask("delegations", in, &made)
+		in["content_sha256"] = made.SHA256
+		switch was {
+		case "confirmed":
+			l.at("delegation-confirmed", func() error { return errors.New("cut") })
+			if code, got := l.call("delegations", in); code == 200 {
+				t.Fatal(string(got))
+			}
+			l.hook.Store(nil)
+		case "done":
 			l.ask("delegations", in, &made)
 			l.reaches(made.Task, "completed")
 		}
 		l.shut(l.api)
-		file, log := l.work+"/tasks/"+made.Task+"/task.json", l.work+"/events.jsonl"
-		whole := contents(t, file)
-		earlier := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
-		if n := bytes.Count(contents(t, log), whole); n != 1 || bytes.Equal(earlier, whole) {
-			t.Fatal(n, string(whole))
+		const said = `"synthetic":true,`
+		log, dir := l.work+"/events.jsonl", l.work+"/tasks/"+made.Task
+		task := contents(t, dir+"/task.json")
+		earlier := bytes.Replace(task, []byte(said), nil, 1)
+		errand := bytes.Replace(contents(t, dir+"/delegation.json"), []byte(`,"synthetic":true`), nil, 1)
+		if n := bytes.Count(contents(t, log), task); n != 1 || bytes.Contains(append(slices.Clone(earlier), errand...), []byte("synthetic\"")) {
+			t.Fatal(n, string(earlier), string(errand))
 		}
-		must(t, os.WriteFile(log, bytes.Replace(contents(t, log), whole, earlier, 1), 0600))
-		must(t, os.WriteFile(file, earlier, 0600))
-		errand := l.work + "/" + errandFile(made.Task)
-		terms := contents(t, errand)
-		if n := bytes.Count(terms, []byte(`,"synthetic":true`)); n != 1 {
-			t.Fatal(n, string(terms))
+		must(t, errors.Join(os.WriteFile(log, bytes.Replace(contents(t, log), task, earlier, 1), 0600),
+			os.WriteFile(dir+"/task.json", earlier, 0600), os.WriteFile(dir+"/delegation.json", errand, 0600)))
+		sum := l.earlierSeal(errand, earlier, goal, string(made.Content))
+		if sum == made.SHA256 {
+			t.Fatal("nothing was taken away")
 		}
-		must(t, os.WriteFile(errand, bytes.Replace(terms, []byte(`,"synthetic":true`), nil, 1), 0600))
-		l.open()
-		if !confirmed {
-			// What was shown then is the digest of a task without the kind.
-			w, e := l.desk.workerFor(made.Task)
-			must(t, e)
-			content, e := w.stage()
-			must(t, e)
-			sum, e := w.seal(content)
-			must(t, e)
-			shown := l.work + "/" + shownFile(made.Task)
-			text := bytes.Replace(contents(t, shown), []byte(made.SHA256), []byte(sum), 1)
-			if sum == made.SHA256 || !bytes.Contains(text, []byte(sum)) {
+		if was == "confirmed" { // the request that was cut off named that digest
+			asked := func() []byte { return []byte(digest("POST /v1/delegations\n" + string(raw(t, in)))) }
+			before := asked()
+			in["content_sha256"] = sum
+			file := l.work + "/core-requests/work.json"
+			text := bytes.Replace(contents(t, file), before, asked(), 1)
+			if bytes.Equal(text, contents(t, file)) {
 				t.Fatal(string(text))
 			}
-			must(t, os.WriteFile(shown, text, 0600))
-			delete(in, "content_sha256")
-			if l.shown(in).SHA256 != sum {
-				t.Fatal(in)
+			must(t, os.WriteFile(file, text, 0600))
+		}
+		records := map[string][]byte{dir + "/task.json": earlier, dir + "/delegation.json": errand}
+		for _, name := range []string{"/shown.json", "/confirmed.json"} {
+			raw, e := os.ReadFile(dir + name)
+			if name == "/confirmed.json" && was == "shown" && errors.Is(e, os.ErrNotExist) {
+				continue
 			}
+			must(t, e)
+			text := bytes.Replace(raw, []byte(made.SHA256), []byte(sum), 1)
+			if bytes.Equal(text, raw) {
+				t.Fatal(string(text))
+			}
+			must(t, os.WriteFile(dir+name, text, 0600))
+			records[dir+name] = text
+		}
+		l.open()
+		if was != "done" {
+			delete(in, "content_sha256")
+			if again := l.shown(in); again.SHA256 != sum || again.Task != made.Task {
+				t.Fatal(was, "it is shown as another one", again, sum)
+			}
+		}
+		in["content_sha256"] = sum
+		if was == "done" {
+			in["content_sha256"] = made.SHA256 // the answer to this very request is kept
 		}
 		for range 2 {
 			var again labAnswer
 			l.ask("delegations", in, &again)
-			if again.Task != made.Task || confirmed && again.Job != made.Job || !again.Created {
-				t.Fatal(made, again)
+			if again.Task != made.Task || was == "done" && again.Job != made.Job || !again.Created {
+				t.Fatal(was, made, again)
 			}
 		}
 		l.reaches(made.Task, "completed")
-		if l.yuki.posts() != 1 || !bytes.Equal(contents(t, file), earlier) {
-			t.Fatal(l.yuki.posts(), string(contents(t, file)))
+		for name, want := range records {
+			if got := contents(t, name); !bytes.Equal(got, want) {
+				t.Errorf("%s: %s, was %s", name, got, want)
+			}
+		}
+		if l.yuki.posts() != 1 {
+			t.Fatal(was, l.yuki.posts())
 		}
 		in["goal"] = "另一個目標。"
 		if code, got := l.call("delegations", in); code != 409 {
