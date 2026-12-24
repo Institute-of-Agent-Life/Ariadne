@@ -6,11 +6,16 @@
 const { registerHooks } = require('node:module')
 const electron = require('electron')
 
-// Electron would report this in a dialog, in front of everything.
-process.on('uncaughtException', error => {
+// Electron would report an error in a dialog, in front of everything. This code
+// tells the test about it, see launch in desktop.ts.
+const fail = error => {
   console.error(error)
-  process.exit(1)
-})
+  process.exit(70)
+}
+process.on('uncaughtException', fail)
+// Nobody is there to answer a dialog of the system, so a test replaces what it needs.
+for (const name of Object.keys(electron.dialog)) electron.dialog[name] = (...args) => fail(Error('dialog.' + name + ' ' + JSON.stringify(args)))
+electron.app.focus = () => {}
 electron.app.setActivationPolicy('accessory')
 
 const BrowserWindow = new Proxy(electron.BrowserWindow, {
