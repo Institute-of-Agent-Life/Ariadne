@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test as base, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { Obj, StudyId } from '../src/research'
-import { opened, quiet, visible } from './desktop'
+import { launch, visible } from './desktop'
 
 // A window on a workspace of its own, with a real core behind it.
 export class Lab {
@@ -17,9 +17,9 @@ export class Lab {
     mkdirSync(this.workspace)
   }
   async launch() {
-    this.app = await _electron.launch({ args: [...quiet, '--user-data-dir=' + join(this.root, 'profile'),
-      '--ARIADNE_RUNS=' + this.runs, '--ARIADNE_WORKSPACE=' + this.workspace] })
-    this.page = await opened(this.app)
+    this.app = await launch(['--user-data-dir=' + join(this.root, 'profile'),
+      '--ARIADNE_RUNS=' + this.runs, '--ARIADNE_WORKSPACE=' + this.workspace])
+    this.page = await this.app.firstWindow()
     this.page.setDefaultTimeout(15_000)
   }
   async close() { await this.app?.close() }
