@@ -3,9 +3,11 @@ package serve
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -236,8 +238,32 @@ func TestStudiesOfOneName(t *testing.T) {
 	l.refused(409, "other_study", events+"true", view(theirs))
 	l.refused(409, "other_study", drafts+"false", ours)
 	l.refused(409, "other_study", events+"false", view(ours))
+	// The place is right, and something else in the draft is not.
+	must(t, os.MkdirAll(l.work+"/tasks/agent-theirs", 0700))
+	must(t, os.WriteFile(l.work+"/tasks/agent-theirs/task.json", []byte(`{"task_id":"agent-theirs","study":"t01","synthetic":false}`), 0600))
+	r, e := lineage.Open(filepath.Join(l.runs, l.base)).Record("c00650")
+	must(t, e)
+	for name, spoil := range map[string]func(*session.Write){
+		"anchor": func(w *session.Write) {
+			w.Anchors = []session.Anchor{{Run: run, RunSHA256: l.sha, Record: "c00650", RecordSHA256: digest(*r.Text), Start: 0, End: len([]rune(*r.Text)), Text: *r.Text}}
+		},
+		"piece": func(w *session.Write) {
+			w.Selection = &session.Selection{Pieces: []session.Piece{{Run: run, Record: "c00650", Start: 0, End: 1}}}
+		},
+		"discussion": func(w *session.Write) {
+			w.Editor.Surface, w.Editor.Target = "discussion", json.RawMessage(`{"task_id":"agent-theirs"}`)
+		},
+		"event": func(w *session.Write) { *w.Event = view(theirs) },
+	} {
+		w := draft("w3", "bp3", 0, ours.Place, "丙", 1)
+		spoil(&w)
+		if code, got := l.call(drafts+"true", w); code != 409 || !strings.Contains(string(got), "other_study") {
+			t.Errorf("%s: %d %s", name, code, got)
+		}
+	}
 	if after := snapshot(t, l.work+"/sessions"); !reflect.DeepEqual(before, after) {
-		t.Fatal("something was written")
+		maps.DeleteFunc(after, func(name, text string) bool { return before[name] == text })
+		t.Fatal("something was written", after)
 	}
 	// The same ids in the real one are other drafts and other notes.
 	theirs = draft("w1", "bp", 0, theirs.Place, "乙", 1)
@@ -377,6 +403,58 @@ func TestAnchorRoutes(t *testing.T) {
 	old, e := (&session.Store{Workspace: l.work, Study: refs.Study{ID: "t01", Synthetic: true}}).ReadBreakpoint("bp", 1)
 	if must(t, e); old.Anchors[0] != anchor(2) || old.Relinks != nil {
 		t.Fatalf("%+v", old)
+	}
+
+	// Typing on is no way to tie the draft to another passage.
+	version := 2
+	next := func(anchors ...session.Anchor) session.Write {
+		w := draft(fmt.Sprint("next-", version), "bp", version, w.Place, "再写", 1)
+		w.Anchors, w.Relinks = append([]session.Anchor{}, anchors...), one.Relinks
+		return w
+	}
+	saved := func(w session.Write) {
+		t.Helper()
+		var got writtenBreakpoint
+		l.ask(drafts, w, &got)
+		if version++; got.Breakpoint.Version != version || !slices.Equal(got.Breakpoint.Anchors, w.Anchors) || !reflect.DeepEqual(got.Breakpoint.Relinks, one.Relinks) {
+			t.Fatalf("%+v", got)
+		}
+	}
+	l.refused(409, "relink", drafts, next(anchor(2)))
+	l.refused(409, "anchor", drafts, next(anchor(1), wrong))
+	forged := next(anchor(1))
+	forged.Relinks = &session.Relink{Version: 1, By: "somebody", At: one.Relinks.At}
+	l.refused(400, "bad_request", drafts, forged)
+	fresh := draft("forged", "bp9", 0, w.Place, "新", 1)
+	fresh.Relinks = one.Relinks
+	l.refused(400, "bad_request", drafts, fresh)
+	moved := anchor(1)
+	moved.Caret = 1
+	saved(next(moved)) // only the caret is elsewhere
+	saved(next(anchor(1), anchor(2)))
+	saved(next(anchor(2)))
+	// The words of the researcher are kept also if the run cannot be read just now.
+	must(t, os.Rename(filepath.Join(l.runs, l.other), filepath.Join(l.runs, "away")))
+	unread := anchor(1)
+	unread.Run = l.other
+	saved(next(anchor(2), unread))
+	must(t, os.Rename(filepath.Join(l.runs, "away"), filepath.Join(l.runs, l.other)))
+	saved(next(anchor(2), unread)) // it was there before
+
+	// Only the core knows what it showed.
+	seen := session.Event{Actor: "system", Type: session.CoverageStarted, RequestID: "seen"}
+	shown := session.Event{Actor: "system", Type: session.ResultShown, RequestID: "seen", Surface: "tree", Shown: &session.Shown{Run: l.base}}
+	for _, x := range []session.Event{seen, shown} {
+		for _, actor := range []string{"system", "researcher"} {
+			x.Actor = actor
+			with := next(anchor(2), unread)
+			with.Event = &x
+			for path, in := range map[string]any{drafts: with, "session/t01/events?synthetic=true": x} {
+				if code, got := l.call(path, in); code != 400 || !strings.Contains(string(got), "核心自己记录") {
+					t.Fatal(path, code, string(got))
+				}
+			}
+		}
 	}
 }
 

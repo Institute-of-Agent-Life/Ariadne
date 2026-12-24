@@ -1,11 +1,13 @@
 package serve
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -377,6 +379,91 @@ func TestShownStudiesApart(t *testing.T) {
 			t.Error(bad, e)
 		}
 	}
+}
+
+// Passages of the runs can quote an estimate. Those that could be meant by an anchor
+// are shown only once that is on record, for the study that they are of.
+func TestQuotedPassages(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	c, e := lineage.Open(filepath.Join(l.runs, l.base)).Coefficient()
+	must(t, e)
+	quote := "系数约为 " + rounded(figures{c.Estimate, c.SE, c.N})
+	r, e := lineage.Open(filepath.Join(l.runs, l.base)).Record("c00650")
+	must(t, e)
+	text := []rune(*r.Text)
+	run := edited(t, l.runs, func(dir string, _ map[string]any) {
+		for _, name := range []string{"comments.csv", "comments_export.csv", "batch-2025-07.csv"} {
+			file := dir + "/data/" + name
+			must(t, os.WriteFile(file, bytes.ReplaceAll(contents(t, file), []byte(*r.Text), []byte(*r.Text+quote)), 0600))
+		}
+	})
+	sha := runDigest(t, l.runs, run)
+	was := session.Anchor{Run: l.base, RunSHA256: l.sha, Record: "c00650", RecordSHA256: digest(*r.Text), Start: 0, End: len(text), Text: *r.Text}
+	gone := was
+	gone.Run, gone.RunSHA256 = run, sha
+	const drafts, link = "session/t01/breakpoints?synthetic=true", "session/t01/breakpoints/bp/relink?synthetic=true"
+	w := draft("w1", "bp", 0, placeIn(l.base, l.sha, "base", "record", "c00650"), "批注", 1)
+	l.ask(drafts, w, nil)
+	study := record.Study{ID: "t01", Synthetic: true}
+	seen := func() (n int) {
+		log, e := l.desk.site(study).Events()
+		must(t, e)
+		for _, x := range log {
+			if x.Type == session.ResultShown && x.Surface == "task" {
+				n++
+			}
+		}
+		return n
+	}
+	resolve := object{"anchor": was, "run": run, "run_sha256": sha}
+	l.desk.bench.Shown = OpenShownLog(l.runs, l.work)
+	if code, got := l.call("anchors/resolve", resolve); code != 200 || !strings.Contains(string(got), quote) || seen() == 0 {
+		t.Fatalf("%d, noted %d times: %s", code, seen(), got)
+	}
+	if dirs, e := os.ReadDir(l.work + "/sessions"); e != nil || len(dirs) != 1 {
+		t.Fatal(dirs, e)
+	}
+	broken := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(broken, "sessions", refs.Study(study).Dir(), "activity.jsonl"), 0700))
+	l.desk.bench.Shown = OpenShownLog(l.runs, broken)
+	if code, got := l.call("anchors/resolve", resolve); code != 503 || strings.Contains(string(got), quote) {
+		t.Fatal(code, string(got))
+	}
+	// Neither does a refusal give away what was found instead.
+	w = draft("w2", "bp", 1, w.Place, "批注", 1)
+	w.Anchors = []session.Anchor{gone}
+	for path, in := range map[string]any{drafts: w, link: object{"request_id": "r1", "base_version": 1, "anchors": w.Anchors, "by": "tester"}} {
+		if code, got := l.call(path, in); code/100 == 2 || strings.Contains(string(got), quote) {
+			t.Fatal(path, code, string(got))
+		}
+	}
+}
+
+// A request that names two studies is about neither of them.
+func TestTwoStudiesInOneRequest(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	task := l.talk("discussions", l.topic("d1", "怎么看？")).Discussion.TaskID
+	l.answered(task)
+	w := draft("w1", "bp", 0, placeIn(l.base, l.sha, "base", "record", "c00650"), "甲", 1)
+	before := snapshot(t, l.work+"/sessions")
+	for path, in := range map[string]any{
+		"session/t01?synthetic=true&study=t02":                     nil,
+		"session/t01/breakpoints?synthetic=true&study=t02":         w,
+		"discussions/" + task + "?study=t02":                       nil,
+		"discussions/" + task + "/messages?study=t02":              object{"request_id": "m1", "text": "再问"},
+		"tasks/" + task + "?study=t02":                             nil,
+		"changes?study=t01&synthetic=true&after_seq=0&study=t02":   nil,
+		"notes?study=t02":                                          object{"request_id": "n1", "study": object{"id": "t01", "synthetic": true}, "branch": "base", "node": "n1", "base_version": 0, "text": "定义"},
+		"session/t01/events?synthetic=true&study=t01&study=other1": object{"actor": "researcher", "type": "leave", "request_id": "bye", "events_seq": 0},
+	} {
+		l.refused(400, "bad_request", path, in)
+	}
+	if !reflect.DeepEqual(snapshot(t, l.work+"/sessions"), before) {
+		t.Fatal("something was written")
+	}
+	l.ask("session/t01?synthetic=true&study=t01", nil, nil)
 }
 
 // Whoever wrote it, an answer about the scene, a discussion, a decision or the news

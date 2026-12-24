@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,11 +96,18 @@ func (d *desk) placed(s record.Study, places ...*session.Place) error {
 		if p == nil {
 			continue
 		}
-		if of := d.owner(p.Run); of != nil && *of != s {
-			return tell(409, "other_study", "这个位置的运行属于"+kindOf(*of)+" "+of.ID+"，不属于正在打开的"+kindOf(s)+"。请切换到那个研究再操作", map[string]any{"study": of})
+		if e := d.ofStudy(s, d.owner(p.Run)); e != nil {
+			return e
 		}
 	}
 	return nil
+}
+
+func (d *desk) ofStudy(s record.Study, of *record.Study) error {
+	if of == nil || *of == s {
+		return nil
+	}
+	return tell(409, "other_study", "这个位置的运行属于"+kindOf(*of)+" "+of.ID+"，不属于正在打开的"+kindOf(s)+"。请切换到那个研究再操作", map[string]any{"study": of})
 }
 
 func (d *desk) site(s record.Study) *session.Store {
@@ -140,10 +148,17 @@ func (c *visit) scene() (any, error) {
 	return v, e
 }
 
-// said refuses what only sending a message may record.
+// said refuses what only the core may record: that a message was sent, and that a
+// result was shown.
 func said(e *session.Event) error {
-	if e != nil && e.Type == "discuss_send" {
+	if e == nil {
+		return nil
+	}
+	switch e.Type {
+	case "discuss_send":
 		return tell(400, "bad_request", "发言只能从讨论里送出，不能直接写进现场记录", nil)
+	case session.CoverageStarted, session.ResultShown:
+		return tell(400, "bad_request", "看过哪些结果由核心自己记录，不能直接写进现场记录", nil)
 	}
 	return nil
 }
@@ -160,31 +175,167 @@ func (c *visit) keepBreakpoint() (any, error) {
 	if e = said(in.Event); e != nil {
 		return nil, e
 	}
-	if e = c.placed(s, &in.Place); e != nil {
+	site := c.site(s)
+	was := &session.Version{}
+	if in.BaseVersion > 0 {
+		v, e := site.ReadBreakpoint(in.BPID, in.BaseVersion)
+		if e == nil {
+			was = v
+		} else if !errors.Is(e, os.ErrNotExist) && !errors.Is(e, session.ErrInvalid) {
+			return nil, e
+		} // the store says what is wrong with the version
+	}
+	if e = c.within(s, in, was.Breakpoint); e != nil {
 		return nil, e
 	}
-	if e = c.clean(in.Editor); e != nil {
+	if e = c.clean(in, was.Editor); e != nil {
 		return nil, e
 	}
-	v, ev, e := c.site(s).WriteBreakpoint(in)
+	v, ev, e := site.WriteBreakpoint(in)
 	if e != nil {
 		return nil, e
 	}
 	return map[string]any{"breakpoint": v, "event": ev}, nil
 }
 
-// clean refuses a draft for a discussion that has the credential of its channel. If
-// nobody can tell, the draft is kept: losing it would be worse.
-func (c *visit) clean(w session.Editor) error {
+// within refuses a draft that refers to another study anywhere, or that says of a
+// passage what its run does not. What cannot be read now is no reason to lose it.
+func (c *visit) within(s record.Study, w session.Write, was session.Breakpoint) error {
+	if w.Relinks != nil && !same(w.Relinks, was.Relinks) {
+		return tell(400, "bad_request", "批注改挂的记录由核心写下，不能直接提交", nil)
+	}
+	if e := c.placed(s, &w.Place); e != nil {
+		return e
+	}
+	if x := w.Selection; x != nil {
+		for _, p := range x.Pieces {
+			if e := c.ofStudy(s, c.owner(p.Run)); e != nil {
+				return e
+			}
+		}
+		if x.ID != "" {
+			if at, _, e := c.picks.load(x.ID); e == nil {
+				if e = c.ofStudy(s, &record.Study{ID: at.Context.Study, Synthetic: at.Synthetic}); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	if e := c.discussed(s, targetOf(w.Editor)); e != nil {
+		return e
+	}
+	if w.Event != nil {
+		if e := c.at(s, *w.Event); e != nil {
+			return e
+		}
+	}
+	added := lacking(w.Anchors, was.Anchors)
+	for _, i := range added {
+		if e := c.ofStudy(s, c.owner(w.Anchors[i].Run)); e != nil {
+			return e
+		}
+		if at, e := c.quoted(w.Anchors[i]); e != nil {
+			return e
+		} else if at != nil {
+			return unquoted(i, at)
+		}
+	}
+	if len(added) > 0 && len(lacking(was.Anchors, w.Anchors)) > 0 {
+		return tell(409, "relink", "批注改挂到另一段文字，要先核对原文再确认。请用“重新关联”，草稿没有改动", nil)
+	}
+	return nil
+}
+
+// lacking counts the anchors that another list does not have. Where the caret was
+// in the passage does not matter.
+func lacking(list, other []session.Anchor) (out []int) {
+	for i, a := range list {
+		if !slices.ContainsFunc(other, func(b session.Anchor) bool { b.Caret = a.Caret; return a == b }) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// quoted returns what was found instead of the passage of an anchor, or nil if it is
+// there or its run cannot be read now.
+func (d *desk) quoted(a session.Anchor) (*session.AnchorResult, error) {
+	if !versionfs.ID(a.Run) {
+		return nil, session.ErrInvalid
+	}
+	v, e := baseline.OpenVerified(filepath.Join(d.runs, a.Run))
+	if e != nil {
+		return nil, nil
+	}
+	v.Close()
+	at, e := session.ResolveAnchor(d.runs, a, a.Run, a.RunSHA256)
+	if e != nil || at.Status == "exact" {
+		return nil, e
+	}
+	return &at, nil
+}
+
+func unquoted(i int, at *session.AnchorResult) error {
+	return tell(409, "anchor", "所选的文字和运行里的原文对不上，没有改动批注。请在当前版本里重新选一次", map[string]any{"anchor": i, "found": at})
+}
+
+// targetOf is the discussion that a draft is for.
+func targetOf(w session.Editor) string {
 	var to struct {
 		Task string `json:"task_id"`
 	}
+	if w.Surface != "discussion" || json.Unmarshal(w.Target, &to) != nil || !plainID.MatchString(to.Task) {
+		return ""
+	}
+	return to.Task
+}
+
+// discussed refuses a discussion of another study.
+func (d *desk) discussed(s record.Study, task string) error {
 	var t jobs.Task
-	if w.Surface != "discussion" || json.Unmarshal(w.Target, &to) != nil || !plainID.MatchString(to.Task) || c.stored("tasks/"+to.Task+"/task.json", &t) != nil {
+	if !plainID.MatchString(task) || d.stored("tasks/"+task+"/task.json", &t) != nil {
 		return nil
 	}
-	if e := c.storable(t.Channel); errors.Is(e, egress.ErrRestricted) {
-		return e
+	if mine, e := t.SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)}); e != nil || mine {
+		return nil // an old task does not say it
+	}
+	return tell(409, "other_study", "这段讨论不属于正在打开的"+kindOf(s)+"。请切换到它的研究再操作", nil)
+}
+
+// at refuses an event about another study.
+func (d *desk) at(s record.Study, e session.Event) error {
+	if e.Pos != nil && e.Pos.Discussion != nil {
+		if bad := d.discussed(s, e.Pos.Discussion.TaskID); bad != nil {
+			return bad
+		}
+	}
+	return d.placed(s, placeOf(e))
+}
+
+// clean refuses a draft for a discussion that has the credential of its channel. The
+// draft before says which one that is. If nobody can tell, it is compared with those
+// of all channels, and kept if none of them is in it: losing it would be worse.
+func (c *visit) clean(w session.Write, was session.Editor) error {
+	if w.Editor.Surface != "discussion" {
+		return nil
+	}
+	var t jobs.Task
+	channels := []string{}
+	if task := targetOf(was); task != "" && c.stored("tasks/"+task+"/task.json", &t) == nil && t.Channel != "" {
+		channels = append(channels, t.Channel)
+	} else {
+		names, e := c.dir(settingsDir)
+		if e != nil {
+			return e
+		}
+		for _, name := range names {
+			channels = append(channels, strings.TrimSuffix(name, ".json"))
+		}
+	}
+	for _, id := range channels {
+		if e := c.storable(id, c.body); errors.Is(e, egress.ErrRestricted) {
+			return e
+		}
 	}
 	return nil
 }
@@ -201,7 +352,7 @@ func (c *visit) logEvent() (any, error) {
 	if e = said(&in); e != nil {
 		return nil, e
 	}
-	if e = c.placed(s, placeOf(in)); e != nil {
+	if e = c.at(s, in); e != nil {
 		return nil, e
 	}
 	out, e := c.site(s).Append(in)
@@ -222,10 +373,19 @@ func (c *visit) resolveAnchor() (any, error) {
 	if !input(c.body, &in) {
 		return nil, lineage.ErrBadRequest
 	}
-	if a, b := c.owner(in.Anchor.Run), c.owner(in.Run); a != nil && b != nil && *a != *b {
+	a, b := c.owner(in.Anchor.Run), c.owner(in.Run)
+	if a != nil && b != nil && *a != *b {
 		return nil, tell(409, "other_study", "这段文字和要显示的运行属于不同的研究，不能互相对应", nil)
 	}
-	return session.ResolveAnchor(c.runs, in.Anchor, in.Run, in.RunSHA256)
+	at, e := session.ResolveAnchor(c.runs, in.Anchor, in.Run, in.RunSHA256)
+	if e != nil {
+		return nil, e
+	}
+	study := "" // any
+	if b != nil {
+		study = b.ID
+	}
+	return c.bench.Shown.Said("task", study, at, nil) // records can quote a result
 }
 
 type relinkRequest struct {
@@ -260,7 +420,7 @@ func (c *visit) relink() (any, error) {
 			return nil, e
 		}
 		if of := c.owner(a.Run); at.Status != "exact" || of != nil && *of != s {
-			return nil, tell(409, "anchor", "所选的文字和运行里的原文对不上，没有改动批注。请在当前版本里重新选一次", map[string]any{"anchor": i, "found": at})
+			return nil, unquoted(i, &at)
 		}
 	}
 	w := session.Write{BPID: c.id, RequestID: in.RequestID, BaseVersion: in.BaseVersion, Breakpoint: from.Breakpoint}
