@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,11 +18,14 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
 
 // What a synthetic study was given does not serve the real one with its id.
@@ -80,20 +87,116 @@ func TestIdeaForTwin(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
 	run, _ := baselinetest.Twin(t, l.runs)
+	useless := unusable(t, l.runs)
 	c := &visit{desk: l.desk}
 	at := func(version string) ideas.Target {
-		return ideas.Target{Study: "t01", Branch: "base", Node: "agg", Version: version}
+		return ideas.Target{Study: "t01", Branch: "base", Node: "f-agg", Version: version}
 	}
 	for _, x := range []struct {
 		study refs.Study
 		own   string
 		other string
 	}{{refs.Study{ID: "t01", Synthetic: true}, l.base, run}, {refs.Study{ID: "t01"}, run, l.base}} {
-		if _, e := c.known(x.study, at(x.own)); e != nil {
-			t.Error(x.study, e)
+		if ok, e := c.known(x.study, at(x.own)); !ok || e != nil {
+			t.Error(x.study, ok, e)
 		}
 		if _, e := c.known(x.study, at(x.other)); !errors.Is(e, ideas.ErrOtherStudy) {
 			t.Error(x.study, e)
+		}
+		if ok, e := c.known(x.study, at(useless)); ok || errors.Is(e, ideas.ErrOtherStudy) != x.study.Synthetic {
+			t.Error("the run that is of no use", x.study, ok, e)
+		}
+		if ok, e := c.known(x.study, at("none")); ok || e != nil {
+			t.Error("no run", x.study, ok, e)
+		}
+	}
+}
+
+// unusable is a run of the real study that nobody can go on from. Whose it is can still
+// be told.
+func unusable(t *testing.T, runs string) string {
+	t.Helper()
+	run, _ := baselinetest.Twin(t, runs, func(text string) string { return strings.Replace(text, `"schema"`, `"unknown": 1, "schema"`, 1) })
+	study, synthetic, e := lineage.Owner(runs + "/" + run)
+	if must(t, e); study != "t01" || synthetic || lineage.Open(runs+"/"+run).Eligibility.OK() {
+		t.Fatal(study, synthetic)
+	}
+	return run
+}
+
+// Both studies read the same conversation, in any order. An idea is kept once, and by
+// the study that its run belongs to, whether that run can be used or not.
+func TestIdeasOfTwinsInAnyOrder(t *testing.T) {
+	t.Parallel()
+	for _, first := range []bool{true, false} {
+		l := newLab(t)
+		run, sha := baselinetest.Twin(t, l.runs)
+		useless := unusable(t, l.runs)
+		p, e := policy.Current(l.desk.s, refs.Study{ID: "t01", Synthetic: true})
+		must(t, e)
+		p.Synthetic = jobs.Real
+		for i := range p.Grants {
+			p.Grants[i].Object.Synthetic, p.Grants[i].Object.BaseRunSHA256 = jobs.Real, sha
+		}
+		must(t, policy.Publish(l.desk.s, p, true, 0))
+		l.yuki.mu.Lock()
+		l.yuki.first = func(w http.ResponseWriter, q *http.Request) bool {
+			if q.URL.Path != "/client/v1/conversations/notes/events" {
+				return false
+			}
+			events := []any{}
+			if q.URL.Query().Get("after") == "" {
+				for i, at := range []string{useless, run, l.base, "none"} {
+					events = append(events, object{"event_id": fmt.Sprint("e-", i), "direction": "inbound", "author": "person", "person_id": "requester-1", "binding_id": "elsewhere", "text": "#ariadne idea t01/base/f-agg@" + at + " 想法", "attachments": []any{}})
+				}
+			}
+			yukitest.Reply(w, 200, object{"events": events, "source": "synthetic"})
+			return true
+		}
+		l.yuki.mu.Unlock()
+		pull := func(synthetic bool) (n ideas.Counts) {
+			base := map[bool]string{true: l.base, false: run}[synthetic]
+			var got struct{ Counts ideas.Counts }
+			l.ask("channels/yuki/ideas", object{"request_id": fmt.Sprint("pull-", synthetic), "body": object{"study": "t01", "base_run": base, "selection": "", "fields": l.want("", "", "")["fields"]}}, &got)
+			return got.Counts
+		}
+		counts := map[bool]ideas.Counts{first: pull(first), !first: pull(!first)}
+		// Nobody can tell whose the run is that does not exist. Whoever comes first has it.
+		own := map[bool]int{true: 1, false: 2}
+		want := map[bool]ideas.Counts{first: {Drafts: own[first] + 1, OtherStudy: own[!first]}, !first: {Drafts: own[!first], Repeated: own[first] + 1}}
+		if !maps.Equal(counts, want) {
+			t.Errorf("synthetic first: %v, got %+v, want %+v", first, counts, want)
+		}
+		list, e := ideas.Drafts(l.desk.s)
+		must(t, e)
+		of := map[string]string{}
+		for _, d := range list {
+			of[d.Target.Version] = fmt.Sprint(d.Target.Synthetic == jobs.Synthetic, d.TargetMissing)
+		}
+		if want := map[string]string{useless: "false true", run: "false false", l.base: "true false", "none": fmt.Sprint(first, true)}; !maps.Equal(of, want) {
+			t.Errorf("synthetic first: %v, got %v, want %v", first, of, want)
+		}
+	}
+}
+
+// What somebody can still verify is no refusal, and the answer names it.
+func TestDoubtIsNoRefusal(t *testing.T) {
+	for _, refusal := range []error{nil, egress.ErrRestricted, policy.ErrDenied} {
+		e := errors.Join(refusal, &jobs.UnsaidError{Record: "外發紀錄 egress/one.json", Study: "t01"})
+		w := httptest.NewRecorder()
+		refuse(w, e)
+		if text := w.Body.String(); w.Code != 409 || !strings.Contains(text, `"unverified"`) || !strings.Contains(text, "egress/one.json") {
+			t.Error(refusal, w.Code, text)
+		}
+		w = httptest.NewRecorder()
+		if refuse(w, errors.Join(refusal, jobs.ErrUnverified)); w.Code != 409 || !strings.Contains(w.Body.String(), jobs.ErrUnverified.Error()) {
+			t.Error(refusal, w.Code, w.Body)
+		}
+		if refusal != nil {
+			w = httptest.NewRecorder()
+			if refuse(w, refusal); w.Code != 403 {
+				t.Error(refusal, w.Code)
+			}
 		}
 	}
 }
@@ -153,37 +256,106 @@ func TestTwinChannels(t *testing.T) {
 	check()
 }
 
-// Work on a task from before can be handed back, though nobody knows whose budget
-// it used.
+// Work on a task from before can be handed back, though nobody knows whose budget it
+// had. What is handed back says how the limits stand for the next job: whether there are
+// none, or only those from before, or nobody can say.
 func TestEarlierTaskHandedBack(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
-	for _, id := range []string{"new", "old"} {
+	tasks := []string{"new", "based", "old"}
+	for _, id := range tasks {
 		must(t, l.desk.s.Locked(func() error {
 			return l.desk.s.Task(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic, Goal: "核對單位", Channel: "yuki", By: "tester"})
 		}))
+		if id == "new" {
+			continue
+		}
+		file := l.work + "/tasks/" + id + "/task.json"
+		whole := contents(t, file)
+		old := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
+		if bytes.Equal(old, whole) {
+			t.Fatal(string(whole))
+		}
+		must(t, os.WriteFile(file, old, 0600))
 	}
-	file := l.work + "/tasks/old/task.json"
-	whole := contents(t, file)
-	old := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
-	if bytes.Equal(old, whole) {
-		t.Fatal(string(whole))
+	saveJSON(t, l.work+"/tasks/based/agent.json", object{"task_id": "based", "base_run": l.base, "base_run_sha256": l.sha})
+	type standing struct {
+		Limits        budget.Limits
+		Older         budget.Limits
+		Channels      map[string]budget.Limits
+		OlderChannels map[string]budget.Limits `json:"older_channels"`
+		Unsaid        bool
+		Unclear       []string
 	}
-	must(t, os.WriteFile(file, old, 0600))
-	for _, id := range []string{"new", "old"} {
+	takes := 0
+	back := func(id string) (left *standing, why string) {
+		t.Helper()
+		takes++
 		var took struct{ Takeover jobs.Takeover }
-		l.ask("tasks/"+id+"/takeover", object{"request_id": "take-" + id, "body": object{"by": "tester"}}, &took)
-		for range 2 { // the second time it is only read
-			var back struct {
-				Handback jobs.Handback
-				Budget   *budget.Summary
+		l.ask("tasks/"+id+"/takeover", object{"request_id": fmt.Sprint("take-", takes), "body": object{"by": "tester"}}, &took)
+		for i := range 2 { // the second time it is only read
+			var got struct {
+				Handback   jobs.Handback
+				Budget     *standing
+				Unverified string
 			}
-			l.ask("tasks/"+id+"/handback", object{"request_id": "back-" + id, "body": object{"by": "tester", "takeover_id": took.Takeover.ID, "next": []string{"核對"}}}, &back)
-			if back.Handback.At == "" || back.Handback.TakeoverID != took.Takeover.ID || (back.Budget != nil) != (id == "new") {
-				t.Error(id, back)
+			l.ask("tasks/"+id+"/handback", object{"request_id": fmt.Sprint("back-", takes), "body": object{"by": "tester", "takeover_id": took.Takeover.ID, "next": []string{"核對"}}}, &got)
+			if got.Handback.At == "" || got.Handback.TakeoverID != took.Takeover.ID || i == 1 && (!reflect.DeepEqual(got.Budget, left) || got.Unverified != why) {
+				t.Fatal(id, got)
+			}
+			left, why = got.Budget, got.Unverified
+		}
+		return left, why
+	}
+	type state struct {
+		Config budget.Config
+		Status standing
+	}
+	var now state
+	read := func() { t.Helper(); now = state{}; l.ask("budget?study=t01&synthetic=true", nil, &now) }
+	publish := func(lost bool, c budget.Config) {
+		t.Helper()
+		l.ask("budget", object{"request_id": fmt.Sprint("limits-", now.Config.Version), "body": object{"base_version": now.Config.Version, "after_loss": lost, "confirm": confirmBudget, "config": c}}, nil)
+		read()
+	}
+	same := func(want standing) {
+		t.Helper()
+		for _, id := range []string{"new", "based"} {
+			left, why := back(id)
+			if left == nil || why != "" || !reflect.DeepEqual(*left, now.Status) {
+				t.Fatal(id, "is told", left, why, "and the limits are", now.Status)
 			}
 		}
+		if now.Status.Limits != want.Limits || now.Status.Older != want.Older || now.Status.Unsaid != want.Unsaid || now.Status.Channels["yuki"] != want.Channels["yuki"] || now.Status.OlderChannels["yuki"] != want.OlderChannels["yuki"] {
+			t.Fatalf("%+v", now.Status)
+		}
+		if left, why := back("old"); left != nil || !strings.Contains(why, "old") || !strings.Contains(why, "t01") {
+			t.Fatal(left, why)
+		}
 	}
+	read()
+	// Limits from before the kind was said, as a version from then has them.
+	early := budget.Config{Schema: "ariadne.budget/v1", Version: now.Config.Version, Studies: map[string]budget.Limits{"t01": {Count: 6}}, Channels: map[string]budget.Limits{"t01/yuki": {Count: 4}}}
+	saveJSON(t, fmt.Sprintf("%s/budget/v%d.json", l.work, early.Version), early)
+	saveJSON(t, l.work+"/budget/prices.json", early)
+	read()
+	same(standing{Older: budget.Limits{Count: 6}, OlderChannels: map[string]budget.Limits{"yuki": {Count: 4}}})
+	early.Studies["t01@synthetic"] = budget.Limits{}
+	early.Channels["t01@synthetic/yuki"] = budget.Limits{Count: 9}
+	publish(false, early)
+	same(standing{Channels: map[string]budget.Limits{"yuki": {Count: 9}}})
+	// The task is handed back as well while the limits are lost.
+	last := now.Config.Version
+	must(t, os.Remove(fmt.Sprintf("%s/budget/v%d.json", l.work, last)))
+	for _, id := range tasks {
+		if left, why := back(id); left != nil || !strings.Contains(why, "budget/v") && id != "old" {
+			t.Fatal(id, left, why)
+		}
+	}
+	publish(true, budget.Config{Studies: map[string]budget.Limits{"t01@real": {}}})
+	same(standing{Unsaid: true})
+	publish(false, budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {}, "t01@real": {}}})
+	same(standing{})
 }
 
 // A grant to search for one study does not serve the other one with its id. What an
@@ -233,7 +405,7 @@ func TestRepublishAfterLoss(t *testing.T) {
 		var now struct {
 			Version int
 			Config  budget.Config
-			Unsaid  bool
+			Status  struct{ Unsaid bool }
 		}
 		l.ask(x.read, nil, &now)
 		last := max(now.Version, now.Config.Version)
@@ -284,14 +456,14 @@ func TestRepublishAfterLoss(t *testing.T) {
 			}
 		}
 		l.ask(x.read, nil, &now)
-		if max(now.Version, now.Config.Version) != last+1 || now.Unsaid {
+		if max(now.Version, now.Config.Version) != last+1 || now.Status.Unsaid {
 			t.Fatal(now)
 		}
 	}
 	// Nobody knows whether the other study with this id had limits in what was lost.
-	var other struct{ Unsaid bool }
+	var other struct{ Status struct{ Unsaid bool } }
 	l.ask("budget?study=t01&synthetic=false", nil, &other)
-	if !other.Unsaid {
+	if !other.Status.Unsaid {
 		t.Fatal("looks as if it had no limits")
 	}
 }

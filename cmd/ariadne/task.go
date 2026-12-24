@@ -149,14 +149,14 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 	case "input":
 		return r.AddInput(*task, *request, *words)
 	case "run":
-		return said(*runs, *workspace, taskStudy(*workspace, *task))(r.Advance(ctx, *task))
+		return said(*runs, *workspace, taskStudy(*runs, *workspace, *task))(r.Advance(ctx, *task))
 	case "stop":
 		if e = r.Stop(*task); e != nil {
 			return nil, e
 		}
 		fallthrough
 	case "show":
-		return said(*runs, *workspace, taskStudy(*workspace, *task))(r.Show(*task))
+		return said(*runs, *workspace, taskStudy(*runs, *workspace, *task))(r.Show(*task))
 	}
 	ids, e := r.Tasks()
 	if e != nil {

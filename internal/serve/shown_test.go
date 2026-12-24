@@ -493,13 +493,15 @@ func TestEventsShownForOneOfTwins(t *testing.T) {
 		tasks []jobs.Task
 		based string // the digest that the first task keeps of its base run
 		want  []string
+		late  bool // the log has the tasks, and there are no files of them yet
 	}{
-		"one":                          {[]jobs.Task{task("a", jobs.Synthetic, quote)}, "", []string{practice}},
-		"the other quotes no result":   {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, "核對"), task("c", jobs.Unsaid, "核對")}, "", []string{real}},
-		"both":                         {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, quote)}, "", []string{real, practice}},
-		"nobody knows whose":           {[]jobs.Task{task("a", jobs.Unsaid, quote), task("b", jobs.Synthetic, "核對")}, "", []string{real, practice}},
-		"its base run tells":           {[]jobs.Task{task("a", jobs.Unsaid, quote)}, sha, []string{real}},
-		"its base run is not the same": {[]jobs.Task{task("a", jobs.Unsaid, quote)}, strings.Repeat("0", 64), []string{real, practice}},
+		"one":                          {[]jobs.Task{task("a", jobs.Synthetic, quote)}, "", []string{practice}, false},
+		"the other quotes no result":   {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, "核對"), task("c", jobs.Unsaid, "核對")}, "", []string{real}, false},
+		"both":                         {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, quote)}, "", []string{real, practice}, false},
+		"nobody knows whose":           {[]jobs.Task{task("a", jobs.Unsaid, quote), task("b", jobs.Synthetic, "核對")}, "", []string{real, practice}, false},
+		"its base run tells":           {[]jobs.Task{task("a", jobs.Unsaid, quote)}, sha, []string{real}, false},
+		"no file yet":                  {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, "核對")}, "", []string{real}, true},
+		"its base run is not the same": {[]jobs.Task{task("a", jobs.Unsaid, quote)}, strings.Repeat("0", 64), []string{real, practice}, false},
 	} {
 		for _, path := range [][]string{{"events"}, {"events", "stream"}} {
 			work := t.TempDir()
@@ -509,8 +511,15 @@ func TestEventsShownForOneOfTwins(t *testing.T) {
 			for _, of := range x.tasks {
 				// As they were stored before the kind was recorded.
 				must(t, d.s.Locked(func() error {
-					return errors.Join(d.s.Emit("task", of.ID, "", of), d.s.SaveLocked("tasks/"+of.ID+"/task.json", of))
+					e := d.s.Emit("task", of.ID, "", of)
+					if !x.late {
+						e = errors.Join(e, d.s.SaveLocked("tasks/"+of.ID+"/task.json", of))
+					}
+					return e
 				}))
+			}
+			if x.late { // another event of it is all that a reader who goes on gets
+				must(t, d.s.Locked(func() error { return d.s.Emit("note", "a", "", quote) }))
 			}
 			if x.based != "" {
 				raw, _ := json.Marshal(map[string]string{"task_id": "a", "base_run": twin, "base_run_sha256": x.based})
@@ -518,7 +527,11 @@ func TestEventsShownForOneOfTwins(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			w := httptest.NewRecorder()
-			if !d.serve(w, httptest.NewRequest("GET", "/v1/"+strings.Join(path, "/")+"?after=0", nil).WithContext(ctx), path, nil) || strings.Count(w.Body.String(), c.Estimate) == 0 {
+			after := "0"
+			if x.late {
+				after = fmt.Sprint(len(x.tasks))
+			}
+			if !d.serve(w, httptest.NewRequest("GET", "/v1/"+strings.Join(path, "/")+"?after="+after, nil).WithContext(ctx), path, nil) || strings.Count(w.Body.String(), c.Estimate) == 0 {
 				t.Fatal(name, path, w.Code, w.Body)
 			}
 			cancel()

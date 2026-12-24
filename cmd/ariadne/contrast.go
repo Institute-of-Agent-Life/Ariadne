@@ -35,13 +35,13 @@ func said(runs, workspace string, study serve.About) func(any, error) (any, erro
 }
 
 // taskStudy names the study of a task, or none if nobody can tell.
-func taskStudy(workspace, task string) serve.About {
+func taskStudy(runs, workspace, task string) serve.About {
 	root, e := os.OpenRoot(workspace)
 	if e != nil {
 		return serve.About{}
 	}
 	defer root.Close()
-	return serve.TaskStudy(root, task)
+	return serve.TaskStudy(root, runs, task)
 }
 
 func comparisonCommand(args []string, out, stderr io.Writer) int {
