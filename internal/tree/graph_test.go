@@ -219,3 +219,32 @@ func BenchmarkOpen(b *testing.B) {
 		})
 	}
 }
+
+// Times may be written with another offset or with parts of a second. As texts the
+// earlier one of each pair here would be the later.
+func TestTimesAreInstants(t *testing.T) {
+	t.Parallel()
+	for _, at := range [][2]string{{"2025-05-01T09:00:00+08:00", "2025-05-01T02:00:00Z"}, {"2025-05-01T02:00:00Z", "2025-05-01T02:00:00.5Z"}} {
+		early, late := at[0], at[1]
+		for _, order := range [][]string{{early, late}, {late, early}} {
+			g := given{Runs: {Facts: []Fact{{Key: r1}}}, Decisions: {}}
+			for _, at := range order {
+				by, state := "first", Rejected
+				if at == late {
+					by, state = "second", Adopted
+				}
+				g[Runs].Moments = append(g[Runs].Moments, Moment{Nodes: []Key{r1}, Event: Result, At: at, Object: Key{Run, by}})
+				g[Decisions].Verdicts = append(g[Decisions].Verdicts, Verdict{Node: r1, State: state, By: by, At: at, Decision: by})
+			}
+			v := view(t, open(t, g))
+			s, e := v.Summary(r1)
+			must(t, e)
+			if v.nodes[r1].state != Adopted || s.LastChange.At != late || *s.Who != "second" {
+				t.Errorf("%s: %s, %+v, %s", order, v.nodes[r1].state, s.LastChange, *s.Who)
+			}
+			if news := v.news(); len(news) != 2 || news[0].At != early {
+				t.Errorf("%s: %+v", order, news)
+			}
+		}
+	}
+}
