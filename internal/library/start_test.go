@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -536,12 +537,23 @@ func TestRunEvidence(t *testing.T) {
 	o, err := l.AddEvidence(study, me, EvidenceRequest{l.head("d", 1), "o", Cite{Ref: run}, "a", "看过结果"})
 	must(t, err)
 	d := decode[Direction](t, o)
-	if out := l.outlook(t, d); out.Undecided {
+	if out := l.outlook(t, d); out.Undecided || !reflect.DeepEqual(out.Evidence, []Standing{{"o", run, true, nil}}) {
 		t.Fatalf("%+v", out)
 	}
-	// A run that is quarantined later decides nothing any more.
+	// A run that is quarantined later decides nothing any more. The judgment
+	// about it stays.
 	archive.err = refs.ErrDigest
-	if out := l.outlook(t, d); !out.Undecided {
+	if out := l.outlook(t, d); !out.Undecided || !reflect.DeepEqual(out.Evidence, []Standing{{"o", run, false, []string{"run_unavailable"}}}) {
+		t.Fatalf("%+v", out)
+	}
+	if len(d.Observations[0].Evidence) != 1 {
+		t.Fatalf("%+v", d.Observations)
+	}
+	// So it is with an observation that tells nothing apart.
+	for i := range d.Explanations {
+		d.Explanations[i].Predictions = nil
+	}
+	if out := l.outlook(t, d); out.Theory["o"] != Unknown || len(out.Evidence) != 1 || out.Evidence[0].OK {
 		t.Fatalf("%+v", out)
 	}
 	run.ID = "r2"
