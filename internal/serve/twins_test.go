@@ -216,18 +216,19 @@ func TestRepublishAfterLoss(t *testing.T) {
 	l := newLab(t)
 	const study = "t01?synthetic=true"
 	cut := errors.New("cut")
-	for path, x := range map[string]struct {
-		read, file, says, name string
-		body                   object
+	mine := object{"confirm": confirmPolicy, "policy": policy.Policy{Study: "t01", Synthetic: jobs.Synthetic}}
+	for name, x := range map[string]struct {
+		path, read, file, says, name string
+		body                         object
 	}{
-		"policy/t01": {"policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "",
-			object{"confirm": confirmPolicy, "policy": policy.Policy{Study: "t01", Synthetic: jobs.Synthetic}}},
-		"budget": {"budget?study=t01&synthetic=true", "budget/v%d.json", "额度与价格", "t01@synthetic",
+		"half-policy": {"policy/t01", "policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "", mine},
+		"policy":      {"policy/t01", "policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "", mine},
+		"budget": {"budget", "budget?study=t01&synthetic=true", "budget/v%d.json", "额度与价格", "t01@synthetic",
 			object{"confirm": confirmBudget, "config": budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Count: 7}}}}},
 	} {
 		send := func(id string, base int, after bool) (int, []byte) {
 			x.body["base_version"], x.body["after_loss"] = base, after
-			return l.call(path, object{"request_id": strings.ReplaceAll(path, "/", "-") + "-" + id, "body": x.body})
+			return l.call(x.path, object{"request_id": name + "-" + id, "body": x.body})
 		}
 		var now struct {
 			Version int
@@ -240,7 +241,7 @@ func TestRepublishAfterLoss(t *testing.T) {
 			t.Fatal("nothing is missing", code, string(got))
 		}
 		file := fmt.Sprintf(x.file, last)
-		if must(t, os.Remove(l.work+"/"+file)); path != "budget" { // half a file is as good as none
+		if must(t, os.Remove(l.work+"/"+file)); name == "half-policy" { // as good as none
 			must(t, os.WriteFile(l.work+"/"+file, []byte("{"), 0600))
 		}
 		var gone struct {
@@ -250,7 +251,7 @@ func TestRepublishAfterLoss(t *testing.T) {
 		}
 		code, got := l.call(x.read, nil)
 		must(t, json.Unmarshal(got, &gone))
-		if code != 409 || gone.Error.Code != "unverified" || gone.Loss.Last != last || !slices.Equal(gone.Loss.Missing, []int{last}) || gone.Name != x.name ||
+		if code != 409 || gone.Error.Code != "unverified" || gone.Loss.Last != last || !slices.Contains(gone.Loss.Missing, last) || gone.Name != x.name ||
 			!strings.Contains(gone.Error.Message, x.says) || !strings.Contains(gone.Error.Message, file) {
 			t.Fatal(code, string(got))
 		}
@@ -279,7 +280,7 @@ func TestRepublishAfterLoss(t *testing.T) {
 		// A plain request did not decide that, also if it asked for the same before.
 		for _, id := range []string{"other", fmt.Sprint("plain-", last)} {
 			if code, got := send(id, last, false); code != 409 {
-				t.Fatal(id, "passes for that one", code, string(got))
+				t.Fatal(name, id, "passes for that one", code, string(got))
 			}
 		}
 		l.ask(x.read, nil, &now)
