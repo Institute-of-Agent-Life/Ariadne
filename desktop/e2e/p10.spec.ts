@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Direction, Start, Thought } from '../src/research'
 import { test, type Lab } from './p10'
@@ -166,4 +167,19 @@ test('P10 R18.02 Empty', async ({ lab }) => {
   await lab.id('start-direction-save').click()
   await expect(lab.id('start-explanation')).toHaveText([/自主感下降/, /等待成本增加/])
   await expect(lab.page.locator('[data-testid^="coef-"], .estimate')).toHaveCount(0)
+})
+
+test('P10 Q57.77 Unrecorded', async ({ lab }) => {
+  const source = join(lab.root, 'v86')
+  cpSync(resolve('../examples/p02-three-maps/v86'), source, { recursive: true, filter: path => !basename(path).startsWith('._') })
+  execFileSync(process.env.ARIADNE_BIN!, ['baseline', 'run', '-manifest', join(source, 'merge.manifest.json'), '-runs', lab.runs])
+  const log = join(lab.workspace, 'sessions')
+  writeFileSync(log, '') // where the log would be, so that nothing can be written down
+  await lab.page.getByRole('button', { name: '重新读取' }).click()
+  await expect(lab.page.getByRole('alert')).toContainText('内容暂时不能显示 · 活动日志写不进')
+  await lab.shot('12-unrecorded')
+  rmSync(log)
+  await lab.page.getByRole('button', { name: '重新连接' }).click()
+  await expect(lab.node('run')).toHaveCount(1)
+  await expect(lab.page.getByRole('alert')).toHaveCount(0)
 })

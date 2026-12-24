@@ -538,6 +538,7 @@ test('接管显示范围、费用和没有保存的草稿；交还后显示清�
   localStorage.setItem('ariadne.draft.draft-y', JSON.stringify({ base: 0, task: 'agent-9', content: { label: '别的任务' } }))
   await desk()
   const text = el('task-takeover-state').textContent!
+  expect(text).toContain('（合成样例）')
   for (const part of ['研究 t01', '分支 base', '选区 sel-1', '已知费用 4', '1 项费用未知', '规则稿 · 版本 2 · 本机有未保存的修改', '只在本机 · 还没有保存过']) expect(text).toContain(part)
   expect(text).not.toContain('别的任务')
 
@@ -758,16 +759,91 @@ test('等你决定的方案只列本研究的；读不到时不说没有', async
   replies.set('/v1/ideas', { drafts: null, queries: [{ id: 'q1', study: 't01', received_at: '' }, { id: 'q2', study: 't02', received_at: '' }] })
   replies.set('/v1/tasks', { tasks: [] })
   replies.set('/v1/jobs', { jobs: [] })
-  await show(<Desk place={{ ...place, studyOf: run => ({ r1: 't01', r9: 't02' })[run] }} hidden={false} lead={vi.fn()} />)
+  const [t01, t02] = ['t01', 't02'].map(id => ({ id, synthetic: true }))
+  await show(<Desk place={{ ...place, studies: [t01, t02], studyOf: run => ({ r1: t01, r9: t02 })[run] }} hidden={false} lead={vi.fn()} />)
   await click('desk-view-drafts') // the proposals cannot be read
-  expect(el('pending-t01').textContent).not.toContain('现在没有')
+  expect(el('pending-t01/true').textContent).not.toContain('现在没有')
   await click('desk-view-work')
   replies.set('/v1/proposals', { proposals: [plan('a', 'r1'), plan('b', 'r9'), plan('c', 'gone')] })
   await click('desk-view-drafts')
-  const listed = (study: string) => [...el('pending-' + study).querySelectorAll<HTMLElement>('[data-testid^=pending-proposal-]')].map(b => b.dataset.testid)
+  const listed = (study: string) => [...el('pending-' + study + '/true').querySelectorAll<HTMLElement>('[data-testid^=pending-proposal-]')].map(b => b.dataset.testid)
   expect(listed('t01')).toEqual(['pending-proposal-a'])
   expect(listed('t02')).toEqual(['pending-proposal-b'])
-  expect(el('pending-t01').textContent).toContain('1 个方案')
+  expect(el('pending-t01/true').textContent).toContain('1 个方案')
+})
+
+test('真实与合成研究编号相同时，待决事项分开列；没写明是哪一个的任务单独说', async () => {
+  const [real, sample] = [false, true].map(synthetic => ({ id: 't01', synthetic }))
+  const plan = (id: string, run: string) => ({ proposal: { id, label: id, base: { run } }, previews: [1], authorizations: [] })
+  const waiting = (task_id: string, synthetic?: boolean) =>
+    task({ task: { ...task().task, task_id, synthetic }, state: { state: 'waiting', waiting: 'authorization' } })
+  replies.set('/v1/ideas', { drafts: null, queries: [{ id: 'q1', study: 't01', received_at: '' }, { id: 'q2', study: 'gone', received_at: '' }] })
+    .set('/v1/tasks', { tasks: [waiting('a-real', false), waiting('a-sample', true), waiting('a-old')] })
+    .set('/v1/proposals', { proposals: [plan('p-real', 'r1'), plan('p-sample', 'r9')] })
+  await show(<Desk place={{ ...place, studies: [real, sample], studyOf: run => ({ r1: real, r9: sample })[run] }} hidden={false} lead={vi.fn()} />)
+  await click('desk-view-drafts')
+  const listed = (id: string) => [...el(id).querySelectorAll('button')].map(b => b.dataset.testid)
+  expect(listed('pending-t01/false')).toEqual(['pending-task-a-real', 'pending-proposal-p-real'])
+  expect(listed('pending-t01/true')).toEqual(['pending-task-a-sample', 'pending-proposal-p-sample'])
+  expect(listed('pending-t01')).toEqual(['pending-task-a-old'])
+  expect(el('pending-t01/false').textContent).toContain('真实研究')
+  expect(el('pending-t01/true').textContent).toContain('合成样例')
+  expect(el('pending-t01').textContent).toContain('没有写明真实还是合成')
+  expect(el('pending-gone').textContent).toContain('没有读到这个研究')
+  await click('pending-task-a-real')
+  expect(el('task-a-real').textContent).toContain('研究 t01（真实研究）')
+})
+
+test('活动记录的内容被扣下时说明原因，任务照常显示，恢复后提示自己消失', async () => {
+  replies.set('/v1/events?after=0', { events: [{ seq: 5, task_id: 'agent-1' }, { seq: 6, withheld: true }, { seq: 7, withheld: true }] })
+    .set('/v1/events?after=5', { events: [{ seq: 6, withheld: true }, { seq: 7, withheld: true }, { seq: 8 }] })
+  await desk()
+  expect(el('desk-withheld').textContent).toMatch(/2 条活动记录的内容暂时不能显示.*活动日志写不进/s)
+  expect(find('task-agent-1')).toBeTruthy()
+  await wait(1500)
+  expect(find('desk-withheld')).toBeTruthy()
+  replies.set('/v1/events?after=5', { events: [{ seq: 6 }, { seq: 7 }, { seq: 8 }] }).set('/v1/events?after=8', { events: null })
+  await wait(1500)
+  expect(find('desk-withheld')).toBeNull()
+  await wait(1500)
+  expect(request).toHaveBeenCalledWith('GET', '/v1/events?after=8', undefined)
+  expect(find('desk-stale')).toBeNull()
+})
+
+const unrecorded = { error: { code: 'unrecorded', message: '活动日志写不进，所以不显示估计值', run: null } }
+const held = '内容暂时不能显示 · 活动日志写不进，所以不显示估计值'
+
+test('核心不肯给结果时，工作台每一处都说明内容暂时不能显示和原因', async () => {
+  for (const path of ['tasks', 'drafts', 'ideas', 'adoptions', 'proposals', 'acceptance']) {
+    replies.set('/v1/' + path, unrecorded)
+  }
+  await desk()
+  expect(el('desk-stale').textContent).toContain(held)
+  expect(el('desk-adoptions').textContent).toContain(held)
+  expect(el('acceptance').textContent).toContain(held)
+  await click('desk-view-drafts')
+  expect(el('drafts').textContent).toContain(held)
+  expect(el('ideas').textContent).toContain(held)
+  expect(el('ideas').textContent).not.toContain('还没有收到')
+  replies.set('/v1/tasks', { tasks: [task()] }).set('/v1/adoptions', { adoptions: [] })
+  await wait(1500)
+  expect(find('desk-stale')).toBeNull()
+  await click('desk-view-work')
+  expect(find('task-agent-1')).toBeTruthy()
+})
+
+test('做完了而答复不能显示时，原请求留着，再问用同一个请求号', async () => {
+  await desk()
+  const path = 'POST /v1/tasks/agent-1/inputs'
+  replies.set(path, unrecorded)
+  await type('task-input', '补充')
+  await click('task-input-send')
+  expect(el('task-agent-1').textContent).toContain(held)
+  expect(el('unanswered').textContent).toContain('补充')
+  replies.set(path, { input_id: 'i1' })
+  await click('unanswered-retry')
+  const ids = sent(path).map(b => b.request_id)
+  expect(ids).toEqual([ids[0], ids[0]])
 })
 
 test('换了基准运行，供预览的提案要重新选', async () => {
@@ -1464,7 +1540,7 @@ test('检索只能按数据库现在的报价确认，免费的也要确认', as
 test('核心记不下看过的结果时，说读不到，不说还在读', async () => {
   replies.set('/v1/tasks', fail('unrecorded', '活动日志写不进，所以不显示估计值'))
   await desk()
-  expect(el('desk-stale').textContent).toBe('读不到任务和工作 · 活动日志写不进，所以不显示估计值')
+  expect(el('desk-stale').textContent).toBe('读不到任务和工作 · 内容暂时不能显示 · 活动日志写不进，所以不显示估计值')
   expect(document.body.textContent).toContain('任务还没有读到')
   expect(document.body.textContent).not.toContain('正在读取…')
 })

@@ -185,7 +185,7 @@ export function BranchDesk({ seed, sought, fresh, grown, ran, ...props }: Propos
       const failure = e as Error & { code?: string }
       setError(failure.message)
       if (['unauthorized','stale','bad_request'].includes(failure.code ?? '')) {
-        try { await readRefusals() } catch { setError(failure.message + ' · 拦截记录读取失败') }
+        try { await readRefusals() } catch (e) { setError([failure.message, '拦截记录读取失败', (e as Error).message].join(' · ')) }
       }
     } finally {
       setBusy(false)

@@ -3,7 +3,9 @@ import { api } from '../../api'
 import { running, type Job, type Task } from '../../desk'
 import type { ProposalState } from '../../branch'
 
-export interface DeskState { tasks: Task[]; jobs: Job[]; error: string; ready: boolean }
+// withheld counts what the log tells without its content.
+export interface DeskState { tasks: Task[]; jobs: Job[]; error: string; ready: boolean; withheld: number }
+interface Happened { seq: number; task_id?: string; withheld?: boolean }
 
 export async function readWork() {
   const [tasks, jobs] = await Promise.all([api<{ tasks: Task[] }>('tasks'), api<{ jobs: Job[] }>('jobs')])
@@ -13,7 +15,7 @@ export async function readWork() {
 // The event log says cheaply whether anything changed. A task that is being
 // advanced also changes without an event.
 export function useDesk(pause = 1500) {
-  const [state, setState] = useState<DeskState>({ tasks: [], jobs: [], error: '', ready: false })
+  const [state, setState] = useState<DeskState>({ tasks: [], jobs: [], error: '', ready: false, withheld: 0 })
   const version = useRef(0)
   const moving = useRef(true)
   const began = useRef(new Map<string, number>())
@@ -25,19 +27,24 @@ export function useDesk(pause = 1500) {
     // Task ids are random. The log tells which came first.
     const order = (t: Task) => began.current.get(t.task.task_id) ?? Infinity
     next.tasks.sort((a, b) => order(a) === order(b) ? 0 : order(a) - order(b))
-    setState({ ...next, error: '', ready: true })
+    setState(s => ({ ...next, error: '', ready: true, withheld: s.withheld }))
   }, [])
   useEffect(() => {
     let live = true
     let after = 0
+    let seen = 0
     let timer: ReturnType<typeof setTimeout>
     async function look() {
       try {
-        const { events } = await api<{ events: { seq: number; task_id?: string }[] | null }>('events?after=' + after)
+        const events = (await api<{ events: Happened[] | null }>('events?after=' + after)).events ?? []
         if (!live) return
-        for (const e of events ?? []) if (e.task_id && !began.current.has(e.task_id)) began.current.set(e.task_id, e.seq)
-        if (events?.length || moving.current) await refresh()
-        after = events?.at(-1)?.seq ?? after
+        for (const e of events) if (e.task_id && !began.current.has(e.task_id)) began.current.set(e.task_id, e.seq)
+        const kept = events.filter(e => e.withheld)
+        setState(s => s.withheld === kept.length ? s : { ...s, withheld: kept.length })
+        const last = events.at(-1)?.seq ?? after
+        if (last > seen || moving.current) await refresh()
+        seen = last
+        after = kept.length ? kept[0].seq - 1 : last // until they can be read
       } catch (e) {
         // Old work stays on screen, but never without a word.
         if (live) setState(s => ({ ...s, error: (e as Error).message }))

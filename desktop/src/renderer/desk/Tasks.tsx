@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Adoption } from '../../branch'
 import { byHand, decided, ending, jobMark, outcomes, running, sample, taskMark, unfinished, whole, type Channel, type Decided, type Job, type Place, type Task } from '../../desk'
-import { Amount, Chip, Choice, Field, Problem } from './parts'
+import { Amount, Chip, Choice, Field, kindOf, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
 import type { Lead } from './Drafts'
@@ -173,7 +173,7 @@ export function TaskCard({ task, adoptions, place, channels, after, lead, enter 
   return <section className="derive" data-testid={'task-' + id}>
     <h2>{task.task.goal || id}</h2>
     <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + ending(task, adoptions) : task.state.detail && ' ' + task.state.detail}</p>
-    <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
+    <small>{task.task.channel} · {task.task.study && <>研究 {task.task.study}（{kindOf(task.task.synthetic)}） · </>}发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
       {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}

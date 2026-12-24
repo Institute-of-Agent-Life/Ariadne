@@ -21,8 +21,8 @@ const views = { work: '任务', new: '新任务', rules: '通道与权限', draf
 function grouped(tasks: Task[]) {
   const out = new Map<string, Task[]>()
   for (const t of tasks.toReversed()) {
-    const { by, study, branch, task_id } = t.task
-    const key = by === 'sweep' ? JSON.stringify([study, branch]) : task_id
+    const { by, study, synthetic, branch, task_id } = t.task
+    const key = by === 'sweep' ? JSON.stringify([study, synthetic, branch]) : task_id
     out.set(key, [...out.get(key) ?? [], t])
   }
   return [...out.values()]
@@ -57,10 +57,19 @@ export function Desk({ place, hidden, lead, onMade }: {
   // Decisions are made on the map. What was read before it was opened is no
   // longer known.
   const [adoptions, setAdoptions] = useState<Adoption[]>()
+  const [unread, setUnread] = useState('')
   useEffect(() => {
     if (hidden) return setAdoptions(undefined)
     let live = true
-    api<{ adoptions: Adoption[] }>('adoptions').then(r => { if (live) setAdoptions(r.adoptions ?? []) }, () => { if (live) setAdoptions(undefined) })
+    api<{ adoptions: Adoption[] }>('adoptions').then(r => {
+      if (!live) return
+      setAdoptions(r.adoptions ?? [])
+      setUnread('')
+    }, (e: Error) => {
+      if (!live) return
+      setAdoptions(undefined)
+      setUnread(e.message)
+    })
     return () => { live = false }
   }, [hidden, ended])
   const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
@@ -97,6 +106,9 @@ export function Desk({ place, hidden, lead, onMade }: {
         }}>{views[k]}</button>)}</nav>
       {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
         {desk.ready ? '读不到最新状态，下面可能已经过时' : '读不到任务和工作'} · {desk.error}</p>}
+      {desk.withheld > 0 && <p role="status" className="warning" data-testid="desk-withheld">
+        有 {desk.withheld} 条活动记录的内容暂时不能显示。活动日志写不进，或者分不清内容属于哪个研究，核心就先不给出来。记录没有丢，恢复后会自动读到。</p>}
+      {unread && <p className="warning" role="alert" data-testid="desk-adoptions">没有读到采纳记录 · {unread}</p>}
       <Problem>{error}</Problem>
       <Unanswered after={desk.refresh} enter={enter} />
       {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} after={desk.refresh} lead={lead} enter={enter} />
@@ -109,7 +121,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </>}
       {view === 'drafts' && <>
         <Drafts tasks={desk.tasks} lead={lead} />
-        <Ideas studyOf={place.studyOf} tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
+        <Ideas studies={place.studies} studyOf={place.studyOf} tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
       </>}
     </div>
     <aside>

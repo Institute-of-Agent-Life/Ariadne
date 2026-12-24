@@ -1,7 +1,7 @@
 import type { Adoption, Description, Judgment, ProposalState } from '../branch'
 import { BranchDesk } from './BranchDesk'
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
-import { api, studyKey, type CommentRecord, type Context, type Distribution,
+import { api, reasons, studyKey, type CommentRecord, type Context, type Distribution,
   type Location, type MapName, type Maps, type Selection, type Submission, type Unit } from '../api'
 import { Desk } from './desk/Desk'
 import { DistributionPanel, RecordPanel, UnitPanel } from './Evidence'
@@ -168,7 +168,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     const [list, kept] = await Promise.allSettled([
       api<{ proposals: ProposalState[] }>('proposals'), api<{ adoptions: Adoption[] }>('adoptions')])
     learn(list.status === 'fulfilled' ? list.value.proposals ?? [] : [], kept.status === 'fulfilled' ? kept.value.adoptions ?? [] : [],
-      [list, kept].some(r => r.status === 'rejected') ? '提案或采纳记录没有读到，图上可能缺少它们' : '', kept.status === 'rejected')
+      [list, kept].some(r => r.status === 'rejected') ? ['提案或采纳记录没有读到，图上可能缺少它们', ...reasons([list, kept])].join(' · ') : '', kept.status === 'rejected')
   }
   // Reads the tree again without leaving what is open.
   async function regrow() {
@@ -392,7 +392,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         <span data-testid="ctx-time">时间 <b>{ctx?.time ? ctx.time.from + ' 至 ' + ctx.time.to : '—'}</b></span>
       </div>
     </header>
-    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: study?.id ?? '', synthetic: study?.synthetic, question: study?.question, studyOf: run => home(run)?.id,
+    {desk !== 'never' && <Desk hidden={desk !== 'open'} lead={lead} onMade={n => { made.current.now = n }} place={{ study: study?.id ?? '', synthetic: study?.synthetic, question: study?.question, studies: whole?.studies, studyOf: home,
       run: study && ctx?.run || '', selections: [...cards.values()].flatMap(c => c.phase === 'verified' && study && c.entry.context.run === ctx?.run
         ? [{ id: c.entry.id, note: c.entry.note, units: [...new Set(c.entry.items.map(i => i.unit))] }] : []) }} />}
     <main hidden={desk === 'open'}>

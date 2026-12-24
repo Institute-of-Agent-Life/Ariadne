@@ -1,4 +1,5 @@
 import { decision, type Adoption } from './branch'
+import type { StudyId } from './research'
 
 // What the core reports about delegated work. The renderer shows it and never
 // derives a permission from it.
@@ -19,7 +20,8 @@ export interface Job {
 }
 export interface Layer { name: string; state: 'present' | 'missing'; evidence: string[]; missing?: string }
 export interface Task {
-  task: { task_id: string; study: string; branch: string; selection: string; goal: string; channel: string; by: string
+  // synthetic is missing from tasks that are older than the question.
+  task: { task_id: string; study: string; synthetic?: boolean; branch: string; selection: string; goal: string; channel: string; by: string
     continues_from?: string }
   agent: {
     // The columns keep the names of the core here.
@@ -123,7 +125,8 @@ export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
 export interface Place {
   study: string; synthetic?: boolean; question?: string; run: string; selections: { id: string; note: string; units: string[] }[]
-  studyOf?: (run: string) => string | undefined // a proposal names only its run
+  studies?: StudyId[]
+  studyOf?: (run: string) => StudyId | undefined // a proposal names only its run
 }
 
 // An amount as it was typed. Blank is undefined and sets no limit. NaN stands

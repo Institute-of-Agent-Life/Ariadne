@@ -185,7 +185,7 @@ export function DirectionPage({ study, id, notes, runs, research, close, opened 
   const form = !id || editing
   return <Sheet crumb="研究方向" title={direction ? direction.content.explanations.map(e => e.text).join(' / ') : id ? '找不到这个方向' : '列竞争解释'} close={close}
     acts={direction && !editing && <Act icon="pen" id="start-direction-edit" onClick={() => setEditing(true)}>修改</Act>}>
-    {!!notes.unread.length && <p className="warning" role="alert">{notes.unread.join('、')}没有读到，下面可能不是最新的。<button onClick={() => void research.read(study)}>重读</button></p>}
+    {!!notes.unread.length && <p className="warning" role="alert">{notes.unread.join('、')}没有读到，下面可能不是最新的 · {notes.why} <button onClick={() => void research.read(study)}>重读</button></p>}
     {(direction || !id) && (was ? <Scene start={was.content}>{newer && <p className="faint">这是写这个方向时的 v{about.version}，现在已经有 v{start!.ref.version}。</p>}</Scene>
       : <Problem>{older?.error && '当时的现象没有读到 · ' + older.error}</Problem>)}
     {form && start && <DirectionForm key={id ?? ''} study={study} start={start} old={direction} research={research}

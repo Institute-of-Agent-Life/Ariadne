@@ -133,10 +133,15 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   return unwrap<T>(reply)
 }
 
+// Why some of several readings failed, each reason once.
+export const reasons = (list: PromiseSettledResult<unknown>[]) =>
+  [...new Set(list.flatMap(r => r.status === 'rejected' ? [(r.reason as Error).message] : []))]
+
 export function unwrap<T>(reply: unknown): T {
   if (reply && typeof reply === 'object' && 'error' in reply && reply.error && typeof reply.error === 'object') {
     const error = reply.error as { code: string; message: string; run: Eligibility | null }
-    throw Object.assign(Error([error.message, ...error.run ? problems(error.run) : []].join(' · ')),
+    // The core gives no result that it cannot note as seen. The rest of its work goes on.
+    throw Object.assign(Error([...error.code === 'unrecorded' ? ['内容暂时不能显示'] : [], error.message, ...error.run ? problems(error.run) : []].join(' · ')),
       { code: error.code, reply })
   }
   return reply as T

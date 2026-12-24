@@ -21,10 +21,12 @@ let studies: { start: Obj<Start>; ideas: Obj<Thought>[]; directions: Directed[];
 let tree: Tree
 let writes: { path: string; body: Record<string, unknown> }[]
 let broken: Record<string, string>
+let withheld: string[]
 let answer: (path: string, body: Record<string, unknown>) => unknown
 const lost = { error: { code: 'internal', message: '没有答复', run: null } }
 const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
   if (broken[path]) return { error: { code: 'internal', message: broken[path], run: null } }
+  if (withheld.includes(path)) return { error: { code: 'unrecorded', message: '活动日志写不进，所以不显示估计值', run: null } }
   if (method !== 'GET') {
     writes.push({ path, body: structuredClone(body) as Record<string, unknown> })
     return answer(path, body as Record<string, unknown>)
@@ -48,6 +50,7 @@ beforeEach(() => {
   studies = []
   writes = []
   broken = {}
+  withheld = []
   tree = { studies: [], unassigned: [] }
   answer = path => { throw Error('意外写入 ' + path) }
   root = createRoot(document.body.appendChild(document.createElement('div')))
@@ -110,6 +113,23 @@ test('起点读不到时不当作没有研究，也不给入口', async () => {
   broken = {}
   await press(button('重新读取'))
   expect(all('start-begin')).toHaveLength(1)
+})
+
+test('核心不肯给结果时，起点、方向和图上都说明内容暂时不能显示和原因', async () => {
+  const why = '内容暂时不能显示 · 活动日志写不进，所以不显示估计值'
+  studies = [{ start: begun(real, '真实'), ideas: [], directions: [], sources: [] }]
+  withheld = ['/v1/ideas' + q(real), '/v1/proposals']
+  await show()
+  await pick('study:reply/false')
+  expect(document.querySelector('.hint')!.textContent).toContain(why)
+  expect(document.body.textContent).toContain('想法没有读到，下面可能不全 · ' + why)
+  withheld = ['/v1/starts']
+  await reopen()
+  expect(document.body.textContent).toContain('研究的起点没有读到')
+  expect(document.body.textContent).toContain(why)
+  withheld = []
+  await press(button('重新读取'))
+  expect(node('study:reply/false')).toBeTruthy()
 })
 
 test('没有收到答复时内容锁住，只用同一个请求再问', async () => {

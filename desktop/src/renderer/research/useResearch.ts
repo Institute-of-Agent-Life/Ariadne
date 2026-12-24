@@ -1,14 +1,14 @@
 import { useCallback, useRef, useState } from 'react'
-import { api, studyKey } from '../../api'
+import { api, reasons, studyKey } from '../../api'
 import type { Directed, Listed, Obj, Sourced, Start, StudyId, Thought, Works } from '../../research'
 import { about } from './writes'
 
 // What is known about one study beside its runs. unread names what the latest
 // reading did not get, so that old or missing things are not taken for all.
 export interface Notes {
-  start?: Obj<Start>; ideas: Obj<Thought>[]; directions: Directed[]; sources: Sourced[]; works?: Works; unread: string[]
+  start?: Obj<Start>; ideas: Obj<Thought>[]; directions: Directed[]; sources: Sourced[]; works?: Works; unread: string[]; why: string
 }
-export const nothing: Notes = { ideas: [], directions: [], sources: [], unread: [] }
+export const nothing: Notes = { ideas: [], directions: [], sources: [], unread: [], why: '' }
 export interface Research { list?: Listed[]; notes: Record<string, Notes>; error: string; read: (only?: StudyId) => Promise<void> }
 
 export function useResearch(): Research {
@@ -34,7 +34,8 @@ export function useResearch(): Research {
         ideas: ideas.status === 'fulfilled' ? ideas.value.objects : old.ideas,
         directions: directions.status === 'fulfilled' ? directions.value.directions : old.directions,
         ...sources.status === 'fulfilled' ? { sources: sources.value.sources, works: sources.value.works } : { sources: old.sources, works: old.works },
-        unread: Object.entries(names).flatMap(([name, r]) => r.status === 'rejected' ? [name] : [])
+        unread: Object.entries(names).flatMap(([name, r]) => r.status === 'rejected' ? [name] : []),
+        why: reasons(Object.values(names)).join(' · ')
       } }
     })
   }, [])

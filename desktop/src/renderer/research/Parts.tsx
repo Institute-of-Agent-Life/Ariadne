@@ -41,7 +41,7 @@ export function StartPart({ study, research, page, summary, children }: { study:
     <div>
       {start ? <><p><small data-testid="start-version">起点 v{start.ref.version}</small></p><StartFacts start={start.content} title={study.question} /></>
         : !notes?.unread.length && <p role="status">正在读取起点…</p>}
-      {!!notes?.unread.length && <p className="warning" role="alert">{notes.unread.join('、')}没有读到，下面可能不全。<button onClick={() => void research.read(id)}>重读</button></p>}
+      {!!notes?.unread.length && <p className="warning" role="alert">{notes.unread.join('、')}没有读到，下面可能不全 · {notes.why} <button onClick={() => void research.read(id)}>重读</button></p>}
     </div>
     {summary}
     <div className="acts">{children}

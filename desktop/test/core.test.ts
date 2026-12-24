@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { inexact } from '../src/desk'
 import { connection, handshake, options, openCore, requestCore, storage } from '../src/main/core'
+import { visible } from '../src/main/visible'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -241,7 +242,7 @@ const jobRecord = { schema: 'ariadne.job/v1', job_id: 'job-1', request_id: 'r', 
   waiting: null, stop_requested: false, cost_state: 'unknown', cost: 0, accepted: 'event-1', pausable: false, background: false, risk: null, verdict: null,
   runs: secret, args: { path: secret, library: 'one', price: 3 }, price: 0, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
   receipt: { run: 'run-1', run_sha256: 'a', scripts: { [secret]: 'b' } }, resolution: { outcome: 'succeeded', reason: '电话核对', provider_id: '', usage: null, exit_evidence: secret } }
-const taskRecord = { task: { task_id: 'agent-1', study: 't01', branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
+const taskRecord = { task: { task_id: 'agent-1', study: 't01', synthetic: true, branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
   agent: { task: {}, stopped: false, turns: [{ n: 1, job_id: 'job-1', text: '好', calls: [{ call_id: 'c', tool: 'preview', outcome: 'succeeded', run: 'run-1' }] }], inputs: [],
     evidence: [{ name: 'plan', state: 'present', evidence: ['prop-1'] }], usage: { settled: 1, held: 0, unverified: 0 },
     spec: { kind: 'task', request_id: 'asked-1', base_run: 'r1', fields: { Key: 'id' }, limits: { turns: 8 },
@@ -275,8 +276,9 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
     expect(JSON.stringify(got[key]), key).not.toMatch(/研究 资料|SYNTHETIC|token_file|credential/)
   }
   expect(got['GET /v1/core']).toEqual({ pid: 4321 })
-  expect(got['GET /v1/events?after=0']).toEqual({ events: [{ seq: 7, task_id: 'agent-1', job_id: undefined, type: 'exited' }] })
+  expect(got['GET /v1/events?after=0']).toEqual({ events: [{ seq: 7, task_id: 'agent-1', job_id: undefined, type: 'exited', withheld: false }] })
   expect(got['GET /v1/egress/e1']).toEqual({ content: '发出的原文' })
+  expect(got['GET /v1/tasks'].tasks[0].task.synthetic).toBe(true)
   const task = got['GET /v1/tasks'].tasks[0]
   expect(task).toMatchObject({ task: { goal: '核对' }, agent: { spec: { request_id: 'asked-1', base_run: 'r1', limits: { turns: 8 } }, turns: [{ text: '好', calls: [{ run: 'run-1' }] }],
     evidence: [{ evidence: ['prop-1'] }] }, delegation: { confirmed: true }, state: { state: 'completed' },
@@ -290,6 +292,15 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
   expect(await core.request('GET', '/v1/tasks')).toEqual(reply)
   reply = { error: { code: 'internal', message: 'open ' + secret + '/a.json: permission denied', run: null } }
   expect(await core.request('GET', '/v1/tasks')).toEqual({ error: { code: 'internal', message: 'open [运行目录]/a.json: permission denied', run: null } })
+})
+
+test('事件的内容不进窗口，只说哪几条被核心扣下', async () => {
+  const at = { task_id: '', job_id: '', at: '2026-01-01T00:00:00Z' }
+  const events = [{ ...at, seq: 1, type: 'exited', data: { estimate: '0.4321' } }, { ...at, seq: 2, type: 'exited', data: null }, { ...at, seq: 3, type: 'log_repaired', data: null }]
+  const told = visible('/v1/events?after=0', { events }) as { events: { seq: number; withheld: boolean }[] }
+  expect(told.events.map(e => [e.seq, e.withheld])).toEqual([[1, false], [2, true], [3, false]])
+  expect(JSON.stringify(told)).not.toContain('0.4321')
+  expect(visible('/v1/events?after=0', { events: null })).toEqual({ events: null })
 })
 
 test('启动失败的说明遮掉本机路径，保留原因', async () => {

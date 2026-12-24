@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import { left, type DraftView, type Limits, type Status, type Task } from '../../desk'
 import { unsaved, unsavedDrafts } from './local'
-import { Field, lines, Problem } from './parts'
+import { Field, kindOf, lines, Problem } from './parts'
 import { write } from './requests'
 import { useAction } from './useDesk'
 
@@ -19,7 +19,7 @@ export function TakenOver({ task, by, after, handed }: {
   const unknown = task.jobs.filter(j => j.cost_state === 'unknown' || j.exec === 'unverified').length
   return <div data-testid="task-takeover-state">
     <p>{who} 于 {at} 接管。范围内不再派出新工作，其他分支照常。</p>
-    <p>范围 · 研究 {task.task.study} · 分支 {branch} · {selection ? '选区 ' + selection : '不带选区'}，以及接续这项任务的工作</p>
+    <p>范围 · 研究 {task.task.study}（{kindOf(task.task.synthetic)}） · 分支 {branch} · {selection ? '选区 ' + selection : '不带选区'}，以及接续这项任务的工作</p>
     <p>这项任务的已知费用 {task.jobs.reduce((sum, j) => sum + j.cost, 0)}{unknown > 0 && ` · 另有 ${unknown} 项费用未知`}</p>
     {jobs.length > 0 && <p>接管时已向 {jobs.length} 项工作发出停止，结果以各自回执为准。</p>}
     <Held task={task.task.task_id} />
