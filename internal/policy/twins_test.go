@@ -435,7 +435,11 @@ func TestRepublishStopsWork(t *testing.T) {
 					again = Republish
 					requireOK(t, w.Root.WriteFile("policy/study@synthetic/v1.json", nil, 0600))
 				}
+				// Whose work it is stands in its task, also while what it holds is lost.
+				held := "jobs/" + jobs.ID("other") + "/commitment.json"
+				requireOK(t, w.Root.Rename(held, held+".away"))
 				requireOK(t, again(w.Store, w.allowing(practice), true, 1))
+				requireOK(t, w.Root.Rename(held+".away", held))
 				for id, stopped := range map[string]bool{"own": lost, "other": false} {
 					j, e := w.Get(jobs.ID(id))
 					if requireOK(t, e); j.Exec != "started" || j.StopRequested != stopped {
