@@ -225,11 +225,14 @@ test('P10 R01.02 Room', async ({ lab }) => {
   for (let i = 1; i <= 12; i++) writeFileSync(join(folder, 'month-' + String(i).padStart(2, '0') + '.csv'), 'unit,y\n' + i + ',2\n')
   await lab.size(1024, 700)
   await lab.id('start-kind-data').click()
+  await lab.id('start-synthetic').check()
   await lab.choose(folder)
   await lab.id('start-pick-folder').click()
   await expect(lab.id('start-files').getByRole('listitem')).toHaveCount(12)
-  await lab.id('start-synthetic').check()
-  await lab.id('start-save').scrollIntoViewIfNeeded()
+  await expect(lab.id('start-save')).not.toBeInViewport({ ratio: 1 })
+  // With the wheel: a script can also scroll what the researcher cannot.
+  await lab.page.mouse.move(40, 400)
+  await lab.page.mouse.wheel(0, 2000)
   await expect(lab.id('start-save')).toBeInViewport({ ratio: 1 })
   await lab.shot('15-many-files', lab.id('start-save'))
 
