@@ -634,7 +634,7 @@ func TestReplaceMislabeled(t *testing.T) {
 		const odd, notes, tabs = "data/extra.dat", "data/notes.dat", "data/tabs.tsv"
 		f := inputs(t, func(src string) {
 			manifest := filepath.Join(src, "t01/base.manifest.json")
-			for name, data := range map[string]string{extra: table, odd: "k,v\n8,9\n", notes: "k,v\n5,6\n", tabs: "k\tv\n1\ta,b\n2\tc\n"} {
+			for name, data := range map[string]string{extra: table, odd: "k,v\n8,9\n", notes: "k,v\n5,6\n", "data/none.dat": "", tabs: "k\tv\n1\ta,b\n2\tc\n"} {
 				register(t, manifest, name, "input", []byte(data))
 			}
 			register(t, manifest, about, "input", describe(measured("t01", 4), []byte(table)))
@@ -650,10 +650,12 @@ func TestReplaceMislabeled(t *testing.T) {
 		// A script cannot have the content of a table, old or new.
 		f.refuses(t, f.input("was", f.put(t, "scripts/extra.py", upload("pass\n"), []byte("pass\n"))), ErrScope, "没有登记为资料或脚本")
 		code := func(data string) Replace { return f.put(t, cleaner, upload(data), []byte(data)) }
-		for _, data := range []string{table, f.original(t, comments)} {
+		// Nothing but its role says that the notes are data.
+		for _, data := range []string{table, f.original(t, comments), "k,v\n5,6\n"} {
 			f.refuses(t, f.input("code", code(data)), ErrScope, "不是脚本")
 		}
 		f.refuses(t, f.input("both", append(pair(extra, about, 5, "k,v\n1,3\n"), code("k,v\n1,3\n"))...), ErrScope, "不能作为脚本")
+		f.propose(t, f.input("empty", code("")))
 		f.execute(t, f.authorize(t, f.propose(t, f.input("pair", pair(extra, about, 5, "k,v\n1,3\n")...))), 0)
 		f.propose(t, f.input("odd", pair(odd, "odd/measurement.json", 7, "k,v\n8,8\n")...))
 		v, e := f.Preview(f.propose(t, f.input("tabs", f.put(t, tabs, f.output("t"), []byte("k\tv\tw\n1\ta,b\t\n")))).ID)
@@ -661,6 +663,27 @@ func TestReplaceMislabeled(t *testing.T) {
 		if !v.InScope || find(v.DataChanges, "column", tabs, "w") == nil || find(v.DataChanges, "rows", tabs, "") == nil {
 			t.Error(v.Status, v.Error, v.DataChanges)
 		}
+	})
+	// The record of a changed script repeats it, so a table must not pass through one.
+	t.Run("new table", func(t *testing.T) {
+		const script = "scripts/estimate.R"
+		f := modelled(t, nil)
+		next := recell(t, f.original(t, notices), "notice", map[string]map[string]string{"n0001": {"label": "0"}})
+		data := func(content []byte) Replace { return f.put(t, notices, f.output("one"), content) }
+		code := func(content []byte) Replace { return f.put(t, script, upload(string(content)), content) }
+		old := []byte(f.original(t, script))
+		for name, list := range map[string][]Replace{
+			"the same for both":      {data(next), code(next)},
+			"was a script":           {data(old)},
+			"was this script":        {data(old), code([]byte("# none\n"))},
+			"was the script of both": {data([]byte(f.original(t, "scripts/pipeline.py"))), code([]byte("# none\n"))},
+		} {
+			f.refuses(t, f.input("t-"+sum([]byte(name))[:8], list...), ErrScope, "不能作为脚本")
+		}
+		if got, e := list(f.Dispatcher.work, "code_changes"); e == nil && len(got) > 0 {
+			t.Error("a change of code is on record", got)
+		}
+		f.propose(t, f.input("apart", data(next), code(append(old, "# more\n"...))))
 	})
 	t.Run("declared table", func(t *testing.T) {
 		f := inputs(t, func(src string) {

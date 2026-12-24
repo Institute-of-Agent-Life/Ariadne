@@ -283,6 +283,93 @@ func TestReplaceDeclaredKeys(t *testing.T) {
 	}
 }
 
+// What a new table lacks is refused whatever the base has. If the rows of the base
+// cannot be told apart, the preview says that it does not list them.
+func TestReplaceBadBase(t *testing.T) {
+	t.Parallel()
+	const activity, month, extra = "data/activity.csv", "data/exports/2025-01.csv", "data/extra.csv"
+	root := "../../examples/p06-app/"
+	source := func(name string) string { return string(read(t, root+name)) }
+	const cell = "59.94861"
+	twice := source(activity) + "a01,2025-01," + cell + "\n"
+	open := strings.Replace(source(month), "a01,", "\xff01,", 1)
+	other := func(data string) string { return strings.Replace(data, cell, "99.94861", 1) }
+	last := func(data string) string {
+		i := strings.LastIndex(data, cell)
+		return data[:i] + "99.94861" + data[i+len(cell):]
+	}
+	for name, tc := range map[string]struct {
+		file, base, next string
+		refused          string
+		key, why         string
+	}{
+		"key twice in both":      {activity, twice, last(twice), "键 app、month", "", ""},
+		"key twice in the base":  {activity, twice, other(source(activity)), "", "app、month", "第 120 行的键为空或重复"},
+		"key empty in both":      {activity, source(activity) + ",2025-01,1\n", source(activity) + ",2025-01,2\n", "键 app、month", "", ""},
+		"unreadable in both":     {month, open, open + "a99,1\n", "键 app", "", ""},
+		"unreadable in the base": {month, open, other(source(month)), "", "", "编码或换行无效"},
+		"no key in both":         {month, strings.Replace(source(month), "app", "who", 1), strings.Replace(other(source(month)), "app", "who", 1), "键 app", "", ""},
+		"no key in the base":     {month, strings.Replace(source(month), "app", "who", 1), other(source(month)), "", "app", "需要键 app"},
+		"no value in both":       {month, strings.Replace(source(month), "active", "live", 1), strings.Replace(other(source(month)), "active", "live", 1), "缺少声明的列 active", "", ""},
+		"no value in the base":   {month, strings.Replace(source(month), "active", "live", 1), other(source(month)), "", "-", ""},
+		"unreadable now":         {extra, "k,v\n1,2\n", "k,v\n1,\xff\n", "无法读取", "", ""},
+		"nothing declared":       {extra, "k,v\n1," + cell + "\n", "k,v\n1,2\n", "", "", "没有声明这张表的键"},
+		"nothing readable":       {extra, "k,v\n\xff,2\n", "k,v\n1,\xff\n", "", "", "编码或换行无效"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := modelledBy(t, "python-C.manifest.json", func(manifest string) { register(t, manifest, tc.file, "input", []byte(tc.base)) })
+			in := f.input("bad", f.put(t, tc.file, f.output("one"), []byte(tc.next)))
+			if tc.refused != "" {
+				if v := f.failsPreview(t, in); v.ExitCode != -1 || !strings.Contains(v.Error, tc.refused) || strings.Contains(string(encode(v)), cell) {
+					t.Fatal(v.ExitCode, v.Error)
+				}
+				return
+			}
+			p := f.propose(t, in)
+			f.authorize(t, p)
+			v, e := f.ReadPreview(p.ID, 1)
+			must(t, e)
+			said, rows := find(v.DataChanges, "key", tc.file, tc.key), false
+			for _, c := range v.DataChanges {
+				rows = rows || c.Level == "input" && c.File == tc.file
+			}
+			if tc.key == "-" {
+				if said != nil || !rows {
+					t.Error("the rows can be compared", v.DataChanges)
+				}
+				return
+			}
+			if rows || said == nil || said.Change != "not_compared" || !strings.HasPrefix(said.Reason, "无法逐列比较：基准") || !strings.Contains(said.Reason, tc.why) || strings.Contains(string(encode(v)), cell) {
+				t.Errorf("%+v", v.DataChanges)
+			}
+		})
+	}
+	// Another key does not stand in for the first one, and the first does not hide
+	// what the second would not tell.
+	const second = "a01-2025-02,a01,2025-02,"
+	for name, base := range map[string]string{
+		"unit":      strings.Replace(source(panel), second, "a01-2025-01,a01,2025-02,", 1),
+		"app、month": strings.Replace(source(panel), second, "a01-2025-02,a01,2025-01,", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := modelledBy(t, "python-C.manifest.json", func(manifest string) {
+				register(t, manifest, panel, "input", []byte(base))
+				register(t, manifest, side, "input", describe(measured("t04", 1), []byte(base)))
+			})
+			_, b, e := f.checked(f.propose(t, f.input("panel", f.pair(t, panel, 2, []byte(source(panel)))...)).ID)
+			must(t, e)
+			q := &Proposal{Input: Input{Replace: []Replace{{Path: panel, Role: "input", Old: sum([]byte(base)), SHA256: sum([]byte(source(panel)))}}}, inputs: map[string][]byte{panel: []byte(source(panel))}}
+			got, e := b.inputChanges(q)
+			must(t, e)
+			rows := slices.ContainsFunc(got, func(c DataChange) bool { return c.Level == "input" })
+			other := map[string]string{"unit": "app、month", "app、month": "unit"}[name]
+			if find(got, "key", panel, name) == nil || find(got, "key", panel, other) != nil || rows == (name == "unit") {
+				t.Errorf("%+v", got)
+			}
+		})
+	}
+}
+
 // A result that no later work could start from is refused before anyone allows it.
 func TestReplaceIncoherent(t *testing.T) {
 	t.Parallel()
@@ -459,6 +546,11 @@ func TestReplaceMismatch(t *testing.T) {
 	unread := []string{"model_report"}
 	const touches = written + `    open("data/notices.csv", "a").write("\n")` + "\n"
 	const drops = written + `    (OUT/"sample.csv").unlink()` + "\n"
+	// Each of these keeps a run from success and says nothing about the preview.
+	const loses = `    import atexit; atexit.register(lambda: (OUT/"frame.csv").unlink())` + "\n"
+	const adds = `    (OUT/"more.txt").write_text("x")` + "\n"
+	const smaller = report + `    report["n"] -= 1` + "\n"
+	const row = `    p = OUT/"membership.csv"; p.write_text(p.read_text().replace("同月首次通报", "首次", 1))` + "\n"
 	next := recell(t, f.original(t, notices), "notice", map[string]map[string]string{"n0001": {"label": "0"}, "n0002": {"label": "1"}})
 	for name, tc := range map[string]struct {
 		code string
@@ -479,6 +571,17 @@ func TestReplaceMismatch(t *testing.T) {
 		"writes both":            {touches + `    p = OUT/"product_month.csv"; p.unlink()` + "\n", []string{notices, "outputs/out/product_month.csv"}},
 		"writes and fails":       {touches + "    sys.exit(4)\n", []string{}},
 		"another output":         {written + `    (OUT/"frame.csv").unlink()` + "\n", []string{}},
+		"loss":                   {report + loses, []string{}},
+		"loss, size":             {smaller + loses, []string{"model_report.n"}},
+		"loss, size, recovered":  {smaller + loses, []string{"model_report.n"}},
+		"loss, term":             {report + loses + `    report["term"] = "z"` + "\n", []string{"model_report.term"}},
+		"loss, row":              {report + loses + row, []string{"n0001"}},
+		"loss, report":           {report + loses + `    del report["n"]` + "\n", unread},
+		"more":                   {report + adds, []string{}},
+		"more, size":             {smaller + adds, []string{"model_report.n"}},
+		"no list, size":          {smaller + `    (OUT/"sample.csv").unlink()` + "\n", []string{"model_report.n", "outputs/out/sample.csv"}},
+		"writes data, size":      {smaller + `    open("data/notices.csv", "a").write("\n")` + "\n", []string{notices, "model_report.n"}},
+		"size and fails":         {smaller + loses + "    import os; atexit.register(lambda: os._exit(4))\n", []string{}},
 		"same":                   {report, nil},
 		"term":                   {report + `    report["term"] = "z"` + "\n", []string{"model_report.term"}},
 		"size":                   {report + `    report["n"] -= 1` + "\n", []string{"model_report.n"}},
@@ -558,12 +661,13 @@ func TestReplaceOtherOutput(t *testing.T) {
 		must(t, os.WriteFile(manifest, []byte(next), 0600))
 	})
 	for name, tc := range map[string]struct{ late, differs string }{
-		"same":  {"", ""},
-		"other": {fmt.Sprintf(writes, "late"), "outputs/out/notes.txt"},
-		"gone":  {`    (OUT/"notes.txt").unlink()` + "\n", "outputs/out/notes.txt"},
+		"same":              {"", ""},
+		"other":             {fmt.Sprintf(writes, "late"), "outputs/out/notes.txt"},
+		"other, and a loss": {fmt.Sprintf(writes, "late") + `    (OUT/"frame.csv").unlink()` + "\n", "outputs/out/notes.txt"},
+		"gone":              {`    (OUT/"notes.txt").unlink()` + "\n", "outputs/out/notes.txt"},
 	} {
 		next := strings.Replace(f.amended(t, program, fmt.Sprintf(writes, "base"), fmt.Sprintf(writes, "new")), ends, tc.late+ends, 1)
-		p := f.propose(t, f.input("o-"+name, f.put(t, program, upload(next), []byte(next))))
+		p := f.propose(t, f.input("o-"+sum([]byte(name))[:8], f.put(t, program, upload(next), []byte(next))))
 		f.allowStudy(t, p)
 		req := f.authorize(t, p)
 		if v, e := f.ReadPreview(p.ID, 1); e != nil || find(v.DataChanges, "output", "out/notes.txt", "") == nil {
@@ -580,23 +684,29 @@ func TestReplaceOtherOutput(t *testing.T) {
 func TestReplaceUnreadableReport(t *testing.T) {
 	t.Parallel()
 	const program, model, checks = "scripts/pipeline.py", "model.json", "audit.json"
+	const vcov = "\"cluster_app\": {\n        \"inference\": {\n          \"se_type\":"
+	named := strings.TrimSuffix(vcov, `"se_type":`)
 	// says is what the proposal is refused with. A report is only read later.
 	for name, tc := range map[string]struct{ file, old, new, says string }{
-		"size as text":   {program, `n=len(frame), inference`, `n=str(len(frame)), inference`, ""},
-		"other case":     {program, `term="x",`, `term="x", Term="z",`, ""},
-		"no such output": {model, `"out/model.json"`, `"out/other.json"`, ""},
-		"readable":       {model, `"output"`, `"note": "x", "output"`, ""},
-		"checks":         {checks, `"frame": {`, `"note": "x", "frame": {`, ""},
-		"output twice":   {model, `"output"`, `"Output": "out/frame.csv", "output"`, "$.output"},
-		"no output":      {model, `"output": "out/model.json",`, ``, "$.output"},
-		"no schema":      {model, `"schema": "ariadne.model-decl/v1",`, ``, "$.schema"},
-		"stage as text":  {model, `"stage": {`, `"stage": "0", "was": {`, "stage"},
-		"stage null":     {model, `"stage": {`, `"stage": null, "was": {`, "$.stage"},
-		"frame as list":  {checks, `"frame": {`, `"frame": [], "was": {`, "frame"},
-		"frame named":    {checks, `"frame": {`, `"Frame": {`, "應為 $.frame"},
-		"time as text":   {checks, `"time": {`, `"time": "2025", "was": {`, "time"},
-		"no candidates":  {checks, `"candidates": {`, `"candidates": null, "was": {`, "$.candidates"},
-		"checks schema":  {checks, `"schema": "ariadne.audit/v1",`, ``, "$.schema"},
+		"size as text":     {program, `n=len(frame), inference`, `n=str(len(frame)), inference`, ""},
+		"other case":       {program, `term="x",`, `term="x", Term="z",`, ""},
+		"no such output":   {model, `"out/model.json"`, `"out/other.json"`, ""},
+		"readable":         {model, `"output"`, `"note": "x", "output"`, ""},
+		"checks":           {checks, `"frame": {`, `"note": "x", "frame": {`, ""},
+		"output twice":     {model, `"output"`, `"Output": "out/frame.csv", "output"`, "$.output"},
+		"no output":        {model, `"output": "out/model.json",`, ``, "$.output"},
+		"no schema":        {model, `"schema": "ariadne.model-decl/v1",`, ``, "$.schema"},
+		"stage as text":    {model, `"stage": {`, `"stage": "0", "was": {`, "stage"},
+		"stage null":       {model, `"stage": {`, `"stage": null, "was": {`, "$.stage"},
+		"frame as list":    {checks, `"frame": {`, `"frame": [], "was": {`, "frame"},
+		"frame named":      {checks, `"frame": {`, `"Frame": {`, "應為 $.frame"},
+		"time as text":     {checks, `"time": {`, `"time": "2025", "was": {`, "time"},
+		"no candidates":    {checks, `"candidates": {`, `"candidates": null, "was": {`, "$.candidates"},
+		"flag, other case": {model, vcov, named + `"SE_TYPE": "iid", "was":`, "$.flags.--vcov.cluster_app: $.inference.SE_TYPE"},
+		"flag in two":      {model, vcov, named + `"SE_TYPE": "iid", "se_type":`, "$.flags.--vcov.cluster_app: $.inference.SE_TYPE"},
+		"flag as number":   {model, vcov, named + `"se_type": 1, "was":`, "$.flags.--vcov.cluster_app: "},
+		"flag null":        {model, vcov, named + `"se_type": null, "was":`, "$.flags.--vcov.cluster_app: $.inference.se_type"},
+		"checks schema":    {checks, `"schema": "ariadne.audit/v1",`, ``, "$.schema"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := modelled(t, func(manifest string) {
@@ -671,6 +781,69 @@ func TestReplaceDriftEvidence(t *testing.T) {
 		t.Fatal(got)
 	}
 	v.Record.Files, v.Manifest.Steps = files, steps
+}
+
+// Only what has run can differ from the preview.
+func TestReplaceNotRun(t *testing.T) {
+	t.Parallel()
+	f := modelled(t, nil)
+	next := recell(t, f.original(t, notices), "notice", map[string]map[string]string{"n0001": {"label": "0"}, "n0002": {"label": "1"}})
+	p := f.propose(t, f.input("later", f.put(t, notices, f.output("one"), next)))
+	req := f.authorize(t, p)
+	res := f.execute(t, req, 0)
+	v, e := baseline.OpenVerified(filepath.Join(f.runs, res.Run))
+	must(t, e)
+	defer v.Close()
+	x, b, e := f.checked(p.ID)
+	must(t, e)
+	prev, e := f.ReadPreview(p.ID, 1)
+	must(t, e)
+	var bound Binding
+	bound.Preview.Version, bound.Preview.SHA256 = 1, hash(encode(prev))
+	missed := func() string {
+		keys, e := f.missed(bound, v, x, b)
+		must(t, e)
+		return strings.Join(keys, ",")
+	}
+	v.Record.Status = "failed"
+	if got := missed(); got != "" {
+		t.Fatal(got)
+	}
+	lost := slices.Clone(v.Record.Outputs)
+	for i := range v.Record.Outputs {
+		v.Record.Outputs[i].Error = "gone"
+	}
+	if got := missed(); got != "outputs/out/membership.csv,outputs/out/product_month.csv,outputs/out/sample.csv" {
+		t.Error(got)
+	}
+	v.Record.Outputs = lost
+	// The report belongs to a second step.
+	second := v.Manifest.Steps[0]
+	second.Outputs = []string{"out/model.json"}
+	v.Manifest.Steps[0].Outputs = slices.DeleteFunc(slices.Clone(v.Manifest.Steps[0].Outputs), func(p string) bool { return p == "out/model.json" })
+	v.Manifest.Steps = append(v.Manifest.Steps, second)
+	for _, steps := range [][]baseline.StepRecord{v.Record.Steps, append(slices.Clone(v.Record.Steps), baseline.StepRecord{})} {
+		v.Record.Steps = steps
+		if _, e = reported(v); !errors.Is(e, errNotRun) {
+			t.Error(len(steps), e)
+		}
+		if got := missed(); got != "steps" {
+			t.Error(got)
+		}
+	}
+	v.Record.Steps = append(v.Record.Steps[:1], v.Record.Steps[0])
+	if r, e := reported(v); e != nil || r.Term != "x" {
+		t.Error("a report that is there", r, e)
+	}
+	// Something wrote to a file before the first program could start.
+	v.Record.Steps = []baseline.StepRecord{{Before: []baseline.Change{{Path: notices}}}}
+	if got := missed(); got != notices {
+		t.Error(got)
+	}
+	v.Record.Steps = []baseline.StepRecord{{}}
+	if got := missed(); got != "" {
+		t.Error(got)
+	}
 }
 
 func TestReplaceInterrupted(t *testing.T) {

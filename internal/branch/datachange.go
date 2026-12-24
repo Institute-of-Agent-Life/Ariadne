@@ -23,10 +23,11 @@ import (
 // Input tables are listed by key and column without their cells, which can hold
 // raw text. A preview is shared more widely than the data.
 type DataChange struct {
-	Level   string        `json:"level"` // file, rows, column, input, membership, unit, sample or output
+	Level   string        `json:"level"` // file, rows, column, key, input, membership, unit, sample or output
 	File    string        `json:"file"`
 	Key     string        `json:"key,omitempty"`
-	Change  string        `json:"change"` // replaced, added, removed, moved or changed
+	Change  string        `json:"change"`           // replaced, added, removed, moved, changed or not_compared
+	Reason  string        `json:"reason,omitempty"` // why the rows of an input are not listed by a key
 	Old     string        `json:"old,omitempty"`
 	New     string        `json:"new,omitempty"`
 	Columns []string      `json:"columns,omitempty"`
@@ -251,55 +252,92 @@ func (b *baseData) inputChanges(p *Proposal) (out []DataChange, _ error) {
 		if len(keys) == 0 && path.Ext(fold(r.Path)) == ".tsv" {
 			read = readTabs
 		}
-		old, e := read(b.files[r.Path], nil)
-		if e != nil {
-			continue // the base never had to be readable as a table
+		if e = b.sound(r.Path, p.inputs[r.Path], keys, columns); e != nil {
+			return out, e
 		}
 		next, e := read(p.inputs[r.Path], nil)
-		// Nor did it have to be unique by every key. What it was, the new data are
-		// too. The rows are listed by the first of these keys.
-		for _, key := range slices.Backward(keys) {
-			was, unlike := readSheet(b.files[r.Path], key)
-			if e != nil || unlike != nil {
-				continue
-			}
-			old = was
-			if next, e = readSheet(p.inputs[r.Path], key); e != nil {
-				e = fmt.Errorf("键 %s: %w", strings.Join(key, "、"), e)
-			}
-		}
-		if e != nil {
+		old, unlike := read(b.files[r.Path], nil)
+		if e != nil && unlike == nil {
 			return out, fmt.Errorf("新资料 %q 无法读取: %w", r.Path, e)
 		}
-		for _, name := range columns {
-			if slices.Contains(old.columns, name) && !slices.Contains(next.columns, name) {
-				return out, fmt.Errorf("%w: 新资料 %q 缺少声明的列 %s", ErrInvalid, r.Path, name)
-			}
-		}
-		for name, l := range b.decl.Levels {
-			if l.File == "evidence/files/"+r.Path {
-				if e := lineage.CheckTable(p.inputs[r.Path], name, l, b.decl.Rules); e != nil {
-					return out, fmt.Errorf("%w: 新资料 %w", ErrInvalid, e)
-				}
-			}
+		if unlike != nil { // it never had to be readable as a table
+			out = append(out, notCompared(r.Path, nil, unlike))
+			continue
 		}
 		out = append(out, rowCount(r.Path, old.rows, next.rows)...)
 		out = append(out, columnChanges(r.Path, old.columns, next.columns)...)
-		for _, k := range union(old.table, next.table) {
-			c, differs := rowChange("input", r.Path, k, old.table[k], next.table[k])
-			if differs {
-				for _, f := range c.Fields {
-					c.Columns = append(c.Columns, f.Column)
-				}
-				if c.Change != "changed" {
-					c.Columns = nil
-				}
-				c.Fields = nil
-				out = append(out, c)
+		if len(keys) == 0 {
+			out = append(out, notCompared(r.Path, nil, errors.New("没有声明这张表的键")))
+		}
+		for i, key := range keys {
+			was, e := readSheet(b.files[r.Path], key)
+			if e != nil {
+				out = append(out, notCompared(r.Path, key, e))
 			}
+			// The rows are listed by the first key, and by no other in its place.
+			if e != nil || i > 0 {
+				continue
+			}
+			is, e := readSheet(p.inputs[r.Path], key)
+			if e != nil {
+				return out, e
+			}
+			out = append(out, inputRows(r.Path, was.table, is.table)...)
 		}
 	}
 	return out, nil
+}
+
+// sound checks a new table by everything that the study declares about it,
+// whatever the table was before.
+func (b *baseData) sound(name string, raw []byte, keys [][]string, columns []string) error {
+	for _, key := range keys {
+		if _, e := readSheet(raw, key); e != nil {
+			return fmt.Errorf("新资料 %q 无法读取: 键 %s: %w", name, strings.Join(key, "、"), e)
+		}
+	}
+	if len(columns) > 0 {
+		s, e := readSheet(raw, nil)
+		if e != nil {
+			return fmt.Errorf("新资料 %q 无法读取: %w", name, e)
+		}
+		for _, c := range columns {
+			if !slices.Contains(s.columns, c) {
+				return fmt.Errorf("%w: 新资料 %q 缺少声明的列 %s", ErrInvalid, name, c)
+			}
+		}
+	}
+	for _, level := range sorted(b.decl.Levels) {
+		if l := b.decl.Levels[level]; l.File == "evidence/files/"+name {
+			if e := lineage.CheckTable(raw, level, l, b.decl.Rules); e != nil {
+				return fmt.Errorf("%w: 新资料 %w", ErrInvalid, e)
+			}
+		}
+	}
+	return nil
+}
+
+// notCompared tells the researcher that what changed in the rows is not listed.
+func notCompared(file string, key []string, why error) DataChange {
+	return DataChange{Level: "key", File: file, Key: strings.Join(key, "、"), Change: "not_compared", Reason: "无法逐列比较：基准" + strings.TrimPrefix(why.Error(), ErrInvalid.Error()+": ")}
+}
+
+// inputRows lists the rows that differ by key and column, without their cells.
+func inputRows(file string, old, next table) (out []DataChange) {
+	for _, k := range union(old, next) {
+		c, differs := rowChange("input", file, k, old[k], next[k])
+		if !differs {
+			continue
+		}
+		if c.Change == "changed" {
+			for _, f := range c.Fields {
+				c.Columns = append(c.Columns, f.Column)
+			}
+		}
+		c.Fields = nil
+		out = append(out, c)
+	}
+	return out
 }
 
 // described finds the keys of a registered table and the columns that the study
@@ -501,6 +539,9 @@ type report struct {
 	N      int    `json:"n"`
 }
 
+// errNotRun is about a report that a later step would have written.
+var errNotRun = errors.New("写模型报告的步骤没有运行")
+
 // reported reads the report that the model declaration of a run names. It is nil
 // only if the run declares no model. A report that is declared and cannot be read
 // is an error, because then nothing tells what the run estimates.
@@ -518,6 +559,12 @@ func reported(v *baseline.VerifiedRun) (*report, error) {
 		return nil, e
 	}
 	var r report
+	at := slices.IndexFunc(v.Manifest.Steps, func(s baseline.Step) bool {
+		return slices.Contains(s.Outputs, decl.Output) || s.Stdout != nil && *s.Stdout == decl.Output
+	})
+	if at >= len(v.Record.Steps) || at >= 0 && len(v.Record.Steps[at].Stages) == 0 {
+		return nil, errNotRun
+	}
 	if raw, e = v.Evidence("outputs/" + decl.Output); e != nil || exact(raw, &r) != nil || r.Schema != "ariadne.model-report/v1" || r.Term == "" {
 		return nil, fmt.Errorf("%w: 模型报告 %q 无法读取，不能核对估计", ErrInvalid, decl.Output)
 	}
@@ -533,52 +580,39 @@ func (d *Dispatcher) baseReport(b *baseData) (*report, error) {
 	return reported(v)
 }
 
-// missed names what kept a run from being compared with its preview although
-// every program ended well: content that is not the content of the proposal, a
-// registered file that was written to, or no file that the preview has or report
-// of a declared model. A run that failed, was stopped or ran out of time has its own
-// reason.
-func (d *Dispatcher) missed(v *baseline.VerifiedRun, b *baseData) ([]string, error) {
+// missed names what differs from the preview in a run that failed although every
+// program ended well: content that is not the content of the proposal, a registered
+// file that was written to, and whatever drift finds in the files that are there.
+// A run that failed by itself, was stopped or ran out of time has its own reason.
+func (d *Dispatcher) missed(x Binding, v *baseline.VerifiedRun, p *Proposal, b *baseData) ([]string, error) {
 	if x := v.Record.Refusal; x != nil && x.Kind == "hash_mismatch" {
 		return slices.Sorted(slices.Values(x.Paths)), nil
 	}
 	if v.Record.Status != "failed" || len(v.Record.Steps) == 0 {
 		return nil, nil
 	}
-	diff, watched := map[string]bool{}, map[string]bool{}
+	watched := slices.Clone(b.commands.Preview.Outputs)
 	for _, f := range b.manifest.Files {
-		watched[f.Path] = true
+		watched = append(watched, f.Path)
 	}
-	for _, file := range b.commands.Preview.Outputs {
-		watched[file] = true
-	}
+	var keys []string
 	for _, step := range v.Record.Steps {
-		for _, st := range step.Stages {
-			if st.ExitCode == nil || *st.ExitCode != 0 {
-				return nil, nil
-			}
+		if step.TimedOut || slices.ContainsFunc(step.Stages, func(st baseline.StageRecord) bool { return st.ExitCode == nil || *st.ExitCode != 0 }) {
+			return nil, nil
 		}
 		for _, c := range slices.Concat(step.Before, step.After) {
-			if watched[c.Path] {
-				diff[c.Path] = true
+			if slices.Contains(watched, c.Path) {
+				keys = append(keys, c.Path)
 			}
 		}
 	}
-	for _, file := range b.commands.Preview.Outputs {
-		if collected(v, file) == "" {
-			diff["outputs/"+file] = true
-		}
+	if len(v.Record.Steps[0].Stages) == 0 {
+		return keys, nil // no program has started
 	}
-	base, e := d.baseReport(b)
-	if e != nil {
-		return nil, e
-	}
-	if base != nil {
-		if _, e = reported(v); e != nil {
-			diff["model_report"] = true
-		}
-	}
-	return sorted(diff), nil
+	differ, e := d.drift(x, v, p, b)
+	keys = append(keys, differ...)
+	slices.Sort(keys)
+	return slices.Compact(keys), e
 }
 
 // collected is the digest of an output in the archive, or empty without one.
@@ -598,7 +632,7 @@ func collected(v *baseline.VerifiedRun, file string) string {
 func (d *Dispatcher) driftInputs(v *baseline.VerifiedRun, p *Proposal, b *baseData, sample int, diff map[string]bool) error {
 	// Whatever the run used must still be what it was given: the files that it was
 	// copied from, the kept content and the record of the changed scripts.
-	if len(v.Record.OriginalsUnchanged) > 0 {
+	if v.Record.Status == "succeeded" && len(v.Record.OriginalsUnchanged) > 0 {
 		return fmt.Errorf("%w: 运行期间原件改变 %q", ErrStale, v.Record.OriginalsUnchanged[0].Path)
 	}
 	p.inputs = nil
@@ -630,6 +664,9 @@ func (d *Dispatcher) driftInputs(v *baseline.VerifiedRun, p *Proposal, b *baseDa
 		return e
 	}
 	got, e := reported(v)
+	if errors.Is(e, errNotRun) {
+		return nil
+	}
 	if e != nil {
 		diff["model_report"] = true
 		return nil
