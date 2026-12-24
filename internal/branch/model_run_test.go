@@ -142,10 +142,9 @@ func TestModelRun(t *testing.T) {
 		if a, b := command(t, s.Runs, base), command(t, s.Runs, run); !slices.Equal(a, b) {
 			t.Fatal(b)
 		}
-		// Its command is that of the first run, so the two can be compared.
-		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: base, Against: []string{run}})
+		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: runs["sample"], Against: []string{run}})
 		t04.Must(t, e)
-		if r := table.Rows[1]; len(r.Reasons) != 0 || r.Delta == nil {
+		if r := table.Rows[1]; !slices.Equal(r.Reasons, []string{"模型不同", "sample [common_lag] → [original]，請改用分步比較"}) {
 			t.Fatalf("%+v", r)
 		}
 	})
@@ -210,13 +209,24 @@ func TestModelRun(t *testing.T) {
 			_, e := estmodel.Open(s.Runs, run)
 			t04.Must(t, e)
 		}
-		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: base, Against: []string{clean, runs["vcov"], after, runs["spec"], runs["products"], runs["engine"], runs["spec-sample"]}})
-		t04.Must(t, e)
-		if r := table.Rows[1]; len(r.Reasons) != 0 || r.Delta == nil || len(r.Differences.Model) != 0 {
+		// A change of the cleaning is compared as before, on either model.
+		compared := func(base string, against ...string) *contrast.Table {
+			t.Helper()
+			table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: base, Against: against})
+			t04.Must(t, e)
+			return table
+		}
+		table := compared(base, clean, runs["vcov"], runs["spec"], runs["products"], runs["engine"], runs["spec-sample"])
+		for _, r := range []contrast.Row{table.Rows[1], compared(runs["vcov"], after).Rows[1]} {
+			if len(r.Reasons) != 0 || r.Delta == nil || len(r.Differences.Model) != 0 {
+				t.Fatalf("%+v", r)
+			}
+		}
+		if r := compared(clean, before).Rows[1]; !slices.Equal(r.Reasons, []string{"模型不同", "vcov [cluster_app] → [hc1]，請改用誤差處理並列"}) {
 			t.Fatalf("%+v", r)
 		}
 		for i, want := range []string{
-			"vcov [cluster_app] → [hc1]，請改用誤差處理並列", "vcov [cluster_app] → [hc1]，請改用誤差處理並列", "spec [old] → [new]，請改用分步比較",
+			"vcov [cluster_app] → [hc1]，請改用誤差處理並列", "spec [old] → [new]，請改用分步比較",
 			"products [original] → [reselect]，請改用名單進出", "engine [r] → [python]，請改用雙引擎比較", "sample [original] → [common_lag]，spec [old] → [new]，請改用分步比較",
 		} {
 			r := table.Rows[i+2]

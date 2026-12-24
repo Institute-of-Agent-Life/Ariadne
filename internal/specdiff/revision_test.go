@@ -372,6 +372,11 @@ func direction(t *testing.T, f *t04.Suite) {
           "x"`, `"old": {
         "terms": [
           "x","value2"`)
+		s.Replace(t, "model.json", `"outcome": "y",
+    "terms": [
+      "x"`, `"outcome": "y",
+    "terms": [
+      "x","value2"`)
 		s.Replace(t, "model.json", `"variables": {`, `"variables": {"value2":{"source":"panel","column":"y"},`)
 		s.Script(t, `        frame.append(row)`, `        if "value2" in state["terms"]: row["value2"]=row["y"]
         frame.append(row)`)

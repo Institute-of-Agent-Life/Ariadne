@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 )
 
 // turned gives another content to the declarations of a base, or another command.
@@ -24,6 +26,7 @@ func turned(t *testing.T, b *baseData, levers, model func(map[string]any), argv 
 		x.files[name] = encode(v)
 	}
 	if argv != nil {
+		x.manifest = baseline.Manifest{} // the copy shares its lists with b
 		must(t, json.Unmarshal(encode(b.manifest), &x.manifest))
 		x.manifest.Steps[0].Pipeline[0] = append([]string{"/usr/bin/python3", "scripts/pipeline.py"}, argv...)
 	}
