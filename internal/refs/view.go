@@ -3,6 +3,7 @@ package refs
 import (
 	"encoding/json"
 	"errors"
+	"iter"
 	"maps"
 	"os"
 	"path"
@@ -20,8 +21,28 @@ type View struct {
 	Study   Study
 	journal *Journal
 	locks   []Lock
+	beside  []Study
 	planned []Stored
 	past    *history // read once, by Observe or when it is first asked for
+}
+
+// Beside shows the library of another study that the operation named before it
+// took its locks, or of its own.
+func (v *View) Beside(s Study) (*View, error) {
+	if s == v.Study {
+		return v, nil
+	}
+	if !slices.Contains(v.beside, s) {
+		return nil, errUnlocked
+	}
+	return &View{Study: s, journal: v.journal, locks: []Lock{Library}}, nil
+}
+
+// Published leaves out what a write has planned so far.
+func (v *View) Published() *View {
+	next := *v
+	next.planned = nil
+	return &next
 }
 
 func missing(err error) error {
@@ -392,12 +413,35 @@ type Decided struct {
 	Decision
 }
 
+// Last asks for the version that nothing follows.
+const Last = -1
+
+// Held compares what was read of something, or that there was nothing, with the list
+// of all that a package has stored. A folder does not tell that a file of it is gone,
+// is an older one, or is there without anybody having stored it.
+func Held(list iter.Seq[Ref], kind, id string, version int, o Object, err error) (Object, error) {
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return o, err
+	}
+	var want Ref
+	for x := range list {
+		if x.Kind == kind && x.ID == id && (version == Last || x.Version == version) {
+			want = x
+		}
+	}
+	if o.Ref != want {
+		return Object{}, ErrDamaged
+	}
+	return o, err
+}
+
 // Decisions of one matter form a chain, in which each supersedes the one before.
 var matters = map[string]string{
 	"claim_adopt": "claim_adopt", "suggestion_adopt": "suggestion", "suggestion_reject": "suggestion",
 	"sample_n": "sample_n", "discriminant": "discriminant", "order_evidence": "order_evidence",
 	"focal": "focal", "review": "review",
 	"unit_domain_confirmed": "unit_domain_confirmed", "overlap_accepted": "overlap_accepted", "recruit": "recruit", "pay": "pay",
+	"criterion_confirmed": "criterion_confirmed", "mechanism_interpretation": "mechanism_interpretation", "revision_adopted": "revision_adopted",
 }
 
 // Decisions lists the decisions about an object, whichever version they name.

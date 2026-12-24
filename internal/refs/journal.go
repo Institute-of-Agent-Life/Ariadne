@@ -1,6 +1,7 @@
 package refs
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -182,34 +184,93 @@ func (j *Journal) lock(s Study, l Lock) (*os.File, error) {
 	return fs.Lock(j.Root, path.Join(dir, ".lock"))
 }
 
+// unlock gives a lock back at once. A child process that was started meanwhile
+// can still have the file, and closing it here would not be enough then.
+func unlock(f *os.File) {
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	f.Close()
+}
+
+// besides checks the other studies that an operation reads. A synthetic study and
+// a real one never have anything to do with each other.
+func besides(s Study, list []Study) ([]Study, error) {
+	out := []Study{}
+	for _, x := range list {
+		if !x.valid() {
+			return nil, ErrInvalid
+		}
+		if x.Synthetic != s.Synthetic {
+			return nil, ErrStudy
+		}
+		if x != s && !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	slices.SortFunc(out, Study.Compare)
+	return out, nil
+}
+
+// guard is one lock of one study.
+type guard struct {
+	study Study
+	lock  Lock
+}
+
+// guards puts the locks of a study and the library locks of others in the only
+// order in which they may be taken: by level, and in a level by the study. So two
+// studies that read each other never wait for one another.
+func guards(s Study, locks []Lock, beside []Study) []guard {
+	out := []guard{}
+	for _, x := range beside {
+		out = append(out, guard{x, Library})
+	}
+	for _, l := range locks {
+		out = append(out, guard{s, l})
+	}
+	slices.SortFunc(out, func(a, b guard) int {
+		return cmp.Or(slices.Index(levels, a.lock)-slices.Index(levels, b.lock), a.study.Compare(b.study))
+	})
+	return out
+}
+
 // hold runs fn with the locks. Changes that a crash cut short are finished
 // first. One of them can need more locks than the caller has. Then all are
 // released, taken again in their order, and the caller starts over.
-func (j *Journal) hold(s Study, want []Lock, fn func() error) error {
+func (j *Journal) hold(s Study, want []Lock, beside []Study, fn func() error) error {
 	locks, ok := ordered(want)
 	if !ok || !s.valid() {
 		return ErrInvalid
 	}
+	beside, err := besides(s, beside)
+	if err != nil {
+		return err
+	}
 	for {
 		var more []Lock
+		of := s
 		err := func() error {
-			for _, l := range locks {
-				f, err := j.lock(s, l)
+			for _, g := range guards(s, locks, beside) {
+				f, err := j.lock(g.study, g.lock)
 				if err != nil {
 					return err
 				}
-				defer f.Close()
+				defer unlock(f)
 			}
 			var err error
 			if more, err = j.recover(s, locks); err != nil || more != nil {
 				return err
+			}
+			for _, of = range beside {
+				if more, err = j.recover(of, []Lock{Library}); err != nil || more != nil {
+					return err
+				}
 			}
 			return fn()
 		}()
 		if err != nil || more == nil {
 			return err
 		}
-		if err = j.hold(s, more, func() error { return nil }); err != nil {
+		if err = j.hold(of, more, nil, func() error { return nil }); err != nil {
 			return err
 		}
 	}
@@ -425,8 +486,8 @@ func (j *Journal) settled(it *intent) error {
 }
 
 // claimed returns the change that the same request made before, or nothing while
-// its id is free. The digest covers the locks, so nobody takes over what a
-// writer with other locks began, who may still be at it.
+// its id is free. The digest covers the locks and the studies beside, so nobody
+// takes over what a writer with other locks began, who may still be at it.
 func (j *Journal) claimed(it *intent) (*intent, error) {
 	old, err := j.load(it.name())
 	switch {
@@ -465,7 +526,7 @@ func (j *Journal) alone(s Study, fn func() error) error {
 	if err != nil {
 		return err
 	}
-	defer l.Close()
+	defer unlock(l)
 	return fn()
 }
 
@@ -505,6 +566,9 @@ type Request struct {
 	Body  any
 	By    Actor
 	Locks []Lock
+	// Beside are other studies that plan reads. Nothing is written there, but
+	// their library stays as it is until this change is published.
+	Beside []Study
 	// Empty says that a plan may leave nothing to publish. The request is kept all
 	// the same, so that it has the same end when it is sent again.
 	Empty bool
@@ -512,7 +576,12 @@ type Request struct {
 
 // Read runs fn on the published state of a study.
 func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
-	return j.hold(s, locks, func() error { return fn(&View{Study: s, journal: j, locks: locks}) })
+	return j.ReadBeside(s, locks, nil, fn)
+}
+
+// ReadBeside also shows the library of other studies.
+func (j *Journal) ReadBeside(s Study, locks []Lock, beside []Study, fn func(*View) error) error {
+	return j.hold(s, locks, beside, func() error { return fn(&View{Study: s, journal: j, locks: locks, beside: beside}) })
 }
 
 // Write runs plan under the locks and publishes all it planned, or nothing. The
@@ -520,27 +589,7 @@ func (j *Journal) Read(s Study, locks []Lock, fn func(*View) error) error {
 // plan. Proposals follow after the locks are released, which takes dispatch.lock:
 // those of this change, and those that an earlier one could not make.
 func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
-	it, err := r.intent()
-	if err != nil {
-		return Result{}, err
-	}
-	err = j.hold(r.Study, it.Locks, func() error {
-		if old, err := j.claimed(it); err != nil {
-			return err
-		} else if old != nil {
-			it = old
-			return nil
-		}
-		it.At = time.Now().UTC()
-		tx := &Tx{View{Study: r.Study, journal: j, locks: it.Locks}, it}
-		if err := plan(tx); err != nil {
-			return err
-		}
-		if len(it.files()) == 0 && !r.Empty {
-			return ErrInvalid
-		}
-		return j.commit(it)
-	})
+	it, err := j.write(r, plan)
 	if err != nil {
 		return Result{}, err
 	}
@@ -551,6 +600,43 @@ func (j *Journal) Write(r Request, plan func(*Tx) error) (Result, error) {
 		}
 	}
 	return it.result(), nil
+}
+
+// WriteLocked is Write for a caller who holds dispatch.lock, and for nobody else.
+// Making a proposal takes that lock, so all that are pending stay so: the next
+// Write of the study makes them. The caller cannot count on one, and has to call
+// Settle once it has released the lock.
+func (j *Journal) WriteLocked(r Request, plan func(*Tx) error) (Result, error) {
+	it, err := j.write(r, plan)
+	if err != nil {
+		return Result{}, err
+	}
+	return it.result(), nil
+}
+
+// write publishes what plan planned, and leaves the proposals alone.
+func (j *Journal) write(r Request, plan func(*Tx) error) (*intent, error) {
+	it, err := r.intent()
+	if err != nil {
+		return nil, err
+	}
+	return it, j.hold(r.Study, it.Locks, r.Beside, func() error {
+		if old, err := j.claimed(it); err != nil {
+			return err
+		} else if old != nil {
+			*it = *old
+			return nil
+		}
+		it.At = time.Now().UTC()
+		tx := &Tx{View{Study: r.Study, journal: j, locks: it.Locks, beside: r.Beside}, it}
+		if err := plan(tx); err != nil {
+			return err
+		}
+		if len(it.files()) == 0 && !r.Empty {
+			return ErrInvalid
+		}
+		return j.commit(it)
+	})
 }
 
 // intent is the change that a request begins with.
@@ -567,7 +653,15 @@ func (r Request) intent() (*intent, error) {
 		return nil, err
 	}
 	locks, _ := ordered(r.Locks)
-	sha, err := Digest(map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks})
+	beside, err := besides(r.Study, r.Beside)
+	if err != nil {
+		return nil, err
+	}
+	asked := map[string]any{"op": r.Op, "body": r.Body, "by": r.By, "locks": locks}
+	if len(beside) > 0 { // most requests name nobody, and keep the digest that they had
+		asked["beside"] = beside
+	}
+	sha, err := Digest(asked)
 	return &intent{Study: r.Study, RequestID: r.ID, RequestSHA256: sha, Locks: locks, By: r.By, State: prepared,
 		Outputs: []Stored{}, Decisions: []Stored{}, Proposals: []Proposal{}}, err
 }
@@ -580,7 +674,8 @@ func (j *Journal) Answered(r Request) (Result, bool, error) {
 		return Result{}, false, err
 	}
 	var old *intent
-	err = j.hold(r.Study, it.Locks, func() (err error) {
+	// The intent is one's own, so this waits for no other study.
+	err = j.hold(r.Study, it.Locks, nil, func() (err error) {
 		old, err = j.claimed(it)
 		return err
 	})
@@ -615,7 +710,7 @@ func (j *Journal) commit(it *intent) error {
 // proposals.
 func (j *Journal) Status(s Study, request string) (Result, error) {
 	var out Result
-	err := j.hold(s, levels, func() error {
+	err := j.hold(s, levels, nil, func() error {
 		it, err := j.load(intentName(s, request))
 		if errors.Is(err, os.ErrNotExist) || err == nil && it.State != published {
 			return ErrNotFound
@@ -659,7 +754,7 @@ func (j *Journal) Recover() error {
 		return err
 	}
 	for _, s := range all {
-		err = errors.Join(err, j.hold(s, levels, func() error { return nil }), j.Settle(s))
+		err = errors.Join(err, j.hold(s, levels, nil, func() error { return nil }), j.Settle(s))
 	}
 	return err
 }
@@ -668,7 +763,7 @@ func (j *Journal) Recover() error {
 // in the library of a study. The first content of a name stays. Nothing refers
 // to it until a version does.
 func (j *Journal) Keep(s Study, name string, data []byte) error {
-	return j.hold(s, []Lock{Library}, func() error {
+	return j.hold(s, []Lock{Library}, nil, func() error {
 		file := path.Join("library", s.Dir(), name)
 		if _, err := j.Root.Lstat(file); !errors.Is(err, os.ErrNotExist) {
 			return err
