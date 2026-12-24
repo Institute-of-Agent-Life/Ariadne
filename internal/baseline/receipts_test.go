@@ -33,6 +33,7 @@ func TestReceiptsOf(t *testing.T) {
 	for what, text := range map[string]string{
 		"no receipt":       two,
 		"another digest":   strings.Replace(one, `"x"`, `"w"`, 1),
+		"an empty list":    strings.Replace(one, `"type"`, `"scripts":{},"type"`, 1),
 		"another end":      strings.Replace(one, "succeeded", "failed", 1),
 		"two that differ":  one + strings.Replace(one, `"x"`, `"w"`, 1),
 		"about to accept":  one + `{"type":"accept_intent","run_id":"one","acceptance_sha256":"` + digest + `"}` + "\n",

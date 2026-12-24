@@ -132,7 +132,9 @@ func (r *Receipts) Of(id string) string {
 	if err == nil {
 		x, err = readReceipts(bytes.NewReader(r.data), id, nil)
 	}
-	said := []any{x.run, x.intents, x.accepted, x.marks, fmt.Sprint(err)}
+	// The text of a receipt is the same without scripts and with none in the list,
+	// and the verification tells them apart.
+	said := []any{x.run, x.run.Scripts == nil, x.intents, x.accepted, x.marks, fmt.Sprint(err)}
 	raw, err := json.Marshal(said)
 	if err != nil {
 		return ""

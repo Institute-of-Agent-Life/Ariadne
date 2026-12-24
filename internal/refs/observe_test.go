@@ -187,13 +187,15 @@ func TestStored(t *testing.T) {
 	whole, err := os.ReadFile(intents)
 	must(t, err)
 	must(t, os.WriteFile(intents, whole[:len(whole)/2], 0600))
-	check("a damaged intent", nil, ErrDamaged)
+	// What the others say stands, and so nothing goes back behind it unnoticed.
+	rest := map[string]int{"i": 1, "other": 1}
+	check("a damaged intent", rest, ErrDamaged)
 	must(t, os.WriteFile(intents, member(t, whole, "", false), 0600))
 	check("the members in another order", all, nil)
 	for _, name := range []string{"outputs", "decisions", "proposals", "kind", "id", "version", "path", "sha256", "content", "state", "request_id"} {
 		for _, null := range []bool{false, true} {
 			must(t, os.WriteFile(intents, member(t, whole, name, null), 0600))
-			check(fmt.Sprintf("an intent without its %s, null %v", name, null), nil, ErrDamaged)
+			check(fmt.Sprintf("an intent without its %s, null %v", name, null), rest, ErrDamaged)
 		}
 	}
 	must(t, os.RemoveAll(path.Dir(intents)))
