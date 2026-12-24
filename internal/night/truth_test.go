@@ -171,3 +171,55 @@ func TestAcceptedLimitsCanBeApplied(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanLimitsAWiderGrant(t *testing.T) {
+	p := night(t, nil, item("a", func(i *Item) { i.Kind = "check" }))
+	policy := map[string]string{"model-a": "full", "model-b": "full"}
+	base, x := run("base"), run("other")
+	work := Work{&Binding{p.ID, 1, "a"}, "preview", "active", after(1), &base, "model-a", "local", hash("executor"), "summary"}
+	for name, c := range map[string]struct {
+		grant func(*Grant)
+		work  func(*Work)
+		want  string
+	}{
+		"as planned":           {func(*Grant) {}, func(*Work) {}, ""},
+		"a preview of nothing": {func(*Grant) {}, func(w *Work) { w.Unit = nil }, "unit"},
+		"another unit":         {func(g *Grant) { g.Units = []Unit{base, x} }, func(w *Work) { w.Unit = &x }, "unit"},
+		"a formal run":         {func(g *Grant) { g.Action = "run_derived" }, func(w *Work) { w.Action = "run_derived" }, "action"},
+		"a proposal":           {func(g *Grant) { g.Action = "propose" }, func(w *Work) { w.Action = "propose" }, "action"},
+		"another channel":      {func(g *Grant) { g.Channel = "model-b" }, func(w *Work) { w.Channel = "model-b" }, "channel"},
+		"any channel":          {func(g *Grant) { g.Channel = "" }, func(w *Work) { w.Channel = "model-b" }, "channel"},
+		"another executor":     {func(g *Grant) { g.Executor = hash("x") }, func(w *Work) { w.Executor = hash("x") }, "executor"},
+		"another device":       {func(g *Grant) { g.Devices = []string{"local", "remote"} }, func(w *Work) { w.Device = "remote" }, "device"},
+		"more leaves":          {func(g *Grant) { g.Egress = "full" }, func(w *Work) { w.Egress = "excerpt" }, "egress"},
+		"after the window":     {func(g *Grant) { g.Expires = after(600) }, func(w *Work) { w.At = after(540) }, "window"},
+		"before the window":    {func(g *Grant) { g.StartsAt = after(-60) }, func(w *Work) { w.At = after(-1) }, "window"},
+	} {
+		grants, w := Grants(p, policy), work
+		for n := range grants {
+			if grants[n].Action == "preview" {
+				c.grant(&grants[n])
+			}
+		}
+		c.work(&w)
+		if got := strings.Join(Refusals(p, grants, w), " "); got != c.want {
+			t.Errorf("%s: refused for %q, want %q", name, got, c.want)
+		}
+	}
+	// Only these read nothing.
+	all := night(t, nil, item("a", func(i *Item) { i.Kind = "explore" }))
+	for action, want := range map[string]string{
+		"model_call": "", "background": "", "night_note": "", "night_report": "", "propose": "", "preview": "unit", "read_summary": "unit", "read_excerpt": "unit",
+	} {
+		w := work
+		w.Action, w.Unit = action, nil
+		if got := strings.Join(Refusals(all, Grants(all, policy), w), " "); got != want {
+			t.Errorf("%s without a unit: %q, want %q", action, got, want)
+		}
+	}
+	// The plan says nothing about work of the day.
+	day := []Grant{{ID: "wide", Action: "preview", Expires: after(9000), Devices: []string{"remote"}, Executor: hash("x"), Egress: "full"}}
+	if got := Refusals(p, day, Work{Action: "preview", State: "active", At: after(700), Channel: "model-b", Device: "remote", Executor: hash("x"), Egress: "excerpt"}); len(got) != 0 {
+		t.Errorf("ordinary work: %v", got)
+	}
+}

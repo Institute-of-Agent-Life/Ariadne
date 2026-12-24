@@ -255,6 +255,8 @@ func between(v, least, most int64) bool { return least <= v && v <= most }
 
 func (s Span) valid() bool { return plausible(s.Start) && plausible(s.End) && s.Start.Before(s.End) }
 
+func (s Span) holds(t time.Time) bool { return !t.Before(s.Start) && t.Before(s.End) }
+
 func plausible(t time.Time) bool { return !t.Before(earliest) && t.Before(farthest) }
 
 // Check refuses a plan that cannot be carried out as written.

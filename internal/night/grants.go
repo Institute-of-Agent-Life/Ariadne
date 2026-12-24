@@ -19,8 +19,12 @@ var actionOf = map[string]string{
 	"request_run": "run_derived",
 }
 
-// reading lists the actions that need a unit to read.
-var reading = []string{"read_summary", "read_excerpt"}
+// reading lists the actions that need a unit to read. Night work needs one for
+// every action that is not in unread.
+var (
+	reading = []string{"read_summary", "read_excerpt"}
+	unread  = []string{"model_call", "background", "night_note", "night_report", "propose"}
+)
 
 // levels lists what may leave the computer, from least to most.
 var levels = []string{"none", "summary", "excerpt", "full"}
@@ -105,7 +109,9 @@ type Work struct {
 
 // Refusals names every condition under which grants do not cover w. The grants
 // belong together: all of one item, or one ordinary grant. Night work matches
-// only grants with its own mark, and other work never matches a night grant.
+// only grants with its own mark, and other work never matches a night grant. The
+// plan limits night work as well, so a wider grant allows nothing that the
+// researcher did not confirm.
 func Refusals(p Plan, grants []Grant, w Work) []string {
 	if len(grants) == 0 {
 		return []string{"action"}
@@ -125,9 +131,15 @@ func Refusals(p Plan, grants []Grant, w Work) []string {
 		return slices.ContainsFunc(list, func(u Unit) bool { return u.Key() == w.Unit.Key() })
 	}
 	reachable := !slices.Contains(reading, w.Action)
+	if w.Night != nil {
+		reachable = slices.Contains(unread, w.Action)
+	}
 	if w.Unit != nil {
 		reachable = within(g.Units)
 	}
+	// What the plan allows. For ordinary work it adds nothing to the grant.
+	life := Span{g.StartsAt, g.Expires}
+	channel, executor, devices, egress, window := w.Channel, w.Executor, g.Devices, g.Egress, life
 	if n := w.Night; n != nil {
 		// The grant, the work and the plan have to name the same.
 		mark := *n
@@ -138,15 +150,19 @@ func Refusals(p Plan, grants []Grant, w Work) []string {
 		need("plan_id", n.PlanID == p.ID && mark.PlanID == p.ID)
 		need("version", n.Version == p.Version && mark.Version == p.Version)
 		need("item", planned && mark.Item == n.Item)
-		reachable = reachable && (g.Night == nil || w.Unit == nil || within(i.Scope.Units))
+		if planned && g.Night != nil {
+			reachable = reachable && (w.Unit == nil || within(i.Scope.Units))
+			granted = granted && slices.Contains(Actions(i), w.Action)
+			channel, executor, devices, egress, window = i.Channel, i.Executor, p.Devices, p.Egress.Level, p.Window
+		}
 	}
 	need("action", granted)
 	need("state", w.State == "active")
-	need("channel", g.Channel == "" || g.Channel == w.Channel)
-	need("executor", g.Executor == w.Executor)
-	need("device", slices.Contains(g.Devices, w.Device))
+	need("channel", (g.Channel == "" || g.Channel == w.Channel) && channel == w.Channel)
+	need("executor", g.Executor == w.Executor && executor == w.Executor)
+	need("device", slices.Contains(g.Devices, w.Device) && slices.Contains(devices, w.Device))
 	need("unit", reachable)
-	need("egress", between(int64(level(w.Egress)), 0, int64(level(g.Egress))))
-	need("window", !w.At.Before(g.StartsAt) && w.At.Before(g.Expires))
+	need("egress", between(int64(level(w.Egress)), 0, int64(min(level(g.Egress), level(egress)))))
+	need("window", life.holds(w.At) && window.holds(w.At))
 	return out
 }
