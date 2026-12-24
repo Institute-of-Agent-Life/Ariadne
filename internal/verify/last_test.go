@@ -708,3 +708,28 @@ func TestCorrectionOfAnExperiment(t *testing.T) {
 		}
 	}
 }
+
+// A line of the order that says something else is damage and not a line that nobody
+// needs, and a draft is held to what was stored too.
+func TestOrderSaysWhatHappened(t *testing.T) {
+	for _, c := range [][3]string{
+		{"order.jsonl", `"op":"read"`, `"op":"note"`},
+		{"order.jsonl", `"op":"lock"`, `"op":"look"`},
+		{"order.jsonl", `"at":"2026-01-02T12:00:00Z","clock_trusted":true,"lines":1`, `"at":"2026-01-02T11:00:00Z","clock_trusted":true,"lines":1`},
+		{"/p/v2.json", `"one attempt"`, `"two attempts"`},
+	} {
+		l := fresh(t)
+		d := l.protocol("p")
+		l.locked("p", 0, d)
+		l.put("p", 1, d)
+		l.show("p", 1)
+		l.swap(l.file(c[0]), c[1], c[2])
+		version := 1
+		if c[0] == "/p/v2.json" {
+			version = 2
+		}
+		if _, err := l.Page(study, "p", version); !errors.Is(err, refs.ErrDamaged) {
+			t.Error(c[1], err)
+		}
+	}
+}
