@@ -393,7 +393,7 @@ func TestProcessSlots(t *testing.T) {
 
 // The content was checked under a policy that has since become narrower.
 func TestNarrowedDisclosure(t *testing.T) {
-	cases := []string{"external-delivered level", "assist-ready level", "assist-forked level", "external-delivered grant", "assist-ready grant", "assist-forked grant", "assist-ready kept"}
+	cases := []string{"external-delivered level", "assist-ready level", "assist-forked level", "external-delivered grant", "assist-ready grant", "assist-forked grant", "assist-ready kept", "assist-ready doubt"}
 	rounds(t, cases, func(f *fixture, name string) {
 		t := f.T
 		f.body("agent edit_pipeline")
@@ -421,6 +421,8 @@ func TestNarrowedDisclosure(t *testing.T) {
 			f.at(point, func() {
 				if how == "grant" {
 					narrow("excerpt")
+				} else if how == "doubt" {
+					f.doubtful(textID(id), "earlier")
 				}
 			})
 		}
@@ -433,10 +435,34 @@ func TestNarrowedDisclosure(t *testing.T) {
 			}
 			return
 		}
+		if how == "doubt" {
+			// An earlier delivery may have used the grant up. That is for the researcher to
+			// settle, who learns which one it is.
+			reasons := f.result().Reasons
+			if !errors.Is(e, jobs.ErrUnverified) || errors.Is(e, ErrWithdrawn) || len(f.lines("launches")) != 0 || len(reasons) != 1 || !strings.Contains(reasons[0].Detail, "egress/earlier.json") {
+				t.Fatal(e, reasons, f.lines("launches"))
+			}
+			return
+		}
 		if !errors.Is(e, ErrWithdrawn) || f.job().Exec != "abandoned" || len(f.lines("launches")) != 0 || !slices.Contains(f.result().codes(), "disclosure_withdrawn") {
 			t.Fatal(e, f.job().Exec, f.lines("launches"))
 		}
 	})
+}
+
+// doubtful repeats a delivery as one of before studies said whether they are synthetic,
+// made from a run that is not known here.
+func (f *fixture) doubtful(id, name string) {
+	f.Helper()
+	must(f.T, f.s.Root.Mkdir("egress/"+name, 0700))
+	f.Cleanup(func() { must(f.T, f.s.Root.Remove("egress/"+name)) })
+	for _, file := range []string{"egress/requests/%s.json", "egress/%s/content.json", "egress/%s.json"} {
+		raw, e := f.s.Root.ReadFile(fmt.Sprintf(file, id))
+		must(f.T, e)
+		raw = []byte(strings.NewReplacer(id, name, `,"synthetic":true`, "", study.sha, strings.Repeat("0", 64)).Replace(string(raw)))
+		must(f.T, f.s.Root.WriteFile(fmt.Sprintf(file, name), raw, 0600))
+		f.Cleanup(func() { must(f.T, f.s.Root.Remove(fmt.Sprintf(file, name))) })
+	}
 }
 
 // excerpt selects one comment and returns a grant for exactly two readings.
