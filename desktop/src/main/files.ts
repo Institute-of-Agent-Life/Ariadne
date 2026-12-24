@@ -46,7 +46,7 @@ async function walk(root: string) {
 // picking opens a dialog of the system and reads what the researcher chose. The
 // places stay in this process.
 export function picking(choose: (kind: Kind) => Promise<string[]>, send: (path: string, body: unknown) => Promise<unknown>) {
-  const papers = new Map<string, string>()
+  const papers = new Map<string, { path: string; bytes: number }>()
   async function read(list: { path: string; name: string }[], skipped: string[]) {
     const files: (Named & { path: string })[] = []
     for (const { path, name } of list) {
@@ -75,29 +75,31 @@ export function picking(choose: (kind: Kind) => Promise<string[]>, send: (path: 
           return []
         }
         const handle = randomUUID()
-        papers.set(handle, path)
+        papers.set(handle, { path, bytes: f.bytes })
         return [{ ...f, kind: type, handle }]
       }) }
     },
-    // The core checks the whole against the digest that was taken when the file
-    // was chosen, so a file that changed since is refused at the end.
+    // A file that got shorter or longer since it was chosen is not sent at all. The
+    // core checks the whole against the digest from then, so other changes are
+    // refused at the end.
     async chunk(handle: string, given: unknown) {
       const { upload_id: id, index } = (given ?? {}) as { upload_id?: unknown; index?: unknown }
-      const path = papers.get(handle)
-      if (!path) throw Error('请重新选择这个文件')
+      const paper = papers.get(handle)
+      if (!paper) throw Error('请重新选择这个文件')
       if (typeof id !== 'string' || !/^upload-[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(index) || (index as number) < 0) throw Error('上传内容无效')
-      const data = Buffer.alloc(chunkSize)
-      let length = 0
+      const from = (index as number) * chunkSize, size = Math.min(chunkSize, paper.bytes - from)
+      if (size <= 0) throw Error('上传内容无效')
+      const data = Buffer.alloc(size)
+      let length = 0, now
       try {
-        const file = await open(path)
+        const file = await open(paper.path)
         try {
-          for (let got = -1; got && length < chunkSize; length += got) {
-            got = (await file.read(data, length, chunkSize - length, (index as number) * chunkSize + length)).bytesRead
-          }
+          for (let got = -1; got && length < size; length += got) got = (await file.read(data, length, size - length, from + length)).bytesRead
+          now = (await file.stat()).size
         } finally { await file.close() }
       } catch { throw Error('文件读不到了，请重新选择') }
-      if (!length) throw Error('文件比选择时短，请重新选择')
-      return send('/v1/library/uploads/' + id + '/chunks', { index, data: data.subarray(0, length).toString('base64') })
+      if (length !== size || now !== paper.bytes) throw Error('文件和选择时不一样长，请重新选择')
+      return send('/v1/library/uploads/' + id + '/chunks', { index, data: data.toString('base64') })
     }
   }
 }

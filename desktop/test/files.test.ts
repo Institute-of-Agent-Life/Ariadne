@@ -49,11 +49,26 @@ test('页面拿不到文献的路径，只能按编号送出选过的文件，�
   const { handle } = got.files[0]
   await files.chunk(handle!, { upload_id: id, index: 1 })
   expect(send).toHaveBeenCalledWith('/v1/library/uploads/' + id + '/chunks', { index: 1, data: Buffer.from('zzzzz').toString('base64') })
-  await expect(files.chunk(handle!, { upload_id: id, index: 2 })).rejects.toThrow('重新选择')
+  await expect(files.chunk(handle!, { upload_id: id, index: 2 })).rejects.toThrow('无效')
   await expect(files.chunk(chosen[0], { upload_id: id, index: 0 })).rejects.toThrow('重新选择')
   await expect(files.chunk(handle!, { upload_id: '../x', index: 0 })).rejects.toThrow('无效')
   await expect(files.chunk(handle!, { upload_id: id, index: -1 })).rejects.toThrow('无效')
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+test('选过之后变短或变长的文件一块也不送，恢复原样后可以接着送', async () => {
+  const data = Buffer.alloc(chunkSize + 5, 'z')
+  chosen = [join(root, 'a.pdf')]
+  writeFileSync(chosen[0], data)
+  const { handle } = (await files.pick('papers')).files[0]
+  for (const other of [data.subarray(0, 5), data.subarray(0, chunkSize), Buffer.concat([data, data])]) {
+    writeFileSync(chosen[0], other)
+    for (const index of [0, 1]) await expect(files.chunk(handle!, { upload_id: id, index }), other.length + ' ' + index).rejects.toThrow('重新选择')
+  }
+  expect(send).not.toHaveBeenCalled()
+  writeFileSync(chosen[0], data)
+  for (const index of [0, 1]) await files.chunk(handle!, { upload_id: id, index })
+  expect(send).toHaveBeenCalledTimes(2)
 })
 
 test('没有选就什么也不返回，不认识的方式不打开对话框', async () => {
