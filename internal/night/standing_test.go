@@ -107,6 +107,12 @@ func TestWaitingItemIsLeftForTheMorning(t *testing.T) {
 			}
 		}
 	}
+	// What is still under way is on record with the stop.
+	busy := begin(night(t, nil, item("a")), map[string]Activity{"a": {Start: start, Waiting: "unknown_price", Calls: []Call{flight("t", 1)}}})
+	busy.at(t, after(2))
+	if x := busy.stops[0]; strings.Join(x.InFlight, " ") != "a" || len(x.Pending) != 0 {
+		t.Errorf("recorded %+v", x)
+	}
 	// The question was answered in the same night. The item goes on with the next version.
 	a := Activity{Start: start, Waiting: "unknown_price", Calls: []Call{call("note")}}
 	r := begin(night(t, nil, item("a"), item("b", follows("a"))), map[string]Activity{"a": a, "b": {}})
@@ -639,6 +645,10 @@ func TestMoneyOfWhatStillWorks(t *testing.T) {
 	a.Calls[0].Exec = "unverified"
 	if results, _, got := r.at(t, after(3)); got != "a wait unverified" || Tally(r.p, results).Committed != 10 {
 		t.Errorf("lost: %s, %+v", got, Tally(r.p, results))
+	}
+	r.exhausted = []string{"model-a"}
+	if results, _, _ := r.at(t, after(3)); Tally(r.p, results).Committed != 10 {
+		t.Errorf("lost, and the channel is dry: %+v", Tally(r.p, results))
 	}
 	// The channel ran dry after the item was looked at.
 	p = night(t, priced(10, 1), item("a"), item("b", func(i *Item) { i.Channel = "model-b" }))
