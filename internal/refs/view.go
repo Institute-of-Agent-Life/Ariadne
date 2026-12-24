@@ -3,6 +3,7 @@ package refs
 import (
 	"encoding/json"
 	"errors"
+	"iter"
 	"os"
 	"path"
 	"slices"
@@ -19,7 +20,27 @@ type View struct {
 	Study   Study
 	journal *Journal
 	locks   []Lock
+	beside  []Study
 	planned []Stored
+}
+
+// Beside shows the library of another study that the operation named before it
+// took its locks, or of its own.
+func (v *View) Beside(s Study) (*View, error) {
+	if s == v.Study {
+		return v, nil
+	}
+	if !slices.Contains(v.beside, s) {
+		return nil, errUnlocked
+	}
+	return &View{Study: s, journal: v.journal, locks: []Lock{Library}}, nil
+}
+
+// Published leaves out what a write has planned so far.
+func (v *View) Published() *View {
+	next := *v
+	next.planned = nil
+	return &next
 }
 
 func missing(err error) error {
@@ -355,6 +376,28 @@ type Decision struct {
 type Decided struct {
 	Ref Ref `json:"ref"`
 	Decision
+}
+
+// Last asks for the version that nothing follows.
+const Last = -1
+
+// Held compares what was read of something, or that there was nothing, with the list
+// of all that a package has stored. A folder does not tell that a file of it is gone,
+// is an older one, or is there without anybody having stored it.
+func Held(list iter.Seq[Ref], kind, id string, version int, o Object, err error) (Object, error) {
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return o, err
+	}
+	var want Ref
+	for x := range list {
+		if x.Kind == kind && x.ID == id && (version == Last || x.Version == version) {
+			want = x
+		}
+	}
+	if o.Ref != want {
+		return Object{}, ErrDamaged
+	}
+	return o, err
 }
 
 // Decisions of one matter form a chain, in which each supersedes the one before.

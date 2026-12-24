@@ -65,7 +65,7 @@ func (r *Reader) Share(set, definition refs.Ref, label string) (Estimate, error)
 	return r.Estimate(set, func(item string) string {
 		x := s.log.State(item, definition)
 		switch {
-		case len(d.judgeable(s.frame.at[item])) > 0:
+		case len(d.Judgeable(s.frame.at[item])) > 0:
 			return Outside
 		case !x.judged():
 			return ""
