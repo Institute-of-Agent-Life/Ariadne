@@ -229,6 +229,15 @@ func (a Access) valid() bool {
 		((a.Level == "excerpt" && selectionID.MatchString(a.Selection) && identifier.MatchString(a.GrantID)) || ((a.Level == "full" || a.Level == "summary") && a.Selection == "" && a.GrantID == ""))
 }
 
+// deny makes a refusal of an error. What somebody has to verify first is none: it may
+// pass once that is done, so nobody must take it for the last word.
+func deny(e error) error {
+	if errors.Is(e, jobs.ErrUnverified) {
+		return e
+	}
+	return errors.Join(ErrRestricted, e)
+}
+
 // same says whether the record of a delivery belongs to the study of this one. It
 // fails for one that has the id and does not say if it is synthetic.
 func (r Record) same(a Access) (bool, error) {
@@ -236,7 +245,7 @@ func (r Record) same(a Access) (bool, error) {
 		return false, nil
 	}
 	if _, e := jobs.Owner("外發紀錄 "+receipt(r.ID), r.Study, r.Synthetic); e != nil {
-		return false, errors.Join(ErrRestricted, e)
+		return false, e
 	}
 	return r.Synthetic == a.Synthetic, nil
 }
@@ -245,7 +254,7 @@ func (r Record) same(a Access) (bool, error) {
 func (a Access) owns(t jobs.Task) error {
 	same, e := t.SameStudy(jobs.Task{Study: a.Study, Synthetic: a.Synthetic})
 	if e != nil || !same {
-		return errors.Join(ErrRestricted, e)
+		return deny(e)
 	}
 	return nil
 }
@@ -256,12 +265,9 @@ func (c *Catalog) kind() jobs.StudyKind { return jobs.KindOf(c.run.Declaration.S
 func (c *Catalog) own(a Access) error {
 	study, e := jobs.Owner("外發條件", a.Study, a.Synthetic)
 	if d := c.run.Declaration; e == nil && study != (refs.Study{ID: d.Study.ID, Synthetic: d.Synthetic}) {
-		e = ErrRestricted
+		return ErrRestricted
 	}
-	if e != nil {
-		return errors.Join(ErrRestricted, e)
-	}
-	return nil
+	return e
 }
 
 func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) (selection, error) {
@@ -270,8 +276,8 @@ func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) 
 		return none, e
 	}
 	p, e := policy.Current(s, a.owner())
-	if e != nil || a.PolicyVersion < 1 || a.PolicyVersion > p.Version {
-		return none, errors.Join(ErrRestricted, e)
+	if e != nil || a.PolicyVersion < max(1, p.Since) || a.PolicyVersion > p.Version {
+		return none, deny(e)
 	}
 	ch := p.Channels[a.Channel]
 	if ch.Fingerprint != a.Recipient || ch.Egress == "none" || a.Level == "full" && ch.Egress != "full" {
@@ -289,14 +295,14 @@ func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) 
 	if e != nil {
 		return none, ErrRestricted
 	}
-	used, unsure := 0, []error{}
+	used, unsure := 0, []string{}
 	for _, id := range slices.Sorted(maps.Keys(records)) {
 		r := records[id]
 		if !r.Passed || r.GrantID != req.Grant {
 			continue
 		}
 		if same, e := r.same(a); e != nil {
-			unsure = append(unsure, e)
+			unsure = append(unsure, receipt(id))
 		} else if same {
 			used++
 		}
@@ -305,7 +311,7 @@ func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) 
 	case limit < 1 || used+len(unsure) < limit:
 		return sel, nil
 	case used < limit:
-		return none, unsure[0]
+		return none, unclear(a.Study, unsure)
 	}
 	return none, ErrRestricted
 }

@@ -607,6 +607,8 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 		r.mu.Lock()
 		r.refused[id] = x.reason
 		r.mu.Unlock()
+	} else if e = r.clear(spec, t, r.report(spec, tool, x), asIs); e != nil {
+		return e
 	}
 	_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error { return r.execute(ctx, spec, t, j, x) })
 	if e == nil {
@@ -692,15 +694,56 @@ func (r *Runner) publishTo(spec Spec, a egress.Access, id string, report egress.
 	return id, e
 }
 
+// clear asks before a call begins whether its report can be decided. A call that has
+// begun cannot be repeated.
+func (r *Runner) clear(spec Spec, t jobs.Task, report *egress.Report, terms func(egress.Access) egress.Access) error {
+	if report == nil {
+		return nil
+	}
+	a, e := r.access(spec, t)
+	if errors.Is(e, policy.ErrDenied) {
+		return nil // which is the answer to the call
+	}
+	if e != nil {
+		return e
+	}
+	c, e := r.catalog(spec)
+	if e != nil {
+		return e
+	}
+	return c.Clear(r.s, terms(a), *report)
+}
+
+func asIs(a egress.Access) egress.Access { return a }
+
+// report is what a call ends with, if that is numbers from the archive.
+func (r *Runner) report(spec Spec, tool string, x plannedCall) *egress.Report {
+	switch {
+	case tool == "describe_run" && x.File == "":
+		report := egress.Report{Run: x.run}
+		for code := range lineage.Open(filepath.Join(r.runs, x.run)).Declaration.Rules {
+			report.Rules = append(report.Rules, code)
+		}
+		slices.Sort(report.Rules)
+		return &report
+	case tool == "describe_unit":
+		return &egress.Report{Run: x.run, Units: []string{x.Unit}}
+	case tool == "contrast":
+		return &egress.Report{Run: x.run, Compare: spec.Base}
+	}
+	return nil
+}
+
 func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Job, x plannedCall) (Result, error) {
 	var out Result
 	blocked := func(reason string) (Result, error) { return Result{Outcome: "blocked", Reason: reason}, nil }
-	reply := func(report egress.Report) (Result, error) {
-		id, e := r.publish(spec, t, "pub-"+j.RequestID, report)
+	reply := func() (Result, error) {
+		report := r.report(spec, j.Tool, x)
+		id, e := r.publish(spec, t, "pub-"+j.RequestID, *report)
 		if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
 			return blocked("restricted")
 		}
-		out.Report, out.Published = &report, id
+		out.Report, out.Published = report, id
 		return out, e
 	}
 	switch j.Tool {
@@ -709,14 +752,9 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 			out.Path, out.SHA256 = x.File, spec.Sample
 			return out, nil
 		}
-		report := egress.Report{Run: x.run}
-		for code := range lineage.Open(filepath.Join(r.runs, x.run)).Declaration.Rules {
-			report.Rules = append(report.Rules, code)
-		}
-		slices.Sort(report.Rules)
-		return reply(report)
+		return reply()
 	case "describe_unit":
-		return reply(egress.Report{Run: x.run, Units: []string{x.Unit}})
+		return reply()
 	case "contrast":
 		table, e := contrast.Generate(r.runs, r.s.Root.Name(), contrast.Request{Base: spec.Base, Against: []string{x.run}})
 		if e != nil {
@@ -730,7 +768,7 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 			return out, e
 		}
 		out.Contrast = hash(raw)
-		return reply(egress.Report{Run: x.run, Compare: spec.Base})
+		return reply()
 	case "propose":
 		p, e := r.propose(spec, t, j, x)
 		if errors.Is(e, branch.ErrScope) || errors.Is(e, branch.ErrInvalid) {
