@@ -20,7 +20,7 @@ import (
 var decisionRoutes = []route{
 	{"POST", "decisions/preview", (*visit).previewDecision},
 	{"POST", "decisions", (*visit).decide},
-	{"GET", "decisions", (*visit).decisions},
+	{"GET", "decisions", (*visit).decided},
 	{"GET", "history", (*visit).history},
 	{"GET", "mainline", (*visit).mainline},
 }
@@ -135,7 +135,7 @@ func undecided(b *branch.Dispatcher, in decided.Request, e error) error {
 	return e
 }
 
-func (c *visit) decisions() (any, error) {
+func (c *visit) decided() (any, error) {
 	s, e := c.studyAsked(c.r.URL.Query().Get("study"))
 	if e != nil {
 		return nil, e

@@ -126,7 +126,7 @@ func (c *visit) discuss() (any, error) {
 		return nil, e
 	}
 	if x != nil {
-		return c.send(x)
+		return c.opened(x)
 	}
 	if e = c.storable(in.Channel); e != nil {
 		return nil, e
@@ -137,7 +137,14 @@ func (c *visit) discuss() (any, error) {
 	if x, e = c.keepRemark(openingFile(in.RequestID), x); e != nil {
 		return nil, e
 	}
-	return c.send(x)
+	return c.opened(x)
+}
+
+// opened sends the first message. Its request names no study, so the results in the
+// answer are written down here.
+func (c *visit) opened(x *remark) (any, error) {
+	v, e := c.send(x)
+	return c.bench.Shown.Said("task", x.Study.ID, v, e)
 }
 
 // storable refuses a request with the credential of the channel that it is meant
@@ -534,7 +541,7 @@ func (c *visit) talk(task string) (*discussionView, error) {
 	// The files are read in the order opposite to that in which they are written.
 	// Then what is missing was lost, and is not just on its way.
 	if _, e := c.work.Stat("tasks/" + task + "/agent.json"); e == nil {
-		t, e := c.task(task)
+		t, e := c.taskOf(task)
 		if e != nil {
 			return nil, e
 		}
@@ -701,7 +708,7 @@ func (c *visit) lostOpenings(s record.Study, all []*remark) (out []string, e err
 		if talk, bad := c.Discusses(task); bad != nil || !talk {
 			continue // a task that cannot be read shows as damaged among the tasks
 		}
-		if mine, bad := c.about(s, task); mine || bad != nil {
+		if mine, bad := c.belongs(s, task); mine || bad != nil {
 			out = append(out, task)
 		}
 	}

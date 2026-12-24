@@ -40,6 +40,8 @@ func explain(e error) *told {
 		note  *notes.Conflict
 	)
 	switch {
+	case errors.Is(e, errUnrecorded):
+		return nil // whatever kept the log from being written
 	case errors.As(e, &known):
 		return known
 	case errors.As(e, &scene):

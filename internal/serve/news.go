@@ -97,9 +97,9 @@ func (n *news) take(ev jobs.Event) {
 	n.list = append(n.list, x)
 }
 
-// about reports whether a task works in a study. For an old task that does not say
+// belongs reports whether a task works in a study. For an old task that does not say
 // whether that is the synthetic one, nobody can tell.
-func (d *desk) about(s record.Study, task string) (bool, error) {
+func (d *desk) belongs(s record.Study, task string) (bool, error) {
 	var t jobs.Task
 	e := d.stored("tasks/"+task+"/task.json", &t)
 	if errors.Is(e, os.ErrNotExist) {
@@ -132,7 +132,7 @@ func (d *desk) of(s record.Study, list []entry) ([]entry, error) {
 		mine, seen := known[x.Task]
 		if !seen {
 			var e error
-			if mine, e = d.about(s, x.Task); bad == nil {
+			if mine, e = d.belongs(s, x.Task); bad == nil {
 				bad = e
 			}
 			known[x.Task] = mine

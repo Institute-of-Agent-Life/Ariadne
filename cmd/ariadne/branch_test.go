@@ -27,7 +27,7 @@ func TestBranchGate(t *testing.T) {
 	}
 	for _, name := range []string{"propose", "preview", "authorize", "run", "sweep", "judge", "adopt"} {
 		var out, diag bytes.Buffer
-		if run([]string{"branch", name}, &out, &diag) != 2 || strings.Contains(diag.String(), "usage: ariadne baseline") {
+		if run([]string{"branch", name}, &out, &diag) != 2 || strings.Contains(diag.String(), commands) {
 			t.Errorf("unhandled branch %s", name)
 		}
 	}

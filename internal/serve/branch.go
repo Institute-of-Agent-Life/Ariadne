@@ -100,6 +100,12 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 	default:
 		err = lineage.ErrNotFound
 	}
+	if err == nil && a.desk != nil {
+		if e := a.desk.bench.Shown.Quoted("", value); e != nil {
+			refuse(w, e)
+			return
+		}
+	}
 	switch {
 	case err == nil:
 		if v, ok := value.(*branch.Preview); ok && strings.Contains(v.Error, "/") {
@@ -107,7 +113,10 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 		}
 		reply(w, 200, value)
 	case explain(err) != nil:
-		refuse(w, because(a.store.work, err))
+		if err = because(a.store.work, err); a.desk != nil { // a reason can quote a result too
+			_, err = a.desk.bench.Shown.Said("task", "", nil, err)
+		}
+		refuse(w, err)
 	case errors.Is(err, branch.ErrUnauthorized):
 		reject(w, 403, "unauthorized", branch.ErrUnauthorized.Error(), nil)
 	case errors.Is(err, branch.ErrConflict):

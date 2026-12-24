@@ -22,6 +22,9 @@ const (
 // levels are all locks in the only order in which they may be taken.
 var levels = []Lock{Library, Models, Protocols, Papers}
 
+// Everything is for whoever reads records under any of the locks.
+func Everything() []Lock { return slices.Clone(levels) }
+
 type shape int
 
 const (
