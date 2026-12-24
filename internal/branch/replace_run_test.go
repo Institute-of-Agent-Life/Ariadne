@@ -739,10 +739,10 @@ func TestReplaceUnreadableReport(t *testing.T) {
 func (f *inputFixture) allowStudy(t *testing.T, p *Proposal) {
 	t.Helper()
 	o := f.object(t, p)
-	x, e := policy.Current(f.Jobs(), f.study.ID)
+	x, e := policy.Current(f.Jobs(), f.study)
 	must(t, e)
 	version := x.Version
-	x.Study, x.Grants = f.study.ID, []policy.Grant{grant("view", "preview", o), grant("execute", "run_derived", o)}
+	x.Study, x.Synthetic, x.Grants = f.study.ID, jobs.KindOf(f.study.Synthetic), []policy.Grant{grant("view", "preview", o), grant("execute", "run_derived", o)}
 	must(t, policy.Publish(f.Jobs(), x, true, version))
 }
 

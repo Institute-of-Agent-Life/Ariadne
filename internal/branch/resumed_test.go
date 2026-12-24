@@ -86,7 +86,7 @@ func TestReplaceWaited(t *testing.T) {
 				if wait == "paused" {
 					o := f.object(t, p)
 					a := Agent{Executor: confirmedAgent(t, f.Jobs(), policy.Executor{Kind: "cli", Model: policy.Model{Vendor: "synthetic", Name: "fixture", Version: "1"}}).Fingerprint(), GrantIDs: []string{"view", "execute"}, PolicyVersion: 1}
-					pol := policy.Policy{Study: "t01", Risks: []string{"preview"}, Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}}
+					pol := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Risks: []string{"preview"}, Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}}
 					for i, action := range []string{"preview", "run_derived"} {
 						pol.Grants = append(pol.Grants, policy.Grant{ID: a.GrantIDs[i], Fingerprint: a.Executor, Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
 					}
@@ -104,7 +104,7 @@ func TestReplaceWaited(t *testing.T) {
 					must(t, e)
 				}
 				f.reopen(t)
-				idle, e := budget.Status(f.Jobs(), "t01", "")
+				idle, e := budget.Status(f.Jobs(), refs.Study{ID: "t01", Synthetic: true}, "")
 				must(t, e)
 				j, e := f.Jobs().Get(jobs.ID(req.RequestID))
 				must(t, e)
@@ -131,7 +131,7 @@ func TestReplaceWaited(t *testing.T) {
 				}
 				t.Log(j.Exec, j.Outcome, j.Waiting, e)
 				noDebit(t, f.fixture, req.RequestID)
-				if st, e := budget.Status(f.Jobs(), "t01", ""); e != nil || st != idle {
+				if st, e := budget.Status(f.Jobs(), refs.Study{ID: "t01", Synthetic: true}, ""); e != nil || st != idle {
 					t.Fatal("amount kept", st, idle, e)
 				}
 				f.reopen(t)
@@ -171,7 +171,7 @@ func TestReplaceLate(t *testing.T) {
 			p := f.propose(t, f.input("late", f.put(t, comments, source, next)))
 			good := *f.shelf[canonical(source)]
 			req := f.authorize(t, p)
-			idle, e := budget.Status(f.Jobs(), "t01", "")
+			idle, e := budget.Status(f.Jobs(), refs.Study{ID: "t01", Synthetic: true}, "")
 			must(t, e)
 			check := func(kind, request string, e error) {
 				t.Helper()
@@ -182,7 +182,7 @@ func TestReplaceLate(t *testing.T) {
 				if _, e := f.Dispatcher.work.Stat("jobs/" + j.ID + "/started"); !os.IsNotExist(e) {
 					t.Error(kind, "started", e)
 				}
-				if now, e := budget.Status(f.Jobs(), "t01", ""); e != nil || now != idle {
+				if now, e := budget.Status(f.Jobs(), refs.Study{ID: "t01", Synthetic: true}, ""); e != nil || now != idle {
 					t.Error(kind, "amount kept", now, idle, e)
 				}
 				f.reopen(t)
