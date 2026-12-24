@@ -2,7 +2,7 @@ package night
 
 import (
 	"errors"
-	"maps"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -68,14 +68,15 @@ func readEvents(text string) ([]event, bool) {
 	return out, len(open) == 0 && len(lines) > 1
 }
 
-// set keeps a property. Only EXDATE may appear more than once.
+// set keeps a property. Only EXDATE may appear more than once, and each line of it
+// has its own zone.
 func (e event) set(name string, p property) {
-	first, twice := e[name]
+	_, twice := e[name]
 	switch {
 	case !twice:
-	case name == "EXDATE" && maps.Equal(first.params, p.params):
-		p.value = first.value + "," + p.value
-	case slices.Contains([]string{"DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "TRANSP"}, name):
+	case name == "EXDATE":
+		name = fmt.Sprint(name, " ", len(e))
+	case slices.Contains([]string{"DTSTART", "DTEND", "DURATION", "RRULE", "TRANSP"}, name):
 		name = "UNREADABLE"
 	}
 	e[name] = p
@@ -169,13 +170,14 @@ func later(a, b time.Time) time.Time {
 var lengths = regexp.MustCompile(`^\+?P(?:([0-9]{1,3})W|(?:([0-9]{1,3})D)?(?:T(?:([0-9]{1,4})H)?(?:([0-9]{1,5})M)?(?:([0-9]{1,6})S)?)?)$`)
 
 // span gives the event some days after its first date. Both ends are placed as they
-// were written. Where the clocks change in between, the later end counts.
+// were written. Where the clocks change in between, the later end counts for an event
+// that repeats. A single one ends when it says, unless the clocks skip that.
 func (e event) span(w written, local *time.Location) (func(days int) Span, error) {
 	to, both := e["DTEND"]
 	long, timed := e["DURATION"]
 	var on func(days int) Span
 	switch {
-	case e.unreadable() || both && timed:
+	case both && timed:
 		return nil, errCalendar
 	case both:
 		end, err := to.read(local)
@@ -191,7 +193,7 @@ func (e event) span(w written, local *time.Location) (func(days int) Span, error
 		}
 		on = func(days int) Span {
 			t, b := w.on(days), end.on(days)
-			if !w.date {
+			if !w.date && (e.recurs() || !b.After(t)) {
 				b = later(b, t.Add(length))
 			}
 			return Span{t, b}
@@ -237,7 +239,7 @@ func (e event) busy(local *time.Location, from, to time.Time) (taken []Span, cle
 		return e.wholeDays(local)
 	}
 	on, err := e.span(w, local)
-	if err == nil {
+	if err == nil && !e.unreadable() {
 		if !e.recurs() {
 			return []Span{on(0)}, true, nil
 		}
@@ -252,10 +254,14 @@ func (e event) busy(local *time.Location, from, to time.Time) (taken []Span, cle
 		}
 	}
 	if e.recurs() {
-		// Without an end it takes the rest of each day of the researcher.
+		// It takes the rest of each day of the researcher, and longer if it says so.
 		return daily(w, func(days int) Span {
 			t := w.on(days)
-			return Span{t, moment(next(dateOf(t.In(local)), 1), 0, 0, 0, local)}
+			x := Span{t, moment(next(dateOf(t.In(local)), 1), 0, 0, 0, local)}
+			if err == nil {
+				x.End = later(x.End, on(days).End)
+			}
+			return x
 		}, from, to), false, nil
 	}
 	start := w.on(0)
@@ -370,7 +376,10 @@ func (e event) occurrences(w written, on func(days int) Span, local *time.Locati
 		return nil, false
 	}
 	var except []written
-	if p, listed := e["EXDATE"]; listed {
+	for name, p := range e {
+		if first, _, _ := strings.Cut(name, " "); first != "EXDATE" {
+			continue
+		}
 		for v := range strings.SplitSeq(p.value, ",") {
 			x, err := property{p.params, v}.read(local)
 			if err != nil {

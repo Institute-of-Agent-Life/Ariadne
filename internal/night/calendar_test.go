@@ -118,6 +118,35 @@ func TestCalendarBlocksWhatItCannotRead(t *testing.T) {
 	check(t, "two events", ics("DTSTART:20261222T100000", "DTSTART;VALUE=DATE:20261224"), "22 09:00-10:00, 23 09:00-18:00", "ok e")
 }
 
+func TestDatesLeftOutInTheirOwnZones(t *testing.T) {
+	const night = "DTSTART;TZID=Asia/Tokyo:20261222T170000|DTEND;TZID=Asia/Tokyo:20261223T100000|RRULE:FREQ=DAILY;COUNT=5"
+	const lines = "|EXDATE;TZID=Asia/Tokyo:20261224T170000|EXDATE:20261225T080000Z"
+	const daily = "22 10:00-17:00, 23 10:00-17:00, 24 10:00-17:00"
+	check(t, "two zones", ics(night+lines), "22 09:00-17:00, 23 10:00-17:00, 24 10:00-18:00", "ok")
+	check(t, "the other way round", ics(night+"|EXDATE:20261223T080000Z|EXDATE;TZID=Asia/Tokyo:20261224T170000"), "22 09:00-17:00, 23 10:00-18:00, 24 09:00-18:00", "ok")
+	check(t, "one that says nothing", ics(night+lines+"|EXDATE;TZID=Nowhere:20261223T170000"), daily, "ok e")
+	check(t, "a broken line", ics(night+"|EXDATE"), "22 10:00-17:00, 23 10:00-17:00, 24 10:00-17:00", "ok e")
+}
+
+func TestSingleEventEndsWhenItSays(t *testing.T) {
+	for name, x := range map[string]struct{ event, start, end string }{
+		"over the change":     {"DTSTART;TZID=America/New_York:20260308T013000|DTEND;TZID=America/New_York:20260308T033000", "2026-03-08T06:30:00Z", "2026-03-08T07:30:00Z"},
+		"ends in the gap":     {"DTSTART;TZID=America/New_York:20260308T013000|DTEND;TZID=America/New_York:20260308T021500", "2026-03-08T06:30:00Z", "2026-03-08T07:00:00Z"},
+		"inside the gap":      {"DTSTART;TZID=America/New_York:20260308T021500|DTEND;TZID=America/New_York:20260308T024500", "2026-03-08T07:00:00Z", "2026-03-08T07:30:00Z"},
+		"on an ordinary day":  {"DTSTART;TZID=America/New_York:20260309T013000|DTEND;TZID=America/New_York:20260309T033000", "2026-03-09T05:30:00Z", "2026-03-09T07:30:00Z"},
+		"repeated, as before": {"DTSTART;TZID=America/New_York:20260308T013000|DTEND;TZID=America/New_York:20260308T033000|RRULE:FREQ=DAILY;COUNT=1", "2026-03-08T06:30:00Z", "2026-03-08T08:30:00Z"},
+	} {
+		list, ok := readEvents(ics(x.event))
+		if !ok {
+			t.Fatal(name)
+		}
+		taken, clear, e := list[0].busy(time.UTC, at("2026-03-08T00:00:00Z"), at("2026-03-10T00:00:00Z"))
+		if e != nil || !clear || len(taken) != 1 || !taken[0].Start.Equal(at(x.start)) || !taken[0].End.Equal(at(x.end)) {
+			t.Errorf("%s: %v %v %v", name, taken, clear, e)
+		}
+	}
+}
+
 func check(t *testing.T, name, text, want, status string) {
 	t.Helper()
 	p, g := days(t)
