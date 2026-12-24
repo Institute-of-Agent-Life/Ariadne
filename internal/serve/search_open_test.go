@@ -301,7 +301,7 @@ func TestSearchAgainAtARisk(t *testing.T) {
 	if e != nil || out.Job != jobs.ID("again") || x.requests("offline") != 2 {
 		t.Fatal(out, e, x.requests("offline"))
 	}
-	list, e := x.Searches(v86)
+	list, _, e := x.Searches(v86)
 	must(t, e)
 	states := map[string]string{}
 	for _, v := range list {
@@ -661,7 +661,7 @@ func TestSearchIsPaidLater(t *testing.T) {
 	if j := x.job("first"); j.Exec != "exited" || j.CostState != "unknown" {
 		t.Fatalf("%+v", j)
 	}
-	list, e := x.Searches(v86)
+	list, _, e := x.Searches(v86)
 	if e != nil || len(list) != 1 || list[0].State != "unsettled" || list[0].Record == nil {
 		t.Fatalf("%+v %v", list, e)
 	}
@@ -992,5 +992,57 @@ func TestSearchCancelledInTheQueue(t *testing.T) {
 			t.Errorf("%s: %d %d", name, used, held)
 		}
 		scripted.About = about
+	}
+}
+
+// One damaged record, or what was made of it, is named. The other searches are
+// still there, and so is an open one with a damaged record.
+func TestOneDamagedResult(t *testing.T) {
+	for name, c := range map[string]struct{ file, text string }{
+		"cut off":       {"searches/%s.json", `{"library":`},
+		"nothing in it": {"searches/%s.json", "null"},
+		"its screening": {"searches/%s/screening/v1.json", `[{"result":`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			bad, e := x.ask("bad", "one", "reply speed")
+			must(t, e)
+			good, e := x.ask("good", "offline", "reply speed")
+			must(t, e)
+			_, e = x.Library.SaveScreening(v86, refs.Researcher(), library.ScreeningRequest{Head: library.Head{RequestID: "screen", ID: bad.Job}, Results: []library.Screened{{Result: 0, Decision: "include", Reason: "相关"}}})
+			must(t, e)
+			must(t, os.WriteFile(filepath.Join(x.work, "library", v86.Dir(), fmt.Sprintf(c.file, bad.Job)), []byte(c.text), 0600))
+			list, left, e := x.Searches(v86)
+			if e != nil || len(list) != 1 || list[0].Job != good.Job || list[0].Record == nil {
+				t.Fatalf("%+v %v", list, e)
+			}
+			if len(left) != 1 || left[0].ID != bad.Job || left[0].Code == "" || left[0].Message == "" {
+				t.Fatalf("%+v", left)
+			}
+
+			// Its cost turns out to be open.
+			j := x.job("bad")
+			j.CostState = "unknown"
+			saveJSON(t, filepath.Join(x.work, "jobs", j.ID, "job.json"), j)
+			must(t, os.WriteFile(filepath.Join(x.work, "active", j.ID), raw(t, j), 0600))
+			list, left, e = x.Searches(v86)
+			if e != nil || len(list) != 2 || len(left) != 1 || list[1].Job != bad.Job || list[1].State != library.Unsettled || list[1].Record != nil {
+				t.Fatalf("%+v %+v %v", list, left, e)
+			}
+		})
+	}
+}
+
+// If nobody can read which searches are open, the finished ones are there and the
+// list says that it may lack some.
+func TestUnreadableJobs(t *testing.T) {
+	x := newSearching(t)
+	out, e := x.ask("done", "one", "reply speed")
+	must(t, e)
+	must(t, os.MkdirAll(filepath.Join(x.work, "active"), 0700))
+	must(t, os.WriteFile(filepath.Join(x.work, "active", "job-damaged"), []byte("{"), 0600))
+	list, left, e := x.Searches(v86)
+	if e != nil || len(list) != 1 || list[0].Job != out.Job || len(left) != 1 || left[0].ID != "" || left[0].Message == "" {
+		t.Fatalf("%+v %+v %v", list, left, e)
 	}
 }

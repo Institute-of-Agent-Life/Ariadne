@@ -794,6 +794,58 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 	}
 }
 
+// A damaged line of the reviews, or a damaged decision, is named. The others are
+// still there, but nothing is settled by a log that is not whole.
+func TestLogsNameWhatIsUnread(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	_, passage, _ := w.brought()
+	w.send("library/claims", object{"id": "e", "text": "另一条", "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending", "passages": []object{{"ref": passage, "role": "support"}}})
+	for _, id := range []string{"c", "e"} {
+		w.send("library/claims/"+id+"/adopt", object{"base_version": 1, "reason": "看过原文"})
+	}
+	w.send("library/sources/a/status", object{"status": "corrected", "reason": "系数更正", "affected": object{"passages": []object{passage}}})
+	reviews := list(t, w.get("library/reviews"+ofV86), "reviews")
+	decisions := list(t, w.get("research-decisions"+ofV86), "decisions")
+	if len(reviews) != 2 || len(decisions) != 2 {
+		t.Fatal(reviews, decisions)
+	}
+	ask := func(path, key, id string) object {
+		t.Helper()
+		got := w.get(path + ofV86)
+		left := list(t, got, "unread")
+		if len(list(t, got, key)) != 1 || len(left) != 1 || left[0].(object)["id"] != id || left[0].(object)["message"] == "" {
+			t.Errorf("%s: %v", path, got)
+		}
+		return got
+	}
+
+	log := filepath.Join(w.work, "library", v86.Dir(), "reviews.jsonl")
+	whole, e := os.ReadFile(log)
+	must(t, e)
+	second := strings.SplitAfter(string(whole), "\n")[1]
+	settle := object{"target": reviews[1].(object)["target"], "base_seq": 2, "settles": []int{2}, "state": "revised", "keep": object{}, "reason": "要改写"}
+	for _, line := range []string{"{", "null", `{"seq":1}`, `{"seq":7,"kind":"opened"}`} {
+		must(t, os.WriteFile(log, []byte(line+"\n"+second), 0600))
+		if got := ask("library/reviews", "reviews", "1"); list(t, got, "reviews")[0].(object)["seq"] != 2.0 {
+			t.Error(line, got)
+		}
+		if line != `{"seq":1}` {
+			w.refuse("library/reviews", settle, 500, "internal")
+		}
+	}
+
+	bad := decisions[0].(object)["ref"].(object)["id"].(string)
+	files, e := filepath.Glob(filepath.Join(w.work, "*", v86.Dir(), bad+".json"))
+	must(t, e)
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	for _, text := range []string{"{", "null", "{}"} {
+		must(t, os.WriteFile(files[0], []byte(text), 0600))
+		ask("research-decisions", "decisions", bad)
+	}
+}
+
 // A route is either about one study, which its answer is searched for, or somebody
 // thought about what its answer may quote.
 func TestEveryAnswerIsSearched(t *testing.T) {

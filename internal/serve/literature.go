@@ -220,6 +220,12 @@ func leftOut(e error) unread {
 	return unread{Code: code, Message: text}
 }
 
+func lostOne(id string, e error) unread {
+	u := leftOut(e)
+	u.ID = id
+	return u
+}
+
 // filled refuses content that would be read as an object with nothing in it.
 func filled(o refs.Object) error {
 	var content map[string]json.RawMessage
@@ -257,9 +263,7 @@ func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T,
 				x, e = show(o)
 			}
 			if e != nil {
-				u := leftOut(e)
-				u.ID = id
-				left = append(left, u)
+				left = append(left, lostOne(id, e))
 				continue
 			}
 			out = append(out, x)
@@ -473,13 +477,16 @@ func (c *visit) reviews() (any, error) {
 	if e := c.whole(); e != nil {
 		return nil, e
 	}
-	list := []library.ReviewLine{}
+	list, left := []library.ReviewLine{}, []unread{}
 	e := c.look(func(r *library.Reader) error {
-		got, e := r.Reviews()
+		got, lost, e := r.LegibleReviews()
 		list = append(list, got...)
+		for _, n := range lost {
+			left = append(left, lostOne(strconv.Itoa(n), refs.ErrDamaged))
+		}
 		return e
 	})
-	return map[string]any{"reviews": list}, e
+	return map[string]any{"reviews": list, "unread": left}, e
 }
 
 func (c *visit) decisions() (any, error) {
@@ -490,13 +497,29 @@ func (c *visit) decisions() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	var list []refs.Decided
+	list, left := []refs.Decided{}, []unread{}
 	// They are about objects under any of the locks.
-	e = c.bench.Journal.Read(study, refs.Everything(), func(v *refs.View) (e error) {
-		list, e = v.Decisions("", "")
+	e = c.bench.Journal.Read(study, refs.Everything(), func(v *refs.View) error {
+		ids, e := v.IDs("research_decision")
+		for _, id := range ids {
+			o, e := v.Latest("research_decision", id)
+			var d refs.Decision
+			if e == nil {
+				d, e = refs.Read[refs.Decision](o)
+			}
+			if e == nil && d.Kind == "" {
+				e = refs.ErrDamaged
+			}
+			if e != nil {
+				left = append(left, lostOne(id, e))
+				continue
+			}
+			list = append(list, refs.Decided{Ref: o.Ref, Decision: d})
+		}
 		return e
 	})
-	return map[string]any{"decisions": list}, e
+	slices.SortStableFunc(list, func(a, b refs.Decided) int { return a.At.Compare(b.At) })
+	return map[string]any{"decisions": list, "unread": left}, e
 }
 
 var errNotSent = errors.New("检索已取消，没有送出")
@@ -540,36 +563,57 @@ type SearchView struct {
 	Problem string `json:"problem"`
 }
 
-func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
-	out := []SearchView{}
+// recorded shows the kept results of a search and what the researcher made of them.
+func recorded(r *library.Reader, id string) (v SearchView, e error) {
+	o, e := r.Latest("search", id)
+	if e == nil {
+		e = filled(o)
+	}
+	if e != nil {
+		return v, e
+	}
+	rec, e := refs.Read[library.Record](o)
+	if e != nil {
+		return v, e
+	}
+	v = SearchView{Job: id, State: library.Finished, Query: rec.Query, Record: &rec, Labels: []string{}, Empty: rec.Empty()}
+	for _, x := range rec.Results {
+		v.Labels = append(v.Labels, x.Label())
+	}
+	x, e := r.Latest("screening", id)
+	if errors.Is(e, refs.ErrNotFound) {
+		return v, nil
+	}
+	if e == nil {
+		_, e = refs.Read[[]library.Screened](x)
+	}
+	v.Screening = &x
+	return v, e
+}
+
+// Searches also names what it has to leave out. A search is listed as long as it
+// is open, whether its record can be read or not.
+func (b *Bench) Searches(study refs.Study) ([]SearchView, []unread, error) {
+	out, left := []SearchView{}, []unread{}
 	e := b.look(study, func(r *library.Reader) error {
-		list, e := wanted(r, "search", nil)
-		if e != nil {
-			return e
+		ids, e := r.IDs("search")
+		for _, id := range ids {
+			if v, e := recorded(r, id); e != nil {
+				left = append(left, lostOne(id, e))
+			} else {
+				out = append(out, v)
+			}
 		}
-		for _, o := range list {
-			rec, e := refs.Read[library.Record](o)
-			if e != nil {
-				return e
-			}
-			v := SearchView{Job: o.Ref.ID, State: library.Finished, Query: rec.Query, Record: &rec, Labels: []string{}, Empty: rec.Empty()}
-			for _, x := range rec.Results {
-				v.Labels = append(v.Labels, x.Label())
-			}
-			x, e := r.Latest("screening", o.Ref.ID)
-			if e == nil {
-				v.Screening = &x
-			} else if !errors.Is(e, refs.ErrNotFound) {
-				return e
-			}
-			out = append(out, v)
-		}
-		return nil
+		return e
 	})
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	list, e := ledger{b, b.d.Jobs()}.pending()
+	if e != nil {
+		// The jobs of this folder are read as a whole. Any search may be missing.
+		left = append(left, leftOut(e))
+	}
 	for _, p := range list {
 		if p.Study != study {
 			continue
@@ -591,7 +635,7 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
 		}
 		out = append(out, v)
 	}
-	return out, e
+	return out, left, nil
 }
 
 func (c *visit) searches(study refs.Study) (any, error) {
@@ -599,11 +643,15 @@ func (c *visit) searches(study refs.Study) (any, error) {
 	if q.Get("version") != "" {
 		return nil, lineage.ErrBadRequest // a search has none
 	}
-	list, e := c.bench.Searches(study)
+	list, left, e := c.bench.Searches(study)
 	if id := q.Get("id"); id != "" && e == nil {
-		if list = slices.DeleteFunc(list, func(x SearchView) bool { return x.Job != id }); len(list) == 0 {
+		list = slices.DeleteFunc(list, func(x SearchView) bool { return x.Job != id })
+		left = slices.DeleteFunc(left, func(x unread) bool { return x.ID != "" && x.ID != id })
+		if len(list) == 0 && len(left) == 0 {
 			e = refs.ErrNotFound
+		} else if len(list) == 0 {
+			return nil, refs.ErrDamaged
 		}
 	}
-	return map[string]any{"searches": list}, e
+	return map[string]any{"searches": list, "unread": left}, e
 }

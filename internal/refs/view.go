@@ -259,6 +259,16 @@ func (p place) members(r *os.Root, s Study) ([]string, error) {
 // Lines reads the log of an object. The number of a line is its place, and a line
 // that says otherwise is damage.
 func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
+	out, err := v.Legible(kind, id)
+	if err == nil && slices.ContainsFunc(out, func(line json.RawMessage) bool { return line == nil }) {
+		return nil, ErrDamaged
+	}
+	return out, err
+}
+
+// Legible reads a log to show it. A damaged line is nil and the others are still
+// there. Whoever decides something by a log needs all of it.
+func (v *View) Legible(kind, id string) ([]json.RawMessage, error) {
 	p, err := v.readable(kind, id)
 	if err != nil {
 		return nil, err
@@ -284,7 +294,7 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	}
 	for i, line := range out {
 		if !p.numbered(line, i+1) {
-			return nil, ErrDamaged
+			out[i] = nil
 		}
 	}
 	return out, nil

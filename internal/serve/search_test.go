@@ -182,7 +182,7 @@ func TestLibrarySearch(t *testing.T) {
 	if j, e = s.Get(waiting); e != nil || state(j) != library.Sent || j.CostState != "committed" {
 		t.Fatalf("%+v %v", j, e)
 	}
-	list, e := without.Searches(v86)
+	list, _, e := without.Searches(v86)
 	must(t, e)
 	if !slices.ContainsFunc(list, func(v SearchView) bool { return v.Job == waiting && v.State == library.AwaitingAdapter }) {
 		t.Fatalf("%+v", list)
@@ -388,10 +388,10 @@ func TestOneDamagedRecord(t *testing.T) {
 			bound, e := j.Search()
 			must(t, e)
 			spoil(t, filepath.Join(x.work, outgoingFile(bound.Egress)))
-			if list, e := x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Unverified || list[0].Problem == "" || list[0].Query.Query != "" {
+			if list, _, e := x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Unverified || list[0].Problem == "" || list[0].Query.Query != "" {
 				t.Errorf("%+v %v", list, e)
 			}
-			if list, e := x.Searches(other); e != nil || len(list) != 1 || list[0].Problem != "" || list[0].Query.Query != "lost" {
+			if list, _, e := x.Searches(other); e != nil || len(list) != 1 || list[0].Problem != "" || list[0].Query.Query != "lost" {
 				t.Errorf("%+v %v", list, e)
 			}
 			if e := x.Reconcile(t.Context()); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), j.ID) {
@@ -400,10 +400,10 @@ func TestOneDamagedRecord(t *testing.T) {
 			if j := x.job("lost-other"); j.Cost != 3 || j.CostState != "settled" {
 				t.Errorf("%+v", j)
 			}
-			if list, e := x.Searches(other); e != nil || len(list) != 1 || list[0].State != library.Finished {
+			if list, _, e := x.Searches(other); e != nil || len(list) != 1 || list[0].State != library.Finished {
 				t.Errorf("%+v %v", list, e)
 			}
-			list, e := x.Searches(v86)
+			list, _, e := x.Searches(v86)
 			if j := x.job("lost-v86"); e != nil || len(list) != 1 || list[0].Record != nil || j.Exec != "unverified" {
 				t.Errorf("it has a result now: %+v %+v %v", list, j, e)
 			}
@@ -604,7 +604,7 @@ func TestSearchOnItsWay(t *testing.T) {
 	if out, e := other.Ask(t.Context(), v86, q); e != nil || out.State != library.Sent {
 		t.Error("asked again:", out, e)
 	}
-	if list, e := other.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Sent {
+	if list, _, e := other.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Sent {
 		t.Error(list, e)
 	}
 	if j, e := s.Searched("way"); e != nil || state(j) != library.Sent || j.CostState != "committed" {
