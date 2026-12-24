@@ -264,8 +264,8 @@ func (m *moment) verify(event string, early bool) {
 		}
 	case !early && event != "kill" && event != "settings" && event != "resend":
 		states = []string{"completed", "stopped"}
-		if m.point == "assist-started" && m.count() == 0 {
-			want, states = 0, states[1:] // it ended before the program had noted that it ran
+		if m.channel == "helper" && m.point == "assist-started" && m.count() == 0 {
+			want, states = 0, []string{"stopped"} // it was ended before it could do anything
 		}
 	}
 	if s := again(); m.count() != want || !slices.Contains(states, s) {
