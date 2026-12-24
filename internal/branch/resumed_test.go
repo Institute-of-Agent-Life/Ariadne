@@ -3,6 +3,7 @@ package branch
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"testing"
 	"time"
 
@@ -149,6 +150,68 @@ func TestReplaceWaited(t *testing.T) {
 		}
 	}
 }
+
+// The source is asked last, after the wait for the budget and right before the
+// permission is issued. If it changed, nothing starts and nothing is kept back.
+func TestReplaceLate(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]struct {
+		break_ func(x *stored)
+		want   error
+	}{
+		"moved":   {func(x *stored) { x.data = append(x.data[:len(x.data):len(x.data)], '\n') }, ErrStale},
+		"revoked": {func(x *stored) { x.err = fs.ErrPermission }, fs.ErrPermission},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := inputs(t, nil)
+			source := f.output("one")
+			next := recell(t, f.original(t, comments), "comment_id", map[string]map[string]string{"c00650": {"label": "0"}})
+			p := f.propose(t, f.input("late", f.put(t, comments, source, next)))
+			good := *f.shelf[canonical(source)]
+			req := f.authorize(t, p)
+			idle, e := budget.Status(f.Jobs(), "t01", "")
+			must(t, e)
+			check := func(kind, request string, e error) {
+				t.Helper()
+				j, _ := f.Jobs().Get(jobs.ID(request))
+				if !errors.Is(e, change.want) || j == nil || j.Outcome != "blocked" || j.Receipt != nil {
+					t.Fatal(kind, "started", j, e)
+				}
+				if _, e := f.Dispatcher.work.Stat("jobs/" + j.ID + "/started"); !os.IsNotExist(e) {
+					t.Error(kind, "started", e)
+				}
+				if now, e := budget.Status(f.Jobs(), "t01", ""); e != nil || now != idle {
+					t.Error(kind, "amount kept", now, idle, e)
+				}
+				f.reopen(t)
+				must(t, f.Jobs().Recover())
+				if again, e := f.Jobs().Get(j.ID); e != nil || again.Outcome != "blocked" {
+					t.Error(again, e)
+				}
+				*f.shelf[canonical(source)] = good
+			}
+			spoil := func() { change.break_(f.shelf[canonical(source)]) }
+			f.interrupt = at("cost-reserved", spoil)
+			_, e = f.PreviewRequest("late-preview", p.ID)
+			check("preview", "late-preview", e)
+			f.interrupt = at("cost-reserved", spoil)
+			_, e = f.Run(req)
+			check("run", req.RequestID, e)
+			if got := newRuns(t, f.fixture); len(got) != 0 {
+				t.Error("archived", got)
+			}
+			if uses, _ := list(f.Dispatcher.work, "authorizations/"+req.Authorization+"/uses/0"); len(uses) != 0 {
+				t.Error("used", uses)
+			}
+			req.RequestID = "after"
+			if r, e := f.Run(req); e != nil || r.Status != "succeeded" {
+				t.Fatal(r, e)
+			}
+		})
+	}
+}
+
 func bindingOf(t *testing.T, j *jobs.Job) Binding {
 	t.Helper()
 	x, e := decodeRun(j)

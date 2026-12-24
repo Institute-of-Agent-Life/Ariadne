@@ -97,7 +97,9 @@ func parseCSV(b []byte, key string) (table, error) {
 	}
 	return s.table, nil
 }
-func readSheet(raw []byte, key []string) (*sheet, error) {
+func readSheet(raw []byte, key []string) (*sheet, error) { return readCells(raw, key, ',') }
+func readTabs(raw []byte, key []string) (*sheet, error)  { return readCells(raw, key, '\t') }
+func readCells(raw []byte, key []string, comma rune) (*sheet, error) {
 	var r *csv.Reader
 	if utf8.Valid(raw) {
 		r = baseline.NewCSVReader(raw)
@@ -105,6 +107,7 @@ func readSheet(raw []byte, key []string) (*sheet, error) {
 	if r == nil {
 		return nil, ErrInvalid
 	}
+	r.Comma = comma
 	s := &sheet{table: table{}}
 	var e error
 	s.columns, e = r.Read()

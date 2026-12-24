@@ -88,85 +88,130 @@ func (s shelf) Open(x branch.Source) ([]byte, string, refs.Study, error) {
 func TestReplacedInputs(t *testing.T) {
 	t.Parallel()
 	const panel, notices, pipeline = "data/panel.csv", "data/notices.csv", "scripts/pipeline.py"
-	examples := "../../examples/p06-app/"
-	tmp := t.TempDir()
-	f := &fixture{runs: tmp + "/runs", work: tmp + "/work"}
-	line, code, e := baseline.Run(examples+"A.manifest.json", f.runs)
-	if e != nil || code != 0 {
-		t.Fatal(line, e)
-	}
-	f.base = strings.Fields(line)[1]
-	must(t, os.Mkdir(f.work, 0700))
-	f.open(t)
-	t.Cleanup(func() { f.Close() })
-	source := shelf{}
-	f.Inputs = source
-	replaced := func(file, old, next string) branch.Replace {
-		t.Helper()
-		raw := read(t, examples+file)
-		if bytes.Count(raw, []byte(old)) != 1 {
-			t.Fatal("fixture mismatch", file)
-		}
-		data := bytes.Replace(raw, []byte(old), []byte(next), 1)
-		r := branch.Replace{Path: file, Role: "input", Old: versionfs.Hash(raw), SHA256: versionfs.Hash(data)}
-		if r.Source.Output = (&branch.Archived{Run: refs.Ref{Study: refs.Study{ID: "t04", Synthetic: true}, Kind: "run", ID: f.base, SHA256: strings.Repeat("a", 64)}, Path: "out/" + r.SHA256}); file == pipeline {
-			r.Role, r.Source = "script", branch.Source{Script: &branch.ScriptSource{Upload: r.SHA256}}
-		}
-		source[shelved(r.Source)] = data
-		return r
-	}
-	for name, tc := range map[string]struct {
-		r    branch.Replace
-		kind string // of something that has to be listed
-		key  string
+	moved := [3]string{notices, "n0003,a01-2025-01,", "n0003,a01-2025-02,"}
+	for name, cases := range map[string]map[string]struct {
+		change [3]string // a file, what it says, and what it says now
+		listed []string  // rows that have to be there, with some of their fields
 	}{
-		"panel":  {replaced(panel, "a01-2025-01,a01,2025-01,8.7229786", "a01-2025-01,a01,2025-01,"), "sample", "a01-2025-01"},
-		"unit":   {replaced(notices, "n0003,a01-2025-01,", "n0003,a01-2025-02,"), "record", "n0003"},
-		"script": {replaced(pipeline, "month=row[\"month\"], x=100*num/den", "month=row[\"month\"], x=50*num/den"), "unit", "a01-2025-01"},
+		"linked": {
+			"panel":  {[3]string{panel, "a01-2025-01,a01,2025-01,8.7229786", "a01-2025-01,a01,2025-01,"}, []string{"sample a01-2025-01 removed：unit a01-2025-01 → —"}},
+			"unit":   {moved, []string{"record n0003 moved：", "unit a01-2025-01 → a01-2025-02", "group a01-2025-01/g", " → a01-2025-02/g"}},
+			"script": {[3]string{pipeline, "month=row[\"month\"], x=100*num/den", "month=row[\"month\"], x=50*num/den"}, []string{"unit a01-2025-01 x "}},
+		},
+		// Nothing declared leads from the sample to the estimate here.
+		"unlinked": {"unit": {moved, []string{"record n0003 moved："}}},
 	} {
-		p, e := f.Propose(branch.Input{RequestID: "inputs-" + name, Base: branch.Base{Run: f.base}, Scope: "inputs", Reason: "合成提案理由", Label: "合成", Purpose: "核对", CreatedBy: "proposer", Replace: []branch.Replace{tc.r}})
-		must(t, e)
-		if p.Code != nil {
-			f.granted(t, p)
-		}
-		v, e := f.Preview(p.ID)
-		must(t, e)
-		r := f.deferral(p)
-		r.Study = record.Study{ID: "t04", Synthetic: true}
-		groups := f.examine(t, r).Groups
-		if len(groups) == 0 {
-			t.Fatal(name, "no groups")
-		}
-		for _, g := range groups {
-			var steps, want, rows, differ []string
-			for _, a := range append(slices.Clone(g.Required), g.Candidates...) {
-				steps = append(steps, a.ID+" "+a.Detail)
-			}
-			for _, d := range v.Downstream {
-				want = append(want, d.ID+" "+d.Status)
-			}
-			for _, a := range g.Computed {
-				if a.Detail == "" {
-					t.Error(name, "nothing is said about", a.ID)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			examples := tmp + "/src/"
+			must(t, os.CopyFS(examples, os.DirFS("../../examples/p06-app")))
+			if name == "unlinked" {
+				old := read(t, examples+"t04.lineage.json")
+				var x map[string]any
+				must(t, json.Unmarshal(old, &x))
+				flow := x["flow"].(map[string]any)
+				n := len(flow["edges"].([]any))
+				flow["edges"] = slices.DeleteFunc(flow["edges"].([]any), func(e any) bool { return e.(map[string]any)["id"] == "fe-5" })
+				if len(flow["edges"].([]any)) != n-1 {
+					t.Fatal("fixture mismatch")
 				}
-				rows = append(rows, a.Kind+" "+a.ID)
+				next := encode(x)
+				manifest := bytes.Replace(read(t, examples+"A.manifest.json"), []byte(versionfs.Hash(old)), []byte(versionfs.Hash(next)), 1)
+				must(t, os.WriteFile(examples+"t04.lineage.json", next, 0600))
+				must(t, os.WriteFile(examples+"A.manifest.json", manifest, 0600))
 			}
-			for _, c := range v.DataChanges {
-				if kind := map[string]string{"membership": "record", "unit": "unit", "sample": "sample"}[c.Level]; kind != "" {
-					differ = append(differ, kind+" "+c.Key)
+			f := &fixture{runs: tmp + "/runs", work: tmp + "/work"}
+			line, code, e := baseline.Run(examples+"A.manifest.json", f.runs)
+			if e != nil || code != 0 {
+				t.Fatal(line, e)
+			}
+			f.base = strings.Fields(line)[1]
+			must(t, os.Mkdir(f.work, 0700))
+			f.open(t)
+			t.Cleanup(func() { f.Close() })
+			source := shelf{}
+			f.Inputs = source
+			for request, tc := range cases {
+				file, raw := tc.change[0], read(t, examples+tc.change[0])
+				if bytes.Count(raw, []byte(tc.change[1])) != 1 {
+					t.Fatal("fixture mismatch", file)
+				}
+				data := bytes.Replace(raw, []byte(tc.change[1]), []byte(tc.change[2]), 1)
+				r := branch.Replace{Path: file, Role: "input", Old: versionfs.Hash(raw), SHA256: versionfs.Hash(data)}
+				if r.Source.Output = (&branch.Archived{Run: refs.Ref{Study: refs.Study{ID: "t04", Synthetic: true}, Kind: "run", ID: f.base, SHA256: strings.Repeat("a", 64)}, Path: "out/" + r.SHA256}); file == pipeline {
+					r.Role, r.Source = "script", branch.Source{Script: &branch.ScriptSource{Upload: r.SHA256}}
+				}
+				source[shelved(r.Source)] = data
+				p, e := f.Propose(branch.Input{RequestID: "inputs-" + request, Base: branch.Base{Run: f.base}, Scope: "inputs", Reason: "合成提案理由", Label: "合成", Purpose: "核对", CreatedBy: "proposer", Replace: []branch.Replace{r}})
+				must(t, e)
+				if p.Code != nil {
+					f.granted(t, p)
+				}
+				for _, previewed := range []bool{false, true} {
+					v := &branch.Preview{}
+					if previewed {
+						v, e = f.Preview(p.ID)
+						must(t, e)
+					}
+					f.sameAsPreview(t, p, v, previewed, name == "linked", tc.listed)
 				}
 			}
-			for _, list := range [][]string{steps, want, rows, differ} {
-				slices.Sort(list)
+		})
+	}
+}
+
+// sameAsPreview compares the groups of a decision with the preview of its proposal.
+func (f *fixture) sameAsPreview(t *testing.T, p *branch.Proposal, v *branch.Preview, previewed, linked bool, listed []string) {
+	t.Helper()
+	r := f.deferral(p)
+	r.Study = record.Study{ID: "t04", Synthetic: true}
+	groups := f.examine(t, r).Groups
+	if len(groups) == 0 {
+		t.Fatal(p.RequestID, "no groups")
+	}
+	for _, g := range groups {
+		var steps, want, rows, differ []string
+		for _, a := range append(slices.Clone(g.Required), g.Candidates...) {
+			steps = append(steps, a.ID+" "+a.Detail)
+		}
+		if at := slices.ContainsFunc(steps, func(s string) bool { return strings.HasPrefix(s, "x ") }); at != linked || linked == (len(g.Required) == 0) || g.Untraceable == linked || g.Previewed != previewed {
+			t.Errorf("%s: %+v", p.RequestID, g)
+		}
+		if !linked && !slices.ContainsFunc(steps, func(s string) bool { return strings.HasPrefix(s, "f-sample ") }) {
+			t.Error("the known steps are gone", steps)
+		}
+		if strings.HasSuffix(p.RequestID, "panel") && slices.ContainsFunc(steps, func(s string) bool { return strings.HasPrefix(s, "f-agg ") }) {
+			t.Error("the panel does not reach the shares", steps)
+		}
+		if !previewed {
+			continue
+		}
+		for _, d := range v.Downstream {
+			want = append(want, d.ID+" "+d.Status)
+		}
+		shown := ""
+		for _, a := range g.Computed {
+			if a.Detail == "" {
+				t.Error(p.RequestID, "nothing is said about", a.ID)
 			}
-			if !g.Previewed || g.Untraceable || !slices.Equal(steps, want) || !slices.Equal(rows, differ) {
-				t.Errorf("%s: %+v\n%v\n%v\n%v\n%v", name, g.Cause, steps, want, rows, differ)
+			rows = append(rows, a.Kind+" "+a.ID)
+			shown += a.Kind + " " + a.ID + " " + a.Detail + "\n"
+		}
+		for _, c := range v.DataChanges {
+			if kind := map[string]string{"membership": "record", "unit": "unit", "sample": "sample"}[c.Level]; kind != "" {
+				differ = append(differ, kind+" "+c.Key)
 			}
-			if tc.kind != "" && !slices.Contains(rows, tc.kind+" "+tc.key) {
-				t.Error(name, tc.key, "is not listed", rows)
-			}
-			if name == "panel" && slices.ContainsFunc(steps, func(s string) bool { return strings.HasPrefix(s, "f-agg ") }) {
-				t.Error("the panel does not reach the shares", steps)
+		}
+		for _, list := range [][]string{steps, want, rows, differ} {
+			slices.Sort(list)
+		}
+		if !slices.Equal(steps, want) || !slices.Equal(rows, differ) {
+			t.Errorf("%s: %+v\n%v\n%v\n%v\n%v", p.RequestID, g.Cause, steps, want, rows, differ)
+		}
+		for _, text := range listed {
+			if !strings.Contains(shown, text) {
+				t.Errorf("%s: %q is not listed\n%s", p.RequestID, text, shown)
 			}
 		}
 	}

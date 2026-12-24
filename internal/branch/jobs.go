@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -118,13 +119,7 @@ func (d *Dispatcher) registrationStore(p *Proposal, b *baseData) *jobs.Store {
 func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
 	policy.Attach(s, resolve)
-	review := s.Check
-	s.Check = func(j *jobs.Job) error {
-		if e := review(j); e != nil {
-			return e
-		}
-		return d.sourced(j)
-	}
+	s.Clear = d.sourced
 	s.CheckConflict = d.checkConflict
 	s.CheckDebit = d.checkDebit
 	s.VerifyReuse = func(j *jobs.Job) error { _, e := d.reuseResult(j); return e }
@@ -774,6 +769,13 @@ func (d *Dispatcher) drift(x Binding, v *baseline.VerifiedRun, p *Proposal, b *b
 		}
 	}
 	if p.Scope == scopeInputs {
+		// The preview listed what else it wrote by the digest only.
+		for file, sha := range prev.Outputs {
+			table := slices.ContainsFunc(results, func(level string) bool { return b.result(level) == file })
+			if !table && collected(v, file) != sha {
+				diff["outputs/"+file] = true
+			}
+		}
 		if e = d.driftInputs(v, p, b, sample, diff); e != nil {
 			return nil, e
 		}

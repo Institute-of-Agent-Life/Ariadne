@@ -113,15 +113,36 @@ func (b *baseData) replaceable(name string) (*baseline.Source, error) {
 	if control {
 		return nil, fmt.Errorf("%w: %q 是控制档，不能替换", ErrScope, name)
 	}
-	declared, _, e := b.described(name)
+	table, e := b.table(f.SHA256)
 	if e != nil {
-		return nil, e
+		return nil, fmt.Errorf("%w: 不能确定 %q 是不是登记的表：%w", ErrScope, name, e)
 	}
-	data := f.Rows != nil || len(declared) > 0 || isSidecar(name)
-	if data && f.Role != "input" || !data && f.Role != "script" {
+	ok := f.Role == "script" && !table && slices.Contains(languages, path.Ext(name))
+	if f.Role == "input" {
+		ok = table || isSidecar(name) || slices.Contains([]string{".csv", ".tsv"}, path.Ext(key))
+	}
+	if !ok {
 		return nil, fmt.Errorf("%w: %q 没有登记为资料或脚本", ErrScope, name)
 	}
 	return f, nil
+}
+
+// table reports whether the base says that this content is a table: a sidecar by
+// its digest, or the manifest or a declaration by the path of a file that has it.
+func (b *baseData) table(sha string) (bool, error) {
+	for _, f := range b.manifest.Files {
+		if x := new(sidecar); isSidecar(f.Path) && exact(b.files[f.Path], x) == nil && x.CSV == sha {
+			return true, nil
+		}
+		if f.SHA256 != sha {
+			continue
+		}
+		keys, columns, e := b.described(f.Path)
+		if e != nil || f.Rows != nil || len(keys)+len(columns) > 0 {
+			return e == nil, e
+		}
+	}
+	return false, nil
 }
 
 // exchanged states the change by the digests of the list of files, so that every
@@ -158,6 +179,11 @@ func (b *baseData) admitsReplace(p *Proposal) error {
 		if r.Role != f.Role || !r.Source.from(r, b.study()) || !contentHash.MatchString(r.SHA256) || r.SHA256 == r.Old && r.Source.Measurement == nil {
 			return fmt.Errorf("%w: %q 的替换来源不符", ErrScope, r.Path)
 		}
+		if r.Role == "script" {
+			if table, e := b.table(r.SHA256); e != nil || table {
+				return errors.Join(e, fmt.Errorf("%w: %q 的新内容是登记过的表，不是脚本", ErrScope, r.Path))
+			}
+		}
 	}
 	want := b.exchanged(p.Replace)
 	if want[0].Old == want[0].New || !reflect.DeepEqual(p.Changes, want) {
@@ -180,7 +206,7 @@ func (b *baseData) paired(p *Proposal) error {
 	for i := range p.Replace {
 		r := &p.Replace[i]
 		by[r.Path] = r
-		data = data || r.Role != "script" || !slices.Contains(languages, path.Ext(r.Path))
+		data = data || r.Role != "script"
 		if r.Source.Measurement != nil && isSidecar(r.Path) != (r.Source.File == "sidecar") {
 			return fmt.Errorf("%w: %q 与测量的档案种类不符", ErrScope, r.Path)
 		}
@@ -215,6 +241,9 @@ func (b *baseData) paired(p *Proposal) error {
 			}
 			if exact(p.inputs[f.Path], &next) != nil || next.CSV != table.SHA256 || next.Measurement != *from || next.Study != from.Study {
 				return fmt.Errorf("%w: %q 的说明与所换的表不符", ErrStale, f.Path)
+			}
+			if slices.ContainsFunc(p.Replace, func(r Replace) bool { return r.Role == "script" && r.SHA256 == next.CSV }) {
+				return fmt.Errorf("%w: %q 说明的表不能作为脚本", ErrScope, f.Path)
 			}
 		}
 	}

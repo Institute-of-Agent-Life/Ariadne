@@ -254,6 +254,18 @@ func TestReplaceDeclaredKeys(t *testing.T) {
 	if _, e = f.Dispatcher.base(res.Run); e != nil {
 		t.Error("no base", e)
 	}
+	// Every key that the study declares for a table holds, not only the first.
+	const row = "a01-2025-02,a01,2025-02,"
+	for name, tc := range map[string]string{"second key twice": "a01-2025-02,a01,2025-01,", "second key empty": "a01-2025-02,,2025-02,"} {
+		v := f.failsPreview(t, f.input("panel-"+sum([]byte(name))[:8], f.pair(t, panel, 2, edit(panel, row, tc))...))
+		if v.ExitCode != -1 || !strings.Contains(v.Error, "键 app、month") {
+			t.Error(name, v.ExitCode, v.Error)
+		}
+	}
+	other := f.propose(t, f.input("panel", f.pair(t, panel, 2, edit(panel, row+"9.0671755", row+"9.1671755"))...))
+	if v, e := f.Preview(other.ID); e != nil || !v.InScope || find(v.DataChanges, "input", panel, "a01-2025-02") == nil {
+		t.Error("lawful keys", v, e)
+	}
 	for name, tc := range map[string]struct {
 		data []byte
 		says string
@@ -279,13 +291,17 @@ func TestReplaceIncoherent(t *testing.T) {
 	alters := func(name, from, to string) string {
 		return fmt.Sprintf("    p = OUT/%q; q = p.read_text(); assert %q in q; p.write_text(q.replace(%q, %q, 1))\n", name, from, from, to)
 	}
+	const differ, flags, listed = "的入样标志与样本名单不一致", "product_month.csv", "sample.csv"
 	for name, tc := range map[string]struct{ file, from, to, says, hides string }{
-		"unit gone":   {"", "", "", "成员 n0001 的单位", ""},
-		"flag":        {"product_month.csv", ",computable,1", ",computable,perhaps", "outputs/out/product_month.csv 第 1 行 列 in_sample：无效的入样标志或状态", "perhaps"},
-		"number":      {"membership.csv", "同月首次通报,1", "同月首次通报,heavy", "outputs/out/membership.csv 第 1 行 列 weight：无效的保留标志、分子标志或权重", "heavy"},
-		"rule":        {"membership.csv", "n0001,text", "n0001,unheard", "outputs/out/membership.csv 第 1 行 列 rule：未定义的规则", "unheard"},
-		"no unit":     {"product_month.csv", "a01-2025-02,", "a01-2030-02,", "的单位不在单位表", "a01-20"},
-		"sample only": {"sample.csv", "a01-2025-01", "a01-2030-01", "样本单位 a01-2030-01", ""},
+		"listed without a flag": {flags, ",computable,1", ",computable,0", "单位 a01-2025-01 " + differ, ""},
+		"flag without a place":  {listed, "a01-2025-01\n", "", "单位 a01-2025-01 " + differ, ""},
+		"as many of both":       {"", "", "", "单位 a01-2025-01 " + differ, ""},
+		"unit gone":             {"", "", "", "成员 n0001 的单位", ""},
+		"flag":                  {"product_month.csv", ",computable,1", ",computable,perhaps", "outputs/out/product_month.csv 第 1 行 列 in_sample：无效的入样标志或状态", "perhaps"},
+		"number":                {"membership.csv", "同月首次通报,1", "同月首次通报,heavy", "outputs/out/membership.csv 第 1 行 列 weight：无效的保留标志、分子标志或权重", "heavy"},
+		"rule":                  {"membership.csv", "n0001,text", "n0001,unheard", "outputs/out/membership.csv 第 1 行 列 rule：未定义的规则", "unheard"},
+		"no unit":               {"product_month.csv", "a01-2025-02,", "a01-2030-02,", "的单位不在单位表", "a01-20"},
+		"sample only":           {"sample.csv", "a01-2025-01", "a01-2030-01", "样本单位 a01-2030-01", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var in Input
@@ -295,7 +311,11 @@ func TestReplaceIncoherent(t *testing.T) {
 				data := []byte(strings.Replace(raw, line, "", 1))
 				in = f.input("gone", f.pair(t, panel, 2, data)...)
 			} else {
-				next := strings.Replace(f.original(t, pipeline), "    if args.preview:\n", alters(tc.file, tc.from, tc.to)+"    if args.preview:\n", 1)
+				lines := alters(tc.file, tc.from, tc.to)
+				if name == "as many of both" {
+					lines = alters(flags, ",computable,1", ",computable,0") + alters(listed, "a01-2025-02\n", "")
+				}
+				next := strings.Replace(f.original(t, pipeline), "    if args.preview:\n", lines+"    if args.preview:\n", 1)
 				in = f.input("i-"+sum([]byte(name))[:8], f.put(t, pipeline, upload(next), []byte(next)))
 			}
 			p := f.propose(t, in)
@@ -437,6 +457,9 @@ func TestReplaceMismatch(t *testing.T) {
 	const written = `    (OUT/"model.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+"\n", encoding="utf8")` + "\n"
 	f := modelled(t, nil)
 	unread := []string{"model_report"}
+	const touches = written + `    open("data/notices.csv", "a").write("\n")` + "\n"
+	const drops = written + `    (OUT/"sample.csv").unlink()` + "\n"
+	next := recell(t, f.original(t, notices), "notice", map[string]map[string]string{"n0001": {"label": "0"}, "n0002": {"label": "1"}})
 	for name, tc := range map[string]struct {
 		code string
 		keys []string
@@ -448,23 +471,35 @@ func TestReplaceMismatch(t *testing.T) {
 		"twice":           {strings.Replace(written, `+"\n"`, `.replace('"n":', '"n": 95, "n":', 1)`, 1), unread},
 		"absent":          {`    # ` + "\n", unread},
 		"fails by itself": {"    sys.exit(4)\n", []string{}},
-		"same":            {report, nil},
-		"term":            {report + `    report["term"] = "z"` + "\n", []string{"model_report.term"}},
-		"size":            {report + `    report["n"] -= 1` + "\n", []string{"model_report.n"}},
-		"no size":         {report + `    del report["n"]` + "\n", unread},
-		"schema":          {report + `    report["schema"] = "other"` + "\n", []string{"model_report"}},
-		"row":             {report + `    p = OUT/"membership.csv"; p.write_text(p.read_text().replace("同月首次通报", "首次", 1))` + "\n", []string{"n0001"}},
+		// The report is complete in all of these.
+		"writes data":            {touches, []string{notices}},
+		"writes data, recovered": {touches, []string{notices}},
+		"no list":                {drops, []string{"outputs/out/sample.csv"}},
+		"no list, recovered":     {drops, []string{"outputs/out/sample.csv"}},
+		"writes both":            {touches + `    p = OUT/"product_month.csv"; p.unlink()` + "\n", []string{notices, "outputs/out/product_month.csv"}},
+		"writes and fails":       {touches + "    sys.exit(4)\n", []string{}},
+		"another output":         {written + `    (OUT/"frame.csv").unlink()` + "\n", []string{}},
+		"same":                   {report, nil},
+		"term":                   {report + `    report["term"] = "z"` + "\n", []string{"model_report.term"}},
+		"size":                   {report + `    report["n"] -= 1` + "\n", []string{"model_report.n"}},
+		"no size":                {report + `    del report["n"]` + "\n", unread},
+		"schema":                 {report + `    report["schema"] = "other"` + "\n", []string{"model_report"}},
+		"row":                    {report + `    p = OUT/"membership.csv"; p.write_text(p.read_text().replace("同月首次通报", "首次", 1))` + "\n", []string{"n0001"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			old := written
 			if strings.HasPrefix(tc.code, report) {
 				old = report
 			}
-			next := f.amended(t, pipeline, old, tc.code+"    # "+name+"\n")
-			p := f.propose(t, f.input("m-"+strings.ReplaceAll(name, " ", "-"), f.put(t, pipeline, upload(next), []byte(next))))
+			script := f.amended(t, pipeline, old, tc.code+"    # "+name+"\n")
+			list := []Replace{f.put(t, pipeline, upload(script), []byte(script))}
+			if strings.HasPrefix(tc.code, touches) {
+				list = append(list, f.put(t, notices, f.output("one"), next))
+			}
+			p := f.propose(t, f.input("m-"+sum([]byte(name))[:8], list...))
 			f.allowStudy(t, p)
 			req := f.authorize(t, p)
-			if name == "absent" {
+			if name == "absent" || strings.HasSuffix(name, "recovered") {
 				// A recovery comes to the same answer as the run would have.
 				f.interrupt = stopAt("published")
 				if _, e := f.Run(req); !errors.Is(e, errStopped) {
@@ -475,7 +510,7 @@ func TestReplaceMismatch(t *testing.T) {
 			}
 			res, e := f.Run(req)
 			must(t, e)
-			if name == "fails by itself" {
+			if len(tc.keys) == 0 && tc.keys != nil {
 				if e = f.CheckQuarantine(res.Run); res.Status != "failed" || res.Reason != "" || e != nil {
 					t.Fatal(res, e)
 				}
@@ -500,16 +535,68 @@ func TestReplaceMismatch(t *testing.T) {
 	}
 }
 
+// A preview can declare more files than the three tables. They are listed by their
+// digest, and the run has to have the same.
+func TestReplaceOtherOutput(t *testing.T) {
+	t.Parallel()
+	const program, begins, ends = "scripts/pipeline.py", "    unit_rows = []\n", `    print("END MODEL")` + "\n"
+	const writes = `    (OUT/"notes.txt").write_text("%s")` + "\n"
+	f := modelled(t, func(manifest string) {
+		root := filepath.Dir(manifest)
+		for name, change := range map[string][2]string{program: {begins, fmt.Sprintf(writes, "base") + begins}, "levers.json": {`"out/sample.csv"`, `"out/sample.csv", "out/notes.txt"`}} {
+			old := string(read(t, filepath.Join(root, name)))
+			if strings.Count(old, change[0]) != 1 {
+				t.Fatal("fixture mismatch", name)
+			}
+			register(t, manifest, name, map[bool]string{true: "script", false: "support"}[name == program], []byte(strings.Replace(old, change[0], change[1], 1)))
+		}
+		old := string(read(t, manifest))
+		next := strings.Replace(old, `"out/product_month.csv"`, `"out/product_month.csv","out/notes.txt"`, 1)
+		if strings.Count(old, `"out/product_month.csv"`) != 1 {
+			t.Fatal("fixture mismatch")
+		}
+		must(t, os.WriteFile(manifest, []byte(next), 0600))
+	})
+	for name, tc := range map[string]struct{ late, differs string }{
+		"same":  {"", ""},
+		"other": {fmt.Sprintf(writes, "late"), "outputs/out/notes.txt"},
+		"gone":  {`    (OUT/"notes.txt").unlink()` + "\n", "outputs/out/notes.txt"},
+	} {
+		next := strings.Replace(f.amended(t, program, fmt.Sprintf(writes, "base"), fmt.Sprintf(writes, "new")), ends, tc.late+ends, 1)
+		p := f.propose(t, f.input("o-"+name, f.put(t, program, upload(next), []byte(next))))
+		f.allowStudy(t, p)
+		req := f.authorize(t, p)
+		if v, e := f.ReadPreview(p.ID, 1); e != nil || find(v.DataChanges, "output", "out/notes.txt", "") == nil {
+			t.Error(name, "not listed", e)
+		}
+		if res, e := f.Run(req); e != nil || res.Differences != tc.differs || (res.Status == "succeeded") != (tc.differs == "") {
+			t.Error(name, res, e)
+		}
+	}
+}
+
 // A base that declares a model and has no report that can be compared leaves the
 // estimate of a run unchecked. That is not the same as having no model.
 func TestReplaceUnreadableReport(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ file, old, new string }{
-		"size as text":   {"scripts/pipeline.py", `n=len(frame), inference`, `n=str(len(frame)), inference`},
-		"other case":     {"scripts/pipeline.py", `term="x",`, `term="x", Term="z",`},
-		"declaration":    {"model.json", `"output"`, `"Output": "out/frame.csv", "output"`},
-		"no such output": {"model.json", `"out/model.json"`, `"out/other.json"`},
-		"readable":       {"model.json", `"output"`, `"note": "x", "output"`},
+	const program, model, checks = "scripts/pipeline.py", "model.json", "audit.json"
+	// says is what the proposal is refused with. A report is only read later.
+	for name, tc := range map[string]struct{ file, old, new, says string }{
+		"size as text":   {program, `n=len(frame), inference`, `n=str(len(frame)), inference`, ""},
+		"other case":     {program, `term="x",`, `term="x", Term="z",`, ""},
+		"no such output": {model, `"out/model.json"`, `"out/other.json"`, ""},
+		"readable":       {model, `"output"`, `"note": "x", "output"`, ""},
+		"checks":         {checks, `"frame": {`, `"note": "x", "frame": {`, ""},
+		"output twice":   {model, `"output"`, `"Output": "out/frame.csv", "output"`, "$.output"},
+		"no output":      {model, `"output": "out/model.json",`, ``, "$.output"},
+		"no schema":      {model, `"schema": "ariadne.model-decl/v1",`, ``, "$.schema"},
+		"stage as text":  {model, `"stage": {`, `"stage": "0", "was": {`, "stage"},
+		"stage null":     {model, `"stage": {`, `"stage": null, "was": {`, "$.stage"},
+		"frame as list":  {checks, `"frame": {`, `"frame": [], "was": {`, "frame"},
+		"frame named":    {checks, `"frame": {`, `"Frame": {`, "應為 $.frame"},
+		"time as text":   {checks, `"time": {`, `"time": "2025", "was": {`, "time"},
+		"no candidates":  {checks, `"candidates": {`, `"candidates": null, "was": {`, "$.candidates"},
+		"checks schema":  {checks, `"schema": "ariadne.audit/v1",`, ``, "$.schema"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := modelled(t, func(manifest string) {
@@ -517,12 +604,16 @@ func TestReplaceUnreadableReport(t *testing.T) {
 				if strings.Count(old, tc.old) != 1 {
 					t.Fatal("fixture mismatch")
 				}
-				role := map[bool]string{true: "support", false: "script"}[tc.file == "model.json"]
+				role := map[bool]string{true: "script", false: "support"}[tc.file == program]
 				register(t, manifest, tc.file, role, []byte(strings.Replace(old, tc.old, tc.new, 1)))
 			})
 			next := recell(t, f.original(t, notices), "notice", map[string]map[string]string{"n0001": {"label": "0"}, "n0002": {"label": "1"}})
 			in := f.input("report", f.put(t, notices, f.output("one"), next))
-			if name == "readable" {
+			if tc.says != "" {
+				f.refuses(t, in, ErrInvalid, tc.says)
+				return
+			}
+			if name == "readable" || name == "checks" {
 				if v, e := f.Preview(f.propose(t, in).ID); e != nil || !v.InScope || v.Note != "" {
 					t.Fatal(v, e)
 				}
