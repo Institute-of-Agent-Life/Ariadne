@@ -7,6 +7,9 @@ import { prepare } from './study'
 type Study = ReturnType<typeof prepare>
 type LocateRequest = { context: Context; to: MapName }
 
+// What starts the app with a window that nobody at the computer notices.
+export const quiet = ['-r', join(import.meta.dirname, 'quiet.cjs'), '.']
+
 // Nothing is painted while the window is minimized or hidden, and a picture
 // would wait for it until the test runs out of time.
 export const visible = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => {
@@ -24,7 +27,7 @@ class Desktop {
   async launch() {
     const workspace = join(this.profile, 'workspace')
     mkdirSync(workspace, { recursive: true })
-    this.app = await _electron.launch({ args: ['.', '--user-data-dir=' + join(this.profile, 'user-data'),
+    this.app = await _electron.launch({ args: [...quiet, '--user-data-dir=' + join(this.profile, 'user-data'),
       '--ARIADNE_RUNS=' + this.study.runs, '--ARIADNE_WORKSPACE=' + workspace] })
     this.page = await this.app.firstWindow()
     // The context bar doesn't expose anchor. Observe only locate bodies, in
