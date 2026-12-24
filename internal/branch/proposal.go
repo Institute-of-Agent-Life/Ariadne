@@ -214,6 +214,16 @@ func (p *Proposal) asked(in Input) bool {
 	if in = in.on(p.Base); in.Scope == "cell" && len(in.Changes) == 0 {
 		in.Changes = p.Changes // they follow from the parents, which are compared
 	}
+	if in.Scope == scopeInputs {
+		// They follow from the files, which are compared.
+		in.Replace = inOrder(in.Replace)
+		if len(in.Changes) == 0 {
+			in.Changes = p.Changes
+		}
+		if in.Code == nil {
+			in.Code = p.Code
+		}
+	}
 	in.Selection, in.Judgment = in.Selection.filled(p.Selection), in.Judgment.filled(p.Judgment)
 	return canonical(in) == canonical(p.Input)
 }

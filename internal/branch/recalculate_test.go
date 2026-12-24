@@ -200,3 +200,37 @@ func TestModelLeverIsMissing(t *testing.T) {
 	})
 	refusedFor(t, f, f.ref(t), "model_lever_missing")
 }
+
+// The proposal keeps the files in their order and names the change and the record
+// of the scripts. The same request without them is still the same.
+func TestProposeIfReplaced(t *testing.T) {
+	t.Parallel()
+	f := inputs(t, nil)
+	script := f.amended(t, cleaner, `value = number(100 * numerator / denominator)`, `value = number(50 * numerator / denominator)`)
+	list := append([]Replace{f.put(t, cleaner, upload(script), []byte(script))}, f.pair(t, units, 2, f.newUnits(t))...)
+	in := f.input("", list...)
+	ask := func(in Input, cond func() error) (refs.Receipt, error) {
+		raw, e := json.Marshal(in)
+		must(t, e)
+		return f.ProposeIf(raw, "child-inputs", cond)
+	}
+	never := func() error { t.Error("asked for a proposal that exists"); return nil }
+	made, e := ask(in, func() error { return nil })
+	must(t, e)
+	if again, e := ask(in, never); e != nil || again != made {
+		t.Fatal("the same request", again, e)
+	}
+	p, e := f.Proposal(made.ID)
+	must(t, e)
+	other := in
+	other.Replace = list[1:]
+	named := in
+	named.Changes = []Change{{Lever: scopeInputs, Old: p.Changes[0].Old, New: p.Changes[0].Old}}
+	coded := in
+	coded.Code = &Code{ID: p.Code.ID}
+	for name, in := range map[string]Input{"fewer files": other, "another change": named, "a record of code": coded} {
+		if got, e := ask(in, never); !errors.Is(e, ErrConflict) || got != (refs.Receipt{}) {
+			t.Error(name, got, e)
+		}
+	}
+}
