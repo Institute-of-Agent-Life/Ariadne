@@ -58,7 +58,7 @@ func newBoard(p Plan, est map[string]Estimate, results map[string]Result, earlie
 			return nil, ErrState
 		}
 		if r.active() {
-			left[i.ID] = max(est[i.ID].Duration-now.Sub(r.Start), time.Minute)
+			left[i.ID] = max(est[i.ID].Duration-r.elapsed(p, now), time.Minute)
 		}
 	}
 	g, e := newGraph(p, est, left)

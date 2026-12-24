@@ -10,7 +10,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-// Sample is what one finished item of the same kind and channel took.
+// Sample is what one finished item of the same kind and channel took. Duration
+// leaves out the time in which the computer could not work, as a result does.
 type Sample struct {
 	Study    refs.Study
 	Kind     string
@@ -149,7 +150,7 @@ func (g *graph) back(id string) {
 	d, due := p.deadline(i.DeliverBy)
 	all := p.Window.End
 	if due {
-		all = d.At.Add(-time.Duration(p.ReviewMinutes+p.RemedyMinutes) * time.Minute)
+		all = p.ready(d)
 	}
 	var hard *time.Time
 	if due && d.Hard {
@@ -175,6 +176,12 @@ func (g *graph) back(id string) {
 		l.Hard = &t
 	}
 	g.latest[id], g.weight[id] = l, w
+}
+
+// ready is when an item has to end so that the time to review and to repair it
+// is left before its deadline.
+func (p Plan) ready(d Deadline) time.Time {
+	return d.At.Add(-time.Duration(p.ReviewMinutes+p.RemedyMinutes) * time.Minute)
 }
 
 func earlier(a, b time.Time) time.Time {

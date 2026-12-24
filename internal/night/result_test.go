@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -208,6 +209,104 @@ func TestStateOfDispatchedItems(t *testing.T) {
 	for _, now := range []int{540, 2000} {
 		if r = one(t, late, Activity{Start: after(530), Calls: []Call{read}}, facts(nil), Scene{Now: after(now)}); r.Status != "stopped" || r.reason() != "window_end" {
 			t.Errorf("seen at %d: %s %v", now, r.Status, r.Reasons)
+		}
+	}
+}
+
+func TestFailureDoesNotUndoEvidence(t *testing.T) {
+	b, o := run("base"), run("other")
+	broken := call("describe_run", b)
+	broken.Job, broken.Outcome, broken.Error = "job-broken", "failed", "合成"
+	forbidden := broken
+	forbidden.Outcome = "blocked"
+	for name, x := range map[string]struct {
+		calls []Call
+		ev    Evidence
+		want  string
+	}{
+		"a hit before":        {[]Call{call("describe_run", o), broken}, facts(nil), "evidence delivered call_failed no_report"},
+		"a hit, then refused": {[]Call{call("describe_run", o), forbidden}, facts(nil), "evidence delivered call_failed no_report"},
+		"no hit before":       {[]Call{call("describe_run", b), broken}, facts(nil), "failed fault"},
+		"cannot be looked up": {[]Call{call("describe_run", o), broken}, away{facts(nil)}, "offline fault call_failed no_report"},
+	} {
+		i := item("a", both)
+		r := one(t, i, Activity{Start: start, Closed: true, Calls: x.calls}, x.ev, Scene{})
+		e := Reconcile(night(t, nil, i), map[string]Result{"a": r}, nil, nil).Items[0]
+		if got := strings.Join(append([]string{e.Result.Status, e.Section}, e.Result.Flags...), " "); got != x.want {
+			t.Errorf("%s: %q, want %q", name, got, x.want)
+		}
+		if f := e.Result.Failure; f == nil || *f != (Failure{"job-broken", "describe_run", "合成"}) {
+			t.Errorf("%s: the failure is gone: %+v", name, f)
+		}
+	}
+}
+
+func TestSuspendedTimeIsNotUsed(t *testing.T) {
+	gap := func(reason string, from, to int) Interval {
+		return Interval{Reason: reason, From: after(from), To: after(to)}
+	}
+	done := []Call{call("note")}
+	for name, x := range map[string]struct {
+		from, now int
+		gaps      []Interval
+		want      int
+	}{
+		"nothing":            {0, 50, nil, 0},
+		"asleep":             {0, 50, []Interval{gap("asleep", 10, 30)}, 20},
+		"core down":          {0, 50, []Interval{gap("core_down", 10, 30)}, 20},
+		"workspace gone":     {0, 50, []Interval{gap("workspace_offline", 10, 30)}, 20},
+		"network and others": {0, 50, []Interval{gap("network_offline", 10, 30), gap("volume_offline", 10, 30), gap("heartbeat_lost", 10, 30), gap("yield", 10, 30)}, 0},
+		"overlapping":        {0, 50, []Interval{gap("core_down", 25, 40), gap("asleep", 10, 30), gap("workspace_offline", 12, 15)}, 30},
+		"twice":              {0, 50, []Interval{gap("asleep", 10, 20), gap("core_down", 30, 35)}, 15},
+		"before the start":   {20, 50, []Interval{gap("asleep", 5, 10)}, 0},
+		"across the start":   {20, 50, []Interval{gap("asleep", 5, 30)}, 10},
+		"still going on":     {0, 50, []Interval{{Reason: "asleep", From: after(35)}}, 15},
+		"after now":          {0, 50, []Interval{gap("asleep", 45, 70)}, 5},
+		"after the window":   {500, 700, []Interval{gap("asleep", 530, 650)}, 10},
+	} {
+		r := one(t, item("a", takes(600, 10)), Activity{Start: after(x.from), Calls: done}, facts(nil), Scene{Now: after(x.now), Interruptions: x.gaps})
+		if r.Suspended != time.Duration(x.want)*time.Minute {
+			t.Errorf("%s: %s, want %d minutes", name, r.Suspended, x.want)
+		}
+	}
+
+	// Two hours of sleep after ten minutes of work. The item goes on for as long
+	// as it could have before.
+	timed := func(i *Item) { i.Exit = []Exit{{Kind: "minutes", Max: 50}} }
+	s := Scene{Phase: "active", Interruptions: []Interval{gap("asleep", 10, 130)}}
+	for _, x := range []struct {
+		change func(*Item)
+		now    int
+		status string
+		do     string
+	}{
+		{timed, 169, "running", "a continue"}, {timed, 170, "insufficient", "a finish minutes"},
+		{nil, 179, "running", "a continue"}, {nil, 180, "stopped", "a stop budget_exhausted"},
+	} {
+		i := item("a", takes(60, 10))
+		if x.change != nil {
+			x.change(&i)
+		}
+		p := night(t, nil, i)
+		s.Now = after(x.now)
+		assess := func(calls ...Call) map[string]Result {
+			out, e := Assess(p, map[string]Activity{"a": {Start: start, Calls: calls}}, facts(nil), s)
+			if e != nil {
+				t.Fatal(e)
+			}
+			return out
+		}
+		if got := assess(done...)["a"].Status; got != x.status {
+			t.Errorf("at %d: %s, want %s", x.now, got, x.status)
+		}
+		next := scene(p, x.now)
+		next.Results = assess(done[0], Call{Job: "turn", Role: "model_turn", Exec: "started", Start: after(131)})
+		if _, got := decide(t, p, next); got != x.do {
+			t.Errorf("at %d: %s, want %s", x.now, got, x.do)
+		}
+		f, e := Predict(p, next.Estimates, next.Results, Ledger{}, after(131))
+		if want := after(180); e != nil || !f.Finish["a"].Equal(want) {
+			t.Errorf("ends at %s, want %s: %v", stamp(f.Finish["a"]), stamp(want), e)
 		}
 	}
 }

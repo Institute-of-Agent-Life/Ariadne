@@ -109,11 +109,17 @@ func (v Interval) meets(from, to time.Time) bool {
 	return v.From.Before(to) && (v.To.IsZero() || from.Before(v.To))
 }
 
+// whole tells whether nothing at all could be done.
+func (v Interval) whole() bool {
+	return slices.Contains([]string{"asleep", "core_down", "workspace_offline"}, v.Reason)
+}
+
 // hits tells whether the interruption concerns this work.
 func (v Interval) hits(c Call) bool {
-	switch v.Reason {
-	case "asleep", "core_down", "workspace_offline":
+	if v.whole() {
 		return true
+	}
+	switch v.Reason {
 	case "network_offline":
 		return c.Needs.Network
 	case "volume_offline":
@@ -148,33 +154,34 @@ type Product struct {
 
 // Result is what the core found out about one item in one batch.
 type Result struct {
-	Batch       string     `json:"batch"`
-	Item        string     `json:"item"`
-	Status      string     `json:"status"`
-	Reasons     []string   `json:"reasons"`
-	Flags       []string   `json:"flags"`
-	Start       time.Time  `json:"start"`
-	Reads       []Judgment `json:"reads"`
-	Attempts    []bool     `json:"attempts"` // for each read, whether a check held
-	Covered     int        `json:"covered"`
-	Scope       int        `json:"scope"`
-	Hits        []Claim    `json:"hits"`
-	Unreported  []Claim    `json:"unreported_hits"`
-	FalseClaims []Claim    `json:"false_claims"`
-	Guesses     []Guess    `json:"guesses"`
-	Speculation []string   `json:"speculation"`
-	Delivery    []Product  `json:"delivery"`
-	Prepared    []string   `json:"prepared"`
-	Calls       int        `json:"calls"`
-	Succeeded   int        `json:"succeeded"`
-	Failed      int        `json:"failed"`
-	InFlight    int        `json:"in_flight"`
-	Cost        Cost       `json:"cost"`
-	Intervals   []Interval `json:"intervals"`
-	Failure     *Failure   `json:"failure"`
-	Waiting     string     `json:"waiting"`
-	CarriedFrom string     `json:"carried_from"`
-	CarriedUse  int        `json:"carried_calls"`
+	Batch       string        `json:"batch"`
+	Item        string        `json:"item"`
+	Status      string        `json:"status"`
+	Reasons     []string      `json:"reasons"`
+	Flags       []string      `json:"flags"`
+	Start       time.Time     `json:"start"`
+	Reads       []Judgment    `json:"reads"`
+	Attempts    []bool        `json:"attempts"` // for each read, whether a check held
+	Covered     int           `json:"covered"`
+	Scope       int           `json:"scope"`
+	Hits        []Claim       `json:"hits"`
+	Unreported  []Claim       `json:"unreported_hits"`
+	FalseClaims []Claim       `json:"false_claims"`
+	Guesses     []Guess       `json:"guesses"`
+	Speculation []string      `json:"speculation"`
+	Delivery    []Product     `json:"delivery"`
+	Prepared    []string      `json:"prepared"`
+	Calls       int           `json:"calls"`
+	Succeeded   int           `json:"succeeded"`
+	Failed      int           `json:"failed"`
+	InFlight    int           `json:"in_flight"`
+	Cost        Cost          `json:"cost"`
+	Suspended   time.Duration `json:"suspended"` // time since Start in which the computer could not work
+	Intervals   []Interval    `json:"intervals"`
+	Failure     *Failure      `json:"failure"`
+	Waiting     string        `json:"waiting"`
+	CarriedFrom string        `json:"carried_from"`
+	CarriedUse  int           `json:"carried_calls"`
 
 	away bool // some evidence was out of reach
 }
@@ -388,7 +395,30 @@ func (r Result) spent() int64 { return r.Cost.Settled + r.Cost.Unknown }
 // elapsed is the time an item has used. Nothing counts after the window, or an
 // item that was cut off would seem to reach its exit condition the next day.
 func (r Result) elapsed(p Plan, now time.Time) time.Duration {
-	return earlier(p.Window.End, now).Sub(r.Start)
+	return earlier(p.Window.End, now).Sub(r.Start) - r.Suspended
+}
+
+// suspended is the time since from in which nothing at all could be done, up to
+// the end that elapsed uses. Interruptions that overlap count once.
+func (s Scene) suspended(p Plan, from time.Time) time.Duration {
+	var sum time.Duration
+	end := earlier(p.Window.End, s.Now)
+	for _, v := range slices.SortedFunc(slices.Values(s.Interruptions), func(a, b Interval) int { return a.From.Compare(b.From) }) {
+		if !v.whole() {
+			continue
+		}
+		to := end
+		if !v.To.IsZero() {
+			to = earlier(v.To, end)
+		}
+		if v.From.After(from) {
+			from = v.From
+		}
+		if to.After(from) {
+			sum, from = sum+to.Sub(from), to
+		}
+	}
+	return sum
 }
 
 // exit names the exit condition that is reached, if any.
@@ -464,6 +494,7 @@ func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
 		}
 		return a.Calls[len(a.Calls)-1], true
 	}
+	r.Suspended = s.suspended(p, r.Start)
 	finished := a.Report != nil || a.Closed || r.exit(i, r.elapsed(p, s.Now)) != ""
 	if r.InFlight == 0 {
 		if c, ok := last(); ok && a.Closed && c.failed() && a.Report == nil {
@@ -476,8 +507,12 @@ func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
 			if c.Outcome == "blocked" {
 				why = "night_forbidden"
 			}
-			r.set("failed", why)
-			return
+			// What was found stands, and what is out of reach may hold a hit.
+			if len(r.Hits) == 0 && !r.away {
+				r.set("failed", why)
+				return
+			}
+			r.Flags = append(r.Flags, "call_failed")
 		}
 		if finished {
 			if a.Report == nil {

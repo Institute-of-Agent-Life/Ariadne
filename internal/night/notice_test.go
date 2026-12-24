@@ -20,6 +20,8 @@ func TestWhatIsWorthTelling(t *testing.T) {
 		{"a", "failed", "", "", "important"}, {"a", "failed", "", "input", ""}, {"a", "no_hit", "no_valid_claim", "", "important"},
 		{"a", "no_hit", "no_valid_claim", "probe", ""}, {"a", "no_hit", "no_report", "", "progress"}, {"a", "offline", "", "", "progress"},
 		{"core", "evidence", "", "verification", "important"}, {"a", "unreadable", "", "", "important"},
+		{"core", "evidence", "no_valid_claim", "probe", "important"}, {"near", "evidence", "no_valid_claim", "probe", ""}, {"core", "no_hit", "no_valid_claim", "probe", ""},
+		{"core", "evidence", "call_failed", "input", "important"}, {"a", "evidence", "call_failed", "", "progress"},
 	} {
 		r := Result{Batch: p.Batch(), Item: x.item, Status: x.status, Flags: []string{x.flag}}
 		n, send, e := ResultNotice(p, r, x.found)

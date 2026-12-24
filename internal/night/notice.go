@@ -42,18 +42,20 @@ func (r Result) Anomalous() bool {
 var Troubleshooting = []string{"verification", "input", "probe"}
 
 // ResultNotice is what the outcome of an item is worth telling. found names the
-// cause that troubleshooting found, and then nothing is sent. It is false also
-// for an item that has not come to an end.
+// cause that troubleshooting found, and then nothing is sent, except evidence
+// against the core of the study. It is false also for an item that has not come
+// to an end.
 func ResultNotice(p Plan, r Result, found string) (Notice, bool, error) {
 	i, ok := p.item(r.Item)
 	if !ok || r.Batch != p.Batch() || found != "" && !slices.Contains(Troubleshooting, found) {
 		return Notice{}, false, ErrState
 	}
-	if r.Status == "queued" || r.Status == "running" || r.Anomalous() && found != "" {
+	shaken := r.Status == "evidence" && i.ShakeCore >= 2
+	if r.Status == "queued" || r.Status == "running" || r.Anomalous() && found != "" && !shaken {
 		return Notice{}, false, nil
 	}
 	kind := "progress"
-	if r.Anomalous() || r.Status == unreadable || r.Status == "evidence" && i.ShakeCore >= 2 {
+	if r.Anomalous() || r.Status == unreadable || shaken {
 		kind = "important"
 	}
 	n, e := notice(p, kind, r.Item, r.Status, []any{r.Status, r.Reasons, r.Flags, r.Hits, r.Failure})

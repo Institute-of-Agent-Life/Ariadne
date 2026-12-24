@@ -8,17 +8,19 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
-// Delay is how much later than a deadline an item ends.
+// Delay is how much later an item ends than it should.
 type Delay struct {
 	Item string        `json:"item"`
 	By   time.Duration `json:"by"`
 }
 
-// Due lists the items that one deadline waits for. Unfinished ones would not end
-// within the window, so no delay can be given for them.
+// Due lists the items that one deadline waits for. Short are the ones among Met
+// that take some of the time to review and to repair, and how much. Unfinished
+// ones would not end within the window, so no delay can be given for them.
 type Due struct {
 	Deadline   Deadline `json:"deadline"`
 	Met        []string `json:"met"`
+	Short      []Delay  `json:"short"`
 	Late       []Delay  `json:"late"`
 	Unfinished []string `json:"unfinished"`
 }
@@ -39,7 +41,7 @@ func (d Due) By() time.Duration {
 func Dues(p Plan, f Forecast, ended []string) []Due {
 	out := []Due{}
 	for _, d := range p.Deadlines {
-		x := Due{Deadline: d, Met: []string{}, Late: []Delay{}, Unfinished: []string{}}
+		x := Due{Deadline: d, Met: []string{}, Short: []Delay{}, Late: []Delay{}, Unfinished: []string{}}
 		for _, i := range p.Items {
 			if i.DeliverBy == nil || *i.DeliverBy != d.ID {
 				continue
@@ -54,6 +56,9 @@ func Dues(p Plan, f Forecast, ended []string) []Due {
 				x.Late = append(x.Late, Delay{i.ID, at.Sub(d.At)})
 			default:
 				x.Met = append(x.Met, i.ID)
+				if by := at.Sub(p.ready(d)); by > 0 {
+					x.Short = append(x.Short, Delay{i.ID, by})
+				}
 			}
 		}
 		out = append(out, x)

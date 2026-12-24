@@ -430,6 +430,37 @@ func TestConflictKeepsThePlan(t *testing.T) {
 }
 
 // Cheap common steps go first only where no hard deadline pays for it.
+func TestReviewTimeIsNotTakenSilently(t *testing.T) {
+	due10 := func(review, remedy int64) func(*Plan) {
+		return func(p *Plan) {
+			p.Deadlines, p.ReviewMinutes, p.RemedyMinutes = []Deadline{{"d", "submission", true, after(10)}}, review, remedy
+		}
+	}
+	p, bare := night(t, due10(1, 2), item("a", takes(5, 10), due("d"))), night(t, due10(0, 0), item("a", takes(5, 10), due("d")))
+	for _, x := range []struct {
+		plan             Plan
+		ends             int
+		met, short, late int // the last two in minutes
+	}{{p, 6, 1, 0, 0}, {p, 7, 1, 0, 0}, {p, 8, 1, 1, 0}, {p, 10, 1, 3, 0}, {p, 11, 0, 0, 1}, {bare, 10, 1, 0, 0}} {
+		d := Dues(x.plan, Forecast{Finish: map[string]time.Time{"a": after(x.ends)}}, nil)[0]
+		short := 0
+		for _, s := range d.Short {
+			short += int(s.By / time.Minute)
+		}
+		if len(d.Met) != x.met || short != x.short || d.By() != time.Duration(x.late)*time.Minute || (len(d.Short) == 0) != (x.short == 0) {
+			t.Errorf("ends at %d: %+v", x.ends, d)
+		}
+	}
+
+	// The deadline is kept with a new item too, but not the time before it.
+	q := night(t, due10(1, 2), item("a", takes(5, 10), due("d")), item("more", takes(4, 10), due("d")))
+	q.Version = 2
+	c, e := Compare(p, q, Estimates(q, nil), Fresh(p), Ledger{}, start)
+	if e != nil || c.Decide() || len(c.A.Dues[0].Short) != 0 || !slices.Equal(c.B.Dues[0].Short, []Delay{{"more", 2 * time.Minute}}) {
+		t.Fatalf("%+v %v", c, e)
+	}
+}
+
 func TestCommonStepsHurtNoHardDeadline(t *testing.T) {
 	build := func(limit int, extra ...Item) Plan {
 		items := append([]Item{item("big", takes(10, 50), due("h")), item("cheap", takes(10, 1), func(i *Item) { i.Must = true })}, extra...)
