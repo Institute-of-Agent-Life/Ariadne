@@ -837,6 +837,13 @@ func TestReplacedAsScript(t *testing.T) {
 	good, sound := record([]byte("# nothing\n"))
 	x.send(t, branch.Input{RequestID: "conflict", Scope: "code", Code: bad})
 	x.send(t, branch.Input{RequestID: "sound", Scope: "code", Code: good})
+	// A program that writes its own text to the table makes that text raw as well.
+	itself := x.script(t, "    Path(\"data/notices.csv\").write_bytes(Path(__file__).read_bytes())\n")
+	own := x.send(t, branch.Input{RequestID: "own", Scope: "inputs", Replace: []branch.Replace{itself}})
+	if v, e := x.PreviewRequest("look-own", own.ID); e != nil || v.Status != "failed" || t04.SHA(t04.Read(t, x.work+"/proposals/"+own.ID+"/previews/1/source/"+replacedTable)) != itself.SHA256 {
+		t.Fatal("fixture mismatch", v, e)
+	}
+	written := "workspace/code_changes/" + own.Code.ID
 	q := Request{Profile: Handoff, Study: Study{ID: "t04", Synthetic: true}}
 	zip, lean := emit(t, x.runs, x.work, q, "lean")
 	for name, b := range lean.members {
@@ -844,7 +851,7 @@ func TestReplacedAsScript(t *testing.T) {
 			t.Error("a row is in", name)
 		}
 	}
-	for _, name := range []string{conflict + ".json", conflict + ".files/" + t04.SHA(data)} {
+	for _, name := range []string{conflict + ".json", conflict + ".files/" + t04.SHA(data), written + ".json", written + ".files/" + itself.SHA256} {
 		i := slices.IndexFunc(lean.m.Items, func(it Item) bool { return it.Path == name })
 		if i < 0 || lean.m.Items[i].Decision != Withhold || lean.m.Items[i].Reason != ExcludedRaw {
 			t.Error(name, i)
