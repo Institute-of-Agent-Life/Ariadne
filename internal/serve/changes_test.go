@@ -9,12 +9,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -117,20 +120,124 @@ func TestChanges(t *testing.T) {
 	}
 }
 
+// scripts are the digests of what a run of the base runs.
+func (l *talks) scripts() (out []string) {
+	l.Helper()
+	v, e := baseline.OpenVerified(l.runs + "/" + l.base)
+	must(l.T, e)
+	defer v.Close()
+	for _, x := range v.Manifest.Files {
+		if x.Role == "script" {
+			out = append(out, x.SHA256)
+		}
+	}
+	return out
+}
+
+// A request of the model for a run is something to decide only if the researcher is
+// what it lacks. Such an evening may leave nothing but that and a hint.
+func TestNightOfRequests(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		previewed, granted, asks bool
+	}{"no preview": {false, false, false}, "granted already": {true, true, false}, "waits": {true, false, true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newTalks(t, "summary")
+			scripts, actions := l.scripts(), []string{"model_call", "read_summary", "propose", "preview"}
+			if x.granted {
+				actions = append(actions, "run_derived")
+			}
+			l.publish(func(p *policy.Policy) {
+				p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "trial", Egress: "summary"}
+				for _, action := range actions {
+					for id, o := range map[string]policy.Object{"any": {}, "chosen": {Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256}} {
+						o.Study, o.BaseRunSHA256, o.WallSeconds, o.Scopes, o.Scripts = "t01", l.sha, 600, []string{"batch"}, scripts
+						p.Grants = append(p.Grants, policy.Grant{ID: action + "-" + id, Fingerprint: l.fps["talk"], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+					}
+				}
+			})
+			one, task := int64(1), ""
+			l.partner.says = func(n int, _ model.Request) (model.Response, error) {
+				r := model.Response{Text: "好的。", Model: "partner", RequestID: "synthetic", Usage: &one}
+				if n > 2 {
+					return r, nil
+				}
+				list, e := os.ReadDir(l.work + "/discussions/requests")
+				if e != nil {
+					return r, e
+				}
+				task = unpack[remark](t, contents(t, l.work+"/discussions/requests/"+list[0].Name())).TaskID
+				id, e := l.desk.CallJob(task, 1, "p")
+				if e != nil {
+					return r, e
+				}
+				if n == 1 {
+					r.ToolCalls = []jobs.ToolCall{{ID: "p", Name: "propose", Arguments: encoded(object{"scope": "batch", "dedupe": "all"})}}
+					if x.previewed {
+						r.ToolCalls = append(r.ToolCalls, jobs.ToolCall{ID: "v", Name: "preview", Arguments: encoded(object{"proposal": id})})
+					}
+					return r, nil
+				}
+				if x.granted {
+					all, e := l.desk.branches.Proposals()
+					if e != nil {
+						return r, e
+					}
+					if _, e = l.desk.branches.Authorize("tester", "", []branch.Item{{Proposal: all[0].ID, Version: 1}}, 1); e != nil {
+						return r, e
+					}
+				}
+				r.ToolCalls = []jobs.ToolCall{pointing("one", coefficient), {ID: "r", Name: "request_run", Arguments: encoded(object{"proposal": id})}}
+				return r, nil
+			}
+			l.talk("discussions", l.topic("d1", "换一种去重？"))
+			var asked *agent.CallView
+			l.until("the request", func() bool {
+				l.partner.mu.Lock()
+				id := task
+				l.partner.mu.Unlock()
+				if id == "" {
+					return false
+				}
+				for _, turn := range l.talk("discussions/"+id, nil).Discussion.Turns {
+					for _, c := range turn.Calls {
+						if c.Tool == "request_run" && c.Outcome != "" {
+							asked = &c
+						}
+					}
+				}
+				return asked != nil
+			})
+			all := l.changes(0)
+			requests := slices.DeleteFunc(all.of("pending"), func(y happening) bool { return y.Work != "tool_call" })
+			if len(requests) != map[bool]int{true: 1, false: 0}[x.asks] || x.asks && !requests[0].Open {
+				t.Fatal(string(encoded(asked)), string(encoded(all)))
+			}
+			if !x.asks {
+				return
+			}
+			// They left when the last turn was over.
+			results := all.of("result")
+			night := l.changes(results[len(results)-1].Seq)
+			if len(night.Changes) != 2 || len(night.of("hint")) != 1 || len(night.of("pending")) != 1 {
+				t.Fatal(string(encoded(night)))
+			}
+			l.reconnect()
+			l.restart()
+			if again := l.changes(results[len(results)-1].Seq); !reflect.DeepEqual(again, night) {
+				t.Fatal(string(encoded(again)))
+			}
+		})
+	}
+}
+
 // What waits for a permission is pending until it is given, and work whose end
 // nobody knows is not a result.
 func TestChangesInWork(t *testing.T) {
 	t.Parallel()
 	l := newTalks(t, "summary")
-	v, e := baseline.OpenVerified(l.runs + "/" + l.base)
-	must(t, e)
-	var scripts []string
-	for _, x := range v.Manifest.Files {
-		if x.Role == "script" {
-			scripts = append(scripts, x.SHA256)
-		}
-	}
-	v.Close()
+	scripts := l.scripts()
 	l.allowBut("summary", func(g *policy.Grant) { g.Object.Scopes, g.Object.Scripts = []string{"batch"}, scripts }, "model_call", "read_summary", "propose", "preview")
 	one := int64(1)
 	l.partner.says = func(n int, _ model.Request) (model.Response, error) {

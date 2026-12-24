@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
@@ -29,16 +30,14 @@ func (c *visit) changes() (any, error) {
 		return nil, lineage.ErrBadRequest
 	}
 	list, last, e := c.entries()
-	if e != nil {
-		return nil, e
-	}
 	if after > last {
-		return nil, record.ErrDamaged // the journal had more when the researcher left
+		return nil, errors.Join(e, record.ErrDamaged) // the journal had more when the researcher left
 	}
 	for len(list) > 0 && list[0].Seq <= after {
 		list = list[1:]
 	}
 	list, bad := c.of(s, list)
+	bad = errors.Join(e, bad)
 	out := []happening{}
 	for _, x := range list {
 		v := happening{hintView: hintView{entry: x}}

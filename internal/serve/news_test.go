@@ -82,15 +82,24 @@ func TestHint(t *testing.T) {
 		t.Fatal(id, e)
 	}
 	// Another source reports what the call cost.
-	l.desk.s.Settle(h.Job, "elsewhere", 7)
+	must(t, l.desk.s.Settle(h.Job, "elsewhere", 7))
+	usage := func() map[string]int64 {
+		j, e := l.desk.s.Get(h.Job)
+		must(t, e)
+		return j.Usage
+	}
+	booked := usage()
+	if len(booked) != 2 || booked["elsewhere"] != 7 {
+		t.Fatal(booked)
+	}
 	zero := int64(0)
 	l.ask("session/t01/events?synthetic=true", object{"actor": "researcher", "type": "leave", "request_id": "bye", "events_seq": zero}, nil)
 	l.restart()
 	l.talk("discussions", in)
 	l.talk("discussions/"+task+"/messages", object{"request_id": "m1", "text": "继续"})
 	l.answered(task)
-	if again := l.hints(siteOf); !reflect.DeepEqual(again, list) {
-		t.Fatal(string(encoded(again)))
+	if again := l.hints(siteOf); !reflect.DeepEqual(again, list) || !reflect.DeepEqual(usage(), booked) {
+		t.Fatal(string(encoded(again)), usage())
 	}
 	if other := l.hints("session/t01?synthetic=false"); len(other) != 0 {
 		t.Fatal(string(encoded(other)))
@@ -234,6 +243,19 @@ func TestRefusedHints(t *testing.T) {
 				t.Fatal(string(encoded(got)))
 			}
 			if x.outcome == "" {
+				// The researcher closes it as done. That says nothing of what it pointed to.
+				all := l.look(task).Jobs
+				call := all[slices.IndexFunc(all, func(j jobView) bool { return j.Tool == "suggest" })].ID
+				l.ask("jobs/"+call+"/resolve", object{"request_id": "closed", "body": object{"outcome": "succeeded", "accept_risk": true, "reason": "已核对"}}, nil)
+				if j, e := l.desk.s.Get(call); e != nil || j.Outcome != "succeeded" {
+					t.Fatal(string(encoded(j)), e)
+				}
+				l.ask("session/t01/events?synthetic=true", object{"actor": "researcher", "type": "leave", "request_id": "bye", "events_seq": 0}, nil)
+				l.reconnect()
+				l.restart()
+				if got := l.hints(siteOf); len(got) != 0 || len(l.changes(0).of("hint")) != 0 {
+					t.Fatal(string(encoded(got)))
+				}
 				return
 			}
 			l.answered(task)
@@ -332,13 +354,32 @@ func TestTalksOfOneName(t *testing.T) {
 		}
 	}
 	file := l.work + "/tasks/" + tasks["false"] + "/task.json"
-	old := unpack[object](t, contents(t, file))
+	whole := contents(t, file)
+	old := unpack[object](t, whole)
 	delete(old, "synthetic")
 	must(t, os.WriteFile(file, raw(t, old), 0600))
 	for kind, n := range map[string]int{"true": 1, "false": 0} {
 		hints, x, scene := look(kind)
 		if len(hints) != n || !strings.Contains(scene.HintsError, "没有写明") || !strings.Contains(x.Error, "没有写明") || (len(x.Changes) > 0) != (n > 0) {
 			t.Fatal(kind, string(encoded(scene)), string(encoded(x)))
+		}
+	}
+	must(t, os.WriteFile(file, whole, 0600))
+
+	// The journal breaks off. What came before it is still sorted by study.
+	log, e := os.OpenFile(l.work+"/events.jsonl", os.O_APPEND|os.O_WRONLY, 0600)
+	must(t, e)
+	_, e = log.WriteString("{\"seq\":\n")
+	must(t, errors.Join(e, log.Close()))
+	for kind, task := range tasks {
+		hints, x, scene := look(kind)
+		if len(hints) != 1 || hints[0].Task != task || !strings.Contains(scene.HintsError, "工作日志") || !strings.Contains(x.Error, "工作日志") || len(x.Changes) == 0 {
+			t.Fatal(kind, string(encoded(scene)), string(encoded(x)))
+		}
+		for _, y := range x.Changes {
+			if y.Task != task {
+				t.Fatal(kind, string(encoded(x)))
+			}
 		}
 	}
 }

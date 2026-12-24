@@ -3,7 +3,9 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
@@ -43,6 +45,9 @@ func (d *desk) entries() ([]entry, int64, error) {
 	for _, ev := range log {
 		n.take(ev)
 	}
+	if errors.Is(e, jobs.ErrUnverified) {
+		e = &told{e, 409, "damaged", fmt.Sprintf("工作日志在第 %d 条之后损坏，后面的提醒和变化读不出来，没有列出", n.at.Seq), map[string]any{"after_seq": n.at.Seq}}
+	}
 	if e == nil {
 		// The journal tells of a change before the job says it. Who writes both holds
 		// the lock, so after it the job is as new as the list.
@@ -81,9 +86,12 @@ func (n *news) take(ev jobs.Event) {
 		x.Kind = "result"
 		if j.Kind == "tool_call" {
 			switch {
-			case j.Tool == "suggest" && j.Outcome == "succeeded":
-				x.Kind = "hint"
-			case j.Outcome == "blocked" && j.Tool == "request_run" && len(j.Required) > 0:
+			case j.Tool == "suggest" && ev.Type == "exited" && j.Outcome == "succeeded" && j.Receipt != nil && j.Receipt.JobID == j.ID && j.Receipt.ReplySHA256 != "":
+				// Not one that somebody closed by hand. It may have said nothing.
+				if x.Kind = "hint"; slices.ContainsFunc(n.list, func(y entry) bool { return y.Kind == x.Kind && y.Job == x.Job }) {
+					return
+				}
+			case agent.Asks(&j):
 				x.Kind = "pending"
 			default:
 				return // the turn that made the call says how it went
@@ -161,14 +169,12 @@ func (d *desk) hint(x entry) hintView {
 func (d *desk) hints(s record.Study) ([]hintView, error) {
 	out := []hintView{}
 	list, _, e := d.entries()
-	if e == nil {
-		list, e = d.of(s, list)
-	}
+	list, bad := d.of(s, list)
 	for _, x := range list {
 		if x.Kind != "hint" {
 			continue
 		}
 		out = append(out, d.hint(x))
 	}
-	return out, e
+	return out, errors.Join(e, bad)
 }
