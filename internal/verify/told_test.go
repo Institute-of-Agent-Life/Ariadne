@@ -72,10 +72,10 @@ func TestNamedRunTellsNothing(t *testing.T) {
 // Once the result was shown to anybody, the record counts for what the run was
 // about.
 func TestNamedRunCountsOnceItIsShown(t *testing.T) {
-	for _, how := range []string{"peek", "status", "reveal"} {
+	for how, estimate := range map[string]string{"peek": "2", "status": "2", "reveal": "2", "reveal of nothing": ""} {
 		l := fresh(t)
 		d := l.protocol("a")
-		x := l.finishedAs("a", d, "2")
+		x := l.finishedAs("a", d, estimate)
 		b := l.put("b", 0, d)
 		l.told(Content{Runs: []string{"run-job-a"}}, &start)
 		if e := l.fit(b); e.Independence != Unverified {
@@ -321,6 +321,18 @@ func TestUnknownRunStaysClosed(t *testing.T) {
 	if len(said) != 2 {
 		t.Error(said)
 	}
+	// One that was made from other things as well does not tell when the run ended.
+	l = fresh(t)
+	x = l.locked("p", 0, l.protocol("p"))
+	l.begin(x, l.grant(x, "main"), "job")
+	table := refs.Ref{Study: study, Kind: "dataset", ID: "table"}
+	l.origins["table"] = []refs.Ref{run, {Study: study, Kind: "dataset", ID: "other"}}
+	before, err := l.Visibility(study, bot, table)
+	must(t, err)
+	l.end("job", "2")
+	after, err := l.Visibility(study, bot, table)
+	must(t, err)
+	equal(t, after, before)
 	explored := refs.Ref{Study: study, Kind: "run", ID: "explored"}
 	l.origins["explored"] = []refs.Ref{{Study: study, Kind: "dataset", ID: "other"}}
 	if v, err := l.Visibility(study, bot, explored); err != nil || v.Mode != Full {

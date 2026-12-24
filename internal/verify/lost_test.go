@@ -60,6 +60,10 @@ func TestDecisionsDoNotComeBack(t *testing.T) {
 				if ok, err := l.Adopted(study, Target{"p/r", 1}); ok || !errors.Is(err, refs.ErrDamaged) {
 					t.Error("adopted again:", ok, err)
 				}
+				_, err = l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "revision_adopted", Protocol: "p", Version: 1, Revision: &Target{"p/r", 1}, Value: true, Reason: "again", Supersedes: &adopt})
+				if !errors.Is(err, refs.ErrDamaged) {
+					t.Error("adopted anew:", err)
+				}
 			} else if met, err := cite(); !errors.Is(err, refs.ErrDamaged) {
 				t.Error("met again:", met, err)
 			}
@@ -158,6 +162,33 @@ func TestLostRevisionIsNoticed(t *testing.T) {
 	must(t, l.root().Remove(last))
 	_, err = l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "revision_adopted", Protocol: "p", Version: 1, Revision: &Target{"p/r", 1}, Value: true, Reason: "read it"})
 	is(t, err, refs.ErrDamaged)
+}
+
+// The only version of one is noticed too, by its file and by its line in the order.
+func TestOnlyRevisionIsNotForgotten(t *testing.T) {
+	for _, name := range []string{"file", "line"} {
+		l := fresh(t)
+		x := l.finished("p", "2")
+		_, err := l.uncover(x)
+		must(t, err)
+		revise := func() error {
+			_, _, err := l.Revise(study, me, RevisionRequest{Head: design.Head{RequestID: l.id(), ID: "r"}, Protocol: "p", Version: 1, Cites: l.cites(x, 1, "k1"), Reason: "why"})
+			return err
+		}
+		must(t, revise())
+		if name == "file" {
+			must(t, l.root().Remove(l.file("/revisions/r/v1")))
+			is(t, revise(), refs.ErrDamaged)
+		} else {
+			b, err := l.root().ReadFile(l.file("order.jsonl"))
+			must(t, err)
+			lines := strings.SplitAfter(string(b), "\n")
+			must(t, l.root().WriteFile(l.file("order.jsonl"), []byte(strings.Join(lines[:len(lines)-2], "")), 0600))
+		}
+		l.Store = l.store(l.root())
+		_, err = l.Decide(study, me, DecideRequest{RequestID: l.id(), Kind: "revision_adopted", Protocol: "p", Version: 1, Revision: &Target{"p/r", 1}, Value: true, Reason: "read it"})
+		is(t, err, refs.ErrDamaged)
+	}
 }
 
 // Two logs with one name would never be on record both. That is refused, and
