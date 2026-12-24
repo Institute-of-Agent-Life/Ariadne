@@ -34,14 +34,17 @@ export function FiveFields({ value, set }: { value: Five; set: (v: Five) => void
     <Field key={k} id={'start-question-' + k} label={asked[k]} placeholder="待补" value={value[k]} set={v => set({ ...value, [k]: v })} />)}</div>
 }
 
-export function SceneFields({ scene, falsifiers, set }: { scene: string; falsifiers: string; set: (v: { scene?: string; falsifiers?: string }) => void }) {
+// seen is left out where the first words already say what was seen.
+export function SceneFields({ seen, scene, falsifiers, set }: { seen?: string; scene: string; falsifiers: string; set: (v: { seen?: string; scene?: string; falsifiers?: string }) => void }) {
   return <>
+    {seen !== undefined && <Field id="start-seen" label="你看到了什么" area placeholder="待补" value={seen} set={v => set({ seen: v })} />}
     <Field id="start-scene" label="在什么场景看到的" placeholder="待补" value={scene} set={v => set({ scene: v })} />
     <Field id="start-falsifiers" label="看到什么，就说明最初的解释不对（一行一条）" area placeholder="待补" value={falsifiers} set={v => set({ falsifiers: v })} />
-    <p className="faint">场景和至少一条否定条件都有了，才能列竞争解释。</p>
+    <p className="faint">{seen !== undefined && '看到的事、'}场景和至少一条否定条件都有了，才能列竞争解释。</p>
   </>
 }
 
+export const naming = (names: string[]) => names.slice(0, 6).join('、') + (names.length > 6 ? ' 等 ' + names.length + ' 个文件' : '')
 export function FileList({ files, skipped = [] }: { files: Picked['files']; skipped?: string[] }) {
   if (!files.length && !skipped.length) return null
   return <>

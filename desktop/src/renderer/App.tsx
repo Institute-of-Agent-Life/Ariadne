@@ -15,7 +15,7 @@ import { useResearch } from './research/useResearch'
 import { Waiting } from './research/Waiting'
 import { Card, useDraft } from './Selections'
 import { runFailure, runUnavailable, useSelectionState, verified } from './selectionState'
-import { rooted, type Plans } from './treeGraph'
+import { ran, rooted, type Plans } from './treeGraph'
 import { newCamera } from './useField'
 import { short } from './words'
 
@@ -344,8 +344,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
     if (next.kind !== 'begin') enter(studyKey(next.study))
     setPage(next)
   }
-  async function begun(study: StudyId) {
-    await research.read(study)
+  function begun(study: StudyId) {
     camera.current = { ...newCamera(), cells: camera.current.cells } // the tree turns to it
     enter(studyKey(study))
     setPage(undefined)
@@ -415,7 +414,7 @@ export function App({ glassRef }: { glassRef?: Ref<HTMLElement> }) {
         </section>}
         {whole && !page && <Waiting read={research.read} told={!whole.studies.length && !whole.unassigned.length} />}
         {page && <ResearchPage key={JSON.stringify(page)} page={page} research={research} turn={setPage} begun={begun}
-          runs={page.kind === 'direction' && !!whole?.studies.find(s => studyKey(s) === studyKey(page.study))?.branches.length} />}
+          runs={ran(page.study && whole?.studies.find(s => studyKey(s) === studyKey(page.study!)), plans?.stale)} />}
         {whole && !page && map === 'tree' && <ResearchTree tree={whole} research={research} page={turnTo} begun={begun} plans={plans} study={key} enter={enter} context={ctx} highlight={highlight} camera={camera}
           reread={() => void regrow()} open={open} go={(to, from) => locate(to, undefined, from)} aside={point} desk={() => setDesk('open')} />}
         {ctx && maps && !page && <Diagram maps={maps} context={ctx} highlight={highlight}

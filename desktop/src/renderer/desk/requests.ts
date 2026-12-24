@@ -19,8 +19,11 @@ export const definite = (error: unknown) => refused.includes((error as { code?: 
 // this machine until the core has answered it, also when the window is gone.
 // task is known if the core named it before the request. executor is the program
 // that the researcher decided on. The request itself only names its channel.
+// draft is the form that the request was made from, as it stood then, and names
+// are the files that it is about. The core gets neither, and of a bare one nothing.
 export interface Kept {
-  id: string; method: Method; path: string; body: Record<string, unknown>; flat?: boolean; task?: string; executor?: string
+  id: string; method: Method; path: string; body: Record<string, unknown>; flat?: boolean; bare?: boolean; task?: string; executor?: string
+  draft?: { name: string; text: string }; names?: string[]
 }
 const box = 'ariadne.unanswered'
 const lasting = /^(proposals|tasks|delegations|tasks\/[^/]+\/inputs|jobs\/[^/]+\/review|channels\/[^/]+\/capability)$/
@@ -32,7 +35,8 @@ const held = new Map<string, string>() // why a request was not sent again
 const watchers = new Set<() => void>()
 const watch = (changed: () => void) => { watchers.add(changed); return () => { watchers.delete(changed) } }
 
-function unanswered(): Kept[] {
+export const underway = (id: string) => flying.has(id)
+export function unanswered(): Kept[] {
   try { return JSON.parse(localStorage.getItem(box) ?? '[]') } catch { return [] }
 }
 const notify = () => { for (const changed of watchers) changed() }
@@ -49,8 +53,8 @@ export function useUnanswered() {
   return useMemo(() => unanswered().map(k => ({ ...k, flying: flying.has(k.id), held: held.get(k.id) })), [now])
 }
 
-export const deliver = <T>({ id, method, path, body, flat }: Kept) =>
-  window.ariadne.request(method, '/v1/' + path, flat ? { request_id: id, ...body } : { request_id: id, body }).then(unwrap<T>)
+export const deliver = <T>({ id, method, path, body, flat, bare }: Kept) =>
+  window.ariadne.request(method, '/v1/' + path, bare ? {} : flat ? { request_id: id, ...body } : { request_id: id, body }).then(unwrap<T>)
 
 // The other side may have the order already, and nothing may invite a second
 // one. Only the core knows whether it was confirmed.
@@ -105,12 +109,16 @@ export async function ask<T>(k: Kept): Promise<T> {
   notify()
   return sent
 }
+// It is kept before anything else, so that a second press finds it, and is let go
+// if it turns out that it may not be sent.
 async function first<T>(k: Kept) {
-  const why = await swapped(k).catch(e => { throw Error('没有核对到通道的执行程序，所以没有送出 · ' + (e as Error).message) })
-  if (why) throw Error(why + '，没有送出。请重新查看后再决定')
-  const { id, method, path, body, flat, task, executor } = k
-  persist(box, [...unanswered(), { id, method, path, body, flat, task, executor }])
-  return settle<T>(k)
+  const { id, method, path, body, flat, bare, task, executor, draft, names } = k
+  persist(box, [...unanswered(), { id, method, path, body, flat, bare, task, executor, draft, names }])
+  const why = await swapped(k).then(why => why && why + '，没有送出。请重新查看后再决定',
+    e => '没有核对到通道的执行程序，所以没有送出 · ' + (e as Error).message)
+  if (!why) return settle<T>(k)
+  drop(id)
+  throw Error(why)
 }
 function hold(k: Kept, why: string): never {
   held.set(k.id, why)

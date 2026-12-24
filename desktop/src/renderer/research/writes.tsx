@@ -1,52 +1,74 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, studyKey } from '../../api'
-import type { Obj, StudyId } from '../../research'
-import { ask, drop, newID, useUnanswered, type Kept } from '../desk/requests'
-import { savedAs, unsave, useSaved } from '../desk/useDesk'
+import type { Obj, Ref, StudyId } from '../../research'
+import { ask, drop, newID, unanswered, underway, useUnanswered, type Kept } from '../desk/requests'
+import { save, savedAs, unsave, useSaved, wordsOf } from '../desk/useDesk'
 import { Problem } from '../desk/parts'
 
 export const about = (s: StudyId) => 'study=' + encodeURIComponent(s.id) + '&synthetic=' + s.synthetic
 export const studyOf = (k: Kept) => k.body.study as StudyId
 // One version of an object, which may not be the latest any more.
-export const version = <T,>(path: string, r: { study: StudyId; id: string; version: number }) =>
-  api<Record<string, T[]>>(path + '?' + about(r.study) + '&id=' + encodeURIComponent(r.id) + '&version=' + r.version).then(all => Object.values(all)[0][0])
+export const version = <T extends { ref: Ref }>(path: string, r: Ref) =>
+  api<Record<string, T[]>>(path + '?' + about(r.study) + '&id=' + encodeURIComponent(r.id) + '&version=' + r.version).then(all => {
+    const [found] = Object.values(all)[0]
+    if (found.ref.sha256 !== r.sha256) throw Error('读到的 v' + r.version + ' 不是当时引用的那一份')
+    return found
+  })
 
 // Where the words of a form are kept until the core has them. The name holds
 // the study and says whether it is synthetic, so no draft turns up in another.
 export const drafts = {
-  begin: 'start',
+  begin: (s?: StudyId) => s ? 'begin.' + studyKey(s) : 'start',
   start: (s: StudyId) => 'start.' + studyKey(s),
   idea: (s: StudyId, node: string) => 'idea.' + studyKey(s) + '.' + node,
   direction: (s: StudyId, id = '') => 'direction.' + studyKey(s) + '.' + id
 }
-// Once the core has a request, the draft that it came from is done with.
-export function settled(k: Kept) {
-  const study = studyOf(k)
-  if (k.path === 'directions') unsave(drafts.direction(study, String(k.body.id)))
-  else if (k.path === 'ideas' && !k.body.base_version) unsave(drafts.idea(study, String(k.body.node)))
-  else if (k.path === 'starts') {
-    unsave(drafts.start(study))
-    if (savedAs<{ id?: string }>(drafts.begin)?.id === study.id) unsave(drafts.begin)
-  }
+// Once the core has a request, the draft that it came from is done with, unless
+// something else was written there since.
+export function settled({ draft }: Kept) {
+  if (draft && wordsOf(draft.name) === draft.text) unsave(draft.name)
+}
+// What the form said when the request was made.
+function sentFrom<T>(k?: Kept): T | undefined {
+  try { return k?.draft && JSON.parse(k.draft.text).v } catch { return undefined }
 }
 
-// One form writes one thing. As long as nobody knows whether the core heard of
-// it, the form stays shut and can only ask again with the very same request.
-export function useWrite<T = unknown>(path: string, study: StudyId, mine: (body: Kept['body']) => boolean = () => true) {
-  const waiting = useUnanswered().find(k => k.path === path && studyKey(studyOf(k)) === studyKey(study) && mine(k.body))
+interface With { draft?: [name: string, value: unknown]; names?: string[]; done?: () => void }
+// One form writes one thing. The request is fixed when the button is pressed. As
+// long as nobody knows whether the core heard of it, the form stays shut and can
+// only ask again with the very same request. An answer always updates the study it
+// is about, but only a form that is still open hears of it.
+export function useWrite<T = unknown>(path: string, study: StudyId, read: (study: StudyId) => Promise<unknown>, mine: (body: Kept['body']) => boolean = () => true) {
+  const match = (k: Kept) => k.path === path && studyKey(studyOf(k)) === studyKey(study) && mine(k.body)
+  const waiting = useUnanswered().find(match)
   const [error, setError] = useState('')
-  async function send(body: Record<string, unknown> = {}): Promise<Obj<T> | undefined> {
-    const k: Kept = waiting ?? { id: newID(), method: 'POST', path, flat: true, body: { ...body, study } }
+  const [ending, setEnding] = useState(false)
+  const open = useRef(true)
+  useEffect(() => {
+    open.current = true
+    return () => { open.current = false }
+  }, [])
+  async function send(body: Record<string, unknown> = {}, { draft, names, done }: With = {}): Promise<Obj<T> | undefined> {
+    const old = unanswered().find(match)
+    if (old && underway(old.id)) return // a second press
+    const k: Kept = old ?? { id: newID(), method: 'POST', path, flat: true, body: { ...body, study }, names,
+      draft: draft && { name: draft[0], text: JSON.stringify({ v: draft[1] }) } }
     setError('')
     try {
+      if (!old && draft) save(...draft)
       const made = await ask<Obj<T>>(k)
       settled(k)
-      return made
+      done?.()
+      setEnding(true)
+      await read(study)
+      return open.current ? made : undefined
     } catch (e) {
+      // Somebody was faster. The form shows what there is now before it goes on.
+      if ((e as { code?: string }).code === 'stale') await read(study)
       setError((e as Error).message)
-    }
+    } finally { setEnding(false) }
   }
-  return { waiting, busy: !!waiting?.flying, error, setError, send, forget: () => { if (waiting) drop(waiting.id) } }
+  return { waiting, shut: !!waiting || ending, busy: !!waiting && underway(waiting.id), error, setError, send, forget: () => { if (waiting) drop(waiting.id) } }
 }
 
 // again sends the same request and does what the form does after an answer.
@@ -61,23 +83,41 @@ export function Outcome({ write, again }: { write: Pick<ReturnType<typeof useWri
   </>
 }
 
+// What a form shows: the words of a request that is not answered yet, or else the
+// draft, which can be changed.
+export function useDraft<T extends object>(name: string, now: T, waiting?: Kept) {
+  const [saved, setSaved] = useSaved<T>(name, now)
+  return [sentFrom<T>(waiting) ?? saved, (next: Partial<T>) => {
+    if (!waiting) setSaved({ ...savedAs<T>(name) ?? saved, ...next })
+  }] as const
+}
+
 // A draft of the next version. It remembers the version that the researcher had
 // in front of them, and is not saved on top of another one unseen.
-export function useDraftOn<T extends object>(name: string, latest: number, now: () => T) {
-  const [saved, setSaved] = useSaved<{ base: number; v: T } | null>(name, null)
+export function useDraftOn<T extends object>(name: string, latest: number, now: () => T, waiting?: Kept) {
+  interface On { base: number; v: T }
+  const [kept, setSaved] = useSaved<On | null>(name, null)
+  const sent = sentFrom<On>(waiting), saved = sent ?? kept
   const value = saved?.v ?? now(), base = saved?.base ?? latest
+  const last = () => savedAs<On | null>(name) ?? { base, v: value }
   return {
-    value, base, stale: base !== latest,
-    edit: (next: Partial<T>) => setSaved({ base, v: { ...value, ...next } }),
-    rebase: (to = latest) => { if (saved) setSaved({ base: to, v: value }) },
-    drop: () => unsave(name)
+    value, base, stale: !waiting && base !== latest, source: [name, { base, v: value }] as [string, On],
+    edit: (next: Partial<T>) => { if (!waiting) setSaved({ base: last().base, v: { ...last().v, ...next } }) },
+    // Only a draft on the version that is meant moves on.
+    rebase: (to: number) => {
+      const old = savedAs<On | null>(name)
+      if (!waiting && old?.base === base) setSaved({ base: to, v: old.v })
+    },
+    drop: () => { if (!waiting) unsave(name) }
   }
 }
-export function Outdated({ draft, latest }: { draft: { base: number; stale: boolean; rebase: () => void; drop: () => void }; latest: number }) {
+// The new version has to be on the page below, in full. The button stands for that
+// one only.
+export function Outdated({ draft, latest }: { draft: { base: number; stale: boolean; rebase: (to: number) => void; drop: () => void }; latest: number }) {
   if (!draft.stale) return null
   return <div className="warning" role="status" data-testid="start-outdated">
-    你填的内容是按 v{draft.base} 写的，现在已经有 v{latest}。先看过下面的新版本，再决定怎么保存。
-    <button onClick={() => draft.rebase()}>看过了，按我填的保存成下一版</button>
-    <button onClick={draft.drop}>用新版本，丢掉我填的</button>
+    你填的内容是按 v{draft.base} 写的，现在已经有 v{latest}。先看过下面的 v{latest}，再决定怎么保存。
+    <button onClick={() => draft.rebase(latest)}>看过 v{latest} 了，按我填的保存成下一版</button>
+    <button onClick={draft.drop}>用 v{latest}，丢掉我填的</button>
   </div>
 }

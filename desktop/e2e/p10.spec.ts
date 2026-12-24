@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Direction, Start, Thought } from '../src/research'
@@ -215,4 +215,80 @@ test('P10 R18.02 Damaged', async ({ lab }) => {
   await lab.page.getByRole('button', { name: '重读' }).click()
   await expect(lab.node('study')).toHaveCount(2)
   await expect(lab.id('start-unlisted')).toHaveCount(0)
+})
+
+// The small window has no room for everything, but the button to save and what
+// went wrong can always be reached, with the mouse and with the keyboard.
+test('P10 R01.02 Room', async ({ lab }) => {
+  const folder = join(lab.root, 'many')
+  mkdirSync(folder)
+  for (let i = 1; i <= 12; i++) writeFileSync(join(folder, 'month-' + String(i).padStart(2, '0') + '.csv'), 'unit,y\n' + i + ',2\n')
+  await lab.size(1024, 700)
+  await lab.id('start-kind-data').click()
+  await lab.choose(folder)
+  await lab.id('start-pick-folder').click()
+  await expect(lab.id('start-files').getByRole('listitem')).toHaveCount(12)
+  await lab.id('start-synthetic').check()
+  await lab.id('start-save').scrollIntoViewIfNeeded()
+  await expect(lab.id('start-save')).toBeInViewport({ ratio: 1 })
+  await lab.shot('15-many-files', lab.id('start-save'))
+
+  await lab.size(1024, 700)
+  await lab.id('start-kind-question').click()
+  await lab.id('start-text').fill('回复会影响录用吗？')
+  await lab.open('补充五栏')
+  await lab.id('start-question-missing_evidence').fill('随机安排的回复')
+  for (let i = 0; i < 12 && !await lab.id('start-save').evaluate(e => e === document.activeElement); i++) await lab.page.keyboard.press('Tab')
+  await expect(lab.id('start-save')).toBeFocused()
+  await expect(lab.id('start-save')).toBeInViewport({ ratio: 1 })
+  // Nothing can be written where the starts would be.
+  const starts = join(lab.workspace, 'starts')
+  rmSync(starts, { recursive: true, force: true })
+  writeFileSync(starts, '')
+  await lab.page.keyboard.press('Enter')
+  await expect(lab.id('start-unanswered')).toBeInViewport({ ratio: 1 })
+  await lab.shot('16-save-failed', lab.id('start-unanswered'))
+  rmSync(starts)
+  await lab.page.getByRole('button', { name: '用原请求再问一次' }).click()
+  await expect(lab.node('study')).toContainText('回复会影响录用吗？')
+})
+
+test('P10 R18.02 Reread', async ({ lab }) => {
+  await complain(lab)
+  await rivals(lab)
+  await lab.id('start-direction-save').click()
+  await lab.id('start-back').click()
+  await lab.pick('study', '有人抱怨被代选。')
+  await lab.id('idea-add').click()
+  await lab.id('idea-text').fill('是不是价格导致的')
+  await lab.id('idea-save').click()
+  await expect(lab.node('idea')).toHaveCount(1)
+  const ideas = join(lab.workspace, 'ideas'), [study] = readdirSync(ideas).filter(name => !name.startsWith('.'))
+  const [idea] = readdirSync(join(ideas, study)).filter(name => !name.startsWith('.'))
+  const file = join(ideas, study, idea, 'v1.json'), text = readFileSync(file)
+  writeFileSync(file, '{}') // it says nothing, and that is no idea without words
+  await lab.reopen()
+  await lab.pick('study', '有人抱怨被代选。')
+  await expect(lab.id('tree-dock')).toContainText('没有读到，下面可能不全')
+  await expect(lab.node('idea')).toHaveCount(0)
+  await lab.shot('17-one-unread')
+  // Now no direction can be read. What was there stays, without a verdict.
+  const directions = join(lab.workspace, 'directions')
+  renameSync(directions, directions + '.away')
+  writeFileSync(directions, '')
+  await lab.id('tree-dock').getByRole('button', { name: '重读' }).click()
+  await expect(lab.node('direction')).toContainText('这次没有读到')
+  await lab.shot('18-reading-failed')
+  await lab.pick('direction', '自主感下降')
+  await lab.id('start-open-direction').click()
+  await expect(lab.id('start-unjudged')).toBeVisible()
+  await expect(lab.id('start-undecided')).toHaveCount(0)
+  await lab.shot('19-direction-unjudged')
+  rmSync(directions)
+  renameSync(directions + '.away', directions)
+  writeFileSync(file, text)
+  await lab.page.getByRole('button', { name: '重读' }).click()
+  await expect(lab.id('start-undecided')).toBeVisible()
+  await lab.id('start-back').click()
+  await expect(lab.node('idea')).toHaveCount(1)
 })

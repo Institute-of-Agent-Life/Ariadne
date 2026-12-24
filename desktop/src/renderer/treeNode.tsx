@@ -75,11 +75,12 @@ export function caption(node: Exclude<Node, { kind: 'run' }>): [title: string, s
     case 'idea': return [node.idea.content.text, '想法 · ' + leanings[node.idea.content.kind]]
     case 'direction': {
       const { explanations } = node.direction.content
-      return [explanations.map(e => e.text).join(' / '), node.direction.outlook.competing ? explanations.length + ' 个竞争解释 · 预期' : '1 个解释 · 预期', node.direction.ref.id]
+      const { outlook } = node.direction
+      return [explanations.map(e => e.text).join(' / '), !outlook ? explanations.length + ' 个解释 · 这次没有读到' : outlook.competing ? explanations.length + ' 个竞争解释 · 预期' : '1 个解释 · 预期', node.direction.ref.id]
     }
     case 'papers': {
-      const { sources, works } = node.notes
-      return ['文献', works ? works.articles + ' 篇 · ' + works.independent + ' 份独立来源' : '读到 ' + sources.length + ' 篇 · 独立来源数无法核实']
+      const { sources, works, state } = node.notes
+      return ['文献', works === undefined ? state.sources === 'withheld' ? '内容暂时不能显示' : '这次没有读到' : works ? works.articles + ' 篇 · ' + works.independent + ' 份独立来源' : '读到 ' + sources.length + ' 篇 · 独立来源数无法核实']
     }
     case 'branch': return [node.branch.label, node.plan ? scopeName(node.plan.proposal.scope) : node.branch.runs.length + ' 次运行', node.branch.id]
     case 'proposal': return [node.plan.proposal.label, scopeName(node.plan.proposal.scope), node.plan.proposal.id]

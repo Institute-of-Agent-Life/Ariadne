@@ -8,6 +8,9 @@ export const editions: Record<string, string> = { preprint: '预印本', publish
 export const began: Record<Beginning, string> = { question: '问题', data: '资料', literature: '文献', phenomenon: '现象' }
 export const beginIcons: Record<Beginning, IconName> = { question: 'idea', data: 'table', literature: 'book', phenomenon: 'eye' }
 
+export const noRuns = { no: '还没有运行，图上只有起点和你记下的内容。', untold: '核心记着这个研究有运行，运行树里却没有列出来。先不要当作没有运行。',
+  unread: '这次没有读到运行树，不知道有没有运行。' }
+
 // Why something may not serve as evidence now.
 const reasons: Record<string, string> = {
   not_adopted: '主张还没有采纳', review_open: '还有未完成的复核', revised: '复核认定需要改写', not_kept: '复核时没有保留这一部分',

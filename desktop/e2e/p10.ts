@@ -54,11 +54,14 @@ export class Lab {
     await expect(this.node('study')).toHaveCount(1)
   }
   async open(summary: string) { await this.page.locator('summary', { hasText: summary }).click() }
+  async size(width: number, height: number) {
+    await this.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height])
+    await visible(this.app)
+    await expect.poll(() => this.page.evaluate(() => innerWidth)).toBe(width)
+  }
   async shot(name: string, focus?: Locator) {
     for (const [width, height] of [[1440, 900], [1024, 700]]) {
-      await this.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height])
-      await visible(this.app)
-      await expect.poll(() => this.page.evaluate(() => innerWidth)).toBe(width)
+      await this.size(width, height)
       await focus?.scrollIntoViewIfNeeded()
       const file = width + 'x' + height + '-' + name + '.png'
       await this.page.screenshot({ path: process.env.ARIADNE_SHOTS ? join(process.env.ARIADNE_SHOTS, file) : this.info.outputPath(file), animations: 'disabled' })

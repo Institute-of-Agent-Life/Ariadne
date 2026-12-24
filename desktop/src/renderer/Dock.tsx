@@ -4,8 +4,9 @@ import { Icon, type IconName } from './icons'
 import { AddIdea, IdeaPart } from './research/Ideas'
 import { DirectionPart, PapersPart, StartPart } from './research/Parts'
 import type { Page, Research } from './research/pages'
+import { noRuns } from './research/words'
 import { changeText, scopeName } from './ProposalForm'
-import { results, type Node, type Plans } from './treeGraph'
+import { ran, results, type Node, type Plans } from './treeGraph'
 import { outcome, word } from './words'
 import { authorized, caption, MarkChip, runContext, RunValue } from './treeNode'
 
@@ -86,10 +87,11 @@ function Changes({ plan }: { plan?: Extract<Node, { kind: 'proposal' }>['plan'] 
 function StudyPart({ node, nodes, plans, open, ...actions }: Part<'study'> & { plans?: Plans }) {
   const mine = nodes.filter(n => n.band === node.key)
   const count = (kind: Node['kind']) => mine.filter(n => n.kind === kind).length
+  const has = ran(node.study, plans?.stale)
   const first = mine.find((n): n is RunNode => n.kind === 'run' && usable(n.run))
   return <StartPart study={node.study} {...actions} summary={
     <div className="side">
-      <p>{count('run') || count('branch') ? <>{count('branch')} 条分支 · {count('run')} 次运行{plans && !plans.error && ' · ' + count('proposal') + ' 项提案还没有运行'}</> : '还没有运行，图上只有起点和你记下的内容。'}</p>
+      <p>{has === 'yes' ? <>{count('branch')} 条分支 · {count('run')} 次运行{plans && !plans.error && ' · ' + count('proposal') + ' 项提案还没有运行'}</> : noRuns[has]}</p>
       <Conflict list={node.study.conflicts} />
       {node.study.start && node.study.declared && node.study.declared !== node.study.question && <p><small>运行声明的问题</small> {node.study.declared}</p>}
     </div>}>
@@ -179,7 +181,7 @@ export function Dock({ node, nodes, plans, context, highlight, ...actions }: Tre
   return <div className="dock" data-testid="tree-dock" data-kind={node.kind} role="region" aria-label="选中的节点">
     <div className="title"><h2>{node.kind === 'idea' ? '想法' : title}</h2>{node.kind !== 'idea' && <span className="chip" title={code}>{sub}</span>}
       {node.mark && <MarkChip mark={node.mark} note={node.kind === 'proposal' && node.mark === 'proposal' ? authorized(node) : undefined} />}</div>
-    {node.kind !== 'idea' && node.study?.start && <AddIdea key={node.key} study={node.study.start.study} node={node.key} research={actions.research} />}
+    {node.kind !== 'idea' && node.study?.start && <AddIdea key={node.key} study={node.study.start.study} node={node} research={actions.research} />}
     {node.kind === 'idea' && <IdeaPart key={node.key} node={node} {...shared} />}
     {node.kind === 'direction' && <DirectionPart node={node} {...shared} />}
     {node.kind === 'papers' && <PapersPart notes={node.notes} />}
