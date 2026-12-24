@@ -22,6 +22,10 @@ import (
 
 var ErrLimit = errors.New("超过额度上限")
 
+// ErrUnsaid is about limits that were lost and not stated again. That is not the
+// same as none.
+var ErrUnsaid = fmt.Errorf("额度遗失过，还没有重新写明这个研究的上限: %w", jobs.ErrUnverified)
+
 type Limits struct {
 	Cost      int64 `json:"cost,omitempty"`
 	Seconds   int64 `json:"seconds,omitempty"`
@@ -39,6 +43,15 @@ type Config struct {
 	Prices   map[string]int64  `json:"prices"`
 	// Listed says that prices.json was kept when this was published.
 	Listed bool `json:"listed,omitempty"`
+	// Repaired says what was gone when the researcher published this.
+	Repaired *jobs.Loss `json:"repaired,omitempty"`
+	repaired bool       // this or an earlier version
+}
+
+// Unsaid reports that nobody has stated the limits of a study since some were lost.
+func (c Config) Unsaid(study refs.Study) bool {
+	_, said := c.Studies[study.Dir()]
+	return c.repaired && !said
 }
 
 type Request struct {
@@ -122,40 +135,76 @@ func currentLocked(s *jobs.Store) (Config, error) {
 		}
 		highest = max(highest, i)
 	}
-	listed := 0
-	for i := 1; i <= highest; i++ {
-		if c, e = Version(s, i); e != nil {
-			return Config{}, e
-		}
-		if c.Listed {
-			listed = i
-		}
-	}
 	// The shortcut is written after the version, so it can be one behind. Work from
 	// before the versions said so can lack it.
 	raw, err := s.Root.ReadFile("budget/prices.json")
 	var last Config
 	known := err == nil && json.Unmarshal(raw, &last) == nil && last.Schema != ""
-	if known && last.Version > highest {
-		return Config{}, fmt.Errorf("budget/v%d.json: %w", last.Version, jobs.ErrUnverified)
-	} else if listed > 0 && (!known || last.Version < listed-1) {
-		return Config{}, fmt.Errorf("budget/prices.json: %w", jobs.ErrUnverified)
+	if !known {
+		last = Config{}
+	}
+	gone := jobs.Loss{Of: "额度与价格", Dir: "budget", Last: max(highest, last.Version)}
+	listed, repaired := 0, false
+	for i := 1; i <= gone.Last; i++ {
+		v, e := Version(s, i)
+		if errors.Is(e, os.ErrNotExist) || errors.Is(e, jobs.ErrUnverified) {
+			gone.Missing = append(gone.Missing, i)
+			continue
+		} else if e != nil {
+			return Config{}, e
+		}
+		if v.Repaired != nil {
+			repaired = true
+			gone.Missing = slices.DeleteFunc(gone.Missing, func(n int) bool { return slices.Contains(v.Repaired.Missing, n) })
+		}
+		if v.Listed {
+			listed = i
+		}
+		c = v
+	}
+	// Republish leaves the loss in the shortcut until its version is there.
+	begun := last.Repaired != nil && last.Version == last.Repaired.Last && highest <= last.Version
+	if begun || listed > 0 && (!known || last.Version < listed-1) {
+		gone.List = "budget/prices.json"
+	}
+	if gone.List != "" || len(gone.Missing) > 0 {
+		return Config{}, &gone
 	}
 	if highest > 0 {
 		want, _ := json.Marshal(c)
 		if err != nil || !bytes.Equal(raw, want) {
-			return c, s.SaveLocked("budget/prices.json", c)
+			if e = s.SaveLocked("budget/prices.json", c); e != nil {
+				return Config{}, e
+			}
 		}
 	}
+	c.repaired = repaired
 	return c, nil
 }
 
+// Publish makes the next version of the limits and prices.
 func Publish(s *jobs.Store, c Config, confirmed bool, base int) error {
+	return publish(s, c, confirmed, base, false)
+}
+
+// Republish is the way on after a loss. Limits that it does not name stay unknown:
+// see Unsaid.
+func Republish(s *jobs.Store, c Config, confirmed bool, base int) error {
+	return publish(s, c, confirmed, base, true)
+}
+
+func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error {
 	if !confirmed {
 		return jobs.ErrConflict
 	}
 	return s.Locked(func() error {
 		old, e := currentLocked(s)
+		c.Repaired = nil
+		if lost && e == nil {
+			return jobs.ErrConflict // nothing is missing
+		} else if lost && errors.As(e, &c.Repaired) {
+			old.Version, e = c.Repaired.Last, nil
+		}
 		if e != nil {
 			return e
 		}
@@ -188,8 +237,8 @@ func Publish(s *jobs.Store, c Config, confirmed bool, base int) error {
 		if _, e = s.Root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
 			return jobs.ErrConflict
 		}
-		if base == 0 { // so that it is only missing if somebody lost it
-			if e = s.SaveLocked("budget/prices.json", Config{Schema: c.Schema}); e != nil {
+		if base == 0 || lost { // so that it is only missing if somebody lost it
+			if e = s.SaveLocked("budget/prices.json", Config{Schema: c.Schema, Version: base, Repaired: c.Repaired}); e != nil {
 				return e
 			}
 		}
@@ -484,6 +533,9 @@ func Check(s *jobs.Store, j *jobs.Job, r Request) (int64, error) {
 }
 
 func fits(s *jobs.Store, c Config, id string, r Request, cost int64) error {
+	if c.Unsaid(r.owner()) {
+		return ErrUnsaid
+	}
 	a, unsure, e := totals(s, r, id, false)
 	if e != nil {
 		return e

@@ -106,7 +106,7 @@ func describe(e error) string {
 	if errors.As(e, &unsaid) {
 		return unsaid.Error() // which record it is matters more than what it blocks
 	}
-	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
+	for _, known := range []error{errUnrecorded, errWhoseStudy, errNotSent, errClosing, errNotShown, errChanged, errSameStep, errPending, jobs.ErrStopped, jobs.ErrTaken, jobs.ErrRisk, jobs.ErrBudget, budget.ErrLimit, budget.ErrUnsaid, policy.ErrDenied, egress.ErrRestricted, model.ErrSettings, agent.ErrInvalid, agent.ErrAccess, branch.ErrStale, yuki.ErrOffline, yuki.ErrChannel, assist.ErrSetting, assist.ErrSandbox, assist.ErrCopy, jobs.ErrUnverified, jobs.ErrConflict, refs.ErrNotFound, refs.ErrDigest, refs.ErrStudy, refs.ErrKind, refs.ErrInvalid, refs.ErrConflict, refs.ErrDecision, refs.ErrIdentity, library.ErrFile, library.ErrTooLarge, suggest.ErrNotSupported, suggest.ErrAssistant} {
 		if errors.Is(e, known) {
 			return known.Error()
 		}
@@ -808,7 +808,8 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	}
 	want := in.Policy
 	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
-	if !same(made, want) {
+	want.Listed, want.Repaired = made.Listed, made.Repaired
+	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -825,8 +826,8 @@ func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
 		return nil, e
 	}
 	want := in.Config
-	want.Schema, want.Version = made.Schema, made.Version
-	if !same(made, want) {
+	want.Schema, want.Version, want.Listed, want.Repaired = made.Schema, made.Version, made.Listed, made.Repaired
+	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
 	return made, nil
@@ -1189,6 +1190,9 @@ type policyRequest struct {
 	Base    int           `json:"base_version"`
 	Confirm string        `json:"confirm"`
 	Policy  policy.Policy `json:"policy"`
+	// AfterLoss goes on where versions are gone. A window from before that, or one
+	// that shows an older version, does not say it.
+	AfterLoss bool `json:"after_loss,omitempty"`
 }
 
 // asked reads which study a request is about. A real one and a synthetic one can
@@ -1206,7 +1210,13 @@ func (c *visit) policy() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return policy.Current(c.s, study)
+	p, e := policy.Current(c.s, study)
+	if e != nil {
+		if gone, _ := policy.Lost(c.s, study); gone != nil {
+			return nil, gone
+		}
+	}
+	return p, e
 }
 
 // owner is the study of a policy that was sent to a route.
@@ -1222,7 +1232,11 @@ func (c *visit) setPolicy(_ string, in policyRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if e := policy.Publish(c.s, in.Policy, in.Confirm == confirmPolicy, in.Base); e != nil {
+	publish := policy.Publish
+	if in.AfterLoss {
+		publish = policy.Republish
+	}
+	if e := publish(c.s, in.Policy, in.Confirm == confirmPolicy, in.Base); e != nil {
 		return nil, e
 	}
 	if e := c.s.Boundary("core-published"); e != nil {
@@ -1238,25 +1252,41 @@ func (c *visit) budget() (any, error) {
 		return nil, e
 	}
 	now, e := budget.Current(c.s)
-	if e != nil {
+	if gone := (*jobs.Loss)(nil); errors.As(e, &gone) {
+		return nil, &lostLimits{gone, study.Dir()}
+	} else if e != nil {
 		return nil, e
 	}
 	used, e := budget.Status(c.s, study, q.Get("channel"))
 	// The name is what the limits of the study are listed under.
-	return map[string]any{"config": now, "status": used, "name": study.Dir()}, e
+	return map[string]any{"config": now, "status": used, "name": study.Dir(), "unsaid": now.Unsaid(study)}, e
 }
+
+// lostLimits also says under which name the study gets its limits back.
+type lostLimits struct {
+	*jobs.Loss
+	name string
+}
+
+func (l *lostLimits) Unwrap() error { return l.Loss }
 
 type budgetRequest struct {
 	Base    int           `json:"base_version"`
 	Confirm string        `json:"confirm"`
 	Config  budget.Config `json:"config"`
+	// AfterLoss is as for a policy.
+	AfterLoss bool `json:"after_loss,omitempty"`
 }
 
 func (c *visit) setBudget(_ string, in budgetRequest) (any, error) {
 	if in.Confirm != confirmBudget {
 		return nil, policy.ErrDenied
 	}
-	if e := budget.Publish(c.s, in.Config, true, in.Base); e != nil {
+	publish := budget.Publish
+	if in.AfterLoss {
+		publish = budget.Republish
+	}
+	if e := publish(c.s, in.Config, true, in.Base); e != nil {
 		return nil, e
 	}
 	if e := c.s.Boundary("core-published"); e != nil {

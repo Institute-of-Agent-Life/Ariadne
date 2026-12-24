@@ -93,7 +93,10 @@ export interface Budget {
   config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
     prices: Record<string, number> | null }
   status: Status
+  unsaid?: boolean // limits were lost, and nobody has stated those of this study again
 }
+// Versions that are gone. The researcher goes on after the last one.
+export interface Loss { last: number; missing?: number[]; list?: string; unread_jobs?: string[] }
 // Unknown is a part of Committed.
 export interface Status {
   Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number; Count: number; Limits: Limits

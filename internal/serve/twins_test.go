@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,5 +193,88 @@ func TestTwinSearch(t *testing.T) {
 		if want == nil && (e != nil || bound.TaskID != name || task.Synthetic != jobs.Synthetic) || !errors.Is(e, want) {
 			t.Error(kind, bound.TaskID, e)
 		}
+	}
+}
+
+// A window learns what is gone and goes on from there. A request that was meant for
+// the versions before the loss does not do it.
+func TestRepublishAfterLoss(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	const study = "t01?synthetic=true"
+	cut := errors.New("cut")
+	for path, x := range map[string]struct {
+		read, file, says, name string
+		body                   object
+	}{
+		"policy/t01": {"policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "",
+			object{"confirm": confirmPolicy, "policy": policy.Policy{Study: "t01", Synthetic: jobs.Synthetic}}},
+		"budget": {"budget?study=t01&synthetic=true", "budget/v%d.json", "额度与价格", "t01@synthetic",
+			object{"confirm": confirmBudget, "config": budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Count: 7}}}}},
+	} {
+		send := func(id string, base int, after bool) (int, []byte) {
+			x.body["base_version"], x.body["after_loss"] = base, after
+			return l.call(path, object{"request_id": strings.ReplaceAll(path, "/", "-") + "-" + id, "body": x.body})
+		}
+		var now struct {
+			Version int
+			Config  budget.Config
+			Unsaid  bool
+		}
+		l.ask(x.read, nil, &now)
+		last := max(now.Version, now.Config.Version)
+		if code, got := send("early", last, true); code != 409 {
+			t.Fatal("nothing is missing", code, string(got))
+		}
+		file := fmt.Sprintf(x.file, last)
+		if must(t, os.Remove(l.work+"/"+file)); path != "budget" { // half a file is as good as none
+			must(t, os.WriteFile(l.work+"/"+file, []byte("{"), 0600))
+		}
+		var gone struct {
+			Error problem
+			Loss  jobs.Loss
+			Name  string
+		}
+		code, got := l.call(x.read, nil)
+		must(t, json.Unmarshal(got, &gone))
+		if code != 409 || gone.Error.Code != "unverified" || gone.Loss.Last != last || !slices.Equal(gone.Loss.Missing, []int{last}) || gone.Name != x.name ||
+			!strings.Contains(gone.Error.Message, x.says) || !strings.Contains(gone.Error.Message, file) {
+			t.Fatal(code, string(got))
+		}
+		for base := range last + 2 {
+			if code, got := send(fmt.Sprint("plain-", base), base, false); code == 200 {
+				t.Fatal(base, code, string(got))
+			}
+		}
+		// The answer is lost, and the same request is sent again.
+		cutting := func(stage string) error {
+			if stage == "core-answer" {
+				return cut
+			}
+			return nil
+		}
+		l.hook.Store(&cutting)
+		if code, got := send("after", last, true); code == 200 {
+			t.Fatal(string(got))
+		}
+		l.hook.Store(nil)
+		for range 2 {
+			if code, got := send("after", last, true); code != 200 || !bytes.Contains(got, []byte(fmt.Sprintf(`"version":%d`, last+1))) || !bytes.Contains(got, []byte(`"repaired":{`)) {
+				t.Fatal(code, string(got))
+			}
+		}
+		if code, got := send("other", last, false); code != 409 {
+			t.Fatal("a plain request passes for that one", code, string(got))
+		}
+		l.ask(x.read, nil, &now)
+		if max(now.Version, now.Config.Version) != last+1 || now.Unsaid {
+			t.Fatal(now)
+		}
+	}
+	// Nobody knows whether the other study with this id had limits in what was lost.
+	var other struct{ Unsaid bool }
+	l.ask("budget?study=t01&synthetic=false", nil, &other)
+	if !other.Unsaid {
+		t.Fatal("looks as if it had no limits")
 	}
 }

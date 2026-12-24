@@ -3,6 +3,8 @@ package policy
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,9 +201,7 @@ func TestEarlierPolicy(t *testing.T) {
 	_, e = w.call("real", "b", func() {})
 	requireOK(t, e)
 	// One that says what it is cannot be moved to the other study.
-	raw, e := w.Root.ReadFile("policy/study@synthetic/v1.json")
-	requireOK(t, e)
-	requireOK(t, w.Root.WriteFile("policy/study@real/v1.json", raw, 0600))
+	rewrite(t, w.Store, "policy/study@synthetic/v1.json", "policy/study@real/v1.json", func(p map[string]any) { delete(p, "listed") })
 	if _, e = Current(w.Store, real); !errors.Is(e, ErrDenied) {
 		t.Fatal(e)
 	}
@@ -292,6 +292,218 @@ func TestLostList(t *testing.T) {
 	requireOK(t, w.Root.Remove("policy/study@synthetic/v2.json"))
 	if _, e := Current(w.Store, practice); !errors.Is(e, jobs.ErrUnverified) {
 		t.Fatal("not listed", e)
+	}
+}
+
+// lose publishes three versions for the synthetic study and one for the real one, and
+// then takes files away, as an older backup does that has only some of them.
+func (w twins) lose(t *testing.T, gone ...string) {
+	t.Helper()
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+	none := w.allowing(practice)
+	none.Grants = nil
+	requireOK(t, Publish(w.Store, none, true, 1))
+	requireOK(t, Publish(w.Store, none, true, 2))
+	for _, name := range gone {
+		requireOK(t, w.Root.Remove(name))
+	}
+}
+
+// used sends one call that says which version it went by.
+func (w twins) used(task, id string, version int) (*jobs.Job, error) {
+	b := jobs.Binding{Kind: "model_turn", TaskID: task, RequestID: id, StepKey: id, OriginStep: id, GrantIDs: []string{"call"}, Executor: w.agent, PolicyVersion: version, ContextID: "c", ContextSHA256: "hash"}
+	return w.ExecuteExternal(b, func(j *jobs.Job) error {
+		return errors.Join(w.Accept(j.ID, "provider"), w.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}))
+	})
+}
+
+// After a loss the researcher can publish again. The number comes after all that
+// anything knows of, and the version says what was gone.
+func TestRepublish(t *testing.T) {
+	const v1, v2, v3 = "policy/study@synthetic/v1.json", "policy/study@synthetic/v2.json", "policy/study@synthetic/v3.json"
+	for what, x := range map[string]struct {
+		gone []string
+		want jobs.Loss
+		says string
+	}{
+		"the last ones":  {[]string{v2, v3}, jobs.Loss{Last: 3, Missing: []int{2, 3}}, "第 2、3 版遗失或读不懂（" + v2 + "、" + v3 + "）"},
+		"all of them":    {[]string{v1, v2, v3}, jobs.Loss{Last: 3, Missing: []int{1, 2, 3}}, "第 1、2、3 版"},
+		"the list":       {[]string{latestFile}, jobs.Loss{Last: 3, List: latestFile}, latestFile + " 遗失、读不懂或已过时，第 3 版之后可能还有"},
+		"list and last":  {[]string{latestFile, v3}, jobs.Loss{Last: 2, List: latestFile}, "第 2 版之后可能还有"},
+		"list and all":   {[]string{latestFile, v1, v2, v3}, jobs.Loss{List: latestFile}, "不知道发布过哪些版本"},
+		"half of a file": {nil, jobs.Loss{Last: 3, Missing: []int{3}}, "第 3 版遗失或读不懂（" + v3 + "）"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := openTwins(t)
+			w.lose(t, x.gone...)
+			if x.gone == nil {
+				requireOK(t, w.Root.WriteFile(v3, []byte("{"), 0600))
+			}
+			lost, e := Lost(w.Store, practice)
+			requireOK(t, e)
+			x.want.Of, x.want.Dir = "研究 study（合成）的策略", "policy/study@synthetic"
+			if !reflect.DeepEqual(lost, &x.want) || !strings.Contains(lost.Error(), x.want.Of) || !strings.Contains(lost.Error(), x.says) {
+				t.Fatalf("%+v %v", lost, lost)
+			}
+			next := w.allowing(practice)
+			if e := Republish(w.Store, next, false, lost.Last); !errors.Is(e, ErrDenied) {
+				t.Fatal("not confirmed", e)
+			}
+			for base := range 5 {
+				if e := Publish(w.Store, next, true, base); e == nil {
+					t.Fatal("published over it", base)
+				}
+				if e := Republish(w.Store, next, true, base); base != lost.Last && !errors.Is(e, jobs.ErrConflict) {
+					t.Fatal("from another version", base, e)
+				} else if base == lost.Last {
+					requireOK(t, e)
+					break
+				}
+			}
+			p, e := Current(w.Store, practice)
+			requireOK(t, e)
+			x.want.Of, x.want.Dir = "", ""
+			if p.Version != lost.Last+1 || !reflect.DeepEqual(p.Repaired, &x.want) || len(p.Grants) != 1 {
+				t.Fatalf("%+v", p)
+			}
+			_, e = w.used("synthetic", "after", p.Version)
+			requireOK(t, e)
+			// From here on it is as before.
+			requireOK(t, Publish(w.Store, next, true, p.Version))
+			if p, e = Current(w.Store, practice); e != nil || p.Version != lost.Last+2 || p.Repaired != nil {
+				t.Fatalf("%+v %v", p, e)
+			}
+			if e := Republish(w.Store, next, true, p.Version); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("nothing is missing", e)
+			}
+			// What was in a lost list for the other study is still not known.
+			if _, e := Current(w.Store, real); (e == nil) != (x.want.List == "") {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+
+// Ended work knows of versions too, so none of them stands for two contents.
+func TestRepublishAfterWork(t *testing.T) {
+	w := openTwins(t)
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 1))
+	ended, e := w.used("synthetic", "ended", 2)
+	requireOK(t, e)
+	requireOK(t, w.Settle(ended.ID, "provider", 0)) // nobody waits for it any more
+	for base := range 4 {
+		requireOK(t, Publish(w.Store, w.allowing(real), true, base))
+	}
+	_, e = w.used("real", "other", 4)
+	requireOK(t, e)
+	requireOK(t, errors.Join(w.Root.Remove(latestFile), w.Root.Remove("policy/study@synthetic/v2.json")))
+	lost, e := Lost(w.Store, practice)
+	if requireOK(t, e); lost.Last != 2 || !slices.Equal(lost.Missing, []int{2}) || lost.Unread != nil {
+		t.Fatalf("%+v", lost)
+	}
+	// Work that cannot be read may know of a later one, and the version says so.
+	requireOK(t, w.Root.WriteFile("jobs/"+ended.ID+"/job.json", []byte("{"), 0600))
+	if lost, e = Lost(w.Store, practice); e != nil || lost.Last != 1 || !slices.Equal(lost.Unread, []string{ended.ID}) || !strings.Contains(lost.Error(), "有 1 项工作读不出") {
+		t.Fatalf("%+v %v", lost, e)
+	}
+	requireOK(t, Republish(w.Store, w.allowing(practice), true, 1))
+	if p, e := Current(w.Store, practice); e != nil || p.Version != 2 || !slices.Equal(p.Repaired.Unread, []string{ended.ID}) {
+		t.Fatalf("%+v %v", p, e)
+	}
+}
+
+// All work of the study stops, even if the same is granted again. That of the other
+// study goes on.
+func TestRepublishStopsWork(t *testing.T) {
+	for _, lost := range []bool{true, false} {
+		w := openTwins(t)
+		requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+		requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+		_, e := w.call("synthetic", "own", func() {
+			_, e := w.call("real", "other", func() {
+				again := Publish
+				if lost {
+					again = Republish
+					requireOK(t, w.Root.WriteFile("policy/study@synthetic/v1.json", nil, 0600))
+				}
+				requireOK(t, again(w.Store, w.allowing(practice), true, 1))
+				for id, stopped := range map[string]bool{"own": lost, "other": false} {
+					j, e := w.Get(jobs.ID(id))
+					if requireOK(t, e); j.Exec != "started" || j.StopRequested != stopped {
+						t.Error(lost, id, j.Exec, j.StopRequested)
+					}
+				}
+			})
+			requireOK(t, e)
+		})
+		requireOK(t, e)
+	}
+	// The files are all there when only the list is gone, and still nothing goes on.
+	w := openTwins(t)
+	requireOK(t, Publish(w.Store, w.allowing(practice), true, 0))
+	_, e := w.call("synthetic", "own", func() {
+		requireOK(t, w.Root.Remove(latestFile))
+		requireOK(t, Republish(w.Store, w.allowing(practice), true, 1))
+		if j, e := w.Get(jobs.ID("own")); e != nil || !j.StopRequested {
+			t.Error("kept", e)
+		}
+	})
+	requireOK(t, e)
+}
+
+// A publication that was cut off is finished, also if a loss came before it or in
+// the middle.
+func TestRepublishCutOff(t *testing.T) {
+	cut := errors.New("cut")
+	for _, lost := range []bool{true, false} {
+		for _, stage := range []string{"policy-pending", "policy-version", "policy-complete"} {
+			for _, then := range [][]string{nil, {latestFile}, {"policy/study@synthetic/v1.json", "policy/study@synthetic/v2.json"}} {
+				w := openTwins(t)
+				w.lose(t)
+				base, publish := 3, Publish
+				if lost {
+					publish = Republish
+					requireOK(t, w.Root.Remove("policy/study@synthetic/v3.json"))
+				}
+				w.Fault = func(at string) error {
+					if at == stage {
+						return cut
+					}
+					return nil
+				}
+				if e := publish(w.Store, w.allowing(practice), true, base); !errors.Is(e, cut) {
+					t.Fatal(e)
+				}
+				w.Fault = nil
+				for _, name := range then {
+					requireOK(t, w.Root.Remove(name))
+				}
+				requireOK(t, w.Locked(func() error { return nil }))
+				p, e := Current(w.Store, practice)
+				if e != nil || p.Version != 4 || (p.Repaired != nil) != lost || len(p.Grants) != 1 {
+					t.Fatalf("%v %s %v %+v %v", lost, stage, then, p, e)
+				}
+				requireOK(t, Publish(w.Store, w.allowing(practice), true, 4))
+			}
+		}
+	}
+	// One from an older backup does not pass for the last one.
+	w := openTwins(t)
+	w.Fault = func(at string) error {
+		if at == "policy-pending" {
+			return cut
+		}
+		return nil
+	}
+	if e := Publish(w.Store, w.allowing(practice), true, 0); !errors.Is(e, cut) {
+		t.Fatal(e)
+	}
+	w.Fault = nil
+	requireOK(t, w.Root.WriteFile(latestFile, []byte(`{"study@synthetic":3}`), 0600))
+	if e := w.Locked(func() error { return nil }); !errors.Is(e, jobs.ErrUnverified) {
+		t.Fatal(e)
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -290,6 +292,110 @@ func TestLostShortcut(t *testing.T) {
 		t.Fatal("from before", c, e)
 	}
 	check(t, Publish(s, config(6), true, 1))
+}
+
+// After a loss the researcher states the limits again. What nobody has stated since
+// is not known, which is not the same as no limit.
+func TestRepublish(t *testing.T) {
+	const v1, v2, v3, short = "budget/v1.json", "budget/v2.json", "budget/v3.json", "budget/prices.json"
+	for what, x := range map[string]struct {
+		gone []string
+		want jobs.Loss
+		says string
+	}{
+		"the last ones":  {[]string{v2, v3}, jobs.Loss{Last: 3, Missing: []int{2, 3}}, "第 2、3 版遗失或读不懂（" + v2 + "、" + v3 + "）"},
+		"one between":    {[]string{v2}, jobs.Loss{Last: 3, Missing: []int{2}}, "第 2 版"},
+		"the shortcut":   {[]string{short}, jobs.Loss{Last: 3, List: short}, short + " 遗失、读不懂或已过时，第 3 版之后可能还有"},
+		"both":           {[]string{short, v3}, jobs.Loss{Last: 2, List: short}, "第 2 版之后可能还有"},
+		"half of a file": {nil, jobs.Loss{Last: 3, Missing: []int{3}}, "第 3 版"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			s := openBudget(t)
+			both := config(6)
+			both.Studies["s@real"] = Limits{Count: 1}
+			for base := range 3 {
+				check(t, Publish(s, both, true, base))
+			}
+			check(t, Reserve(s, &jobs.Job{ID: "one"}, of(kinds["synthetic"])))
+			for _, name := range x.gone {
+				check(t, s.Root.Remove(name))
+			}
+			if x.gone == nil {
+				check(t, s.Root.WriteFile(v3, []byte("{"), 0600))
+			}
+			var lost *jobs.Loss
+			_, e := Current(s)
+			x.want.Of, x.want.Dir = "额度与价格", "budget"
+			if !errors.As(e, &lost) || !reflect.DeepEqual(lost, &x.want) || !strings.Contains(e.Error(), x.want.Of) || !strings.Contains(e.Error(), x.says) {
+				t.Fatalf("%+v %v", lost, e)
+			}
+			next := config(6)
+			if e := Republish(s, next, false, lost.Last); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("not confirmed", e)
+			}
+			for base := range 5 {
+				if e := Publish(s, next, true, base); e == nil {
+					t.Fatal("published over it", base)
+				}
+				if base != lost.Last {
+					if e := Republish(s, next, true, base); !errors.Is(e, jobs.ErrConflict) {
+						t.Fatal("from another version", base, e)
+					}
+				}
+			}
+			// Cut off before its file is there, it has not happened.
+			s.Fault = func(at string) error {
+				if at == "price-version" {
+					return errors.New("cut")
+				}
+				return nil
+			}
+			if e := Republish(s, next, true, lost.Last); e == nil {
+				t.Fatal("not cut")
+			}
+			s.Fault = nil
+			version := fmt.Sprintf("budget/v%d.json", lost.Last+1)
+			raw, e := s.Root.ReadFile(version)
+			check(t, e)
+			check(t, s.Root.Remove(version))
+			if _, e := Current(s); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal("forgot the loss", e)
+			}
+			// Cut off after it, it has.
+			check(t, s.Root.WriteFile(version, raw, 0600))
+			c, e := Current(s)
+			check(t, e)
+			x.want.Of, x.want.Dir = "", ""
+			if c.Version != lost.Last+1 || !reflect.DeepEqual(c.Repaired, &x.want) {
+				t.Fatalf("%+v", c)
+			}
+			if e := Republish(s, next, true, c.Version); !errors.Is(e, jobs.ErrConflict) {
+				t.Fatal("nothing is missing", e)
+			}
+			// What was used before still counts: 6 of 10.
+			if e := Reserve(s, &jobs.Job{ID: "two"}, of(kinds["synthetic"])); !errors.Is(e, ErrLimit) {
+				t.Fatal(e)
+			}
+			// The other study had a limit that nobody has stated again.
+			for base := c.Version; base < c.Version+2; base++ {
+				if e := Reserve(s, &jobs.Job{ID: "real"}, of(kinds["real"])); !errors.Is(e, ErrUnsaid) || !errors.Is(e, jobs.ErrUnverified) {
+					t.Fatal(e)
+				}
+				check(t, Publish(s, next, true, base))
+			}
+			next.Studies["s@real"] = Limits{}
+			check(t, Publish(s, next, true, c.Version+2))
+			if c, e = Current(s); e != nil || c.Repaired != nil || c.Unsaid(kinds["real"]) || !c.Unsaid(refs.Study{ID: "another"}) {
+				t.Fatalf("%+v %v", c, e)
+			}
+			check(t, Reserve(s, &jobs.Job{ID: "real"}, of(kinds["real"])))
+			// Another loss is one again.
+			check(t, s.Root.Remove("budget/v1.json"))
+			if _, e := Current(s); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal(e)
+			}
+		})
+	}
 }
 
 // Limits that were cut off between the two files hold, whether they were the first

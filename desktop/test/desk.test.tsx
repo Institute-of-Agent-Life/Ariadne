@@ -553,6 +553,19 @@ test('接管显示范围、费用和没有保存的草稿；交还后显示清�
   for (const part of ['采纳本组', '保留 c1', '说明范围', '费用 83', '次数 5', '其中 5 的费用未知']) expect(el('task-handed').textContent).toContain(part)
 })
 
+test('旧任务没有写明是哪一种研究时，交还后不说没有上限', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ takeover: { takeover_id: 'take-1', by: '研究者', at: '', jobs: [], branch: 'base', selection: '' } })] })
+  await desk()
+  replies.set('POST /v1/tasks/agent-1/handback', () => {
+    replies.set('/v1/tasks', { tasks: [task({ jobs: [] })] })
+    return { handback: { changes: ['采纳本组'], exceptions: null, open: null, next: null }, budget: null }
+  })
+  await click('task-handback-send')
+  expect(el('task-handed').textContent).toContain('采纳本组')
+  expect(el('task-handed').textContent).toContain('没有写明是真实还是合成研究')
+  expect(el('task-handed').textContent).not.toContain('没有设上限')
+})
+
 test('读不到草稿时，接管不说没有草稿', async () => {
   replies.set('/v1/tasks', { tasks: [task({ takeover: { takeover_id: 'take-1', by: '研究者', at: '', jobs: [], branch: 'base', selection: '' } })] })
   await desk()
@@ -2061,4 +2074,63 @@ test('采纳的摘要、证据文字和状态来自同一份记录：未采纳�
       expect(layer.textContent!.replace('没有采纳', other === 'missing' ? '没有采纳' : ''), state).not.toContain(words[1])
     }
   }
+})
+
+test('策略有版本遗失时，说明缺了什么，写空白的下一版，不带回以前的授予', async () => {
+  const gone = (loss: object, name?: string) => ({ ...fail('unverified', '研究 t01（合成）的策略，第 3 版遗失或读不懂'), loss, name })
+  replies.set('/v1/policy/t01?synthetic=true', gone({ last: 3, missing: [2, 3], unread_jobs: ['job-1'] }))
+  await desk()
+  await click('desk-view-rules')
+  for (const part of ['第 2、3 版遗失或读不懂', '有 1 项工作读不出用过哪一版', '以前的授予一律不会恢复', '还没有结束的工作会全部停下', '第 4 版']) {
+    expect(el('policy-lost').textContent).toContain(part)
+  }
+  expect(document.querySelectorAll('[data-testid^=policy-grant-]')).toHaveLength(0)
+  replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 4, repaired: { last: 3 } }))
+  await click('policy-publish')
+  expect(sent('CONFIRM /v1/policy/t01')[0].body).toMatchObject({ base_version: 3, after_loss: true, policy: { study: 't01', synthetic: true, grants: null, channels: null } })
+  expect(find('policy-lost')).toBeNull()
+  expect(find('policy-changed')).toBeNull()
+  expect(el('policy').textContent).toContain('版本 4')
+  // The next one is published as always.
+  await click('policy-risk-preview')
+  await click('policy-publish')
+  expect(sent('CONFIRM /v1/policy/t01')[1].body).toMatchObject({ base_version: 4 })
+  expect(sent('CONFIRM /v1/policy/t01')[1].body).not.toHaveProperty('after_loss')
+  // Nobody knows how many there were.
+  replies.set('/v1/policy/t01?synthetic=true', gone({ last: 0, list: 'policy/latest.json' }))
+  await click('policy-reload')
+  expect(el('policy-lost').textContent).toContain('不知道发布过哪些版本')
+  // Any other problem leaves nothing to publish.
+  replies.set('/v1/policy/t01?synthetic=true', fail('unverified', '读不到'))
+  await click('policy-reload')
+  expect(find('policy')).toBeNull()
+})
+
+test('额度有版本遗失时重新写明上限，别的研究的上限要各自再写', async () => {
+  const lost = { ...fail('unverified', '额度与价格，budget/prices.json 遗失'), loss: { last: 4, list: 'budget/prices.json' }, name: 't01@synthetic' }
+  replies.set('/v1/budget?study=t01&synthetic=true', lost)
+  await desk()
+  await click('desk-view-rules')
+  for (const part of ['第 4 版之后可能还有', '以前的上限和价格一律不会恢复', '其他研究要各自重新写明', '已经开始的工作不会停下', '第 5 版']) {
+    expect(el('budget-lost').textContent).toContain(part)
+  }
+  expect(find('budget-status')).toBeNull()
+  replies.set('CONFIRM /v1/budget', () => {
+    replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, config: { ...budget.config, version: 5, studies: { 't01@synthetic': { cost: 20 } } }, unsaid: false })
+    return {}
+  })
+  await type('budget-cost', '20')
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget')[0].body).toMatchObject({ base_version: 4, after_loss: true, config: { studies: { 't01@synthetic': { cost: 20 } } } })
+  expect(find('budget-lost')).toBeNull()
+  expect(find('budget-unsaid')).toBeNull()
+  expect(el('budget').textContent).toContain('版本 5')
+  // Another study says that it has none, and only then has it none.
+  replies.set('/v1/budget?study=t01&synthetic=false', { ...budget, name: 't01@real', unsaid: true })
+  await rules(real)
+  expect(el('budget-unsaid').textContent).toContain('新工作会被拒绝')
+  await click('budget-publish')
+  const { config, ...rest } = sent('CONFIRM /v1/budget')[1].body as { config: Budget['config'] }
+  expect(config.studies).toEqual({ other: { cost: 9 }, 't01@real': {} })
+  expect(rest).not.toHaveProperty('after_loss')
 })
