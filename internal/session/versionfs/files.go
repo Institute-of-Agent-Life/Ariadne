@@ -36,6 +36,26 @@ func Digest(v any) string {
 	}
 	return Hash(b)
 }
+
+// Meaning is a digest of what a value says. Spaces, escapes and the order of names do
+// not count in it, also inside raw JSON. Numbers count as they are written, and so does
+// everything if a name comes twice in one object.
+func Meaning(v any) string {
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return ""
+	}
+	if !UniqueJSON(raw) {
+		return Digest(v)
+	}
+	var said any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&said) != nil {
+		return ""
+	}
+	return Digest(said)
+}
 func Root(dir string) (*os.Root, error) {
 	i, e := os.Lstat(dir)
 	if e != nil {
