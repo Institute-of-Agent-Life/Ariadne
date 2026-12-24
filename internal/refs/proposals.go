@@ -151,7 +151,7 @@ func (j *Journal) Settle(s Study) error {
 	if err != nil || len(open) == 0 {
 		return err
 	}
-	if err = j.hold(s, []Lock{Models}, func() (err error) { open, err = j.open(s); return err }); err != nil {
+	if err = j.hold(s, []Lock{Models}, nil, func() (err error) { open, err = j.open(s); return err }); err != nil {
 		return err
 	}
 	var failed error
@@ -233,7 +233,7 @@ func (j *Journal) fail(it *intent, i int, no *Refusal) error {
 // binding comes first: until the proposal is marked, a repeat gets the same
 // receipt and publishes it again.
 func (j *Journal) bind(it *intent, i int, receipt Receipt) error {
-	return j.hold(it.Study, []Lock{Models}, func() error {
+	return j.hold(it.Study, []Lock{Models}, nil, func() error {
 		return j.outcome(it, i, func(p *Proposal) error {
 			p.State, p.Reason, p.Proposal = Proposed, "", &receipt
 			content, err := p.bound()

@@ -113,17 +113,34 @@ func TestAnalysis(t *testing.T) {
 	for _, change := range []func(*Analysis){
 		func(a *Analysis) { a.Measures = []refs.Ref{design} },
 		func(a *Analysis) { a.Exclusions = []refs.Ref{design} },
-		func(a *Analysis) { a.Exclusions = []refs.Ref{{Study: study, Kind: "ruleset", ID: "rules", Version: 1}} },
+		func(a *Analysis) { a.Measures = []refs.Ref{{Study: study, Kind: "no_such_kind", ID: "x", Version: 1}} },
+		func(a *Analysis) {
+			a.Exclusions = []refs.Ref{{Study: study, Kind: "no_such_kind", ID: "x", Version: 1}}
+		},
 	} {
 		a := analysis(t)
 		change(&a)
 		_, err := l.SaveAnalysis(study, me, AnalysisRequest{l.head("", 0), a})
 		is(t, err, refs.ErrKind)
 	}
+	// A ruleset has to be there before an analysis can leave out what it says.
+	rules := func(ref refs.Ref) (refs.Object, error) {
+		a := analysis(t)
+		a.Exclusions = []refs.Ref{ref}
+		return l.SaveAnalysis(study, me, AnalysisRequest{l.head("", 0), a})
+	}
+	_, err := rules(refs.Ref{Study: study, Kind: "ruleset", ID: "rules", Version: 1})
+	is(t, err, refs.ErrNotFound)
+	set := l.keep("ruleset", "rules")
+	o, err := rules(set)
+	must(t, err)
+	saved, err := refs.Read[Analysis](o)
+	must(t, err)
+	equal(t, saved.Exclusions, []refs.Ref{set})
 	p.Primary = "slow"
 	a := analysis(t)
 	a.Design = ptr(l.save(p))
-	_, err := l.SaveAnalysis(study, me, AnalysisRequest{l.head("", 0), a})
+	_, err = l.SaveAnalysis(study, me, AnalysisRequest{l.head("", 0), a})
 	refused(t, err, "primary_differs_from_design")
 	a = analysis(t)
 	a.Primary.Test, a.Primary.Direction, a.Primary.Equivalence = "equivalence", "zero", bounds
