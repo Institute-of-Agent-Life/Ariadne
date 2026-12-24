@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../../api'
-import { about, actions, inexact, levels, reads, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Loss, type Place, type Policy, type Status } from '../../desk'
+import { about, actions, eachStated, inexact, levels, limitNames as names, reads, stated, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Loss, type Place, type Policy, type Status } from '../../desk'
 import { Amount, Choice, lost, Picked, placeKey, Problem, Study } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
@@ -20,14 +20,16 @@ export const BudgetPanel = (props: { place: Place; channels: Channel[] }) => <Bu
 const Inexact = ({ id, what, list }: { id: string; what: string; list: string[] }) => list.length ? <p className="warning" role="alert" data-testid={id}>
   这些数字超出本机能精确表示的范围，发布会改掉它们，所以不能发布整份{what} · {list.join('；')}</p> : null
 
-// What the core says when versions are gone. Everything on screen starts empty then.
+// What the core says when versions are gone. Everything on screen starts empty then,
+// unless the last version is still there.
 const lossOf = (e: unknown) => (e as { reply?: { loss?: Loss; name?: string } }).reply
-const Lost = ({ id, loss, children }: { id: string; loss: Loss; children: ReactNode }) =>
+const Lost = ({ id, loss, holds, children }: { id: string; loss: Loss; holds: boolean; children: ReactNode }) =>
   <div className="warning" role="alert" data-testid={id}>
     <p>{[...loss.missing?.length ? [`第 ${loss.missing.join('、')} 版遗失或读不懂`] : [],
       ...loss.list ? [`版本清单遗失、读不懂或已过时，${loss.last ? `第 ${loss.last} 版之后可能还有` : '不知道发布过哪些版本'}`] : [],
-      ...loss.unread_jobs?.length ? [`有 ${loss.unread_jobs.length} 项工作读不出用过哪一版`] : [],
-      ...loss.exempt ? ['计量前旧工作的名单遗失或读不懂'] : []].join('；')}。重新发布之前，要用到它的新工作都会被拒绝。</p>
+      ...loss.unread_jobs?.length ? [`有 ${loss.unread_jobs.length} 项工作读不出用过哪一版（${loss.unread_jobs.join('、')}）`] : [],
+      ...loss.exempt ? ['计量前旧工作的名单遗失或读不懂'] : []].join('；')}。{holds
+      ? '现在这一版照常有效，但你确认以后才能再发布。' : '重新发布之前，要用到它的新工作都会被拒绝。'}</p>
     {children}
     <p>重新发布会成为第 {loss.last + 1} 版，并记下缺了什么。</p>
   </div>
@@ -41,13 +43,14 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
   const load = () => run(async () => {
     setNow(undefined) // nothing old can be published while it is read again
     setLoss(undefined)
-    const p = await api<Policy>('policy/' + encodeURIComponent(place.study) + '?synthetic=' + !!place.synthetic).catch(e => {
+    const { loss: still, ...p } = await api<Policy>('policy/' + encodeURIComponent(place.study) + '?synthetic=' + !!place.synthetic).catch(e => {
       const gone = lossOf(e)?.loss
       if (!gone) throw e
       setLoss(gone)
-      return { schema: '', study: place.study, synthetic: !!place.synthetic, version: gone.last, grants: null, channels: null, always_ask: null }
+      return { schema: '', study: place.study, synthetic: !!place.synthetic, version: 0, grants: null, channels: null, always_ask: null } as Policy
     })
     if (p.study && !about(p, place)) throw Error('读到的策略属于另一个研究 · ' + p.study)
+    if (still) setLoss(still)
     setNow(p)
     setEdit(p)
   })
@@ -75,10 +78,10 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
       <button onClick={() => change(({ grants }) => ({ grants: grants!.filter(x => x.id !== g.id) }))}>撤销</button></p>)
   const others = list(g => !known.some(c => c.access!.executor === g.executor_fingerprint), 'explore')
   return <section className="derive" data-testid="policy">
-    <h2>策略 <small>{loss ? '有版本遗失' : '版本 ' + now.version}</small></h2>
+    <h2>策略 <small>{loss && !now.version ? '有版本遗失' : '版本 ' + now.version}</small></h2>
     <Study place={place} />
-    {loss && <Lost id="policy-lost" loss={loss}>
-      <p>以前的授予一律不会恢复，需要的请在下面重新写。发布时，本研究还没有结束的工作会全部停下。</p>
+    {loss && <Lost id="policy-lost" loss={loss} holds={now.version > 0}>
+      <p>{now.version ? '下面是现在有效的授予，留下的会写进新的一版。' : '以前的授予一律不会恢复，需要的请在下面重新写。'}发布时，本研究还没有结束的工作会全部停下。</p>
     </Lost>}
     <p>没有写明的一律不允许。新增授予要写明对象、动作和到期时间。</p>
     {!known.length && <p>通道要先探测，才有可以授予的执行身份。</p>}
@@ -111,9 +114,9 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
     <Inexact id="policy-inexact" what="策略" list={odd} />
     {!!now.always_ask?.length && <p>始终要问我 · {now.always_ask.join('、')}</p>}
     {(changed || loss) && <div className="warning" data-testid="policy-changed">
-      <p>{loss ? '什么都不授予也可以发布。之后再加，等于发布新的一版。' : '有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。'}</p>
+      <p>{loss ? '不改内容也可以发布。之后再改，等于发布新的一版。' : '有未发布的修改。发布后立即对新动作生效，已送出的工作不受影响。'}</p>
       <button className="primary" data-testid="policy-publish" disabled={busy || odd.length > 0} onClick={() => run(async () => {
-        const next = await decide<Policy>('policy/' + place.study, { base_version: now.version, ...loss && { after_loss: true },
+        const next = await decide<Policy>('policy/' + place.study, { base_version: loss ? loss.last : now.version, ...loss && { after_loss: true },
           policy: { ...edit, study: place.study, synthetic: !!place.synthetic } }) // the first one has no study yet
         setNow(next)
         setLoss(undefined)
@@ -177,26 +180,27 @@ function NewGrant({ place, executor, add }: { place: Place; executor: string; ad
   </details>
 }
 
-const names: Record<keyof Limits, string> = { cost: '费用', seconds: '机器秒数', processes: '同时进程', count: '次数' }
-const stated = (l: Limits = {}) => (Object.keys(names) as (keyof Limits)[]).filter(k => l[k]).map(k => names[k] + ' ' + l[k]).join('，')
 function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const [now, setNow] = useState<Budget>()
   const [loss, setLoss] = useState<Loss>()
   const [study, setStudy] = useState<Record<string, string>>({})
   const [prices, setPrices] = useState<Record<string, string>>({})
   const [free, setFree] = useState(false)
+  const [gone, setGone] = useState<string[]>([])
   const { busy, error, run } = useAction()
   const load = () => run(async () => {
     setNow(undefined)
     setLoss(undefined)
     setFree(false)
+    setGone([])
     const b = await api<Budget>('budget?study=' + encodeURIComponent(place.study) + '&synthetic=' + !!place.synthetic).catch(e => {
-      const gone = lossOf(e)
-      if (!gone?.loss || !gone.name) throw e
-      setLoss(gone.loss)
-      return { name: gone.name, config: { schema: '', version: gone.loss.last, studies: null, channels: null, prices: null } } as Budget
+      const lack = lossOf(e)
+      if (!lack?.loss || !lack.name) throw e
+      setLoss(lack.loss)
+      return { name: lack.name, config: { schema: '', version: 0, studies: null, channels: null, prices: null } } as Budget
     })
     if (!b.name) throw Error('读到的额度没有写明属于哪个研究')
+    if (b.loss) setLoss(b.loss)
     setNow(b)
     setStudy(Object.fromEntries(Object.entries(b.config.studies?.[b.name] ?? {}).map(([k, v]) => [k, String(v)])))
     setPrices(Object.fromEntries(Object.entries(b.config.prices ?? {}).map(([k, v]) => [k, String(v)])))
@@ -217,28 +221,35 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   // an empty form says that there is none.
   const typed = Object.keys(numbers(study)).length > 0
   const { studies, channels: each } = now.config
-  const older = loss || now.unsaid || studies?.[now.name] ? '' : stated(studies?.[place.study])
-  const olderEach = loss || now.unsaid ? [] : Object.entries(each ?? {}).flatMap(([key, l]) => {
-    const [id, channel] = key.split('/')
-    return id === place.study && !each![now.name + '/' + channel] && stated(l) ? [channel + '：' + stated(l)] : []
-  })
-  const own = typed || studies?.[now.name] || loss || now.unsaid || older && free ? { [now.name]: numbers(study) } : {}
+  const older = stated(s?.older)
+  const olderEach = eachStated(s?.older_channels)
+  const own = typed || studies?.[now.name] || loss || s?.unsaid || older && free ? { [now.name]: numbers(study) } : {}
+  // Limits that no study and no channel has go only when the researcher says so.
+  const wild = [...(now.misplaced?.studies ?? []).map(k => [k, studies?.[k]] as const), ...(now.misplaced?.channels ?? []).map(k => [k, each?.[k]] as const)]
+  const kept = (from: Record<string, Limits> | null) => from && Object.fromEntries(Object.entries(from).filter(([k]) => !gone.includes(k)))
   return <section className="derive" data-testid="budget">
-    <h2>额度 <small>{loss ? '有版本遗失' : '版本 ' + now.config.version}</small></h2>
+    <h2>额度 <small>{loss && !now.config.version ? '有版本遗失' : '版本 ' + now.config.version}</small></h2>
     <Study place={place} />
-    {loss && <Lost id="budget-lost" loss={loss}>
-      <p>以前的上限和价格一律不会恢复，请重新写。这里只写本研究的上限，其他研究要各自重新写明，写明之前不会派出新工作。已经开始的工作不会停下，用量照常计入。</p>
+    {loss && <Lost id="budget-lost" loss={loss} holds={now.config.version > 0}>
+      <p>{now.config.version ? '现在的上限和价格会原样写进新的一版。没有自己上限的研究，发布后要各自重新写明，写明之前不会派出新工作。本研究的上限以下面填写的为准，留空表示不设上限。'
+        : '以前的上限和价格一律不会恢复，请重新写。这里只写本研究的上限，其他研究要各自重新写明，写明之前不会派出新工作。'}已经开始的工作不会停下，用量照常计入。</p>
     </Lost>}
-    {now.unsaid && <p className="warning" data-testid="budget-unsaid">额度遗失过，本研究的上限还没有重新写明，新工作会被拒绝。留空并发布，表示不设上限。</p>}
+    {s?.unsaid && <p className="warning" data-testid="budget-unsaid">额度遗失过，本研究的上限还没有重新写明，新工作会被拒绝。留空并发布，表示不设上限。</p>}
     {s && <><p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed}{s.Unknown > 0 && `（其中费用未知 ${s.Unknown}）`} · 排队 {s.Queued}</p>
-    <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p></>}
+    <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p>
+    {!!s.unclear?.length && <p className="warning" data-testid="budget-unclear">另有 {s.unclear.length} 项工作的用量归属不明，可能也算在本研究 · {s.unclear.join('、')}</p>}</>}
+    {wild.length > 0 && <div className="warning" data-testid="budget-misplaced">
+      <p>这些上限没有对应的研究或通道，从来没有生效。删掉以后才能发布。</p>
+      {wild.map(([k, l]) => <label key={k}><input type="checkbox" data-testid={'budget-drop-' + k} disabled={busy} checked={gone.includes(k)}
+        onChange={e => { const on = e.target.checked; setGone(old => on ? [...old, k] : old.filter(x => x !== k)) }} />删掉“{k}” · {stated(l) || '没有写数值'}</label>)}
+    </div>}
     <h3>本研究上限</h3>
     {older && <div className="warning" data-testid="budget-older">
-      <p>本研究还没有自己的上限，正在沿用以前只写编号「{place.study}」的上限：{older}。填写下面任何一项，就改用本研究自己的上限，没填的项不设上限。</p>
-      <label><input type="checkbox" data-testid="budget-free" disabled={busy || typed} checked={free && !typed}
-        onChange={e => setFree(e.target.checked)} />本研究不设上限，不再沿用</label>
+      <p>本研究还没有自己的上限，正在沿用以前只写编号「{place.study}」的上限：{older}。{loss ? '发布以后不再沿用，要保留请写在下面。' : '填写下面任何一项，就改用本研究自己的上限，没填的项不设上限。'}</p>
+      {!loss && <label><input type="checkbox" data-testid="budget-free" disabled={busy || typed} checked={free && !typed}
+        onChange={e => setFree(e.target.checked)} />本研究不设上限，不再沿用</label>}
     </div>}
-    {olderEach.length > 0 && <p className="warning" data-testid="budget-older-channels">这些通道正在沿用以前只写编号「{place.study}」的上限 · {olderEach.join('；')}</p>}
+    {olderEach && <p className="warning" data-testid="budget-older-channels">这些通道正在沿用以前只写编号「{place.study}」的上限 · {olderEach}</p>}
     {(Object.keys(names) as (keyof Limits)[]).map(k => <Amount key={k} id={'budget-' + k} label={names[k] + '，留空为不设'}
       disabled={busy} value={study[k] ?? ''} set={v => setStudy({ ...study, [k]: v })} />)}
     <h3>单次价格</h3>
@@ -247,9 +258,9 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
       value={prices[k] ?? ''} set={v => setPrices({ ...prices, [k]: v })} />)}
     {bad && <p className="warning">上限要填正整数，不想花费就撤销授予。价格可以是 0。</p>}
     <Inexact id="budget-inexact" what="额度" list={odd} />
-    <button className="primary" data-testid="budget-publish" disabled={busy || bad || odd.length > 0} onClick={() => run(async () => {
-      await decide('budget', { base_version: now.config.version, ...loss && { after_loss: true }, config: { ...now.config,
-        studies: { ...now.config.studies, ...own }, prices: numbers(prices) } })
+    <button className="primary" data-testid="budget-publish" disabled={busy || bad || odd.length > 0 || wild.some(([k]) => !gone.includes(k))} onClick={() => run(async () => {
+      await decide('budget', { base_version: loss ? loss.last : now.config.version, ...loss && { after_loss: true }, config: { ...now.config,
+        studies: { ...kept(studies), ...own }, channels: kept(each), prices: numbers(prices) } })
       await load()
     })}>{loss ? '确认并重新发布额度' : '确认并发布额度'}</button>
     <button disabled={busy} onClick={load}>重新读取</button>

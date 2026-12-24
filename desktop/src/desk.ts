@@ -87,20 +87,32 @@ export interface Grant {
 export interface Policy {
   schema: string; study: string; synthetic?: boolean; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]
   channels: Record<string, { executor_fingerprint: string; autonomy: string; egress: string }> | null
+  loss?: Loss // only read: it is no part of what is published
 }
 export interface Budget {
   name: string // what the limits of the study are listed under
   config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
     prices: Record<string, number> | null }
   status: Status
-  unsaid?: boolean // limits were lost, and nobody has stated those of this study again
+  misplaced?: { studies: string[]; channels: string[] } // limits that no study and no channel has
+  loss?: Loss
 }
-// Versions that are gone. The researcher goes on after the last one.
+// Versions that are gone, or that some work may have gone by. The researcher goes on
+// after the last one. What comes along with this is still in force.
 export interface Loss { last: number; missing?: number[]; list?: string; unread_jobs?: string[]; exempt?: string }
 // Unknown is a part of Committed.
 export interface Status {
   Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number; Count: number; Limits: Limits
+  older?: Limits // set for the id alone, and in force until the study has its own
+  channels?: Record<string, Limits>
+  older_channels?: Record<string, Limits>
+  unsaid?: boolean // limits were lost, and nobody has stated those of this study again
+  unclear?: string[] // work that may count here too
 }
+export const limitNames: Record<keyof Limits, string> = { cost: '费用', seconds: '机器秒数', processes: '同时进程', count: '次数' }
+export const stated = (l: Limits = {}) => (Object.keys(limitNames) as (keyof Limits)[]).filter(k => l[k])
+  .map(k => limitNames[k] + ' ' + l[k]).join('，')
+export const eachStated = (l?: Record<string, Limits>) => Object.entries(l ?? {}).map(([k, v]) => k + '：' + stated(v)).join('；')
 // What new work may still use, as the core counts it.
 export const left = ({ Limits: l, ...s }: Status): Limits => ({
   ...l.cost && { cost: l.cost - s.Consumed - s.Committed - s.Queued }, ...l.seconds && { seconds: l.seconds - s.Seconds },
