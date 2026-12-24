@@ -1091,6 +1091,8 @@ func TestSelectionOfAnotherRun(t *testing.T) {
 	for what, bad := range map[string][]byte{
 		"half":   whole[:len(whole)/2],
 		"edited": bytes.Replace(whole, []byte(`"status":"ok"`), []byte(`"status":"path_blocked"`), 1),
+		"unsaid": bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1),
+		"null":   bytes.Replace(whole, []byte(`"synthetic":true`), []byte(`"synthetic":null`), 1),
 	} {
 		if bytes.Equal(bad, whole) {
 			t.Fatal(what)

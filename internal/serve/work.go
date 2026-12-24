@@ -867,8 +867,8 @@ func (c *visit) handBack(request string, in struct {
 		base = v.Errand.Base
 	}
 	study, e := c.owner(v.Task, base)
-	if e != nil {
-		return nil, e
+	if e != nil { // it is handed back all the same
+		return map[string]any{"handback": b, "budget": nil}, nil
 	}
 	left, e := budget.Status(c.s, study, "")
 	return map[string]any{"handback": b, "budget": left}, e

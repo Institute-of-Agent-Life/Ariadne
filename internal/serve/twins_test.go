@@ -135,3 +135,36 @@ func TestEarlierAccess(t *testing.T) {
 		t.Fatal(string(encoded(v)))
 	}
 }
+
+// Work on a task from before can be handed back, though nobody knows whose budget
+// it used.
+func TestEarlierTaskHandedBack(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	for _, id := range []string{"new", "old"} {
+		must(t, l.desk.s.Locked(func() error {
+			return l.desk.s.Task(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic, Goal: "核對單位", Channel: "yuki", By: "tester"})
+		}))
+	}
+	file := l.work + "/tasks/old/task.json"
+	whole := contents(t, file)
+	old := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
+	if bytes.Equal(old, whole) {
+		t.Fatal(string(whole))
+	}
+	must(t, os.WriteFile(file, old, 0600))
+	for _, id := range []string{"new", "old"} {
+		var took struct{ Takeover jobs.Takeover }
+		l.ask("tasks/"+id+"/takeover", object{"request_id": "take-" + id, "body": object{"by": "tester"}}, &took)
+		for range 2 { // the second time it is only read
+			var back struct {
+				Handback jobs.Handback
+				Budget   *budget.Summary
+			}
+			l.ask("tasks/"+id+"/handback", object{"request_id": "back-" + id, "body": object{"by": "tester", "takeover_id": took.Takeover.ID, "next": []string{"核對"}}}, &back)
+			if back.Handback.At == "" || back.Handback.TakeoverID != took.Takeover.ID || (back.Budget != nil) != (id == "new") {
+				t.Error(id, back)
+			}
+		}
+	}
+}

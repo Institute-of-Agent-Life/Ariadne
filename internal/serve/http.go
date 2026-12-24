@@ -324,7 +324,7 @@ func (a *api) locate(w http.ResponseWriter, data []byte) {
 			failure(w, err)
 			return
 		}
-		if s.Context.Run != ctx.Run || s.Context.Study != ctx.Study || s.Context.Branch != ctx.Branch || s.Synthetic != run.Declaration.Synthetic {
+		if s.Context.Run != ctx.Run || s.Context.Study != ctx.Study || s.Context.Branch != ctx.Branch || *s.Synthetic != run.Declaration.Synthetic {
 			failure(w, lineage.ErrBadRequest)
 			return
 		}
