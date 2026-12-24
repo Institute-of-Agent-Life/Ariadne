@@ -66,9 +66,14 @@ func (a apiClient) refused(t *testing.T, status int, code, route string, body an
 // taken, it says to ask again, and patient does.
 func (a apiClient) answer(route string, body any, patient bool) (code int, raw json.RawMessage, e error) {
 	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		var x struct {
+			Error struct {
+				Code, Message string
+			}
+		}
 		raw = nil
 		code, e = a.call(route, body, &raw)
-		if !patient || e != nil || code != 409 || !strings.Contains(string(raw), "還不知道對方是否接下") || time.Now().After(end) {
+		if !patient || e != nil || code != 409 || json.Unmarshal(raw, &x) != nil || x.Error.Code != "unverified" || !strings.Contains(x.Error.Message, "還不知道對方是否接下") || time.Now().After(end) {
 			return code, raw, e
 		}
 	}

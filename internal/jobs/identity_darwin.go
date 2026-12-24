@@ -61,7 +61,10 @@ func kernel(by, id int) ([]byte, error) {
 		if errno != 0 {
 			return nil, errno
 		}
-		return info[:min(int(n), size)], nil
+		if n > uintptr(size) || n%processSize != 0 {
+			return nil, syscall.EINVAL // not the structure that is known here
+		}
+		return info[:n], nil
 	}
 }
 

@@ -883,6 +883,7 @@ func (f *fixture) cleaned() (e error) {
 		if e = f.r.Sweep(); !errors.Is(e, jobs.ErrUnverified) {
 			break
 		}
+		f.Log(e)
 	}
 	return e
 }
