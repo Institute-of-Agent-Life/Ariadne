@@ -14,11 +14,13 @@ export const importing = (study: StudyId, form: string): Place => ({ path: 'libr
 
 // What the library of a study says about a file that is about to come in: the articles
 // that have this very file under another title or edition, and what could not be read to
-// compare. The researcher answers for exactly that: of names the study, the file and
-// every reference that was on screen.
+// compare. The researcher answers for exactly that: of names the study, the file, every
+// reference that was on screen, and the title and edition that were typed.
 export interface Question { study: StudyId; sha256: string; there: Verified<Sourced>[]; unread: Unread[]; answer?: Answer }
 interface Answer { how: 'keep' | 'renew' | 'new'; ref?: Ref; of: string }
-export const basis = (q: Question) => JSON.stringify([studyKey(q.study), q.sha256, q.there.map(s => s.ref), q.unread.map(u => [u.id, u.code])])
+export type Named = Pick<Paper, 'title' | 'edition'>
+export const basis = (q: Question, { title, edition }: Named) =>
+  JSON.stringify([studyKey(q.study), q.sha256, q.there.map(s => s.ref), q.unread.map(u => [u.id, u.code]), title, edition])
 export class Undecided extends Error {
   constructor(message: string, readonly question: Question) { super(message) }
 }
@@ -46,7 +48,9 @@ async function upload(study: StudyId, { name, bytes, sha256 }: Paper, ask: <T>(s
       if (got.has(index)) continue
       const handle = handleOf(sha256)
       if (!handle) throw Error('要接着传，请重新选择这个文件')
-      await window.ariadne.request('CHUNK', handle, { upload_id: state.upload_id, index }).then(unwrap)
+      await window.ariadne.request('CHUNK', handle, { upload_id: state.upload_id, index }).then(unwrap).catch((e: Error) => {
+        throw Error(e.message + '。已收到的部分会保留，再按一次会接着传')
+      })
       progress(got.add(index).size / all)
     }
     await ask({ id: await named('finish', state.upload_id), path: 'library/uploads/' + state.upload_id + '/finish', bare: true, body: { study } })
@@ -57,7 +61,8 @@ async function upload(study: StudyId, { name, bytes, sha256 }: Paper, ask: <T>(s
 
 // importPaper brings one file into the library of a study and returns what the
 // core calls it. A file that is there already is not added a second time, and what
-// the library says about it is only changed if the researcher wants that.
+// the library says about it is only changed if the researcher wants that. Nobody is asked
+// about the very same article. Once somebody was, only an answer that still holds goes on.
 export async function importPaper(study: StudyId, form: string, paper: Paper, answer: Answer | undefined, progress: (part: number) => void): Promise<Ref> {
   const { title, edition, sha256, name, kind } = paper, at = importing(study, form)
   const ask = <T,>(step: Step) => request<T>({ ...step, method: 'POST', names: [name], place: { use: at.use, target: at.target, form } })
@@ -67,11 +72,14 @@ export async function importPaper(study: StudyId, form: string, paper: Paper, an
   await upload(study, paper, ask, progress)
   const { good, unread } = await reading<Sourced>('library/sources?' + about(study), 'sources', 'sources')
   const there = good.filter(s => s.content.file.sha256 === sha256), question: Question = { study, sha256, there, unread }
-  const agreed = answer?.of === basis(question) ? answer : undefined
-  const old = there.find(s => agreed ? s.ref.id === agreed.ref?.id : s.content.title === title && s.content.edition === edition)
-  if (old && agreed?.how !== 'renew') return old.ref
-  if (!agreed && there.length) throw new Undecided('库里已经有这个文件，写的题名或版本不一样', question)
+  const agreed = answer?.of === basis(question, paper) ? answer : undefined
+  const same = there.find(s => s.content.title === title && s.content.edition === edition)
+  if (same && !answer && !paper.asked) return same.ref
+  if (!agreed && there.length) throw new Undecided(same ? '库里已经有这个文件，请重新决定' : '库里已经有这个文件，写的题名或版本不一样', question)
   if (!agreed && unread.length) throw new Undecided('有 ' + unread.length + ' 篇文献读不到，不知道这个文件是不是已经在里面', question)
+  if (!agreed && (answer || paper.asked)) throw new Undecided('库里的情况和问你的时候不一样，请重新决定', question)
+  const old = agreed && there.find(s => s.ref.id === agreed.ref?.id)
+  if (old && agreed.how === 'keep') return old.ref
   const { schema: _, extraction: __, ...rest } = (old?.content ?? { authors: [], year: null, venue: '', doi: '', file: { sha256, kind },
     data_id: '', relations: [], allow_full_egress: false }) as Record<string, unknown>
   const base = old?.ref.version ?? unborn

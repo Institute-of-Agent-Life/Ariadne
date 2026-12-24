@@ -45,6 +45,13 @@ func restore(t *testing.T, d *branch.Dispatcher, f *t04.Suite, base string) bran
 	return restoreKeys(t, d, f, base, []string{"n0008"})
 }
 func restoreKeys(t *testing.T, d *branch.Dispatcher, f *t04.Suite, base string, keys []string) branch.Request {
+	t.Helper()
+	return allowed(t, d, branch.Input{RequestID: "proposal-" + t04.SHA([]byte(base))[:32], Base: branch.Base{Run: base}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Add: keys}}, Selection: selected(t, f, base, keys)})
+}
+
+// selected keeps a selection of records of a run.
+func selected(t *testing.T, f *t04.Suite, base string, keys []string) *branch.Reference {
+	t.Helper()
 	r := lineage.Open(filepath.Join(f.Runs, base))
 
 	req := t04.SHA([]byte(base))[:32]
@@ -56,18 +63,25 @@ func restoreKeys(t *testing.T, d *branch.Dispatcher, f *t04.Suite, base string, 
 		item := map[string]any{"run": base, "record": key, "unit": rec.Unit, "start": 0, "end": 1, "text": string([]rune(*rec.Text)[:1]), "record_sha256": t04.SHA([]byte(*rec.Text))}
 		items = append(items, item)
 	}
-	sel := map[string]any{"schema": "ariadne.selection/v1", "synthetic": true, "id": id, "request_id": req, "context": map[string]string{"run": base, "study": "t04", "branch": "base"}, "items": items}
+	sel := map[string]any{"schema": "ariadne.selection/v1", "synthetic": true, "id": id, "request_id": req, "context": map[string]string{"run": base, "study": "t04", "branch": r.Declaration.Branch.ID}, "items": items}
 	t04.Write(t, filepath.Join(f.Work, "selections", id, "selection.json"), t04.JSON(t, sel))
-	p, e := d.Propose(branch.Input{RequestID: "proposal-" + req, Base: branch.Base{Run: base}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Add: keys}}, Selection: &branch.Reference{ID: id}, CreatedBy: "tester", Label: "合成恢復", Purpose: "核對模型框", Reason: "合成測試"})
+	return &branch.Reference{ID: id}
+}
+
+// allowed proposes a change, looks at it and authorizes one run.
+func allowed(t *testing.T, d *branch.Dispatcher, in branch.Input) branch.Request {
+	t.Helper()
+	in.CreatedBy, in.Label, in.Purpose, in.Reason = "tester", "合成恢復", "核對模型框", "合成測試"
+	p, e := d.Propose(in)
 	t04.Must(t, e)
 	v, e := d.Preview(p.ID)
 	t04.Must(t, e)
 	if !v.InScope || v.Status != "succeeded" || v.Version != 1 {
-		t.Fatal("preview", v.Status)
+		t.Fatal("preview", v.Status, v.Error, v.Outside)
 	}
 	a, e := d.Authorize("tester", "合成測試授權", []branch.Item{{Proposal: p.ID, Version: 1}}, 1)
 	t04.Must(t, e)
-	return branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "run-" + req, RequestedBy: "tester"}
+	return branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "run-" + strings.TrimPrefix(in.RequestID, "proposal-"), RequestedBy: "tester"}
 }
 
 func deniedBoth(t *testing.T, runs, work string, q ListsRequest, table []byte, code, path string) {

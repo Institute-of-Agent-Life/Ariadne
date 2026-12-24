@@ -71,7 +71,7 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
         <Choice id={'policy-egress-' + c.id} label="可以外发" empty="未授予" options={reads}
           value={mine?.egress ?? ''} set={v => v && setChannel(c.id, { egress: v })} />
         {list(g => g.executor_fingerprint === c.access!.executor, mine?.autonomy)}
-        <NewGrant key={place.run + c.access!.executor} place={place} add={list => change(({ grants }) => ({ grants: [...grants ?? [], ...list] }))}
+        <NewGrant key={JSON.stringify([place.run, c.access!.executor])} place={place} add={list => change(({ grants }) => ({ grants: [...grants ?? [], ...list] }))}
           executor={c.access!.executor} />
       </article>
     })}

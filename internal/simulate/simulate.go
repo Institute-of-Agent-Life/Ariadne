@@ -284,7 +284,15 @@ func (s *Store) Save(study refs.Study, by refs.Actor, q PlanRequest) (refs.Objec
 }
 
 // load reads a plan and checks it again with everything it refers to.
-func (s *Store) load(ref refs.Ref) (*setup, error) {
+func (s *Store) load(ref refs.Ref) (x *setup, err error) {
+	err = s.Design.Read(ref.Study, func(r *design.Reader) error {
+		x, err = s.loadAt(r, ref)
+		return err
+	})
+	return x, err
+}
+
+func (s *Store) loadAt(r *design.Reader, ref refs.Ref) (*setup, error) {
 	if ref.Kind != planKind {
 		return nil, refs.ErrKind
 	}
@@ -296,11 +304,7 @@ func (s *Store) load(ref refs.Ref) (*setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	var x *setup
-	err = s.Design.Read(ref.Study, func(r *design.Reader) error {
-		x, err = prepare(r, p)
-		return err
-	})
+	x, err := prepare(r, p)
 	if err != nil {
 		return nil, err
 	}

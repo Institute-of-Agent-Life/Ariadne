@@ -230,6 +230,7 @@ func TestTyped(t *testing.T) {
 		"proposals/p/source/x.lineage.json":     `{"branch":{"label":"ours label","purpose":"ours purpose"},"levels":{"record":{"columns":{"text":"ours column"}}}}`,
 		"proposals/p/previews/1/preview.json":   `{"schema":"ariadne.preview/v1","error":"kept error"}`,
 		"proposals/p/previews/1/x.lineage.json": `{"reason":"ours reason"}`,
+		"code_changes/cc-1.json":                `{"job":"ours job","files":[{"path":"ours path","kind":"ours kind"}],"diff":"ours lines"}`,
 		"authorizations/a/authorization.json":   `{"schema":"ariadne.authorization/v1","note":"typed note"}`,
 		"authorizations/a/uses/1/reserve.json":  `{"run":"ours run"}`,
 		"jobs/j/receipt.json":                   `{"outcome":"ours outcome","reason":"kept reason"}`,

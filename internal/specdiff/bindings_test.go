@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func jobFields(t *testing.T, f *t04.Suite, q ListsRequest, raw []byte, id string) {
@@ -122,33 +123,7 @@ func multipleRestores(t *testing.T, f *t04.Suite) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			root := t.TempDir()
-			t04.Copy(t, root+"/"+x.Run, f.Runs+"/"+x.Run)
-			argv := slices.Concat(args[:first], tail)
-			// Rebind only the archived command and P01 inventory on this private copy.
-			mp := root + "/" + x.Run + "/manifest.json"
-			rp := root + "/" + x.Run + "/run.json"
-			oldManifest, oldRecord := t04.Read(t, mp), t04.Read(t, rp)
-			var m baseline.Manifest
-			var r baseline.Record
-			t04.Must(t, json.Unmarshal(oldManifest, &m))
-			t04.Must(t, json.Unmarshal(oldRecord, &r))
-			m.Steps[0].Pipeline[0] = argv
-			r.Steps[0].Stages[0].Argv = argv
-			manifest := t04.JSON(t, m)
-			r.ManifestSHA256 = t04.SHA(manifest)
-			for i, v := range r.Inventory {
-				if v.Path == "manifest.json" {
-					r.Inventory[i].SHA256 = r.ManifestSHA256
-				}
-			}
-			record := t04.JSON(t, r)
-			t04.Write(t, mp, manifest)
-			t04.Write(t, rp, record)
-			ledger := t04.Read(t, f.Runs+"/RECEIPTS.jsonl")
-			ledger = bytes.ReplaceAll(ledger, []byte(t04.SHA(oldManifest)), []byte(r.ManifestSHA256))
-			ledger = bytes.ReplaceAll(ledger, []byte(t04.SHA(oldRecord)), []byte(t04.SHA(record)))
-			t04.Write(t, root+"/RECEIPTS.jsonl", ledger)
+			root := rebound(t, f.Runs, slices.Concat(args[:first], tail), x.Run)
 			v, e := estmodel.Archive(root, x.Run)
 			t04.Must(t, e)
 			defer v.Close()
@@ -164,6 +139,133 @@ func multipleRestores(t *testing.T, f *t04.Suite) {
 			}
 		})
 	}
+}
+
+// rebound copies runs and gives the first another command. Only the archived
+// command and the P01 inventory of the private copy are bound again.
+func rebound(t *testing.T, runs string, argv []string, ids ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, id := range ids {
+		t04.Copy(t, root+"/"+id, runs+"/"+id)
+	}
+	mp := root + "/" + ids[0] + "/manifest.json"
+	rp := root + "/" + ids[0] + "/run.json"
+	oldManifest, oldRecord := t04.Read(t, mp), t04.Read(t, rp)
+	var m baseline.Manifest
+	var r baseline.Record
+	t04.Must(t, json.Unmarshal(oldManifest, &m))
+	t04.Must(t, json.Unmarshal(oldRecord, &r))
+	m.Steps[0].Pipeline[0] = argv
+	r.Steps[0].Stages[0].Argv = argv
+	manifest := t04.JSON(t, m)
+	r.ManifestSHA256 = t04.SHA(manifest)
+	for i, v := range r.Inventory {
+		if v.Path == "manifest.json" {
+			r.Inventory[i].SHA256 = r.ManifestSHA256
+		}
+	}
+	record := t04.JSON(t, r)
+	t04.Write(t, mp, manifest)
+	t04.Write(t, rp, record)
+	ledger := t04.Read(t, runs+"/RECEIPTS.jsonl")
+	ledger = bytes.ReplaceAll(ledger, []byte(t04.SHA(oldManifest)), []byte(r.ManifestSHA256))
+	ledger = bytes.ReplaceAll(ledger, []byte(t04.SHA(oldRecord)), []byte(t04.SHA(record)))
+	t04.Write(t, root+"/RECEIPTS.jsonl", ledger)
+	return root
+}
+
+type shelf map[string][]byte
+
+func (s shelf) Open(x branch.Source) ([]byte, string, refs.Study, error) {
+	b := s[x.Output.Path]
+	return b, t04.SHA(b), refs.Study{ID: "t04", Synthetic: true}, nil
+}
+
+// A run keeps the cleaning flags of the runs that it came from. Their records,
+// not the last change alone, tell which flags it may have.
+func inheritedFlags(t *testing.T, f *t04.Suite) {
+	base := f.Add(t, "chain", "A", func(t *testing.T, s t04.Source) {
+		s.Script(t, `    parser.add_argument("--preview"`, `    parser.add_argument("--definition")`+"\n"+`    parser.add_argument("--preview"`)
+		s.Replace(t, "levers.json", `"flag": "--restore-record"
+    }`, `"flag": "--restore-record"
+    }, {"id": "definition", "label": "合成口径", "kind": "option", "flag": "--definition", "default": "wide", "values": {"wide": {}, "narrow": {}}}`)
+	})
+	d, e := branch.Open(f.Runs, f.Work)
+	t04.Must(t, e)
+	defer d.Close()
+	const panel = "data/panel.csv"
+	old := t04.Read(t, t04.Root+panel)
+	next := bytes.Replace(old, []byte("8.7229786"), []byte("9.7229786"), 1)
+	d.Inputs = shelf{"out/panel.csv": next}
+	run := func(req branch.Request) string {
+		t.Helper()
+		x, e := d.Run(req)
+		t04.Must(t, e)
+		if x.Status != "succeeded" {
+			t.Fatal(x)
+		}
+		return x.Run
+	}
+	restored := run(restoreKeys(t, d, f, base, []string{"n0008"}))
+	lever := run(allowed(t, d, branch.Input{RequestID: "proposal-chain-option", Base: branch.Base{Run: restored}, Scope: "definition", Changes: []branch.Change{{Lever: "definition", Old: "wide", New: "narrow"}}}))
+	source := branch.Source{Output: &branch.Archived{Run: refs.Ref{Study: refs.Study{ID: "t04", Synthetic: true}, Kind: "run", ID: base, SHA256: strings.Repeat("a", 64)}, Path: "out/panel.csv"}}
+	data := run(allowed(t, d, branch.Input{RequestID: "proposal-chain-data", Base: branch.Base{Run: lever}, Scope: "inputs", Replace: []branch.Replace{{Path: panel, Role: "input", Old: t04.SHA(old), SHA256: t04.SHA(next), Source: source}}}))
+	more := run(allowed(t, d, branch.Input{RequestID: "proposal-chain-more", Base: branch.Base{Run: data}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Base: []string{"n0008"}, Remove: []string{"n0008"}}}, Selection: selected(t, f, data, []string{"n0008"})}))
+	chain := []string{data, lever, restored, base}
+	flags := func(run string) []string {
+		v, e := estmodel.Archive(f.Runs, run)
+		t04.Must(t, e)
+		defer v.Close()
+		args := v.Manifest.Steps[0].Pipeline[0]
+		return args[slices.IndexFunc(args, func(a string) bool { return a == "--products" })+2:]
+	}
+	for run, want := range map[string][]string{
+		lever: {"--restore-record", "n0008", "--definition", "narrow"}, data: {"--restore-record", "n0008", "--definition", "narrow"}, more: {"--definition", "narrow"},
+	} {
+		if got := flags(run); !slices.Equal(got, want) {
+			t.Fatal(got, want)
+		}
+		if _, e = estmodel.Open(f.Runs, run); e != nil {
+			t.Error(want, e)
+		}
+		x, e := readRun(f.Runs, f.Work, run, false)
+		t04.Must(t, e)
+		if x.Status != OK {
+			t.Error(want, x.Status, x.Fields)
+		}
+	}
+	v, e := estmodel.Archive(f.Runs, data)
+	t04.Must(t, e)
+	args := v.Manifest.Steps[0].Pipeline[0]
+	v.Close()
+	head := args[:len(args)-4]
+	for name, tc := range map[string]struct {
+		tail []string
+		runs []string
+		flag string
+	}{
+		"as it was":        {[]string{"--restore-record", "n0008", "--definition", "narrow"}, chain, ""},
+		"another record":   {[]string{"--restore-record", "n0008", "--restore-record", "n0010", "--definition", "narrow"}, chain, "--restore-record"},
+		"record gone":      {[]string{"--definition", "narrow"}, chain, "--restore-record"},
+		"another option":   {[]string{"--restore-record", "n0008", "--definition", "wide"}, chain, "--definition"},
+		"base without run": {[]string{"--restore-record", "n0008", "--definition", "narrow"}, chain[:2], "--restore-record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, e := estmodel.Open(rebound(t, f.Runs, slices.Concat(head, tc.tail), tc.runs...), data)
+			if tc.flag == "" {
+				t04.Must(t, e)
+				return
+			}
+			rejected(t, e, "model_mismatch", "steps[0].pipeline[0].argv."+tc.flag)
+		})
+	}
+	// A record that is not the one that the next run pins explains nothing.
+	root := rebound(t, f.Runs, args, chain...)
+	file := root + "/" + restored + "/run.json"
+	t04.Write(t, file, append(t04.Read(t, file), '\n'))
+	_, e = estmodel.Open(root, data)
+	rejected(t, e, "model_mismatch", "steps[0].pipeline[0].argv.--restore-record")
 }
 
 func workspaceFiles(t *testing.T, work string) map[string]string {

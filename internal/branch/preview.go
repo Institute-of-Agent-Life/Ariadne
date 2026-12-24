@@ -18,6 +18,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
 type Preview struct {
@@ -39,6 +40,8 @@ type Preview struct {
 	Sample         SampleDiff        `json:"sample"`
 	Downstream     []Downstream      `json:"downstream"`
 	NearMisses     []NearMiss        `json:"near_misses"`
+	DataChanges    []DataChange      `json:"data_changes,omitempty"`
+	Note           string            `json:"note,omitempty"`
 }
 type RecordDiff struct {
 	Key    string `json:"key"`
@@ -182,6 +185,11 @@ func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string,
 		if e != nil {
 			return nil, e
 		}
+		if p.Scope == scopeInputs {
+			if ok, e := d.foresee(p, b, m, files, v); e != nil || !ok {
+				return v, e
+			}
+		}
 		argv, e := d.preparePreview(dir, b, m, files, false)
 		if afterSetup != nil {
 			if e != nil {
@@ -200,12 +208,17 @@ func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string,
 			v.Error = e.Error()
 		case v.Gap != "":
 			v.Status = "gap"
-			// A gap shows nothing about the reach of changed code.
-			v.InScope = p.Code == nil
+			// A gap shows nothing about the reach of changed code or data.
+			v.InScope = p.Code == nil && p.Scope != scopeInputs
 		default:
 			v.Status = "succeeded"
 			v.InScope = true
 			b.diff(p, v, data)
+			if p.Scope == scopeInputs {
+				if e = d.confine(p, b, dir, files, data, v); e != nil {
+					return nil, e
+				}
+			}
 		}
 	}
 	return v, nil
@@ -332,9 +345,12 @@ type Reached struct{ Kind, ID string }
 // reaches follows the declared flow from the nodes that a change acts on. Every
 // lever and every change of code acts on the cleaning, as derive does.
 func (b *baseData) reaches() (out []Reached) {
+	return b.downstream(func(n lineage.FlowNode) bool { return n.Kind == "cleaning" })
+}
+func (b *baseData) downstream(from func(lineage.FlowNode) bool) (out []Reached) {
 	reachable := map[string]bool{}
 	for _, n := range b.decl.Flow.Nodes {
-		if n.Kind == "cleaning" {
+		if from(n) {
 			reachable[n.ID] = true
 		}
 	}
@@ -360,7 +376,7 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 		fields := []string{"kept", "reason_code", "weight", "in_numerator", "label_state"}
 		old, next := b.valuesFor(b.data, "membership", key, fields...), b.valuesFor(t, "membership", key, fields...)
 		a, z := b.member(key, "unit"), b.get(t, "membership", key, "unit")
-		if !reflect.DeepEqual(b.data["membership"][key], t["membership"][key]) && (!p.allows(b, key, a) || a != z) {
+		if !reflect.DeepEqual(b.data["membership"][key], t["membership"][key]) && (!p.allows(b, key, a) || a != z && p.Scope != scopeInputs) {
 			outside[key] = true
 		}
 		if reflect.DeepEqual(old, next) {
@@ -374,6 +390,9 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 			kind = "left"
 		case old["weight"] != next["weight"]:
 			kind = "reweighted"
+		}
+		if p.Scope == scopeInputs {
+			kind = arrival(kind, old, next)
 		}
 		v.Records = append(v.Records, RecordDiff{key, old, next, kind})
 		v.Counts[kind]++
@@ -406,7 +425,7 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	}
 	v.Outside = sorted(outside)
 	v.InScope = len(outside) == 0
-	for _, x := range b.reaches() {
+	for _, x := range b.reachedBy(p) {
 		v.Downstream = append(v.Downstream, Downstream{x.ID, "未重算"})
 	}
 	scope, delta := p.reach()

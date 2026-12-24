@@ -98,6 +98,9 @@ func TestVersions(t *testing.T) {
 	if x, err := Read[text](one); err != nil || x.Text != "<甲>\u2028&" {
 		t.Fatal("content changed", x, err)
 	}
+	if x, err := Read[text](Object{Content: []byte(`{"text":"half","more":1}`)}); err == nil || x != (text{}) {
+		t.Fatal("an answer with an error", x, err)
+	}
 	_, err = put(j, "r3", "claim", "c", 1, text{"丙"})
 	var stale *Stale
 	if !errors.As(err, &stale) || stale.Latest.Ref != two.Ref {

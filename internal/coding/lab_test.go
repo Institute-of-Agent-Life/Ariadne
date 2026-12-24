@@ -86,7 +86,7 @@ func day(s string) time.Time {
 // rules stands in for the package of the rules.
 type rules struct{ list []refs.Ref }
 
-func (r *rules) Used(refs.Study) ([]refs.Ref, error) { return r.list, nil }
+func (r *rules) Used(*refs.View) ([]refs.Ref, error) { return r.list, nil }
 
 type lab struct {
 	*Store

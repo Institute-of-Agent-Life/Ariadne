@@ -25,6 +25,7 @@ type Item struct {
 	Version    int
 	Capture    refs.Ref
 	EventAt    *time.Time
+	CapturedAt time.Time
 	Text       string
 	Missing    rawdata.Missing // why there is no text to judge
 	Source     string
@@ -136,7 +137,7 @@ func (s *Store) readFrame(ref refs.Ref) error {
 		return r.Records(ref, func(x rawdata.Record) error {
 			batch, _, _ := strings.Cut(x.Capture.ID, ":")
 			o := from[batch]
-			i := &Item{ID: x.Item.Item, Record: x.Record, Version: x.Version, Capture: x.Capture, EventAt: x.EventAt,
+			i := &Item{ID: x.Item.Item, Record: x.Record, Version: x.Version, Capture: x.Capture, EventAt: x.EventAt, CapturedAt: x.CapturedAt,
 				Text: x.Text, Missing: x.TextMissing, Source: o.source, Values: x.Values,
 				Account: told(x.Values[o.roles.Account]), Product: told(x.Values[o.roles.Product]),
 				AppVersion: told(x.Values[o.roles.AppVersion]), Language: told(x.Values[languageColumn])}
@@ -209,29 +210,54 @@ func (x *Item) judgeable() string {
 	return ""
 }
 
-// column reads one cell, or the source of the batch.
-func (x *Item) column(name string) string {
+// Column reads one cell, or the source of the batch. Empty is not known.
+func (x *Item) Column(name string) string {
 	if name == "source" {
 		return x.Source
 	}
 	return told(x.Values[name])
 }
 
-// sharedIn lists the records that have each template of a search.
-func (r *Reader) sharedIn(ref refs.Ref) (map[string][]string, error) {
+// Repeated says where a search found templates.
+type Repeated struct {
+	Dataset refs.Ref            // that was searched
+	Records map[string][]string // of each template
+	// Captures has the templates of each capture, without the passages that
+	// somebody only retells.
+	Captures map[string][]string
+}
+
+func (r *Reader) Repeated(search refs.Ref) (*Repeated, error) {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
-	if m := r.store.shared[ref]; m != nil {
-		return m, nil
+	if x := r.store.shared[search]; x != nil {
+		return x, nil
 	}
-	return nil, &absent{ref}
+	return nil, &absent{search}
 }
 
 func (s *Store) readShared(ref refs.Ref) error {
-	m := map[string][]string{}
+	m := &Repeated{Records: map[string][]string{}, Captures: map[string][]string{}}
 	err := s.Raw.Read(ref.Study, func(r *rawdata.Reader) error {
-		return r.Uses(ref, func(x rawdata.Use) error {
-			m[x.Template] = append(m[x.Template], x.Record)
+		t, err := r.Templates(ref)
+		if err != nil {
+			return err
+		}
+		m.Dataset = t.Dataset
+		err = r.Uses(ref, func(x rawdata.Use) error {
+			m.Records[x.Template] = append(m.Records[x.Template], x.Record)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		return r.Parted(ref, func(x rawdata.Parted) error {
+			for _, p := range x.Parts {
+				if p.Label == rawdata.Template && !slices.Contains(m.Captures[x.Capture.ID], p.Template) {
+					m.Captures[x.Capture.ID] = append(m.Captures[x.Capture.ID], p.Template)
+				}
+			}
+			slices.Sort(m.Captures[x.Capture.ID])
 			return nil
 		})
 	})
@@ -241,7 +267,7 @@ func (s *Store) readShared(ref refs.Ref) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.shared == nil {
-		s.shared = map[refs.Ref]map[string][]string{}
+		s.shared = map[refs.Ref]*Repeated{}
 	}
 	s.shared[ref] = m
 	return nil

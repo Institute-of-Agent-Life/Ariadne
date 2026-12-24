@@ -3,8 +3,8 @@ import { sound, wanting, type Cite, type Directed, type Direction, type Explanat
 import { Choice, Field, lines } from '../desk/parts'
 import { newID } from '../desk/requests'
 import { Icon } from '../icons'
-import { noteKey, type Ran } from '../treeGraph'
-import type { Place } from './asking'
+import { noteKey, studyNode, type Ran } from '../treeGraph'
+import { fresh, type Place } from './asking'
 import { Act, Sheet } from './fields'
 import { undecided } from './Parts'
 import type { Notes, Research } from './useResearch'
@@ -44,7 +44,10 @@ function At({ at, now }: { at: ReturnType<typeof usePhenomenon>; now: number }) 
 }
 
 const favored = (d: Direction, id: string) => id === 'neither' ? '两边都不支持' : '支持「' + (d.explanations.find(x => x.id === id)?.text ?? id) + '」'
-const cites = (list: Cite[] | null, name: string) => list?.length ? list.length + ' 条' + name + '（' + list.map(c => c.ref.id + ' v' + c.ref.version).join('、') + '）' : '没有' + name + '的依据'
+// The core counts the parts of a claim from zero.
+const places = (list: number[] | null, unit: string) => list?.length ? ['第 ' + list.map(i => i + 1).join('、') + ' ' + unit] : []
+const cited = ({ ref, parts: p }: Cite) => [ref.id + ' v' + ref.version, ...places(p?.passages, '段引文'), ...places(p?.statistics, '个统计量')].join(' ')
+const cites = (list: Cite[] | null, name: string) => list?.length ? list.length + ' 条' + name + '（' + list.map(cited).join('、') + '）' : '没有' + name + '的依据'
 const unknown = <span className="lack">没有读到</span>
 
 // Predictions of all explanations side by side. Whether an observation can tell
@@ -89,7 +92,7 @@ export function DirectionView({ direction, runs }: { direction: Directed; runs: 
       <p>{e.mechanism || <span className="lack">机制还没有写</span>}</p>
       <p><span className="chip" data-mark="waiting">机制未证明</span></p>
       <p><small>你列的依据</small> {cites(e.support, '支持')} · {cites(e.against, '反对')}</p>
-      {outlook?.unusable.filter(u => u.explanation === e.id).map(u => <p key={u.ref.kind + u.ref.id} className="warning">{u.ref.id} 现在不能作依据 · {(u.reasons ?? []).map(reason).join('；')}</p>)}
+      {outlook?.unusable.filter(u => u.explanation === e.id).map((u, i) => <p key={JSON.stringify([i, u.ref])} className="warning">{u.ref.id} 现在不能作依据 · {(u.reasons ?? []).map(reason).join('；')}</p>)}
     </section>)}</div>
     {d.observations.length ? <Compared d={d} outlook={outlook} /> : <section><h3>观测</h3><p className="lack">还没有列出任何观测，也就没有办法区分。</p></section>}
     <div className="rivals">
@@ -115,7 +118,8 @@ interface Form {
 }
 const rival = (): Form['explanations'][number] => ({ id: 'e-' + newID().slice(0, 10), text: '', mechanism: '', support: [], against: [] })
 const watch = (): Watch => ({ id: 'o-' + newID().slice(0, 10), text: '', measurable: 'pending' })
-const cell = (explanation: string, observation: string) => explanation + ' ' + observation
+// The core takes any words as an id, so no sign can part two of them.
+const cell = (explanation: string, observation: string) => JSON.stringify([explanation, observation])
 
 function formOf(d: Direction | undefined, start: Ref): Form {
   if (!d) return { phenomenon: start, explanations: [rival(), rival()], observations: [watch()], expected: {}, gaps: '', what: '', cost: '', next: [], stop: '', ranges: '', searches: [] }
@@ -153,19 +157,26 @@ function Newer({ direction, at, draft, now, runs }: { direction: Directed; at: R
 function DirectionForm({ study, start, id = '', old, latest, runs, notes, research, done, cancel }: {
   study: StudyId; start: Obj<Start>; id?: string; old?: Directed; latest?: Verified<Directed>; runs: Ran; notes: Notes; research: Research; done: (made: Ref) => void; cancel?: () => void
 }) {
-  const [first] = useState(() => formOf(old?.content, start.ref))
+  // Another version of the phenomenon is taken only as the latest reading has it, and so
+  // is the one that something new is about.
+  const newer = fresh(notes.now.start, studyNode(study)), unfit = newer ? wanting(newer.content.phenomenon) : []
+  const [first] = useState(() => formOf(undefined, start.ref))
   const place: Place = { path: 'directions', study, use: id ? 'revise' : 'new', target: noteKey(study, 'direction', id), form: drafts.direction(study, id) }
-  const draft = useDraftOn<Form>(place, old, latest, () => old ? formOf(old.content, start.ref) : first)
+  const draft = useDraftOn<Form>(place, old, latest, () => old ? formOf(old.content, start.ref) : { ...first, phenomenon: (newer ?? start).ref },
+    // What a form does not show is never put back to what it was.
+    v => latest ? { searches: (latest.content.searched ?? []).filter(refers), explanations: v.explanations.map(e => {
+      const now = latest.content.explanations.find(x => x.id === e.id)
+      return now ? { ...e, support: now.support, against: now.against } : e
+    }) } : {})
+  const unread = !id && !newer && !draft.waiting
   const write = useWrite<Direction>(place, research.read)
   const at = usePhenomenon(draft.value.phenomenon, start)
   const theirs = usePhenomenon(draft.stale ? latest?.content.phenomenon : undefined, start)
   const f = draft.value, set = draft.edit
   const lack = [...lacking(f), ...at.start ? wanting(at.start.content.phenomenon).map(x => '现象里' + x) : []]
   const reread = () => void research.read(study)
-  // Another version of the phenomenon is taken only as the latest reading has it.
-  const newer = notes.now.start, unfit = newer ? wanting(newer.content.phenomenon) : []
   async function save() {
-    if (draft.ready === undefined) return
+    if (draft.ready === undefined || unread) return
     const made = await write.send({ id, base_version: draft.ready, phenomenon: f.phenomenon,
       explanations: f.explanations.map(e => ({ ...e, support: e.support ?? [], against: e.against ?? [],
         predictions: f.observations.map(o => ({ observation: o.id, expected: f.expected[cell(e.id, o.id)] ?? '?' })) })),
@@ -179,7 +190,8 @@ function DirectionForm({ study, start, id = '', old, latest, runs, notes, resear
     <Conflict draft={draft} now={latest} whole={!!theirs.start} reread={reread}>
       {latest && <Newer direction={latest} at={theirs} draft={f.phenomenon} now={start.ref.version} runs={runs} />}</Conflict>
     <At at={at} now={start.ref.version} />
-    <fieldset disabled={write.shut}>
+    {unread && <p className="warning" role="alert" data-testid="start-phenomenon-unread">现在读不到最新的现象。{draft.begun ? '你填的还留着，读到之前不能保存。' : '读到之前不能开始写新的方向。'} <button onClick={reread}>重读</button></p>}
+    <fieldset disabled={write.shut || unread && !draft.begun}>
       {at.older && <div className="warning" role="status" data-testid="start-phenomenon-newer">现象后来有了 v{start.ref.version}，这里仍按 v{f.phenomenon.version}。
         {newer ? <>换过去之后，之前对证据的判断要重新看过。<details open={!!unfit.length}><summary>先看 v{newer.ref.version}</summary><Scene start={newer.content} /></details>
           <button disabled={!!unfit.length} onClick={() => set({ phenomenon: newer.ref })}>改按 v{newer.ref.version}</button></>
@@ -215,7 +227,7 @@ function DirectionForm({ study, start, id = '', old, latest, runs, notes, resear
           {f.searches.map(s => <p key={s.id}>检索 {s.id}</p>)}</section>
       </div>
       <div className="save">
-      <button className="primary" data-testid="start-direction-save" disabled={!!lack.length || draft.ready === undefined || !at.start} onClick={save}>{id ? '保存成' + nextOf(draft) : '保存方向'}</button>
+      <button className="primary" data-testid="start-direction-save" disabled={!!lack.length || draft.ready === undefined || unread || !at.start} onClick={save}>{id ? '保存成' + nextOf(draft) : '保存方向'}</button>
       {cancel && <button onClick={cancel}>先不改，回去看</button>}
       {!!lack.length && <span className="faint" data-testid="start-lacking">还差：{lack.join('、')}</span>}</div>
     </fieldset>

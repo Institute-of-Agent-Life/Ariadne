@@ -279,14 +279,14 @@ func TestReaches(t *testing.T) {
 		return &Facts{data: &baseData{decl: d}}
 	}
 	f := facts("p02-three-maps/t01/base.lineage.json")
-	if got := f.Reaches(); !slices.Equal(got, []Reached{{"aggregate", "f-agg"}, {"sample", "f-sample"}, {"estimate", "f-est"}, {"coefficient", "x"}}) {
+	if got, _ := f.Reaches(&Proposal{}, nil); !slices.Equal(got, []Reached{{"aggregate", "f-agg"}, {"sample", "f-sample"}, {"estimate", "f-est"}, {"coefficient", "x"}}) {
 		t.Fatal(got)
 	}
 	f.data.decl.Flow.Edges = f.data.decl.Flow.Edges[:1]
-	if got := f.Reaches(); got != nil {
+	if got, _ := f.Reaches(&Proposal{}, nil); got != nil {
 		t.Fatal("the flow is cut", got)
 	}
-	if got := facts("p10-literature/t05.lineage.json").Reaches(); got != nil {
+	if got, _ := facts("p10-literature/t05.lineage.json").Reaches(&Proposal{}, nil); got != nil {
 		t.Fatal("no change acts on this flow", got)
 	}
 }

@@ -17,7 +17,8 @@ export function StartForm({ study, start, latest, research, close }: { study: St
   const { content: now, ref } = start, p = now.phenomenon
   const at: Place = { path: 'starts', study, use: 'revise', target: studyNode(study), form: drafts.start(study) }
   const draft = useDraftOn(at, start, latest, () => ({ five: fiveOf(now.question), seen: p?.observation ?? '', scene: p?.scene ?? '',
-    falsifiers: (p?.falsifiers ?? []).join('\n'), sure: false }))
+    falsifiers: (p?.falsifiers ?? []).join('\n'), sure: false }),
+  () => now.kind === 'phenomenon' ? { seen: p?.observation ?? '' } : {})
   const { five, seen, scene, falsifiers, sure } = draft.value
   const write = useWrite<Start>(at, research.read)
   const filled = questionOf(five), some = Object.values(filled).some(Boolean)

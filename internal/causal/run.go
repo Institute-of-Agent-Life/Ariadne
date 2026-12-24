@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 // Runs opens runs that may serve as evidence. A run that may not is an error.
@@ -55,7 +55,7 @@ type Run struct {
 	tables  map[string]*table
 	key     string // the name of the trusted unit key
 	units   map[string]pair
-	audit   auditing
+	audit   studydecl.AuditDecl
 	rules   *rules
 }
 
@@ -182,7 +182,7 @@ func (r *Run) estimate() error {
 		return err
 	}
 	e := &Estimate{SHA256: fs.Hash(raw), sources: map[string]string{}}
-	if _, err = contrast.DecodeUnique(raw, &e.Declaration); err != nil {
+	if e.Declaration, err = studydecl.Model(raw); err != nil {
 		return refs.ErrDamaged
 	}
 	d, steps := e.Declaration, r.archive.Manifest.Steps

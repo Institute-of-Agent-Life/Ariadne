@@ -113,33 +113,11 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 	if mode != "inherited" {
 		c.Env = append(c.Env, "MINIMAL=1")
 	}
-	checkQueries := func(kill bool) {
-		if mode != "unknown" {
-			return
-		}
-		for _, raw := range bytes.Fields(data(t, marker+".ps")) {
-			q, e := strconv.Atoi(string(raw))
-			require(t, e)
-			if q <= 1 {
-				t.Fatal(q)
-			}
-			if kill {
-				syscall.Kill(q, syscall.SIGKILL)
-			} else {
-				gone(t, q)
-			}
-		}
-	}
 	if mode == "unknown" {
-		// Simulate failure to enumerate a group, without interfering with
-		// process-start evidence or the test's own identity checks.
-		dir, err := os.MkdirTemp(filepath.Dir(f.bin), "no-group-")
-		require(t, err)
-		t.Cleanup(func() { os.RemoveAll(dir) })
-		ps, err := exec.LookPath("ps")
-		require(t, err)
-		require(t, os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nif [ \"$3\" = -g ]; then echo $$ >> \"$DESCENDANT.ps\"; exec /bin/sleep 35; fi\nexec "+ps+" \"$@\"\n"), 0700))
-		c.Env = append(c.Env, "PATH="+dir+":"+os.Getenv("PATH"))
+		// The system refuses to list a group, and still says when a process began.
+		rule := `(version 1)(allow default)(deny sysctl-read (sysctl-name-prefix "kern.proc.pgrp"))`
+		c.Args = append([]string{"sandbox-exec", "-p", rule, c.Path}, c.Args[1:]...)
+		c.Path = "/usr/bin/sandbox-exec"
 	}
 	require(t, c.Start())
 	var pid int
@@ -151,10 +129,6 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 	go func() { done <- c.Wait() }()
 	gone(t, pg)
 	require(t, syscall.Kill(pid, 0))
-	limit := 19 * time.Second
-	if mode == "unknown" {
-		limit += 3 * time.Second
-	}
 	select {
 	case err := <-done:
 		t.Log("deadline", time.Since(start), err)
@@ -173,13 +147,11 @@ if os.getenv('DESCENDANT') and "--preview" not in sys.argv:
 				t.Error(j.Exec, j.CostState)
 			}
 		}
-	case <-time.After(limit):
+	case <-time.After(19 * time.Second):
 		t.Error("deadline expired, child still running")
 		syscall.Kill(pid, syscall.SIGKILL)
-		checkQueries(true)
 		<-done
 	}
-	checkQueries(false)
 	gone(t, -pg)
 	gone(t, pid)
 	f.terminal(t, "orphan")

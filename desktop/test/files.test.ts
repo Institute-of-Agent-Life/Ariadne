@@ -56,6 +56,29 @@ test('页面拿不到文献的路径，只能按编号送出选过的文件，�
   expect(send).toHaveBeenCalledTimes(1)
 })
 
+test('一次选入的资料同名而内容不同时都不收，内容相同时只留一份', async () => {
+  const paths = ['one', 'two', 'three'].map(dir => join(root, dir, 'a.csv'))
+  paths.forEach((path, i) => {
+    mkdirSync(join(path, '..'))
+    writeFileSync(path, i === 1 ? 'B' : 'A')
+  })
+  writeFileSync(join(root, 'b.csv'), 'b')
+  const other = { name: 'b.csv', bytes: 1, sha256: sha('b') }, clash = ['a.csv · 有同名但内容不同的文件，请分开选']
+  for (const [order, files_, skipped] of [[[0, 1], [other], clash], [[1, 0], [other], clash], [[0, 2, 1], [other], clash], [[0, 2], [{ name: 'a.csv', bytes: 1, sha256: sha('A') }, other], []]] as const) {
+    chosen = [...order.map(i => paths[i]), join(root, 'b.csv')]
+    expect(await files.pick('data'), order.join()).toEqual({ files: files_, skipped })
+  }
+})
+
+test('一次选入的文献内容相同时只留第一份，说明略过了哪一份', async () => {
+  for (const name of ['a.pdf', 'b.pdf']) writeFileSync(join(root, name), 'same')
+  writeFileSync(join(root, 'c.pdf'), 'other')
+  chosen = ['b.pdf', 'a.pdf', 'c.pdf'].map(name => join(root, name))
+  const got = await files.pick('papers')
+  expect(got.files.map(f => f.name)).toEqual(['b.pdf', 'c.pdf'])
+  expect(got.skipped).toEqual(['a.pdf · 和 b.pdf 内容相同，只留一份'])
+})
+
 test('选过之后变短或变长的文件一块也不送，恢复原样后可以接着送', async () => {
   const data = Buffer.alloc(chunkSize + 5, 'z')
   chosen = [join(root, 'a.pdf')]

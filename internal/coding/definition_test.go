@@ -175,7 +175,11 @@ func TestConstraints(t *testing.T) {
 	for _, c := range []struct{ labels, broken string }{
 		{"", ""}, {"good", ""}, {"bad slow", ""}, {"bad", "co_occur:bad,slow"}, {"slow", "co_occur:bad,slow"}, {"good bad slow", "exclusive:good,bad"},
 	} {
-		equal(t, strings.Join(m.broken(strings.Fields(c.labels)), " "), c.broken)
+		got := []string{}
+		for _, x := range m.Broken(strings.Fields(c.labels)) {
+			got = append(got, x.String())
+		}
+		equal(t, strings.Join(got, " "), c.broken)
 	}
 	must(t, m.check())
 	m.Constraints = append(m.Constraints, Constraint{"implies", []string{"slow", "good"}})
@@ -211,7 +215,7 @@ func TestConstraints(t *testing.T) {
 					}
 				}
 			}
-			wrong = wrong || len(m.broken(slices.Collect(maps.Keys(has)))) > 0
+			wrong = wrong || len(m.Broken(slices.Collect(maps.Keys(has)))) > 0
 		}
 		if err := m.check(); (err != nil) != wrong {
 			t.Fatal(m.Constraints, wrong, err)

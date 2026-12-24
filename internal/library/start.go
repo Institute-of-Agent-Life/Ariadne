@@ -147,9 +147,15 @@ func (r *Reader) start(q StartRequest) (Start, error) {
 // out to be wrong. A question is no observation.
 func (p *Phenomenon) settle() {
 	p.Falsifiers = slices.DeleteFunc(append([]string{}, p.Falsifiers...), blank)
-	if !blank(p.Scene) && !blank(p.Observation) && len(p.Falsifiers) > 0 {
+	if p.explainable() {
 		p.State = Complete
 	}
+}
+
+// explainable says whether everything is there that an explanation needs. What
+// was stored as complete has to have it as well.
+func (p Observed) explainable() bool {
+	return !blank(p.Scene) && !blank(p.Observation) && slices.ContainsFunc(p.Falsifiers, func(s string) bool { return !blank(s) })
 }
 
 func (f Named) check() error {

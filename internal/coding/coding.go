@@ -24,10 +24,10 @@ import (
 )
 
 // RuleOrigins finds the judgments and records that the rules of a study were
-// made from, each as a judgment_event, capture or record. Used is called with
-// the lock of the study held and must not take it.
+// made from, each as a judgment_event, capture or record. Used reads the view of
+// whoever asks, who holds the lock of the study.
 type RuleOrigins interface {
-	Used(study refs.Study) ([]refs.Ref, error)
+	Used(*refs.View) ([]refs.Ref, error)
 }
 
 // Store reads and writes the coding of a study.
@@ -43,8 +43,8 @@ type Store struct {
 
 	mu     sync.Mutex
 	frames map[refs.Ref]*Frame
-	shared map[refs.Ref]map[string][]string // of a search for templates
-	texts  map[refs.Ref]string              // that a capture shows
+	shared map[refs.Ref]*Repeated // of a search for templates
+	texts  map[refs.Ref]string    // that a capture shows
 }
 
 // The raw data and the coding of a study share one lock, so a dataset, the sets

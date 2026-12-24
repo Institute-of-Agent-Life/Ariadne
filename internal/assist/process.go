@@ -3,7 +3,6 @@ package assist
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -80,7 +79,7 @@ func (p *process) start() error {
 	if err = p.cmd.Start(); err != nil {
 		return errors.Join(err, out.Close())
 	}
-	if p.began, err = startOf(p.cmd.Process.Pid); err != nil {
+	if p.began, err = jobs.StartOf(p.cmd.Process.Pid); err != nil {
 		out.Close()
 		p.cmd.Wait()
 		return err
@@ -97,23 +96,6 @@ func (p *process) name() string {
 	return fmt.Sprintf("local-%d-%d", p.cmd.Process.Pid, p.began.UnixNano())
 }
 
-// startOf asks the kernel when a process began, to the microsecond. Running
-// another program does not change it.
-func startOf(pid int) (time.Time, error) {
-	mib := [4]int32{1, 14, 1, int32(pid)} // kern.proc.pid
-	var info [1024]byte
-	n := uintptr(len(info))
-	_, _, errno := syscall.Syscall6(syscall.SYS___SYSCTL, uintptr(unsafe.Pointer(&mib[0])), 4, uintptr(unsafe.Pointer(&info[0])), uintptr(unsafe.Pointer(&n)), 0, 0)
-	if errno != 0 {
-		return time.Time{}, errno
-	}
-	if n < 12 {
-		return time.Time{}, syscall.ESRCH
-	}
-	sec, micro := binary.NativeEndian.Uint64(info[:]), binary.NativeEndian.Uint32(info[8:])
-	return time.Unix(int64(sec), int64(micro)*1000), nil
-}
-
 // abandoned finds what still runs of an assistant whose core died. Only a
 // leader with the recorded id and start is proven to be ours. If the leader is
 // gone but its group is not, that cannot be proven either way. Settling the job
@@ -123,7 +105,7 @@ func abandoned(j *jobs.Job) (pid int, ours, unsure bool) {
 	if n, _ := fmt.Sscanf(j.Accepted, "local-%d-%d", &pid, &began); j.Kind != "assist" || j.Exec != "unverified" && j.Resolution == nil || n != 2 || pid < 2 {
 		return 0, false, false
 	}
-	at, err := startOf(pid)
+	at, err := jobs.StartOf(pid)
 	if err != nil {
 		return pid, false, syscall.Kill(-pid, 0) == nil
 	}

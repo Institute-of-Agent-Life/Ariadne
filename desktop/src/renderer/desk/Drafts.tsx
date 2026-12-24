@@ -226,7 +226,7 @@ function Editor({ id, task, listed, view, run: base, saved, lead, moved, move }:
         <h3>{names[k] ?? k}</h3>
         <p>共同起点 · {word(clash.start.content?.[k])}</p>
         {([['theirs', clash.theirs.content], ['yours', content]] as const).map(([side, text]) => <label key={side}>
-          <input type="radio" name={'pick-' + id + k} checked={picks[k] === side} data-testid={'draft-pick-' + k + '-' + side}
+          <input type="radio" name={'pick-' + JSON.stringify([id, k])} checked={picks[k] === side} data-testid={'draft-pick-' + k + '-' + side}
             onChange={() => setPicks({ ...picks, [k]: side })} />
           {side === 'theirs' ? '已保存 · ' + clash.theirs.by : '我的'} · {word(text[k])}</label>)}
       </div>)}

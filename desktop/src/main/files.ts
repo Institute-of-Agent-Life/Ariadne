@@ -54,6 +54,12 @@ export function picking(choose: (kind: Kind) => Promise<string[]>, send: (path: 
     }
     return files
   }
+  // One name can stand for one file only, and nobody but the researcher knows which.
+  function apart(files: Named[], skipped: string[]) {
+    const clash = new Set(files.filter(f => files.some(g => g.name === f.name && g.sha256 !== f.sha256)).map(f => f.name))
+    for (const name of clash) skipped.push(name + ' · 有同名但内容不同的文件，请分开选')
+    return files.filter((f, i) => !clash.has(f.name) && files.findIndex(g => g.name === f.name) === i)
+  }
   return {
     async pick(kind: string): Promise<Picked> {
       if (kind !== 'data' && kind !== 'folder' && kind !== 'papers') throw Error('选取方式无效')
@@ -67,13 +73,19 @@ export function picking(choose: (kind: Kind) => Promise<string[]>, send: (path: 
       }
       const skipped: string[] = []
       const files = await read(chosen.map(path => ({ path, name: basename(path) })), skipped)
+      if (kind === 'data') return { files: apart(files.map(({ path: _, ...f }) => f), skipped), skipped }
+      const first = new Map<string, string>() // by digest, which is what an article goes by
       return { skipped, files: files.flatMap(({ path, ...f }) => {
-        if (kind === 'data') return [f]
         const type = kinds[extname(path).toLowerCase()]
         if (!type) {
           skipped.push(f.name + ' · 只能读 PDF、HTML 和纯文本')
           return []
         }
+        if (first.has(f.sha256)) {
+          skipped.push(f.name + ' · 和 ' + first.get(f.sha256) + ' 内容相同，只留一份')
+          return []
+        }
+        first.set(f.sha256, f.name)
         const handle = randomUUID()
         papers.set(handle, { path, bytes: f.bytes })
         return [{ ...f, kind: type, handle }]

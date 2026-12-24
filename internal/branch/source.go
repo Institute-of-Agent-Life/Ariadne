@@ -59,7 +59,7 @@ func (b *baseData) derive(p *Proposal) (baseline.Manifest, map[string][]byte, er
 	}
 	m.Reference = baseline.Reference{Kind: "none"}
 	m.Confirmation = nil
-	m.Derivation = &baseline.Derivation{CodeChange: p.derived(), Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Changes: p.Changes, Mode: "run"}
+	m.Derivation = &baseline.Derivation{CodeChange: p.derived(), Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: b.Run, BaseRunSHA256: b.RunSHA256, Changes: p.Changes, Mode: "run", Replace: p.replaced()}
 	m.Steps[0].Pipeline[b.commands.Stage] = b.arguments(p)
 	note := "；派生：" + string(encode(p.Changes))
 	decl.Branch = lineage.Branch{ID: p.ID, Parent: &b.Branch, Label: p.Label, Purpose: p.Purpose}
@@ -71,6 +71,12 @@ func (b *baseData) derive(p *Proposal) (baseline.Manifest, map[string][]byte, er
 		p.change.apply(&m, files)
 		note = p.change.note(p.Code.ID)
 		decl.Branch.Purpose += note
+	}
+	if p.Scope == scopeInputs {
+		if e := p.overlay(&m, files); e != nil {
+			return m, nil, e
+		}
+		note = p.inputNote()
 	}
 	m.Spec.Parameters += note
 	for i, n := range decl.Flow.Nodes {

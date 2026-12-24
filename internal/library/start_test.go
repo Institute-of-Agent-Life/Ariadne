@@ -260,6 +260,38 @@ func TestObservationIsNeeded(t *testing.T) {
 	}
 }
 
+// What is stored as complete, but is not, is damaged and gives no direction.
+func TestCompleteHasEverything(t *testing.T) {
+	t.Parallel()
+	words, against := "有人抱怨被代选", []string{"自行选择也抱怨"}
+	for name, c := range map[string]struct {
+		seen  Observed
+		state string
+		sound bool // as a stored start
+		ok    bool // for a direction
+	}{
+		"whole":              {Observed{"选择页", words, against}, Complete, true, true},
+		"no scene":           {Observed{" ", words, against}, Complete, false, false},
+		"no observation":     {Observed{"选择页", "", against}, Complete, false, false},
+		"no falsifiers":      {Observed{"选择页", words, []string{}}, Complete, false, false},
+		"a blank falsifier":  {Observed{"选择页", words, []string{" "}}, Complete, false, false},
+		"a note may lack it": {Observed{"", words, []string{}}, Note, true, false},
+	} {
+		l := fresh(t)
+		x := Start{Kind: "phenomenon", Original: words, Phenomenon: &Phenomenon{c.seen, c.state}, Wordings: []Wording{}}
+		o, err := l.put(study, me, l.head(refs.Sole, 0), "start", x, func(*Reader) (any, error) { return x, nil })
+		must(t, err)
+		if err := Whole(o); (err == nil) != c.sound {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err = l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)}); c.ok {
+			must(t, err)
+		} else {
+			refused(t, err, "phenomenon_incomplete")
+		}
+	}
+}
+
 func TestP10_R03_04_Idea(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)

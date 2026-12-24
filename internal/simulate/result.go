@@ -399,7 +399,9 @@ func halted(stops map[string]ending) string {
 
 // Result reads a result and works it out again from the replicates, so that a
 // file which was written by hand does not pass.
-func (s *Store) Result(ref refs.Ref) (Result, error) {
+func (s *Store) Result(ref refs.Ref) (Result, error) { return s.result(ref, s.load) }
+
+func (s *Store) result(ref refs.Ref, load func(refs.Ref) (*setup, error)) (Result, error) {
 	var r Result
 	if ref.Kind != resultKind {
 		return r, refs.ErrKind
@@ -414,7 +416,7 @@ func (s *Store) Result(ref refs.Ref) (Result, error) {
 	if !r.Simulated || resultRef(r.Plan, ref.SHA256) != ref {
 		return r, refs.ErrDamaged
 	}
-	x, err := s.load(r.Plan)
+	x, err := load(r.Plan)
 	if err != nil {
 		return r, err
 	}
@@ -437,8 +439,14 @@ func (s *Store) Result(ref refs.Ref) (Result, error) {
 }
 
 // Get serves the pages of the design.
-func (s *Store) Get(ref refs.Ref) (design.SimSummary, error) {
-	r, err := s.Result(ref)
+func (s *Store) Get(ref refs.Ref) (design.SimSummary, error) { return summary(s.Result(ref)) }
+
+// At serves whoever holds the locks of the study already.
+func (s *Store) At(r *design.Reader, ref refs.Ref) (design.SimSummary, error) {
+	return summary(s.result(ref, func(plan refs.Ref) (*setup, error) { return s.loadAt(r, plan) }))
+}
+
+func summary(r Result, err error) (design.SimSummary, error) {
 	if errors.Is(err, refs.ErrNotFound) {
 		err = design.ErrNoSimulation
 	}

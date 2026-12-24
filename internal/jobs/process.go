@@ -8,8 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,29 +38,6 @@ func (g *Group) Env() []string {
 
 func ExecutionEnvironment(job, execution string) []string {
 	return append(os.Environ(), "ARIADNE_JOB_ID="+job, "ARIADNE_EXECUTION_ID="+execution)
-}
-
-// Keep identity lookups independent of the supervised group and its
-// deadline. A stalled helper must not hold the supervisor's pipes open.
-func queryPS(limit time.Duration, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 100 * time.Millisecond
-	return cmd.Output()
-}
-
-// processStart waits long, because a run whose holder nobody can name is given up
-// before it began, and a busy machine needs seconds to answer.
-func processStart(pid int) string {
-	b, e := queryPS(20*time.Second, "-o", "lstart=", "-p", strconv.Itoa(pid))
-	if e != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
 }
 
 // Start and pause/stop use the same lock through the actual fork. Never
@@ -189,24 +164,6 @@ func (s *Store) leader(j *Job) (Stage, error) {
 	}
 	return st, nil
 }
-func groupMembers(pg int) map[int]string {
-	// To stop a run may not take long, whatever the system says.
-	b, e := queryPS(2*time.Second, "-o", "pid=,stat=", "-g", strconv.Itoa(pg))
-	if e != nil {
-		return nil
-	}
-	out := map[int]string{}
-	for line := range strings.Lines(string(b)) {
-		f := strings.Fields(line)
-		if len(f) == 2 {
-			pid, e := strconv.Atoi(f[0])
-			if e == nil && pid > 1 {
-				out[pid] = f[1]
-			}
-		}
-	}
-	return out
-}
 func (s *Store) verified(st Stage, j *Job) bool {
 	var grant Grant
 	if s.load(j.dir()+"grant.json", &grant) != nil || grant.State != "consumed" || !grant.matches(j) {
@@ -289,10 +246,8 @@ func (s *Store) Control(id, op string) error {
 			for until := time.Now().Add(2 * time.Second); time.Now().Before(until); {
 				members := groupMembers(st.PGID)
 				all := len(members) > 0
-				for _, v := range members {
-					if !strings.HasPrefix(v, "T") {
-						all = false
-					}
+				for _, stopped := range members {
+					all = all && stopped
 				}
 				if all {
 					j.Waiting = "paused"

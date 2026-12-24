@@ -9,9 +9,9 @@ import (
 	"strconv"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 // Run audits the archive only. It does not verify workspace authorization
@@ -55,9 +55,9 @@ func inspect(v *baseline.VerifiedRun, m *estmodel.Model, p *panel, diagnosis boo
 	var d declaration
 	raw, e := estmodel.File(v, "support", "audit.json")
 	if e == nil {
-		_, e = contrast.DecodeUnique(raw, &d)
+		d, e = studydecl.Audit(raw)
 	}
-	if e != nil || d.Schema != "ariadne.audit/v1" {
+	if e != nil {
 		for i := range a.Checks {
 			fileError(&a.Checks[i], "audit.json")
 		}

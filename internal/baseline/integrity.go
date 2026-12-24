@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -107,6 +108,8 @@ type archive struct {
 	runHash      string
 	simulated    bool // it was opened as the run of a simulation
 	inventory    map[string]string
+	absent       []string // left out of this copy
+	partial      bool     // whether the comparison needed one of them
 }
 
 func readRegular(root *os.Root, name string) ([]byte, error) {
@@ -296,6 +299,10 @@ func (a *archive) verifyInventory() error {
 // A file already reported lost by run is different from an inventory
 // entry removed after publication. verify has rejected the latter.
 func (a *archive) lost(p string) bool {
+	if slices.Contains(a.absent, p) {
+		a.partial = true
+		return true
+	}
 	if a.inventory[p] == "" {
 		for _, ch := range a.record.EvidenceChanged {
 			if ch.Path == p {

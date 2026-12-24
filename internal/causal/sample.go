@@ -2,13 +2,13 @@ package causal
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
 	"strconv"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 // Exit is a unit that a new equation loses, with the columns that it lacks.
@@ -28,21 +28,6 @@ type SampleChange struct {
 	After      *int      `json:"after"`
 	Excluded   []Exit    `json:"excluded"`
 	Readmitted []string  `json:"readmitted"`
-}
-
-// auditing is the part of the audit declaration that says which units a run
-// could have used.
-type auditing struct {
-	Candidates struct {
-		Table  string `json:"table"`
-		Key    string `json:"key"`
-		Entity string `json:"entity"`
-		Time   string `json:"time"`
-	} `json:"candidates"`
-	Sources []struct {
-		ID    string `json:"id"`
-		Table string `json:"table"`
-	} `json:"sources"`
 }
 
 // rules are the units that the list of a run lets in, and the variables that
@@ -69,7 +54,7 @@ func (r *Run) readRules() error {
 	if raw == nil || err != nil {
 		return err
 	}
-	if json.Unmarshal(raw, &r.audit) != nil {
+	if r.audit, err = studydecl.Audit(raw); err != nil {
 		return refs.ErrDamaged
 	}
 	e := r.Estimate

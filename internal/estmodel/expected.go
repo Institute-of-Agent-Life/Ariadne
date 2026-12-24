@@ -12,6 +12,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 // Field is fixed by the comparison contract, independently of model.json.
@@ -86,6 +87,31 @@ func splitFlag(argv []string) (name, value string, width int) {
 	return name, argv[1], 2
 }
 
+// inherited returns the derivation of a run together with what its bases changed
+// before it. A run keeps their cleaning flags, and the nearest change of a lever
+// decides. What the archive cannot tell about a base explains no flag.
+func inherited(v *baseline.VerifiedRun) *baseline.Derivation {
+	x := v.Record.Derivation
+	if x == nil {
+		return nil
+	}
+	all := *x
+	all.Changes = slices.Clone(x.Changes)
+	for {
+		base, err := v.Origin(x)
+		if err != nil || base == nil || base.Mode != "run" {
+			return &all
+		}
+		seen := slices.Clone(all.Changes)
+		for _, c := range base.Changes {
+			if !slices.ContainsFunc(seen, func(s baseline.LeverChange) bool { return s.Lever == c.Lever }) {
+				all.Changes = append(all.Changes, c)
+			}
+		}
+		x = base
+	}
+}
+
 func checkCleaning(lever branch.Lever, values []string, x *baseline.Derivation) bool {
 	var change *baseline.LeverChange
 	if x != nil && x.Mode == "run" {
@@ -121,7 +147,7 @@ func checkCleaning(lever branch.Lever, values []string, x *baseline.Derivation) 
 	return false
 }
 
-func (d Declaration) validWeight(value any) bool {
+func validWeight(d Declaration, value any) bool {
 	if value == nil {
 		return true
 	}
@@ -146,7 +172,7 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 		}
 	}
 	var fixed, issues []string
-	if !d.validWeight(s.Weights) {
+	if !validWeight(d, s.Weights) {
 		issues = append(issues, "base.weights")
 	}
 	clean := map[string]branch.Lever{}
@@ -184,7 +210,7 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 	var cleanStage bool
 	for i, step := range steps {
 		for j, argv := range step.Pipeline {
-			modelHere := d.Stage == (Stage{i, j})
+			modelHere := d.Stage == (Stage{Step: i, Stage: j})
 			cleanHere := step.Name == l.Step && j == l.Stage
 			cleanStage = cleanStage || cleanHere
 			prefix := fmt.Sprintf("steps[%d].pipeline[%d].argv.", i, j)
@@ -255,15 +281,12 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 }
 
 func declaration(v *baseline.VerifiedRun) (Declaration, error) {
-	var d Declaration
-	d.Stage = Stage{-1, -1}
-	// An omitted weight is invalid. Only an explicit null means unweighted.
-	d.Base.Weights = ""
 	data, e := File(v, "support", "model.json")
 	if e != nil {
-		return d, e
+		return Declaration{}, e
 	}
-	if _, e = contrast.DecodeUnique(data, &d); e != nil || d.Schema != "ariadne.model-decl/v1" {
+	d, e := studydecl.Model(data)
+	if e != nil {
 		return d, mismatch("model.json")
 	}
 	return d, nil
@@ -283,7 +306,7 @@ func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]strin
 			return Settings{}, nil, nil, mismatch("levers.json")
 		}
 	}
-	s, flags, fixed, err := derive(d, m.Steps, l, m.Derivation)
+	s, flags, fixed, err := derive(d, m.Steps, l, inherited(v))
 	if err == nil {
 		err = engineBindings(d.Engines)
 	}

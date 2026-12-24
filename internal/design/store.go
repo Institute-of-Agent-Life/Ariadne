@@ -163,6 +163,8 @@ type Causal interface {
 // ErrNoSimulation when there is no result.
 type Simulated interface {
 	Get(result refs.Ref) (SimSummary, error)
+	// At is Get for a caller who holds every lock of the study. It must take none.
+	At(r *Reader, result refs.Ref) (SimSummary, error)
 }
 
 type SimScenario struct {

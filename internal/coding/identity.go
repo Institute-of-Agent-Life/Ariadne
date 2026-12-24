@@ -150,6 +150,10 @@ type Identity struct {
 	Groups  []IdentityGroup `json:"groups"`
 }
 
+func (r *Reader) Identity(ref refs.Ref) (Identity, error) {
+	return load[Identity](r, "identity", ref)
+}
+
 type IdentityRequest struct {
 	library.Head
 	Dataset refs.Ref        `json:"dataset"`
@@ -345,7 +349,7 @@ func (r *Reader) Units(dataset refs.Ref, identity *refs.Ref, definition refs.Ref
 		if grouped {
 			u.Group = i
 		}
-		why := d.judgeable(x)
+		why := d.Judgeable(x)
 		switch {
 		case grouped && same.Groups[i].Decision == Exclude:
 			u.Status, u.Reason = Excluded, Exclude
@@ -434,11 +438,13 @@ func (*Resolved) Is(target error) bool { return target == refs.ErrConflict }
 
 // ResolveGroup says what a merged unit is although its members differ.
 func (s *Store) ResolveGroup(study refs.Study, by refs.Actor, q ResolveRequest) error {
+	var dataset refs.Ref
 	_, err := s.write(study, by, q.RequestID, "coding_resolve_group", q, func(r *Reader, tx *refs.Tx) error {
 		x, err := load[Identity](r, "identity", q.Identity)
 		if err != nil {
 			return err
 		}
+		dataset = x.Dataset
 		if q.Group < 0 || q.Group >= len(x.Groups) || x.Groups[q.Group].Decision != Merge {
 			return invalid("group")
 		}
@@ -469,7 +475,7 @@ func (s *Store) ResolveGroup(study refs.Study, by refs.Actor, q ResolveRequest) 
 		}
 		return r.append(tx, x.Dataset, nil, Act{Item: u.Item, Type: ResolvedEvent, Prev: q.Prev, Body: body(q.Resolution)})
 	})
-	return err
+	return s.telling(study, by, dataset, err)
 }
 
 // Count is how often a label was given. However often a text mentions it, it is
@@ -580,7 +586,7 @@ func (s *Store) Constrain(study refs.Study, by refs.Actor, q BondRequest) error 
 			if err != nil {
 				return err
 			}
-			if why := d.judgeable(x); len(why) > 0 {
+			if why := d.Judgeable(x); len(why) > 0 {
 				return refuse(why...)
 			}
 			prev[item] = q.Prev[i]
@@ -611,7 +617,7 @@ func (s *Store) Constrain(study refs.Study, by refs.Actor, q BondRequest) error 
 		}
 		return r.append(tx, q.Dataset, nil, Act{Item: q.Items[0], Type: ConstraintEvent, Body: body(q.Bond)})
 	})
-	return err
+	return s.telling(study, by, q.Dataset, err)
 }
 
 // sharedOnly says whether all that is known to connect some items is that one

@@ -33,7 +33,7 @@ function layout(nodes: TheoryNode[], edges: Edge[], down: boolean, gap: number) 
   const lanes = new Map(paths.map(edge => {
     const from = rankOf(edge.from), to = rankOf(edge.to)
     return [edge.id, Array.from({ length: Math.max(0, to - from - 1) }, (_, i) => {
-      const lane = edge.id + '/' + (from + i + 1)
+      const lane = JSON.stringify([edge.id, from + i + 1])
       ranks[from + i + 1].push(lane)
       return lane
     })]

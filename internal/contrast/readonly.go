@@ -1,14 +1,9 @@
 package contrast
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"io"
-	"reflect"
-
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 // BindPreview checks the proposal and the specific preview in the run binding.
@@ -18,21 +13,7 @@ func BindPreview(d *branch.Dispatcher, run, branchID string, x *baseline.Derivat
 }
 
 // DecodeUnique preserves JSON numbers and rejects duplicate or shadowed fields.
-func DecodeUnique(raw []byte, dst any) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	a, err := uniqueValue(dec, "$", reflect.TypeOf(dst))
-	if err != nil {
-		return nil, err
-	}
-	if _, err = dec.Token(); err != io.EOF {
-		return nil, fmt.Errorf("$ trailing JSON")
-	}
-	if err = json.Unmarshal(raw, dst); err != nil {
-		return nil, err
-	}
-	return a, nil
-}
+func DecodeUnique(raw []byte, dst any) (any, error) { return studydecl.DecodeUnique(raw, dst) }
 
 // JSONDifferences compares trees returned by DecodeUnique, including extra fields.
 func JSONDifferences(a, b any) []string {

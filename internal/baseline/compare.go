@@ -43,6 +43,9 @@ func (c *Comparison) gap(part, format string, args ...any) {
 }
 
 func (a *archive) collected(p string) bool {
+	if a.lost("outputs/" + p) {
+		return false
+	}
 	for _, o := range a.record.Outputs {
 		if o.Path == p {
 			return o.Error == "" && o.SHA256 != "" && a.inventory["outputs/"+p] != ""
