@@ -411,6 +411,9 @@ func TestRefusedTopics(t *testing.T) {
 	in := l.topic("bad", "这个系数稳不稳？")
 	in["selection"] = session.Selection{ID: l.selection.ID, SHA256: digest(string(raw(t, mute)))}
 	l.refused(409, "damaged", "discussions", in)
+	if _, _, e := l.desk.picks.load(l.selection.ID); !errors.Is(e, errDamaged) {
+		t.Error("the run of a real study would not contradict it:", e) // that of this one does
+	}
 	if _, e := os.Lstat(l.work + "/discussions"); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal("kept", e)
 	}
@@ -623,6 +626,12 @@ func TestLostParts(t *testing.T) {
 		l.refused(409, code, path, object{"request_id": "m2", "text": "继续"})
 		if got := list(); len(got.Discussions) != x.left || x.left == 1 && got.Discussions[0].TaskID != other || len(got.Damaged) == 0 {
 			t.Errorf("%s: %+v", name, got)
+		} else if strings.HasPrefix(name, "opening ") && !slices.ContainsFunc(got.Damaged, func(x damaged) bool { return x.Name == "d1" }) {
+			t.Errorf("%s: nobody says which file: %+v", name, got.Damaged)
+		}
+		// The task of a real study would not contradict it.
+		if _, e := l.desk.remark(opened); name == "opening of whom" && !errors.Is(e, record.ErrDamaged) {
+			t.Error("the kind of the study was guessed:", e)
 		}
 		if _, e := os.Lstat(l.work + "/discussions/" + task + "/messages/m2.json"); !errors.Is(e, os.ErrNotExist) {
 			t.Error(name, "a message was kept", e)
