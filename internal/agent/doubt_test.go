@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,6 +128,46 @@ func TestReportInDoubt(t *testing.T) {
 				t.Error("the earlier delivery does not count", body)
 			}
 		})
+	}
+}
+
+// Nor are the numbers of a handoff, that the next channel reads for the first time.
+func TestHandoffInDoubt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	a, b := f.request("first", "model/handoff_a.json"), f.request("second", "model/handoff_b.json")
+	b.Settings = f.settings("two", "model/handoff_b.json")
+	f.permit("summary", actions, a.Settings, b.Settings)
+	f.trust(a.Settings, b.Settings)
+	from := f.start(a)
+	f.advance(from, "waiting", "researcher_input")
+	id, e := f.Continue(from, b)
+	must(t, e)
+	receipt, mend := f.earlier(b.Settings, "user")
+	n := f.sent()
+	for range 2 {
+		if _, e = f.Advance(t.Context(), id); !errors.Is(e, jobs.ErrUnverified) || errors.Is(e, egress.ErrRestricted) || !strings.Contains(e.Error(), receipt) {
+			t.Fatal(e)
+		}
+		f.open()
+	}
+	reads := func() (out []string) {
+		all, e := f.s.Jobs(id)
+		must(t, e)
+		for _, j := range all {
+			if strings.HasPrefix(j.StepKey, "handoff-") {
+				out = append(out, j.Outcome)
+			}
+		}
+		return out
+	}
+	if f.sent() != n || len(reads()) != 0 {
+		t.Fatal(f.sent(), reads())
+	}
+	mend()
+	f.advance(id, "waiting", "authorization")
+	if x := reads(); len(x) == 0 || slices.ContainsFunc(x, func(s string) bool { return s != "succeeded" }) {
+		t.Fatal(x)
 	}
 }
 
