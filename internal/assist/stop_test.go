@@ -909,16 +909,21 @@ func TestSweepWhileStarting(t *testing.T) {
 			}
 		})
 	}
-	quiet := 0
+	quiet, reached := 0, 0
 	for range 100 {
-		if e := f.r.Sweep(); !errors.Is(e, ErrSetting) {
+		switch e := f.r.Sweep(); {
+		case e == nil:
 			quiet++
+		case errors.Is(e, ErrSetting):
+			reached++
+		default:
+			t.Log(e) // it could not tell who uses the copy, and said so
 		}
 	}
 	close(done)
 	group.Wait()
-	if quiet > 0 {
-		t.Fatal("sweeps that did nothing and said nothing:", quiet)
+	if quiet > 0 || reached < 50 {
+		t.Fatal("sweeps that did nothing and said nothing:", quiet, "that read the mark:", reached)
 	}
 	must(t, os.Remove(mark))
 }
