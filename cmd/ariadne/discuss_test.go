@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -143,15 +144,23 @@ func TestDiscussAfterKill(t *testing.T) {
 			}
 			api.refused(t, 409, "conflict", route, other)
 			var answers [2]json.RawMessage
-			done := make(chan int, 2)
-			for i := range answers {
+			done, differs := make(chan int, 2), make(chan int, 1)
+			require(t, f.Jobs().Locked(func() error {
+				for i := range answers {
+					go func() {
+						code, _ := api.call(route, body, &answers[i])
+						done <- code
+					}()
+				}
 				go func() {
-					code, _ := api.call(route, body, &answers[i])
-					done <- code
+					code, _ := api.call(route, other, nil)
+					differs <- code
 				}()
-			}
-			if x, y := <-done, <-done; x != 200 || y != 200 {
-				t.Fatal(id, x, y, string(answers[0]), string(answers[1]))
+				time.Sleep(200 * time.Millisecond) // they come while somebody else has the lock
+				return nil
+			}))
+			if x, y, z := <-done, <-done, <-differs; x != 200 || y != 200 || z != 409 {
+				t.Fatal(id, x, y, z, string(answers[0]), string(answers[1]))
 			}
 			until(t, "the answer", func() bool {
 				got = talkView{}

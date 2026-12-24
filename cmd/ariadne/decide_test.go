@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
@@ -101,16 +103,26 @@ func TestDecideAfterKill(t *testing.T) {
 			f.view(t, name, r.Run)
 			f.proposal(t, "unrelated-"+name)
 			api := f.serve(t)
+			other := maps.Clone(body)
+			other["by"] = "somebody"
 			var got [2]json.RawMessage
-			done := make(chan int, 2)
-			for i := range got {
+			done, differs := make(chan int, 2), make(chan int, 1)
+			require(t, f.Jobs().Locked(func() error {
+				for i := range got {
+					go func() {
+						code, _ := api.call(route, body, &got[i])
+						done <- code
+					}()
+				}
 				go func() {
-					code, _ := api.call(route, body, &got[i])
-					done <- code
+					code, _ := api.call(route, other, nil)
+					differs <- code
 				}()
-			}
-			if x, y := <-done, <-done; x != 200 || y != 200 || string(got[0]) != string(got[1]) {
-				t.Fatal(name, x, y, string(got[0]), string(got[1]))
+				time.Sleep(200 * time.Millisecond) // they come while somebody else has the lock
+				return nil
+			}))
+			if x, y, z := <-done, <-done, <-differs; x != 200 || y != 200 || z != 409 || string(got[0]) != string(got[1]) {
+				t.Fatal(name, x, y, z, string(got[0]), string(got[1]))
 			}
 			seen := views
 			if stage == "http-indexed" {
@@ -136,9 +148,7 @@ func TestDecideAfterKill(t *testing.T) {
 			}
 			before = indexes()
 			// The same id with other content, and at the other entry.
-			body["by"] = "somebody"
-			api.refused(t, 409, "conflict", route, body)
-			body["by"] = "tester"
+			api.refused(t, 409, "conflict", route, other)
 			if entry == record.EntryLegacy {
 				api.refused(t, 409, "conflict", "decisions", obj{"request_id": name, "study": study, "kind": "adopt_exception", "by": "tester", "reason": x.Reason, "evidence": []any{}, "exception": obj{"proposal": p.ID, "run": r.Run}, "preview_sha256": strings.Repeat("0", 64)})
 			} else {
