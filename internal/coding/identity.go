@@ -617,7 +617,7 @@ func (s *Store) Constrain(study refs.Study, by refs.Actor, q BondRequest) error 
 		}
 		return r.append(tx, q.Dataset, nil, Act{Item: q.Items[0], Type: ConstraintEvent, Body: body(q.Bond)})
 	})
-	return err
+	return s.telling(study, by, q.Dataset, err)
 }
 
 // sharedOnly says whether all that is known to connect some items is that one

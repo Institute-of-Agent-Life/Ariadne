@@ -644,16 +644,17 @@ func TestSimilarAcrossSets(t *testing.T) {
 	}
 
 	free := propose(nil)
+	about := free
 	shows := func(c Card, whole bool) {
 		t.Helper()
 		equal(t, []any{strings.Contains(string(body(c)), "好评"), len(c.Later), c.Withheld}, []any{whole, map[bool]int{false: 1}[whole], false})
 		l.read(func(r *Reader) error {
-			list, err := r.Hidden(me, free, l.ids("a")[0])
+			list, err := r.Hidden(me, about, l.ids("a")[0])
 			must(t, err)
 			equal(t, list, map[bool][]string{true: {}, false: {"similar", "reason"}}[whole])
 			cards, err := r.Cards(dataset)
 			for _, x := range cards {
-				if x.Suggestion == free {
+				if x.Suggestion == about {
 					equal(t, x, c)
 				}
 			}
@@ -678,6 +679,44 @@ func TestSimilarAcrossSets(t *testing.T) {
 	c, err = l.Open(study, me, OpenRequest{l.next(), &wide, x, l.ids("a")[0]})
 	must(t, err)
 	equal(t, len(c.Later), 0)
+
+	// The narrow set does not have b. What may be shown of it is, and noted once.
+	seen := func() string {
+		items := []string{}
+		l.read(func(r *Reader) error {
+			g, err := r.Log(dataset)
+			for _, e := range g.Events {
+				var x Seen
+				if e.Type == SeenEvent {
+					must(t, json.Unmarshal(e.Body, &x))
+				}
+				if x.Suggestion == about {
+					items = append(items, e.Item)
+				}
+			}
+			return err
+		})
+		return l.short(items)
+	}
+	again := func() Card {
+		t.Helper()
+		c, err := l.Open(study, me, OpenRequest{l.next(), &narrow, about, l.ids("a")[0]})
+		must(t, err)
+		return c
+	}
+	equal(t, seen(), "a b")
+	shows(again(), true)
+	equal(t, seen(), "a b")
+	about = propose(nil)
+	l.judge(dataset, &narrow, definition, "a", "good")
+	shows(again(), false)
+	equal(t, seen(), "a")
+	l.judge(dataset, nil, definition, "b", "good")
+	shows(again(), true)
+	equal(t, seen(), "a b")
+	about = propose(nil)
+	shows(again(), true)
+	equal(t, seen(), "a b")
 }
 
 // A set that is sealed is closed, whatever it is for: nobody hands its cases or

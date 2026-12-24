@@ -270,7 +270,8 @@ type Sight struct {
 	Items            []string
 }
 
-// SawAll notes several of them about one dataset as one event of its log.
+// SawAll notes several of them about one dataset as one event of its log. What is
+// shown in a set can be about other items too, such as a similar one.
 func (r *Reader) SawAll(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, list ...Sight) (bool, error) {
 	p, err := r.place(dataset, set)
 	if err != nil {
@@ -283,7 +284,7 @@ func (r *Reader) SawAll(tx *refs.Tx, dataset refs.Ref, set *refs.Ref, list ...Si
 	fresh, listed := []Act{}, map[sight]bool{}
 	for _, s := range list {
 		for _, item := range s.Items {
-			x, err := p.item(item)
+			x, err := p.frame.Item(item)
 			if err != nil {
 				return false, err
 			}

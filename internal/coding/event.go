@@ -126,10 +126,12 @@ type State struct {
 	ReasonCode string    `json:"reason_code"`
 	Rule       *refs.Ref `json:"rule"`
 	Locked     *Lock     `json:"locked"`
-	// By and At are of the judgment and not of a lock on it. What was resolved about
-	// a group goes by the digest of its states, so they are no part of the text.
-	By refs.Actor `json:"-"`
-	At time.Time  `json:"-"`
+	// By and At are of the judgment and not of a lock on it, and the set is the one
+	// whose list has the code. What was resolved about a group goes by the digest of
+	// its states, so they are no part of the text.
+	By      refs.Actor `json:"-"`
+	At      time.Time  `json:"-"`
+	CodeSet *refs.Ref  `json:"-"`
 }
 
 // Lock keeps the reason why nobody may change a judgment.
@@ -378,6 +380,9 @@ func (l *Log) fold(e Event) error {
 		next.Key, next.Status, next.Labels, next.Reason, next.ReasonCode = Key{e.Item, x.Definition}, Labelled, x.Labels, x.Reason, x.ReasonCode
 		if x.Labels == nil {
 			next.Status, next.Reason = Undetermined, x.UndeterminedReason
+		}
+		if x.ReasonCode != "" {
+			next.CodeSet = e.Set
 		}
 	case AppliedEvent:
 		var x Applied

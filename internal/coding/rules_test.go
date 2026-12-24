@@ -173,11 +173,11 @@ func TestShownTogether(t *testing.T) {
 func TestRefusalIsSeen(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	dataset, definition := l.data("id,text\na,昨天更新后一直闪退\nb,昨天更新后一直闪退了\nc,今天更新后一直闪退\n"), l.define(tone())
+	dataset, definition := l.data("id,text\na,昨天更新后一直闪退\nb,昨天更新后一直闪退了\nc,今天更新后一直闪退\nd,好慢\n"), l.define(tone())
 	identity, err := l.merge(dataset, "a", []refs.Ref{l.compared(dataset, answers("same_event"), "a", "b")}, "a", "b")
 	must(t, err)
 	l.judge(dataset, nil, definition, "b", "good")
-	must(t, l.applies(dataset, definition, aRuleset, "bad", "a", "c"))
+	must(t, l.applies(dataset, definition, aRuleset, "bad", "a", "c", "d"))
 	seen := func() string {
 		items := []string{}
 		l.read(func(r *Reader) error {
@@ -203,21 +203,27 @@ func TestRefusalIsSeen(t *testing.T) {
 	resolve := func() error {
 		return l.ResolveGroup(study, me, ResolveRequest{l.next(), 0, Resolution{identity, 0, definition, strings.Repeat("0", 64), l.says(dataset, "a", "good"), "以此为准"}})
 	}
+	yes := true
+	bind := func() error {
+		return l.Constrain(study, me, BondRequest{l.next(), dataset, Bond{Fixed, definition, "slow", l.ids("d"), []int{0}, &yes, "看过", nil}})
+	}
 	var stale *Stale
 
 	open := filepath.Join(l.dir, "intents", study.Dir())
 	must(t, os.Chmod(open, 0500))
-	err, other := late(), resolve()
+	list := []error{late(), resolve(), bind()}
 	must(t, os.Chmod(open, 0700))
-	if err == nil || other == nil || errors.As(err, &stale) || errors.As(other, &stale) {
-		t.Fatal("told without a note", err, other)
+	for _, err := range list {
+		if err == nil || errors.As(err, &stale) {
+			t.Fatal("told without a note", list)
+		}
 	}
 	equal(t, seen(), "")
 	for _, c := range []struct {
 		refuse func() error
 		items  int
 		want   string
-	}{{late, 2, "c"}, {resolve, 2, "a c"}} {
+	}{{late, 2, "c"}, {resolve, 2, "a c"}, {bind, 1, "a c d"}} {
 		err := c.refuse()
 		is(t, err, refs.ErrConflict)
 		if !errors.As(err, &stale) || len(stale.Latest) != c.items {
