@@ -155,7 +155,7 @@ func (s *source) decode(data []byte) (coding int, err error) {
 		s.text = string(data)
 	}
 	crlf, lf := strings.Count(s.text, "\r\n"), strings.Count(s.text, "\n")
-	if crlf != strings.Count(s.text, "\r") || crlf > 0 && crlf != lf {
+	if crlf > 0 && crlf != lf {
 		return refuse("同一脚本里有几种换行")
 	}
 	if crlf > 0 {

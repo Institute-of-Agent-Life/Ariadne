@@ -100,6 +100,7 @@ var pythonPairs = []pair{
 	{"width of a block", "if a:\n x=1\n", "if a:\n    x=1\n", "undecided"},
 	{"tab and spaces", "if a:\n        x=1\n\ty=2 # a\n", "if a:\n        x=1\n\ty=2 # b\n", "undecided"},
 	{"wrong indentation", "if a:\n    x=1\n  y=2 # a\n", "if a:\n    x=1\n  y=2 # b\n", "undecided"},
+	{"deeper by one measure only", "if a:\n        if b:\n\t\tx=1 # a\n", "if a:\n        if b:\n\t\tx=1 # b\n", "undecided"},
 	{"encoding", "# coding: utf-8\nx=1\n", "# coding: latin-1\nx=1\n", "undecided"},
 	{"encoding stays", "# coding: latin-1\nx='\xe9' # a\n", "# coding: latin-1\nx='\xe9' # b\n", "cosmetic"},
 	{"encoding moves out of reach", "#\n# coding: latin-1\nx=1\n", "#\n#\n# coding: latin-1\nx=1\n", "undecided"},
