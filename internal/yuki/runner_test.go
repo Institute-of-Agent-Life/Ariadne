@@ -87,6 +87,7 @@ func TestTwoProcesses(t *testing.T) {
 	t.Parallel()
 	l, svc := serving(t, "summary")
 	svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running"} }
+	svc.Count("POST", "/") // its lock orders the line above before the requests of another process
 	var wg sync.WaitGroup
 	out := make([]string, 3)
 	for i := range out {
@@ -127,6 +128,7 @@ func TestRestart(t *testing.T) {
 						return true
 					}
 				}
+				svc.Count("POST", "/") // its lock orders the lines above before the request of the child
 				must(t, cmd.Start())
 				close(started)
 				if cmd.Wait() == nil {
