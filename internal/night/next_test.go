@@ -113,7 +113,7 @@ func TestNextWaitsAndStops(t *testing.T) {
 			t.Errorf("%s: records %q, want %q", name, got, x.record)
 		}
 		// The same stop is not recorded again while it lasts.
-		s.Force = d.Force
+		s.Stops = append(s.Stops, d.Record...)
 		s.Clock.At = s.Clock.At.Add(time.Second)
 		if again, _ := decide(t, p, s); x.minute != -1 && len(again.Record) != 0 {
 			t.Errorf("%s: recorded again: %+v", name, again.Record)
@@ -299,11 +299,11 @@ func TestHardDeadlinesFirst(t *testing.T) {
 	p := night(t, dues(soft("s", 3), hard("h", 10), hard("d", 3)),
 		item("A", takes(2, 10)), item("S", takes(1, 10), follows("A"), due("s")), item("H", takes(1, 10), follows("A"), due("h")), item("D", takes(2, 10), due("d")))
 	f := forecast(t, p)
-	if f.Order[0] != "D" || len(Broken(Dues(p, f, nil))) != 0 {
-		t.Fatalf("%v %+v", f.Order, Dues(p, f, nil))
+	if f.Order[0] != "D" || len(Broken(Dues(p, f, Fresh(p)))) != 0 {
+		t.Fatalf("%v %+v", f.Order, Dues(p, f, Fresh(p)))
 	}
 	late := map[string]time.Duration{}
-	for _, d := range Dues(p, f, nil) {
+	for _, d := range Dues(p, f, Fresh(p)) {
 		late[d.Deadline.ID] = d.By()
 	}
 	if late["s"] != 3*time.Minute || late["h"] != 0 {
@@ -397,7 +397,7 @@ func TestYieldToTheResearcher(t *testing.T) {
 func TestConflictKeepsThePlan(t *testing.T) {
 	a, b := planOf(t, "t09"), planOf(t, "alternative")
 	est := Estimates(b, nil)
-	compare := func(b Plan) (Conflict, error) { return Compare(a, b, est, Fresh(a), Ledger{}, a.Window.Start) }
+	compare := func(b Plan) (Conflict, error) { return proposed(a, b, est, a.Window.Start) }
 	change := func(f func(*Plan)) Plan {
 		p := planOf(t, "alternative")
 		f(&p)
@@ -455,7 +455,7 @@ func TestReviewTimeIsNotTakenSilently(t *testing.T) {
 	// The deadline is kept with a new item too, but not the time before it.
 	q := night(t, due10(1, 2), item("a", takes(5, 10), due("d")), item("more", takes(4, 10), due("d")))
 	q.Version = 2
-	c, e := Compare(p, q, Estimates(q, nil), Fresh(p), Ledger{}, start)
+	c, e := proposed(p, q, Estimates(q, nil), start)
 	if e != nil || c.Decide() || len(c.A.Dues[0].Short) != 0 || !slices.Equal(c.B.Dues[0].Short, []Delay{{"more", 2 * time.Minute}}) {
 		t.Fatalf("%+v %v", c, e)
 	}
@@ -471,7 +471,7 @@ func TestCommonStepsHurtNoHardDeadline(t *testing.T) {
 	}
 	for limit, want := range map[int]string{20: "cheap", 19: ""} {
 		a, b := build(limit), build(limit, item("new", takes(10, 50)))
-		c, e := Compare(a, b, Estimates(b, nil), Fresh(a), Ledger{}, start)
+		c, e := proposed(a, b, Estimates(b, nil), start)
 		if e != nil || strings.Join(c.Common, " ") != want {
 			t.Errorf("deadline after %d minutes: %v %v", limit, c.Common, e)
 		}

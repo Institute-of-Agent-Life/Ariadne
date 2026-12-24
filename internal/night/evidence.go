@@ -20,13 +20,42 @@ type Evidence interface {
 
 var ErrAway = errors.New("运行的输出暂时无法读取")
 
-// reader notes whether anything was out of reach.
+// reader gives only fields of files that can be verified, and notes whether
+// anything was out of reach.
 type reader struct {
 	Evidence
-	away bool
+	away  bool
+	files map[string]string
 }
 
+func newReader(ev Evidence) *reader { return &reader{Evidence: ev, files: map[string]string{}} }
+
+// verified returns the digest of a file of a unit, or nothing when it cannot be
+// verified.
+func (r *reader) verified(u Unit, path string) (string, error) {
+	key := u.Key() + "|" + path
+	digest, known := r.files[key]
+	if !known {
+		var e error
+		digest, e = r.Evidence.File(u, path)
+		r.away = r.away || errors.Is(e, ErrAway)
+		if e != nil || !sha.MatchString(digest) {
+			digest = ""
+		}
+		r.files[key] = digest
+	}
+	if digest == "" {
+		return "", errFile
+	}
+	return digest, nil
+}
+
+var errFile = errors.New("night: a file cannot be verified")
+
 func (r *reader) Field(u Unit, f Field) (json.RawMessage, error) {
+	if _, e := r.verified(u, f.Path); e != nil {
+		return nil, e
+	}
 	v, e := r.Evidence.Field(u, f)
 	r.away = r.away || errors.Is(e, ErrAway)
 	return v, e
@@ -62,11 +91,19 @@ func (j Judgment) hit() bool {
 	return false
 }
 
-// judge evaluates every check of an item on one unit.
-func judge(i Item, u Unit, ev Evidence) Judgment {
+// judge evaluates every check of an item on one unit. A unit of which one file
+// cannot be verified supports nothing.
+func judge(i Item, u Unit, ev *reader) Judgment {
 	j := Judgment{Unit: u, Checks: map[string]string{}, Precision: Enough}
+	whole := true
+	for _, path := range i.paths() {
+		_, e := ev.verified(u, path)
+		whole = whole && e == nil
+	}
 	for _, c := range i.Checks {
-		j.Checks[c.ID] = evaluate(c, u, ev)
+		if j.Checks[c.ID] = Undecidable; whole {
+			j.Checks[c.ID] = evaluate(c, u, ev)
+		}
 	}
 	if q := i.Precision; q != nil {
 		x, ok := number(ev, u, q.Field)
@@ -154,8 +191,18 @@ func parseNumber(s string) (*big.Rat, bool) {
 
 // Ground refuses a plan whose fields name nothing. Every comparison value must
 // be a number, and every other field must exist in at least one formal run of
-// the scope. A field that only some units lack is undecidable there later.
-func Ground(p Plan, ev Evidence) error {
+// the scope. A field that only some units lack is undecidable there later. ErrAway
+// says that nobody can tell now.
+func Ground(p Plan, evidence Evidence) error {
+	ev := newReader(evidence)
+	e := ground(p, ev)
+	if e != nil && ev.away {
+		return ErrAway
+	}
+	return e
+}
+
+func ground(p Plan, ev Evidence) error {
 	for _, i := range p.Items {
 		runs := slices.DeleteFunc(slices.Clone(i.Scope.Units), func(u Unit) bool { return u.Kind != "run" })
 		found := func(f Field, pair bool) bool {

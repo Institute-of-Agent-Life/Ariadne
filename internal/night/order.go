@@ -2,7 +2,6 @@ package night
 
 import (
 	"cmp"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -196,7 +195,7 @@ func earlier(a, b time.Time) time.Time {
 func (g *graph) compare(a, b string) (order, rule int) {
 	x, y, v, w := g.latest[a], g.latest[b], g.weight[a], g.weight[b]
 	for n, c := range []int{
-		cmp.Compare(instant(x.Hard), instant(y.Hard)),
+		sooner(x.Hard, y.Hard),
 		flag(w.Must, v.Must),
 		cmp.Compare(w.ShakeCore, v.ShakeCore),
 		cmp.Compare(w.Value, v.Value),
@@ -209,11 +208,12 @@ func (g *graph) compare(a, b string) (order, rule int) {
 	return strings.Compare(a, b), 6
 }
 
-func instant(t *time.Time) int64 {
-	if t == nil {
-		return math.MaxInt64
+// sooner puts the earlier of two times first, and one that is not there last.
+func sooner(a, b *time.Time) int {
+	if a == nil || b == nil {
+		return flag(a == nil, b == nil)
 	}
-	return t.UnixNano()
+	return a.Compare(*b)
 }
 
 func (g *graph) sort(ids []string) {

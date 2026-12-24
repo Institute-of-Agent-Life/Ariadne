@@ -85,8 +85,11 @@ func Observe(events []Event, before *Observation, o Observation, anchors []Ancho
 	}
 	w.change("host", "workspace_offline", "workspace_online", "", o.Workspace == nil, Event{})
 	w.change("host", "yield", "yield_end", "", o.Yielding, Event{})
+	if r.Lost {
+		return w.found // how long a job was silent cannot be told
+	}
 	for _, job := range slices.Sorted(maps.Keys(o.Progress)) {
-		quiet := !r.Lost && r.At.Sub(o.Progress[job]) > silence
+		quiet := r.At.Sub(o.Progress[job]) > silence
 		w.change("assistant", "heartbeat_lost", "heartbeat_ok", job, quiet, Event{})
 	}
 	return w.found
@@ -109,9 +112,14 @@ func (w *watch) last(track, target string, kinds ...string) *Event {
 }
 
 // change records a switch between two states. Without an earlier event the good
-// state counts as known.
+// state counts as known. What was seen without a time is only a note, so with a
+// time the state is compared with the last one that had one too.
 func (w *watch) change(track, bad, good, target string, now bool, x Event) {
-	last := w.last(track, target, bad, good)
+	seen := *w
+	if !w.at.IsZero() {
+		seen.events = slices.DeleteFunc(slices.Clone(w.events), func(y Event) bool { return y.At.IsZero() })
+	}
+	last := seen.last(track, target, bad, good)
 	if was := last != nil && last.Kind == bad; was == now {
 		return
 	}
@@ -171,8 +179,8 @@ func Restarted(events []Event, gaps []Interval, anchors []Anchor, now clock.Read
 	return w.found
 }
 
-// Interruptions pairs the events into intervals. One whose end is unknown stays
-// open, which stops more work and never less.
+// Interruptions pairs the events that have a time into intervals. One whose end is
+// unknown stays open, which stops more work and never less.
 func Interruptions(events []Event) []Interval {
 	pairs := map[string]string{
 		"sleep": "wake", "offline": "online", "volume_offline": "volume_online",
@@ -190,7 +198,7 @@ func Interruptions(events []Event) []Interval {
 			v.Reason = names[x.Kind]
 		}
 		for _, y := range events[n+1:] {
-			if y.Kind == end && y.Target == x.Target {
+			if y.Kind == end && y.Target == x.Target && !y.At.IsZero() {
 				v.To = y.At
 				break
 			}
@@ -342,11 +350,12 @@ func (p Period) Of(t time.Time) (string, error) {
 	case "none":
 		return "total", nil
 	case "daily":
-		t = t.In(z)
-		if t.Format("15:04") < p.At {
-			t = time.Date(t.Year(), t.Month(), t.Day()-1, 12, 0, 0, 0, z)
+		// Each date has one reset, so the last one before t names the period.
+		date := next(dateOf(t.In(z)), 1)
+		for clockAt(date, p.At, z).After(t) {
+			date = next(date, -1)
 		}
-		return t.Format(time.DateOnly), nil
+		return date.Format(time.DateOnly), nil
 	}
 	return "", refuse("额度周期只能是 none 或 daily")
 }
@@ -374,7 +383,11 @@ func (p Period) Use(charges []Charge) (map[string]map[string]int64, error) {
 		if out[id] == nil {
 			out[id] = map[string]int64{}
 		}
-		out[id][c.State] += c.Micros
+		sum, ok := plus(out[id][c.State], c.Micros)
+		if !ok {
+			return nil, ErrState
+		}
+		out[id][c.State] = sum
 	}
 	return out, nil
 }

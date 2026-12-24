@@ -115,8 +115,10 @@ func Discussion(p Plan, grant *CalendarGrant, file *File, text string, f Forecas
 // suggest puts questions that need no result into the first slot, and each
 // other one into the first slot after what it depends on is expected to end.
 func (t *Times) suggest(p Plan, f Forecast, now time.Time) {
+	// The researcher may have written the slots in any order.
+	slots := slices.SortedFunc(slices.Values(t.Slots), func(a, b Span) int { return a.Start.Compare(b.Start) })
 	first := func(at time.Time) *time.Time {
-		for _, s := range t.Slots {
+		for _, s := range slots {
 			if at.Before(s.End) {
 				at = later(at, s.Start)
 				return &at
@@ -187,8 +189,8 @@ func freeTime(p Plan, text string, now time.Time) (free []Span, unparsed []strin
 	}
 	slices.SortFunc(taken, func(a, b Span) int { return a.Start.Compare(b.Start) })
 	free = []Span{}
-	for day := midnight(now.In(zone), 0); day.Before(end); day = midnight(day, 1) {
-		left, right := later(now, p.Hours.on(day, p.Hours.Start)), earlier(end, p.Hours.on(day, p.Hours.End))
+	for day := dateOf(now.In(zone)); moment(day, 0, 0, 0, zone).Before(end); day = next(day, 1) {
+		left, right := later(now, clockAt(day, p.Hours.Start, zone)), earlier(end, clockAt(day, p.Hours.End, zone))
 		for _, b := range taken {
 			if !b.Start.Before(right) || !b.End.After(left) {
 				continue
@@ -205,8 +207,40 @@ func freeTime(p Plan, text string, now time.Time) (free []Span, unparsed []strin
 	return free, unparsed, true
 }
 
-// on returns a working time, written as HH:MM, on one day.
-func (Hours) on(day time.Time, at string) time.Time {
+// A date is kept as midnight UTC, so that it can be counted on whatever the clocks
+// of a place do. next goes on by days.
+func dateOf(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func next(date time.Time, days int) time.Time { return date.AddDate(0, 0, days) }
+
+// moment is when the clocks in z first show a time on a date. One that they skip
+// becomes the first moment after the gap.
+func moment(date time.Time, h, m, s int, z *time.Location) time.Time {
+	want := time.Date(date.Year(), date.Month(), date.Day(), h, m, s, 0, time.UTC)
+	offset := func(t time.Time) time.Duration {
+		_, seconds := t.In(z).Zone()
+		return time.Duration(seconds) * time.Second
+	}
+	shows := func(t time.Time) bool { return t.Add(offset(t)).Equal(want) }
+	// No zone is a day away from UTC, so these lie before and after it.
+	a, b := want.Add(-offset(next(want, -1))), want.Add(-offset(next(want, 1)))
+	if b.Before(a) {
+		a, b = b, a
+	}
+	switch {
+	case shows(a):
+		return a.In(z)
+	case shows(b):
+		return b.In(z)
+	}
+	after, _ := b.In(z).ZoneBounds()
+	return after
+}
+
+// clockAt is a time written as HH:MM on a date.
+func clockAt(date time.Time, at string, z *time.Location) time.Time {
 	t, _ := time.Parse("15:04", at)
-	return time.Date(day.Year(), day.Month(), day.Day(), t.Hour(), t.Minute(), 0, 0, day.Location())
+	return moment(date, t.Hour(), t.Minute(), 0, z)
 }

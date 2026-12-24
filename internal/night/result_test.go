@@ -137,7 +137,11 @@ func TestStateOfDispatchedItems(t *testing.T) {
 	b := run("base")
 	read := call("describe_run", b)
 	flying := func(exec string, n Needs) Call {
-		return Call{Job: "turn", Role: "model_turn", Exec: exec, Start: after(1), Needs: n}
+		c := Call{Job: "turn", Role: "model_turn", Exec: exec, Start: after(1), Needs: n}
+		if exec == "abandoned" {
+			c.Outcome = exec
+		}
+		return c
 	}
 	failed := call("describe_run", b)
 	failed.Outcome, failed.Error = "failed", "合成"
@@ -176,10 +180,11 @@ func TestStateOfDispatchedItems(t *testing.T) {
 		"still open interruption":                {item("a"), Activity{Calls: []Call{flying("started", net)}}, Scene{Interruptions: []Interval{{Reason: "network_offline", From: after(0)}}}, "offline network_offline"},
 		"unverified without a cause":             {item("a"), Activity{Calls: []Call{flying("unverified", net)}}, Scene{}, "blocked unverified"},
 		"waiting for a decision":                 {item("a"), Activity{Calls: []Call{read}, Waiting: "needs_decision"}, Scene{}, "blocked needs_decision"},
-		"stopped for a decision":                 {item("a"), Activity{Calls: []Call{read}, Waiting: "needs_decision"}, Scene{Force: stop("item", "a", "needs_decision")}, "stopped needs_decision"},
-		"stop of another item":                   {item("a"), Activity{Calls: []Call{read}}, Scene{Force: stop("item", "b", "needs_decision")}, "running"},
-		"stop of its channel":                    {item("a"), Activity{Calls: []Call{read}}, Scene{Force: stop("channel", "model-a", "budget_exhausted")}, "stopped budget_exhausted"},
-		"plan budget used up":                    {item("a"), Activity{Calls: []Call{read}}, Scene{Force: stop("plan", "np-0123456789abcdef", "budget_exhausted")}, "running"},
+		"still waiting, on record":               {item("a"), Activity{Calls: []Call{read}, Waiting: "needs_decision"}, Scene{Stops: stop("item", "a", "needs_decision")}, "blocked needs_decision"},
+		"decided since":                          {item("a"), Activity{Calls: []Call{read}}, Scene{Stops: stop("item", "a", "needs_decision")}, "stopped needs_decision"},
+		"stop of another item":                   {item("a"), Activity{Calls: []Call{read}}, Scene{Stops: stop("item", "b", "needs_decision")}, "running"},
+		"stop of its channel":                    {item("a"), Activity{Calls: []Call{read}}, Scene{Stops: stop("channel", "model-a", "budget_exhausted")}, "stopped budget_exhausted"},
+		"plan budget used up":                    {item("a"), Activity{Calls: []Call{read}}, Scene{Stops: stop("plan", "np-0123456789abcdef", "budget_exhausted")}, "running"},
 		"window over":                            {item("a", takes(600, 10)), Activity{Calls: []Call{read}}, Scene{Now: after(540)}, "stopped window_end"},
 		"own money used up":                      {item("a"), Activity{Calls: []Call{read}, Cost: Cost{Settled: 6, Unknown: 4}}, Scene{}, "stopped budget_exhausted"},
 		"own time used up":                       {item("a"), Activity{Calls: []Call{read}}, Scene{Now: after(5)}, "stopped budget_exhausted"},
@@ -305,7 +310,11 @@ func TestSuspendedTimeIsNotUsed(t *testing.T) {
 			t.Errorf("at %d: %s, want %s", x.now, got, x.do)
 		}
 		f, e := Predict(p, next.Estimates, next.Results, Ledger{}, after(131))
-		if want := after(180); e != nil || !f.Finish["a"].Equal(want) {
+		want := after(180)
+		if x.status == "stopped" {
+			want = time.Time{} // it does not get what was asked for
+		}
+		if e != nil || !f.Finish["a"].Equal(want) {
 			t.Errorf("ends at %s, want %s: %v", stamp(f.Finish["a"]), stamp(want), e)
 		}
 	}

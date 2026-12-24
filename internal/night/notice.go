@@ -73,12 +73,13 @@ func StopNotices(p Plan, stops []Stop) ([]Notice, error) {
 	}, p)
 }
 
-// ConflictNotices asks which of two options to take, once for each new item.
+// ConflictNotices asks which of two options to take, once for each new item. Its
+// content is all that the choice rests on: when everything would end, and how late.
 func ConflictNotices(p Plan, c Conflict) ([]Notice, error) {
 	return collect(func(add func(kind, item, reason string, content any)) {
 		if c.Decide() {
 			for _, id := range c.New {
-				add("decision", id, "deadline_conflict", []any{c.BaseVersion, c.New, c.lost()})
+				add("decision", id, "deadline_conflict", []any{c.BaseVersion, c.New, c.A.Forecast.Finish, c.A.Dues, c.B.Forecast.Finish, c.B.Dues})
 			}
 		}
 	}, p)

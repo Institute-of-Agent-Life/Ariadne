@@ -2,7 +2,6 @@ package night
 
 import (
 	"maps"
-	"slices"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -36,9 +35,9 @@ func (d Due) By() time.Duration {
 	return most
 }
 
-// Dues compares a forecast with every deadline of the plan. ended lists the
-// items that were done before the forecast began.
-func Dues(p Plan, f Forecast, ended []string) []Due {
+// Dues compares a forecast with every deadline of the plan. An item that has a
+// class already is held to the time at which its work really ended.
+func Dues(p Plan, f Forecast, results map[string]Result) []Due {
 	out := []Due{}
 	for _, d := range p.Deadlines {
 		x := Due{Deadline: d, Met: []string{}, Short: []Delay{}, Late: []Delay{}, Unfinished: []string{}}
@@ -47,10 +46,12 @@ func Dues(p Plan, f Forecast, ended []string) []Due {
 				continue
 			}
 			at, planned := f.Finish[i.ID]
+			r := results[i.ID]
+			if r.ended() {
+				at, planned = r.End, !r.End.IsZero()
+			}
 			switch {
-			case slices.Contains(ended, i.ID):
-				x.Met = append(x.Met, i.ID)
-			case !planned || at.After(p.Window.End):
+			case !planned || at.After(p.Window.End) && !r.ended():
 				x.Unfinished = append(x.Unfinished, i.ID)
 			case at.After(d.At):
 				x.Late = append(x.Late, Delay{i.ID, at.Sub(d.At)})
@@ -110,9 +111,15 @@ func (c Conflict) lost() []string {
 	return out
 }
 
-// Compare simulates both options from the same moment. b must be the next
-// version of a with items added and nothing else changed.
-func Compare(a, b Plan, est map[string]Estimate, results map[string]Result, earlier Ledger, now time.Time) (Conflict, error) {
+// Compare simulates both options from the same moment. past holds the batches of
+// the plan up to the one that runs now, which is the plan as it is. b must be the
+// next version of it with items added and nothing else changed. It begins as it
+// would after its confirmation: with what Carry takes over and Assess makes of it.
+func Compare(past []Past, b Plan, est map[string]Estimate, ev Evidence, s Scene, before Ledger) (Conflict, error) {
+	if len(past) == 0 {
+		return Conflict{}, ErrState
+	}
+	a, results := past[len(past)-1].Plan, past[len(past)-1].Results
 	c := Conflict{PlanID: a.ID, BaseVersion: a.Version, New: []string{}, Common: []string{}}
 	rest := b
 	rest.Version, rest.Items = a.Version, a.Items
@@ -129,30 +136,39 @@ func Compare(a, b Plan, est map[string]Estimate, results map[string]Result, earl
 			return c, ErrState
 		}
 	}
-	// The draft continues from what the plan has done so far.
-	both := Fresh(b)
-	var ended []string
-	for id, r := range results {
-		r.Batch = b.Batch()
-		both[id] = r
-		if r.ended() {
-			ended = append(ended, id)
-		}
-	}
-	option := func(p Plan, r map[string]Result, first []string) (Option, error) {
-		f, e := predict(p, est, r, earlier, now, first, "")
-		return Option{f, Dues(p, f, ended)}, e
-	}
-	var e error
-	if c.A, e = option(a, results, nil); e != nil {
+	carried, e := Carry(past, b)
+	if e != nil {
 		return c, e
 	}
-	if c.B, e = option(b, both, nil); e != nil {
+	work := map[string]Activity{}
+	for _, i := range b.Items {
+		if x, ok := carried[i.ID]; ok {
+			work[i.ID] = Activity{Carried: &x}
+		} else {
+			work[i.ID] = Activity{}
+		}
+	}
+	both, e := Assess(b, work, ev, s)
+	if e != nil {
+		return c, e
+	}
+	all, e := Sum(before, TallyEnded(a, results))
+	if e != nil {
+		return c, e
+	}
+	option := func(p Plan, r map[string]Result, l Ledger, first []string) (Option, error) {
+		f, e := predict(p, est, r, l, s.Now, first, "")
+		return Option{f, Dues(p, f, r)}, e
+	}
+	if c.A, e = option(a, results, before, nil); e != nil {
+		return c, e
+	}
+	if c.B, e = option(b, both, all, nil); e != nil {
 		return c, e
 	}
 	cheap := shared(a, c.A.Forecast.Order, c.B.Forecast.Order)
-	x, e1 := option(a, results, cheap)
-	y, e2 := option(b, both, cheap)
+	x, e1 := option(a, results, before, cheap)
+	y, e2 := option(b, both, all, cheap)
 	if e1 == nil && e2 == nil && len(Broken(x.Dues))+len(Broken(y.Dues)) == 0 {
 		c.Common = cheap
 	}
@@ -191,17 +207,11 @@ type Effect struct {
 // Postponed simulates the night once for each item that has not started, with
 // that item behind all others, and lists the deadlines that slip.
 func Postponed(p Plan, est map[string]Estimate, results map[string]Result, earlier Ledger, now time.Time) (map[string][]Effect, error) {
-	var ended []string
-	for id, r := range results {
-		if r.ended() {
-			ended = append(ended, id)
-		}
-	}
 	base, e := predict(p, est, results, earlier, now, nil, "")
 	if e != nil {
 		return nil, e
 	}
-	before := Dues(p, base, ended)
+	before := Dues(p, base, results)
 	out := map[string][]Effect{}
 	for _, id := range base.Order {
 		f, e := predict(p, est, results, earlier, now, nil, id)
@@ -209,7 +219,7 @@ func Postponed(p Plan, est map[string]Estimate, results map[string]Result, earli
 			return nil, e
 		}
 		out[id] = []Effect{}
-		for n, d := range Dues(p, f, ended) {
+		for n, d := range Dues(p, f, results) {
 			by, lost := max(0, d.By()-before[n].By()), len(d.Unfinished) > len(before[n].Unfinished)
 			if by > 0 || lost {
 				out[id] = append(out[id], Effect{d.Deadline.ID, by, lost})

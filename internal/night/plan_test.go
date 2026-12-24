@@ -311,14 +311,14 @@ func TestWorkNeedsItsOwnGrant(t *testing.T) {
 
 func TestCarryKeepsEvidenceOnly(t *testing.T) {
 	old := night(t, nil, item("a"), item("b"))
-	done := Result{Batch: old.Batch(), Item: "a", Status: "evidence", Calls: 3, Reads: []Judgment{{Unit: run("base")}}}
+	done := Result{Batch: old.Batch(), Item: "a", Status: "evidence", Calls: 3, End: after(4), Reads: []Judgment{{Unit: run("base")}}}
 	idle := Result{Batch: old.Batch(), Item: "b", Status: "stopped"}
 	results := map[string]Result{"a": done, "b": idle}
 	jobs := map[string][]string{"a": {"exited"}, "b": {"abandoned"}}
 	next := old
 	next.Version = 2
-	got, e := Carry(old, results, jobs, next)
-	if e != nil || len(got) != 1 || got["a"].From != old.Batch() || got["a"].Calls != 3 || len(got["a"].Reads) != 1 {
+	got, e := Carry([]Past{{old, results, jobs}}, next)
+	if e != nil || len(got) != 1 || got["a"].From != old.Batch() || got["a"].Calls != 3 || !got["a"].End.Equal(after(4)) || len(got["a"].Reads) != 1 {
 		t.Fatalf("%+v %v", got, e)
 	}
 	for name, change := range map[string]func(*Item){
@@ -327,25 +327,29 @@ func TestCarryKeepsEvidenceOnly(t *testing.T) {
 		"forbidden": func(i *Item) { i.Forbidden = []string{"note"} }, "executor": func(i *Item) { i.Executor = hash("x") }, "channel": func(i *Item) { i.Channel = "b" },
 	} {
 		p := night(t, func(p *Plan) { p.Version = 2 }, item("a", change), item("b"))
-		if got, e = Carry(old, results, jobs, p); e != nil || len(got) != 0 {
+		if got, e = Carry([]Past{{old, results, jobs}}, p); e != nil || len(got) != 0 {
 			t.Errorf("another %s is carried: %+v %v", name, got, e)
 		}
 	}
 	for state, want := range map[string]string{"unverified": "prior_unverified", "started": "prior_running", "registered": "prior_running"} {
-		if got, e = Carry(old, results, map[string][]string{"a": {"exited", state}, "b": {}}, next); e != nil || got["a"].Blocked != want || got["a"].Reads != nil {
+		if got, e = Carry([]Past{{old, results, map[string][]string{"a": {"exited", state}, "b": {}}}}, next); e != nil || got["a"].Blocked != want || got["a"].Reads != nil {
 			t.Errorf("%s: %+v %v", state, got, e)
 		}
 	}
 	real := next
 	real.Study.Synthetic = false
 	for name, f := range map[string]func() (map[string]Carried, error){
-		"the real study of that name": func() (map[string]Carried, error) { return Carry(old, results, jobs, real) },
-		"an older version":            func() (map[string]Carried, error) { return Carry(next, results, jobs, old) },
-		"the same version":            func() (map[string]Carried, error) { return Carry(old, results, jobs, old) },
-		"a lost result":               func() (map[string]Carried, error) { return Carry(old, map[string]Result{"b": idle}, jobs, next) },
-		"lost jobs":                   func() (map[string]Carried, error) { return Carry(old, results, map[string][]string{"a": {}}, next) },
+		"the real study of that name": func() (map[string]Carried, error) { return Carry([]Past{{old, results, jobs}}, real) },
+		"an older version":            func() (map[string]Carried, error) { return Carry([]Past{{next, results, jobs}}, old) },
+		"the same version":            func() (map[string]Carried, error) { return Carry([]Past{{old, results, jobs}}, old) },
+		"a lost result": func() (map[string]Carried, error) {
+			return Carry([]Past{{old, map[string]Result{"b": idle}, jobs}}, next)
+		},
+		"lost jobs": func() (map[string]Carried, error) {
+			return Carry([]Past{{old, results, map[string][]string{"a": {}}}}, next)
+		},
 		"an unknown state": func() (map[string]Carried, error) {
-			return Carry(old, results, map[string][]string{"a": {"gone"}, "b": {}}, next)
+			return Carry([]Past{{old, results, map[string][]string{"a": {"gone"}, "b": {}}}}, next)
 		},
 	} {
 		if got, e := f(); !errors.Is(e, ErrState) {

@@ -19,6 +19,9 @@ var actionOf = map[string]string{
 	"request_run": "run_derived",
 }
 
+// reading lists the actions that need a unit to read.
+var reading = []string{"read_summary", "read_excerpt"}
+
 // levels lists what may leave the computer, from least to most.
 var levels = []string{"none", "summary", "excerpt", "full"}
 
@@ -87,7 +90,7 @@ func lower(a, b string) string { return levels[max(0, min(level(a), level(b)))] 
 func level(name string) int { return slices.Index(levels, name) }
 
 // Work is one step that asks for permission. State is the state of the plan
-// version it belongs to. Unit is nil when the step reads nothing.
+// version it belongs to. Unit is nil only when the step reads nothing.
 type Work struct {
 	Night    *Binding  `json:"night"`
 	Action   string    `json:"action"`
@@ -118,18 +121,31 @@ func Refusals(p Plan, grants []Grant, w Work) []string {
 		}
 	}
 	need("night", (g.Night == nil) == (w.Night == nil))
+	within := func(list []Unit) bool {
+		return slices.ContainsFunc(list, func(u Unit) bool { return u.Key() == w.Unit.Key() })
+	}
+	reachable := !slices.Contains(reading, w.Action)
+	if w.Unit != nil {
+		reachable = within(g.Units)
+	}
 	if n := w.Night; n != nil {
-		_, planned := p.item(n.Item)
-		need("plan_id", n.PlanID == p.ID)
-		need("version", n.Version == p.Version)
-		need("item", planned && (g.Night == nil || g.Night.Item == n.Item))
+		// The grant, the work and the plan have to name the same.
+		mark := *n
+		if g.Night != nil {
+			mark = *g.Night
+		}
+		i, planned := p.item(n.Item)
+		need("plan_id", n.PlanID == p.ID && mark.PlanID == p.ID)
+		need("version", n.Version == p.Version && mark.Version == p.Version)
+		need("item", planned && mark.Item == n.Item)
+		reachable = reachable && (g.Night == nil || w.Unit == nil || within(i.Scope.Units))
 	}
 	need("action", granted)
 	need("state", w.State == "active")
 	need("channel", g.Channel == "" || g.Channel == w.Channel)
 	need("executor", g.Executor == w.Executor)
 	need("device", slices.Contains(g.Devices, w.Device))
-	need("unit", w.Unit == nil || slices.ContainsFunc(g.Units, func(u Unit) bool { return u.Key() == w.Unit.Key() }))
+	need("unit", reachable)
 	need("egress", between(int64(level(w.Egress)), 0, int64(level(g.Egress))))
 	need("window", !w.At.Before(g.StartsAt) && w.At.Before(g.Expires))
 	return out

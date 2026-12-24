@@ -236,7 +236,7 @@ func refuse(format string, args ...any) error {
 var (
 	planID    = regexp.MustCompile(`^np-[0-9a-f]{16}$`)
 	sha       = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	decimal   = regexp.MustCompile(`^-?[0-9]{1,30}(\.[0-9]{1,30})?$`)
+	decimal   = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,29})(\.[0-9]{1,30})?$`)
 	clockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 	earliest = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -387,8 +387,10 @@ func (e Exit) valid() bool {
 	switch e.Kind {
 	case "verified_claims":
 		return e.Count > 0 && e.Max == 0
-	case "tool_calls", "micros", "minutes":
+	case "tool_calls", "micros":
 		return e.Max > 0 && e.Count == 0
+	case "minutes":
+		return between(e.Max, 1, mostMinutes) && e.Count == 0
 	}
 	return false
 }
@@ -464,11 +466,22 @@ func all[T any](list []T, ok func(T) bool) bool {
 // reports false for a cycle.
 func sequence(items []Item) ([]string, bool) {
 	var out []string
+	missing, children := map[string]int{}, map[string][]string{}
+	for _, i := range items {
+		missing[i.ID] = len(i.DependsOn)
+		for _, d := range i.DependsOn {
+			children[d] = append(children[d], i.ID)
+		}
+	}
 	for len(out) < len(items) {
 		before := len(out)
 		for _, i := range items {
-			if !slices.Contains(out, i.ID) && all(i.DependsOn, func(d string) bool { return slices.Contains(out, d) }) {
-				out = append(out, i.ID)
+			if missing[i.ID] != 0 {
+				continue
+			}
+			out, missing[i.ID] = append(out, i.ID), -1
+			for _, c := range children[i.ID] {
+				missing[c]--
 			}
 		}
 		if len(out) == before {

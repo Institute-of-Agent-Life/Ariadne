@@ -44,7 +44,6 @@ type rehearsal struct {
 	finish   map[string]time.Time
 	order    []string
 	now      time.Time
-	force    []Stop
 	stops    []Stop
 	last     Decision
 }
@@ -62,7 +61,7 @@ func rehearse(t *testing.T, name string, gaps []Interval) *rehearsal {
 
 func (r *rehearsal) results() map[string]Result {
 	r.t.Helper()
-	out, e := Assess(r.p, r.work, r.ev, Scene{Phase: "active", Now: r.now, Interruptions: r.gaps, Stops: r.stops, Force: r.force})
+	out, e := Assess(r.p, r.work, r.ev, Scene{Phase: "active", Now: r.now, Interruptions: r.gaps, Stops: r.stops})
 	if e != nil {
 		r.t.Fatal(e)
 	}
@@ -77,7 +76,7 @@ func (r *rehearsal) next(results map[string]Result) Decision {
 	}
 	d, e := Next(r.p, State{
 		Phase: "active", Clock: clock.Reading{At: r.now, Wall: r.now, Trusted: true}, Results: results, Estimates: Estimates(r.p, nil),
-		Host: Host{Workspace: true, Network: true, Limit: r.p.Concurrency.Max}, Needs: needs, Force: r.force,
+		Host: Host{Workspace: true, Network: true, Limit: r.p.Concurrency.Max}, Needs: needs, Stops: r.stops,
 	})
 	if e != nil {
 		r.t.Fatal(e)
@@ -85,7 +84,7 @@ func (r *rehearsal) next(results map[string]Result) Decision {
 	if len(d.Items) != len(r.p.Items) || slices.ContainsFunc(d.Items, func(c Choice) bool { return c.Do == "" }) {
 		r.t.Fatalf("an item without a decision: %+v", d)
 	}
-	r.force, r.stops = d.Force, append(r.stops, d.Record...)
+	r.stops = append(r.stops, d.Record...)
 	return d
 }
 
@@ -214,8 +213,8 @@ func TestRecordedNights(t *testing.T) {
 			}
 			compare(t, got, "results", name)
 			// The script of t09 looks at i3 again after its five minutes, when the
-			// volume is still away. That records a stop and leaves it offline.
-			want := map[string]string{"v284": "plan window_end [queued]", "t09": "item budget_exhausted []"}[name]
+			// volume is still away. It keeps what is left until the volume is back.
+			want := map[string]string{"v284": "plan window_end [queued]"}[name]
 			var stops []string
 			for _, x := range r.stops {
 				stops = append(stops, fmt.Sprint(x.Scope, " ", x.Reason, " ", x.Pending))
@@ -245,7 +244,7 @@ func TestRecordedForecasts(t *testing.T) {
 
 func TestRecordedConflict(t *testing.T) {
 	a, b := planOf(t, "t09"), planOf(t, "alternative")
-	c, e := Compare(a, b, Estimates(b, nil), Fresh(a), Ledger{}, a.Window.Start)
+	c, e := proposed(a, b, Estimates(b, nil), a.Window.Start)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -334,7 +333,7 @@ func TestRecordedCarry(t *testing.T) {
 		for _, i := range r.p.Items {
 			jobs[i.ID] = []string{"exited", c.Exec}
 		}
-		carried, e := Carry(r.p, results, jobs, p)
+		carried, e := Carry([]Past{{r.p, results, jobs}}, p)
 		if e != nil {
 			t.Fatal(name, e)
 		}

@@ -162,6 +162,9 @@ func (o output) File(u Unit, path string) (string, error) {
 	case "run-other":
 		return hash("other output"), nil
 	}
+	if u.Kind == "preview" {
+		return hash("preview output"), nil
+	}
 	return "", io.ErrUnexpectedEOF
 }
 
@@ -276,3 +279,55 @@ func forecast(t *testing.T, p Plan) Forecast {
 }
 
 var study = refs.Study{ID: "p07-app", Synthetic: true}
+
+// proposed compares two plans of which the first has just begun.
+func proposed(a, b Plan, est map[string]Estimate, now time.Time) (Conflict, error) {
+	jobs := map[string][]string{}
+	for _, i := range a.Items {
+		jobs[i.ID] = []string{}
+	}
+	return Compare([]Past{{a, Fresh(a), jobs}}, b, est, facts(nil), Scene{Phase: "active", Now: now}, Ledger{})
+}
+
+// rounds feeds each decision into the next one, as the core does.
+type rounds struct {
+	p         Plan
+	work      map[string]Activity
+	ev        Evidence
+	gaps      []Interval
+	exhausted []string
+	stops     []Stop
+	limit     int
+	cut       bool // the workspace is gone
+}
+
+func begin(p Plan, work map[string]Activity) *rounds {
+	r := &rounds{p: p, work: map[string]Activity{}, ev: facts(nil), limit: 1}
+	for _, i := range p.Items {
+		r.work[i.ID] = work[i.ID]
+	}
+	return r
+}
+
+func (r *rounds) at(t *testing.T, now time.Time) (map[string]Result, Decision, string) {
+	t.Helper()
+	results, e := Assess(r.p, r.work, r.ev, Scene{Phase: "active", Now: now, Interruptions: r.gaps, Stops: r.stops, Exhausted: r.exhausted})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := scene(r.p, 0)
+	s.Clock.At, s.Clock.Wall, s.Results, s.Stops, s.Exhausted = now, now, results, r.stops, r.exhausted
+	s.Host.Limit, s.Host.Workspace = r.limit, !r.cut
+	d, said := decide(t, r.p, s)
+	r.stops = append(slices.Clone(r.stops), d.Record...)
+	return results, d, said
+}
+
+// records lists what was stored about stops so far.
+func (r *rounds) records() string {
+	var out []string
+	for _, x := range r.stops {
+		out = append(out, x.Scope+" "+x.Target+" "+x.Reason)
+	}
+	return strings.Join(out, ", ")
+}

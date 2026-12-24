@@ -1,6 +1,7 @@
 package night
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -41,8 +42,13 @@ type board struct {
 	order    []string             // everything started or ended, in that order
 	finish   map[string]time.Time // expected, for what is not done
 	done     map[string]bool
+	failed   map[string]bool
+	gone     map[string]bool   // its work ended, and it goes no further
 	idle     map[string]bool   // started, but takes no slot now
-	veto     map[string]string // cannot start, whatever is free
+	flying   map[string]bool   // has work under way, but no part in the night any more
+	veto     map[string]string // cannot start or go on, whatever is free
+	left     map[string]int64  // of its limit, for what has not ended
+	held     map[string]int64  // the part of that which total has in it
 	slots    int
 	total    int64 // settled, unknown and held
 	ordinary int64 // the same without reserved items
@@ -50,14 +56,14 @@ type board struct {
 }
 
 // newBoard places every item by its result.
-func newBoard(p Plan, est map[string]Estimate, results map[string]Result, earlier Ledger, now time.Time, slots int) (*board, error) {
+func newBoard(p Plan, est map[string]Estimate, results map[string]Result, before Ledger, now time.Time, slots int) (*board, error) {
 	left := map[string]time.Duration{}
 	for _, i := range p.Items {
 		r, ok := results[i.ID]
 		if !ok || r.Item != i.ID || r.Batch != p.Batch() {
 			return nil, ErrState
 		}
-		if r.active() {
+		if r.Dispatched() && !r.ended() {
 			left[i.ID] = max(est[i.ID].Duration-r.elapsed(p, now), time.Minute)
 		}
 	}
@@ -65,23 +71,53 @@ func newBoard(p Plan, est map[string]Estimate, results map[string]Result, earlie
 	if e != nil {
 		return nil, e
 	}
-	l := Tally(p, results).plus(earlier)
+	l, e := Sum(before, Tally(p, results))
+	if e != nil {
+		return nil, e
+	}
 	b := &board{
-		g: g, now: now, finish: map[string]time.Time{}, done: map[string]bool{}, idle: map[string]bool{}, veto: map[string]string{},
+		g: g, now: now, finish: map[string]time.Time{}, done: map[string]bool{}, failed: map[string]bool{}, gone: map[string]bool{}, idle: map[string]bool{},
+		flying: map[string]bool{}, veto: map[string]string{}, left: map[string]int64{}, held: map[string]int64{},
 		slots: slots, total: l.sum(), ordinary: l.Ordinary, spent: l.Settled + l.Unknown,
 	}
 	for _, id := range g.sequence {
-		switch r := results[id]; {
+		r := results[id]
+		b.left[id], b.held[id] = r.left(g.items[id]), r.Cost.Committed
+		slot, money := r.claims()
+		switch {
 		case r.ended():
-			b.done[id], b.order = true, append(b.order, id)
-		case r.active():
-			b.finish[id], b.order = now.Add(left[id]), append(b.order, id)
-			b.idle[id] = r.Status == "offline" || r.Status == "blocked"
-		case r.Status != "queued":
+			b.done[id], b.failed[id], b.order = true, r.Status == "failed", append(b.order, id)
+			continue
+		case slot || money:
+			b.finish[id], b.idle[id], b.order = now.Add(left[id]), !slot, append(b.order, id)
+		case r.InFlight > 0:
+			b.flying[id] = true
+		}
+		switch {
+		case r.Barred != "" && (r.Closing == "" || !r.Dispatched()):
+			b.veto[id] = r.Barred
+		case slot || money || r.Paused || r.Status == "queued":
+		default:
 			b.veto[id] = r.reason()
+		}
+		if b.gate(id) == "dependency_failed" && !b.begun(id) && b.veto[id] == "" {
+			b.veto[id] = "dependency_failed"
 		}
 	}
 	return b, nil
+}
+
+// gate applies the same rule as Assess to what was simulated so far.
+func (b *board) gate(id string) string {
+	return b.g.items[id].gate(func(d string) string {
+		switch {
+		case b.failed[d]:
+			return "failed"
+		case b.done[d]:
+			return "ended"
+		}
+		return "open"
+	})
 }
 
 func (b *board) begun(id string) bool { return slices.Contains(b.order, id) }
@@ -97,7 +133,7 @@ func (b *board) which(want func(string) bool) []string {
 }
 
 func (b *board) running() []string {
-	return b.which(func(id string) bool { return !b.done[id] })
+	return b.which(func(id string) bool { return !b.done[id] && !b.gone[id] })
 }
 
 // pending lists what could still start tonight.
@@ -121,12 +157,11 @@ func (b *board) free() bool {
 // start. It is empty when none may. why holds the reason for each item refused.
 func (b *board) choose() (line []string, why map[string]string) {
 	why = map[string]string{}
-	line = slices.DeleteFunc(b.pending(), func(id string) bool {
-		return !all(b.g.items[id].DependsOn, func(d string) bool { return b.done[d] })
-	})
+	line = slices.DeleteFunc(b.pending(), func(id string) bool { return b.gate(id) != "" })
 	b.g.sort(line)
+	open := b.reserve()
 	for n, id := range line {
-		if why[id] = b.refusal(id); why[id] == "" {
+		if why[id] = b.refusal(id, open); why[id] == "" {
 			delete(why, id)
 			return line[n:], why
 		}
@@ -136,25 +171,51 @@ func (b *board) choose() (line []string, why map[string]string) {
 
 // refusal applies the budget of the plan. Reserved items may use all of it,
 // ordinary ones only what is not kept back until every reserved item has ended.
-func (b *board) refusal(id string) string {
-	p, price := b.g.plan, b.g.items[id].Budget.MaxMicros
-	if b.total+price > p.Budget.MaxMicros {
+// open lists the reserved items that can still start.
+func (b *board) refusal(id string, open []string) string {
+	most, price := b.g.plan.Budget, b.price(id)
+	if price > most.MaxMicros-b.total {
 		return "budget_exhausted"
 	}
 	if b.g.reserved[id] {
 		return ""
 	}
-	open := false
+	waits := false
 	for r, reserved := range b.g.reserved {
-		open = open || reserved && !b.done[r]
+		waits = waits || reserved && !b.done[r]
 	}
-	if open && b.ordinary+price > p.Budget.ordinary() {
+	if waits && price > most.ordinary()-b.ordinary {
 		return "budget_exhausted"
 	}
-	if open && !b.fits(id) {
+	// The share that is kept back was fixed beforehand. What those items still need
+	// can be more than is left of it by now.
+	kept := most.MaxMicros - b.total - price
+	for _, r := range open {
+		if kept -= b.price(r); kept < 0 {
+			return "budget_exhausted"
+		}
+	}
+	if waits && !b.fits(id, open) {
 		return "reserve_time"
 	}
 	return ""
+}
+
+// price is what has to be set aside for an item to start or to go on.
+func (b *board) price(id string) int64 { return max(0, b.left[id]-b.held[id]) }
+
+// reserve lists the reserved items that have not started and can still run: neither
+// they nor anything before them is ruled out. Each is looked at once.
+func (b *board) reserve() []string {
+	able, open := map[string]bool{}, []string{}
+	for _, id := range b.g.sequence {
+		able[id] = b.done[id] || b.veto[id] == "" && all(b.g.items[id].DependsOn, func(d string) bool { return able[d] })
+		if able[id] && b.g.reserved[id] && !b.begun(id) {
+			open = append(open, id)
+		}
+	}
+	b.g.sort(open)
+	return open
 }
 
 func (x Budget) ordinary() int64 {
@@ -165,7 +226,7 @@ func (x Budget) ordinary() int64 {
 
 // fits tells whether every reserved item that can still run would end within
 // the window if id started now.
-func (b *board) fits(id string) bool {
+func (b *board) fits(id string, open []string) bool {
 	t, end := b.now, b.g.plan.Window.End
 	ends := map[string]time.Time{id: t.Add(b.g.duration[id])}
 	for r, at := range b.finish {
@@ -174,13 +235,7 @@ func (b *board) fits(id string) bool {
 		}
 	}
 	over := func(r string) bool { at, ok := ends[r]; return b.done[r] || ok && !at.After(t) }
-	var left []string
-	for r, reserved := range b.g.reserved {
-		if reserved && !b.done[r] && ends[r].IsZero() && b.possible(r) {
-			left = append(left, r)
-		}
-	}
-	b.g.sort(left)
+	left := slices.Clone(open)
 	for len(left) > 0 {
 		var busy []time.Time
 		for _, at := range ends {
@@ -206,13 +261,8 @@ func (b *board) fits(id string) bool {
 	return true
 }
 
-// possible reports whether neither the item nor anything before it is ruled out.
-func (b *board) possible(id string) bool {
-	return b.veto[id] == "" && all(b.g.items[id].DependsOn, b.possible)
-}
-
 func (b *board) begin(id string) {
-	price := b.g.items[id].Budget.MaxMicros
+	price := b.price(id)
 	b.order = append(b.order, id)
 	b.finish[id] = b.now.Add(b.g.duration[id])
 	b.total += price
@@ -223,14 +273,15 @@ func (b *board) begin(id string) {
 
 func (b *board) stop(reason string) Stop {
 	p, waiting := b.g.plan, []string{}
+	flying := slices.Sorted(maps.Keys(b.flying))
 	for id := range b.g.items {
-		if !b.begun(id) {
+		if !b.begun(id) && !b.flying[id] {
 			waiting = append(waiting, id)
 		}
 	}
 	slices.Sort(waiting)
 	return Stop{
-		p.Batch(), "plan", p.ID, reason, b.now, b.which(func(id string) bool { return b.done[id] }), b.running(), waiting,
+		p.Batch(), "plan", p.ID, reason, b.now, b.which(func(id string) bool { return b.done[id] }), append(b.running(), flying...), waiting,
 	}
 }
 
@@ -258,7 +309,7 @@ func predict(p Plan, est map[string]Estimate, results map[string]Result, earlier
 	}
 	b.g.first, b.g.last = first, last
 	f := Forecast{
-		Order: []string{}, Start: map[string]time.Time{}, Finish: b.finish, Priority: map[string]Priority{}, Latest: map[string]Latest{},
+		Order: []string{}, Start: map[string]time.Time{}, Finish: map[string]time.Time{}, Priority: map[string]Priority{}, Latest: map[string]Latest{},
 		Dependents: map[string][]string{}, Reserved: []string{}, Deferred: map[string]string{}, Stops: []Stop{},
 	}
 	for _, i := range p.Items {
@@ -277,6 +328,11 @@ func predict(p Plan, est map[string]Estimate, results map[string]Result, earlier
 	for b.step(&f) {
 	}
 	f.Spent = b.total
+	for id, at := range b.finish {
+		if b.veto[id] == "" {
+			f.Finish[id] = at
+		}
+	}
 	return f, nil
 }
 
@@ -285,7 +341,8 @@ func predict(p Plan, est map[string]Estimate, results map[string]Result, earlier
 func (b *board) step(f *Forecast) bool {
 	end := b.g.plan.Window.End
 	for id, at := range b.finish {
-		b.done[id] = b.done[id] || !at.After(b.now)
+		over := !at.After(b.now)
+		b.done[id], b.gone[id] = b.done[id] || over && b.veto[id] == "", over && b.veto[id] != ""
 	}
 	var line []string
 	var why map[string]string
@@ -309,7 +366,7 @@ func (b *board) step(f *Forecast) bool {
 	switch {
 	case !b.now.Before(end) && len(running)+len(pending) > 0:
 		reason = "window_end"
-	case b.broke(pending, b.total) || len(running) == 0 && short(why):
+	case b.broke(pending, b.total) || b.stuck(why):
 		reason = "budget_exhausted"
 	case !b.now.Before(end) || len(running)+len(pending) == 0:
 		return false
@@ -333,15 +390,12 @@ func (b *board) step(f *Forecast) bool {
 // broke reports whether nothing that waits could be paid once used is spent.
 func (b *board) broke(pending []string, used int64) bool {
 	return len(pending) > 0 && all(pending, func(id string) bool {
-		return used+b.g.items[id].Budget.MaxMicros > b.g.plan.Budget.MaxMicros
+		return b.left[id] > b.g.plan.Budget.MaxMicros-used
 	})
 }
 
-func short(why map[string]string) bool {
-	for _, reason := range why {
-		if reason == "budget_exhausted" {
-			return true
-		}
-	}
-	return false
+// stuck reports whether money is missing and no work is under way that could give
+// some back.
+func (b *board) stuck(why map[string]string) bool {
+	return len(b.running())+len(b.flying) == 0 && slices.Contains(slices.Collect(maps.Values(why)), "budget_exhausted")
 }

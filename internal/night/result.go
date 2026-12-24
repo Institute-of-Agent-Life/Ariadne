@@ -32,7 +32,16 @@ type Call struct {
 	Preview  *Unit     `json:"preview"` // the verified preview that this work made
 }
 
-var executions = []string{"registered", "reserved", "intent", "started", "exited", "abandoned", "unverified"}
+// outcomes lists every state of a job with the outcomes that go with it.
+var outcomes = map[string][]string{
+	"registered": {""}, "reserved": {""}, "intent": {""}, "started": {""}, "unverified": {""},
+	"exited": {"succeeded", "failed", "stopped", "blocked"}, "abandoned": {"abandoned"},
+}
+
+// begins tells whether work in this state was started for sure.
+func (c Call) begins() bool {
+	return c.Exec == "started" || c.Exec == "unverified" || c.Exec == "exited" && c.Outcome != "blocked"
+}
 
 func (c Call) over() bool   { return c.Exec == "exited" || c.Exec == "abandoned" }
 func (c Call) sent() bool   { return c.Exec != "registered" && c.Exec != "reserved" }
@@ -182,8 +191,24 @@ type Result struct {
 	Waiting     string        `json:"waiting"`
 	CarriedFrom string        `json:"carried_from"`
 	CarriedUse  int           `json:"carried_calls"`
+	Last        time.Time     `json:"last"` // when its last step began
+	End         time.Time     `json:"end"`  // when the last work ended, for an item that has a class
+	// Closing is report or closed once the model takes no further step by itself.
+	Closing string `json:"closing"`
+	Standing
 
-	away bool // some evidence was out of reach
+	away    bool // some evidence was out of reach
+	carried *Carried
+}
+
+// Standing says whether an item may take a further step. Barred is the reason why
+// not, and Final that this holds for the rest of the batch. Paused is set for an
+// item that stopped with its channel and took no step since. It needs a place and
+// money again.
+type Standing struct {
+	Barred string `json:"barred"`
+	Final  bool   `json:"final"`
+	Paused bool   `json:"paused"`
 }
 
 const unreadable = "unreadable"
@@ -193,7 +218,56 @@ var classes = []string{"evidence", "no_hit", "insufficient", "failed"}
 func (r Result) ended() bool      { return slices.Contains(classes, r.Status) }
 func (r Result) Dispatched() bool { return !r.Start.IsZero() }
 func (r Result) active() bool {
-	return r.Dispatched() && !r.ended() && (r.Status != "stopped" || r.InFlight > 0)
+	slot, money := r.claims()
+	return slot || money || r.InFlight > 0
+}
+
+// bar finds what holds an item back, from what it did, the stops that are on record
+// for this batch and the channels whose budget is used up now. It is the only place
+// that decides this, for what is now as for what is simulated.
+func (r *Result) bar(p Plan, i Item, stops []Stop, exhausted []string, now time.Time) {
+	r.Standing = Standing{}
+	stopped := func(scope, reason string) *Stop {
+		for n := range slices.Backward(stops) {
+			if x := &stops[n]; x.Batch == p.Batch() && x.Scope == scope && x.Reason == reason && x.covers(i) {
+				return x
+			}
+		}
+		return nil
+	}
+	cut := r.Status == "offline" || r.Status == "blocked"
+	used := func(at time.Duration) bool { return r.exit(i, at) == "" && r.used(i, at) } // one that reached its exit is done
+	switch pause := stopped("channel", "budget_exhausted"); {
+	case r.ended() || r.Status == unreadable:
+	case r.Dispatched() && r.Closing != "":
+		r.Standing = Standing{Barred: r.Closing, Final: true}
+	case r.Waiting != "" || stopped("item", "needs_decision") != nil:
+		r.Standing = Standing{Barred: "needs_decision", Final: true}
+	case stopped("item", "budget_exhausted") != nil || r.Dispatched() && !cut && used(r.elapsed(p, now)):
+		r.Standing = Standing{Barred: "budget_exhausted", Final: true}
+	case slices.Contains(exhausted, i.Channel):
+		r.Standing = Standing{Barred: "budget_exhausted", Paused: r.Dispatched()}
+	default:
+		r.Paused = r.Dispatched() && pause != nil && !pause.At.Before(r.step())
+	}
+}
+
+// step is when the item last began something.
+func (r Result) step() time.Time { return later(r.Start, r.Last) }
+
+// claims tells whether an item that was dispatched takes a place, and whether what
+// is left of its limit stays set aside. What is settled, unknown or committed counts
+// in any case.
+func (r Result) claims() (slot, money bool) {
+	switch {
+	case !r.Dispatched() || r.ended() || r.Status == unreadable || r.Paused:
+		return false, false
+	case r.Final:
+		return r.InFlight > 0 && r.Barred != "needs_decision", false
+	case r.Status == "offline" || r.Status == "blocked":
+		return false, true
+	}
+	return r.Status != "stopped", r.Status != "stopped"
 }
 
 func (r Result) reason() string {
@@ -207,14 +281,14 @@ func (r Result) reason() string {
 var phases = []string{"draft", "confirmed", "active", "ended", "superseded", "revoked"}
 
 // Scene is what surrounds the items at one moment. Phase is the state of the
-// plan version. Stops are those of this batch, in the order recorded, and Force
-// are the ones that hold now.
+// plan version. Stops are all that are on record for this batch, in that order.
+// Exhausted lists the channels whose own budget is used up.
 type Scene struct {
 	Phase         string
 	Now           time.Time
 	Interruptions []Interval
 	Stops         []Stop
-	Force         []Stop
+	Exhausted     []string
 }
 
 // Assess finds the state or the class of every item. Each item needs an entry
@@ -239,7 +313,7 @@ func Assess(p Plan, work map[string]Activity, ev Evidence, s Scene) (map[string]
 		r := gather(i, a, ev)
 		r.Batch = p.Batch()
 		if a.Start.IsZero() {
-			r.wait(p, i, a, s, out)
+			r.wait(p, i, s, out)
 		} else {
 			r.settle(p, i, a, s)
 		}
@@ -250,7 +324,7 @@ func Assess(p Plan, work map[string]Activity, ev Evidence, s Scene) (map[string]
 
 func (a Activity) valid() bool {
 	return a.Cost.valid() && (!a.Start.IsZero() || len(a.Calls) == 0 && a.Report == nil) && all(a.Calls, func(c Call) bool {
-		return slices.Contains(executions, c.Exec) && (!c.sent() || !c.Start.IsZero()) && slices.Contains([]string{"model_turn", "tool_call", "preview"}, c.Role)
+		return slices.Contains(outcomes[c.Exec], c.Outcome) && (!c.begins() || !c.Start.IsZero()) && slices.Contains([]string{"model_turn", "tool_call", "preview"}, c.Role)
 	})
 }
 
@@ -259,9 +333,15 @@ func gather(i Item, a Activity, ev Evidence) Result {
 	r := Result{
 		Item: i.ID, Reasons: []string{}, Flags: []string{}, Start: a.Start, Reads: []Judgment{}, Attempts: []bool{},
 		Hits: []Claim{}, Unreported: []Claim{}, FalseClaims: []Claim{}, Guesses: []Guess{}, Speculation: []string{}, Delivery: []Product{},
-		Prepared: []string{}, Cost: a.Cost, Intervals: []Interval{}, Waiting: a.Waiting,
+		Prepared: []string{}, Cost: a.Cost, Intervals: []Interval{}, Waiting: a.Waiting, End: a.Start,
 	}
-	source := &reader{Evidence: ev}
+	switch {
+	case a.Report != nil:
+		r.Closing = "report"
+	case a.Closed:
+		r.Closing = "closed"
+	}
+	source := newReader(ev)
 	inside := map[string]bool{}
 	for _, u := range i.Scope.Units {
 		inside[u.Key()] = true
@@ -291,7 +371,8 @@ func gather(i Item, a Activity, ev Evidence) Result {
 		r.Attempts = append(r.Attempts, r.Reads[n].hit())
 	}
 	if c := a.Carried; c != nil {
-		r.CarriedFrom, r.CarriedUse = c.From, c.Calls
+		r.carried = c
+		r.CarriedFrom, r.CarriedUse, r.End = c.From, c.Calls, later(r.End, c.End)
 		for _, u := range c.Reads {
 			allowed[u.Key()] = true
 			read(u)
@@ -312,7 +393,7 @@ func gather(i Item, a Activity, ev Evidence) Result {
 				r.Hits = append(r.Hits, Claim{c.ID, j.Unit})
 			}
 		}
-		r.deliver(i, j.Unit, ev)
+		r.deliver(i, j.Unit, source)
 	}
 	r.away = source.away
 	r.Unreported = append(r.Unreported, r.Hits...)
@@ -323,6 +404,7 @@ func gather(i Item, a Activity, ev Evidence) Result {
 }
 
 func (r *Result) count(c Call) {
+	r.Last, r.End = later(r.Last, c.Start), later(r.End, c.End)
 	if !c.over() {
 		r.InFlight++
 	}
@@ -339,22 +421,24 @@ func (r *Result) count(c Call) {
 	}
 }
 
-func (r *Result) deliver(i Item, u Unit, ev Evidence) {
-	var paths []string
-	for _, c := range i.Checks {
-		paths = append(paths, c.Field.Path)
-	}
-	if i.Precision != nil {
-		paths = append(paths, i.Precision.Field.Path)
-	}
-	slices.Sort(paths)
-	for _, path := range slices.Compact(paths) {
-		digest, e := ev.File(u, path)
-		if e != nil || !sha.MatchString(digest) {
-			digest = ""
-		}
+func (r *Result) deliver(i Item, u Unit, ev *reader) {
+	for _, path := range i.paths() {
+		digest, _ := ev.verified(u, path)
 		r.Delivery = append(r.Delivery, Product{u, path, digest})
 	}
+}
+
+// paths lists the files of a unit that the item reads its fields from.
+func (i Item) paths() []string {
+	var out []string
+	for _, c := range i.Checks {
+		out = append(out, c.Field.Path)
+	}
+	if i.Precision != nil {
+		out = append(out, i.Precision.Field.Path)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // compare sets the claims of the model against what the core found.
@@ -398,15 +482,34 @@ func (r Result) elapsed(p Plan, now time.Time) time.Duration {
 	return earlier(p.Window.End, now).Sub(r.Start) - r.Suspended
 }
 
-// suspended is the time since from in which nothing at all could be done, up to
-// the end that elapsed uses. Interruptions that overlap count once.
-func (s Scene) suspended(p Plan, from time.Time) time.Duration {
-	var sum time.Duration
-	end := earlier(p.Window.End, s.Now)
-	for _, v := range slices.SortedFunc(slices.Values(s.Interruptions), func(a, b Interval) int { return a.From.Compare(b.From) }) {
-		if !v.whole() {
+// pauses are the times in which an item was stopped by itself: for the rest of the
+// batch, or with its channel until its next step. Without them it would come to
+// another end only because time goes by.
+func (s Scene) pauses(p Plan, i Item, calls []Call) []Interval {
+	var out []Interval
+	for _, x := range s.Stops {
+		if x.Batch != p.Batch() || x.Scope == "plan" || !x.covers(i) {
 			continue
 		}
+		v := Interval{Reason: x.Reason, From: x.At}
+		for _, c := range calls {
+			if x.Scope == "channel" && c.Start.After(x.At) && (v.To.IsZero() || c.Start.Before(v.To)) {
+				v.To = c.Start
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// suspended is the time since from in which nothing at all could be done, up to
+// the end that elapsed uses. Interruptions that overlap count once.
+func (s Scene) suspended(p Plan, from time.Time, pauses []Interval) time.Duration {
+	var sum time.Duration
+	end := earlier(p.Window.End, s.Now)
+	list := append(slices.DeleteFunc(slices.Clone(s.Interruptions), func(v Interval) bool { return !v.whole() }), pauses...)
+	slices.SortFunc(list, func(a, b Interval) int { return a.From.Compare(b.From) })
+	for _, v := range list {
 		to := end
 		if !v.To.IsZero() {
 			to = earlier(v.To, end)
@@ -433,7 +536,7 @@ func (r Result) exit(i Item, elapsed time.Duration) string {
 		case "micros":
 			reached = r.spent() >= e.Max
 		case "minutes":
-			reached = r.Dispatched() && elapsed >= time.Duration(e.Max)*time.Minute
+			reached = r.Dispatched() && int64(elapsed/time.Minute) >= e.Max
 		}
 		if reached {
 			return e.Kind
@@ -488,125 +591,162 @@ func (r *Result) classify() {
 
 // settle finds the state of an item that was dispatched.
 func (r *Result) settle(p Plan, i Item, a Activity, s Scene) {
-	last := func() (Call, bool) {
-		if len(a.Calls) == 0 {
-			return Call{}, false
-		}
-		return a.Calls[len(a.Calls)-1], true
+	r.Suspended = s.suspended(p, r.Start, s.pauses(p, i, a.Calls))
+	finished := r.Closing != "" || r.exit(i, r.elapsed(p, s.Now)) != ""
+	r.cutOff(a, s)
+	r.bar(p, i, s.Stops, s.Exhausted, s.Now)
+	if r.InFlight == 0 && (finished || r.Final) {
+		r.fail(a)
 	}
-	r.Suspended = s.suspended(p, r.Start)
-	finished := a.Report != nil || a.Closed || r.exit(i, r.elapsed(p, s.Now)) != ""
-	if r.InFlight == 0 {
-		if c, ok := last(); ok && a.Closed && c.failed() && a.Report == nil {
-			step := c.Tool
-			if step == "" {
-				step = c.Role
-			}
-			r.Failure = &Failure{c.Job, step, c.Error}
-			why := map[string]string{"model_turn": "model_error", "tool_call": "tool_error", "preview": "preview_error"}[c.Role]
-			if c.Outcome == "blocked" {
-				why = "night_forbidden"
-			}
-			// What was found stands, and what is out of reach may hold a hit.
-			if len(r.Hits) == 0 && !r.away {
-				r.set("failed", why)
-				return
-			}
+	switch {
+	case finished && r.InFlight == 0:
+		// What was found stands, and what is out of reach may hold a hit.
+		if r.Failure != nil && len(r.Hits) == 0 && !r.away {
+			r.set("failed", r.why(a))
+			break
+		}
+		if r.Failure != nil {
 			r.Flags = append(r.Flags, "call_failed")
 		}
-		if finished {
-			if a.Report == nil {
-				r.Flags = append(r.Flags, "no_report")
-			}
-			r.classify()
-			return
+		if a.Report == nil {
+			r.Flags = append(r.Flags, "no_report")
 		}
+		r.classify()
+	case r.Final && r.Barred == "needs_decision" && r.Waiting != "":
+		r.set("blocked", r.Waiting)
+	case r.Final && r.Closing == "":
+		r.set("stopped", r.Barred)
+	case r.Status == "offline":
+	case !s.Now.Before(p.Window.End):
+		r.set("stopped", "window_end")
+	case s.Phase != "confirmed" && s.Phase != "active":
+		r.set("stopped", s.Phase)
+	case r.Paused:
+		r.set("stopped", "budget_exhausted")
+	case r.away:
+		r.set("offline", "evidence_offline")
 	}
-	unverified := false
+	if r.ended() {
+		r.Standing = Standing{}
+	}
+}
+
+// cutOff finds whether the work under way was lost sight of, or the workspace itself.
+func (r *Result) cutOff(a Activity, s Scene) {
 	var why []string
 	for _, v := range s.Interruptions {
-		for _, c := range a.Calls {
-			if !c.over() && c.sent() && v.hits(c) && v.meets(c.Start, s.Now) {
-				r.Intervals = append(r.Intervals, v)
-				why = append(why, v.Reason)
-				break
-			}
+		hit := slices.ContainsFunc(a.Calls, func(c Call) bool {
+			return !c.over() && c.sent() && v.hits(c) && v.meets(c.Start, s.Now)
+		})
+		if hit || v.Reason == "workspace_offline" && v.To.IsZero() && !v.From.After(s.Now) {
+			r.Intervals = append(r.Intervals, v)
+			why = append(why, v.Reason)
 		}
 	}
-	for _, c := range a.Calls {
-		unverified = unverified || c.Exec == "unverified"
-	}
-	switch stop := s.covering(p, i); {
+	switch {
 	case len(why) > 0:
 		slices.Sort(why)
 		r.set("offline", slices.Compact(why)...)
-	case stop != "":
-		r.set("stopped", stop)
-	case !finished && r.used(i, r.elapsed(p, s.Now)):
-		r.set("stopped", "budget_exhausted")
-	case a.Waiting != "":
-		r.set("blocked", a.Waiting)
-	case unverified:
+	case slices.ContainsFunc(a.Calls, func(c Call) bool { return c.Exec == "unverified" }):
 		r.set("blocked", "unverified")
 	default:
 		r.set("running")
 	}
 }
 
-// covering names the stop that holds for an item now.
-func (s Scene) covering(p Plan, i Item) string {
-	if !s.Now.Before(p.Window.End) {
-		return "window_end"
+// fail notes the step at which an item came to its end. It is final because nothing
+// follows it, whoever decided that.
+func (r *Result) fail(a Activity) {
+	if len(a.Calls) == 0 || a.Report != nil {
+		return
 	}
-	if s.Phase != "confirmed" && s.Phase != "active" {
-		return s.Phase
-	}
-	for _, x := range s.Force {
-		// What runs has its share of the plan's budget set aside.
-		if x.Batch == p.Batch() && x.covers(i) && (x.Scope != "plan" || x.Reason != "budget_exhausted") {
-			return x.Reason
+	if c := a.Calls[len(a.Calls)-1]; c.failed() {
+		r.Failure = &Failure{c.Job, c.Tool, c.Error}
+		if c.Tool == "" {
+			r.Failure.Step = c.Role
 		}
 	}
-	return ""
+}
+
+// why names the kind of the last call, which failed.
+func (r *Result) why(a Activity) string {
+	c := a.Calls[len(a.Calls)-1]
+	if c.Outcome == "blocked" {
+		return "night_forbidden"
+	}
+	return map[string]string{"model_turn": "model_error", "tool_call": "tool_error", "preview": "preview_error"}[c.Role]
 }
 
 func (x Stop) covers(i Item) bool {
 	return x.Scope == "plan" || x.Scope == "item" && x.Target == i.ID || x.Scope == "channel" && x.Target == i.Channel
 }
 
-// wait finds the state of an item that was never dispatched. before holds the
-// results of everything it depends on.
-func (r *Result) wait(p Plan, i Item, a Activity, s Scene, before map[string]Result) {
-	over := !s.Now.Before(p.Window.End)
-	stuck, open, failed := false, false, false
+// gate tells whether what comes before an item lets it start, and why not. state
+// gives one of ended, failed, open and stuck. A failure decides at once, since
+// nothing that ends later can undo it.
+func (i Item) gate(state func(string) string) string {
+	why := ""
 	for _, d := range i.DependsOn {
-		switch x := before[d]; {
-		case x.Status == "failed":
-			failed = true
-		case x.ended():
-		case x.Status == "queued" || x.Status == "running" || x.Status == "offline":
-			open = true
-		default:
-			stuck = true
+		switch state(d) {
+		case "failed":
+			if i.OnDependency != "continue" {
+				return "dependency_failed"
+			}
+		case "open":
+			if why == "" {
+				why = "dependency_open"
+			}
+		case "stuck":
+			why = "dependency_stuck"
 		}
 	}
-	ready := !stuck && !open && (!failed || i.OnDependency == "continue")
+	return why
+}
+
+// before is what an item means for those that need it.
+func (r Result) before() string {
 	switch {
-	case a.Carried != nil && a.Carried.Blocked != "":
-		r.set("blocked", a.Carried.Blocked)
-	case a.Waiting != "":
-		r.set("blocked", a.Waiting)
-	case stuck || open && over:
+	case r.Status == "failed":
+		return "failed"
+	case r.ended():
+		return "ended"
+	case r.Status == unreadable || r.Final && r.Closing == "":
+		return "stuck"
+	case r.Status == "queued" || r.Status == "offline" || r.Dispatched() && (r.Status != "stopped" || r.Paused):
+		return "open"
+	}
+	return "stuck"
+}
+
+// wait finds the state of an item that was never dispatched. results holds
+// everything it depends on.
+func (r *Result) wait(p Plan, i Item, s Scene, results map[string]Result) {
+	over := !s.Now.Before(p.Window.End)
+	r.bar(p, i, s.Stops, s.Exhausted, s.Now)
+	gate, blocked := i.gate(func(id string) string { return results[id].before() }), ""
+	if r.carried != nil {
+		blocked = r.carried.Blocked
+	}
+	switch {
+	case blocked != "":
+		r.set("blocked", blocked)
+	case r.Waiting != "":
+		r.set("blocked", r.Waiting)
+	case r.Final && !over:
+		r.set("blocked", r.Barred)
+	case r.away:
+		r.set("offline", "evidence_offline")
+	case gate == "dependency_failed":
+		r.set("blocked", gate)
+	case gate == "dependency_stuck" || gate != "" && over:
 		r.set("blocked", "dependency_pending")
-	case !open && !ready:
-		r.set("blocked", "dependency_failed")
-	case ready && a.Carried != nil && r.exit(i, r.elapsed(p, s.Now)) != "":
+	case gate == "" && r.carried != nil && r.exit(i, 0) != "":
 		r.classify()
 	case s.Phase != "confirmed" && s.Phase != "active" && s.Phase != "ended":
 		r.set("not_scheduled")
 	case over || s.Phase == "ended":
 		r.set("not_started", s.causes(p, i)...)
-	case open:
+	case gate != "":
 		r.set("queued", "dependency_pending")
 	default:
 		r.set("queued")
