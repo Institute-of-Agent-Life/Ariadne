@@ -38,6 +38,21 @@ func languageOf(name string) language {
 // comments and white space. It reads them and never runs them.
 func CompareScripts(old, new Script) Verdict {
 	part := path.Base(new.Name)
+	missing := []Basis{}
+	for _, x := range []struct {
+		side string
+		Script
+	}{{Old, old}, {New, new}} {
+		if blank(x.Name) {
+			missing = append(missing, Basis{Part: "script", Side: x.side, Rule: "missing", Reason: "没有脚本的文件名"})
+		}
+		if len(x.Data) == 0 {
+			missing = append(missing, Basis{Part: "script", Side: x.side, Rule: "missing", Reason: "没有脚本的内容"})
+		}
+	}
+	if len(missing) > 0 {
+		return undecided(missing...)
+	}
 	if old.Name != new.Name {
 		return undecided(Basis{Part: part, Rule: "name", Reason: "脚本的文件名不同，程序可能按文件名读取内容"})
 	}
@@ -63,9 +78,9 @@ func compare(part string, a, b *source) Verdict {
 	switch {
 	case same(a.tokens, b.tokens, nil):
 		return decided([]Basis{{Part: part, Rule: "tokens", Reason: "去掉注释和空白后，代码完全相同"}}, Cosmetic)
-	case !same(a.tokens, b.tokens, func(t token) bool { return t.kind != directive }):
-		return undecided(differ(part, a, b, func(t token) bool { return t.kind != directive }, "directive", "改动了会影响运行的指令注释或指令行")...)
-	case same(a.tokens, b.tokens, func(t token) bool { return t.kind == directive }):
+	case !same(a.tokens, b.tokens, func(t token) bool { return !t.directs() }):
+		return undecided(differ(part, a, b, func(t token) bool { return !t.directs() }, "directive", "改动了会影响运行的指令注释或指令行")...)
+	case same(a.tokens, b.tokens, token.directs):
 		return undecided(Basis{Part: part, Rule: "directive", Reason: "指令注释换了位置"})
 	case a.lang != python && same(loose(a.tokens), loose(b.tokens), nil):
 		return undecided(differ(part, a, b, nil, "layout", "只有换行或空格不同，但在这种语言里它们可能改变计算")...)

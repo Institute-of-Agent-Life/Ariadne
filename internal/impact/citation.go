@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"unicode"
 )
 
 // Citation is one version of a reference to a passage. The digests are those of
@@ -22,11 +23,24 @@ func isDigest(s string) bool {
 	return err == nil && len(b) == sha256.Size && s == strings.ToLower(s)
 }
 
+// stated says that a digest is one of something.
+func stated(s string) bool { return isDigest(s) && s != nothing }
+
+// blank says that a text shows nothing.
+func blank(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsGraphic(r) && !unicode.IsSpace(r) && r != '\u2800' && r != '\u3164'
+	})
+}
+
 // CompareCitations tells whether only the page of a citation changed.
 func CompareCitations(old, new Citation) Verdict {
 	for _, c := range []Citation{old, new} {
 		// An empty text is equal to any other that could not be read.
-		if c.Work == "" || !isDigest(c.Content) || !isDigest(c.Passage) || c.Content == nothing || c.Passage == nothing {
+		if blank(c.Work) {
+			return unsureOf("citation", "missing", "没有写明引用哪篇文献")
+		}
+		if !stated(c.Content) || !stated(c.Passage) {
 			return unsureOf("citation", "missing", "缺少文献或段落的内容摘要")
 		}
 	}
@@ -45,6 +59,9 @@ func CompareCitations(old, new Citation) Verdict {
 	}
 	if old.Page != new.Page {
 		return cosmetic("citation.page", "文献和段落的内容相同，只有页码不同")
+	}
+	if blank(old.Page) {
+		return cosmetic("citation", "文献和段落的内容相同，两版都没有写页码")
 	}
 	return cosmetic("citation", "文献、段落和页码都相同")
 }

@@ -58,6 +58,9 @@ func check(t *testing.T, file string, list []pair) {
 	}
 }
 
+// far is a first line that puts the second one far from the start of the file.
+var far = strings.Repeat("#", 4096)
+
 var pythonPairs = []pair{
 	{"comment", "x = 1 # a\n", "x = 1 # b\n", "cosmetic"},
 	{"comment added", "x = 1\n", "x = 1  # b\n", "cosmetic"},
@@ -175,6 +178,42 @@ var pythonPairs = []pair{
 	{"string left open", "x = 'a # a\n", "x = 'a # b\n", "undecided"},
 	{"string over a line end", "x = 'a\n# b'\n", "x = 'a\n# c'\n", "undecided"},
 	{"old python", "print `x` # a\n", "print `x` # b\n", "undecided"},
+	{"BOM against one spelling", "\ufeff# coding: utf-8\nx=1\n", "\ufeff# coding: utf8\nx=1\n", "undecided"},
+	{"BOM with a spelling that Python takes", "\ufeff# coding: UTF_8\nx=1 # a\n", "\ufeff# coding: UTF_8\nx=1 # b\n", "cosmetic"},
+	{"spelling without a BOM", "# coding: utf8\nx=1 # a\n", "# coding: utf8\nx=1 # b\n", "cosmetic"},
+	{"BOM against a declaration far out", "\ufeff" + far + "\n# coding: utf-8\nx=1\n", "\ufeff" + far + "\n# coding: utf8\nx=1\n", "undecided"},
+	{"declaration far out in other words", far + "\n# coding: utf-8\nx=1\n", far + "\n# coding: utf8\nx=1\n", "undecided"},
+	{"declaration far out comes", far + "\nx=1\n", far + "\n# coding: utf-8\nx=1\n", "undecided"},
+	{"declaration far out stays", far + "\n# coding: utf-8\nx=1 # a\n", far + "\n# coding: utf-8\nx=1 # b\n", "cosmetic"},
+	{"shebang below an empty line", "#!/usr/bin/python\nx=1\n", "\n#!/usr/bin/python\nx=1\n", "undecided"},
+	{"shebang behind a space", "#!/usr/bin/python\nx=1\n", " #!/usr/bin/python\nx=1\n", "undecided"},
+	{"type", "x=1 # type: int\n", "x=1 # type: str\n", "undecided"},
+	{"type without spaces", "x=1 #type:int\n", "x=1\n", "undecided"},
+	{"type stays", "x=1 # type: int\ny=2 # a\n", "x=1 # type: int\n\ny=2 # b\n", "cosmetic"},
+	{"type on the next line", "x=1 # type: int\n", "x=1\n# type: int\n", "undecided"},
+	{"error ignored", "x=1 # type: ignore\n", "x=1\n", "undecided"},
+	{"error ignored in another line", "x=f(1, # type: ignore\n 2)\n", "x=f(1,\n # type: ignore\n 2)\n", "undecided"},
+	{"error ignored in a longer line", "x=f(1,\n 2) # type: ignore\n", "x=f(1, 2) # type: ignore\n", "undecided"},
+	{"word that is no type", "x=1 # a type: int\n", "x=1 # a type: str\n", "cosmetic"},
+	{"empty line in the dependencies", "# /// script\n# dependencies = []\n# ///\nx=1\n", "# /// script\n\n# dependencies = []\n# ///\nx=1\n", "undecided"},
+	{"dependencies behind a space", "# /// script\n# ///\nx=1\n", " # /// script\n# ///\nx=1\n", "undecided"},
+	{"report option apart from its cell", "# %%\n#| echo: false\nx=1\n", "# %%\n# a\n#| echo: false\nx=1\n", "undecided"},
+	{"comment before a cell", "# %%\nx=1\n", "# a\n# %%\nx=1\n", "cosmetic"},
+	{"own name as argument in a formatted string", "print(f'{open(sys.argv[0]).read()}')\n", "print(f'{open(sys.argv[0]).read()}') # a\n", "undecided"},
+	{"own name in a nested string", "print(f'{f\"{open(sys.argv[0]).read()}\"}')\n", "print(f'{f\"{open(sys.argv[0]).read()}\"}') # a\n", "undecided"},
+	{"argument in a formatted string", "print(f'{sys.argv[1]!r:>{n}}')\n", "print(f'{sys.argv[1]!r:>{n}}') # a\n", "cosmetic"},
+	{"own file in a formatted string", "print(f'{open(__file__).read()}')\n", "print(f'{open(__file__).read()}') # a\n", "undecided"},
+	{"own directory in a formatted string", "p=f'{os.path.dirname(__file__)}/a'\n", "p=f'{os.path.dirname(__file__)}/a' # a\n", "cosmetic"},
+	{"eval by name in a formatted string", "x=f\"{getattr(b, 'eval')(s)}\"\n", "x=f\"{getattr(b, 'eval')(s)}\" # a\n", "undecided"},
+	{"compiled pattern in a formatted string", "x=f'{re.compile(s)}'\n", "x=f'{re.compile(s)}' # a\n", "cosmetic"},
+	{"all arguments", "s=open(next(iter(sys.argv)))\n", "s=open(next(iter(sys.argv))) # a\n", "undecided"},
+	{"arguments from the first", "a=sys.argv[:1]\n", "a=sys.argv[:1] # a\n", "undecided"},
+	{"number of arguments", "n=len(sys.argv)\n", "n=len(sys.argv) # a\n", "cosmetic"},
+	{"arguments after the first", "main(sys.argv[1:])\n", "main(sys.argv[1:]) # a\n", "cosmetic"},
+	{"word for a choice in a formatted string", "x=f'{keep(1)}'\n", "x=f'{keep(2)}'\n", "value"},
+	{"arguments from the last", "s=open(sys.argv[-1])\n", "s=open(sys.argv[-1]) # a\n", "undecided"},
+	{"arguments of a function", "p.parse_args(argv)\n", "p.parse_args(argv) # a\n", "cosmetic"},
+	{"arguments as they came", "s=open(sys.orig_argv[1])\n", "s=open(sys.orig_argv[1]) # a\n", "undecided"},
 }
 
 var rPairs = []pair{
@@ -237,6 +276,17 @@ var rPairs = []pair{
 	{"invalid text", "x <- '\xff' # a\n", "x <- '\xff' # b\n", "undecided"},
 	{"string left open", "x <- 'a # a\n", "x <- 'a # b\n", "undecided"},
 	{"brackets", "f(1 # a\n", "f(1 # b\n", "undecided"},
+	{"shebang below an empty line", "#!/usr/bin/Rscript\nx\n", "\n#!/usr/bin/Rscript\nx\n", "undecided"},
+	{"line directive behind a space", "#line 1 'a'\nx\n", " #line 1 'a'\nx\n", "undecided"},
+	{"report option below an empty line", "#| a: 1\n#| b: 2\nx\n", "#| a: 1\n\n#| b: 2\nx\n", "undecided"},
+	{"own source by the frame", "cat(readLines(sys.frame(1)$ofile))\n", "cat(readLines(sys.frame(1)$ofile)) # a\n", "undecided"},
+	{"own lines by the frame", "cat(sys.frame(1)$lines)\n", "cat(sys.frame(1)$lines) # a\n", "undecided"},
+	{"own source by name", "f <- get('ofile', parent.frame(3))\n", "f <- get('ofile', parent.frame(3)) # a\n", "undecided"},
+	{"another frame", "assign('x', 1, parent.frame())\n", "assign('x', 1, parent.frame()) # a\n", "cosmetic"},
+	{"eval in a raw string", "do.call(r\"(eval)\", l)\n", "do.call(r\"(eval)\", l) # a\n", "undecided"},
+	{"eval in a raw string with dashes", "do.call(R'--[eval]--', l)\n", "do.call(R'--[eval]--', l) # a\n", "undecided"},
+	{"brackets in a raw string", "s <- r\"((eval))\"\n", "s <- r\"((eval))\" # a\n", "cosmetic"},
+	{"empty raw string", "s <- r\"()\"\n", "s <- r\"()\" # a\n", "cosmetic"},
 }
 
 var stataPairs = []pair{
@@ -311,6 +361,28 @@ var stataPairs = []pair{
 	{"hidden character in a star comment", "* a\ngen x=1\n", "* a\u200b\ngen x=1\n", "undecided"},
 	{"hidden character in a block comment", "/* a */\ngen x=1\n", "/* a\u200b */\ngen x=1\n", "undecided"},
 	{"invalid text", "di \"\xff\" // a\n", "di \"\xff\" // b\n", "undecided"},
+	{"version line of a program", "*! version 1\ngen x=1\n", "*! version 2\ngen x=1\n", "undecided"},
+	{"data lines below a comment", "/* sample */ input str1 g int y\n* 1\nend\n", "/* sample */ input str1 g int y\n* 2\nend\n", "undecided"},
+	{"data lines of a version", "version 16: input x\n* 1\nend\n", "version 16: input x\n* 2\nend\n", "undecided"},
+	{"data lines behind prefixes", "cap noi qui: inp x\n* 1\nend\n", "cap noi qui: inp x\n* 2\nend\n", "undecided"},
+	{"data lines of a joined command", "qui ///\n input x ///\n y\n* 1\nend\n", "qui ///\n input x ///\n y\n* 2\nend\n", "undecided"},
+	{"data lines behind a condition", "if `a' input x\n* 1\nend\n", "if `a' input x\n* 2\nend\n", "undecided"},
+	{"data lines behind a macro", "`q' input x\n* 1\nend\n", "`q' input x\n* 2\nend\n", "undecided"},
+	{"data lines with a semicolon", "#d ;\ninput x;\n* 1;\nend;\n", "#d ;\ninput x;\n* 2;\nend;\n", "undecided"},
+	{"comment among data", "input str9 x\na // b\nend\n", "input str9 x\na // c\nend\n", "undecided"},
+	{"block comment among data", "input str9 x\na /* b */\nend\n", "input str9 x\na /* c */\nend\n", "undecided"},
+	{"comment above data", "* a\ninput x\n1\nend\n", "* b\ninput x\n1\nend\n", "cosmetic"},
+	{"comment below data", "input x\n1\nend\n* a\n", "input x\n1\nend\n* b\n", "cosmetic"},
+	{"data lines stay", "input x\n* 1\nend\ngen y=1 // a\n", "input x\n* 1\nend\ngen y=1 // b\n", "cosmetic"},
+	{"variable with the name of a command", "reg y input\n* a\n", "reg y input\n* b\n", "cosmetic"},
+	{"matrix that is typed in", "matrix input A = (1,2)\n* a\n", "matrix input A = (1,2)\n* b\n", "cosmetic"},
+	{"script by macro in a version", "args f\nversion 16: do `f' // a\n", "args f\nversion 16: do `f' // b\n", "undecided"},
+	{"script by macro in a version, run", "qui vers 16: run \"$f\"\n", "qui vers 16: run \"$f\" // b\n", "undecided"},
+	{"script by macro in a version, included", "version 16: include `f'\n", "version 16: include `f' // b\n", "undecided"},
+	{"own name in a version", "version 16: do case\n", "version 16: do case // a\n", "undecided"},
+	{"script by name in a version", "version 16: do other // a\n", "version 16: do other // b\n", "cosmetic"},
+	{"block comment among data with a semicolon", "#d ;\ninput x;\na /* b */ ;\nend;\n", "#d ;\ninput x;\na /* c */ ;\nend;\n", "undecided"},
+	{"second data line", "input x\n1\n* 1\nend\n", "input x\n1\n* 2\nend\n", "undecided"},
 }
 
 func TestPython(t *testing.T) { check(t, "case.py", pythonPairs) }
@@ -329,6 +401,26 @@ func TestNames(t *testing.T) {
 	if v := between("a.sas", "x", "x"); !v.Cosmetic() {
 		t.Error("same bytes", v)
 	}
+	// What is missing on both sides is not the same.
+	for _, x := range []struct {
+		old, new Script
+		sides    string
+	}{
+		{Script{}, Script{}, "old old new new"}, {Script{" ", []byte("x")}, Script{" ", []byte("x")}, "old new"},
+		{Script{Name: "a.py"}, Script{Name: "a.py"}, "old new"}, {Script{"a.py", []byte{}}, Script{Name: "a.py"}, "old new"},
+		{Script{"a.py", []byte("x")}, Script{Name: "a.py"}, "new"}, {Script{Name: "a.py"}, Script{"a.py", []byte("x")}, "old"},
+	} {
+		v, sides := CompareScripts(x.old, x.new), []string{}
+		for _, b := range v.Basis {
+			sides = append(sides, b.Side)
+			if b.Rule != "missing" {
+				t.Errorf("%+v", b)
+			}
+		}
+		if answer(v) != "undecided" || strings.Join(sides, " ") != x.sides {
+			t.Errorf("%+v: %+v", x, v)
+		}
+	}
 }
 
 // A verdict says where to look.
@@ -344,6 +436,52 @@ func TestPlace(t *testing.T) {
 	v = between("case.py", "x = 1\n", "x = 1\n\ny = eval(s)\n")
 	if len(v.Basis) != 1 || v.Basis[0].Side != New || v.Basis[0].Line != 3 || v.Basis[0].Column != 5 || v.Basis[0].Token != "eval" {
 		t.Fatalf("%+v", v.Basis)
+	}
+	type spot struct {
+		line, column int
+		token        string
+	}
+	for name, x := range map[string]struct {
+		file, old, new string
+		at             [2]spot // zero for a side that is not named
+	}{
+		"hidden in a block comment":  {"a.do", "/* a */\nx\n", "/* 甲ab\u200b */\nx\n", [2]spot{{}, {1, 7, ""}}},
+		"hidden further down":        {"a.do", "/* a */\nx\n", "/* a\n甲ab\u200b */\nx\n", [2]spot{{}, {2, 4, ""}}},
+		"hidden in a comment":        {"a.py", "x\n", "x # 甲\u200b\n", [2]spot{{}, {1, 6, ""}}},
+		"no end of the last line":    {"a.R", "x <- 3", "x <- 3 + 2", [2]spot{{1, 7, "\n"}, {1, 8, "+"}}},
+		"end of the last line":       {"a.R", "x <- 3\n", "x <- 3 + 2\n", [2]spot{{1, 7, "\n"}, {1, 8, "+"}}},
+		"no end of the last, python": {"a.py", "x = '甲'", "x = '甲' + 2", [2]spot{{1, 8, "\n"}, {1, 9, "+"}}},
+		"no end of the last, stata":  {"a.do", "gen x=3", "gen x=3 + 2", [2]spot{{1, 8, ""}, {1, 9, "+"}}},
+		"encoding":                   {"a.py", "# 甲\nx\n", "# 甲\n# 乙 coding: x-none\nx\n", [2]spot{{}, {2, 13, "x-none"}}},
+		"encoding of windows lines":  {"a.py", "#\r\nx\r\n", "#\r\n# coding: x-none\r\nx\r\n", [2]spot{{}, {2, 11, "x-none"}}},
+		"BOM against the encoding":   {"a.py", "\ufeffx\n", "\ufeff#\n# coding: utf8\nx\n", [2]spot{{}, {2, 11, "utf8"}}},
+		"not in the encoding":        {"a.py", "x\n", "#\n# coding: ascii\n'é'\n", [2]spot{{}, {2, 11, "ascii"}}},
+		"no encoding and no text":    {"a.R", "x\n", "x\n'é\xff'\n", [2]spot{{}, {2, 3, ""}}},
+		"another line end":           {"a.R", "x\n", "x\r\ny\r\nab\n", [2]spot{{}, {3, 3, ""}}},
+		"another line end first":     {"a.R", "x\n", "x\nab\r\n", [2]spot{{}, {2, 3, ""}}},
+	} {
+		for _, back := range []bool{false, true} {
+			old, new, want := x.old, x.new, []Basis{}
+			for i, s := range x.at {
+				if s != (spot{}) {
+					want = append(want, Basis{Side: []string{Old, New}[i], Line: s.line, Column: s.column, Token: s.token})
+				}
+			}
+			if back {
+				old, new = new, old
+				slices.Reverse(want)
+				for i := range want {
+					want[i].Side = map[string]string{Old: New, New: Old}[want[i].Side]
+				}
+			}
+			got := between(x.file, old, new).Basis
+			for i := range got {
+				got[i] = Basis{Side: got[i].Side, Line: got[i].Line, Column: got[i].Column, Token: got[i].Token}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, back %v: %+v, want %+v", name, back, got, want)
+			}
+		}
 	}
 }
 
@@ -375,6 +513,8 @@ func TestLimits(t *testing.T) {
 		"one long command":   {"a.do", "local a " + fill("b ")},
 		"semicolons":         {"a.do", "#delimit ;\n" + fill("a;")},
 		"lines in semicolon": {"a.do", "#delimit ;\n" + fill("a\n")},
+		"versions":           {"a.do", fill("vers 15: ") + "di 1"},
+		"R operators":        {"a.R", "x<-1" + fill("%%1")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			from := time.Now()
@@ -390,6 +530,40 @@ func TestLimits(t *testing.T) {
 	for _, x := range [][2]string{{"a.py", strings.Repeat("(", deepest+1) + strings.Repeat(")", deepest+1)}, {"a.R", strings.Repeat("(", deepest+1) + strings.Repeat(")", deepest+1)}, {"a.py", blocks(deepest + 1)}, {"a.do", "gen x=" + strings.Repeat("`", deepest+1) + strings.Repeat("'", deepest+1)}, {"a.do", "di " + strings.Repeat("`\"", deepest+1) + strings.Repeat("\"'", deepest+1)}} {
 		if v := between(x[0], x[1]+"\n", x[1]+"\n\n"); answer(v) != "undecided" || v.Basis[0].Rule != "limit" {
 			t.Error(x[0], v)
+		}
+	}
+}
+
+// Twice as much to read takes about twice as long, whatever is repeated.
+func TestGrowth(t *testing.T) {
+	marks := map[string][]string{
+		"a.py": {"x ", "1 ", "+", "'' ", "'''a''' ", "f'{x}' ", "f'{sys.argv[1]}' ", "# a\n", "#|\n", "x #|\n", "x # type: a\n", "#\\\n", "\\\n", "x;", "x\n", "'a'\n", "(1)", "eval ", "sys.argv ", "Path(__file__) ", "if x:\n y\n", "# /// a\n", "\n", "\t"},
+		"a.R":  {"x ", "1 ", "+", "'' ", "r'(a)' ", "`a` ", "%%1", "%a% ", "# a\n", "#|\n", "x #|\n", "x;", "x\n", "(1)", "[[1]]", "eval ", "deparse(substitute(x)) ", "\n", " "},
+		"a.do": {"x ", "1 ", "+", "\"\" ", "`\"a\"' ", "`a' ", "\"`a'\" ", "* a\n", "*! a\n", "x // a\n", "x ///\n", "/* a */ ", "/* a */\n", "vers 15: ", "qui ", "qui: ", "x: ", "{ ", "x\n", "do x\n", "do ", "input x\n", "#d ;\nx;\n#d cr\n", "local a b \n", "\n", " "},
+	}
+	took := func(file, s string, n int) time.Duration {
+		text := strings.Repeat(s, n/len(s))
+		best := time.Hour
+		for range 3 {
+			from := time.Now()
+			between(file, text+"\nx # a", text+"\nx # b")
+			best = min(best, time.Since(from))
+		}
+		return best
+	}
+	for file, list := range marks {
+		for _, s := range list {
+			// A machine that does other things may be slow for a while, but not each time.
+			for try := 0; ; try++ {
+				short, long := took(file, s, longestScript/8), took(file, s, longestScript-64)
+				if long < 200*time.Millisecond || long < 24*short {
+					break
+				}
+				if try == 2 {
+					t.Errorf("%s %q: %v, then %v for eight times as much", file, s, short, long)
+					break
+				}
+			}
 		}
 	}
 }
@@ -436,10 +610,18 @@ const pythonOracle = `
 import ast, base64, json, sys, warnings
 warnings.simplefilter("ignore")
 def tree(b):
+    b = base64.b64decode(b)
     try:
-        return ast.dump(ast.parse(base64.b64decode(b)))
+        plain = ast.dump(ast.parse(b))
     except (SyntaxError, ValueError, MemoryError, RecursionError):
         return None
+    try:
+        typed = ast.parse(b, type_comments=True)
+    except SyntaxError:
+        return plain, None
+    ignored = [x.tag for x in typed.type_ignores]
+    typed.type_ignores = []
+    return plain, ast.dump(typed), ignored
 out = []
 for a, b in json.load(sys.stdin):
     a, b = tree(a), tree(b)

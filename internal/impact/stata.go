@@ -14,13 +14,13 @@ type stataLexer struct {
 	gap     []byte
 	started bool // whether the current command has a token
 	semi    bool // whether a semicolon ends a command
-	data    bool // whether the file holds data lines, where a star is a value
+	data    bool // whether these are data lines, where a star is a value
 	block   bool // whether a block comment opened the current command
 }
 
 var (
 	delimiter = regexp.MustCompile(`^#d(?:e|el|eli|elim|elimi|elimit)?[ \t]+(;|cr)[ \t]*$`)
-	dataLines = regexp.MustCompile(`(?m)^[ \t]*(?:[a-z]+[ \t]*:?[ \t]*)*inp(?:u|ut)?\b`)
+	input     = regexp.MustCompile(`^inp(?:u|ut)?$`)
 	version   = regexp.MustCompile(`^vers(?:i|io|ion)?$`)
 	foreign   = regexp.MustCompile(`^(?:mata|python|java)$`)
 	prefixes  = regexp.MustCompile(`^(?:qui(?:e|et|etl|etly)?|n(?:o|oi|ois|oisi|oisil|oisily)?|cap(?:t|tu|tur|ture)?)$`)
@@ -28,7 +28,6 @@ var (
 )
 
 func (l *stataLexer) run() error {
-	l.data = dataLines.MatchString(l.src)
 	for !l.end() {
 		if err := l.next(); err != nil {
 			return err
@@ -61,6 +60,7 @@ func (l *stataLexer) next() error {
 		return l.delimit()
 	case c == ';' && l.semi:
 		l.pos++
+		l.lines()
 		l.emit(newline, from)
 		l.started, l.block = false, false
 	case c == '"':
@@ -93,7 +93,7 @@ func (l *stataLexer) emit(k kind, from int) {
 	if !l.started {
 		l.gap = nil // the indentation of a command means nothing
 	}
-	l.tokens = append(l.tokens, token{k, l.src[from:l.pos], string(l.gap), from})
+	l.tokens = append(l.tokens, token{kind: k, text: l.src[from:l.pos], gap: string(l.gap), at: from})
 	l.gap, l.started = nil, true
 }
 
@@ -102,12 +102,30 @@ func (l *stataLexer) emit(k kind, from int) {
 func (l *stataLexer) finish(at int) {
 	if l.started {
 		t := token{kind: newline, text: "\n", at: at}
-		if len(l.gap) > 1 && l.last().kind != text && slices.ContainsFunc(l.command(), func(t token) bool { return keeper.MatchString(t.text) }) {
+		if command := l.lines(); len(l.gap) > 1 && l.last().kind != text && slices.ContainsFunc(command, func(t token) bool { return keeper.MatchString(t.text) }) {
 			t.gap = " "
 		}
 		l.tokens = append(l.tokens, t)
 	}
 	l.gap, l.started, l.block = nil, false, false
+}
+
+// lines tells at the end of a command whether data lines follow, and returns the
+// command. Behind a condition or a macro any word may be the one that counts.
+func (l *stataLexer) lines() []token {
+	list := l.command()
+	if l.data {
+		l.data = len(list) != 1 || list[0].text != "end"
+		return list
+	}
+	asks := func(t token) bool { return t.kind == word && input.MatchString(t.text) }
+	anywhere := len(list) > 0 && (list[0].kind == macro || list[0].text == "$")
+	for _, i := range commands(list) {
+		l.data = l.data || asks(list[i])
+		anywhere = anywhere || list[i].text == "if" || list[i].text == "else"
+	}
+	l.data = l.data || anywhere && slices.ContainsFunc(list, asks)
+	return list
 }
 
 // command is what the current command has so far.
@@ -123,6 +141,9 @@ func (l *stataLexer) command() []token {
 // certain what one does to a word that it touches.
 func (l *stataLexer) enclosed(free bool) error {
 	from := l.pos
+	if l.data {
+		return unsure(from, "/*", "数据行里的注释符号无法确定是注释还是数据")
+	}
 	i := strings.Index(l.src[from+2:], "*/")
 	if i < 0 {
 		return unsure(from, "/*", "注释没有结束")
@@ -138,7 +159,7 @@ func (l *stataLexer) enclosed(free bool) error {
 		l.gap = append(l.gap, '\n')
 	}
 	l.block = !l.started
-	return hidden(from, body)
+	return hidden(from+2, body)
 }
 
 // trailing passes a comment up to the end of the line. Three slashes also join
@@ -149,8 +170,9 @@ func (l *stataLexer) trailing() error {
 	switch {
 	case err != nil:
 		return err
-	case l.semi:
-		// It is not certain that this is a comment while semicolons end commands.
+	case l.semi || l.data:
+		// It is not certain that this is a comment while semicolons end commands,
+		// or among data.
 		l.emit(directive, from)
 	case strings.Contains(after(s), "/*") || strings.Contains(after(s), "*/") || strings.Contains(after(s), "///"):
 		return unsure(from, "//", "行尾注释里有别的注释符号，可能延伸到下一行")
@@ -190,7 +212,7 @@ func (l *stataLexer) star() error {
 	if strings.Contains(s, "/*") || strings.Contains(s, "*/") || strings.Contains(s, "///") {
 		return unsure(from, "*", "星号注释里有别的注释符号，可能延伸到下一行")
 	}
-	if l.semi || l.data || strings.ContainsAny(s, "`$") {
+	if l.semi || l.data || strings.ContainsAny(s, "`$") || strings.HasPrefix(s, "*!") {
 		l.emit(directive, from)
 		return nil
 	}
@@ -300,24 +322,22 @@ func commands(line []token) (out []int) {
 // fixed marks the lines that set how the others are read.
 func (l *stataLexer) fixed() error {
 	for _, line := range (&source{tokens: l.tokens}).statements() {
+		sets := false
 		for _, i := range commands(line) {
 			if foreign.MatchString(line[i].text) {
 				return unsure(line[i].at, line[i].text, "脚本里嵌有另一种语言")
 			}
-			if version.MatchString(line[i].text) {
-				for j := range line {
-					if line[j].kind != newline {
-						line[j].kind = directive
-					}
-				}
-			}
+			sets = sets || version.MatchString(line[i].text)
+		}
+		for j := range line {
+			line[j].sets = sets && line[j].kind != newline
 		}
 	}
 	return nil
 }
 
 func (s *source) stataReflective() (out []doubt) {
-	stem := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(s.name), ".do"), ".ado")
+	stem := strings.TrimSuffix(strings.TrimSuffix(s.name, ".do"), ".ado")
 	for _, line := range s.statements() {
 		runs := false
 		var b strings.Builder

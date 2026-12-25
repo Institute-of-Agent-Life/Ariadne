@@ -27,12 +27,12 @@ func (l *rLexer) run() error {
 		case c == ' ' || c == '\t':
 			l.pos++
 		case c == '\n':
-			l.pos++
 			l.finish()
+			l.pos++
 		case c == '#':
 			var s string
 			if s, err = l.comment(); err == nil && (cells.MatchString(s) || rDirectives.MatchString(s)) {
-				l.add(directive, from)
+				l.direct(from)
 			}
 		case digit(c) || c == '.' && l.digitAt(l.pos+1):
 			err = l.numeral(func(second, before byte) bool {
@@ -44,8 +44,8 @@ func (l *rLexer) run() error {
 		case c == '.' || c >= 0x80 || letter(rune(c)):
 			err = l.name()
 		case c == '%':
-			i := strings.IndexByte(l.line()[1:], '%')
-			if i < 0 {
+			i := strings.IndexAny(l.src[from+1:], "%\n")
+			if i < 0 || l.src[from+1+i] == '\n' {
 				return unsure(from, "%", "运算符没有结束")
 			}
 			l.pos += i + 2
@@ -64,7 +64,7 @@ func (l *rLexer) run() error {
 // finish ends a line. Several ends in a row are one, also around comments.
 func (l *rLexer) finish() {
 	if slices.ContainsFunc(l.tokens[l.started:], func(t token) bool { return t.kind != directive }) {
-		l.tokens = append(l.tokens, token{kind: newline, text: "\n", at: max(l.pos-1, 0)})
+		l.tokens = append(l.tokens, token{kind: newline, text: "\n", at: l.pos})
 	}
 	l.started = len(l.tokens)
 }

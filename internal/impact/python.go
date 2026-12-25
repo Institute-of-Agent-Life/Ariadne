@@ -9,8 +9,8 @@ import (
 
 type pythonLexer struct {
 	lexer
-	coding int // the line of the encoding declaration
-	inner  []token
+	coding int // where the encoding declaration begins, or -1
+	inner  [][]token
 	levels [][2]int
 	block  bool // within the metadata that some runners read
 }
@@ -21,7 +21,7 @@ var (
 	pythonNumber    = regexp.MustCompile(`^(?:0[xX](?:_?[0-9a-fA-F])+|0[oO](?:_?[0-7])+|0[bB](?:_?[01])+|(?:0(?:_?0)*|[1-9](?:_?[0-9])*)|(?:[0-9](?:_?[0-9])*)[jJ]|(?:(?:[0-9](?:_?[0-9])*)?\.[0-9](?:_?[0-9])*|[0-9](?:_?[0-9])*\.)(?:[eE][+-]?[0-9](?:_?[0-9])*)?[jJ]?|[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*[jJ]?)$`)
 	// Notebooks, reports and compilers read these comments.
 	cells            = regexp.MustCompile(`^#(?:!|\||\s*%[%A-Za-z]|\s*!\w)`)
-	pythonDirectives = regexp.MustCompile(`^#\s*(?:cython|distutils|nuitka-project|pythran)\b`)
+	pythonDirectives = regexp.MustCompile(`^#\s*(?:(?:cython|distutils|nuitka-project|pythran)\b|type:)`)
 	metadata         = regexp.MustCompile(`^# /// [A-Za-z0-9-]+\s*$`)
 )
 
@@ -154,20 +154,20 @@ func (l *pythonLexer) note() error {
 	if err != nil {
 		return err
 	}
-	line := 0
-	if l.coding > 0 && from < 1<<12 {
-		line = strings.Count(l.src[:from], "\n") + 1
-	}
 	if metadata.MatchString(s) {
 		l.block = true
 	}
-	if l.block || line > 0 && line == l.coding || cells.MatchString(s) || pythonDirectives.MatchString(s) {
-		l.add(directive, from)
+	if l.block || from == l.coding || cells.MatchString(s) || pythonDirectives.MatchString(s) {
+		l.direct(from)
 	}
 	if strings.TrimSpace(s) == "# ///" {
 		l.block = false
 	}
 	return nil
+}
+
+func pythonExponent(second, before byte) bool {
+	return (before == 'e' || before == 'E') && second != 'x' && second != 'X'
 }
 
 func (l *pythonLexer) atom() error {
@@ -176,9 +176,7 @@ func (l *pythonLexer) atom() error {
 	l.block = false
 	switch {
 	case digit(c) || c == '.' && l.digitAt(l.pos+1):
-		return l.numeral(func(second, before byte) bool {
-			return (before == 'e' || before == 'E') && second != 'x' && second != 'X'
-		}, pythonNumber)
+		return l.numeral(pythonExponent, pythonNumber)
 	case c == '"' || c == '\'':
 		return l.quoted("", from, 0)
 	case c == '_' || c >= 0x80 || letter(rune(c)):
@@ -242,7 +240,7 @@ func (l *pythonLexer) quoted(prefix string, from, depth int) error {
 	} else {
 		err = l.literal(quote)
 	}
-	if err == nil && depth == 0 {
+	if err == nil {
 		l.add(text, from)
 	}
 	return err
@@ -268,7 +266,7 @@ func (l *pythonLexer) literal(quote string) error {
 }
 
 // template takes a formatted string. A quote within an expression does not end
-// it, and the names in there are kept.
+// it, and what is in there is kept.
 func (l *pythonLexer) template(quote string, raw bool, depth int) error {
 	from := l.pos
 	for !l.end() {
@@ -303,12 +301,15 @@ func (l *pythonLexer) template(quote string, raw bool, depth int) error {
 	return unsure(from, "", "字符串没有结束")
 }
 
-// field takes one expression of a formatted string and its format.
+// field takes one expression of a formatted string and its format. Its tokens are
+// kept apart from those of the script, which have the string as a whole.
 func (l *pythonLexer) field(quote string, raw bool, depth int) error {
 	if depth > 10 {
 		return &doubt{l.pos, "", "limit", "格式化字符串嵌套太深，没有比较"}
 	}
-	open := len(l.open)
+	outer, open := l.tokens, len(l.open)
+	l.tokens = nil
+	defer func() { l.inner, l.tokens = append(l.inner, l.tokens), outer }()
 	for !l.end() {
 		c, from := l.src[l.pos], l.pos
 		switch {
@@ -339,15 +340,15 @@ func (l *pythonLexer) field(quote string, raw bool, depth int) error {
 				}
 				continue
 			}
-			l.inner = append(l.inner, token{kind: word, text: name, at: from})
-		case digit(c):
-			l.pos++
+			l.add(word, from)
+		case digit(c) || c == '.' && l.digitAt(from+1):
+			if err := l.numeral(pythonExponent, pythonNumber); err != nil {
+				return err
+			}
 		default:
-			n := len(l.tokens)
 			if err := l.operator(pythonOperators, "+-*/%@&|^~<>()[]{},:;.="); err != nil {
 				return err
 			}
-			l.tokens = l.tokens[:n]
 		}
 	}
 	return unsure(l.pos, "", "格式化字符串没有结束")

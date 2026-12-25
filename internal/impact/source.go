@@ -2,6 +2,7 @@ package impact
 
 import (
 	"bytes"
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
@@ -31,14 +32,17 @@ const (
 )
 
 // token is what counts in a script. The gap is the white space before it, kept
-// only where the language may give it a meaning.
+// only where the language may give it a meaning. A directive has its place in the
+// line there, since some of them only count in one place.
 type token struct {
 	kind kind
 	text string
 	gap  string
 	at   int
+	sets bool // whether the command tells how the others are read
 }
 
+func (t token) directs() bool   { return t.kind == directive || t.sets }
 func (t token) is(u token) bool { return t.kind == u.kind && t.text == u.text && t.gap == u.gap }
 
 // doubt is why a script cannot be judged, and where.
@@ -64,12 +68,12 @@ type source struct {
 	form   form
 	text   string
 	tokens []token
-	inner  []token // names in the expressions of a formatted string
+	inner  [][]token // the expressions of formatted strings
 	found  []doubt
 }
 
 func parse(lang language, s Script) *source {
-	x := &source{lang: lang, name: path.Base(s.Name)}
+	x := &source{lang: lang, name: strings.ToLower(path.Base(s.Name))}
 	coding, err := x.decode(s.Data)
 	if err == nil {
 		switch lang {
@@ -113,25 +117,27 @@ func (s *source) place(part, side string, at int, token, rule, reason string) Ba
 
 var (
 	codingLine = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
+	loneEnd    = regexp.MustCompile(`(?:^|[^\r])\n`)
 	emptyLine  = regexp.MustCompile(`^[ \t\f]*(?:#.*)?$`)
 )
 
-// decode reads the bytes as the language does. It returns the line of a valid
-// encoding declaration, or zero.
+// decode reads the bytes as the language does. It returns where the comment with a
+// valid encoding declaration begins, or -1.
 func (s *source) decode(data []byte) (coding int, err error) {
-	refuse := func(reason string) (int, error) { return 0, &doubt{0, "", "encoding", reason} }
 	if len(data) > longestScript {
-		return 0, &doubt{0, "", "limit", "脚本太大，没有比较"}
+		return -1, &doubt{0, "", "limit", "脚本太大，没有比较"}
 	}
 	data, s.form.bom = bytes.CutPrefix(data, []byte("\ufeff"))
-	s.form.encoding = "utf-8"
+	s.form.encoding, s.text = "utf-8", string(data)
+	at, name, line := 0, "", 0
+	refuse := func(reason string) (int, error) { return -1, &doubt{at, name, "encoding", reason} }
 	if s.lang == python {
-		name := ""
-		if coding, name = declaration(data); coding > 0 {
+		if at, name, line = declaration(data); line > 0 {
 			if s.form.encoding = encoding(name); s.form.encoding == "" {
 				return refuse("声明的编码无效，或无法按它解码")
 			}
-			if s.form.bom && s.form.encoding != "utf-8" {
+			// Together with a BOM Python takes only one spelling of the name.
+			if s.form.bom && strings.ReplaceAll(strings.ToLower(name), "_", "-") != "utf-8" {
 				return refuse("编码声明和 BOM 矛盾")
 			}
 		}
@@ -147,16 +153,24 @@ func (s *source) decode(data []byte) (coding int, err error) {
 		if bytes.ContainsFunc(data, func(r rune) bool { return r > 127 }) {
 			return refuse("内容不符合声明的编码")
 		}
-		s.text = string(data)
 	default:
 		if !utf8.Valid(data) {
+			for i, r := range s.text {
+				if line == 0 && r == utf8.RuneError && !strings.HasPrefix(s.text[i:], "\ufffd") {
+					at = i
+					break
+				}
+			}
 			return refuse("内容不是有效的 UTF-8")
 		}
-		s.text = string(data)
 	}
 	crlf, lf := strings.Count(s.text, "\r\n"), strings.Count(s.text, "\n")
 	if crlf > 0 && crlf != lf {
-		return refuse("同一脚本里有几种换行")
+		// The first line that ends in another way than the one before it.
+		if at = loneEnd.FindStringIndex(s.text)[1] - 1; at == strings.IndexByte(s.text, '\n') {
+			at = strings.Index(s.text, "\r\n")
+		}
+		return -1, &doubt{at, "", "encoding", "同一脚本里有几种换行"}
 	}
 	if crlf > 0 {
 		s.form.lines, s.text = "crlf", strings.ReplaceAll(s.text, "\r\n", "\n")
@@ -165,26 +179,33 @@ func (s *source) decode(data []byte) (coding int, err error) {
 	}
 	for i, r := range s.text {
 		if r < ' ' && r != '\n' && r != '\t' || r == 127 {
-			return 0, &doubt{i, "", "encoding", "脚本里有控制字符"}
+			return -1, &doubt{i, "", "encoding", "脚本里有控制字符"}
 		}
+	}
+	coding = -1
+	if line > 0 {
+		from := strings.IndexByte(s.text, '\n')*(line-1) + line - 1
+		coding = from + strings.IndexByte(s.text[from:], '#')
 	}
 	return coding, nil
 }
 
-// declaration finds the encoding that Python reads in the first two lines. The
-// second counts only below an empty line or a comment.
-func declaration(data []byte) (int, string) {
+// declaration finds the encoding that Python reads in the first two lines: where the
+// name is, the name and the line. The second line counts only below an empty one or a
+// comment.
+func declaration(data []byte) (at int, name string, line int) {
 	lines := bytes.SplitN(data, []byte("\n"), 3)
-	for i, line := range lines[:min(len(lines), 2)] {
-		line = bytes.TrimSuffix(line, []byte("\r"))
-		if m := codingLine.FindSubmatch(line); m != nil {
-			return i + 1, string(m[1])
+	for i, s := range lines[:min(len(lines), 2)] {
+		s = bytes.TrimSuffix(s, []byte("\r"))
+		if m := codingLine.FindSubmatchIndex(s); m != nil {
+			return at + m[2], string(s[m[2]:m[3]]), i + 1
 		}
-		if !emptyLine.Match(line) {
+		if !emptyLine.Match(s) {
 			break
 		}
+		at += len(lines[i]) + 1
 	}
-	return 0, ""
+	return 0, "", 0
 }
 
 func encoding(name string) string {
@@ -206,6 +227,7 @@ type lexer struct {
 	pos    int
 	tokens []token
 	open   []byte
+	after  int // where the line below the last directive begins
 }
 
 func (l *lexer) rest() string      { return l.src[l.pos:] }
@@ -220,6 +242,23 @@ func (l *lexer) lastBut(n int) token {
 }
 func (l *lexer) add(k kind, from int) {
 	l.tokens = append(l.tokens, token{kind: k, text: l.src[from:l.pos], at: from})
+}
+
+// direct keeps a comment that something reads. Such a reader may want it at the very
+// start of the file, at the start of its line, or right below another one, and may
+// take it for the code before it in the line.
+func (l *lexer) direct(from int) {
+	line := strings.LastIndexByte(l.src[:from], '\n') + 1
+	n := 0
+	for n < len(l.tokens) && l.lastBut(n).at >= line && l.lastBut(n).kind < newline {
+		n++
+	}
+	where := fmt.Sprint("behind ", n)
+	if strings.TrimLeft(l.src[line:from], " \t") == "" {
+		where = fmt.Sprint("alone ", from-line, line > 0 && line == l.after, from == 0 && strings.HasPrefix(l.src, "#!"))
+	}
+	l.tokens = append(l.tokens, token{kind: directive, text: l.src[from:l.pos], gap: where, at: from})
+	l.after = l.pos + 1
 }
 
 // line returns the rest of the line without its end.
