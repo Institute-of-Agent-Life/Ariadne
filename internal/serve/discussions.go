@@ -191,11 +191,10 @@ func (c *visit) discuss() (any, error) {
 // kept until it is handed over. What another one finds unsent was left behind.
 func (c *visit) speaks(task string) (release func()) { return c.wait("discussion " + task) }
 
-// opened sends the first message. Its request names no study, so the results in the
-// answer are written down here.
+// opened sends the first message. Its request names no study, but the message does.
 func (c *visit) opened(x *remark) (any, error) {
-	v, e := c.send(x)
-	return c.bench.Shown.Said("task", Whole(refs.Study(x.Study)), v, e)
+	c.topic = Whole(refs.Study(x.Study))
+	return c.send(x)
 }
 
 // storable refuses to keep anything with the credential of the channel that it is

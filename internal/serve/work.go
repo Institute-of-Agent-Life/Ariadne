@@ -357,6 +357,9 @@ func (c *visit) about() (study About, one bool) {
 	if c.ofTask() {
 		return c.studyOf(c.id), true
 	}
+	if c.topic.ID != "" {
+		return c.topic, true
+	}
 	study, _ = oneStudy(c.said())
 	return study, study.ID != "" || c.r.URL.Query().Has("study")
 }
@@ -457,10 +460,11 @@ func TaskStudy(work *os.Root, runs, task string) About {
 
 type visit struct {
 	*desk
-	r    *http.Request
-	path string // after the version, without any escapes
-	id   string // the part of the path that names one object
-	body []byte
+	r     *http.Request
+	path  string // after the version, without any escapes
+	id    string // the part of the path that names one object
+	body  []byte
+	topic About // what the answer is about, if the request does not say it
 }
 
 // write runs f once for the request id in the body. Without found, f itself has
@@ -584,7 +588,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		v, e := x.answer(&visit{d, r, strings.Join(path, "/"), id, body})
+		v, e := x.answer(&visit{desk: d, r: r, path: strings.Join(path, "/"), id: id, body: body})
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):

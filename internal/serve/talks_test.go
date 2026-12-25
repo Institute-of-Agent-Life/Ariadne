@@ -363,8 +363,8 @@ func TestDiscussionsOfTwins(t *testing.T) {
 		return out
 	}
 	practice, real := refs.Study{ID: "t01", Synthetic: true}, refs.Study{ID: "t01"}
-	denied(opening)
 	before := seen(practice)
+	denied(opening)
 	theirs.may("model_call", "read_summary")
 	l.publish(nil)
 	task := l.talk("discussions", opening).Discussion.TaskID

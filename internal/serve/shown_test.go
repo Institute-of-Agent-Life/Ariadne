@@ -569,7 +569,7 @@ func TestQuotedResults(t *testing.T) {
 	}
 	// So is the reason of a refusal, though the request says nothing about a study.
 	held := route{run: func(*visit) (any, error) { return nil, tell(409, "held", quote, nil) }}
-	if _, e := held.answer(&visit{l.desk, httptest.NewRequest("POST", "/v1/jobs/j/resume", nil), "jobs/j/resume", "j", nil}); !errors.Is(e, errUnrecorded) {
+	if _, e := held.answer(&visit{desk: l.desk, r: httptest.NewRequest("POST", "/v1/jobs/j/resume", nil), path: "jobs/j/resume", id: "j"}); !errors.Is(e, errUnrecorded) {
 		t.Error(e)
 	}
 }
