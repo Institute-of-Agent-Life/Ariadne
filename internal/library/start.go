@@ -107,7 +107,10 @@ func (r *Reader) start(q StartRequest) (Start, error) {
 		if p != nil {
 			x.Phenomenon.Observed = *p
 		}
-		x.Phenomenon.settle(q.Original)
+		if q.Kind == "phenomenon" && blank(x.Phenomenon.Observation) {
+			x.Phenomenon.Observation = q.Original
+		}
+		x.Phenomenon.settle()
 	}
 	for _, f := range q.Data {
 		if err := f.check(); err != nil {
@@ -140,15 +143,19 @@ func (r *Reader) start(q StartRequest) (Start, error) {
 	return x, nil
 }
 
-// settle calls a phenomenon complete once it could turn out to be wrong.
-func (p *Phenomenon) settle(original string) {
+// settle calls a phenomenon complete once somebody saw something that could turn
+// out to be wrong. A question is no observation.
+func (p *Phenomenon) settle() {
 	p.Falsifiers = slices.DeleteFunc(append([]string{}, p.Falsifiers...), blank)
-	if blank(p.Observation) {
-		p.Observation = original
-	}
-	if !blank(p.Scene) && len(p.Falsifiers) > 0 {
+	if p.explainable() {
 		p.State = Complete
 	}
+}
+
+// explainable says whether everything is there that an explanation needs. What
+// was stored as complete has to have it as well.
+func (p Observed) explainable() bool {
+	return !blank(p.Scene) && !blank(p.Observation) && slices.ContainsFunc(p.Falsifiers, func(s string) bool { return !blank(s) })
 }
 
 func (f Named) check() error {
@@ -205,37 +212,52 @@ type Listed struct {
 	HasRuns bool       `json:"has_runs"`
 }
 
-// Starts lists every study that has a start, whether or not anything ran.
-func (s *Store) Starts() ([]Listed, error) {
+// Unlisted is a study that has a start which cannot be listed, and why.
+type Unlisted struct {
+	Study refs.Study
+	Err   error
+}
+
+// Starts lists every study that has a start, whether or not anything ran. What is
+// wrong with one of them does not hide the others.
+func (s *Store) Starts() ([]Listed, []Unlisted, error) {
 	studies, err := s.Journal.Studies("start")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []Listed{}
+	out, left := []Listed{}, []Unlisted{}
 	for _, study := range studies {
-		l := Listed{Study: study}
-		err := s.Read(study, func(r *Reader) error {
-			o, err := r.Version("start", refs.Sole, 1)
-			if err != nil {
-				return err
-			}
-			l.Start = o.Ref
-			x, err := refs.Read[Start](o)
-			if err != nil {
-				return err
-			}
-			l.Text, err = r.title(x)
-			return err
-		})
-		if err == nil && s.HasRuns != nil {
-			l.HasRuns, err = s.HasRuns(study)
+		if l, err := s.listed(study); err != nil {
+			left = append(left, Unlisted{study, err})
+		} else {
+			out = append(out, l)
 		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, l)
 	}
-	return out, nil
+	return out, left, nil
+}
+
+func (s *Store) listed(study refs.Study) (Listed, error) {
+	l := Listed{Study: study}
+	err := s.Read(study, func(r *Reader) error {
+		o, err := r.Version("start", refs.Sole, 1)
+		if err != nil {
+			return err
+		}
+		l.Start = o.Ref
+		if err = Whole(o); err != nil {
+			return err
+		}
+		x, err := refs.Read[Start](o)
+		if err != nil {
+			return err
+		}
+		l.Text, err = r.title(x)
+		return err
+	})
+	if err == nil && s.HasRuns != nil {
+		l.HasRuns, err = s.HasRuns(study)
+	}
+	return l, err
 }
 
 func (r *Reader) title(x Start) (string, error) {
@@ -244,6 +266,8 @@ func (r *Reader) title(x Start) (string, error) {
 		return x.Original, nil
 	case len(x.Data) > 0:
 		return x.Data[0].Name, nil
+	case len(x.Literature) == 0:
+		return "", refs.ErrDamaged // no start is saved with nothing in it
 	}
 	ref := x.Literature[0].Ref
 	if ref.Kind == "passage" {

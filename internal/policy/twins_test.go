@@ -434,19 +434,26 @@ func TestRepublish(t *testing.T) {
 		gone []string
 		want jobs.Loss
 		says string
+		half string // what the list says when only half of the last file is there
 	}{
-		"the last ones":  {[]string{v2, v3}, jobs.Loss{Last: 3, Missing: []int{2, 3}}, "第 2、3 版遗失或读不懂（" + v2 + "、" + v3 + "）"},
-		"all of them":    {[]string{v1, v2, v3}, jobs.Loss{Last: 3, Missing: []int{1, 2, 3}}, "第 1、2、3 版"},
-		"the list":       {[]string{latestFile}, jobs.Loss{Last: 3, List: latestFile}, latestFile + " 遗失、读不懂或已过时，第 3 版之后可能还有"},
-		"list and last":  {[]string{latestFile, v3}, jobs.Loss{Last: 2, List: latestFile}, "第 2 版之后可能还有"},
-		"list and all":   {[]string{latestFile, v1, v2, v3}, jobs.Loss{List: latestFile}, "不知道发布过哪些版本"},
-		"half of a file": {nil, jobs.Loss{Last: 3, Missing: []int{3}}, "第 3 版遗失或读不懂（" + v3 + "）"},
+		"the last ones":  {[]string{v2, v3}, jobs.Loss{Last: 3, Missing: []int{2, 3}}, "第 2、3 版遗失或读不懂（" + v2 + "、" + v3 + "）", ""},
+		"all of them":    {[]string{v1, v2, v3}, jobs.Loss{Last: 3, Missing: []int{1, 2, 3}}, "第 1、2、3 版", ""},
+		"the list":       {[]string{latestFile}, jobs.Loss{Last: 3, List: latestFile}, latestFile + " 遗失、读不懂或已过时，第 3 版之后可能还有", ""},
+		"list and last":  {[]string{latestFile, v3}, jobs.Loss{Last: 2, List: latestFile}, "第 2 版之后可能还有", ""},
+		"list and all":   {[]string{latestFile, v1, v2, v3}, jobs.Loss{List: latestFile}, "不知道发布过哪些版本", ""},
+		"half of a file": {nil, jobs.Loss{Last: 3, Missing: []int{3}}, "第 3 版遗失或读不懂（" + v3 + "）", `{"study@synthetic":3,"study@real":1}`},
+		// Its number is taken all the same, though nothing else tells of it.
+		"half, and an old list": {nil, jobs.Loss{Last: 3, Missing: []int{3}}, "第 3 版遗失或读不懂（" + v3 + "）", `{"study@synthetic":2,"study@real":1}`},
+		"half, and no list":     {[]string{latestFile}, jobs.Loss{Last: 3, Missing: []int{3}, List: latestFile}, "第 3 版", "none"},
 	} {
 		t.Run(what, func(t *testing.T) {
 			w := openTwins(t)
 			w.lose(t, x.gone...)
-			if x.gone == nil {
+			if x.half != "" {
 				requireOK(t, w.Root.WriteFile(v3, []byte("{"), 0600))
+			}
+			if strings.HasPrefix(x.half, "{") {
+				requireOK(t, w.Root.WriteFile(latestFile, []byte(x.half), 0600))
 			}
 			lost, e := Lost(w.Store, practice)
 			requireOK(t, e)
@@ -477,6 +484,9 @@ func TestRepublish(t *testing.T) {
 			}
 			_, e = w.used("synthetic", "after", p.Version)
 			requireOK(t, e)
+			if raw, _ := w.Root.ReadFile(v3); x.half != "" && string(raw) != "{" {
+				t.Fatal("one number for two contents", string(raw))
+			}
 			// From here on it is as before.
 			requireOK(t, Publish(w.Store, next, true, p.Version))
 			if p, e = Current(w.Store, practice); e != nil || p.Version != lost.Last+2 || p.Repaired != nil {

@@ -276,6 +276,9 @@ func confined(script string, data []byte, most time.Duration, read func(io.Reade
 	if err == nil {
 		err = cmd.Start()
 	}
+	if ctx.Err() != nil && err != nil {
+		return ErrTooLarge // the time was up before the reader began
+	}
 	if err != nil {
 		return errors.Join(ErrSandbox, err)
 	}

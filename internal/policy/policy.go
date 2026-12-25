@@ -80,6 +80,9 @@ type Policy struct {
 	Repaired *jobs.Loss `json:"repaired,omitempty"`
 	// Since is the last version that was Repaired. No work goes on by one before it.
 	Since int `json:"since,omitempty"`
+	// Stopped is the work that this ends, by what it no longer grants. It is on record,
+	// as the pending file can be lost before all of it was stopped.
+	Stopped []string `json:"stopped_jobs,omitempty"`
 }
 
 var safe = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$")
@@ -196,6 +199,7 @@ func publish(s *jobs.Store, p Policy, confirmed bool, base int, after bool) erro
 			gone.Stopped = stopped
 			p.Repaired, p.Since = gone, p.Version
 		}
+		p.Stopped = nil // whatever the caller read before
 		p.AlwaysAsk = []string{"关键清洗", "模型设置", "正式验证", "写回主线", "采纳结论", "新增付费", "扩大外发"}
 		seen := map[string]bool{}
 		for id, ch := range p.Channels {
@@ -224,6 +228,11 @@ func publish(s *jobs.Store, p Policy, confirmed bool, base int, after bool) erro
 				}
 			}
 			ids[g.ID] = true
+		}
+		if !after {
+			if p.Stopped, e = p.ends(s); e != nil {
+				return e
+			}
 		}
 		data, _ := json.Marshal(p)
 		if e = s.SaveLocked(pendingFile, Change{p, p.Version, digest(data)}); e != nil {
@@ -287,6 +296,11 @@ func replay(s *jobs.Store) error {
 	if e = s.Boundary("policy-listed"); e != nil {
 		return e
 	}
+	if p.Repaired == nil && p.Stopped == nil { // one from before says nothing of it
+		if p.Stopped, e = p.ends(s); e != nil {
+			return e
+		}
+	}
 	if e = p.stop(s); e != nil {
 		return e
 	}
@@ -296,27 +310,43 @@ func replay(s *jobs.Store) error {
 	return s.RemoveLocked(pendingFile)
 }
 
-// stop ends what a publication ends. An old pending file can come back, so work that
-// goes by this version already is left alone.
-func (p Policy) stop(s *jobs.Store) error {
+// ends finds the work whose grant a publication withdraws. An old pending file can come
+// back, so work that goes by this version already is left alone.
+func (p Policy) ends(s *jobs.Store) (out []string, e error) {
 	study := refs.Study{ID: p.Study, Synthetic: p.Synthetic == jobs.Synthetic}
+	active, e := s.Active()
+	if e != nil {
+		return nil, e
+	}
+	for _, j := range active {
+		if over(j) || exempt(j) || j.PolicyVersion >= p.Version { // the policy says nothing about local work
+			continue
+		}
+		if in, grant, e := concerns(s, j, study); e != nil {
+			return nil, e
+		} else if in && grant != nil && !retained(s, j, p, *grant) {
+			out = append(out, j.ID)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// stop ends what a publication ends.
+func (p Policy) stop(s *jobs.Store) error {
+	ends := p.Stopped
+	if p.Repaired != nil {
+		ends = p.Repaired.Stopped
+	}
+	if len(ends) == 0 {
+		return nil
+	}
 	active, e := s.Active()
 	if e != nil {
 		return e
 	}
 	for _, j := range active {
-		if over(j) {
-			continue
-		}
-		if p.Repaired != nil {
-			if !slices.Contains(p.Repaired.Stopped, j.ID) {
-				continue
-			}
-		} else if exempt(j) || j.PolicyVersion >= p.Version { // the policy says nothing about local work
-			continue
-		} else if in, grant, e := concerns(s, j, study); e != nil {
-			return e
-		} else if !in || grant == nil || retained(s, j, p, *grant) {
+		if over(j) || !slices.Contains(ends, j.ID) {
 			continue
 		}
 		if e = s.RevokeLocked(j, "授予已撤销"); e != nil {
@@ -372,13 +402,13 @@ func unended(s *jobs.Store, study refs.Study) (out []string, e error) {
 	return out, nil
 }
 
-// repairs are the policies that were published after a loss, and by which a study goes
-// now. One that cannot be read says nothing here.
-func repairs(s *jobs.Store) (out []Policy) {
+// newest are the policies that the studies go by now. One that cannot be read says
+// nothing here.
+func newest(s *jobs.Store) (out []Policy) {
 	dirs, _ := fs.ReadDir(s.Root.FS(), "policy")
 	for _, d := range dirs {
 		if id, synthetic, ok := versionfs.ParseStudy(d.Name()); ok {
-			if p, e := beside(s, refs.Study{ID: id, Synthetic: synthetic}, func(int) bool { return true }, slices.Max[[]int]); e == nil && p.Repaired != nil {
+			if p, e := beside(s, refs.Study{ID: id, Synthetic: synthetic}, func(int) bool { return true }, slices.Max[[]int]); e == nil {
 				out = append(out, p)
 			}
 		}
@@ -386,10 +416,10 @@ func repairs(s *jobs.Store) (out []Policy) {
 	return out
 }
 
-// finish stops what such a publication was to stop, also if its pending file was lost
+// finish stops what these publications were to stop, also if the pending file was lost
 // before that was done.
 func finish(s *jobs.Store) error {
-	for _, p := range repairs(s) {
+	for _, p := range newest(s) {
 		if e := p.stop(s); e != nil {
 			return e
 		}
@@ -509,15 +539,15 @@ func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (
 	if j.PolicyVersion < p.Since {
 		return r, fmt.Errorf("%w：策略遗失后重新发布成了第 %d 版，工作依据的还是之前的第 %d 版", ErrDenied, p.Since, j.PolicyVersion)
 	}
+	if j.PolicyVersion < 1 && !exempt(j) {
+		return r, fmt.Errorf("%w：工作 %s 没有写明依据哪一版策略", ErrDenied, j.ID)
+	}
 	local := j.Kind == "preview" || j.Kind == "run"
 	r.Study, r.Synthetic = o.Study, o.Synthetic
 	r.Local = budget.LocalProcess(j.Kind)
 	if j.Executor == Local() && (local || j.Kind == jobs.LibrarySearch) {
 		r.Channel = "local"
 	} else {
-		if j.PolicyVersion < 1 {
-			return r, ErrDenied
-		}
 		for id, ch := range p.Channels {
 			if ch.Fingerprint == j.Executor {
 				if !Allows(ch.Autonomy, action) || ch.Egress == "none" && !local || action == "read_excerpt" && ch.Egress == "summary" {
@@ -653,7 +683,7 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 			}
 		}
 		// Local work goes by no version, so the one that ended it says so.
-		if exempt(j) && slices.ContainsFunc(repairs(s), func(p Policy) bool { return slices.Contains(p.Repaired.Stopped, j.ID) }) {
+		if exempt(j) && slices.ContainsFunc(newest(s), func(p Policy) bool { return p.Repaired != nil && slices.Contains(p.Repaired.Stopped, j.ID) }) {
 			return budget.Request{}, fmt.Errorf("%w：策略遗失后重新发布时，这项工作已停下", ErrDenied)
 		}
 		if exempt(j) && source == nil && j.Proposal == "" {

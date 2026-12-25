@@ -548,6 +548,25 @@ func TestDecisionInterrupted(t *testing.T) {
 			t.Fatal(id, "marked as without effect")
 		}
 	}
+	// It counts also if the publication itself was cut off. Nothing reads the limits
+	// before the same request comes again.
+	now, e := budget.Current(s)
+	must(e)
+	s.Fault = func(stage string) error {
+		if stage == "price-begun" {
+			return cut
+		}
+		return nil
+	}
+	if _, e := set("b-cut", now.Version, price(5)); !errors.Is(e, cut) {
+		t.Fatal(e)
+	}
+	s.Fault = nil
+	for range 2 {
+		if v, e := set("b-cut", now.Version, price(5)); e != nil || !strings.Contains(string(encoded(v)), fmt.Sprintf(`"version":%d,`, now.Version+1)) {
+			t.Fatal(string(encoded(v)), e)
+		}
+	}
 }
 
 func encoded(v any) []byte { b, _ := json.Marshal(v); return b }

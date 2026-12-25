@@ -38,10 +38,10 @@ func TestBench(t *testing.T) {
 		_, e := b.Library.SaveStart(s, refs.Researcher(), sentence("start-"+string(rune('a'+i)), "合成问题"))
 		must(t, e)
 	}
-	all, e := openBench(t, runs, work).Library.Starts()
+	all, left, e := openBench(t, runs, work).Library.Starts()
 	must(t, e)
-	if len(all) != 3 {
-		t.Fatal(all)
+	if len(all) != 3 || len(left) != 0 {
+		t.Fatal(all, left)
 	}
 	for _, x := range all {
 		if x.HasRuns != (x.Study == ran) {

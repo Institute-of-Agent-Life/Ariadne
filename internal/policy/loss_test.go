@@ -275,6 +275,15 @@ func TestLostVersionOfLocalWork(t *testing.T) {
 		t.Fatal(j, e)
 	}
 
+	// Nor does it go on if it does not say the version at all.
+	b, task := searching("unsaid")
+	b.PolicyVersion = 0
+	if j, e := s.PrepareSearch(t.Context(), b, task); !errors.Is(e, ErrDenied) {
+		t.Fatal("prepared", j, e)
+	} else {
+		names(t, e, jobs.ID("unsaid"))
+	}
+
 	// So does a try of changed code on this machine.
 	for _, kind := range []string{"preview", "run"} {
 		s := flowStore(t, t.TempDir())
@@ -286,6 +295,15 @@ func TestLostVersionOfLocalWork(t *testing.T) {
 		requireOK(t, Publish(s, p, true, 1))
 		j := &jobs.Job{ID: "job-x", Exec: "registered", Binding: jobs.Binding{Kind: kind, Executor: Local(), CodeChange: "change", GrantIDs: []string{"g"}, PolicyVersion: 1}}
 		requireOK(t, s.CheckGrant(j))
+		unsaid := *j
+		unsaid.PolicyVersion = 0
+		if e := s.CheckGrant(&unsaid); !errors.Is(e, ErrDenied) {
+			t.Fatal(kind, "let through", e)
+		} else {
+			names(t, e, j.ID)
+		}
+		unsaid.CodeChange, unsaid.GrantIDs = "", nil // such work needs no grant
+		requireOK(t, s.CheckGrant(&unsaid))
 		requireOK(t, s.Root.Remove("policy/study@synthetic/v1.json"))
 		e := s.CheckGrant(j)
 		if !errors.Is(e, ErrDenied) {
@@ -347,6 +365,69 @@ func TestDamagedEarlierVersion(t *testing.T) {
 		t.Fatal(gone, e)
 	}
 	requireOK(t, Publish(w.Store, w.allowing(practice), true, 2))
+}
+
+// A version that withdraws a grant names the work that it ends. So that work ends also
+// if the publication was cut off and its pending file lost, and no other work does.
+func TestWithdrawnAndPendingLost(t *testing.T) {
+	cut := errors.New("cut")
+	for _, stage := range []string{"policy-version", "policy-listed", "policy-stopped"} {
+		for _, again := range []bool{false, true} { // another start, or a later publication
+			w := openTwins(t)
+			mine := w.allowing(practice)
+			mine.Grants = append(mine.Grants, mine.Grants[0])
+			mine.Grants[1].ID = "kept"
+			requireOK(t, Publish(w.Store, mine, true, 0))
+			requireOK(t, Publish(w.Store, w.allowing(real), true, 0))
+			send := func(task, id, grant string, sent bool) {
+				b := jobs.Binding{Kind: "model_turn", TaskID: task, RequestID: id, StepKey: id, OriginStep: id, GrantIDs: []string{grant}, Executor: w.agent, PolicyVersion: 1, ContextID: "c", ContextSHA256: "hash"}
+				of := jobs.Task{ID: task, Study: "study", Synthetic: jobs.KindOf(task == "synthetic"), Channel: "a"}
+				requireOK(t, w.Locked(func() error { _, _, e := w.Begin(b, of, "", 1, nil); return e }))
+				if sent {
+					requireOK(t, w.Accept(jobs.ID(id), "provider"))
+				}
+				f, e := w.Root.OpenFile("jobs/"+jobs.ID(id)+"/run.lock", os.O_CREATE|os.O_RDWR, 0600)
+				requireOK(t, e)
+				requireOK(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+				t.Cleanup(func() { errors.Join(syscall.Flock(int(f.Fd()), syscall.LOCK_UN), f.Close()) })
+			}
+			send("synthetic", "one", "call", true)
+			send("synthetic", "two", "call", true)
+			send("synthetic", "allowed", "kept", true)
+			send("real", "other", "call", true)
+			mine.Grants = mine.Grants[1:]
+			mine.Stopped = []string{jobs.ID("allowed")} // it is not for the caller to say
+			w.Fault = func(at string) error {
+				if at == stage {
+					return cut
+				}
+				return nil
+			}
+			if e := Publish(w.Store, mine, true, 1); !errors.Is(e, cut) {
+				t.Fatal(stage, e)
+			}
+			w.Fault = nil
+			requireOK(t, w.Root.Remove(pendingFile))
+			w = w.reopened(t)
+			if again {
+				requireOK(t, w.Recover())
+				requireOK(t, w.Recover())
+			} else {
+				requireOK(t, Publish(w.Store, w.allowing(real), true, 1))
+			}
+			for id, ends := range map[string]bool{"one": true, "two": true, "allowed": false, "other": false} {
+				if j, e := w.Get(jobs.ID(id)); e != nil || j.StopRequested != ends {
+					t.Errorf("%s: %s stopped %v, %v", stage, id, j.StopRequested, e)
+				}
+			}
+			p, e := Version(w.Store, practice, 2)
+			want := []string{jobs.ID("one"), jobs.ID("two")}
+			slices.Sort(want)
+			if e != nil || !slices.Equal(p.Stopped, want) {
+				t.Fatal(p.Stopped, e)
+			}
+		}
+	}
 }
 
 // A publication is several files. Whatever comes between two of them, and whichever of

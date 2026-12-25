@@ -37,9 +37,16 @@ type tally struct {
 	tasks  map[string]Task // the study of each
 	used   map[use]bool
 	limits int
-	told   map[string]bool // work that said its version
-	unread map[string]bool // and that did not
-	doubt  map[string]bool // work whose commitment did not
+	told   map[string]bool  // work that said its version
+	unread map[string]bool  // and that did not
+	doubt  map[string]bool  // work whose commitment did not
+	open   map[string]trace // and that has none so far. The log does not tell when it gets one.
+}
+
+// trace is what the log or a record says of a job.
+type trace struct {
+	Binding
+	passed, ended bool
 }
 
 // use is a version by the task of the work, or by the study if the work says it.
@@ -68,7 +75,7 @@ func (s *Store) Uses() (Uses, error) {
 	for whole := t.told == nil || size < t.at.Offset; ; whole = true {
 		if whole {
 			t.at, t.limits, t.tasks, t.used = Cursor{}, 0, map[string]Task{}, map[use]bool{}
-			t.told, t.unread, t.doubt = map[string]bool{}, map[string]bool{}, map[string]bool{}
+			t.told, t.unread, t.doubt, t.open = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]trace{}
 		}
 		if e = t.read(s); e != nil && !errors.Is(e, ErrUnverified) {
 			return Uses{}, e
@@ -89,6 +96,9 @@ func (s *Store) Uses() (Uses, error) {
 func (t *tally) uses(s *Store) Uses {
 	for _, id := range slices.Collect(maps.Keys(t.doubt)) {
 		t.commitment(s, id)
+	}
+	for id, w := range maps.Clone(t.open) {
+		t.add(s, id, w)
 	}
 	t.look(s, slices.Collect(maps.Keys(t.unread)))
 	out := Uses{Policies: map[string][]int{}, Limits: t.limits, Unread: slices.Sorted(maps.Keys(t.unread)), Unpriced: slices.Sorted(maps.Keys(t.doubt))}
@@ -121,22 +131,18 @@ func (t *tally) task(s *Store, id string) Task {
 // read goes on in the log.
 func (t *tally) read(s *Store) error {
 	events, e := s.Read(&t.at)
-	type work struct {
-		Binding
-		passed bool
-	}
-	named := map[string]work{}
+	named := map[string]trace{}
 	for _, ev := range events {
 		var of Task
 		var j Job
 		if ev.Type == "task" && json.Unmarshal(ev.Data, &of) == nil && of.ID == ev.TaskID {
 			t.tasks[of.ID] = Task{ID: of.ID, Study: of.Study, Synthetic: of.Synthetic}
 		} else if ev.JobID != "" && json.Unmarshal(ev.Data, &j) == nil && j.Schema == "ariadne.job/v1" && j.ID == ev.JobID {
-			named[j.ID] = work{j.Binding, named[j.ID].passed || j.passed()}
+			named[j.ID] = trace{j.Binding, named[j.ID].passed || j.passed(), j.Terminal()}
 		}
 	}
 	for id, w := range named {
-		t.add(s, id, w.Binding, w.passed)
+		t.add(s, id, w)
 	}
 	return e
 }
@@ -156,9 +162,9 @@ func (t *tally) look(s *Store, work []string) {
 	registered := sync.OnceValue(s.registered)
 	for _, id := range work {
 		if j, e := s.projection(id); e == nil {
-			t.add(s, id, j.Binding, j.passed())
+			t.add(s, id, trace{j.Binding, j.passed(), j.Terminal()})
 		} else if b, ok := registered()[id]; ok {
-			t.add(s, id, b, true)
+			t.add(s, id, trace{b, true, false})
 		} else {
 			t.unread[id] = true
 			if t.commitment(s, id).JobID == "" {
@@ -174,16 +180,22 @@ func (j *Job) passed() bool {
 }
 
 // add counts the version of some work. One that was refused may name any.
-func (t *tally) add(s *Store, id string, b Binding, passed bool) {
+func (t *tally) add(s *Store, id string, w trace) {
 	t.told[id] = true
 	delete(t.unread, id)
 	c := t.commitment(s, id)
-	if c.JobID == "" && !t.doubt[id] && !passed {
-		return
+	delete(t.open, id)
+	if c.JobID == "" && !t.doubt[id] {
+		if !w.ended {
+			t.open[id] = w
+		}
+		if !w.passed {
+			return
+		}
 	}
-	u := use{task: b.TaskID, version: b.PolicyVersion}
+	u := use{task: w.TaskID, version: w.PolicyVersion}
 	if c.Study != "" && c.Synthetic != Unsaid {
-		u = use{study: Task{Study: c.Study, Synthetic: c.Synthetic}.dir(), version: b.PolicyVersion}
+		u = use{study: Task{Study: c.Study, Synthetic: c.Synthetic}.dir(), version: w.PolicyVersion}
 	}
 	t.used[u] = true
 }
@@ -206,6 +218,8 @@ func (t *tally) commitment(s *Store, id string) (c stake) {
 		return c
 	} else if !errors.Is(e, os.ErrNotExist) {
 		t.doubt[id] = true
+	} else if s.load("budget/reservations/"+id+".json", &c) == nil { // it was there once
+		t.limits = max(t.limits, c.Version)
 	}
 	return stake{}
 }

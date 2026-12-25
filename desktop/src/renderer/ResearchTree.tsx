@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { studyKey, type Context, type Tree } from '../api'
+import type { StudyId } from '../research'
 import { Dock, type TreeActions } from './Dock'
 import { Icon } from './icons'
+import { Begin } from './research/Begin'
+import { Lost } from './research/Parts'
 import { grow, place, runKey, type Node, type Plans } from './treeGraph'
 import { dashed, Spot } from './treeNode'
 import { pad, pitch, useField, type Camera } from './useField'
@@ -17,20 +20,30 @@ export function Outline() {
 }
 
 type Props = TreeActions & {
-  tree: Tree; plans?: Plans; study?: string; enter: (study: string) => void; context?: Context; highlight: string[]; camera: RefObject<Camera>; reread: () => void
+  tree: Tree; plans?: Plans; study?: string; enter: (study: string) => void; context?: Context; highlight: string[]; camera: RefObject<Camera>; reread: () => void; begun: (study: StudyId) => void
 }
 export function ResearchTree(props: Props) {
   if (props.tree.studies?.length || props.tree.unassigned?.length) return <Field {...props} />
-  return <div className="blank">
-    <Icon name="tree" />
-    <h2>没有可追溯的运行</h2>
-    <p>完成第一次基准运行后，研究问题和分支会从这里长出来。</p>
+  // Without the list of starts nobody can say that there is no study.
+  const { list, unlisted, error } = props.research
+  if (list) return <div className="opening"><Begin research={props.research} open={props.begun}>
+    {error && <p className="warning" role="alert">研究的起点没有读到，可能已经有研究 · {error} <button onClick={props.reread}>重读</button></p>}
+    <Lost list={unlisted} reread={props.reread} />
+    {props.plans?.error && <p className="warning" role="alert">{props.plans.error} <button onClick={props.reread}>重读</button></p>}
+    {!error && !props.plans?.stale && !unlisted.length && <p className="faint">这里还没有可追溯的运行。完成第一次基准运行后，分支会从研究的起点长出来。
+      <button className="link" onClick={props.reread}>重新读取</button></p>}
+  </Begin></div>
+  return error ? <div className="blank" role="alert">
+    <Icon name="alert" />
+    <h2>研究的起点没有读到</h2>
+    <p>{error}</p>
     <button onClick={props.reread}>重新读取</button>
-  </div>
+  </div> : <Outline />
 }
 
-function Field({ tree, plans, study, enter, context, highlight, camera, reread, ...actions }: Props) {
-  const nodes = useMemo(() => grow(tree, plans), [tree, plans])
+function Field({ tree, plans, study, enter, context, highlight, camera, reread, begun, ...actions }: Props) {
+  const { notes, error, unlisted } = actions.research
+  const nodes = useMemo(() => grow(tree, plans, notes), [tree, plans, notes])
   const cells = useMemo(() => camera.current.cells = place(nodes, camera.current.cells), [nodes])
   const byKey = new Map(nodes.map(n => [n.key, n]))
   const [pick, setPick] = useState<{ key: string; context?: Context }>()
@@ -54,13 +67,14 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
 
   const spot = (key?: string) => [...view.current?.querySelectorAll<HTMLElement>('[data-node]') ?? []].find(e => e.dataset.node === key)
   const show = () => spot(current?.key)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  // Follows the size of the view until the researcher takes over.
-  const frame = () => {
-    if (camera.current.moved || pick || context) show()
-    else {
-      const first = current ?? nodes[0]
-      field.fit(near(nodes.filter(n => n.band === first.band).map(n => n.key)), .42, at(first.key).y)
-    }
+  // Follows the size of the view until the researcher takes over. A pick only changes
+  // what lies below the tree, so the nodes stay under the pointer unless the window grew.
+  const frame = (grown = false) => {
+    if (camera.current.moved || context || pick && !grown) return show()
+    const first = current ?? nodes[0], all = near(nodes.map(n => n.key))
+    if (field.holds(all, .8)) field.fit(all, .8)
+    else field.fit(near(nodes.filter(n => n.band === first.band).map(n => n.key)), .42, at(first.key).y)
+    if (pick) requestAnimationFrame(show)
   }
   const latest = useRef(frame)
   latest.current = frame
@@ -72,8 +86,14 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
   }, [current?.key])
   useEffect(() => {
     if (!view.current || typeof ResizeObserver === 'undefined') return
-    let first = true
-    const watch = new ResizeObserver(() => { if (first) first = false; else latest.current() })
+    const area = () => innerWidth + 'x' + innerHeight
+    let first = true, was = area()
+    const watch = new ResizeObserver(() => {
+      const grown = was !== area()
+      was = area()
+      if (first) first = false
+      else latest.current(grown)
+    })
     watch.observe(view.current)
     return () => watch.disconnect()
   }, [])
@@ -135,6 +155,9 @@ function Field({ tree, plans, study, enter, context, highlight, camera, reread, 
         </div>
       </div>
     </div>
+    <button className="new" data-testid="start-new" onClick={() => actions.page({ kind: 'begin' })}><Icon name="add" />新研究</button>
+    {error && <p className="unread" role="alert"><Icon name="alert" /> 研究的起点没有读到，图上可能缺少研究 · {error} <button onClick={reread}>重读</button></p>}
+    {!error && <Lost className="unread" list={unlisted} reread={reread} />}
     <div className="overlay"><p className="hint">{!plans ? <span role="status">正在读取提案、派生分支和采纳记录…</span> : plans.error
       ? <><Icon name="alert" /> <span role="status">{plans.error}</span> <button onClick={reread}>重读</button></>
       : '拖动平移，滚轮缩放，方向键换节点'}</p>

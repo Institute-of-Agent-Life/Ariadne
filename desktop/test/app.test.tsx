@@ -18,7 +18,7 @@ beforeEach(() => {
   window.ariadne = { request }
   request.mockReset()
   replies = new Map<string, unknown>([
-    ['/v1/tree', tree], ['/v1/selections', { selections: [], damaged: [] }],
+    ['/v1/tree', tree], ['/v1/selections', { selections: [], damaged: [] }], ['/v1/starts', { studies: [] }],
     ['/v1/runs/r1/maps', maps], ['/v1/runs/r1/coefficient', distribution],
     ['/v1/runs/r2/coefficient', distribution], ['/v1/runs/r1/units/u1', unit],
     ['/v1/runs/r1/records/c1', record('c1')], ['/v1/runs/r1/records/c2', record('c2')],

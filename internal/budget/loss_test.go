@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -53,6 +54,113 @@ func TestUnreadCommitment(t *testing.T) {
 	check(t, Publish(other, config(6), true, 2))
 	if e := Republish(other, config(6), true, 3); !errors.Is(e, jobs.ErrConflict) {
 		t.Fatal(e)
+	}
+}
+
+// The program starts, and the researcher goes on, in the very workspace where only what
+// was set aside for some work is damaged. What it used is not taken for nothing.
+func TestDamagedCommitment(t *testing.T) {
+	for _, settled := range []bool{true, false} {
+		for _, gone := range []bool{false, true} {
+			s := openBudget(t)
+			wire(s, req)
+			check(t, Publish(s, config(6), true, 0))
+			check(t, Publish(s, config(6), true, 1))
+			check(t, s.Locked(func() error { return s.Task(jobs.Task{ID: "t", Study: "s", Synthetic: jobs.Synthetic, Channel: "c"}) }))
+			j, e := s.Dispatch(model("first"))
+			check(t, e)
+			check(t, errors.Join(s.Accept(j.ID, "p"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"})))
+			if settled {
+				check(t, s.Settle(j.ID, "p", 6))
+			}
+			base := 2
+			if gone {
+				check(t, s.Root.Remove(authority(j.ID)))
+			} else {
+				check(t, s.Root.WriteFile(authority(j.ID), []byte("{"), 0600))
+			}
+			for _, id := range []string{"second", "third"} {
+				s = fresh(t, s, req)
+				s.RepairCharge = func(j *jobs.Job) error { return RepairCharge(s, j) }
+				check(t, s.Recover())
+				c, e := Current(s)
+				if check(t, e); c.Version != base || (c.Doubt() != nil) != (!gone && base == 2) {
+					t.Fatal(settled, gone, c, c.Doubt())
+				}
+				if j, e := s.Dispatch(model(id)); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), authority(jobs.ID("first"))) {
+					t.Fatal("goes on without what was used", j, e)
+				}
+				if _, e = Status(s, kinds["synthetic"], ""); !errors.Is(e, jobs.ErrUnverified) {
+					t.Fatal(e)
+				}
+				// It is in the way of nobody else.
+				if st, e := Status(s, kinds["real"], ""); e != nil || st.Count != 0 {
+					t.Fatal(st, e)
+				}
+				if c.Doubt() != nil {
+					if e = Publish(s, config(6), true, base); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), j.ID) {
+						t.Fatal("published", e)
+					}
+					check(t, Republish(s, config(6), true, base))
+					if c, e = Current(s); e != nil || !slices.Equal(c.Repaired.Unread, []string{j.ID}) {
+						t.Fatal(c, e)
+					}
+				} else {
+					check(t, Publish(s, config(6), true, base))
+				}
+				base++
+			}
+		}
+	}
+}
+
+// The shortcut that a publication has begun with is not taken at its word when it was
+// damaged. What the version says stays, and otherwise the researcher is asked.
+func TestDamagedShortcut(t *testing.T) {
+	cut := errors.New("cut")
+	for _, stage := range []string{"price-begun", "price-version"} {
+		s := openBudget(t)
+		wire(s, req)
+		check(t, Publish(s, config(6), true, 0))
+		s.Fault = func(at string) error {
+			if at == stage {
+				return cut
+			}
+			return nil
+		}
+		if e := Publish(s, config(7), true, 1); !errors.Is(e, cut) {
+			t.Fatal(e)
+		}
+		s.Fault = nil
+		before, _ := s.Root.ReadFile("budget/v2.json")
+		if (before != nil) != (stage == "price-version") {
+			t.Fatal(string(before))
+		}
+		raw, e := s.Root.ReadFile("budget/prices.json")
+		check(t, e)
+		var x map[string]any
+		check(t, json.Unmarshal(raw, &x))
+		delete(x, "studies")
+		raw, e = json.Marshal(x)
+		check(t, e)
+		check(t, s.Root.WriteFile("budget/prices.json", raw, 0600))
+		var gone *jobs.Loss
+		for _, id := range []string{"one", "two"} {
+			s = fresh(t, s, req)
+			if _, e = Current(s); !errors.As(e, &gone) || gone.List != "budget/prices.json" {
+				t.Fatal(stage, e)
+			}
+			if after, _ := s.Root.ReadFile("budget/v2.json"); string(after) != string(before) {
+				t.Fatal(string(after))
+			}
+			if _, e = s.Dispatch(model(id)); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal("no limit", e)
+			}
+		}
+		check(t, Republish(s, config(8), true, gone.Last))
+		if c, e := Current(s); e != nil || c.Version != gone.Last+1 || c.Studies["s@synthetic"].Cost != 10 {
+			t.Fatal(c, e)
+		}
 	}
 }
 

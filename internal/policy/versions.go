@@ -87,7 +87,7 @@ func Lost(s *jobs.Store, study refs.Study) (*jobs.Loss, error) {
 	if x.whole() && !damaged && len(unread) == 0 {
 		return nil, nil
 	}
-	x.used = max(x.used, highest(u, study))
+	x.used = max(x.used, last, highest(u, study)) // also a number that only a damaged file has
 	gone := x.loss(study)
 	gone.Unread = unread
 	return gone, nil

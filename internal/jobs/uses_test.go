@@ -79,8 +79,37 @@ func TestUses(t *testing.T) {
 		unpriced = []string{b}
 		check(3, []string{b}, without)
 	}
-	// Once they are mended nothing is in doubt, without another start.
-	must(t, errors.Join(one.Root.WriteFile(job, whole, 0600), one.Root.WriteFile("jobs/"+b+"/commitment.json", held, 0600)))
+	// If only what was set aside is gone, a copy of it says the version.
+	must(t, errors.Join(one.Root.WriteFile(job, whole, 0600), one.Root.Remove("jobs/"+b+"/commitment.json")))
+	must(t, one.Root.MkdirAll("budget/reservations", 0700))
+	must(t, one.Root.WriteFile("budget/reservations/"+b+".json", []byte(`{"budget_version":4,"study":"s"}`), 0600))
+	tallies.Clear()
 	unpriced = nil
 	check(4, nil, all)
+	must(t, one.Root.RemoveAll("budget"))
+	// Once they are mended nothing is in doubt, without another start.
+	must(t, errors.Join(one.Root.WriteFile(job, whole, 0600), one.Root.WriteFile("jobs/"+b+"/commitment.json", held, 0600)))
+	check(4, nil, all)
+
+	// The log does not tell when work got what was set aside for it.
+	cut := errors.New("cut")
+	one.Fault = func(at string) error {
+		if at == "cost-reserved" {
+			return cut
+		}
+		return nil
+	}
+	reserve := func(j *Job) error {
+		_, e := one.Uses() // the budget looks before it sets anything aside
+		return errors.Join(e, one.SaveLocked(j.dir()+"commitment.json", stake{Schema: "ariadne.commitment/v1", JobID: j.ID, Version: 9}))
+	}
+	one.Reserve = reserve
+	if _, e := one.Dispatch(Binding{RequestID: "f", TaskID: "real", StepKey: "f", OriginStep: "f", Kind: "model_turn", ContextID: "c", ContextSHA256: "d", Executor: "x", GrantIDs: []string{"g"}, PolicyVersion: 6}); !errors.Is(e, cut) {
+		t.Fatal(e)
+	}
+	for _, s := range []*Store{one, other} {
+		if got, e := s.Uses(); e != nil || got.Limits != 9 {
+			t.Fatal("does not know the last one", got, e)
+		}
+	}
 }

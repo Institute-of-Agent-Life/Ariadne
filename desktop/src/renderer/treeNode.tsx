@@ -1,8 +1,10 @@
 import type { CSSProperties } from 'react'
 import { problems, type Context, type Run } from '../api'
+import { leanings } from '../research'
 import { Icon, type IconName } from './icons'
 import { scopeName } from './ProposalForm'
 import { marks, type Mark, type Node } from './treeGraph'
+import { began, beginIcons } from './research/words'
 import { word } from './words'
 
 export function runContext(run: string, study = '', branch = ''): Context {
@@ -13,7 +15,7 @@ export function MarkChip({ mark, note }: { mark: Mark; note?: string }) {
   return <span className="mark" data-mark={mark}><Icon name={marks[mark][0]} />{marks[mark][1]}{note && ' · ' + note}</span>
 }
 
-function Gem({ icon }: { icon: IconName }) {
+export function Gem({ icon }: { icon: IconName }) {
   return <svg className="gem" viewBox="0 0 78 78" aria-hidden="true">
     <g className="ring"><circle cx="39" cy="39" r="38" strokeDasharray="1 5" /><circle cx="39" cy="39" r="36" strokeDasharray="37 19.55" /></g>
     <path className="outer" d="M39 6 68 22.5V55.5L39 72 10 55.5V22.5Z" />
@@ -30,9 +32,10 @@ export const authorized = (node: Extract<Node, { kind: 'proposal' }>) => {
 }
 
 // Not run yet, so the way there is only sketched.
-export const dashed = (node: Node) => node.kind === 'proposal' || node.kind === 'sweep' && node.mark === 'proposal'
+export const dashed = (node: Node) => node.kind === 'proposal' || node.kind === 'direction' || node.kind === 'sweep' && node.mark === 'proposal'
 
-const icons: Record<Node['kind'], IconName> = { study: 'book', branch: 'fork', run: 'lab', proposal: 'idea', sweep: 'table' }
+const icons: Record<Node['kind'], IconName> = { study: 'book', branch: 'fork', run: 'lab', proposal: 'idea', sweep: 'table',
+  idea: 'chat', direction: 'compass', papers: 'book' }
 
 export function Spot({ node, at, current, context, highlight, pick, open }: {
   node: Node; at: { x: number; y: number }; current: boolean; context?: Context; highlight: string[]
@@ -40,7 +43,7 @@ export function Spot({ node, at, current, context, highlight, pick, open }: {
 }) {
   const style: CSSProperties = { left: at.x, top: at.y }
   const shared = { 'data-node': node.key, 'data-kind': node.kind, 'data-mark': node.mark, 'data-current': current, 'data-dashed': dashed(node), style }
-  const gem = <Gem icon={node.kind === 'run' ? marks[node.mark!][0] : icons[node.kind]} />
+  const gem = <Gem icon={node.kind === 'run' ? marks[node.mark!][0] : node.kind === 'study' && node.began ? beginIcons[node.began] : icons[node.kind]} />
   if (node.kind === 'run') {
     const { run, mark } = node
     const id = run.run_id
@@ -65,7 +68,20 @@ export function Spot({ node, at, current, context, highlight, pick, open }: {
 
 export function caption(node: Exclude<Node, { kind: 'run' }>): [title: string, sub: string, code?: string] {
   switch (node.kind) {
-    case 'study': return [node.study.question, (node.study.synthetic ? '合成样例' : '真实研究') + ' · ' + node.study.id]
+    case 'study': {
+      const { question, synthetic, id } = node.study
+      return [question, (synthetic ? '合成样例' : '真实研究') + ' · ' + (node.began ? '从' + began[node.began] + '开始' : id), id]
+    }
+    case 'idea': return [node.idea.content.text, '想法 · ' + leanings[node.idea.content.kind]]
+    case 'direction': {
+      const { explanations } = node.direction.content
+      const { outlook } = node.direction
+      return [explanations.map(e => e.text).join(' / '), !outlook ? explanations.length + ' 个解释 · 这次没有读到' : outlook.competing ? explanations.length + ' 个竞争解释 · 预期' : '1 个解释 · 预期', node.direction.ref.id]
+    }
+    case 'papers': {
+      const { sources, works, state } = node.notes
+      return ['文献', works === undefined ? state.sources === 'withheld' ? '内容暂时不能显示' : '这次没有读到' : works ? works.articles + ' 篇 · ' + works.independent + ' 份独立来源' : '读到 ' + sources.length + ' 篇 · 独立来源数无法核实']
+    }
     case 'branch': return [node.branch.label, node.plan ? scopeName(node.plan.proposal.scope) : node.branch.runs.length + ' 次运行', node.branch.id]
     case 'proposal': return [node.plan.proposal.label, scopeName(node.plan.proposal.scope), node.plan.proposal.id]
     case 'sweep': return ['逐组恢复扫描', '已运行 ' + node.items.filter(i => i.mark !== 'proposal').length + ' / ' + node.items.length]

@@ -176,6 +176,7 @@ def check_p08():
     for script in ("check.py", "acceptance/check.py", "test_night.py"):
         print(f"examples/p08-night/{script}", flush=True)
         subprocess.run([sys.executable, "-I", f"examples/p08-night/{script}"], check=True)
+    subprocess.run(["go", "test", "-count=1", "./internal/night/..."], check=True)
 
 
 def check_p10(results):

@@ -380,8 +380,8 @@ agent() { /usr/bin/python3 -I "$T/agent.py" "$1" "$PWD"; }
     await box.getByTestId('channel-sample-by').fill('synthetic-test')
     await box.getByTestId('channel-sample-run').click()
     await expect(box.getByTestId('channel-sample-run')).toHaveText('运行样例', { timeout: 60_000 })
-    const card = await this.id('channel-' + id).innerText()
-    expect(await this.id('channel-' + id + '-sample_passed').getAttribute('data-passed'), card).toBe('true')
+    // The list can still show an earlier reading when the answer is there.
+    await expect(this.id('channel-' + id + '-sample_passed')).toHaveAttribute('data-passed', 'true')
   }
 }
 

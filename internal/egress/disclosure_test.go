@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -243,6 +244,17 @@ func TestExactSupports(t *testing.T) {
 		}
 	}
 }
+
+// worked is the processor time that this program has used. No other test of the
+// package runs beside one that is not parallel, and other programs do not count.
+func worked(t *testing.T) time.Duration {
+	var u syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+}
+
 func TestDisclosureScale(t *testing.T) {
 	for _, overlap := range []bool{false, true} {
 		var items []aggregate
@@ -253,17 +265,17 @@ func TestDisclosureScale(t *testing.T) {
 			}
 			items = append(items, group(strconv.Itoa(i), span(start, 500), span(start+500, 500)))
 		}
-		start := time.Now()
+		start := worked(t)
 		judge := (&state{}).judge("s", nil)
 		for _, x := range items {
 			if reason, e := judge(x); reason != "" || e != nil {
 				t.Fatal(reason, e)
 			}
 		}
-		elapsed := time.Since(start)
+		elapsed := worked(t) - start
 		t.Logf("200 x 1000 overlap=%t %s", overlap, elapsed)
 		if elapsed > 2*time.Second {
-			t.Error("over two seconds")
+			t.Error("over two seconds of work")
 		}
 	}
 	var rows []vector

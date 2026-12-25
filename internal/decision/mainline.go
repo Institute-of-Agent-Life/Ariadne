@@ -114,26 +114,37 @@ func Implicit(d *branch.Dispatcher, study record.Study) (Mainline, error) {
 	return implicit(d, study, d.Baseline)
 }
 
-// told is Implicit in an opened handoff, where what applied at the sender's is on
-// record. Not everything that it follows from has to be here, and then it says so.
-func told(d *branch.Dispatcher, study record.Study) (Mainline, error) {
-	raw, e := os.ReadFile(filepath.Join(d.Workspace().Name(), "..", "bundle.json"))
+// ImplicitReceived returns what the sender of an opened handoff has on record as
+// the mainline before the first choice, and for which study. It reads nothing
+// else. Use it only if it is certain that nothing was chosen.
+func ImplicitReceived(r *os.Root) (record.Study, *Mainline, error) {
+	raw, e := os.ReadFile(filepath.Join(r.Name(), "..", "bundle.json"))
 	var x struct {
 		Study    record.Study
 		Mainline *Mainline
 		Seal     string `json:"preview_sha256"`
 	}
 	if e != nil || json.Unmarshal(raw, &x) != nil || storage.Seal(raw) != x.Seal {
-		return Mainline{}, fmt.Errorf("%w：收到的包的清单 bundle.json 缺失或改变", record.ErrDamaged)
+		return record.Study{}, nil, fmt.Errorf("%w：收到的包的清单 bundle.json 缺失或改变", record.ErrDamaged)
+	}
+	return x.Study, x.Mainline, nil
+}
+
+// told is Implicit in an opened handoff, where what applied at the sender's is on
+// record. Not everything that it follows from has to be here, and then it says so.
+func told(d *branch.Dispatcher, study record.Study) (Mainline, error) {
+	from, sent, e := ImplicitReceived(d.Workspace())
+	if e != nil {
+		return Mainline{}, e
 	}
 	own, e := Implicit(d, study)
-	if e != nil || x.Study != study || x.Mainline == nil {
+	if e != nil || from != study || sent == nil {
 		return own, e
 	}
-	if sent := x.Mainline; sent.Run != "" && (own.Run != sent.Run || own.RunSHA256 != sent.RunSHA256) {
+	if sent.Run != "" && (own.Run != sent.Run || own.RunSHA256 != sent.RunSHA256) {
 		sent.Reason += "（依寄件端记录，原件未附）"
 	}
-	return *x.Mainline, nil
+	return *sent, nil
 }
 
 // mainline describes a run as a mainline of now.

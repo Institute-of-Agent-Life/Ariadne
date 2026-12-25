@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import { connection, openCore, options, storage } from './core'
+import { picking, readable } from './files'
 import { leaving } from './leave'
 
 app.whenReady().then(() => {
@@ -19,11 +20,18 @@ app.whenReady().then(() => {
   let quit = false
   const core = connection(() => openCore(options(process.argv, process.env)))
   const exit = leaving(core.last, () => win.destroy(), () => win.webContents.reload())
+  const files = picking(async kind => {
+    const { filePaths } = await dialog.showOpenDialog(win, kind === 'folder' ? { properties: ['openDirectory'] }
+      : { properties: ['openFile', 'multiSelections'], filters: kind === 'papers' ? [{ name: '文献', extensions: readable }] : [] })
+    return filePaths
+  }, (path, body) => core.request('CHUNK', path, body))
   ipcMain.handle('ariadne:request', async (event, method, path, body) => {
     if (event.senderFrame !== win.webContents.mainFrame) throw Error('请求来源无效')
     try {
       if (method === 'CLOSING') return await exit.closing()
       if (method === 'LEAVE') return await exit.leave(path === 'anyway')
+      if (method === 'PICK') return await files.pick(path)
+      if (method === 'CHUNK') return await files.chunk(path, body)
       return await core.request(method, path, body)
     } catch (error) {
       return { error: { code: 'internal', run: null, message: (error as Error).message } }

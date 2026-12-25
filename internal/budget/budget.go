@@ -4,6 +4,8 @@ package budget
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,8 +45,9 @@ type Config struct {
 	Prices   map[string]int64  `json:"prices"`
 	// Listed says that prices.json was kept when this was published.
 	Listed bool `json:"listed,omitempty"`
-	// Begun says, in prices.json only, that the file of this version may not be there yet.
-	Begun bool `json:"begun,omitempty"`
+	// Begun says, in prices.json only, that the file of this version may not be there
+	// yet. It is the digest of what that file will say.
+	Begun string `json:"begun,omitempty"`
 	// Repaired says what was gone when the researcher published this.
 	Repaired *jobs.Loss `json:"repaired,omitempty"`
 	repaired bool       // this or an earlier version
@@ -173,11 +176,11 @@ func currentLocked(s *jobs.Store) (Config, error) {
 	// after it, so it can be one behind. Work from before the versions said so can lack it.
 	raw, err := s.Root.ReadFile("budget/prices.json")
 	var last Config
-	known := err == nil && json.Unmarshal(raw, &last) == nil && last.Schema != ""
+	known := err == nil && json.Unmarshal(raw, &last) == nil && last.Schema != "" && (last.Begun == "" || last.Begun == last.digest())
 	if !known {
 		last = Config{}
 	}
-	if last.Begun && highest <= last.Version {
+	if last.Begun != "" && highest <= last.Version {
 		if e = last.finish(s); e != nil {
 			return c, e
 		}
@@ -273,7 +276,7 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 		if old.Version != base {
 			return jobs.ErrConflict
 		}
-		c.Version, c.Listed, c.Begun = old.Version+1, true, true
+		c.Version, c.Listed, c.Begun = old.Version+1, true, ""
 		c.Schema = "ariadne.budget/v1"
 		for _, v := range c.Prices {
 			if v < 0 {
@@ -309,6 +312,7 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 				return e
 			}
 		}
+		c.Begun = c.digest()
 		if e = s.SaveLocked("budget/prices.json", c); e != nil {
 			return e
 		}
@@ -319,12 +323,20 @@ func publish(s *jobs.Store, c Config, confirmed bool, base int, lost bool) error
 	})
 }
 
+// digest is of the version without the mark that it was begun.
+func (c Config) digest() string {
+	c.Begun = ""
+	raw, _ := json.Marshal(c)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 func (c Config) file() string { return fmt.Sprintf("budget/v%d.json", c.Version) }
 
 // finish writes the version that the shortcut has begun with. If that is cut off, the
 // next look goes on with it: the researcher has confirmed it, with all that was lost.
 func (c Config) finish(s *jobs.Store) error {
-	c.Begun = false
+	c.Begun = ""
 	if c.Repaired != nil && c.Repaired.Exempt != "" { // from now on no work is excused for its age
 		if e := s.SaveLocked(meteringFile, Metering{Schema: "ariadne.metering/v1", Legacy: []string{}, Since: c.Version}); e != nil {
 			return e
@@ -372,6 +384,8 @@ type Metering struct {
 	Since int `json:"since,omitempty"`
 }
 type reservation struct {
+	// Version is there in case the commitment is lost.
+	Version int `json:"budget_version,omitempty"`
 	Request
 	Amount int64            `json:"amount"`
 	Start  time.Time        `json:"start"`

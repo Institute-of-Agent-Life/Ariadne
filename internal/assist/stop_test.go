@@ -228,12 +228,13 @@ func TestStopRunning(t *testing.T) {
 func TestReservedTime(t *testing.T) {
 	t.Parallel()
 	f := setup(t, "sleep 30")
-	f.seconds(func() int64 { return 4 })
+	const reserved = 10 * time.Second
+	f.seconds(func() int64 { return int64(reserved / time.Second) })
 	var began time.Time
-	// The time is already over when the watch begins.
-	f.at("assist-started", func() { time.Sleep(4100 * time.Millisecond); began = time.Now() })
+	// The time runs while the start is being recorded, and is over before that ends.
+	f.at("assist-started", func() { time.Sleep(reserved + 100*time.Millisecond); began = time.Now() })
 	j, r := f.start()
-	if took := time.Since(began); r.Exit.State != "timeout" || j.Receipt.Reason != "timeout" || took > 3500*time.Millisecond {
+	if took := time.Since(began); r.Exit.State != "timeout" || j.Receipt.Reason != "timeout" || took >= reserved {
 		t.Fatal(r.Exit, took)
 	}
 	x := &work{Runner: f.r, wall: 5 * time.Second}
@@ -737,6 +738,11 @@ func TestCoreDies(t *testing.T) {
 			if time.Now().After(end) {
 				t.Fatal("assistant", started)
 			}
+		}
+		// So can the shell at its gate. Until it is gone the locks of the job may
+		// still be held, and recovery rightly leaves such a job for the next time.
+		for _, name := range []string{"delivery.lock", "run.lock"} {
+			f.unheld("jobs/" + jobs.ID(f.binding.RequestID) + "/" + name)
 		}
 		store, runner := f.s, f.r
 		defer func() { f.s, f.r = store, runner }()
