@@ -179,7 +179,7 @@ func TestPriceChanges(t *testing.T) {
 	d := setup(t)
 	s := &jobs.Store{Root: d.Workspace(), Reserve: func(*jobs.Job) error { return jobs.ErrBudget }}
 	x := jobs.SearchBinding{Library: "one", QuerySHA256: "q", FiltersSHA256: "f", Disciplines: []string{"d"}, Egress: "e", Price: 3}
-	x.Study.ID, x.Study.Synthetic = t01.ID, true
+	x.Study.ID, x.Study.Synthetic = t01.ID, jobs.Synthetic
 	raw, e := json.Marshal(x)
 	must(t, e)
 	b := jobs.Binding{RequestID: "find", Kind: jobs.LibrarySearch, TaskID: "find", StepKey: "find", OriginStep: "find", Executor: strings.Repeat("1", 64), Args: raw, ArgumentsSHA256: fs.Hash(raw)}

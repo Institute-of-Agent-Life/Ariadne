@@ -14,6 +14,8 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/serve"
 )
 
 // taskInput is the file that describes a task or a capability test.
@@ -67,11 +69,12 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 		return v
 	}
 	runs, workspace := text("runs", "published runs directory"), text("workspace", "workspace directory")
-	var channel, in, task, study, sample, request, words *string
+	var channel, in, task, study, synthetic, sample, request, words *string
 	var seen string
 	switch action {
 	case "probe":
 		channel, study = text("channel", "channel settings file"), text("study", "study id")
+		synthetic = text("synthetic", "true for a synthetic study, false for a real one")
 	case "capability":
 		channel, in, sample = text("channel", "channel settings file"), text("in", "JSON request path"), text("sample", "sample records file")
 	case "create":
@@ -95,7 +98,7 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 			return nil, fmt.Errorf("%w：缺 -%s", usage, name)
 		}
 	}
-	if flags.NArg() != 0 {
+	if flags.NArg() != 0 || synthetic != nil && *synthetic != "true" && *synthetic != "false" {
 		return nil, usage
 	}
 	var q agent.Request
@@ -122,14 +125,14 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 	defer cancel()
 	switch action {
 	case "probe":
-		return r.Probe(ctx, q.Settings, *study)
+		return r.Probe(ctx, q.Settings, refs.Study{ID: *study, Synthetic: *synthetic == "true"})
 	case "capability":
 		raw, e := os.ReadFile(*sample)
 		if e != nil {
 			return nil, e
 		}
 		q.Sample = string(raw)
-		return said(*runs, *workspace, q.Study)(r.Capability(ctx, q))
+		return said(*runs, *workspace, serve.OpenShownLog(*runs, *workspace).StudyOf(q.Base))(r.Capability(ctx, q))
 	case "create":
 		if q.Copy == "" {
 			shown, e := r.Preview(q)
@@ -146,14 +149,14 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 	case "input":
 		return r.AddInput(*task, *request, *words)
 	case "run":
-		return said(*runs, *workspace, taskStudy(*workspace, *task))(r.Advance(ctx, *task))
+		return said(*runs, *workspace, taskStudy(*runs, *workspace, *task))(r.Advance(ctx, *task))
 	case "stop":
 		if e = r.Stop(*task); e != nil {
 			return nil, e
 		}
 		fallthrough
 	case "show":
-		return said(*runs, *workspace, taskStudy(*workspace, *task))(r.Show(*task))
+		return said(*runs, *workspace, taskStudy(*runs, *workspace, *task))(r.Show(*task))
 	}
 	ids, e := r.Tasks()
 	if e != nil {
@@ -165,7 +168,7 @@ func taskAction(args []string, stderr io.Writer) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		one, e := said(*runs, *workspace, v.Task.Study)(map[string]any{"task": v.Task, "kind": v.Spec.Kind, "stopped": v.Stopped, "turns": len(v.Turns), "usage": v.Usage, "evidence": v.Evidence}, nil)
+		one, e := said(*runs, *workspace, serve.About{ID: v.Task.Study, Kind: v.Task.Synthetic})(map[string]any{"task": v.Task, "kind": v.Spec.Kind, "stopped": v.Stopped, "turns": len(v.Turns), "usage": v.Usage, "evidence": v.Evidence}, nil)
 		if e != nil {
 			return nil, e
 		}

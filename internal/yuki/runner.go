@@ -151,12 +151,16 @@ func (r *Runner) authorized(b jobs.Binding, a egress.Access) error {
 	if e = json.Unmarshal(raw, &o); e != nil {
 		return e
 	}
-	p, e := policy.Current(r.Store, o.Study)
+	study, e := o.Owner("工作 " + j.ID)
+	if e != nil {
+		return e
+	}
+	p, e := policy.Current(r.Store, study)
 	if e != nil {
 		return e
 	}
 	q, e := p.Authorize(j, o, policy.Action(j, false))
-	if e == nil && (q.Study != a.Study || q.Channel != a.Channel) {
+	if e == nil && (q.Study != a.Study || q.Synthetic != a.Synthetic || q.Channel != a.Channel) {
 		e = fmt.Errorf("%w: 授予與外發內容不屬於同一研究或通道", policy.ErrDenied)
 	}
 	return e
@@ -173,7 +177,7 @@ func (r *Runner) record(id string) (rec egress.Record, e error) {
 	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.ID != id {
 		return rec, egress.ErrRestricted
 	}
-	return rec, nil
+	return r.Catalog.Settle(r.Store.Root, rec), nil
 }
 
 // Prepare checks and stores what a request would send. It sends nothing.

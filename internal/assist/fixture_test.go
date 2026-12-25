@@ -20,6 +20,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 const secretName, secretValue = "ARIADNE_TEST_TOKEN", "synthetic-credential-7Q2x"
@@ -131,7 +132,7 @@ type fixture struct {
 }
 
 func object() policy.Object {
-	return policy.Object{Study: "t01", BaseRunSHA256: study.sha, WallSeconds: 60}
+	return policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: study.sha, WallSeconds: 60}
 }
 
 func attached(root *os.Root) *jobs.Store {
@@ -169,7 +170,7 @@ func setup(t *testing.T, body string) *fixture {
 	must(t, f.s.Locked(func() error {
 		return f.s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "fake", By: "synthetic"})
 	}))
-	f.access = egress.Access{Recipient: f.fp, Study: "t01", Channel: "fake", Level: "summary", PolicyVersion: 1}
+	f.access = egress.Access{Recipient: f.fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "fake", Level: "summary", PolicyVersion: 1}
 	f.binding = f.stage("request")
 	return f
 }
@@ -177,9 +178,9 @@ func setup(t *testing.T, body string) *fixture {
 // publish writes the next policy version, with or without the grant.
 func (f *fixture) publish(granted bool) {
 	f.Helper()
-	p, e := policy.Current(f.s, "t01")
+	p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 	must(f.T, e)
-	p.Study = "t01"
+	p.Study, p.Synthetic = "t01", jobs.Synthetic
 	p.Channels = map[string]policy.Channel{"fake": {Fingerprint: f.fp, Autonomy: "explore", Egress: "summary"}}
 	p.Grants = nil
 	if granted {
@@ -247,6 +248,23 @@ func rounds(t *testing.T, names []string, run func(*fixture, string)) {
 func (f *fixture) body(text string) {
 	f.Helper()
 	must(f.T, os.WriteFile(f.tools+"/body", []byte(text+"\n"), 0600))
+}
+
+// unheld waits until no process holds a lock file. One that stays held fails the test.
+func (f *fixture) unheld(name string) {
+	f.Helper()
+	l, e := f.s.Root.OpenFile(name, os.O_RDWR, 0)
+	if errors.Is(e, os.ErrNotExist) {
+		return
+	}
+	must(f.T, e)
+	defer l.Close()
+	for end := time.Now().Add(20 * time.Second); syscall.Flock(int(l.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			f.Fatal("still held: ", name)
+		}
+	}
+	must(f.T, syscall.Flock(int(l.Fd()), syscall.LOCK_UN))
 }
 
 func (f *fixture) job() *jobs.Job {

@@ -288,7 +288,7 @@ func (c *visit) starts() (any, error) {
 	}
 	list, left := []library.Listed{}, []unread{}
 	for _, x := range all {
-		if _, bad := c.bench.Shown.Said("task", x.Study.ID, x, nil); bad != nil {
+		if _, bad := c.bench.Shown.Said("task", Whole(x.Study), x, nil); bad != nil {
 			lost = append(lost, library.Unlisted{Study: x.Study, Err: bad})
 		} else {
 			list = append(list, x)
@@ -615,7 +615,7 @@ type database struct {
 
 // Databases lists what a study can ask. The scripts answer only synthetic ones.
 func (b *Bench) Databases(study refs.Study) ([]database, error) {
-	p, e := policy.Current(b.d.Jobs(), study.ID)
+	p, e := policy.Current(b.d.Jobs(), study)
 	if e != nil {
 		return nil, e
 	}

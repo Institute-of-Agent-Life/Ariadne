@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func saveTurn(t *testing.T, s *jobs.Store, j *jobs.Job, at time.Time) string {
@@ -78,7 +79,7 @@ func TestOneUsageSource(t *testing.T) {
 			check(t, s.Recover())
 			got, e := s.Get(j.ID)
 			check(t, e)
-			st, e := Status(s, "s", "")
+			st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "")
 			check(t, e)
 			r, e := existing(s, j.ID)
 			check(t, e)
@@ -128,7 +129,7 @@ func TestSettledSeconds(t *testing.T) {
 			for range 2 {
 				check(t, s.Recover())
 			}
-			st, e := Status(s, "s", "")
+			st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "")
 			check(t, e)
 			if v := held(t, s, j.ID); v.Settled.Seconds != want || st.Seconds != want {
 				t.Fatal(v.Settled.Seconds, st.Seconds)
@@ -158,7 +159,7 @@ func TestUpgradedPreview(t *testing.T) {
 			}
 			request, e := s.Root.ReadFile("requests/old.json")
 			check(t, e)
-			wire(s, Request{Study: "s", Channel: "local", Local: true, Seconds: 1})
+			wire(s, Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "local", Local: true, Seconds: 1})
 			for range 2 {
 				check(t, s.Recover())
 			}
@@ -166,7 +167,7 @@ func TestUpgradedPreview(t *testing.T) {
 			check(t, e)
 			again, e := s.Root.ReadFile("requests/old.json")
 			check(t, e)
-			st, e := Status(s, "s", "")
+			st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "")
 			check(t, e)
 			if j.Exec != "abandoned" || string(again) != string(request) || st.Processes != 0 || st.Count != 0 {
 				t.Fatal(j.Exec, st)

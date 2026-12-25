@@ -10,6 +10,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func reopened(t *testing.T, s *jobs.Store) *jobs.Store {
@@ -49,7 +50,7 @@ func TestReplacedReview(t *testing.T) {
 			first, e := RiskState(s, j.ID)
 			requireOK(t, e)
 			old := jobs.ID(first.Review.RequestID)
-			p, e := Current(s, "study")
+			p, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 			requireOK(t, e)
 			switch kind {
 			case "unregistered":
@@ -159,7 +160,7 @@ func TestDependentOrder(t *testing.T) {
 
 func TestToolCheckpoint(t *testing.T) {
 	s, b, peer := setupFlow(t, "dependencies")
-	p, e := Current(s, "study")
+	p, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 	requireOK(t, e)
 	p.Risks = []string{"read_summary"}
 	p.Grants = append(p.Grants, Grant{ID: "tool", Action: "read_summary", Fingerprint: b.Executor, Object: flowObject(), ExpiresAt: time.Now().Add(time.Hour)})
@@ -306,12 +307,12 @@ func TestStoppedWait(t *testing.T) {
 	for _, at := range []string{"", "stop_requested", "abandoned-synced"} {
 		t.Run("cut "+at, func(t *testing.T) {
 			s, b, peer := setupFlow(t, "fee-first")
-			requireOK(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"a/model_call": 0, "b/model_call": 0}, Studies: map[string]budget.Limits{"study": {Cost: 6, Count: 1}}}, true, 1))
+			requireOK(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"a/model_call": 0, "b/model_call": 0}, Studies: map[string]budget.Limits{"study@synthetic": {Cost: 6, Count: 1}}}, true, 1))
 			calls := 0
 			j, e := s.ExecuteExternal(b, flowRun(s, &calls))
 			requireOK(t, e)
 			requireOK(t, budget.Confirm(s, j.ID, 6, true))
-			if st, e := budget.Status(s, "study", ""); e != nil || st.Queued != 6 || st.Count != 1 {
+			if st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, ""); e != nil || st.Queued != 6 || st.Count != 1 {
 				t.Fatal(st, e)
 			}
 			s.Fault = func(stage string) error {
@@ -324,7 +325,7 @@ func TestStoppedWait(t *testing.T) {
 				t.Fatal(e)
 			}
 			s.Fault = nil
-			p, e := Current(s, "study")
+			p, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 			requireOK(t, e)
 			grants := p.Grants
 			p.Grants = nil
@@ -332,7 +333,7 @@ func TestStoppedWait(t *testing.T) {
 			s = reopened(t, s)
 			got, e := s.Get(j.ID)
 			requireOK(t, e)
-			st, e := budget.Status(s, "study", "")
+			st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, "")
 			requireOK(t, e)
 			if !got.Terminal() || got.Exec == "unverified" || !got.StopRequested || got.Waiting != "" || st.Queued != 0 || st.Count != 0 || calls != 0 {
 				t.Fatal(got.Exec, got.Waiting, st, calls)
@@ -361,7 +362,7 @@ func TestStoppedWait(t *testing.T) {
 // unfinished publication to one that can release the run's slot.
 func TestReplayNeedsLedger(t *testing.T) {
 	s, _, _ := setupFlow(t, "budget")
-	p, e := Current(s, "study")
+	p, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 	requireOK(t, e)
 	requireOK(t, s.Locked(func() error {
 		j := &jobs.Job{Binding: jobs.Binding{Kind: "run", TaskID: "task", RequestID: "formal", StepKey: "formal", OriginStep: "formal", Executor: p.Channels["a"].Fingerprint, GrantIDs: []string{"gone"}, PolicyVersion: 1}, Schema: "ariadne.job/v1", ID: jobs.ID("formal"), Runs: "runs", Exec: "reserved", CostState: "reserved"}
@@ -387,7 +388,7 @@ func TestReplayNeedsLedger(t *testing.T) {
 		}
 	}
 	bare := &jobs.Store{Root: s.Root}
-	if _, e = Current(bare, "study"); !errors.Is(e, jobs.ErrUnverified) {
+	if _, e = Current(bare, refs.Study{ID: "study", Synthetic: true}); !errors.Is(e, jobs.ErrUnverified) {
 		t.Fatal("read the policy that is being withdrawn", e)
 	}
 	after := flowFiles(t, s)

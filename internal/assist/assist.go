@@ -224,6 +224,10 @@ func (x *work) notStarted(cause error) error {
 			code, detail = name, err.Error()
 		}
 	}
+	var unsaid *jobs.UnsaidError
+	if errors.As(cause, &unsaid) {
+		detail = unsaid.Error()
+	}
 	x.result.Exit = Exit{State: "not_started"}
 	x.reason(code, "", detail)
 	if err := x.save(); err != nil {

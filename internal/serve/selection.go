@@ -54,7 +54,7 @@ type selection struct {
 	Context   lineage.Context `json:"context"`
 	Question  string          `json:"question"`
 	RequestID string          `json:"request_id"`
-	Synthetic bool            `json:"synthetic"`
+	Synthetic *bool           `json:"synthetic"` // unsaid is not the same as real
 	Items     []selected      `json:"items"`
 	Note      string          `json:"note"`
 	Status    string          `json:"status"`
@@ -105,7 +105,7 @@ func (s *selection) request() createRequest {
 // Validate the stored snapshot independently of the current run, which may
 // have been moved or become unverifiable since the user saved the selection.
 func (s *selection) valid(id string) bool {
-	if s.Schema != schema || s.ID != id || selectionID(s.Context.Run, s.RequestID) != id || s.Question == "" || !s.request().valid() {
+	if s.Schema != schema || s.ID != id || selectionID(s.Context.Run, s.RequestID) != id || s.Question == "" || s.Synthetic == nil || !s.request().valid() {
 		return false
 	}
 	if _, err := time.Parse(time.RFC3339Nano, s.CreatedAt); err != nil {
@@ -197,7 +197,7 @@ func (a *api) create(w http.ResponseWriter, data []byte) {
 	s := &selection{
 		Schema: schema, ID: selectionID(run.ID, c.RequestID), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Context: c.Context, Question: run.Declaration.Study.Question, RequestID: c.RequestID,
-		Synthetic: run.Declaration.Synthetic, Note: c.Note,
+		Synthetic: &run.Declaration.Synthetic, Note: c.Note,
 	}
 	reader := a.records(run)
 	for _, p := range c.Items {
@@ -227,7 +227,7 @@ func (a *api) create(w http.ResponseWriter, data []byte) {
 // an eligible one.
 func (s *selection) belongs(run *lineage.Run) bool {
 	d := run.Declaration
-	return s.Context.Run == run.ID && s.Context.Study == d.Study.ID && s.Context.Branch == d.Branch.ID && s.Synthetic == d.Synthetic
+	return s.Context.Run == run.ID && s.Context.Study == d.Study.ID && s.Context.Branch == d.Branch.ID && *s.Synthetic == d.Synthetic
 }
 
 // Refresh only this response. Saved excerpts and metadata are never rewritten.

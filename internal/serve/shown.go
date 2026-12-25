@@ -20,6 +20,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
@@ -123,10 +124,24 @@ type estimated struct {
 	result figures
 }
 
-// estimated lists the runs of a study that can be used, with their results. A
-// delivery does not say whether its study is synthetic, so it may be of either.
-// Without a study these are the runs of all.
-func (c *census) estimated(study string) (out []estimated, e error) {
+// About is the study that an answer is about, as far as anybody can tell. Records
+// from before the kind was written may be about the real study or the synthetic one
+// with that id, and what names no study may be about any.
+type About struct {
+	ID   string
+	Kind jobs.StudyKind
+}
+
+func Whole(study refs.Study) About { return About{study.ID, jobs.KindOf(study.Synthetic)} }
+
+func (a About) may(be refs.Study) bool {
+	return a.ID == "" || a.ID == be.ID && (a.Kind == jobs.Unsaid || a.Kind == jobs.KindOf(be.Synthetic))
+}
+
+// estimated lists the runs that can be used and that an answer may be about, with
+// their results. Where the kind is not known these are the runs of both studies. The
+// log has no field to say so: in both it looks like a result that was seen.
+func (c *census) estimated(study About) (out []estimated, e error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	dirs, e := os.ReadDir(c.runs)
@@ -137,7 +152,7 @@ func (c *census) estimated(study string) (out []estimated, e error) {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
 		}
-		if s, usable := c.owner(d.Name()); usable && (study == "" || s.ID == study) {
+		if s, usable := c.owner(d.Name()); usable && study.may(s) {
 			out = append(out, estimated{d.Name(), c.known[d.Name()].result})
 		}
 	}
@@ -350,13 +365,13 @@ func (l *ShownLog) Quoted(surface string, value any) error {
 		}
 		return l.Note(cmp.Or(surface, "sweep"), runs...)
 	case *branch.Proposal:
-		return l.NoteReply(cmp.Or(surface, "task"), l.studyOf(v.Base.Run), v)
+		return l.NoteReply(cmp.Or(surface, "task"), l.StudyOf(v.Base.Run), v)
 	case *branch.ProposalState:
-		return l.NoteReply(cmp.Or(surface, "task"), l.studyOf(v.Proposal.Base.Run), v)
+		return l.NoteReply(cmp.Or(surface, "task"), l.StudyOf(v.Proposal.Base.Run), v)
 	case *branch.Adoption:
-		return l.NoteReply(cmp.Or(surface, "task"), v.Study, v)
+		return l.NoteReply(cmp.Or(surface, "task"), Whole(refs.Study{ID: v.Study, Synthetic: v.Synthetic}), v)
 	case *branch.Judgment, []branch.Judgment, []branch.Refusal:
-		return l.NoteReply(cmp.Or(surface, "task"), "", v)
+		return l.NoteReply(cmp.Or(surface, "task"), About{}, v)
 	case []branch.ProposalState:
 		for i := range v {
 			if e := l.Quoted(surface, &v[i]); e != nil {
@@ -379,10 +394,13 @@ func (l *ShownLog) Quoted(surface string, value any) error {
 	return nil
 }
 
-// studyOf names the study of a run that can be used, or none.
-func (l *ShownLog) studyOf(run string) string {
-	x, _ := l.Archived(run)
-	return x.Study.ID
+// StudyOf names the study of a run that can be used, or none.
+func (l *ShownLog) StudyOf(run string) About {
+	x, e := l.Archived(run)
+	if e != nil {
+		return About{}
+	}
+	return Whole(x.Study)
 }
 
 // withBound adds the model that a derived run was proposed for. Any other run

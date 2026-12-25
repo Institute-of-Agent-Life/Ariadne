@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestLimits(t *testing.T) {
@@ -19,7 +20,7 @@ func TestLimits(t *testing.T) {
 			s := &jobs.Store{Root: root}
 			max := Limits{}
 			channel := Limits{}
-			r := Request{Study: "study", Channel: "channel", Grant: "g", Local: true, Seconds: 6, Price: "p"}
+			r := Request{Study: "study", Synthetic: jobs.Synthetic, Channel: "channel", Grant: "g", Local: true, Seconds: 6, Price: "p"}
 			switch limit {
 			case "cost":
 				max.Cost = 10
@@ -32,7 +33,7 @@ func TestLimits(t *testing.T) {
 			case "grant":
 				r.Limits.Count = 1
 			}
-			c := Config{Studies: map[string]Limits{"study": max}, Channels: map[string]Limits{"study/channel": channel}, Prices: map[string]int64{"p": 6}}
+			c := Config{Studies: map[string]Limits{"study@synthetic": max}, Channels: map[string]Limits{"study@synthetic/channel": channel}, Prices: map[string]int64{"p": 6}}
 			if Publish(s, c, false, 0) == nil {
 				t.Fatal("unconfirmed")
 			}
@@ -63,7 +64,7 @@ func TestUnknownPrice(t *testing.T) {
 	}
 	defer root.Close()
 	s := &jobs.Store{Root: root}
-	r := Request{Study: "s", Channel: "ch", Price: "missing"}
+	r := Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "ch", Price: "missing"}
 	s.Reserve = func(j *jobs.Job) error { return Reserve(s, j, r) }
 	s.Charge = func(j *jobs.Job, key string, cost int64) error { return Charge(s, j, key, cost) }
 	j, e := s.Dispatch(jobs.Binding{Kind: "model_turn", TaskID: "task", RequestID: "u", OriginStep: "o", StepKey: "s", ContextID: "ctx", ContextSHA256: "hash"})
@@ -86,7 +87,7 @@ func TestUnknownPrice(t *testing.T) {
 	if e = s.FinishExternal(j.ID, jobs.Receipt{JobID: j.ID, Outcome: "succeeded"}); e != nil {
 		t.Fatal(e)
 	}
-	stat, e := Status(s, "s", "ch")
+	stat, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "ch")
 	if e != nil || stat.Committed != 9 || stat.Unknown != 9 {
 		t.Fatal(stat, e)
 	}
@@ -95,7 +96,7 @@ func TestUnknownPrice(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	stat, e = Status(s, "s", "ch")
+	stat, e = Status(s, refs.Study{ID: "s", Synthetic: true}, "ch")
 	if e != nil || stat.Consumed != 7 || stat.Committed != 0 {
 		t.Fatal(stat, e)
 	}
@@ -109,10 +110,10 @@ func TestQueuedLimits(t *testing.T) {
 	}
 	defer root.Close()
 	s := &jobs.Store{Root: root}
-	if e = Publish(s, Config{Studies: map[string]Limits{"s": {Cost: 10}}}, true, 0); e != nil {
+	if e = Publish(s, Config{Studies: map[string]Limits{"s@synthetic": {Cost: 10}}}, true, 0); e != nil {
 		t.Fatal(e)
 	}
-	r := Request{Study: "s", Channel: "c", Price: "missing"}
+	r := Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "c", Price: "missing"}
 	s.Reserve = func(j *jobs.Job) error { return Reserve(s, j, r) }
 	for _, id := range []string{"one", "two"} {
 		j, e := s.Dispatch(jobs.Binding{Kind: "model_turn", TaskID: "task", RequestID: id, OriginStep: id, StepKey: id, ContextID: "ctx", ContextSHA256: "hash"})
@@ -124,7 +125,7 @@ func TestQueuedLimits(t *testing.T) {
 			t.Error("queue overcommit", id, e)
 		}
 	}
-	st, e := Status(s, "s", "c")
+	st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "c")
 	if e != nil || st.Queued != 6 {
 		t.Fatal(st, e)
 	}
@@ -137,7 +138,7 @@ func TestUnknownRemainsPending(t *testing.T) {
 	}
 	defer root.Close()
 	s := &jobs.Store{Root: root}
-	r := Request{Study: "s", Channel: "ch", Price: "p"}
+	r := Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "ch", Price: "p"}
 	s.Reserve = func(j *jobs.Job) error { return Reserve(s, j, r) }
 	j, e := s.Dispatch(jobs.Binding{Kind: "model_turn", TaskID: "t", RequestID: "wait", StepKey: "s", OriginStep: "o", ContextID: "c", ContextSHA256: "digest"})
 	if e != nil || j.Waiting != "budget_confirm" {

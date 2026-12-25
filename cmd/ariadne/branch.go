@@ -201,11 +201,11 @@ func confirmAdoption(d *branch.Dispatcher, log *serve.ShownLog, request, proposa
 		Exception: &record.Exception{Proposal: proposal, Run: run}, Entry: record.EntryCLI})
 	var stale *decision.Stale
 	if errors.As(e, &stale) { // the preview is printed too
-		if bad := log.NoteReply("command", f.Study.ID, stale.Preview); bad != nil {
+		if bad := log.NoteReply("command", serve.Whole(f.Study), stale.Preview); bad != nil {
 			return nil, bad
 		}
 	}
-	return log.Said("command", f.Study.ID, done, e)
+	return log.Said("command", serve.Whole(f.Study), done, e)
 }
 
 func branchInput(file string, dst any) error {

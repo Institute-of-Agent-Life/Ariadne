@@ -7,6 +7,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestGrantCoverage(t *testing.T) {
@@ -15,8 +16,8 @@ func TestGrantCoverage(t *testing.T) {
 			r, _ := os.OpenRoot(t.TempDir())
 			defer r.Close()
 			s := &jobs.Store{Root: r}
-			o := Object{Study: "s", ChangeSHA256: "changed", Scripts: []string{"one", "added"}, Scopes: []string{"code"}}
-			j := &jobs.Job{ID: "j", Binding: jobs.Binding{Kind: kind, Executor: Local(), CodeChange: "change", GrantIDs: []string{"g"}}}
+			o := Object{Study: "s", Synthetic: jobs.Synthetic, ChangeSHA256: "changed", Scripts: []string{"one", "added"}, Scopes: []string{"code"}}
+			j := &jobs.Job{ID: "j", Binding: jobs.Binding{Kind: kind, Executor: Local(), CodeChange: "change", GrantIDs: []string{"g"}, PolicyVersion: 1}}
 			g := Grant{ID: "g", Fingerprint: j.Executor, ExpiresAt: time.Now().Add(time.Hour), Object: o, Action: "preview"}
 			if kind == "preview" {
 				g.Object.ChangeSHA256 = "other"
@@ -24,7 +25,7 @@ func TestGrantCoverage(t *testing.T) {
 				g.Action = "run_derived"
 				g.Object.Scripts = []string{"one"}
 			}
-			p := Policy{Study: "s", Grants: []Grant{g}}
+			p := Policy{Study: "s", Synthetic: jobs.Synthetic, Grants: []Grant{g}}
 			if Publish(s, p, false, 0) == nil {
 				t.Fatal("no confirmation")
 			}
@@ -75,10 +76,10 @@ func TestRevocationState(t *testing.T) {
 		}
 	}
 	s := &jobs.Store{Root: root}
-	o := Object{Study: "s"}
+	o := Object{Study: "s", Synthetic: jobs.Synthetic}
 	Attach(s, func(j *jobs.Job) (Object, error) { return o, nil })
 	fp := testIdentity(t, s, Executor{}).Fingerprint()
-	p := Policy{Study: "s", Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Action: "model_call", Object: o, Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour)}}}
+	p := Policy{Study: "s", Synthetic: jobs.Synthetic, Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Action: "model_call", Object: o, Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour)}}}
 	must(Publish(s, p, true, 0))
 	must(s.Locked(func() error {
 		return s.Task(jobs.Task{Study: "s", Synthetic: jobs.Synthetic, ID: "task", Channel: "c"})
@@ -108,7 +109,7 @@ func TestRevocationState(t *testing.T) {
 			t.Fatal("revocation missed", a.StopRequested, w.Outcome)
 		}
 		must(Publish(s, p, true, 2+i))
-		list, e := Withdrawn(s, "s")
+		list, e := Withdrawn(s, refs.Study{ID: "s", Synthetic: true})
 		must(e)
 		if len(list) != 2 || list[0].ContextID != "context" || list[1].ContextID != "context" {
 			t.Fatal(list)
@@ -123,10 +124,10 @@ func TestLostHold(t *testing.T) {
 	}
 	defer root.Close()
 	s := &jobs.Store{Root: root}
-	obj := Object{Study: "s"}
+	obj := Object{Study: "s", Synthetic: jobs.Synthetic}
 	Attach(s, func(*jobs.Job) (Object, error) { return obj, nil })
 	fp := testIdentity(t, s, Executor{}).Fingerprint()
-	p := Policy{Study: "s", Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, Action: "preview", Object: obj, ExpiresAt: time.Now().Add(time.Hour)}}}
+	p := Policy{Study: "s", Synthetic: jobs.Synthetic, Channels: map[string]Channel{"c": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, Action: "preview", Object: obj, ExpiresAt: time.Now().Add(time.Hour)}}}
 	if e = Publish(s, p, true, 0); e != nil {
 		t.Fatal(e)
 	}
@@ -157,12 +158,12 @@ func TestAlwaysAsk(t *testing.T) {
 	defer r.Close()
 	s.Root = r
 	fp := testIdentity(t, s, Executor{}).Fingerprint()
-	o := Object{Study: "study"}
-	p := Policy{Study: o.Study, Channels: map[string]Channel{"c": {fp, "trial", "summary"}}}
+	o := Object{Study: "study", Synthetic: jobs.Synthetic}
+	p := Policy{Study: o.Study, Synthetic: o.Synthetic, Channels: map[string]Channel{"c": {fp, "trial", "summary"}}}
 	if err := Publish(s, p, true, 0); err != nil {
 		t.Fatal(err)
 	}
-	p, e = Current(s, o.Study)
+	p, e = Current(s, refs.Study{ID: o.Study, Synthetic: true})
 	if e != nil || len(p.AlwaysAsk) != 7 {
 		t.Fatal(p, e)
 	}

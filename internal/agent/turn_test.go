@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,47 @@ func (f *fixture) commitment(id string) budget.Commitment {
 	var c budget.Commitment
 	must(f.t, json.Unmarshal(read(f.t, f.work+"/jobs/"+id+"/commitment.json"), &c))
 	return c
+}
+
+// What was composed for one study is not sent for the other one with the same id, also
+// if the policy of that one allows the same. A receipt from before the kind was recorded
+// is of the study that its run says.
+func TestTurnOfOtherStudy(t *testing.T) {
+	t.Parallel()
+	for name, sent := range map[string]int{"receipt": 0, "task": 0, "unsaid": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			q := f.request("mixed", "model/normal.json")
+			for _, f.real = range []bool{true, false} {
+				f.permit("summary", actions, q.Settings)
+			}
+			f.trust(q.Settings)
+			q.Limits.Turns = 1
+			id := f.start(q)
+			f.at("external-delivered", 1, func() {
+				at := f.show(id).Turns[0].Egress
+				files, other := []string{"egress/" + at + ".json", "egress/requests/" + at + ".json"}, `,"synthetic":false`
+				switch name {
+				case "task":
+					files = []string{"tasks/" + id + "/task.json"}
+				case "unsaid":
+					other = ""
+				}
+				for _, file := range files {
+					raw := read(t, f.work+"/"+file)
+					next := bytes.Replace(raw, []byte(`,"synthetic":true`), []byte(other), 1)
+					if bytes.Equal(raw, next) {
+						t.Error(file, "does not say the kind")
+					}
+					must(t, os.WriteFile(f.work+"/"+file, next, 0600))
+				}
+			})
+			if _, e := f.Advance(t.Context(), id); f.sent() != sent || sent == 1 && e != nil {
+				t.Error(f.sent(), e)
+			}
+		})
+	}
 }
 
 // Rule 1: a send that may have happened is never repeated and keeps its money.

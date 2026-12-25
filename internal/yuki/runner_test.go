@@ -22,6 +22,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
 
@@ -86,6 +87,7 @@ func TestTwoProcesses(t *testing.T) {
 	t.Parallel()
 	l, svc := serving(t, "summary")
 	svc.View = func(string) yukitest.View { return yukitest.View{Turn: "running"} }
+	svc.Count("POST", "/") // its lock orders the line above before the requests of another process
 	var wg sync.WaitGroup
 	out := make([]string, 3)
 	for i := range out {
@@ -126,6 +128,7 @@ func TestRestart(t *testing.T) {
 						return true
 					}
 				}
+				svc.Count("POST", "/") // its lock orders the lines above before the request of the child
 				must(t, cmd.Start())
 				close(started)
 				if cmd.Wait() == nil {
@@ -163,6 +166,41 @@ func TestRestart(t *testing.T) {
 			})
 		}
 	}
+}
+
+// What was sent before its record named the kind of study is followed to its end.
+func TestEarlierRecord(t *testing.T) {
+	t.Parallel()
+	l, svc := serving(t, "summary")
+	if childCommand(l, "accepted").Run() == nil {
+		t.Fatal("the child survived")
+	}
+	id := egressID(jobs.ID(l.request.ID))
+	for _, name := range []string{"egress/" + id + ".json", "egress/requests/" + id + ".json"} {
+		raw, e := l.Store.Root.ReadFile(name)
+		must(t, e)
+		old := bytes.Replace(raw, []byte(`"synthetic":true,`), nil, 1)
+		if bytes.Equal(old, raw) {
+			t.Fatal(name, string(raw))
+		}
+		must(t, l.Store.Root.WriteFile(name, old, 0600))
+	}
+	next := l.reopen(l.channel)
+	_, e := next.Follow(t.Context(), jobs.ID(l.request.ID))
+	must(t, e)
+	if j := l.job(); j.Exec != "exited" || svc.Count("POST", "/") != 1 {
+		t.Fatal(j.Exec, svc.Count("POST", "/"))
+	}
+	// The latest policy is asked with the terms of the record.
+	svc.Handle = func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
+		page := strings.HasSuffix(r.URL.Path, "/events")
+		if page {
+			yukitest.Reply(w, 200, map[string]any{"events": []any{}})
+		}
+		return page
+	}
+	_, e = next.Hints(t.Context(), jobs.ID(l.request.ID))
+	must(t, e)
 }
 
 // A second reader may not close a job whose submission is still on its way.
@@ -1035,7 +1073,7 @@ func TestRevoked(t *testing.T) {
 					l.revoke()
 					return
 				}
-				p, e := policy.Current(l.Store, "t01")
+				p, e := policy.Current(l.Store, refs.Study{ID: "t01", Synthetic: true})
 				must(t, e)
 				p.Channels["yuki"] = policy.Channel{Fingerprint: l.request.Access.Recipient, Autonomy: "explore", Egress: "summary"}
 				must(t, policy.Publish(l.Store, p, true, p.Version))
@@ -1157,7 +1195,7 @@ func TestPublishedMeanwhile(t *testing.T) {
 					return
 				}
 				l.fault = nil
-				p, e := policy.Current(l.Store, "t01")
+				p, e := policy.Current(l.Store, refs.Study{ID: "t01", Synthetic: true})
 				must(t, e)
 				x.edit(&p)
 				go func() { done <- policy.Publish(other, p, true, p.Version) }()
@@ -1170,7 +1208,7 @@ func TestPublishedMeanwhile(t *testing.T) {
 			if svc.Count("POST", "/") != x.posts || x.posts == 1 && (e != nil || j.Exec != "exited") || x.posts == 0 && (e == nil || j.Exec != "abandoned") {
 				t.Fatal(e, j.Exec, svc.Count("POST", "/"))
 			}
-			if p, e := policy.Current(l.Store, "t01"); e != nil || p.Version != 2 {
+			if p, e := policy.Current(l.Store, refs.Study{ID: "t01", Synthetic: true}); e != nil || p.Version != 2 {
 				t.Fatal(p.Version, e)
 			}
 		})
@@ -1312,18 +1350,22 @@ func TestSummaryBodies(t *testing.T) {
 // A grant for one study does not carry the content of another one.
 func TestOtherStudy(t *testing.T) {
 	t.Parallel()
-	for name, edit := range map[string]func(*lab){
-		"study": func(l *lab) {
-			// The grant belongs to t02. The channel of t01 allows summaries.
-			o := policy.Object{Study: "t02"}
+	// The grant belongs to another study. The channel of t01 allows summaries.
+	granted := func(id string, kind jobs.StudyKind) func(*lab) {
+		return func(l *lab) {
+			o := policy.Object{Study: id, Synthetic: kind}
 			fp := l.request.Access.Recipient
 			policy.Attach(l.Store, func(*jobs.Job) (policy.Object, error) { return o, nil })
-			must(t, policy.Publish(l.Store, policy.Policy{Study: "t02", Channels: l.policy.Channels, Grants: []policy.Grant{{ID: "delegate", Fingerprint: fp, Action: "yuki_delegate", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
-			p, e := policy.Current(l.Store, "t01")
+			must(t, policy.Publish(l.Store, policy.Policy{Study: id, Synthetic: kind, Channels: l.policy.Channels, Grants: []policy.Grant{{ID: "delegate", Fingerprint: fp, Action: "yuki_delegate", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+			p, e := policy.Current(l.Store, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			p.Grants = nil
 			must(t, policy.Publish(l.Store, p, true, p.Version))
-		},
+		}
+	}
+	for name, edit := range map[string]func(*lab){
+		"study":   granted("t02", jobs.Synthetic),
+		"same id": granted("t01", jobs.Real),
 		"channel": func(l *lab) { l.request.Access.Channel = "other" },
 	} {
 		l, svc := serving(t, "summary")
@@ -1356,13 +1398,13 @@ func (l *lab) excerpt(t *testing.T, until time.Time) string {
 	must(t, l.Store.Root.WriteFile("selections/"+id+"/selection.json", file, 0600))
 	record, e := os.ReadFile(archive.runs + "/" + archive.run + "/run.json")
 	must(t, e)
-	p, e := policy.Current(l.Store, "t01")
+	p, e := policy.Current(l.Store, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	fp := l.request.Access.Recipient
 	p.Grants = append(p.Grants, policy.Grant{ID: "read", Fingerprint: fp, Action: "read_excerpt", Limits: budget.Limits{Count: 1}, ExpiresAt: until,
-		Object: policy.Object{Study: "t01", BaseRunSHA256: digest(record), Selection: id, SelectionSHA256: digest(file)}})
+		Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: digest(record), Selection: id, SelectionSHA256: digest(file)}})
 	must(t, policy.Publish(l.Store, p, true, p.Version))
-	l.request.Access = egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "excerpt", PolicyVersion: 2, Selection: id, GrantID: "read"}
+	l.request.Access = egress.Access{Recipient: fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", Level: "excerpt", PolicyVersion: 2, Selection: id, GrantID: "read"}
 	l.say("請核對這一條：" + text)
 	return text
 }
@@ -1451,7 +1493,7 @@ func TestConfirmedCost(t *testing.T) {
 	svc.Handle = nil
 	j, e = l.Continue(t.Context(), j.ID)
 	must(t, e)
-	status, e := budget.Status(l.Store, "t01", "yuki")
+	status, e := budget.Status(l.Store, refs.Study{ID: "t01", Synthetic: true}, "yuki")
 	must(t, e)
 	if j.Exec != "exited" || svc.Count("POST", "/") != 1 || j.CostState != "unknown" || status.Unknown != 8 {
 		t.Fatal(j.Exec, j.CostState, status)

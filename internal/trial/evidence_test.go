@@ -123,6 +123,7 @@ func TestEvidence(t *testing.T) {
 	t.Run("TimeSource", func(t *testing.T) { t.Parallel(); timeSource(t, f, a, seq.Request) })
 	t.Run("Links", func(t *testing.T) { t.Parallel(); links(t, f) })
 	t.Run("Undetermined", func(t *testing.T) { t.Parallel(); undetermined(t, f) })
+	t.Run("Unfounded", func(t *testing.T) { t.Parallel(); unfounded(t, f) })
 	t.Run("Assignment", func(t *testing.T) { t.Parallel(); assignment(t, f) })
 }
 

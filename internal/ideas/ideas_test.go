@@ -1,10 +1,12 @@
 package ideas
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,9 +16,11 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
@@ -24,6 +28,7 @@ import (
 const synthetic = "synthetic-token-51c8"
 
 var catalog *egress.Catalog
+var fields = egress.Fields{Key: "comment_id", Account: "account", Text: "text", Label: "label", Relations: []string{"unit", "product", "month"}}
 
 func TestMain(m *testing.M) {
 	os.Setenv("IDEAS_TEST_TOKEN", synthetic)
@@ -49,7 +54,7 @@ func TestMain(m *testing.M) {
 			os.Setenv("IDEAS_TEST_RUN", run)
 		}
 		var e error
-		catalog, e = egress.Open(runs, run, egress.Fields{Key: "comment_id", Account: "account", Text: "text", Label: "label", Relations: []string{"unit", "product", "month"}})
+		catalog, e = egress.Open(runs, run, fields)
 		if e != nil {
 			panic(e)
 		}
@@ -109,7 +114,7 @@ func converse(t testing.TB) *conversation {
 	return c
 }
 
-var resource = policy.Object{Study: "t01"}
+var resource = policy.Object{Study: "t01", Synthetic: jobs.Synthetic}
 
 func openStore(t testing.TB, dir string) *jobs.Store {
 	root, e := os.OpenRoot(dir)
@@ -129,11 +134,11 @@ func connector(t testing.TB, dir, url, conversation string, grant bool) *Connect
 	fp := x.Executor.Fingerprint()
 	if grant {
 		must(t, policy.ConfirmExecutor(s, x.Executor, true))
-		must(t, policy.Publish(s, policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"yuki": {Fingerprint: fp, Autonomy: "explore", Egress: "summary"}},
+		must(t, policy.Publish(s, policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"yuki": {Fingerprint: fp, Autonomy: "explore", Egress: "summary"}},
 			Grants: []policy.Grant{{ID: "read", Fingerprint: fp, Action: "yuki_delegate", Object: resource, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 	}
 	return &Connector{Store: s, Client: c, Catalog: catalog, Conversation: conversation, Object: resource, GrantIDs: []string{"read"},
-		Access: egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "summary", PolicyVersion: 1},
+		Access: egress.Access{Recipient: fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", Level: "summary", PolicyVersion: 1},
 		Known:  func(x Target) (bool, error) { return x.Branch == "base" && x.Node == "x" && x.Version == "1", nil }}
 }
 func files(t testing.TB, s *jobs.Store, skip string) map[string]string {
@@ -198,7 +203,7 @@ func TestPull(t *testing.T) {
 			t.Error(d)
 		}
 	}
-	if d := got["e-1"]; d.Text != "先看\n第二行" || d.Target != (Target{"t01", "base", "x", "1"}) || d.TargetMissing || d.SourceChanged {
+	if d := got["e-1"]; d.Text != "先看\n第二行" || d.Target != (Target{"t01", "base", "x", "1", jobs.Synthetic}) || d.TargetMissing || d.SourceChanged {
 		t.Error(d)
 	}
 	if d := got["e-forged"]; !d.TargetMissing || d.Target.Node != "missing" || d.Target.Version != "7" {
@@ -341,7 +346,7 @@ func TestRevokedPull(t *testing.T) {
 		}
 		svc.set(list...)
 		revoke := func() {
-			p, e := policy.Current(c.Store, "t01")
+			p, e := policy.Current(c.Store, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			p.Grants = nil
 			must(t, policy.Publish(c.Store, p, true, p.Version))
@@ -380,13 +385,115 @@ func TestRevokedPull(t *testing.T) {
 			t.Error(when, "drafts", n)
 		}
 		var at cursor
-		must(t, c.load("ideas/cursors/"+digest([]string{svc.URL, "synthetic-entry", "notes", "t01"})+".json", &at))
+		must(t, c.load("ideas/cursors/"+digest([]string{svc.URL, "synthetic-entry", "notes", "t01@synthetic"})+".json", &at))
 		if at.After != map[string]string{"between": "e-49"}[when] {
 			t.Error(when, "cursor", at.After)
 		}
 		if svc.Count("GET", "/client/v1/conversations/") != map[string]int{"during": 1, "between": 2}[when] || when == "before" && svc.Count("", "/") != calls {
 			t.Error("read after the withdrawal")
 		}
+	}
+}
+
+// A real study can have the id of a synthetic one. A message names only the id,
+// so the run that it points at decides, and each study has a grant and a cursor
+// of its own.
+func TestTwinStudies(t *testing.T) {
+	svc := converse(t)
+	c := connector(t, t.TempDir(), svc.URL, "notes", true)
+	svc.set(say("e-1", "#ariadne idea t01/base/x@practice 練手"), say("e-2", "#ariadne idea t01/base/x@real 正式"), say("e-3", "#ariadne pending t01"))
+	in := func(kind string) func(Target) (bool, error) {
+		return func(x Target) (bool, error) {
+			if x.Version != kind {
+				return false, ErrOtherStudy
+			}
+			return true, nil
+		}
+	}
+	c.Known = in("practice")
+	n, e := c.Pull(t.Context())
+	must(t, e)
+	if want := (Counts{Drafts: 1, Queries: 1, OtherStudy: 1}); n != want {
+		t.Errorf("%+v", n)
+	}
+	own := *c
+	run, _ := baselinetest.Twin(t, os.Getenv("IDEAS_TEST_RUNS"))
+	own.Catalog, e = egress.Open(os.Getenv("IDEAS_TEST_RUNS"), run, fields)
+	must(t, e)
+	own.Object.Synthetic, own.Access.Synthetic, own.Known = jobs.Real, jobs.Real, in("real")
+	calls := svc.Count("", "/")
+	if _, e = own.Pull(t.Context()); !errors.Is(e, policy.ErrDenied) || svc.Count("", "/") != calls {
+		t.Fatal("read for the real study with the grant of the synthetic one", e)
+	}
+	p, e := policy.Current(c.Store, refs.Study{ID: "t01", Synthetic: true})
+	must(t, e)
+	p.Synthetic, p.Grants[0].Object.Synthetic = jobs.Real, jobs.Real
+	must(t, policy.Publish(c.Store, p, true, 0))
+	// The real study reads the first message after its author changed it. What the
+	// synthetic one keeps stays as it is, also where that does not say its kind.
+	kept := func() (name string, raw []byte) {
+		for name, text := range files(t, c.Store, "") {
+			if strings.HasPrefix(name, "ideas/idea-") && strings.Contains(text, "練手") {
+				return name, []byte(text)
+			}
+		}
+		t.Fatal("no draft")
+		return "", nil
+	}
+	cursor := func(study refs.Study) string {
+		return "ideas/cursors/" + digest([]string{c.Client.Origin(), c.Client.Entry(), "notes", study.Dir()}) + ".json"
+	}
+	svc.set(say("e-1", "#ariadne idea t01/base/x@practice 練手，改過"), say("e-2", "#ariadne idea t01/base/x@real 正式"), say("e-3", "#ariadne pending t01"))
+	name, whole := kept()
+	unsaid := bytes.Replace(whole, []byte(`,"synthetic":true`), nil, 1)
+	if bytes.Equal(whole, unsaid) {
+		t.Fatal(string(whole))
+	}
+	for i, was := range [][]byte{unsaid, whole} {
+		must(t, c.Store.Root.WriteFile(name, was, 0600))
+		n, e = own.Pull(t.Context())
+		must(t, e)
+		if want := (Counts{Drafts: 1 - i, Repeated: 2 + i}); n != want {
+			t.Errorf("%+v", n)
+		}
+		if _, now := kept(); !bytes.Equal(now, was) {
+			t.Error("another study changed it to", string(now))
+		}
+		must(t, c.Store.Root.Remove(cursor(refs.Study{ID: "t01"})))
+	}
+	// Its own study notices the change.
+	for _, was := range [][]byte{unsaid, whole} {
+		must(t, errors.Join(c.Store.Root.WriteFile(name, was, 0600), c.Store.Root.Remove(cursor(refs.Study{ID: "t01", Synthetic: true}))))
+		_, e = c.Pull(t.Context())
+		must(t, e)
+		if _, now := kept(); !bytes.Contains(now, []byte(`"source_changed":true`)) {
+			t.Error("not noticed", string(now))
+		}
+	}
+	must(t, c.Store.Root.WriteFile(name, whole, 0600))
+	asked, e := Queries(c.Store)
+	if must(t, e); len(asked) != 1 || asked[0].Study != "t01" || asked[0].Synthetic != jobs.Synthetic {
+		t.Errorf("%+v", asked)
+	}
+	got := map[string]jobs.StudyKind{}
+	for _, d := range drafts(t, c.Store) {
+		if got[d.Text] = d.Target.Synthetic; d.SourceChanged || d.TargetMissing {
+			t.Error(d)
+		}
+	}
+	if want := map[string]jobs.StudyKind{"練手": jobs.Synthetic, "正式": jobs.Real}; !maps.Equal(got, want) {
+		t.Error(got)
+	}
+	// The grant is for the real study, but the terms of delivery are not.
+	mixed := own
+	mixed.Access.Synthetic = jobs.Synthetic
+	calls = svc.Count("", "/")
+	if _, e = mixed.Pull(t.Context()); !errors.Is(e, policy.ErrDenied) || svc.Count("", "/") != calls {
+		t.Error("read under the terms of the synthetic study", e)
+	}
+	own.Object.Synthetic = jobs.Unsaid
+	if _, e = own.Pull(t.Context()); !errors.Is(e, jobs.ErrUnverified) {
+		t.Error("a study that does not say its kind", e)
 	}
 }
 
@@ -414,7 +521,7 @@ func TestReboundPull(t *testing.T) {
 		t.Fatal(e, pages, len(drafts(t, c.Store)))
 	}
 	var at cursor
-	must(t, c.load("ideas/cursors/"+digest([]string{svc.URL, "synthetic-entry", "notes", "t01"})+".json", &at))
+	must(t, c.load("ideas/cursors/"+digest([]string{svc.URL, "synthetic-entry", "notes", "t01@synthetic"})+".json", &at))
 	if at.After != "e-49" {
 		t.Error("cursor", at.After)
 	}

@@ -155,7 +155,7 @@ func (x *reading) studyOf(j *jobs.Job) (refs.Study, []string, error) {
 	}
 	// A search has the study in its own binding as well.
 	if s, e := j.Search(); e == nil {
-		said, ids = append(said, refs.Study(s.Study)), append(ids, s.Study.ID)
+		said, ids = append(said, s.Owner()), append(ids, s.Study.ID)
 	}
 	keys := []Key{{Proposal, j.Proposal}}
 	if j.Receipt != nil {

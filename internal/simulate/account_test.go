@@ -98,10 +98,11 @@ func TestEveryReplicateCounts(t *testing.T) {
 	ref := l.save(softer, 2)
 	l.spent(ref, 90_000)
 	q := softer
-	q.Caps.Minutes = 1
+	_, used = l.used(ref) // with the time that the replicates above really took
+	q.Caps.Minutes = int(used.ms / 60_000)
 	_, err = l.Save(study, me, PlanRequest{l.head("simulation", 3), q})
 	field(t, err, "caps.minutes")
-	q.Caps.Minutes = 2
+	q.Caps.Minutes++
 	l.save(q, 3)
 }
 

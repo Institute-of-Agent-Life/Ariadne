@@ -11,12 +11,12 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -39,9 +39,16 @@ type Object struct {
 	Scopes           []string `json:"scopes"`
 	Scripts          []string `json:"scripts"`
 	ChangeSHA256     string   `json:"code_change_sha256,omitempty"`
+	// Records from before this was written say nothing here.
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
 	// Runless is the object of a grant for a study that has no run yet. All that
 	// belongs to a run stays empty then.
 	Runless json.RawMessage `json:"runless,omitempty"`
+}
+
+// Owner is the study of the object that a record holds.
+func (o Object) Owner(record string) (refs.Study, error) {
+	return jobs.Owner(record, o.Study, o.Synthetic)
 }
 
 type Grant struct {
@@ -66,6 +73,16 @@ type Policy struct {
 	Grants    []Grant            `json:"grants"`
 	AlwaysAsk []string           `json:"always_ask"`
 	Risks     []string           `json:"risks,omitempty"`
+	Synthetic jobs.StudyKind     `json:"synthetic,omitzero"`
+	// Listed says that latestFile was kept when this was published.
+	Listed bool `json:"listed,omitempty"`
+	// Repaired says what was gone when the researcher published this.
+	Repaired *jobs.Loss `json:"repaired,omitempty"`
+	// Since is the last version that was Repaired. No work goes on by one before it.
+	Since int `json:"since,omitempty"`
+	// Stopped is the work that this ends, by what it no longer grants. It is on record,
+	// as the pending file can be lost before all of it was stopped.
+	Stopped []string `json:"stopped_jobs,omitempty"`
 }
 
 var safe = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$")
@@ -82,9 +99,9 @@ func load(s *jobs.Store, name string, x any) error {
 // Current refuses to answer while a publication is unfinished. The previous
 // version may hold a grant which the pending one withdraws. Stores with the
 // policy hooks finish it on their next locked operation.
-func Current(s *jobs.Store, study string) (Policy, error) {
+func Current(s *jobs.Store, study refs.Study) (Policy, error) {
 	var m Change
-	if e := load(s, pendingFile, &m); e == nil && m.Policy.Study == study {
+	if e := load(s, pendingFile, &m); e == nil && m.Policy.Study == study.ID && m.Policy.Synthetic != other(study) {
 		return Policy{}, fmt.Errorf("策略發布未完成: %w", jobs.ErrUnverified)
 	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return Policy{}, jobs.ErrUnverified
@@ -92,49 +109,50 @@ func Current(s *jobs.Store, study string) (Policy, error) {
 	return published(s, study)
 }
 
-func published(s *jobs.Store, study string) (Policy, error) {
-	var p Policy
-	if !safe.MatchString(study) {
-		return p, ErrDenied
-	}
-	dir := "policy/" + study
-	files, e := fs.ReadDir(s.Root.FS(), dir)
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return p, e
-	}
-	n := 0
-	for _, f := range files {
-		if strings.HasPrefix(f.Name(), "v") && strings.HasSuffix(f.Name(), ".json") {
-			i, e := strconv.Atoi(strings.TrimSuffix(f.Name()[1:], ".json"))
-			if e != nil {
-				return p, e
-			}
-			n = max(n, i)
-		}
-	}
-	if n == 0 {
-		return p, nil
-	}
-	return Version(s, study, n)
+// other is the kind of the study that has the same id as this one.
+func other(study refs.Study) jobs.StudyKind { return jobs.KindOf(!study.Synthetic) }
+
+func versionFile(study refs.Study, n int) string {
+	return fmt.Sprintf("policy/%s/v%d.json", study.Dir(), n)
 }
 
 // Version reads one publication, which never changes.
-func Version(s *jobs.Store, study string, n int) (Policy, error) {
+func Version(s *jobs.Store, study refs.Study, n int) (Policy, error) {
 	var p Policy
-	if !safe.MatchString(study) {
+	if !safe.MatchString(study.ID) {
 		return p, ErrDenied
 	}
-	e := load(s, fmt.Sprintf("policy/%s/v%d.json", study, n), &p)
+	e := load(s, versionFile(study, n), &p)
 	if errors.Is(e, os.ErrNotExist) {
 		return p, e
 	}
-	if e != nil || p.Study != study || p.Version != n || p.Schema != "ariadne.policy/v1" {
+	// An earlier version does not say the kind. Its directory does.
+	kind := jobs.KindOf(study.Synthetic)
+	if p.Synthetic == jobs.Unsaid {
+		p.Synthetic = kind
+		for i := range p.Grants {
+			if o := &p.Grants[i].Object; o.Synthetic == jobs.Unsaid {
+				o.Synthetic = kind
+			}
+		}
+	}
+	if e != nil || p.Study != study.ID || p.Synthetic != kind || p.Version != n || p.Schema != "ariadne.policy/v1" {
 		return p, ErrDenied
 	}
 	return p, nil
 }
 
 func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
+	return publish(s, p, confirmed, base, false)
+}
+
+// Republish is the way on after a loss, from what Lost says was the last version. All
+// work of the study that has not ended is stopped, whatever is granted now.
+func Republish(s *jobs.Store, p Policy, confirmed bool, base int) error {
+	return publish(s, p, confirmed, base, true)
+}
+
+func publish(s *jobs.Store, p Policy, confirmed bool, base int, after bool) error {
 	if !confirmed {
 		return ErrDenied
 	}
@@ -142,15 +160,46 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 		if e := replay(s); e != nil {
 			return e
 		}
-		old, e := published(s, p.Study)
+		study, e := jobs.Owner("策略", p.Study, p.Synthetic)
 		if e != nil {
+			return e
+		}
+		if e = finish(s); e != nil {
+			return e
+		}
+		gone, e := Lost(s, study)
+		if e != nil {
+			return e
+		}
+		var old Policy
+		if after && gone == nil {
+			return jobs.ErrConflict // nothing is missing
+		} else if after {
+			old.Version = gone.Last
+		} else if gone != nil {
+			return gone
+		} else if old, e = published(s, study); e != nil {
 			return e
 		}
 		if old.Version != base {
 			return jobs.ErrConflict
 		}
+		uses, e := s.Uses()
+		if e != nil {
+			return e
+		}
+		stopped, e := unended(s, study) // what cannot be read stops this before it begins
+		if e != nil {
+			return e
+		}
 		p.Schema = "ariadne.policy/v1"
-		p.Version = old.Version + 1
+		p.Version, p.Listed = max(old.Version, highest(uses, study))+1, true
+		p.Repaired, p.Since = nil, old.Since
+		if after {
+			gone.Stopped = stopped
+			p.Repaired, p.Since = gone, p.Version
+		}
+		p.Stopped = nil // whatever the caller read before
 		p.AlwaysAsk = []string{"关键清洗", "模型设置", "正式验证", "写回主线", "采纳结论", "新增付费", "扩大外发"}
 		seen := map[string]bool{}
 		for id, ch := range p.Channels {
@@ -164,7 +213,10 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 		}
 		ids := map[string]bool{}
 		for _, g := range p.Grants {
-			if !safe.MatchString(g.ID) || ids[g.ID] || g.Fingerprint == "" || g.Object.Study != p.Study || g.Limits.Count < 0 || g.Limits.Cost < 0 || g.Limits.Seconds < 0 || g.Limits.Processes < 0 {
+			if _, e := g.Object.Owner("授予 " + g.ID); e != nil {
+				return e
+			}
+			if !safe.MatchString(g.ID) || ids[g.ID] || g.Fingerprint == "" || g.Object.Study != p.Study || g.Object.Synthetic != p.Synthetic || g.Limits.Count < 0 || g.Limits.Cost < 0 || g.Limits.Seconds < 0 || g.Limits.Processes < 0 {
 				return ErrDenied
 			}
 			if !g.sound() {
@@ -176,6 +228,11 @@ func Publish(s *jobs.Store, p Policy, confirmed bool, base int) error {
 				}
 			}
 			ids[g.ID] = true
+		}
+		if !after {
+			if p.Stopped, e = p.ends(s); e != nil {
+				return e
+			}
 		}
 		data, _ := json.Marshal(p)
 		if e = s.SaveLocked(pendingFile, Change{p, p.Version, digest(data)}); e != nil {
@@ -202,45 +259,94 @@ func replay(s *jobs.Store) error {
 	if m.Version != p.Version || p.Version < 1 || digest(data) != m.SHA256 || p.Schema != "ariadne.policy/v1" {
 		return jobs.ErrUnverified
 	}
-	old, e := published(s, p.Study)
+	study, e := jobs.Owner(pendingFile, p.Study, p.Synthetic)
 	if e != nil {
 		return e
 	}
-	name := fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version)
-	if old.Version == p.Version-1 {
-		if e = s.SaveLocked(name, p); e != nil {
-			return e
-		}
-	} else if b, e := s.Root.ReadFile(name); e != nil || old.Version != p.Version || digest(b) != m.SHA256 {
-		return jobs.ErrConflict
+	// The researcher confirmed a version that comes after all that was known then. So
+	// what is lost before it does not stop it, only one that came later does.
+	x, e := known(s, study)
+	if e != nil {
+		return e
+	}
+	name := versionFile(study, p.Version)
+	b, e := s.Root.ReadFile(name)
+	if last := x.last(); last > p.Version || last == p.Version && e != nil {
+		return fmt.Errorf("%w：%s 是第 %d 版，但已经有第 %d 版", jobs.ErrConflict, pendingFile, p.Version, last)
+	}
+	if errors.Is(e, os.ErrNotExist) {
+		e = s.SaveLocked(name, p)
+	} else if e == nil && digest(b) != m.SHA256 {
+		e = jobs.ErrConflict
+	}
+	if e != nil {
+		return e
 	}
 	if e = s.Boundary("policy-version"); e != nil {
 		return e
+	}
+	last, _ := latest(s)
+	if last == nil { // the others that were in a lost one stay unknown
+		last = map[string]int{}
+	}
+	last[study.Dir()] = p.Version
+	if e = s.SaveLocked(latestFile, last); e != nil {
+		return e
+	}
+	if e = s.Boundary("policy-listed"); e != nil {
+		return e
+	}
+	if p.Repaired == nil && p.Stopped == nil { // one from before says nothing of it
+		if p.Stopped, e = p.ends(s); e != nil {
+			return e
+		}
+	}
+	if e = p.stop(s); e != nil {
+		return e
+	}
+	if e = s.Boundary("policy-complete"); e != nil {
+		return e
+	}
+	return s.RemoveLocked(pendingFile)
+}
+
+// ends finds the work whose grant a publication withdraws. An old pending file can come
+// back, so work that goes by this version already is left alone.
+func (p Policy) ends(s *jobs.Store) (out []string, e error) {
+	study := refs.Study{ID: p.Study, Synthetic: p.Synthetic == jobs.Synthetic}
+	active, e := s.Active()
+	if e != nil {
+		return nil, e
+	}
+	for _, j := range active {
+		if over(j) || exempt(j) || j.PolicyVersion >= p.Version { // the policy says nothing about local work
+			continue
+		}
+		if in, grant, e := concerns(s, j, study); e != nil {
+			return nil, e
+		} else if in && grant != nil && !retained(s, j, p, *grant) {
+			out = append(out, j.ID)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// stop ends what a publication ends.
+func (p Policy) stop(s *jobs.Store) error {
+	ends := p.Stopped
+	if p.Repaired != nil {
+		ends = p.Repaired.Stopped
+	}
+	if len(ends) == 0 {
+		return nil
 	}
 	active, e := s.Active()
 	if e != nil {
 		return e
 	}
 	for _, j := range active {
-		if exempt(j) || j.Terminal() || j.StopRequested && !j.Unstarted() {
-			continue
-		}
-		var t jobs.Task
-		if e = load(s, "tasks/"+j.TaskID+"/task.json", &t); e != nil {
-			return e
-		}
-		if t.Study != "" && t.Study != p.Study {
-			continue
-		}
-		var r budget.Commitment
-		if load(s, "jobs/"+j.ID+"/commitment.json", &r) == nil && r.Study != p.Study {
-			continue
-		}
-		if t.Study == "" && r.Study == "" {
-			continue
-		}
-		// Compare the policy change, independent of the passage of time.
-		if retained(s, j, p, r.Grant) {
+		if over(j) || !slices.Contains(ends, j.ID) {
 			continue
 		}
 		if e = s.RevokeLocked(j, "授予已撤销"); e != nil {
@@ -250,14 +356,88 @@ func replay(s *jobs.Store) error {
 			return e
 		}
 	}
-	if e = s.Boundary("policy-complete"); e != nil {
-		return e
-	}
-	return s.RemoveLocked(pendingFile)
+	return nil
 }
+
+func over(j *jobs.Job) bool { return j.Terminal() || j.StopRequested && !j.Unstarted() }
+
+// concerns reports work on a study, or that may be on it. The grant is what was set
+// aside for it. It is nil if neither the task nor what was set aside names a study.
+func concerns(s *jobs.Store, j *jobs.Job, study refs.Study) (in bool, grant *string, e error) {
+	t, e := s.TaskOf(j.TaskID)
+	if e != nil {
+		return false, nil, e
+	}
+	// Work that does not say its kind may lose its grant here.
+	if t.Study != "" && (t.Study != study.ID || t.Synthetic == other(study)) {
+		return false, nil, nil
+	}
+	var r budget.Commitment
+	if load(s, "jobs/"+j.ID+"/commitment.json", &r) == nil && (r.Study != study.ID || r.Synthetic == other(study)) {
+		return false, nil, nil
+	}
+	if t.Study == "" && r.Study == "" {
+		return j.Executor != "" && uses(s, j, study), nil, nil
+	}
+	return true, &r.Grant, nil
+}
+
+// unended is the work that a publication after a loss stops, whatever is granted now.
+func unended(s *jobs.Store, study refs.Study) (out []string, e error) {
+	active, e := s.Active()
+	if e != nil {
+		return nil, e
+	}
+	for _, j := range active {
+		if j.Terminal() {
+			continue
+		}
+		if in, _, e := concerns(s, j, study); e != nil {
+			return nil, e
+		} else if in {
+			out = append(out, j.ID)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// newest are the policies that the studies go by now. One that cannot be read says
+// nothing here.
+func newest(s *jobs.Store) (out []Policy) {
+	dirs, _ := fs.ReadDir(s.Root.FS(), "policy")
+	for _, d := range dirs {
+		if id, synthetic, ok := versionfs.ParseStudy(d.Name()); ok {
+			if p, e := beside(s, refs.Study{ID: id, Synthetic: synthetic}, func(int) bool { return true }, slices.Max[[]int]); e == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// finish stops what these publications were to stop, also if the pending file was lost
+// before that was done.
+func finish(s *jobs.Store) error {
+	for _, p := range newest(s) {
+		if e := p.stop(s); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// uses reports work on this study by what it reads, for work that names no study. It
+// is taken for work on this one where that cannot be told either.
+func uses(s *jobs.Store, j *jobs.Job, study refs.Study) bool {
+	raw, e := s.ResourceObject(j)
+	var o Object
+	return e != nil || json.Unmarshal(raw, &o) != nil || o.Study == study.ID && o.Synthetic != other(study)
+}
+
 func retained(s *jobs.Store, j *jobs.Job, p Policy, grant string) bool {
-	var before Policy
-	if load(s, fmt.Sprintf("policy/%s/v%d.json", p.Study, p.Version-1), &before) != nil {
+	before, e := beside(s, refs.Study{ID: p.Study, Synthetic: p.Synthetic == jobs.Synthetic}, func(i int) bool { return i < p.Version }, slices.Max[[]int])
+	if e != nil {
 		return false
 	}
 	for _, g := range before.Grants {
@@ -353,18 +533,21 @@ func (p Policy) Authorize(j *jobs.Job, o Object, action string) (budget.Request,
 }
 func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (budget.Request, error) {
 	var r budget.Request
-	if action == "" || slices.Contains(p.AlwaysAsk, action) || j.Executor == "" || p.Study != o.Study || j.PolicyVersion > p.Version {
+	if action == "" || slices.Contains(p.AlwaysAsk, action) || j.Executor == "" || p.Study != o.Study || p.Synthetic != o.Synthetic || j.PolicyVersion > p.Version {
 		return r, ErrDenied
 	}
+	if j.PolicyVersion < p.Since {
+		return r, fmt.Errorf("%w：策略遗失后重新发布成了第 %d 版，工作依据的还是之前的第 %d 版", ErrDenied, p.Since, j.PolicyVersion)
+	}
+	if j.PolicyVersion < 1 && !exempt(j) {
+		return r, fmt.Errorf("%w：工作 %s 没有写明依据哪一版策略", ErrDenied, j.ID)
+	}
 	local := j.Kind == "preview" || j.Kind == "run"
-	r.Study = o.Study
+	r.Study, r.Synthetic = o.Study, o.Synthetic
 	r.Local = budget.LocalProcess(j.Kind)
 	if j.Executor == Local() && (local || j.Kind == jobs.LibrarySearch) {
 		r.Channel = "local"
 	} else {
-		if j.PolicyVersion < 1 {
-			return r, ErrDenied
-		}
 		for id, ch := range p.Channels {
 			if ch.Fingerprint == j.Executor {
 				if !Allows(ch.Autonomy, action) || ch.Egress == "none" && !local || action == "read_excerpt" && ch.Egress == "summary" {
@@ -396,7 +579,7 @@ func (p Policy) authorize(j *jobs.Job, o Object, action string, now time.Time) (
 		if o.SelectionSHA256 != "" && a.SelectionSHA256 != o.SelectionSHA256 || action == "read_excerpt" && (o.SelectionSHA256 == "" || o.Selection == "" || o.SelectionVersion != 0) {
 			continue
 		}
-		if a.Study != o.Study || a.BaseRunSHA256 != o.BaseRunSHA256 || a.Selection != o.Selection || a.SelectionVersion != o.SelectionVersion || !covers(a.Scopes, o.Scopes) || !covers(a.Scripts, o.Scripts) {
+		if a.Study != o.Study || a.Synthetic != o.Synthetic || a.BaseRunSHA256 != o.BaseRunSHA256 || a.Selection != o.Selection || a.SelectionVersion != o.SelectionVersion || !covers(a.Scopes, o.Scopes) || !covers(a.Scripts, o.Scripts) {
 			continue
 		}
 		if j.CodeChange != "" && (len(o.Scripts) == 0 || action == "preview" && (o.ChangeSHA256 == "" || a.ChangeSHA256 != o.ChangeSHA256)) {
@@ -414,23 +597,36 @@ func Attach(s *jobs.Store, resolve Resolver) { AttachVerified(s, resolve, nil) }
 func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, error)) {
 	s.ReplayPolicy = func() error { return replay(s) }
 	s.InitializeMetering = func() error { return budget.Initialize(s) }
-	s.RepairMetering = func() error { return budget.Repair(s) }
+	s.RepairMetering = func() error {
+		if e := budget.Repair(s); e != nil {
+			return e
+		}
+		return finish(s)
+	}
 	s.RepairCharge = func(j *jobs.Job) error { return budget.RepairCharge(s, j) }
-	s.CheckAllocation = func(j *jobs.Job, study, channel, grant string) error {
+	s.CheckAllocation = func(j *jobs.Job, study refs.Study, channel, grant string) error {
 		if exempt(j) {
 			if channel != "local" || grant != "" {
 				return jobs.ErrUnverified
 			}
 			return nil
 		}
-		if !safe.MatchString(study) || grant == "" {
+		if !safe.MatchString(study.ID) || grant == "" {
 			return jobs.ErrUnverified
 		}
 		// A proposal's default task can also be used by the researcher,
 		// so its channel alone does not identify the bound agent.
 		if j.Executor != Local() {
-			var p Policy
-			if load(s, fmt.Sprintf("policy/%s/v%d.json", study, j.PolicyVersion), &p) != nil || p.Study != study || p.Version != j.PolicyVersion || p.Channels[channel].Fingerprint != j.Executor {
+			p, e := Version(s, study, j.PolicyVersion)
+			if e != nil {
+				gone := lossOf(study)
+				gone.Last, gone.Missing = j.PolicyVersion, []int{j.PolicyVersion}
+				if forgotten(s, study, j.PolicyVersion) {
+					return errors.Join(gone, os.ErrNotExist)
+				}
+				return gone
+			}
+			if p.Channels[channel].Fingerprint != j.Executor {
 				return jobs.ErrUnverified
 			}
 			for _, g := range p.Grants {
@@ -486,6 +682,10 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 				return budget.Request{}, nil
 			}
 		}
+		// Local work goes by no version, so the one that ended it says so.
+		if exempt(j) && slices.ContainsFunc(newest(s), func(p Policy) bool { return p.Repaired != nil && slices.Contains(p.Repaired.Stopped, j.ID) }) {
+			return budget.Request{}, fmt.Errorf("%w：策略遗失后重新发布时，这项工作已停下", ErrDenied)
+		}
 		if exempt(j) && source == nil && j.Proposal == "" {
 			return budget.Request{}, nil
 		}
@@ -499,15 +699,25 @@ func AttachVerified(s *jobs.Store, resolve Resolver, device func() (string, erro
 			return budget.Request{}, e
 		}
 		if exempt(j) {
-			return budget.Request{Study: o.Study, Channel: "local", Local: true, Seconds: max(1, o.WallSeconds)}, nil
+			return budget.Request{Study: o.Study, Synthetic: o.Synthetic, Channel: "local", Local: true, Seconds: max(1, o.WallSeconds)}, nil
 		}
-		p, e := Current(s, o.Study)
+		study, e := o.Owner("工作 " + j.ID)
+		if e != nil {
+			return budget.Request{}, e
+		}
+		p, e := Current(s, study)
 		if e != nil {
 			return budget.Request{}, e
 		}
 		r, e := p.Authorize(j, o, Action(j, o.Excerpt))
 		if e != nil {
 			return r, e
+		}
+		if j.PolicyVersion > 0 && j.PolicyVersion != p.Version {
+			// The commitment is checked against the version that the work names.
+			if _, e = Version(s, study, j.PolicyVersion); e != nil {
+				return r, fmt.Errorf("%w：工作依据的策略第 %d 版不在了", ErrDenied, j.PolicyVersion)
+			}
 		}
 		if risks {
 			if e = gate(s, j, p, o, false); e != nil {
@@ -598,7 +808,7 @@ var sha = regexp.MustCompile("^[0-9a-f]{64}$")
 
 // Withdrawn returns latest cost and data references for jobs interrupted
 // by revocation. Republishing a grant never starts these jobs again.
-func Withdrawn(s *jobs.Store, study string) ([]*jobs.Job, error) {
+func Withdrawn(s *jobs.Store, study refs.Study) ([]*jobs.Job, error) {
 	events, err := s.Read(&jobs.Cursor{})
 	if err != nil {
 		return nil, err
@@ -615,11 +825,11 @@ func Withdrawn(s *jobs.Store, study string) ([]*jobs.Job, error) {
 		if j.Note != "授予已撤销" {
 			continue
 		}
-		var task jobs.Task
-		if err = load(s, "tasks/"+ev.TaskID+"/task.json", &task); err != nil {
+		task, err := s.TaskOf(ev.TaskID)
+		if err != nil {
 			return nil, err
 		}
-		if task.Study == study {
+		if task.Study == study.ID && task.Synthetic != other(study) {
 			x, e := s.Get(ev.JobID)
 			if e != nil {
 				return nil, e

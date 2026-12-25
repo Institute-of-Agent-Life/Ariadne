@@ -21,6 +21,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
 
@@ -63,7 +64,7 @@ func must(t testing.TB, e error) {
 // errPaused stops a follower between two readings.
 var errPaused = errors.New("paused by the test")
 
-var resource = policy.Object{Study: "t01"}
+var resource = policy.Object{Study: "t01", Synthetic: jobs.Synthetic}
 
 func openCatalog() (*egress.Catalog, error) {
 	return egress.Open(archive.runs, archive.run, egress.Fields{Key: "comment_id", Account: "account", Text: "text", Label: "label", Relations: []string{"unit", "product", "month"}})
@@ -113,7 +114,7 @@ func newLab(t testing.TB, url, level string) *lab {
 	x := c.executor(identityOne)
 	must(t, policy.ConfirmExecutor(s, x, true))
 	fp := x.Fingerprint()
-	l.policy = policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"yuki": {Fingerprint: fp, Autonomy: "explore", Egress: level}},
+	l.policy = policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"yuki": {Fingerprint: fp, Autonomy: "explore", Egress: level}},
 		Grants: []policy.Grant{{ID: "delegate", Fingerprint: fp, Action: "yuki_delegate", Object: resource, ExpiresAt: time.Now().Add(time.Hour)}}}
 	must(t, policy.Publish(s, l.policy, true, 0))
 	must(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"yuki/yuki_delegate": 3}}, true, 0))
@@ -121,7 +122,7 @@ func newLab(t testing.TB, url, level string) *lab {
 		return s.Task(jobs.Task{ID: "task", Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", By: "researcher"})
 	}))
 	l.request = Request{ID: "delegate-1", TaskID: "task", StepKey: "step", OriginStep: "origin", GrantIDs: []string{"delegate"}, InputVersion: "v1",
-		Access: egress.Access{Recipient: fp, Study: "t01", Channel: "yuki", Level: "summary", PolicyVersion: 1}}
+		Access: egress.Access{Recipient: fp, Study: "t01", Synthetic: jobs.Synthetic, Channel: "yuki", Level: "summary", PolicyVersion: 1}}
 	return l
 }
 func (l *lab) say(text string) {
@@ -132,7 +133,7 @@ func (l *lab) say(text string) {
 }
 func (l *lab) revoke() {
 	l.t.Helper()
-	p, e := policy.Current(l.Store, "t01")
+	p, e := policy.Current(l.Store, refs.Study{ID: "t01", Synthetic: true})
 	must(l.t, e)
 	p.Grants = nil
 	must(l.t, policy.Publish(l.Store, p, true, p.Version))
