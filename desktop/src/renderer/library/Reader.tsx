@@ -143,7 +143,6 @@ function Mark({ lib, write, source, paper, got, n, picked, pick }: { lib: Librar
   if (sure !== undefined && (sure !== seen || !table)) setSure(undefined)
   const save = async () => {
     const c = picked.cell
-    setSure(undefined)
     await after(await write.send({ id: 'p-' + newID().slice(0, 12), base_version: unborn, source, quote, span: span ?? [0, length(quote)],
       loc: { page: n, paragraph: none ? 1 : picked.paragraph, figure: null, table: c ? { table: c.table, row: c.row, col: c.col, row_header: c.row_header, col_header: c.col_header }
         : table ? { table: Number(head.number), row: 0, col: 0, row_header: head.row.trim(), col_header: head.col.trim() } : null },

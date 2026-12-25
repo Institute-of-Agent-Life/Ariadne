@@ -1271,6 +1271,28 @@ test('确认费用和续送各丢一次答复，重开后都接得回来：一�
   expect(el<HTMLInputElement>('lib-query').value).toBe('')
 })
 
+test('续送的答复丢了、又在别处问到了，原来的草稿一样清掉', async () => {
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  await show()
+  await tab('searches')
+  await type('lib-query', '回复速度')
+  await click('lib-preview')
+  answer = (_, body) => { lists.searches = { searches: [search({ state: 'prepared', request_id: String(body.request_id) })], unread: [] }; return fail('budget', '等待费用确认') }
+  await click('lib-send')
+  await reopen()
+  await tab('searches')
+  answer = () => lost
+  await click('lib-resend')
+  await act(async () => root.render(<Waiting read={async () => undefined} />))
+  answer = () => ({})
+  await press(button('用原请求再问一次'))
+  expect(writes[2]).toEqual(writes[1])
+  lists.searches = { searches: [search({})], unread: [] }
+  await reopen()
+  await tab('searches')
+  expect(el<HTMLInputElement>('lib-query').value).toBe('')
+})
+
 test('确认之后还没续送就关了窗口，重开后接着送同一个请求', async () => {
   lists.databases = { databases: [one], executor: 'fp-local' }
   lists.searches = { searches: [search({ state: 'prepared', asks: null, request_id: 'r1' })], unread: [] }
@@ -1465,6 +1487,7 @@ test('对齐表里的主张换了版本：逐格保留原来的依据，新版�
   expect(el('lib-align-moved').textContent).toContain('新增的依据 “三”')
   expect(el('lib-align-moved').textContent).toContain('不再引用 “二”')
   expect(el('lib-align-moved').textContent).toContain('矛盾也提到它')
+  expect(el('lib-align-save').disabled).toBe(true) // nothing else is in the way
   await press(button('看过 v2 了，按它对齐'))
   expect(el('lib-cell-stray-time-c1').textContent).toContain('“二”')
   expect(el('lib-align-save').disabled).toBe(true)
@@ -1615,7 +1638,10 @@ test('核心没有说清能保留什么时不能办理；勾选之后又不能�
     lists.reviews = { ...lists.reviews, due: bad }
     await again()
     expect(el('lib-review-untold').textContent, JSON.stringify(bad)).toContain('不能办理')
-    expect(el('lib-review-save').disabled).toBe(true)
+    for (const state of ['revised', 'kept']) {
+      await type('lib-review-state', state)
+      expect(el('lib-review-save').disabled, state).toBe(true)
+    }
   }
 })
 
