@@ -18,7 +18,7 @@ import (
 
 func authority(id string) string { return "jobs/" + id + "/commitment.json" }
 func projection(v Commitment) reservation {
-	r := reservation{Request: v.Request, Amount: v.Amount, Start: v.Start, Usage: v.Settled.Usage}
+	r := reservation{Version: v.Version, Request: v.Request, Amount: v.Amount, Start: v.Start, Usage: v.Settled.Usage}
 	if v.State == Settled {
 		r.Seconds = v.Settled.Seconds
 	}
@@ -79,11 +79,11 @@ func lookup(s *jobs.Store, id string) (Commitment, error) {
 		return c, e
 	}
 	if json.Unmarshal(b, &c) != nil || c.Schema != "ariadne.commitment/v1" || c.JobID != id || c.Study == "" || c.Channel == "" || c.Amount < 0 || c.Seconds < 0 || c.Start.IsZero() || !slices.Contains([]State{Reserved, Settled, Released}, c.State) || (c.State == Settled) != (len(c.Settled.Usage) > 0) || c.Settled.Seconds < 0 {
-		return c, jobs.ErrUnverified
+		return c, jobs.ErrCharge
 	}
 	for k, n := range c.Settled.Usage {
 		if k == "" || n < 0 {
-			return c, jobs.ErrUnverified
+			return c, jobs.ErrCharge
 		}
 	}
 	return c, nil
@@ -275,7 +275,7 @@ func Repair(s *jobs.Store) error {
 }
 
 func unlessLost(e error) error {
-	if gone := (*jobs.Loss)(nil); errors.Is(e, errPolicy) || errors.As(e, &gone) {
+	if gone := (*jobs.Loss)(nil); errors.Is(e, errPolicy) || errors.Is(e, jobs.ErrCharge) || errors.As(e, &gone) {
 		return nil
 	}
 	return e
@@ -315,7 +315,7 @@ func readEntry(s *jobs.Store, study refs.Study, m Metering, id string) (Commitme
 				// Local work needed no reservation before metering. Any other
 				// work that ran had one, so its amount is now unknown.
 				if expected(job) && (len(j.GrantIDs) > 0 || j.Kind != "run" && j.Kind != "preview") && !ungranted(&j, t) {
-					return Commitment{}, nil, fmt.Errorf("%s missing: %w", authority(id), jobs.ErrUnverified)
+					return Commitment{}, nil, fmt.Errorf("%s missing: %w", authority(id), jobs.ErrCharge)
 				}
 				return Commitment{}, nil, nil
 			}
@@ -326,7 +326,7 @@ func readEntry(s *jobs.Store, study refs.Study, m Metering, id string) (Commitme
 		}
 	}
 	if err != nil {
-		return Commitment{}, nil, fmt.Errorf("%s missing or damaged: %w", authority(id), jobs.ErrUnverified)
+		return Commitment{}, nil, fmt.Errorf("%s missing or damaged: %w", authority(id), jobs.ErrCharge)
 	}
 	if err = validate(s, c, job, t); err != nil {
 		return Commitment{}, nil, err

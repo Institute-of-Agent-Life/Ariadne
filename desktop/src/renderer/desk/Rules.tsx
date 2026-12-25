@@ -208,7 +208,7 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   useEffect(() => { if (place.study) void load() }, [])
   if (!now) return <section className="derive"><h2>额度</h2><Study place={place} /><Problem>{error}</Problem>
     <button disabled={busy || !place.study} onClick={load}>读取额度</button></section>
-  const s: Status | undefined = now.status // not known after a loss
+  const s = now.status // not known after a loss, or if the use cannot be told
   const paid = channels.map(c => c.id + '/' + (c.provider === 'yuki' ? 'yuki_delegate' : c.provider === 'assist' ? 'assist_code' : 'model_call'))
   // The core reads a limit of zero as none, so the form does not take one.
   const numbers = (from: Record<string, string>) =>
@@ -225,8 +225,10 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
   const olderEach = eachStated(s?.older_channels)
   const own = typed || studies?.[now.name] || loss || s?.unsaid || older && free ? { [now.name]: numbers(study) } : {}
   // Limits that no study and no channel has go only when the researcher says so.
-  const wild = [...(now.misplaced?.studies ?? []).map(k => [k, studies?.[k]] as const), ...(now.misplaced?.channels ?? []).map(k => [k, each?.[k]] as const)]
-  const kept = (from: Record<string, Limits> | null) => from && Object.fromEntries(Object.entries(from).filter(([k]) => !gone.includes(k)))
+  // The same name can be among the limits of the other sort, and there it may hold.
+  const wild = [...(now.misplaced?.studies ?? []).map(k => ({ id: 'studies-' + k, what: '研究', name: k, limits: studies?.[k] })),
+    ...(now.misplaced?.channels ?? []).map(k => ({ id: 'channels-' + k, what: '通道', name: k, limits: each?.[k] }))]
+  const kept = (sort: string, from: Record<string, Limits> | null) => from && Object.fromEntries(Object.entries(from).filter(([k]) => !gone.includes(sort + k)))
   return <section className="derive" data-testid="budget">
     <h2>额度 <small>{loss && !now.config.version ? '有版本遗失' : '版本 ' + now.config.version}</small></h2>
     <Study place={place} />
@@ -235,13 +237,14 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
         : '以前的上限和价格一律不会恢复，请重新写。这里只写本研究的上限，其他研究要各自重新写明，写明之前不会派出新工作。'}已经开始的工作不会停下，用量照常计入。</p>
     </Lost>}
     {s?.unsaid && <p className="warning" data-testid="budget-unsaid">额度遗失过，本研究的上限还没有重新写明，新工作会被拒绝。留空并发布，表示不设上限。</p>}
+    {now.unverified && <p className="warning" data-testid="budget-unverified">本研究已用多少核实不了，核实以前不会派出新工作 · {now.unverified}</p>}
     {s && <><p data-testid="budget-status">已用 {s.Consumed} · 预留 {s.Committed}{s.Unknown > 0 && `（其中费用未知 ${s.Unknown}）`} · 排队 {s.Queued}</p>
     <p>机器秒数 {s.Seconds} · 进程 {s.Processes} · 次数 {s.Count}</p>
     {!!s.unclear?.length && <p className="warning" data-testid="budget-unclear">另有 {s.unclear.length} 项工作的用量归属不明，可能也算在本研究 · {s.unclear.join('、')}</p>}</>}
     {wild.length > 0 && <div className="warning" data-testid="budget-misplaced">
       <p>这些上限没有对应的研究或通道，从来没有生效。删掉以后才能发布。</p>
-      {wild.map(([k, l]) => <label key={k}><input type="checkbox" data-testid={'budget-drop-' + k} disabled={busy} checked={gone.includes(k)}
-        onChange={e => { const on = e.target.checked; setGone(old => on ? [...old, k] : old.filter(x => x !== k)) }} />删掉“{k}” · {stated(l) || '没有写数值'}</label>)}
+      {wild.map(w => <label key={w.id}><input type="checkbox" data-testid={'budget-drop-' + w.id} disabled={busy} checked={gone.includes(w.id)}
+        onChange={e => { const on = e.target.checked; setGone(old => on ? [...old, w.id] : old.filter(x => x !== w.id)) }} />删掉{w.what}上限“{w.name}” · {stated(w.limits) || '没有写数值'}</label>)}
     </div>}
     <h3>本研究上限</h3>
     {older && <div className="warning" data-testid="budget-older">
@@ -258,9 +261,9 @@ function BudgetOf({ place, channels }: { place: Place; channels: Channel[] }) {
       value={prices[k] ?? ''} set={v => setPrices({ ...prices, [k]: v })} />)}
     {bad && <p className="warning">上限要填正整数，不想花费就撤销授予。价格可以是 0。</p>}
     <Inexact id="budget-inexact" what="额度" list={odd} />
-    <button className="primary" data-testid="budget-publish" disabled={busy || bad || odd.length > 0 || wild.some(([k]) => !gone.includes(k))} onClick={() => run(async () => {
+    <button className="primary" data-testid="budget-publish" disabled={busy || bad || odd.length > 0 || wild.some(w => !gone.includes(w.id))} onClick={() => run(async () => {
       await decide('budget', { base_version: loss ? loss.last : now.config.version, ...loss && { after_loss: true }, config: { ...now.config,
-        studies: { ...kept(studies), ...own }, channels: kept(each), prices: numbers(prices) } })
+        studies: { ...kept('studies-', studies), ...own }, channels: kept('channels-', each), prices: numbers(prices) } })
       await load()
     })}>{loss ? '确认并重新发布额度' : '确认并发布额度'}</button>
     <button disabled={busy} onClick={load}>重新读取</button>

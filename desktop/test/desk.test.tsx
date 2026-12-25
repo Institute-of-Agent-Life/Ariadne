@@ -884,13 +884,45 @@ test('没有对应研究或通道的上限照实列出，研究者删掉它才�
   await click('desk-view-rules')
   for (const part of ['T 1', '费用 3', 't01', '次数 2']) expect(el('budget-misplaced').textContent).toContain(part)
   await type('budget-cost', '20')
-  await click('budget-drop-T 1')
+  await click('budget-drop-studies-T 1')
   expect(el('budget-publish').disabled).toBe(true)
-  await click('budget-drop-t01')
+  await click('budget-drop-channels-t01')
   await click('budget-publish')
   expect(sent('CONFIRM /v1/budget')[0].body.config).toMatchObject({ studies: { other: { cost: 9 }, 't01@synthetic': { cost: 20 } }, channels: { 'other/local': { count: 1 } } })
   const { studies, channels } = sent('CONFIRM /v1/budget')[0].body.config as Budget['config']
   expect([Object.keys(studies!), Object.keys(channels!)]).toEqual([['other', 't01@synthetic'], ['other/local']])
+})
+
+test('同一个名字也在另一类上限里时，只删研究者选中的那一条', async () => {
+  const studies = { 's@real': { cost: 9 }, 's@real/yuki': { cost: 1 } }
+  const channels = { 's@real': { count: 3 }, 's@real/yuki': { count: 2 }, 'other@real/a': { count: 8 } }
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, misplaced: { studies: ['s@real/yuki'], channels: ['s@real'] }, config: { ...budget.config, studies, channels } })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el('budget-misplaced').textContent).toContain('研究上限“s@real/yuki” · 费用 1')
+  expect(el('budget-misplaced').textContent).toContain('通道上限“s@real” · 次数 3')
+  await type('budget-cost', '20')
+  await click('budget-drop-studies-s@real/yuki')
+  expect(el<HTMLInputElement>('budget-drop-channels-s@real').checked).toBe(false)
+  expect(el('budget-publish').disabled).toBe(true)
+  await click('budget-drop-channels-s@real')
+  await click('budget-publish')
+  const sentConfig = sent('CONFIRM /v1/budget')[0].body.config as Budget['config']
+  expect(sentConfig.studies).toEqual({ 's@real': { cost: 9 }, 't01@synthetic': { cost: 20 } })
+  expect(sentConfig.channels).toEqual({ 's@real/yuki': { count: 2 }, 'other@real/a': { count: 8 } })
+})
+
+test('用量核实不了时说明原因，不显示用量，仍能重新发布额度', async () => {
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, status: null, unverified: 'jobs/job-7/commitment.json 读不懂', loss: { last: 5, unread_jobs: ['job-7'] },
+    config: { ...budget.config, version: 5 } })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el('budget-unverified').textContent).toContain('jobs/job-7/commitment.json')
+  expect(find('budget-status')).toBeNull()
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget')[0].body).toMatchObject({ base_version: 5, after_loss: true })
 })
 
 test('有工作读不出用过哪一版时，现在的策略和额度照常显示并指名工作，确认后才能再发布', async () => {

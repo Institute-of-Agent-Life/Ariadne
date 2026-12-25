@@ -850,7 +850,7 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 	}
 	want := in.Policy
 	want.Schema, want.Version, want.AlwaysAsk = made.Schema, made.Version, made.AlwaysAsk
-	want.Listed, want.Repaired, want.Since = made.Listed, made.Repaired, made.Since
+	want.Listed, want.Repaired, want.Since, want.Stopped = made.Listed, made.Repaired, made.Since, made.Stopped
 	if in.AfterLoss != (made.Repaired != nil) || !same(made, want) {
 		return nil, nil
 	}
@@ -860,6 +860,10 @@ func (c *visit) policySet(_ string, in policyRequest) (any, error) {
 func (c *visit) budgetSet(_ string, in budgetRequest) (any, error) {
 	if in.Confirm != confirmBudget {
 		return nil, nil
+	}
+	// The first look completes what an interrupted publication left. A loss is no answer here.
+	if _, e := budget.Current(c.s); e != nil && !errors.Is(e, jobs.ErrUnverified) {
+		return nil, e
 	}
 	made, e := budget.Version(c.s, in.Base+1)
 	if errors.Is(e, os.ErrNotExist) {
@@ -1298,10 +1302,16 @@ func (c *visit) budget() (any, error) {
 	} else if e != nil {
 		return nil, e
 	}
-	used, e := budget.Stands(c.s, study, q.Get("channel"))
 	studies, channels := now.Misplaced()
 	// The name is what the limits of the study are listed under.
-	return map[string]any{"config": now, "status": used, "name": study.Dir(), "loss": now.Doubt(), "misplaced": map[string]any{"studies": studies, "channels": channels}}, e
+	out := map[string]any{"config": now, "name": study.Dir(), "loss": now.Doubt(), "misplaced": map[string]any{"studies": studies, "channels": channels}}
+	used, e := budget.Stands(c.s, study, q.Get("channel"))
+	if errors.Is(e, jobs.ErrUnverified) { // the limits can be published again all the same
+		out["status"], out["unverified"] = nil, e.Error()
+		return out, nil
+	}
+	out["status"] = used
+	return out, e
 }
 
 // lostLimits also says under which name the study gets its limits back.

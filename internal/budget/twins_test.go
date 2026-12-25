@@ -258,6 +258,8 @@ func TestLostLimits(t *testing.T) {
 // Work says which limits it was let out under. So without a single file of them it is
 // known that there were some, and what was used up stays used up.
 func TestLostLimitsThatWorkUsed(t *testing.T) {
+	t.Run("known from work alone", testLimitsKnownFromWork)
+
 	const v1, v2 = "budget/v1.json", "budget/v2.json"
 	free := req
 	free.Price = "" // nothing asks for its price
@@ -355,8 +357,8 @@ func TestLostLimitsThatWorkUsed(t *testing.T) {
 	}
 }
 
-// The start leaves work alone whose policy nobody can read, and mends the rest. A
-// damaged commitment still stops it.
+// The start leaves work alone whose policy or commitment nobody can read, and mends
+// the rest. Until that is settled no new work of the study goes out.
 func TestRepairPastLostPolicy(t *testing.T) {
 	for lost, other := range map[string]string{"one": "two", "two": "one"} {
 		s := openBudget(t)
@@ -393,8 +395,13 @@ func TestRepairPastLostPolicy(t *testing.T) {
 			t.Error("not mended", other, j, e)
 		}
 		check(t, s.Root.WriteFile(authority(jobs.ID(other)), []byte("{"), 0600))
-		if e := s.Recover(); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), jobs.ID(other)) {
-			t.Error("starts with damage", e)
+		check(t, s.Recover())
+		if j, e := s.Get(jobs.ID(other)); e != nil || j.Cost != 6 {
+			t.Error("forgot what it cost", j, e)
+		}
+		s.CheckAllocation = nil // that policy is back
+		if e := Reserve(s, &jobs.Job{ID: "later"}, req); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), jobs.ID(other)) {
+			t.Error("goes on with damage", e)
 		}
 	}
 }
@@ -629,4 +636,48 @@ func TestLimitsCutOff(t *testing.T) {
 		t.Fatal(c, e)
 	}
 	check(t, Publish(s, config(6), true, 0))
+}
+
+// Work tells of the last version also when what was set aside for it is lost, or was
+// set aside just before the program was cut off.
+func testLimitsKnownFromWork(t *testing.T) {
+	const v2 = "budget/v2.json"
+	cut := errors.New("cut")
+	for _, how := range []string{"lost", "commitment-reserved"} {
+		s := openBudget(t)
+		wire(s, req)
+		check(t, Publish(s, config(6), true, 0))
+		early, e := s.Root.ReadFile("budget/prices.json")
+		check(t, e)
+		check(t, Publish(s, config(6), true, 1))
+		s.Fault = func(at string) error {
+			if at == how {
+				return cut
+			}
+			return nil
+		}
+		j, e := s.Dispatch(model("first"))
+		s.Fault = nil
+		if how == "lost" {
+			check(t, e)
+			check(t, errors.Join(s.Accept(j.ID, "p"), s.FinishExternal(j.ID, jobs.Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "p", 6)))
+			check(t, s.Root.Remove(authority(j.ID)))
+		} else if !errors.Is(e, cut) {
+			t.Fatal(e)
+		}
+		check(t, errors.Join(s.Root.Remove(v2), s.Root.WriteFile("budget/prices.json", early, 0600)))
+		for _, look := range []*jobs.Store{s, fresh(t, s, req)} {
+			var gone *jobs.Loss
+			if c, e := Current(look); !errors.As(e, &gone) || gone.Last != 2 || !slices.Contains(gone.Missing, 2) {
+				t.Fatal(how, "goes by the earlier one", c, e)
+			}
+			if e := Publish(look, config(6), true, 1); !errors.Is(e, jobs.ErrUnverified) {
+				t.Fatal(how, "one number for two contents", e)
+			}
+		}
+		check(t, Republish(s, config(6), true, 2))
+		if c, e := Current(s); e != nil || c.Version != 3 {
+			t.Fatal(how, c, e)
+		}
+	}
 }

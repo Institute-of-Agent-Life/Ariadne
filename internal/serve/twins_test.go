@@ -392,11 +392,14 @@ func TestRepublishAfterLoss(t *testing.T) {
 	for name, x := range map[string]struct {
 		path, read, file, says, name string
 		body                         object
+		cut                          string
 	}{
-		"half-policy": {"policy/t01", "policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "", mine},
-		"policy":      {"policy/t01", "policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "", mine},
+		"half-policy": {"policy/t01", "policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "", mine, "core-answer"},
+		"policy":      {"policy/t01", "policy/" + study, "policy/t01@synthetic/v%d.json", "研究 t01（合成）的策略", "", mine, "core-answer"},
 		"budget": {"budget", "budget?study=t01&synthetic=true", "budget/v%d.json", "额度与价格", "t01@synthetic",
-			object{"confirm": confirmBudget, "config": budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Count: 7}}}}},
+			object{"confirm": confirmBudget, "config": budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Count: 7}}}}, "core-answer"},
+		"budget-begun": {"budget", "budget?study=t01&synthetic=true", "budget/v%d.json", "额度与价格", "t01@synthetic",
+			object{"confirm": confirmBudget, "config": budget.Config{Studies: map[string]budget.Limits{"t01@synthetic": {Count: 7}}}}, "price-begun"},
 	} {
 		send := func(id string, base int, after bool) (int, []byte) {
 			x.body["base_version"], x.body["after_loss"] = base, after
@@ -434,7 +437,7 @@ func TestRepublishAfterLoss(t *testing.T) {
 		}
 		// The answer is lost, and the same request is sent again.
 		cutting := func(stage string) error {
-			if stage == "core-answer" {
+			if stage == x.cut {
 				return cut
 			}
 			return nil

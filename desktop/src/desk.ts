@@ -93,7 +93,8 @@ export interface Budget {
   name: string // what the limits of the study are listed under
   config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
     prices: Record<string, number> | null }
-  status: Status
+  status?: Status | null
+  unverified?: string // why there is no status: the use cannot be told
   misplaced?: { studies: string[]; channels: string[] } // limits that no study and no channel has
   loss?: Loss
 }

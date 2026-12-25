@@ -17,7 +17,7 @@ func TestGrantCoverage(t *testing.T) {
 			defer r.Close()
 			s := &jobs.Store{Root: r}
 			o := Object{Study: "s", Synthetic: jobs.Synthetic, ChangeSHA256: "changed", Scripts: []string{"one", "added"}, Scopes: []string{"code"}}
-			j := &jobs.Job{ID: "j", Binding: jobs.Binding{Kind: kind, Executor: Local(), CodeChange: "change", GrantIDs: []string{"g"}}}
+			j := &jobs.Job{ID: "j", Binding: jobs.Binding{Kind: kind, Executor: Local(), CodeChange: "change", GrantIDs: []string{"g"}, PolicyVersion: 1}}
 			g := Grant{ID: "g", Fingerprint: j.Executor, ExpiresAt: time.Now().Add(time.Hour), Object: o, Action: "preview"}
 			if kind == "preview" {
 				g.Object.ChangeSHA256 = "other"
