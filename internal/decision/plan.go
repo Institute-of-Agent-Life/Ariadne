@@ -180,6 +180,14 @@ func (t *draft) thought() error {
 	if e != nil {
 		return e
 	}
+	// What lies there can be half of a change.
+	half, e := (&refs.Journal{Root: t.Workspace()}).Unpublished(t.r.Study)
+	if e != nil {
+		return e
+	}
+	if half[target.File] {
+		return branch.ErrStale
+	}
 	claim, e := target.Claim()
 	if e != nil {
 		return e
