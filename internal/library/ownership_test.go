@@ -266,12 +266,16 @@ func TestReviewLines(t *testing.T) {
 			check(fmt.Sprintf("line %d with %s %v", c.at, m.name, m.value), c.at-1, string(text), c.at)
 		}
 	}
-	// The line may have been a correction, or the word that ended one.
-	for _, tail := range []string{`{"seq":5,"kind":"opened"`, "{"} {
+	settled["seq"] = 5
+	twice, err := json.Marshal(settled)
+	must(t, err)
+	// Half a line may have been a correction, or the word that ended one. What is
+	// settled cannot be settled again.
+	for _, tail := range []string{`{"seq":5,"kind":"opened"`, "{", string(twice) + "\n"} {
 		must(t, os.WriteFile(file, append(slices.Clone(good), tail...), 0o600))
 		must(t, l.Read(study, func(r *Reader) error {
 			if _, err := r.Reviews(); err != refs.ErrDamaged {
-				t.Errorf("half a line is passed over: %v", err)
+				t.Errorf("%s is passed over: %v", tail, err)
 			}
 			got, lost, err := r.LegibleReviews()
 			if err != nil || len(got) != 4 || !slices.Equal(lost, []int{5}) {
