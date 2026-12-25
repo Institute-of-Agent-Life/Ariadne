@@ -347,8 +347,11 @@ func (l Levers) Command(d studydecl.ModelDecl, steps []baseline.Step, x *baselin
 	}
 	clean, models := map[string]Lever{}, map[string]Lever{}
 	for i, lever := range l.Levers {
-		same := func(o Lever) bool { return o.ID == lever.ID || o.Flag != "" && o.Flag == lever.Flag }
-		if slices.ContainsFunc(l.Levers[:i], same) {
+		// Only a lever of the model is held to more than before there were any.
+		twice := func(o Lever) bool {
+			return (o.Kind == scopeModel || lever.Kind == scopeModel) && (o.ID == lever.ID || o.Flag == lever.Flag)
+		}
+		if slices.ContainsFunc(l.Levers[:i], twice) {
 			issues = append(issues, "levers."+lever.ID)
 		}
 		if lever.Kind == scopeModel {

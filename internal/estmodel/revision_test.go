@@ -141,6 +141,14 @@ p.parse_args()`}
 		s.Replace(t, "levers.json", `"levers": [`, `"levers": [{"id":"again","kind":"model","flag":"--spec","values":{"old":{"argv":["old"]},"new":{"argv":["new"]}},"default":"old"},`)
 	}, "levers.spec")
 	run("model/one name for two", lever(func(x map[string]any) { x["id"] = "sample" }), "levers.sample")
+	for name, at := range map[string]int{"before": 0, "after": 6} {
+		run("model/name of the cleaning "+name, func(t *testing.T, s t04.Source) {
+			var l map[string]any
+			t04.Must(t, json.Unmarshal(t04.Read(t, s.Dir+"/levers.json"), &l))
+			l["levers"] = slices.Insert(l["levers"].([]any), at, any(map[string]any{"id": "spec", "kind": "set", "flag": "--other"}))
+			t04.Write(t, s.Dir+"/levers.json", t04.JSON(t, l))
+		}, "levers.spec")
+	}
 	run("model/other spelling", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
 	}, "levers.json")
