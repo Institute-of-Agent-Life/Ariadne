@@ -17,10 +17,11 @@ const (
 	Models    Lock = "models"
 	Protocols Lock = "protocols"
 	Papers    Lock = "papers"
+	Reasoning Lock = "reasoning"
 )
 
 // levels are all locks in the only order in which they may be taken.
-var levels = []Lock{Library, Models, Protocols, Papers}
+var levels = []Lock{Library, Models, Protocols, Papers, Reasoning}
 
 // Everything is for whoever reads records under any of the locks.
 func Everything() []Lock { return slices.Clone(levels) }
@@ -155,6 +156,22 @@ var kinds = map[string]place{
 	"paper_file":  {lock: Papers, top: "papers", group: "files", owned: true, shape: single},
 	"comparison":  {lock: Papers, top: "papers", group: "comparisons", shape: single},
 	"figure_card": {lock: Papers, top: "papers", group: "figure-cards"},
+
+	// Outside, three of these are called hypothesis, explanation and finding. Others
+	// refer to them without this lock, so Journal.External resolves those names.
+	"reasoning_rejection":   {lock: Reasoning, top: "reasoning", group: "rejections"},
+	"reasoning_evidence":    {lock: Reasoning, top: "reasoning", group: "evidence"},
+	"reasoning_reopening":   {lock: Reasoning, top: "reasoning", group: "reopens", shape: single},
+	"reasoning_confirmed":   {lock: Reasoning, top: "reasoning", group: "confirmations", shape: single},
+	"reasoning_link":        {lock: Reasoning, top: "reasoning", group: "links", shape: single},
+	"reasoning_reopened":    {lock: Reasoning, top: "reasoning", group: "reopens", tail: "events.jsonl", shape: lines, seq: true},
+	"reasoning_hypothesis":  {lock: Reasoning, top: "reasoning", group: "hypotheses"},
+	"reasoning_event":       {lock: Reasoning, top: "reasoning", group: "hypotheses", tail: "events.jsonl", shape: lines, seq: true},
+	"reasoning_explanation": {lock: Reasoning, top: "reasoning", group: "explanations"},
+	"reasoning_finding":     {lock: Reasoning, top: "reasoning", group: "findings"},
+	"reasoning_order":       {lock: Reasoning, top: "reasoning", tail: "order.jsonl", shape: lines, sole: true, seq: true},
+	// This one is outside of the folder, so an older copy of that is not taken for all.
+	"reasoning_end": {lock: Reasoning, top: "reasoning-ends", sole: true},
 }
 
 const decisionKind = "research_decision"

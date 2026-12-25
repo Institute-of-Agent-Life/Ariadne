@@ -39,6 +39,7 @@ var tools = []model.Tool{
 	{Name: "request_run", Description: "请求正式试跑一个已预览的方案。须由研究者授权后才会运行。", Schema: object(`"proposal"`, `"proposal":`+text(200))},
 	{Name: "contrast", Description: "把一次派生运行与任务基准比较。against 可用请求试跑的调用的 job_id。", Schema: object(`"against"`, `"against":`+text(200))},
 	{Name: "note", Description: "记录说明。kind 为 question 时向研究者提问并等待答复，为 disagreement 时登记分歧。", Schema: object(``, `"text":`+text(4000)+`,"kind":{"type":"string","enum":["note","question","disagreement"]},"path":`+text(200)+`,"content":`+text(4000))},
+	{Name: "suggest", Description: "提醒研究者去看一个位置。place 指明一次运行里的一个对象，省略 run 时为任务基准。只留下一条提醒，不改变研究者的标记、分类和当前位置。", Schema: object(`"place","question","reason"`, `"place":`+string(object(`"kind","id"`, `"run":`+text(200)+`,"kind":{"type":"string","enum":["coefficient","theory_node","theory_edge","flow_node"]},"id":`+text(200)))+`,"question":`+text(1000)+`,"reason":`+text(2000))},
 }
 
 // reasons are the only explanations that a model receives for a refusal.
@@ -52,6 +53,7 @@ var reasons = map[string]string{
 	"study":           "引用不属于本任务的研究",
 	"scope":           "方案超出允许范围",
 	"unit":            "没有这个分析单位",
+	"object":          "这次运行里没有所指的对象",
 	"preview":         "这个方案还没有范围内的完整预览，不能试跑",
 	"authorization":   "等待研究者授权",
 	"identity":        "实际模型未知，已停止使用这个通道",
@@ -127,6 +129,9 @@ type arguments struct {
 	Kind     string   `json:"kind"`
 	Path     string   `json:"path"`
 	Content  string   `json:"content"`
+	Place    Place    `json:"place"`
+	Question string   `json:"question"`
+	Reason   string   `json:"reason"`
 }
 
 // Result is what one tool call left behind. It holds references and codes.
@@ -144,6 +149,7 @@ type Result struct {
 	Note      string         `json:"note,omitempty"`
 	Path      string         `json:"path,omitempty"`
 	SHA256    string         `json:"sha256,omitempty"`
+	Hint      *Hint          `json:"hint,omitempty"`
 }
 
 func resultFile(task, id string) string { return "tasks/" + task + "/calls/" + id + ".json" }
@@ -176,7 +182,7 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 	}
 	if j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 		if missing || j.Receipt.ReplySHA256 != hash(raw) {
-			return x, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+			return x, Broken(resultFile(j.TaskID, j.ID), j.ID, nil)
 		}
 	} else if j.Outcome != "blocked" {
 		if !missing || j.Resolution != nil {
@@ -195,10 +201,10 @@ func (r *Runner) result(j *jobs.Job) (Result, error) {
 	}
 	x = Result{}
 	if e = json.Unmarshal(raw, &x); e != nil {
-		return Result{}, fmt.Errorf("%s: %w: %w", j.ID, jobs.ErrUnverified, e)
+		return Result{}, Broken(resultFile(j.TaskID, j.ID), j.ID, e)
 	}
 	if x.Schema != "ariadne.tool-result/v1" || x.JobID != j.ID || x.Tool != j.Tool || x.Outcome != j.Outcome || !x.whole() {
-		return Result{}, fmt.Errorf("%s: %w", j.ID, jobs.ErrUnverified)
+		return Result{}, Broken(resultFile(j.TaskID, j.ID), j.ID, nil)
 	}
 	if x.Tool == "preview" && x.Outcome == "succeeded" && x.Preview == 0 {
 		return r.previewResult(j, x)
@@ -224,6 +230,8 @@ func (x Result) whole() bool {
 		return x.Proposal != ""
 	case "note":
 		return x.Note != "" || x.Path != ""
+	case "suggest":
+		return x.Hint != nil
 	}
 	return false
 }
@@ -267,66 +275,77 @@ type plannedCall struct {
 	required []string
 }
 
-func (r *Runner) inStudy(study, run string) bool {
+// inStudy reports whether a run belongs to the study of a task. One that is
+// synthetic and a real one can have the same id.
+func (r *Runner) inStudy(t jobs.Task, run string) bool {
 	if run == "" || run != filepath.Base(run) || strings.HasPrefix(run, ".") {
 		return false
 	}
 	x := lineage.Open(filepath.Join(r.runs, run))
-	return x.Eligibility.OK() && x.Declaration.Study.ID == study
+	d := x.Declaration
+	return x.Eligibility.OK() && d.Study.ID == t.Study && jobs.KindOf(d.Synthetic) == t.Synthetic
 }
 
-// cited returns the job of an earlier call that a model names by its job id.
-func (r *Runner) cited(study, id, tool string) (*jobs.Job, bool) {
+// cited returns the job of an earlier call that a model names by its job id, or nil
+// if there is none in the study of this task. An earlier task that may be of the
+// other study with that id is an error, which names it.
+func (r *Runner) cited(t jobs.Task, id, tool string) (*jobs.Job, error) {
 	j, e := r.s.Get(id)
 	if e != nil || j.Kind != "tool_call" || j.Tool != tool {
-		return nil, false
+		return nil, nil
 	}
-	var t jobs.Task
-	return j, load(r.s, "tasks/"+j.TaskID+"/task.json", &t) == nil && t.Study == study
+	of, e := r.s.TaskOf(j.TaskID)
+	if e != nil {
+		return nil, nil
+	}
+	if same, e := t.SameStudy(of); !same {
+		return nil, e
+	}
+	return j, nil
 }
-func (r *Runner) proposal(study, ref string) *branch.Proposal {
+
+// proposal returns nil for one that is not in the study of the task.
+func (r *Runner) proposal(t jobs.Task, ref string) (*branch.Proposal, error) {
 	if strings.HasPrefix(ref, "job-") {
-		j, ok := r.cited(study, ref, "propose")
-		if !ok {
-			return nil
+		j, e := r.cited(t, ref, "propose")
+		if j == nil {
+			return nil, e
 		}
 		x, e := r.result(j)
 		if e != nil {
-			return nil
+			return nil, nil
 		}
 		ref = x.Proposal
 	}
 	p, e := r.d.Proposal(ref)
-	if e != nil || !r.inStudy(study, p.Base.Run) {
-		return nil
+	if e != nil || !r.inStudy(t, p.Base.Run) {
+		return nil, nil
 	}
-	return p
+	return p, nil
 }
-func (r *Runner) derived(spec Spec, study, ref string) string {
+
+// derived returns "" for a run that is not in the study of the task.
+func (r *Runner) derived(spec Spec, t jobs.Task, ref string) (string, error) {
 	if strings.HasPrefix(ref, "job-") {
-		j, ok := r.cited(study, ref, "request_run")
-		if !ok {
-			return ""
+		j, e := r.cited(t, ref, "request_run")
+		if j == nil {
+			return "", e
 		}
 		child, e := r.child(spec, j, "run")
 		if e != nil || child == nil || child.Receipt == nil {
-			return ""
+			return "", nil
 		}
 		ref = child.Receipt.Run
 	}
-	if !r.inStudy(study, ref) {
-		return ""
+	if !r.inStudy(t, ref) {
+		return "", nil
 	}
-	return ref
+	return ref, nil
 }
 
 // child returns the preview or the run that a call started.
 func (r *Runner) child(spec Spec, call *jobs.Job, kind string) (*jobs.Job, error) {
-	id, e := r.name(spec, call.RequestID+"-"+kind)
-	if e != nil {
-		return nil, e
-	}
-	j, e := r.s.Get(jobs.ID(id))
+	j, e := r.saved(call.RequestID + "-" + kind)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -366,17 +385,18 @@ func (r *Runner) authorized(p *branch.Proposal) (string, error) {
 func (r *Runner) runnable(spec Spec, t jobs.Task, p *branch.Proposal) (jobs.Binding, bool, error) {
 	b := jobs.Binding{Kind: "run", TaskID: t.ID, RequestID: "run-" + p.ID, Proposal: p.ID, ContentSHA256: p.ContentSHA256, Executor: spec.Executor}
 	var e error
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "run_derived"); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "run_derived"); e != nil {
 		return b, false, e
 	}
 	ok := false
-	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t.Study, b, r.affordable); return e })
+	e = r.s.Locked(func() (e error) { ok, e = r.allowed(t, b, r.affordable); return e })
 	return b, ok, e
 }
 
 func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (plannedCall, error) {
 	var x plannedCall
 	refuse := func(reason string) (plannedCall, error) { x.reason = reason; return x, nil }
+	tools := toolsOf(spec)
 	i := slices.IndexFunc(tools, func(v model.Tool) bool { return v.Name == c.Name })
 	if i < 0 {
 		if slices.Contains([]string{"authorize", "approve", "grant", "adopt", "accept"}, c.Name) {
@@ -391,6 +411,12 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		return refuse("schema")
 	}
 	capability := spec.Kind == "capability"
+	refer := func(run string) (e error) {
+		if x.run, e = r.derived(spec, t, run); x.run == "" {
+			x.reason = "study"
+		}
+		return e
+	}
 	switch c.Name {
 	case "describe_run":
 		if x.File != "" {
@@ -404,12 +430,16 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		}
 		x.run = spec.Base
 		if x.Run != "" {
-			x.run = r.derived(spec, t.Study, x.Run)
+			if e := refer(x.Run); e != nil {
+				return x, e
+			}
 		}
 	case "describe_unit":
 		x.run = spec.Base
 		if x.Run != "" {
-			x.run = r.derived(spec, t.Study, x.Run)
+			if e := refer(x.Run); e != nil {
+				return x, e
+			}
 		}
 		if x.run != "" {
 			if _, e := lineage.Open(filepath.Join(r.runs, x.run)).Unit(x.Unit); e != nil {
@@ -417,7 +447,9 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 			}
 		}
 	case "contrast":
-		x.run = r.derived(spec, t.Study, x.Against)
+		if e := refer(x.Against); e != nil {
+			return x, e
+		}
 		if x.run != "" {
 			// Both sides are read, so they have to share the base of the task.
 			if base, e := r.baseOf(spec, x.run); e != nil || base != spec.BaseSHA256 {
@@ -429,6 +461,10 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 			return refuse("arguments")
 		}
 		return x, nil
+	case "suggest":
+		var e error
+		x.Place, x.reason, e = r.point(spec, t, x.Place)
+		return x, e
 	case "note":
 		if (x.Path != "") != (x.Content != "") || (x.Path != "") != (x.Text == "") || x.Path != "" && (!capability || x.Path != samplePath) {
 			return refuse("arguments")
@@ -447,7 +483,10 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 		if x.arguments.Proposal == "" {
 			return refuse("arguments")
 		}
-		if x.proposal = r.proposal(t.Study, x.arguments.Proposal); x.proposal == nil {
+		var e error
+		if x.proposal, e = r.proposal(t, x.arguments.Proposal); e != nil {
+			return x, e
+		} else if x.proposal == nil {
 			return refuse("study")
 		}
 		if c.Name == "preview" {
@@ -472,9 +511,6 @@ func (r *Runner) plan(spec Spec, t jobs.Task, c jobs.ToolCall, redacted bool) (p
 			x.required = []string{"run"}
 		}
 		return x, e
-	}
-	if x.run == "" {
-		return refuse("study")
 	}
 	return x, nil
 }
@@ -540,11 +576,14 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 	if tool == "describe_unit" {
 		wanted = append(wanted, "read_excerpt")
 	}
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, wanted...); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, wanted...); e != nil {
 		return e
 	}
 	if x.reason == "" && (x.Scope != "" || x.run != "") {
 		b.Args, _ = json.Marshal(toolArgs{Scope: x.Scope, Run: x.run})
+	}
+	if x.reason == "" && tool == "suggest" {
+		b.Args, _ = json.Marshal(toolArgs{Place: &x.Place})
 	}
 	if x.reason == "" && x.proposal != nil {
 		b.Proposal, b.ContentSHA256 = x.proposal.ID, x.proposal.ContentSHA256
@@ -580,6 +619,8 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 		r.mu.Lock()
 		r.refused[id] = x.reason
 		r.mu.Unlock()
+	} else if e = r.clear(spec, t, r.report(spec, tool, x), asIs); e != nil {
+		return e
 	}
 	_, e = r.s.ExecuteExternal(b, func(j *jobs.Job) error { return r.execute(ctx, spec, t, j, x) })
 	if e == nil {
@@ -592,9 +633,11 @@ func (r *Runner) call(ctx context.Context, spec Spec, t jobs.Task, turn *jobs.Jo
 	return e
 }
 
+func callBase(turn *jobs.Job, id string) string { return turn.RequestID + "-" + Letters(id)[:16] }
+
 // callName is the request id of a tool call.
 func (r *Runner) callName(spec Spec, turn *jobs.Job, id string) (string, error) {
-	return r.name(spec, turn.RequestID+"-"+Letters(id)[:16])
+	return r.name(spec, callBase(turn, id))
 }
 
 // CallJob names the job of a tool call, also before the call exists.
@@ -665,15 +708,56 @@ func (r *Runner) publishTo(spec Spec, a egress.Access, id string, report egress.
 	return id, e
 }
 
+// clear asks before a call begins whether its report can be decided. A call that has
+// begun cannot be repeated.
+func (r *Runner) clear(spec Spec, t jobs.Task, report *egress.Report, terms func(egress.Access) egress.Access) error {
+	if report == nil {
+		return nil
+	}
+	a, e := r.access(spec, t)
+	if errors.Is(e, policy.ErrDenied) {
+		return nil // which is the answer to the call
+	}
+	if e != nil {
+		return e
+	}
+	c, e := r.catalog(spec)
+	if e != nil {
+		return e
+	}
+	return c.Clear(r.s, terms(a), *report)
+}
+
+func asIs(a egress.Access) egress.Access { return a }
+
+// report is what a call ends with, if that is numbers from the archive.
+func (r *Runner) report(spec Spec, tool string, x plannedCall) *egress.Report {
+	switch {
+	case tool == "describe_run" && x.File == "":
+		report := egress.Report{Run: x.run}
+		for code := range lineage.Open(filepath.Join(r.runs, x.run)).Declaration.Rules {
+			report.Rules = append(report.Rules, code)
+		}
+		slices.Sort(report.Rules)
+		return &report
+	case tool == "describe_unit":
+		return &egress.Report{Run: x.run, Units: []string{x.Unit}}
+	case tool == "contrast":
+		return &egress.Report{Run: x.run, Compare: spec.Base}
+	}
+	return nil
+}
+
 func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Job, x plannedCall) (Result, error) {
 	var out Result
 	blocked := func(reason string) (Result, error) { return Result{Outcome: "blocked", Reason: reason}, nil }
-	reply := func(report egress.Report) (Result, error) {
-		id, e := r.publish(spec, t, "pub-"+j.RequestID, report)
+	reply := func() (Result, error) {
+		report := r.report(spec, j.Tool, x)
+		id, e := r.publish(spec, t, "pub-"+j.RequestID, *report)
 		if errors.Is(e, egress.ErrRestricted) || errors.Is(e, policy.ErrDenied) {
 			return blocked("restricted")
 		}
-		out.Report, out.Published = &report, id
+		out.Report, out.Published = report, id
 		return out, e
 	}
 	switch j.Tool {
@@ -682,14 +766,9 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 			out.Path, out.SHA256 = x.File, spec.Sample
 			return out, nil
 		}
-		report := egress.Report{Run: x.run}
-		for code := range lineage.Open(filepath.Join(r.runs, x.run)).Declaration.Rules {
-			report.Rules = append(report.Rules, code)
-		}
-		slices.Sort(report.Rules)
-		return reply(report)
+		return reply()
 	case "describe_unit":
-		return reply(egress.Report{Run: x.run, Units: []string{x.Unit}})
+		return reply()
 	case "contrast":
 		table, e := contrast.Generate(r.runs, r.s.Root.Name(), contrast.Request{Base: spec.Base, Against: []string{x.run}})
 		if e != nil {
@@ -703,7 +782,7 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 			return out, e
 		}
 		out.Contrast = hash(raw)
-		return reply(egress.Report{Run: x.run, Compare: spec.Base})
+		return reply()
 	case "propose":
 		p, e := r.propose(spec, t, j, x)
 		if errors.Is(e, branch.ErrScope) || errors.Is(e, branch.ErrInvalid) {
@@ -739,6 +818,9 @@ func (r *Runner) perform(ctx context.Context, spec Spec, t jobs.Task, j *jobs.Jo
 		if out.Preview = v.Version; !v.InScope {
 			out.Outcome, out.Reason = "failed", "scope"
 		}
+		return out, nil
+	case "suggest":
+		out.Hint = &Hint{x.Place, strings.TrimSpace(x.Question), strings.TrimSpace(x.Reason)}
 		return out, nil
 	case "note":
 		out.Note = x.Kind

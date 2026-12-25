@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import records from '../../../../examples/p04-agents/capability/records.csv?raw'
 import { api } from '../../api'
 import type { ProposalState } from '../../branch'
-import { steps, type Channel, type Place } from '../../desk'
+import { about, steps, type Channel, type Place } from '../../desk'
 import { outer, useFields } from './NewTask'
 import { Chip, Choice, Field, Problem, Study } from './parts'
 import { write } from './requests'
@@ -26,13 +26,13 @@ function One({ channel: c, place, after }: { channel: Channel; place: Place; aft
     <Problem>{c.problem}</Problem>
     {(Object.keys(steps) as (keyof typeof steps)[]).map(k => {
       // A permission is given in one study, and says nothing about another.
-      const item = k === 'authorized' && c.access?.study !== place.study ? undefined : c.access?.[k]
+      const item = k === 'authorized' && !about(c.access, place) ? undefined : c.access?.[k]
       return <p key={k} data-testid={'channel-' + c.id + '-' + k} data-passed={!!item?.passed} title={item?.command}>
         <Chip mark={item?.passed ? 'done' : 'waiting'}>{item?.passed ? '有证据' : '缺'}</Chip> {steps[k]}
         {item && <small> {item.passed ? [item.detail, item.at].filter(Boolean).join(' · ') : item.without}</small>}</p>
     })}
     <button data-testid={'channel-probe-' + c.id} disabled={busy || !place.study}
-      onClick={() => run(() => write(at + '/probe', { study: place.study }))}>探测</button>
+      onClick={() => run(() => write(at + '/probe', { study: place.study, synthetic: !!place.synthetic }))}>探测</button>
     {!outer(c) && <Sample channel={c} place={place} after={after} />}
     {c.provider === 'yuki' && <Pull channel={c} place={place} after={after} />}
     <Problem>{error}</Problem>

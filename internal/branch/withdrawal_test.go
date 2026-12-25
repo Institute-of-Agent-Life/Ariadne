@@ -7,6 +7,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // Only the branch dispatcher can release the slot of a formal run. Another
@@ -16,10 +17,10 @@ func TestWithdrawalNeedsLedger(t *testing.T) {
 	s := f.Jobs()
 	must(t, policy.Publish(s, pol, true, 0))
 	req := f.authorize(t, p)
-	idle, e := budget.Status(s, "t01", "")
+	idle, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 	must(t, e)
 	exited(t, child(f, "run", "after-debit", req), -1)
-	if held, e := budget.Status(s, "t01", ""); e != nil || held.Count != idle.Count+1 {
+	if held, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, ""); e != nil || held.Count != idle.Count+1 {
 		t.Fatal("nothing was held", held, e)
 	}
 	exited(t, child(f, "revoke", "policy-pending", req), -1)
@@ -38,7 +39,7 @@ func TestWithdrawalNeedsLedger(t *testing.T) {
 	}
 	j, e := s.Get(jobs.ID(req.RequestID))
 	must(t, e)
-	st, e := budget.Status(s, "t01", "")
+	st, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 	must(t, e)
 	if j.Exec != "exited" || j.Outcome != "blocked" || st != idle {
 		t.Fatal(j.Exec, j.Outcome, st)

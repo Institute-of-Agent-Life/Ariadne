@@ -3,7 +3,8 @@ import { flushSync } from 'react-dom'
 import type { Cell } from './treeGraph'
 
 export const pitch = { x: 204, y: 140 }
-export const pad = { x: 340, y: 220 }
+// Wide enough to bring any node to the middle of the largest window.
+export const pad = { x: Math.max(340, screen.width / 2), y: Math.max(220, screen.height / 2) }
 const bar = 56 // the zoom buttons lie over the lower edge
 
 // Lives as long as the window, so that leaving the tree loses neither the
@@ -72,13 +73,17 @@ export function useField(camera: RefObject<Camera>, size: { x: number; y: number
     origin.current = edge
   }, [edge.col, edge.row])
 
+  const room = (area: HTMLElement, box: Box) =>
+    Math.min((area.clientWidth || 1) / (box.w + 40), ((area.clientHeight || 1) - bar) / (box.h + 10))
+
   return {
     view, zoom, scale,
+    holds: (box: Box, least: number) => !!view.current && room(view.current, box) >= least,
     center: (point: { x: number; y: number }) => look(point.x, point.y + 30, 'smooth'),
     fit(box: Box, least: number, y = box.y + box.h / 2) {
       const area = view.current
       if (!area) return
-      const next = clamp(Math.min((area.clientWidth || 1) / (box.w + 40), ((area.clientHeight || 1) - bar) / (box.h + 10)), least, 1.15)
+      const next = clamp(room(area, box), least, 1.15)
       camera.current.zoom = next
       // What does not fit starts at its left edge, where the study is.
       const wide = (area.clientWidth || 1) / next

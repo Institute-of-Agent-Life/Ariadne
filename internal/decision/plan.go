@@ -166,8 +166,42 @@ func (t *draft) write(m Mainline) {
 	t.add(record.Ref{Kind: "mainline", File: name, Version: m.Version}, name, data)
 }
 
+// thought holds something that is no proposal, and so has no run and no work.
+func (t *draft) thought() error {
+	c := t.r.Hold
+	target := record.Thought(t.r.Study, c.Target.Kind, c.Target.ID, c.Target.Version, c.Target.SHA256)
+	if c.Proposal != "" || c.Target.File != "" && c.Target.File != target.File || t.r.Kind == record.Defer && strings.TrimSpace(c.ReopenCondition) == "" {
+		return fmt.Errorf("%w：目标或重开条件", branch.ErrInvalid)
+	}
+	if c.Impact != (record.Impact{Scope: target.Kind, ID: target.ID}) {
+		return fmt.Errorf("%w：影响范围", branch.ErrInvalid)
+	}
+	target, e := t.Pin(target)
+	if e != nil {
+		return e
+	}
+	// What lies there can be half of a change.
+	half, e := (&refs.Journal{Root: t.Workspace()}).Unpublished(t.r.Study)
+	if e != nil {
+		return e
+	}
+	if half[target.File] {
+		return branch.ErrStale
+	}
+	claim, e := target.Claim()
+	if e != nil {
+		return e
+	}
+	t.x.Inputs = append(t.x.Inputs, target)
+	t.x.Hold = &record.Hold{Target: target, ClaimSHA256: claim, ReopenCondition: c.ReopenCondition, Impact: c.Impact}
+	return nil
+}
+
 func (t *draft) hold() error {
 	c := t.r.Hold
+	if c.Target != nil {
+		return t.thought()
+	}
 	p, e := t.Proposal(c.Proposal)
 	if e != nil {
 		return e
@@ -216,9 +250,7 @@ func (t *draft) reach(p *branch.Proposal, at record.Impact) error {
 			return nil
 		}
 	case "task":
-		var of jobs.Task
-		raw, e := t.Workspace().ReadFile("tasks/" + at.ID + "/task.json")
-		if fs.ID(at.ID) && e == nil && json.Unmarshal(raw, &of) == nil {
+		if of, e := t.Jobs().TaskOf(at.ID); fs.ID(at.ID) && e == nil {
 			if same, e := of.SameStudy(jobs.Task{Study: t.r.Study.ID, Synthetic: jobs.KindOf(t.r.Study.Synthetic)}); same || e != nil {
 				return e
 			}
@@ -340,6 +372,9 @@ func (t *draft) withdraw() error {
 	if target.Hold != nil {
 		if e := t.resume(target); e != nil {
 			return e
+		}
+		if target.Hold.Target.Kind != "proposal" {
+			return nil
 		}
 		return t.proposed(target.Hold.Target, true)
 	}

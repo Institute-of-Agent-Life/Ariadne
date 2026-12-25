@@ -13,6 +13,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // attempts tries every way out of the copy that it is told about. Each line of
@@ -96,7 +97,7 @@ func TestConfinement(t *testing.T) {
 		source + "/data/comments.csv",
 		runs + "/" + study.run + "/evidence/files/data/comments.csv",
 		f.ws + "/events.jsonl",
-		f.ws + "/policy/t01/v1.json",
+		f.ws + "/policy/t01@synthetic/v1.json",
 		home + "/private.txt",
 	} {
 		for _, kind := range []string{"read", "stat", "child", "symlink", "hardlink", "move"} {
@@ -218,7 +219,7 @@ func (f *fixture) unavailable() {
 		f.Fatal(e)
 	}
 	j, r := f.job(), f.result()
-	st, e := budget.Status(f.s, "t01", "")
+	st, e := budget.Status(f.s, refs.Study{ID: "t01", Synthetic: true}, "")
 	must(f.T, e)
 	if j.Exec != "abandoned" || r.Exit.State != "not_started" || !slices.Contains(r.codes(), "sandbox_unavailable") || len(f.lines("launches")) != 0 || st.Count != 0 {
 		f.Fatal(j.Exec, r, f.lines("launches"), st)

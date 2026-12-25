@@ -3,6 +3,7 @@ package egress
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -336,7 +337,7 @@ func (c *Catalog) Check(s *jobs.Store, a Access, data []byte) error {
 		return ErrRestricted
 	}
 	return s.Locked(func() error {
-		st, e := audit(s.Root, a)
+		st, e := c.audit(s.Root, a)
 		if e != nil {
 			return e
 		}
@@ -373,7 +374,7 @@ func (c *Catalog) standing(s *jobs.Store, id, sha string) (r Record, sel selecti
 	if e != nil || json.Unmarshal(raw, &r) != nil || !r.valid() {
 		return r, sel, ErrRestricted
 	}
-	st, e := audit(s.Root, r.Access)
+	st, e := c.audit(s.Root, r.Access)
 	if e != nil {
 		return r, sel, e
 	}
@@ -387,6 +388,20 @@ func (c *Catalog) standing(s *jobs.Store, id, sha string) (r Record, sel selecti
 		e = ErrRestricted
 	}
 	return r, sel, e
+}
+
+// Settle adds the kind of its study to an earlier record that does not say it.
+// The request names the run that the delivery was made from.
+func (c *Catalog) Settle(root *os.Root, r Record) Record {
+	var req request
+	if r.Synthetic != jobs.Unsaid {
+		return r
+	}
+	b, e := root.ReadFile(requestPath(r.ID))
+	if e == nil && strict(b, &req) == nil && req.ID == r.ID && req.Study == r.Study && req.Base == c.base {
+		r.Synthetic = c.kind()
+	}
+	return r
 }
 
 // Base is the digest of the archived run that every delivery is made from.

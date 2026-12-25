@@ -67,7 +67,7 @@ var kinds = map[string]string{
 }
 
 // placed are the kinds of a reference that names a file, which tells its study.
-var placed = map[string]bool{"note": true, "mainline": true}
+var placed = map[string]bool{"note": true, "mainline": true, "hypothesis": true, "explanation": true, "finding": true}
 
 // uncited are the fields in which a decision and its intent hold kinds of other
 // things: the parts of runs that the researcher had opened, which belong to the
@@ -141,11 +141,19 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 			}
 			if file := text(x["file"]); file != "" {
 				// Notes and mainlines have no identifier. Their file names them.
-				n.owner |= c.place(classify("workspace/"+file, nil))
+				from := classify("workspace/"+file, nil)
+				if rest, is := strings.CutPrefix(file, "reasoning/"); is {
+					dir, _, _ := strings.Cut(rest, "/")
+					from = source{rule: rule{via: "folder"}, id: dir}
+				}
+				n.owner |= c.place(from)
 			}
 			for k, item := range x {
 				if class == Task && k == "response" {
 					continue // what a model said; the jobs it led to say what is real
+				}
+				if class == Discussion && k == "task_id" {
+					continue // an unsent message has no task yet, and says its study itself
 				}
 				kind := cmp.Or(edges[k], special[class][k])
 				if request {
@@ -176,7 +184,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 // declaration. Copied sources and outputs hold other people's field names.
 func (c *catalog) own(p string, f source) node {
 	switch {
-	case f.class == Archive || f.class == Control || f.class == Unknown || f.via == "private" || f.via == "lines":
+	case f.class == Archive || f.class == Control || f.class == Unknown || f.class == Policy || f.via == "private" || f.via == "lines":
 		return node{}
 	case (f.class == Proposal || f.class == PreviewFile) && f.schema == "":
 		return node{}
@@ -423,6 +431,9 @@ func (c *catalog) place(f source) owner {
 	case "pending", "folder":
 		if s, ok := decisions.StudyOf(f.id); ok {
 			return c.of(Study(s))
+		}
+		if f.class == Policy && f.id != c.study.ID {
+			return foreign // from before the name of the directory said the kind
 		}
 		return unknown
 	}

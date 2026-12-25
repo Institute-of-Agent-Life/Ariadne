@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,11 +24,16 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 var ErrInvalid = errors.New("任務請求無效")
 var ErrRefused = errors.New("工具請求被攔下")
 var errStopped = errors.New("任務已停止")
+
+// ErrExecutor refuses what was confirmed for another program.
+var ErrExecutor = errors.New("这个通道的执行程序和你确认时看到的不同，所以没有送出。请重新查看通道，核对后再确认一次")
+
 var errMoved = errors.New("執行程式與任務登記的不同，請先為現在的程式重做能力測試，再續接任務")
 
 // Version is part of the executor identity.
@@ -66,6 +72,11 @@ type Request struct {
 	Limits    Limits
 	// Copy is the digest of the visible copy that the researcher has seen.
 	Copy string
+	// Executor is the program that the researcher saw behind the channel. Older
+	// windows do not say it.
+	Executor string
+	// Hints lets the model point the researcher to something.
+	Hints bool
 	// Sample and Proposal belong to a capability test only.
 	Sample, Proposal string
 }
@@ -85,6 +96,10 @@ type Spec struct {
 	Copy       *Copy          `json:"visible_copy,omitempty"`
 	Sample     string         `json:"sample_sha256,omitempty"`
 	Proposal   string         `json:"proposal,omitempty"`
+	// Discussion marks a task that starts from materials instead of a goal.
+	Discussion bool `json:"discussion,omitempty"`
+	// Hints lets the model point the researcher to something.
+	Hints bool `json:"hints,omitempty"`
 }
 
 type Copy struct {
@@ -98,6 +113,9 @@ type Runner struct {
 	Provider func(model.Settings) (model.Provider, error)
 	// Halt stops an advance before its next step.
 	Halt func() bool
+	// Whole refuses a discussion of which a part is lost or changed. Who keeps the
+	// messages knows, and without that nothing is sent in a discussion.
+	Whole func(task string) error
 
 	d        *branch.Dispatcher
 	s        *jobs.Store
@@ -177,6 +195,20 @@ func (r *Runner) guard(s *jobs.Store) {
 				return e
 			}
 		}
+		if j.Tool == "suggest" {
+			var a toolArgs
+			if json.Unmarshal(j.Args, &a) != nil || a.Place == nil {
+				return ErrInvalid
+			}
+			// The run was found by the task when the call was planned.
+			if now, reason, e := r.point(spec, jobs.Task{}, *a.Place); e != nil {
+				return e
+			} else if reason != "" {
+				return r.record(s, j, reason)
+			} else if now != *a.Place {
+				return r.record(s, j, "object")
+			}
+		}
 		return check(j)
 	}
 }
@@ -203,7 +235,7 @@ func (r *Runner) spec(task string) (Spec, jobs.Task, error) {
 	if e := load(r.s, specFile(task), &spec); e != nil {
 		return spec, t, e
 	}
-	e := load(r.s, "tasks/"+task+"/task.json", &t)
+	t, e := r.s.TaskOf(task)
 	if e == nil && (spec.TaskID != task || t.ID != task || spec.Schema != "ariadne.agent-task/v1") {
 		e = jobs.ErrUnverified
 	}
@@ -241,6 +273,47 @@ func (r *Runner) shown(id string) (egress.Proposal, error) {
 	return egress.Proposal{SHA256: p.ContentSHA256, Scope: p.Scope, Changes: p.Changes, Purpose: p.Purpose, Reason: p.Reason}, nil
 }
 
+// names are the ids that can be derived from one, in the order in which they are tried.
+func names(base string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for n := range 100 {
+			id := base
+			if n > 0 {
+				id += "-" + Letters(fmt.Sprint(n))[:4]
+			}
+			if !yield(id) {
+				return
+			}
+		}
+	}
+}
+
+// saved finds the job that got one of the names of base, or returns os.ErrNotExist.
+// The run that decided on the name is not needed for that.
+func (r *Runner) saved(base string) (*jobs.Job, error) {
+	j, e := r.own(jobs.ID(base))
+	if !errors.Is(e, os.ErrNotExist) {
+		return j, e
+	}
+	given, e := r.s.Named()
+	if e != nil {
+		return nil, e
+	}
+	for request := range names(base) {
+		id := jobs.ID(request)
+		if request != base && !slices.Contains(given, id) {
+			continue
+		}
+		if j, e = r.own(id); !errors.Is(e, os.ErrNotExist) {
+			return j, e
+		}
+		if lost, e := r.s.Forgotten(request); e != nil || lost {
+			return nil, Broken("jobs/"+id+"/job.json", id, e)
+		}
+	}
+	return nil, os.ErrNotExist
+}
+
 // name derives a stable id. Job ids are hexadecimal digests and can contain a
 // short record key by chance, which the egress check would refuse for ever. A
 // "task-" prefix does not work either: its end reads like an API key.
@@ -249,11 +322,7 @@ func (r *Runner) name(spec Spec, base string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	for n := range 100 {
-		id := base
-		if n > 0 {
-			id += "-" + Letters(fmt.Sprint(n))[:4]
-		}
+	for id := range names(base) {
 		if c.Log([]byte(id+" "+jobs.ID(id))) != "" {
 			return id, nil
 		}
@@ -267,11 +336,15 @@ func (r *Runner) executor(s model.Settings) (policy.Executor, error) {
 
 // access states what the channel may see now.
 func (r *Runner) access(spec Spec, t jobs.Task) (egress.Access, error) {
-	return Terms(r.s, t.Study, t.Channel, spec.Executor, t.Selection)
+	study, e := t.Owner()
+	if e != nil {
+		return egress.Access{}, e
+	}
+	return Terms(r.s, study, t.Channel, spec.Executor, t.Selection)
 }
 
 // Terms returns what the latest policy lets this executor read of a study.
-func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Access, error) {
+func Terms(s *jobs.Store, study refs.Study, channel, executor, selection string) (egress.Access, error) {
 	p, e := policy.Current(s, study)
 	if e != nil {
 		return egress.Access{}, e
@@ -282,7 +355,7 @@ func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Ac
 	}
 	// Published numbers only exist at the summary level, so a wider level still
 	// starts there. Selected originals are added by their own grant.
-	a := egress.Access{Recipient: executor, Study: study, Channel: channel, Level: "summary", PolicyVersion: p.Version}
+	a := egress.Access{Recipient: executor, Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Channel: channel, Level: "summary", PolicyVersion: p.Version}
 	if ch.Egress != "excerpt" {
 		return a, nil
 	}
@@ -295,15 +368,22 @@ func Terms(s *jobs.Store, study, channel, executor, selection string) (egress.Ac
 	return a, nil
 }
 
-func (r *Runner) grants(study, fp string, actions ...string) ([]string, int, error) {
-	p, e := policy.Current(r.s, study)
+func (r *Runner) policyOf(t jobs.Task) (policy.Policy, error) {
+	study, e := t.Owner()
+	if e != nil {
+		return policy.Policy{}, e
+	}
+	return policy.Current(r.s, study)
+}
+func (r *Runner) grants(t jobs.Task, fp string, actions ...string) ([]string, int, error) {
+	p, e := r.policyOf(t)
 	return p.Given(fp, actions...), p.Version, e
 }
 
 // allowed asks the policy, and what else is given, about work that nobody
 // registered. The caller holds dispatch.lock.
-func (r *Runner) allowed(study string, b jobs.Binding, checks ...func(*jobs.Job, budget.Request) error) (bool, error) {
-	p, e := policy.Current(r.s, study)
+func (r *Runner) allowed(t jobs.Task, b jobs.Binding, checks ...func(*jobs.Job, budget.Request) error) (bool, error) {
+	p, e := r.policyOf(t)
 	if e != nil {
 		return false, e
 	}
@@ -341,15 +421,16 @@ func (r *Runner) readableLocked(spec Spec, t jobs.Task, x reading) (bool, error)
 	b := jobs.Binding{Kind: "tool_call", Tool: x.Tool, TaskID: t.ID, RequestID: "read-" + t.ID, Executor: spec.Executor}
 	b.Args, _ = json.Marshal(toolArgs{Run: x.Run})
 	var e error
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(t.Study, spec.Executor, "read_summary", "read_excerpt"); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, spec.Executor, "read_summary", "read_excerpt"); e != nil {
 		return false, e
 	}
-	return r.allowed(t.Study, b)
+	return r.allowed(t, b)
 }
 
 type toolArgs struct {
 	Scope string `json:"scope,omitempty"`
 	Run   string `json:"run,omitempty"`
+	Place *Place `json:"place,omitempty"` // of a hint
 }
 
 // baseOf is the run that a grant has to name before this one can be read: the
@@ -384,7 +465,7 @@ func (r *Runner) object(j *jobs.Job, branches func(*jobs.Job) (json.RawMessage, 
 	if e != nil || j.Executor != spec.Executor {
 		return o, policy.ErrDenied
 	}
-	o = policy.Object{Study: t.Study, BaseRunSHA256: spec.BaseSHA256, Selection: t.Selection}
+	o = policy.Object{Study: t.Study, Synthetic: t.Synthetic, BaseRunSHA256: spec.BaseSHA256, Selection: t.Selection}
 	if t.Selection != "" {
 		raw, e := r.s.Root.ReadFile("selections/" + t.Selection + "/selection.json")
 		if e != nil {
@@ -429,6 +510,9 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	if e != nil {
 		return none(e)
 	}
+	if q.Executor != "" && q.Executor != x.Fingerprint() {
+		return none(ErrExecutor)
+	}
 	run := lineage.Open(filepath.Join(r.runs, q.Base))
 	if !run.Eligibility.OK() || run.Declaration.Study.ID != q.Study {
 		return none(fmt.Errorf("%w：基準運行不屬於這個研究", ErrInvalid))
@@ -439,6 +523,7 @@ func (r *Runner) begin(q Request, kind, from string) (Spec, jobs.Task, error) {
 	}
 	defer v.Close()
 	spec := Spec{Schema: "ariadne.agent-task/v1", RequestID: q.RequestID, Kind: kind, Base: q.Base, BaseSHA256: v.RunSHA256(), Fields: q.Fields, Settings: q.Settings, Executor: x.Fingerprint(), Limits: q.Limits, Proposal: q.Proposal}
+	spec.Hints = q.Hints
 	if q.Sample != "" {
 		spec.Sample = hash([]byte(q.Sample))
 	}
@@ -534,6 +619,12 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		if e := r.s.RepairDirtyLocked(); e != nil {
 			return e
 		}
+		if !spec.Discussion {
+			// The discussion that has this id already may not be a task yet.
+			if _, e := r.s.Root.Lstat(OpeningFile(spec.RequestID)); !errors.Is(e, os.ErrNotExist) {
+				return errors.Join(jobs.ErrConflict, e)
+			}
+		}
 		if e := r.s.Task(t); e != nil {
 			return e
 		}
@@ -562,9 +653,9 @@ func (r *Runner) create(q Request, spec Spec, t jobs.Task, handoff *Handoff) err
 		return e
 	}
 	if spec.Kind == "capability" {
-		_, e = r.input(t, "sample", q.Sample, "")
-	} else {
-		_, e = r.input(t, "goal", t.Goal, "")
+		_, e = r.input(t, "sample", q.Sample, "", 0)
+	} else if !spec.Discussion {
+		_, e = r.input(t, "goal", t.Goal, "", 0)
 	}
 	return e
 }
@@ -573,6 +664,8 @@ type Input struct {
 	RequestID string `json:"request_id"`
 	ID        string `json:"input_id"`
 	SHA256    string `json:"text_sha256"`
+	// Materials is the version that the words of a discussion are about.
+	Materials int `json:"materials,omitempty"`
 }
 
 func inputsFile(task string) string { return "tasks/" + task + "/agent-inputs.json" }
@@ -585,9 +678,34 @@ func (r *Runner) inputs(task string) ([]Input, error) {
 	return list, e
 }
 
+// Handed checks that every input is there once, that it is from somebody, and that it
+// says what it was registered as.
+func (r *Runner) Handed(task string, list []Input) error {
+	for i, x := range list {
+		if !x.Typed() && !strings.HasPrefix(x.RequestID, handback) || slices.ContainsFunc(list[:i], func(old Input) bool { return old.ID == x.ID || old.RequestID == x.RequestID }) {
+			return Broken(inputsFile(task), "", nil)
+		}
+		text, e := egress.Words(r.s, task, x.ID)
+		if e != nil {
+			return Broken(egress.InputFile(task, x.ID), "", e)
+		}
+		if hash([]byte(text)) != x.SHA256 {
+			return Broken(inputsFile(task), "", nil)
+		}
+	}
+	return nil
+}
+
 // AddInput queues the researcher's words for the next turn. A request id adds
 // its text once. Turns that were already sent never change.
 func (r *Runner) AddInput(task, request, text string) (Input, error) {
+	if talk, e := r.Discusses(task); talk || e != nil {
+		return Input{}, errors.Join(ErrInvalid, e) // its messages are kept and checked by Say
+	}
+	return r.addInput(task, request, text, 0)
+}
+
+func (r *Runner) addInput(task, request, text string, materials int) (Input, error) {
 	spec, t, e := r.spec(task)
 	if e != nil {
 		return Input{}, e
@@ -598,10 +716,10 @@ func (r *Runner) AddInput(task, request, text string) (Input, error) {
 	if e = errors.Join(withoutSecret(spec.Settings, request, text), r.check(spec, t, text)); e != nil {
 		return Input{}, e
 	}
-	return r.input(t, "add "+request, text, "")
+	return r.input(t, said(request), text, "", materials)
 }
-func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, error) {
-	x := Input{RequestID: request, SHA256: hash([]byte(text))}
+func (r *Runner) input(t jobs.Task, request, text, takeover string, materials int) (Input, error) {
+	x := Input{RequestID: request, SHA256: hash([]byte(text)), Materials: materials}
 	find := func() (list []Input, found bool, e error) {
 		if list, e = r.inputs(t.ID); e != nil {
 			return nil, false, e
@@ -610,7 +728,7 @@ func (r *Runner) input(t jobs.Task, request, text, takeover string) (Input, erro
 			if old.RequestID != request {
 				continue
 			}
-			if old.SHA256 != x.SHA256 {
+			if old.SHA256 != x.SHA256 || old.Materials != x.Materials {
 				return nil, false, jobs.ErrConflict
 			}
 			x = old

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Task struct {
@@ -143,10 +145,14 @@ type Store struct {
 	ReplayPolicy, RepairMetering func() error
 	ValidateIdentity             func(string) error
 	ResourceObject               func(*Job) (json.RawMessage, error)
-	InitializeMetering           func() error
-	RepairCharge                 func(*Job) error
-	CheckAllocation              func(*Job, string, string, string) error
-	CheckPrice                   func(*Job) error
+	// Identify adds the kind of its study to a task from before that was recorded.
+	Identify           func(Task) Task
+	InitializeMetering func() error
+	RepairCharge       func(*Job) error
+	// CheckAllocation returns a Loss if the policy of the job cannot be read, joined
+	// with os.ErrNotExist if it is gone for certain.
+	CheckAllocation func(j *Job, study refs.Study, channel, grant string) error
+	CheckPrice      func(*Job) error
 	// Hooks run under dispatch.lock. Reserve and release are keyed by job;
 	// charging is keyed by (job, usage source) even across a process crash.
 	Check, Reserve, Release func(*Job) error
@@ -247,6 +253,40 @@ func (s *Store) projection(id string) (*Job, error) {
 }
 func (j *Job) executed() bool {
 	return j.Executed || j.Accepted != "" || j.Exec == "started" || j.CostState == "committed" || len(j.Usage) > 0
+}
+
+// Named lists the ids that jobs have been given, also those of registrations that
+// were interrupted.
+func (s *Store) Named() ([]string, error) { return s.names("jobs") }
+
+// Forgotten reports a request that was registered and whose job is gone. A request
+// that is being registered, or that was in conflict, has no job because none was
+// saved. The files are looked at in the order in which a registration writes them.
+func (s *Store) Forgotten(request string) (bool, error) {
+	id := ID(request)
+	if _, e := s.Root.Lstat("requests/" + request + ".json"); e != nil {
+		return false, missing(e)
+	}
+	var now Job
+	if e := s.load(registering, &now); e == nil && now.ID == id {
+		return false, nil
+	} else if missing(e) != nil {
+		return false, e
+	}
+	for _, name := range []string{conflictDir + id + ".json", "jobs/" + id + "/job.json"} {
+		if _, e := s.Root.Lstat(name); e == nil || missing(e) != nil {
+			return false, missing(e)
+		}
+	}
+	return true, nil
+}
+
+// missing leaves only the errors that do not just say that a file is not there.
+func missing(e error) error {
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	return e
 }
 
 func (s *Store) save(j *Job, kind string) error {

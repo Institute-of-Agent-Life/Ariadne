@@ -17,8 +17,10 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestEngine(t *testing.T) {
@@ -156,7 +158,7 @@ func TestOnce(t *testing.T) {
 	for i, x := range []struct {
 		first     error
 		corrected error
-	}{{policy.ErrDenied, nil}, {jobs.ErrUnverified, jobs.ErrConflict}, {os.ErrPermission, jobs.ErrConflict}} {
+	}{{policy.ErrDenied, nil}, {jobs.ErrUnverified, jobs.ErrConflict}, {os.ErrPermission, jobs.ErrConflict}, {record.ErrDamaged, jobs.ErrConflict}} {
 		n = 0
 		id := "one-" + string(rune('a'+i))
 		if _, e = d.once(id, "POST /x", []byte("a"), nil, run(x.first)); !errors.Is(e, x.first) || n != 1 {
@@ -396,8 +398,8 @@ func TestDecisionInterrupted(t *testing.T) {
 
 	at := func(id string) *visit { return &visit{desk: d, id: id} }
 	c, study := at(j.ID), at("t01")
-	plain := policy.Policy{Study: "t01"}
-	risky := policy.Policy{Study: "t01", Risks: []string{"propose"}}
+	plain := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic}
+	risky := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Risks: []string{"propose"}}
 	price := func(n int64) budget.Config { return budget.Config{Prices: map[string]int64{"local/model_call": n}} }
 	call := func(id string, body any, found, run func() (any, error)) (any, error) {
 		return d.once(id, "POST /"+id, encoded(body), found, run)
@@ -493,7 +495,9 @@ func TestDecisionInterrupted(t *testing.T) {
 		s.Fault = nil
 	}
 	// A write that was cut off half way is completed by the first repetition.
-	policy.Attach(s, func(*jobs.Job) (policy.Object, error) { return policy.Object{Study: "t01"}, nil })
+	policy.Attach(s, func(*jobs.Job) (policy.Object, error) {
+		return policy.Object{Study: "t01", Synthetic: jobs.Synthetic}, nil
+	})
 	for i, stage := range []string{"policy-pending", "policy-version"} {
 		id := "half-" + strconv.Itoa(i)
 		run := func() (any, error) { return publish(id, 5+i, risky) }
@@ -513,7 +517,7 @@ func TestDecisionInterrupted(t *testing.T) {
 	}
 	_, e = publish("last", 7, plain)
 	must(e)
-	if p, e := policy.Current(s, "t01"); e != nil || p.Version != 8 || len(p.Risks) != 0 {
+	if p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true}); e != nil || p.Version != 8 || len(p.Risks) != 0 {
 		t.Fatal(p, e)
 	}
 	if b, e := budget.Current(s); e != nil || b.Version != 5 || b.Prices["local/model_call"] != 7 {
@@ -543,6 +547,25 @@ func TestDecisionInterrupted(t *testing.T) {
 		must(e)
 		if must(json.Unmarshal(data, &x)); x.Failed {
 			t.Fatal(id, "marked as without effect")
+		}
+	}
+	// It counts also if the publication itself was cut off. Nothing reads the limits
+	// before the same request comes again.
+	now, e := budget.Current(s)
+	must(e)
+	s.Fault = func(stage string) error {
+		if stage == "price-begun" {
+			return cut
+		}
+		return nil
+	}
+	if _, e := set("b-cut", now.Version, price(5)); !errors.Is(e, cut) {
+		t.Fatal(e)
+	}
+	s.Fault = nil
+	for range 2 {
+		if v, e := set("b-cut", now.Version, price(5)); e != nil || !strings.Contains(string(encoded(v)), fmt.Sprintf(`"version":%d,`, now.Version+1)) {
+			t.Fatal(string(encoded(v)), e)
 		}
 	}
 }

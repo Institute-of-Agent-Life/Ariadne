@@ -18,6 +18,9 @@ type State struct {
 	Waiting string `json:"waiting,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 	Job     string `json:"job_id,omitempty"`
+	// Decision is the deferral or rejection that holds the task up. If there are
+	// others, they show once this one is withdrawn.
+	Decision string `json:"decision_id,omitempty"`
 }
 
 // send registers the turn, lets the final review decide, and delivers it.
@@ -54,23 +57,30 @@ func skipped(r *Runner, task string) int {
 }
 
 // fresh lists the inputs that no answered turn contained.
-func (r *Runner) fresh(task string, hist []turnState) ([]string, error) {
+func (r *Runner) fresh(task string, hist []turnState) ([]Input, error) {
 	list, e := r.inputs(task)
 	if e != nil {
 		return nil, e
 	}
-	var used, out []string
+	var used []string
 	for _, x := range hist {
 		if x.answered() {
 			used = append(used, x.inputs()...)
 		}
 	}
+	return slices.DeleteFunc(list, func(x Input) bool { return slices.Contains(used, x.ID) }), nil
+}
+
+// batch is what the next turn answers: the first words that wait, and those after
+// them up to the first that are about other materials.
+func batch(list []Input) (ids []string, materials int) {
 	for _, x := range list {
-		if !slices.Contains(used, x.ID) {
-			out = append(out, x.ID)
+		if x.Materials > 0 && materials > 0 && x.Materials != materials {
+			break
 		}
+		ids, materials = append(ids, x.ID), max(materials, x.Materials)
 	}
-	return out, nil
+	return ids, materials
 }
 
 // next composes the request that follows the given history.
@@ -81,11 +91,22 @@ func (r *Runner) next(spec Spec, t jobs.Task, hist []turnState) (message, []stri
 			return m, nil, e
 		}
 	}
-	if e := r.turns(&m, spec, t, hist); e != nil {
+	list, e := r.fresh(t.ID, hist)
+	if e != nil {
 		return m, nil, e
 	}
-	inputs, e := r.fresh(t.ID, hist)
-	if e != nil {
+	inputs, materials := batch(list)
+	if materials == 0 {
+		for _, x := range hist { // without new words it goes on with what the last turn was about
+			if was := x.shown(); was != nil && x.answered() {
+				materials = was.Materials
+			}
+		}
+	}
+	if e := r.offer(&m, spec, t, materials); e != nil {
+		return m, nil, e
+	}
+	if e := r.turns(&m, spec, t, hist); e != nil {
 		return m, nil, e
 	}
 	for _, id := range inputs {
@@ -113,6 +134,30 @@ func (r *Runner) step(t jobs.Task, hist []turnState) (string, error) {
 // pending reports a run request that only the researcher holds up.
 func pending(j *jobs.Job) bool {
 	return j != nil && j.Tool == "request_run" && j.Outcome == "blocked" && len(j.Required) > 0 && !slices.Contains(j.Required, "preview")
+}
+
+// Asks reports a run request that lacked a permission of the researcher.
+func Asks(j *jobs.Job) bool { return pending(j) && !slices.Equal(j.Required, []string{"run"}) }
+
+// Wanted reports a run request that still lacks one now. If nobody can tell whether
+// the run may start, because of the records of other work, it does not start either.
+func (r *Runner) Wanted(call *jobs.Job) (bool, error) {
+	if ok, e := r.s.Approvable(call); e != nil || !ok {
+		return false, e
+	}
+	spec, t, e := r.spec(call.TaskID)
+	if e != nil {
+		return false, e
+	}
+	p, e := r.d.Proposal(call.Proposal)
+	if e != nil {
+		return false, e
+	}
+	if auth, e := r.authorized(p); e != nil || auth == "" {
+		return true, nil
+	}
+	_, ok, e := r.runnable(spec, t, p)
+	return e != nil || !ok, nil
 }
 
 // waitsForRun reports a request of the last turn that a researcher can still
@@ -264,11 +309,16 @@ func (r *Runner) proceed(ctx context.Context, task string, seen []string) (State
 			return r.s.TakenLocked(&jobs.Job{Binding: jobs.Binding{TaskID: task, Executor: spec.Executor}})
 		}); errors.Is(e, jobs.ErrTaken) {
 			return State{State: "taken_over", Detail: e.Error()}, nil
+		} else if st, held := r.refusedHold(e); held {
+			return st, nil
 		} else if e != nil {
 			return State{}, e
 		}
 		if r.Halt != nil && r.Halt() {
 			return State{State: "halted", Detail: errHalted.Error()}, nil
+		}
+		if e = r.complete(spec); e != nil {
+			return State{}, e
 		}
 		hist, e := r.history(task)
 		if e != nil {
@@ -282,6 +332,9 @@ func (r *Runner) proceed(ctx context.Context, task string, seen []string) (State
 		}
 		retry := first && (seen == nil || len(hist) > 0 && slices.Contains(seen, hist[len(hist)-1].job.ID))
 		st, e := r.move(ctx, spec, t, hist, retry)
+		if now, held := r.refusedHold(e); held {
+			return now, nil
+		}
 		if e != nil {
 			return State{}, e
 		}
@@ -323,6 +376,11 @@ func (r *Runner) move(ctx context.Context, spec Spec, t jobs.Task, hist []turnSt
 	if e != nil {
 		return State{}, e
 	}
+	if spec.Discussion && len(hist) == 0 {
+		if list, e := r.inputs(t.ID); e != nil || len(list) == 0 {
+			return State{State: "idle", Detail: "第一条发言还没有送出"}, e
+		}
+	}
 	m, inputs, e := r.next(spec, t, hist)
 	if e != nil {
 		return r.refusedState(t, e)
@@ -356,6 +414,12 @@ func (r *Runner) refusedState(t jobs.Task, e error) (State, error) {
 	}
 	if errors.Is(e, jobs.ErrTaken) {
 		return State{State: "taken_over", Detail: jobs.ErrTaken.Error()}, nil
+	}
+	if st, held := r.refusedHold(e); held {
+		return st, nil
+	}
+	if errors.Is(e, ErrMaterial) {
+		return State{State: "blocked", Detail: e.Error() + "。没有送出。材料恢复原样后可以继续；要换用新的材料，请另开一段讨论"}, nil
 	}
 	if errors.Is(e, errHalted) {
 		return State{State: "halted", Detail: errHalted.Error()}, nil
@@ -425,7 +489,11 @@ func (r *Runner) unfinished(ctx context.Context, spec Spec, t jobs.Task, hist []
 		}
 		return r.answer(ctx, spec, t, done, j)
 	case j.Exec == "registered" && j.Waiting == "budget_confirm" && retry:
-		got, e := r.s.ContinueExternal(j.ID, r.Deliver(ctx))
+		// A turn that waits is not given up for this. It goes on waiting.
+		got, e := j, r.standing(spec, j)
+		if e == nil {
+			got, e = r.s.ContinueExternal(j.ID, r.Deliver(ctx))
+		}
 		if e != nil {
 			st, e := r.refusedState(t, e)
 			return st, false, e
@@ -450,12 +518,17 @@ func (r *Runner) unfinished(ctx context.Context, spec Spec, t jobs.Task, hist []
 		return State{}, true, nil
 	}
 	detail := j.Note
-	if j.Receipt != nil {
+	if j.HeldBy() != nil {
+		detail = "这一步曾被暂缓或否决拦下，没有送出。那个决定已撤回，可以让任务继续"
+	} else if j.Receipt != nil {
 		detail = j.Receipt.Reason
 	}
 	state := j.Outcome
 	if j.Exec == "abandoned" {
 		state = "stopped"
+	}
+	if j.HeldBy() != nil {
+		state = "blocked"
 	}
 	return State{State: state, Detail: detail, Job: j.ID}, false, nil
 }
@@ -529,31 +602,48 @@ func (r *Runner) Approve(ctx context.Context, id string, c policy.Checks, approv
 		return policy.Resume(r.s, id, c, approved, reason)
 	}
 	if j.Kind == "model_turn" {
+		spec, _, e := r.spec(j.TaskID)
+		if e == nil {
+			e = r.standing(spec, j)
+		}
+		if e != nil {
+			return nil, e
+		}
 		return policy.ResumeExternal(r.s, id, c, approved, reason, r.Deliver(ctx))
+	}
+	if spec, t, x, e := r.again(j); approved && e == nil && x.reason == "" {
+		if e = r.clear(spec, t, r.report(spec, j.Tool, x), asIs); e != nil {
+			return nil, e
+		}
 	}
 	return policy.ResumeExternal(r.s, id, c, approved, reason, func(j *jobs.Job) error { return r.repeat(ctx, j) })
 }
 
-// repeat carries out a call that waited, from the reply that asked for it.
+// again plans a call that waited, from the reply that asked for it.
+func (r *Runner) again(j *jobs.Job) (spec Spec, t jobs.Task, x plannedCall, e error) {
+	if spec, t, e = r.spec(j.TaskID); e != nil {
+		return spec, t, x, e
+	}
+	asked, e := r.s.Get(j.Parent)
+	if e != nil {
+		return spec, t, x, e
+	}
+	_, turn, e := r.s.Turn(asked)
+	if e != nil {
+		return spec, t, x, e
+	}
+	i := slices.IndexFunc(turn.Response.ToolCalls, func(c jobs.ToolCall) bool { return c.ID == j.CallID })
+	if i < 0 || hash(turn.Response.ToolCalls[i].Arguments) != j.ArgumentsSHA256 {
+		return spec, t, x, jobs.ErrUnverified
+	}
+	x, e = r.plan(spec, t, turn.Response.ToolCalls[i], false)
+	return spec, t, x, e
+}
+
+// repeat carries out a call that waited.
 func (r *Runner) repeat(ctx context.Context, j *jobs.Job) error {
 	e := func() error {
-		spec, t, e := r.spec(j.TaskID)
-		if e != nil {
-			return e
-		}
-		asked, e := r.s.Get(j.Parent)
-		if e != nil {
-			return e
-		}
-		_, turn, e := r.s.Turn(asked)
-		if e != nil {
-			return e
-		}
-		i := slices.IndexFunc(turn.Response.ToolCalls, func(c jobs.ToolCall) bool { return c.ID == j.CallID })
-		if i < 0 || hash(turn.Response.ToolCalls[i].Arguments) != j.ArgumentsSHA256 {
-			return jobs.ErrUnverified
-		}
-		x, e := r.plan(spec, t, turn.Response.ToolCalls[i], false)
+		spec, t, x, e := r.again(j)
 		if e != nil {
 			return e
 		}
