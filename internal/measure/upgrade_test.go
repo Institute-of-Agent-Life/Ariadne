@@ -363,11 +363,11 @@ func TestUpgradeOfNone(t *testing.T) {
 	l := fresh(t)
 	x := l.used(t)
 	// waits is an upgrade of which nothing is done.
-	waits := func(l *lab, id string) {
+	waits := func(l *lab, id string, c refs.Ref) {
 		t.Helper()
 		now, err := l.ReadUpgrade(study, l.latest("upgrade", id).Ref)
 		must(t, err)
-		equal(t, []any{now.Steps, now.Runs}, []any{[]Step{{Consumer: x.one, State: Pending}}, []Stalled{{x.run, "依据旧版本测量，升级后将会待重跑"}}})
+		equal(t, []any{now.Steps, now.Runs}, []any{[]Step{{Consumer: c, State: Pending}}, []Stalled{{x.run, "依据旧版本测量，升级后将会待重跑"}}})
 	}
 	stays := func(l *lab, done *Progress, err error, reason string) {
 		t.Helper()
@@ -434,41 +434,52 @@ func TestUpgradeOfNone(t *testing.T) {
 		})
 	}
 
-	// The model was changed and the step was not written yet. If its request brought
-	// nothing, or the new model is lost by now, the step is not done, and it says so.
-	for name, lose := range map[string]func(l *lab, id string){
-		"no step": func(l *lab, id string) {
-			ref := l.latest("model", "one").Ref
-			q := refs.Request{Study: study, ID: "upgrade-" + fs.Digest([]string{id, "step", "model", "one"})[:40], Op: "upgrade_step", By: me, Locks: locks, Empty: true}
-			q.Body = Step{Consumer: x.one, State: Done, Output: &ref}
-			_, err := l.Journal.Write(q, func(*refs.Tx) error { return nil })
-			must(t, err)
-		},
-		"no new version": func(l *lab, _ string) {
-			must(t, os.Remove(filepath.Join(l.dir, "models", study.Dir(), "one", "v2.json")))
-		},
-		"a damaged version": func(l *lab, _ string) {
-			l.damage("models/"+study.Dir()+"/one/v2.json", func(string) string { return "{" })
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			l := l.copied(t)
-			id := l.cut(q, 5)
-			equal(t, l.latest("model", "one").Ref.Version, 2)
-			waits(l, id)
-			lose(l, id)
-			for range 2 {
-				done, err := l.Upgrade(study, me, q)
-				if is(t, err, refs.ErrDamaged); done != nil {
-					t.Fatal(text(t, done))
+	// The consumer was changed and the step was not written yet. If its request brought
+	// nothing, or the new version is lost by now or that of the entry that it names, the
+	// step is not done, and it says so.
+	for _, moved := range []struct {
+		of     refs.Ref
+		folder string
+	}{{x.one, "models/" + study.Dir() + "/one/"}, {x.draft, "experiments/" + study.Dir() + "/draft/"}} {
+		q, entry := l.asked(x, moved.of), "dictionary/"+study.Dir()+"/measures/anger/"
+		lost := func(folder string) func(*lab, string) {
+			return func(l *lab, _ string) { must(t, os.Remove(filepath.Join(l.dir, folder+"v2.json"))) }
+		}
+		damaged := func(folder string) func(*lab, string) {
+			return func(l *lab, _ string) { l.damage(folder+"v2.json", func(string) string { return "{" }) }
+		}
+		for name, lose := range map[string]func(l *lab, id string){
+			"no step": func(l *lab, id string) {
+				ref := l.latest(moved.of.Kind, moved.of.ID).Ref
+				q := refs.Request{Study: study, ID: "upgrade-" + fs.Digest([]string{id, "step", ref.Kind, ref.ID})[:40], Op: "upgrade_step", By: me, Locks: locks, Empty: true}
+				q.Body = Step{Consumer: moved.of, State: Done, Output: &ref}
+				_, err := l.Journal.Write(q, func(*refs.Tx) error { return nil })
+				must(t, err)
+			},
+			"no new version":    lost(moved.folder),
+			"a damaged version": damaged(moved.folder),
+			"no new entry":      lost(entry),
+			"a damaged entry":   damaged(entry),
+		} {
+			t.Run(moved.of.Kind+" "+name, func(t *testing.T) {
+				l := l.copied(t)
+				id := l.cut(q, 5)
+				equal(t, []int{l.latest(moved.of.Kind, moved.of.ID).Ref.Version, l.latest("measure", "anger").Ref.Version}, []int{2, 2})
+				waits(l, id, moved.of)
+				lose(l, id)
+				for range 2 {
+					done, err := l.Upgrade(study, me, q)
+					if is(t, err, refs.ErrDamaged); done != nil {
+						t.Fatal(text(t, done))
+					}
+					waits(l, id, moved.of)
 				}
-				waits(l, id)
-			}
-		})
+			})
+		}
 	}
 	c = l.copied(t)
 	id := c.cut(q, 5)
-	waits(c, id)
+	waits(c, id, x.one)
 	done, err = c.Upgrade(study, me, q)
 	must(t, err)
 	equal(t, []any{done.Steps[0].State, done.Runs}, []any{Done, []Stalled{{x.run, "依据旧版本测量，待重跑"}}})
@@ -505,16 +516,6 @@ func TestDamagedModel(t *testing.T) {
 		slices.Sort(found)
 		return found, unread
 	}
-	whole := []string{"experiment draft", "measure anger", "model one", "model three", "model two", "run run-old"}
-	for _, id := range []string{"one", "two", "three"} { // whichever comes first
-		t.Run(id, func(t *testing.T) {
-			c := l.copied(t)
-			c.damage("models/"+study.Dir()+"/"+id+"/v1.json", func(string) string { return "{" })
-			found, unread := listed(c)
-			equal(t, []any{found, unread}, []any{slices.DeleteFunc(slices.Clone(whole), func(x string) bool { return x == "model "+id }), []string{"models"}})
-		})
-	}
-	// That nobody can tell which runs there are is another thing.
 	broken := func(l *lab) (out []string) {
 		_, unread, err := l.Affected(study, []refs.Ref{x.dataset, x.definitions[0]})
 		must(t, err)
@@ -523,8 +524,29 @@ func TestDamagedModel(t *testing.T) {
 		}
 		return out
 	}
+	whole := []string{"experiment draft", "measure anger", "model one", "model three", "model two", "run run-old"}
+	models, runs := "study "+study.ID+" 有模型、字典或草稿读不出来", "study "+study.ID+" 运行读不出来"
+	for name, lose := range map[string]func(file string) error{
+		"unreadable": func(file string) error { return os.WriteFile(file, []byte("{"), 0600) },
+		"empty":      func(file string) error { return os.WriteFile(file, []byte("{}"), 0600) },
+		"gone":       os.Remove, // and its folder is left
+	} {
+		for _, id := range []string{"one", "two", "three"} { // whichever comes first
+			t.Run(id+" "+name, func(t *testing.T) {
+				c := l.copied(t)
+				must(t, lose(filepath.Join(c.dir, "models", study.Dir(), id, "v1.json")))
+				found, unread := listed(c)
+				rest := slices.DeleteFunc(slices.Clone(whole), func(x string) bool { return x == "model "+id })
+				equal(t, []any{found, unread, broken(c)}, []any{rest, []string{"models"}, []string{models}})
+				p, err := c.PreviewUpgrade(study, me, x.old, x.next, nil)
+				must(t, err)
+				equal(t, []any{p.Unread, p.Text, len(p.Kept), len(p.Runs)}, []any{unread, usesUnread, 3, 1})
+			})
+		}
+	}
+	// That nobody can tell which runs there are is another thing.
 	t.Run("runs", func(t *testing.T) {
-		c, models, runs := l.copied(t), "study "+study.ID+" 有模型、字典或草稿读不出来", "study "+study.ID+" 运行读不出来"
+		c := l.copied(t)
 		c.made.lost = errors.New("no archive")
 		found, unread := listed(c)
 		equal(t, []any{found, unread, broken(c)}, []any{whole[:5], []string{"runs"}, []string{runs}})

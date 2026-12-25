@@ -534,6 +534,26 @@ func TestErrorsSeen(t *testing.T) {
 	_, err = loose.Errors(study, me, q)
 	refused(t, err, "reference_in_prediction")
 
+	// And so it does if a rule was made from it under that definition, and a mapping gives
+	// the labels of the rule their names here.
+	mapped := func(origin ...refs.Ref) ErrorRequest {
+		o, err := loose.Rules.SaveRuleset(study, me, ruleset.RulesetRequest{Head: loose.head("", 0), Plan: ruleset.Plan{Definition: from, Steps: []ruleset.Step{loose.rule(from, ruleset.Expr{ContainsAny: []string{"慢"}}, "slow", origin...)}}})
+		must(t, err)
+		ask := loose.asks(o.Ref, loose.data("id,text\nn"+loose.next()+",新来的也很慢\n"))
+		ask.Mapping = &ruleset.Mapping{From: from, To: loose.definition, Map: renamed("slow", "slow", "fine", "fine", "crash", "crash"), Reason: "只是改名"}
+		p, err := loose.Rules.Preview(study, me, ask)
+		must(t, err)
+		_, err = loose.Rules.Approve(study, me, ruleset.ApproveRequest{RequestID: loose.next(), Question: ask, PreviewSHA256: p.SHA256})
+		must(t, err)
+		q := loose.asked()
+		q.Prediction.Coding = loose.byRule(loose.dataset, loose.definition, loose.ran(o.Ref, loose.dataset))
+		return q
+	}
+	loose.judge(loose.dataset, nil, from, "b4", truth["b4"]...)
+	loose.errors(mapped())
+	_, err = loose.Errors(study, me, mapped(loose.event(loose.state(loose.dataset, from, "b4").Event)))
+	refused(t, err, "rule_from_reference")
+
 	// What is for development measures nothing.
 	dev, err := x.Coding.SaveSet(study, me, coding.SetRequest{Head: x.head("", 0), Role: coding.Dev, AcceptBurn: true, Dataset: x.dataset, Selection: coding.Selection{Purposive: x.items(x.dataset, "b1", "b2")}})
 	must(t, err)

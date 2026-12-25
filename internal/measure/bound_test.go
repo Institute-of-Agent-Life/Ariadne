@@ -266,7 +266,7 @@ func TestBoundConstants(t *testing.T) {
 				c.list[i].Label = "l"
 			}
 			r := formed([]Row{unit("a", thing("p+"), thing("q+"), thing("n-"), thing("u?"), thing("v?"))}, c.list)
-			got, can := []string{}, r.truth.allows([]string{"v", "u"})
+			got, can := []string{}, r.allows([]string{"v", "u"})
 			for v := range uint(4) {
 				if !r.truth.wrong && can.has(v) {
 					got = append(got, fmt.Sprintf("%02b", v))
@@ -557,6 +557,23 @@ func TestBoundsOfConnected(t *testing.T) {
 	}
 }
 
+// Those that stand for groups whose members disagree count too, though nothing that is
+// known of a member reaches them.
+func TestBoundsOfSplit(t *testing.T) {
+	for n, want := range map[int]string{20: "0/20 20/20 0 1 20 1048576 0 ", 21: "0/21 21/21 0 1 21 0 0 " + notTried} {
+		things := []Entry{}
+		for i := range n {
+			things = append(things, thing(fmt.Sprintf("a%d?", i)))
+		}
+		r := formed([]Row{unit("a", things...)}, nil)
+		for _, s := range r.standing {
+			s.split = true
+		}
+		r.bound(&r.Rows[0])
+		equal(t, ends(r.Rows[0].Bounds), want)
+	}
+}
+
 // Every constraint rests on something that the core can check.
 func TestConstraintBasis(t *testing.T) {
 	t.Parallel()
@@ -816,4 +833,109 @@ func TestContradiction(t *testing.T) {
 	}
 	spec.Policy, spec.Score = l.policy(x.handling(l.fixed(x, "p", false))), Score{"+", []Weight{{"positive", "2"}}, Mean, Leave}
 	equal(t, brief(l.computed(l.measure("", 0, spec)).row(t, "d")), "2 1 0 - - contradiction") // so it is with a mean
+}
+
+// Whether constraints can all hold is up to what the snapshot says of each comment, and
+// not to which one stands for a merged group.
+func TestMergedContradiction(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x := t03{dataset: l.data("id,text,group\na,闪退后重写,d\nb,闪退后重写,d\nc,还行,e\n"), definition: l.define("", 0, tone("positive", "negative"))}
+	l.labelled(x.dataset, x.definition, "a:positive b:negative c:negative")
+	x.coding = l.snap(x.dataset, x.definition)
+	spec := Spec{Dataset: x.dataset, Definition: x.definition, Coding: x.coding, Denominator: l.counting(Counting{Per: "group"}), Score: share("positive")}
+	for name, c := range map[string]struct {
+		members []string // the first stands for them
+		row     string
+	}{
+		"a stands for both": {[]string{"a", "b"}, "0 1 1 - - undetermined contradiction"},
+		"b stands for both": {[]string{"b", "a"}, "0 1 1 - - undetermined contradiction"},
+		"not merged":        {nil, "1 2 0 - - contradiction"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			y := spec
+			if y.Policy = l.policy(Handling{Kind: Bound}); c.members != nil {
+				y.Identity = l.grouped(x.dataset, coding.Merge, c.members...)
+			}
+			free := l.measure("", 0, y)
+			y.Policy = l.policy(x.handling(l.alikeTexts(x, "a", "b")))
+			m := l.measure("", 0, y)
+			rows := l.computed(m).Rows
+			equal(t, []string{brief(&rows[0]), brief(&rows[1])}, []string{c.row, "0 1 0 - - contradiction"})
+			d, err := l.Diff(study, me, free, m)
+			must(t, err)
+			cross, err := l.Cross(study, me, CrossRequest{free, Axis(d.Parts[0]), Axis{"score.direction", []byte(`"+"`), []byte(`"-"`)}})
+			must(t, err)
+			equal(t, cross.Cells[2].Rows, rows)
+			table := strings.Split(string(l.exported(m).CSV), "\n")[1:]
+			for i, row := range rows {
+				equal(t, []any{row.Bounds.Low, row.Bounds.High, row.Bounds.Note}, []any{nil, nil, contradiction})
+				equal(t, d.Rows[i].B, row.totals())
+				e, err := l.Explain(study, me, m, row.Unit)
+				must(t, err)
+				equal(t, e.Row, row)
+				equal(t, strings.Split(table[i], ",")[5:8], []string{"", "", ""})
+			}
+			g, err := l.Difference(study, me, m, "d", "e")
+			must(t, err)
+			equal(t, []any{g.Low, g.High, g.Note}, []any{nil, nil, contradiction})
+		})
+	}
+}
+
+// As long as the members of a group disagree, or if nobody can tell what it is, nothing
+// that is known or said of one of them decides about it. It still decides about others.
+func TestMergedBounds(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	yes, no := true, false
+	for name, c := range map[string]struct {
+		says    string
+		fixed   *bool // a, which stands for a and b
+		same    bool  // a and c
+		settled string
+		row     string
+		low     string
+		high    string
+		used    int
+		unused  int
+	}{
+		"known":              {"a:positive b:negative c:negative", &yes, false, "", "0 2 1 - - undetermined", "0/2", "1/2", 0, 0},
+		"open":               {"a:? b:positive c:negative", &no, false, "", "0 2 1 - - undetermined", "0/2", "1/2", 0, 1},
+		"another goes by it": {"a:positive b:negative c:?", nil, true, "", "0 2 2 - - undetermined", "1/2", "2/2", 1, 0},
+		"nobody can tell":    {"a:positive b:negative c:negative", &yes, false, unsure, "0 2 1 - - undetermined", "0/2", "1/2", 0, 0},
+		"somebody can":       {"a:positive b:negative c:negative", &yes, false, "negative", "0 2 0 0/2 0", "", "", 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := t03{dataset: l.data("id,text,group\na,闪退后重写,d\nb,闪退后重写,d\nc,闪退后重写,d\ne,还行,e\n"), definition: l.define("", 0, tone("positive", "negative"))}
+			l.labelled(x.dataset, x.definition, c.says+" e:negative")
+			identity := l.grouped(x.dataset, coding.Merge, "a", "b")
+			switch c.settled {
+			case "":
+			case unsure:
+				l.settled(x.dataset, *identity, x.definition, nil)
+			default:
+				l.settled(x.dataset, *identity, x.definition, l.says(x.dataset, "a", c.settled))
+			}
+			x.coding = l.snap(x.dataset, x.definition)
+			list := []Constraint{}
+			if c.fixed != nil {
+				list = append(list, l.fixed(x, "a", *c.fixed))
+			}
+			if c.same {
+				list = append(list, l.alikeTexts(x, "a", "c"))
+			}
+			m := l.measure("", 0, Spec{Dataset: x.dataset, Definition: x.definition, Coding: x.coding, Identity: identity, Denominator: l.counting(Counting{Per: "group"}), Policy: l.policy(x.handling(list...)), Score: share("positive")})
+			row := l.computed(m).row(t, "d")
+			equal(t, brief(row), c.row)
+			if c.low == "" {
+				equal(t, row.Bounds, nil)
+				return
+			}
+			equal(t, []any{*row.Bounds.Low, *row.Bounds.High, row.Bounds.Legal, len(row.Bounds.Used)}, []any{c.low, c.high, 2, c.used})
+			g, err := l.Difference(study, me, m, "d", "e")
+			must(t, err)
+			equal(t, []any{*g.High - *g.Low, len(g.Used), len(g.Unused)}, []any{50.0, c.used, c.unused})
+		})
+	}
 }

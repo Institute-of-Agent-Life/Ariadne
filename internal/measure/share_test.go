@@ -364,6 +364,23 @@ func TestFilter(t *testing.T) {
 	equal(t, []any{l.short(dataset, r.Gap...), r.Reasons, l.said(dataset, r, "g").Status, l.said(dataset, r, "h").Lacks}, []any{"g", []string{NotClear, NoLabels}, coding.NotCovered, []string{"field:app"}})
 }
 
+// settled says what a merged group is whose members disagree. Without claims nobody can
+// tell.
+func (l *lab) settled(dataset, identity, definition refs.Ref, claims coding.Labels) {
+	l.t.Helper()
+	var u coding.Unit
+	l.read(func(r *Reader) error {
+		list, err := r.Units(dataset, &identity, definition)
+		for _, x := range list {
+			if x.Conflict {
+				u = x
+			}
+		}
+		return err
+	})
+	must(l.t, l.Coding.ResolveGroup(study, me, coding.ResolveRequest{RequestID: l.next(), Resolution: coding.Resolution{Identity: identity, Definition: definition, StateSHA256: u.StateSHA256, Claims: claims, Reason: "原文如此"}}))
+}
+
 // The parts of a merged comment can say different things. Then it waits for the
 // word of the researcher, which holds until one of them is judged anew.
 func TestMergedParts(t *testing.T) {
@@ -382,17 +399,7 @@ func TestMergedParts(t *testing.T) {
 		return brief(r)
 	}
 	equal(t, row(true), "0 2 1 - - undetermined")
-	var u coding.Unit
-	l.read(func(r *Reader) error {
-		list, err := r.Units(dataset, x.Identity, d)
-		for _, y := range list {
-			if y.Conflict {
-				u = y
-			}
-		}
-		return err
-	})
-	must(t, l.Coding.ResolveGroup(study, me, coding.ResolveRequest{RequestID: l.next(), Resolution: coding.Resolution{Identity: *x.Identity, Definition: d, StateSHA256: u.StateSHA256, Claims: l.says(dataset, "a", "positive"), Reason: "原文如此"}}))
+	l.settled(dataset, *x.Identity, d, l.says(dataset, "a", "positive"))
 	equal(t, row(false), "1 2 0 1/2 0.5")
 	// It is about this list of groups and not another.
 	same := x.Identity

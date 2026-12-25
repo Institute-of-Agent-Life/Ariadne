@@ -108,22 +108,34 @@ func TestUndated(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	d := l.define("", 0, tone("slow"))
-	x := Spec{Definition: d, Policy: l.policy(Handling{Kind: Keep}), Score: Score{"+", []Weight{{"slow", "1"}}, Sum, Zero},
-		Denominator: l.counting(Counting{Per: "app", Events: []Happened{{"1", day("2025-05-04")}, {"2", day("2025-05-04")}}}),
-		Window:      l.window(rawdata.WindowSpec{Kind: rawdata.FullMonthsAfter, TZ: "UTC", Partial: rawdata.Exclude, AsOf: day("2025-12-05")})}
+	per := func(column string) refs.Ref {
+		return l.counting(Counting{Per: column, Events: []Happened{{"1", day("2025-05-04")}, {"2", day("2025-05-04")}}})
+	}
+	x := Spec{Definition: d, Policy: l.policy(Handling{Kind: Keep}), Score: Score{"+", []Weight{{"slow", "1"}}, Sum, Zero}, Denominator: per("app"),
+		Window: l.window(rawdata.WindowSpec{Kind: rawdata.FullMonthsAfter, TZ: "UTC", Partial: rawdata.Exclude, AsOf: day("2025-12-05")})}
+	const nobody = "0 0 0 - - no_records unknown"
+	// A column can have the name that otherwise stands for the source of the batch.
+	app, source := x.Denominator, per("source")
 	for name, c := range map[string]struct {
+		per      refs.Ref
+		column   string
 		more     string // beside one comment before the window
 		one, two string
 		undated  string
+		homeless string
 	}{
-		"all have a date":     {"", "0 0 0 - 0", "0 0 0 - 0", ""},
-		"one of the unit":     {"b,很慢,,1\n", "0 0 0 - - no_records unknown", "0 0 0 - 0", "b"},
-		"one of no unit":      {"b,很慢,,\n", "0 0 0 - - no_records unknown", "0 0 0 - - no_records unknown", "b"},
-		"beside one that has": {"b,很慢,,1\nc,很慢,2025-06-03,1\n", "1 1 0 - 1", "0 0 0 - 0", "b"},
+		"all have a date":              {app, "app", "", "0 0 0 - 0", "0 0 0 - 0", "", ""},
+		"one of the unit":              {app, "app", "b,很慢,,1\n", nobody, "0 0 0 - 0", "b", ""},
+		"one of no unit":               {app, "app", "b,很慢,,\n", nobody, nobody, "b", "b"},
+		"beside one that has":          {app, "app", "b,很慢,,1\nc,很慢,2025-06-03,1\n", "1 1 0 - 1", "0 0 0 - 0", "b", ""},
+		"all have a date and a source": {source, "source", "", "0 0 0 - 0", "0 0 0 - 0", "", ""},
+		"one of the source":            {source, "source", "b,很慢,,1\n", nobody, "0 0 0 - 0", "b", ""},
+		"one of no source":             {source, "source", "b,很慢,2025-06-03,\n", nobody, nobody, "", "b"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, s := l.arrives("store"+l.next(), "2025-01-01", day("2025-12-01"), day("2025-12-01"), "id,text,date,app\na,很慢,2025-05-25,1\n"+c.more)
+			b, s := l.arrives("store"+l.next(), "2025-01-01", day("2025-12-01"), day("2025-12-01"), "id,text,date,"+c.column+"\na,很慢,2025-05-25,1\n"+c.more)
 			y := x
+			y.Denominator = c.per
 			y.Dataset = l.pick(rawdata.PerCapture, []refs.Ref{b}, []refs.Ref{s})
 			l.labelled(y.Dataset, d, "a:slow")
 			for _, name := range []string{"b", "c"} {
@@ -137,7 +149,7 @@ func TestUndated(t *testing.T) {
 				row := r.row(t, unit)
 				return strings.TrimSpace(brief(row) + " " + string(row.Missing))
 			}
-			equal(t, []string{said("1"), said("2"), l.short(y.Dataset, r.NoEvent...)}, []string{c.one, c.two, c.undated})
+			equal(t, []string{said("1"), said("2"), l.short(y.Dataset, r.NoEvent...), l.short(y.Dataset, r.NoUnit...)}, []string{c.one, c.two, c.undated, c.homeless})
 		})
 	}
 

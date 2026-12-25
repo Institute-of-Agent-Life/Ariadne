@@ -124,10 +124,13 @@ type allowed struct {
 	apart   [][2]uint
 }
 
-func (x *solved) allows(items []string) (out allowed) {
-	in := map[string]uint{}
+// What is known of one member says nothing of a group whose members disagree.
+func (r *Result) allows(items []string) (out allowed) {
+	x, in := r.truth, map[string]uint{}
 	for i, item := range items {
-		in[x.class(item)] |= 1 << i
+		if !r.standing[item].split {
+			in[x.class(item)] |= 1 << i
+		}
 	}
 	for class, mask := range in {
 		yes, certain := x.value[class]
@@ -262,9 +265,13 @@ func try(items int, can allowed, value func(uint) int) (x tried) {
 // by way of other open items, and those that they do not. One that holds anyway is in
 // neither. It also counts all open items that depend on each other.
 func (r *Result) about(items []string) (used, unused []Constraint, n int) {
-	in := map[string]bool{}
+	in, split := map[string]bool{}, 0
 	for _, item := range items {
-		in[item] = true
+		if r.standing[item].split {
+			split++
+		} else {
+			in[item] = true
+		}
 	}
 	taken := make([]bool, len(r.used))
 	for again := true; again; {
@@ -288,7 +295,7 @@ func (r *Result) about(items []string) (used, unused []Constraint, n int) {
 			unused = append(unused, c)
 		}
 	}
-	return slices.DeleteFunc(used, func(c Constraint) bool { return !r.bites(c) }), unused, len(in)
+	return slices.DeleteFunc(used, func(c Constraint) bool { return !r.bites(c) }), unused, len(in) + split
 }
 
 // bites says whether a constraint leaves less open than there was without it.
@@ -318,7 +325,7 @@ func (r *Result) bound(row *Row) {
 	low, high := g.positive, g.positive+len(g.open)
 	switch {
 	case n <= most:
-		x := try(len(items), r.truth.allows(items), g.has)
+		x := try(len(items), r.allows(items), g.has)
 		low, high, b.Legal, b.Used = x.low, x.high, x.legal, used
 	case len(used) > 0:
 		b.Wide, b.Note = true, tooMany
@@ -402,7 +409,7 @@ func (r *Result) difference(a, b string) (*Gap, error) {
 		}
 		return out, nil
 	}
-	x := try(len(items), r.truth.allows(items), func(v uint) int { return over(g[0].has(v), g[1].has(v)) })
+	x := try(len(items), r.allows(items), func(v uint) int { return over(g[0].has(v), g[1].has(v)) })
 	labels := func(v uint) map[string]int {
 		out := map[string]int{}
 		for i, item := range items {

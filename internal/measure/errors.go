@@ -250,11 +250,28 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	if err != nil {
 		return err
 	}
-	origin := []coding.Reference{} // the cases under the definition that the labels come from
+	// The labels can come from other definitions, by way of the layer or of a ruleset.
+	from, bases := []refs.Ref{}, []ruleset.Basis{}
 	if t.layer.LabelMap != nil {
-		if origin, err = r.References(q.Set, t.layer.LabelMap.From); err != nil {
+		from = append(from, t.layer.LabelMap.From)
+	}
+	for _, x := range t.layer.Rulesets {
+		b, err := rules.Basis(x, t.dataset)
+		if err != nil {
 			return err
 		}
+		// Nobody judges here by a definition of another study.
+		if bases = append(bases, b); b.Mapping != nil && b.Mapping.From.Study == r.Study {
+			from = append(from, b.Mapping.From)
+		}
+	}
+	origin := slices.Clone(list)
+	for _, definition := range from {
+		more, err := r.References(q.Set, definition)
+		if err != nil {
+			return err
+		}
+		origin = append(origin, more...)
 	}
 	frame, err := r.Frame(t.dataset)
 	if err != nil {
@@ -266,7 +283,7 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	}
 	seq, opened := map[string]int{}, 0
 	inside := map[string]bool{} // events of the set, by their number in this log
-	for _, x := range slices.Concat(list, origin) {
+	for _, x := range origin {
 		if x.Event != nil {
 			inside[x.Event.ID] = true
 		}
@@ -312,11 +329,7 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	if slices.ContainsFunc(t.layer.Sources, func(x Source) bool { return x.Set != nil && x.Set.ID == q.Set.ID }) {
 		return refuse("reference_in_prediction")
 	}
-	for _, x := range t.layer.Rulesets {
-		b, err := rules.Basis(x, t.dataset)
-		if err != nil {
-			return err
-		}
+	for _, b := range bases {
 		for _, ref := range slices.Concat(b.Origins, b.MadeFrom) {
 			if ref.Kind != "judgment_event" || !inside[ref.ID] {
 				continue // the set has given up the cases that a rule was made from captures of

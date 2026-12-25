@@ -124,6 +124,7 @@ type Absent struct {
 const (
 	noValue  = "这一条没有值，不当成零"
 	noNumber = "这一条的值不能当数字用，不当成零"
+	noUnit   = "这个特征用到的值单位不同，没有换算依据，不放在一起算"
 )
 
 // LeakCheck is the result of a check. The two files are kept under their digests.
@@ -285,7 +286,7 @@ func (c *capture) order(o capture) int {
 type source struct {
 	rows    map[string]rawdata.Record // by item
 	history map[string][]capture      // by record, in the order of collection
-	units   map[string]string         // that the numbers of a column can have behind them
+	columns map[string]bool           // that its batches have
 }
 
 func (s *Store) leaks(study refs.Study, q LeakSpec) (*LeakCheck, []byte, []byte, error) {
@@ -335,7 +336,7 @@ func (s *Store) leaks(study refs.Study, q LeakSpec) (*LeakCheck, []byte, []byte,
 			}
 			c.sources[dataset] = x
 		}
-		collected := func(dataset refs.Ref, field string) bool { _, ok := c.sources[dataset].units[field]; return ok }
+		collected := func(dataset refs.Ref, field string) bool { return c.sources[dataset].columns[field] }
 		if !collected(q.Target.Dataset, q.Target.Field) || !collected(q.Target.Dataset, q.Target.AtField) {
 			return invalid("target")
 		}
@@ -360,7 +361,7 @@ func (s *Store) leaks(study refs.Study, q LeakSpec) (*LeakCheck, []byte, []byte,
 // follow reads the items that somebody took values from, and all that the dataset
 // has seen of their records.
 func follow(r *rawdata.Reader, dataset refs.Ref, used []Taken) (*source, error) {
-	out := &source{map[string]rawdata.Record{}, map[string][]capture{}, map[string]string{}}
+	out := &source{map[string]rawdata.Record{}, map[string][]capture{}, map[string]bool{}}
 	want := map[string]bool{}
 	for _, x := range used {
 		want[x.Item] = true
@@ -391,10 +392,8 @@ func follow(r *rawdata.Reader, dataset refs.Ref, used []Taken) (*source, error) 
 		if senses[ref.ID], err = x.Senses(); err != nil {
 			return nil, err
 		}
-		for name, f := range x.Columns {
-			if f.Unit != "" || out.units[name] == "" {
-				out.units[name] = f.Unit
-			}
+		for name := range x.Columns {
+			out.columns[name] = true
 		}
 	}
 	n := 0
@@ -492,7 +491,10 @@ func (c *checker) run() (*LeakCheck, []byte, []byte, error) {
 		head = append(head, f.Name)
 	}
 	head = append(head, targetName)
-	before, after := [][]string{head}, [][]string{head}
+	before, after, mixed := [][]string{head}, [][]string{head}, map[string]bool{}
+	for _, f := range c.Features {
+		mixed[f.Name] = c.mixed(f)
+	}
 	for _, u := range c.Prediction.Units {
 		row, masked, removed := []string{u.Unit}, []string{u.Unit}, false
 		outcome, g := c.goal(out, u)
@@ -504,7 +506,7 @@ func (c *checker) run() (*LeakCheck, []byte, []byte, error) {
 			out.Hits, removed = append(out.Hits, *h), true
 		}
 		for _, f := range c.Features {
-			value, hits, words := c.feature(out, f, u, g)
+			value, hits, words := c.feature(out, f, u, g, mixed[f.Name])
 			clean := hide(value, words)
 			if len(hits) > 0 {
 				clean = ""
@@ -572,8 +574,21 @@ func (out *LeakCheck) read(x rawdata.Record, note Absent, field string) string {
 	return ""
 }
 
+// mixed says whether the numbers that a feature is worked out from are in different units,
+// also those of different predictions, since somebody will compare them.
+func (c *checker) mixed(f Feature) bool {
+	s, units := c.sources[f.Dataset], map[string]bool{}
+	for _, x := range f.Used {
+		at, _ := s.span(s.rows[x.Item], f.Field)
+		if v := at.used.says[f.Field]; v.Kind != "" {
+			units[v.Unit] = true
+		}
+	}
+	return one(f.Aggregate, Mean, Sum, Least, Greatest) && len(units) > 1
+}
+
 // feature makes the value of a unit out of all its items, and checks each of them.
-func (c *checker) feature(out *LeakCheck, f Feature, u Predicted, g goal) (value string, hits, words []Hit) {
+func (c *checker) feature(out *LeakCheck, f Feature, u Predicted, g goal, mixed bool) (value string, hits, words []Hit) {
 	s, items := c.sources[f.Dataset], itemsOf(f.Used, u.Unit)
 	if len(items) == 0 {
 		return "", []Hit{{Unit: u.Unit, Kind: Unverified, Feature: f.Name, Against: g.ref(), TargetAt: g.at}}, nil
@@ -596,9 +611,9 @@ func (c *checker) feature(out *LeakCheck, f Feature, u Predicted, g goal) (value
 			}
 			continue
 		}
-		n, ok := number(json.Number(strings.TrimSpace(strings.TrimSuffix(text, s.units[f.Field]))))
-		if !ok && f.Aggregate != Count {
-			note.Missing, note.Text = rawdata.Unrecognized, noNumber
+		n, ok := number(json.Number(strings.TrimSpace(strings.TrimSuffix(text, at.used.says[f.Field].Unit))))
+		if mixed || !ok && f.Aggregate != Count {
+			note.Missing, note.Text = rawdata.Unrecognized, map[bool]string{false: noNumber, true: noUnit}[mixed]
 			out.Absent = append(out.Absent, note)
 			continue
 		}

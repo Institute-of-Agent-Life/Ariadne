@@ -101,8 +101,12 @@ func (g *Gap) told() []ruleset.Sighting {
 	for _, item := range items {
 		known[item] = true
 	}
-	if g.of.members(known); g.Low != nil && !g.other(1, known) && !g.other(-1, known) {
-		rows = g.rows
+	g.of.members(known)
+	only := g.Low != nil && !g.other(1, known) && !g.other(-1, known)
+	for i := range g.rows {
+		if only || tangled(g.of.guesses(&g.rows[i], known)) {
+			rows = append(rows, g.rows[i])
+		}
 	}
 	return g.of.tells(nil, rows, items...)
 }
@@ -229,6 +233,21 @@ func lone(all []guess) bool {
 	return len(all) == 1 || len(items) == 1
 }
 
+// few is how many items of a row are noted without looking what its numbers leave open.
+const few = 12
+
+// tangled is true if one item speaks for several objects. Which numbers there can be then
+// is not worked out, so they are taken to tell what each item is.
+func tangled(all []guess) bool {
+	items, several := map[string]bool{}, false
+	for _, x := range all {
+		for _, item := range x.items {
+			several, items[item] = several || items[item], true
+		}
+	}
+	return several && len(items) <= few
+}
+
 func (r *Result) guesses(row *Row, known map[string]bool) (out []guess) {
 	for i := range row.Entries {
 		if x := r.guess(&row.Entries[i], known); len(x.items) > 0 {
@@ -257,7 +276,7 @@ func evident(all []guess) (items []string) {
 		}
 	}
 	switch {
-	case lone(all):
+	case lone(all), tangled(all):
 		told = all
 	case in > 0 && in < hanging:
 		told = nil // nobody can tell which
@@ -270,7 +289,8 @@ func evident(all []guess) (items []string) {
 	return items
 }
 
-// guess has no items if what is known of an object decides about it.
+// guess has no items if what is known of an object decides about it. Without a label the
+// object shows that one of its items has none.
 func (r *Result) guess(e *Entry, known map[string]bool) guess {
 	x, own, sure := guess{status: e.Status, value: new(big.Rat), hangs: true}, []string{}, false
 	for _, m := range e.Items {
@@ -286,7 +306,7 @@ func (r *Result) guess(e *Entry, known map[string]bool) guess {
 	if x.hangs = x.hangs && !sure; e.Value != nil {
 		x.value.SetString(*e.Value)
 	}
-	if x.low, x.high = r.reach(own, len(x.items)); len(own) > 0 && x.low.Cmp(x.high) == 0 && !x.hangs {
+	if x.low, x.high = r.reach(own, len(x.items)); len(own) > 0 && e.Status == coding.Labelled && x.low.Cmp(x.high) == 0 && !x.hangs {
 		x.items = nil
 	}
 	return x

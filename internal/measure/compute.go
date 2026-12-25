@@ -220,9 +220,11 @@ func (w *watched) since(r *rawdata.Reader, dataset refs.Ref, at time.Time) error
 type standing struct {
 	Member
 	item *coding.Item // nil if the dataset does not have it
-	// labelled and own are what is known of its labels, whether or not it counts.
+	// labelled and own are what the snapshot says of its labels, whether or not it counts
+	// and whatever becomes of its group.
 	labelled bool
 	own      []string
+	split    bool // it stands for a group whose members say different things
 	unjudged bool // it could count, and nobody gave it a label
 	hangs    bool // only its labels tell the filter whether it counts
 }
@@ -284,11 +286,11 @@ func (s *standing) take(x *label) {
 	if s.be(statusOf(x), nil); s.Status == coding.Labelled {
 		s.be(s.Status, x.Labels.IDs())
 	}
+	s.labelled, s.own = s.Status == coding.Labelled, s.Labels
 }
 
 func (s *standing) be(status string, labels []string) {
 	s.Status, s.Labels = status, list(labels)
-	s.labelled, s.own = status == coding.Labelled, s.Labels
 }
 
 // merged takes the label of the representative if no member says otherwise. If one
@@ -308,6 +310,7 @@ func (p *parts) merged(s *standing, members []string, states map[string]*label, 
 	if !s.Conflict {
 		return
 	}
+	s.split = true
 	s.be(coding.Undetermined, nil)
 	b, _ := json.Marshal(all)
 	sha := fs.Hash(b)
@@ -395,7 +398,7 @@ func (p *parts) places(out *Result, seen *watched) []place {
 				inside[id] = true
 			}
 		}
-		out.NoUnit = p.itemsOf(seen, seen.NoUnit, func(x *coding.Item) bool { return x.Column(p.denominator.Per) == "" })
+		out.NoUnit = p.itemsOf(seen, seen.NoUnit, func(x *coding.Item) bool { return p.unitIn(x) == "" })
 		out.NoEvent = p.itemsOf(seen, seen.NoEvent, func(x *coding.Item) bool { return x.EventAt == nil })
 		for _, x := range p.frame.Items {
 			if !inside[x.ID] {
@@ -423,6 +426,15 @@ func (p *parts) places(out *Result, seen *watched) []place {
 	}
 	slices.SortFunc(list, func(a, b place) int { return strings.Compare(a.unit, b.unit) })
 	return list
+}
+
+// unitIn reads the unit of an item as a window does: from the cell, also in a column of
+// the name that otherwise stands for the source of the batch.
+func (p *parts) unitIn(x *coding.Item) string {
+	if v := x.Values[p.denominator.Per]; v.Missing == "" {
+		return v.Raw
+	}
+	return ""
 }
 
 // itemsOf lists the items of some records that lack something. A record that has none, or
@@ -462,7 +474,7 @@ func (p *parts) astray(seen *watched, o *rawdata.Observation) bool {
 		if !ok {
 			continue
 		}
-		if unit := x.Column(p.denominator.Per); p.denominator.Per != Whole && unit != "" && unit != o.Unit {
+		if unit := p.unitIn(x); p.denominator.Per != Whole && unit != "" && unit != o.Unit {
 			continue
 		}
 		if anytime || x.EventAt == nil || !x.EventAt.Before(o.Start) && x.EventAt.Before(o.End) {

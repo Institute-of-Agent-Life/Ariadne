@@ -521,8 +521,14 @@ func (s *Store) move(study refs.Study, by refs.Actor, u *Upgrade, c Consumer, su
 	if err != nil || o.Ref.ID != c.Ref.ID || o.Ref.Version != c.Ref.Version+1 {
 		return refs.Ref{}, refuse("request_conflict")
 	}
-	if _, err = s.Journal.Resolve(o.Ref); err != nil { // an earlier request can have stored what is lost by now
-		return refs.Ref{}, errors.Join(refs.ErrDamaged, err)
+	made := []refs.Ref{o.Ref}
+	for _, x := range c.Swaps {
+		made = append(made, *x.Next)
+	}
+	for _, ref := range made { // an earlier request can have stored what is lost by now
+		if _, err = s.Journal.Resolve(ref); err != nil {
+			return refs.Ref{}, errors.Join(refs.ErrDamaged, err)
+		}
 	}
 	return o.Ref, nil
 }

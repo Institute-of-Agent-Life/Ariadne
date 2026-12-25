@@ -618,3 +618,75 @@ func TestLeakReading(t *testing.T) {
 		})
 	}
 }
+
+// Each number is read with the unit of the table that it is from. Those of different
+// units are not put together, also if they are of different predictions.
+func TestLeakUnits(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	of := l.only(l.predicted(t), "stable", "cycle")
+	tables := map[string]string{"kg": "p,x,1\nr,x,2kg\n", "g": "s,x,500\nu,x,\n", "": "v,x,3\n"}
+	for _, order := range [][]string{{"kg", "g", ""}, {"", "g", "kg"}} {
+		batches, schemas, clock := []refs.Ref{}, []refs.Ref{}, *l.clock
+		*l.clock = day("2025-05-01")
+		for _, unit := range order {
+			table := "id,text,weight\n" + tables[unit]
+			as := reading(table)
+			as.Columns["weight"] = rawdata.Field{Type: "decimal", Unit: unit}
+			b, s := l.entered("scales"+l.next(), "2025-04-01", "2025-05-01", table, as)
+			batches, schemas = append(batches, b), append(schemas, s)
+		}
+		*l.clock = clock
+		dataset := l.pick(rawdata.Latest, batches, schemas)
+		for name, c := range map[string]struct {
+			how           string
+			stable, cycle string // the items of each
+			values        string
+			absent        string // without a value, and apart from it those of other units
+		}{
+			"sum":                      {Sum, "p s", "r", " ", " p r s"},
+			"mean":                     {Mean, "p s", "r", " ", " p r s"},
+			"least":                    {Least, "p s", "r", " ", " p r s"},
+			"most":                     {Greatest, "p s", "r", " ", " p r s"},
+			"with a unit and without":  {Sum, "p v", "r", " ", " p r v"},
+			"of two predictions":       {Sum, "p", "s", " ", " p s"},
+			"one unit":                 {Sum, "p", "r", "1 2", ""},
+			"beside one without value": {Sum, "p u", "r", " 2", "u"},
+			"count":                    {Count, "p s", "v", "2 1", ""},
+			"one each":                 {OnlyOne, "r", "s", "2kg 500", ""},
+			"last":                     {Last, "r", "v", "2kg 3", ""},
+		} {
+			t.Run(name+" "+strings.Join(order, ","), func(t *testing.T) {
+				q := l.only(of, "stable", "cycle")
+				q.Features = []Feature{{Name: "weight", Dataset: dataset, Field: "weight", Aggregate: c.how}}
+				for unit, items := range map[string]string{"stable": c.stable, "cycle": c.cycle} {
+					for _, item := range strings.Fields(items) {
+						q.Features[0].Used = append(q.Features[0].Used, Taken{unit, l.items(dataset, item)[0]})
+					}
+				}
+				ref, x := l.leaks(q)
+				before, _, err := l.LeakTables(study, ref)
+				must(t, err)
+				values := map[string]string{}
+				for line := range strings.Lines(string(before)) {
+					cells := strings.Split(line, ",")
+					values[cells[0]] = cells[1]
+				}
+				empty, other := []string{}, []string{}
+				for _, a := range x.Absent {
+					switch a.Text {
+					case noValue:
+						empty = append(empty, l.short(dataset, a.Item))
+					case noUnit:
+						equal(t, a.Missing, rawdata.Unrecognized)
+						other = append(other, l.short(dataset, a.Item))
+					default:
+						t.Error(a)
+					}
+				}
+				slices.Sort(other)
+				equal(t, []string{values["stable"] + " " + values["cycle"], strings.TrimRight(strings.Join(empty, " ")+" "+strings.Join(other, " "), " ")}, []string{c.values, c.absent})
+			})
+		}
+	}
+}

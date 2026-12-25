@@ -3,6 +3,7 @@ package measure
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -345,6 +346,32 @@ func TestShownByNumbers(t *testing.T) {
 		}, "Xf")
 	})
 
+	// Two of three objects are slow, and one comment speaks for two of them. So everybody
+	// can work out which. Of such rows all is noted, also if another answer were possible.
+	twice.Score = share("slow")
+	of := func(items string) (out []refs.Ref) {
+		for _, item := range strings.Fields(items) {
+			out = append(out, x.issue(x.dataset, item, string([]rune(x.item(x.dataset, item).Text)[:1]), 0), x.issue(x.dataset, item, "慢", 1))
+		}
+		return out
+	}
+	twice.Denominator = x.counting(Counting{Unit: PerIssue, Per: "app", Issues: append(of("i"), x.issue(x.dataset, "k", "好", 1))})
+	three := x.measure("three", 0, twice)
+	twice.Denominator = x.counting(Counting{Unit: PerIssue, Per: "app", Issues: append(of("i d"), x.issue(x.dataset, "k", "好", 1), x.issue(x.dataset, "e", "好", 1))})
+	level := x.measure("level", 0, twice)
+	for name, c := range map[string]struct {
+		ask  func(*lab, refs.Actor) (any, error)
+		want string
+	}{
+		"two of three": {func(l *lab, by refs.Actor) (any, error) { return nothing(l.Diff(study, by, three, three)) }, "Xi Yk"},
+		"a table of two of three": {func(l *lab, by refs.Actor) (any, error) {
+			return nothing(l.Export(study, by, ExportRequest{"table", three}))
+		}, "Xi Yk"},
+		"two units that are level": {compared(level, "2", "4"), "Xd Xi Ye Yk"},
+	} {
+		t.Run(name, func(t *testing.T) { x.shows(t, c.ask, c.want) })
+	}
+
 	// What the researcher judged cannot be otherwise. So if there is no difference to that,
 	// the rule must have said the same.
 	y := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
@@ -532,6 +559,32 @@ func TestShownByAccount(t *testing.T) {
 	spec.Denominator = x.counting(Counting{Unit: PerAccount, Filter: &ruleset.Expr{Field: "account", In: []string{"r"}}})
 	spec.Score = Score{"+", []Weight{{"slow", "1"}, {"fine", "2"}}, Mean, Leave}
 	x.shows(t, table(x.measure("", 0, spec)), "Xd Xe")
+
+	// Beside a comment that has the label another one cannot change the number. That no rule
+	// gave it any is shown all the same.
+	y := x
+	y.dataset = x.data("id,text,account\nf,很慢,p\ng,还行,p\n")
+	x.judge(y.dataset, nil, d, "f", "slow")
+	run = x.ran(set, y.dataset)
+	o, err = x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: y.dataset, LastSeq: x.last(y.dataset), Layers: []LayerRequest{{Definition: d, Sources: []Source{{Kind: Judged}, {Kind: Ran, Run: &run}}}}})
+	must(t, err)
+	y.m = x.measure("", 0, Spec{Dataset: y.dataset, Definition: d, Coding: o.Ref, Denominator: x.counting(Counting{Unit: PerAccount}), Policy: spec.Policy, Score: share("slow")})
+	equal(t, brief(y.copied(t).computed(y.m).row(t, Whole)), "0 1 0 - - not_covered")
+	y.shows(t, table(y.m), "Xg")
+}
+
+// Of more than twelve comments nobody is taken to work out what each is.
+func TestTangled(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]int{2: 3, 12: 13, 13: 0} {
+		all := []guess{}
+		for i := range n + 1 { // the first two are about the same comment
+			all = append(all, guess{items: []string{fmt.Sprint(max(i, 1))}, status: coding.Labelled, value: big.NewRat(int64(i%2), 1), low: new(big.Rat), high: big.NewRat(1, 1)})
+		}
+		equal(t, len(evident(all)), want)
+		all[0].items = []string{"another"}
+		equal(t, len(evident(all)), 0)
+	}
 }
 
 // Whoever was told that an item is open because of rules no longer judges it on their
