@@ -10,7 +10,7 @@ export function Problem({ children }: { children?: ReactNode }) {
 }
 export function Field({ id, label, value, set, area, ...rest }: {
   id: string; label: string; value: string; set: (v: string) => void; area?: boolean; inputMode?: 'numeric'
-  placeholder?: string; disabled?: boolean
+  placeholder?: string; disabled?: boolean; autoFocus?: boolean
 }) {
   const props = { ...rest, 'data-testid': id, value, onChange: (e: { target: { value: string } }) => set(e.target.value) }
   return <label>{label}{area ? <textarea {...props} /> : <input {...props} />}</label>
@@ -26,10 +26,11 @@ export function Choice({ id, label, value, set, options, empty }: {
     {Object.entries(options).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
   </select></label>
 }
+export const kindOf = (synthetic?: boolean) => synthetic === undefined ? '没有写明真实还是合成' : synthetic ? '合成样例' : '真实研究'
 export const placeKey = (place: Place) => studyKey({ id: place.study, synthetic: !!place.synthetic })
 // A policy, a budget and a probe belong to one study. This says to which.
 export function Study({ place }: { place: Place }) {
-  return place.study ? <p>研究 · <b>{place.question && place.question + ' · '}{place.study}</b>{place.synthetic !== undefined && (place.synthetic ? ' · 合成样例' : ' · 真实研究')}</p>
+  return place.study ? <p>研究 · <b>{place.question && place.question + ' · '}{place.study}</b>{place.synthetic !== undefined && ' · ' + kindOf(place.synthetic)}</p>
     : <p className="warning">先在科技树选一个研究。</p>
 }
 // A selection belongs to one run. One that is gone stays named until the

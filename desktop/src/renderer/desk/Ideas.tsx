@@ -1,36 +1,63 @@
 import { useEffect, useState } from 'react'
-import { api } from '../../api'
+import { api, studyKey } from '../../api'
 import type { ProposalState } from '../../branch'
 import { taskMark, type Acceptance, type Idea, type Place, type Query, type Task } from '../../desk'
+import type { StudyId } from '../../research'
 import type { Lead } from './Drafts'
-import { Chip, Problem } from './parts'
+import { Chip, kindOf, Problem } from './parts'
 import { useAction } from './useDesk'
+
+const asks = (t: Task) => ['waiting', 'unverified', 'blocked'].includes(taskMark(t)[0])
+// known says that the tasks are those of now, so that none can be said to be left.
+interface Doors { tasks: Task[]; known: boolean; lead: Lead; open: (task: string) => unknown }
+const Asking = ({ tasks, open }: Pick<Doors, 'tasks' | 'open'>) => tasks.map(t => <p key={t.task.task_id}>任务 · {t.task.goal || t.task.task_id} · {taskMark(t)[1]}
+  <button data-testid={'pending-task-' + t.task.task_id} onClick={() => open(t.task.task_id)}>去看</button></p>)
 
 // What still needs the researcher. A question from a conversation is answered
 // here only, because nothing is sent back.
-function Open({ study, studyOf, tasks, lead, open }: { study: string; tasks: Task[]; lead: Lead; open: (task: string) => unknown } & Pick<Place, 'studyOf'>) {
+function Open({ study, studyOf, tasks, known, lead, open }: { study: StudyId } & Doors & Pick<Place, 'studyOf'>) {
   const [proposals, setProposals] = useState<ProposalState[]>()
   const { error, run } = useAction()
   useEffect(() => { void run(async () => setProposals((await api<{ proposals: ProposalState[] | null }>('proposals')).proposals ?? [])) }, [])
-  const asks = tasks.filter(t => t.task.study === study && ['waiting', 'unverified', 'blocked'].includes(taskMark(t)[0]))
+  const mine = tasks.filter(t => t.task.study === study.id && t.task.synthetic === study.synthetic && asks(t))
   const all = (proposals ?? []).filter(p => p.previews.length && !p.authorizations.length)
-  const undecided = all.filter(p => studyOf?.(p.proposal.base.run) === study)
-  const unknown = all.filter(p => !studyOf?.(p.proposal.base.run)).length
+    .map(p => ({ ...p, home: studyOf?.(p.proposal.base.run) }))
+  const undecided = all.filter(p => p.home && studyKey(p.home) === studyKey(study))
+  const unknown = all.filter(p => !p.home).length
   return <>
-    {asks.map(t => <p key={t.task.task_id}>任务 · {t.task.goal || t.task.task_id} · {taskMark(t)[1]}
-      <button data-testid={'pending-task-' + t.task.task_id} onClick={() => open(t.task.task_id)}>去看</button></p>)}
+    <Asking tasks={mine} open={open} />
     {undecided.map(({ proposal: p }) => <p key={p.id}>方案 · {p.label} · 预览过，还没有授权
       <button data-testid={'pending-proposal-' + p.id} onClick={() => lead(p.base.run, p.id)}>去看</button></p>)}
     {unknown > 0 && <p>还有 {unknown} 个方案的基准运行不在科技树里，不知道属于哪个研究</p>}
-    {proposals && !asks.length && !undecided.length && !unknown && <p>现在没有等你决定的任务或方案</p>}
+    {!known && <p className="lack">这次没有读到任务，不知道有没有等你决定的</p>}
+    {known && proposals && !mine.length && !undecided.length && !unknown && <p>现在没有等你决定的任务或方案</p>}
     <Problem>{error}</Problem>
   </>
 }
 
+// A conversation names a study by its id alone. A sample and a real study can
+// both have it, so each of them gets a list of its own.
+function Asked({ id, studies, ...rest }: { id: string } & Doors & Pick<Place, 'studies' | 'studyOf'>) {
+  const about = rest.tasks.filter(t => t.task.study === id)
+  const kinds = [false, true].filter(synthetic => studies?.some(s => s.id === id && s.synthetic === synthetic) ||
+    about.some(t => t.task.synthetic === synthetic))
+  const unsaid = about.filter(t => t.task.synthetic === undefined && asks(t))
+  return <>
+    {kinds.map(synthetic => <article key={String(synthetic)} data-testid={'pending-' + studyKey({ id, synthetic })}>
+      <h3>等你决定 · {id} · {kindOf(synthetic)}</h3>
+      <small>只在这里显示，不会回复到对话里。{kinds.length > 1 && '对话只写了编号，真实和合成两个研究都叫这个名字，所以分开列。'}</small>
+      <Open study={{ id, synthetic }} {...rest} />
+    </article>)}
+    {(unsaid.length > 0 || !kinds.length) && <article data-testid={'pending-' + id}>
+      <h3>等你决定 · {id} · {kindOf()}</h3>
+      {!kinds.length && <p>科技树里没有读到这个研究</p>}
+      <Asking tasks={unsaid} open={rest.open} />
+    </article>}
+  </>
+}
+
 // What arrived in a conversation stays a draft. Nothing here can start work.
-export function Ideas({ tick, tasks, lead, open, studyOf }: {
-  tick: number; tasks: Task[]; lead: Lead; open: (task: string) => unknown
-} & Pick<Place, 'studyOf'>) {
+export function Ideas({ tick, ...rest }: { tick: number } & Doors & Pick<Place, 'studies' | 'studyOf'>) {
   const [read, setList] = useState<{ drafts: Idea[]; queries: Query[] }>()
   const list = read ?? { drafts: [], queries: [] }
   const { error, run } = useAction()
@@ -47,17 +74,13 @@ export function Ideas({ tick, tasks, lead, open, studyOf }: {
       {d.withheld ? <p className="warning">内容没有通过披露检查，原文没有保存</p> : <blockquote>{d.text}</blockquote>}
       <small>{d.source.origin} · 对话 {d.source.conversation_id} · 事件 {d.source.event_id} · {d.received_at}</small>
       <p>指向 · {d.target.branch} / {d.target.node}</p>
-      {!d.target_missing && <button data-testid={'idea-go-' + d.id} onClick={() => lead(d.target.version)}>回到这个分支</button>}
+      {!d.target_missing && <button data-testid={'idea-go-' + d.id} onClick={() => rest.lead(d.target.version)}>回到这个分支</button>}
       {d.target_missing && <p className="warning">收到时找不到指向的节点</p>}
       {d.source_changed && <p className="warning">来源后来改过内容，这里保留第一次收到的</p>}
       <small>状态 · 待我决定</small>
     </article>)}
     {list.queries.map(q => <p key={q.id} data-testid={'query-' + q.id}>对话里问过「{q.study}」的待决事项 · {q.received_at}</p>)}
-    {[...new Set(list.queries.map(q => q.study))].map(study => <article key={study} data-testid={'pending-' + study}>
-      <h3>等你决定 · {study}</h3>
-      <small>只在这里显示，不会回复到对话里。</small>
-      <Open study={study} studyOf={studyOf} tasks={tasks} lead={lead} open={open} />
-    </article>)}
+    {[...new Set(list.queries.map(q => q.study))].map(id => <Asked key={id} id={id} {...rest} />)}
     <Problem>{error}</Problem>
   </section>
 }

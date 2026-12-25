@@ -90,7 +90,11 @@ func (d *desk) advance(ctx context.Context, task string, seen []string) (agent.S
 	return d.Proceed(ctx, task, seen)
 }
 
-var plainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var (
+	plainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	// The stores take a longer id for a study, so the routes about one do too.
+	studyID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
+)
 
 // What the researcher has to state for decisions that cannot be taken back.
 const (
@@ -460,6 +464,9 @@ func match(pattern string, path []string) (string, bool) {
 		} else if p != path[i] {
 			return "", false
 		}
+	}
+	if parts[0] == "starts" || parts[0] == "policy" {
+		return id, id == "" || studyID.MatchString(id)
 	}
 	return id, id == "" || plainID.MatchString(id)
 }

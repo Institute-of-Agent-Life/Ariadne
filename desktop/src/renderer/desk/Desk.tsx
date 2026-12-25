@@ -21,8 +21,8 @@ const views = { work: '任务', new: '新任务', rules: '通道与权限', draf
 function grouped(tasks: Task[]) {
   const out = new Map<string, Task[]>()
   for (const t of tasks.toReversed()) {
-    const { by, study, branch, task_id } = t.task
-    const key = by === 'sweep' ? JSON.stringify([study, branch]) : task_id
+    const { by, study, synthetic, branch, task_id } = t.task
+    const key = by === 'sweep' ? JSON.stringify([study, synthetic, branch]) : task_id
     out.set(key, [...out.get(key) ?? [], t])
   }
   return [...out.values()]
@@ -57,12 +57,22 @@ export function Desk({ place, hidden, lead, onMade }: {
   // Decisions are made on the map. What was read before it was opened is no
   // longer known.
   const [adoptions, setAdoptions] = useState<Adoption[]>()
+  const [unread, setUnread] = useState('')
   useEffect(() => {
     if (hidden) return setAdoptions(undefined)
     let live = true
-    api<{ adoptions: Adoption[] }>('adoptions').then(r => { if (live) setAdoptions(r.adoptions ?? []) }, () => { if (live) setAdoptions(undefined) })
+    api<{ adoptions: Adoption[] }>('adoptions').then(r => {
+      if (!live) return
+      setAdoptions(r.adoptions ?? [])
+      setUnread('')
+    }, (e: Error) => {
+      if (!live) return
+      setAdoptions(undefined)
+      setUnread(e.message)
+    })
     return () => { live = false }
   }, [hidden, ended])
+  const fresh = desk.reads && !desk.error ? desk.reads : undefined
   const task = desk.tasks.find(t => t.task.task_id === picked) ?? desk.tasks.at(-1)
   // Runs and previews that a helper finished belong on the map as well.
   const made = desk.jobs.filter(j => j.exec === 'exited' && ['run', 'preview'].includes(j.kind)).length
@@ -96,11 +106,14 @@ export function Desk({ place, hidden, lead, onMade }: {
           if (k !== 'drafts') void run(readChannels) // a finished sample changes what a channel may do
         }}>{views[k]}</button>)}</nav>
       {desk.error && <p role="alert" className="warning" data-testid="desk-stale">
-        读不到最新状态，下面可能已经过时 · {desk.error}</p>}
+        {desk.ready ? '读不到最新状态，下面可能已经过时' : '读不到任务和工作'} · {desk.error}</p>}
+      {desk.withheld > 0 && <p role="status" className="warning" data-testid="desk-withheld">
+        有 {desk.withheld} 条活动记录的内容暂时不能显示。活动日志写不进，或者分不清内容属于哪个研究，核心就先不给出来。记录没有丢，恢复后会自动读到。</p>}
+      {unread && <p className="warning" role="alert" data-testid="desk-adoptions">没有读到采纳记录 · {unread}</p>}
       <Problem>{error}</Problem>
       <Unanswered after={desk.refresh} enter={enter} />
-      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} after={desk.refresh} lead={lead} enter={enter} />
-        : <p className="empty">{desk.ready ? '还没有交给助手的任务' : '正在读取…'}</p>)}
+      {view === 'work' && (task ? <TaskCard key={task.task.task_id} task={task} adoptions={adoptions} place={place} channels={channels} fresh={fresh} after={desk.refresh} lead={lead} enter={enter} />
+        : <p className="empty">{fresh ? '还没有交给助手的任务' : desk.error ? '任务还没有读到' : '正在读取…'}</p>)}
       <div hidden={view !== 'new'}><NewTask place={place} channels={channels} after={enter} /></div>
       {view === 'rules' && <>
         <Channels place={place} list={channels} after={readChannels} />
@@ -109,7 +122,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </>}
       {view === 'drafts' && <>
         <Drafts tasks={desk.tasks} lead={lead} />
-        <Ideas studyOf={place.studyOf} tick={tick} tasks={desk.tasks} lead={lead} open={enter} />
+        <Ideas studies={place.studies} studyOf={place.studyOf} tick={tick} tasks={desk.tasks} known={!!fresh} lead={lead} open={enter} />
       </>}
     </div>
     <aside>
@@ -122,7 +135,7 @@ export function Desk({ place, hidden, lead, onMade }: {
       </section>
       {open.length > 0 && <section data-testid="job-list">
         <h2>不属于助手任务的工作</h2>
-        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels} after={desk.refresh} />)}
+        {open.map(j => <JobCard key={j.job_id} job={j} channels={channels} fresh={fresh} after={desk.refresh} />)}
       </section>}
       <AcceptancePanel tick={tick} />
     </aside>

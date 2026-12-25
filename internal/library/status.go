@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -115,6 +116,37 @@ func decodeLines[T any](r *Reader, kind, id string) ([]T, error) {
 	return out, nil
 }
 
+// Corrections reads the log of a source as it was written.
+func (r *Reader) Corrections(id string) ([]json.RawMessage, error) {
+	log, err := r.Lines("status", id)
+	if err == nil {
+		_, err = corrected(log)
+	}
+	return log, err
+}
+
+// corrected reads every line of such a log. One that lacks something, or says
+// nothing of what it is about, may be a withdrawal, so nothing passes over it.
+func corrected(log []json.RawMessage) ([]StatusLine, error) {
+	out := make([]StatusLine, len(log))
+	for i, line := range log {
+		x := &out[i]
+		if !has(line, reflect.TypeFor[StatusLine]()) || fs.Decode(line, x) != nil ||
+			!one(x.Status, Active, Amended, Retracted) || x.Through < 1 || len(x.Affected) == 0 {
+			return nil, refs.ErrDamaged
+		}
+	}
+	return out, nil
+}
+
+func (r *Reader) corrections(id string) ([]StatusLine, error) {
+	log, err := r.Lines("status", id)
+	if err != nil {
+		return nil, err
+	}
+	return corrected(log)
+}
+
 // worse is the state of a place after a correction or a withdrawal. Only a
 // restoration of the place lifts a withdrawal, so a correction leaves it.
 func worse(old, new string) string {
@@ -132,7 +164,7 @@ func (r *Reader) standing(ref refs.Ref) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	list, err := decodeLines[StatusLine](r, "status", ref.ID)
+	list, err := r.corrections(ref.ID)
 	places := map[Position]string{}
 	for _, l := range list {
 		for _, p := range l.Affected {
@@ -156,7 +188,7 @@ func (r *Reader) standing(ref refs.Ref) (string, error) {
 // affected reports whether the place that a passage quotes was corrected or
 // withdrawn, and not restored since.
 func (r *Reader) affected(p Passage) (bool, error) {
-	list, err := decodeLines[StatusLine](r, "status", p.Source.ID)
+	list, err := r.corrections(p.Source.ID)
 	hit := false
 	for _, l := range list {
 		if slices.ContainsFunc(l.Affected, func(q Position) bool { return q.covers(*p.Place) }) {

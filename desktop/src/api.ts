@@ -1,3 +1,5 @@
+import type { Listed } from './research'
+
 export type MapName = 'tree' | 'theory' | 'flow'
 export interface Context {
   study: string
@@ -37,6 +39,8 @@ export const studyKey = (s: { id: string; synthetic: boolean }) => s.id + '/' + 
 export interface Tree {
   studies: {
     id: string; question: string; synthetic: boolean; conflicts: Conflicts
+    // Added by the window: where the study began, and what its runs call it.
+    start?: Listed; declared?: string
     branches: {
       id: string; parent: string | null; label: string; purpose: string; conflicts: Conflicts; runs: Run[]
     }[]
@@ -111,8 +115,9 @@ export interface Archive { selections: Selection[]; damaged: { name: string; rea
 export interface Fields { key: string; account: string; text: string; label: string; relations: string[] }
 
 // CONFIRM adds the phrase of a decision in the main process. CLOSING answers
-// once the researcher wants to close the window, and LEAVE lets it close.
-export type Method = 'GET' | 'POST' | 'AUTHORIZE' | 'CONFIRM' | 'CLOSING' | 'LEAVE'
+// once the researcher wants to close the window, and LEAVE lets it close. PICK
+// lets the researcher choose files, and CHUNK sends a part of a chosen one.
+export type Method = 'GET' | 'POST' | 'AUTHORIZE' | 'CONFIRM' | 'CLOSING' | 'LEAVE' | 'PICK' | 'CHUNK'
 declare global {
   interface Window { ariadne: { request(method: Method, path: string, body?: unknown): Promise<unknown> } }
 }
@@ -128,10 +133,17 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   return unwrap<T>(reply)
 }
 
+// Why some of several readings failed, each reason once.
+export const reasons = (list: PromiseSettledResult<unknown>[]) =>
+  [...new Set(list.flatMap(r => r.status === 'rejected' ? [(r.reason as Error).message] : []))]
+
+// The core gives no result that it cannot note as seen. The rest of its work goes on.
+export const said = ({ code, message }: { code: string; message: string }) => (code === 'unrecorded' ? '内容暂时不能显示 · ' : '') + message
+
 export function unwrap<T>(reply: unknown): T {
   if (reply && typeof reply === 'object' && 'error' in reply && reply.error && typeof reply.error === 'object') {
     const error = reply.error as { code: string; message: string; run: Eligibility | null }
-    throw Object.assign(Error([error.message, ...error.run ? problems(error.run) : []].join(' · ')),
+    throw Object.assign(Error([said(error), ...error.run ? problems(error.run) : []].join(' · ')),
       { code: error.code, reply })
   }
   return reply as T

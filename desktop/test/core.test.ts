@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { inexact } from '../src/desk'
 import { connection, handshake, options, openCore, requestCore, storage } from '../src/main/core'
+import { visible } from '../src/main/visible'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -151,10 +152,46 @@ test('任务、通道和草稿的读写路径逐项放行', async () => {
   for (const path of ['events/stream', 'tasks/../core', 'jobs?task=a&x=1', 'tasks/a/inputs', 'grant-objects/r1']) {
     await expect(requestCore(address, 'GET', '/v1/' + path)).rejects.toThrow()
   }
-  for (const path of ['core', 'jobs', 'channels', 'tasks/a', 'ideas']) {
+  for (const path of ['core', 'jobs', 'channels', 'tasks/a']) {
     await expect(requestCore(address, 'POST', '/v1/' + path, {})).rejects.toThrow()
   }
   expect(send).toHaveBeenCalledTimes(reads.length + writes.length)
+})
+
+test('起点、想法、方向和导入的路径逐项放行，分块只能由主进程送出', async () => {
+  const send = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  const of = '?study=reply&synthetic=true', upload = '/v1/library/uploads/upload-' + 'a'.repeat(32)
+  const read = ['/v1/starts', '/v1/starts' + of, '/v1/starts' + of + '&id=start&version=2', '/v1/ideas' + of, '/v1/directions' + of, '/v1/library/sources' + of]
+  const written = ['/v1/starts', '/v1/starts/reply/files', '/v1/ideas', '/v1/directions', '/v1/library/uploads', upload + '/finish', '/v1/library/sources']
+  for (const path of read) await requestCore(address, 'GET', path)
+  for (const path of written) await requestCore(address, 'POST', path, {})
+  await requestCore(address, 'CHUNK', upload + '/chunks', { index: 0, data: '' })
+  expect(send).toHaveBeenCalledTimes(read.length + written.length + 1)
+  for (const [method, path] of [['GET', '/v1/starts?study=reply'], ['GET', '/v1/starts' + of + '&version=2'], ['GET', '/v1/ideas' + of + '&x=1'],
+    ['GET', '/v1/starts?study=a/b&synthetic=true'], ['GET', '/v1/starts/reply'], ['POST', '/v1/starts/reply'], ['POST', '/v1/ideas' + of],
+    ['POST', upload + '/chunks'], ['POST', upload], ['GET', upload], ['CHUNK', '/v1/starts'], ['CHUNK', upload + '/finish'], ['POST', '/v1/library/sources/s1/status'],
+    ['PICK', 'papers']]) {
+    await expect(requestCore(address, method, path, {}), method + ' ' + path).rejects.toThrow('接口路径或方法无效')
+  }
+  expect(send).toHaveBeenCalledTimes(read.length + written.length + 1)
+})
+
+test('已有研究的编号照核心的规则最多两百个字，工作和任务的编号不变', async () => {
+  const send = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  const routes = (id: string): [string, string][] => [['GET', 'starts?study=' + id + '&synthetic=false'], ['GET', 'directions?study=' + id + '&synthetic=true&id=d-1&version=2'], ['GET', 'ideas?study=' + id + '&synthetic=false'],
+    ['GET', 'library/sources?study=' + id + '&synthetic=false'], ['POST', 'starts/' + id + '/files'], ['GET', 'policy/' + id], ['CONFIRM', 'policy/' + id], ['GET', 'budget?study=' + id], ['GET', 'grant-objects/r1?study=' + id]]
+  const ask = (method: string, path: string) => requestCore(address, method, '/v1/' + path, method === 'CONFIRM' ? { request_id: 'g', body: {} } : {})
+  for (const id of [48, 49, 128, 129, 200].map(n => 'a'.repeat(n)).concat('A.b_c-1')) for (const [method, path] of routes(id)) await ask(method, path)
+  expect(send).toHaveBeenCalledTimes(6 * routes('a').length)
+  for (const id of ['a'.repeat(201), '.a', '-a', 'a%2Fb']) for (const [method, path] of routes(id)) {
+    await expect(ask(method, path), method + ' ' + path).rejects.toThrow(method === 'CONFIRM' ? '确认内容无效' : '接口路径或方法无效')
+  }
+  for (const path of ['tasks/', 'jobs/']) {
+    await ask('GET', path + 'a'.repeat(128))
+    await expect(ask('GET', path + 'a'.repeat(129))).rejects.toThrow('接口路径或方法无效')
+  }
 })
 
 test('显式回环 HTTP 默认端口有效', async () => {
@@ -220,9 +257,9 @@ test('主进程放行杠杆、提案状态和只读计算，禁止反向方法',
 const secret = '/home/someone/研究 资料/runs'
 const jobRecord = { schema: 'ariadne.job/v1', job_id: 'job-1', request_id: 'r', task_id: 'agent-1', parent: 'job-0', kind: 'yuki', executor: 'fp', exec: 'exited', outcome: 'succeeded',
   waiting: null, stop_requested: false, cost_state: 'unknown', cost: 0, accepted: 'event-1', pausable: false, background: false, risk: null, verdict: null,
-  runs: secret, args: { path: secret }, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
+  runs: secret, args: { path: secret, library: 'one', price: 3 }, price: 0, evidence: { execution: 'present' }, yuki: { origin: secret, payload: {} },
   receipt: { run: 'run-1', run_sha256: 'a', scripts: { [secret]: 'b' } }, resolution: { outcome: 'succeeded', reason: '电话核对', provider_id: '', usage: null, exit_evidence: secret } }
-const taskRecord = { task: { task_id: 'agent-1', study: 't01', branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
+const taskRecord = { task: { task_id: 'agent-1', study: 't01', synthetic: true, branch: 'base', selection: '', goal: '核对', channel: 'local', by: '我', request_id: 'r' },
   agent: { task: {}, stopped: false, turns: [{ n: 1, job_id: 'job-1', text: '好', calls: [{ call_id: 'c', tool: 'preview', outcome: 'succeeded', run: 'run-1' }] }], inputs: [],
     evidence: [{ name: 'plan', state: 'present', evidence: ['prop-1'] }], usage: { settled: 1, held: 0, unverified: 0 },
     spec: { kind: 'task', request_id: 'asked-1', base_run: 'r1', fields: { Key: 'id' }, limits: { turns: 8 },
@@ -256,13 +293,15 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
     expect(JSON.stringify(got[key]), key).not.toMatch(/研究 资料|SYNTHETIC|token_file|credential/)
   }
   expect(got['GET /v1/core']).toEqual({ pid: 4321 })
-  expect(got['GET /v1/events?after=0']).toEqual({ events: [{ seq: 7, task_id: 'agent-1', job_id: undefined, type: 'exited' }] })
+  expect(got['GET /v1/events?after=0']).toEqual({ events: [{ seq: 7, task_id: 'agent-1', job_id: undefined, type: 'exited', withheld: false }] })
   expect(got['GET /v1/egress/e1']).toEqual({ content: '发出的原文' })
+  expect(got['GET /v1/tasks'].tasks[0].task.synthetic).toBe(true)
   const task = got['GET /v1/tasks'].tasks[0]
   expect(task).toMatchObject({ task: { goal: '核对' }, agent: { spec: { request_id: 'asked-1', base_run: 'r1', limits: { turns: 8 } }, turns: [{ text: '好', calls: [{ run: 'run-1' }] }],
     evidence: [{ evidence: ['prop-1'] }] }, delegation: { confirmed: true }, state: { state: 'completed' },
     jobs: [{ job_id: 'job-1', parent: 'job-0', accepted: 'event-1', receipt: { run: 'run-1' }, resolution: { reason: '电话核对' } }] })
   expect(got['GET /v1/tasks/agent-1']).toEqual(task)
+  expect(got['GET /v1/jobs'].jobs[0]).toMatchObject({ args: { library: 'one', price: 3 }, price: 0 })
   expect(got['POST /v1/tasks/agent-1/takeover']).toMatchObject({ takeover: { branch: 'base' }, cost: 3, drafts: [] })
   expect(got['GET /v1/channels'].channels[0].access.found.detail).toBe('有')
   // An answer without the usual fields and a refusal arrive as they are.
@@ -270,6 +309,15 @@ test('窗口只收到面板要用的栏位：没有凭据来源、运行目录�
   expect(await core.request('GET', '/v1/tasks')).toEqual(reply)
   reply = { error: { code: 'internal', message: 'open ' + secret + '/a.json: permission denied', run: null } }
   expect(await core.request('GET', '/v1/tasks')).toEqual({ error: { code: 'internal', message: 'open [运行目录]/a.json: permission denied', run: null } })
+})
+
+test('事件的内容不进窗口，只说哪几条被核心扣下', async () => {
+  const at = { task_id: '', job_id: '', at: '2026-01-01T00:00:00Z' }
+  const events = [{ ...at, seq: 1, type: 'exited', data: { estimate: '0.4321' } }, { ...at, seq: 2, type: 'exited', data: null }, { ...at, seq: 3, type: 'log_repaired', data: null }]
+  const told = visible('/v1/events?after=0', { events }) as { events: { seq: number; withheld: boolean }[] }
+  expect(told.events.map(e => [e.seq, e.withheld])).toEqual([[1, false], [2, true], [3, false]])
+  expect(JSON.stringify(told)).not.toContain('0.4321')
+  expect(visible('/v1/events?after=0', { events: null })).toEqual({ events: null })
 })
 
 test('启动失败的说明遮掉本机路径，保留原因', async () => {
