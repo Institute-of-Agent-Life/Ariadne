@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1037,6 +1039,59 @@ func TestOneDamagedResult(t *testing.T) {
 				t.Fatalf("%+v %+v %v", list, left, e)
 			}
 		})
+	}
+}
+
+// What was found and what was made of it are only shown if they are whole and belong
+// to this search. Deciding about none of the results is a decision too.
+func TestIncompleteResults(t *testing.T) {
+	x := newSearching(t)
+	files := map[string]string{}
+	for _, id := range []string{"bad", "good"} {
+		out, e := x.ask(id, map[string]string{"bad": "one", "good": "offline"}[id], "reply speed")
+		must(t, e)
+		files[id] = filepath.Join(x.work, "library", v86.Dir(), "searches", out.Job)
+		_, e = x.Library.SaveScreening(v86, refs.Researcher(), library.ScreeningRequest{Head: library.Head{RequestID: "screen-" + id, ID: out.Job}, Results: []library.Screened{{Result: 0, Decision: "include", Reason: "合成理由"}}})
+		must(t, e)
+	}
+	check := func(name string, whole bool) {
+		t.Helper()
+		list, left, e := x.Searches(v86)
+		if e != nil || whole && (len(list) != 2 || len(left) != 0) || !whole && (len(list) != 1 || list[0].Job != filepath.Base(files["good"]) || len(left) != 1 || left[0].ID != filepath.Base(files["bad"]) || strings.Contains(left[0].Message, "合成")) {
+			t.Errorf("%s: %d %+v %v", name, len(list), left, e)
+		}
+	}
+	check("as written", true)
+	record, screening := files["bad"]+".json", files["bad"]+"/screening/v1.json"
+	good, e := os.ReadFile(record)
+	must(t, e)
+	members := unpack[object](t, good)
+	for name := range members {
+		one := maps.Clone(members)
+		delete(one, name)
+		must(t, os.WriteFile(record, raw(t, one), 0600))
+		check("without "+name, false)
+	}
+	other, e := os.ReadFile(files["good"] + ".json")
+	must(t, e)
+	for name, text := range map[string][]byte{"with more": raw(t, with(members, object{"extra": 1})), "of another job": other} {
+		must(t, os.WriteFile(record, text, 0600))
+		check(name, false)
+	}
+	must(t, os.WriteFile(record, good, 0600))
+	line := func(result any, decision, reason string) object {
+		return object{"result": result, "decision": decision, "reason": reason}
+	}
+	one := line(0, "include", "合成理由")
+	for name, c := range map[string]struct {
+		list  any
+		whole bool
+	}{
+		"one": {[]any{one}, true}, "none": {[]any{}, true}, "null": {nil, false}, "twice": {[]any{one, one}, false}, "beyond the last": {[]any{line(1, "include", "合成理由")}, false}, "before the first": {[]any{line(-1, "include", "合成理由")}, false},
+		"no reason": {[]any{line(0, "include", " ")}, false}, "no decision": {[]any{line(0, "", "合成理由")}, false}, "no number": {[]any{line(nil, "include", "合成理由")}, false}, "with more": {[]any{with(one, object{"extra": 1})}, false}, "one is null": {[]any{nil}, false},
+	} {
+		must(t, os.WriteFile(screening, raw(t, c.list), 0600))
+		check("screened: "+name, c.whole)
 	}
 }
 

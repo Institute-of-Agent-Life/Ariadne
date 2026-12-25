@@ -78,7 +78,7 @@ func (r *Reader) Visible(grant []Allowed, channel string) ([]Visible, error) {
 			}
 		}
 		if v.Level == "full" {
-			t, err := r.store.Reading(r.Study, s.File)
+			t, err := r.reading(s.File)
 			if err != nil {
 				return nil, err
 			}
@@ -187,7 +187,7 @@ func (r *Reader) Withheld(message string, copies []Visible) error {
 			continue
 		}
 		seen[s.File] = true
-		t, err := r.store.Reading(r.Study, s.File)
+		t, err := r.reading(s.File)
 		if err != nil {
 			return err
 		}

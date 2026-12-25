@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -224,6 +225,55 @@ func TestDamagedCorrection(t *testing.T) {
 			return nil
 		}))
 	}
+}
+
+// Each place stands by itself, so a source is restored in part as long as somebody
+// restored one of them and another is still withdrawn.
+func TestCondition(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.number(t)
+	paper := l.source["paper"]
+	set := func(status string, names ...string) {
+		t.Helper()
+		q := StatusRequest{RequestID: l.head("", 0).RequestID, ID: "paper", Status: status, Reason: "理由", Affected: Affected{All: len(names) == 0}}
+		for _, n := range names {
+			q.Affected.Passages = append(q.Affected.Passages, l.passage[n])
+		}
+		_, err := l.SetStatus(study, me, q)
+		must(t, err)
+	}
+	check := func(state string, restored bool, places ...string) {
+		t.Helper()
+		must(t, l.Read(study, func(r *Reader) error {
+			got, err := r.Condition(paper)
+			at := []string{}
+			for _, p := range got.Places {
+				at = append(at, fmt.Sprint(p.Paragraph, " ", p.State))
+			}
+			if err != nil || got.State != state || got.Restored != restored || !slices.Equal(at, places) {
+				t.Errorf("%s %v %v, %v", got.State, got.Restored, at, err)
+			}
+			return nil
+		}))
+	}
+	check(Active, false)
+	set(Retracted, "p0", "p1")
+	check(Retracted, false, "1 retracted", "2 retracted")
+	set(Active, "p0")
+	check(Retracted, true, "1 active", "2 retracted")
+	set(Amended, "p0")
+	check(Retracted, false, "1 corrected", "2 retracted")
+	set(Active, "p1")
+	check(Amended, true, "1 corrected", "2 active")
+	set(Active)
+	check(Active, true, "1 active", "2 active")
+	set(Retracted)
+	check(Retracted, false, "0 retracted")
+	set(Active, "p2") // the rest of the file is still withdrawn
+	check(Retracted, true, "0 retracted", "3 active")
+	equal(t, l.admit(t, l.passage["p2"], "", Parts{}), []string{})
+	equal(t, l.admit(t, l.passage["p1"], "", Parts{}), []string{"passage_affected"})
 }
 
 func TestP10_R04_13_model_Impact(t *testing.T) {

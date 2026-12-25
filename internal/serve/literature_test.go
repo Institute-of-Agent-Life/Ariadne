@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -403,6 +404,46 @@ func TestSearchRoutes(t *testing.T) {
 	}
 	if seen != 1 {
 		t.Fatal(seen)
+	}
+}
+
+// The price goes up while a search waits. What was agreed to does not cover it, and
+// the provider hears nothing until the researcher accepts what it asks now.
+func TestPriceChangesBeforeSending(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	allow(t, w.a.desk.s, v86)
+	must(t, budget.Publish(w.a.desk.s, budget.Config{}, true, 1)) // each price is asked about
+	database := w.a.desk.bench.adapters["one"].(*library.Scripted)
+	search := object{"library": "one", "discipline": "psychology", "query": "reply speed", "filters": object{"year": "2020"}, "study": v86, "request_id": "s-1"}
+	w.ask("POST", "library/searches", search, 409, "budget")
+	waits := func(asks float64) object {
+		t.Helper()
+		got := list(t, w.get("library/searches"+ofV86), "searches")
+		if len(got) != 1 || got[0].(object)["asks"] != asks || fmt.Sprint(got[0].(object)["query"].(object)["filters"]) != "map[year:2020]" {
+			t.Fatal(got)
+		}
+		return got[0].(object)
+	}
+	confirm := func(id string, amount, status int, code string) {
+		t.Helper()
+		w.ask("POST", "budget/confirm", object{"request_id": id, "body": object{"job_id": waits(3)["job"], "amount": amount, "confirm": confirmCost}}, status, code)
+	}
+	confirm("c-1", 3, 200, "")
+	database.About.Price = 5
+	if got := list(t, w.get("library/databases"+ofV86), "databases"); got[1].(object)["price"] != 5.0 {
+		t.Fatal(got)
+	}
+	for range 2 {
+		if w.ask("POST", "library/searches", search, 409, "budget"); database.Requests() != 0 {
+			t.Fatal("sent at a price that nobody accepted")
+		}
+	}
+	job := waits(5)["job"]
+	w.ask("POST", "budget/confirm", object{"request_id": "c-2", "body": object{"job_id": job, "amount": 3, "confirm": confirmCost}}, 409, "conflict")
+	w.ask("POST", "library/searches", search, 409, "budget")
+	w.ask("POST", "budget/confirm", object{"request_id": "c-3", "body": object{"job_id": job, "amount": 5, "confirm": confirmCost}}, 200, "")
+	if got := w.ask("POST", "library/searches", search, 200, ""); got["state"] != library.Finished || database.Requests() != 1 {
+		t.Fatal(got, database.Requests())
 	}
 }
 
@@ -856,10 +897,23 @@ func TestPageWithoutItsText(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatal(files)
 	}
-	for _, spoil := range []func() error{func() error { return os.WriteFile(files[0], []byte("{"), 0600) }, func() error { return os.Remove(files[0]) }} {
+	whole, e := os.ReadFile(files[0])
+	must(t, e)
+	for _, part := range []string{"text", "image"} { // a page beyond the last one is not there, and nothing is wrong
+		w.ask("GET", strings.Replace(strings.Replace(page, "pages/1", "pages/2", 1), "part=text", "part="+part, 1), nil, 404, "not_found")
+	}
+	w.ask("GET", strings.Replace(page, "part=text", "part=image", 1), nil, 404, "not_found") // a plain text has no pictures
+	write := func(text string) func() error {
+		return func() error { return os.WriteFile(files[0], []byte(text), 0600) }
+	}
+	no := unpack[object](t, whole)
+	delete(no, "pages")
+	for _, spoil := range []func() error{write("{"), write(string(raw(t, no))), write(string(raw(t, with(no, object{"pages": []any{}})))), func() error { return os.Remove(files[0]) }} {
 		must(t, spoil())
-		if got := w.ask("GET", page, nil, 500, "internal")["error"].(object); !strings.Contains(got["message"].(string), "损坏") {
-			t.Error(got)
+		for _, part := range []string{"text", "image"} {
+			if got := w.ask("GET", strings.Replace(page, "part=text", "part="+part, 1), nil, 500, "internal")["error"].(object); !strings.Contains(got["message"].(string), "损坏") {
+				t.Error(got)
+			}
 		}
 	}
 }
@@ -913,9 +967,89 @@ func TestLogsNameWhatIsUnread(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatal(files)
 	}
-	for _, text := range []string{"{", "null", "{}"} {
+	written, e := os.ReadFile(files[0])
+	must(t, e)
+	decided := unpack[object](t, written)
+	texts := []string{"{", "null", "{}", `{"kind":"claim_adopt"}`, string(raw(t, with(decided, object{"extra": 1}))), string(raw(t, with(decided, object{"kind": "lost"}))), string(raw(t, with(decided, object{"target": object{}})))}
+	for name := range decided {
+		one := maps.Clone(decided)
+		delete(one, name)
+		texts = append(texts, string(raw(t, one)))
+		if name != "value" && name != "supersedes" { // these are null as they were written
+			texts = append(texts, string(raw(t, with(decided, object{name: nil}))))
+		}
+	}
+	if len(texts) != 7+8+6 || decided["value"] != nil || decided["supersedes"] != nil {
+		t.Fatal(len(texts), decided)
+	}
+	for _, text := range texts {
 		must(t, os.WriteFile(files[0], []byte(text), 0600))
-		ask("research-decisions", "decisions", bad)
+		if got := ask("research-decisions", "decisions", bad); strings.Contains(fmt.Sprint(got["unread"]), "看过原文") {
+			t.Error("the reason is told:", got)
+		}
+	}
+	must(t, os.WriteFile(files[0], written, 0600))
+	if got := w.get("research-decisions" + ofV86); len(list(t, got, "decisions")) != 2 || len(list(t, got, "unread")) != 0 {
+		t.Error(got)
+	}
+
+	// Half a line may be another correction.
+	must(t, os.WriteFile(log, append(slices.Clone(whole), `{"seq":3,"kind"`...), 0600))
+	got := w.get("library/reviews" + ofV86)
+	if left := list(t, got, "unread"); len(list(t, got, "reviews")) != 2 || len(left) != 1 || left[0].(object)["id"] != "3" || got["due"] != nil {
+		t.Error(got)
+	}
+	w.refuse("library/reviews", settle, 500, "internal")
+}
+
+// The core says what may be kept of a claim that waits, how a source stands after
+// all that was said about it, and which numbers a quote has. The window only shows it.
+func TestCoreJudges(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	source, passage, _ := w.brought()
+	quote := func(id, words string, paragraph, from int) object {
+		return w.send("library/passages", object{"id": id, "source": source, "loc": object{"page": 1, "paragraph": paragraph}, "quote": words, "span": []int{from, from + len([]rune(words))}})["ref"].(object)
+	}
+	other := quote("q", "说明样本", 1, 3)
+	got := w.get("library/passages/p/numbers" + ofV86 + "&version=1")
+	if n := list(t, got, "numbers"); len(n) != 1 || fmt.Sprint(n[0]) != "map[percent:false span:[3 8] value:-0.42]" || len(list(t, got, "intervals")) != 0 {
+		t.Fatal(got)
+	}
+	w.ask("GET", "library/passages/p/numbers"+ofV86+"&version=9", nil, 404, "not_found")
+	w.ask("GET", "library/passages/none/numbers"+ofV86, nil, 404, "not_found")
+
+	w.send("library/claims", object{"id": "d", "text": "两处依据", "relation": "association", "scope": object{"design": "survey"}, "strength": "weak", "measurable": "pending",
+		"passages":   []object{{"ref": passage, "role": "support"}, {"ref": other, "role": "support"}},
+		"statistics": []object{{"kind": "coef", "value": "-0.42", "unit": "raw", "passage": passage, "value_span": []int{3, 8}}}})
+	w.send("library/claims/d/adopt", object{"base_version": 1, "reason": "看过原文"})
+	standing := func() string {
+		x := list(t, w.get("library/sources"+ofV86), "sources")[0].(object)["standing"].(object)
+		out := fmt.Sprint(x["state"], " ", x["restored"])
+		for _, p := range list(t, x, "places") {
+			p := p.(object)
+			out += fmt.Sprint(", ", p["page"], ".", p["paragraph"], " ", p["state"])
+		}
+		return out
+	}
+	if got := standing(); got != "active false" {
+		t.Error(got)
+	}
+	if due := list(t, w.get("library/reviews"+ofV86), "due"); len(due) != 0 {
+		t.Error(due)
+	}
+	w.send("library/sources/a/status", object{"status": "retracted", "reason": "两处撤回", "affected": object{"passages": []object{passage, other}}})
+	w.send("library/sources/a/status", object{"status": "active", "reason": "一处恢复", "affected": object{"passages": []object{other}}})
+	if got := standing(); got != "retracted true, 1.1 active, 1.2 retracted" {
+		t.Error(got)
+	}
+	due := list(t, w.get("library/reviews"+ofV86), "due")
+	if len(due) != 1 {
+		t.Fatal(due)
+	}
+	x := due[0].(object)
+	if x["target"].(object)["id"] != "d" || x["problem"] != "" || fmt.Sprint(x["settles"], x["with"]) != "[1] [0]" ||
+		fmt.Sprint(x["passages"]) != "[map[ok:false reasons:[passage_affected]] map[ok:true reasons:[]]]" || fmt.Sprint(x["statistics"]) != "[map[ok:false reasons:[passage_affected]]]" {
+		t.Error(x)
 	}
 }
 

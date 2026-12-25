@@ -40,6 +40,7 @@ var libraryRoutes = []route{
 	{"GET", "library/sources/*/pages/*", about((*visit).page)},
 	{"GET", "library/passages", (*visit).passages},
 	{"POST", "library/passages", change(stored((*library.Store).AddPassage))},
+	{"GET", "library/passages/*/numbers", (*visit).numbers},
 	{"GET", "library/claims", (*visit).claims},
 	{"POST", "library/claims", change(stored((*library.Store).AddClaim))},
 	{"POST", "library/claims/*/adopt", changeOne("id", stored((*library.Store).AdoptClaim))},
@@ -328,6 +329,8 @@ func (c *visit) directions() (any, error) {
 type sourceView struct {
 	refs.Object
 	Status []json.RawMessage `json:"status"` // every correction, with what it touched
+	// Standing is what came of them all for this version.
+	Standing library.Condition `json:"standing"`
 }
 
 // works counts the sources, or gives nothing if any of them, or what was said about
@@ -360,6 +363,9 @@ func (c *visit) sources() (any, error) {
 		}
 		x.Status, e = r.Corrections(o.Ref.ID)
 		x.Status = slices.Concat([]json.RawMessage{}, x.Status)
+		if e == nil {
+			x.Standing, e = r.Condition(o.Ref)
+		}
 		return x, e
 	})
 	if len(list)+len(left) == 0 {
@@ -442,6 +448,19 @@ func (c *visit) passages() (any, error) {
 	return map[string]any{"passages": list, "unread": left}, e
 }
 
+// numbers lists what a statistic can be taken from in one passage.
+func (c *visit) numbers() (any, error) {
+	var out library.Figures
+	e := c.look(func(r *library.Reader) error {
+		o, e := version(r, "passage", c.id, c.r.URL.Query().Get("version"))
+		if e == nil {
+			out, e = r.Figures(o.Ref)
+		}
+		return e
+	})
+	return out, e
+}
+
 type claimView struct {
 	refs.Object
 	Direction string `json:"direction"`
@@ -475,20 +494,42 @@ func (c *visit) claims() (any, error) {
 	return map[string]any{"claims": list, "unread": left}, e
 }
 
+// dueView is a claim that waits for a review, and why it cannot be reviewed now if
+// that is so.
+type dueView struct {
+	library.Due
+	Problem string `json:"problem"`
+}
+
+// reviews also says what may be kept of each claim that waits. By a log that is not
+// whole nobody can tell, and then due is null.
 func (c *visit) reviews() (any, error) {
 	if e := c.whole(); e != nil {
 		return nil, e
 	}
 	list, left := []library.ReviewLine{}, []unread{}
+	var due []dueView
 	e := c.look(func(r *library.Reader) error {
 		got, lost, e := r.LegibleReviews()
 		list = append(list, got...)
 		for _, n := range lost {
 			left = append(left, lostOne(strconv.Itoa(n), refs.ErrDamaged))
 		}
+		if e != nil || len(lost) > 0 {
+			return e
+		}
+		open, bad, e := r.Due()
+		due = []dueView{}
+		for i, x := range open {
+			v := dueView{Due: x}
+			if bad[i] != nil {
+				v.Problem = leftOut(bad[i]).Message
+			}
+			due = append(due, v)
+		}
 		return e
 	})
-	return map[string]any{"reviews": list, "unread": left}, e
+	return map[string]any{"reviews": list, "due": due, "unread": left}, e
 }
 
 func (c *visit) decisions() (any, error) {
@@ -507,10 +548,7 @@ func (c *visit) decisions() (any, error) {
 			o, e := v.Latest("research_decision", id)
 			var d refs.Decision
 			if e == nil {
-				d, e = refs.Read[refs.Decision](o)
-			}
-			if e == nil && d.Kind == "" {
-				e = refs.ErrDamaged
+				d, e = refs.ReadDecision(o)
 			}
 			if e != nil {
 				left = append(left, lostOne(id, e))
@@ -625,7 +663,7 @@ func recorded(r *library.Reader, id string) (v SearchView, e error) {
 		return v, nil
 	}
 	if e == nil {
-		e = library.Whole(x)
+		e = rec.Screening(x)
 	}
 	v.Screening = &x
 	return v, e

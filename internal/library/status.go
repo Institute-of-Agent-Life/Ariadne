@@ -2,6 +2,7 @@ package library
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -152,33 +153,66 @@ func worse(old, new string) string {
 	return new
 }
 
-// standing is the state of one version of a source: the worst of its places that
-// nobody restored yet. A line is about every version up to Through. A later one
-// takes from it the places of its own file only.
+// Condition is how one version of a source stands: the worst of its places that
+// nobody restored yet. Places lists these and, as active, the ones that somebody
+// did restore. Restored says that there are any, so if the state is not active the
+// source is restored in part only.
+type Condition struct {
+	State    string   `json:"state"`
+	Restored bool     `json:"restored"`
+	Places   []Placed `json:"places"`
+}
+
+type Placed struct {
+	Position
+	State string `json:"state"`
+}
+
 func (r *Reader) standing(ref refs.Ref) (string, error) {
+	c, err := r.Condition(ref)
+	return c.State, err
+}
+
+// Condition goes by every line about the source. One is about each version up to
+// Through. A later version takes from it the places of its own file only.
+func (r *Reader) Condition(ref refs.Ref) (Condition, error) {
+	out := Condition{State: Active, Places: []Placed{}}
 	s, err := r.Source(ref)
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	list, err := r.corrections(ref.ID)
-	places := map[Position]string{}
+	places, restored := map[Position]string{}, map[Position]bool{}
 	for _, l := range list {
 		for _, p := range l.Affected {
 			switch {
 			case l.Status != Active && (ref.Version <= l.Through || p.File == s.File):
 				places[p] = worse(places[p], l.Status)
-			case l.Status == Active && p.Page > 0:
-				delete(places, p)
+				maps.DeleteFunc(restored, func(q Position, _ bool) bool { return p.covers(q) })
 			case l.Status == Active:
-				maps.DeleteFunc(places, func(q Position, _ string) bool { return p.covers(q) })
+				for q := range places {
+					if p.covers(q) {
+						delete(places, q)
+						restored[q] = true
+					} else if q.covers(p) {
+						restored[p] = true // the rest of the file is not
+					}
+				}
 			}
 		}
 	}
-	state := Active
-	for _, x := range places {
-		state = worse(state, x)
+	for p, x := range places {
+		out.State = worse(out.State, x)
+		out.Places = append(out.Places, Placed{p, x})
 	}
-	return state, err
+	for p := range restored {
+		out.Places = append(out.Places, Placed{p, Active})
+	}
+	out.Restored = len(restored) > 0
+	slices.SortFunc(out.Places, func(a, b Placed) int {
+		return cmp.Or(cmp.Compare(a.Page, b.Page), cmp.Compare(a.Paragraph, b.Paragraph), slices.Compare(a.Cell[:], b.Cell[:]), cmp.Compare(a.File.SHA256, b.File.SHA256))
+	})
+	return out, err
 }
 
 // affected reports whether the place that a passage quotes was corrected or

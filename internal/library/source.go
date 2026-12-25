@@ -217,7 +217,7 @@ func (r *Reader) Compare(x Excerpt) (Passage, error) {
 	if err != nil {
 		return Passage{}, err
 	}
-	text, err := r.store.Reading(r.Study, source.File)
+	text, err := r.reading(source.File)
 	if err != nil {
 		return Passage{}, err
 	}

@@ -486,6 +486,31 @@ type Screened struct {
 	Reason   string `json:"reason"`
 }
 
+// screens says whether a list decides about results of a search that found n, about
+// each once and with a reason.
+func screens(list []Screened, n int) bool {
+	seen := map[int]bool{}
+	for _, x := range list {
+		if x.Result < 0 || x.Result >= n || seen[x.Result] || !one(x.Decision, "include", "exclude") || blank(x.Reason) {
+			return false
+		}
+		seen[x.Result] = true
+	}
+	return true
+}
+
+// Screening reads what was made of the results of a search.
+func (rec Record) Screening(o refs.Object) error {
+	list, err := refs.Read[[]Screened](o)
+	if err == nil {
+		err = Whole(o)
+	}
+	if err == nil && !screens(list, len(rec.Results)) {
+		err = refs.ErrDamaged
+	}
+	return err
+}
+
 type ScreeningRequest struct {
 	Head
 	Results []Screened `json:"results"`
@@ -502,12 +527,8 @@ func (s *Store) SaveScreening(study refs.Study, by refs.Actor, q ScreeningReques
 		if err != nil {
 			return nil, err
 		}
-		seen := map[int]bool{}
-		for _, x := range q.Results {
-			if x.Result < 0 || x.Result >= len(rec.Results) || seen[x.Result] || !one(x.Decision, "include", "exclude") || blank(x.Reason) {
-				return nil, invalid("results")
-			}
-			seen[x.Result] = true
+		if !screens(q.Results, len(rec.Results)) {
+			return nil, invalid("results")
 		}
 		return append([]Screened{}, q.Results...), nil // none is not null, which says nothing
 	})

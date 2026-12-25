@@ -68,7 +68,7 @@ func (r *Reader) Changes(from, to refs.Ref) (Changes, error) {
 		if err != nil {
 			return Changes{}, err
 		}
-		if texts[i], err = r.store.Reading(r.Study, s.File); err != nil {
+		if texts[i], err = r.reading(s.File); err != nil {
 			return Changes{}, err
 		}
 	}

@@ -3,11 +3,13 @@ package library
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Whole refuses content that lacks something every object of its kind is saved
@@ -31,11 +33,10 @@ func Whole(o refs.Object) error {
 		}),
 		"direction": as(Direction.whole),
 		"search": as(func(x Record) bool {
-			return !blank(x.Query.Query) && x.Results != nil && !slices.ContainsFunc(x.Results, func(l Listing) bool { return l.Label() == "" })
+			return x.Job == o.Ref.ID && !blank(x.Query.Query) && x.Results != nil && !slices.ContainsFunc(x.Results, func(l Listing) bool { return l.Label() == "" })
 		}),
-		"screening": as(func(list []Screened) bool {
-			return list != nil && !slices.ContainsFunc(list, func(x Screened) bool { return !one(x.Decision, "include", "exclude") })
-		}),
+		// How many results there are is in the record of the search.
+		"screening": as(func(list []Screened) bool { return list != nil && screens(list, math.MaxInt) }),
 	}[o.Ref.Kind]
 	if !known {
 		sound = func(raw json.RawMessage) bool {
@@ -52,7 +53,7 @@ func Whole(o refs.Object) error {
 func as[T any](sound func(T) bool) func(json.RawMessage) bool {
 	return func(raw json.RawMessage) bool {
 		var x T
-		return has(raw, reflect.TypeFor[T]()) && json.Unmarshal(raw, &x) == nil && sound(x)
+		return has(raw, reflect.TypeFor[T]()) && fs.Decode(raw, &x) == nil && sound(x)
 	}
 }
 
@@ -81,10 +82,10 @@ func has(raw json.RawMessage, t reflect.Type) bool {
 		}
 		for _, f := range reflect.VisibleFields(t) {
 			name, how, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if f.Anonymous || how == "omitempty" {
+			if f.Anonymous {
 				continue
 			}
-			if member, ok := members[name]; !ok || !has(member, f.Type) {
+			if member, ok := members[name]; !ok && how != "omitempty" || ok && !has(member, f.Type) {
 				return false
 			}
 		}

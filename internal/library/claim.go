@@ -182,7 +182,7 @@ func (r *Reader) number(n Statistic, p Passage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, err := r.store.Reading(r.Study, source.File)
+	text, err := r.reading(source.File)
 	if err != nil {
 		return "", err
 	}

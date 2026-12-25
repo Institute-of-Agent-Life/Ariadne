@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -213,7 +215,8 @@ func (s *Store) text(study refs.Study, f File) (*Text, error) {
 	return s.Reading(study, f)
 }
 
-// Reading returns the stored text of a file.
+// Reading returns the stored text of a file. One that lacks a page, a paragraph or
+// the digest of a picture is damaged: it would pass for a page that has none.
 func (s *Store) Reading(study refs.Study, file File) (*Text, error) {
 	if !digest(file.SHA256) || !one(file.Kind, "pdf", "html", "text") {
 		return nil, refs.ErrNotFound // the names become a path
@@ -223,17 +226,40 @@ func (s *Store) Reading(study refs.Study, file File) (*Text, error) {
 		return nil, err
 	}
 	var t Text
-	if fs.Decode(b, &t) != nil || t.SHA256 != file.SHA256 {
+	var tables struct {
+		Cells json.RawMessage `json:"cells"`
+	}
+	if fs.Decode(b, &t) != nil || t.SHA256 != file.SHA256 || !t.whole(file.Kind) || json.Unmarshal(b, &tables) != nil || !has(tables.Cells, reflect.TypeOf(t.Cells)) {
 		return nil, refs.ErrDamaged
 	}
-	for _, p := range t.Pages {
+	return &t, nil
+}
+
+func (t *Text) whole(kind string) bool {
+	for i, p := range t.Pages {
+		// A table can be all that an HTML page has.
+		words := p.Text == "layer" && (kind == "html" || len(p.Paragraphs) > 0) || p.Text == "none" && len(p.Paragraphs) == 0
+		if p.Page != i+1 || !words || p.Paragraphs == nil || digest(p.Image) != (kind == "pdf") || kind != "pdf" && p.Image != "" {
+			return false
+		}
 		for _, x := range p.Paragraphs {
-			if fs.Hash([]byte(x.Text)) != x.SHA256 {
-				return nil, refs.ErrDamaged
+			if fs.Hash([]byte(x.Text)) != x.SHA256 || !slices.Equal(x.Lines, lines(x.Text)) {
+				return false
 			}
 		}
 	}
-	return &t, nil
+	return len(t.Pages) > 0 && !slices.ContainsFunc(t.Cells, func(c Cell) bool { return c.Table < 1 || c.Row < 1 || c.Col < 1 })
+}
+
+// reading returns the text of a source, which is never stored without it.
+func (r *Reader) reading(file File) (*Text, error) { return r.store.kept(r.Study, file) }
+
+func (s *Store) kept(study refs.Study, file File) (*Text, error) {
+	t, err := s.Reading(study, file)
+	if isMissing(err) {
+		err = refs.ErrDamaged
+	}
+	return t, err
 }
 
 //go:embed extract.js
@@ -355,9 +381,9 @@ func (t *Text) readPDF(data []byte, m *limits) (images [][]byte, err error) {
 	return images, err
 }
 
-// Image returns the picture of a page as PNG.
+// Image returns the picture of a page of a source as PNG.
 func (s *Store) Image(study refs.Study, file File, n int) ([]byte, error) {
-	t, err := s.Reading(study, file)
+	t, err := s.kept(study, file)
 	if err != nil {
 		return nil, err
 	}
