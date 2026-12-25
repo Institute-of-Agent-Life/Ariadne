@@ -1008,6 +1008,7 @@ func TestOneDamagedResult(t *testing.T) {
 		"its screening": {"searches/%s/screening/v1.json", `[{"result":`},
 		"no screening":  {"searches/%s/screening/v1.json", "null"},
 		"no decision":   {"searches/%s/screening/v1.json", `[{"result":0,"reason":"相关"}]`},
+		"unknown one":   {"searches/%s/screening/v1.json", `[{"result":0,"decision":"maybe","reason":"相关"}]`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := newSearching(t)
