@@ -113,7 +113,7 @@ func TestModelLevers(t *testing.T) {
 			x := m["flags"].(map[string]any)
 			x["--sample"].(map[string]any)["common_lag"] = x["--spec"].(map[string]any)["old"]
 		}},
-		"null setting":  {model: patch("--spec", "old", set("terms", nil))},
+		"null setting":  {model: patch("--spec", "new", set("terms", nil))},
 		"other flag":    {model: func(m map[string]any) { m["flags"].(map[string]any)["--more"] = map[string]any{} }},
 		"id of another": {levers: lever("spec", set("id", "sample"))},
 		"other base":    {model: func(m map[string]any) { m["base"].(map[string]any)["sample"] = "common_lag" }},
@@ -296,7 +296,9 @@ func TestModelCommand(t *testing.T) {
 	}
 	b.levers["definition"] = Lever{ID: "definition", Kind: "option", Values: map[string]Value{"one": {}, "other": {}}}
 	b.values["definition"] = "one"
-	denied(t, b.admitsModel([]Change{{Lever: "definition", Old: "one", New: "other"}}))
+	if e := b.admitsModel([]Change{{Lever: "definition", Old: "one", New: "other"}}); e == nil || !strings.Contains(e.Error(), "只能改模型杠杆") {
+		t.Fatal(e)
+	}
 }
 
 // Two values can be one setting under two names. Nothing changes between them.
@@ -345,6 +347,7 @@ func TestCleaningValues(t *testing.T) {
 		{"option", Change{New: "default"}, nil, true},
 		{"set", Change{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "x"}, true},
 		{"set", Change{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "y"}, false},
+		{"set", Change{Base: []string{"x"}, Add: []string{"x"}}, []string{"x", "x"}, false},
 	} {
 		l := Lever{ID: "clean", Kind: tc.kind, Default: "default"}
 		tc.change.Lever = l.ID
@@ -383,6 +386,7 @@ func TestModelProposal(t *testing.T) {
 		return in
 	}
 	none := func(*Input) {}
+	said := map[string]string{"unknown value": "没有声明", "empty value": "没有声明", "one lever twice": "每个一次"}
 	for name, in := range map[string]Input{
 		"nothing":            with(none),
 		"no change":          with(none, Change{Lever: "spec", Old: "old", New: "old"}),
@@ -405,8 +409,8 @@ func TestModelProposal(t *testing.T) {
 		"scope of a sweep":   with(func(in *Input) { in.Scope = "sweep" }, spec),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if p, e := f.Propose(in); e == nil {
-				t.Fatalf("%+v", p)
+			if p, e := f.Propose(in); e == nil || !strings.Contains(e.Error(), said[name]) {
+				t.Fatalf("%+v %v", p, e)
 			}
 		})
 	}
@@ -523,5 +527,12 @@ func TestModelConfined(t *testing.T) {
 				t.Fatal("the counts do not follow from a model", v.Downstream)
 			}
 		})
+	}
+	// A base can have its own way to mark what it left out.
+	cut("unit", out, "in_sample", "")(b.data)
+	v := &Preview{Status: "succeeded", Counts: map[string]int{}}
+	b.diff(&Proposal{Input: Input{Scope: scopeModel, Changes: []Change{{Lever: "vcov", New: "iid"}}}}, v, maps.Clone(b.data))
+	if !v.InScope {
+		t.Fatal(v.Outside)
 	}
 }

@@ -68,13 +68,14 @@ func models(t *testing.T, f *t04.Suite) {
 	file := t04.Read(t, filepath.Join(f.Runs, b, "evidence/files/t04.lineage.json"))
 	declared := lineage.Open(filepath.Join(f.Runs, b)).Declaration
 	for name, change := range map[string][2]string{
-		"":          {"", ""},
-		"rule":      {"保留的每条记 1", "保留的每条记 2"},
-		"key":       {`"key": "notice"`, `"key": "seq"`},
-		"question":  {"有何关系", "有无关系"},
-		"note":      {`；派生：`, `；派生了：`},
-		"new field": {`"synthetic": true`, `"synthetic": true, "x": 1`},
-		"space":     {`"synthetic": true`, `"synthetic":  true`},
+		"":           {"", ""},
+		"rule":       {"保留的每条记 1", "保留的每条记 2"},
+		"key":        {`"key": "notice"`, `"key": "seq"`},
+		"question":   {"有何关系", "有无关系"},
+		"note":       {`；派生：`, `；派生了：`},
+		"other note": {`；派生：`, `；派定：`},
+		"new field":  {`"synthetic": true`, `"synthetic": true, "x": 1`},
+		"space":      {`"synthetic": true`, `"synthetic":  true`},
 	} {
 		edited := bytes.Replace(file, []byte(change[0]), []byte(change[1]), 1)
 		if name != "" && bytes.Equal(edited, file) {
