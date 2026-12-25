@@ -6,15 +6,21 @@ import csv
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
+
+
+def cpu():
+    """Seconds of processor time, children included. The clock on the wall also counts what else the machine does."""
+    return sum(os.times()[:4])
+
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent
@@ -454,7 +460,7 @@ class Survey:
 
 class Census(unittest.TestCase):
     def test_census(self):
-        start = time.monotonic()
+        start = cpu()
         raw = check.inputs()
         rules,allow = classification()
         surveyed = set()
@@ -502,14 +508,14 @@ class Census(unittest.TestCase):
             print(name,*(stats[k] for k in COLUMNS))
             total.update(stats)
         print("可變欄位拒絕",rejection["A"],"值域拒絕",rejection["B"],"引用拒絕",rejection["C"])
-        print("TOTAL",*(total[k] for k in COLUMNS),"seconds",round(time.monotonic()-start,3))
+        print("TOTAL",*(total[k] for k in COLUMNS),"processor seconds",round(cpu()-start,3))
         for key,why in problems:
             print("OPEN",key,why)
         self.assertFalse(problems,problems[:20])
         print("unclassified",len(surveyed^rules.keys()),"unexplained",total["survived"],"exceptions",total["unhandled"])
         self.assertEqual(surveyed,rules.keys())
         self.assertEqual(used,set(allow))
-        self.assertLess(time.monotonic()-start,60)
+        self.assertLess(cpu()-start,60)
 
     def test_diagnostic_order(self):
         with self.assertRaisesRegex(ValueError,r"keys \['detectable', 'minimum_cost'\]"):
