@@ -109,8 +109,9 @@ func TestNumberWithoutPassage(t *testing.T) {
 	number, _ := l.number(t)
 	l.amend(t, "paper", "p0")
 	_, err := l.Journal.Write(refs.Request{Study: study, ID: "old", By: me, Locks: []refs.Lock{refs.Library}}, func(tx *refs.Tx) error {
+		by, at := tx.By(), tx.At()
 		_, err := tx.Append("review", refs.Sole, func(seq int) any {
-			return ReviewLine{Seq: seq, Kind: Settled, Target: number, State: Kept, Settles: []int{1}, Keep: &Parts{[]int{2}, []int{0}}, Reason: "理由"}
+			return ReviewLine{Seq: seq, Kind: Settled, Target: number, State: Kept, Settles: []int{1}, Keep: &Parts{[]int{2}, []int{0}}, Reason: "理由", By: &by, At: &at}
 		})
 		return err
 	})
