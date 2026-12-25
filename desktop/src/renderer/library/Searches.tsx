@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, studyKey } from '../../api'
-import { inexact, priced, whole, type Grant, type Job, type Mark, type Policy } from '../../desk'
+import { about, inexact, priced, whole, type Grant, type Job, type Mark, type Policy } from '../../desk'
 import type { Database, Query, Search, SearchState } from '../../library'
 import { noteKey } from '../treeGraph'
 import { belongs, studyOf, type Place } from '../research/asking'
@@ -98,14 +98,15 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
   const [draft, edit] = useDraft(at, { hours: '' }), [odd, setOdd] = useState<string[]>([])
   const n = whole(draft.hours)
   const allow = () => run(async () => {
-    const now = await api<Policy>('policy/' + encodeURIComponent(study.id))
-    if (now.study && now.study !== study.id) throw Error('读到的策略属于另一个研究 · ' + now.study)
+    const { loss, ...now } = await api<Policy>('policy/' + encodeURIComponent(study.id) + '?synthetic=' + study.synthetic)
+    if (now.study && !about(now, { study: study.id, synthetic: study.synthetic })) throw Error('读到的策略属于另一个研究 · ' + now.study)
+    if (loss) throw Error('策略有版本遗失，没有发布。请先到“工作”页看过缺了什么，再重新发布策略')
     const large = inexact(now)
     setOdd(large)
     if (large.length) return
     const grant: Grant = { id: 'grant-' + newID(), executor_fingerprint: lib.executor, action: 'search_library', limits: {}, expires_at: new Date(Date.now() + n! * 3600_000).toISOString(),
-      object: { study: study.id, base_run_sha256: '', selection: '', selection_version: 0, scopes: null, scripts: null, runless: { study, run: null, libraries: [{ id: database.id, disciplines: [discipline] }] } as Grant['object']['runless'] } }
-    await write.send({ base_version: now.version as Base, policy: { ...now, study: study.id, grants: [...now.grants ?? [], grant] } }, { method: 'CONFIRM', wrapped: true, draft: [at.form, draft] })
+      object: { study: study.id, synthetic: study.synthetic, base_run_sha256: '', selection: '', selection_version: 0, scopes: null, scripts: null, runless: { study, run: null, libraries: [{ id: database.id, disciplines: [discipline] }] } } }
+    await write.send({ base_version: now.version as Base, policy: { ...now, study: study.id, synthetic: study.synthetic, grants: [...now.grants ?? [], grant] } }, { method: 'CONFIRM', wrapped: true, draft: [at.form, draft] })
   })
   return <div className="warning" data-testid="lib-allow"><p>你还没有允许这个研究检索 {database.id} 的 {discipline}。</p>
     <fieldset disabled={write.shut}><Amount id="lib-allow-hours" label="允许多少小时" value={draft.hours} set={hours => edit({ hours })} />

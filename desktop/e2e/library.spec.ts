@@ -370,7 +370,7 @@ test.describe('有合成数据库', () => {
     await lab.page.getByRole('button', { name: '用原请求再问一次' }).click()
     await expect(lab.id('start-waiting')).toContainText('核心已确认')
     const { id } = await lab.study()
-    expect((await lab.get<{ grants: { action: string }[] }>('policy/' + id)).grants.map(g => g.action)).toEqual(['search_library'])
+    expect((await lab.get<{ grants: { action: string }[] }>('policy/' + id + '?synthetic=true')).grants.map(g => g.action)).toEqual(['search_library'])
     await arrive()
     await expect(lab.id('lib-allow')).toHaveCount(0)
     await lab.id('lib-preview').click()

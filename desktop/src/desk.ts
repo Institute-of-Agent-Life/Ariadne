@@ -92,7 +92,7 @@ export interface Grant {
     selection_sha256?: string; scopes: string[] | null; scripts: string[] | null; wall_seconds?: number; excerpt?: boolean
     code_change_sha256?: string
     // What a grant names that belongs to no run.
-    runless?: { libraries?: { id: string; disciplines: string[] }[] } }
+    runless?: { study?: { id: string; synthetic: boolean }; run?: null; libraries?: { id: string; disciplines: string[] }[] } }
 }
 export interface Policy {
   schema: string; study: string; synthetic?: boolean; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]

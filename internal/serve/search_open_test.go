@@ -1137,8 +1137,8 @@ func TestDatabasesSayWhatIsGranted(t *testing.T) {
 	s := b.d.Jobs()
 	grant := func(version int, expires time.Time, id string) {
 		object := raw(t, map[string]any{"study": v86, "run": nil, "libraries": []any{map[string]any{"id": id, "disciplines": []string{"psychology"}}}})
-		must(t, policy.Publish(s, policy.Policy{Study: v86.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
-			Object: policy.Object{Study: v86.ID, Runless: object}, ExpiresAt: expires}}}, true, version))
+		must(t, policy.Publish(s, policy.Policy{Study: v86.ID, Synthetic: jobs.Synthetic, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+			Object: policy.Object{Study: v86.ID, Synthetic: jobs.Synthetic, Runless: object}, ExpiresAt: expires}}}, true, version))
 	}
 	grant(0, time.Now().Add(time.Hour), "one")
 	if got := granted(v86); !reflect.DeepEqual(got, map[string][]string{"one": {"psychology"}, "offline": {}}) {

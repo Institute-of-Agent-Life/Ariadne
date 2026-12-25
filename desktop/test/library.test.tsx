@@ -379,8 +379,8 @@ test('复核记录有一条读不到时，说明可能已经办结，不能办�
 const one = { id: 'one', disciplines: ['心理学'], lookup: true, price: 3, allowed: ['心理学'] }
 test('没有获准的数据库先授权；授权写明研究、数据库、学科和期限，其余策略不动', async () => {
   lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
-  const policy = { schema: 'p', study: 'reply', version: 4, grants: [{ id: 'g-old' }], always_ask: null, channels: null }
-  other['/v1/policy/reply'] = policy
+  const policy = { schema: 'p', study: 'reply', synthetic: true, version: 4, grants: [{ id: 'g-old' }], always_ask: null, channels: null }
+  other['/v1/policy/reply?synthetic=true'] = policy
   await show()
   await tab('searches')
   await type('lib-query', '回复速度')
@@ -391,8 +391,9 @@ test('没有获准的数据库先授权；授权写明研究、数据库、学�
   await click('lib-allow-save')
   const sent = writes[0].body.body as { base_version: number; policy: { grants: Record<string, any>[] } }
   expect([writes[0].method, writes[0].path, sent.base_version]).toEqual(['CONFIRM', '/v1/policy/reply', 4])
+  expect(sent.policy).toMatchObject({ study: 'reply', synthetic: true })
   expect(sent.policy.grants).toHaveLength(2)
-  expect(sent.policy.grants[1]).toMatchObject({ action: 'search_library', executor_fingerprint: 'fp-local', object: { study: 'reply', runless: { study, run: null, libraries: [{ id: 'one', disciplines: ['心理学'] }] } } })
+  expect(sent.policy.grants[1]).toMatchObject({ action: 'search_library', executor_fingerprint: 'fp-local', object: { study: 'reply', synthetic: true, runless: { study, run: null, libraries: [{ id: 'one', disciplines: ['心理学'] }] } } })
   expect(all('lib-preview')).toHaveLength(1)
 })
 
@@ -1195,7 +1196,7 @@ test('正要确认时变了价，核心拒绝之后按新价再确认；外发�
 
 test('授权的答复丢了：按两次、重开窗口都是同一个请求，编号和到期时间不变；别的研究不受影响', async () => {
   lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
-  other['/v1/policy/reply'] = { schema: 'p', study: 'reply', version: 4, grants: null, always_ask: null, channels: null }
+  other['/v1/policy/reply?synthetic=true'] = { schema: 'p', study: 'reply', synthetic: true, version: 4, grants: null, always_ask: null, channels: null }
   await show()
   await tab('searches')
   await type('lib-allow-hours', '24')
@@ -1302,9 +1303,23 @@ test.each([['下落不明的', 'unverified', { exec: 'unverified', outcome: '' }
   expect(localStorage.getItem('ariadne.unanswered')).toBe('[]')
 })
 
+test('同编号的另一个研究的策略不拿来改；有版本遗失时也不发布，说明先去哪里办', async () => {
+  lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
+  const policy = { schema: 'p', study: 'reply', version: 4, grants: null, always_ask: null, channels: null }
+  await show()
+  await tab('searches')
+  await type('lib-allow-hours', '24')
+  for (const [now, words] of [[{ ...policy, synthetic: false }, '另一个研究'], [policy, '另一个研究'], [{ ...policy, synthetic: true, loss: { last: 4, missing: [3] } }, '版本遗失']] as const) {
+    other['/v1/policy/reply?synthetic=true'] = now
+    await click('lib-allow-save')
+    expect(writes).toHaveLength(0)
+    expect(el('lib-allow').textContent).toContain(words)
+  }
+})
+
 test('策略里别的数字超出能精确表示的范围时不发布，说明是哪一项', async () => {
   lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
-  other['/v1/policy/reply'] = JSON.parse('{"schema":"p","study":"reply","version":4,"grants":[{"id":"g-old","limits":{"cost":9007199254740995}}],"always_ask":null,"channels":null}')
+  other['/v1/policy/reply?synthetic=true'] = JSON.parse('{"schema":"p","study":"reply","synthetic":true,"version":4,"grants":[{"id":"g-old","limits":{"cost":9007199254740995}}],"always_ask":null,"channels":null}')
   await show()
   await tab('searches')
   await type('lib-allow-hours', '24')

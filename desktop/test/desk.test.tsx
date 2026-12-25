@@ -963,7 +963,7 @@ test('重新读取失败后，旧的策略和额度不能再发布', async () =>
 
 test('检索文献库的授权写明数据库和学科，不写成某次运行的授权', async () => {
   const search = grant('g-search', 'search_library')
-  replies.set('/v1/policy/t01', { ...policy, grants: [{ ...search, object: { ...search.object, base_run_sha256: '', selection: '', scopes: null, runless: { libraries: [{ id: 'one', disciplines: ['心理学', '管理学'] }] } } }] })
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, grants: [{ ...search, object: { ...search.object, base_run_sha256: '', selection: '', scopes: null, runless: { libraries: [{ id: 'one', disciplines: ['心理学', '管理学'] }] } } }] })
   await desk()
   await click('desk-view-rules')
   const text = el('policy-grant-g-search').textContent
