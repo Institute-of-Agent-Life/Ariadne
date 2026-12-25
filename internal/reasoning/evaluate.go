@@ -51,18 +51,17 @@ func (p Prediction) verdict(ci []json.Number) (string, error) {
 	if len(ci) != 2 {
 		return "", refs.ErrDamaged
 	}
-	low, err := ci[0].Float64()
-	high, other := ci[1].Float64()
-	if err != nil || other != nil {
+	low, high := Number(ci[0]), Number(ci[1])
+	if !less(low, high) && !same(low, high) {
 		return "", refs.ErrDamaged
 	}
-	from, to := 0.0, 0.0
+	from, to := Number("0"), Number("0")
 	if p.Direction == "zero" {
-		from, to = *p.Equivalence.Low, *p.Equivalence.High
+		from, to = p.Equivalence.Low, p.Equivalence.High
 	}
-	above, below := low > to, high < from
+	above, below := less(to, low), less(high, from)
 	switch {
-	case p.Direction == "positive" && above, p.Direction == "negative" && below, p.Direction == "zero" && low >= from && high <= to:
+	case p.Direction == "positive" && above, p.Direction == "negative" && below, p.Direction == "zero" && !less(low, from) && !less(to, high):
 		return Consistent, nil
 	case above || below:
 		return Contradicts, nil
@@ -79,19 +78,25 @@ type result struct {
 	ended          time.Time
 	model          *estmodel.Model
 	unproven       string // why the run or its report proves nothing
+	framed         bool   // it was estimated on the sample that its report names
 }
 
 // runs is what the archive holds at one moment. unknown are the runs that nobody
-// can assign to a study or read.
+// can assign to a study or read. at is a time before anything was read.
 type runs struct {
+	at      Moment
 	list    []result
 	unknown []Prior
 }
 
 // scan reads every run of the study. It takes no lock.
 func (s *Store) scan(study refs.Study) (*runs, error) {
-	out := &runs{unknown: []Prior{}}
-	err := trust.Each(s.Runs, s.Workspace, study, func(f trust.Found) error {
+	at, err := s.now()
+	if err != nil {
+		return nil, err
+	}
+	out := &runs{at: at, unknown: []Prior{}}
+	err = trust.Each(s.Runs, s.Workspace, study, func(f trust.Found) error {
 		if f.Err != nil && !errors.Is(f.Err, trust.ErrUntrusted) {
 			out.unknown = append(out.unknown, Prior{Run: f.ID, Why: "unknown_run"})
 			return nil
@@ -114,6 +119,9 @@ func (s *Store) scan(study refs.Study) (*runs, error) {
 			x.unproven = "untrusted"
 		} else if bad != nil {
 			x.unproven = "unverified_report"
+		} else {
+			_, bad = trust.ReadFrame(f.V, x.model)
+			x.framed = bad == nil
 		}
 		out.list = append(out.list, x)
 		return nil
@@ -168,10 +176,10 @@ func (x *result) judge(p Prediction) (Result, error) {
 	if !sameSettings(m.Expected, p.Settings.Settings) {
 		out.Deviations = append(out.Deviations, "settings")
 	}
-	if keysSHA(m.Keys) != p.Sample.SHA256 {
+	if !x.framed || keysSHA(m.Keys) != p.Sample.SHA256 {
 		out.Deviations = append(out.Deviations, "sample")
 	}
-	if level, bad := i.Level.Float64(); bad != nil || level != p.Level {
+	if !same(Number(i.Level), p.Level) {
 		out.Deviations = append(out.Deviations, "level")
 	}
 	return out, err
@@ -187,10 +195,8 @@ type Judged struct {
 }
 
 type Evaluation struct {
-	ID      string `json:"id"`
-	Version int    `json:"version"`
-	// Timing can be worse than what the version was registered with, if a run
-	// turned up that had ended before.
+	ID      string   `json:"id"`
+	Version int      `json:"version"`
 	Timing  string   `json:"timing"`
 	Prior   []Prior  `json:"prior"`
 	Results []Judged `json:"results"`
@@ -201,14 +207,13 @@ type Evaluation struct {
 	Respecified bool    `json:"respecified_after_contradiction"`
 	Checks      []Check `json:"checks"`
 	State       string  `json:"state"`
-	// Lapsed says that the researcher called it supported and the results do not
-	// say so any more.
-	Lapsed bool `json:"lapsed,omitempty"`
+	Lapsed      bool    `json:"lapsed,omitempty"`
 }
 
 // evaluate works out what all runs say about a version. The second value holds
-// the results that are not on record yet.
-func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []Result, error) {
+// what is not on record yet: results, a worse timing, and that support lapsed. All
+// other readers go by the record.
+func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []entry, error) {
 	h, err := o.hypothesis(id, version)
 	if err != nil {
 		return Evaluation{}, nil, err
@@ -217,15 +222,29 @@ func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []Result,
 	if err != nil {
 		return Evaluation{}, nil, err
 	}
-	e := Evaluation{ID: id, Version: version, Timing: h.Timing, Prior: h.Prior, Results: []Judged{}, Unproven: []Prior{}, Respecified: h.Respecified, Checks: h.Checks, State: h.State}
+	e := Evaluation{ID: id, Version: version, Timing: h.Timing, Prior: h.Prior, Results: []Judged{}, Unproven: []Prior{}, Respecified: h.Respecified, Checks: h.Checks, State: h.State, Lapsed: h.Lapsed}
 	after := func(x *result) bool { return x.ended.After(h.Wall) }
-	if h.Timing == ExAnte {
-		e.Timing, e.Prior = seen.timing(h.Prediction, func(x *result) bool { return !after(x) })
+	var fresh []entry
+	found := func(x entry) { x.Actor = core; fresh = append(fresh, x) }
+	if h.Timing != PostHoc && h.Trusted {
+		timing, prior := seen.timing(h.Prediction, func(x *result) bool { return !after(x) })
+		if timing == PostHoc || h.Timing == ExAnte && timing == Unknown {
+			for _, p := range h.Prior {
+				if !slices.ContainsFunc(prior, func(q Prior) bool { return q.Run == p.Run }) {
+					prior = append(prior, p)
+				}
+			}
+			e.Timing, e.Prior = timing, prior
+			found(entry{Timing: timing, Prior: prior})
+		}
 	}
-	var fresh []Result
-	recorded, current := map[[2]string]bool{}, map[[2]string]bool{}
+	recorded, current, lapsed := map[[2]string]bool{}, map[[2]string]bool{}, false
 	for _, x := range log {
-		if x.Version == version && x.Result != nil {
+		if x.Version != version {
+			continue
+		}
+		lapsed = x.Lapsed || lapsed && x.State == ""
+		if x.Result != nil {
 			recorded[[2]string{x.Result.Run, x.Result.RunSHA256}] = true
 		}
 	}
@@ -246,7 +265,7 @@ func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []Result,
 		current[key] = true
 		e.Results = append(e.Results, Judged{Result: r, Counts: r.decides()})
 		if !recorded[key] {
-			fresh = append(fresh, r)
+			found(entry{Result: &r})
 		}
 	}
 	for _, x := range log {
@@ -266,6 +285,9 @@ func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []Result,
 	e.Result = conclude(e.Results, lost)
 	if e.State == Supported && e.Result != Consistent {
 		e.State, e.Lapsed = Active, true
+	}
+	if e.Lapsed && !lapsed {
+		found(entry{Lapsed: true})
 	}
 	return e, fresh, nil
 }
@@ -304,10 +326,10 @@ func conclude(list []Judged, lost bool) string {
 	return Consistent
 }
 
-// keep records results, so that they outlast their runs.
-func (o *op) keep(id string, version int, list []Result) error {
-	for _, r := range list {
-		if err := o.log(id, version, core, entry{Result: &r}); err != nil {
+// keep records what an evaluation found, so that it outlasts the runs.
+func (o *op) keep(id string, version int, list []entry) error {
+	for _, x := range list {
+		if err := o.log(id, version, core, x); err != nil {
 			return err
 		}
 	}
@@ -325,8 +347,13 @@ func (s *Store) Evaluate(study refs.Study, id string, version int) (Evaluation, 
 		return Evaluation{}, err
 	}
 	var e Evaluation
-	var fresh []Result
-	err = s.read(study, func(o *op) error { e, fresh, err = o.evaluate(id, version, seen); return err })
+	var fresh []entry
+	known := 0
+	err = s.read(study, func(o *op) error {
+		known = o.latest(event, id) // the same can come up again, as a second lapse does
+		e, fresh, err = o.evaluate(id, version, seen)
+		return err
+	})
 	if err != nil || len(fresh) == 0 {
 		return e, err
 	}
@@ -334,7 +361,7 @@ func (s *Store) Evaluate(study refs.Study, id string, version int) (Evaluation, 
 	if err != nil {
 		return Evaluation{}, err
 	}
-	r := s.request(study, core, reqid.Child("evaluation", study.Dir(), id, strconv.Itoa(version), sha), "hypothesis.evaluate", []any{id, version, fresh})
+	r := s.request(study, core, reqid.Child("evaluation", study.Dir(), id, strconv.Itoa(version), strconv.Itoa(known), sha), "hypothesis.evaluate", []any{id, version, known, fresh})
 	r.Empty = true // somebody else may have recorded them meanwhile
 	_, err = s.write(s.Journal.Write, r, func(o *op) error {
 		if e, fresh, err = o.evaluate(id, version, seen); err != nil {

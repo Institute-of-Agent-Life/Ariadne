@@ -139,3 +139,100 @@ func TestStudies(t *testing.T) {
 		}
 	}
 }
+
+// Whoever writes about a record that lost its end is refused. The order stays as
+// it was, so the others can still be read and written.
+func TestDamagedWrite(t *testing.T) {
+	l := setup(t)
+	keep, d, r, pre := l.rejected()
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	state := func(id string) error {
+		_, e := l.SetState(study, me, id, StateRequest{l.next("state"), 1, Deferred, "合成"})
+		return e
+	}
+	app.Must(t, state(h.ID))
+	grounds := func(base int) error {
+		_, e := l.WriteReasons(study, me, d.ID, ReasonsRequest{RequestID: l.next("why"), BaseVersion: base, Reasons: r.Reasons.Reasons, Considered: []string{pre.ID}})
+		return e
+	}
+	app.Must(t, grounds(1))
+	fix := func(base int) error {
+		_, e := l.CorrectEvidence(study, me, pre.ID, CorrectRequest{l.next("fix"), base, Work{"study-A", "published"}, "改正", "合成"})
+		return e
+	}
+	app.Must(t, fix(1))
+	dir := "reasoning/" + study.Dir() + "/"
+	for name, x := range map[string]struct {
+		file  string
+		edit  func([]byte) []byte
+		write func() error
+	}{
+		"state": {"hypotheses/" + h.ID + "/events.jsonl", shorter, func() error { return state(h.ID) }},
+		"check": {"hypotheses/" + h.ID + "/events.jsonl", shorter, func() error {
+			_, e := l.AddCheck(study, me, h.ID, CheckRequest{l.next("check"), 1, Check{"measurement", "合成", []string{}}})
+			return e
+		}},
+		"changed line": {"hypotheses/" + h.ID + "/events.jsonl", func(b []byte) []byte { return bytes.Replace(b, []byte("deferred"), []byte("active"), 1) }, func() error { return state(h.ID) }},
+		"grounds":      {"rejections/" + d.ID + "/v2.json", removed, func() error { return grounds(1) }},
+		"material":     {"evidence/" + pre.ID + "/v2.json", removed, func() error { return fix(1) }},
+	} {
+		back := l.spoil(dir+x.file, x.edit)
+		order := readFile(t, l.Workspace+"/"+dir+"order.jsonl")
+		refused(t, x.write(), refs.ErrDamaged)
+		if !bytes.Equal(order, readFile(t, l.Workspace+"/"+dir+"order.jsonl")) {
+			t.Error(name, "was written")
+		}
+		if _, e := l.Hypothesis(study, keep.ID, 1); e != nil {
+			t.Error(name, e)
+		}
+		if e := state(keep.ID); e != nil {
+			t.Error(name, e)
+		}
+		back()
+	}
+}
+
+// The records of one study in the place of another, or an older state of the whole
+// folder, agree with themselves and are damage all the same.
+func TestExchangedStudies(t *testing.T) {
+	l := setup(t)
+	real := refs.Study{ID: study.ID}
+	h := l.register(l.hypothesis(l.predict("minus", "positive")))
+	theirs, e := l.Hypothesize(real, me, l.hypothesis(l.predict("minus", "negative")))
+	app.Must(t, e)
+	at := func(s refs.Study) string { return l.Workspace + "/reasoning/" + s.Dir() }
+	old := t.TempDir()
+	app.Must(t, os.CopyFS(old+"/before", os.DirFS(at(study))))
+	unseen := func(s refs.Study, id, sha string) {
+		t.Helper()
+		_, _, e := l.Hypotheses(s)
+		refused(t, e, refs.ErrDamaged)
+		_, e = l.Hypothesis(s, id, 1)
+		refused(t, e, refs.ErrDamaged)
+		_, e = l.Find(s, me, l.finding())
+		refused(t, e, refs.ErrDamaged)
+		_, e = l.Resolve(refs.Ref{Study: s, Kind: "hypothesis", ID: id, Version: 1, SHA256: sha})
+		refused(t, e, refs.ErrDamaged)
+	}
+	swap := func() {
+		t.Helper()
+		app.Must(t, os.Rename(at(study), old+"/x"))
+		app.Must(t, os.Rename(at(real), at(study)))
+		app.Must(t, os.Rename(old+"/x", at(real)))
+	}
+	swap()
+	unseen(study, theirs.ID, theirs.SHA256)
+	unseen(real, h.ID, h.SHA256)
+	swap()
+	l.arrive("minus")
+	l.wants(l.evaluate(h), ExAnte, Contradicts, Contradicts)
+
+	app.Must(t, os.Rename(at(study), old+"/now"))
+	app.Must(t, os.Rename(old+"/before", at(study)))
+	unseen(study, h.ID, h.SHA256)
+	app.Must(t, os.RemoveAll(at(study)))
+	app.Must(t, os.Rename(old+"/now", at(study)))
+	if v, e := l.Hypothesis(study, h.ID, 1); e != nil || !v.Contradicted {
+		t.Fatal(v, e)
+	}
+}

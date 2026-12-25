@@ -103,13 +103,22 @@ func (o *op) tally(decision string, list []Address) (Tally, []Pinned, error) {
 	}
 	used := map[string]bool{}
 	for _, id := range o.ids(reopening) {
-		old, err := o.reopening(id)
+		old, _, err := load[Reopening](o, reopening, id, 1)
+		if err != nil {
+			return t, nil, err // it can have been about this rejection
+		}
+		if old.Rejection.Decision != decision {
+			continue
+		}
+		status, _, err := o.status(id, old)
 		if err != nil {
 			return t, nil, err
 		}
-		if old.Rejection.Decision == decision && one(old.Status, Pending, Confirmed) {
-			for _, e := range old.Material.New {
-				used[e] = true
+		if one(status, Pending, Confirmed) {
+			for _, a := range old.Addresses {
+				for _, e := range a.Evidence {
+					used[e] = true
+				}
 			}
 		}
 	}
@@ -198,11 +207,7 @@ func (s *Store) Reopen(study refs.Study, by refs.Actor, q ReopenRequest) (Reopen
 			return &no
 		}
 		for _, p := range pins {
-			m, err := o.material(p.ID)
-			if err == nil {
-				err = s.present(study, m.Evidence)
-			}
-			if err != nil {
+			if _, err = o.cited(p.ID); err != nil {
 				return err
 			}
 		}
@@ -220,25 +225,32 @@ func (o *op) reopening(id string) (Reopened, error) {
 	if err != nil {
 		return Reopened{}, err
 	}
-	out := Reopened{ID: id, SHA256: sha, Reopening: x, Status: Pending}
+	out := Reopened{ID: id, SHA256: sha, Reopening: x}
+	if out.Status, out.Reason, err = o.status(id, x); err == nil && out.Status == Confirmed {
+		var c Confirmation
+		c, err = o.confirmation(id)
+		out.Confirmation = &c
+	}
+	return out, err
+}
+
+// status does not look at what a confirmation came to.
+func (o *op) status(id string, x Reopening) (status, reason string, err error) {
 	if o.latest(confirmed, id) > 0 {
-		c, err := o.confirmation(id)
-		out.Status, out.Confirmation = Confirmed, &c
-		return out, err
+		return Confirmed, "", nil
 	}
 	ends, err := events[closing](o, reopened, id)
 	if err != nil {
-		return out, err
+		return "", "", err
 	}
 	if len(ends) > 0 {
-		out.Status, out.Reason = ends[0].State, ends[0].Reason
-		return out, nil
+		return ends[0].State, ends[0].Reason, nil
 	}
 	_, err = o.stands(x.Rejection)
 	if no := (*Refusal)(nil); errors.As(err, &no) {
-		out.Status, out.Reason, err = Expired, no.Code, nil
+		return Expired, no.Code, nil
 	}
-	return out, err
+	return Pending, "", err
 }
 
 func (s *Store) Reopening(study refs.Study, id string) (x Reopened, err error) {

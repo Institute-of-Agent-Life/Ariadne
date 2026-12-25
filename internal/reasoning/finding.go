@@ -2,12 +2,9 @@ package reasoning
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"math"
+	"math/big"
 	"slices"
-	"strconv"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -19,25 +16,26 @@ import (
 
 // Origin is what a record came out of.
 type Origin struct {
-	Kind string `json:"kind"` // hypothesis, deliberation, explanation or finding
+	Kind string `json:"kind"` // hypothesis, deliberation or finding
 	ID   string `json:"id"`
 }
 
-func (o *op) origin(x Origin) error {
-	if x.Kind == "deliberation" {
+// origin makes sure that it can be read.
+func (o *op) origin(x Origin) (err error) {
+	switch x.Kind {
+	case "deliberation":
 		if o.store.Deliberation == nil {
 			return ErrNotWired
 		}
-		return o.store.Deliberation(o.Study, x.ID)
+		err = o.store.Deliberation(o.Study, x.ID)
+	case "hypothesis":
+		_, _, _, err = last[Hypothesis](o, hypothesis, x.ID)
+	case "finding":
+		_, _, _, err = last[Finding](o, finding, x.ID)
+	default:
+		err = invalid("origin.kind")
 	}
-	kind := outside[x.Kind]
-	if kind == "" {
-		return invalid("origin.kind")
-	}
-	if o.latest(kind, x.ID) == 0 {
-		return refs.ErrNotFound
-	}
-	return nil
+	return err
 }
 
 // Trigger is an anomaly that an explanation answers.
@@ -248,7 +246,7 @@ func (o *op) finding(id string) (FindingView, error) {
 		return v, err
 	}
 	for _, t := range []Tested{x.Established.Test, x.Established.Base} {
-		if err := trust.Run(o.store.Runs, o.store.Workspace, o.Study, t.Run, t.RunSHA256); err != nil {
+		if err := o.trusted(t); err != nil {
 			v.Doubt = t.Run + "：" + err.Error()
 		}
 	}
@@ -307,6 +305,10 @@ func (s *Store) Promote(study refs.Study, by refs.Actor, id string, q PromoteReq
 			if sha != x.SHA256 {
 				return ErrEstablished
 			}
+			// Both were checked before the lock was there.
+			if err = o.trusted(p.Test, p.Base); err != nil {
+				return err
+			}
 			p.By, p.Moment = by, o.now
 			now.placed, now.Status, now.Established = o.here(), Established, p
 			return o.put(finding, id, q.BaseVersion, now)
@@ -319,23 +321,28 @@ func (s *Store) Promote(study refs.Study, by refs.Actor, id string, q PromoteReq
 
 func unproven(what string) error { return fmt.Errorf("%w：%s", ErrPromote, what) }
 
-// tested opens a run that can be trusted and checks its report.
-func (s *Store) tested(study refs.Study, t Tested) (*baseline.VerifiedRun, *estmodel.Model, error) {
+// tested opens a run that can be trusted, and checks its report and the frame that
+// it was estimated on.
+func (s *Store) tested(study refs.Study, t Tested) (*baseline.VerifiedRun, *estmodel.Model, *trust.Frame, error) {
 	v, err := trust.Open(s.Runs, s.Workspace, study, t.Run, t.RunSHA256)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	m, err := estmodel.Check(v)
+	var frame *trust.Frame
+	if err == nil {
+		frame, err = trust.ReadFrame(v, m)
+	}
 	if err != nil {
 		v.Close()
-		return nil, nil, fmt.Errorf("%w：%s：%w", ErrPromote, t.Run, err)
+		return nil, nil, nil, fmt.Errorf("%w：%s：%w", ErrPromote, t.Run, err)
 	}
-	return v, m, nil
+	return v, m, frame, nil
 }
 
 // proven checks the test of a difference between groups.
 func (s *Store) proven(study refs.Study, f Finding, q PromoteRequest) (*Promotion, error) {
-	v, m, err := s.tested(study, q.Test)
+	v, m, frame, err := s.tested(study, q.Test)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +350,7 @@ func (s *Store) proven(study refs.Study, f Finding, q PromoteRequest) (*Promotio
 	if err = reported(v, m, f.TestSpec); err != nil {
 		return nil, err
 	}
-	if err = framed(v, m, f); err != nil {
+	if err = framed(frame, m, f); err != nil {
 		return nil, err
 	}
 	raw, err := s.Journal.Root.ReadFile("comparisons/" + q.Comparison + ".json")
@@ -354,7 +361,7 @@ func (s *Store) proven(study refs.Study, f Finding, q PromoteRequest) (*Promotio
 	if err != nil {
 		return nil, err
 	}
-	other, without, err := s.tested(study, base)
+	other, without, _, err := s.tested(study, base)
 	if err != nil {
 		return nil, err
 	}
@@ -375,9 +382,9 @@ func reported(v *baseline.VerifiedRun, m *estmodel.Model, spec TestSpec) error {
 	}
 	var x struct {
 		Coefficients map[string]struct {
-			Estimate json.Number   `json:"estimate"`
-			CI       []json.Number `json:"ci"`
-			N        int           `json:"n"`
+			Estimate Number   `json:"estimate"`
+			CI       []Number `json:"ci"`
+			N        int      `json:"n"`
 		} `json:"coefficients"`
 	}
 	if json.Unmarshal(raw, &x) != nil {
@@ -388,13 +395,13 @@ func reported(v *baseline.VerifiedRun, m *estmodel.Model, spec TestSpec) error {
 		if !ok || !slices.Contains(m.Expected.Terms, name) {
 			return unproven("报告没有 " + name + " 的估计")
 		}
-		if !estmodel.Contains(c.CI, c.Estimate) || c.N != m.Report.N {
+		if len(c.CI) != 2 || less(c.Estimate, c.CI[0]) || less(c.CI[1], c.Estimate) || c.Estimate == "" || c.N != m.Report.N {
 			return unproven("报告中 " + name + " 的估计、区间或样本量缺失或不符")
 		}
 		if name == m.Report.Term {
-			a, _ := c.Estimate.Float64()
-			if b, err := m.Report.Inference.Estimate.Float64(); err != nil || a != b {
-				return unproven("报告中 " + name + " 有两个不同的估计")
+			i := m.Report.Inference // which has an interval, or the report would not hold
+			if !same(c.Estimate, Number(i.Estimate)) || !same(c.CI[0], Number(i.CI[0])) || !same(c.CI[1], Number(i.CI[1])) {
+				return unproven("报告中 " + name + " 有两个不同的估计或区间")
 			}
 		}
 	}
@@ -403,59 +410,38 @@ func reported(v *baseline.VerifiedRun, m *estmodel.Model, spec TestSpec) error {
 
 // framed goes through the model frame row by row: the indicator marks exactly the
 // products of the group, and the interaction is the product of the other two.
-func framed(v *baseline.VerifiedRun, m *estmodel.Model, f Finding) error {
-	const file = "out/frame.csv"
-	if _, err := estmodel.File(v, "output", file); err != nil {
-		return fmt.Errorf("%w：%w", ErrPromote, err)
-	}
-	r, err := v.CSV("outputs/" + file)
-	if err != nil || r == nil {
-		return unproven("模型框无法读取")
-	}
-	header, err := r.Read()
-	if err != nil {
-		return unproven("模型框无法读取")
-	}
+func framed(frame *trust.Frame, m *estmodel.Model, f Finding) error {
 	spec, at := f.TestSpec, []int{}
-	for _, name := range []string{v.Manifest.Extract.Sample.KeyCols[0], m.Declaration.Products.Key, spec.Indicator, spec.BaseTerm, spec.InteractionColumn} {
-		i := slices.Index(header, name)
-		if i < 0 || slices.Contains(header[i+1:], name) {
+	for _, name := range []string{m.Declaration.Products.Key, spec.Indicator, spec.BaseTerm, spec.InteractionColumn} {
+		i := frame.Column(name)
+		if i < 0 {
 			return unproven("模型框没有 " + name + " 一列")
 		}
 		at = append(at, i)
 	}
-	keys, inside, others := []string{}, map[string]bool{}, false
-	for {
-		row, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return unproven("模型框无法读取")
-		}
-		keys = append(keys, row[at[0]])
-		product, number := row[at[1]], [3]float64{}
+	inside, others := map[string]bool{}, false
+	near := big.NewRat(1, 1e12)
+	for _, row := range frame.Rows {
+		product, number := row[at[0]], [3]*big.Rat{}
 		for i := range number {
-			if number[i], err = strconv.ParseFloat(row[at[2+i]], 64); err != nil || math.IsNaN(number[i]) || math.IsInf(number[i], 0) {
+			var ok bool
+			if number[i], ok = exact(row[at[1+i]]); !ok {
 				return unproven("模型框有无法读取的数")
 			}
 		}
-		member := slices.Contains(f.Group.Products, product)
-		if number[0] != 0 && number[0] != 1 || (number[0] == 1) != member {
-			return unproven("群体成员与指示栏不符")
-		}
-		if math.Abs(number[2]-number[1]*number[0]) > 1e-12 {
-			return unproven("交互栏不等于目标项乘指示栏")
-		}
-		if member {
+		mark, interaction := new(big.Rat), new(big.Rat) // of a product outside
+		if slices.Contains(f.Group.Products, product) {
+			mark, interaction = big.NewRat(1, 1), number[1]
 			inside[product] = true
 		} else {
 			others = true
 		}
-	}
-	slices.Sort(keys)
-	if !slices.Equal(keys, m.Keys) {
-		return unproven("模型框与估计样本不同")
+		if number[0].Cmp(mark) != 0 {
+			return unproven("群体成员与指示栏不符")
+		}
+		if gap := new(big.Rat).Sub(number[2], interaction); gap.Abs(gap).Cmp(near) > 0 {
+			return unproven("交互栏不等于目标项乘指示栏")
+		}
 	}
 	if len(inside) != len(f.Group.Products) || !others {
 		return unproven("群体成员与指示栏不符")

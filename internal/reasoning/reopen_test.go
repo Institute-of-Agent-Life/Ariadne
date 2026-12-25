@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -772,4 +774,317 @@ func TestReopenSample(t *testing.T) {
 			t.Errorf("%d: %+v, want %+v", i, got, w)
 		}
 	}
+}
+
+func (l *lab) archived(name string) Material {
+	l.t.Helper()
+	x := l.run(name)
+	m, e := l.AddEvidence(study, me, l.runEvidence(x))
+	app.Must(l.t, e)
+	return m
+}
+
+func (l *lab) runEvidence(x Tested) EvidenceRequest {
+	return EvidenceRequest{RequestID: l.next("evi"), Kind: "run", File: File{x.Run + "/run.json", x.RunSHA256}, Work: Work{"", "dataset"}, Title: "合成运行"}
+}
+
+// What was on record before can still be looked at, but nothing new rests on it.
+func TestEvidenceGoneBad(t *testing.T) {
+	for name, spoil := range map[string]func(*lab){
+		"quarantine": func(l *lab) { app.Quarantine(t, l.Workspace, l.id("minus")) },
+		"lost":       func(l *lab) { app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("minus"))) },
+	} {
+		l := setup(t, "minus")
+		h := l.register(l.hypothesis(l.predict("minus", "positive")))
+		m := l.archived("minus")
+		q := CheckRequest{l.next("check"), 1, Check{"counterexample", "合成", []string{m.ID}}}
+		first, e := l.AddCheck(study, me, h.ID, q)
+		app.Must(t, e)
+		spoil(l)
+		if _, e = l.AddEvidence(study, me, l.runEvidence(l.run("minus"))); e == nil {
+			t.Error(name, "registered again")
+		}
+		if again, e := l.AddCheck(study, me, h.ID, q); e != nil || len(again.Checks) != 1 {
+			t.Error(name, "the old request has another answer", e)
+		}
+		q.RequestID = l.next("check")
+		if _, e = l.AddCheck(study, me, h.ID, q); e == nil {
+			t.Error(name, "checked with")
+		}
+		if now, e := l.Material(study, m.ID); e != nil || now.SHA256 != m.SHA256 {
+			t.Error(name, e)
+		}
+		if now, e := l.Hypothesis(study, h.ID, 1); e != nil || len(now.Checks) != len(first.Checks) {
+			t.Error(name, now.Checks, e)
+		}
+	}
+}
+
+// The runs that a decision cites belong to a study too, if they are registered.
+func TestConsideredWork(t *testing.T) {
+	l := setup(t, "minus", "plus")
+	h := l.register(l.hypothesis(l.predict("minus", "positive")))
+	cited, late := l.archived("minus"), l.archived("plus")
+	fix := func(m Material, work string) {
+		t.Helper()
+		_, e := l.CorrectEvidence(study, me, m.ID, CorrectRequest{l.next("fix"), 1, Work{work, "dataset"}, "改正", "同一研究"})
+		app.Must(t, e)
+	}
+	fix(cited, "study-A")
+	fix(late, "study-A")
+	d := l.decide(decision.Request{Kind: record.Reject, Evidence: []record.Ref{{Kind: "run", ID: l.id("minus")}},
+		Hold: &decision.Hold{Target: &record.Ref{Kind: "hypothesis", ID: h.ID, Version: 1, SHA256: h.SHA256}, ReopenCondition: "合成", Impact: record.Impact{Scope: "hypothesis", ID: h.ID}}})
+	x := l.reopen(l.grounds(d), answer("short", late.ID))
+	if !slices.Equal(x.Material.SameWork, []string{late.ID}) {
+		t.Error(x.Material)
+	}
+	_, e := l.confirm(x.ID, []string{"short"})
+	refused(t, e, ErrNovelty)
+	_, e = l.confirm(x.ID, []string{"short"}, Novelty{late.ID, "新增地区"})
+	app.Must(t, e)
+}
+
+// A material is used up by every request that cites it and still stands, not only
+// by the one that brought it first.
+func TestReopenUsed(t *testing.T) {
+	l := setup(t)
+	_, _, r, _ := l.rejected()
+	e1, e2 := l.material("one", "study-C", "dataset"), l.material("two", "study-D", "dataset")
+	a := l.reopen(r, answer("short", e1.ID))
+	b := l.reopen(r, answer("short", e1.ID, e2.ID))
+	_, e := l.WithdrawRequest(study, other, a.ID, CloseRequest{l.next("back"), "算了"})
+	app.Must(t, e)
+	_, e = l.Reopen(study, other, l.ask(r, answer("short", e1.ID)))
+	refused(t, e, ErrDuplicate)
+	_, e = l.WithdrawRequest(study, other, b.ID, CloseRequest{l.next("back"), "算了"})
+	app.Must(t, e)
+	l.reopen(r, answer("short", e1.ID))
+}
+
+// What is damaged about one rejection is no matter to another one.
+func TestReopenBesideDamage(t *testing.T) {
+	l := setup(t, "minus")
+	p, _, r := l.proposal("proposal")
+	l.grant(p, "batch")
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	c, e := l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	_, _, r2, _ := l.rejected()
+	for _, name := range []string{"links/" + c.Proposal.ID, "confirmations/" + x.ID} {
+		back := l.spoil("reasoning/"+study.Dir()+"/"+name+".json", removed)
+		l.reopen(r2, answer("short", l.material(name, "study-"+strings.ToLower(name[:4]), "dataset").ID))
+		_, e = l.Reopening(study, x.ID)
+		refused(t, e, refs.ErrDamaged)
+		// The damaged one has still used its material up.
+		if _, e = l.Reopen(study, other, l.ask(r, answer("shared", x.Material.New[0]))); !errors.Is(e, ErrDuplicate) {
+			t.Error(name, e)
+		}
+		back()
+	}
+}
+
+// swapped puts the proposal of the same request with another content, made in
+// another workspace, in the place of one.
+func (l *lab) swapped(p *branch.Proposal) func() {
+	l.t.Helper()
+	x := setup(l.t, "minus")
+	y, e := x.Dispatcher.Propose(branch.Input{RequestID: p.RequestID, Base: branch.Base{Run: l.id("minus")}, Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}},
+		Reason: "别的理由", Label: "别的", Purpose: "别的目的", CreatedBy: "tester"})
+	app.Must(l.t, e)
+	if y.ID != p.ID || y.ContentSHA256 == p.ContentSHA256 {
+		l.t.Fatal("it is no other proposal of that id")
+	}
+	name := "proposals/" + p.ID + "/proposal.json"
+	return l.spoil(name, func([]byte) []byte { return readFile(l.t, x.Workspace+"/"+name) })
+}
+
+func TestConfirmSwappedProposal(t *testing.T) {
+	l := setup(t, "minus")
+	p, _, r := l.proposal("proposal")
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	back := l.swapped(p)
+	if _, e := l.confirm(x.ID, []string{"short"}); e == nil {
+		t.Error("confirmed another proposal")
+	}
+	if y, e := l.Reopening(study, x.ID); e != nil || y.Status != Pending {
+		t.Error(y.Status, e)
+	}
+	back()
+	c, e := l.confirm(x.ID, []string{"short"})
+	if e != nil || c.State != Prepared {
+		t.Fatal(c.State, e)
+	}
+	back = l.swapped(p)
+	l.grant(p, "batch")
+	c, _ = l.confirm(x.ID, []string{"short"})
+	if c.Proposal != nil || len(l.proposals()) != 1 {
+		t.Error("made what nobody confirmed")
+	}
+	back()
+	c, e = l.confirm(x.ID, []string{"short"})
+	if e != nil || c.State != Created {
+		t.Fatal(c.State, c.Text, e)
+	}
+	if now := l.proposals()[c.Proposal.ID]; now.Reason != p.Reason || now.Purpose != p.Purpose {
+		t.Error(now)
+	}
+}
+
+// What a confirmation made can get lost. The confirmation says so and stays.
+func TestConfirmLostOutput(t *testing.T) {
+	l := setup(t, "minus")
+	p, _, r := l.proposal("proposal")
+	l.grant(p, "batch")
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	c, e := l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	h, _, r2, _ := l.rejected()
+	y := l.reopen(r2, answer("short", l.material("more", "study-D", "dataset").ID))
+	_, e = l.confirm(y.ID, []string{"short"})
+	app.Must(t, e)
+	for name, id := range map[string]string{"proposals/" + c.Proposal.ID + "/proposal.json": x.ID, "reasoning/" + study.Dir() + "/hypotheses/" + h.ID + "/v2.json": y.ID} {
+		for _, edit := range []func([]byte) []byte{removed, func(b []byte) []byte { return bytes.ReplaceAll(b, []byte("合成"), []byte("别的")) }} {
+			back := l.spoil(name, edit)
+			before := l.files("proposals")
+			v, e := l.Reopening(study, id)
+			if e != nil || v.Status != Confirmed || v.Confirmation == nil || v.Confirmation.State == Created || !strings.Contains(v.Confirmation.Text, "遗失") {
+				t.Errorf("%s: %v %+v", name, e, v.Confirmation)
+			}
+			if _, e = l.confirm(id, []string{"short"}); e != nil {
+				t.Error(name, e)
+			}
+			equal(t, l.files("proposals"), before)
+			back()
+			if v, e = l.Reopening(study, id); e != nil || v.Confirmation.State != Created {
+				t.Errorf("%s: %v %+v", name, e, v.Confirmation)
+			}
+		}
+	}
+}
+
+// The proposal is there and the link to it is not. Whoever looks is told so.
+func TestConfirmUnlinked(t *testing.T) {
+	l := setup(t, "minus")
+	p, _, r := l.proposal("proposal")
+	l.grant(p, "batch")
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	n := 0
+	func() {
+		defer func() { _ = recover() }()
+		l.Journal.Fault = func(at string) {
+			if at == "prepared" {
+				if n++; n == 2 {
+					panic("crash")
+				}
+			}
+		}
+		_, _ = l.confirm(x.ID, []string{"short"})
+	}()
+	l.open()
+	if n != 2 || len(l.proposals()) != 2 {
+		t.Fatal("not cut off before the link", n)
+	}
+	l.material("another", "study-D", "dataset") // an ordinary change, after recovery
+	v, e := l.Reopening(study, x.ID)
+	app.Must(t, e)
+	c := v.Confirmation
+	if c.State == Prepared || c.State == Created || c.Proposal == nil || c.Lacks != nil || !strings.Contains(c.Text, "提案已建立") || !strings.Contains(c.Text, "重新提交这次确认") {
+		t.Errorf("%+v", c)
+	}
+	again, e := l.confirm(x.ID, []string{"short"})
+	if e != nil || again.State != Created || again.Proposal == nil || len(l.proposals()) != 2 {
+		t.Errorf("%v %+v", e, again)
+	}
+}
+
+// The short way for a confirmation that is there already asks no less of the
+// request.
+func TestConfirmRequestID(t *testing.T) {
+	l := setup(t)
+	_, _, r, _ := l.rejected()
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	c, e := l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	ask := func(id string) (Confirmation, error) {
+		return l.Confirm(study, me, x.ID, ConfirmRequest{RequestID: id, Confirmed: []string{"short"}})
+	}
+	_, e = ask("")
+	refused(t, e, refs.ErrInvalid)
+	_, e = ask("../x")
+	refused(t, e, refs.ErrInvalid)
+	q := l.literature("used", "study-D", "published")
+	_, e = l.AddEvidence(study, me, q)
+	app.Must(t, e)
+	_, e = ask(q.RequestID)
+	refused(t, e, refs.ErrConflict)
+	again, e := ask(l.next("yes"))
+	app.Must(t, e)
+	equal(t, again, c)
+}
+
+// Two windows confirm different grounds at once. One of them is told that the
+// other was first.
+func TestConfirmTwice(t *testing.T) {
+	l := setup(t, "minus")
+	p, _, r := l.proposal("proposal")
+	l.grant(p, "batch")
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID), answer("shared", l.material("more", "study-D", "dataset").ID))
+	var wait sync.WaitGroup
+	got, errs := [2]Confirmation{}, [2]error{}
+	asked := [2][]string{{"short"}, {"shared"}}
+	for i := range 2 {
+		q := ConfirmRequest{RequestID: l.next("yes"), Confirmed: asked[i]}
+		wait.Go(func() { got[i], errs[i] = l.Confirm(study, me, x.ID, q) })
+	}
+	wait.Wait()
+	won := 0
+	if errs[0] != nil {
+		won = 1
+	}
+	if errs[won] != nil || got[won].State != Created || !slices.Equal(got[won].Confirmed, asked[won]) {
+		t.Fatal(errs, got[won])
+	}
+	refused(t, errs[1-won], ErrSettled)
+	if len(l.proposals()) != 2 {
+		t.Error("made twice")
+	}
+}
+
+// The grant runs out while the confirmation is being stored.
+func TestConfirmGrantEnds(t *testing.T) {
+	l := setup(t, "minus")
+	p, _, r := l.proposal("proposal")
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	s := l.Dispatcher.Jobs()
+	now, e := policy.Current(s, study.ID)
+	app.Must(t, e)
+	end := time.Now().Add(1500 * time.Millisecond)
+	app.Must(t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "mine", Fingerprint: policy.Local(), Action: "propose",
+		Object: policy.Object{Study: study.ID, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{"batch"}}, ExpiresAt: end}}}, true, now.Version))
+	l.Journal.Fault = func(at string) {
+		if at == "prepared" {
+			time.Sleep(time.Until(end) + 50*time.Millisecond)
+		}
+	}
+	c, e := l.confirm(x.ID, []string{"short"})
+	l.Journal.Fault = nil
+	if e != nil || c.State != Prepared || c.Lacks == nil || len(l.proposals()) != 1 {
+		t.Fatalf("%v %+v", e, c)
+	}
+}
+
+// A version is no target before its change is published as a whole.
+func TestRejectHalfWritten(t *testing.T) {
+	l := setup(t)
+	q := l.hypothesis(l.predict("minus", "positive"))
+	l.crash("first-output", func() error { _, e := l.Hypothesize(study, me, q); return e })
+	id := newID("h", q.RequestID, study)
+	ask := decision.Request{RequestID: l.next("dec"), Study: study, By: "tester", Reason: "合成理由", Kind: record.Reject,
+		Hold: &decision.Hold{Target: &record.Ref{Kind: "hypothesis", ID: id, Version: 1}, ReopenCondition: "合成", Impact: record.Impact{Scope: "hypothesis", ID: id}}}
+	if _, e := decision.Examine(l.Dispatcher, ask); e == nil {
+		t.Error("rejected what is not published")
+	}
+	app.Must(t, l.read(study, func(*op) error { return nil }))
+	_, e := decision.Examine(l.Dispatcher, ask)
+	app.Must(t, e)
 }

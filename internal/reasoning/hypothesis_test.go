@@ -137,7 +137,7 @@ func TestDeviations(t *testing.T) {
 	l.wants(l.evaluate(h), ExAnte, Contradicts, Contradicts, Contradicts, Contradicts, Contradicts)
 
 	// The level alone is enough, and so is the sample.
-	for _, edit := range []func(*Prediction){func(p *Prediction) { p.Level = .9 }, func(p *Prediction) { p.Sample.SHA256 = strings.Repeat("0", 64) }} {
+	for _, edit := range []func(*Prediction){func(p *Prediction) { p.Level = "0.9" }, func(p *Prediction) { p.Sample.SHA256 = strings.Repeat("0", 64) }} {
 		l := setup(t)
 		q := l.predict("minus", "positive")
 		edit(&q)
@@ -246,11 +246,11 @@ func TestZero(t *testing.T) {
 	q := l.predict("wide", "zero")
 	_, e := l.Hypothesize(study, me, l.hypothesis(q))
 	refused(t, e, ErrEquivalence)
-	bounds := func(low, high float64) HypothesisView {
-		q.Equivalence = &Bounds{&low, &high}
+	bounds := func(low, high Number) HypothesisView {
+		q.Equivalence = &Bounds{low, high}
 		return l.register(l.hypothesis(q))
 	}
-	narrow, wide, far := bounds(-.01, .01), bounds(-1e6, 1e6), bounds(1e6, 2e6)
+	narrow, wide, far := bounds("-0.01", "0.01"), bounds("-1e6", "1e6"), bounds("1e6", "2e6")
 	l.arrive("wide")
 	l.wants(l.evaluate(narrow), ExAnte, Inconclusive, Inconclusive)
 	l.wants(l.evaluate(wide), ExAnte, Consistent, Consistent)
@@ -258,8 +258,7 @@ func TestZero(t *testing.T) {
 }
 
 func TestVerdict(t *testing.T) {
-	low, high := -1.0, 1.0
-	bounds := &Bounds{&low, &high}
+	bounds := &Bounds{"-1", "1"}
 	for _, x := range []struct{ direction, low, high, want string }{
 		{"positive", "0.1", "2", Consistent}, {"positive", "-2", "-0.1", Contradicts}, {"positive", "-1", "1", Inconclusive}, {"positive", "0", "1", Inconclusive}, {"positive", "-1", "0", Inconclusive},
 		{"negative", "0.1", "2", Contradicts}, {"negative", "-2", "-0.1", Consistent}, {"negative", "-1", "0", Inconclusive},
@@ -337,25 +336,25 @@ func TestRespecifiedUnasked(t *testing.T) {
 func TestHypothesisFields(t *testing.T) {
 	l := setup(t)
 	good := l.hypothesis(l.predict("minus", "positive"))
-	low, high := .1, -.1
+	low, high := Number("0.1"), Number("-0.1")
 	for name, edit := range map[string]func(*HypothesisRequest){
 		"statement":   func(q *HypothesisRequest) { q.Statement = "" },
 		"outcome":     func(q *HypothesisRequest) { q.Prediction.Estimand.Outcome = "" },
 		"other term":  func(q *HypothesisRequest) { q.Prediction.Estimand.Term = "z" },
 		"direction":   func(q *HypothesisRequest) { q.Prediction.Direction = "up" },
-		"level":       func(q *HypothesisRequest) { q.Prediction.Level = 0 },
+		"level":       func(q *HypothesisRequest) { q.Prediction.Level = "0" },
 		"sample":      func(q *HypothesisRequest) { q.Prediction.Sample.SHA256 = "" },
 		"sample kind": func(q *HypothesisRequest) { q.Prediction.Sample.Kind = "rows" },
 		"settings":    func(q *HypothesisRequest) { q.Prediction.Settings.Engine = "" },
 		"no change":   func(q *HypothesisRequest) { q.WouldChangeMind = nil },
 		"blank":       func(q *HypothesisRequest) { q.WouldChangeMind = []Change{{"alt", " ", "run"}} },
 		"bounds": func(q *HypothesisRequest) {
-			q.Prediction.Direction, q.Prediction.Equivalence = "zero", &Bounds{&low, &high}
+			q.Prediction.Direction, q.Prediction.Equivalence = "zero", &Bounds{low, high}
 		},
 		"half bounds": func(q *HypothesisRequest) {
-			q.Prediction.Direction, q.Prediction.Equivalence = "zero", &Bounds{High: &low}
+			q.Prediction.Direction, q.Prediction.Equivalence = "zero", &Bounds{High: low}
 		},
-		"idle bounds": func(q *HypothesisRequest) { q.Prediction.Equivalence = &Bounds{&high, &low} },
+		"idle bounds": func(q *HypothesisRequest) { q.Prediction.Equivalence = &Bounds{high, low} },
 		"base":        func(q *HypothesisRequest) { q.BaseVersion = 1 },
 	} {
 		q := good
@@ -497,5 +496,248 @@ func TestHypothesisSample(t *testing.T) {
 			}
 			equal[any](t, r.Results[0].Deviations, w[2])
 		})
+	}
+}
+
+// Two versions are there before the run that contradicts them. Making a third one
+// puts a result on record for each.
+func TestNarrowLate(t *testing.T) {
+	made := func(l *lab, id string) {
+		t.Helper()
+		for n, want := range map[int]bool{1: true, 2: true, 3: false} {
+			if v, e := l.Hypothesis(study, id, n); e != nil || v.Contradicted != want || v.Respecified != (n == 3) {
+				t.Errorf("%d: %v %+v", n, e, v)
+			}
+		}
+	}
+	narrower := func(l *lab, id string, base int) HypothesisRequest {
+		q := l.hypothesis(l.predict("minus", "positive"))
+		q.ID, q.BaseVersion, q.Reason = id, base, "收窄"
+		return q
+	}
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "positive")))
+	l.register(narrower(l, h.ID, 1))
+	l.arrive("minus")
+	_, e := l.Hypothesize(study, me, narrower(l, h.ID, 2))
+	app.Must(t, e)
+	made(l, h.ID)
+
+	l = setup(t)
+	h, _, r, _ := l.rejected()
+	l.register(narrower(l, h.ID, 1))
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	l.arrive("minus")
+	_, e = l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	made(l, h.ID)
+}
+
+// What an evaluation found out about the time holds for every reader, also when
+// the run is gone.
+func TestTimingKept(t *testing.T) {
+	l := setup(t)
+	l.clock.at = ended(t, l.set, "minus").Add(time.Hour)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	first := l.evaluate(h)
+	check := func() {
+		t.Helper()
+		v, e := l.Hypothesis(study, h.ID, 1)
+		app.Must(t, e)
+		list, _, e := l.Hypotheses(study)
+		if e != nil || len(list) != 1 {
+			t.Fatal(e)
+		}
+		for name, x := range map[string]struct {
+			timing string
+			prior  []Prior
+		}{"one": {v.Timing, v.Prior}, "list": {list[0].Timing, list[0].Prior}, "evaluation": {l.evaluate(h).Timing, l.evaluate(h).Prior}} {
+			if x.timing != PostHoc || !slices.Equal(x.prior, first.Prior) || len(x.prior) != 1 {
+				t.Errorf("%s: %s %v", name, x.timing, x.prior)
+			}
+		}
+	}
+	check()
+	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("minus")))
+	check()
+	// The same for one that nobody can judge any more.
+	l = setup(t)
+	l.clock.at = ended(t, l.set, "minus").Add(time.Hour)
+	h = l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	app.Quarantine(t, l.Workspace, l.id("minus"))
+	if e := l.evaluate(h); e.Timing != Unknown {
+		t.Fatal(e.Timing)
+	}
+	if v, e := l.Hypothesis(study, h.ID, 1); e != nil || v.Timing != Unknown || len(v.Prior) != 1 {
+		t.Error(v.Timing, v.Prior, e)
+	}
+}
+
+// Support that lapsed looks the same to every reader and does not come back by
+// itself.
+func TestLapsedEverywhere(t *testing.T) {
+	support := func(l *lab) HypothesisView {
+		t.Helper()
+		h := l.register(l.hypothesis(l.predict("minus", "negative")))
+		l.arrive("minus")
+		_, e := l.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+		app.Must(t, e)
+		return h
+	}
+	check := func(name string, l *lab, h HypothesisView) {
+		t.Helper()
+		v, e := l.Hypothesis(study, h.ID, 1)
+		app.Must(t, e)
+		list, _, e := l.Hypotheses(study)
+		app.Must(t, e)
+		if x := l.evaluate(h); v.State != Active || list[0].State != Active || x.State != Active || !x.Lapsed {
+			t.Errorf("%s: one %s, list %s, evaluation %s %v", name, v.State, list[0].State, x.State, x.Lapsed)
+		}
+	}
+	l := setup(t)
+	h := support(l)
+	app.Quarantine(t, l.Workspace, l.id("minus"))
+	check("nobody evaluated", l, h)
+	check("evaluated", l, h)
+	app.Must(t, os.Remove(l.Workspace+"/quarantine/"+l.id("minus")+".json"))
+	check("released", l, h) // it is for the researcher to say so again
+	_, e := l.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+	app.Must(t, e)
+	if v, e := l.Hypothesis(study, h.ID, 1); e != nil || v.State != Supported || v.Lapsed {
+		t.Errorf("supported again: %s %v %v", v.State, v.Lapsed, e)
+	}
+	app.Quarantine(t, l.Workspace, l.id("minus"))
+	l.evaluate(h)
+	app.Must(t, os.Remove(l.Workspace+"/quarantine/"+l.id("minus")+".json"))
+	check("lapsed a second time", l, h)
+
+	l = setup(t)
+	h = support(l)
+	l.arrive("plus")
+	l.evaluate(h)
+	check("contradicted", l, h)
+	check("contradicted, again", l, h)
+
+	// A run got lost that nobody had evaluated, and only an evaluation finds out.
+	l = setup(t)
+	h = support(l)
+	l.arrive("plus")
+	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("plus")))
+	l.evaluate(h)
+	check("lost run", l, h)
+}
+
+// A run ends after the archive was read and before the hypothesis is stored. The
+// prediction was made by then, so the run is a test of it.
+func TestRunMeanwhile(t *testing.T) {
+	l := setup(t)
+	calls, last := 0, 0
+	l.clock.call = func() { calls++ }
+	l.register(l.hypothesis(l.predict("settings", "negative")))
+	calls, last = 0, calls // of which the last one is just before the storing
+	l.clock.call = func() {
+		if calls++; calls == last {
+			l.arrive("minus")
+			l.clock.at = ended(t, l.set, "minus").Add(time.Minute)
+		}
+	}
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.clock.call = nil
+	if h.Timing != ExAnte || !h.Wall.Before(ended(t, l.set, "minus")) {
+		t.Error("registered as of a time that was not checked", h.Timing, h.Wall)
+	}
+	l.wants(l.evaluate(h), ExAnte, Consistent, Consistent)
+}
+
+// amended writes a request with another text in one place and reads it back.
+func (l *lab) amended(q HypothesisRequest, old, next string) (HypothesisRequest, error) {
+	l.t.Helper()
+	b, e := json.Marshal(q)
+	app.Must(l.t, e)
+	if strings.Count(string(b), old) != 1 {
+		l.t.Fatalf("no %s in %s", old, b)
+	}
+	var out HypothesisRequest
+	return out, refs.Parse([]byte(strings.Replace(string(b), old, next, 1)), &out)
+}
+
+// Numbers are compared as they are written.
+func TestExact(t *testing.T) {
+	l := setup(t)
+	good := l.hypothesis(l.predict("minus", "negative"))
+	views := map[string]HypothesisView{}
+	for _, level := range []string{"0.95", "0.9500", "95e-2", "0.95000000000000001"} {
+		good.RequestID = l.next("hyp")
+		q, e := l.amended(good, `"level":0.95`, `"level":`+level)
+		app.Must(t, e)
+		views[level] = l.register(q)
+	}
+	l.arrive("minus")
+	for level, h := range views {
+		want := []string{}
+		if level == "0.95000000000000001" {
+			want = []string{"level"}
+		}
+		if r := l.evaluate(h).Results; len(r) != 1 || !slices.Equal(r[0].Deviations, want) {
+			t.Errorf("%s: %+v", level, r)
+		}
+	}
+	for _, level := range []string{`"0.95"`, "1", "0", "-0.5", "1e-999999999", "1e999999999", "1.0000000000000000001", "null"} {
+		q, e := l.amended(good, `"level":0.95`, `"level":`+level)
+		if q.RequestID = l.next("bad"); e == nil {
+			_, e = l.Hypothesize(study, me, q)
+		}
+		if !errors.Is(e, refs.ErrInvalid) {
+			t.Errorf("%s: %v", level, e)
+		}
+	}
+	zero := func(low, high string) (HypothesisRequest, error) {
+		q := l.hypothesis(l.predict("minus", "zero"))
+		return l.amended(q, `"equivalence":null`, `"equivalence":{"low":`+low+`,"high":`+high+`}`)
+	}
+	for _, x := range []struct{ low, high, from, to, want string }{
+		{"-0.1", "0.1", "0.09", "0.100000000000000001", Inconclusive},
+		{"-0.1", "0.1", "0.09", "0.10", Consistent},
+		{"-0.1", "0.1", "-0.1", "0.1", Consistent},
+		{"-0.1", "0.1", "0.1", "0.2", Inconclusive},
+		{"-0.1", "0.1", "0.100000000000000001", "0.2", Contradicts},
+	} {
+		q, e := zero(x.low, x.high)
+		app.Must(t, e)
+		if got, e := q.Prediction.verdict([]json.Number{json.Number(x.from), json.Number(x.to)}); e != nil || got != x.want {
+			t.Errorf("%+v: %s %v", x, got, e)
+		}
+	}
+	for _, x := range [][2]string{{"0.1", "0.10"}, {`"-0.1"`, "0.1"}, {"-1e999999999", "0.1"}} {
+		q, e := zero(x[0], x[1])
+		if e == nil {
+			_, e = l.Hypothesize(study, me, q)
+		}
+		if !errors.Is(e, refs.ErrInvalid) {
+			t.Error(x, e)
+		}
+	}
+	for _, x := range []string{"1e-999999999", "NaN", "0x1p3", "1/3", ""} {
+		if got, e := (Prediction{Direction: "positive"}).verdict([]json.Number{json.Number(x), "2"}); e == nil {
+			t.Error(x, got)
+		}
+	}
+}
+
+// The frame is what was estimated on, and the script may say otherwise elsewhere.
+func TestFrameKeys(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("wide", "positive")))
+	l.arrive("less")
+	r := l.evaluate(h)
+	if len(r.Results) != 1 || !slices.Equal(r.Results[0].Deviations, []string{"sample"}) || r.Result != NoEligibleRun {
+		t.Fatalf("%+v", r)
+	}
+	l.arrive("moved")
+	r = l.evaluate(h)
+	if len(r.Results) != 2 || !slices.ContainsFunc(r.Results, func(x Judged) bool { return x.Run == l.id("moved") && x.Counts }) {
+		t.Fatalf("%+v", r)
 	}
 }

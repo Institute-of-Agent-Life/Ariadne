@@ -47,6 +47,15 @@ var set = sync.OnceValues(func() (*app.Set, error) {
 		"wide":     {Manifest: "s018"},
 		"bent":     {Manifest: "s018", Files: script(`x_dev3=x[k]*int(r["dev3"])`, `x_dev3=1.5*x[k]*int(r["dev3"])`)},
 		"less":     {Manifest: "s018", Files: script(`    frames = {"base":frame}`+"\n", `    (OUT/"frame.csv").write_text("\n".join((OUT/"frame.csv").read_text().splitlines()[:-1])+"\n")`+"\n"+`    frames = {"base":frame}`+"\n")},
+		"quoted":   {Manifest: "s018", Files: script(`interaction[item] = {k:b[k] for k in ("estimate","ci","n")}`, `interaction[item] = {"estimate":str(b["estimate"]),"ci":b["ci"],"n":b["n"]}`)},
+		"twofold":  {Manifest: "s018", Files: script(`interaction[item] = {k:b[k] for k in ("estimate","ci","n")}`, `interaction[item] = {"estimate":b["estimate"],"ci":[b["ci"][0]-(item==term),b["ci"][1]],"n":b["n"]}`)},
+		"almost":   {Manifest: "s018", Files: then(rows("frame", `r | {"dev3": "1.00000000000000001" if r["dev3"] else 0} for r in frame`))},
+		"endless":  {Manifest: "s018", Files: then(rows("frame", `r | {"dev3": "1e-999999999" if not r["dev3"] else 1} for r in frame`))},
+		"moved":    {Manifest: "s018", Files: elsewhere(`r`)},
+		"moved1":   {Manifest: "s002", Files: elsewhere(`r`)},
+		"moved2":   {Manifest: "s002", Flags: common, Files: elsewhere(`r`)},
+		"moved3":   {Manifest: "s018", Flags: common, Files: elsewhere(`r`)},
+		"other":    {Manifest: "s018", Files: elsewhere(`r | {"dev3": 1-r["dev3"]}`)},
 		"miscount": {Manifest: "s018", Files: script(`interaction[item] = {k:b[k] for k in ("estimate","ci","n")}`, `interaction[item] = dict({k:b[k] for k in ("estimate","ci")},n=b["n"]-(item!=term))`)},
 		"common":   {Manifest: "s002", Flags: common},
 		"split":    {Manifest: "s018", Flags: common},
@@ -69,13 +78,37 @@ func script(old, next string) map[string]func([]byte) []byte {
 	return map[string]func([]byte) []byte{"scripts/pipeline.py": app.Swap(old, next)}
 }
 
+// then adds a line to the program, after it has written its frame.
+func then(line string) map[string]func([]byte) []byte {
+	const next = `    frames = {"base":frame}` + "\n"
+	return script(next, "    "+line+"\n"+next)
+}
+
+// rows writes a file with other rows than the ones that were estimated on.
+func rows(file, row string) string {
+	return `(OUT/"` + file + `.csv").write_text(encode([` + row + `]))`
+}
+
+// elsewhere has the frame in another file, which the audit declaration names. The
+// usual one has a row less.
+func elsewhere(row string) map[string]func([]byte) []byte {
+	declared := `{k:v for k,v in (` + row + `).items() if k!="x_dev3" or k in terms}`
+	out := then(rows("sample", declared+" for r in frame") + "; " + rows("frame", "r for r in frame[:-1]"))
+	out["audit.json"] = app.Swap(`"out/frame.csv"`, `"out/sample.csv"`)
+	return out
+}
+
 type fakeClock struct {
 	at        time.Time
 	untrusted bool
 	lost      bool
+	call      func() // runs before each reading
 }
 
 func (c *fakeClock) Effective() (clock.Reading, error) {
+	if c.call != nil {
+		c.call()
+	}
 	return clock.Reading{At: c.at, Wall: c.at, Trusted: !c.untrusted, Lost: c.lost}, nil
 }
 
@@ -169,7 +202,7 @@ func (l *lab) model(name string) *estmodel.Model {
 func (l *lab) predict(name, direction string) Prediction {
 	l.t.Helper()
 	m := l.model(name)
-	return Prediction{Estimand: Estimand{"y", "x"}, Direction: direction, Level: .95, Settings: Settings{m.Expected}, Sample: Sample{"frame_keys", keysSHA(m.Keys)}}
+	return Prediction{Estimand: Estimand{"y", "x"}, Direction: direction, Level: "0.95", Settings: Settings{m.Expected}, Sample: Sample{"frame_keys", keysSHA(m.Keys)}}
 }
 
 func (l *lab) hypothesis(q Prediction) HypothesisRequest {

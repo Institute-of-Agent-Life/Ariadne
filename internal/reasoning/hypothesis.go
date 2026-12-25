@@ -15,10 +15,9 @@ type Estimand struct {
 	Term    string `json:"term"`
 }
 
-// Bounds are pointers because a bound that is left out is not zero.
 type Bounds struct {
-	Low  *float64 `json:"low"`
-	High *float64 `json:"high"`
+	Low  Number `json:"low"`
+	High Number `json:"high"`
 }
 
 // Settings are those that a run is expected to use. All of them have to be
@@ -55,7 +54,7 @@ type Prediction struct {
 	Estimand    Estimand `json:"estimand"`
 	Direction   string   `json:"direction"`
 	Equivalence *Bounds  `json:"equivalence"`
-	Level       float64  `json:"level"`
+	Level       Number   `json:"level"`
 	Settings    Settings `json:"settings"`
 	Sample      Sample   `json:"sample"`
 }
@@ -116,9 +115,9 @@ func (p Prediction) check() error {
 		return invalid("prediction.direction")
 	case p.Direction == "zero" && b == nil:
 		return ErrEquivalence
-	case b != nil && (p.Direction != "zero" || b.Low == nil || b.High == nil || !(*b.Low < *b.High)):
+	case b != nil && (p.Direction != "zero" || !less(b.Low, b.High)):
 		return invalid("prediction.equivalence")
-	case !(p.Level > 0 && p.Level < 1):
+	case !less("0", p.Level) || !less(p.Level, "1"):
 		return invalid("prediction.level")
 	case p.Sample.Kind != "frame_keys" || !digest(p.Sample.SHA256):
 		return invalid("prediction.sample")
@@ -159,7 +158,9 @@ func (q HypothesisRequest) check(by refs.Actor) error {
 }
 
 // Hypothesize registers a hypothesis, or a narrower version of one. The version
-// before stays, with all its results.
+// before stays, with all its results. It is registered as of the time that the
+// archive was read, since the prediction was made by then and no run that ended
+// later can be missing from what was read.
 func (s *Store) Hypothesize(study refs.Study, by refs.Actor, q HypothesisRequest) (HypothesisView, error) {
 	if err := q.check(by); err != nil {
 		return HypothesisView{}, err
@@ -193,7 +194,7 @@ func (s *Store) Hypothesize(study refs.Study, by refs.Actor, q HypothesisRequest
 // register stores a version. What the versions before it came to is worked out
 // and recorded first, as a new one after a contradiction has to say so.
 func (o *op) register(id string, base int, h Hypothesis, seen *runs) (int, error) {
-	h.placed, h.Moment = o.here(), o.now
+	h.placed, h.Moment = o.here(), seen.at
 	h.Timing, h.Prior = seen.timing(h.Prediction, func(*result) bool { return true })
 	for _, p := range seen.unknown {
 		h.Prior = append(h.Prior, p)
@@ -201,7 +202,7 @@ func (o *op) register(id string, base int, h Hypothesis, seen *runs) (int, error
 			h.Timing = Unknown
 		}
 	}
-	if h.Timing == ExAnte && !o.now.Trusted {
+	if h.Timing == ExAnte && !seen.at.Trusted {
 		h.Timing = Unknown
 	}
 	for n := range o.latest(hypothesis, id) {
@@ -235,7 +236,8 @@ type Check struct {
 	Evidence []string `json:"evidence"`
 }
 
-// entry is a line of the log of a hypothesis: a state, a check or a result.
+// entry is a line of the log of a hypothesis: a state, a check, or something that
+// an evaluation found out.
 type entry struct {
 	Seq     int        `json:"seq"`
 	Version int        `json:"version"`
@@ -245,6 +247,13 @@ type entry struct {
 	Reason  string     `json:"reason,omitempty"`
 	Check   *Check     `json:"check,omitempty"`
 	Result  *Result    `json:"result,omitempty"`
+	// Runs are what a hypothesis was called supported on.
+	Runs []Tested `json:"runs,omitempty"`
+	// Timing is worse than what was thought before, because of Prior.
+	Timing string  `json:"timing,omitempty"`
+	Prior  []Prior `json:"prior,omitempty"`
+	// Lapsed ends the support that the version had until then.
+	Lapsed bool `json:"lapsed,omitempty"`
 }
 
 // log appends one entry about a version.
@@ -288,6 +297,7 @@ func (s *Store) SetState(study refs.Study, by refs.Actor, id string, q StateRequ
 			if q.Version != o.latest(hypothesis, id) {
 				return invalid("version")
 			}
+			x := entry{State: q.State, Reason: q.Reason}
 			if seen != nil {
 				e, fresh, err := o.evaluate(id, q.Version, seen)
 				if err != nil {
@@ -302,8 +312,17 @@ func (s *Store) SetState(study refs.Study, by refs.Actor, id string, q StateRequ
 				if err = o.keep(id, q.Version, fresh); err != nil {
 					return err
 				}
+				for _, r := range e.Results {
+					if r.Counts {
+						x.Runs = append(x.Runs, Tested{r.Run, r.RunSHA256})
+					}
+				}
+				// The archive was read before the lock was there.
+				if err = o.trusted(x.Runs...); err != nil {
+					return err
+				}
 			}
-			return o.log(id, q.Version, by, entry{State: q.State, Reason: q.Reason})
+			return o.log(id, q.Version, by, x)
 		})
 	}
 	if err != nil {
@@ -332,7 +351,7 @@ func (s *Store) AddCheck(study refs.Study, by refs.Actor, id string, q CheckRequ
 			return err
 		}
 		for _, e := range q.Check.Evidence {
-			if _, err := o.material(e); err != nil {
+			if _, err := o.cited(e); err != nil {
 				return err
 			}
 		}
@@ -344,7 +363,9 @@ func (s *Store) AddCheck(study refs.Study, by refs.Actor, id string, q CheckRequ
 	return s.Hypothesis(study, id, q.Version)
 }
 
-// HypothesisView is a version with what was recorded about it.
+// HypothesisView is a version with what was recorded about it. Its timing is the
+// worst that is known, and can be worse than what it was registered with. A run
+// that nobody has evaluated yet is not in here.
 type HypothesisView struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`
@@ -356,6 +377,9 @@ type HypothesisView struct {
 	Checks      []Check `json:"checks"`
 	// Contradicted says that a result against it is on record.
 	Contradicted bool `json:"contradicted"`
+	// Lapsed says that the researcher called it supported and the results do not
+	// say so any more.
+	Lapsed bool `json:"lapsed,omitempty"`
 }
 
 func (o *op) hypothesis(id string, version int) (HypothesisView, error) {
@@ -368,9 +392,13 @@ func (o *op) hypothesis(id string, version int) (HypothesisView, error) {
 		return HypothesisView{}, err
 	}
 	v := HypothesisView{ID: id, Version: version, Latest: o.latest(hypothesis, id), SHA256: sha, Hypothesis: h, State: Active, Checks: []Check{}}
+	var runs []Tested
 	for _, x := range log {
 		if x.Version != version {
 			continue
+		}
+		if x.Timing != "" {
+			v.Timing, v.Prior = x.Timing, x.Prior
 		}
 		if x.Check != nil {
 			v.Checks = append(v.Checks, *x.Check)
@@ -379,11 +407,12 @@ func (o *op) hypothesis(id string, version int) (HypothesisView, error) {
 			v.Contradicted = true
 		}
 		if x.State != "" {
-			v.State, v.StateReason = x.State, x.Reason
+			v.State, v.StateReason, v.Lapsed, runs = x.State, x.Reason, false, x.Runs
 		}
+		v.Lapsed = v.Lapsed || x.Lapsed
 	}
-	if v.Contradicted && v.State == Supported {
-		v.State, v.StateReason = Active, "" // the support did not last
+	if v.State == Supported && (v.Lapsed || v.Contradicted || o.trusted(runs...) != nil) {
+		v.State, v.StateReason, v.Lapsed = Active, "", true
 	}
 	if version < v.Latest {
 		v.State, v.StateReason = Narrowed, ""

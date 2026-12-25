@@ -140,7 +140,8 @@ func TestPromote(t *testing.T) {
 }
 
 func TestPromoteRefuses(t *testing.T) {
-	l := setup(t, "minus", "common", "split", "wide", "settings", "again", "minus2", "common2", "split2", "bent", "less", "miscount")
+	l := setup(t, "minus", "common", "split", "wide", "settings", "again", "minus2", "common2", "split2", "bent", "less", "miscount", "quoted", "twofold", "almost", "endless", "moved", "moved1", "moved2", "moved3", "other")
+	moved := l.compare("moved", specdiff.SequenceRequest{OriginalOld: l.id("moved1"), CommonOld: l.id("moved2"), CommonNew: l.id("moved3"), OriginalNew: l.id("moved")})
 	table := l.compare("main", l.cells())
 	cut := l.cells()
 	cut.OriginalNew = ""
@@ -181,6 +182,11 @@ func TestPromoteRefuses(t *testing.T) {
 		"other product":     {l.finding(), l.run("bent"), table, ErrPromote, "交互栏不等于"},
 		"row left out":      {l.finding(), l.run("less"), table, ErrPromote, "模型框与估计样本不同"},
 		"other count":       {l.finding(), l.run("miscount"), table, ErrPromote, "样本量"},
+		"quoted number":     {l.finding(), l.run("quoted"), table, ErrPromote, "报告"},
+		"two intervals":     {l.finding(), l.run("twofold"), table, ErrPromote, "两个不同的"},
+		"almost one":        {l.finding(), l.run("almost"), table, ErrPromote, "指示栏"},
+		"endless number":    {l.finding(), l.run("endless"), table, ErrPromote, "无法读取的数"},
+		"audited frame":     {l.finding(), l.run("other"), table, ErrPromote, "指示栏"},
 		"digest":            {l.finding(), Tested{wide.Run, base.RunSHA256}, table, refs.ErrDigest, ""},
 		"no such run":       {l.finding(), Tested{"nobody", wide.RunSHA256}, table, refs.ErrNotFound, ""},
 		"no interaction":    {l.finding(), base, table, ErrPromote, "报告没有"},
@@ -209,8 +215,13 @@ func TestPromoteRefuses(t *testing.T) {
 			}
 		})
 	}
-	app.Quarantine(t, l.Workspace, wide.Run)
+	// The frame counts that the audit went by, whatever its name is.
 	f := l.find(l.finding())
+	if v, e := l.Promote(study, me, f.ID, PromoteRequest{l.next("up"), 1, l.run("moved"), moved, "合成理由"}); e != nil || v.Status != Established {
+		t.Error(v.Status, e)
+	}
+	app.Quarantine(t, l.Workspace, wide.Run)
+	f = l.find(l.finding())
 	_, e := l.Promote(study, me, f.ID, PromoteRequest{l.next("up"), 1, wide, table, "合成理由"})
 	refused(t, e, trust.ErrUntrusted)
 }
@@ -293,5 +304,67 @@ func TestReopenFinding(t *testing.T) {
 	}
 	if old, e := l.Finding(study, f.ID); e != nil || old.Status != Established || old.Version != 2 {
 		t.Fatal(old, e)
+	}
+}
+
+// The runs were good when the researcher asked, and one of them is not by the time
+// that the answer would be stored.
+func TestEvidenceMeanwhile(t *testing.T) {
+	for _, run := range []string{"wide", "minus"} {
+		l := setup(t, "minus", "common", "split", "wide")
+		f := l.find(l.finding())
+		q := PromoteRequest{l.next("up"), 1, l.run("wide"), l.compare("main", l.cells()), "合成理由"}
+		l.clock.call = func() { app.Quarantine(t, l.Workspace, l.id(run)) }
+		_, e := l.Promote(study, me, f.ID, q)
+		l.clock.call = nil
+		refused(t, e, trust.ErrUntrusted)
+		if now, e := l.Finding(study, f.ID); e != nil || now.Status != Exploratory {
+			t.Error(run, now.Status, e)
+		}
+	}
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	// The last reading of the clock is the one before the state is written.
+	probe := l.register(l.hypothesis(l.predict("minus", "negative")))
+	calls := 0
+	l.clock.call = func() { calls++ }
+	_, e := l.SetState(study, me, probe.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+	app.Must(t, e)
+	last := calls
+	calls = 0
+	l.clock.call = func() {
+		if calls++; calls == last {
+			app.Quarantine(t, l.Workspace, l.id("minus"))
+		}
+	}
+	_, e = l.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+	l.clock.call = nil
+	if e == nil {
+		t.Error("supported by a run in quarantine")
+	}
+}
+
+// An explanation comes out of something that is there.
+func TestExplainOrigin(t *testing.T) {
+	l := setup(t, "minus")
+	run := l.run("minus")
+	h := l.register(l.hypothesis(l.predict("settings", "positive")))
+	f := l.find(l.finding())
+	ask := func(x Origin) (ExplanationView, error) {
+		return l.Explain(study, other, ExplanationRequest{RequestID: l.next("why"), Trigger: []Trigger{{refs.Ref{Study: study, Kind: "run", ID: run.Run, SHA256: run.RunSHA256}, "区间在另一侧"}},
+			AlternativePredictions: []string{"平均值未必下降"}, FalsifiableIf: []string{"跨群差异消失"}, NextStep: "核对周期", Origin: x})
+	}
+	first, e := ask(Origin{"finding", f.ID})
+	app.Must(t, e)
+	_, e = ask(Origin{"explanation", first.ID})
+	refused(t, e, refs.ErrInvalid)
+	for file, x := range map[string]Origin{"hypotheses/" + h.ID: {"hypothesis", h.ID}, "findings/" + f.ID: {"finding", f.ID}} {
+		back := l.spoil("reasoning/"+study.Dir()+"/"+file+"/v1.json", removed)
+		before := l.files("reasoning")
+		_, e = ask(x)
+		refused(t, e, refs.ErrDamaged)
+		equal(t, l.files("reasoning"), before)
+		back()
 	}
 }

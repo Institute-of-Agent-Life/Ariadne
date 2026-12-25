@@ -5,6 +5,7 @@
 package reasoning
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,6 +92,7 @@ const (
 	explanation = "reasoning_explanation"
 	finding     = "reasoning_finding"
 	ordered     = "reasoning_order"
+	orderEnd    = "reasoning_end"
 )
 
 var groups = map[string]string{rejection: "rejections", evidence: "evidence", reopening: "reopens", confirmed: "confirmations", link: "links", reopened: "reopens",
@@ -120,9 +122,10 @@ type file struct {
 // step is a line of that order. There is one for each write. A file says on which
 // line it is, so neither of them can be lost without the other one telling.
 type step struct {
-	Seq   int       `json:"seq"`
-	At    time.Time `json:"at"`
-	Files []file    `json:"files"`
+	Seq   int        `json:"seq"`
+	Study refs.Study `json:"study"`
+	At    time.Time  `json:"at"`
+	Files []file     `json:"files"`
 }
 
 // placed is the part of every record that names its line.
@@ -158,10 +161,10 @@ func (s *Store) now() (Moment, error) {
 type op struct {
 	*refs.View
 	store *Store
-	tx    *refs.Tx // nil in a reading operation
-	now   Moment   // zero in a reading operation
-	files map[string][]stored
-	lines int
+	tx    *refs.Tx            // nil in a reading operation
+	now   Moment              // zero in a reading operation
+	files map[string][]stored // also what this operation has added
+	lines int                 // of the order as it was before
 	wrote []file
 }
 
@@ -171,63 +174,61 @@ type stored struct {
 }
 
 func (s *Store) at(v *refs.View, tx *refs.Tx) (*op, error) {
-	o := &op{View: v, store: s, tx: tx, files: map[string][]stored{}}
 	raw, err := v.Lines(ordered, refs.Sole)
 	if err != nil {
 		return nil, err
 	}
-	for i, line := range raw {
-		var x step
-		if fs.Decode(line, &x) != nil || x.Seq != i+1 || len(x.Files) == 0 {
-			return nil, refs.ErrDamaged
-		}
-		for _, f := range x.Files {
-			key := f.Kind + "/" + f.ID
-			if groups[f.Kind] == "" || f.Version != len(o.files[key])+1 || single(f.Kind) && f.Version > 1 {
-				return nil, refs.ErrDamaged
-			}
-			o.files[key] = append(o.files[key], stored{f, i + 1})
-		}
+	files, err := listed(v.Study, raw)
+	if err != nil {
+		return nil, err
 	}
-	if o.lines = len(raw); o.lines == 0 {
-		if err = s.unwritten(v.Study); err != nil {
-			return nil, err
-		}
+	o := &op{View: v, store: s, tx: tx, files: files, lines: len(raw)}
+	x, err := v.Latest(orderEnd, refs.Sole)
+	if errors.Is(err, refs.ErrNotFound) && len(raw) == 0 {
+		return o, o.whole()
+	}
+	if err != nil && !errors.Is(err, refs.ErrNotFound) {
+		return nil, err
+	}
+	if last, bad := refs.Read[end](x); err != nil || bad != nil || last != endOf(raw) || x.Ref.Version != len(raw) {
+		return nil, refs.ErrDamaged
 	}
 	return o, o.whole()
 }
 
-// unwritten makes sure that a study without an order never had one. The journal
-// keeps what every write was going to store.
-func (s *Store) unwritten(study refs.Study) error {
-	dir := path.Join("intents", study.Dir())
-	names, err := fs.Names(s.Journal.Root, dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if !strings.HasPrefix(name, "i-") {
-			continue
+// listed reads an order: which versions there are of each record, and the line
+// that each of them came with.
+func listed(study refs.Study, raw []json.RawMessage) (map[string][]stored, error) {
+	out := map[string][]stored{}
+	for i, line := range raw {
+		var x step
+		if fs.Decode(line, &x) != nil || x.Seq != i+1 || x.Study != study || len(x.Files) == 0 {
+			return nil, refs.ErrDamaged
 		}
-		var x struct {
-			State   string
-			Outputs []struct{ Path string }
-		}
-		b, err := s.Journal.Root.ReadFile(path.Join(dir, name))
-		if err != nil {
-			return err
-		}
-		if json.Unmarshal(b, &x) != nil {
-			return refs.ErrDamaged
-		}
-		if one(x.State, "published", "committed") && len(x.Outputs) > 0 && strings.HasPrefix(x.Outputs[0].Path, home(study)+"/") {
-			return refs.ErrDamaged
+		for _, f := range x.Files {
+			key := f.Kind + "/" + f.ID
+			if groups[f.Kind] == "" || f.Version != len(out[key])+1 || single(f.Kind) && f.Version > 1 {
+				return nil, refs.ErrDamaged
+			}
+			out[key] = append(out[key], stored{f, i + 1})
 		}
 	}
-	return nil
+	return out, nil
+}
+
+// end says how far the order of a study has come. It is kept outside of the
+// folder and changes with every write, so an older copy of the folder tells
+// itself from the present one.
+type end struct {
+	Lines  int    `json:"lines"`
+	SHA256 string `json:"sha256"` // of the last line
+}
+
+func endOf(raw []json.RawMessage) end {
+	if len(raw) == 0 {
+		return end{}
+	}
+	return end{len(raw), fs.Hash(raw[len(raw)-1])}
 }
 
 // whole refuses an order that lost its end: something is stored that it does not
@@ -272,6 +273,9 @@ func (s *Store) read(study refs.Study, fn func(*op) error) error {
 
 type writer func(refs.Request, func(*refs.Tx) error) (refs.Result, error)
 
+// request names a write. Sent again, it changes nothing, and it answers with what
+// is on record by then and not with what it first led to: a list or a page goes on
+// from the newest version.
 func (s *Store) request(study refs.Study, by refs.Actor, id, name string, body any) refs.Request {
 	return refs.Request{Study: study, ID: id, Op: "reasoning." + name, Body: body, By: by, Locks: []refs.Lock{refs.Reasoning}}
 }
@@ -289,7 +293,13 @@ func (s *Store) write(w writer, r refs.Request, fn func(*op) error) (refs.Result
 		if err != nil || len(o.wrote) == 0 {
 			return err
 		}
-		_, err = tx.Append(ordered, refs.Sole, func(seq int) any { return step{seq, o.now.At, o.wrote} })
+		if _, err = tx.Append(ordered, refs.Sole, func(seq int) any { return step{seq, o.Study, o.now.At, o.wrote} }); err != nil {
+			return err
+		}
+		raw, err := o.Lines(ordered, refs.Sole)
+		if err == nil {
+			_, err = tx.Put(orderEnd, refs.Sole, o.lines, endOf(raw))
+		}
 		return err
 	})
 }
@@ -297,15 +307,42 @@ func (s *Store) write(w writer, r refs.Request, fn func(*op) error) (refs.Result
 // here is the line that the records of this write are on.
 func (o *op) here() placed { return placed{o.lines + 1} }
 
+// intact holds all that is stored of a record to the order before more is added.
+// The journal goes by what it finds, and would count on from a shorter one.
+func (o *op) intact(kind, id string) error {
+	if one(kind, reopened, event) {
+		_, err := events[json.RawMessage](o, kind, id)
+		return err
+	}
+	for n := range o.latest(kind, id) {
+		if _, _, err := o.object(kind, id, n+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *op) added(f file) {
+	o.wrote = append(o.wrote, f)
+	key := f.Kind + "/" + f.ID
+	o.files[key] = append(o.files[key], stored{f, o.lines + 1})
+}
+
 func (o *op) put(kind, id string, base int, content any) error {
+	if err := o.intact(kind, id); err != nil {
+		return err
+	}
 	x, err := o.tx.Put(kind, id, base, content)
 	if err == nil {
-		o.wrote = append(o.wrote, file{kind, id, max(x.Ref.Version, 1), x.Ref.SHA256})
+		o.added(file{kind, id, max(x.Ref.Version, 1), x.Ref.SHA256})
 	}
 	return err
 }
 
 func (o *op) add(kind, id string, line func(seq int) any) error {
+	if err := o.intact(kind, id); err != nil {
+		return err
+	}
 	var sha string
 	seq, err := o.tx.Append(kind, id, func(seq int) any {
 		x := line(seq)
@@ -313,7 +350,7 @@ func (o *op) add(kind, id string, line func(seq int) any) error {
 		return x
 	})
 	if err == nil {
-		o.wrote = append(o.wrote, file{kind, id, seq, sha})
+		o.added(file{kind, id, seq, sha})
 	}
 	return err
 }
@@ -333,10 +370,9 @@ func (o *op) ids(kind string) []string {
 	return out
 }
 
-// load reads a version and holds it to its line. What the order names and the
-// folder does not have is lost, which is not the same as never written.
-func load[T interface{ line() int }](o *op, kind, id string, version int) (T, string, error) {
-	var none T
+// object finds a version as the order has it. What that names and the folder does
+// not have is lost, which is not the same as never written.
+func (o *op) object(kind, id string, version int) (refs.Object, stored, error) {
 	list := o.files[kind+"/"+id]
 	n := version
 	if single(kind) {
@@ -347,12 +383,19 @@ func load[T interface{ line() int }](o *op, kind, id string, version int) (T, st
 		if err == nil {
 			err = refs.ErrDamaged // the order lost its end
 		}
-		return none, "", err
+		return refs.Object{}, stored{}, err
 	}
 	f := list[version-1]
 	if errors.Is(err, refs.ErrNotFound) || err == nil && x.Ref.SHA256 != f.SHA256 {
 		err = refs.ErrDamaged
 	}
+	return x, f, err
+}
+
+// load reads a version and holds it to its line.
+func load[T interface{ line() int }](o *op, kind, id string, version int) (T, string, error) {
+	var none T
+	x, f, err := o.object(kind, id, version)
 	if err != nil {
 		return none, "", err
 	}
@@ -415,6 +458,47 @@ func named(r refs.Ref) refs.Ref {
 	return r
 }
 
+// glance reads the order without the lock. The end is read first and is the last
+// thing that a write puts there, so the order goes at least as far, whatever
+// others write meanwhile.
+func (s *Store) glance(study refs.Study) (map[string][]stored, error) {
+	root, dir := s.Journal.Root, path.Join("reasoning-ends", study.Dir())
+	names, err := fs.Names(root, dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, refs.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var want, got end
+	for n := len(names); n > 0 && want.Lines == 0; n-- { // a lock can be among the names
+		b, err := root.ReadFile(fs.Name(dir, n))
+		if err == nil {
+			err = fs.Decode(b, &want)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.Join(refs.ErrDamaged, err)
+		}
+	}
+	b, err := root.ReadFile(path.Join(home(study), "order.jsonl"))
+	if err != nil {
+		return nil, errors.Join(refs.ErrDamaged, err)
+	}
+	raw := []json.RawMessage{}
+	for line := range bytes.Lines(b) {
+		if line, whole := bytes.CutSuffix(line, []byte("\n")); whole { // another one may be under way
+			raw = append(raw, line)
+		}
+	}
+	if len(raw) >= want.Lines {
+		got = endOf(raw[:want.Lines])
+	}
+	if want.Lines == 0 || got != want {
+		return nil, refs.ErrDamaged
+	}
+	return listed(study, raw)
+}
+
 // Resolve serves Journal.External. A version never changes, so it is read without
 // the lock, which the caller may not hold or may hold already.
 func (s *Store) Resolve(r refs.Ref) (refs.Object, error) {
@@ -425,14 +509,18 @@ func (s *Store) Resolve(r refs.Ref) (refs.Object, error) {
 	if !fs.ID(r.Study.ID) || !fs.ID(r.ID) || r.Version < 1 {
 		return refs.Object{}, refs.ErrNotFound
 	}
-	name := file{Kind: kind, ID: r.ID, Version: r.Version}.path(r.Study)
-	b, err := s.Journal.Root.ReadFile(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return refs.Object{}, refs.ErrNotFound
-	}
+	files, err := s.glance(r.Study)
 	if err != nil {
 		return refs.Object{}, err
 	}
+	list := files[kind+"/"+r.ID]
+	if r.Version > len(list) {
+		return refs.Object{}, refs.ErrNotFound
+	}
+	if list[r.Version-1].SHA256 != r.SHA256 {
+		return refs.Object{}, refs.ErrDigest
+	}
+	name := list[r.Version-1].path(r.Study)
 	half, err := s.Journal.Unpublished(r.Study)
 	if err != nil {
 		return refs.Object{}, err
@@ -440,8 +528,12 @@ func (s *Store) Resolve(r refs.Ref) (refs.Object, error) {
 	if half[name] {
 		return refs.Object{}, refs.ErrNotFound
 	}
+	b, err := s.Journal.Root.ReadFile(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return refs.Object{}, err
+	}
 	if fs.Hash(b) != r.SHA256 {
-		return refs.Object{}, refs.ErrDigest
+		return refs.Object{}, refs.ErrDamaged
 	}
 	return refs.Object{Ref: r, Content: b}, nil
 }

@@ -101,7 +101,7 @@ func (s *Store) AddEvidence(study refs.Study, by refs.Actor, q EvidenceRequest) 
 	}
 	_, err := s.write(s.Journal.Write, r, func(o *op) error {
 		if n := o.latest(evidence, id); n > 0 {
-			_, err := o.material(id)
+			_, err := o.cited(id)
 			return err
 		}
 		x := Evidence{o.here(), q.Kind, q.File, work, q.Title, by, o.now.At, ""}
@@ -154,6 +154,27 @@ func (s *Store) CorrectEvidence(study refs.Study, by refs.Actor, id string, q Co
 func (o *op) material(id string) (Material, error) {
 	x, n, sha, err := last[Evidence](o, evidence, id)
 	return Material{id, n, sha, x}, err
+}
+
+// cited is a material that something new is to rest on. What rested on it before
+// can still be read when it is gone.
+func (o *op) cited(id string) (Material, error) {
+	m, err := o.material(id)
+	if err == nil {
+		err = o.store.present(o.Study, m.Evidence)
+	}
+	return m, err
+}
+
+// trusted looks at runs once more, as they can have been put in quarantine since
+// they were read.
+func (o *op) trusted(list ...Tested) error {
+	for _, x := range list {
+		if err := trust.Run(o.store.Runs, o.store.Workspace, o.Study, x.Run, x.RunSHA256); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) Material(study refs.Study, id string) (m Material, err error) {
@@ -338,8 +359,16 @@ func (o *op) considered(id string) (files, works map[string]bool, err error) {
 		return nil, nil, err
 	}
 	for _, r := range slices.Concat(d.Evidence, d.Inputs) {
-		if r.SHA256 != "" {
-			files[r.SHA256], works["file:"+r.SHA256] = true, true
+		if r.SHA256 == "" {
+			continue
+		}
+		files[r.SHA256], works["file:"+r.SHA256] = true, true
+		if id := evidenceID(r.SHA256); o.latest(evidence, id) > 0 {
+			m, err := o.material(id)
+			if err != nil {
+				return nil, nil, err
+			}
+			works[m.Work.ID] = true
 		}
 	}
 	for n := range o.latest(rejection, id) {
