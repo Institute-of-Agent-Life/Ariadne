@@ -159,6 +159,11 @@ type ExperimentRequest struct {
 	Design
 }
 
+// Drafted gives what came of a draft that was asked for before.
+func (s *Store) Drafted(study refs.Study, by refs.Actor, q ExperimentRequest) (refs.Result, bool, error) {
+	return s.Journal.Answered(request(study, by, q.RequestID, "experiment", q))
+}
+
 // SaveExperiment stores a draft. The size of the sample and the verdicts are
 // not part of it: they have requests of their own.
 func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequest) (refs.Object, error) {
@@ -171,8 +176,7 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 		if err != nil {
 			return err
 		}
-		// The same words about something else are another rule.
-		if old.Rule.SetAt == nil || fs.Digest(x.meaning()) != fs.Digest(old.meaning()) {
+		if x.rewritten(old) {
 			x.Rule.SetAt, x.Rule.SetSeq = new(tx.At()), nil
 			if x.Rule.Seen, err = s.seen(study); err != nil {
 				return err
@@ -193,16 +197,26 @@ func (s *Store) SaveExperiment(study refs.Study, by refs.Actor, q ExperimentRequ
 	return done.Outputs[0], nil
 }
 
-// lapse takes back the decisions on verdicts that the new draft does not have
-// any more, so that none stands for what nobody judged.
+// rewritten says whether the rule counts as written now. The same words about
+// something else are another rule.
+func (x Experiment) rewritten(old Experiment) bool {
+	return old.Rule.SetAt == nil || fs.Digest(x.meaning()) != fs.Digest(old.meaning())
+}
+
+type lapsed struct {
+	kind     string
+	old, now Verdict
+}
+
+// lapses finds the decisions on verdicts that a new draft does not have any more.
+func (old Rule) lapses(now Rule) []lapsed {
+	all := []lapsed{{"discriminant", old.Discriminant, now.Discriminant}, {"order_evidence", old.OrderEvidence, now.OrderEvidence}}
+	return slices.DeleteFunc(all, func(v lapsed) bool { return v.old.Decision == nil || v.now.Decision != nil })
+}
+
+// lapse takes them back, so that none stands for what nobody judged.
 func (r *reader) lapse(tx *refs.Tx, h library.Head, old, now Rule) error {
-	for _, v := range []struct {
-		kind     string
-		old, now Verdict
-	}{{"discriminant", old.Discriminant, now.Discriminant}, {"order_evidence", old.OrderEvidence, now.OrderEvidence}} {
-		if v.old.Decision == nil || v.now.Decision != nil {
-			continue
-		}
+	for _, v := range old.lapses(now) {
 		o, err := r.Latest("experiment", h.ID)
 		if err != nil {
 			return err
