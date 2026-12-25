@@ -92,9 +92,9 @@ type Result struct {
 	Measurement *refs.Ref `json:"measurement"`
 	Spec
 	Rows   []Row    `json:"rows"`
-	NoUnit []string `json:"no_unit"` // items that do not say of what unit they are
+	NoUnit []string `json:"no_unit"` // items that do not say of what unit they are, or such records
 	// NoEvent are items that do not say when it was, or their record if the dataset
-	// has none of its items any more.
+	// does not have it as it was at the time of the window.
 	NoEvent []string      `json:"no_event"`
 	Outside []string      `json:"outside"` // items in no window
 	Edge    *rawdata.Edge `json:"edge"`
@@ -170,9 +170,14 @@ func (s *Store) compute(study refs.Study, x Spec) (*Result, error) {
 			for _, e := range p.denominator.Events {
 				q.Events[name(e.Unit)] = e.At
 			}
-			seen = &watched{early: p.window.AsOf.Before(d.AsOf)}
+			seen = &watched{changed: map[string]bool{}}
 			if seen.Observed, err = r.Observe(q); err != nil {
 				return err
+			}
+			if p.window.AsOf.Before(d.AsOf) {
+				if err = seen.since(r, x.Dataset, p.window.AsOf); err != nil {
+					return err
+				}
 			}
 		}
 		if p.denominator.Unit != PerRow {
@@ -189,11 +194,26 @@ func (s *Store) compute(study refs.Study, x Spec) (*Result, error) {
 	return p.count(given, seen, joined)
 }
 
-// watched is what the window shows. An early one is of a time before that of the
-// dataset, which can have lost records since.
+// watched is what the window shows. Changed are records without a time or a unit that
+// were collected again after the time of the window, or that the dataset has lost since.
 type watched struct {
 	*rawdata.Observed
-	early bool
+	changed map[string]bool
+}
+
+func (w *watched) since(r *rawdata.Reader, dataset refs.Ref, at time.Time) error {
+	then := map[string]bool{}
+	err := r.Items(dataset, func(x rawdata.Item) error {
+		was, ok := then[x.Record]
+		then[x.Record] = (was || !ok) && !x.AvailableAt.After(at) && !x.ArrivedAt.After(at)
+		return nil
+	})
+	for _, record := range slices.Concat(w.NoUnit, w.NoEvent) {
+		if !then[record] {
+			w.changed[record] = true
+		}
+	}
+	return err
 }
 
 // standing is what one item of the dataset comes to.
@@ -375,8 +395,8 @@ func (p *parts) places(out *Result, seen *watched) []place {
 				inside[id] = true
 			}
 		}
-		out.NoUnit = p.itemsOf(seen.NoUnit, func(x *coding.Item) bool { return x.Column(p.denominator.Per) == "" })
-		out.NoEvent = p.itemsOf(seen.NoEvent, func(x *coding.Item) bool { return x.EventAt == nil })
+		out.NoUnit = p.itemsOf(seen, seen.NoUnit, func(x *coding.Item) bool { return x.Column(p.denominator.Per) == "" })
+		out.NoEvent = p.itemsOf(seen, seen.NoEvent, func(x *coding.Item) bool { return x.EventAt == nil })
 		for _, x := range p.frame.Items {
 			if !inside[x.ID] {
 				out.Outside = append(out.Outside, x.ID)
@@ -405,22 +425,17 @@ func (p *parts) places(out *Result, seen *watched) []place {
 	return list
 }
 
-// itemsOf lists the items of some records that lack something. If none does any more
-// it is all of them, and a record that has none gives its own name.
-func (p *parts) itemsOf(records []string, lacks func(*coding.Item) bool) []string {
-	of, out := map[string][]*coding.Item{}, []string{}
+// itemsOf lists the items of some records that lack something. A record that has none, or
+// that is not what it was, gives its own name.
+func (p *parts) itemsOf(seen *watched, records []string, lacks func(*coding.Item) bool) []string {
+	of, out := map[string][]string{}, []string{}
 	for _, x := range p.frame.Items {
-		of[x.Record] = append(of[x.Record], x)
+		if !seen.changed[x.Record] && lacks(x) {
+			of[x.Record] = append(of[x.Record], x.ID)
+		}
 	}
 	for _, record := range records {
-		some := slices.DeleteFunc(slices.Clone(of[record]), func(x *coding.Item) bool { return !lacks(x) })
-		if len(some) == 0 {
-			some = of[record]
-		}
-		for _, x := range some {
-			out = append(out, x.ID)
-		}
-		if len(some) == 0 {
+		if out = append(out, of[record]...); len(of[record]) == 0 {
 			out = append(out, record)
 		}
 	}
@@ -428,8 +443,13 @@ func (p *parts) itemsOf(records []string, lacks func(*coding.Item) bool) []strin
 }
 
 // astray says whether a record of which the time or the unit is not known could be one
-// of an empty window. Then nobody can say that there was none.
+// of an empty window. Then nobody can say that there was none. What a changed record was
+// at the time of the window is not worked out again, so it could be in any of them. That
+// makes some windows unknown that were empty for certain.
 func (p *parts) astray(seen *watched, o *rawdata.Observation) bool {
+	if len(seen.changed) > 0 {
+		return true
+	}
 	left := map[string]bool{} // by record, whether its time is not known either
 	for _, record := range seen.NoUnit {
 		left[record] = false
@@ -437,13 +457,11 @@ func (p *parts) astray(seen *watched, o *rawdata.Observation) bool {
 	for _, record := range seen.NoEvent {
 		left[record] = true
 	}
-	there := map[string]bool{}
 	for _, x := range p.frame.Items {
 		anytime, ok := left[x.Record]
 		if !ok {
 			continue
 		}
-		there[x.Record] = true
 		if unit := x.Column(p.denominator.Per); p.denominator.Per != Whole && unit != "" && unit != o.Unit {
 			continue
 		}
@@ -451,7 +469,7 @@ func (p *parts) astray(seen *watched, o *rawdata.Observation) bool {
 			return true
 		}
 	}
-	return seen.early && len(there) < len(left) // the dataset has dropped one since
+	return false
 }
 
 func (p *parts) count(given *labels, seen *watched, joined map[string][]string) (*Result, error) {
@@ -686,15 +704,19 @@ func (r *Result) total(row *Row, seen *rawdata.Observation, none rawdata.Missing
 	if row.Denominator == 0 && clear && (r.Score.Missing != Zero || none != rawdata.TrueZero) {
 		no(Empty, none)
 	}
-	complete := len(row.Reasons) == 0
-	if row.Undetermined > 0 && policy != Without {
+	complete, open := len(row.Reasons) == 0, row.Undetermined > 0 && policy != Without
+	if open {
 		no(HasOpen, rawdata.Unknown)
-		if policy == Bound && complete {
-			r.bound(row)
-		}
+	}
+	if r.truth.wrong { // whatever this unit has, the measurement has no numbers
+		no(Contradiction, rawdata.Unknown)
+		row.Bounds = &Bounds{Unknown: len(r.group(row).open), Used: r.used, Note: contradiction}
 		return
 	}
-	if !complete {
+	if open && policy == Bound && complete {
+		r.bound(row)
+	}
+	if open || !complete {
 		return
 	}
 	if r.Score.Aggregate == Share {

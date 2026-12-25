@@ -57,6 +57,7 @@ type Stalled struct {
 
 const (
 	rerun      = "依据旧版本测量，待重跑"
+	willRerun  = "依据旧版本测量，升级后将会待重跑"
 	usesUnread = "有运行、升级或模型读不出来，可能还有用途没有列出"
 	again      = "需重新确认"
 )
@@ -165,7 +166,7 @@ func (s *Store) previewUpgrade(study refs.Study, from, to refs.Ref, consumers []
 		switch u.Consumer.Kind {
 		case "run":
 			if u.Confirmed {
-				out.Runs = append(out.Runs, Stalled{u.Consumer, rerun})
+				out.Runs = append(out.Runs, Stalled{u.Consumer, willRerun})
 			}
 			continue
 		case "model", "experiment":
@@ -410,6 +411,11 @@ func (s *Store) ReadUpgrade(study refs.Study, upgrade refs.Ref) (*Progress, erro
 		}
 		out.Steps = append(out.Steps, x)
 	}
+	if slices.ContainsFunc(out.Steps, func(x Step) bool { return x.State == Done }) {
+		for i := range out.Runs {
+			out.Runs[i].Text = rerun
+		}
+	}
 	return out, nil
 }
 
@@ -444,7 +450,11 @@ func (s *Store) ResumeUpgrade(study refs.Study, by refs.Actor, upgrade refs.Ref)
 			return nil, err
 		}
 	}
-	return s.ReadUpgrade(study, upgrade)
+	p, err = s.ReadUpgrade(study, upgrade)
+	if err == nil && slices.ContainsFunc(p.Steps, func(x Step) bool { return x.State == Pending }) {
+		return nil, refs.ErrDamaged // the request of a step was used for something else
+	}
+	return p, err
 }
 
 // reasonOf tells what the researcher has to settle from a failure of the machine,
@@ -510,6 +520,9 @@ func (s *Store) move(study refs.Study, by refs.Actor, u *Upgrade, c Consumer, su
 	o, err := sole(done, c.Ref.Kind)
 	if err != nil || o.Ref.ID != c.Ref.ID || o.Ref.Version != c.Ref.Version+1 {
 		return refs.Ref{}, refuse("request_conflict")
+	}
+	if _, err = s.Journal.Resolve(o.Ref); err != nil { // an earlier request can have stored what is lost by now
+		return refs.Ref{}, errors.Join(refs.ErrDamaged, err)
 	}
 	return o.Ref, nil
 }

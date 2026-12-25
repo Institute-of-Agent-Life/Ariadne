@@ -216,52 +216,16 @@ func (t *table) fill(r *Reader, rules *ruleset.Reader) error {
 	return t.population(r)
 }
 
-// told finds the cases of which the numbers alone say what the rules made of them.
+// told is about every case that the researcher judged, without a look at what could be
+// worked out from the numbers. The table is the same whatever a rule says of the others.
 func (x *ErrorTable) told() []ruleset.Sighting {
 	t, in := x.of, map[string]bool{}
-	about := func(label string, of func(reference) bool) {
-		for _, c := range t.settled(label, slices.DeleteFunc(slices.Clone(t.cases), func(c reference) bool { return !of(c) })) {
+	for _, c := range t.cases {
+		if c.Status != coding.NotCovered {
 			in[c.Item] = true
 		}
 	}
-	for _, y := range x.Tallies {
-		about(y.Label, func(c reference) bool {
-			return c.Standing == y.Standing && (y.By == "" || c.item.Column(y.By) == y.Value)
-		})
-	}
-	for _, y := range x.Population {
-		about(y.Label, func(c reference) bool { return c.drawn })
-	}
 	return t.layer.told(t.dataset, t.given, in)
-}
-
-// settled looks at the cases of which a rule had a say. If it was as often right or wrong
-// as it can have been, each case is known.
-func (t *table) settled(label string, cases []reference) (out []reference) {
-	open := []reference{}
-	for _, c := range cases {
-		if c.Status != coding.NotCovered && slices.ContainsFunc(t.layer.Rulesets, func(rules refs.Ref) bool { return t.layer.ruled(c.guess, c.Item, rules) }) {
-			open = append(open, c)
-		}
-	}
-	is, not := []reference{}, []reference{}
-	for _, c := range open {
-		switch {
-		case c.Status != coding.Labelled:
-		case slices.Contains(c.Labels.IDs(), label):
-			is = append(is, c)
-		default:
-			not = append(not, c)
-		}
-	}
-	all := count(label, open)
-	if one(all.Misses, 0, len(is)) {
-		out = append(out, is...)
-	}
-	if one(all.FalsePositives, 0, len(not)) {
-		out = append(out, not...)
-	}
-	return out
 }
 
 // read finds the cases, and refuses labels that were made with them.
@@ -286,6 +250,12 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	if err != nil {
 		return err
 	}
+	origin := []coding.Reference{} // the cases under the definition that the labels come from
+	if t.layer.LabelMap != nil {
+		if origin, err = r.References(q.Set, t.layer.LabelMap.From); err != nil {
+			return err
+		}
+	}
 	frame, err := r.Frame(t.dataset)
 	if err != nil {
 		return err
@@ -296,6 +266,11 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	}
 	seq, opened := map[string]int{}, 0
 	inside := map[string]bool{} // events of the set, by their number in this log
+	for _, x := range slices.Concat(list, origin) {
+		if x.Event != nil {
+			inside[x.Event.ID] = true
+		}
+	}
 	for _, e := range log.Events {
 		seq[e.ID] = e.Seq
 		if e.Set != nil && e.Set.ID == q.Set.ID {
@@ -310,7 +285,8 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	}
 	chance := map[string]bool{}
 	for _, c := range set.Details.Items {
-		if chance[c.Item] = c.Prob != ""; c.Prob == "" {
+		// How likely it was is not shown while another set is closed.
+		if chance[c.Item] = c.Via != coding.Purposive; !chance[c.Item] {
 			t.chosen++
 		}
 	}
@@ -319,10 +295,8 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 		if err != nil {
 			return err
 		}
-		if x.Event != nil {
-			if inside[x.Event.ID] = true; seq[x.Event.ID] > q.UptoSeq {
-				x.Event, x.Status, x.Labels = nil, coding.NotCovered, nil
-			}
+		if x.Event != nil && seq[x.Event.ID] > q.UptoSeq {
+			x.Event, x.Status, x.Labels = nil, coding.NotCovered, nil
 		}
 		if len(t.definition.Judgeable(item)) > 0 {
 			t.Outside++

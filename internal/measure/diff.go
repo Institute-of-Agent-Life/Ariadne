@@ -3,6 +3,7 @@ package measure
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -36,14 +37,16 @@ type Totals struct {
 	Reasons      []string `json:"reasons"`
 }
 
-func (t *Totals) same(o *Totals) bool {
-	ends := func(b *Bounds) [2]string {
-		if b == nil || b.Low == nil {
-			return [2]string{}
+// same says whether two units come to the same numbers, or lack the same ones.
+func (r *Row) same(o *Row) bool {
+	numbers := func(x *Row) []any {
+		out := []any{x.Numerator, x.Denominator, x.Undetermined, len(x.Gap), x.Share, x.Score, x.Missing, x.Reasons}
+		if b := x.Bounds; b != nil {
+			out = append(out, b.Low, b.High, b.ScoreLow, b.ScoreHigh)
 		}
-		return [2]string{*b.Low, *b.High}
+		return out
 	}
-	return t.Numerator == o.Numerator && t.Denominator == o.Denominator && t.Undetermined == o.Undetermined && ends(t.Bounds) == ends(o.Bounds)
+	return reflect.DeepEqual(numbers(r), numbers(o))
 }
 
 type RowChange struct {
@@ -179,7 +182,9 @@ func changed(a, b *Spec, coding bool) (out []Part, err error) {
 }
 
 // common is the snapshot that can stand in for that of both measurements, or nil. It
-// has the layers of both, and it changes nothing about the constraints that hold.
+// has the layers of both. No constraint may hold for either snapshot in any combination
+// of the two, since it would lapse with the other. If both can stand in, their layers
+// are the same, so it does not matter which one does.
 func (s *Store) common(study refs.Study, a, b *Result) (*refs.Ref, error) {
 	if a.Coding == b.Coding {
 		return &a.Coding, nil
@@ -191,18 +196,20 @@ func (s *Store) common(study refs.Study, a, b *Result) (*refs.Ref, error) {
 		}
 		return err
 	})
-	holds := func(r *Result, in refs.Ref) bool {
-		x := r.Spec
-		x.Coding = in
-		used, _ := r.parts.policy.hold(x)
-		return len(used) == len(r.used)
+	if err != nil {
+		return nil, err
+	}
+	two := []*Result{a, b}
+	for n := range 16 {
+		x := Spec{Coding: two[n&1].Coding, Definition: two[n>>1&1].Definition, Score: two[n>>2&1].Score}
+		if used, _ := two[n>>3].parts.policy.hold(x); len(used) > 0 {
+			return nil, nil
+		}
 	}
 	switch {
-	case err != nil:
-		return nil, err
-	case p.standsFor(&q, b.Definition) && holds(b, a.Coding):
+	case p.standsFor(&q, b.Definition):
 		return &a.Coding, nil
-	case q.standsFor(&p, a.Definition) && holds(a, b.Coding):
+	case q.standsFor(&p, a.Definition):
 		return &b.Coding, nil
 	}
 	return nil, nil
@@ -304,23 +311,33 @@ func (d *Diff) compare(p, q *Result) {
 		if x[1] != nil {
 			c.B = x[1].totals()
 		}
-		c.Offsetting = c.A != nil && c.B != nil && touched[unit] && c.A.same(c.B)
+		c.Offsetting = c.A != nil && c.B != nil && touched[unit] && x[0].same(x[1])
 		d.Offsetting = d.Offsetting || c.Offsetting
 		d.Rows = append(d.Rows, c)
 	}
 }
 
 // kinds says how an item changed. It can be in several units, for example when
-// joined rows count.
+// joined rows count, and it enters and leaves each object that it speaks for.
 func kinds(was, is []Side) []string {
 	out := []string{}
-	counts := func(list []Side) bool { return slices.ContainsFunc(list, func(s Side) bool { return s.Counts }) }
-	switch a, b := counts(was), counts(is); {
-	case a && !b:
-		out = append(out, Left)
-	case b && !a:
+	objects := func(list []Side) (out []string) {
+		for _, x := range list {
+			out = append(out, x.Objects...)
+		}
+		return out
+	}
+	a, b := objects(was), objects(is)
+	lacks := func(list []string) func(string) bool {
+		return func(x string) bool { return !slices.Contains(list, x) }
+	}
+	if slices.ContainsFunc(b, lacks(a)) {
 		out = append(out, Entered)
-	case len(was) > 0 && len(is) > 0 && !slices.Equal(labelsOf(was), labelsOf(is)):
+	}
+	if slices.ContainsFunc(a, lacks(b)) {
+		out = append(out, Left)
+	}
+	if (len(a) > 0) == (len(b) > 0) && len(was) > 0 && len(is) > 0 && !slices.Equal(labelsOf(was), labelsOf(is)) {
 		out = append(out, Relabelled)
 	}
 	into := func(list []Side) string {

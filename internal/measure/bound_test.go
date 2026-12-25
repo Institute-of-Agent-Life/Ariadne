@@ -709,4 +709,111 @@ func TestLapsedConstraint(t *testing.T) {
 			equal(t, []any{d.Verdict, d.Component, d.Rows[0].A.Bounds.Low, d.Rows[0].B.Bounds.Low, []int{len(d.LapsedA), len(d.LapsedB)}}, []any{c.verdict, c.component, c.a, c.b, c.lapsed})
 		})
 	}
+
+	// One can hold for a snapshot in a combination that neither measurement is. Then the
+	// other snapshot does not stand in for it, whichever comes first.
+	y := t03{dataset: l.data("id,text\nu,说不准\n"), definition: l.define("", 0, tone("positive"))}
+	next, third := l.define("", 0, tone("positive", "negative")), l.define("", 0, tone("other"))
+	l.labelled(y.dataset, y.definition, "u:?")
+	l.labelled(y.dataset, next, "u:?")
+	y.coding = l.snap(y.dataset, y.definition, next)
+	l.labelled(y.dataset, third, "u:?")
+	a := Spec{Dataset: y.dataset, Definition: y.definition, Coding: y.coding, Denominator: l.counting(Counting{}), Score: share("positive")}
+	b := a
+	b.Definition, b.Coding, b.Policy = next, l.snapped(y.coding.ID, 1, y.dataset, third), l.policy(Handling{Kind: Bound})
+	y.definition = next
+	yes := l.fixed(y, "u", true)
+	both := func(a Spec) (p, q refs.Ref, there, back *Diff) {
+		p, q = l.measure("", 0, a), l.measure("", 0, b)
+		there, err := l.Diff(study, me, p, q)
+		must(t, err)
+		back, err = l.Diff(study, me, q, p)
+		must(t, err)
+		return p, q, there, back
+	}
+	parts := func(d *Diff) (out []string) {
+		for _, x := range d.Parts {
+			out = append(out, x.Component)
+		}
+		return out
+	}
+	a.Policy = l.policy(y.handling(yes))
+	label := a // which is about another one
+	label.Definition, label.Score = next, share("negative")
+	for name, c := range map[string]struct {
+		of    Spec
+		parts []string
+	}{
+		"under another definition": {a, []string{"definition", "coding", "undetermined_policy"}},
+		"for another label":        {label, []string{"coding", "undetermined_policy", "score.weights"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, there, back := both(c.of)
+			for _, d := range []*Diff{there, back} {
+				equal(t, []any{d.Verdict, parts(d), d.Cross}, []any{ManyChanged, c.parts, nil})
+			}
+		})
+	}
+	p, q, there, back := both(a)
+	for m, want := range map[refs.Ref]string{p: "1/1 1/1 1 1 1 1 1 ", q: "0/1 1/1 0 1 1 2 0 "} {
+		out, err := l.Cross(study, me, CrossRequest{m, Axis{"definition", []byte(text(t, a.Definition)), []byte(text(t, b.Definition))}, Axis{"undetermined_policy", []byte(text(t, a.Policy)), []byte(text(t, b.Policy))}})
+		must(t, err)
+		equal(t, ends(out.Cells[2].Rows[0].Bounds), want)
+	}
+	// One about a third snapshot holds for neither.
+	y.coding = l.snap(y.dataset, next)
+	a.Policy = l.policy(y.handling(yes))
+	p, q, there, back = both(a)
+	equal(t, []any{there.Verdict, parts(there), parts(back)}, []any{TwoChanged, []string{"definition", "undetermined_policy"}, []string{"definition", "undetermined_policy"}})
+	for i, c := range there.Cross.Cells {
+		equal(t, []any{c.Rows, len(c.Lapsed)}, []any{back.Cross.Cells[3-i].Rows, []int{1, 0, 1, 0}[i]})
+	}
+	equal(t, []any{there.Cross.Cells[0].Rows, there.Cross.Cells[3].Rows}, []any{l.computed(p).Rows, l.computed(q).Rows})
+}
+
+// Constraints that cannot all hold leave no number of the whole measurement, also of
+// units that they say nothing of and that have nothing open, wherever it is shown.
+func TestContradiction(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x := t03{dataset: l.data("id,text,group\np,五,d\nn,六,e\nm,七,f\n"), definition: l.define("", 0, tone("positive", "negative"))}
+	l.labelled(x.dataset, x.definition, "p:positive n:negative")
+	x.coding = l.snap(x.dataset, x.definition)
+	spec := Spec{Dataset: x.dataset, Definition: x.definition, Coding: x.coding, Denominator: l.counting(Counting{Per: "group"}), Policy: l.policy(Handling{Kind: Bound}), Score: share("positive")}
+	free := l.measure("rate", 0, spec)
+	for i, c := range []struct {
+		value bool // of p, which is positive
+		rows  []string
+		note  string
+		gap   *float64
+		csv   string
+	}{
+		{false, []string{"1 1 0 - - contradiction", "0 1 0 - - contradiction", "0 1 0 - - not_covered contradiction"}, contradiction, nil,
+			"d,,1,1,0,,,,unknown,rate@2\ne,,0,1,0,,,,unknown,rate@2\nf,,0,1,0,,,,not_collected,rate@2\n"},
+		{true, []string{"1 1 0 1/1 1", "0 1 0 0/1 0", "0 1 0 - - not_covered"}, "", new(100.0),
+			"d,,1,1,0,1,,,,rate@3\ne,,0,1,0,0,,,,rate@3\nf,,0,1,0,,,,not_collected,rate@3\n"},
+	} {
+		spec.Policy = l.policy(x.handling(l.fixed(x, "p", c.value)))
+		m := l.measure("rate", i+1, spec)
+		rows := l.computed(m).Rows
+		d, err := l.Diff(study, me, free, m)
+		must(t, err)
+		equal(t, []any{d.Component, len(d.Items), d.Offsetting}, []any{"undetermined_policy", 0, false})
+		cross, err := l.Cross(study, me, CrossRequest{free, Axis(d.Parts[0]), Axis{"score.direction", []byte(`"+"`), []byte(`"-"`)}})
+		must(t, err)
+		equal(t, cross.Cells[2].Rows, rows)
+		for k := range rows {
+			equal(t, brief(&rows[k]), c.rows[k])
+			equal(t, d.Rows[k].B, rows[k].totals())
+			e, err := l.Explain(study, me, m, rows[k].Unit)
+			must(t, err)
+			equal(t, []any{e.Row, strings.Contains(e.Formula, contradiction)}, []any{rows[k], c.note != ""})
+		}
+		g, err := l.Difference(study, me, m, "d", "e")
+		must(t, err)
+		equal(t, []any{g.Low, g.High, g.Note}, []any{c.gap, c.gap, c.note})
+		equal(t, strings.SplitN(string(l.exported(m).CSV), "\n", 2)[1], c.csv)
+	}
+	spec.Policy, spec.Score = l.policy(x.handling(l.fixed(x, "p", false))), Score{"+", []Weight{{"positive", "2"}}, Mean, Leave}
+	equal(t, brief(l.computed(l.measure("", 0, spec)).row(t, "d")), "2 1 0 - - contradiction") // so it is with a mean
 }

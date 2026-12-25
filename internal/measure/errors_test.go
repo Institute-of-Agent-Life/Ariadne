@@ -101,19 +101,26 @@ func checkOf(t testing.TB, labels []string, stratum, random int, purposive ...st
 	x.dataset = x.data(x.comments())
 	x.run = x.ran(x.ruleset, x.dataset)
 	x.coding = x.byRule(x.dataset, x.definition, x.run)
-	q := coding.SetRequest{Head: x.head("", 0), Role: coding.Check, Dataset: x.dataset, Selection: coding.Selection{Time: coding.TimeRule{Rule: "none", Reason: "同期"}, RandomN: random}}
+	q := coding.Selection{RandomN: random}
 	if stratum > 0 {
 		q.Strata = []coding.Stratum{{ID: "slow", Kind: "negative", Rule: coding.Rule{ContainsAny: []string{"慢"}}, N: stratum}}
 	}
 	if len(purposive) > 0 {
 		q.Purposive = x.items(x.dataset, purposive...)
 	}
-	o, err := x.Coding.SaveSet(study, me, q)
-	must(t, err)
-	o, err = x.Coding.SealSet(study, me, coding.Named{RequestID: x.next(), Set: o.Ref.ID, SetSHA256: o.Ref.SHA256})
-	must(t, err)
-	x.set = o.Ref
+	x.sealed(q)
 	return x
+}
+
+// sealed makes a check set, which is the one to ask about from here on.
+func (x *checked) sealed(q coding.Selection) {
+	x.t.Helper()
+	q.Time = coding.TimeRule{Rule: "none", Reason: "同期"}
+	o, err := x.Coding.SaveSet(study, me, coding.SetRequest{Head: x.head("", 0), Role: coding.Check, Dataset: x.dataset, Selection: q})
+	must(x.t, err)
+	o, err = x.Coding.SealSet(study, me, coding.Named{RequestID: x.next(), Set: o.Ref.ID, SetSHA256: o.Ref.SHA256})
+	must(x.t, err)
+	x.set = o.Ref
 }
 
 func (x *checked) opened() {
@@ -389,80 +396,94 @@ func TestErrorsOfAll(t *testing.T) {
 	}
 }
 
-// A mistake that all cases have, or none, says what the rules made of each. One that is
-// counted among some of them leaves it open. A case that nobody has judged tells nothing.
-func TestErrorsOfOne(t *testing.T) {
+// A table about cases that rules had a say in tells about the rules. So each of those that
+// the researcher judged is noted as seen, whatever the numbers are, and nobody else gets
+// the table.
+func TestErrorsNoted(t *testing.T) {
 	t.Parallel()
-	mixed := map[string][]string{"b1": {"slow"}, "b2": {"fine"}, "b5": {"fine"}, "b6": {"slow"}} // the rules are right about b1 and b5
-	x := checkOf(t, []string{"slow", "fine"}, 0, 0, "b1", "b2", "b5", "b6", "b7")
+	labels := map[string][]string{"b1": {"slow"}, "b2": {"fine"}, "b5": {"fine"}, "b6": {"slow"}, "b8": {unsure}} // the rules are right about b1 and b5
+	x := checkOf(t, []string{"slow", "fine"}, 0, 0, "b1", "b2", "b5", "b6", "b7", "b8")
 	x.opened()
-	for name, labels := range mixed {
+	for name, labels := range labels {
 		x.judge(x.dataset, &x.set, x.definition, name, labels...)
 	}
 	q, names, before := x.asked(), map[refs.Ref]string{x.ruleset: "X"}, x.last(x.dataset)
-	all, err := x.Errors(study, bot, q)
-	must(t, err)
-	equal(t, all.tally(coding.Independent, "", "", "slow"), "4 1 1 0 1 -\n")
-	equal(t, all, x.errors(q))
-	equal(t, x.last(x.dataset), before)
-	_, err = x.Errors(study, refs.Actor{}, q)
-	is(t, err, refs.ErrIdentity)
-
-	q.GroupBy = []string{"app"}
-	none, err := x.Errors(study, bot, q)
-	if is(t, err, refs.ErrIdentity); none != nil {
-		t.Fatal("shown", none)
+	for _, by := range []refs.Actor{bot, {}} {
+		none, err := x.Errors(study, by, q)
+		if is(t, err, refs.ErrIdentity); none != nil {
+			t.Fatal("shown", none)
+		}
 	}
 	open := filepath.Join(x.dir, "intents", study.Dir())
 	must(t, os.Chmod(open, 0500))
-	none, err = x.Errors(study, me, q)
+	none, err := x.Errors(study, me, q)
 	must(t, os.Chmod(open, 0700))
 	if err == nil || none != nil {
 		t.Fatal("told without a note", none, err)
 	}
 	equal(t, x.last(x.dataset), before)
 	first := x.errors(q)
-	equal(t, first.tally(coding.Independent, "app", "1", "slow"), "2 1 0 0 0 -\n")
-	equal(t, x.seen(x.dataset, names), []string{"Xb1 Xb2 Xb5 Xb6"})
+	equal(t, first.tally(coding.Independent, "", "", "slow"), "4 1 1 1 1 -\n")
+	// The table does not depend on what the rules say of b7, which nobody has judged.
+	equal(t, x.seen(x.dataset, names), []string{"Xb1 Xb2 Xb5 Xb6 Xb8"})
 	equal(t, x.errors(q), first) // and what was judged before stays independent
 	equal(t, x.last(x.dataset), before+1)
-
-	// If a label was missed nowhere, it was found in each case that has it.
-	x = checkOf(t, []string{"slow", "fine"}, 0, 0, "b1", "b2", "b3", "b5", "b6")
-	x.opened()
-	for name, labels := range map[string][]string{"b1": {"slow"}, "b2": {"slow"}, "b3": {"fine"}, "b5": {"fine"}, "b6": nil} {
-		x.judge(x.dataset, &x.set, x.definition, name, labels...)
-	}
-	e := x.errors(x.asked())
-	equal(t, []string{e.tally(coding.Independent, "", "", "slow"), e.tally(coding.Independent, "", "", "fine")}, []string{"5 1 0 0 0 -\n", "5 1 1 0 0 -\n"})
-	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"Xb1 Xb2"})
-
-	// An estimate that rests on the only case that was drawn by chance tells about that.
-	x = checkOf(t, []string{"slow", "fine"}, 0, 1, "b1", "b2", "b5", "b6")
-	x.opened()
-	chance := ""
-	for name, prob := range x.drawn() {
-		labels := mixed[name]
-		if prob != "" {
-			chance, labels = name, []string{"slow"}
-		}
-		x.judge(x.dataset, &x.set, x.definition, name, labels...)
-	}
-	equal(t, x.errors(x.asked()).Population[0].Cases, 1)
-	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"X" + chance})
-
-	// What no case was found to have was missed in all that have it.
-	x = check(t, 0, 0, "b1", "b2", "b3", "b5", "b6", "b7")
-	x.opened()
-	for name, labels := range map[string][]string{"b1": {"slow", "crash"}, "b2": {"fine", "crash"}, "b3": {"slow"}, "b5": {"fine"}, "b6": {"slow"}, "b7": {"fine"}} {
-		x.judge(x.dataset, &x.set, x.definition, name, labels...)
-	}
-	e = x.errors(x.asked())
-	equal(t, []string{e.tally(coding.Independent, "", "", "slow"), e.tally(coding.Independent, "", "", "crash")}, []string{"6 1 1 0 0 -\n", "6 0 2 0 0 -\n"})
-	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"Xb1 Xb2 Xb3 Xb5 Xb6 Xb7"})
 }
 
-// Somebody who saw what the rules say can no longer measure them.
+// That a rule gives no label is something that it says too. What no rule had a say in
+// everybody may know.
+func TestErrorsOfSilence(t *testing.T) {
+	t.Parallel()
+	x := &checked{lab: fresh(t)}
+	x.definition = x.define("", 0, tone("slow"))
+	x.ruleset = x.approved(x.data("id,text\nz,很慢\n"), x.definition, x.rule(x.definition, ruleset.Expr{ContainsAny: []string{"慢"}}, "slow"))
+	x.dataset = x.data("id,text\nb1,还行\n")
+	x.coding = x.byRule(x.dataset, x.definition, x.ran(x.ruleset, x.dataset))
+	x.sealed(coding.Selection{Purposive: x.items(x.dataset, "b1")})
+	x.opened()
+	x.judge(x.dataset, &x.set, x.definition, "b1", unsure)
+	q := x.asked()
+	equal(t, x.errors(q).tally(coding.Independent, "", "", "slow"), "0 0 0 0 1 -\n")
+	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"Xb1"})
+	q.Prediction.Coding = x.snap(x.dataset, x.definition)
+	before := x.last(x.dataset)
+	all, err := x.Errors(study, bot, q)
+	must(t, err)
+	equal(t, all.tally(coding.Independent, "", "", "slow"), "0 0 0 0 1 -\n")
+	equal(t, x.last(x.dataset), before)
+}
+
+// While another check set is closed nobody is told how likely a case was. That it was
+// drawn by chance is no secret, so it is not taken for one that somebody chose.
+func TestErrorsWithheld(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		seen    bool // the rules, before the first judgment
+		reasons []string
+		texts   []string
+	}{
+		"independent": {false, []string{}, slices.Repeat([]string{"无法估计总体 other_set_closed 0"}, 6)},
+		"seen before": {true, []string{"not_all_independent"}, []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := check(t, 0, 4)
+			x.sealed(coding.Selection{RandomN: 3})
+			x.opened()
+			equal(t, slices.Collect(maps.Values(x.drawn())), []string{"", "", ""})
+			if c.seen {
+				_, err := x.Rules.Preview(study, me, x.asks(x.ruleset, x.dataset))
+				must(t, err)
+			}
+			x.judged()
+			e, texts := x.errors(x.asked()), []string{}
+			for _, p := range e.Population {
+				texts = append(texts, fmt.Sprint(p.Text, " ", strings.Join(p.Reasons, " "), " ", p.Aside))
+			}
+			equal(t, []any{e.Reasons, texts}, []any{c.reasons, c.texts})
+		})
+	}
+}
+
 func TestErrorsSeen(t *testing.T) {
 	t.Parallel()
 	x := check(t, 0, 8)
@@ -494,6 +515,22 @@ func TestErrorsSeen(t *testing.T) {
 	loose.judge(loose.dataset, nil, loose.definition, "b5", truth["b5"]...)
 	q := loose.asked()
 	q.Prediction.Coding = loose.snap(loose.dataset, loose.definition)
+	_, err = loose.Errors(study, me, q)
+	refused(t, err, "reference_in_prediction")
+
+	// So it does if it was made under another definition, whose labels have other names
+	// here, even when the judgment under this one came with the set.
+	loose = check(t, 0, 8)
+	from := loose.define("", 0, tone("slow", "fine", "crash"))
+	loose.opened()
+	loose.judge(loose.dataset, nil, from, "b5", truth["b5"]...)
+	loose.judged()
+	o, err := loose.SaveCoding(study, me, CodingRequest{Head: loose.head("", 0), Dataset: loose.dataset, LastSeq: loose.last(loose.dataset), Layers: []LayerRequest{
+		{loose.definition, judged, &Mapping{from, renamed("slow", "slow", "fine", "fine", "crash", "crash"), "只是改名"}}}})
+	must(t, err)
+	q = loose.asked()
+	loose.errors(q) // which has nothing to do with labels that somebody else goes by
+	q.Prediction.Coding = o.Ref
 	_, err = loose.Errors(study, me, q)
 	refused(t, err, "reference_in_prediction")
 

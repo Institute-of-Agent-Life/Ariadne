@@ -97,20 +97,37 @@ func (g *Gap) told() []ruleset.Sighting {
 			items = append(items, item)
 		}
 	}
-	if g.Low != nil && !g.other(1) && !g.other(-1) {
+	known := map[string]bool{}
+	for _, item := range items {
+		known[item] = true
+	}
+	if g.of.members(known); g.Low != nil && !g.other(1, known) && !g.other(-1, known) {
 		rows = g.rows
 	}
 	return g.of.tells(nil, rows, items...)
 }
 
-// other says whether both numerators could be some steps further up or down.
-func (g *Gap) other(steps int) bool {
+// other says whether both numerators could be some steps further up or down, although
+// what somebody knows stays what it is.
+func (g *Gap) other(steps int, known map[string]bool) bool {
 	a, b := g.groups[0].denominator, g.groups[1].denominator
 	step := int(new(big.Int).GCD(nil, nil, big.NewInt(int64(a)), big.NewInt(int64(b))).Int64())
-	return !slices.ContainsFunc(g.groups, func(x *group) bool {
-		n := x.positive + steps*x.denominator/step
-		return n < 0 || n > x.denominator-len(x.open)
-	})
+	for i, x := range g.groups {
+		n, most := x.positive+steps*x.denominator/step, x.denominator-len(x.open)
+		for k := range g.rows[i].Entries {
+			e := &g.rows[i].Entries[k]
+			if e.Status != coding.Labelled || len(g.of.guess(e, known).items) > 0 {
+				continue
+			}
+			if most--; *e.Value == "1" {
+				n--
+			}
+		}
+		if n < 0 || n > most {
+			return false
+		}
+	}
+	return true
 }
 
 // tells is what somebody learns about the rules who sees some rows with their items,
@@ -130,11 +147,8 @@ func (r *Result) tells(rows, sums []Row, items ...string) []ruleset.Sighting {
 			}
 		}
 	}
-	for _, row := range slices.Concat(rows, sums) {
-		if row.Bounds == nil {
-			continue
-		}
-		for _, c := range r.used {
+	for _, c := range r.used {
+		if len(rows)+len(sums) > 0 { // each row says whether they can all hold
 			for _, item := range c.items() {
 				in[item] = true
 			}
@@ -193,15 +207,26 @@ type guess struct {
 
 func (x *guess) counts() bool { return !one(x.status, coding.Excluded, Unclear) }
 
-// alone finds the only item of a unit of which nobody knows the labels. Whatever is said
-// of the unit is said of it.
+// alone finds the only object or item of a unit of which nobody knows the labels.
 func (r *Result) alone(rows []Row) (items []string) {
 	for i := range rows {
-		if all := r.guesses(&rows[i], nil); len(all) == 1 {
+		if all := r.guesses(&rows[i], nil); lone(all) {
 			items = append(items, all[0].items...)
 		}
 	}
 	return items
+}
+
+// lone is true of one object, and of several that the same item speaks for. Whatever is
+// said of all of them is said of that.
+func lone(all []guess) bool {
+	items := map[string]bool{}
+	for _, x := range all {
+		for _, item := range x.items {
+			items[item] = true
+		}
+	}
+	return len(all) == 1 || len(items) == 1
 }
 
 func (r *Result) guesses(row *Row, known map[string]bool) (out []guess) {
@@ -232,7 +257,7 @@ func evident(all []guess) (items []string) {
 		}
 	}
 	switch {
-	case len(all) == 1:
+	case lone(all):
 		told = all
 	case in > 0 && in < hanging:
 		told = nil // nobody can tell which

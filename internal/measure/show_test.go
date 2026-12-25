@@ -299,8 +299,9 @@ func TestShownByNumbers(t *testing.T) {
 	}{
 		"what is open": {compared(x.m, "1", "2"), "Xa Yh"},
 		// Which pairs of numerators have the same difference depends on the units.
-		"beside one comment":      {compared(x.m, "3", "1"), "Xa Xb Xf Yh"},
-		"a constraint not listed": {compared(constrained, "1", "2"), "Xa Xb Xd Yh"},
+		"beside one comment": {compared(x.m, "3", "1"), "Xa Xb Xf Yh"},
+		// B and d are the same, and whichever they are, this is the difference only if e is not slow.
+		"a constraint not listed": {compared(constrained, "1", "2"), "Xa Xb Xd Ye Yh"},
 		"a table":                 {table(nil), "Xf"},
 		// Those without the word are known to be left out, so one is alone.
 		"some by their words": {table(&ruleset.Expr{ContainsAny: []string{"慢"}}), "Xd Xf Xi"},
@@ -320,16 +321,129 @@ func TestShownByNumbers(t *testing.T) {
 		t.Run(name, func(t *testing.T) { x.shows(t, c.ask, c.want) })
 	}
 
+	// One comment that speaks for several objects is still the only one, whether nobody can
+	// tell what it is or its value is neither the least nor the most.
+	topics := []refs.Ref{x.issue(x.dataset, "a", "很", 0), x.issue(x.dataset, "a", "慢", 1), x.issue(x.dataset, "f", "又", 0), x.issue(x.dataset, "f", "慢", 1)}
+	twice := x.spec
+	twice.Policy, twice.Denominator = x.policy(Handling{Kind: Keep}), x.counting(Counting{Unit: PerIssue, Per: "app", Issues: topics})
+	open := x.measure("twice", 0, twice)
+	t.Run("one comment about two things", func(t *testing.T) {
+		x.shows(t, func(l *lab, by refs.Actor) (any, error) {
+			_, err := l.Difference(study, by, open, "1", "2")
+			if no := (*library.Refused)(nil); errors.As(err, &no) {
+				return no.Reasons, nil
+			}
+			return nil, err
+		}, "Xa Yh")
+	})
+	twice.Score = Score{"+", []Weight{{"slow", "1"}, {"fine", "2"}}, Mean, Leave}
+	twice.Denominator = x.counting(Counting{Unit: PerIssue, Per: "app", Issues: topics[2:]})
+	middle := x.measure("middle", 0, twice)
+	t.Run("a mean of one comment about two things", func(t *testing.T) {
+		x.shows(t, func(l *lab, by refs.Actor) (any, error) {
+			return nothing(l.Export(study, by, ExportRequest{"table", middle}))
+		}, "Xf")
+	})
+
+	// What the researcher judged cannot be otherwise. So if there is no difference to that,
+	// the rule must have said the same.
+	y := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
+	e := y.define("", 0, tone("slow"))
+	first := y.data("id,text\nz,很慢\n")
+	y.dataset = y.data("id,text,app\na,很慢,1\nb,不好说,2\nc,不好说,3\nd,慢,4\ne,还慢,4\nf,不好说,5\ng,也不好说,5\n")
+	y.labelled(y.dataset, e, "b:slow f:slow")
+	y.judge(y.dataset, nil, e, "c")
+	y.judge(y.dataset, nil, e, "g")
+	set := y.approved(first, e, y.rule(e, ruleset.Expr{ContainsAny: []string{"很慢", "还慢"}}, "slow"))
+	run := y.ran(set, y.dataset)
+	y.names[set] = "X"
+	o, err := y.SaveCoding(study, me, CodingRequest{Head: y.head("", 0), Dataset: y.dataset, LastSeq: y.last(y.dataset), Layers: []LayerRequest{{Definition: e, Sources: []Source{{Kind: Judged}, {Kind: Ran, Run: &run}}}}})
+	must(t, err)
+	y.m = y.measure("", 0, Spec{Dataset: y.dataset, Definition: e, Coding: o.Ref, Denominator: y.counting(Counting{Per: "app"}), Policy: y.policy(Handling{Kind: Bound}), Score: share("slow")})
+	for unit, name := range map[string]string{"2": "beside a yes", "3": "beside a no", "5": "beside one of each"} {
+		t.Run(name, func(t *testing.T) { y.shows(t, compared(y.m, "1", unit), "Xa") })
+	}
+
 	// To refuse is to say something as well.
 	kept := x.spec
 	kept.Policy = x.policy(Handling{Kind: Keep})
 	m := x.measure("kept", 0, kept)
 	l := x.copied(t)
-	_, err := l.Difference(study, bot, m, "3", "1")
+	_, err = l.Difference(study, bot, m, "3", "1")
 	is(t, err, refs.ErrIdentity)
 	_, err = l.Difference(study, me, m, "3", "1")
 	refused(t, err, HasOpen)
 	equal(t, l.seen(x.dataset, x.names), []string{"Xf"})
+}
+
+// Whether a constraint still holds tells whether a rule has given the item a label since
+// it was made, be the answer yes or no.
+func TestShownByConstraint(t *testing.T) {
+	t.Parallel()
+	x := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
+	d := x.define("", 0, tone("positive"))
+	first := x.data("id,text\nz,很慢\n")
+	x.dataset = x.data("id,text\nu,很慢\nv,还行\nw,也行\n")
+	x.judge(x.dataset, nil, d, "w", "positive")
+	y := t03{dataset: x.dataset, definition: d}
+	hit, miss, own := x.fixed(y, "u", true), x.fixed(y, "v", true), x.fixed(y, "w", true)
+	set := x.approved(first, d, x.rule(d, ruleset.Expr{ContainsAny: []string{"慢"}}, "positive"))
+	run := x.ran(set, x.dataset)
+	x.names[set] = "X"
+	o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: d, Sources: []Source{{Kind: Judged}, {Kind: Ran, Run: &run}}}}})
+	must(t, err)
+	y.coding = o.Ref
+	x.m = x.measure("", 0, Spec{Dataset: x.dataset, Definition: d, Coding: y.coding, Denominator: x.counting(Counting{}), Policy: x.policy(Handling{Kind: Keep}), Score: share("positive")})
+	saved := func(l *lab, by refs.Actor, id string, list ...Constraint) (any, error) {
+		o, err := l.SavePolicy(study, by, PolicyRequest{library.Head{RequestID: id}, y.handling(list...)})
+		if no := (*library.Refused)(nil); errors.As(err, &no) {
+			return no.Reasons, nil
+		} else if err != nil {
+			return nil, err
+		}
+		return o, nil
+	}
+	for name, c := range map[string]struct {
+		list []Constraint
+		want string
+	}{
+		"a rule gave it one":  {[]Constraint{hit}, "Xu"},
+		"no rule did":         {[]Constraint{miss}, "Xv"},
+		"one after the other": {[]Constraint{own, miss, hit}, "Xu Xv"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x.shows(t, func(l *lab, by refs.Actor) (any, error) { return saved(l, by, "policy", c.list...) }, c.want)
+		})
+	}
+	// Of what the researcher judged it tells nothing.
+	l := x.copied(t)
+	_, err = saved(l, me, "own", own)
+	must(t, err)
+	equal(t, l.seen(x.dataset, x.names), []string{})
+	// If it is stored and cannot be noted, nobody is told, and the same request makes up for it.
+	log := filepath.Join(l.dir, "coding", study.Dir(), "datasets", x.dataset.ID)
+	must(t, errors.Join(os.Chmod(filepath.Join(log, "events.jsonl"), 0400), os.Chmod(log, 0500)))
+	got, err := saved(l, me, "policy", miss)
+	must(t, errors.Join(os.Chmod(log, 0700), os.Chmod(filepath.Join(log, "events.jsonl"), 0600)))
+	if err == nil || got != nil {
+		t.Fatal("told without a note", got, err)
+	}
+	got, err = saved(l, me, "policy", miss)
+	must(t, err)
+	equal(t, got, l.latest("undetermined_policy", got.(refs.Object).Ref.ID))
+	equal(t, l.seen(x.dataset, x.names), []string{"Xv"})
+	// So it does if the program ended between the two.
+	l = x.copied(t)
+	q := PolicyRequest{library.Head{RequestID: "policy"}, y.handling(miss)}
+	stored, err := l.put(study, me, q.Head, "undetermined_policy", q, func(*Reader, *refs.Tx) (any, error) {
+		return Policy{"ariadne.undetermined-policy/v1", q.Handling}, nil
+	})
+	must(t, err)
+	equal(t, l.seen(x.dataset, x.names), []string{})
+	got, err = saved(l, me, "policy", miss)
+	must(t, err)
+	equal(t, got, any(stored))
+	equal(t, l.seen(x.dataset, x.names), []string{"Xv"})
 }
 
 // If the numbers of a unit leave no doubt about any of its comments, they tell what each
@@ -397,19 +511,27 @@ func TestShownByTotals(t *testing.T) {
 func TestShownByAccount(t *testing.T) {
 	t.Parallel()
 	x := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
-	d := x.define("", 0, tone("slow"))
+	d := x.define("", 0, tone("slow", "fine"))
 	first := x.data("id,text\nz,很慢\n")
-	x.dataset = x.data("id,text,account\na,很慢,p\nb,真慢,p\nc,又慢,q\n")
+	x.dataset = x.data("id,text,account\na,很慢,p\nb,真慢,p\nc,又慢,q\nd,还慢,r\ne,也慢,r\n")
 	x.judge(x.dataset, nil, d, "a", "slow")
 	set := x.approved(first, d, x.rule(d, ruleset.Expr{ContainsAny: []string{"慢"}}, "slow"))
 	x.names[set] = "X"
 	run := x.ran(set, x.dataset)
 	o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: d, Sources: []Source{{Kind: Judged}, {Kind: Ran, Run: &run}}}}})
 	must(t, err)
-	x.m = x.measure("", 0, Spec{Dataset: x.dataset, Definition: d, Coding: o.Ref, Denominator: x.counting(Counting{Unit: PerAccount}), Policy: x.policy(Handling{Kind: Keep}), Score: share("slow")})
-	x.shows(t, func(l *lab, by refs.Actor) (any, error) {
-		return nothing(l.Export(study, by, ExportRequest{"table", x.m}))
-	}, "Xc")
+	spec := Spec{Dataset: x.dataset, Definition: d, Coding: o.Ref, Denominator: x.counting(Counting{Unit: PerAccount}), Policy: x.policy(Handling{Kind: Keep}), Score: share("slow")}
+	x.m = x.measure("", 0, spec)
+	table := func(m refs.Ref) func(*lab, refs.Actor) (any, error) {
+		return func(l *lab, by refs.Actor) (any, error) {
+			return nothing(l.Export(study, by, ExportRequest{"table", m}))
+		}
+	}
+	x.shows(t, table(x.m), "Xc Xd Xe")
+	// The mean of one account alone is that of its comments, whether or not it could be more.
+	spec.Denominator = x.counting(Counting{Unit: PerAccount, Filter: &ruleset.Expr{Field: "account", In: []string{"r"}}})
+	spec.Score = Score{"+", []Weight{{"slow", "1"}, {"fine", "2"}}, Mean, Leave}
+	x.shows(t, table(x.measure("", 0, spec)), "Xd Xe")
 }
 
 // Whoever was told that an item is open because of rules no longer judges it on their

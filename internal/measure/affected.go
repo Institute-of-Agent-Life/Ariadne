@@ -10,6 +10,9 @@ import (
 
 const unreadable = "读不出来"
 
+// sources says of what a study may have more than is listed.
+var sources = map[string]string{modelsUnread: "有模型、字典或草稿读不出来", runsUnread: "运行读不出来"}
+
 // Get tells the causal package of a measurement and its exports.
 func (s *Store) Get(measurement refs.Ref) (causal.Measurement, error) {
 	out, d := causal.Measurement{Ref: measurement}, disk{s.Journal.Root, measurement.Study}
@@ -64,12 +67,13 @@ func (s *Store) Affected(study refs.Study, from []refs.Ref) (uses, unread []rule
 	doubts := []Use{}
 	for _, m := range found {
 		add("measure", m)
-		list, runs, err := s.consumers(study, m, exports)
-		if err != nil {
-			unsure("study", entire(study), unreadable)
-		}
-		for _, id := range runs {
-			unsure("run", refs.Ref{Study: study, ID: id}, unreadable)
+		list, lacks, _ := s.consumers(study, m, exports) // what an error is about is in the second list
+		for _, x := range lacks {
+			if why, ok := sources[x]; ok {
+				unsure("study", entire(study), why)
+			} else {
+				unsure("run", refs.Ref{Study: study, ID: x}, unreadable)
+			}
 		}
 		for _, u := range list {
 			if !u.Confirmed {

@@ -156,6 +156,15 @@ func TestP11_T02_Cross(t *testing.T) {
 		t.Fatal("nothing cancelled out")
 	}
 
+	// In the other direction the same count is another score.
+	turned := x.cell(coding.Keep, 3)
+	turned.Score.Direction = "-"
+	at["turned"] = l.measure("", 0, turned)
+	t.Run("another direction", func(t *testing.T) {
+		d := diff("keep1", "turned")
+		equal(t, []any{d.Offsetting, d.Rows[0].A.Share, d.Rows[0].B.Share, d.Rows[0].A.Score, d.Rows[0].B.Score, items(d)}, []any{false, "3/8", "3/8", "0.375", "0.625", "r3:label r4:label"})
+	})
+
 	// Somebody could not tell about the comment that was missing. That is no gap,
 	// and no no either.
 	before := l.computed(at["keep2"])
@@ -212,6 +221,15 @@ func TestP11_T02_Cross(t *testing.T) {
 			t.Fatal(i, c.Reason)
 		}
 	}
+
+	// A judgment that was missing adds nothing, and still there is a score by now.
+	l.judge(x.dataset, nil, x.definitions[1], "r2", "negative")
+	next.Coding = l.snapped(x.coding.ID, 2, x.dataset, x.definitions[1])
+	at["filled"] = l.measure("", 0, next)
+	t.Run("no gap any more", func(t *testing.T) {
+		d := diff("keep2", "filled")
+		equal(t, []any{brief(l.computed(at["keep2"]).row(t, Whole)), brief(l.computed(at["filled"]).row(t, Whole)), items(d), d.Offsetting}, []any{"1 8 0 - - not_covered", "1 8 0 1/8 0.125", "r2:label", false})
+	})
 
 	// Another dataset is only listed beside it.
 	other := l.data("id,text\nr1,别的\n")
@@ -537,21 +555,38 @@ func TestDenominator(t *testing.T) {
 	l.labelled(dataset, d, "a:angry")
 	l.judge(dataset, nil, d, "b")
 	l.judge(dataset, nil, d, "c")
-	about := func(topic, quote string, from int, items ...string) refs.Ref {
-		q := rawdata.IssueRequest{Head: l.head("", 0), Topic: topic}
-		for _, name := range items {
-			ref := l.record(dataset, name)
-			q.States = append(q.States, rawdata.Said{Record: ref, State: rawdata.New, Quote: &rawdata.Quote{Record: ref, Span: library.Span{from, from + len([]rune(quote))}, Quote: quote}})
-		}
-		o, err := l.Raw.SaveIssue(study, me, q)
-		must(t, err)
-		return o.Ref
-	}
+	crash, slow := l.issue(dataset, "a", "闪退", 0), l.issue(dataset, "a", "很慢", 3)
 	x := Spec{Dataset: dataset, Definition: d, Coding: l.snap(dataset, d), Policy: l.policy(Handling{Kind: Keep}), Score: share("angry"),
-		Denominator: l.counting(Counting{Unit: PerIssue, Issues: []refs.Ref{about("闪退", "闪退", 0, "a"), about("慢", "很慢", 3, "a")}})}
+		Denominator: l.counting(Counting{Unit: PerIssue, Issues: []refs.Ref{crash, slow}})}
 	r := l.computed(l.measure("", 0, x)).row(t, Whole)
 	equal(t, brief(r), "2 2 0 2/2 1")
 	equal(t, l.aside(dataset, r, noIssue), "b c")
+	// A comment that still counts can count for less, or for something else.
+	issues := func(list ...refs.Ref) refs.Ref {
+		x.Denominator = l.counting(Counting{Unit: PerIssue, Issues: list})
+		return l.measure("", 0, x)
+	}
+	two, first, second := issues(crash, slow), issues(crash), issues(slow)
+	for _, c := range []struct {
+		a, b refs.Ref
+		want string
+	}{
+		{two, first, "2/2 1/1 false [left] 2 1"},
+		{first, two, "1/1 2/2 false [entered] 1 2"},
+		{first, second, "1/1 1/1 true [entered left] 1 1"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			d, err := l.Diff(study, me, c.a, c.b)
+			must(t, err)
+			if len(d.Items) != 1 || d.Items[0].Item != l.items(dataset, "a")[0] {
+				t.Fatal(text(t, d.Items))
+			}
+			in := func(s []Side) int {
+				return strings.Count(text(t, s), `"`+crash.ID+`"`) + strings.Count(text(t, s), `"`+slow.ID+`"`)
+			}
+			equal(t, fmt.Sprint(*d.Rows[0].A.Share, " ", *d.Rows[0].B.Share, " ", d.Offsetting, " ", d.Items[0].Kinds, " ", in(d.Items[0].A), " ", in(d.Items[0].B)), c.want)
+		})
+	}
 
 	// The second version of a comment does not mention the issue of the first.
 	b1, s1 := l.enter("edited", "2025-01-01", "2025-05-01", "id,text\ne,闪退\n")
@@ -580,6 +615,24 @@ func TestDenominator(t *testing.T) {
 	x.Denominator = l.counting(Counting{Unit: PerRow})
 	_, err = l.SaveMeasurement(study, me, MeasurementRequest{l.head("", 0), x})
 	refused(t, err, "join_missing_or_ambiguous")
+}
+
+// A comment that is left out no longer speaks for its account, although another does.
+func TestLeftBesideAnother(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data("id,text,account\na,很慢,p\nb,真慢,p\n")
+	d := l.define("", 0, tone("slow"))
+	l.labelled(dataset, d, "a:slow b:slow")
+	x := Spec{Dataset: dataset, Definition: d, Coding: l.snap(dataset, d), Policy: l.policy(Handling{Kind: Keep}), Score: share("slow"), Denominator: l.counting(Counting{Unit: PerAccount})}
+	both := l.measure("", 0, x)
+	x.Denominator = l.counting(Counting{Unit: PerAccount, Filter: &ruleset.Expr{ContainsAny: []string{"很"}}})
+	r, err := l.Diff(study, me, both, l.measure("", 0, x))
+	must(t, err)
+	if len(r.Items) != 1 || r.Items[0].Item != l.items(dataset, "b")[0] {
+		t.Fatal(text(t, r.Items))
+	}
+	equal(t, []any{*r.Rows[0].A.Share, *r.Rows[0].B.Share, r.Items[0].Kinds, len(r.Items[0].A[0].Objects), len(r.Items[0].B[0].Objects)}, []any{"1/1", "1/1", []string{Left}, 1, 0})
 }
 
 // A comment that belongs to two rows of the other table counts twice, and one that

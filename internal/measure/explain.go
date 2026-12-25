@@ -123,28 +123,31 @@ func (r *Result) formula(row *Row) string {
 type Side struct {
 	Unit string `json:"unit"`
 	ItemState
-	Counts bool `json:"counts"` // it speaks for something in the denominator
+	Objects []string `json:"objects"` // in the denominator that it speaks for
 }
 
 // sides puts an item where the result has it. One in no row is in no unit.
 func (r *Result) sides() map[string][]Side {
 	out := map[string][]Side{}
-	add := func(unit string, m Member, counts bool) {
-		counts = counts && m.Status != coding.Excluded
+	add := func(unit string, m Member, objects ...string) {
 		i := slices.IndexFunc(out[m.Item], func(s Side) bool { return s.Unit == unit })
 		if i < 0 {
-			i, out[m.Item] = len(out[m.Item]), append(out[m.Item], Side{unit, m.ItemState, false})
+			i, out[m.Item] = len(out[m.Item]), append(out[m.Item], Side{unit, m.ItemState, []string{}})
 		}
-		out[m.Item][i].Counts = out[m.Item][i].Counts || counts
+		out[m.Item][i].Objects = append(out[m.Item][i].Objects, objects...)
 	}
 	for _, row := range r.Rows {
 		for _, e := range row.Entries {
 			for _, m := range e.Items {
-				add(row.Unit, m, e.Counts)
+				if e.Counts && m.Status != coding.Excluded {
+					add(row.Unit, m, e.Object)
+				} else {
+					add(row.Unit, m)
+				}
 			}
 		}
 		for _, m := range row.NoObject {
-			add(row.Unit, m, false)
+			add(row.Unit, m)
 		}
 	}
 	return out

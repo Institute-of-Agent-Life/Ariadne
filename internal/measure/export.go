@@ -297,9 +297,12 @@ type NoteRequest struct {
 	Purpose
 }
 
-// modelsUnread stands in a list of what is unread for a model, an entry of the
-// dictionary or a draft that is damaged.
-const modelsUnread = "models"
+// What stands in a list of what is unread for a whole source: that some model, entry of
+// the dictionary or draft is damaged, or that nobody can tell what runs there are.
+const (
+	modelsUnread = "models"
+	runsUnread   = "runs"
+)
 
 // Uses lists all uses of one version of a measurement. Unread are archived runs,
 // upgrades and models of which nobody can tell whether they have to do with it.
@@ -322,8 +325,8 @@ func (s *Store) Uses(study refs.Study, measurement refs.Ref) (uses []Use, unread
 		return nil, nil, err
 	}
 	uses, unread, err = s.consumers(study, measurement, exports)
-	if err != nil && len(uses)+len(unread) > 0 { // nothing at all would look as if there was no use
-		unread, err = append(unread, modelsUnread), nil
+	if len(uses) > 0 || slices.ContainsFunc(unread, func(x string) bool { return !one(x, modelsUnread, runsUnread) }) {
+		err = nil // nothing at all would look as if there was no use
 	}
 	for i := range uses {
 		if moved && uses[i].Confirmed && uses[i].Consumer.Kind == "run" {
@@ -339,12 +342,17 @@ func (s *Store) Uses(study refs.Study, measurement refs.Ref) (uses []Use, unread
 }
 
 // consumers takes no lock, so that it can also be asked while one is held. With an
-// error it still gives all that could be read.
+// error it still gives all that could be read, and unread names the source.
 func (s *Store) consumers(study refs.Study, measurement refs.Ref, exports []Export) ([]Use, []string, error) {
-	out, unread, damaged := []Use{}, []string{}, error(nil)
+	out, unread := []Use{}, []string{}
+	var runs []Run
+	var noModel, noRun error
+	if s.Runs != nil {
+		runs, unread, noRun = s.Runs.List(study)
+	}
 	if s.Causal != nil {
 		var list []library.Use
-		list, damaged = s.Causal.Uses(study, []refs.Ref{measurement})
+		list, noModel = s.Causal.Uses(study, []refs.Ref{measurement})
 		for _, x := range list {
 			i := slices.IndexFunc(out, func(u Use) bool { return u.Consumer == x.User })
 			if i < 0 {
@@ -354,13 +362,6 @@ func (s *Store) consumers(study refs.Study, measurement refs.Ref, exports []Expo
 				out[i].Elements = append(out[i].Elements, x.Element)
 			}
 		}
-	}
-	if s.Runs == nil {
-		return out, unread, damaged
-	}
-	runs, unread, err := s.Runs.List(study)
-	if err != nil {
-		return out, unread, errors.Join(damaged, err)
 	}
 	for _, run := range runs {
 		read, same := false, false
@@ -379,7 +380,13 @@ func (s *Store) consumers(study refs.Study, measurement refs.Ref, exports []Expo
 		}
 		out = append(out, u)
 	}
-	return out, unread, damaged
+	if noModel != nil {
+		unread = append(unread, modelsUnread)
+	}
+	if noRun != nil {
+		unread = append(unread, runsUnread)
+	}
+	return out, unread, errors.Join(noModel, noRun)
 }
 
 // Annotate adds what a use is for. One that the core does not find cannot be

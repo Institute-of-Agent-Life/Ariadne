@@ -162,7 +162,8 @@ type PolicyRequest struct {
 // SavePolicy stores how undetermined items are handled, once the core has checked
 // what each constraint rests on.
 func (s *Store) SavePolicy(study refs.Study, by refs.Actor, q PolicyRequest) (refs.Object, error) {
-	return s.put(study, by, q.Head, "undetermined_policy", q, func(r *Reader, _ *refs.Tx) (any, error) {
+	var says []ruleset.Sighting // whether a rule gave an item its label since
+	o, err := s.put(study, by, q.Head, "undetermined_policy", q, func(r *Reader, _ *refs.Tx) (_ any, err error) {
 		h := &q.Handling
 		if !one(h.Kind, Keep, Without, Bound) {
 			return nil, invalid("kind")
@@ -171,62 +172,81 @@ func (s *Store) SavePolicy(study refs.Study, by refs.Actor, q PolicyRequest) (re
 			return nil, invalid("constraints")
 		}
 		h.Constraints = list(h.Constraints)
-		if len(h.Constraints) > 0 {
-			if err := r.constrained(h); err != nil {
-				return nil, err
-			}
-		}
-		return Policy{"ariadne.undetermined-policy/v1", *h}, nil
+		says, err = r.constrained(h)
+		return Policy{"ariadne.undetermined-policy/v1", *h}, err
 	})
+	if err == nil && says == nil { // the request was answered before
+		err = s.Read(study, func(r *Reader) (err error) { says, err = r.constrained(&q.Handling); return err })
+	}
+	if err != nil {
+		err = &telling{err, says}
+	}
+	x, err := show(s, study, by, &snapshot{o, says}, err)
+	if err != nil {
+		return refs.Object{}, err
+	}
+	return x.Object, nil
 }
 
-func (r *Reader) constrained(h *Handling) error {
+// constrained checks the constraints, and lists the items of which the outcome tells
+// whether they still have the labels that a constraint was made for.
+func (r *Reader) constrained(h *Handling) (says []ruleset.Sighting, err error) {
+	if len(h.Constraints) == 0 {
+		return nil, nil
+	}
 	c, err := load[Coding](r, "coding", *h.Coding)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	l := c.layer(*h.Definition)
 	if l == nil {
-		return refuse("layer_missing")
+		return nil, refuse("layer_missing")
 	}
 	given, err := r.store.labels(r.Study, l)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	from := map[string]string{} // the judgment that an item has its labels from
-	for _, x := range given.States {
-		from[x.Item] = x.From
+	states, asked := map[string]*label{}, map[string]bool{}
+	for i := range given.States {
+		states[given.States[i].Item] = &given.States[i]
 	}
+	from := func(item string) string { // the judgment that it has its labels from
+		if asked[item] = true; states[item] == nil {
+			return ""
+		}
+		return states[item].From
+	}
+	defer func() { says = l.told(c.Dataset, states, asked) }()
 	d, err := r.Definition(*h.Definition)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	f, err := r.Frame(c.Dataset)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, x := range h.Constraints {
 		if !slices.ContainsFunc(d.Labels, func(l coding.Label) bool { return l.ID == x.Label }) {
-			return invalid("label")
+			return nil, invalid("label")
 		}
 		fixed := x.Kind == coding.Fixed && x.Other == "" && x.Value != nil
 		pair := one(x.Kind, coding.Equal, coding.Exclusive) && x.Other != "" && x.Other != x.Item && x.Value == nil
 		if !fixed && !pair {
-			return invalid("constraints")
+			return nil, invalid("constraints")
 		}
 		items := []*coding.Item{}
 		for _, id := range x.items() {
 			i, err := f.Item(id)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			items = append(items, i)
 		}
 		if err = r.founded(x, f.Dataset, *h.Definition, items, from); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (c *Constraint) items() []string {
@@ -239,7 +259,7 @@ func (c *Constraint) items() []string {
 // founded checks what a constraint rests on, and that the snapshot still has the items
 // as they were then. That one account wrote two items, or that they are about one
 // thing, says nothing about their labels.
-func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*coding.Item, from map[string]string) error {
+func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*coding.Item, from func(string) string) error {
 	switch x.Basis.Kind {
 	case BySameText:
 		if x.Kind != coding.Equal || x.Basis.Ref != nil {
@@ -277,7 +297,7 @@ func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*co
 			slices.Contains(j.Labels.IDs(), x.Label) != *x.Value {
 			return refuse("basis_mismatch")
 		}
-		if from[x.Item] != e.ID {
+		if from(x.Item) != e.ID {
 			return refuse("basis_outdated")
 		}
 		return nil
@@ -303,7 +323,7 @@ func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*co
 		if err != nil {
 			return err
 		}
-		if then[coding.Key{Item: item, Definition: definition}].From != from[item] {
+		if then[coding.Key{Item: item, Definition: definition}].From != from(item) {
 			return refuse("basis_outdated")
 		}
 	}

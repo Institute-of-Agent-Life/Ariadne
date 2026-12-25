@@ -97,9 +97,15 @@ func example[T any](t testing.TB, name string) (out T) {
 type made struct {
 	runs   []Run
 	unread []string
+	lost   error // of the whole archive
 }
 
-func (m *made) List(refs.Study) ([]Run, []string, error) { return m.runs, list(m.unread), nil }
+func (m *made) List(refs.Study) ([]Run, []string, error) {
+	if m.lost != nil {
+		return nil, nil, m.lost
+	}
+	return m.runs, list(m.unread), nil
+}
 
 // uses is a run that has read an export with its note.
 func (m *made) uses(id string, x *Exported) refs.Ref { return m.reads(id, x.CSVSHA256, x.NoteSHA256) }
@@ -168,11 +174,16 @@ func uploaded(table string) rawdata.Upload {
 // enter imports a table that was collected on a day about the time from another.
 func (l *lab) enter(source, from, on, table string) (batch, schema refs.Ref) {
 	l.t.Helper()
+	return l.entered(source, from, on, table, reading(table))
+}
+
+func (l *lab) entered(source, from, on, table string, as rawdata.Reading) (batch, schema refs.Ref) {
+	l.t.Helper()
 	q := rawdata.ImportRequest{RequestID: l.next(), Origin: rawdata.Origin{Source: source, CollectedAt: day(on), Mode: rawdata.FullSnapshot,
 		Window: rawdata.Period{Start: day(from), End: day(on), TZ: "UTC"}}, Targets: []rawdata.Target{{ExpectedPages: new(1), ReceivedPages: []int{1}}}}
 	x, err := l.Raw.Import(l.study, me, q, []rawdata.Upload{uploaded(table)})
 	must(l.t, err)
-	c, err := l.Raw.Confirm(l.study, me, rawdata.FieldsRequest{RequestID: l.next(), Batch: x.Batch, Reading: reading(table)})
+	c, err := l.Raw.Confirm(l.study, me, rawdata.FieldsRequest{RequestID: l.next(), Batch: x.Batch, Reading: as})
 	must(l.t, err)
 	return c.Batch.Ref, c.Fields.Ref
 }
@@ -526,6 +537,16 @@ func (l *lab) record(dataset refs.Ref, item string) (ref refs.Ref) {
 		return err
 	}))
 	return ref
+}
+
+// issue says that some words of a comment are about a topic of their own.
+func (l *lab) issue(dataset refs.Ref, item, quote string, from int) refs.Ref {
+	l.t.Helper()
+	ref := l.record(dataset, item)
+	o, err := l.Raw.SaveIssue(l.study, me, rawdata.IssueRequest{Head: l.head("", 0), Topic: quote, States: []rawdata.Said{{Record: ref, State: rawdata.New,
+		Quote: &rawdata.Quote{Record: ref, Span: library.Span{from, from + len([]rune(quote))}, Quote: quote}}}})
+	must(l.t, err)
+	return o.Ref
 }
 
 // grouped decides about items that may be one. The first of them stands for a

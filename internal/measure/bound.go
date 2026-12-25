@@ -310,10 +310,6 @@ func (r *Result) bound(row *Row) {
 	g := r.group(row)
 	b := &Bounds{Unknown: len(g.open), Used: []Constraint{}}
 	row.Bounds = b
-	if r.truth.wrong {
-		b.Used, b.Note, row.Reasons = r.used, contradiction, append(row.Reasons, Contradiction)
-		return
-	}
 	end := func(n int) (share, score string) {
 		return strconv.Itoa(n) + "/" + strconv.Itoa(g.denominator), decimal(r.score(big.NewRat(int64(n), 1), g.denominator))
 	}

@@ -140,6 +140,37 @@ func TestUndated(t *testing.T) {
 			equal(t, []string{said("1"), said("2"), l.short(y.Dataset, r.NoEvent...)}, []string{c.one, c.two, c.undated})
 		})
 	}
+
+	// It was collected again since, and says something else now. What it said at the time
+	// of the window is not worked out again. So nobody can tell of any window that it was
+	// empty, although this one was no comment of app 2 then, and it is only named.
+	for name, c := range map[string]struct{ was, is string }{
+		"a date and another unit":         {",1", "2025-05-01,2"},
+		"a date in the window":            {",1", "2025-06-03,1"},
+		"a unit":                          {"2025-06-03,", "2025-06-03,2"},
+		"nothing new":                     {",1", ",1"},
+		"neither the one nor other there": {",", "2025-05-01,2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			batches, schemas := []refs.Ref{}, []refs.Ref{}
+			source := "again" + l.next()
+			for _, x := range [][2]string{{"2025-12-01", c.was}, {"2025-12-10", c.is}} {
+				b, s := l.arrives(source, "2025-01-01", day(x[0]), day(x[0]), "id,text,date,app\nb,很慢,"+x[1]+"\n")
+				batches, schemas = append(batches, b), append(schemas, s)
+			}
+			y := x
+			y.Dataset = l.pick(rawdata.Latest, batches, schemas)
+			l.labelled(y.Dataset, d, "b:slow")
+			y.Coding = l.snap(y.Dataset, d)
+			r := l.computed(l.measure("", 0, y))
+			for _, unit := range []string{"1", "2"} {
+				row := r.row(t, unit)
+				equal(t, []any{brief(row), row.Missing}, []any{"0 0 0 - - no_records", rawdata.Unknown})
+			}
+			record := map[bool][]string{true: {l.item(y.Dataset, "b").Record}, false: {}}
+			equal(t, []any{r.NoEvent, r.NoUnit}, []any{record[strings.HasPrefix(c.was, ",")], record[strings.HasSuffix(c.was, ",")]})
+		})
+	}
 }
 
 // A threshold counts just what the denominator counts, and an item that nobody could

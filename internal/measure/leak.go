@@ -251,12 +251,11 @@ func (q *LeakSpec) check() ([]*regexp.Regexp, error) {
 	return patterns, taken("target.used", q.Target.Used, false)
 }
 
-// capture is a row in the history of a record, or its deletion, which has no
-// values.
+// capture is a row in the history of a record, or its deletion, which says nothing.
 type capture struct {
 	ref       refs.Ref
-	values    map[string]string
-	alone     bool // nobody knows other captures of the record
+	says      map[string]rawdata.Sense // by the schema of its own batch
+	alone     bool                     // nobody knows other captures of the record
 	available time.Time
 	arrived   time.Time
 	place     int // among all that arrived
@@ -279,7 +278,7 @@ func (c *capture) order(o capture) int {
 		}
 		return 1
 	}
-	return cmp.Or(c.available.Compare(o.available), c.arrived.Compare(o.arrived), last(c.values == nil)-last(o.values == nil), c.place-o.place)
+	return cmp.Or(c.available.Compare(o.available), c.arrived.Compare(o.arrived), last(c.says == nil)-last(o.says == nil), c.place-o.place)
 }
 
 // source is what a check has to know of a dataset.
@@ -383,9 +382,13 @@ func follow(r *rawdata.Reader, dataset refs.Ref, used []Taken) (*source, error) 
 	if len(out.rows) != len(want) {
 		return nil, refs.ErrNotFound
 	}
+	senses := map[string]func(map[string]string) map[string]rawdata.Sense{} // by batch
 	for _, ref := range d.Schemas {
 		x, err := r.Fields(ref)
 		if err != nil {
+			return nil, err
+		}
+		if senses[ref.ID], err = x.Senses(); err != nil {
 			return nil, err
 		}
 		for name, f := range x.Columns {
@@ -420,7 +423,9 @@ func follow(r *rawdata.Reader, dataset refs.Ref, used []Taken) (*source, error) 
 			return nil, err
 		}
 		err = r.Captures(batch, func(ref refs.Ref, x rawdata.Capture) error {
-			add(x.Record, capture{ref: ref, values: x.Values, alone: x.NoReliableID, available: x.AvailableAt, arrived: x.ArrivedAt})
+			if records[x.Record] {
+				add(x.Record, capture{ref: ref, says: senses[batch.ID](x.Values), alone: x.NoReliableID, available: x.AvailableAt, arrived: x.ArrivedAt})
+			}
 			return nil
 		})
 		if err != nil {
@@ -453,12 +458,8 @@ func (s *source) span(x rawdata.Record, field string) (out span, ok bool) {
 	return span{h[at], h[start], h[:start]}, true
 }
 
-// same tells an empty cell from a table without the column.
-func (c *capture) same(o capture, field string) bool {
-	a, ok := c.values[field]
-	b, also := o.values[field]
-	return a == b && ok == also
-}
+// same tells a missing value, which has a reason, from a table without the column.
+func (c *capture) same(o capture, field string) bool { return c.says[field] == o.says[field] }
 
 type checker struct {
 	LeakSpec
@@ -504,7 +505,7 @@ func (c *checker) run() (*LeakCheck, []byte, []byte, error) {
 		}
 		for _, f := range c.Features {
 			value, hits, words := c.feature(out, f, u, g)
-			clean := c.hide(value)
+			clean := hide(value, words)
 			if len(hits) > 0 {
 				clean = ""
 				missing := rawdata.NotVisible
@@ -682,12 +683,11 @@ func (c *checker) words(hit Hit, value string) []Hit {
 	return out
 }
 
-// hide puts as many signs in the place of such words, so that everything else
-// stays where it was. All patterns look at the text as it was, not at what an
-// earlier one left.
-func (c *checker) hide(value string) string {
+// hide puts as many signs in the place of the words that were found in a value, so that
+// everything else stays where it was.
+func hide(value string, words []Hit) string {
 	out := []rune(value)
-	for _, h := range c.words(Hit{}, value) {
+	for _, h := range words {
 		for i := h.Span[0]; i < h.Span[1]; i++ {
 			out[i] = '□'
 		}

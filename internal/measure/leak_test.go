@@ -498,6 +498,31 @@ func TestLeakAggregates(t *testing.T) {
 			}
 		})
 	}
+	// Words that tell the target are looked for in a text, and a number that was worked out
+	// is none. Of several texts it is the last one, without what somebody else said.
+	for _, c := range []struct {
+		how, items, patterns string
+		before, after        string
+		hits                 int
+	}{
+		{Sum, "a b", "^3[.]5$", "3.5", "3.5", 0},
+		{Count, "a b", "2", "2", "2", 0},
+		{Last, "a word", "很|多 很多 1", "很多", "□□", 3},
+		{Last, "word new", "很多", "3", "3", 0},
+		{Last, "word empty", "很多", "", "", 0},
+		{OnlyOne, "word", "多", "很多", "很□", 1},
+	} {
+		q := l.only(q, "stable")
+		q.Features[0].Aggregate, q.Features[0].Used, q.Target.Patterns = c.how, nil, strings.Fields(c.patterns)
+		for _, item := range strings.Fields(c.items) {
+			q.Features[0].Used = append(q.Features[0].Used, Taken{"stable", l.items(dataset, item)[0]})
+		}
+		ref, x := l.leaks(q)
+		before, after, err := l.LeakTables(study, ref)
+		must(t, err)
+		equal(t, []any{string(before), string(after), len(x.Hits), x.Restricted},
+			[]any{"unit,score,target\nstable," + c.before + ",1\n", "unit,score,target\nstable," + c.after + ",1\n", c.hits, c.hits > 0})
+	}
 	// Nor is a target nought that nobody knows.
 	q.Features[0].Aggregate, q.Features[0].Used = OnlyOne, []Taken{{"stable", l.items(dataset, "a")[0]}}
 	b, s := l.arrives("goal", "2025-04-01", day("2025-05-01"), day("2025-05-01"), "id,text,target,happened\ng,结果,,2025-05-07\n")
@@ -527,4 +552,69 @@ func TestLeakOrder(t *testing.T) {
 	// On the day of the prediction nobody could know yet that it had been B.
 	equal(t, kindsOf(x.Hits), []string{LateFeature, AfterTarget})
 	equal(t, []any{x.Hits[0].VisibleAt, x.Hits[0].Start}, []any{day("2025-05-07"), x.Hits[0].Used})
+}
+
+// Whether a cell says something else than before is up to the tables that they are from.
+// The prediction is of the fifth of May, and the target of the seventh.
+func TestLeakReading(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	q := l.only(l.predicted(t), "stable")
+	late, number := []string{LateFeature, AfterTarget, Backfilled}, rawdata.Field{Type: "decimal"}
+	with := func(unit string, missing ...string) rawdata.Field {
+		f := rawdata.Field{Type: "decimal", Unit: unit, MissingCodes: map[string]rawdata.Missing{}}
+		for _, code := range missing {
+			f.MissingCodes[code] = rawdata.NotCollected
+		}
+		return f
+	}
+	for name, c := range map[string]struct {
+		was, is     string
+		before, now rawdata.Field
+		want        []string
+		after       string
+	}{
+		"nought was no value":      {"0", "0", with("", "0"), number, late, ""},
+		"another unit":             {"5", "5", with("kg"), with("g"), late, ""},
+		"another number":           {"0.5", "5", number, number, late, ""},
+		"another kind":             {"1", "1", rawdata.Field{Type: "text"}, number, late, ""},
+		"another kind, same words": {"1e0", "1", rawdata.Field{Type: "text"}, number, late, ""},
+		"the same nought":          {"0", "0", number, number, []string{}, "0"},
+		"other digits":             {"1.50", "1.5", number, number, []string{}, "1.5"},
+		"the unit beside it":       {"5kg", "5", with("kg"), with("kg"), []string{}, "5"},
+		"two signs for no value":   {"NA", "-", with("", "NA"), with("", "-"), []string{}, ""},
+		"there was no such column": {"", "5", rawdata.Field{}, number, late, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source, batches, schemas := "reads"+l.next(), []refs.Ref{}, []refs.Ref{}
+			clock := *l.clock
+			defer func() { *l.clock = clock }()
+			for i, x := range []struct {
+				on, cell string
+				as       rawdata.Field
+			}{{"2025-05-01", c.was, c.before}, {"2025-05-08", c.is, c.now}} {
+				table := "id,text,score\nx,一样," + x.cell + "\n"
+				if x.as.Type == "" {
+					table = "id,text\nx,一样\n"
+				}
+				as := reading(table)
+				if x.as.Type != "" {
+					as.Columns["score"] = x.as
+				}
+				*l.clock = day(x.on)
+				b, s := l.entered(source, fmt.Sprintf("2025-04-%02d", i+1), x.on, table, as)
+				batches, schemas = append(batches, b), append(schemas, s)
+			}
+			dataset := l.pick(rawdata.Latest, batches, schemas)
+			q := l.only(q, "stable")
+			q.Features = []Feature{{Name: "score", Dataset: dataset, Field: "score", Aggregate: OnlyOne, Used: []Taken{{"stable", l.items(dataset, "x")[0]}}}}
+			ref, x := l.leaks(q)
+			_, after, err := l.LeakTables(study, ref)
+			must(t, err)
+			equal(t, []any{kindsOf(x.Hits), string(after)}, []any{c.want, "unit,score,target\nstable," + c.after + ",1\n"})
+			if len(c.want) > 0 {
+				equal(t, []any{x.Hits[0].VisibleAt, *x.Hits[0].Start == *x.Hits[0].Used}, []any{day("2025-05-08"), true})
+			}
+		})
+	}
 }

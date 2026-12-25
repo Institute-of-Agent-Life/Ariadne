@@ -127,7 +127,7 @@ func TestP11_R08_13_Upgrade(t *testing.T) {
 	p, err := l.PreviewUpgrade(study, me, x.old, x.next, []refs.Ref{x.one, x.two})
 	must(t, err)
 	equal(t, []any{p.Diff.Verdict, p.Diff.Component, consumers(p.consumers()), consumers(p.Kept), p.Runs},
-		[]any{OneChanged, "definition", []refs.Ref{x.one, x.two}, []refs.Ref{x.draft, x.three}, []Stalled{{x.run, "依据旧版本测量，待重跑"}}})
+		[]any{OneChanged, "definition", []refs.Ref{x.one, x.two}, []refs.Ref{x.draft, x.three}, []Stalled{{x.run, "依据旧版本测量，升级后将会待重跑"}}})
 	// It shows what the change does to each, down to the version that comes in the place
 	// of the old one, although that is not there yet.
 	for i, id := range []string{"one", "two"} {
@@ -153,7 +153,7 @@ func TestP11_R08_13_Upgrade(t *testing.T) {
 
 	done, err := l.Upgrade(study, me, q)
 	must(t, err)
-	equal(t, []any{done.Consumers, done.Kept, done.Runs, done.Files}, []any{p.consumers(), p.Kept, p.Runs, l.exported(x.next).Files}) // just what was shown
+	equal(t, []any{done.Consumers, done.Kept, done.Runs, done.Files}, []any{p.consumers(), p.Kept, []Stalled{{x.run, "依据旧版本测量，待重跑"}}, l.exported(x.next).Files}) // just what was shown
 	// Both models have a next version that names the new measurement through one
 	// next version of the dictionary.
 	for i, id := range []string{"one", "two"} {
@@ -257,6 +257,7 @@ func TestUpgradeFails(t *testing.T) {
 	two := l.latest("model", "two").Ref
 	equal(t, two.Version, 2)
 	equal(t, done.Steps, []Step{{1, x.one, Failed, nil, "newer_version"}, {2, x.two, Done, &two, ""}, {3, x.draft, Failed, nil, "newer_version"}})
+	equal(t, done.Runs, []Stalled{{x.run, "依据旧版本测量，待重跑"}}) // one step is enough
 	again, err := l.Upgrade(study, me, q)
 	must(t, err)
 	equal(t, again, done)
@@ -361,6 +362,13 @@ func TestUpgradeOfNone(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	x := l.used(t)
+	// waits is an upgrade of which nothing is done.
+	waits := func(l *lab, id string) {
+		t.Helper()
+		now, err := l.ReadUpgrade(study, l.latest("upgrade", id).Ref)
+		must(t, err)
+		equal(t, []any{now.Steps, now.Runs}, []any{[]Step{{Consumer: x.one, State: Pending}}, []Stalled{{x.run, "依据旧版本测量，升级后将会待重跑"}}})
+	}
 	stays := func(l *lab, done *Progress, err error, reason string) {
 		t.Helper()
 		must(t, err)
@@ -368,6 +376,7 @@ func TestUpgradeOfNone(t *testing.T) {
 		uses, _, err := l.Uses(study, x.old)
 		must(t, err)
 		equal(t, uses[slices.IndexFunc(uses, func(u Use) bool { return u.Consumer == x.run })].Text, "")
+		equal(t, done.Runs, []Stalled{{x.run, "依据旧版本测量，升级后将会待重跑"}})
 	}
 	q := l.asked(x, x.one)
 	c := l.copied(t)
@@ -425,6 +434,45 @@ func TestUpgradeOfNone(t *testing.T) {
 		})
 	}
 
+	// The model was changed and the step was not written yet. If its request brought
+	// nothing, or the new model is lost by now, the step is not done, and it says so.
+	for name, lose := range map[string]func(l *lab, id string){
+		"no step": func(l *lab, id string) {
+			ref := l.latest("model", "one").Ref
+			q := refs.Request{Study: study, ID: "upgrade-" + fs.Digest([]string{id, "step", "model", "one"})[:40], Op: "upgrade_step", By: me, Locks: locks, Empty: true}
+			q.Body = Step{Consumer: x.one, State: Done, Output: &ref}
+			_, err := l.Journal.Write(q, func(*refs.Tx) error { return nil })
+			must(t, err)
+		},
+		"no new version": func(l *lab, _ string) {
+			must(t, os.Remove(filepath.Join(l.dir, "models", study.Dir(), "one", "v2.json")))
+		},
+		"a damaged version": func(l *lab, _ string) {
+			l.damage("models/"+study.Dir()+"/one/v2.json", func(string) string { return "{" })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := l.copied(t)
+			id := l.cut(q, 5)
+			equal(t, l.latest("model", "one").Ref.Version, 2)
+			waits(l, id)
+			lose(l, id)
+			for range 2 {
+				done, err := l.Upgrade(study, me, q)
+				if is(t, err, refs.ErrDamaged); done != nil {
+					t.Fatal(text(t, done))
+				}
+				waits(l, id)
+			}
+		})
+	}
+	c = l.copied(t)
+	id := c.cut(q, 5)
+	waits(c, id)
+	done, err = c.Upgrade(study, me, q)
+	must(t, err)
+	equal(t, []any{done.Steps[0].State, done.Runs}, []any{Done, []Stalled{{x.run, "依据旧版本测量，待重跑"}}})
+
 	// The next version of the entry is there, but it is not the one that was confirmed.
 	c = l.copied(t)
 	c.cut(q, 3)
@@ -448,15 +496,47 @@ func TestDamagedModel(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	x := l.used(t)
-	l.damage("models/"+study.Dir()+"/two/v1.json", func(string) string { return "{" })
-	uses, unread, err := l.Uses(study, x.old)
-	must(t, err)
-	found := []string{}
-	for _, u := range uses {
-		found = append(found, u.Consumer.Kind+" "+u.Consumer.ID)
+	listed := func(l *lab) (found, unread []string) {
+		uses, unread, err := l.Uses(study, x.old)
+		must(t, err)
+		for _, u := range uses {
+			found = append(found, u.Consumer.Kind+" "+u.Consumer.ID)
+		}
+		slices.Sort(found)
+		return found, unread
 	}
-	slices.Sort(found)
-	equal(t, []any{found, unread}, []any{[]string{"experiment draft", "measure anger", "model one", "model three", "run run-old"}, []string{"models"}})
+	whole := []string{"experiment draft", "measure anger", "model one", "model three", "model two", "run run-old"}
+	for _, id := range []string{"one", "two", "three"} { // whichever comes first
+		t.Run(id, func(t *testing.T) {
+			c := l.copied(t)
+			c.damage("models/"+study.Dir()+"/"+id+"/v1.json", func(string) string { return "{" })
+			found, unread := listed(c)
+			equal(t, []any{found, unread}, []any{slices.DeleteFunc(slices.Clone(whole), func(x string) bool { return x == "model "+id }), []string{"models"}})
+		})
+	}
+	// That nobody can tell which runs there are is another thing.
+	broken := func(l *lab) (out []string) {
+		_, unread, err := l.Affected(study, []refs.Ref{x.dataset, x.definitions[0]})
+		must(t, err)
+		for _, u := range unread {
+			out = append(out, u.Kind+" "+u.ID+" "+u.Text)
+		}
+		return out
+	}
+	t.Run("runs", func(t *testing.T) {
+		c, models, runs := l.copied(t), "study "+study.ID+" 有模型、字典或草稿读不出来", "study "+study.ID+" 运行读不出来"
+		c.made.lost = errors.New("no archive")
+		found, unread := listed(c)
+		equal(t, []any{found, unread, broken(c)}, []any{whole[:5], []string{"runs"}, []string{runs}})
+		c.damage("models/"+study.Dir()+"/two/v1.json", func(string) string { return "{" })
+		found, unread = listed(c)
+		equal(t, []any{found, unread, broken(c)}, []any{whole[:4], []string{"models", "runs"}, []string{models, runs}})
+		c.made.lost = nil
+		equal(t, broken(c), []string{models})
+	})
+
+	l.damage("models/"+study.Dir()+"/two/v1.json", func(string) string { return "{" })
+	_, unread := listed(l)
 	p, err := l.PreviewUpgrade(study, me, x.old, x.next, nil)
 	must(t, err)
 	equal(t, []any{p.Unread, p.Text, len(p.Kept)}, []any{unread, usesUnread, 3})
@@ -465,10 +545,10 @@ func TestDamagedModel(t *testing.T) {
 	// An empty list alone would say that there is no use.
 	l.made.runs = nil
 	l.damage("dictionary/"+study.Dir()+"/measures/anger/v1.json", func(string) string { return "{" })
-	if uses, _, err = l.Uses(study, x.old); len(uses) > 0 {
+	uses, _, err := l.Uses(study, x.old)
+	if is(t, err, refs.ErrDamaged); len(uses) > 0 {
 		t.Fatal(uses)
 	}
-	is(t, err, refs.ErrDamaged)
 }
 
 // A run of which something is lost, down to the last file, is one that nobody can check.
