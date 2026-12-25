@@ -204,7 +204,12 @@ func (o *op) register(id string, base int, h Hypothesis, seen *runs) (int, error
 			h.Timing = Unknown
 		}
 	}
-	if h.Timing == ExAnte && !seen.at.Trusted {
+	known, sure, err := o.known(h.Prediction, seen)
+	if err != nil {
+		return 0, err
+	}
+	h.Prior = append(h.Prior, known...)
+	if h.Timing == ExAnte && (len(known) > 0 || !sure || !seen.at.Trusted) {
 		h.Timing = Unknown
 	}
 	for n := range o.latest(hypothesis, id) {
@@ -218,6 +223,39 @@ func (o *op) register(id string, base int, h Hypothesis, seen *runs) (int, error
 		h.Respecified = h.Respecified || e.Result == Contradicts
 	}
 	return base + 1, o.put(hypothesis, id, base, h)
+}
+
+// known lists the runs that the archive has no more and that gave a result on record
+// for the same estimand and settings. sure is false when a damaged hypothesis may
+// have had one more.
+func (o *op) known(p Prediction, seen *runs) (out []Prior, sure bool, err error) {
+	sure = true
+	for _, id := range o.ids(event) {
+		log, bad := events[entry](o, event, id)
+		sure = sure && bad == nil
+		for i, x := range log {
+			if x.Result == nil || seen.has(x.Result.Run) {
+				continue
+			}
+			if i >= seen.logs[id] {
+				return nil, false, errOlder
+			}
+			h, _, bad := load[Hypothesis](o, hypothesis, id, x.Version)
+			if bad != nil {
+				sure = false
+				continue
+			}
+			// Of a result with other settings than registered nobody can say which.
+			deviates := slices.Contains(x.Result.Deviations, "settings")
+			if h.Prediction.Estimand != p.Estimand || sameSettings(h.Prediction.Settings.Settings, p.Settings.Settings) == deviates {
+				continue
+			}
+			if !slices.ContainsFunc(out, func(q Prior) bool { return q.Run == x.Result.Run }) {
+				out = append(out, Prior{x.Result.Run, x.Result.RunSHA256, "unknown_run"})
+			}
+		}
+	}
+	return out, sure, nil
 }
 
 // The states that the researcher can give a hypothesis. A version with another

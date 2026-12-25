@@ -207,12 +207,13 @@ func known(runs string) ([]string, map[string]time.Time, error) {
 			Type      string          `json:"type"`
 			RunID     string          `json:"run_id"`
 			Status    string          `json:"status"`
-			EndedAt   any             `json:"ended_at"`
+			EndedAt   json.RawMessage `json:"ended_at"`
 			Simulated json.RawMessage `json:"simulated"`
 		}
 		if json.Unmarshal(line, &x) == nil && x.Type == "run" && fs.ID(x.RunID) && x.Status != "refused" && len(x.Simulated) == 0 {
 			out = append(out, x.RunID)
-			said, _ := x.EndedAt.(string)
+			var said string
+			_ = json.Unmarshal(x.EndedAt, &said) // what is no time leaves the run on the list
 			at, _ := time.Parse(time.RFC3339Nano, said)
 			if was, ok := ended[x.RunID]; ok && !was.Equal(at) {
 				at = time.Time{}

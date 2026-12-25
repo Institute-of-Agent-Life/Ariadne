@@ -881,6 +881,20 @@ func TestReopenBesideDamage(t *testing.T) {
 		}
 		back()
 	}
+
+	// There is more of a request than the order names. Which rejection it is about is
+	// still certain.
+	y := l.reopen(r, answer("short", l.material("more", "study-D", "dataset").ID))
+	_, e = l.WithdrawRequest(study, other, y.ID, CloseRequest{l.next("back"), "合成"})
+	app.Must(t, e)
+	app.Must(t, os.WriteFile(l.Workspace+"/reasoning/"+study.Dir()+"/reopens/"+y.ID+"/v2.json", []byte("{}"), 0600))
+	last := l.material("last", "study-L", "dataset").ID
+	l.reopen(r2, answer("short", last))
+	_, e = l.Reopen(study, other, l.ask(r, answer("short", last)))
+	refused(t, e, refs.ErrDamaged)
+	if _, bad, e := l.Reopenings(study); e != nil || len(bad) != 1 || bad[0].ID != y.ID {
+		t.Error(bad, e)
+	}
 }
 
 // swapped puts the proposal of the same request with another content, made in
@@ -966,6 +980,13 @@ func TestConfirmLostOutput(t *testing.T) {
 
 // The proposal is there and the link to it is not. Whoever looks is told so.
 func TestConfirmUnlinked(t *testing.T) {
+	for _, at := range []string{"", "committed", "outputs", "published"} {
+		unlinked(t, at)
+	}
+}
+
+// unlinked cuts the confirmation off once more at a point, while it writes the link.
+func unlinked(t *testing.T, at string) {
 	l := setup(t, "minus")
 	p, _, r := l.proposal("proposal")
 	l.grant(p, "batch")
@@ -994,6 +1015,24 @@ func TestConfirmUnlinked(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	q := ConfirmRequest{RequestID: l.next("yes"), Confirmed: []string{"short"}}
+	if at != "" {
+		cut := false
+		func() {
+			defer func() { _ = recover() }()
+			l.Journal.Fault = func(p string) {
+				if p == at && l.linking() {
+					cut = true
+					panic("crash")
+				}
+			}
+			_, _ = l.Confirm(study, me, x.ID, q)
+		}()
+		l.open()
+		if !cut {
+			t.Fatal("never wrote the link", at)
+		}
+		l.taken(q.RequestID)
+	}
 	again, e := l.Confirm(study, me, x.ID, q)
 	if e != nil || again.State != Created || again.Proposal == nil || len(l.proposals()) != 2 {
 		t.Errorf("%v %+v", e, again)
@@ -1037,6 +1076,16 @@ func TestConfirmRequestID(t *testing.T) {
 	}
 }
 
+// linking says whether a link is being written, by what the journal has of it.
+func (l *lab) linking() bool {
+	for name := range app.Tree(l.t, l.Workspace) {
+		if text := string(readFile(l.t, l.Workspace+"/"+name)); strings.Contains(text, `"reasoning_link"`) && !strings.Contains(text, `"void"`) {
+			return true
+		}
+	}
+	return false
+}
+
 // taken makes sure that a request id stands for something already.
 func (l *lab) taken(id string) {
 	l.t.Helper()
@@ -1072,6 +1121,13 @@ func TestConfirmTwice(t *testing.T) {
 	if len(l.proposals()) != 2 {
 		t.Error("made twice")
 	}
+	// The other one looked before there was a confirmation, and goes on after all of it.
+	late := ConfirmRequest{RequestID: l.next("late"), Confirmed: asked[1-won], Novelty: []Novelty{}}
+	refused(t, l.repropose(study, me, x.ID, got[won].Output.ChildRequestID, r, late, nil), ErrSettled)
+	q := l.literature("free", "study-F", "published")
+	q.RequestID = late.RequestID
+	_, e := l.AddEvidence(study, me, q)
+	app.Must(t, e)
 }
 
 // The grant runs out while the confirmation is being stored.

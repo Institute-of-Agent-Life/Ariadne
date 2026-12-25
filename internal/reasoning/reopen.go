@@ -103,12 +103,15 @@ func (o *op) tally(decision string, list []Address) (Tally, []Pinned, error) {
 	}
 	used := map[string]bool{}
 	for _, id := range o.ids(reopening) {
-		old, _, err := load[Reopening](o, reopening, id, 1)
+		old, _, err := held[Reopening](o.recorded(reopening, id, 1))
 		if err != nil {
 			return t, nil, err // it can have been about this rejection
 		}
 		if old.Rejection.Decision != decision {
 			continue
+		}
+		if old, _, err = load[Reopening](o, reopening, id, 1); err != nil {
+			return t, nil, err
 		}
 		status, _, err := o.status(id, old)
 		if err != nil {

@@ -245,14 +245,14 @@ func (o *op) whole() error {
 		}
 	}
 	err := iofs.WalkDir(o.store.Journal.Root.FS(), home(o.Study), func(name string, d iofs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") || d.Name() == "order.jsonl" || known[name] {
+		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") || name == home(o.Study)+"/order.jsonl" || known[name] {
 			return err
 		}
 		record := strings.TrimPrefix(path.Dir(name), home(o.Study)+"/")
 		if !named[record] {
 			return refs.ErrDamaged
 		}
-		if d.Name() != "events.jsonl" {
+		if d.Name() != "events.jsonl" || !one(path.Dir(record), groups[event], groups[reopened]) {
 			o.extra[record] = true
 		}
 		return nil
@@ -378,6 +378,12 @@ func (o *op) object(kind, id string, version int) (refs.Object, stored, error) {
 	if o.extra[groups[kind]+"/"+id] {
 		return refs.Object{}, stored{}, refs.ErrDamaged
 	}
+	return o.recorded(kind, id, version)
+}
+
+// recorded is object for a version that may have others beside it that the order
+// does not name.
+func (o *op) recorded(kind, id string, version int) (refs.Object, stored, error) {
 	list := o.files[kind+"/"+id]
 	n := version
 	if single(kind) {
@@ -399,8 +405,11 @@ func (o *op) object(kind, id string, version int) (refs.Object, stored, error) {
 
 // load reads a version and holds it to its line.
 func load[T interface{ line() int }](o *op, kind, id string, version int) (T, string, error) {
+	return held[T](o.object(kind, id, version))
+}
+
+func held[T interface{ line() int }](x refs.Object, f stored, err error) (T, string, error) {
 	var none T
-	x, f, err := o.object(kind, id, version)
 	if err != nil {
 		return none, "", err
 	}
@@ -486,7 +495,7 @@ func (s *Store) glance(study refs.Study) (map[string][]stored, error) {
 	}
 	var want end
 	b, err := root.ReadFile(fs.Name(dir, last))
-	if err != nil || fs.Decode(b, &want) != nil || want.Lines != last {
+	if err != nil || fs.Decode(b, &want) != nil {
 		return nil, errors.Join(refs.ErrDamaged, err)
 	}
 	b, err = root.ReadFile(path.Join(home(study), "order.jsonl"))

@@ -29,12 +29,13 @@ func Must(t testing.TB, e error) {
 	}
 }
 
-// Case is a manifest of the study with changes: other values of flags, and other
-// contents of files.
+// Case is a manifest of the study with changes: other values of flags, other
+// contents of files, and what Edit does to the rest of it.
 type Case struct {
 	Manifest string
 	Flags    map[string]string
 	Files    map[string]func([]byte) []byte
+	Edit     func(manifest map[string]any)
 	Real     bool // the study that is not synthetic and has the same id
 	Failed   bool
 	Refused  bool // a file is not the one that the manifest names, so nothing ran
@@ -147,6 +148,9 @@ func Archive(root, runs string, c Case) (id string, err error) {
 			return "", errors.New("no flag " + flag)
 		}
 		argv[i+1] = value
+	}
+	if c.Edit != nil {
+		c.Edit(m)
 	}
 	file := filepath.Join(src, "case.manifest.json")
 	for range 2 { // the digest that is confirmed is one of the manifest itself

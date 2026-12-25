@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/reqid"
@@ -83,7 +84,8 @@ type result struct {
 
 // runs is what the archive holds at one moment. unknown are the runs that nobody
 // can assign to a study or read. at is a time before anything was read, and logs is
-// how long the log of each hypothesis was before that.
+// how long the log of each hypothesis was before that, with what an evaluation by
+// this reading has added.
 type runs struct {
 	at      Moment
 	logs    map[string]int
@@ -98,12 +100,13 @@ type missing struct {
 	ended time.Time
 }
 
-func (r *runs) has(run, sha string) bool {
-	return slices.ContainsFunc(r.list, func(x result) bool { return x.run == run && x.sha == sha && x.unproven == "" })
+func (r *runs) has(run string) bool {
+	return slices.ContainsFunc(r.list, func(x result) bool { return x.run == run }) ||
+		slices.ContainsFunc(r.unknown, func(x missing) bool { return x.Run == run })
 }
 
-// errOlder says that somebody recorded a result or a state after the archive was
-// read, and that reading would contradict it. A run that came since is not lost.
+// errOlder says that somebody recorded something after the archive was read, and
+// may have known more by then.
 var errOlder = errors.New("运行记录已过时")
 
 // current gives fn what the archive holds, and reads it again when that turns out to
@@ -141,8 +144,12 @@ func (s *Store) scan(study refs.Study) (*runs, error) {
 			out.unknown = append(out.unknown, missing{Prior{Run: f.ID, Why: "unknown_run"}, f.Ended})
 			return nil
 		}
-		if _, err := estmodel.File(f.V, "support", "model.json"); err != nil {
+		if !slices.ContainsFunc(f.V.Manifest.Files, func(x baseline.Source) bool { return x.Path == "model.json" }) {
 			return nil // it does not say what it estimated, so it is no test of anything
+		}
+		if _, err := estmodel.File(f.V, "support", "model.json"); err != nil {
+			out.unknown = append(out.unknown, missing{Prior{Run: f.ID, Why: "unknown_run"}, f.Ended})
+			return nil
 		}
 		r := f.V.Record
 		x := result{run: f.ID, sha: f.V.RunSHA256(), term: f.V.Manifest.Target.Term}
@@ -265,18 +272,13 @@ func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []entry, 
 	e := Evaluation{ID: id, Version: version, Timing: h.Timing, Prior: h.Prior, Results: []Judged{}, Unproven: []Prior{}, Respecified: h.Respecified, Checks: h.Checks, State: h.State, Lapsed: h.Lapsed}
 	after := func(x *result) bool { return x.ended.After(h.Wall) }
 	ends := map[string]time.Time{} // of the runs with a result
-	newer := false                 // whether a state came after the reading
 	for i, x := range log {
 		if x.Result != nil {
 			ends[x.Result.Run] = x.Result.EndedAt
 		}
-		if i < seen.logs[id] || x.Version != version {
-			continue
-		}
-		if x.Result != nil && !seen.has(x.Result.Run, x.Result.RunSHA256) {
+		if i >= seen.logs[id] && x.Version == version {
 			return Evaluation{}, nil, errOlder
 		}
-		newer = newer || x.State != ""
 	}
 	// Runs that got lost since the registration. Of some nobody can say that they
 	// ended after it.
@@ -354,9 +356,6 @@ func (o *op) evaluate(id string, version int, seen *runs) (Evaluation, []entry, 
 		e.State, e.Lapsed = Active, true
 	}
 	if e.Lapsed && !lapsed {
-		if newer {
-			return Evaluation{}, nil, errOlder
-		}
 		found(entry{Lapsed: true})
 	}
 	return e, fresh, nil
@@ -444,7 +443,10 @@ func (s *Store) record(study refs.Study, id string, version int, seen *runs) (Ev
 		if e, fresh, err = o.evaluate(id, version, seen); err != nil {
 			return err
 		}
-		return o.keep(id, version, fresh)
+		if err = o.keep(id, version, fresh); err == nil {
+			seen.logs[id] = o.latest(event, id)
+		}
+		return err
 	})
 	if err != nil {
 		return Evaluation{}, err

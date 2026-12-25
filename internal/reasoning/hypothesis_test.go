@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust/testdata/app"
 )
 
@@ -534,6 +536,130 @@ func TestNarrowLate(t *testing.T) {
 	made(l, h.ID)
 }
 
+// The archive is an older one than the record, which still has what a run said.
+func TestPriorOnRecord(t *testing.T) {
+	recorded := func(l *lab, name string, list ...HypothesisView) {
+		t.Helper()
+		l.arrive(name)
+		l.clock.at = ended(t, l.set, name).Add(time.Hour)
+		for _, h := range list {
+			if e := l.evaluate(h); len(e.Results) != 1 {
+				t.Fatal(e.Results)
+			}
+		}
+		if v := l.register(l.hypothesis(l.predict(name, "negative"))); v.Timing != PostHoc || len(v.Prior) != 1 || v.Prior[0].Why != "trusted" {
+			t.Error("while the archive has it:", v.Timing, v.Prior)
+		}
+		l.Runs = t.TempDir()
+		l.open()
+	}
+	lost := func(l *lab, id string, version int, name string) {
+		t.Helper()
+		e, err := l.Evaluate(study, id, version)
+		app.Must(t, err)
+		v, err := l.Hypothesis(study, id, version)
+		app.Must(t, err)
+		x := l.run(name)
+		if want := []Prior{{x.Run, x.RunSHA256, "unknown_run"}}; e.Timing != Unknown || v.Timing != Unknown || !slices.Equal(v.Prior, want) {
+			t.Errorf("%s %s %v", e.Timing, v.Timing, v.Prior)
+		}
+	}
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "positive")))
+	recorded(l, "minus", h, l.register(l.hypothesis(l.predict("minus", "negative"))))
+	q := l.hypothesis(l.predict("minus", "positive"))
+	q.ID, q.BaseVersion, q.Reason = h.ID, 1, "收窄"
+	_, e := l.Hypothesize(study, me, q)
+	app.Must(t, e)
+	lost(l, h.ID, 2, "minus")
+	if v, e := l.Hypothesis(study, h.ID, 1); e != nil || !v.Contradicted {
+		t.Error("the result left the record", e)
+	}
+	lost(l, l.register(l.hypothesis(l.predict("minus", "negative"))).ID, 1, "minus")
+	if v := l.register(l.hypothesis(l.predict("settings", "negative"))); v.Timing != ExAnte {
+		t.Error("another specification:", v.Timing, v.Prior)
+	}
+	// Nobody knows what else a damaged hypothesis had on record.
+	back := l.spoil("reasoning/"+study.Dir()+"/hypotheses/"+h.ID+"/events.jsonl", removed)
+	if v := l.register(l.hypothesis(l.predict("settings", "negative"))); v.Timing != Unknown {
+		t.Error("beside a damaged one:", v.Timing)
+	}
+	back()
+
+	l = setup(t)
+	h, _, r, _ := l.rejected()
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	recorded(l, "minus", h)
+	_, e = l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	lost(l, h.ID, 2, "minus")
+
+	// This one had other settings than registered, and the record does not say which.
+	l = setup(t)
+	recorded(l, "settings", l.register(l.hypothesis(l.predict("minus", "negative"))))
+	lost(l, l.register(l.hypothesis(l.predict("settings", "negative"))).ID, 1, "settings")
+	if v := l.register(l.hypothesis(l.predict("minus", "negative"))); v.Timing != ExAnte {
+		t.Error("not the same settings:", v.Timing, v.Prior)
+	}
+
+	// Another term of the same model is another question.
+	l = setup(t)
+	p := l.predict("wide", "positive")
+	recorded(l, "wide", l.register(l.hypothesis(p)))
+	i := slices.IndexFunc(p.Settings.Terms, func(term string) bool { return term != p.Estimand.Term })
+	p.Estimand.Term = p.Settings.Terms[i]
+	if v := l.register(l.hypothesis(p)); v.Timing != ExAnte {
+		t.Error("another term:", v.Timing, v.Prior)
+	}
+
+	// The run came after the archive was read. It is there, and not lost.
+	l = setup(t)
+	h = l.register(l.hypothesis(l.predict("minus", "negative")))
+	s := l.behind(nil, func() {
+		l.arrive("minus")
+		l.evaluate(h)
+	})
+	if v, e := s.Hypothesize(study, me, l.hypothesis(l.predict("minus", "positive"))); e != nil || v.Timing != PostHoc {
+		t.Error("recorded meanwhile:", v.Timing, e)
+	}
+}
+
+// The model of a run changed in the archive before the run ended. It estimated
+// something all the same, and nobody can say what.
+func TestChangedModel(t *testing.T) {
+	l := setup(t)
+	l.clock.at = time.Now().Add(time.Hour)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	id, e := app.Archive(root, l.Runs, app.Case{Manifest: "s002", Failed: true,
+		Files: then(`import glob; [open(p,"a").write(" ") for p in glob.glob("` + l.Runs + `/.tmp-*/evidence/files/model.json")]`)})
+	app.Must(t, e)
+	v, e := baseline.OpenVerified(l.Runs + "/" + id)
+	app.Must(t, e)
+	if len(v.Record.EvidenceChanged) != 1 || v.Estimate.Reason != "" {
+		t.Fatal(v.Record.EvidenceChanged, v.Estimate)
+	}
+	v.Close()
+	refused(t, trust.Run(l.Runs, l.Workspace, study, id, app.SHA(t, l.Runs, id)), trust.ErrUntrusted)
+	// A run without a model never said what it estimated.
+	_, e = app.Archive(root, l.Runs, app.Case{Manifest: "s003", Failed: true, Edit: func(m map[string]any) {
+		m["files"] = slices.DeleteFunc(m["files"].([]any), func(f any) bool { return f.(map[string]any)["path"] == "model.json" })
+		delete(m["reference"].(map[string]any)["file_sha256"].(map[string]any), "model.json")
+	}})
+	app.Must(t, e)
+	if h.Timing != ExAnte {
+		t.Fatal(h.Timing)
+	}
+	want := []Prior{{Run: id, Why: "unknown_run"}}
+	if e := l.evaluate(h); e.Timing != Unknown || !slices.Equal(e.Prior, want) || !slices.Equal(e.Unproven, want) || len(e.Results) != 0 {
+		t.Errorf("%+v", e)
+	}
+	for _, v := range append(l.both(h.ID), l.register(l.hypothesis(l.predict("minus", "negative")))) {
+		if v.Timing != Unknown || !slices.Equal(v.Prior, want) {
+			t.Error(v.Timing, v.Prior)
+		}
+	}
+}
+
 // What an evaluation found out about the time holds for every reader, also when
 // the run is gone.
 func TestTimingKept(t *testing.T) {
@@ -850,6 +976,7 @@ func TestTimingLostRun(t *testing.T) {
 		"later":        {-time.Hour, nil, ExAnte},
 		"no time":      {-time.Hour, func(s string) string { return said.ReplaceAllString(s, `"ended_at":""`) }, Unknown},
 		"no text":      {-time.Hour, func(s string) string { return said.ReplaceAllString(s, `"ended_at":0`) }, Unknown},
+		"too large":    {-time.Hour, func(s string) string { return said.ReplaceAllString(s, `"ended_at":1e1000`) }, Unknown},
 		"two receipts": {-time.Hour, func(s string) string { return s + said.ReplaceAllString(s, `"ended_at":"2100-01-01T00:00:00Z"`) }, Unknown},
 	} {
 		l := setup(t)
@@ -975,6 +1102,44 @@ func TestOlderReading(t *testing.T) {
 	app.Must(t, e)
 	if v := l.both(h.ID)[0]; got.State != Supported || v.State != Supported || v.Lapsed {
 		t.Error("another run:", got.State, v.State, v.Lapsed)
+	}
+
+	// Somebody else found out that an earlier run is lost, which took the support away.
+	// The older reading knows nothing of that run.
+	l = setup(t)
+	first, second, direction := "minus", "plus", "positive"
+	if ended(t, l.set, second).Before(ended(t, l.set, first)) {
+		first, second, direction = second, first, "negative"
+	}
+	l.clock.at = ended(t, l.set, first)
+	h = l.register(l.hypothesis(l.predict("minus", direction)))
+	l.arrive(second)
+	app.Must(t, l.support(h))
+	s = l.behind([]string{second}, func() {
+		l.arrive(first)
+		app.Must(t, os.RemoveAll(l.Runs+"/"+l.id(first)))
+		l.wants(l.evaluate(h), Unknown, Inconclusive, Consistent)
+	})
+	_, e = s.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+	refused(t, e, ErrUnsupported)
+	l.open()
+	for _, v := range l.both(h.ID) {
+		if v.State != Active || !v.Lapsed {
+			t.Error("lapsed meanwhile:", v.State, v.Lapsed)
+		}
+	}
+	if n := strings.Count(string(readFile(t, l.Workspace+"/reasoning/"+study.Dir()+"/hypotheses/"+h.ID+"/events.jsonl")), `"state":"supported"`); n != 1 {
+		t.Error("supported again", n)
+	}
+
+	// What this very operation wrote is no reason to read the archive again.
+	l = setup(t)
+	h = l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	calls := 0
+	l.clock.call = func() { calls++ }
+	if e := l.support(h); e != nil || calls != 3 {
+		t.Error("one reading and two writes ask for the time once each:", calls, e)
 	}
 
 	// A run that is gone for good, or in quarantine, still takes the support away.

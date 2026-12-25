@@ -74,6 +74,13 @@ func TestDamage(t *testing.T) {
 	_, _, e = l.Hypotheses(study)
 	refused(t, e, refs.ErrDamaged)
 	app.Must(t, os.RemoveAll(extra))
+	for _, name := range []string{"order.jsonl", "events.jsonl"} {
+		app.Must(t, os.Mkdir(extra, 0700))
+		app.Must(t, os.WriteFile(extra+"/"+name, []byte("{}\n"), 0600))
+		_, _, e = l.Hypotheses(study)
+		refused(t, e, refs.ErrDamaged)
+		app.Must(t, os.RemoveAll(extra))
+	}
 
 	// The whole folder is gone, which is not the same as an empty study.
 	app.Must(t, os.RemoveAll(l.Workspace+"/"+dir))
@@ -288,13 +295,15 @@ func TestDamagedBesides(t *testing.T) {
 		"version":  {"hypotheses/" + h.ID + "/v2.json", "hypotheses/" + h.ID + "/v1.json", []func() error{func() error { return state(h.ID) }, check, narrow}},
 		"grounds":  {"rejections/" + d2.ID + "/v2.json", "rejections/" + d2.ID + "/v1.json", []func() error{grounds}},
 		"material": {"evidence/" + spare.ID + "/v2.json", "evidence/" + spare.ID + "/v1.json", []func() error{fix}},
+		"log":      {"evidence/" + spare.ID + "/events.jsonl", "evidence/" + spare.ID + "/v1.json", []func() error{fix}},
+		"order":    {"evidence/" + spare.ID + "/order.jsonl", "evidence/" + spare.ID + "/v1.json", []func() error{fix}},
 	} {
 		old, _ := os.ReadFile(dir + x.file)
 		more := append([]byte{}, old...)
 		if x.from != "" {
 			more = readFile(t, dir+x.from)
 		} else {
-			more = append(more, old...)
+			more = append(more, bytes.Replace(old, []byte(`"seq":1`), []byte(`"seq":2`), 1)...)
 		}
 		app.Must(t, os.WriteFile(dir+x.file, more, 0600))
 		order := readFile(t, dir+"order.jsonl")
@@ -314,6 +323,9 @@ func TestDamagedBesides(t *testing.T) {
 		}
 		if e := state(keep.ID); e != nil {
 			t.Error(name, e)
+		}
+		if _, bad, e := l.Materials(study); e != nil || (len(bad) == 1 && bad[0].ID == spare.ID) != (x.file[:4] == "evid") {
+			t.Error(name, bad, e)
 		}
 		y, e := l.Reopen(study, other, l.ask(r, answer("short", l.material(name, "study-"+name, "dataset").ID)))
 		if e != nil {
@@ -365,6 +377,10 @@ func TestResolveEnd(t *testing.T) {
 		"fewer":    {lines("1"), refs.ErrDamaged, refs.ErrDamaged},
 		"more":     {lines("3"), refs.ErrDamaged, refs.ErrDamaged},
 		"no end":   {func([]byte) []byte { return []byte("{}") }, refs.ErrDamaged, refs.ErrDamaged},
+		"another": {func(b []byte) []byte {
+			b[bytes.Index(b, []byte(`"sha256":"`))+len(`"sha256":"`)] ^= 1
+			return b
+		}, refs.ErrDamaged, refs.ErrDamaged},
 	} {
 		back := l.spoil(at+"2.json", x.edit)
 		for i, h := range []HypothesisView{first, second} {

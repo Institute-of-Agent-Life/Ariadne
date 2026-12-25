@@ -163,11 +163,16 @@ func TestEach(t *testing.T) {
 	name := runs + "/RECEIPTS.jsonl"
 	b, e = os.ReadFile(name)
 	app.Must(t, e)
-	for text, other := range map[string]string{"text": `"2100-01-01T00:00:00Z"`, "number": `7`} {
+	for text, other := range map[string]string{"text": `"2100-01-01T00:00:00Z"`, "number": `7`, "too large": `1e1000`} {
 		app.Must(t, os.WriteFile(name, append(slices.Clone(b), bytes.ReplaceAll(b, []byte(`"`+at+`"`), []byte(other))...), 0600))
 		if x, ok := list()["base"]; !ok || !x.Ended.IsZero() {
 			t.Error(text, ok, x.Ended)
 		}
+	}
+	// A time that no number can hold does not hide the run either.
+	app.Must(t, os.WriteFile(name, bytes.ReplaceAll(b, []byte(`"`+at+`"`), []byte(`1e1000`)), 0600))
+	if x, ok := list()["base"]; !ok || !errors.Is(x.Err, ErrUnknown) || !x.Ended.IsZero() {
+		t.Error("the only receipt", ok, x)
 	}
 	app.Must(t, os.WriteFile(name, b, 0600))
 	stop := errors.New("stop")

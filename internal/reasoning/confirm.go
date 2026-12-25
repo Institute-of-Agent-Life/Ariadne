@@ -335,7 +335,7 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, id string, q ConfirmReq
 			return Confirmation{}, ErrSettled
 		}
 		if one(c.State, Created, Lost) { // whatever became of the rejection since
-			return s.answer(study, by, id, q, *c)
+			return s.answer(study, by, id, q)
 		}
 	}
 	r, err := s.Rejection(study, x.Rejection.Decision)
@@ -360,7 +360,14 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, id string, q ConfirmReq
 	if err != nil {
 		return Confirmation{}, err
 	}
-	if x, err = s.Reopening(study, id); err != nil {
+	return s.answer(study, by, id, q)
+}
+
+// answer keeps the id of a request that agrees with the confirmation on record, so
+// that it cannot stand for something else later.
+func (s *Store) answer(study refs.Study, by refs.Actor, id string, q ConfirmRequest) (Confirmation, error) {
+	x, err := s.Reopening(study, id)
+	if err != nil {
 		return Confirmation{}, err
 	}
 	if x.Confirmation == nil {
@@ -369,16 +376,10 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, id string, q ConfirmReq
 	if !q.same(x.Confirmation) {
 		return Confirmation{}, ErrSettled // another one was stored meanwhile
 	}
-	return s.answer(study, by, id, q, *x.Confirmation)
-}
-
-// answer keeps the id of a request that agrees with the confirmation on record, so
-// that it cannot stand for something else later.
-func (s *Store) answer(study refs.Study, by refs.Actor, id string, q ConfirmRequest, c Confirmation) (Confirmation, error) {
-	if _, err := s.Journal.Write(s.confirming(study, by, id, q), func(*refs.Tx) error { return nil }); err != nil {
+	if _, err = s.Journal.Write(s.confirming(study, by, id, q), func(*refs.Tx) error { return nil }); err != nil {
 		return Confirmation{}, err
 	}
-	return c, nil
+	return *x.Confirmation, nil
 }
 
 func (s *Store) confirming(study refs.Study, by refs.Actor, id string, q ConfirmRequest) refs.Request {
@@ -469,6 +470,10 @@ func (s *Store) repropose(study refs.Study, by refs.Actor, id, child string, r R
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	// The link completes the confirmation, so the request that led to it comes first.
+	if _, err = s.answer(study, by, id, q); err != nil {
 		return err
 	}
 	req := s.request(study, core, reqid.Child(child, "link"), "reopen.link", []any{id, receipt})
