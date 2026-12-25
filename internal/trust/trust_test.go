@@ -1,12 +1,14 @@
 package trust
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -150,6 +152,24 @@ func TestEach(t *testing.T) {
 	if got = list(); len(got) != 2 || !errors.Is(got["base"].Err, ErrUnknown) {
 		t.Fatal(got)
 	}
+	// The receipt says when, unless there is another one that says something else.
+	v, e := baseline.OpenVerified(s.Dir + "/" + s.IDs["base"])
+	app.Must(t, e)
+	at := v.Record.EndedAt
+	v.Close()
+	if got["base"].Ended.Format(time.RFC3339Nano) != at {
+		t.Error(got["base"].Ended, at)
+	}
+	name := runs + "/RECEIPTS.jsonl"
+	b, e = os.ReadFile(name)
+	app.Must(t, e)
+	for text, other := range map[string]string{"text": `"2100-01-01T00:00:00Z"`, "number": `7`} {
+		app.Must(t, os.WriteFile(name, append(slices.Clone(b), bytes.ReplaceAll(b, []byte(`"`+at+`"`), []byte(other))...), 0600))
+		if x, ok := list()["base"]; !ok || !x.Ended.IsZero() {
+			t.Error(text, ok, x.Ended)
+		}
+	}
+	app.Must(t, os.WriteFile(name, b, 0600))
 	stop := errors.New("stop")
 	if e := Each(runs, work, app.Study, func(Found) error { return stop }); e != stop {
 		t.Fatal(e)

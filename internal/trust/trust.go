@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -75,6 +76,9 @@ type Found struct {
 	Mine bool
 	V    *baseline.VerifiedRun
 	Err  error
+	// Ended is what the receipts say, also of a run that is lost. It is zero when
+	// they do not say it, or not the same.
+	Ended time.Time
 }
 
 func (f Found) close() {
@@ -87,12 +91,13 @@ func (f Found) close() {
 // receipts name and the archive lost is among them, and one that was refused before
 // it began is not. V is open during the call only.
 func Each(runs, workspace string, study refs.Study, fn func(Found) error) error {
-	ids, err := known(runs)
+	ids, ended, err := known(runs)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		f := look(runs, workspace, study, id)
+		f.Ended = ended[id]
 		ran := f.V == nil || f.V.Record.Status != "refused"
 		if ran && (f.Mine || f.Err != nil) {
 			err = fn(f)
@@ -175,13 +180,14 @@ func proven(runs, workspace string, v *baseline.VerifiedRun) error {
 	return nil
 }
 
-// known lists the runs that are in the archive and those that its receipts name.
-func known(runs string) ([]string, error) {
+// known lists the runs that are in the archive and those that its receipts name,
+// and when these ended.
+func known(runs string) ([]string, map[string]time.Time, error) {
 	entries, err := os.ReadDir(runs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []string{}
+	out, ended := []string{}, map[string]time.Time{}
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			out = append(out, e.Name())
@@ -189,10 +195,10 @@ func known(runs string) ([]string, error) {
 	}
 	f, err := os.OpenFile(filepath.Join(runs, "RECEIPTS.jsonl"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		return out, nil // then no run of the archive can be verified
+		return out, nil, nil // then no run of the archive can be verified
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	for r := bufio.NewReader(f); ; {
@@ -201,18 +207,25 @@ func known(runs string) ([]string, error) {
 			Type      string          `json:"type"`
 			RunID     string          `json:"run_id"`
 			Status    string          `json:"status"`
+			EndedAt   any             `json:"ended_at"`
 			Simulated json.RawMessage `json:"simulated"`
 		}
 		if json.Unmarshal(line, &x) == nil && x.Type == "run" && fs.ID(x.RunID) && x.Status != "refused" && len(x.Simulated) == 0 {
 			out = append(out, x.RunID)
+			said, _ := x.EndedAt.(string)
+			at, _ := time.Parse(time.RFC3339Nano, said)
+			if was, ok := ended[x.RunID]; ok && !was.Equal(at) {
+				at = time.Time{}
+			}
+			ended[x.RunID] = at
 		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	return slices.Compact(out), ended, nil
 }
