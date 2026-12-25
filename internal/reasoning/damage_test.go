@@ -111,17 +111,19 @@ func TestResolve(t *testing.T) {
 		}
 	}
 	// A change that stopped halfway is not there yet for a reader without the lock.
-	q := l.hypothesis(l.predict("minus", "negative"))
-	l.crash("first-output", func() error { _, e := l.Hypothesize(study, me, q); return e })
-	id := newID("h", q.RequestID, study)
-	b := readFile(t, l.Workspace+"/reasoning/"+study.Dir()+"/hypotheses/"+id+"/v1.json")
-	sum := versionfs.Hash(b)
-	_, e = l.Resolve(refs.Ref{Study: study, Kind: "hypothesis", ID: id, Version: 1, SHA256: sum})
-	refused(t, e, refs.ErrNotFound)
-	_, e = l.Hypothesize(study, me, q)
-	app.Must(t, e)
-	_, e = l.Resolve(refs.Ref{Study: study, Kind: "hypothesis", ID: id, Version: 1, SHA256: sum})
-	app.Must(t, e)
+	for _, at := range []string{"first-output", "outputs"} {
+		q := l.hypothesis(l.predict("minus", "negative"))
+		l.crash(at, func() error { _, e := l.Hypothesize(study, me, q); return e })
+		id := newID("h", q.RequestID, study)
+		b := readFile(t, l.Workspace+"/reasoning/"+study.Dir()+"/hypotheses/"+id+"/v1.json")
+		r := refs.Ref{Study: study, Kind: "hypothesis", ID: id, Version: 1, SHA256: versionfs.Hash(b)}
+		_, e = l.Resolve(r)
+		refused(t, e, refs.ErrNotFound)
+		_, e = l.Hypothesize(study, me, q)
+		app.Must(t, e)
+		_, e = l.Resolve(r)
+		app.Must(t, e)
+	}
 }
 
 // Two studies of one name keep apart, down to the folder.
@@ -200,7 +202,8 @@ func TestExchangedStudies(t *testing.T) {
 	h := l.register(l.hypothesis(l.predict("minus", "positive")))
 	theirs, e := l.Hypothesize(real, me, l.hypothesis(l.predict("minus", "negative")))
 	app.Must(t, e)
-	at := func(s refs.Study) string { return l.Workspace + "/reasoning/" + s.Dir() }
+	top := "/reasoning/"
+	at := func(s refs.Study) string { return l.Workspace + top + s.Dir() }
 	old := t.TempDir()
 	app.Must(t, os.CopyFS(old+"/before", os.DirFS(at(study))))
 	unseen := func(s refs.Study, id, sha string) {
@@ -223,6 +226,12 @@ func TestExchangedStudies(t *testing.T) {
 	swap()
 	unseen(study, theirs.ID, theirs.SHA256)
 	unseen(real, h.ID, h.SHA256)
+	top = "/reasoning-ends/"
+	swap()
+	unseen(study, theirs.ID, theirs.SHA256)
+	unseen(real, h.ID, h.SHA256)
+	swap()
+	top = "/reasoning/"
 	swap()
 	l.arrive("minus")
 	l.wants(l.evaluate(h), ExAnte, Contradicts, Contradicts)

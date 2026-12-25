@@ -411,7 +411,7 @@ func (o *op) hypothesis(id string, version int) (HypothesisView, error) {
 		}
 		v.Lapsed = v.Lapsed || x.Lapsed
 	}
-	if v.State == Supported && (v.Lapsed || v.Contradicted || o.trusted(runs...) != nil) {
+	if v.State == Supported && (v.Lapsed || o.trusted(runs...) != nil) {
 		v.State, v.StateReason, v.Lapsed = Active, "", true
 	}
 	if version < v.Latest {

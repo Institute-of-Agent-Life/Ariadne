@@ -561,6 +561,28 @@ func TestTimingKept(t *testing.T) {
 	check()
 	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("minus")))
 	check()
+	// What was known at the registration stays beside it, once.
+	for _, gone := range []bool{false, true} {
+		l = setup(t, "again")
+		app.Quarantine(t, l.Workspace, l.id("again"))
+		l.clock.at = ended(t, l.set, "again").Add(time.Hour)
+		h = l.register(l.hypothesis(l.predict("minus", "negative")))
+		l.arrive("minus")
+		if gone {
+			app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("again")))
+		}
+		if e := l.evaluate(h); h.Timing != Unknown || e.Timing != PostHoc || len(e.Prior) != 2 {
+			t.Error(h.Timing, e.Timing, e.Prior)
+		}
+	}
+	// Without a clock to go by, nothing can be said about what came before.
+	l = setup(t)
+	l.clock.at, l.clock.untrusted = ended(t, l.set, "minus").Add(time.Hour), true
+	h = l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	if e := l.evaluate(h); e.Timing != Unknown {
+		t.Error(e.Timing)
+	}
 	// The same for one that nobody can judge any more.
 	l = setup(t)
 	l.clock.at = ended(t, l.set, "minus").Add(time.Hour)
@@ -719,7 +741,7 @@ func TestExact(t *testing.T) {
 			t.Error(x, e)
 		}
 	}
-	for _, x := range []string{"1e-999999999", "NaN", "0x1p3", "1/3", ""} {
+	for _, x := range []string{"1e-999999999", "1e-1001", "NaN", "0x1p3", "1/3", ""} {
 		if got, e := (Prediction{Direction: "positive"}).verdict([]json.Number{json.Number(x), "2"}); e == nil {
 			t.Error(x, got)
 		}
