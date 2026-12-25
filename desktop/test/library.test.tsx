@@ -398,26 +398,31 @@ test('没有获准的数据库先授权；授权写明研究、数据库、学�
 })
 
 test('送出前看清内容和费用；等费用时用同一个请求接着送，不另起一笔', async () => {
-  lists.databases = { databases: [one], executor: 'fp-local' }
+  const two = { ...one, id: 'two' }
+  lists.databases = { databases: [one, two], executor: 'fp-local' }
   await show()
   await tab('searches')
+  await type('lib-database', 'one')
   await type('lib-query', '回复速度')
   await click('lib-preview')
   expect(writes).toHaveLength(0)
   expect(el('lib-leaving').textContent).toContain('回复速度')
   expect(el('lib-leaving').textContent).toContain('收费 3')
-  answer = (_, body) => { lists.databases = { databases: [{ ...one, price: 5 }], executor: 'fp-local' }; lists.searches = { searches: [search({ state: 'prepared', asks: 5, request_id: String(body.request_id) })], unread: [] }; return fail('budget', '等待费用确认') }
+  answer = (_, body) => { lists.databases = { databases: [{ ...one, price: 5 }, two], executor: 'fp-local' }; lists.searches = { searches: [search({ state: 'prepared', asks: 5, request_id: String(body.request_id) })], unread: [] }; return fail('budget', '等待费用确认') }
   await click('lib-send')
   const first = writes[0].body
   expect(el('lib-search-state').textContent).toBe('等你确认费用')
   expect(el('lib-search-job-1').textContent).toContain('收费 5')
   expect(el('lib-ask').textContent).toContain('已经登记，还没有送出')
   expect(el('lib-ask').textContent).not.toContain('等待费用确认')
-  answer = () => ({})
+  answer = path => { if (path.endsWith('searches')) lists.searches = { searches: [search({})], unread: [] }; return {} }
   await click('lib-accept')
   expect(writes.slice(1).map(w => [w.method, w.path])).toEqual([['CONFIRM', '/v1/budget/confirm'], ['POST', '/v1/library/searches']])
   expect(writes[1].body.body).toEqual({ job_id: 'job-1', amount: 5 })
   expect(writes[2].body).toEqual(first)
+  // What the form said of the price is over, and the next search most likely goes to the same database.
+  expect(el('lib-ask').textContent).not.toContain('等待费用确认')
+  expect([el<HTMLSelectElement>('lib-database').value, el<HTMLInputElement>('lib-query').value]).toEqual(['one', ''])
 })
 
 const unknown = { job_id: 'job-1', kind: 'library_search', exec: 'unverified', outcome: '', cost_state: 'unknown' }

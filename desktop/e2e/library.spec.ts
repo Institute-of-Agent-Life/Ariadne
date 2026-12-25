@@ -109,7 +109,7 @@ test('P10 文献导入与阅读', async ({ lab }) => {
   await keep(lab, 3)
   await lab.shot('23-reader')
   await keep(lab, 2, 'Delay coefficient 0.24.')
-  await expect(lab.id('lib-kept')).toHaveText('已保存 · 引文与原文不符')
+  await expect(lab.id('lib-kept')).toHaveText('已保存 · 引文与原文不符；现在不能作依据')
   await expect(lab.id('lib-page-passages')).toContainText('不能连到任何路径')
   await lab.shot('24-quote-mismatch', lab.page.locator('.quoted[data-bad=true]'))
   const kept = await lists<Quoted>(lab, 'passages')

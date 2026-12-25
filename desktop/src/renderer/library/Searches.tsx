@@ -8,7 +8,7 @@ import { Amount, Chip, Choice, Field, Problem } from '../desk/parts'
 import { newID, useUnanswered } from '../desk/requests'
 import { Inexact } from '../desk/Rules'
 import { Settle, SettleCost, settling } from '../desk/Settle'
-import { savedAs, useAction } from '../desk/useDesk'
+import { save, savedAs, useAction } from '../desk/useDesk'
 import { Act } from '../research/fields'
 import { Conflict, drafts, nextOf, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
 import type { Base } from '../../research'
@@ -86,7 +86,8 @@ function Ask({ lib }: { lib: Library }) {
         <Act main icon="compass" id="lib-send" onClick={send}>送出检索</Act> <button onClick={() => setShown(false)}>再改改</button></div>}
     </fieldset>
     {due && <p role="status">已经登记，还没有送出。费用在下面确认。</p>}
-    <Outcome write={due ? { ...write, error: '' } : write} again={async () => after(!!await write.again())} />
+    {/* That it waits for its price is told by the search itself. */}
+    <Outcome write={write.code === 'budget' && lib.now.searches ? { ...write, error: '' } : write} again={async () => after(!!await write.again())} />
   </section>
 }
 
@@ -133,6 +134,7 @@ function Found({ search: s, lib }: { search: Search; lib: Library }) {
     const name = drafts.about(study, 'search'), { filters, ...words } = contentOf(s.query)
     const own = !Object.keys(filters).length && JSON.stringify(savedAs(name)) === JSON.stringify(words)
     const made = await (first ? again.again() : again.send(contentOf(s.query), { id: s.request_id, ...own && { draft: [name, words] as [string, unknown] } }))
+    if (made && own) save(name, { ...words, query: '' }) // the next one most likely goes there too
     if (!made) await read()
   }
   const then = async (made: unknown) => {
