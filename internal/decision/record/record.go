@@ -65,6 +65,21 @@ func NoteFile(s Study, branch, node string, version int) string {
 	return fs.Name(path.Join("notes", s.Dir(), branch, node), version)
 }
 
+// thoughts are the folders of what the researcher and the assistants reason
+// about. Their references name the file too, which tells the study.
+var thoughts = map[string]string{"hypothesis": "hypotheses", "explanation": "explanations", "finding": "findings"}
+
+// Thought names a version of a hypothesis, an explanation or a finding.
+func Thought(s Study, kind, id string, version int, sha256 string) Ref {
+	return Ref{Kind: kind, ID: id, File: fs.Name(path.Join("reasoning", s.Dir(), thoughts[kind], id), version), Version: version, SHA256: sha256}
+}
+
+// Claim is the digest of what a rejection of a hypothesis, an explanation or a
+// finding is about.
+func (r Ref) Claim() (string, error) {
+	return refs.Digest(map[string]any{"kind": r.Kind, "id": r.ID, "version": r.Version, "sha256": r.SHA256})
+}
+
 // Ref names one version of a record. Notes and mainlines have no identifier of
 // their own, so their file names them.
 type Ref struct {
@@ -78,14 +93,14 @@ type Ref struct {
 	State string `json:"state,omitempty"`
 }
 
-// files says for each kind of reference where the record lies. The two that name
+// files says for each kind of reference where the record lies. Those that name
 // their file have nothing here.
 var files = map[string]string{
 	"run": "runs/{id}/run.json", "proposal": "proposals/{id}/proposal.json", "preview": "proposals/{id}/previews/{version}/preview.json",
 	"selection": "selections/{id}/selection.json", "judgment": "judgments/{id}/v{version}.json", "sweep": "sweeps/{id}/sweep.json",
 	"adoption": "adoptions/{id}.json", "decision": "decisions/{id}.json", "authorization": "authorizations/{id}/authorization.json",
 	"job": "jobs/{id}/job.json", "task": "tasks/{id}/task.json", "comparison": "comparisons/{id}.json",
-	"note": "", "mainline": "",
+	"note": "", "mainline": "", "hypothesis": "", "explanation": "", "finding": "",
 }
 
 // Kinds lists everything that a reference can name. Whoever follows references
@@ -101,12 +116,14 @@ func (r Ref) Path() (string, error) {
 	}
 	if file == "" {
 		at := strings.Split(r.File, "/")
-		if r.ID != "" || r.Version < 1 || len(at) < 2 {
+		if (r.ID != "") != (thoughts[r.Kind] != "") || r.Version < 1 || len(at) < 2 {
 			return "", ErrInvalid
 		}
 		s, known := StudyOf(at[1])
 		switch {
 		case !known:
+		case thoughts[r.Kind] != "":
+			known = fs.ID(r.ID) && r.File == Thought(s, r.Kind, r.ID, r.Version, "").File
 		case r.Kind == "mainline":
 			known = r.File == MainlineFile(s, r.Version)
 		case r.Kind == "note" && len(at) == 5:
@@ -177,7 +194,7 @@ type Choice struct {
 
 // Impact is how far a deferral or a rejection reaches.
 type Impact struct {
-	Scope string `json:"scope"` // proposal, branch or task
+	Scope string `json:"scope"` // proposal, branch or task, or the kind of any other target
 	ID    string `json:"id"`
 }
 type Hold struct {
