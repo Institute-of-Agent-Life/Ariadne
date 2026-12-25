@@ -181,15 +181,21 @@ func (s *Store) Export(study refs.Study, by refs.Actor, q ExportRequest) (*Expor
 			return nil, err
 		}
 	}
+	o, err := sole(done, "measure_export")
+	if err != nil {
+		return nil, err
+	}
 	out := &Exported{}
-	if out.Export, err = refs.Read[Export](done.Outputs[0]); err != nil {
+	if out.Export, err = refs.Read[Export](o); err != nil {
 		return nil, err
 	}
 	if out.CSV, err = s.kept(study, out.CSVSHA256); err != nil {
 		return nil, err
 	}
-	out.Note, err = s.kept(study, out.NoteSHA256)
-	return out, err
+	if out.Note, err = s.kept(study, out.NoteSHA256); err != nil {
+		return nil, err // one file without the other is no export
+	}
+	return out, nil
 }
 
 // export notes what the table says before it is stored, so the same request can be
@@ -386,6 +392,9 @@ type Compared struct {
 func (s *Store) alike(study refs.Study, before, after string, a, b refs.Ref) (*Compared, error) {
 	if s.Runs == nil {
 		return nil, refs.ErrKind
+	}
+	if a == b { // without a leak both tables are the same
+		return nil, refuse("same_run")
 	}
 	runs, unread, err := s.Runs.List(study)
 	if err != nil {

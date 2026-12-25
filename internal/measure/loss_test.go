@@ -65,7 +65,13 @@ func TestLosses(t *testing.T) {
 	get := func(m refs.Ref) func(*lab) error { return func(l *lab) error { _, err := l.Get(m); return err } }
 	uses := func(l *lab) error { _, _, err := l.Uses(study, x.old); return err }
 	export := func(l *lab) error { _, err := l.Export(study, me, ExportRequest{l.next(), x.next}); return err }
-	replay := func(l *lab) error { _, err := l.Export(study, me, again); return err }
+	replay := func(l *lab) error {
+		x, err := l.Export(study, me, again)
+		if err != nil && x != nil {
+			t.Error("one of two files is given")
+		}
+		return err
+	}
 	note := func(l *lab) error {
 		_, err := l.Annotate(study, me, NoteRequest{l.next(), x.old, Purpose{x.run, "", "", "另一次"}})
 		return err
@@ -73,8 +79,15 @@ func TestLosses(t *testing.T) {
 	read := func(l *lab) error { _, err := l.ReadUpgrade(study, done.Ref); return err }
 	resume := func(l *lab) error { _, err := l.ResumeUpgrade(study, me, done.Ref); return err }
 	repeat := func(l *lab) error { _, err := l.Upgrade(study, me, q); return err }
-	tables := func(l *lab) error { _, _, err := l.LeakTables(study, leak); return err }
-	compare := func(l *lab) error { _, err := l.CompareLeaks(study, leak, x.run, x.run); return err }
+	tables := func(l *lab) error {
+		before, after, err := l.LeakTables(study, leak)
+		if err != nil && (before != nil || after != nil) {
+			t.Error("one of two tables is given")
+		}
+		return err
+	}
+	other := l.made.reads("run-other", strings.Repeat("e", 64))
+	compare := func(l *lab) error { _, err := l.CompareLeaks(study, leak, x.run, other); return err }
 
 	type checks []func(*lab) error
 	for _, c := range []struct {
@@ -507,7 +520,7 @@ func TestOtherClocks(t *testing.T) {
 	for _, zone := range []*time.Location{east, west} {
 		q.RequestID, q.Prediction.Units = l.next(), slices.Clone(q.Prediction.Units)
 		for i := range q.Prediction.Units {
-			q.Prediction.Units[i].At = q.Prediction.Units[i].At.In(zone)
+			q.Prediction.Units[i].At = new(q.Prediction.Units[i].At.In(zone))
 		}
 		_, got := l.leaks(q)
 		equal(t, []any{got.Hits, got.Cleared, got.Removed, got.AfterSHA256}, []any{want.Hits, want.Cleared, want.Removed, want.AfterSHA256})

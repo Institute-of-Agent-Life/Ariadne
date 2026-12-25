@@ -80,17 +80,17 @@ func (l *lab) predicted(t testing.TB) LeakRequest {
 	for i, x := range in.Train {
 		train += fmt.Sprintf("t%d,%s\n", i, x)
 	}
-	one := func(source, table string) refs.Ref {
+	once := func(source, table string) refs.Ref {
 		b, s := l.arrives(source, "2025-04-01", first, first, table)
 		return l.pick(rawdata.Latest, []refs.Ref{b}, []refs.Ref{s})
 	}
 	q := LeakRequest{RequestID: l.next()}
-	q.Prediction.Dataset, q.Train = one("texts", texts), one("train", train)
-	q.Target = Target{Dataset: one("goals", goals), Field: "target", AtField: "happened", Patterns: in.Patterns}
-	q.Features = []Feature{{Name: "text", Dataset: q.Prediction.Dataset, Field: "text"}, {Name: "rank", Dataset: ranks, Field: "rank"}}
+	q.Prediction.Dataset, q.Train = once("texts", texts), once("train", train)
+	q.Target = Target{Dataset: once("goals", goals), Field: "target", AtField: "happened", Patterns: in.Patterns}
+	q.Features = []Feature{{Name: "text", Dataset: q.Prediction.Dataset, Field: "text", Aggregate: OnlyOne}, {Name: "rank", Dataset: ranks, Field: "rank", Aggregate: OnlyOne}}
 	for _, u := range in.Units {
 		id := func(dataset refs.Ref) string { return l.items(dataset, u.Unit)[0] }
-		q.Prediction.Units = append(q.Prediction.Units, Predicted{u.Unit, id(q.Prediction.Dataset), u.At})
+		q.Prediction.Units = append(q.Prediction.Units, Predicted{u.Unit, id(q.Prediction.Dataset), &u.At})
 		q.Target.Used = append(q.Target.Used, Taken{u.Unit, id(q.Target.Dataset)})
 		for i := range q.Features {
 			q.Features[i].Used = append(q.Features[i].Used, Taken{u.Unit, id(q.Features[i].Dataset)})
@@ -106,6 +106,29 @@ func (l *lab) leaks(q LeakRequest) (refs.Ref, LeakCheck) {
 	x, err := refs.Read[LeakCheck](o)
 	must(l.t, err)
 	return o.Ref, x
+}
+
+// only asks about some of the units.
+func (l *lab) only(q LeakRequest, units ...string) LeakRequest {
+	in := func(list []Taken) []Taken {
+		return slices.DeleteFunc(slices.Clone(list), func(x Taken) bool { return !slices.Contains(units, x.Unit) })
+	}
+	q.RequestID, q.Target.Used, q.Features = l.next(), in(q.Target.Used), slices.Clone(q.Features)
+	q.Prediction.Units = slices.DeleteFunc(slices.Clone(q.Prediction.Units), func(x Predicted) bool { return !slices.Contains(units, x.Unit) })
+	for i := range q.Features {
+		q.Features[i].Used = in(q.Features[i].Used)
+	}
+	return q
+}
+
+// capture reads what a hit refers to.
+func (l *lab) capture(ref *refs.Ref) (c rawdata.Capture) {
+	l.t.Helper()
+	if ref == nil {
+		l.t.Fatal("no reference")
+	}
+	must(l.t, l.Raw.Read(l.study, func(r *rawdata.Reader) (err error) { c, err = r.Capture(*ref); return err }))
+	return c
 }
 
 func (x LeakCheck) of(unit string) (out []Hit) {
@@ -162,6 +185,32 @@ func TestP11_R08_15_Leak(t *testing.T) {
 	twin := x.of("near")[0]
 	equal(t, []any{twin.Train, *twin.Sim}, []any{l.items(q.Train, "t0")[0], 1})
 
+	// Everybody can find a hit again from the captures that it names.
+	for _, h := range x.Hits {
+		used := l.capture(h.Used)
+		var got, want any
+		switch h.Kind {
+		case LateFeature:
+			got, want = []any{h.Item, h.Against, later(l.capture(h.Start))}, []any{l.items(q.Features[1].Dataset, h.Unit)[0], nil, h.VisibleAt}
+		case AfterTarget, AlreadyHappened:
+			goal := h.Against
+			if h.Kind == AlreadyHappened {
+				goal = h.Used
+			}
+			got, want = l.capture(goal).Values["happened"], h.TargetAt.Format(time.DateOnly)
+		case Backfilled:
+			old := l.capture(h.Against)
+			got, want = []bool{old.Values["rank"] == used.Values["rank"], later(old).After(day("2025-05-05"))}, []bool{false, false}
+		case TargetInText:
+			got, want = string([]rune(used.Values["text"])[h.Span[0]:h.Span[1]]), "只给一星"
+		case NearDuplicate:
+			got, want = l.capture(h.Against).Values["text"], used.Values["text"]
+		case Unverified:
+			got, want = used.NoReliableID, true
+		}
+		equal(t, got, want)
+	}
+
 	// The two files are those of the archived runs of the example, byte for byte.
 	for side, sha := range map[string]string{"before": x.BeforeSHA256, "after": x.AfterSHA256} {
 		b, err := l.kept(study, sha)
@@ -191,11 +240,19 @@ func TestP11_R08_15_Leak(t *testing.T) {
 	refused(t, err, "input_differs")
 }
 
+func later(c rawdata.Capture) time.Time {
+	if c.ArrivedAt.After(c.AvailableAt) {
+		return c.ArrivedAt
+	}
+	return c.AvailableAt
+}
+
 // Two runs are a comparison only if nothing but the masked file differs.
 func TestCompareLeaks(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	check, x := l.leaks(l.predicted(t))
+	q := l.predicted(t)
+	check, x := l.leaks(q)
 	manifest := func(sha, sample string) json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`{"spec":{"sample":%q},"files":[{"path":"in.csv","sha256":%q},{"path":"run.py","sha256":"0"}],"reference":{"file_sha256":{"in.csv":%q}}}`, sample, sha, sha))
 	}
@@ -221,6 +278,14 @@ func TestCompareLeaks(t *testing.T) {
 			refused(t, err, c.reason)
 		})
 	}
+	// Without a leak both tables are the same, but one run is still no comparison.
+	clean, y := l.leaks(l.only(q, "stable"))
+	equal(t, y.BeforeSHA256, y.AfterSHA256)
+	f, g := add("f", "in.csv", y.BeforeSHA256, "all"), add("g", "in.csv", y.AfterSHA256, "all")
+	_, err = l.CompareLeaks(study, clean, f, g)
+	must(t, err)
+	_, err = l.CompareLeaks(study, clean, f, f)
+	refused(t, err, "same_run")
 	unknown := a
 	unknown.ID = "z"
 	_, err = l.CompareLeaks(study, check, a, unknown)
@@ -245,14 +310,21 @@ func TestLeakCases(t *testing.T) {
 		change func(*LeakRequest)
 		field  string
 	}{
-		"no units":          {func(q *LeakRequest) { q.Prediction.Units = nil }, "prediction.units"},
-		"no time":           {func(q *LeakRequest) { q.Prediction.Units[0].At = time.Time{} }, "prediction.units"},
-		"a unit twice":      {func(q *LeakRequest) { q.Prediction.Units[0].Unit = "cycle" }, "prediction.units"},
-		"no features":       {func(q *LeakRequest) { q.Features = nil }, "features"},
-		"a name twice":      {func(q *LeakRequest) { q.Features[0].Name = "rank" }, "features"},
-		"named the target":  {func(q *LeakRequest) { q.Features[0].Name = "target" }, "features"},
-		"value of no unit":  {func(q *LeakRequest) { q.Features[0].Used[0].Unit = "nobody" }, "features.used"},
-		"two values":        {func(q *LeakRequest) { q.Features[0].Used[0].Unit = "cycle" }, "features.used"},
+		"no units":         {func(q *LeakRequest) { q.Prediction.Units = nil }, "prediction.units"},
+		"a unit twice":     {func(q *LeakRequest) { q.Prediction.Units[0].Unit = "cycle" }, "prediction.units"},
+		"no features":      {func(q *LeakRequest) { q.Features = nil }, "features"},
+		"a name twice":     {func(q *LeakRequest) { q.Features[0].Name = "rank" }, "features"},
+		"named the target": {func(q *LeakRequest) { q.Features[0].Name = "target" }, "features"},
+		"value of no unit": {func(q *LeakRequest) { q.Features[0].Used[0].Unit = "nobody" }, "features.used"},
+		"two values":       {func(q *LeakRequest) { q.Features[0].Used[0].Unit = "cycle" }, "features.used"},
+		"one value twice": {func(q *LeakRequest) {
+			q.Features[1].Aggregate, q.Features[1].Used = Mean, append(q.Features[1].Used, q.Features[1].Used[0])
+		}, "features.used"},
+		"no aggregate":      {func(q *LeakRequest) { q.Features[1].Aggregate = "" }, "features.aggregate"},
+		"another aggregate": {func(q *LeakRequest) { q.Features[1].Aggregate = Share }, "features.aggregate"},
+		"no such column":    {func(q *LeakRequest) { q.Features[1].Field = "grade" }, "features.field"},
+		"no such target":    {func(q *LeakRequest) { q.Target.Field = "grade" }, "target"},
+		"no such date":      {func(q *LeakRequest) { q.Target.AtField = "day" }, "target"},
 		"target without at": {func(q *LeakRequest) { q.Target.AtField = "" }, "target"},
 		"bad pattern":       {func(q *LeakRequest) { q.Target.Patterns = []string{"("} }, "target.patterns"},
 		"empty pattern":     {func(q *LeakRequest) { q.Target.Patterns = []string{"x*"} }, "target.patterns"},
@@ -265,29 +337,7 @@ func TestLeakCases(t *testing.T) {
 	is(t, err, refs.ErrIdentity)
 	equal(t, tree(t, l.dir), was) // not even the tables are there
 
-	only := func(units ...string) LeakRequest {
-		x := q
-		x.RequestID, x.Prediction.Units, x.Target.Used, x.Features = l.next(), nil, nil, nil
-		in := func(list []Taken) (out []Taken) {
-			for _, u := range list {
-				if slices.Contains(units, u.Unit) {
-					out = append(out, u)
-				}
-			}
-			return out
-		}
-		for _, u := range q.Prediction.Units {
-			if slices.Contains(units, u.Unit) {
-				x.Prediction.Units = append(x.Prediction.Units, u)
-			}
-		}
-		x.Target.Used = in(q.Target.Used)
-		for _, f := range q.Features {
-			f.Used = in(f.Used)
-			x.Features = append(x.Features, f)
-		}
-		return x
-	}
+	only := func(units ...string) LeakRequest { return l.only(q, units...) }
 	// Without a leak there is nothing to mask and no limit.
 	_, x := l.leaks(only("stable"))
 	equal(t, []any{len(x.Hits), x.Restricted, x.Text, x.BeforeSHA256 == x.AfterSHA256}, []any{0, false, "", true})
@@ -296,6 +346,19 @@ func TestLeakCases(t *testing.T) {
 	y.Target.Used = nil
 	_, x = l.leaks(y)
 	equal(t, kindsOf(x.Hits), []string{Unverified, Unverified})
+	// Nor of one of which nobody knows when it was predicted. The others go on.
+	for _, at := range []*time.Time{nil, {}} {
+		y = only("stable", "words")
+		y.Prediction.Units[0].At = at
+		_, x = l.leaks(y)
+		_, err := l.CheckLeaks(study, me, y) // and it is the same request again
+		must(t, err)
+		if y.Prediction.Units[0].At != at {
+			t.Fatal("the request has changed")
+		}
+		equal(t, []any{kindsOf(x.of("stable")), kindsOf(x.of("words")), x.Cleared, x.Prediction.Units[0].At}, []any{[]string{Unverified, Unverified}, []string{TargetInText},
+			[]Cleared{{"stable", "text", rawdata.Unknown}, {"stable", "rank", rawdata.Unknown}}, nil})
+	}
 	// Nor of a unit without a value.
 	y = only("stable")
 	y.Features[1].Used = nil
@@ -356,4 +419,112 @@ func TestLeakCases(t *testing.T) {
 	y.Train = set(coding.Dev)
 	_, x = l.leaks(y)
 	equal(t, []any{kindsOf(x.of("stable")), kindsOf(x.of("past"))}, []any{[]string{NearDuplicate}, []string{AlreadyHappened}})
+	// What happens just then is no prediction either.
+	y = only("past")
+	y.Prediction.Units[0].At = x.of("past")[0].TargetAt
+	_, x = l.leaks(y)
+	if !slices.Contains(kindsOf(x.Hits), AlreadyHappened) {
+		t.Fatal(kindsOf(x.Hits))
+	}
+}
+
+// scores is a dataset of numbers of which some came late, are missing or are none, with
+// one unit that has several of them.
+func (l *lab) scores(q LeakRequest) (LeakRequest, refs.Ref) {
+	l.t.Helper()
+	batches, schemas := []refs.Ref{}, []refs.Ref{}
+	for i, x := range []struct{ day, table string }{
+		{"2025-05-01", "id,text,score\na,x,1.5\nb,x,2\nc,x,-4\nempty,x,\nword,x,很多\nzero,x,0\n"},
+		{"2025-05-02", "id,text\nno,x\n"},
+		{"2025-05-03", "id,text,score\nnew,x,3\n"},
+		{"2025-05-06", "id,text,score\nlate,x,9\n"},
+	} {
+		b, s := l.arrives("scores", fmt.Sprintf("2025-04-%02d", i+1), day(x.day), day(x.day), x.table)
+		batches, schemas = append(batches, b), append(schemas, s)
+	}
+	dataset := l.pick(rawdata.Latest, batches, schemas)
+	q = l.only(q, "stable")
+	q.Features = []Feature{{Name: "score", Dataset: dataset, Field: "score"}}
+	return q, dataset
+}
+
+func TestLeakAggregates(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	q, dataset := l.scores(l.predicted(t))
+	for name, c := range map[string]struct {
+		how, items    string
+		before, after string
+		hits, absent  string
+	}{
+		"mean":              {Mean, "a b c", "-0.16666666666666666", "-0.16666666666666666", "", ""},
+		"sum":               {Sum, "a b", "3.5", "3.5", "", ""},
+		"least":             {Least, "a c b", "-4", "-4", "", ""},
+		"most":              {Greatest, "c a b", "2", "2", "", ""},
+		"count":             {Count, "a b word", "3", "3", "", ""}, // it asks for no number
+		"last":              {Last, "new a b", "3", "3", "", ""},
+		"last of one table": {Last, "b a", "2", "2", "", ""}, // in which it stands below
+		"nought":            {Sum, "zero", "0", "0", "", ""},
+		"one word":          {OnlyOne, "word", "很多", "很多", "", ""},
+		// Of a value that nobody has, or that is no number, nothing is made.
+		"empty":        {Sum, "a empty", "", "", "", "empty unknown " + noValue},
+		"none empty":   {Count, "a empty", "", "", "", "empty unknown " + noValue},
+		"no column":    {Mean, "no a", "", "", "", "no not_collected " + noValue},
+		"no number":    {Mean, "a word", "", "", "", "word unrecognized " + noNumber},
+		"only missing": {OnlyOne, "empty", "", "", "", "empty unknown " + noValue},
+		// One that came late is enough to take the value away, and it is named.
+		"late":            {Mean, "a late", "5.25", "", "late late_feature", ""},
+		"late and absent": {Mean, "late empty", "", "", "late late_feature", "empty unknown " + noValue},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := l.only(q, "stable")
+			q.Features[0].Aggregate, q.Features[0].Used = c.how, nil
+			for _, item := range strings.Fields(c.items) {
+				q.Features[0].Used = append(q.Features[0].Used, Taken{"stable", l.items(dataset, item)[0]})
+			}
+			ref, x := l.leaks(q)
+			hits, absent := []string{}, []string{}
+			for _, h := range x.Hits {
+				hits = append(hits, l.short(dataset, h.Item)+" "+h.Kind)
+			}
+			for _, a := range x.Absent {
+				absent = append(absent, strings.Join([]string{l.short(dataset, a.Item), string(a.Missing), a.Text}, " "))
+			}
+			equal(t, []string{strings.Join(hits, ","), strings.Join(absent, ",")}, []string{c.hits, c.absent})
+			before, after, err := l.LeakTables(study, ref)
+			must(t, err)
+			for got, want := range map[string]string{string(before): c.before, string(after): c.after} {
+				equal(t, got, "unit,score,target\nstable,"+want+",1\n")
+			}
+		})
+	}
+	// Nor is a target nought that nobody knows.
+	q.Features[0].Aggregate, q.Features[0].Used = OnlyOne, []Taken{{"stable", l.items(dataset, "a")[0]}}
+	b, s := l.arrives("goal", "2025-04-01", day("2025-05-01"), day("2025-05-01"), "id,text,target,happened\ng,结果,,2025-05-07\n")
+	q.Target.Dataset = l.pick(rawdata.Latest, []refs.Ref{b}, []refs.Ref{s})
+	q.Target.Used = []Taken{{"stable", l.items(q.Target.Dataset, "g")[0]}}
+	ref, x := l.leaks(q)
+	equal(t, x.Absent, []Absent{{"stable", targetName, q.Target.Used[0].Item, rawdata.Unknown, noValue}})
+	before, _, err := l.LeakTables(study, ref)
+	must(t, err)
+	equal(t, string(before), "unit,score,target\nstable,1.5,\n")
+}
+
+// The states of a record follow each other as they were collected, whenever they arrived.
+func TestLeakOrder(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	q := l.only(l.predicted(t), "cycle")
+	batches, schemas := []refs.Ref{}, []refs.Ref{}
+	for i, x := range [][3]string{{"2025-05-01", "2025-05-01", "A"}, {"2025-05-02", "2025-05-08", "B"}, {"2025-05-07", "2025-05-07", "A"}} {
+		b, s := l.arrives("late", fmt.Sprintf("2025-04-%02d", i+1), day(x[0]), day(x[1]), "id,text,rank\ncycle,x,"+x[2]+"\n")
+		batches, schemas = append(batches, b), append(schemas, s)
+	}
+	q.Features = q.Features[1:]
+	q.Features[0].Dataset = l.pick(rawdata.Latest, batches, schemas)
+	q.Features[0].Used = []Taken{{"cycle", l.items(q.Features[0].Dataset, "cycle")[0]}}
+	_, x := l.leaks(q)
+	// On the day of the prediction nobody could know yet that it had been B.
+	equal(t, kindsOf(x.Hits), []string{LateFeature, AfterTarget})
+	equal(t, []any{x.Hits[0].VisibleAt, x.Hits[0].Start}, []any{day("2025-05-07"), x.Hits[0].Used})
 }

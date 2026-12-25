@@ -107,7 +107,16 @@ func (s *Store) put(study refs.Study, by refs.Actor, h library.Head, kind string
 	if err != nil {
 		return refs.Object{}, err
 	}
-	return res.Outputs[0], nil
+	return sole(res, kind)
+}
+
+// sole is what a request has stored. One of the same id could have stored something
+// else, or nothing.
+func sole(done refs.Result, kind string) (refs.Object, error) {
+	if len(done.Outputs) == 0 || done.Outputs[0].Ref.Kind != kind {
+		return refs.Object{}, refs.ErrDamaged
+	}
+	return done.Outputs[0], nil
 }
 
 func load[T any](r refs.Resolver, kind string, ref refs.Ref) (T, error) {
@@ -122,10 +131,15 @@ func load[T any](r refs.Resolver, kind string, ref refs.Ref) (T, error) {
 	return refs.Read[T](o)
 }
 
-// keep stores bytes under their digest.
+// keep stores bytes under their digest. What is there already stays, so it has to be
+// the same: nothing new may name a damaged file.
 func (s *Store) keep(study refs.Study, b []byte) (string, error) {
 	sha := fs.Hash(b)
-	return sha, s.Journal.Keep(study, "measures/"+sha, b)
+	if err := s.Journal.Keep(study, "measures/"+sha, b); err != nil {
+		return "", err
+	}
+	_, err := s.kept(study, sha)
+	return sha, err
 }
 
 // hash is the digest of some bytes, which names them.
