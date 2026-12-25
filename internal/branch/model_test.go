@@ -64,9 +64,17 @@ func TestModelLevers(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]struct{ levers, model func(map[string]any) }{
-		"value left out":        {levers: lever("vcov", func(x map[string]any) { delete(x["values"].(map[string]any), "hc1") })},
-		"value not declared":    {levers: value("spec", "new", set("argv", []string{"other"}))},
-		"one word twice":        {levers: value("vcov", "iid", set("argv", []string{"hc1"}))},
+		"value left out":     {levers: lever("vcov", func(x map[string]any) { delete(x["values"].(map[string]any), "hc1") })},
+		"value not declared": {levers: value("spec", "new", set("argv", []string{"other"}))},
+		"one word twice":     {levers: value("vcov", "iid", set("argv", []string{"hc1"}))},
+		"two values, one word": {levers: lever("vcov", func(x map[string]any) {
+			x["values"].(map[string]any)["again"] = map[string]any{"argv": []string{"hc1"}}
+		})},
+		"word like a flag": {levers: value("spec", "new", set("argv", []string{"--new"})), model: func(m map[string]any) {
+			x := m["flags"].(map[string]any)["--spec"].(map[string]any)
+			x["--new"] = x["new"]
+			delete(x, "new")
+		}},
 		"word not in a list":    {levers: value("spec", "new", set("argv", "new"))},
 		"two words":             {levers: value("spec", "new", set("argv", []string{"new", "new"}))},
 		"no word":               {levers: value("spec", "new", set("argv", []string{}))},
@@ -98,6 +106,10 @@ func TestModelLevers(t *testing.T) {
 		}},
 		"other stage":  {model: func(m map[string]any) { m["stage"].(map[string]any)["stage"] = 1 }},
 		"two settings": {model: patch("--spec", "new", set("sample", "common_lag"))},
+		"setting of another": {model: func(m map[string]any) {
+			x := m["flags"].(map[string]any)
+			x["--sample"].(map[string]any)["common_lag"] = x["--spec"].(map[string]any)["old"]
+		}},
 		"null setting": {model: patch("--spec", "old", set("terms", nil))},
 		"other base":   {model: func(m map[string]any) { m["base"].(map[string]any)["sample"] = "common_lag" }},
 	} {
@@ -112,6 +124,14 @@ func TestModelLevers(t *testing.T) {
 		delete(x.files, "model.json")
 		denied(t, x.parseLevers())
 	})
+	// The numbers of a run are checked with levers that no base was read with.
+	d, e := modelDecl(b.files["model.json"])
+	must(t, e)
+	l := b.levers["spec"]
+	must(t, l.Declares(d))
+	l.Values = maps.Clone(l.Values)
+	l.Values["new"] = Value{Argv: l.Values["new"].Argv, MembershipColumns: map[string]string{"label_state": "x"}}
+	denied(t, l.Declares(d))
 	// Two levers cannot count on the same word, whichever is declared first.
 	rename := func(x map[string]any) { x["text"], x["all"] = x["old"], x["new"]; delete(x, "old"); delete(x, "new") }
 	words := func(m map[string]any) { rename(m["flags"].(map[string]any)["--spec"].(map[string]any)) }
@@ -178,6 +198,9 @@ func TestModelCommand(t *testing.T) {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
+	b.levers["definition"] = Lever{ID: "definition", Kind: "option", Values: map[string]Value{"one": {}, "other": {}}}
+	b.values["definition"] = "one"
+	denied(t, b.admitsModel([]Change{{Lever: "definition", Old: "one", New: "other"}}))
 }
 
 func modelInput(base string, changes ...Change) Input {

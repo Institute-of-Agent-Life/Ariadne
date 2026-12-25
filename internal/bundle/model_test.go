@@ -1,7 +1,6 @@
 package bundle
 
 import (
-	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -14,12 +13,11 @@ import (
 
 // A proposal about the model and its run are handed over and shared like others.
 func modelsTest(t *testing.T, f *study.Fixture, q Request) {
-	runs, w := t.TempDir(), copyWork(t, f)
-	t04.Copy(t, runs, f.Runs)
+	runs, w := only(t, f, "A"), t.TempDir()
 	d, e := branch.Open(runs, w)
 	t04.Must(t, e)
 	defer d.Close()
-	p, e := d.Propose(branch.Input{RequestID: "proposal-model", Base: branch.Base{Run: f.IDs["A"]}, Scope: "model", Changes: []branch.Change{{Lever: "sample", Old: "original", New: "common_lag"}}, CreatedBy: "tester", Label: "合成樣本", Purpose: "核對", Reason: "PRIVATE_REASON_826"})
+	p, e := d.Propose(branch.Input{RequestID: "proposal-model", Base: branch.Base{Run: f.IDs["A"]}, Scope: "model", Changes: []branch.Change{{Lever: "sample", Old: "original", New: "common_lag"}}, CreatedBy: "tester", Label: "合成", Purpose: "核对", Reason: "PRIVATE_REASON_824"})
 	t04.Must(t, e)
 	_, e = d.PreviewRequest("preview-model", p.ID)
 	t04.Must(t, e)
@@ -42,19 +40,11 @@ func modelsTest(t *testing.T, f *study.Fixture, q Request) {
 	_, e = estmodel.Open(target+"/runs", run)
 	t04.Must(t, e)
 
-	// Its sample lacks one product of a month, as that of the same run by hand does.
-	suite := *f.Suite
-	suite.Runs, suite.IDs = runs, map[string]string{"model": run}
-	_, alone := emit(t, only(t, &study.Fixture{Suite: &suite}, "model"), t.TempDir(), sharing(0), "alone")
+	// The new sample lacks one product of a month, which nobody may work out.
+	_, shared := emit(t, runs, w, sharing(0), "shared-model")
 	docs := map[string]json.RawMessage{}
-	for name, b := range alone.members {
+	for name, b := range shared.members {
 		docs[name] = b
 	}
-	assertSuppressed(t, t04.JSON(t, []any{alone.m, docs}))
-	_, shared := emit(t, runs, w, sharing(0), "shared-model")
-	for name, b := range shared.members {
-		if bytes.Contains(b, []byte(p.Reason)) || bytes.Contains(b, []byte("n0008")) {
-			t.Error("shared", name)
-		}
-	}
+	assertSuppressed(t, t04.JSON(t, []any{shared.m, docs}))
 }

@@ -87,6 +87,12 @@ func TestModelRun(t *testing.T) {
 	loose := s.Add(t, "loose", "A", func(t *testing.T, x t04.Source) {
 		x.Script(t, `kept = rep == key or key in restored`, `kept = rep == key or key in restored or args.vcov == "iid" and key == "n0008"`)
 	})
+	unsaid := s.Add(t, "unsaid", "A", func(t *testing.T, x t04.Source) {
+		x.Script(t, `required=flag!="--joint"`, `required=flag not in ("--joint", "--vcov"), default="cluster_app" if flag == "--vcov" else None`)
+		argv := &x.M.Steps[0].Pipeline[0]
+		at := slices.Index(*argv, "--vcov")
+		*argv = slices.Delete(*argv, at, at+2)
+	})
 	var e error
 	s.Dispatcher, e = branch.Open(s.Runs, s.Work)
 	t04.Must(t, e)
@@ -145,6 +151,16 @@ func TestModelRun(t *testing.T) {
 		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: runs["sample"], Against: []string{run}})
 		t04.Must(t, e)
 		if r := table.Rows[1]; !slices.Equal(r.Reasons, []string{"模型不同", "sample [common_lag] → [original]，請改用分步比較"}) {
+			t.Fatalf("%+v", r)
+		}
+	})
+	t.Run("default left out", func(t *testing.T) {
+		_, run := s.model(t, "unsaid", unsaid, turn("vcov", "cluster_app", "hc1"))
+		_, e := estmodel.Open(s.Runs, run)
+		t04.Must(t, e)
+		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: unsaid, Against: []string{run}})
+		t04.Must(t, e)
+		if r := table.Rows[1]; !slices.Equal(r.Reasons, []string{"模型不同", "vcov [cluster_app] → [hc1]，請改用誤差處理並列"}) {
 			t.Fatalf("%+v", r)
 		}
 	})
