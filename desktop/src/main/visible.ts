@@ -10,7 +10,8 @@ const names = <T extends string>(...list: T[]) => Object.fromEntries(list.map(n 
 
 const job: Record<keyof Job, Shape> = {
   ...names('job_id', 'request_id', 'task_id', 'parent', 'kind', 'tool', 'executor', 'exec', 'outcome', 'waiting', 'stop_requested', 'cost_state', 'cost',
-    'note', 'accepted', 'proposal', 'content_sha256', 'code_change', 'context_id', 'pausable', 'background', 'risk', 'verdict'),
+    'note', 'accepted', 'proposal', 'content_sha256', 'code_change', 'context_id', 'pausable', 'background', 'risk', 'verdict', 'price'),
+  args: names('library', 'price'),
   receipt: names('run', 'run_sha256', 'reason', 'ended_at'),
   resolution: names('outcome', 'reason', 'provider_id', 'usage', 'not_found', 'accept_risk')
 }
@@ -49,7 +50,7 @@ const shapes: [RegExp, Shape][] = [
   [/^tasks$/, { tasks: [task], ...names('created', 'task_id', 'visible_copy') }],
   [/^jobs(\?.*)?$/, { jobs: [job] }],
   [/^(jobs\/.+|budget\/confirm)$/, job],
-  [/^events\?/, { events: [names('seq', 'type', 'task_id', 'job_id')] }],
+  [/^events\?/, { events: [names('seq', 'type', 'task_id', 'job_id', 'withheld')] }],
   [/^channels(\?.*)?$/, { channels: [{ ...names('id', 'provider', 'endpoint', 'problem', 'model'), access }] }],
   [/^channels\/[^/]+\/(probe|capability)$/, access],
   [/^egress\//, names('content')]
@@ -60,9 +61,16 @@ function keep(value: unknown, shape: Shape): unknown {
   if (Array.isArray(shape)) return Array.isArray(value) ? value.map(v => keep(v, shape[0])) : undefined
   return Object.fromEntries(Object.entries(value).flatMap(([name, v]) => Object.hasOwn(shape, name) ? [[name, keep(v, shape[name])]] : []))
 }
+// The content of an event stays here. The page learns whether the core held it
+// back. The note about a repair of the log never has any.
+function marked(reply: unknown) {
+  const { events } = Object(reply) as { events?: unknown }
+  return { events: Array.isArray(events) ? events.map(e => ({ ...e, withheld: e?.data === null && e.type !== 'log_repaired' })) : null }
+}
 export function visible(path: string, reply: unknown) {
-  const shape = shapes.find(([pattern]) => pattern.test(path.replace(/^\/v1\//, '')))?.[1]
-  return !shape || reply && typeof reply === 'object' && 'error' in reply ? reply : keep(reply, shape)
+  const at = path.replace(/^\/v1\//, '')
+  const shape = shapes.find(([pattern]) => pattern.test(at))?.[1]
+  return !shape || reply && typeof reply === 'object' && 'error' in reply ? reply : keep(at.startsWith('events?') ? marked(reply) : reply, shape)
 }
 
 // The reason of a failed start stays, without the places on this machine.
