@@ -167,8 +167,16 @@ func TestFigures(t *testing.T) {
 			}
 		}
 	}
-	// What stays as it is hides nothing more than before.
+	// A group that is null is not one with an empty name.
 	old, new := figure(), figure()
+	spec(`["a","b"]`, `["a",null]`)(&old)
+	spec(`["a","b"]`, `["a",null]`)(&new)
+	new.Style = json.RawMessage(`{"font":"A","width":1,"colour":{"a":"red","":"blue"}}`)
+	if v := CompareFigures(old, new); answer(v) != "undecided" {
+		t.Errorf("%+v", v)
+	}
+	// What stays as it is hides nothing more than before.
+	old, new = figure(), figure()
 	old.Style = json.RawMessage(`{"font":"A","legend":false,"colour":"#ff000040"}`)
 	new.Style = json.RawMessage(`{"font":"B","legend":false,"colour":"#ff000040"}`)
 	if v := CompareFigures(old, new); !v.Cosmetic() {
