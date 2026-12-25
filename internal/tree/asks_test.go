@@ -795,6 +795,50 @@ func TestReplacedBinding(t *testing.T) {
 	check("and is lost")
 }
 
+// Night can ask for the authorization of a preview that was replaced since. A later one
+// that failed takes its place as well.
+func TestReplacedPreview(t *testing.T) {
+	for name, tc := range map[string]struct {
+		again, fails, unknown bool
+		asks                  []string
+	}{
+		"the last one":      {asks: []string{RunAuthorization}},
+		"replaced":          {again: true, asks: []string{RunAuthorization}},
+		"replaced, in vain": {again: true, fails: true, asks: []string{}},
+		"unknown":           {again: true, unknown: true, asks: []string{RunAuthorization}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := setup(t)
+			p := d.previewed(t, d.propose(t, every))
+			to := d.see(t, t01).items[0].Identity
+			if to.Obligation != RunAuthorization || to.OriginStep != "" || to.BindingSHA256 == "" {
+				t.Fatalf("%+v", to)
+			}
+			if tc.unknown {
+				to.BindingSHA256 = strings.Repeat("0", 64)
+			}
+			g := given{}
+			g.part(Night).Notices = []Notice{{Origin: Origin{ID: "n"}, RefersTo: &to, Decision: true}}
+			d.Tree.Sources = append(d.Tree.Sources, g)
+			if tc.fails { // the scripts of the example do not start then
+				t.Setenv("PYTHONHOME", t.TempDir())
+			}
+			if tc.again {
+				last, e := d.Preview(p.ID)
+				must(t, e)
+				if last.Runnable(p) == tc.fails {
+					t.Fatalf("%+v", last)
+				}
+			}
+			v := d.see(t, t01)
+			same(t, "what is asked", v.asks(p.ID), tc.asks)
+			if got := slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginUnknown }); got != tc.unknown {
+				t.Errorf("%+v", v.items)
+			}
+		})
+	}
+}
+
 // An event of a kind that nobody knows can be progress. To have looked at everything
 // does not cover it.
 func TestSeenBeforeItWasKnown(t *testing.T) {

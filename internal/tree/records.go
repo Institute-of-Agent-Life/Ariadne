@@ -375,6 +375,8 @@ func merged(q *branch.Proposal) bool { return q.Scope == "cell" && len(q.Parents
 type pin struct {
 	version int
 	sha256  string
+	// last is the version of the last preview, also of one that nobody can authorize.
+	last int
 	grant
 }
 
@@ -455,10 +457,17 @@ func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[b
 	for _, c := range q.Changes {
 		p.Texts = append(p.Texts, Text{Node: k, Field: InText, Value: c.Lever})
 	}
-	// A sweep is authorized as a whole.
-	if now.version > 0 && !q.Generated {
-		p.Duties = append(p.Duties, Duty{Identity: x.authorization(q, now), Asked: Asked{Original: told(q.Reason), Evidence: f.Evidence},
-			From: Origin{ID: from}, Nodes: []Key{k}, At: q.CreatedAt, Settled: now.ever})
+	if q.Generated { // a sweep is authorized as a whole
+		return
+	}
+	duty := Duty{Identity: x.authorization(q, now), Asked: Asked{Original: told(q.Reason), Evidence: f.Evidence},
+		From: Origin{ID: from}, Nodes: []Key{k}, At: q.CreatedAt, Settled: now.ever}
+	if now.version > 0 {
+		p.Duties = append(p.Duties, duty)
+	}
+	duty.Settled = true
+	for _, duty.BindingSHA256 = range x.replaced(q.ID) {
+		p.Duties = append(p.Duties, duty)
 	}
 }
 
@@ -481,6 +490,7 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 		if old = x.previews[q.ID]; old.stamp == "" || old.stamp != now {
 			if old.versions, old.lost, e = x.completed(q.ID, dir); e == nil {
 				old.pin, e = x.latestPreview(q, old.versions)
+				old.pin.last = slices.Max(append([]int{0}, old.versions...))
 			}
 			if e != nil {
 				return pin{}, e
@@ -512,7 +522,7 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 			wrong = e
 		}
 		if c.version >= old.pin.version { // none before it takes the place of the last
-			now = pin{}
+			now = pin{last: old.pin.last}
 		}
 	}
 	return now, wrong
@@ -537,7 +547,7 @@ func (x *reading) digest(id string, version int, known map[int]string) (string, 
 func (x *reading) replaced(proposal string) (out []string) {
 	now := x.pins[proposal]
 	for _, c := range x.named[proposal] {
-		if c.version < now.version && c.sha256 != "" && c.sha256 != now.sha256 && !slices.Contains(out, c.sha256) {
+		if c.version < now.last && c.sha256 != "" && c.sha256 != now.sha256 && !slices.Contains(out, c.sha256) {
 			out = append(out, c.sha256)
 		}
 	}
