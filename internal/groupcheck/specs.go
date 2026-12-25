@@ -301,6 +301,9 @@ func (s *Store) attempts(study refs.Study, owner map[string]string) ([]Attempt, 
 		if owner[r.ManifestSHA256] == "" {
 			return nil // an ordinary run that the table does not mention
 		}
+		if r.Status == "not_run" {
+			return nil // its manifest has no steps, so nobody tried to estimate anything
+		}
 		a := Attempt{Run: f.ID, RunSHA256: f.V.RunSHA256(), ManifestSHA256: r.ManifestSHA256, EndedAt: moment(r.EndedAt), Decisions: decided(log, f.ID)}
 		if x := r.Derivation; x != nil {
 			if auth, err := s.Dispatcher.Authorization(x.Authorization); err == nil {
@@ -308,7 +311,7 @@ func (s *Store) attempts(study refs.Study, owner map[string]string) ([]Attempt, 
 			}
 		}
 		switch {
-		case r.Status == "failed":
+		case r.Status == "failed" || r.Status == "timed_out":
 			a.Outcome = Failed
 		case f.Err != nil:
 			a.Outcome = Untrusted

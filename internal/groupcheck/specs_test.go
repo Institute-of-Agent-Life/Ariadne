@@ -272,6 +272,36 @@ func TestSpecsMismatch(t *testing.T) {
 	}
 }
 
+// A run that ran out of time is a failed attempt. One whose manifest has no steps
+// only copied a number, so its specification still waits for an attempt.
+func TestSpecsWithoutResult(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	specs := grid(t)
+	late, _ := ran(t, l.Runs, app.Case{Manifest: "s002", Failed: true,
+		Files: edits{"scripts/pipeline.py": func(b []byte) []byte { return append([]byte("import time; time.sleep(60)\n"), b...) }},
+		Edit:  func(m map[string]any) { m["steps"].([]any)[0].(map[string]any)["timeout_seconds"] = 1 }})
+	copied, _ := ran(t, l.Runs, app.Case{Manifest: "s003", Edit: func(m map[string]any) {
+		m["steps"], m["reference"] = []any{}, map[string]any{"kind": "transcribed", "values": map[string]any{"estimate": "1"}}
+		m["extract"], m["tolerance"] = nil, nil
+	}})
+	for id, run := range map[string]string{"s002": late, "s003": copied} {
+		raw, e := os.ReadFile(l.Runs + "/" + run + "/manifest.json")
+		app.Must(t, e)
+		i := slices.IndexFunc(specs, func(s Spec) bool { return s.ID == id })
+		specs[i].Versions = []SpecVersion{{"case", fs.Hash(raw), nil, "合成清单"}}
+	}
+	l.grid("r1", 0, specs)
+	x, e := l.Specs(study)
+	app.Must(t, e)
+	if s := find(t, x, "s002"); s.State != Failed || len(s.Attempts) != 1 || s.Attempts[0].Run != late || s.Attempts[0].Outcome != Failed || s.Attempts[0].Result != nil {
+		t.Errorf("out of time: %+v", s)
+	}
+	if s := find(t, x, "s003"); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain {
+		t.Errorf("without steps: %+v", s)
+	}
+}
+
 // What succeeded once has succeeded, whatever came of later attempts.
 func TestSpecStates(t *testing.T) {
 	x := Spec{ID: "s", Estimand: Estimand{"y", "x"}}
@@ -302,6 +332,9 @@ func TestSaveGrid(t *testing.T) {
 	specs := l.grid("r1", 0, grid(t))
 	if len(specs) != 100 {
 		t.Fatal(len(specs))
+	}
+	if _, e := l.Specs(refs.Study{ID: study.ID}); !errors.Is(e, refs.ErrNotFound) {
+		t.Error("the table of the synthetic study was shown for the real one", e)
 	}
 	at := func(id string) int { return slices.IndexFunc(specs, func(s Spec) bool { return s.ID == id }) }
 	old, two, empty := at("s005"), at("s006"), at("s100")

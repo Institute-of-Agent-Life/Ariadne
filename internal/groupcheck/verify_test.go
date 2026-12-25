@@ -57,6 +57,9 @@ func TestVerify(t *testing.T) {
 	if _, e = Verify(l.Runs, l.Workspace, study, id, strings.Repeat("0", 64)); !errors.Is(e, refs.ErrDigest) {
 		t.Error("another digest", e)
 	}
+	if _, e = Verify(l.Runs, l.Workspace, refs.Study{ID: study.ID}, id, app.SHA(t, l.Runs, id)); !errors.Is(e, refs.ErrStudy) {
+		t.Error("the real study with the same id", e)
+	}
 	app.Quarantine(t, l.Workspace, id)
 	if _, e = l.verify("main"); !errors.Is(e, trust.ErrUntrusted) {
 		t.Error("in quarantine", e)
@@ -210,6 +213,13 @@ func TestVerifyPartial(t *testing.T) {
 	app.Must(t, e)
 	if !c.Flips.LeaveOneOut["a07"] || !c.Flips.Joint["dev3"] || slices.Contains(c.JointOnly, "dev3") {
 		t.Errorf("%v %v", c.Flips, c.JointOnly)
+	}
+	// The same estimate with an interval that reaches zero is another answer.
+	id, sha = ran(t, runs, app.Case{Manifest: "python/main-python", Files: altered(`b = lo["a07"]["estimate"]; lo["a07"].update(ci=[b-2*abs(b),b+2*abs(b)])`)})
+	c, e = Verify(runs, work, study, id, sha)
+	app.Must(t, e)
+	if !c.Flips.LeaveOneOut["a07"] || c.Flips.LeaveOneOut["a08"] {
+		t.Errorf("%+v", c.Flips)
 	}
 	// Nobody knows what a group does whose own estimate failed.
 	id, sha = ran(t, runs, app.Case{Manifest: "python/main-python", Files: altered(`[jo[2].pop(k) for k in ("estimate","se","ci","n","diff","sample_sha256")]; jo[2].update(status="failed",reason="singular")`)})
