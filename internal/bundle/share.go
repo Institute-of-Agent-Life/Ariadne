@@ -514,6 +514,8 @@ func typed(in, field string, x object) manner {
 		told = true
 	case "text": // of a note, an input or a reply. A task also names the column of the texts.
 		told = told || x["record"] == nil && in != "fields" // beside a record it is an excerpt
+	case "question": // the first message of a discussion. Elsewhere it is one of ours.
+		told = told || in == "request"
 	case "label": // of a proposal. Elsewhere it is one of our names, or a product.
 		told = told || x["purpose"] != nil
 	case "scope": // of a mainline. Elsewhere it is one of our words.

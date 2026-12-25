@@ -172,6 +172,8 @@ func (x *reading) examine(id, request string, why error) hurt {
 // concerned lists the nodes that a decision itself names.
 func concerned(d record.Decision) []Key {
 	switch {
+	case d.Hold != nil && d.Hold.Target.Kind != "proposal":
+		return nil // the tree has no node for a hypothesis, an explanation or a finding
 	case d.Exception != nil:
 		return []Key{{Proposal, d.Exception.Proposal}, {Run, d.Exception.Run}}
 	case d.Mainline != nil:

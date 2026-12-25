@@ -26,6 +26,11 @@ func filled(d record.Decision) *record.Intent {
 	} else {
 		d.Withdraw.Carried, d.Withdraw.NotCarried = []record.Item{}, []record.Item{}
 	}
+	return filledAs(d)
+}
+
+// filledAs promises a decision as it is.
+func filledAs(d record.Decision) *record.Intent {
 	in := record.NewIntent(d)
 	in.Index = &record.File{Path: record.IndexFile("decision", d.RequestID), Data: raw(map[string]any{"request_id": d.RequestID, "id": in.Decision.ID, "complete": true, "planned": []string{}, "result_sha256": sum(raw(in.Decision))})}
 	return in
@@ -240,6 +245,33 @@ func (s *Store) started(t *testing.T, request string) *Job {
 	return j
 }
 
+// No job works on a hypothesis, an explanation or a finding. A scope that this
+// program does not know could be any work.
+func TestScopeWithoutWork(t *testing.T) {
+	s := setup(t)
+	j := &Job{Binding: turn("send")}
+	for scope, want := range map[string]error{"hypothesis": nil, "explanation": nil, "finding": nil, "rumor": ErrUnverified, "": ErrUnverified} {
+		d := deferral("hold", scope, j.TaskID).Decision
+		if in, e := s.covers(d, j); in || !errors.Is(e, want) {
+			t.Errorf("%q: %v %v", scope, in, e)
+		}
+	}
+	const digest = "0c6729a4e8e7ca64395ee86e1e646c179b8a414b3e24e7cb8b6c32676156a921"
+	in := deferral("hold", "hypothesis", "h")
+	h := in.Decision.Hold
+	h.Target = record.Thought(in.Decision.Study, "hypothesis", "h", 1, digest)
+	claim, e := h.Target.Claim()
+	must(t, e)
+	h.ClaimSHA256 = claim
+	in = filledAs(in.Decision)
+	s.decideOn(t, in)
+	if _, e := s.ExecuteExternal(turn("send"), func(j *Job) error {
+		return errors.Join(s.Accept(j.ID, "p"), s.FinishExternal(j.ID, Receipt{Outcome: "succeeded"}), s.Settle(j.ID, "p", 0))
+	}); e != nil {
+		t.Fatal(e)
+	}
+}
+
 // A decision that cannot be read may cover any work, and one that does not say
 // what it covers is as good as unreadable.
 func TestDamagedHold(t *testing.T) {
@@ -264,6 +296,8 @@ func TestDamagedHold(t *testing.T) {
 		"marker":                {"decisions/.tmp-open", false, func(string) string { return "../x" }},
 		"no id":                 {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":""}`)},
 		"no scope":              {record.Path(id), false, rewrite(at, `"impact":{}`)},
+		"unknown scope":         {record.Path(id), false, rewrite(at, `"impact":{"scope":"rumor","id":"elsewhere"}`)},
+		"no longer the work":    {record.Path(id), false, rewrite(at, `"impact":{"scope":"hypothesis","id":"elsewhere"}`)},
 		// Each of these is whole by itself, and only the others tell.
 		"another scope":   {record.Path(id), false, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},
 		"another promise": {intent, false, rewrite(at, `"impact":{"scope":"task","id":"nowhere"}`)},

@@ -365,7 +365,7 @@ func cursorOnly(v Version, vs []Version) bool {
 	prev.Selection = v.Selection
 	prev.Viewport = v.Viewport
 	prev.EventsSeq = v.EventsSeq
-	return fs.Digest(prev) == fs.Digest(v.Breakpoint)
+	return fs.Meaning(prev) == fs.Meaning(v.Breakpoint)
 }
 
 func sameSurface(a, b Version) bool {
