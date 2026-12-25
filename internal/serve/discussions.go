@@ -168,6 +168,7 @@ func (c *visit) discuss() (any, error) {
 		if e = c.asksFor(x.Study); e != nil {
 			return nil, e
 		}
+		defer c.speaks(x.TaskID)()
 		return c.opened(x)
 	}
 	if e = c.storable(in.Channel, c.body); e != nil {
@@ -179,11 +180,16 @@ func (c *visit) discuss() (any, error) {
 	if e = c.asksFor(x.Study); e != nil {
 		return nil, e
 	}
+	defer c.speaks(x.TaskID)()
 	if x, e = c.keepRemark(name, x); e != nil {
 		return nil, e
 	}
 	return c.opened(x)
 }
+
+// speaks lets the messages of a discussion pass one after the other, from before one is
+// kept until it is handed over. What another one finds unsent was left behind.
+func (c *visit) speaks(task string) (release func()) { return c.wait("discussion " + task) }
 
 // opened sends the first message. Its request names no study, so the results in the
 // answer are written down here.
@@ -376,6 +382,7 @@ func (c *visit) say() (any, error) {
 	if !input(c.body, &in) || !plainID.MatchString(in.RequestID) || strings.TrimSpace(in.Text) == "" {
 		return nil, lineage.ErrBadRequest
 	}
+	defer c.speaks(c.id)()
 	list, e := c.remarks(c.id)
 	if e != nil {
 		return nil, e
@@ -413,8 +420,11 @@ func (c *visit) reply(first *remark, in messageRequest) (*remark, error) {
 	if e != nil {
 		return nil, e
 	}
-	if was.Messages[0].State == "unsent" { // the model reads them in order
-		return nil, tell(409, "unsent", "这段讨论的第一条发言还没有送出，请先补发它", nil)
+	for _, m := range was.Messages { // the model reads them in order
+		if m.State == "unsent" {
+			said := []rune(m.Text)
+			return nil, tell(409, "unsent", "较早的发言「"+string(said[:min(len(said), 40)])+"」还没有送出，请先补发它", map[string]any{"message_id": m.ID})
+		}
 	}
 	id := in.RequestID
 	x := &remark{RequestID: id, TaskID: first.TaskID, MessageID: id, Text: strings.TrimSpace(in.Text), Executor: first.Executor, Channel: first.Channel, Selection: first.Selection, Study: first.Study, Pos: first.Pos, Materials: len(was.Materials), SHA256: versionfs.Meaning(in), Request: c.body}
@@ -862,13 +872,10 @@ func (c *visit) discussions() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	out, lost := []discussionLine{}, append([]lostTalk{}, broken...)
-	gone, e := c.lostOpenings(s, tasks, all)
+	out := []discussionLine{}
+	lost, e := c.lostOpenings(s, tasks, all, broken)
 	if e != nil {
 		return nil, e
-	}
-	for _, task := range gone {
-		lost = append(lost, c.lost(task, c.unopened(task, true)))
 	}
 	for _, x := range all {
 		if x.Study != s {
@@ -892,8 +899,9 @@ func (c *visit) discussions() (any, error) {
 }
 
 // lostOpenings finds the discussions of a study that nothing opened any more. Their
-// tasks still say what they were.
-func (c *visit) lostOpenings(s record.Study, tasks []string, all []*remark) (out []string, e error) {
+// tasks still say what they were. A broken opening without a task can be of any study.
+func (c *visit) lostOpenings(s record.Study, tasks []string, all []*remark, broken []lostTalk) (out []lostTalk, e error) {
+	out = append([]lostTalk{}, broken...)
 	// The journal says of which study they were. One that is damaged says less.
 	if _, _, e = c.entries(); e != nil && !errors.Is(e, jobs.ErrUnverified) {
 		return nil, e
@@ -902,11 +910,13 @@ func (c *visit) lostOpenings(s record.Study, tasks []string, all []*remark) (out
 		if !strings.HasPrefix(task, "agent-") || slices.ContainsFunc(all, func(x *remark) bool { return x.TaskID == task }) {
 			continue
 		}
-		if talk, bad := c.Discusses(task); bad != nil || !talk {
+		spec, _, bad := c.Registered(task)
+		if bad != nil || !spec.Discussion {
 			continue // a task that cannot be read shows as damaged among the tasks
 		}
+		out = slices.DeleteFunc(out, func(x lostTalk) bool { return x.Name == spec.RequestID })
 		if mine, bad := c.belongs(s, task); mine || bad != nil {
-			out = append(out, task)
+			out = append(out, c.lost(task, c.unopened(task, true)))
 		}
 	}
 	return out, nil

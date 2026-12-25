@@ -414,6 +414,21 @@ func TestAnchorRoutes(t *testing.T) {
 	if l.ask("anchors/resolve", in, &found); found.Status != "exact" {
 		t.Fatalf("%+v", found)
 	}
+	// Both runs are of the synthetic study, and the address says so or nothing.
+	kept := func() int {
+		log, e := l.desk.site(record.Study{ID: "t01", Synthetic: true}).Events()
+		must(t, e)
+		return len(log)
+	}
+	was := kept()
+	for _, at := range []string{"?study=t01&synthetic=false", "?study=t02&synthetic=true", "?study=t02"} {
+		if code, got := l.call("anchors/resolve"+at, in); code != 400 || strings.Contains(string(got), string(text[:2])) {
+			t.Error(at, code, string(got))
+		}
+	}
+	if l.ask("anchors/resolve?study=t01&synthetic=true", in, &found); found.Status != "exact" || kept() != was {
+		t.Fatalf("%+v", found)
+	}
 	in["run"] = twin(t, l.runs, l.base)
 	l.refused(409, "other_study", "anchors/resolve", in)
 

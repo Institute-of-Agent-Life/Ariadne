@@ -663,10 +663,11 @@ func (r *Runner) inputs(task string) ([]Input, error) {
 	return list, e
 }
 
-// Handed checks that every input is there once and says what it was registered as.
+// Handed checks that every input is there once, that it is from somebody, and that it
+// says what it was registered as.
 func (r *Runner) Handed(task string, list []Input) error {
 	for i, x := range list {
-		if slices.ContainsFunc(list[:i], func(old Input) bool { return old.ID == x.ID || old.RequestID == x.RequestID }) {
+		if !x.Typed() && !strings.HasPrefix(x.RequestID, handback) || slices.ContainsFunc(list[:i], func(old Input) bool { return old.ID == x.ID || old.RequestID == x.RequestID }) {
 			return Broken(inputsFile(task), "", nil)
 		}
 		text, e := egress.Words(r.s, task, x.ID)

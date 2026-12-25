@@ -8,12 +8,17 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
+	decided "github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -140,6 +145,196 @@ func TestMaterialsBeforeSending(t *testing.T) {
 	}
 }
 
+// A message that was kept and did not get to the model is the next one that it gets. A
+// later one cannot overtake it with other materials.
+func TestEarlierMessageFirst(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{"discussion-requested", "discussion-materials", "discussion-event"} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			l := newTalks(t, "summary")
+			task := l.talk("discussions", l.topic("d1", "怎么看？")).Discussion.TaskID
+			l.answered(task)
+			path := "discussions/" + task + "/messages"
+			first := object{"request_id": "m1", "text": "先说的话", "materials": []agent.Material{l.foreign()}, "materials_base": 1}
+			later := object{"request_id": "m2", "text": "后说的话", "materials": []agent.Material{l.about("record", "c00650")}, "materials_base": 2}
+			l.cut(point, path, first)
+			sends := l.sends()
+			back := away(t, filepath.Join(l.runs, l.other))
+			l.refused(409, "unsent", path, first)
+			for _, in := range []object{later, {"request_id": "m3", "text": "再后的话"}} {
+				code, got := l.call(path, in)
+				if x := unpack[talkAnswer](t, got); code != 409 || x.Error.Code != "unsent" || x.MessageID != "m1" || !strings.Contains(x.Error.Message, "先说的话") {
+					t.Error(code, string(got))
+				}
+			}
+			time.Sleep(200 * time.Millisecond)
+			l.rests(task)
+			if v := l.talk("discussions/"+task, nil).Discussion; len(l.partner.sent()) != 1 || len(v.Messages) != 2 {
+				t.Fatal(len(l.partner.sent()), string(encoded(v)))
+			}
+			back()
+			l.talk(path, first)
+			l.answered(task)
+			l.talk(path, later)
+			v := l.answered(task)
+			sent := l.partner.sent()
+			if len(sent) != 3 || !strings.Contains(sent[1].Messages[1], "先说的话") || strings.Contains(sent[1].Messages[1], "后说的话") || !strings.Contains(sent[2].Messages[1], "后说的话") || v.Messages[1].ID != "m1" || v.Messages[2].ID != "m2" {
+				t.Fatal(string(encoded(sent)), string(encoded(v)))
+			}
+			if now := l.sends(); len(now) != 3 || !reflect.DeepEqual(now[:len(sends)], sends) {
+				t.Fatal(string(encoded(now)))
+			}
+		})
+	}
+}
+
+// One that is on its way is not taken for one that was left behind.
+func TestMessageOnItsWay(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{"discussion-requested", "discussion-event"} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			l := newTalks(t, "summary")
+			task := l.talk("discussions", l.topic("d1", "怎么看？")).Discussion.TaskID
+			l.answered(task)
+			path, second := "discussions/"+task+"/messages", make(chan string, 1)
+			l.at(point, func() error {
+				go func() {
+					code, got := l.call(path, object{"request_id": "m2", "text": "紧接着说的话"})
+					second <- strings.Repeat(string(got), min(code/201, 1))
+				}()
+				select {
+				case bad := <-second:
+					t.Error("it did not wait ", bad)
+					second <- ""
+				case <-time.After(300 * time.Millisecond):
+				}
+				return nil
+			})
+			l.talk(path, object{"request_id": "m1", "text": "先说的话"})
+			if bad := <-second; bad != "" {
+				t.Fatal(bad)
+			}
+			if v := l.answered(task); len(v.Messages) != 3 || v.Messages[1].ID != "m1" || v.Messages[2].State != "sent" {
+				t.Fatal(string(encoded(v)))
+			}
+		})
+	}
+}
+
+// watched has a peer look at every turn before the researcher lets it go.
+func (l *talks) watched() {
+	l.Helper()
+	script := l.tools + "/peer.json"
+	must(l.T, os.WriteFile(script, raw(l.T, object{"turns": []any{object{"expect": object{"tools": []string{}, "contains": "model_call"},
+		"response": object{"text": "agree\n範圍只有這段討論。", "tool_calls": []any{}, "usage": object{"input_tokens": 1, "output_tokens": 1}, "request_id": "synthetic-peer"}}}}), 0600))
+	l.settings("peer", object{"provider": "fake", "model": policy.Model{Vendor: "another", Name: "reviewer", Version: "1"}, "script": script})
+	open := l.desk.Provider
+	l.desk.Provider = func(s model.Settings) (model.Provider, error) {
+		p, e := open(s)
+		if x, ok := p.(partnerLine); ok && s.ID == "peer" {
+			p = x.Provider
+		}
+		return p, e
+	}
+	l.fps["peer"] = l.probe("peer")
+	must(l.T, agent.PassTrial(l.desk.s, "peer", l.fps["peer"], "synthetic", "合成樣例"))
+	l.prices(map[string]int64{"talk/model_call": 1, "peer/model_call": 1})
+	l.publish(func(p *policy.Policy) {
+		p.Risks = []string{"model_call"}
+		grant := func(id, channel, action string, o policy.Object) {
+			o.Study, o.BaseRunSHA256, o.WallSeconds = "t01", l.sha, 600
+			p.Grants = append(p.Grants, policy.Grant{ID: id, Fingerprint: l.fps[channel], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+		}
+		p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "explore", Egress: "summary"}
+		both := func(channel, action string) {
+			grant(channel+"-"+action, channel, action, policy.Object{})
+			grant(channel+"-"+action+"-chosen", channel, action, policy.Object{Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256})
+		}
+		for _, action := range []string{"model_call", "read_summary", "propose", "resume_after_risk"} {
+			both("talk", action)
+		}
+		p.Channels["peer"] = policy.Channel{Fingerprint: l.fps["peer"], Autonomy: "trial", Egress: "summary"}
+		both("peer", "model_call")
+		both("peer", "resume_after_risk")
+	})
+}
+
+// A turn that waits for the researcher's word goes on waiting if its materials are not
+// there, as one that waits for a price does. They let it go when these are back, or stop
+// it. Then the message gets another turn, which is reviewed like the first.
+func TestMaterialsBeforeApproval(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"back", "stopped"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			l := newTalks(t, "summary")
+			l.watched()
+			opening := l.topic("d1", "先问的话", l.about("coefficient", "x"), l.foreign())
+			task := l.talk("discussions", opening).Discussion.TaskID
+			n := 0
+			step := func(job, way string, body object) (int, []byte) {
+				n++
+				return l.settled("jobs/"+job+"/"+way, object{"request_id": way + strconv.Itoa(n), "body": body})
+			}
+			paused := func(not string) (job string) {
+				t.Helper()
+				l.until("a turn that waits", func() bool {
+					now := l.look(task).State
+					job = now.Job
+					return now.Waiting == "paused" && job != not
+				})
+				return job
+			}
+			yes := object{"confirm": confirmRisk, "reason": "已核對"}
+			review := func(job string) {
+				t.Helper()
+				if code, got := step(job, "resume", yes); code/100 == 2 || len(l.partner.sent()) != 0 {
+					t.Fatal("not reviewed", code, string(got))
+				}
+				if code, got := step(job, "review", object{"channel": "peer"}); code != 200 {
+					t.Fatal(code, string(got))
+				}
+				// The review is a turn of a model too, and waits for a word of its own.
+				risk, e := policy.RiskState(l.desk.s, job)
+				must(t, e)
+				if code, got := step(jobs.ID(risk.Review.RequestID), "resume", yes); code != 200 {
+					t.Fatal(code, string(got), string(encoded(risk)))
+				}
+			}
+			job := paused("")
+			review(job)
+			back := away(t, filepath.Join(l.runs, l.other))
+			if code, got := step(job, "resume", yes); code != 409 || !strings.Contains(string(got), "材料") || len(l.partner.sent()) != 0 {
+				t.Fatal(code, string(got))
+			}
+			if x := l.look(task).State; x.Waiting != "paused" || x.Job != job {
+				t.Fatal(string(encoded(x)))
+			}
+			if how == "stopped" {
+				if code, got := step(job, "stop", object{}); code != 200 {
+					t.Fatal(code, string(got))
+				}
+				back()
+				l.talk("discussions", opening)
+				job = paused(job)
+				review(job)
+			} else {
+				back()
+			}
+			if code, got := step(job, "resume", yes); code != 200 {
+				risk, _ := policy.RiskState(l.desk.s, job)
+				t.Fatal(code, string(got), string(encoded(risk)))
+			}
+			v := l.answered(task)
+			if m := v.Messages[0]; m.State != "sent" || m.Turn != job || len(l.partner.sent()) != 1 || len(l.sends()) != 1 {
+				t.Fatal(string(encoded(v)))
+			}
+		})
+	}
+}
+
 // The version of the materials that a turn was composed from is pinned in it. Another
 // one is not taken for it, even if everything else agrees with that.
 func TestVersionBeforeSending(t *testing.T) {
@@ -229,6 +424,16 @@ func TestPartsThatMissEachOther(t *testing.T) {
 		all[2].SHA256 = all[1].SHA256
 		must(t, os.WriteFile(l.work+"/"+list, raw(t, all), 0600))
 	})
+	spoil("words of nobody", list, "", func() {
+		all := inputs()
+		all[0].RequestID = ""
+		must(t, os.WriteFile(l.work+"/"+list, raw(t, all), 0600))
+	})
+	// The turn of the first message left, and then does not say what it answered.
+	turn := "jobs/" + job + "/job.json"
+	for _, change := range []func(object){func(args object) { delete(args, "inputs") }, func(args object) { args["inputs"] = nil }} {
+		spoil("answered what", turn, job, func() { must(t, edit(func(x object) { change(x["args"].(object)) })(l.work+"/"+turn)) })
+	}
 	spoil("words lost", words, "", remove(words))
 	spoil("other words", words, "", func() {
 		must(t, os.WriteFile(l.work+"/"+words, bytes.Replace(contents(t, l.work+"/"+words), []byte("怎么看？"), []byte("改过的话"), 1), 0600))
@@ -311,6 +516,16 @@ func TestHistoryOfAnotherStudy(t *testing.T) {
 	no := choose("h1", "reject", holdOn(p, "proposal", p.ID))
 	no["reason"] = "系数约为 " + quote
 	made := l.decide(no)
+	var now struct{ Current *decided.Mainline }
+	l.ask(line, nil, &now)
+	other := choose("m1", "mainline", mainlineOf(l.other, now.Current.Version))
+	other["reason"] = no["reason"]
+	chosen := l.decide(other)
+	// A later one rests on a run of the real study that has this id.
+	l.ask(line, nil, &now)
+	cites := choose("m2", "mainline", mainlineOf(l.base, now.Current.Version))
+	cites["evidence"] = []object{{"kind": "run", "id": genuine(t, l.runs)}}
+	l.decide(cites)
 	broken := t.TempDir()
 	must(t, os.MkdirAll(filepath.Join(broken, "sessions", refs.Study{ID: "t01", Synthetic: true}.Dir(), "activity.jsonl"), 0700))
 	for _, object := range []string{"proposal:" + p.ID, "decision:" + made.ID, "run:" + l.base} {
@@ -330,6 +545,25 @@ func TestHistoryOfAnotherStudy(t *testing.T) {
 			if code, got := l.call(at+x, nil); code != 503 || strings.Contains(string(got), quote) {
 				t.Errorf("%s: %d %s", at+x, code, got)
 			}
+		}
+	}
+	// What cannot be told about a run does not undo what is known about the rest.
+	l.desk.bench.Shown = OpenShownLog(l.runs, l.work)
+	kept := func() int {
+		log, e := l.desk.site(record.Study{ID: "t01", Synthetic: true}).Events()
+		must(t, e)
+		return len(log)
+	}
+	away(t, filepath.Join(l.runs, l.other, "manifest.json"))
+	for _, object := range []string{"decision:" + chosen.ID, mainlineObject} {
+		at, was := "history?object="+object, kept()
+		for _, x := range []string{"&study=t02", "&study=t02&synthetic=true", "&study=t01&synthetic=false"} {
+			if code, got := l.call(at+x, nil); code != 400 || strings.Contains(string(got), quote) || kept() != was {
+				t.Errorf("%s: %d %s", at+x, code, got)
+			}
+		}
+		if code, got := l.call(at+"&study=t01&synthetic=true", nil); code != 200 || !strings.Contains(string(got), quote) {
+			t.Errorf("%s: %d %s", at, code, got)
 		}
 	}
 }
@@ -384,6 +618,52 @@ func TestLostCopyReceipt(t *testing.T) {
 				if strings.Contains(string(contents(t, name)), secret) {
 					t.Fatal(name, "repeats it")
 				}
+			}
+		})
+	}
+}
+
+// The record of a turn that read a complete copy has to say which one. Otherwise nobody
+// would look for its receipt.
+func TestCopyWithoutName(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		to     string
+		change func(shown object)
+	}{
+		"no id, summary":     {"summary", func(x object) { delete(x, "copy_id") }},
+		"no id, excerpt":     {"excerpt", func(x object) { x["copy_id"] = nil }},
+		"no digest, summary": {"summary", func(x object) { delete(x, "copy_sha256") }},
+		"no digest, full":    {"full", func(x object) { x["copy_sha256"] = "" }},
+		"a copy below full":  {"summary", func(x object) { x["level"] = "summary" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const secret = "只在高级别说过的话"
+			l := newTalks(t, "full")
+			one := int64(1)
+			l.partner.says = func(int, model.Request) (model.Response, error) {
+				return model.Response{Text: secret, Model: "partner", RequestID: "synthetic", Usage: &one}, nil
+			}
+			task := l.talk("discussions", l.topic("d1", "怎么看？")).Discussion.TaskID
+			job := l.answered(task).Turns[0].JobID
+			file := "jobs/" + job + "/job.json"
+			must(t, edit(func(y object) { x.change(y["args"].(object)["shown"].(object)) })(l.work+"/"+file))
+			l.allow(x.to, "model_call", "read_summary", "read_excerpt")
+			for path, in := range map[string]any{"discussions/" + task + "/messages": object{"request_id": "m1", "text": "再说一次"}, "discussions/" + task: nil} {
+				code, got := l.call(path, in)
+				if y := unpack[struct {
+					Error problem
+					File  string
+					Job   string `json:"job_id"`
+				}](t, got); code != 409 || y.Error.Code != "damaged" || y.File != file || y.Job != job {
+					t.Error(path, code, string(got))
+				}
+			}
+			l.call("tasks/"+task+"/resume", object{"request_id": "go", "body": object{}})
+			time.Sleep(200 * time.Millisecond)
+			if l.rests(task); len(l.partner.sent()) != 1 {
+				t.Error("something was sent", string(encoded(l.partner.sent()[1].Messages)))
 			}
 		})
 	}

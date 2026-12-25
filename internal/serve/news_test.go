@@ -354,6 +354,29 @@ func TestTalksOfOneName(t *testing.T) {
 			}
 		}
 	}
+	// What opened one of them is torn. Its task says whose it was, so only that study is
+	// told, and once. Nobody knows whose the other one is, and it might be anybody's.
+	opened := l.work + "/discussions/requests/theirs.json"
+	good := contents(t, opened)
+	must(t, os.WriteFile(opened, []byte("{"), 0600))
+	stray := l.work + "/discussions/requests/stray.json"
+	must(t, os.WriteFile(stray, []byte("{"), 0600))
+	for kind, names := range map[string][]string{"true": {"stray"}, "false": {"stray", tasks["false"]}} {
+		var list struct {
+			Discussions []discussionLine
+			Damaged     []lostTalk
+		}
+		l.ask("discussions?study=t01&synthetic="+kind, nil, &list)
+		var got []string
+		for _, x := range list.Damaged {
+			got = append(got, x.Name)
+		}
+		if slices.Sort(got); len(list.Discussions) != len(tasks)-len(names) || !slices.Equal(got, slices.Sorted(slices.Values(names))) {
+			t.Error(kind, string(encoded(list)))
+		}
+	}
+	must(t, errors.Join(os.WriteFile(opened, good, 0600), os.Remove(stray)))
+
 	// The journal says which task it was. A file that says something else puts nothing
 	// into the wrong study.
 	name := "tasks/" + tasks["false"] + "/task.json"

@@ -163,13 +163,35 @@ func (c *visit) history() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	study := "" // any: they are of several studies, or nobody can tell
-	if len(of) == 1 && of[0] != nil {
-		if study = of[0].ID; c.asksFor(*of[0]) != nil {
-			return nil, c.asksFor(*of[0])
+	// The object itself knows best. Otherwise it is the only study that is known.
+	mine, known := c.itself(object), slices.DeleteFunc(slices.Clone(of), func(s *record.Study) bool { return s == nil })
+	if mine == nil && len(known) == 1 {
+		mine = known[0]
+	}
+	if mine != nil {
+		if e = c.asksFor(*mine); e != nil {
+			return nil, e
 		}
 	}
+	study := "" // any: they are of several studies, or nobody can tell
+	if len(of) == 1 && of[0] != nil {
+		study = of[0].ID
+	}
 	return c.bench.Shown.Said("task", study, map[string]any{"object": object, "entries": entries}, nil)
+}
+
+// itself is the study of an object that belongs to one, if that can be told.
+func (c *visit) itself(object string) *record.Study {
+	switch kind, id, _ := strings.Cut(object, ":"); kind {
+	case "run":
+		return c.owner(id)
+	case "mainline", "note":
+		dir, _, _ := strings.Cut(id, "/")
+		if s, ok := record.StudyOf(dir); ok {
+			return &s
+		}
+	}
+	return nil
 }
 
 // ownersOf lists the studies that a history is about. One that cannot be told is nil.
@@ -180,14 +202,10 @@ func (c *visit) ownersOf(object string, entries []decided.Entry) (out []*record.
 		}
 	}
 	runs := map[string]bool{}
-	switch kind, id, _ := strings.Cut(object, ":"); kind {
-	case "run":
+	if id, ok := strings.CutPrefix(object, "run:"); ok {
 		runs[id] = true
-	case "mainline", "note":
-		dir, _, _ := strings.Cut(id, "/")
-		if s, ok := record.StudyOf(dir); ok {
-			add(&s)
-		}
+	} else if s := c.itself(object); s != nil {
+		add(s)
 	}
 	log, e := record.All(c.work)
 	if e != nil {

@@ -54,7 +54,7 @@ type desk struct {
 	relinking sync.Mutex
 
 	mu    sync.Mutex
-	turns map[string]*sync.Mutex // one per request id
+	turns map[string]*sync.Mutex // one per request id and per discussion
 
 	uploads sync.Mutex
 }
@@ -170,6 +170,20 @@ func refuse(w http.ResponseWriter, e error) {
 	reject(w, status, code, text, nil)
 }
 
+// wait lets one request of a name pass at a time, until it calls release. It comes
+// before dispatch.lock: nobody who has that lock waits here.
+func (d *desk) wait(name string) (release func()) {
+	d.mu.Lock()
+	turn := d.turns[name]
+	if turn == nil {
+		turn = &sync.Mutex{}
+		d.turns[name] = turn
+	}
+	d.mu.Unlock()
+	turn.Lock()
+	return turn.Unlock
+}
+
 // done keeps the answer to a write. A repeated request does nothing again, even
 // if other requests came in between, and gets the same answer unless its route
 // says how work stands.
@@ -189,20 +203,13 @@ type done struct {
 
 // once runs a request. If an earlier attempt was cut off, nobody knows whether
 // it had an effect. Then found looks for that effect first and returns the
-// answer that belongs to it, or nil if there is none.
+// answer that belongs to it, or nil if there is none. The same request is one with the
+// same bytes. Any other is refused, which does nothing twice.
 func (d *desk) once(id, what string, body []byte, found, run func() (any, error)) (any, error) {
 	if !plainID.MatchString(id) {
 		return nil, lineage.ErrBadRequest
 	}
-	d.mu.Lock()
-	turn := d.turns[id]
-	if turn == nil {
-		turn = &sync.Mutex{}
-		d.turns[id] = turn
-	}
-	d.mu.Unlock()
-	turn.Lock()
-	defer turn.Unlock()
+	defer d.wait(id)()
 	sum := sha256.Sum256(append([]byte(what+"\n"), body...))
 	digest := hex.EncodeToString(sum[:])
 	name := "core-requests/" + id + ".json"

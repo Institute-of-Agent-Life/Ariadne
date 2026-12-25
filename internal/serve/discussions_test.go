@@ -640,7 +640,7 @@ func TestLostParts(t *testing.T) {
 	l.answered(other)
 	type listed struct {
 		Discussions []discussionLine
-		Damaged     []damaged
+		Damaged     []lostTalk
 	}
 	list := func() (x listed) {
 		t.Helper()
@@ -685,8 +685,8 @@ func TestLostParts(t *testing.T) {
 		l.refused(409, "damaged", path, object{"request_id": "m2", "text": "继续"})
 		if got := list(); len(got.Discussions) != x.left || x.left == 1 && got.Discussions[0].TaskID != other || len(got.Damaged) == 0 {
 			t.Errorf("%s: %+v", name, got)
-		} else if strings.HasPrefix(name, "opening ") && !slices.ContainsFunc(got.Damaged, func(x damaged) bool { return x.Name == "d1" }) {
-			t.Errorf("%s: nobody says which file: %+v", name, got.Damaged)
+		} else if strings.HasPrefix(name, "opening ") && (len(got.Damaged) != 1 || got.Damaged[0].Name != task || got.Damaged[0].File != opened) {
+			t.Errorf("%s: it is not named once: %+v", name, got.Damaged)
 		}
 		// The task of a real study would not contradict it.
 		if _, e := l.desk.remark(opened); name == "opening of whom" && !errors.Is(e, record.ErrDamaged) {
@@ -1056,7 +1056,7 @@ func TestSameReplacementAtOnce(t *testing.T) {
 		body []byte
 	}
 	answers := make(chan answer, 9)
-	// All of them have looked for an earlier one before the first is kept.
+	// All of them are there before the first is kept.
 	must(t, l.desk.s.Locked(func() error {
 		for i := range cap(answers) {
 			text := []string{"只看这条", "只看这条", "别的话"}[i%3]
@@ -1158,8 +1158,7 @@ func TestWordsKeepTheirMaterials(t *testing.T) {
 	}
 }
 
-// A message that was cut off goes out on the materials that it was about, although
-// others were discussed since.
+// A message that was cut off goes out on the materials that it was about.
 func TestLateMessageKeepsItsMaterials(t *testing.T) {
 	t.Parallel()
 	l := newTalks(t, "summary")
@@ -1170,8 +1169,6 @@ func TestLateMessageKeepsItsMaterials(t *testing.T) {
 	path := "discussions/" + task + "/messages"
 	late := object{"request_id": "a", "text": "说的是第一版"}
 	l.cut("discussion-requested", path, late)
-	l.talk(path, object{"request_id": "b", "text": "换一份", "materials": []agent.Material{l.about("coefficient", "x")}, "materials_base": 1})
-	l.answered(task)
 	calls := len(l.partner.sent())
 	must(t, os.Rename(filepath.Join(l.runs, l.other), filepath.Join(l.runs, "away")))
 	l.refused(409, "unsent", path, late)

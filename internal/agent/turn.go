@@ -67,6 +67,17 @@ func (t turnState) shown() *Shown {
 	return b.Shown
 }
 
+// told reports that a turn says which words it answered, and which complete copy it
+// read if it read one. Without that nobody would miss them.
+func (t turnState) told() bool {
+	var b bound
+	if json.Unmarshal(t.job.Args, &b) != nil || b.Inputs == nil {
+		return false
+	}
+	full := b.Shown != nil && b.Shown.Level == "full"
+	return b.Shown == nil || full == (b.Shown.Copy != "") && full == (b.Shown.CopySHA256 != "")
+}
+
 // answered reports a turn whose saved reply belongs to the conversation.
 func (t turnState) answered() bool { return t.turn != nil && t.job.Outcome == "succeeded" }
 
@@ -91,6 +102,9 @@ func (r *Runner) history(task string) ([]turnState, error) {
 			return nil, e
 		}
 		x := turnState{n: n, job: j}
+		if spec.Discussion && (TurnView{Exec: j.Exec, Outcome: j.Outcome}).Sent() && !x.told() {
+			return nil, Broken("jobs/"+j.ID+"/job.json", j.ID, nil)
+		}
 		if j.Exec == "exited" && j.Receipt != nil && j.Receipt.ReplySHA256 != "" {
 			_, t, e := r.s.Turn(j)
 			if e != nil {

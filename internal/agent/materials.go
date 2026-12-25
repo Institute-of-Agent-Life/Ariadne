@@ -452,6 +452,9 @@ func (r *Runner) version(task string, n int) (Materials, error) {
 
 func said(request string) string { return "add " + request }
 
+// handback begins the name of what the program says about work that came back.
+const handback = "handback "
+
 // Said reports whether an input holds the words of a request.
 func (x Input) Said(request string) bool { return x.RequestID == said(request) }
 

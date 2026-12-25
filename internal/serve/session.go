@@ -410,6 +410,14 @@ func (c *visit) resolveAnchor() (any, error) {
 	if a != nil && b != nil && *a != *b {
 		return nil, tell(409, "other_study", "这段文字和要显示的运行属于不同的研究，不能互相对应", nil)
 	}
+	for _, of := range []*record.Study{a, b} {
+		if of == nil {
+			continue
+		}
+		if e := c.asksFor(*of); e != nil {
+			return nil, e
+		}
+	}
 	at, e := session.ResolveAnchor(c.runs, in.Anchor, in.Run, in.RunSHA256)
 	if e != nil {
 		return nil, e

@@ -39,7 +39,8 @@ func Digest(v any) string {
 
 // Meaning is a digest of what a value says. Spaces, escapes and the order of names do
 // not count in it, also inside raw JSON. Numbers count as they are written, and so does
-// everything if a name comes twice in one object.
+// everything if a name comes twice in one object. A number that was decoded counts as
+// what is kept of it, so that 1 and 1.0 are one value of a coordinate.
 func Meaning(v any) string {
 	raw, e := json.Marshal(v)
 	if e != nil {
