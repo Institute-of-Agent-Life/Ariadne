@@ -35,17 +35,18 @@ function Open({ study, studyOf, tasks, known, lead, open }: { study: StudyId } &
   </>
 }
 
-// A conversation names a study by its id alone. A sample and a real study can
-// both have it, so each of them gets a list of its own.
-function Asked({ id, studies, ...rest }: { id: string } & Doors & Pick<Place, 'studies' | 'studyOf'>) {
-  const about = rest.tasks.filter(t => t.task.study === id)
-  const kinds = [false, true].filter(synthetic => studies?.some(s => s.id === id && s.synthetic === synthetic) ||
-    about.some(t => t.task.synthetic === synthetic))
-  const unsaid = about.filter(t => t.task.synthetic === undefined && asks(t))
+// Who asks in a conversation may name a study by its id alone. A sample and a real
+// study can both have it, so then each of them gets a list of its own.
+function Asked({ id, asked, studies, ...rest }: { id: string; asked: Query[] } & Doors & Pick<Place, 'studies' | 'studyOf'>) {
+  const mine = rest.tasks.filter(t => t.task.study === id)
+  const either = asked.some(q => q.synthetic === undefined)
+  const kinds = [false, true].filter(synthetic => asked.some(q => q.synthetic === synthetic) ||
+    either && (studies?.some(s => s.id === id && s.synthetic === synthetic) || mine.some(t => t.task.synthetic === synthetic)))
+  const unsaid = mine.filter(t => t.task.synthetic === undefined && asks(t))
   return <>
     {kinds.map(synthetic => <article key={String(synthetic)} data-testid={'pending-' + studyKey({ id, synthetic })}>
       <h3>等你决定 · {id} · {kindOf(synthetic)}</h3>
-      <small>只在这里显示，不会回复到对话里。{kinds.length > 1 && '对话只写了编号，真实和合成两个研究都叫这个名字，所以分开列。'}</small>
+      <small>只在这里显示，不会回复到对话里。{either && kinds.length > 1 && '对话只写了编号，真实和合成两个研究都叫这个名字，所以分开列。'}</small>
       <Open study={{ id, synthetic }} {...rest} />
     </article>)}
     {(unsaid.length > 0 || !kinds.length) && <article data-testid={'pending-' + id}>
@@ -79,8 +80,8 @@ export function Ideas({ tick, ...rest }: { tick: number } & Doors & Pick<Place, 
       {d.source_changed && <p className="warning">来源后来改过内容，这里保留第一次收到的</p>}
       <small>状态 · 待我决定</small>
     </article>)}
-    {list.queries.map(q => <p key={q.id} data-testid={'query-' + q.id}>对话里问过「{q.study}」的待决事项 · {q.received_at}</p>)}
-    {[...new Set(list.queries.map(q => q.study))].map(id => <Asked key={id} id={id} {...rest} />)}
+    {list.queries.map(q => <p key={q.id} data-testid={'query-' + q.id}>对话里问过「{q.study}」（{kindOf(q.synthetic)}）的待决事项 · {q.received_at}</p>)}
+    {[...new Set(list.queries.map(q => q.study))].map(id => <Asked key={id} id={id} asked={list.queries.filter(q => q.study === id)} {...rest} />)}
     <Problem>{error}</Problem>
   </section>
 }

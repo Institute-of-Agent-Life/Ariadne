@@ -59,7 +59,7 @@ export interface Takeover { takeover_id: string; by: string; at: string; jobs: s
 export interface Item { passed: boolean; at?: string; version?: string; command?: string; request_id?: string; detail?: string; without: string }
 export const steps = { found: '发现程序或端点', handshake: '握手', authenticated: '登录', authorized: '策略授予', sample_passed: '样例通过' }
 export interface Access extends Record<keyof typeof steps, Item> {
-  executor: string; study: string; steps?: { name: string; passed: boolean; detail: string }[]
+  executor: string; study?: string; synthetic?: boolean; steps?: { name: string; passed: boolean; detail: string }[]
 }
 export interface Channel {
   id: string; provider: string; endpoint: string; problem: string; access: Access | null
@@ -84,23 +84,40 @@ export function tooLow(action: string, level = 'suggest') {
 export interface Limits { cost?: number; seconds?: number; processes?: number; count?: number }
 export interface Grant {
   id: string; executor_fingerprint: string; action: string; limits: Limits; expires_at: string
-  object: { study: string; base_run_sha256: string; selection: string; selection_version: number
+  object: { study: string; synthetic?: boolean; base_run_sha256: string; selection: string; selection_version: number
     selection_sha256?: string; scopes: string[] | null; scripts: string[] | null; wall_seconds?: number; excerpt?: boolean
     code_change_sha256?: string }
 }
 export interface Policy {
-  schema: string; study: string; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]
+  schema: string; study: string; synthetic?: boolean; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]
   channels: Record<string, { executor_fingerprint: string; autonomy: string; egress: string }> | null
+  loss?: Loss // only read: it is no part of what is published
 }
 export interface Budget {
+  name: string // what the limits of the study are listed under
   config: { schema: string; version: number; studies: Record<string, Limits> | null; channels: Record<string, Limits> | null
     prices: Record<string, number> | null }
-  status: Status
+  status?: Status | null
+  unverified?: string // why there is no status: the use cannot be told
+  misplaced?: { studies: string[]; channels: string[] } // limits that no study and no channel has
+  loss?: Loss
 }
+// Versions that are gone, or that some work may have gone by. The researcher goes on
+// after the last one. What comes along with this is still in force.
+export interface Loss { last: number; missing?: number[]; list?: string; unread_jobs?: string[]; exempt?: string }
 // Unknown is a part of Committed.
 export interface Status {
   Consumed: number; Committed: number; Queued: number; Unknown: number; Seconds: number; Processes: number; Count: number; Limits: Limits
+  older?: Limits // set for the id alone, and in force until the study has its own
+  channels?: Record<string, Limits>
+  older_channels?: Record<string, Limits>
+  unsaid?: boolean // limits were lost, and nobody has stated those of this study again
+  unclear?: string[] // work that may count here too
 }
+export const limitNames: Record<keyof Limits, string> = { cost: '费用', seconds: '机器秒数', processes: '同时进程', count: '次数' }
+export const stated = (l: Limits = {}) => (Object.keys(limitNames) as (keyof Limits)[]).filter(k => l[k])
+  .map(k => limitNames[k] + ' ' + l[k]).join('，')
+export const eachStated = (l?: Record<string, Limits>) => Object.entries(l ?? {}).map(([k, v]) => k + '：' + stated(v)).join('；')
 // What new work may still use, as the core counts it.
 export const left = ({ Limits: l, ...s }: Status): Limits => ({
   ...l.cost && { cost: l.cost - s.Consumed - s.Committed - s.Queued }, ...l.seconds && { seconds: l.seconds - s.Seconds },
@@ -119,7 +136,7 @@ export interface Idea {
   source: { origin: string; conversation_id: string; event_id: string }
   target: { study: string; branch: string; node: string; version: string }
 }
-export interface Query { id: string; study: string; received_at: string }
+export interface Query { id: string; study: string; synthetic?: boolean; received_at: string }
 type Verdict = { status: 'pending' | 'pass' | 'fail'; evidence: string[] | null; missing: string[] | null }
 export interface Acceptance { path: string; synthetic: Verdict; real: Verdict }
 // Where the researcher stands in the maps. Forms start from it.
@@ -128,6 +145,11 @@ export interface Place {
   studies?: StudyId[]
   studyOf?: (run: string) => StudyId | undefined // a proposal names only its run
 }
+
+// A real study and a synthetic one can have the same id. What does not say which
+// of the two it is about belongs to neither.
+export const about = (x: { study?: string; synthetic?: boolean } | null | undefined, place: { study: string; synthetic?: boolean }) =>
+  !!x && x.study === place.study && x.synthetic === !!place.synthetic
 
 // An amount as it was typed. Blank is undefined and sets no limit. NaN stands
 // for everything that is not a whole number, or that a number cannot hold.

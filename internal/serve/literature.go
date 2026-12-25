@@ -278,7 +278,7 @@ func (c *visit) starts() (any, error) {
 	}
 	list, left := []library.Listed{}, []unread{}
 	for _, x := range all {
-		if _, bad := c.bench.Shown.Said("task", x.Study.ID, x, nil); bad != nil {
+		if _, bad := c.bench.Shown.Said("task", Whole(x.Study), x, nil); bad != nil {
 			lost = append(lost, library.Unlisted{Study: x.Study, Err: bad})
 		} else {
 			list = append(list, x)

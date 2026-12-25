@@ -48,12 +48,14 @@ const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\
 const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
 
 const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
-// A study that is there already may have any name that the core allows.
+// A study that is there already may have any name that the core allows, and a real
+// one and a synthetic one can have the same.
 const known = '[A-Za-z0-9][A-Za-z0-9._-]{0,199}'
-const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|code-changes|code-grants)/${id}|policy/${known}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels|ideas|acceptance|budget\\?study=${known}(&channel=${id})?|grant-objects/${id}\\?study=${known}(&selection=${id})?|events\\?after=\\d{1,15})$`)
+const kind = 'synthetic=(true|false)'
+const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels(\\?study=${known}&${kind})?|ideas|acceptance|policy/${known}\\?${kind}|budget\\?study=${known}&${kind}(&channel=${id})?|grant-objects/${id}\\?study=${known}(&selection=${id})?|events\\?after=\\d{1,15})$`)
 const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pause|resume|stop|takeover|handback)|jobs/${id}/(stop|pause|resume|resolve|review)|channels/${id}/(probe|capability|ideas))$`)
 
-const study = `study=${known}&synthetic=(true|false)`
+const study = `study=${known}&${kind}`
 const version = '&version=[1-9]\\d{0,8}'
 const researchRead = RegExp(`^/v1/(starts|(starts|directions)\\?${study}(&id=${id}(${version})?)?|(ideas|library/sources)\\?${study})$`)
 const researchWrite = RegExp(`^/v1/(starts|starts/${known}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish|library/sources)$`)

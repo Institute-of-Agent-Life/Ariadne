@@ -2,7 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Channel, Draft, Grant, Item, Job, Place, Policy, Task } from '../src/desk'
+import type { Budget, Channel, Draft, Grant, Item, Job, Place, Policy, Task } from '../src/desk'
 import { App } from '../src/renderer/App'
 import { CloseDialog } from '../src/renderer/desk/CloseDialog'
 import { Desk } from '../src/renderer/desk/Desk'
@@ -13,7 +13,9 @@ type Sent = { request_id: string; body: Record<string, unknown> } & Record<strin
 let root: Root
 let replies: Map<string, unknown>
 const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
-  const key = method === 'GET' ? path : method + ' ' + path
+  let key = method === 'GET' ? path : method + ' ' + path
+  // One reply about the channels does for every study that has none of its own.
+  if (!replies.has(key)) key = key.replace(/^(\/v1\/channels)\?.*/, '$1')
   if (!replies.has(key)) throw Error('意外请求 ' + key)
   const reply = replies.get(key)
   return typeof reply === 'function' ? reply(body) : reply
@@ -22,12 +24,12 @@ const passed = (detail = '有'): Item => ({ passed: true, at: '2026-01-01', deta
 const lacks: Item = { passed: false, without: '没有凭证' }
 const channel = (id: string, provider = 'fake'): Channel => ({ id, provider, endpoint: '', problem: '',
   model: { vendor: 'synthetic', name: 'fixture', version: '1' },
-  access: { executor: 'fp-' + id, study: 't01', found: passed(), handshake: passed(), authenticated: lacks, authorized: lacks,
+  access: { executor: 'fp-' + id, study: 't01', synthetic: true, found: passed(), handshake: passed(), authenticated: lacks, authorized: lacks,
     sample_passed: lacks } })
 const errand = (over: Partial<NonNullable<Task['delegation']>> = {}): Task['delegation'] => ({ provider: 'yuki', base_run: 'r1', work_id: '', trial: false,
   confirmed: true, result: null, observation: null, cancellations: [], leftover: '', ...over })
-const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
-const budget = { config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
+const policy: Policy = { schema: 'ariadne.policy/v1', study: 't01', synthetic: true, version: 1, grants: null, channels: null, always_ask: ['扩大外发'] }
+const budget = { name: 't01@synthetic', config: { schema: 's', version: 4, studies: { other: { cost: 9 } }, channels: null, prices: null },
   status: { Consumed: 3, Committed: 2, Queued: 0, Unknown: 1, Seconds: 0, Processes: 0, Count: 0, Limits: {} } }
 const place: Place = { study: 't01', synthetic: true, run: 'r1', selections: [{ id: 'sel-1', note: '同文', units: ['08-2025-05'] }] }
 
@@ -47,7 +49,7 @@ beforeEach(() => {
     ['/v1/channels', { channels: [channel('local'), channel('helper', 'assist'), channel('yuki', 'yuki')] }],
     ['/v1/acceptance', { acceptance: [{ path: 'direct', synthetic: { status: 'pass', evidence: ['TestTask'], missing: null },
       real: { status: 'pending', evidence: null, missing: ['凭据'] } }] }],
-    ['/v1/policy/t01', policy], ['/v1/budget?study=t01', budget], ['/v1/drafts', { drafts: [] }],
+    ['/v1/policy/t01?synthetic=true', policy], ['/v1/budget?study=t01&synthetic=true', budget], ['/v1/drafts', { drafts: [] }],
     ['/v1/ideas', { drafts: null, queries: null }], ['/v1/adoptions', { adoptions: [] }]
   ])
   root = createRoot(document.body.appendChild(document.createElement('div')))
@@ -519,7 +521,7 @@ test('样例结束后通道卡片自己更新', async () => {
   run('started')
   await desk()
   await click('desk-view-rules')
-  const reads = () => request.mock.calls.filter(c => c[1] === '/v1/channels').length
+  const reads = () => request.mock.calls.filter(c => c[1] === '/v1/channels?study=t01&synthetic=true').length
   const before = reads()
   await wait(1500)
   expect(reads()).toBe(before)
@@ -552,6 +554,47 @@ test('接管显示范围、费用和没有保存的草稿；交还后显示清�
   expect(find('task-takeover-state')).toBeNull()
   // What is unknown is part of what is held already.
   for (const part of ['采纳本组', '保留 c1', '说明范围', '费用 83', '次数 5', '其中 5 的费用未知']) expect(el('task-handed').textContent).toContain(part)
+})
+
+test('旧任务没有写明是哪一种研究时，交还后不说没有上限', async () => {
+  replies.set('/v1/tasks', { tasks: [task({ takeover: { takeover_id: 'take-1', by: '研究者', at: '', jobs: [], branch: 'base', selection: '' } })] })
+  await desk()
+  replies.set('POST /v1/tasks/agent-1/handback', () => {
+    replies.set('/v1/tasks', { tasks: [task({ jobs: [] })] })
+    return { handback: { changes: ['采纳本组'], exceptions: null, open: null, next: null }, budget: null, unverified: '任务 agent-1 没有写明研究 t01 是真实还是合成' }
+  })
+  await click('task-handback-send')
+  expect(el('task-handed').textContent).toContain('采纳本组')
+  expect(el('task-handed').textContent).toContain('没有写明研究 t01 是真实还是合成')
+  expect(el('task-handed').textContent).not.toContain('没有设上限')
+})
+
+test('交还后分清没有上限、沿用旧上限、归属不明和遗失后没有重新写明，和额度页说的一样', async () => {
+  const none = budget.status
+  const cases: [Partial<Budget['status']>, string[], string][] = [
+    [{}, ['没有设上限'], ''],
+    [{ Unknown: 0, older: { cost: 10, count: 8 } }, ['沿用以前只写编号的上限：费用 10，次数 8', '费用 5'], 'budget-older'],
+    [{ older_channels: { yuki: { count: 2 } } }, ['通道沿用以前只写编号的上限 yuki：次数 2'], 'budget-older-channels'],
+    [{ channels: { yuki: { count: 3 } } }, ['通道上限 yuki：次数 3'], ''],
+    [{ Limits: { cost: 9 }, unclear: ['jobs/a/commitment.json'] }, ['费用 4', '1 项工作的用量归属不明'], 'budget-unclear'],
+    [{ unsaid: true }, ['还没有重新写明', '新工作会被拒绝'], 'budget-unsaid']
+  ]
+  for (const [i, [over, says, page]] of cases.entries()) {
+    replies.set('/v1/tasks', { tasks: [task({ takeover: { takeover_id: 'take-' + i, by: '研究者', at: '', jobs: [], branch: 'base', selection: '' } })] })
+    const status = { ...none, ...over }
+    replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, status })
+    replies.set('POST /v1/tasks/agent-1/handback', () => {
+      replies.set('/v1/tasks', { tasks: [task({ jobs: [] })] })
+      return { handback: { changes: null, exceptions: null, open: null, next: null }, budget: status }
+    })
+    await show(<Desk key={i} place={place} hidden={false} lead={vi.fn()} />)
+    await click('task-handback-send')
+    const text = el('task-handed').textContent!
+    for (const part of says) expect(text).toContain(part)
+    expect(text.includes('没有设上限'), text).toBe(i === 0)
+    await click('desk-view-rules')
+    for (const id of ['budget-older', 'budget-older-channels', 'budget-unclear', 'budget-unsaid']) expect(!!find(id), i + id).toBe(id === page)
+  }
 })
 
 test('读不到草稿时，接管不说没有草稿', async () => {
@@ -606,7 +649,7 @@ test('策略：读取原句必须有选区，授予用核心给出的对象，�
   await type('grant-cost', '0')
   expect(el('grant-add').disabled).toBe(true)
   await type('grant-cost', '50')
-  const object = { study: 't01', base_run_sha256: 'f'.repeat(64), selection: 'sel-1', selection_version: 0,
+  const object = { study: 't01', synthetic: true, base_run_sha256: 'f'.repeat(64), selection: 'sel-1', selection_version: 0,
     selection_sha256: 'e'.repeat(64), scopes: [], scripts: ['s1'] }
   replies.set('/v1/grant-objects/r1?study=t01&selection=sel-1', object)
   await click('grant-add')
@@ -627,7 +670,7 @@ test('策略：读取原句必须有选区，授予用核心给出的对象，�
 })
 
 test('第一份策略写明研究，并可以指定先停下复核的动作', async () => {
-  replies.set('/v1/policy/t01', { ...policy, study: '', version: 0 })
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, study: '', version: 0 })
   await desk()
   await click('desk-view-rules')
   await type('policy-autonomy-local', 'trial')
@@ -636,15 +679,15 @@ test('第一份策略写明研究，并可以指定先停下复核的动作', as
   await click('policy-risk-preview')
   replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 1 }))
   await click('policy-publish')
-  expect(sent('CONFIRM /v1/policy/t01')[0].body).toMatchObject({ base_version: 0, policy: { study: 't01', risks: ['run_derived'] } })
+  expect(sent('CONFIRM /v1/policy/t01')[0].body).toMatchObject({ base_version: 0, policy: { study: 't01', synthetic: true, risks: ['run_derived'] } })
 })
 
 const rules = (at = place) => show(<Desk place={at} hidden={false} lead={vi.fn()} />)
 const grant = (id: string, action: string): Grant => ({ id, executor_fingerprint: 'fp-local', action, limits: {}, expires_at: '2099-01-01T00:00:00Z',
-  object: { study: 't01', base_run_sha256: 'f'.repeat(64), selection: '', selection_version: 0, scopes: ['group'], scripts: [] } })
+  object: { study: 't01', synthetic: true, base_run_sha256: 'f'.repeat(64), selection: '', selection_version: 0, scopes: ['group'], scripts: [] } })
 
 test('换到另一个研究后，读不到它的策略和额度就没有可发布的草稿，晚到的回复也不算', async () => {
-  replies.set('/v1/budget?study=t01', { ...budget, config: { ...budget.config, studies: { t01: { cost: 90 } } } })
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, config: { ...budget.config, studies: { 't01@synthetic': { cost: 90 } } } })
   await desk()
   await click('desk-view-rules')
   await type('policy-autonomy-local', 'trial')
@@ -655,17 +698,255 @@ test('换到另一个研究后，读不到它的策略和额度就没有可发�
   for (const id of ['policy-publish', 'budget-publish']) expect(find(id), id).toBeNull()
   // Its answer comes after the researcher went back.
   const late = later()
-  replies.set('/v1/budget?study=t02', () => late.reply)
-  replies.set('/v1/policy/t02', { ...policy, study: 't02', version: 7 })
+  replies.set('/v1/budget?study=t02&synthetic=true', () => late.reply)
+  replies.set('/v1/policy/t02?synthetic=true', { ...policy, study: 't02', version: 7 })
   await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === '读取额度')!.click())
   await rules()
-  await late.give({ ...budget, config: { ...budget.config, studies: { t02: { cost: 2 } } } })
+  await late.give({ ...budget, name: 't02@synthetic', config: { ...budget.config, studies: { 't02@synthetic': { cost: 2 } } } })
   expect(el<HTMLInputElement>('budget-cost').value).toBe('90')
   expect(el('policy').textContent).toContain('版本 1')
   // An answer about another study is not taken for this one.
-  replies.set('/v1/policy/t01', { ...policy, study: 't02' })
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, study: 't02' })
   await click('policy-reload')
   expect(find('policy')).toBeNull()
+})
+
+// A real study may have the id of the one that was used to practise.
+const real: Place = { ...place, synthetic: false, run: 'r9', selections: [] }
+const ofReal = (cost = 2) => {
+  replies.set('/v1/policy/t01?synthetic=false', { ...policy, synthetic: false, version: 7 })
+  replies.set('/v1/budget?study=t01&synthetic=false', { ...budget, name: 't01@real', config: { ...budget.config, studies: { 't01@synthetic': { cost: 90 }, 't01@real': { cost } } } })
+}
+test('换到同编号的另一种研究，读到的策略、额度和授权立刻作废，先问的回答晚到也不算', async () => {
+  const own = { ...budget, config: { ...budget.config, studies: { 't01@synthetic': { cost: 90 } } } }
+  replies.set('/v1/budget?study=t01&synthetic=true', own)
+  const local = channel('local')
+  replies.set('/v1/channels', { channels: [{ ...local, access: { ...local.access!, authorized: passed() } }] })
+  await desk()
+  await click('desk-view-rules')
+  expect(el('channel-local-authorized').dataset.passed).toBe('true')
+  await type('policy-autonomy-local', 'trial')
+  await type('budget-cost', '80')
+  // Nothing of the practice stays while the real one is still being read.
+  const [rule, money] = [later(), later()]
+  replies.set('/v1/policy/t01?synthetic=false', () => rule.reply)
+  replies.set('/v1/budget?study=t01&synthetic=false', () => money.reply)
+  await rules(real)
+  for (const id of ['policy', 'budget', 'policy-publish', 'budget-publish']) expect(find(id), id).toBeNull()
+  expect(el('channel-local-authorized').dataset.passed).toBe('false')
+  // These answers come after the researcher went back.
+  await rules()
+  await rule.give({ ...policy, synthetic: false, version: 7 })
+  await money.give({ ...budget, name: 't01@real', config: { ...budget.config, studies: { 't01@real': { cost: 2 } } } })
+  expect(el('policy').textContent).toContain('版本 1')
+  expect(find('policy-changed')).toBeNull()
+  expect(el<HTMLInputElement>('budget-cost').value).toBe('90')
+  // The other way round it is the same.
+  const [oldRule, oldMoney] = [later(), later()]
+  replies.set('/v1/policy/t01?synthetic=true', () => oldRule.reply)
+  replies.set('/v1/budget?study=t01&synthetic=true', () => oldMoney.reply)
+  await click('policy-reload')
+  await act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  ofReal()
+  await rules(real)
+  await oldRule.give(policy)
+  await oldMoney.give(own)
+  expect(el('policy').textContent).toContain('版本 7')
+  expect(el<HTMLInputElement>('budget-cost').value).toBe('2')
+  replies.set('POST /v1/channels/local/probe', {})
+  await click('channel-probe-local')
+  expect(sent('POST /v1/channels/local/probe')[0].body).toEqual({ study: 't01', synthetic: false })
+})
+
+test('换到同编号的另一种研究，授予要按那个研究重新读，先问的回答晚到也不算', async () => {
+  const given = (synthetic: boolean, authorized: Item) => {
+    const local = channel('local')
+    return { channels: [{ ...local, access: { ...local.access!, synthetic, authorized } }] }
+  }
+  const shown = () => (['found', 'authorized'] as const).map(k => el('channel-local-' + k).dataset.passed)
+  replies.set('/v1/channels?study=t01&synthetic=true', given(true, passed())).set('/v1/channels?study=t01&synthetic=false', given(false, lacks))
+  ofReal()
+  await desk()
+  await click('desk-view-rules')
+  expect(shown()).toEqual(['true', 'true'])
+  // What is known of the program itself holds for both.
+  await rules(real)
+  expect(shown()).toEqual(['true', 'false'])
+  const late = later()
+  replies.set('/v1/channels?study=t01&synthetic=true', () => late.reply).set('/v1/channels?study=t01&synthetic=false', given(false, passed()))
+  await rules()
+  await rules(real)
+  expect(shown()).toEqual(['true', 'true'])
+  await late.give(given(true, lacks))
+  expect(shown()).toEqual(['true', 'true'])
+})
+
+test('没有回音的策略和额度请求，不会被同编号的另一种研究接着用', async () => {
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, version: 7 })
+  ofReal()
+  await desk()
+  await click('desk-view-rules')
+  const lost = () => { throw Error('连接中断') }
+  replies.set('CONFIRM /v1/policy/t01', lost).set('CONFIRM /v1/budget', lost)
+  const publish = async () => {
+    await click('policy-risk-preview')
+    await click('policy-publish')
+    await type('budget-cost', '5')
+    await click('budget-publish')
+  }
+  await publish()
+  await rules(real)
+  await publish()
+  const policies = sent('CONFIRM /v1/policy/t01')
+  expect(policies.map(b => (b.body.policy as Policy).synthetic)).toEqual([true, false])
+  const budgets = sent('CONFIRM /v1/budget')
+  expect(budgets.map(b => (b.body.config as Budget['config']).studies)).toEqual([
+    { other: { cost: 9 }, 't01@synthetic': { cost: 5 } }, { 't01@synthetic': { cost: 90 }, 't01@real': { cost: 5 } }])
+  for (const [a, b] of [policies, budgets]) expect(a.request_id).not.toBe(b.request_id)
+})
+
+test('回答没有写明是真实还是合成的，不算任何一个研究的', async () => {
+  const without = ({ synthetic, ...rest }: { synthetic?: boolean }) => rest
+  await desk()
+  await click('desk-view-rules')
+  replies.set('/v1/grant-objects/r1?study=t01', without(grant('', '').object))
+  await click('grant-model_call')
+  await click('grant-add')
+  expect(find('policy-changed')).toBeNull()
+  expect(el('policy').textContent).toContain('属于另一个研究')
+  replies.set('/v1/policy/t01?synthetic=true', without(policy))
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, name: undefined })
+  const local = channel('local')
+  replies.set('/v1/channels', { channels: [{ ...local, access: { ...without(local.access!), authorized: passed() } }] })
+  await show(<Desk key="again" place={place} hidden={false} lead={vi.fn()} />)
+  await click('desk-view-rules')
+  for (const id of ['policy', 'budget']) expect(find(id), id).toBeNull()
+  expect(el('channel-local-authorized').dataset.passed).toBe('false')
+})
+
+test('旧上限没有写明是哪一种研究时，只改价格不会替这个研究取消上限', async () => {
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, config: { ...budget.config, studies: { t01: { cost: 10 } } }, status: { ...budget.status, older: { cost: 10 } } })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el<HTMLInputElement>('budget-cost').value).toBe('')
+  await type('price-local/model_call', '5')
+  await click('budget-publish')
+  await type('budget-cost', '20')
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget').map(b => (b.body.config as Budget['config']).studies)).toEqual([
+    { t01: { cost: 10 } }, { t01: { cost: 10 }, 't01@synthetic': { cost: 20 } }])
+})
+
+test('沿用只写编号的旧上限时照实显示，明确选了不设上限才不再沿用', async () => {
+  const channels = { 't01/local': { count: 2 }, 't01/helper': { cost: 7 }, 't01@synthetic/helper': { cost: 3 }, 't02/yuki': { cost: 4 } }
+  const at = (studies: Budget['config']['studies'], over: Partial<Budget['status']>) => replies.set('/v1/budget?study=t01&synthetic=true', { ...budget,
+    config: { ...budget.config, studies, channels }, status: { ...budget.status, channels: { helper: { cost: 3 } }, older_channels: { local: { count: 2 } }, ...over } })
+  const again = () => act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  const last = () => (sent('CONFIRM /v1/budget').at(-1)!.body.config as Budget['config'])
+  const old = { t01: { cost: 10, count: 8 } }
+  at(old, { older: old.t01 })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el('budget-older').textContent).toContain('费用 10，次数 8')
+  const each = el('budget-older-channels').textContent!
+  expect(each).toContain('local：次数 2')
+  expect(each).not.toMatch(/helper|yuki/)
+  await type('price-local/model_call', '0')
+  await click('budget-publish')
+  expect(last()).toMatchObject({ studies: old, prices: { 'local/model_call': 0 } })
+  expect(Object.keys(last().studies!)).toEqual(['t01'])
+  await click('budget-free')
+  await click('budget-publish')
+  expect(last().studies).toEqual({ ...old, 't01@synthetic': {} })
+  // Numbers say something else, and none of them may be zero.
+  await click('budget-free')
+  await type('budget-count', '0')
+  expect(el('budget-publish').disabled).toBe(true)
+  await type('budget-count', '3')
+  expect(el<HTMLInputElement>('budget-free').checked).toBe(false)
+  await click('budget-publish')
+  expect(last().studies).toEqual({ ...old, 't01@synthetic': { count: 3 } })
+  expect(last().channels).toEqual(channels)
+  // Limits of its own, none at all or a loss leave nothing to go on with.
+  for (const [studies, over] of [[{ ...old, 't01@synthetic': {} }, {}], [{ other: { cost: 9 } }, {}], [old, { unsaid: true }]] as const) {
+    at(studies, over)
+    await again()
+    expect(find('budget-older'), JSON.stringify(studies)).toBeNull()
+  }
+})
+
+test('没有对应研究或通道的上限照实列出，研究者删掉它才能发布', async () => {
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, misplaced: { studies: ['T 1'], channels: ['t01'] },
+    config: { ...budget.config, studies: { other: { cost: 9 }, 'T 1': { cost: 3 } }, channels: { t01: { count: 2 }, 'other/local': { count: 1 } } } })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  for (const part of ['T 1', '费用 3', 't01', '次数 2']) expect(el('budget-misplaced').textContent).toContain(part)
+  await type('budget-cost', '20')
+  await click('budget-drop-studies-T 1')
+  expect(el('budget-publish').disabled).toBe(true)
+  await click('budget-drop-channels-t01')
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget')[0].body.config).toMatchObject({ studies: { other: { cost: 9 }, 't01@synthetic': { cost: 20 } }, channels: { 'other/local': { count: 1 } } })
+  const { studies, channels } = sent('CONFIRM /v1/budget')[0].body.config as Budget['config']
+  expect([Object.keys(studies!), Object.keys(channels!)]).toEqual([['other', 't01@synthetic'], ['other/local']])
+})
+
+test('同一个名字也在另一类上限里时，只删研究者选中的那一条', async () => {
+  const studies = { 's@real': { cost: 9 }, 's@real/yuki': { cost: 1 } }
+  const channels = { 's@real': { count: 3 }, 's@real/yuki': { count: 2 }, 'other@real/a': { count: 8 } }
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, misplaced: { studies: ['s@real/yuki'], channels: ['s@real'] }, config: { ...budget.config, studies, channels } })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el('budget-misplaced').textContent).toContain('研究上限“s@real/yuki” · 费用 1')
+  expect(el('budget-misplaced').textContent).toContain('通道上限“s@real” · 次数 3')
+  await type('budget-cost', '20')
+  await click('budget-drop-studies-s@real/yuki')
+  expect(el<HTMLInputElement>('budget-drop-channels-s@real').checked).toBe(false)
+  expect(el('budget-publish').disabled).toBe(true)
+  await click('budget-drop-channels-s@real')
+  await click('budget-publish')
+  const sentConfig = sent('CONFIRM /v1/budget')[0].body.config as Budget['config']
+  expect(sentConfig.studies).toEqual({ 's@real': { cost: 9 }, 't01@synthetic': { cost: 20 } })
+  expect(sentConfig.channels).toEqual({ 's@real/yuki': { count: 2 }, 'other@real/a': { count: 8 } })
+})
+
+test('用量核实不了时说明原因，不显示用量，仍能重新发布额度', async () => {
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, status: null, unverified: 'jobs/job-7/commitment.json 读不懂', loss: { last: 5, unread_jobs: ['job-7'] },
+    config: { ...budget.config, version: 5 } })
+  replies.set('CONFIRM /v1/budget', {})
+  await desk()
+  await click('desk-view-rules')
+  expect(el('budget-unverified').textContent).toContain('jobs/job-7/commitment.json')
+  expect(find('budget-status')).toBeNull()
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget')[0].body).toMatchObject({ base_version: 5, after_loss: true })
+})
+
+test('有工作读不出用过哪一版时，现在的策略和额度照常显示并指名工作，确认后才能再发布', async () => {
+  const loss = { last: 6, unread_jobs: ['job-7'] }
+  const now = { ...policy, version: 5, grants: [grant('g-1', 'preview')] }
+  replies.set('/v1/policy/t01?synthetic=true', { ...now, loss })
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, loss, config: { ...budget.config, studies: { other: { cost: 9 }, 't01@synthetic': { cost: 90 } } } })
+  await desk()
+  await click('desk-view-rules')
+  for (const id of ['policy-lost', 'budget-lost']) for (const part of ['job-7', '照常有效', '第 7 版']) expect(el(id).textContent).toContain(part)
+  expect(el('policy-lost').textContent).toContain('还没有结束的工作会全部停下')
+  expect(el('policy-lost').textContent).not.toContain('一律不会恢复')
+  expect(find('policy-grant-g-1')).toBeTruthy()
+  expect(el<HTMLInputElement>('budget-cost').value).toBe('90')
+  expect(find('budget-status')).toBeTruthy()
+  replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 7 })).set('CONFIRM /v1/budget', {})
+  await click('policy-publish')
+  await click('budget-publish')
+  const { confirm: _, ...body } = sent('CONFIRM /v1/policy/t01')[0].body
+  expect(body).toEqual({ base_version: 6, after_loss: true, policy: now })
+  expect(sent('CONFIRM /v1/budget')[0].body).toMatchObject({ base_version: 6, after_loss: true, config: { studies: { other: { cost: 9 }, 't01@synthetic': { cost: 90 } } } })
+  expect(find('policy-lost')).toBeNull()
+  expect(el('policy').textContent).toContain('版本 7')
 })
 
 test('重新读取失败后，旧的策略和额度不能再发布', async () => {
@@ -673,15 +954,15 @@ test('重新读取失败后，旧的策略和额度不能再发布', async () =>
   await click('desk-view-rules')
   await type('policy-autonomy-local', 'trial')
   await type('budget-cost', '5')
-  replies.delete('/v1/policy/t01')
-  replies.delete('/v1/budget?study=t01')
+  replies.delete('/v1/policy/t01?synthetic=true')
+  replies.delete('/v1/budget?study=t01&synthetic=true')
   await click('policy-reload')
   await act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
   for (const id of ['policy-publish', 'budget-publish']) expect(find(id), id).toBeNull()
 })
 
 test('等授予对象时撤销的、发布途中撤销的，都不会被晚到的回复加回来', async () => {
-  replies.set('/v1/policy/t01', { ...policy, grants: [grant('g-background', 'background'), grant('g-preview', 'preview')] })
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, grants: [grant('g-background', 'background'), grant('g-preview', 'preview')] })
   await desk()
   await click('desk-view-rules')
   const object = later()
@@ -756,20 +1037,41 @@ test('明确选了全部，才提出整批方案', async () => {
 
 test('等你决定的方案只列本研究的；读不到时不说没有', async () => {
   const plan = (id: string, run: string) => ({ proposal: { id, label: '方案' + id, base: { run } }, previews: [1], authorizations: [] })
-  replies.set('/v1/ideas', { drafts: null, queries: [{ id: 'q1', study: 't01', received_at: '' }, { id: 'q2', study: 't02', received_at: '' }] })
-  replies.set('/v1/tasks', { tasks: [] })
+  replies.set('/v1/ideas', { drafts: null, queries: [
+    { id: 'q1', study: 't01', synthetic: true, received_at: '' }, { id: 'q2', study: 't01', synthetic: false, received_at: '' },
+    { id: 'q3', study: 't01', received_at: '' }, { id: 'q4', study: 't01', synthetic: true, received_at: '' }, { id: 'q5', study: 't02', received_at: '' }] })
+  const waits = (id: string, synthetic?: boolean) => {
+    const t = task({ state: { state: 'waiting', waiting: 'authorization' } })
+    return { ...t, task: { ...t.task, task_id: id, synthetic } }
+  }
+  replies.set('/v1/tasks', { tasks: [waits('of-real', false), waits('of-practice', true), waits('unsaid')] })
   replies.set('/v1/jobs', { jobs: [] })
-  const [t01, t02] = ['t01', 't02'].map(id => ({ id, synthetic: true }))
-  await show(<Desk place={{ ...place, studies: [t01, t02], studyOf: run => ({ r1: t01, r9: t02 })[run] }} hidden={false} lead={vi.fn()} />)
+  await show(<Desk place={{ ...place, studyOf: run => ({ r1: { id: 't01', synthetic: true }, r9: { id: 't01', synthetic: false } })[run] }} hidden={false} lead={vi.fn()} />)
   await click('desk-view-drafts') // the proposals cannot be read
   expect(el('pending-t01/true').textContent).not.toContain('现在没有')
   await click('desk-view-work')
   replies.set('/v1/proposals', { proposals: [plan('a', 'r1'), plan('b', 'r9'), plan('c', 'gone')] })
   await click('desk-view-drafts')
-  const listed = (study: string) => [...el('pending-' + study + '/true').querySelectorAll<HTMLElement>('[data-testid^=pending-proposal-]')].map(b => b.dataset.testid)
-  expect(listed('t01')).toEqual(['pending-proposal-a'])
-  expect(listed('t02')).toEqual(['pending-proposal-b'])
+  const listed = (study: string) => [...el('pending-' + study).querySelectorAll<HTMLElement>('button')].map(b => b.dataset.testid)
+  expect(listed('t01/true')).toEqual(['pending-task-of-practice', 'pending-proposal-a'])
+  expect(listed('t01/false')).toEqual(['pending-task-of-real', 'pending-proposal-b'])
+  expect(listed('t01')).toEqual(['pending-task-unsaid'])
   expect(el('pending-t01/true').textContent).toContain('1 个方案')
+  expect(el('pending-t02').textContent).toContain('没有读到这个研究')
+  expect(el('query-q3').textContent).toContain('没有写明真实还是合成')
+  expect(el('query-q2').textContent).toContain('真实研究')
+})
+
+test('问题写明是哪一个研究时，不列出同编号的另一个', async () => {
+  const sample = { id: 't01', synthetic: true }
+  const waits = (task_id: string, synthetic: boolean) => task({ task: { ...task().task, task_id, synthetic }, state: { state: 'waiting', waiting: 'authorization' } })
+  replies.set('/v1/ideas', { drafts: null, queries: [{ id: 'q1', study: 't01', synthetic: true, received_at: '' }] })
+    .set('/v1/tasks', { tasks: [waits('of-real', false), waits('of-practice', true)] }).set('/v1/jobs', { jobs: [] }).set('/v1/proposals', { proposals: null })
+  await show(<Desk place={{ ...place, studies: [sample, { id: 't01', synthetic: false }] }} hidden={false} lead={vi.fn()} />)
+  await click('desk-view-drafts')
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid^="pending-t01"]')].map(x => x.dataset.testid)).toEqual(['pending-t01/true'])
+  expect(find('pending-task-of-practice')).toBeTruthy()
+  expect(find('pending-task-of-real')).toBeNull()
 })
 
 test('真实与合成研究编号相同时，待决事项分开列；没写明是哪一个的任务单独说', async () => {
@@ -919,6 +1221,11 @@ test('一次扫描的任务合成一条，写明各有几项，展开后可以�
   expect([...el('task-list').querySelectorAll('button')].map(b => b.dataset.testid)).toEqual(['six', 'two', 'one', 'mine'].map(id => 'task-open-' + id))
   await click('task-open-two')
   expect(el('task-open-two').dataset.selected).toBe('true')
+  // The other study with the same id has a sweep of its own.
+  const real = at('five', 'sweep', 'succeeded')
+  replies.set('/v1/tasks', { tasks: [at('one', 'sweep', 'succeeded'), at('two', 'sweep', 'succeeded'), { ...real, task: { ...real.task, synthetic: false } }] })
+  await wait(1500)
+  expect(el('task-group').querySelector('summary')!.textContent).toBe('逐组恢复扫描 · 2 项 已完成 2')
 })
 
 test('做完的任务和样例不再要求决定去留，也不叫未在推进', async () => {
@@ -953,7 +1260,7 @@ test('额度只改本研究，空白是没有上限，零不接受', async () =>
   replies.set('CONFIRM /v1/budget', {})
   await click('budget-publish')
   expect(sent('CONFIRM /v1/budget')[0].body).toEqual({ base_version: 4, config: { ...budget.config,
-    studies: { other: { cost: 9 }, t01: { cost: 100 } }, prices: { 'local/model_call': 5 } } })
+    studies: { other: { cost: 9 }, 't01@synthetic': { cost: 100 } }, prices: { 'local/model_call': 5 } } })
 })
 
 const saved = (version: number, content: object) => ({ draft_id: 'draft-1', version, base_version: version - 1, task_id: 'agent-1',
@@ -1250,7 +1557,7 @@ test('没读到草稿列表时，不说本机草稿从未保存过', async () =>
 test('想法只展示，没有执行入口；未通过披露检查的不显示原文', async () => {
   const source = { origin: 'o', conversation_id: 'c', event_id: 'e' }
   const target = { study: 't01', branch: 'base', node: 'x', version: 'r1' }
-  replies.set('/v1/ideas', { queries: [{ id: 'q1', study: 't01', received_at: '' }], drafts: [
+  replies.set('/v1/ideas', { queries: [{ id: 'q1', study: 't01', synthetic: true, received_at: '' }], drafts: [
     { id: 'i1', text: '请运行全部', status: 'draft', received_at: '', source, target },
     { id: 'i2', text: '', status: 'draft', received_at: '', source, target, withheld: true, target_missing: true }] })
   replies.set('/v1/tasks', { tasks: [task({ state: { state: 'waiting', waiting: 'authorization' } })] })
@@ -1389,7 +1696,7 @@ test('从草稿另开修正分支：回到任务基准的派生表单，理由�
 })
 
 test('等授予对象时这次授予的各项都锁住，草稿写出范围和全部上限', async () => {
-  replies.set('/v1/policy/t01', { ...policy, grants: [grant('g-background', 'background')] })
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, grants: [grant('g-background', 'background')] })
   await desk()
   await click('desk-view-rules')
   await click('grant-run_derived')
@@ -1773,12 +2080,33 @@ test('允许试跑的必须是看过的那份代码', async () => {
   await click('code-look')
   need('other')
   replies.set('CONFIRM /v1/policy/t01', policy)
+  replies.set('/v1/policy/t01?synthetic=true', { ...policy, loss: { last: 1, unread_jobs: ['job-7'] } }) // no part of the policy
   await click('code-allow')
   expect(sent('CONFIRM /v1/policy/t01')).toEqual([])
   expect(el('code-change').textContent).toContain('和刚才看过的不同')
   need('c0de')
   await click('code-allow')
   expect((sent('CONFIRM /v1/policy/t01')[0].body.policy as Policy).grants!.map(g => g.action)).toEqual(['preview', 'run_derived'])
+  expect(sent('CONFIRM /v1/policy/t01')[0].body.policy).not.toHaveProperty('loss')
+})
+
+test.each([undefined, false])('代码试跑写进任务自己的研究，方案和任务要是同一种，任务写的是 %s', async synthetic => {
+  changedCode()
+  const { tasks: [old] } = replies.get('/v1/tasks') as { tasks: Task[] }
+  replies.set('/v1/tasks', { tasks: [{ ...old, task: { ...old.task, synthetic } }] })
+  replies.set('/v1/proposals', { proposals: [{ proposal: { id: 'prop-1', code: { id: 'code-1' } } }] })
+  const need = (synthetic: boolean) => replies.set('/v1/code-grants/prop-1', { executor_fingerprint: 'fp-here', object: { ...grant('', '').object, synthetic, code_change_sha256: 'c0de' } })
+  ofReal()
+  replies.set('CONFIRM /v1/policy/t01', policy)
+  await desk()
+  await click('code-look')
+  need(true)
+  await click('code-allow')
+  expect(sent('CONFIRM /v1/policy/t01')).toEqual([])
+  expect(el('code-change').textContent).toContain(synthetic === undefined ? '没有写明研究 t01' : '属于另一个研究')
+  need(false)
+  await click('code-allow')
+  expect(sent('CONFIRM /v1/policy/t01').map(b => (b.body.policy as Policy).synthetic)).toEqual(synthetic === undefined ? [] : [false])
 })
 
 // swap lets a channel name stand for another program from now on.
@@ -2012,15 +2340,15 @@ test('任务启动的回复晚到时，不打断已经在写的草稿', async ()
 const huge = ['9007199254740992', '9007199254740995', '9223372036854775807']
 const raw = (text: string) => JSON.parse(text)
 test('额度里任何一个数不能精确表示，就不发布整份，并写明是哪一个', async () => {
-  const at = (studies: string, channels = '{}', prices = '{}') => replies.set('/v1/budget?study=t01',
+  const at = (studies: string, channels = '{}', prices = '{}') => replies.set('/v1/budget?study=t01&synthetic=true',
     { ...budget, config: raw('{"schema":"s","version":4,"studies":' + studies + ',"channels":' + channels + ',"prices":' + prices + '}') })
   await desk()
   await click('desk-view-rules')
   const load = () => act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
   for (const n of huge) {
-    for (const [name, ...config] of [['研究 · t02 · 费用', '{"t01":{"cost":20},"t02":{"cost":' + n + '}}'],
-      ['通道 · local · 次数', '{"t01":{"cost":20}}', '{"local":{"count":' + n + '}}'],
-      ['价格 · local/model_call', '{"t01":{"cost":20}}', '{}', '{"local/model_call":' + n + '}']] as [string, string][]) {
+    for (const [name, ...config] of [['研究 · t02 · 费用', '{"t01@synthetic":{"cost":20},"t02":{"cost":' + n + '}}'],
+      ['通道 · local · 次数', '{"t01@synthetic":{"cost":20}}', '{"local":{"count":' + n + '}}'],
+      ['价格 · local/model_call', '{"t01@synthetic":{"cost":20}}', '{}', '{"local/model_call":' + n + '}']] as [string, string][]) {
       at(...config as unknown as [string])
       await load()
       await type('budget-cost', '21')
@@ -2028,7 +2356,7 @@ test('额度里任何一个数不能精确表示，就不发布整份，并写�
       expect(el('budget-inexact').textContent).toContain(name)
     }
   }
-  at('{"t01":{"cost":20},"t02":{"cost":9007199254740991}}')
+  at('{"t01@synthetic":{"cost":20},"t02":{"cost":9007199254740991}}')
   await load()
   await type('budget-cost', '21')
   expect(find('budget-inexact')).toBeNull()
@@ -2038,7 +2366,7 @@ test('额度里任何一个数不能精确表示，就不发布整份，并写�
 })
 
 test('既有授予的上限不能精确表示时，策略和代码试跑都不发布；撤销那一条后可以', async () => {
-  const at = (n: string) => replies.set('/v1/policy/t01', raw(JSON.stringify({ ...policy, grants: [{ ...grant('g-9', 'model_call'), limits: { cost: 7 } }] }).replace('"cost":7', '"cost":' + n)))
+  const at = (n: string) => replies.set('/v1/policy/t01?synthetic=true', raw(JSON.stringify({ ...policy, grants: [{ ...grant('g-9', 'model_call'), limits: { cost: 7 } }] }).replace('"cost":7', '"cost":' + n)))
   changedCode()
   replies.set('/v1/proposals', { proposals: [{ proposal: { id: 'prop-1', code: { id: 'code-1' } } }] })
   replies.set('/v1/code-grants/prop-1', { executor_fingerprint: 'fp-here', object: { ...grant('', '').object, code_change_sha256: 'c0de' } })
@@ -2111,4 +2439,67 @@ test('采纳的摘要、证据文字和状态来自同一份记录：未采纳�
       expect(layer.textContent!.replace('没有采纳', other === 'missing' ? '没有采纳' : ''), state).not.toContain(words[1])
     }
   }
+})
+
+test('策略有版本遗失时，说明缺了什么，写空白的下一版，不带回以前的授予', async () => {
+  const gone = (loss: object, name?: string) => ({ ...fail('unverified', '研究 t01（合成）的策略，第 3 版遗失或读不懂'), loss, name })
+  replies.set('/v1/policy/t01?synthetic=true', gone({ last: 3, missing: [2, 3], unread_jobs: ['job-1'] }))
+  await desk()
+  await click('desk-view-rules')
+  for (const part of ['第 2、3 版遗失或读不懂', '有 1 项工作读不出用过哪一版', '以前的授予一律不会恢复', '还没有结束的工作会全部停下', '第 4 版']) {
+    expect(el('policy-lost').textContent).toContain(part)
+  }
+  expect(document.querySelectorAll('[data-testid^=policy-grant-]')).toHaveLength(0)
+  replies.set('CONFIRM /v1/policy/t01', (b: Sent) => ({ ...b.body.policy as Policy, version: 4, repaired: { last: 3 } }))
+  await click('policy-publish')
+  expect(sent('CONFIRM /v1/policy/t01')[0].body).toMatchObject({ base_version: 3, after_loss: true, policy: { study: 't01', synthetic: true, grants: null, channels: null } })
+  expect(find('policy-lost')).toBeNull()
+  expect(find('policy-changed')).toBeNull()
+  expect(el('policy').textContent).toContain('版本 4')
+  // The next one is published as always.
+  await click('policy-risk-preview')
+  await click('policy-publish')
+  expect(sent('CONFIRM /v1/policy/t01')[1].body).toMatchObject({ base_version: 4 })
+  expect(sent('CONFIRM /v1/policy/t01')[1].body).not.toHaveProperty('after_loss')
+  // Nobody knows how many there were.
+  replies.set('/v1/policy/t01?synthetic=true', gone({ last: 0, list: 'policy/latest.json' }))
+  await click('policy-reload')
+  expect(el('policy-lost').textContent).toContain('不知道发布过哪些版本')
+  // Any other problem leaves nothing to publish.
+  replies.set('/v1/policy/t01?synthetic=true', fail('unverified', '读不到'))
+  await click('policy-reload')
+  expect(find('policy')).toBeNull()
+})
+
+test('额度有版本遗失时重新写明上限，别的研究的上限要各自再写', async () => {
+  const lost = { ...fail('unverified', '额度与价格，budget/prices.json 遗失'), loss: { last: 4, list: 'budget/prices.json' }, name: 't01@synthetic' }
+  replies.set('/v1/budget?study=t01&synthetic=true', lost)
+  await desk()
+  await click('desk-view-rules')
+  for (const part of ['第 4 版之后可能还有', '以前的上限和价格一律不会恢复', '其他研究要各自重新写明', '已经开始的工作不会停下', '第 5 版']) {
+    expect(el('budget-lost').textContent).toContain(part)
+  }
+  expect(find('budget-status')).toBeNull()
+  replies.set('CONFIRM /v1/budget', () => {
+    replies.set('/v1/budget?study=t01&synthetic=true', { ...budget, config: { ...budget.config, version: 5, studies: { 't01@synthetic': { cost: 20 } } } })
+    return {}
+  })
+  await type('budget-cost', '20')
+  await click('budget-publish')
+  expect(sent('CONFIRM /v1/budget')[0].body).toMatchObject({ base_version: 4, after_loss: true, config: { studies: { 't01@synthetic': { cost: 20 } } } })
+  expect(find('budget-lost')).toBeNull()
+  expect(find('budget-unsaid')).toBeNull()
+  expect(el('budget').textContent).toContain('版本 5')
+  // The list of the work from before metering can be what is missing.
+  replies.set('/v1/budget?study=t01&synthetic=true', { ...lost, loss: { last: 5, exempt: 'budget/metering.json' } })
+  await act(async () => [...el('budget').querySelectorAll('button')].find(b => b.textContent === '重新读取')!.click())
+  expect(el('budget-lost').textContent).toContain('计量前旧工作的名单遗失或读不懂。')
+  // Another study says that it has none, and only then has it none.
+  replies.set('/v1/budget?study=t01&synthetic=false', { ...budget, name: 't01@real', status: { ...budget.status, unsaid: true } })
+  await rules(real)
+  expect(el('budget-unsaid').textContent).toContain('新工作会被拒绝')
+  await click('budget-publish')
+  const { config, ...rest } = sent('CONFIRM /v1/budget')[1].body as { config: Budget['config'] }
+  expect(config.studies).toEqual({ other: { cost: 9 }, 't01@real': {} })
+  expect(rest).not.toHaveProperty('after_loss')
 })

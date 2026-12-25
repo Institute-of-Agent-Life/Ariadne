@@ -1,16 +1,23 @@
 package serve
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
@@ -373,6 +380,170 @@ func TestShownStudiesApart(t *testing.T) {
 	for _, bad := range []string{"./" + id, "none", ""} {
 		if _, e := l.Archived(bad); !errors.Is(e, lineage.ErrNotFound) {
 			t.Error(bad, e)
+		}
+	}
+}
+
+// A real study and a synthetic one with its id can have the same result. What quotes
+// it for one of them was not seen for the other. Where an earlier record does not say
+// which one it is about, it may have been for either, so both have it.
+func TestShownForOneOfTwins(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	twin, _ := baselinetest.Twin(t, l.runs)
+	c, e := lineage.Open(l.runs + "/" + l.base).Coefficient()
+	must(t, e)
+	quote := "效应是 " + c.Estimate
+	files := func(work string, kind string) {
+		must(t, os.MkdirAll(work+"/tasks/x", 0700))
+		must(t, os.WriteFile(work+"/tasks/x/task.json", []byte(`{"id":"x",`+kind+`"study":"t01"}`), 0600))
+		must(t, os.MkdirAll(work+"/egress/e", 0700))
+		must(t, os.WriteFile(work+"/egress/e.json", []byte(`{"id":"e",`+kind+`"study":"t01"}`), 0600))
+		must(t, os.WriteFile(work+"/egress/e/content.json", []byte(fmt.Sprintf(`[{"coefficient":%s,"n":%d,"se":%s}]`, c.Estimate, c.N, c.SE)), 0600))
+		must(t, os.MkdirAll(work+"/ideas", 0700))
+		must(t, os.WriteFile(work+"/ideas/idea-1.json", []byte(`{"id":"idea-1","text":"`+quote+`","target":{`+kind+`"study":"t01"}}`), 0600))
+		must(t, os.MkdirAll(work+"/search-egress", 0700))
+		must(t, os.WriteFile(work+"/search-egress/search-1.json", []byte(`{"id":"search-1",`+kind+`"study":"t01","query":"`+quote+`"}`), 0600))
+	}
+	says := func(*visit) (any, error) { return quote, nil }
+	answer := func(c *visit, path, query, body string) (any, error) {
+		c.path, c.id, c.body = path, "x", []byte(body)
+		c.r = httptest.NewRequest("GET", "/v1/"+path+query, nil)
+		return route{run: says}.answer(c)
+	}
+	for kind, x := range map[jobs.StudyKind]struct{ field, whole string }{
+		jobs.Synthetic: {`"synthetic":true,`, `{"id":"t01","synthetic":true}`}, jobs.Real: {`"synthetic":false,`, `{"id":"t01","synthetic":false}`}, jobs.Unsaid: {},
+	} {
+		surfaces := map[string]func(*visit) (any, error){
+			"a task": func(c *visit) (any, error) { return answer(c, "tasks/x/stop", "", "") },
+			"tasks": func(c *visit) (any, error) {
+				return nil, c.told(&taskView{Task: jobs.Task{ID: "x", Study: "t01", Synthetic: kind, Goal: quote}})
+			},
+			"jobs": func(c *visit) (any, error) {
+				return c.views([]*jobs.Job{{Binding: jobs.Binding{TaskID: "x"}, Note: quote}})
+			},
+			"ideas": func(c *visit) (any, error) {
+				c.r = httptest.NewRequest("GET", "/v1/ideas", nil)
+				return c.ideas()
+			},
+			"a delivery": func(c *visit) (any, error) { c.id = "e"; return c.sent() },
+			"a search":   func(c *visit) (any, error) { c.id = "search-1"; return c.sent() },
+		}
+		if kind != jobs.Unsaid { // nobody lets such a request in
+			surfaces["a query"] = func(c *visit) (any, error) {
+				return answer(c, "x", fmt.Sprint("?study=t01&synthetic=", kind == jobs.Synthetic), "")
+			}
+			surfaces["a request"] = func(c *visit) (any, error) { return answer(c, "x", "", `{"study":`+x.whole+`}`) }
+			surfaces["a request with the id"] = func(c *visit) (any, error) { return answer(c, "x", "", `{`+x.field+`"study":"t01"}`) }
+			surfaces["an adoption"] = func(c *visit) (any, error) {
+				return nil, c.bench.Shown.Quoted("", &branch.Adoption{Study: "t01", Synthetic: kind == jobs.Synthetic, Reason: quote})
+			}
+			surfaces["a proposal"] = func(c *visit) (any, error) {
+				p := branch.Proposal{Reason: quote}
+				if p.Base.Run = twin; kind == jobs.Synthetic {
+					p.Base.Run = l.base
+				}
+				return nil, c.bench.Shown.Quoted("", &p)
+			}
+		}
+		for name, look := range surfaces {
+			work := t.TempDir()
+			files(work, x.field)
+			root, e := os.OpenRoot(work)
+			must(t, e)
+			v := &visit{desk: &desk{bench: &Bench{Shown: OpenShownLog(l.runs, work)}, s: &jobs.Store{Root: root}, work: root}}
+			if _, e = look(v); e != nil {
+				t.Fatal(name, x.field, e)
+			}
+			root.Close()
+			for study, run := range map[refs.Study]string{{ID: "t01", Synthetic: true}: l.base, {ID: "t01"}: twin} {
+				log, e := (&session.Store{Workspace: work, Study: study}).Events()
+				must(t, e)
+				seen := slices.ContainsFunc(log, func(x session.Event) bool { return x.Type == session.ResultShown && x.Shown.Run == run })
+				if want := kind == jobs.Unsaid || kind == jobs.KindOf(study.Synthetic); seen != want {
+					t.Errorf("%s (%s) for %s: seen %v", name, x.field, study.Dir(), seen)
+				}
+			}
+		}
+	}
+}
+
+// The log holds the events of all tasks. What one of them quotes was seen for the study
+// of its own task, however the log is read.
+func TestEventsShownForOneOfTwins(t *testing.T) {
+	t.Parallel()
+	runs := t.TempDir()
+	archive, e := labArchive()
+	must(t, e)
+	must(t, os.CopyFS(runs, os.DirFS(archive[0])))
+	base := archive[1]
+	twin, _ := baselinetest.Twin(t, runs)
+	c, e := lineage.Open(filepath.Join(runs, base)).Coefficient()
+	must(t, e)
+	v, e := baseline.OpenVerified(filepath.Join(runs, twin))
+	must(t, e)
+	sha := v.RunSHA256()
+	v.Close()
+	const practice, real = "t01@synthetic", "t01@real"
+	task := func(id string, kind jobs.StudyKind, says string) jobs.Task {
+		return jobs.Task{ID: id, Study: "t01", Synthetic: kind, Goal: says}
+	}
+	quote := "效应是 " + c.Estimate
+	for name, x := range map[string]struct {
+		tasks []jobs.Task
+		based string // the digest that the first task keeps of its base run
+		want  []string
+		late  bool // the log has the tasks, and there are no files of them yet
+	}{
+		"one":                          {[]jobs.Task{task("a", jobs.Synthetic, quote)}, "", []string{practice}, false},
+		"the other quotes no result":   {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, "核對"), task("c", jobs.Unsaid, "核對")}, "", []string{real}, false},
+		"both":                         {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, quote)}, "", []string{real, practice}, false},
+		"nobody knows whose":           {[]jobs.Task{task("a", jobs.Unsaid, quote), task("b", jobs.Synthetic, "核對")}, "", []string{real, practice}, false},
+		"its base run tells":           {[]jobs.Task{task("a", jobs.Unsaid, quote)}, sha, []string{real}, false},
+		"no file yet":                  {[]jobs.Task{task("a", jobs.Real, quote), task("b", jobs.Synthetic, "核對")}, "", []string{real}, true},
+		"its base run is not the same": {[]jobs.Task{task("a", jobs.Unsaid, quote)}, strings.Repeat("0", 64), []string{real, practice}, false},
+	} {
+		for _, path := range [][]string{{"events"}, {"events", "stream"}} {
+			work := t.TempDir()
+			root, e := os.OpenRoot(work)
+			must(t, e)
+			d := &desk{bench: &Bench{Shown: OpenShownLog(runs, work)}, s: &jobs.Store{Root: root}, work: root, runs: runs, ending: t.Context()}
+			for _, of := range x.tasks {
+				// As they were stored before the kind was recorded.
+				must(t, d.s.Locked(func() error {
+					e := d.s.Emit("task", of.ID, "", of)
+					if !x.late {
+						e = errors.Join(e, d.s.SaveLocked("tasks/"+of.ID+"/task.json", of))
+					}
+					return e
+				}))
+			}
+			if x.late { // another event of it is all that a reader who goes on gets
+				must(t, d.s.Locked(func() error { return d.s.Emit("note", "a", "", quote) }))
+			}
+			if x.based != "" {
+				raw, _ := json.Marshal(map[string]string{"task_id": "a", "base_run": twin, "base_run_sha256": x.based})
+				must(t, os.WriteFile(work+"/tasks/a/agent.json", raw, 0600))
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			w := httptest.NewRecorder()
+			after := "0"
+			if x.late {
+				after = fmt.Sprint(len(x.tasks))
+			}
+			if !d.serve(w, httptest.NewRequest("GET", "/v1/"+strings.Join(path, "/")+"?after="+after, nil).WithContext(ctx), path, nil) || strings.Count(w.Body.String(), c.Estimate) == 0 {
+				t.Fatal(name, path, w.Code, w.Body)
+			}
+			cancel()
+			root.Close()
+			for study, run := range map[refs.Study]string{{ID: "t01", Synthetic: true}: base, {ID: "t01"}: twin} {
+				log, e := (&session.Store{Workspace: work, Study: study}).Events()
+				must(t, e)
+				seen := slices.ContainsFunc(log, func(x session.Event) bool { return x.Type == session.ResultShown && x.Shown.Run == run })
+				if seen != slices.Contains(x.want, study.Dir()) {
+					t.Errorf("%s, %v: seen for %s: %v", name, path, study.Dir(), seen)
+				}
+			}
 		}
 	}
 }

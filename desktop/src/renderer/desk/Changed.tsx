@@ -41,15 +41,18 @@ export function Changed({ id, task, place, lead }: { id: string; task: Task; pla
     setMade(p.id)
   })
   const allow = () => run(async () => {
-    const [now, need] = await Promise.all([api<Policy>('policy/' + task.task.study),
+    const { study, synthetic } = task.task
+    if (synthetic === undefined) throw Error('这个任务没有写明研究 ' + study + ' 是真实还是合成，不能写进策略')
+    const [{ loss: _, ...now }, need] = await Promise.all([api<Policy>('policy/' + study + '?synthetic=' + synthetic),
       api<{ executor_fingerprint: string; object: Grant['object'] }>('code-grants/' + made)])
+    if (need.object.study !== study || need.object.synthetic !== synthetic) throw Error('这个方案属于另一个研究，没有允许')
     if (need.object.code_change_sha256 !== change!.sha256) throw Error('这个方案里的代码和刚才看过的不同，没有允许。请重新查看改动')
     const expires_at = new Date(Date.now() + day).toISOString()
-    const policy = { ...now, study: task.task.study, grants: [...now.grants ?? [], ...['preview', 'run_derived'].map(action =>
+    const policy = { ...now, study, synthetic, grants: [...now.grants ?? [], ...['preview', 'run_derived'].map(action =>
       ({ id: 'code-' + newID(), executor_fingerprint: need.executor_fingerprint, action, limits: {}, expires_at, object: need.object }))] }
     const odd = inexact(policy)
     if (odd.length) throw Error('策略里有本机不能精确表示的数字，没有发布 · ' + odd.join('；'))
-    await decide('policy/' + task.task.study, { base_version: now.version, policy })
+    await decide('policy/' + study, { base_version: now.version, policy })
     setAllowed(true)
   })
   if (!change) return <><button data-testid="code-look" disabled={busy} onClick={read}>查看改动</button><Problem>{error}</Problem></>

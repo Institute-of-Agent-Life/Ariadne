@@ -55,7 +55,7 @@ func TestDeliveryProcess(t *testing.T) {
 	_, e = io.Copy(io.Discard, os.Stdin)
 	must(t, e)
 	r, e := send(c, &jobs.Store{Root: root}, arg.ID, arg.Access, arg.Publish)
-	if errors.Is(e, ErrRestricted) && !r.Passed {
+	if (errors.Is(e, ErrRestricted) || errors.Is(e, jobs.ErrUnverified)) && !r.Passed {
 		fmt.Print("denied")
 		return
 	}

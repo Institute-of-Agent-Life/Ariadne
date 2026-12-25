@@ -1,14 +1,19 @@
 package egress
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/bits"
 	"math/rand"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
 func span(start, size int) vector {
@@ -239,6 +244,17 @@ func TestExactSupports(t *testing.T) {
 		}
 	}
 }
+
+// worked is the processor time that this program has used. No other test of the
+// package runs beside one that is not parallel, and other programs do not count.
+func worked(t *testing.T) time.Duration {
+	var u syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+}
+
 func TestDisclosureScale(t *testing.T) {
 	for _, overlap := range []bool{false, true} {
 		var items []aggregate
@@ -249,17 +265,17 @@ func TestDisclosureScale(t *testing.T) {
 			}
 			items = append(items, group(strconv.Itoa(i), span(start, 500), span(start+500, 500)))
 		}
-		start := time.Now()
-		ix := newIndex(nil)
+		start := worked(t)
+		judge := (&state{}).judge("s", nil)
 		for _, x := range items {
-			if reason := ix.consider(x, nil); reason != "" {
-				t.Fatal(reason)
+			if reason, e := judge(x); reason != "" || e != nil {
+				t.Fatal(reason, e)
 			}
 		}
-		elapsed := time.Since(start)
+		elapsed := worked(t) - start
 		t.Logf("200 x 1000 overlap=%t %s", overlap, elapsed)
 		if elapsed > 2*time.Second {
-			t.Error("over two seconds")
+			t.Error("over two seconds of work")
 		}
 	}
 	var rows []vector
@@ -275,5 +291,132 @@ func TestDisclosureScale(t *testing.T) {
 	}
 	if _, ok := supports(rows); ok {
 		t.Error("accepted 41 small blocks")
+	}
+}
+
+// For deliveries that may be of either study, judge has to say what every history that
+// there may be says, or that they differ, and because of which deliveries.
+func TestJudgeAgainstEveryHistory(t *testing.T) {
+	rng := rand.New(rand.NewSource(3317))
+	some := func(size int) vector {
+		v := vector{}
+		for i := range size {
+			if rng.Intn(3) > 0 {
+				v[strconv.Itoa(i)] = "1"
+			}
+		}
+		return v
+	}
+	aggregated := func() aggregate {
+		// Two groups of records that share none.
+		v, offset := some(8), rng.Intn(2)*20
+		x := aggregate{Table: strconv.Itoa(rng.Intn(3)), Unit: strconv.Itoa(rng.Intn(2)), Count: rng.Intn(2) == 0, Positive: vector{}}
+		if !x.Count {
+			x.Negative = vector{}
+		}
+		for k := range v {
+			n, _ := strconv.Atoi(k)
+			if k = strconv.Itoa(n + offset); x.Count || rng.Intn(3) > 0 {
+				x.Positive[k] = "1"
+			} else {
+				x.Negative[k] = "1"
+			}
+		}
+		return x
+	}
+	seen := map[string]int{}
+	for trial := range 1200 {
+		allow := map[string]bool{}
+		for i := range 28 {
+			if rng.Intn(8) == 0 {
+				allow[strconv.Itoa(i)] = true
+			}
+		}
+		st := &state{}
+		var doubt []int
+		pool := []aggregate{aggregated(), aggregated(), aggregated(), aggregated(), aggregated()}
+		for i := range 1 + rng.Intn(8) {
+			g := given{}
+			for range 1 + rng.Intn(2) {
+				g.cells = append(g.cells, pool[rng.Intn(len(pool))])
+			}
+			if rng.Intn(5) > 0 {
+				g.doubt = fmt.Sprintf("receipt-%d.", i)
+				doubt = append(doubt, i)
+			}
+			st.given = append(st.given, g)
+		}
+		judge := st.judge("s", allow)
+		var accepted []aggregate
+		for range 3 {
+			x := aggregated()
+			answers := make([]string, 1<<len(doubt))
+			for set := range answers {
+				var history []aggregate
+				for i, g := range st.given {
+					if n := slices.Index(doubt, i); n < 0 || set>>n&1 == 1 {
+						history = append(history, g.cells...)
+					}
+				}
+				answers[set] = decision(append(history, accepted...), x, allow)
+			}
+			var matter []string
+			for n, i := range doubt {
+				for set := range answers {
+					if answers[set] != answers[set^1<<n] {
+						matter = append(matter, st.given[i].doubt)
+						break
+					}
+				}
+			}
+			got, e := judge(x)
+			if len(matter) == 0 && got == answers[0] && e == nil {
+				seen["the same"]++
+				if got == "" {
+					accepted = append(accepted, x)
+				}
+				continue
+			}
+			if e == nil {
+				t.Fatalf("%d: %q, where there are %q", trial, got, answers)
+			}
+			for _, i := range doubt {
+				name := st.given[i].doubt
+				if named := strings.Contains(e.Error(), name); len(matter) > 0 && slices.Contains(matter, name) && !named || len(doubt) <= mostDoubt && named != slices.Contains(matter, name) {
+					t.Fatalf("%d: %v, where %q matter", trial, e, matter)
+				}
+			}
+			if len(matter) > 0 {
+				seen["they differ"]++
+				if answers[0] == answers[len(answers)-1] {
+					seen["they differ in between"]++
+				}
+			} else if len(doubt) <= mostDoubt {
+				t.Fatalf("%d: %v, where every history says %q", trial, e, answers[0])
+			}
+			break
+		}
+	}
+	t.Log(seen)
+	if len(seen) != 3 {
+		t.Error("some case never came", seen)
+	}
+
+	// Too many to go through are in doubt, also if none of them matters.
+	small := aggregate{Table: "small", Unit: "u", Count: true, Positive: vector{"0": "1", "1": "1"}}
+	st := &state{}
+	for i := range mostDoubt + 1 {
+		x := aggregate{Table: "large", Unit: "u", Count: true, Positive: vector{}}
+		for k := range 10 + 5*i {
+			x.Positive[strconv.Itoa(k)] = "1"
+		}
+		st.given = append(st.given, given{[]aggregate{x}, fmt.Sprintf("receipt-%d.", i)})
+		got, e := st.judge("s", nil)(small)
+		if i < mostDoubt && (e != nil || got == "" || got != decision(nil, small, nil)) {
+			t.Fatal(i, got, e)
+		}
+		if i == mostDoubt && (!errors.Is(e, jobs.ErrUnverified) || strings.Count(e.Error(), "receipt-") != i+1) {
+			t.Fatal(i, got, e)
+		}
 	}
 }
