@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 )
 
@@ -50,9 +52,9 @@ func (r *Runner) verified(j *jobs.Job) error {
 func (r *Runner) layers(spec Spec, t jobs.Task, hist []turnState) ([]Layer, error) {
 	found := map[string][]string{}
 	add := func(name, evidence string) { found[name] = append(found[name], evidence) }
-	adopted, e := r.d.Adoptions()
-	if e != nil {
-		return nil, e
+	adopted, unread := r.d.Adoptions()
+	if unread != nil && !errors.Is(unread, decisions.ErrDamaged) {
+		return nil, unread
 	}
 	for _, x := range hist {
 		for _, c := range x.calls {
@@ -101,6 +103,9 @@ func (r *Runner) layers(spec Spec, t jobs.Task, hist []turnState) ([]Layer, erro
 		l := Layer{Name: x.name, State: "present", Evidence: found[x.name]}
 		if len(l.Evidence) == 0 {
 			l.State, l.Evidence, l.Missing = "missing", []string{}, x.missing
+		}
+		if x.name == "adoption" && unread != nil {
+			l.State, l.Missing = "unread", "决定记录不完整，无法判断是否已采纳"
 		}
 		out = append(out, l)
 	}

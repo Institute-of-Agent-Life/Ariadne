@@ -105,6 +105,9 @@ func detail(e error) (text string, more map[string]any) {
 		limits    *lostLimits
 		gone      *jobs.Loss
 	)
+	if x := explain(e); x != nil {
+		return x.text, x.more
+	}
 	switch {
 	case errors.As(e, &no):
 		words := []string{}

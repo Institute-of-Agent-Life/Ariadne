@@ -204,6 +204,50 @@ func TestStoredMemberIdentity(t *testing.T) {
 	}
 }
 
+// A window can spell what it sends again in another way. That is the same request, and
+// one that says something else is not.
+func TestSameWordsSpelledAgain(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	spelled := func(text, branch string) Write {
+		w := edit("a", "base", 1)
+		w.Editor.Fields["text"] = json.RawMessage(text)
+		w.Event.Pos.Filters["branch"] = json.RawMessage(branch)
+		return w
+	}
+	first := put(t, s, spelled(`"base"`, `["base"]`))
+	before := disk(t, s)
+	again, _, err := s.WriteBreakpoint(spelled(`"b\u0061se"`, ` [ "b\u0061se" ] `))
+	must(t, err)
+	if !reflect.DeepEqual(again, first) {
+		t.Fatal(again)
+	}
+	unchanged(t, s, before)
+	for _, w := range []Write{spelled(`"bass"`, `["base"]`), spelled(`"base"`, `["bass"]`)} {
+		_, _, err := s.WriteBreakpoint(w)
+		collision(t, err)
+	}
+	// Nor is a draft that only moved the caret an edit because of its spelling.
+	moved := spelled(`"b\u0061se"`, `["base"]`)
+	moved.RequestID, moved.Event.RequestID, moved.BaseVersion = "moved", "moved", 1
+	moved.Event.Type, moved.Event.Surface, moved.Event.Pos.Version = "cursor", "", 2
+	moved.Editor.Target = json.RawMessage(`"\u00721"`)
+	moved.Editor.Focus.Start, moved.Editor.Focus.End = 0, 0
+	put(t, s, moved)
+	if r, err := s.Restore(); err != nil || r.FocusState != "ok" || r.Editor.Focus != moved.Editor.Focus {
+		t.Fatal(r, err)
+	}
+	seen := viewWith("branch", []byte(`["base"]`))
+	one := post(t, s, seen)
+	seen.Pos.Filters["branch"] = json.RawMessage(`["b\u0061se"]`)
+	if two := post(t, s, seen); two.Seq != one.Seq {
+		t.Fatal(two)
+	}
+	seen.Pos.Filters["branch"] = json.RawMessage(`["bass"]`)
+	_, err = s.Append(seen)
+	collision(t, err)
+}
+
 // r14 F3 保護案例。篩選原始值不能藉重複鍵繞過允許清單。
 func TestRepeatedFilterMembers(t *testing.T) {
 	for _, route := range []string{"append", "attached", "replay"} {

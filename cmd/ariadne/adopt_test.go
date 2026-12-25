@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -33,8 +34,9 @@ func (f *jobFixture) view(t *testing.T, id, run string) {
 	require(t, e)
 }
 
-// The command is killed at each step of an adoption. Sending it again leaves one
-// decision, with what had been seen before the first try.
+// The command is killed at each step of an adoption, and an unrelated writer has the
+// lock next. Sending it again twice at once, together with another request of that id,
+// leaves one decision, with what had been seen before the first try.
 func TestAdoptCommand(t *testing.T) {
 	t.Parallel()
 	f := jobSetup(t, nil)
@@ -55,7 +57,8 @@ func TestAdoptCommand(t *testing.T) {
 		return all
 	}
 	f.view(t, "view", f.base)
-	for i, stage := range []string{"decision-intent", "decision-output", "decision-recorded", "decision-indexed"} {
+	views := int64(1)
+	for _, stage := range []string{"http-indexed", "decision-intent", "decision-output", "decision-recorded", "decision-indexed"} {
 		for _, entry := range []string{record.EntryLegacy, record.EntryCLI} {
 			before := len(log())
 			var more []string
@@ -78,23 +81,52 @@ func TestAdoptCommand(t *testing.T) {
 				t.Fatal(stage, said)
 			}
 			f.view(t, request, r.Run)
-			var outputs []string
-			for range 2 {
-				c, said := adopt(append(more, "-request-id", request)...)
-				out, e := c.Output()
-				if e != nil || said.Len() != 0 {
-					t.Fatal(stage, entry, e, said)
+			f.proposal(t, "unrelated-"+request)
+			type result struct {
+				other     bool
+				out, said string
+				e         error
+			}
+			results := make(chan result, 3)
+			require(t, f.Jobs().Locked(func() error {
+				for i := range cap(results) {
+					again := slices.Concat(more, []string{"-request-id", request})
+					if i == 1 {
+						again = append(again, "-by", "somebody")
+					}
+					go func() {
+						c, said := adopt(again...)
+						out, e := c.Output()
+						results <- result{i == 1, string(out), said.String(), e}
+					}()
 				}
-				outputs = append(outputs, string(out))
+				time.Sleep(500 * time.Millisecond) // they come while somebody else has the lock
+				return nil
+			}))
+			var outputs []string
+			for range cap(results) {
+				switch x := <-results; {
+				case x.other:
+					if x.e == nil || !strings.Contains(x.said, branch.ErrConflict.Error()) {
+						t.Fatal(stage, entry, x)
+					}
+				case x.e != nil || x.said != "":
+					t.Fatal(stage, entry, x)
+				default:
+					outputs = append(outputs, x.out)
+				}
 			}
 			now := log()
 			x := now.Find(record.ID(request))
 			if outputs[0] != outputs[1] || len(now) != before+1 || x == nil || x.Entry != entry || (x.PreviewSHA256 != nil) != (entry == record.EntryCLI) || x.DecidedBy != "tester" {
 				t.Fatal(stage, entry, outputs, len(now), x)
 			}
-			// Each earlier round added one view.
-			if n := int64(2*i + 1); entry == record.EntryLegacy && x.Seen.Events != n || entry == record.EntryCLI && x.Seen.Events != n+1 {
-				t.Fatal(stage, entry, x.Seen.Events)
+			seen := views
+			if stage == "http-indexed" {
+				seen++ // nothing was decided yet, so what was looked at since counts too
+			}
+			if views++; x.Seen.Events != seen {
+				t.Fatal(stage, entry, x.Seen.Events, seen)
 			}
 			list, e := f.Adoptions()
 			require(t, e)
