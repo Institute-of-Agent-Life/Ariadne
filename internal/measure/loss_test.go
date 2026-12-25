@@ -189,6 +189,57 @@ func TestLosses(t *testing.T) {
 	equal(t, unread, []string{done.Ref.ID})
 }
 
+// What is there under a digest is not written again, so nothing new may name it before
+// it is read.
+func TestDamagedFiles(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x := l.used(t)
+	q := l.predicted(t)
+	_, found := l.leaks(q)
+	layer := latest[Coding](l, "coding", x.coding.ID).Layers[0]
+	freeze := func(id string, base int, definition refs.Ref) func(*lab) (any, error) {
+		return func(l *lab) (any, error) {
+			o, err := l.SaveCoding(study, me, CodingRequest{Head: l.head(id, base), Dataset: x.dataset, LastSeq: l.last(x.dataset), Layers: []LayerRequest{{Definition: definition, Sources: judged}}})
+			return o.Content, err
+		}
+	}
+	export := func(l *lab) (any, error) { return nothing(l.Export(study, me, ExportRequest{l.next(), x.old})) }
+	for name, c := range map[string]struct {
+		sha string
+		ask func(*lab) (any, error)
+	}{
+		"the same labels":      {layer.LabelsSHA256, freeze("", 0, x.definitions[0])},
+		"labels that are kept": {layer.LabelsSHA256, freeze(x.coding.ID, 1, x.definitions[1])},
+		"a table":              {x.exported.CSVSHA256, export},
+		"its note":             {x.exported.NoteSHA256, export},
+		"a table with leaks": {found.BeforeSHA256, func(l *lab) (any, error) {
+			q.RequestID = l.next()
+			o, err := l.CheckLeaks(study, me, q)
+			return o.Content, err
+		}},
+		"a table without a leak": {found.AfterSHA256, func(l *lab) (any, error) {
+			q.RequestID = l.next()
+			o, err := l.CheckLeaks(study, me, q)
+			return o.Content, err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := l.copied(t)
+			_, err := c.ask(l)
+			must(t, err)
+			l.damage("library/"+study.Dir()+"/measures/"+c.sha, func(s string) string { return s[:len(s)-9] })
+			before := tree(t, l.dir)
+			got, err := c.ask(l)
+			if is(t, err, refs.ErrDamaged); len(text(t, got)) > len("null") {
+				t.Fatal("given", text(t, got))
+			}
+			equal(t, tree(t, l.dir), before)
+			l.computed(x.next)
+		})
+	}
+}
+
 // A line that is well written and says nothing is damage too, even if the end of its
 // log fits.
 func TestEmptyLines(t *testing.T) {
@@ -485,7 +536,7 @@ func TestAfterWithdrawal(t *testing.T) {
 	t.Parallel()
 	x := rulesOf(t)
 	was := x.computed(x.m)
-	equal(t, brief(was.row(t, "2")), "3 3 0 3/3 1")
+	equal(t, brief(was.row(t, "2")), "3 4 0 - - not_covered")
 	c := latest[Coding](x.lab, "coding", x.spec.Coding.ID)
 	next := func(id string) []string {
 		o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: x.spec.Definition, Sources: c.Layers[0].Sources}}})
@@ -503,11 +554,11 @@ func TestAfterWithdrawal(t *testing.T) {
 	}
 	must(t, x.Rules.Withdraw(study, me, ruleset.WithdrawRequest{RequestID: x.lab.next(), Ruleset: wrong, Reason: "说法不对"}))
 	equal(t, x.computed(x.m), was)
-	equal(t, next("undecided"), []string{"3 3 0 3/3 1", ""})
+	equal(t, next("undecided"), []string{"3 4 0 - - not_covered", "f"})
 	_, err := x.Rules.Choose(study, me, ruleset.ChooseRequest{RequestID: x.lab.next(), Ruleset: wrong, BaseVersion: 1, Decision: ruleset.AcceptCorrection, Reason: "退回"})
 	must(t, err)
 	equal(t, x.computed(x.m), was)
-	equal(t, next("later"), []string{"2 3 1 - - undetermined", ""})
+	equal(t, next("later"), []string{"2 4 1 - - not_covered undetermined", "f"})
 }
 
 // The same moment is the same whatever clock it was read from.

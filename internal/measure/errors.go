@@ -66,7 +66,7 @@ type Accuracy struct {
 }
 
 // Population is the estimated share of one kind of mistake among all that could
-// have been drawn.
+// have been drawn. Aside are cases that somebody chose, so they stand for no other.
 type Population struct {
 	Label   string   `json:"label"`
 	Mistake string   `json:"mistake"`
@@ -91,6 +91,8 @@ type ErrorTable struct {
 	Accuracy    []Accuracy   `json:"accuracy"`
 	Population  []Population `json:"population"`
 	Reasons     []string     `json:"reasons"` // why there is no estimate
+
+	of *table
 }
 
 const (
@@ -103,13 +105,12 @@ const (
 // no mistakes.
 func (s *Store) Errors(study refs.Study, by refs.Actor, q ErrorRequest) (*ErrorTable, error) {
 	var l *Layer
-	var dataset refs.Ref
-	err := s.Read(study, func(r *Reader) error {
-		c, err := load[Coding](r, "coding", q.Prediction.Coding)
-		if err != nil {
+	var c Coding
+	err := s.Read(study, func(r *Reader) (err error) {
+		if c, err = load[Coding](r, "coding", q.Prediction.Coding); err != nil {
 			return err
 		}
-		if l, dataset = c.layer(q.Prediction.Definition), c.Dataset; l == nil {
+		if l = c.layer(q.Prediction.Definition); l == nil {
 			return refuse("layer_missing")
 		}
 		return nil
@@ -129,17 +130,14 @@ func (s *Store) Errors(study refs.Study, by refs.Actor, q ErrorRequest) (*ErrorT
 	}
 	var t table
 	err = s.Rules.Read(study, beside, func(r *ruleset.Reader) error {
-		t = table{q: q, layer: l, dataset: dataset, given: map[string]*label{}, lone: map[string]bool{}, ErrorTable: ErrorTable{Independent: true,
+		t = table{q: q, layer: l, dataset: c.Dataset, made: c.LastSeq, given: map[string]*label{}, ErrorTable: ErrorTable{of: &t, Independent: true,
 			Tallies: []Tally{}, Accuracy: []Accuracy{}, Population: []Population{}, Reasons: []string{}}}
 		for i := range given.States {
 			t.given[given.States[i].Item] = &given.States[i]
 		}
 		return t.fill(&Reader{r.Reader, s}, r)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return show(s, study, by, &t.ErrorTable, l.told(dataset, given.States, t.lone))
+	return show(s, study, by, &t.ErrorTable, err)
 }
 
 type table struct {
@@ -147,10 +145,11 @@ type table struct {
 	q          ErrorRequest
 	layer      *Layer
 	dataset    refs.Ref
+	made       int // the last line of the log when the snapshot was made
 	definition coding.Definition
 	given      map[string]*label
 	cases      []reference
-	lone       map[string]bool // items that a number is about alone
+	chosen     int // cases that were not drawn by chance
 }
 
 // reference is a case with what both sides say of it.
@@ -201,7 +200,6 @@ func (t *table) fill(r *Reader, rules *ruleset.Reader) error {
 			}
 			slices.Sort(order)
 			for _, value := range order {
-				t.about(groups[value])
 				for _, l := range t.definition.Labels {
 					x := count(l.ID, groups[value])
 					x.Standing, x.By, x.Value = standing, by, value
@@ -218,13 +216,52 @@ func (t *table) fill(r *Reader, rules *ruleset.Reader) error {
 	return t.population(r)
 }
 
-// about remembers an item that a number is about alone. A case that nobody has judged
-// is only counted, so it does not hide the other.
-func (t *table) about(cases []reference) {
-	judged := slices.DeleteFunc(slices.Clone(cases), func(c reference) bool { return c.Status == coding.NotCovered })
-	if len(judged) == 1 {
-		t.lone[judged[0].Item] = true
+// told finds the cases of which the numbers alone say what the rules made of them.
+func (x *ErrorTable) told() []ruleset.Sighting {
+	t, in := x.of, map[string]bool{}
+	about := func(label string, of func(reference) bool) {
+		for _, c := range t.settled(label, slices.DeleteFunc(slices.Clone(t.cases), func(c reference) bool { return !of(c) })) {
+			in[c.Item] = true
+		}
 	}
+	for _, y := range x.Tallies {
+		about(y.Label, func(c reference) bool {
+			return c.Standing == y.Standing && (y.By == "" || c.item.Column(y.By) == y.Value)
+		})
+	}
+	for _, y := range x.Population {
+		about(y.Label, func(c reference) bool { return c.drawn })
+	}
+	return t.layer.told(t.dataset, t.given, in)
+}
+
+// settled looks at the cases of which a rule had a say. If it was as often right or wrong
+// as it can have been, each case is known.
+func (t *table) settled(label string, cases []reference) (out []reference) {
+	open := []reference{}
+	for _, c := range cases {
+		if c.Status != coding.NotCovered && slices.ContainsFunc(t.layer.Rulesets, func(rules refs.Ref) bool { return t.layer.ruled(c.guess, c.Item, rules) }) {
+			open = append(open, c)
+		}
+	}
+	is, not := []reference{}, []reference{}
+	for _, c := range open {
+		switch {
+		case c.Status != coding.Labelled:
+		case slices.Contains(c.Labels.IDs(), label):
+			is = append(is, c)
+		default:
+			not = append(not, c)
+		}
+	}
+	all := count(label, open)
+	if one(all.Misses, 0, len(is)) {
+		out = append(out, is...)
+	}
+	if one(all.FalsePositives, 0, len(not)) {
+		out = append(out, not...)
+	}
+	return out
 }
 
 // read finds the cases, and refuses labels that were made with them.
@@ -258,7 +295,7 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 		return err
 	}
 	seq, opened := map[string]int{}, 0
-	inside := map[string]bool{} // events of the set
+	inside := map[string]bool{} // events of the set, by their number in this log
 	for _, e := range log.Events {
 		seq[e.ID] = e.Seq
 		if e.Set != nil && e.Set.ID == q.Set.ID {
@@ -273,7 +310,9 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 	}
 	chance := map[string]bool{}
 	for _, c := range set.Details.Items {
-		chance[c.Item] = c.Prob != ""
+		if chance[c.Item] = c.Prob != ""; c.Prob == "" {
+			t.chosen++
+		}
 	}
 	for _, x := range list {
 		item, err := frame.Item(x.Item)
@@ -304,11 +343,18 @@ func (t *table) read(r *Reader, rules *ruleset.Reader) error {
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(slices.Concat(b.Origins, b.MadeFrom), func(ref refs.Ref) bool { return ref.Kind == "judgment_event" && inside[ref.ID] }) {
-			return refuse("rule_from_reference")
+		for _, ref := range slices.Concat(b.Origins, b.MadeFrom) {
+			if ref.Kind != "judgment_event" || !inside[ref.ID] {
+				continue // the set has given up the cases that a rule was made from captures of
+			}
+			if at, err := r.Event(ref.ID); err != nil {
+				return err
+			} else if at == ref { // another study can have an event of that number
+				return refuse("rule_from_reference")
+			}
 		}
 	}
-	if t.layer.UptoSeq >= opened {
+	if t.made >= opened {
 		t.Independent, t.Note = false, "非独立：标签的快照不早于集合揭开"
 	}
 	return nil
@@ -383,7 +429,6 @@ func (t *table) population(r *Reader) error {
 	if len(t.Reasons) > 0 {
 		return nil
 	}
-	t.about(slices.DeleteFunc(slices.Clone(t.cases), func(c reference) bool { return !c.drawn }))
 	at := map[string]*reference{}
 	for i := range t.cases {
 		at[t.cases[i].Item] = &t.cases[i]
@@ -400,9 +445,14 @@ func (t *table) population(r *Reader) error {
 				return err
 			}
 			p := Population{l.ID, mistake, x.Value, x.Low, x.High, x.Reasons, x.Missing, x.Cases, len(x.Aside), x.Scope, ""}
+			words := []string{}
 			if len(p.Reasons) > 0 {
-				p.Text = "无法估计总体"
+				words = append(words, "无法估计总体")
 			}
+			if t.chosen > 0 {
+				words = append(words, fmt.Sprintf("特意挑选的 %d 条没有入选概率，不计入估计", t.chosen))
+			}
+			p.Text = strings.Join(words, "；")
 			t.Population = append(t.Population, p)
 		}
 	}

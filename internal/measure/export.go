@@ -6,17 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
-// Run is an archived run with the digests of the files that it read.
+// Run is an archived run with the digests of the data that it read.
 type Run struct {
 	Ref      refs.Ref
 	Inputs   map[string]string // by path
@@ -25,7 +27,7 @@ type Run struct {
 }
 
 // Runs lists the runs of a study that may serve as evidence. It takes no lock of
-// the study. Unread are those that belong to it and are damaged.
+// the study. Unread are those that nobody can check, whosever they are.
 type Runs interface {
 	List(study refs.Study) (runs []Run, unread []string, err error)
 }
@@ -38,15 +40,13 @@ func (a Archive) List(study refs.Study) ([]Run, []string, error) {
 	if a.Trust == nil {
 		return nil, nil, refs.ErrKind
 	}
-	names, err := filepath.Glob(filepath.Join(a.Runs, "*", "run.json"))
+	ids, err := a.finished()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, name := range names {
-		dir := filepath.Dir(name)
-		id := filepath.Base(dir)
-		v, err := baseline.OpenVerified(dir)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, baseline.ErrSimulated) {
+	for _, id := range ids {
+		v, err := baseline.OpenVerified(filepath.Join(a.Runs, id))
+		if errors.Is(err, baseline.ErrSimulated) {
 			continue
 		}
 		if err != nil {
@@ -56,7 +56,9 @@ func (a Archive) List(study refs.Study) ([]Run, []string, error) {
 		}
 		run := Run{Ref: refs.Ref{Study: study, Kind: "run", ID: id, SHA256: v.RunSHA256()}, Inputs: map[string]string{}, Outputs: []string{}}
 		for _, f := range v.Manifest.Files {
-			run.Inputs[f.Path] = f.SHA256
+			if f.Role == "input" { // a script is no data, whatever is in it
+				run.Inputs[f.Path] = f.SHA256
+			}
 		}
 		for _, o := range v.Record.Outputs {
 			run.Outputs = append(run.Outputs, o.Path)
@@ -71,6 +73,34 @@ func (a Archive) List(study refs.Study) ([]Run, []string, error) {
 		}
 	}
 	return out, unread, nil
+}
+
+// finished names the runs that have a result, and those that are in the register of the
+// archive although nothing of them is left. One that is in neither is not known.
+func (a Archive) finished() ([]string, error) {
+	names, err := filepath.Glob(filepath.Join(a.Runs, "*", "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	for i := range names {
+		names[i] = filepath.Base(filepath.Dir(names[i]))
+	}
+	b, err := os.ReadFile(filepath.Join(a.Runs, "RECEIPTS.jsonl"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for line := range bytes.Lines(b) {
+		var x struct {
+			Type      string `json:"type"`
+			Run       string `json:"run_id"`
+			Simulated bool   `json:"simulated"`
+		}
+		if json.Unmarshal(line, &x) == nil && x.Type == "run" && fs.ID(x.Run) && !x.Simulated {
+			names = append(names, x.Run)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 // Export is a table that was made of a measurement, with a note that names the study
@@ -205,7 +235,7 @@ func (s *Store) export(study refs.Study, by refs.Actor, q ExportRequest) (none r
 	if err != nil {
 		return none, err
 	}
-	if err = s.noting(study, by, r.told(r.lone(r.Rows...))); err != nil {
+	if err = s.noting(study, by, r.tells(nil, r.Rows)); err != nil {
 		return none, err
 	}
 	csv, note, bare, err := r.files()
@@ -267,8 +297,12 @@ type NoteRequest struct {
 	Purpose
 }
 
-// Uses lists all uses of one version of a measurement. Unread are archived runs and
-// upgrades of which nobody can tell whether they have to do with it.
+// modelsUnread stands in a list of what is unread for a model, an entry of the
+// dictionary or a draft that is damaged.
+const modelsUnread = "models"
+
+// Uses lists all uses of one version of a measurement. Unread are archived runs,
+// upgrades and models of which nobody can tell whether they have to do with it.
 func (s *Store) Uses(study refs.Study, measurement refs.Ref) (uses []Use, unread []string, err error) {
 	exports, notes, moved, lost := []Export{}, []UseRecord{}, false, []string{}
 	err = s.Read(study, func(r *Reader) (err error) {
@@ -288,6 +322,9 @@ func (s *Store) Uses(study refs.Study, measurement refs.Ref) (uses []Use, unread
 		return nil, nil, err
 	}
 	uses, unread, err = s.consumers(study, measurement, exports)
+	if err != nil && len(uses)+len(unread) > 0 { // nothing at all would look as if there was no use
+		unread, err = append(unread, modelsUnread), nil
+	}
 	for i := range uses {
 		if moved && uses[i].Confirmed && uses[i].Consumer.Kind == "run" {
 			uses[i].Text = rerun
@@ -301,14 +338,13 @@ func (s *Store) Uses(study refs.Study, measurement refs.Ref) (uses []Use, unread
 	return uses, append(unread, lost...), err
 }
 
-// consumers takes no lock, so that it can also be asked while one is held.
+// consumers takes no lock, so that it can also be asked while one is held. With an
+// error it still gives all that could be read.
 func (s *Store) consumers(study refs.Study, measurement refs.Ref, exports []Export) ([]Use, []string, error) {
-	out, unread := []Use{}, []string{}
+	out, unread, damaged := []Use{}, []string{}, error(nil)
 	if s.Causal != nil {
-		list, err := s.Causal.Uses(study, []refs.Ref{measurement})
-		if err != nil {
-			return nil, nil, err
-		}
+		var list []library.Use
+		list, damaged = s.Causal.Uses(study, []refs.Ref{measurement})
 		for _, x := range list {
 			i := slices.IndexFunc(out, func(u Use) bool { return u.Consumer == x.User })
 			if i < 0 {
@@ -320,11 +356,11 @@ func (s *Store) consumers(study refs.Study, measurement refs.Ref, exports []Expo
 		}
 	}
 	if s.Runs == nil {
-		return out, unread, nil
+		return out, unread, damaged
 	}
 	runs, unread, err := s.Runs.List(study)
 	if err != nil {
-		return nil, nil, err
+		return out, unread, errors.Join(damaged, err)
 	}
 	for _, run := range runs {
 		read, same := false, false
@@ -343,7 +379,7 @@ func (s *Store) consumers(study refs.Study, measurement refs.Ref, exports []Expo
 		}
 		out = append(out, u)
 	}
-	return out, unread, nil
+	return out, unread, damaged
 }
 
 // Annotate adds what a use is for. One that the core does not find cannot be
@@ -362,13 +398,13 @@ func (s *Store) Annotate(study refs.Study, by refs.Actor, q NoteRequest) (UseRec
 			return err
 		}
 		uses, unread, err := s.consumers(study, q.Measurement, exports)
-		if err != nil {
-			return err
-		}
-		if q.Consumer.Kind == "run" && slices.Contains(unread, q.Consumer.ID) {
-			return refs.ErrDamaged
-		}
 		if !slices.ContainsFunc(uses, func(u Use) bool { return u.Consumer == q.Consumer && u.Confirmed }) {
+			switch {
+			case err != nil:
+				return err
+			case q.Consumer.Kind == "run" && slices.Contains(unread, q.Consumer.ID):
+				return refs.ErrDamaged
+			}
 			return refuse("no_such_use")
 		}
 		return add(tx, "measure_use", refs.Sole, func(seq int) any { return UseRecord{seq, q.Measurement, q.Purpose, tx.By(), tx.At()} })
@@ -376,7 +412,11 @@ func (s *Store) Annotate(study refs.Study, by refs.Actor, q NoteRequest) (UseRec
 	if err != nil {
 		return out, err
 	}
-	return refs.Read[UseRecord](done.Outputs[0])
+	o, err := sole(done, "measure_use")
+	if err != nil {
+		return out, err
+	}
+	return refs.Read[UseRecord](o)
 }
 
 // Compared are two archived runs that differ only in the export that they read.

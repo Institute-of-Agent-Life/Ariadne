@@ -2,17 +2,21 @@ package measure
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 func (l *lab) exported(m refs.Ref) *Exported {
@@ -122,8 +126,18 @@ func TestP11_R08_13_Upgrade(t *testing.T) {
 	l.made.reads("run-alone", x.exported.CSVSHA256) // without the note it is no use
 	p, err := l.PreviewUpgrade(study, me, x.old, x.next, []refs.Ref{x.one, x.two})
 	must(t, err)
-	equal(t, []any{p.Diff.Verdict, p.Diff.Component, consumers(p.Chosen), consumers(p.Kept), p.Runs},
+	equal(t, []any{p.Diff.Verdict, p.Diff.Component, consumers(p.consumers()), consumers(p.Kept), p.Runs},
 		[]any{OneChanged, "definition", []refs.Ref{x.one, x.two}, []refs.Ref{x.draft, x.three}, []Stalled{{x.run, "依据旧版本测量，待重跑"}}})
+	// It shows what the change does to each, down to the version that comes in the place
+	// of the old one, although that is not there yet.
+	for i, id := range []string{"one", "two"} {
+		c := p.Chosen[i]
+		if c.Draft != nil || c.Model == nil || c.Model.SHA256 != c.SHA256 || c.Model.Base != c.Ref || c.Ref.ID != id {
+			t.Fatal(text(t, c))
+		}
+		equal(t, []any{c.Reason, c.Swaps[0].Element, c.Swaps[0].Measure, c.Swaps[0].Next.Version}, []any{"", "effect", x.gauge, 2})
+	}
+	equal(t, l.latest("measure", "anger").Ref, x.gauge)
 	q := UpgradeRequest{l.next(), x.old, x.next, []refs.Ref{x.one, x.two}, p.SHA256}
 	before := tree(t, l.dir)
 	_, err = l.Upgrade(study, bot, q)
@@ -139,7 +153,7 @@ func TestP11_R08_13_Upgrade(t *testing.T) {
 
 	done, err := l.Upgrade(study, me, q)
 	must(t, err)
-	equal(t, []any{done.Consumers, done.Kept, done.Runs, done.Files}, []any{p.Chosen, p.Kept, p.Runs, l.exported(x.next).Files}) // just what was shown
+	equal(t, []any{done.Consumers, done.Kept, done.Runs, done.Files}, []any{p.consumers(), p.Kept, p.Runs, l.exported(x.next).Files}) // just what was shown
 	// Both models have a next version that names the new measurement through one
 	// next version of the dictionary.
 	for i, id := range []string{"one", "two"} {
@@ -147,6 +161,7 @@ func TestP11_R08_13_Upgrade(t *testing.T) {
 		m := latest[causal.Model](l, "model", id)
 		equal(t, []any{l.latest("model", id).Ref.Version, *m.Nodes[1].Measure}, []any{2, l.latest("measure", "anger").Ref})
 	}
+	equal(t, l.latest("measure", "anger").Ref, *p.Chosen[0].Swaps[0].Next)
 	gauge := latest[causal.Measure](l, "measure", "anger")
 	equal(t, []any{l.latest("measure", "anger").Ref.Version, gauge.Coding}, []any{2, causal.Coded{Measurement: x.next, ExportSHA256: done.CSVSHA256}})
 	b, err := l.kept(study, done.CSVSHA256)
@@ -178,6 +193,11 @@ func TestP11_R08_13_Upgrade(t *testing.T) {
 	equal(t, tree(t, l.dir), after)
 
 	// The draft can follow later. It takes the entry that is there already.
+	p, err = l.PreviewUpgrade(study, me, x.old, x.next, []refs.Ref{x.draft})
+	must(t, err)
+	if d := p.Chosen[0].Draft; p.Chosen[0].Model != nil || d == nil || !d.Rewritten || len(d.Lapsed) != 0 || d.Experiment.Measures[0] != l.latest("measure", "anger").Ref {
+		t.Fatal(text(t, p.Chosen))
+	}
 	done, err = l.Upgrade(study, me, l.asked(x, x.draft))
 	must(t, err)
 	draft := latest[causal.Experiment](l, "experiment", "draft")
@@ -219,7 +239,7 @@ func TestUpgradeFails(t *testing.T) {
 	if _, err = l.Upgrade(study, me, q); !errors.As(err, &stale) {
 		t.Fatal(err)
 	}
-	equal(t, []any{stale.Now.Unread, stale.Now.Text}, []any{l.made.unread, "有运行或升级读不出来，可能还有用途没有列出"})
+	equal(t, []any{stale.Now.Unread, stale.Now.Text}, []any{l.made.unread, "有运行、升级或模型读不出来，可能还有用途没有列出"})
 	l.made.unread = nil
 
 	// While an upgrade lay there cut short, another one changed a model and a draft
@@ -236,7 +256,7 @@ func TestUpgradeFails(t *testing.T) {
 	equal(t, []any{l.latest("experiment", "draft").Ref, l.latest("model", "one").Ref}, []any{draft, one})
 	two := l.latest("model", "two").Ref
 	equal(t, two.Version, 2)
-	equal(t, done.Steps, []Step{{1, x.draft, Failed, nil, "newer_version"}, {2, x.one, Failed, nil, "newer_version"}, {3, x.two, Done, &two, ""}})
+	equal(t, done.Steps, []Step{{1, x.one, Failed, nil, "newer_version"}, {2, x.two, Done, &two, ""}, {3, x.draft, Failed, nil, "newer_version"}})
 	again, err := l.Upgrade(study, me, q)
 	must(t, err)
 	equal(t, again, done)
@@ -245,6 +265,9 @@ func TestUpgradeFails(t *testing.T) {
 	// nobody can move it from the first to the third.
 	later := x
 	later.next = l.measure("tone", 2, x.cell(coding.Merge, 3))
+	p, err := l.PreviewUpgrade(study, me, later.old, later.next, []refs.Ref{x.three})
+	must(t, err)
+	equal(t, []any{p.Chosen[0].Reason, p.Chosen[0].Swaps[0].Next, p.Chosen[0].Model}, []any{"newer_measure", nil, nil})
 	done, err = l.Upgrade(study, me, l.asked(later, x.three))
 	must(t, err)
 	equal(t, []any{done.Steps[0].State, done.Steps[0].Reason, l.latest("model", "three").Ref}, []any{Failed, "newer_measure", x.three})
@@ -273,6 +296,229 @@ func (l *lab) whole(q UpgradeRequest, point string, n int) (whole bool) {
 }
 
 var errCut = errors.New("cut")
+
+// cut stores an upgrade, and stops when it is about to write for the nth time.
+func (l *lab) cut(q UpgradeRequest, n int) (id string) {
+	l.t.Helper()
+	if l.whole(q, "prepared", n) {
+		l.t.Fatal("not cut short")
+	}
+	l.read(func(r *Reader) error {
+		all, err := readLines[Listed](r, "measure_log", refs.Sole)
+		for _, x := range all {
+			if x.Ref.Kind == "upgrade" {
+				id = x.Ref.ID
+			}
+		}
+		return err
+	})
+	return id
+}
+
+// linked lets a hypothesis refer to a model.
+func (l *lab) linked(model refs.Ref) {
+	l.t.Helper()
+	_, err := l.Journal.Write(refs.Request{Study: study, ID: l.next(), Op: "link", By: me, Locks: []refs.Lock{refs.Library, refs.Models}}, func(tx *refs.Tx) error {
+		_, err := tx.Append("link", model.ID, func(seq int) any {
+			h := refs.Ref{Study: study, Kind: "hypothesis", ID: "h", Version: 1, SHA256: strings.Repeat("a", 64)}
+			return causal.Link{Seq: seq, Kind: "hypothesis", Model: model, Elements: []string{"effect"}, Ref: h, By: me, At: tx.At()}
+		})
+		return err
+	})
+	must(l.t, err)
+}
+
+// Between the preview and the change something else came to refer to a model. The change
+// now does more than anybody has confirmed, so that one waits and the others go on.
+func TestUpgradeAgain(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x := l.used(t)
+	q := l.asked(x, x.one, x.two)
+	l.linked(x.one)
+	var stale *UpgradeStale
+	if _, err := l.Upgrade(study, me, q); !errors.As(err, &stale) || stale.Now.Chosen[0].Model.Links != 1 {
+		t.Fatal(err)
+	}
+
+	q = l.asked(x, x.one, x.two)
+	l.cut(q, 3)
+	l.linked(x.one)
+	done, err := l.Upgrade(study, me, q)
+	must(t, err)
+	two := l.latest("model", "two").Ref
+	equal(t, done.Steps, []Step{{1, x.one, Failed, nil, "需重新确认"}, {2, x.two, Done, &two, ""}})
+	equal(t, []any{l.latest("model", "one").Ref, two.Version}, []any{x.one, 2})
+	// Whoever has seen it can confirm it.
+	done, err = l.Upgrade(study, me, l.asked(x, x.one))
+	must(t, err)
+	equal(t, []any{done.Steps[0].State, *done.Steps[0].Output, l.latest("measure", "anger").Ref.Version}, []any{Done, l.latest("model", "one").Ref, 2})
+}
+
+// A consumer that stays where it is leaves the dictionary where it is, and the runs are
+// not out of date for that.
+func TestUpgradeOfNone(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x := l.used(t)
+	stays := func(l *lab, done *Progress, err error, reason string) {
+		t.Helper()
+		must(t, err)
+		equal(t, []any{done.Steps[0].State, done.Steps[0].Output, done.Steps[0].Reason, l.latest("measure", "anger").Ref.Version}, []any{Failed, nil, reason, 1})
+		uses, _, err := l.Uses(study, x.old)
+		must(t, err)
+		equal(t, uses[slices.IndexFunc(uses, func(u Use) bool { return u.Consumer == x.run })].Text, "")
+	}
+	q := l.asked(x, x.one)
+	c := l.copied(t)
+	c.cut(q, 2)
+	op, err := json.Marshal(map[string]any{"kind": "redefine", "element": "line", "fields": map[string]any{"expected": "-"}})
+	must(t, err)
+	p, err := c.Causal.Preview(study, "one", causal.PreviewRequest{BaseVersion: 1, Op: op})
+	must(t, err)
+	_, err = c.Causal.Change(study, me, "one", causal.ChangeRequest{RequestID: c.next(), BaseVersion: 1, Op: op, SHA256: p.SHA256, Reason: "改符号"})
+	must(t, err)
+	done, err := c.Upgrade(study, me, q)
+	stays(c, done, err, "newer_version")
+	c = l.copied(t)
+	c.cut(q, 2)
+	c.linked(x.one)
+	done, err = c.Upgrade(study, me, q)
+	stays(c, done, err, "需重新确认")
+
+	// The ids of what an upgrade asks for follow from its own. One that was used for
+	// something else, or brought nothing, is no answer.
+	seen, err := l.PreviewUpgrade(study, me, x.old, x.next, []refs.Ref{x.one})
+	must(t, err)
+	change := func(l *lab, id string) (string, any) {
+		op, err := seen.Chosen[0].op()
+		must(t, err)
+		return "change", struct {
+			Model string `json:"model"`
+			causal.ChangeRequest
+		}{"one", causal.ChangeRequest{RequestID: id, BaseVersion: 1, Op: op, SHA256: seen.Chosen[0].SHA256, Reason: "测量升级到 tone@2"}}
+	}
+	entry := func(l *lab, id string) (string, any) {
+		m, err := l.recoded(x.gauge, causal.Coded{Measurement: x.next, ExportSHA256: seen.CSVSHA256})
+		must(t, err)
+		m.RequestID = id
+		return "measure", m
+	}
+	other := func(*lab, string) (string, any) { return "construct", "something else" }
+	for name, c := range map[string]struct {
+		parts []string
+		ask   func(*lab, string) (string, any)
+	}{
+		"another change":  {[]string{"move", "model", "one"}, other},
+		"no new model":    {[]string{"move", "model", "one"}, change},
+		"another measure": {[]string{"measure", "anger"}, other},
+		"no new measure":  {[]string{"measure", "anger"}, entry},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := l.copied(t)
+			id := "upgrade-" + fs.Digest(append([]string{l.cut(q, 2)}, c.parts...))[:40]
+			op, body := c.ask(l, id)
+			_, err := l.Journal.Write(refs.Request{Study: study, ID: id, Op: op, Body: body, By: me, Locks: []refs.Lock{refs.Library, refs.Models}, Empty: true}, func(*refs.Tx) error { return nil })
+			must(t, err)
+			done, err := l.Upgrade(study, me, q)
+			stays(l, done, err, "request_conflict")
+		})
+	}
+
+	// The next version of the entry is there, but it is not the one that was confirmed.
+	c = l.copied(t)
+	c.cut(q, 3)
+	minutes := "分"
+	_, err = c.Causal.SaveMeasure(study, me, causal.MeasureRequest{Head: c.head("anger", 1), Construct: x.construct, Kind: "coding", Unit: &minutes, Coding: &causal.Coded{Measurement: x.next, ExportSHA256: c.latestExport().CSVSHA256}})
+	must(t, err)
+	done, err = c.Upgrade(study, me, q)
+	must(t, err)
+	equal(t, []any{done.Steps[0].State, done.Steps[0].Reason, c.latest("model", "one").Ref}, []any{Failed, "newer_measure", x.one})
+}
+
+func (l *lab) latestExport() Export {
+	l.t.Helper()
+	all, err := logged[Export](disk{l.Journal.Root, study}, "measure_export")
+	must(l.t, err)
+	return all[len(all)-1]
+}
+
+// One model that nobody can read hides none of the others.
+func TestDamagedModel(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	x := l.used(t)
+	l.damage("models/"+study.Dir()+"/two/v1.json", func(string) string { return "{" })
+	uses, unread, err := l.Uses(study, x.old)
+	must(t, err)
+	found := []string{}
+	for _, u := range uses {
+		found = append(found, u.Consumer.Kind+" "+u.Consumer.ID)
+	}
+	slices.Sort(found)
+	equal(t, []any{found, unread}, []any{[]string{"experiment draft", "measure anger", "model one", "model three", "run run-old"}, []string{"models"}})
+	p, err := l.PreviewUpgrade(study, me, x.old, x.next, nil)
+	must(t, err)
+	equal(t, []any{p.Unread, p.Text, len(p.Kept)}, []any{unread, usesUnread, 3})
+	_, err = l.Annotate(study, me, NoteRequest{l.next(), x.old, Purpose{x.two, "", "", "主回归"}})
+	is(t, err, refs.ErrDamaged) // it could be one
+	// An empty list alone would say that there is no use.
+	l.made.runs = nil
+	l.damage("dictionary/"+study.Dir()+"/measures/anger/v1.json", func(string) string { return "{" })
+	if uses, _, err = l.Uses(study, x.old); len(uses) > 0 {
+		t.Fatal(uses)
+	}
+	is(t, err, refs.ErrDamaged)
+}
+
+// A run of which something is lost, down to the last file, is one that nobody can check.
+// It is never one that was not there.
+func TestArchiveLosses(t *testing.T) {
+	t.Parallel()
+	runs := t.TempDir()
+	said, exit, err := baseline.Run(examples+"before/manifest.json", runs)
+	if err != nil || exit != 0 {
+		t.Fatal(exit, err)
+	}
+	id := strings.Fields(said)[1]
+	list := func(dir string) ([]Run, []string) {
+		all, unread, err := Archive{refs.Archive{Runs: dir, Trust: func(refs.Study, string, string) error { return nil }}}.List(study)
+		must(t, err)
+		return all, unread
+	}
+	all, unread := list(runs)
+	equal(t, []any{len(all), all[0].Ref.ID, slices.Collect(maps.Keys(all[0].Inputs)), unread}, []any{1, id, []string{"features.csv"}, []string{}}) // a script is no data
+	files := []string{""}
+	must(t, filepath.WalkDir(filepath.Join(runs, id), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, err := filepath.Rel(filepath.Join(runs, id), p)
+			must(t, err)
+			files = append(files, rel)
+		}
+		return err
+	}))
+	if len(files) < 6 {
+		t.Fatal(files)
+	}
+	for _, file := range files {
+		dir := t.TempDir()
+		must(t, os.CopyFS(dir, os.DirFS(runs)))
+		must(t, os.RemoveAll(filepath.Join(dir, id, file)))
+		if all, unread = list(dir); len(all) > 0 || !slices.Equal(unread, []string{id}) {
+			t.Errorf("without %q: %v %v", file, len(all), unread)
+		}
+	}
+	dir := t.TempDir()
+	must(t, os.CopyFS(dir, os.DirFS(runs)))
+	must(t, os.Remove(filepath.Join(dir, "RECEIPTS.jsonl")))
+	if all, unread = list(dir); len(all) > 0 || !slices.Equal(unread, []string{id}) {
+		t.Fatal("without the register", len(all), unread)
+	}
+	// What is in no register either, nobody can know. That is a limit.
+	must(t, os.RemoveAll(filepath.Join(dir, id)))
+	all, unread = list(dir)
+	equal(t, []int{len(all), len(unread)}, []int{0, 0})
+}
 
 // Wherever the process ends, the same request brings the upgrade to its end, and
 // nothing is there twice.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/causal"
@@ -24,15 +25,28 @@ type UpgradeRequest struct {
 }
 
 // Swap is an entry of the dictionary that has its values from the old version,
-// where the consumer has it.
+// where the consumer has it. Next is the version that comes in its place.
 type Swap struct {
-	Element string   `json:"element"` // of a model
-	Measure refs.Ref `json:"measure"`
+	Element string    `json:"element"` // of a model
+	Measure refs.Ref  `json:"measure"`
+	Next    *refs.Ref `json:"next"`
 }
 
+// Consumer is a model or a draft. SHA256 is the digest of all that its change does,
+// and Reason says why it cannot be changed.
 type Consumer struct {
-	Ref   refs.Ref `json:"ref"`
-	Swaps []Swap   `json:"swaps"`
+	Ref    refs.Ref `json:"ref"`
+	Swaps  []Swap   `json:"swaps"`
+	SHA256 string   `json:"preview_sha256"`
+	Reason string   `json:"reason"`
+}
+
+// Plan is a chosen consumer with what its change does to it, and to all that refers
+// to it.
+type Plan struct {
+	Consumer
+	Model *causal.Preview `json:"model"`
+	Draft *causal.Redraft `json:"draft"`
 }
 
 // Stalled is a run that read the old version. A run never changes.
@@ -43,7 +57,8 @@ type Stalled struct {
 
 const (
 	rerun      = "依据旧版本测量，待重跑"
-	usesUnread = "有运行或升级读不出来，可能还有用途没有列出"
+	usesUnread = "有运行、升级或模型读不出来，可能还有用途没有列出"
+	again      = "需重新确认"
 )
 
 // UpgradePreview shows what an upgrade would do. The files are those of the new
@@ -53,14 +68,22 @@ type UpgradePreview struct {
 	To   refs.Ref `json:"to"`
 	Diff *Diff    `json:"diff"`
 	Files
-	Chosen []Consumer `json:"chosen"`
+	Chosen []Plan     `json:"chosen"`
 	Kept   []Consumer `json:"kept"` // models and drafts that stay as they are
 	Runs   []Stalled  `json:"runs"`
-	// Unread are runs and upgrades of which nobody can tell, and Text says so. The
-	// lists may lack something then.
+	// Unread is what nobody can read, and Text says so. The lists may lack something
+	// then.
 	Unread []string `json:"unread"`
 	Text   string   `json:"text"`
 	SHA256 string   `json:"preview_sha256"`
+}
+
+func (p *UpgradePreview) consumers() []Consumer {
+	out := []Consumer{}
+	for _, c := range p.Chosen {
+		out = append(out, c.Consumer)
+	}
+	return out
 }
 
 // UpgradeStale says that something changed since the preview was shown.
@@ -109,17 +132,14 @@ type Progress struct {
 // PreviewUpgrade shows every consumer that there is, chosen or not.
 func (s *Store) PreviewUpgrade(study refs.Study, by refs.Actor, from, to refs.Ref, consumers []refs.Ref) (*UpgradePreview, error) {
 	p, err := s.previewUpgrade(study, from, to, consumers)
-	if err != nil {
-		return nil, err
-	}
-	return show(s, study, by, p, p.Diff.told)
+	return show(s, study, by, p, err)
 }
 
 func (s *Store) previewUpgrade(study refs.Study, from, to refs.Ref, consumers []refs.Ref) (*UpgradePreview, error) {
 	if from == to || from.ID != to.ID {
 		return nil, invalid("to")
 	}
-	out := &UpgradePreview{From: from, To: to, Chosen: []Consumer{}, Kept: []Consumer{}, Runs: []Stalled{}}
+	out := &UpgradePreview{From: from, To: to, Chosen: []Plan{}, Kept: []Consumer{}, Runs: []Stalled{}}
 	var err error
 	if out.Diff, err = s.diff(study, from, to); err != nil {
 		return nil, err
@@ -161,7 +181,11 @@ func (s *Store) previewUpgrade(study refs.Study, from, to refs.Ref, consumers []
 			out.Kept = append(out.Kept, c)
 			continue
 		}
-		out.Chosen, left = append(out.Chosen, c), slices.Delete(left, i, i+1)
+		p, err := s.plan(study, causal.Coded{Measurement: to, ExportSHA256: out.CSVSHA256}, c)
+		if err != nil {
+			return nil, err
+		}
+		out.Chosen, left = append(out.Chosen, p), slices.Delete(left, i, i+1)
 	}
 	if len(left) > 0 {
 		if left[0].Kind == "run" {
@@ -169,12 +193,16 @@ func (s *Store) previewUpgrade(study refs.Study, from, to refs.Ref, consumers []
 		}
 		return nil, refuse("no_such_use")
 	}
-	out.SHA256 = fs.Digest(out)
+	// A new version of a draft would change what the preview of its model shows.
+	slices.SortStableFunc(out.Chosen, func(a, b Plan) int { return strings.Compare(b.Ref.Kind, a.Ref.Kind) })
+	short := *out
+	short.Chosen = nil // the digest of each covers what counts of it
+	out.SHA256 = fs.Digest([]any{short, out.consumers()})
 	return out, nil
 }
 
 // upgraded says whether anything moved on from a version of a measurement. Lost are
-// the upgrades that cannot be read.
+// the upgrades of which nobody can tell.
 func (r *Reader) upgraded(from refs.Ref) (moved bool, lost []string, err error) {
 	all, err := readLines[Listed](r, "measure_log", refs.Sole)
 	for _, x := range all {
@@ -182,10 +210,14 @@ func (r *Reader) upgraded(from refs.Ref) (moved bool, lost []string, err error) 
 			continue
 		}
 		u, err := load[Upgrade](r, "upgrade", x.Ref)
-		if err != nil {
+		if err == nil && u.From != from {
+			continue
+		}
+		steps, damaged := readLines[Step](r, "upgrade_step", x.Ref.ID)
+		if err != nil || damaged != nil {
 			lost = append(lost, x.Ref.ID)
 		}
-		moved = moved || u.From == from
+		moved = moved || err == nil && slices.ContainsFunc(steps, func(s Step) bool { return s.State == Done })
 	}
 	return moved, lost, err
 }
@@ -201,7 +233,7 @@ func resolve[T any](s *Store, ref refs.Ref) (T, error) {
 
 // consumer finds where a model or a draft names the old version.
 func (s *Store) consumer(u Use, from refs.Ref) (Consumer, error) {
-	out, all := Consumer{u.Consumer, []Swap{}}, []Swap{}
+	out, all := Consumer{Ref: u.Consumer, Swaps: []Swap{}}, []Swap{}
 	if u.Consumer.Kind == "model" {
 		m, err := resolve[causal.Model](s, u.Consumer)
 		if err != nil {
@@ -209,7 +241,7 @@ func (s *Store) consumer(u Use, from refs.Ref) (Consumer, error) {
 		}
 		for _, n := range m.Nodes {
 			if n.Measure != nil {
-				all = append(all, Swap{n.ID, *n.Measure})
+				all = append(all, Swap{n.ID, *n.Measure, nil})
 			}
 		}
 	} else {
@@ -218,7 +250,7 @@ func (s *Store) consumer(u Use, from refs.Ref) (Consumer, error) {
 			return out, err
 		}
 		for _, m := range x.Measures {
-			all = append(all, Swap{"", m})
+			all = append(all, Swap{"", m, nil})
 		}
 	}
 	for _, x := range all {
@@ -231,6 +263,88 @@ func (s *Store) consumer(u Use, from refs.Ref) (Consumer, error) {
 		}
 	}
 	return out, nil
+}
+
+// expected answers for an export that is registered only with the upgrade.
+type expected struct {
+	causal.CodingSource
+	causal.Coded
+}
+
+func (x expected) Get(m refs.Ref) (causal.Measurement, error) {
+	out, err := x.CodingSource.Get(m)
+	if m == x.Measurement {
+		out.Exports = append(out.Exports, x.ExportSHA256)
+	}
+	return out, err
+}
+
+// plan works out what the change of one consumer does, down to the versions that it
+// makes. It writes nothing.
+func (s *Store) plan(study refs.Study, to causal.Coded, c Consumer) (Plan, error) {
+	out, at, next := Plan{Consumer: Consumer{Ref: c.Ref, Swaps: slices.Clone(c.Swaps)}}, []refs.Ref{}, []causal.MeasureRequest{}
+	for _, x := range c.Swaps {
+		if slices.Contains(at, x.Measure) {
+			continue
+		}
+		q, err := s.recoded(x.Measure, to)
+		if err != nil {
+			return out, err
+		}
+		at, next = append(at, x.Measure), append(next, q)
+	}
+	give := func(measures []refs.Ref) {
+		for i, x := range out.Swaps {
+			out.Swaps[i].Next = &measures[slices.Index(at, x.Measure)]
+		}
+	}
+	models := *s.Causal
+	if models.Coding != nil {
+		models.Coding = expected{models.Coding, to}
+	}
+	var err error
+	if c.Ref.Kind == "model" {
+		var p causal.Preview
+		p, err = models.PreviewAhead(study, c.Ref.ID, c.Ref.Version, next, func(measures []refs.Ref) (causal.Op, error) {
+			give(measures)
+			return out.op()
+		})
+		out.Model, out.SHA256 = &p, p.SHA256
+	} else {
+		var q causal.ExperimentRequest
+		if q, err = s.draft(c.Ref); err != nil {
+			return out, err
+		}
+		var d causal.Redraft
+		d, err = models.DraftAhead(study, next, func(measures []refs.Ref) causal.ExperimentRequest {
+			give(measures)
+			return out.swapped(q)
+		})
+		out.Draft, out.SHA256 = &d, fs.Digest(d)
+	}
+	if why := reasonOf(err); why != "" {
+		return Plan{Consumer: Consumer{Ref: c.Ref, Swaps: c.Swaps, Reason: why}}, nil
+	}
+	return out, err
+}
+
+func (c *Consumer) op() (causal.Op, error) {
+	ops := []any{}
+	for _, x := range c.Swaps {
+		ops = append(ops, map[string]any{"kind": "redefine", "element": x.Element, "fields": map[string]any{"measure": x.Next}})
+	}
+	return json.Marshal(map[string]any{"kind": "batch", "ops": ops})
+}
+
+// swapped puts the next versions in the place of the old ones.
+func (c *Consumer) swapped(q causal.ExperimentRequest) causal.ExperimentRequest {
+	q.Measures = slices.Clone(q.Measures)
+	for i, m := range q.Measures {
+		if at := slices.IndexFunc(c.Swaps, func(x Swap) bool { return x.Measure == m }); at >= 0 {
+			q.Measures[i] = *c.Swaps[at].Next
+		}
+	}
+	return q
 }
 
 // Upgrade carries out just what a preview showed, one consumer after the other.
@@ -252,20 +366,22 @@ func (s *Store) Upgrade(study refs.Study, by refs.Actor, q UpgradeRequest) (*Pro
 			return nil, invalid("consumers")
 		}
 		if p.SHA256 != q.SHA256 {
-			if err = s.noting(study, by, p.Diff.told); err != nil {
-				return nil, err
-			}
-			return nil, &UpgradeStale{p}
+			_, err = show(s, study, by, p, &UpgradeStale{p})
+			return nil, err
 		}
 		o, err := s.put(study, by, library.Head{RequestID: q.RequestID}, "upgrade", q, func(_ *Reader, tx *refs.Tx) (any, error) {
-			return Upgrade{"ariadne.upgrade/v1", q.From, q.To, p.Files, p.Chosen, p.Kept, p.Runs, tx.By(), tx.At()}, nil
+			return Upgrade{"ariadne.upgrade/v1", q.From, q.To, p.Files, p.consumers(), p.Kept, p.Runs, tx.By(), tx.At()}, nil
 		})
 		if err != nil {
 			return nil, err
 		}
 		done.Outputs = []refs.Object{o}
 	}
-	return s.ResumeUpgrade(study, by, done.Outputs[0].Ref)
+	o, err := sole(done, "upgrade")
+	if err != nil {
+		return nil, err
+	}
+	return s.ResumeUpgrade(study, by, o.Ref)
 }
 
 // ReadUpgrade shows how far an upgrade came.
@@ -336,110 +452,128 @@ func (s *Store) ResumeUpgrade(study refs.Study, by refs.Actor, upgrade refs.Ref)
 func reasonOf(err error) string {
 	var no *library.Refused
 	var stale *refs.Stale
+	var other *causal.PreviewStale
 	switch {
 	case errors.As(err, &no):
 		return no.Reasons[0]
+	case errors.As(err, &stale) && stale.Latest.Ref.Kind == "measure":
+		return "newer_measure"
 	case errors.As(err, &stale):
 		return "newer_version"
+	case errors.As(err, &other):
+		return again
+	case errors.Is(err, refs.ErrConflict):
+		return "request_conflict"
 	case errors.Is(err, refs.ErrInvalid):
 		return err.Error()
 	}
 	return ""
 }
 
-// move makes the next version of one consumer. Its request has an id of its own,
-// so that after a crash nobody makes a second one.
+// move makes the next version of one consumer, if it still does what was confirmed.
+// All its requests follow from what is stored of the upgrade, so after a crash nobody
+// makes a second one, and another request of the same id is found out.
 func (s *Store) move(study refs.Study, by refs.Actor, u *Upgrade, c Consumer, sub func(...string) string) (refs.Ref, error) {
+	if c.Reason != "" {
+		return refs.Ref{}, refuse(c.Reason)
+	}
 	id := sub("move", c.Ref.Kind, c.Ref.ID)
-	if done, err := s.Journal.Status(study, id); err == nil {
-		return done.Outputs[0].Ref, nil
-	} else if !isMissing(err) {
+	asked, change, err := s.changing(study, by, u, c, id)
+	if err != nil {
 		return refs.Ref{}, err
 	}
-	next := map[refs.Ref]refs.Ref{}
-	for _, x := range c.Swaps {
-		if _, ok := next[x.Measure]; ok {
-			continue
-		}
-		ref, err := s.moveMeasure(study, by, u, x.Measure, sub)
+	done, ok, err := asked()
+	if err != nil {
+		return refs.Ref{}, err
+	}
+	if !ok {
+		to := causal.Coded{Measurement: u.To, ExportSHA256: u.CSVSHA256}
+		now, err := s.plan(study, to, c)
 		if err != nil {
 			return refs.Ref{}, err
 		}
-		next[x.Measure] = ref
+		if now.Reason != "" {
+			return refs.Ref{}, refuse(now.Reason)
+		}
+		if fs.Digest(now.Consumer) != fs.Digest(c) {
+			return refs.Ref{}, refuse(again)
+		}
+		for _, x := range c.Swaps {
+			if err = s.moveMeasure(study, by, to, x, sub); err != nil {
+				return refs.Ref{}, err
+			}
+		}
+		if done, err = change(); err != nil {
+			return refs.Ref{}, err
+		}
 	}
-	if c.Ref.Kind == "experiment" {
-		return s.moveDraft(study, by, c, next, id)
+	o, err := sole(done, c.Ref.Kind)
+	if err != nil || o.Ref.ID != c.Ref.ID || o.Ref.Version != c.Ref.Version+1 {
+		return refs.Ref{}, refuse("request_conflict")
 	}
-	ops := []any{}
-	for _, x := range c.Swaps {
-		ops = append(ops, map[string]any{"kind": "redefine", "element": x.Element, "fields": map[string]any{"measure": next[x.Measure]}})
-	}
-	op, err := json.Marshal(map[string]any{"kind": "batch", "ops": ops})
-	if err != nil {
-		return refs.Ref{}, err
-	}
-	p, err := s.Causal.Preview(study, c.Ref.ID, causal.PreviewRequest{BaseVersion: c.Ref.Version, Op: op})
-	if err != nil {
-		return refs.Ref{}, err
-	}
-	done, err := s.Causal.Change(study, by, c.Ref.ID, causal.ChangeRequest{RequestID: id, BaseVersion: c.Ref.Version, Op: op, SHA256: p.SHA256,
-		Reason: fmt.Sprintf("测量升级到 %s@%d", u.To.ID, u.To.Version)})
-	if err != nil {
-		return refs.Ref{}, err
-	}
-	return done.Outputs[0].Ref, nil
+	return o.Ref, nil
 }
 
-func (s *Store) moveDraft(study refs.Study, by refs.Actor, c Consumer, next map[refs.Ref]refs.Ref, id string) (refs.Ref, error) {
-	d, err := s.Causal.Draft(c.Ref)
+// changing gives the request for the next version of a consumer, to look whether it was
+// made and to make it.
+func (s *Store) changing(study refs.Study, by refs.Actor, u *Upgrade, c Consumer, id string) (asked func() (refs.Result, bool, error), change func() (refs.Result, error), err error) {
+	if c.Ref.Kind == "model" {
+		op, err := c.op()
+		q := causal.ChangeRequest{RequestID: id, BaseVersion: c.Ref.Version, Op: op, SHA256: c.SHA256, Reason: fmt.Sprintf("测量升级到 %s@%d", u.To.ID, u.To.Version)}
+		return func() (refs.Result, bool, error) { return s.Causal.Changed(study, by, c.Ref.ID, q) },
+			func() (refs.Result, error) { return s.Causal.Change(study, by, c.Ref.ID, q) }, err
+	}
+	q, err := s.draft(c.Ref)
 	if err != nil {
-		return refs.Ref{}, err
+		return nil, nil, err
+	}
+	q = c.swapped(q)
+	q.RequestID = id
+	return func() (refs.Result, bool, error) { return s.Causal.Drafted(study, by, q) },
+		func() (refs.Result, error) {
+			o, err := s.Causal.SaveExperiment(study, by, q)
+			return refs.Result{Outputs: []refs.Object{o}}, err
+		}, nil
+}
+
+// draft is the request that would store the same draft again.
+func (s *Store) draft(ref refs.Ref) (q causal.ExperimentRequest, err error) {
+	d, err := s.Causal.Draft(ref)
+	if err != nil {
+		return q, err
 	}
 	x := d.Experiment
-	q := causal.ExperimentRequest{Head: library.Head{RequestID: id, ID: c.Ref.ID, BaseVersion: c.Ref.Version}, Model: x.Model, Design: causal.Design{Edges: x.Edges,
+	q = causal.ExperimentRequest{Head: library.Head{ID: ref.ID, BaseVersion: ref.Version}, Model: x.Model, Design: causal.Design{Edges: x.Edges, Measures: x.Measures,
 		Factors: x.Factors, Dropped: d.MissingGroups, Contrasts: x.Contrasts, OrderConditions: x.OrderConditions, Timing: x.Timing}}
 	q.Rule.Text, q.Rule.Test = x.Rule.Text, x.Rule.Test
-	for _, m := range x.Measures {
-		if to, ok := next[m]; ok {
-			m = to
-		}
-		q.Measures = append(q.Measures, m)
-	}
-	o, err := s.Causal.SaveExperiment(study, by, q)
-	return o.Ref, err
+	return q, nil
 }
 
-// moveMeasure makes the next version of an entry of the dictionary, or finds the one
-// that an earlier upgrade made. A column stays behind, because the run that it
-// is from has read the old version.
-func (s *Store) moveMeasure(study refs.Study, by refs.Actor, u *Upgrade, old refs.Ref, sub func(...string) string) (refs.Ref, error) {
+// recoded asks for the next version of an entry of the dictionary. A column stays
+// behind, because the run that it is from has read the old version.
+func (s *Store) recoded(old refs.Ref, to causal.Coded) (causal.MeasureRequest, error) {
 	was, err := resolve[causal.Measure](s, old)
+	return causal.MeasureRequest{Head: library.Head{ID: old.ID, BaseVersion: old.Version}, Construct: was.Construct, Kind: was.Kind, Scale: was.Scale, Coding: &to,
+		Unit: said(was.Meta.Unit), Direction: said(was.Meta.Direction), Window: said(was.Meta.Window), Timing: said(was.Meta.Timing)}, err
+}
+
+// moveMeasure stores the version that was confirmed, unless an earlier step did.
+func (s *Store) moveMeasure(study refs.Study, by refs.Actor, to causal.Coded, x Swap, sub func(...string) string) error {
+	if _, err := s.Journal.Resolve(*x.Next); err == nil {
+		return nil
+	} else if !isMissing(err) && !errors.Is(err, refs.ErrDigest) {
+		return err
+	}
+	q, err := s.recoded(x.Measure, to)
 	if err != nil {
-		return refs.Ref{}, err
+		return err
 	}
-	q := causal.MeasureRequest{Head: library.Head{RequestID: sub("measure", old.ID), ID: old.ID, BaseVersion: old.Version}, Construct: was.Construct, Kind: was.Kind,
-		Scale: was.Scale, Coding: &causal.Coded{Measurement: u.To, ExportSHA256: u.CSVSHA256}, Unit: said(was.Meta.Unit), Direction: said(was.Meta.Direction),
-		Window: said(was.Meta.Window), Timing: said(was.Meta.Timing)}
-	var last refs.Object
-	err = s.Journal.Read(study, []refs.Lock{refs.Library, refs.Models}, func(v *refs.View) (err error) { last, err = v.Latest("measure", old.ID); return err })
-	if err != nil {
-		return refs.Ref{}, err
+	q.RequestID = sub("measure", x.Measure.ID)
+	o, err := s.Causal.SaveMeasure(study, by, q)
+	if err == nil && o.Ref != *x.Next {
+		err = refuse(again)
 	}
-	if last.Ref == old {
-		o, err := s.Causal.SaveMeasure(study, by, q)
-		return o.Ref, err
-	}
-	now, err := refs.Read[causal.Measure](last)
-	if err != nil {
-		return refs.Ref{}, err
-	}
-	same := func(m causal.Measure) string {
-		return fs.Digest([]any{m.Construct, m.Kind, m.Scale, m.Coding, said(m.Meta.Unit), said(m.Meta.Direction), said(m.Meta.Window), said(m.Meta.Timing)})
-	}
-	if was.Coding = q.Coding; same(now) != same(was) {
-		return refs.Ref{}, refuse("newer_measure")
-	}
-	return last.Ref, nil
+	return err
 }
 
 // said is what the researcher stated of a measure. What a run declares comes from

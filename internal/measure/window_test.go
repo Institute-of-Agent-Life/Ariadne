@@ -9,6 +9,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
 )
 
 func (l *lab) window(w rawdata.WindowSpec) *refs.Ref {
@@ -99,6 +100,88 @@ func TestP11_R08_12_Rolling(t *testing.T) {
 	x.Score = share("slow")
 	row = l.computed(l.measure("", 0, x)).row(t, "1")
 	equal(t, []any{row.Score, row.Share, row.Missing, row.Reasons}, []any{nil, nil, rawdata.TrueZero, []string{Empty}}) // a share of none is none
+}
+
+// A comment without a date could be one of an empty window. So nobody can say that there
+// was none.
+func TestUndated(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	d := l.define("", 0, tone("slow"))
+	x := Spec{Definition: d, Policy: l.policy(Handling{Kind: Keep}), Score: Score{"+", []Weight{{"slow", "1"}}, Sum, Zero},
+		Denominator: l.counting(Counting{Per: "app", Events: []Happened{{"1", day("2025-05-04")}, {"2", day("2025-05-04")}}}),
+		Window:      l.window(rawdata.WindowSpec{Kind: rawdata.FullMonthsAfter, TZ: "UTC", Partial: rawdata.Exclude, AsOf: day("2025-12-05")})}
+	for name, c := range map[string]struct {
+		more     string // beside one comment before the window
+		one, two string
+		undated  string
+	}{
+		"all have a date":     {"", "0 0 0 - 0", "0 0 0 - 0", ""},
+		"one of the unit":     {"b,很慢,,1\n", "0 0 0 - - no_records unknown", "0 0 0 - 0", "b"},
+		"one of no unit":      {"b,很慢,,\n", "0 0 0 - - no_records unknown", "0 0 0 - - no_records unknown", "b"},
+		"beside one that has": {"b,很慢,,1\nc,很慢,2025-06-03,1\n", "1 1 0 - 1", "0 0 0 - 0", "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, s := l.arrives("store"+l.next(), "2025-01-01", day("2025-12-01"), day("2025-12-01"), "id,text,date,app\na,很慢,2025-05-25,1\n"+c.more)
+			y := x
+			y.Dataset = l.pick(rawdata.PerCapture, []refs.Ref{b}, []refs.Ref{s})
+			l.labelled(y.Dataset, d, "a:slow")
+			for _, name := range []string{"b", "c"} {
+				if strings.Contains(c.more, name+",") {
+					l.judge(y.Dataset, nil, d, name, "slow")
+				}
+			}
+			y.Coding = l.snap(y.Dataset, d)
+			r := l.computed(l.measure("", 0, y))
+			said := func(unit string) string {
+				row := r.row(t, unit)
+				return strings.TrimSpace(brief(row) + " " + string(row.Missing))
+			}
+			equal(t, []string{said("1"), said("2"), l.short(y.Dataset, r.NoEvent...)}, []string{c.one, c.two, c.undated})
+		})
+	}
+}
+
+// A threshold counts just what the denominator counts, and an item that nobody could
+// tell is not in it if the policy leaves it out.
+func TestThresholdOfWhatCounts(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	table, says := "id,text\n", ""
+	for i := range 10 {
+		table += fmt.Sprintf("a%d,第%d条\n", i, i)
+		says += fmt.Sprintf("a%d:%s ", i, map[bool]string{true: unsure, false: "slow"}[i == 9])
+	}
+	dataset, d := l.data(table), l.define("", 0, tone("slow"))
+	l.labelled(dataset, d, says)
+	x := Spec{Dataset: dataset, Definition: d, Coding: l.snap(dataset, d), Score: share("slow"),
+		Denominator: l.counting(Counting{Threshold: &rawdata.Threshold{Op: ">=", Value: 10, CountBasis: rawdata.PostFilter, Rounding: "before"}})}
+	x.Policy = l.policy(Handling{Kind: Keep})
+	kept := l.measure("", 0, x)
+	x.Policy = l.policy(Handling{Kind: Without})
+	left := l.measure("", 0, x)
+	r := l.computed(left).row(t, Whole)
+	equal(t, []any{brief(r), r.Threshold.Pre, r.Threshold.Post, r.Threshold.Eligible}, []any{"9 9 1 - - below_threshold", 10, 9, false})
+	e, err := l.Explain(study, me, left, Whole)
+	must(t, err)
+	equal(t, []any{len(e.Crossed), e.Crossed[0].Step, strings.Contains(e.Formula, "由 10 减到 9：")}, []any{1, Without, true})
+	r = l.computed(kept).row(t, Whole)
+	equal(t, []any{brief(r), r.Threshold.Post, r.Threshold.Eligible}, []any{"9 10 1 - - undetermined", 10, true})
+	diff, err := l.Diff(study, me, kept, left)
+	must(t, err)
+	equal(t, []any{len(diff.Items), l.short(dataset, diff.Items[0].Item), diff.Items[0].Kinds}, []any{1, "a9", []string{Left}})
+
+	// Nobody knows whether one without an account is a third.
+	dataset = l.data("id,text,account\na,一,p\nb,二,q\nc,三,\n")
+	l.labelled(dataset, d, "a:slow b:slow c:slow")
+	x.Dataset, x.Coding = dataset, l.snap(dataset, d)
+	x.Denominator = l.counting(Counting{Unit: PerAccount, Threshold: &rawdata.Threshold{Op: ">=", Value: 3, CountBasis: rawdata.PreFilter, Rounding: "before"}})
+	r = l.computed(l.measure("", 0, x)).row(t, Whole)
+	equal(t, []any{r.Threshold.Pre, r.Threshold.Post, r.Threshold.Eligible, r.Reasons}, []any{2, 2, false, []string{"unclear", "below_threshold"}})
+	// Nor whether one that a filter cannot tell is left.
+	x.Denominator = l.counting(Counting{Filter: &ruleset.Expr{Field: "account", In: []string{"p", "q"}}, Threshold: &rawdata.Threshold{Op: ">=", Value: 3, CountBasis: rawdata.PostFilter, Rounding: "before"}})
+	r = l.computed(l.measure("", 0, x)).row(t, Whole)
+	equal(t, []any{r.Threshold.Pre, r.Threshold.Post, r.Threshold.Eligible, r.Reasons}, []any{3, 2, false, []string{"unclear", "below_threshold"}})
 }
 
 func TestP11_R08_16_Threshold(t *testing.T) {

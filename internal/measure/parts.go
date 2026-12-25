@@ -185,8 +185,17 @@ func (r *Reader) constrained(h *Handling) error {
 	if err != nil {
 		return err
 	}
-	if c.layer(*h.Definition) == nil {
+	l := c.layer(*h.Definition)
+	if l == nil {
 		return refuse("layer_missing")
+	}
+	given, err := r.store.labels(r.Study, l)
+	if err != nil {
+		return err
+	}
+	from := map[string]string{} // the judgment that an item has its labels from
+	for _, x := range given.States {
+		from[x.Item] = x.From
 	}
 	d, err := r.Definition(*h.Definition)
 	if err != nil {
@@ -213,7 +222,7 @@ func (r *Reader) constrained(h *Handling) error {
 			}
 			items = append(items, i)
 		}
-		if err = r.founded(x, f.Dataset, *h.Definition, items); err != nil {
+		if err = r.founded(x, f.Dataset, *h.Definition, items, from); err != nil {
 			return err
 		}
 	}
@@ -227,9 +236,10 @@ func (c *Constraint) items() []string {
 	return []string{c.Item, c.Other}
 }
 
-// founded checks what a constraint rests on. That one account wrote two items, or
-// that they are about one thing, says nothing about their labels.
-func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*coding.Item) error {
+// founded checks what a constraint rests on, and that the snapshot still has the items
+// as they were then. That one account wrote two items, or that they are about one
+// thing, says nothing about their labels.
+func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*coding.Item, from map[string]string) error {
 	switch x.Basis.Kind {
 	case BySameText:
 		if x.Kind != coding.Equal || x.Basis.Ref != nil {
@@ -267,6 +277,9 @@ func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*co
 			slices.Contains(j.Labels.IDs(), x.Label) != *x.Value {
 			return refuse("basis_mismatch")
 		}
+		if from[x.Item] != e.ID {
+			return refuse("basis_outdated")
+		}
 		return nil
 	}
 	var b coding.Bond
@@ -279,6 +292,19 @@ func (r *Reader) founded(x Constraint, dataset, definition refs.Ref, items []*co
 			return e.Item == i.ID && !blank(e.Quote) && quoted(i.Text, e.Evidence)
 		}) {
 			return refuse("evidence_missing")
+		}
+	}
+	log, err := r.Log(dataset)
+	if err != nil {
+		return err
+	}
+	for i, item := range b.Items {
+		then, err := origins(log, b.Prev[i])
+		if err != nil {
+			return err
+		}
+		if then[coding.Key{Item: item, Definition: definition}].From != from[item] {
+			return refuse("basis_outdated")
 		}
 	}
 	return nil

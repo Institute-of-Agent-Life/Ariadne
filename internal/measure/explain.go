@@ -17,6 +17,8 @@ type Explanation struct {
 	// Crossed are the records that took the unit below the threshold.
 	Crossed []rawdata.Removed `json:"crossed"`
 	Row     Row               `json:"row"`
+
+	of *Result
 }
 
 // Explain writes out the arithmetic of one unit.
@@ -29,11 +31,11 @@ func (s *Store) Explain(study refs.Study, by refs.Actor, measurement refs.Ref, u
 	if i < 0 {
 		return nil, refs.ErrNotFound
 	}
-	out := &Explanation{Formula: r.formula(&r.Rows[i]), Crossed: []rawdata.Removed{}, Row: r.Rows[i]}
+	out := &Explanation{Formula: r.formula(&r.Rows[i]), Crossed: []rawdata.Removed{}, Row: r.Rows[i], of: r}
 	if t := out.Row.Threshold; t != nil {
 		out.Crossed = t.Reasons
 	}
-	return show(s, study, by, out, r.told(shownIn(out.Row)))
+	return show(s, study, by, out, nil)
 }
 
 var counted = map[string]string{PerRecord: "评论", PerAccount: "账号", PerIssue: "问题", PerRow: "连接行"}
@@ -119,30 +121,30 @@ func (r *Result) formula(row *Row) string {
 
 // Side is what an item is in one result.
 type Side struct {
-	Unit   string   `json:"unit"`
-	Status string   `json:"status"`
-	Labels []string `json:"labels"`
-	Reason string   `json:"reason"`
-	Into   string   `json:"into"` // the item that it was merged into
+	Unit string `json:"unit"`
+	ItemState
+	Counts bool `json:"counts"` // it speaks for something in the denominator
 }
-
-func (s Side) counts() bool { return !one(s.Status, "", coding.Excluded, Unclear) }
 
 // sides puts an item where the result has it. One in no row is in no unit.
 func (r *Result) sides() map[string][]Side {
 	out := map[string][]Side{}
+	add := func(unit string, m Member, counts bool) {
+		counts = counts && m.Status != coding.Excluded
+		i := slices.IndexFunc(out[m.Item], func(s Side) bool { return s.Unit == unit })
+		if i < 0 {
+			i, out[m.Item] = len(out[m.Item]), append(out[m.Item], Side{unit, m.ItemState, false})
+		}
+		out[m.Item][i].Counts = out[m.Item][i].Counts || counts
+	}
 	for _, row := range r.Rows {
 		for _, e := range row.Entries {
-			for _, id := range e.Items {
-				s := r.standing[id]
-				x := Side{row.Unit, s.status, s.labels, s.reason, s.into}
-				if e.Status == Unclear || e.Status == coding.Excluded && s.status != coding.Excluded {
-					x.Status, x.Reason = e.Status, e.Reason // it has no place in what is counted
-				}
-				if !slices.ContainsFunc(out[id], func(o Side) bool { return o.Unit == x.Unit }) {
-					out[id] = append(out[id], x)
-				}
+			for _, m := range e.Items {
+				add(row.Unit, m, e.Counts)
 			}
+		}
+		for _, m := range row.NoObject {
+			add(row.Unit, m, false)
 		}
 	}
 	return out

@@ -2,6 +2,7 @@ package measure
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
 )
@@ -67,9 +69,9 @@ type ruled struct {
 func rulesOf(t testing.TB) ruled {
 	t.Helper()
 	x := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
-	d := x.define("", 0, tone("slow"))
+	d := x.define("", 0, tone("slow", "other"))
 	first := x.data("id,text\nz,很慢\n")
-	x.dataset = x.data("id,text,app\na,很慢,1\nb,还行,1\nc,真慢,2\nd,太慢,2\ne,别的,2\n")
+	x.dataset = x.data("id,text,app\na,很慢,1\nb,还行,1\nc,真慢,2\nd,太慢,2\ne,别的,2\nf,尚可,2\n")
 	x.judge(x.dataset, nil, d, "c", "slow")
 	runs := []Source{{Kind: Judged}}
 	for name, word := range map[string]string{"X": "慢", "Y": "别"} {
@@ -106,7 +108,16 @@ func (x ruled) shows(t *testing.T, ask func(*lab, refs.Actor) (any, error), want
 	equal(t, tree(t, l.dir), before)
 	first, err := ask(l, me)
 	must(t, err)
-	equal(t, l.seen(x.dataset, x.names), want)
+	noted := l.seen(x.dataset, x.names)
+	equal(t, noted, want)
+	// Whatever the answer names of what the rules made is among it.
+	all := x.copied(t)
+	all.computed(x.m)
+	for _, at := range strings.Fields(strings.Join(all.seen(x.dataset, x.names), " ")) {
+		if strings.Contains(text(t, first), x.items(x.dataset, at[1:])[0]) && !slices.Contains(strings.Fields(strings.Join(noted, " ")), at) {
+			t.Fatal("not noted", at)
+		}
+	}
 	// What has been seen already is no news.
 	before = tree(t, l.dir)
 	again, err := ask(l, me)
@@ -146,8 +157,22 @@ func TestShown(t *testing.T) {
 	only := x.spec
 	only.Coding = x.byRule(x.dataset, x.spec.Definition, runs...)
 	without := x.measure("without", 0, only)
+	only.Coding = x.snap(x.dataset, x.spec.Definition)
+	bare := x.measure("bare", 0, only)
+	never := tone("late", "lost") // the one goes only with the other
+	never.Constraints = []coding.Constraint{{Kind: "co_occur", Labels: []string{"late", "lost"}}}
+	mapped, sources, last := x.define("", 0, never), latest[Coding](x.lab, "coding", x.spec.Coding.ID).Layers[0].Sources, x.last(x.dataset)
+	frozen := func(l *lab, by refs.Actor, from, to string) (refs.Object, error) {
+		q := CodingRequest{Head: library.Head{RequestID: "mapped"}, Dataset: x.dataset, LastSeq: last, Layers: []LayerRequest{{mapped, sources, &Mapping{x.spec.Definition, renamed(from, to), "只是改名"}}}}
+		o, err := l.SaveCoding(study, by, q)
+		if late := (*coding.Outdated)(nil); errors.As(err, &late) {
+			q.LastSeq = late.LastSeq
+			o, err = l.SaveCoding(study, by, q)
+		}
+		return o, err
+	}
 
-	const all = "Xa Xb Xd Yb Ye"
+	const all = "Xa Xb Xd Xf Yb Ye Yf"
 	for name, c := range map[string]struct {
 		ask  func(*lab, refs.Actor) (any, error)
 		want []string
@@ -173,6 +198,22 @@ func TestShown(t *testing.T) {
 			}
 			return nil, err
 		}, []string{"Xa Xb Yb"}},
+		// To say which label a mapping leaves out tells who has it.
+		"a mapping that lacks a label": {func(l *lab, by refs.Actor) (any, error) {
+			_, err := frozen(l, by, "other", "late")
+			if no := (*library.Refused)(nil); errors.As(err, &no) {
+				return no.Reasons, nil
+			}
+			return nil, err
+		}, []string{"Xa Xd Ye"}},
+		"labels that the definition does not allow": {func(l *lab, by refs.Actor) (any, error) {
+			o, err := frozen(l, by, "slow", "late")
+			if err != nil {
+				return nil, err
+			}
+			return o, nil
+		}, []string{"Xa Xd Ye"}},
+		"what the rules add": {func(l *lab, by refs.Actor) (any, error) { return nothing(l.Diff(study, by, bare, x.m)) }, []string{all}},
 	} {
 		t.Run(name, func(t *testing.T) { x.shows(t, c.ask, c.want...) })
 	}
@@ -183,9 +224,9 @@ func TestShown(t *testing.T) {
 	must(t, err)
 	_, err = l.Compute(study, me, x.m)
 	must(t, err)
-	equal(t, l.seen(x.dataset, x.names), []string{"Xa Xb Yb", "Xd Ye"})
+	equal(t, l.seen(x.dataset, x.names), []string{"Xa Xb Yb", "Xd Xf Ye Yf"})
 
-	// Numbers do not say what a rule makes of any comment.
+	// Such numbers leave open what a rule makes of which comment.
 	l = x.copied(t)
 	before := l.last(x.dataset)
 	l.exported(x.m)
@@ -238,6 +279,9 @@ func TestShownByNumbers(t *testing.T) {
 	tied := x.spec
 	tied.Policy = x.policy(Handling{Kind: Bound, Coding: &x.spec.Coding, Definition: &d, Constraints: []Constraint{{Kind: coding.Equal, Label: "slow", Item: same[0], Other: same[1], Basis: Basis{Kind: BySameText}}}})
 	constrained := x.measure("tied", 0, tied)
+	back := x.spec
+	back.Score.Direction = "-"
+	turned := x.measure("open", 1, back)
 	table := func(e *ruleset.Expr) func(*lab, refs.Actor) (any, error) {
 		y := x.spec
 		y.Denominator = x.counting(Counting{Per: "app", Filter: e})
@@ -253,15 +297,25 @@ func TestShownByNumbers(t *testing.T) {
 		ask  func(*lab, refs.Actor) (any, error)
 		want string
 	}{
-		"what is open":            {compared(x.m, "1", "2"), "Xa Yh"},
-		"beside one comment":      {compared(x.m, "3", "1"), "Xa Xf Yh"},
+		"what is open": {compared(x.m, "1", "2"), "Xa Yh"},
+		// Which pairs of numerators have the same difference depends on the units.
+		"beside one comment":      {compared(x.m, "3", "1"), "Xa Xb Xf Yh"},
 		"a constraint not listed": {compared(constrained, "1", "2"), "Xa Xb Xd Yh"},
 		"a table":                 {table(nil), "Xf"},
 		// Those without the word are known to be left out, so one is alone.
 		"some by their words": {table(&ruleset.Expr{ContainsAny: []string{"慢"}}), "Xd Xf Xi"},
-		// Nobody can tell which of two has the label, but of one alone that it has not.
+		// Nobody can tell which of two has the label, but of one alone that it has, and of
+		// none that all have not.
 		"some by their labels": {table(&ruleset.Expr{Label: "slow"}), "Xf"},
-		"none by its label":    {table(&ruleset.Expr{Label: "fine"}), "Xf"},
+		"none by its label":    {table(&ruleset.Expr{Label: "fine"}), "Xa Xb Xf Yh"},
+		// Nothing has changed, and still the numbers are there.
+		"no difference":       {func(l *lab, by refs.Actor) (any, error) { return nothing(l.Diff(study, by, x.m, x.m)) }, "Xf"},
+		"the other direction": {func(l *lab, by refs.Actor) (any, error) { return nothing(l.Diff(study, by, x.m, turned)) }, "Xf"},
+		"an upgrade to it": {func(l *lab, by refs.Actor) (any, error) {
+			return nothing(l.PreviewUpgrade(study, by, x.m, turned, nil))
+		}, "Xf"},
+		// The ends of one unit tell that a constraint about others had no effect.
+		"a constraint of others": {func(l *lab, by refs.Actor) (any, error) { return nothing(l.Explain(study, by, constrained, "1")) }, "Xa Xb Xd Yh"},
 	} {
 		t.Run(name, func(t *testing.T) { x.shows(t, c.ask, c.want) })
 	}
@@ -276,6 +330,86 @@ func TestShownByNumbers(t *testing.T) {
 	_, err = l.Difference(study, me, m, "3", "1")
 	refused(t, err, HasOpen)
 	equal(t, l.seen(x.dataset, x.names), []string{"Xf"})
+}
+
+// If the numbers of a unit leave no doubt about any of its comments, they tell what each
+// of them is. What the researcher judged is known beforehand.
+func TestShownByTotals(t *testing.T) {
+	t.Parallel()
+	x := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
+	d, table := x.define("", 0, tone("slow", "fine")), "id,text,app\n"
+	for i, words := range []string{"慢 慢", "好 好", "别 别", "慢 好", "慢 别", "慢 慢 好", "慢 慢 好", "慢 好 好", "慢 好 好", "慢 好 慢 好", "慢 好 慢", "慢 好 好", "别 好"} {
+		for n, w := range strings.Fields(words) {
+			table += fmt.Sprintf("%c%d,第%d组第%d条%s,%c\n", 'a'+i, n+1, i, n, w, 'a'+i)
+		}
+	}
+	x.dataset = x.data(table)
+	x.labelled(x.dataset, d, "f3:fine g1:slow h1:slow i2:slow i3:fine m2:fine")
+	first, sources := x.data("id,text\nz,很慢\n"), []Source{{Kind: Judged}}
+	for name, says := range map[string][2]string{"X": {"慢", "slow"}, "Y": {"好", "fine"}} {
+		set := x.approved(first, d, x.rule(d, ruleset.Expr{ContainsAny: []string{says[0]}}, says[1]))
+		run := x.ran(set, x.dataset)
+		x.names[set], sources = name, append(sources, Source{Kind: Ran, Run: &run})
+	}
+	// The two of a pair say different things, so nobody can tell what they are.
+	q := coding.IdentityRequest{Head: x.head("", 0), Dataset: x.dataset}
+	for _, pair := range [][]string{{"j1", "j2"}, {"j3", "j4"}, {"k1", "k2"}, {"l1", "l2"}} {
+		of := x.items(x.dataset, pair...)
+		q.Groups = append(q.Groups, coding.IdentityGroup{Members: of, Decision: coding.Merge, Representative: &of[0], Judgments: []refs.Ref{x.compared(x.dataset, answers("duplicate_capture"), pair...)}})
+	}
+	identity, err := x.Coding.SaveIdentity(study, me, q)
+	must(t, err)
+	o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: d, Sources: sources}}})
+	must(t, err)
+	spec := Spec{Dataset: x.dataset, Definition: d, Coding: o.Ref, Identity: &identity.Ref, Denominator: x.counting(Counting{Per: "app"}), Policy: x.policy(Handling{Kind: Keep})}
+	of := func(s Score) refs.Ref {
+		spec.Score = s
+		return x.measure("", 0, spec)
+	}
+	// Here nought is neither the least nor the most.
+	slow, fine, mean := of(share("slow")), of(share("fine")), of(Score{"+", []Weight{{"slow", "2"}, {"fine", "-1"}}, Mean, Leave})
+	exports := func(m refs.Ref) func(*lab, refs.Actor) (any, error) {
+		return func(l *lab, by refs.Actor) (any, error) {
+			return nothing(l.Export(study, by, ExportRequest{"table", m}))
+		}
+	}
+	both := func(a, b refs.Ref) func(*lab, refs.Actor) (any, error) {
+		return func(l *lab, by refs.Actor) (any, error) { return nothing(l.Diff(study, by, a, b)) }
+	}
+	// No comment has changed, but the other label tells of others.
+	const either = "Xa1 Xa2 Xc1 Xc2 Xe1 Xe2 Xf1 Xf2 Xi1 Xj1 Xj3 Xk1 Xk3 Xl1 Xm1 Yb1 Yb2 Yc1 Yc2 Ye2 Yh2 Yh3 Yj2 Yj4 Yk2 Yl2 Yl3 Ym1"
+	x.m = slow
+	for name, c := range map[string]struct {
+		ask  func(*lab, refs.Actor) (any, error)
+		want string
+	}{
+		"share":        {exports(slow), "Xa1 Xa2 Xc1 Xc2 Xf1 Xf2 Xi1 Xj1 Xj3 Xl1 Xm1 Yb1 Yb2 Yc1 Yc2 Yh2 Yh3 Yj2 Yj4 Yl2 Yl3 Ym1"},
+		"mean":         {exports(mean), "Xa1 Xa2 Xf1 Xf2 Xi1 Xj1 Xj3 Xm1 Yb1 Yb2 Yh2 Yh3 Yj2 Yj4 Ym1"},
+		"to the other": {both(slow, fine), either},
+		"and back":     {both(fine, slow), either},
+	} {
+		t.Run(name, func(t *testing.T) { x.shows(t, c.ask, c.want) })
+	}
+}
+
+// An account has a label if one of its comments has it. If the researcher gave it to one,
+// nobody learns of the others.
+func TestShownByAccount(t *testing.T) {
+	t.Parallel()
+	x := ruled{lab: fresh(t), names: map[refs.Ref]string{}}
+	d := x.define("", 0, tone("slow"))
+	first := x.data("id,text\nz,很慢\n")
+	x.dataset = x.data("id,text,account\na,很慢,p\nb,真慢,p\nc,又慢,q\n")
+	x.judge(x.dataset, nil, d, "a", "slow")
+	set := x.approved(first, d, x.rule(d, ruleset.Expr{ContainsAny: []string{"慢"}}, "slow"))
+	x.names[set] = "X"
+	run := x.ran(set, x.dataset)
+	o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: d, Sources: []Source{{Kind: Judged}, {Kind: Ran, Run: &run}}}}})
+	must(t, err)
+	x.m = x.measure("", 0, Spec{Dataset: x.dataset, Definition: d, Coding: o.Ref, Denominator: x.counting(Counting{Unit: PerAccount}), Policy: x.policy(Handling{Kind: Keep}), Score: share("slow")})
+	x.shows(t, func(l *lab, by refs.Actor) (any, error) {
+		return nothing(l.Export(study, by, ExportRequest{"table", x.m}))
+	}, "Xc")
 }
 
 // Whoever was told that an item is open because of rules no longer judges it on their

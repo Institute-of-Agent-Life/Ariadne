@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"math/bits"
 	"slices"
+	"strconv"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/bounds"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
@@ -15,8 +16,10 @@ const most = 20
 
 // What is said of bounds that are not the narrowest there are, or of none.
 const (
-	tooMany       = "未定项超过 20 个，只给不计约束的宽界"
+	tooMany       = "未定项超过 20 个，没有穷举，只给不计约束的宽界"
+	notTried      = "未定项超过 20 个，没有穷举；没有约束，两端仍然准确"
 	contradiction = "约束互相矛盾"
+	noChance      = "赋值数不是各种情况的概率；共用账号本身不能说明两条说的是同一件事"
 )
 
 const Contradiction = "contradiction"
@@ -35,196 +38,303 @@ type Bounds struct {
 	Note      string       `json:"note"`
 }
 
-// constraints lists those that are about what this result counts, and sets the
-// others aside.
-func (r *Result) constraints() []Constraint {
-	h, out := r.parts.policy.Handling, []Constraint{}
+// hold tells the constraints that are about what a measurement counts from those that
+// have lapsed.
+func (h *Handling) hold(x Spec) (used, lapsed []Constraint) {
+	used, lapsed = []Constraint{}, []Constraint{}
 	for _, c := range h.Constraints {
-		if *h.Coding != r.Coding || *h.Definition != r.Definition || len(r.Score.Weights) != 1 || r.Score.Weights[0].Label != c.Label {
-			r.Lapsed = append(r.Lapsed, c)
-			continue
+		if *h.Coding == x.Coding && *h.Definition == x.Definition && len(x.Score.Weights) == 1 && x.Score.Weights[0].Label == c.Label {
+			used = append(used, c)
+		} else {
+			lapsed = append(lapsed, c)
 		}
-		out = append(out, c)
+	}
+	return used, lapsed
+}
+
+// known tells what an item is, whether or not it counts. Without a label it is open.
+func (r *Result) known(item, label string) (open, yes bool) {
+	s := r.standing[item]
+	if s == nil || !s.labelled {
+		return true, false
+	}
+	return false, slices.Contains(s.own, label)
+}
+
+// solved is what follows from all constraints together and from what is labelled.
+type solved struct {
+	of    map[string]string // the next item of the same class
+	value map[string]bool   // of a class, once it is certain
+	apart [][2]string       // classes of which one at most has the label
+	wrong bool              // they cannot all hold
+}
+
+func (x *solved) class(item string) string {
+	for x.of[item] != "" {
+		item = x.of[item]
+	}
+	return item
+}
+
+// know draws a conclusion, and says whether it is new.
+func (x *solved) know(class string, yes bool) bool {
+	was, ok := x.value[class]
+	x.wrong = x.wrong || ok && was != yes
+	x.value[class] = yes
+	return !ok
+}
+
+// solve finds all that is certain. A class of which nothing is certain can still be
+// either, and of two that exclude each other one can always go without the label.
+func (r *Result) solve() *solved {
+	x := &solved{of: map[string]string{}, value: map[string]bool{}}
+	for _, c := range r.used {
+		if a, b := x.class(c.Item), x.class(c.Other); c.Kind == coding.Equal && a != b {
+			x.of[a] = b
+		}
+	}
+	for _, c := range r.used {
+		for _, item := range c.items() {
+			if open, yes := r.known(item, c.Label); !open {
+				x.know(x.class(item), yes)
+			}
+		}
+		switch c.Kind {
+		case coding.Fixed:
+			x.know(x.class(c.Item), *c.Value)
+		case coding.Exclusive:
+			x.apart = append(x.apart, [2]string{x.class(c.Item), x.class(c.Other)}, [2]string{x.class(c.Other), x.class(c.Item)})
+		}
+	}
+	for again := true; again && !x.wrong; {
+		again = false
+		for _, p := range x.apart {
+			if p[0] == p[1] || x.value[p[1]] {
+				again = x.know(p[0], false) || again
+			}
+		}
+	}
+	return x
+}
+
+// allowed says which labels of some open items go together. Each item is a bit.
+type allowed struct {
+	yes, no uint
+	equal   []uint
+	apart   [][2]uint
+}
+
+func (x *solved) allows(items []string) (out allowed) {
+	in := map[string]uint{}
+	for i, item := range items {
+		in[x.class(item)] |= 1 << i
+	}
+	for class, mask := range in {
+		yes, certain := x.value[class]
+		switch {
+		case !certain:
+			out.equal = append(out.equal, mask)
+		case yes:
+			out.yes |= mask
+		default:
+			out.no |= mask
+		}
+	}
+	for _, p := range x.apart {
+		if a, b := in[p[0]], in[p[1]]; a != 0 && b != 0 {
+			out.apart = append(out.apart, [2]uint{a, b})
+		}
 	}
 	return out
 }
 
-// known tells what an item is in this result: open to be one or the other, or
-// already labelled. Any other item is not part of the question.
-func (r *Result) known(item, label string) (open, yes, counts bool) {
-	s := r.standing[item]
-	switch {
-	case s == nil:
-		return false, false, false
-	case s.status == coding.Undetermined:
-		return true, false, true
-	case s.status == coding.Labelled:
-		return false, slices.Contains(s.labels, label), true
+func (a *allowed) has(v uint) bool {
+	if v&a.yes != a.yes || v&a.no != 0 {
+		return false
 	}
-	return false, false, false
+	for _, m := range a.equal {
+		if v&m != 0 && v&m != m {
+			return false
+		}
+	}
+	for _, p := range a.apart {
+		if v&p[0] != 0 && v&p[1] != 0 {
+			return false
+		}
+	}
+	return true
 }
 
-// simple puts what is already labelled into a constraint, so that only
-// undetermined items are left. None is left when it holds anyway, and wrong says
-// that it cannot hold.
-func (r *Result) simple(c Constraint) (out []bounds.Constraint, wrong bool) {
-	fix := func(item string, yes bool) []bounds.Constraint {
-		n := 0
-		if yes {
-			n = 1
-		}
-		return []bounds.Constraint{{Kind: coding.Fixed, Item: item, Value: &n}}
-	}
-	open, yes, counts := r.known(c.Item, c.Label)
-	if c.Kind == coding.Fixed {
-		if open {
-			return fix(c.Item, *c.Value), false
-		}
-		return nil, counts && yes != *c.Value
-	}
-	openOther, yesOther, countsOther := r.known(c.Other, c.Label)
-	switch {
-	case !counts || !countsOther:
-		return nil, false
-	case open && openOther:
-		return []bounds.Constraint{{Kind: c.Kind, Item: c.Item, Other: c.Other}}, false
-	case !open && !openOther:
-		return nil, c.Kind == coding.Equal && yes != yesOther || c.Kind == coding.Exclusive && yes && yesOther
-	case openOther:
-		c.Item, yesOther = c.Other, yes
-	}
-	if c.Kind == coding.Equal {
-		return fix(c.Item, yesOther), false
-	}
-	if yesOther {
-		return fix(c.Item, false), false
-	}
-	return nil, false
+// group is a unit with the objects that can still be either. Each has the open items
+// that speak for it, and one item can speak for several objects.
+type group struct {
+	positive, denominator int
+	open                  [][]string
+	single                uint // most objects have one item, and need no loop
+	masks                 []uint
 }
 
-// bound finds the least and the greatest share of a unit. A constraint can reach
-// into other units, so all items that are tied to one of this unit are tried.
-func (r *Result) bound(row *Row, sum *big.Rat, constraints []Constraint) {
+func (r *Result) group(row *Row) *group {
+	g := &group{denominator: row.Denominator}
+	for _, e := range row.Entries {
+		if e.Status == coding.Labelled && *e.Value == "1" {
+			g.positive++
+		}
+		if e.Status != coding.Undetermined || !e.Counts {
+			continue
+		}
+		own := []string{}
+		for _, m := range e.Items {
+			if m.Status == coding.Undetermined {
+				own = append(own, m.Item)
+			}
+		}
+		g.open = append(g.open, own)
+	}
+	return g
+}
+
+// arrange gives every open item of the groups its bit.
+func arrange(groups ...*group) (items []string) {
+	for _, g := range groups {
+		for _, own := range g.open {
+			mask := uint(0)
+			for _, item := range own {
+				i := slices.Index(items, item)
+				if i < 0 {
+					i, items = len(items), append(items, item)
+				}
+				mask |= 1 << i
+			}
+			if len(own) == 1 && g.single&mask == 0 {
+				g.single |= mask
+			} else {
+				g.masks = append(g.masks, mask)
+			}
+		}
+	}
+	return items
+}
+
+// has counts the objects that have the label.
+func (g *group) has(v uint) int {
+	n := g.positive + bits.OnesCount(v&g.single)
+	for _, mask := range g.masks {
+		if v&mask != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// tried is what all ways to label some items come to.
+type tried struct {
+	legal, more, tie, less int
+	low, high              int
+	least, most            uint // the first ways that give the ends
+}
+
+func try(items int, can allowed, value func(uint) int) (x tried) {
+	for v := uint(0); v < 1<<items; v++ {
+		if !can.has(v) {
+			continue
+		}
+		n := value(v)
+		switch {
+		case n > 0:
+			x.more++
+		case n < 0:
+			x.less++
+		default:
+			x.tie++
+		}
+		if x.legal++; x.legal == 1 || n < x.low {
+			x.low, x.least = n, v
+		}
+		if x.legal == 1 || n > x.high {
+			x.high, x.most = n, v
+		}
+	}
+	return x
+}
+
+// about divides the constraints into those that some open items depend on, directly or
+// by way of other open items, and those that they do not. One that holds anyway is in
+// neither. It also counts all open items that depend on each other.
+func (r *Result) about(items []string) (used, unused []Constraint, n int) {
+	in := map[string]bool{}
+	for _, item := range items {
+		in[item] = true
+	}
+	taken := make([]bool, len(r.used))
+	for again := true; again; {
+		again = false
+		for i, c := range r.used {
+			open := slices.DeleteFunc(c.items(), func(item string) bool { open, _ := r.known(item, c.Label); return !open })
+			if taken[i] || !slices.ContainsFunc(open, func(item string) bool { return in[item] }) {
+				continue
+			}
+			taken[i], again = true, true
+			for _, item := range open {
+				in[item] = true
+			}
+		}
+	}
+	used, unused = []Constraint{}, []Constraint{}
+	for i, c := range r.used {
+		if taken[i] {
+			used = append(used, c)
+		} else if r.bites(c) {
+			unused = append(unused, c)
+		}
+	}
+	return slices.DeleteFunc(used, func(c Constraint) bool { return !r.bites(c) }), unused, len(in)
+}
+
+// bites says whether a constraint leaves less open than there was without it.
+func (r *Result) bites(c Constraint) bool {
+	open, yes := r.known(c.Item, c.Label)
+	if c.Other == "" {
+		return open
+	}
+	other, also := r.known(c.Other, c.Label)
+	return open && other || (open || other) && (c.Kind == coding.Equal || yes || also)
+}
+
+// bound finds the least and the greatest share of a unit.
+func (r *Result) bound(row *Row) {
 	if r.Score.Aggregate != Share {
 		row.Reasons = append(row.Reasons, Unsupported)
 		return
 	}
-	open, vars := [][]string{}, []string{}
-	add := func(item string) bool {
-		if slices.Contains(vars, item) {
-			return false
-		}
-		vars = append(vars, item)
-		return true
-	}
-	for _, e := range row.Entries {
-		if e.Status != coding.Undetermined {
-			continue
-		}
-		own := []string{}
-		for _, id := range e.Items {
-			if r.standing[id].status == coding.Undetermined {
-				own = append(own, id)
-				add(id)
-			}
-		}
-		open = append(open, own)
-	}
-	b := &Bounds{Unknown: len(open), Used: []Constraint{}}
+	g := r.group(row)
+	b := &Bounds{Unknown: len(g.open), Used: []Constraint{}}
 	row.Bounds = b
-	ends := func(low, high int) {
-		n := row.Denominator
-		of := func(k int) (*big.Rat, *string) {
-			x := new(big.Rat).Add(sum, big.NewRat(int64(k), 1))
-			s := decimal(x) + "/" + big.NewInt(int64(n)).String()
-			return x, &s
-		}
-		a, least := of(low)
-		c, greatest := of(high)
-		p, q := decimal(r.score(a, n)), decimal(r.score(c, n))
-		if b.Low, b.High = least, greatest; r.Score.Direction == "-" {
-			p, q = q, p
-		}
-		b.ScoreLow, b.ScoreHigh = &p, &q
-	}
-
-	rules, wrong := []bounds.Constraint{}, false
-	taken := make([]bool, len(constraints))
-	for again := true; again; {
-		again = false
-		for i, c := range constraints {
-			if taken[i] || !slices.ContainsFunc(c.items(), func(id string) bool { return slices.Contains(vars, id) }) {
-				continue
-			}
-			simple, no := r.simple(c)
-			if taken[i] = true; len(simple) == 0 && !no {
-				continue
-			}
-			again, wrong = true, wrong || no
-			rules, b.Used = append(rules, simple...), append(b.Used, c)
-			for _, x := range simple {
-				if x.Other != "" {
-					add(x.Item)
-					add(x.Other)
-				}
-			}
-		}
-	}
-	if len(vars) > most {
-		if ends(0, len(open)); len(b.Used) > 0 {
-			b.Used, b.Wide, b.Note = []Constraint{}, true, tooMany
-		}
+	if r.truth.wrong {
+		b.Used, b.Note, row.Reasons = r.used, contradiction, append(row.Reasons, Contradiction)
 		return
 	}
-	low, high, legal := try(vars, open, rules)
-	if b.Legal = legal; legal == 0 || wrong {
-		b.Note = contradiction
-		row.Reasons = append(row.Reasons, Contradiction)
-		return
+	end := func(n int) (share, score string) {
+		return strconv.Itoa(n) + "/" + strconv.Itoa(g.denominator), decimal(r.score(big.NewRat(int64(n), 1), g.denominator))
 	}
-	ends(low, high)
-}
-
-// try labels the items in every way that the rules allow, and counts how many
-// objects then have one item with the label.
-func try(vars []string, objects [][]string, rules []bounds.Constraint) (low, high, legal int) {
-	bit := map[string]uint{}
-	for i, id := range vars {
-		bit[id] = 1 << i
+	items := arrange(g)
+	used, _, n := r.about(items)
+	low, high := g.positive, g.positive+len(g.open)
+	switch {
+	case n <= most:
+		x := try(len(items), r.truth.allows(items), g.has)
+		low, high, b.Legal, b.Used = x.low, x.high, x.legal, used
+	case len(used) > 0:
+		b.Wide, b.Note = true, tooMany
+	default:
+		b.Note = notTried
 	}
-	masks := []uint{}
-	single := uint(0) // most objects have one item, and need no loop
-	for _, items := range objects {
-		mask := uint(0)
-		for _, id := range items {
-			mask |= bit[id]
-		}
-		if len(items) == 1 && single&mask == 0 {
-			single |= mask
-			continue
-		}
-		masks = append(masks, mask)
+	a, p := end(low)
+	c, q := end(high)
+	if b.Low, b.High = &a, &c; r.Score.Direction == "-" {
+		p, q = q, p
 	}
-assignments:
-	for v := uint(0); v < 1<<len(vars); v++ {
-		for _, x := range rules {
-			a, b := v&bit[x.Item] != 0, v&bit[x.Other] != 0
-			if x.Kind == coding.Fixed && a != (*x.Value == 1) || x.Kind == coding.Equal && a != b || x.Kind == coding.Exclusive && a && b {
-				continue assignments
-			}
-		}
-		n := bits.OnesCount(v & single)
-		for _, mask := range masks {
-			if v&mask != 0 {
-				n++
-			}
-		}
-		if legal++; legal == 1 || n < low {
-			low = n
-		}
-		high = max(high, n)
-	}
-	return low, high, legal
+	b.ScoreLow, b.ScoreHigh = &p, &q
 }
 
 // Gap is the difference between the shares of two units, in points of percent, over
@@ -237,9 +347,13 @@ type Gap struct {
 	High    *float64        `json:"max_pp"`
 	Wide    bool            `json:"wide"`
 	Used    []Constraint    `json:"used"`
-	Unused  []Constraint    `json:"unused"` // about items of neither unit
+	Unused  []Constraint    `json:"unused"` // that the items of neither unit depend on
 	Note    string          `json:"note"`
 	Notice  string          `json:"notice"`
+
+	of     *Result
+	rows   []Row
+	groups []*group
 }
 
 // Difference compares two units of a measurement of a share. It names the items that
@@ -249,106 +363,69 @@ func (s *Store) Difference(study refs.Study, by refs.Actor, measurement refs.Ref
 	if err != nil {
 		return nil, err
 	}
-	out, items, err := r.difference(a, b)
-	if no := s.noting(study, by, r.told(items)); no != nil {
-		return nil, no
-	}
-	return out, err
+	out, err := r.difference(a, b)
+	return show(s, study, by, out, err)
 }
 
-// difference also gives the items that the answer says something about, and a refusal
-// is an answer too.
-func (r *Result) difference(a, b string) (_ *Gap, told []string, _ error) {
+func (r *Result) difference(a, b string) (*Gap, error) {
 	if r.Score.Aggregate != Share {
-		return nil, nil, refuse(Unsupported)
+		return nil, refuse(Unsupported)
 	}
-	out := &Gap{A: a, B: b, Used: []Constraint{}, Unused: []Constraint{}}
-	spec := bounds.Spec{Schema: "ariadne.bounds/v1", Synthetic: r.Dataset.Study.Synthetic}
-	in := map[string]bool{}
+	if a == b {
+		return nil, invalid("groups")
+	}
+	out := &Gap{A: a, B: b, Used: []Constraint{}, Unused: []Constraint{}, of: r}
 	for _, unit := range []string{a, b} {
 		i := slices.IndexFunc(r.Rows, func(x Row) bool { return x.Unit == unit })
 		if i < 0 {
-			return nil, told, refs.ErrNotFound
+			return nil, refs.ErrNotFound
 		}
-		told = append(told, r.lone(r.Rows[i])...)
-		g, err := r.group(&r.Rows[i])
-		if err != nil {
-			return nil, told, err
+		out.rows = append(out.rows, r.Rows[i])
+		if why := r.incomparable(&r.Rows[i]); why != "" {
+			return nil, &telling{refuse(why), r.tells(nil, nil, r.alone(out.rows)...)}
 		}
-		told = append(told, g.Unknown...)
-		for _, id := range g.Unknown {
-			in[id] = true
-		}
-		spec.Groups = append(spec.Groups, g)
+		out.groups = append(out.groups, r.group(&r.Rows[i]))
 	}
-	rules, wrong := []bounds.Constraint{}, false
-	for _, c := range r.constraints() {
-		told = append(told, c.items()...) // that one is not listed says that its items are not open
-		simple, no := r.simple(c)
-		if slices.ContainsFunc(simple, func(x bounds.Constraint) bool { return !in[x.Item] || x.Other != "" && !in[x.Other] }) {
-			out.Unused = append(out.Unused, c)
-			continue
+	g := out.groups
+	if r.truth.wrong {
+		out.Used, out.Note = r.used, contradiction
+		return out, nil
+	}
+	// Over their common denominator the shares are whole numbers.
+	over := func(n, m int) int { return n*g[1].denominator - m*g[0].denominator }
+	pp := func(n int) *float64 {
+		x, _ := big.NewRat(int64(100*n), int64(g[0].denominator*g[1].denominator)).Float64()
+		return &x
+	}
+	items := arrange(g...)
+	used, unused, n := r.about(items)
+	if out.Unused = unused; n > most {
+		out.Low, out.High = pp(over(g[0].positive, g[1].positive+len(g[1].open))), pp(over(g[0].positive+len(g[0].open), g[1].positive))
+		if out.Note = notTried; len(used) > 0 {
+			out.Wide, out.Note = true, tooMany
 		}
-		if wrong = wrong || no; no || len(simple) > 0 {
-			out.Used = append(out.Used, c)
+		return out, nil
+	}
+	x := try(len(items), r.truth.allows(items), func(v uint) int { return over(g[0].has(v), g[1].has(v)) })
+	labels := func(v uint) map[string]int {
+		out := map[string]int{}
+		for i, item := range items {
+			out[item] = int(v >> i & 1)
 		}
-		rules = append(rules, simple...)
+		return out
 	}
-	if len(in) > most {
-		low, high := wide(spec.Groups)
-		out.Low, out.High, out.Used, out.Wide = &low, &high, []Constraint{}, len(rules) > 0
-		if out.Wide {
-			out.Note = tooMany
-		}
-		return out, told, nil
-	}
-	spec.Cases = []bounds.Case{{ID: "case", Constraints: rules}}
-	x, err := bounds.Calculate(spec)
-	if err != nil {
-		return nil, told, invalid("groups")
-	}
-	out.Outcome, out.Notice = &x.Cases[0], x.Notice
-	if wrong || out.Outcome.Legal == 0 {
-		out.Outcome, out.Note = nil, contradiction
-		return out, told, nil
-	}
-	out.Low, out.High = out.Outcome.MinPP, out.Outcome.MaxPP
-	return out, told, nil
+	out.Used, out.Notice, out.Low, out.High = used, noChance, pp(x.low), pp(x.high)
+	out.Outcome = &bounds.Outcome{ID: "case", Legal: x.legal, AMore: x.more, Tie: x.tie, BMore: x.less, MinPP: out.Low, MaxPP: out.High,
+		MinAssignment: labels(x.least), MaxAssignment: labels(x.most)}
+	return out, nil
 }
 
-// group hands a unit to the comparison, if only undetermined items are open.
-func (r *Result) group(row *Row) (bounds.Group, error) {
-	g := bounds.Group{ID: row.Unit, Label: row.Unit, Denominator: row.Denominator, Unknown: []string{}}
+// incomparable says why a unit cannot be compared. Only undetermined items may be open.
+func (r *Result) incomparable(row *Row) string {
 	for _, why := range row.Reasons {
-		if !one(why, HasOpen, Contradiction) {
-			return g, refuse(why)
+		if !one(why, HasOpen, Contradiction) || why == HasOpen && r.parts.policy.Kind == Keep {
+			return why
 		}
 	}
-	if row.Undetermined > 0 && r.parts.policy.Kind == Keep {
-		return g, refuse(HasOpen)
-	}
-	for _, e := range row.Entries {
-		if e.Status == coding.Labelled && *e.Value == "1" {
-			g.Positive++
-		}
-		if e.Status != coding.Undetermined || r.parts.policy.Kind != Bound {
-			continue
-		}
-		open := slices.DeleteFunc(slices.Clone(e.Items), func(id string) bool { return r.standing[id].status != coding.Undetermined })
-		if len(open) != 1 || slices.Contains(g.Unknown, open[0]) {
-			return g, refuse(Unsupported)
-		}
-		g.Unknown = append(g.Unknown, open[0])
-	}
-	return g, nil
-}
-
-// wide is the difference without any constraint, which needs no trying.
-func wide(g []bounds.Group) (low, high float64) {
-	at := func(i, more int) *big.Rat {
-		return big.NewRat(int64(100*(g[i].Positive+more)), int64(g[i].Denominator))
-	}
-	low, _ = new(big.Rat).Sub(at(0, 0), at(1, len(g[1].Unknown))).Float64()
-	high, _ = new(big.Rat).Sub(at(0, len(g[0].Unknown)), at(1, 0)).Float64()
-	return low, high
+	return ""
 }

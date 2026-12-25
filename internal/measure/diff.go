@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
@@ -33,7 +32,18 @@ type Totals struct {
 	Undetermined int      `json:"undetermined"`
 	Share        *string  `json:"share"`
 	Score        *string  `json:"score"`
+	Bounds       *Bounds  `json:"bounds"`
 	Reasons      []string `json:"reasons"`
+}
+
+func (t *Totals) same(o *Totals) bool {
+	ends := func(b *Bounds) [2]string {
+		if b == nil || b.Low == nil {
+			return [2]string{}
+		}
+		return [2]string{*b.Low, *b.High}
+	}
+	return t.Numerator == o.Numerator && t.Denominator == o.Denominator && t.Undetermined == o.Undetermined && ends(t.Bounds) == ends(o.Bounds)
 }
 
 type RowChange struct {
@@ -73,8 +83,11 @@ type Diff struct {
 	Rows       []RowChange  `json:"rows"`
 	Items      []ItemChange `json:"items"`
 	Offsetting bool         `json:"offsetting"`
+	// Constraints that do not hold for one of the two.
+	LapsedA []Constraint `json:"lapsed_a"`
+	LapsedB []Constraint `json:"lapsed_b"`
 
-	told []ruleset.Sighting
+	was, is *Result
 }
 
 // components are the parts that can be exchanged for another, in the order in which
@@ -135,10 +148,10 @@ func (x Spec) with(component string, value json.RawMessage) (Spec, error) {
 	return x, nil
 }
 
-// changed lists the components that differ. References to equal content are equal.
-// Two snapshots are, when one of them can stand in for the other: it has the
-// layers of both measurements, and the other has the same labels in its own.
-func (s *Store) changed(study refs.Study, a, b Spec) (out []Part, err error) {
+// changed lists the components that differ. Judgments are about one dataset and one
+// definition, and what was said of a group about one identity, so those are only the
+// same if they are the same version. Of the others equal content is enough.
+func changed(a, b *Spec, coding bool) (out []Part, err error) {
 	x, err := a.values()
 	if err != nil {
 		return nil, err
@@ -147,57 +160,65 @@ func (s *Store) changed(study refs.Study, a, b Spec) (out []Part, err error) {
 	if err != nil {
 		return nil, err
 	}
-	differ := func(component string, p, q *refs.Ref) {
-		if (p == nil) != (q == nil) || p != nil && p.SHA256 != q.SHA256 {
-			out = append(out, Part{component, x[component], y[component]})
-		}
+	alike := func(p, q *refs.Ref) bool { return p == q || p != nil && q != nil && p.SHA256 == q.SHA256 }
+	same := map[string]bool{
+		"dataset":             a.Dataset == b.Dataset,
+		"definition":          a.Definition == b.Definition,
+		"coding":              coding,
+		"identity":            a.Identity == b.Identity || a.Identity != nil && b.Identity != nil && *a.Identity == *b.Identity,
+		"window":              alike(a.Window, b.Window),
+		"denominator":         alike(&a.Denominator, &b.Denominator),
+		"undetermined_policy": alike(&a.Policy, &b.Policy),
 	}
-	differ("dataset", &a.Dataset, &b.Dataset)
-	differ("definition", &a.Definition, &b.Definition)
-	alike := a.Coding.SHA256 == b.Coding.SHA256
-	if !alike {
-		err = s.Read(study, func(r *Reader) error {
-			p, err := load[Coding](r, "coding", a.Coding)
-			if err != nil {
-				return err
-			}
-			q, err := load[Coding](r, "coding", b.Coding)
-			alike = p.standsFor(&q, a.Definition, b.Definition) || q.standsFor(&p, b.Definition, a.Definition)
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	if !alike {
-		out = append(out, Part{"coding", x["coding"], y["coding"]})
-	}
-	differ("identity", a.Identity, b.Identity)
-	differ("window", a.Window, b.Window)
-	differ("denominator", &a.Denominator, &b.Denominator)
-	differ("undetermined_policy", &a.Policy, &b.Policy)
-	for _, k := range components {
-		if len(k) > 6 && k[:6] == "score." && string(x[k]) != string(y[k]) {
+	for _, k := range append([]string{"dataset"}, components...) {
+		if alike, ok := same[k]; !ok && string(x[k]) != string(y[k]) || ok && !alike {
 			out = append(out, Part{k, x[k], y[k]})
 		}
 	}
 	return out, nil
 }
 
-// standsFor says whether this snapshot, in which one measurement has the layer of
-// own, also has the one that another uses of the other snapshot.
-func (c *Coding) standsFor(other *Coding, own, its refs.Ref) bool {
-	p, q := c.layer(its), other.layer(its)
-	return c.layer(own) != nil && p != nil && q != nil && p.same(*q)
+// common is the snapshot that can stand in for that of both measurements, or nil. It
+// has the layers of both, and it changes nothing about the constraints that hold.
+func (s *Store) common(study refs.Study, a, b *Result) (*refs.Ref, error) {
+	if a.Coding == b.Coding {
+		return &a.Coding, nil
+	}
+	var p, q Coding
+	err := s.Read(study, func(r *Reader) (err error) {
+		if p, err = load[Coding](r, "coding", a.Coding); err == nil {
+			q, err = load[Coding](r, "coding", b.Coding)
+		}
+		return err
+	})
+	holds := func(r *Result, in refs.Ref) bool {
+		x := r.Spec
+		x.Coding = in
+		used, _ := r.parts.policy.hold(x)
+		return len(used) == len(r.used)
+	}
+	switch {
+	case err != nil:
+		return nil, err
+	case p.standsFor(&q, b.Definition) && holds(b, a.Coding):
+		return &a.Coding, nil
+	case q.standsFor(&p, a.Definition) && holds(a, b.Coding):
+		return &b.Coding, nil
+	}
+	return nil, nil
+}
+
+// standsFor says whether this snapshot also has the layer of a definition that somebody
+// uses of the other.
+func (c *Coding) standsFor(other *Coding, definition refs.Ref) bool {
+	p, q := c.layer(definition), other.layer(definition)
+	return p != nil && q != nil && p.same(*q)
 }
 
 // Diff compares two stored measurements.
 func (s *Store) Diff(study refs.Study, by refs.Actor, a, b refs.Ref) (*Diff, error) {
 	out, err := s.diff(study, a, b)
-	if err != nil {
-		return nil, err
-	}
-	return show(s, study, by, out, out.told)
+	return show(s, study, by, out, err)
 }
 
 func (s *Store) diff(study refs.Study, a, b refs.Ref) (*Diff, error) {
@@ -209,8 +230,12 @@ func (s *Store) diff(study refs.Study, a, b refs.Ref) (*Diff, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Diff{A: a, B: b, Axes: [][2]string{}}
-	if out.Parts, err = s.changed(study, p.Spec, q.Spec); err != nil {
+	out := &Diff{A: a, B: b, Axes: [][2]string{}, LapsedA: p.Lapsed, LapsedB: q.Lapsed, was: p, is: q}
+	snapshot, err := s.common(study, p, q)
+	if err != nil {
+		return nil, err
+	}
+	if out.Parts, err = changed(&p.Spec, &q.Spec, snapshot != nil); err != nil {
 		return nil, err
 	}
 	out.Parts = list(out.Parts)
@@ -224,9 +249,11 @@ func (s *Store) diff(study refs.Study, a, b refs.Ref) (*Diff, error) {
 		out.Verdict, out.Component, out.Text = OneChanged, out.Parts[0].Component, "只有一项不同，差异来自这一项"
 	case len(out.Parts) == 2:
 		out.Verdict, out.Text = TwoChanged, "两项同时变化"
-		if out.Cross, err = s.cross(study, p.Spec, Axis(out.Parts[0]), Axis(out.Parts[1])); err == nil {
-			out.told = append(out.told, out.Cross.told...)
+		base := p.Spec
+		if snapshot != nil {
+			base.Coding = *snapshot
 		}
+		out.Cross, err = s.cross(study, base, Axis(out.Parts[0]), Axis(out.Parts[1]))
 	default:
 		out.Verdict, out.Text = ManyChanged, "多项同时变化，不归因"
 		for i, x := range out.Parts {
@@ -239,15 +266,14 @@ func (s *Store) diff(study refs.Study, a, b refs.Ref) (*Diff, error) {
 }
 
 func (r *Row) totals() *Totals {
-	return &Totals{r.Numerator, r.Denominator, r.Undetermined, r.Share, r.Score, r.Reasons}
+	return &Totals{r.Numerator, r.Denominator, r.Undetermined, r.Share, r.Score, r.Bounds, r.Reasons}
 }
 
 // compare lists every record that changed, even when the numbers did not.
 func (d *Diff) compare(p, q *Result) {
 	was, is := p.sides(), q.sides()
 	d.Items = []ItemChange{}
-	old, now := []string{}, []string{} // items of which each side is shown
-	touched := map[string]bool{}       // units with a record that changed
+	touched := map[string]bool{} // units with a record that changed
 	all := maps.Clone(was)
 	maps.Copy(all, is)
 	for _, id := range slices.Sorted(maps.Keys(all)) {
@@ -256,17 +282,10 @@ func (d *Diff) compare(p, q *Result) {
 			continue
 		}
 		d.Items = append(d.Items, c)
-		if len(c.A) > 0 {
-			old = append(old, id)
-		}
-		if len(c.B) > 0 {
-			now = append(now, id)
-		}
 		for _, x := range slices.Concat(c.A, c.B) {
 			touched[x.Unit] = true
 		}
 	}
-	d.told = slices.Concat(p.told(old), q.told(now))
 	d.Rows = []RowChange{}
 	rows := map[string][2]*Row{}
 	for i := range p.Rows {
@@ -285,9 +304,7 @@ func (d *Diff) compare(p, q *Result) {
 		if x[1] != nil {
 			c.B = x[1].totals()
 		}
-		if c.A != nil && c.B != nil && touched[unit] {
-			c.Offsetting = c.A.Numerator == c.B.Numerator && c.A.Denominator == c.B.Denominator && c.A.Undetermined == c.B.Undetermined
-		}
+		c.Offsetting = c.A != nil && c.B != nil && touched[unit] && c.A.same(c.B)
 		d.Offsetting = d.Offsetting || c.Offsetting
 		d.Rows = append(d.Rows, c)
 	}
@@ -297,13 +314,13 @@ func (d *Diff) compare(p, q *Result) {
 // joined rows count.
 func kinds(was, is []Side) []string {
 	out := []string{}
-	counts := func(list []Side) bool { return slices.ContainsFunc(list, Side.counts) }
+	counts := func(list []Side) bool { return slices.ContainsFunc(list, func(s Side) bool { return s.Counts }) }
 	switch a, b := counts(was), counts(is); {
 	case a && !b:
 		out = append(out, Left)
 	case b && !a:
 		out = append(out, Entered)
-	case a && b && !slices.Equal(labelsOf(was), labelsOf(is)):
+	case len(was) > 0 && len(is) > 0 && !slices.Equal(labelsOf(was), labelsOf(is)):
 		out = append(out, Relabelled)
 	}
 	into := func(list []Side) string {
@@ -331,12 +348,7 @@ func kinds(was, is []Side) []string {
 
 // labelsOf is what the item is taken for. It is the same in every unit.
 func labelsOf(list []Side) []string {
-	for _, x := range list {
-		if x.counts() {
-			return append([]string{x.Status}, x.Labels...)
-		}
-	}
-	return nil
+	return append([]string{list[0].Status}, list[0].Labels...)
 }
 
 // Axis is a component with two values for it.
@@ -355,8 +367,12 @@ type Cell struct {
 	Two  json.RawMessage `json:"two"`
 	Rows []Row           `json:"rows"`
 	Gap  []string        `json:"gap"`
+	// Reason says why the two do not go together. Then there are no rows.
+	Reason string `json:"reason"`
 	// Lapsed are the constraints that do not hold for this combination.
 	Lapsed []Constraint `json:"lapsed"`
+
+	of *Result
 }
 
 // Cross has the cells in the order of a and a, a and b, b and a, b and b.
@@ -364,8 +380,6 @@ type Cross struct {
 	One   Axis    `json:"one"`
 	Two   Axis    `json:"two"`
 	Cells [4]Cell `json:"cells"`
-
-	told []ruleset.Sighting
 }
 
 // Cross works out four combinations of two components.
@@ -375,10 +389,7 @@ func (s *Store) Cross(study refs.Study, by refs.Actor, q CrossRequest) (*Cross, 
 		return nil, err
 	}
 	out, err := s.cross(study, x.Spec, q.One, q.Two)
-	if err != nil {
-		return nil, err
-	}
-	return show(s, study, by, out, out.told)
+	return show(s, study, by, out, err)
 }
 
 func (s *Store) cross(study refs.Study, base Spec, one, two Axis) (*Cross, error) {
@@ -395,15 +406,18 @@ func (s *Store) cross(study refs.Study, base Spec, one, two Axis) (*Cross, error
 			if err != nil {
 				return nil, err
 			}
-			r, err := s.compute(study, x)
-			if err != nil {
-				return nil, err
+			c := Cell{One: a, Two: b, Rows: []Row{}, Gap: []string{}, Lapsed: []Constraint{}}
+			if c.of, err = s.compute(study, x); err != nil {
+				if c.Reason = reasonOf(err); c.Reason == "" {
+					return nil, err
+				}
+			} else {
+				c.Rows, c.Lapsed = c.of.Rows, c.of.Lapsed
 			}
-			c := Cell{One: a, Two: b, Rows: r.Rows, Gap: []string{}, Lapsed: r.Lapsed}
-			for _, row := range r.Rows {
+			for _, row := range c.Rows {
 				c.Gap = append(c.Gap, row.Gap...)
 			}
-			out.Cells[n], out.told = c, append(out.told, r.told(shownIn(r.Rows...))...)
+			out.Cells[n] = c
 			n++
 		}
 	}

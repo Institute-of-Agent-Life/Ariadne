@@ -94,7 +94,7 @@ func TestP11_T02_Cross(t *testing.T) {
 			excluded := map[string]string{}
 			for _, e := range r.Entries {
 				if e.Status == coding.Excluded {
-					excluded[l.short(x.dataset, e.Items...)] = e.Reason
+					excluded[l.short(x.dataset, ids(e.Items)...)] = e.Reason
 				}
 			}
 			equal(t, excluded, w.Excluded)
@@ -176,6 +176,42 @@ func TestP11_T02_Cross(t *testing.T) {
 	at["same"] = l.measure("", 0, same)
 	equal(t, diff("keep1", "same").Verdict, Same)
 	equal(t, []any{diff("keep1", "variant").Component, diff("keep2", "variant").Component}, []any{"definition", "coding"})
+	// The new one can stand in for the old one in all four cells, but not the other way
+	// round. So whoever comes first, the first and the last are what was measured.
+	there, back := diff("merge1", "variant"), diff("variant", "merge1")
+	for i := range 4 {
+		equal(t, there.Cross.Cells[i].Rows, back.Cross.Cells[3-i].Rows)
+	}
+	equal(t, []any{len(there.Parts), there.Cross.Cells[0].Rows, there.Cross.Cells[3].Rows}, []any{2, l.computed(at["merge1"]).Rows, l.computed(at["variant"]).Rows})
+	// Of two snapshots without the layer of the other, neither can. What does not go
+	// together says so, and the rest is there.
+	lone := func(version int) refs.Ref {
+		s := x.cell(coding.Keep, version)
+		s.Coding = l.snap(x.dataset, s.Definition)
+		return l.measure("", 0, s)
+	}
+	at["only1"], at["only3"] = lone(1), lone(3)
+	d = diff("only1", "only3")
+	got := []string{}
+	for _, c := range d.Cross.Cells {
+		got = append(got, fmt.Sprint(len(c.Rows), c.Reason))
+	}
+	equal(t, []any{d.Component, d.Axes, got}, []any{"", [][2]string{}, []string{"1", "0layer_missing", "0layer_missing", "1"}})
+	later := x.cell(coding.Merge, 3)
+	later.Coding = l.snapped(l.measurementOf(at["only1"]).Coding.ID, 1, x.dataset, x.definitions[2])
+	at["later"] = l.measure("", 0, later)
+	equal(t, []any{len(diff("only1", "later").Parts), diff("only1", "later").Cross.Cells[3].Rows}, []any{2, l.computed(at["later"]).Rows})
+	// A share takes no weight but one. A mean does.
+	mean := x.spec
+	mean.Score = Score{"+", []Weight{{"positive", "2"}}, Mean, Leave}
+	at["mean"] = l.measure("", 0, mean)
+	d = diff("merge1", "mean")
+	equal(t, []any{d.Verdict, len(d.Rows), d.Cross.Cells[0].Rows, len(d.Cross.Cells[2].Rows), d.Cross.Cells[3].Rows}, []any{TwoChanged, 1, l.computed(at["merge1"]).Rows, 0, l.computed(at["mean"]).Rows})
+	for i, c := range d.Cross.Cells {
+		if (c.Reason == "") != (i != 2) {
+			t.Fatal(i, c.Reason)
+		}
+	}
 
 	// Another dataset is only listed beside it.
 	other := l.data("id,text\nr1,别的\n")
@@ -233,9 +269,14 @@ func TestP11_R08_08_Score(t *testing.T) {
 
 	// An account counts once, and has a label if one of its comments has it.
 	x.Policy, x.Denominator = l.policy(Handling{Kind: Keep}), l.counting(Counting{Unit: PerAccount, Per: "app"})
-	one := l.computed(l.measure("", 0, x)).row(t, "1")
+	accounts := l.computed(l.measure("", 0, x))
+	one := accounts.row(t, "1")
 	equal(t, brief(one), "1 2 0 - - unclear") // of one comment nobody knows the account
 	equal(t, []any{one.Entries[slices.IndexFunc(one.Entries, func(e Entry) bool { return e.Status == Unclear })].Lacks, one.Missing}, []any{[]string{"account"}, rawdata.Unknown})
+	// What each of its comments is stays there, whatever the account is.
+	two := accounts.row(t, "2")
+	e, f := l.said(dataset, two, "e"), l.said(dataset, two, "f")
+	equal(t, []any{brief(two), two.Entries[0].Status, e.Status, e.Labels, f.Status, f.Reason, f.Labels}, []any{"1 1 0 1/1 1", coding.Labelled, coding.Labelled, []string{"slow"}, coding.Excluded, "text_missing", []string{}})
 
 	for name, c := range map[string]struct {
 		change func(*Score)
@@ -285,7 +326,7 @@ func TestFilter(t *testing.T) {
 	equal(t, []any{brief(r), r.Missing}, []any{"1 1 0 - - unclear", rawdata.Unknown})
 	for _, e := range r.Entries {
 		if e.Status == Unclear {
-			equal(t, []any{l.short(dataset, e.Items...), e.Lacks}, []any{"c", []string{"field:app"}})
+			equal(t, []any{l.short(dataset, ids(e.Items)...), e.Lacks}, []any{"c", []string{"field:app"}})
 		}
 	}
 	bad := ruleset.Expr{Label: "fast"}
@@ -294,6 +335,15 @@ func TestFilter(t *testing.T) {
 	refused(t, err, "unknown_label:fast")
 	_, err = l.SaveDenominator(study, me, DenominatorRequest{l.head("", 0), Counting{Unit: PerRecord, Per: Whole, Filter: &ruleset.Expr{}}})
 	names(t, err, "expr")
+
+	// Of one comment of an account nobody knows the version, and another one is not
+	// judged yet. That is a gap all the same.
+	dataset = l.data("id,text,app,account\ng,不错,1,s\nh,很好,,s\n")
+	l.judge(dataset, nil, d, "h")
+	x.Dataset, x.Coding = dataset, l.snap(dataset, d)
+	x.Denominator = l.counting(Counting{Unit: PerAccount, Filter: &ruleset.Expr{Field: "app", In: []string{"1"}}})
+	r = l.computed(l.measure("", 0, x)).row(t, Whole)
+	equal(t, []any{l.short(dataset, r.Gap...), r.Reasons, l.said(dataset, r, "g").Status, l.said(dataset, r, "h").Lacks}, []any{"g", []string{NotClear, NoLabels}, coding.NotCovered, []string{"field:app"}})
 }
 
 // The parts of a merged comment can say different things. Then it waits for the
@@ -305,12 +355,15 @@ func TestMergedParts(t *testing.T) {
 	d := l.define("", 0, tone("positive", "negative"))
 	l.labelled(dataset, d, "a:positive b:negative c:negative")
 	x := Spec{Dataset: dataset, Definition: d, Identity: l.grouped(dataset, coding.Merge, "a", "b"), Denominator: l.counting(Counting{}), Policy: l.policy(Handling{Kind: Keep}), Score: share("positive")}
-	row := func() string {
+	row := func(conflict bool) string {
 		t.Helper()
 		x.Coding = l.snap(dataset, d)
-		return brief(l.computed(l.measure("", 0, x)).row(t, Whole))
+		r := l.computed(l.measure("", 0, x)).row(t, Whole)
+		a, b := l.said(dataset, r, "a"), l.said(dataset, r, "b")
+		equal(t, []any{a.Conflict, b.Status, b.Reason, b.Into}, []any{conflict, coding.Excluded, coding.Merge, l.items(dataset, "a")[0]})
+		return brief(r)
 	}
-	equal(t, row(), "0 2 1 - - undetermined")
+	equal(t, row(true), "0 2 1 - - undetermined")
 	var u coding.Unit
 	l.read(func(r *Reader) error {
 		list, err := r.Units(dataset, x.Identity, d)
@@ -322,9 +375,43 @@ func TestMergedParts(t *testing.T) {
 		return err
 	})
 	must(t, l.Coding.ResolveGroup(study, me, coding.ResolveRequest{RequestID: l.next(), Resolution: coding.Resolution{Identity: *x.Identity, Definition: d, StateSHA256: u.StateSHA256, Claims: l.says(dataset, "a", "positive"), Reason: "原文如此"}}))
-	equal(t, row(), "1 2 0 1/2 0.5")
+	equal(t, row(false), "1 2 0 1/2 0.5")
+	// It is about this list of groups and not another.
+	same := x.Identity
+	x.Identity = l.grouped(dataset, coding.Merge, "a", "b")
+	equal(t, row(true), "0 2 1 - - undetermined")
+	x.Identity = same
+	equal(t, row(false), "1 2 0 1/2 0.5")
 	l.judge(dataset, nil, d, "b", "negative")
-	equal(t, row(), "0 2 1 - - undetermined")
+	equal(t, row(true), "0 2 1 - - undetermined")
+	// That nobody could tell what both are is no conflict.
+	l.judge(dataset, nil, d, "a", unsure)
+	l.judge(dataset, nil, d, "b", unsure)
+	equal(t, row(false), "0 2 1 - - undetermined")
+}
+
+// Two definitions with the same words are two. What somebody judged by one says nothing
+// about the other.
+func TestSameWords(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	dataset := l.data("id,text\na,很慢\n")
+	p, q := l.define("", 0, tone("slow")), l.define("", 0, tone("slow"))
+	equal(t, p.SHA256, q.SHA256)
+	l.labelled(dataset, p, "a:slow")
+	l.judge(dataset, nil, q, "a")
+	x := Spec{Dataset: dataset, Definition: p, Coding: l.snap(dataset, p, q), Denominator: l.counting(Counting{}), Policy: l.policy(Handling{Kind: Keep}), Score: share("slow")}
+	y := x
+	y.Definition = q
+	d, err := l.Diff(study, me, l.measure("", 0, x), l.measure("", 0, y))
+	must(t, err)
+	equal(t, []any{d.Verdict, d.Component, d.Rows[0].A.Score, d.Rows[0].B.Score}, []any{OneChanged, "definition", "1", "0"})
+	// A policy with the same words is the same.
+	y = x
+	y.Policy = l.policy(Handling{Kind: Keep})
+	d, err = l.Diff(study, me, l.measure("", 0, x), l.measure("", 0, y))
+	must(t, err)
+	equal(t, d.Verdict, Same)
 }
 
 func TestSnapshot(t *testing.T) {
@@ -464,7 +551,7 @@ func TestDenominator(t *testing.T) {
 		Denominator: l.counting(Counting{Unit: PerIssue, Issues: []refs.Ref{about("闪退", "闪退", 0, "a"), about("慢", "很慢", 3, "a")}})}
 	r := l.computed(l.measure("", 0, x)).row(t, Whole)
 	equal(t, brief(r), "2 2 0 2/2 1")
-	equal(t, l.with(dataset, r, func(e Entry) bool { return e.Reason == noIssue }), "b c")
+	equal(t, l.aside(dataset, r, noIssue), "b c")
 
 	// The second version of a comment does not mention the issue of the first.
 	b1, s1 := l.enter("edited", "2025-01-01", "2025-05-01", "id,text\ne,闪退\n")
@@ -488,7 +575,7 @@ func TestDenominator(t *testing.T) {
 	y := x
 	y.Dataset, y.Coding, y.Denominator = both, l.snap(both, d), l.counting(Counting{Unit: PerIssue, Issues: []refs.Ref{o.Ref}})
 	r = l.computed(l.measure("", 0, y)).row(t, Whole)
-	equal(t, []string{brief(r), l.with(both, r, func(e Entry) bool { return e.Reason == noIssue })}, []string{"1 1 0 1/1 1", "v2"})
+	equal(t, []string{brief(r), l.aside(both, r, noIssue)}, []string{"1 1 0 1/1 1", "v2"})
 
 	x.Denominator = l.counting(Counting{Unit: PerRow})
 	_, err = l.SaveMeasurement(study, me, MeasurementRequest{l.head("", 0), x})
@@ -514,6 +601,7 @@ func TestJoinedRows(t *testing.T) {
 		joins = append(joins, o.Ref)
 	}
 	d := l.define("", 0, tone("slow"))
+	c := Counting{Unit: PerRow, Threshold: &rawdata.Threshold{Op: ">=", Value: 4, CountBasis: rawdata.PreFilter, Rounding: "before"}}
 	ask := func(joins ...refs.Ref) (refs.Ref, error) {
 		o, err := l.Raw.CreateDataset(study, me, rawdata.DatasetRequest{RequestID: l.next(), Joins: joins, Selection: rawdata.Selection{
 			Batches: []refs.Ref{left.Ref}, Schemas: []refs.Ref{left.Schema}, AsOf: day("2025-12-31"), CountBasis: rawdata.PerCapture, Deleted: "exclude"}})
@@ -521,15 +609,25 @@ func TestJoinedRows(t *testing.T) {
 		l.learn(o.Ref)
 		l.labelled(o.Ref, d, "a:slow c:slow")
 		l.judge(o.Ref, nil, d, "b")
-		x := Spec{Dataset: o.Ref, Definition: d, Coding: l.snap(o.Ref, d), Denominator: l.counting(Counting{Unit: PerRow}), Policy: l.policy(Handling{Kind: Keep}), Score: share("slow")}
+		x := Spec{Dataset: o.Ref, Definition: d, Coding: l.snap(o.Ref, d), Denominator: l.counting(c), Policy: l.policy(Handling{Kind: Bound}), Score: share("slow")}
 		o, err = l.SaveMeasurement(study, me, MeasurementRequest{l.head("", 0), x})
 		return o.Ref, err
 	}
 	m, err := ask(joins[0])
 	must(t, err)
-	r := l.computed(m)
-	equal(t, brief(r.row(t, Whole)), "2 3 0 2/3 0.6666666666666666")
-	equal(t, l.with(r.Dataset, r.row(t, Whole), func(e Entry) bool { return e.Reason == noRow }), "c")
+	r := l.computed(m).row(t, Whole)
+	equal(t, []any{brief(r), r.Threshold.Pre, r.Threshold.Post}, []any{"2 3 0 - - below_threshold", 3, 3})
+	c.Threshold.Value = 3
+	m, err = ask(joins[0])
+	must(t, err)
+	all := l.computed(m)
+	equal(t, brief(all.row(t, Whole)), "2 3 0 2/3 0.6666666666666666")
+	equal(t, l.aside(all.Dataset, all.row(t, Whole), noRow), "c")
+	// Both rows of one comment are what it is, so they are never told apart.
+	x := l.measurementOf(m)
+	l.judge(x.Dataset, nil, d, "a", unsure)
+	x.Coding = l.snap(x.Dataset, d)
+	equal(t, ends(l.computed(l.measure("", 0, x)).row(t, Whole).Bounds), "0/3 2/3 0 0.6666666666666666 2 2 0 ")
 	_, err = ask(joins...)
 	refused(t, err, "join_missing_or_ambiguous") // rows of two tables are not one kind of thing
 }

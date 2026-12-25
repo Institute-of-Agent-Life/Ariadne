@@ -74,10 +74,11 @@ func (l Layer) same(o Layer) bool {
 }
 
 // Coding is a snapshot of the labels of a dataset with a layer for each version of
-// a definition.
+// a definition. A layer can be older than the version, which was made after LastSeq.
 type Coding struct {
 	Schema  string   `json:"schema"`
 	Dataset refs.Ref `json:"dataset"`
+	LastSeq int      `json:"last_seq"`
 	Layers  []Layer  `json:"layers"`
 }
 
@@ -118,6 +119,7 @@ type label struct {
 type origin struct {
 	From string    `json:"from"`
 	Set  *refs.Ref `json:"set"`
+	rule *refs.Ref // whose label it is, as State.Rule
 }
 
 // settled is what the researcher said of a merged group whose members differ.
@@ -134,16 +136,60 @@ type labels struct {
 	Groups     []settled `json:"groups"`
 }
 
+// snapshot is a version, which names the items that no label fits.
+type snapshot struct {
+	refs.Object
+	says []ruleset.Sighting
+}
+
+func (x *snapshot) told() []ruleset.Sighting { return x.says }
+
+// trace finds the rules that gave those items their labels.
+func (x *snapshot) trace(r *Reader) error {
+	c, err := refs.Read[Coding](x.Object)
+	if err != nil {
+		return err
+	}
+	log, err := r.Log(c.Dataset)
+	if err != nil {
+		return err
+	}
+	for i := range c.Layers {
+		l, by, items := &c.Layers[i], map[string]*label{}, map[string]bool{}
+		from, err := origins(log, l.UptoSeq)
+		if err != nil {
+			return err
+		}
+		for _, item := range l.Unmapped {
+			by[item], items[item] = &label{State: coding.State{Rule: from[coding.Key{Item: item, Definition: l.LabelMap.From}].rule}}, true
+		}
+		x.says = append(x.says, l.told(c.Dataset, by, items)...)
+	}
+	return nil
+}
+
 // SaveCoding takes a snapshot. The labels of each layer lie beside it, under the
 // digest that it names.
 func (s *Store) SaveCoding(study refs.Study, by refs.Actor, q CodingRequest) (refs.Object, error) {
+	x := &snapshot{}
+	var err error
+	if x.Object, err = s.snap(study, by, q); err == nil {
+		err = s.Read(study, x.trace)
+	}
+	if x, err = show(s, study, by, x, err); err != nil {
+		return refs.Object{}, err
+	}
+	return x.Object, nil
+}
+
+func (s *Store) snap(study refs.Study, by refs.Actor, q CodingRequest) (refs.Object, error) {
 	if !by.IsResearcher() {
 		return refs.Object{}, refs.ErrIdentity
 	}
 	if done, ok, err := s.Journal.Answered(s.request(study, by, q.RequestID, "coding", q)); err != nil {
 		return refs.Object{}, err
 	} else if ok {
-		return done.Outputs[0], nil
+		return sole(done, "coding")
 	}
 	var files [][]byte
 	err := s.Read(study, func(r *Reader) (err error) { _, files, err = r.freeze(q, by); return err })
@@ -163,7 +209,7 @@ func (s *Store) SaveCoding(study refs.Study, by refs.Actor, q CodingRequest) (re
 }
 
 func (r *Reader) freeze(q CodingRequest, by refs.Actor) (Coding, [][]byte, error) {
-	out := Coding{Schema: "ariadne.coding/v1", Dataset: q.Dataset, Layers: []Layer{}}
+	out := Coding{Schema: "ariadne.coding/v1", Dataset: q.Dataset, LastSeq: q.LastSeq, Layers: []Layer{}}
 	f, err := r.Frame(q.Dataset)
 	if err != nil {
 		return out, nil, err
@@ -199,7 +245,7 @@ func (r *Reader) freeze(q CodingRequest, by refs.Actor) (Coding, [][]byte, error
 	if err != nil {
 		return out, nil, err
 	}
-	from, err := origins(log)
+	from, err := origins(log, log.Last)
 	if err != nil {
 		return out, nil, err
 	}
@@ -225,6 +271,13 @@ func (r *Reader) freeze(q CodingRequest, by refs.Actor) (Coding, [][]byte, error
 			out.Layers = append(out.Layers, l)
 		}
 	}
+	for i := range out.Layers {
+		if !named[out.Layers[i].Definition] { // an old one, which may have lost its labels
+			if _, err = r.store.labels(r.Study, &out.Layers[i]); err != nil {
+				return out, nil, err
+			}
+		}
+	}
 	return out, files, nil
 }
 
@@ -245,21 +298,25 @@ func (r *Reader) prefix(dataset refs.Ref, upto int) (string, error) {
 	return fs.Hash(b.Bytes()), nil
 }
 
-// origins finds the judgment that each state goes back to. Locking an item changes
-// its state, but not who judged it.
-func origins(log *coding.Log) (map[coding.Key]origin, error) {
+// origins finds the judgment that each state goes back to, as it was after some line of
+// the log. Locking an item changes its state, but not who judged it.
+func origins(log *coding.Log, upto int) (map[coding.Key]origin, error) {
 	out := map[coding.Key]origin{}
 	for _, e := range log.Events {
-		if !one(e.Type, coding.JudgedEvent, coding.ReturnedEvent, coding.AppliedEvent) {
+		if e.Seq > upto || !one(e.Type, coding.JudgedEvent, coding.ReturnedEvent, coding.AppliedEvent) {
 			continue
 		}
 		var x struct {
-			Definition refs.Ref `json:"definition"`
+			Definition refs.Ref  `json:"definition"`
+			Ruleset    *refs.Ref `json:"ruleset"`
 		}
 		if json.Unmarshal(e.Body, &x) != nil {
 			return nil, refs.ErrDamaged
 		}
-		out[coding.Key{Item: e.Item, Definition: x.Definition}] = origin{e.ID, e.Set}
+		if e.Type != coding.AppliedEvent { // it took a label of the rules back
+			x.Ruleset = nil
+		}
+		out[coding.Key{Item: e.Item, Definition: x.Definition}] = origin{e.ID, e.Set, x.Ruleset}
 	}
 	return out, nil
 }
@@ -283,7 +340,7 @@ func (r *Reader) fill(l *Layer, f *coding.Frame, log *coding.Log, from map[codin
 		return nil, err
 	}
 	out := labels{Schema: "ariadne.labels/v1", Definition: l.Definition, States: []label{}, Groups: []settled{}}
-	missing := []string{}
+	missing, by := []string{}, map[string]*label{}
 	for _, x := range f.Items {
 		left := false
 		for _, definition := range under {
@@ -298,7 +355,9 @@ func (r *Reader) fill(l *Layer, f *coding.Frame, log *coding.Log, from map[codin
 			s := label{State: *old, origin: from[old.Key]}
 			if definition != l.Definition {
 				ok, unnamed := s.translate(l, &d, x)
-				missing = append(missing, unnamed...)
+				if missing = append(missing, unnamed...); len(unnamed) > 0 {
+					by[x.ID] = &s
+				}
 				if !ok {
 					l.Unmapped = append(l.Unmapped, x.ID)
 					break
@@ -312,7 +371,11 @@ func (r *Reader) fill(l *Layer, f *coding.Frame, log *coding.Log, from map[codin
 		}
 	}
 	if slices.Sort(missing); len(missing) > 0 {
-		return nil, refuse(slices.Compact(missing)...)
+		items := map[string]bool{}
+		for item := range by {
+			items[item] = true
+		}
+		return nil, &telling{refuse(slices.Compact(missing)...), l.told(f.Dataset, by, items)}
 	}
 	for _, e := range log.Events {
 		var x coding.Resolution

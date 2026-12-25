@@ -36,14 +36,33 @@ const (
 	Unsupported    = "bounds_unsupported"
 )
 
-// Entry is one thing that a denominator is about, with the items that speak for it.
-type Entry struct {
-	Object string   `json:"object"`
-	Items  []string `json:"items"`
+// ItemState is what an item is by itself, whatever the others that speak for the same
+// thing are.
+type ItemState struct {
 	Status string   `json:"status"`
 	Labels []string `json:"labels"`
 	Reason string   `json:"reason"` // why it is excluded
+	Into   string   `json:"into"`   // the item that it was merged into
 	Lacks  []string `json:"lacks"`  // what nobody knows of it
+	// Conflict says that the members of its group do not agree, and that the
+	// researcher has not said yet what holds.
+	Conflict bool `json:"label_conflict"`
+}
+
+type Member struct {
+	Item string `json:"item"`
+	ItemState
+}
+
+// Entry is one thing that a denominator is about, with the items that speak for it.
+type Entry struct {
+	Object string   `json:"object"` // empty when nobody knows which it is
+	Items  []Member `json:"items"`
+	Status string   `json:"status"`
+	Labels []string `json:"labels"`
+	Reason string   `json:"reason"`
+	Lacks  []string `json:"lacks"`
+	Counts bool     `json:"counts"` // it is in the denominator
 	Value  *string  `json:"value"`  // what it adds to the numerator
 }
 
@@ -65,14 +84,18 @@ type Row struct {
 	Bounds       *Bounds          `json:"bounds"`
 	Threshold    *rawdata.Verdict `json:"threshold"`
 	Entries      []Entry          `json:"entries"`
+	NoObject     []Member         `json:"no_object"` // items that speak for nothing that is counted
 }
 
 // Result is a measurement worked out.
 type Result struct {
 	Measurement *refs.Ref `json:"measurement"`
 	Spec
-	Rows    []Row         `json:"rows"`
-	NoUnit  []string      `json:"no_unit"` // items that do not say of what unit they are
+	Rows   []Row    `json:"rows"`
+	NoUnit []string `json:"no_unit"` // items that do not say of what unit they are
+	// NoEvent are items that do not say when it was, or their record if the dataset
+	// has none of its items any more.
+	NoEvent []string      `json:"no_event"`
 	Outside []string      `json:"outside"` // items in no window
 	Edge    *rawdata.Edge `json:"edge"`
 	// Lapsed are constraints about another snapshot, definition or label. They
@@ -80,18 +103,20 @@ type Result struct {
 	Lapsed []Constraint `json:"lapsed"`
 
 	parts    *parts
-	given    *labels
+	states   map[string]*label // by item
 	standing map[string]*standing
+	used     []Constraint
+	truth    *solved
+	// What the rules could have made of an object, as far as it was worked out.
+	sets    [][]string
+	reached map[string][2]*big.Rat
 }
 
 // Compute works out a stored measurement. Whoever asks is shown what the rules made
 // of its items.
 func (s *Store) Compute(study refs.Study, by refs.Actor, measurement refs.Ref) (*Result, error) {
 	out, err := s.result(study, measurement)
-	if err != nil {
-		return nil, err
-	}
-	return show(s, study, by, out, out.told(shownIn(out.Rows...)))
+	return show(s, study, by, out, err)
 }
 
 // result works it out for this package, which shows no item of it.
@@ -127,10 +152,14 @@ func (s *Store) compute(study refs.Study, x Spec) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	var seen *rawdata.Observed
+	var seen *watched
 	joined := map[string][]string{}
 	err = s.Raw.Read(study, func(r *rawdata.Reader) (err error) {
 		if x.Window != nil {
+			d, err := r.Dataset(x.Dataset)
+			if err != nil {
+				return err
+			}
 			name := func(unit string) string {
 				if p.denominator.Per == Whole {
 					return ""
@@ -141,7 +170,8 @@ func (s *Store) compute(study refs.Study, x Spec) (*Result, error) {
 			for _, e := range p.denominator.Events {
 				q.Events[name(e.Unit)] = e.At
 			}
-			if seen, err = r.Observe(q); err != nil {
+			seen = &watched{early: p.window.AsOf.Before(d.AsOf)}
+			if seen.Observed, err = r.Observe(q); err != nil {
 				return err
 			}
 		}
@@ -159,25 +189,31 @@ func (s *Store) compute(study refs.Study, x Spec) (*Result, error) {
 	return p.count(given, seen, joined)
 }
 
+// watched is what the window shows. An early one is of a time before that of the
+// dataset, which can have lost records since.
+type watched struct {
+	*rawdata.Observed
+	early bool
+}
+
 // standing is what one item of the dataset comes to.
 type standing struct {
-	id     string
-	item   *coding.Item // nil if the dataset does not have it
-	status string
-	labels []string
-	reason string
-	lacks  []string
-	into   string // the item that stands for it
-	// without says that the filter leaves it out whatever its labels are.
-	without bool
+	Member
+	item *coding.Item // nil if the dataset does not have it
+	// labelled and own are what is known of its labels, whether or not it counts.
+	labelled bool
+	own      []string
+	unjudged bool // it could count, and nobody gave it a label
+	hangs    bool // only its labels tell the filter whether it counts
+}
+
+func (s *standing) exclude(why string) {
+	s.Status, s.Reason, s.Labels = coding.Excluded, why, []string{}
 }
 
 // standings applies the identity, the definition and the filter to every item.
-func (p *parts) standings(given *labels) (map[string]*standing, error) {
-	states, in := map[string]*label{}, map[string]int{}
-	for i := range given.States {
-		states[given.States[i].Item] = &given.States[i]
-	}
+func (p *parts) standings(states map[string]*label, groups []settled) (map[string]*standing, error) {
+	in := map[string]int{}
 	for i, g := range p.identity.Groups {
 		if g.Decision != coding.Keep {
 			for _, item := range g.Members {
@@ -187,23 +223,24 @@ func (p *parts) standings(given *labels) (map[string]*standing, error) {
 	}
 	out := map[string]*standing{}
 	for _, x := range p.frame.Items {
-		s := &standing{id: x.ID, item: x, labels: []string{}}
+		s := &standing{Member: Member{x.ID, ItemState{Lacks: []string{}}}, item: x}
 		out[x.ID] = s
+		s.take(states[x.ID])
 		i, grouped := in[x.ID]
 		why := p.definition.Judgeable(x)
 		switch {
 		case grouped && p.identity.Groups[i].Decision == coding.Exclude:
-			s.status, s.reason = coding.Excluded, coding.Exclude
+			s.exclude(coding.Exclude)
 		case grouped && *p.identity.Groups[i].Representative != x.ID:
-			s.status, s.reason, s.into = coding.Excluded, coding.Merge, *p.identity.Groups[i].Representative
+			s.exclude(coding.Merge)
+			s.Into = *p.identity.Groups[i].Representative
 		case len(why) > 0:
-			s.status, s.reason = coding.Excluded, why[0]
+			s.exclude(why[0])
 		case grouped:
-			p.merged(s, p.identity.Groups[i].Members, states, given.Groups)
-		default:
-			s.take(states[x.ID])
+			p.merged(s, p.identity.Groups[i].Members, states, groups)
 		}
-		if s.status == coding.Excluded || p.denominator.Filter == nil {
+		s.unjudged = s.Status == coding.NotCovered
+		if s.Status == coding.Excluded || p.denominator.Filter == nil {
 			continue
 		}
 		if err := p.filter(s); err != nil {
@@ -224,17 +261,21 @@ func statusOf(x *label) string {
 }
 
 func (s *standing) take(x *label) {
-	if s.status = statusOf(x); s.status == coding.Labelled {
-		s.labels = x.Labels.IDs()
+	if s.be(statusOf(x), nil); s.Status == coding.Labelled {
+		s.be(s.Status, x.Labels.IDs())
 	}
+}
+
+func (s *standing) be(status string, labels []string) {
+	s.Status, s.Labels = status, list(labels)
+	s.labelled, s.own = status == coding.Labelled, s.Labels
 }
 
 // merged takes the label of the representative if no member says otherwise. If one
 // does, nobody knows what the group is until the researcher says so, and that
 // holds as long as nothing about a member changes.
 func (p *parts) merged(s *standing, members []string, states map[string]*label, groups []settled) {
-	s.take(states[s.id])
-	conflict, all := false, []coding.State{}
+	all := []coding.State{}
 	for _, item := range members {
 		x := states[item]
 		if x == nil {
@@ -242,20 +283,22 @@ func (p *parts) merged(s *standing, members []string, states map[string]*label, 
 			continue
 		}
 		all = append(all, x.State)
-		conflict = conflict || statusOf(x) != s.status || !slices.Equal(x.Labels.IDs(), s.labels)
+		s.Conflict = s.Conflict || statusOf(x) != s.Status || !slices.Equal(x.Labels.IDs(), s.Labels)
 	}
-	if !conflict {
+	if !s.Conflict {
 		return
 	}
-	s.status, s.labels = coding.Undetermined, []string{}
+	s.be(coding.Undetermined, nil)
 	b, _ := json.Marshal(all)
 	sha := fs.Hash(b)
 	for _, g := range groups {
-		if g.Item == s.id && g.Identity == *p.Identity && g.StateSHA256 == sha {
-			s.status, s.labels = coding.Labelled, g.Claims.IDs()
-			if g.Claims == nil {
-				s.status = coding.Undetermined
-			}
+		if g.Item != s.Item || g.Identity != *p.Identity || g.StateSHA256 != sha {
+			continue
+		}
+		if s.Conflict = false; g.Claims == nil {
+			s.be(coding.Undetermined, nil)
+		} else {
+			s.be(coding.Labelled, g.Claims.IDs())
 		}
 	}
 }
@@ -269,21 +312,24 @@ func (p *parts) filter(s *standing) error {
 	}
 	is, lacks, err := p.denominator.Filter.Ask(s.item, templates, func(label string) ruleset.Truth {
 		switch {
-		case s.status != coding.Labelled:
+		case s.Status != coding.Labelled:
 			return ruleset.Unknown
-		case slices.Contains(s.labels, label):
+		case slices.Contains(s.Labels, label):
 			return ruleset.Yes
 		}
 		return ruleset.No
 	})
+	if err != nil {
+		return err
+	}
 	switch is {
 	case ruleset.No:
-		s.status, s.reason, s.labels = coding.Excluded, filtered, []string{}
-		is, _, err = p.denominator.Filter.Ask(s.item, templates, nil)
-		s.without = is == ruleset.No
+		s.exclude(filtered)
 	case ruleset.Unknown:
-		s.status, s.lacks, s.labels = Unclear, lacks, []string{}
+		s.Status, s.Lacks, s.Labels = Unclear, list(lacks), []string{}
 	}
+	is, _, err = p.denominator.Filter.Ask(s.item, templates, nil)
+	s.hangs = is == ruleset.Unknown
 	return err
 }
 
@@ -291,7 +337,7 @@ func (p *parts) filter(s *standing) error {
 // is a reason, or something that nobody knows.
 func (p *parts) objects(s *standing, joined map[string][]string) (names []string, reason, lacks string) {
 	if s.item == nil {
-		return []string{s.id}, "", ""
+		return []string{s.Item}, "", ""
 	}
 	switch p.denominator.Unit {
 	case PerAccount:
@@ -302,7 +348,7 @@ func (p *parts) objects(s *standing, joined map[string][]string) (names []string
 	case PerIssue:
 		return p.about[version{s.item.Record, s.item.Version}], noIssue, ""
 	case PerRow:
-		return joined[s.id], noRow, ""
+		return joined[s.Item], noRow, ""
 	}
 	return []string{s.item.Record}, "", ""
 }
@@ -314,7 +360,7 @@ type place struct {
 	items []string
 }
 
-func (p *parts) places(out *Result, seen *rawdata.Observed) []place {
+func (p *parts) places(out *Result, seen *watched) []place {
 	list := []place{}
 	if seen != nil {
 		inside := map[string]bool{}
@@ -329,7 +375,8 @@ func (p *parts) places(out *Result, seen *rawdata.Observed) []place {
 				inside[id] = true
 			}
 		}
-		out.NoUnit = append(out.NoUnit, seen.NoUnit...)
+		out.NoUnit = p.itemsOf(seen.NoUnit, func(x *coding.Item) bool { return x.Column(p.denominator.Per) == "" })
+		out.NoEvent = p.itemsOf(seen.NoEvent, func(x *coding.Item) bool { return x.EventAt == nil })
 		for _, x := range p.frame.Items {
 			if !inside[x.ID] {
 				out.Outside = append(out.Outside, x.ID)
@@ -358,15 +405,68 @@ func (p *parts) places(out *Result, seen *rawdata.Observed) []place {
 	return list
 }
 
-func (p *parts) count(given *labels, seen *rawdata.Observed, joined map[string][]string) (*Result, error) {
-	out := &Result{Spec: p.Spec, Rows: []Row{}, NoUnit: []string{}, Outside: []string{}, Lapsed: []Constraint{}, parts: p, given: given}
+// itemsOf lists the items of some records that lack something. If none does any more
+// it is all of them, and a record that has none gives its own name.
+func (p *parts) itemsOf(records []string, lacks func(*coding.Item) bool) []string {
+	of, out := map[string][]*coding.Item{}, []string{}
+	for _, x := range p.frame.Items {
+		of[x.Record] = append(of[x.Record], x)
+	}
+	for _, record := range records {
+		some := slices.DeleteFunc(slices.Clone(of[record]), func(x *coding.Item) bool { return !lacks(x) })
+		if len(some) == 0 {
+			some = of[record]
+		}
+		for _, x := range some {
+			out = append(out, x.ID)
+		}
+		if len(some) == 0 {
+			out = append(out, record)
+		}
+	}
+	return out
+}
+
+// astray says whether a record of which the time or the unit is not known could be one
+// of an empty window. Then nobody can say that there was none.
+func (p *parts) astray(seen *watched, o *rawdata.Observation) bool {
+	left := map[string]bool{} // by record, whether its time is not known either
+	for _, record := range seen.NoUnit {
+		left[record] = false
+	}
+	for _, record := range seen.NoEvent {
+		left[record] = true
+	}
+	there := map[string]bool{}
+	for _, x := range p.frame.Items {
+		anytime, ok := left[x.Record]
+		if !ok {
+			continue
+		}
+		there[x.Record] = true
+		if unit := x.Column(p.denominator.Per); p.denominator.Per != Whole && unit != "" && unit != o.Unit {
+			continue
+		}
+		if anytime || x.EventAt == nil || !x.EventAt.Before(o.Start) && x.EventAt.Before(o.End) {
+			return true
+		}
+	}
+	return seen.early && len(there) < len(left) // the dataset has dropped one since
+}
+
+func (p *parts) count(given *labels, seen *watched, joined map[string][]string) (*Result, error) {
+	out := &Result{Spec: p.Spec, Rows: []Row{}, NoUnit: []string{}, NoEvent: []string{}, Outside: []string{}, parts: p, states: map[string]*label{}}
+	for i := range given.States {
+		out.states[given.States[i].Item] = &given.States[i]
+	}
 	var err error
-	if out.standing, err = p.standings(given); err != nil {
+	if out.standing, err = p.standings(out.states, given.Groups); err != nil {
 		return nil, err
 	}
 	places := p.places(out, seen)
 	for _, at := range places {
-		row := Row{Unit: at.unit, Days: []string{}, Reasons: []string{}, Gap: []string{}, Entries: p.entries(at.items, out.standing, joined)}
+		row := Row{Unit: at.unit, Days: []string{}, Reasons: []string{}, Gap: []string{}}
+		row.Entries, row.NoObject = p.entries(at.items, out.standing, joined)
 		if o := at.seen; o != nil {
 			row.Days, row.Assumption = o.Missing, o.Assumption
 			if o.Excluded != "event_missing" {
@@ -378,32 +478,43 @@ func (p *parts) count(given *labels, seen *rawdata.Observed, joined map[string][
 	if err = out.thresholds(); err != nil {
 		return nil, err
 	}
-	constraints := out.constraints()
+	out.used, out.Lapsed = p.policy.hold(p.Spec)
+	out.truth = out.solve()
 	for i := range out.Rows {
-		out.total(&out.Rows[i], places[i].seen, constraints)
+		o := places[i].seen
+		none := rawdata.NotApplicable // everything that there is was taken out
+		if o != nil && o.CountMissing != "" {
+			none = o.CountMissing
+		}
+		if none == rawdata.TrueZero && p.astray(seen, o) {
+			none = rawdata.Unknown
+		}
+		out.total(&out.Rows[i], o, none)
 	}
 	return out, nil
 }
 
-// entries joins the items of a unit into what is counted.
-func (p *parts) entries(items []string, all map[string]*standing, joined map[string][]string) []Entry {
+// entries joins the items of a unit into what is counted. Aside are those that speak
+// for nothing of that kind.
+func (p *parts) entries(items []string, all map[string]*standing, joined map[string][]string) (out []Entry, aside []Member) {
 	of, order := map[string][]*standing{}, []string{}
-	out := []Entry{}
+	out, aside = []Entry{}, []Member{}
 	for _, id := range items {
 		s := all[id]
 		if s == nil { // the window shows an earlier capture than the dataset
-			s = &standing{id: id, status: coding.NotCovered, labels: []string{}}
+			s = &standing{Member: Member{id, ItemState{Status: coding.NotCovered, Labels: []string{}, Lacks: []string{}}}, unjudged: true}
 			all[id] = s
 		}
 		names, reason, lacks := p.objects(s, joined)
-		if len(names) == 0 {
-			e := Entry{Object: id, Items: []string{id}, Status: coding.Excluded, Labels: []string{}, Reason: reason, Lacks: []string{}}
-			if s.status == coding.Excluded {
-				e.Reason = s.reason
-			} else if lacks != "" {
-				e.Status, e.Lacks = Unclear, []string{lacks}
+		switch {
+		case len(names) > 0:
+		case lacks != "":
+			out = append(out, p.nameless(*s, lacks))
+		default:
+			if s.Status != coding.Excluded {
+				s.exclude(reason)
 			}
-			out = append(out, e)
+			aside = append(aside, s.Member)
 		}
 		for _, n := range names {
 			if of[n] == nil {
@@ -415,22 +526,30 @@ func (p *parts) entries(items []string, all map[string]*standing, joined map[str
 	for _, n := range order {
 		out = append(out, p.entry(n, of[n]))
 	}
-	return out
+	return out, aside
+}
+
+// nameless is an item of which nobody knows for what it speaks.
+func (p *parts) nameless(s standing, lacks string) Entry {
+	if s.Lacks = append(slices.Clone(s.Lacks), lacks); s.Status == coding.Excluded {
+		return p.entry("", []*standing{&s})
+	}
+	return Entry{Items: []Member{s.Member}, Status: Unclear, Labels: []string{}, Lacks: s.Lacks}
 }
 
 // entry says what several items come to together: an object has a label if one of
 // them has it. As long as one is not judged the object is not either, whatever
 // the others say.
 func (p *parts) entry(object string, of []*standing) Entry {
-	e := Entry{Object: object, Items: []string{}, Labels: []string{}, Lacks: []string{}}
+	e := Entry{Object: object, Items: []Member{}, Labels: []string{}, Lacks: []string{}}
 	has, left := map[string]bool{}, ""
 	for _, s := range of {
-		e.Items = append(e.Items, s.id)
-		has[s.status] = true
-		if s.status == coding.Excluded && left == "" {
-			left = s.reason
+		e.Items = append(e.Items, s.Member)
+		has[s.Status] = true
+		if s.Status == coding.Excluded && left == "" {
+			left = s.Reason
 		}
-		e.Lacks, e.Labels = append(e.Lacks, s.lacks...), append(e.Labels, s.labels...)
+		e.Lacks, e.Labels = append(e.Lacks, s.Lacks...), append(e.Labels, s.Labels...)
 	}
 	slices.Sort(e.Lacks)
 	slices.Sort(e.Labels)
@@ -450,6 +569,7 @@ func (p *parts) entry(object string, of []*standing) Entry {
 	default:
 		e.Status, e.Reason = coding.Excluded, left
 	}
+	e.Counts = one(e.Status, coding.Labelled, coding.NotCovered) || e.Status == coding.Undetermined && p.policy.Kind != Without
 	return e
 }
 
@@ -470,7 +590,7 @@ func (p *parts) value(labels []string) (sum *big.Rat, yes bool) {
 }
 
 // thresholds counts what each unit has, before and after the steps that take
-// something out of it.
+// something out of it. What is left is just what the denominator counts.
 func (r *Result) thresholds() error {
 	t := r.parts.denominator.Threshold
 	if t == nil {
@@ -480,14 +600,23 @@ func (r *Result) thresholds() error {
 	for _, row := range r.Rows {
 		units[row.Unit] = []string{}
 		for _, e := range row.Entries {
-			units[row.Unit] = append(units[row.Unit], e.Object)
-			if e.Status != coding.Excluded {
+			if e.Object == "" {
+				continue // it can be one of the others
+			}
+			if units[row.Unit] = append(units[row.Unit], e.Object); e.Counts {
 				continue
 			}
-			i, ok := at[e.Reason]
+			step := e.Reason
+			switch e.Status {
+			case coding.Undetermined:
+				step = Without
+			case Unclear:
+				step = Unclear
+			}
+			i, ok := at[step]
 			if !ok {
 				i = len(steps)
-				at[e.Reason], steps = i, append(steps, rawdata.Step{Name: e.Reason, Removed: map[string][]string{}})
+				at[step], steps = i, append(steps, rawdata.Step{Name: step, Removed: map[string][]string{}})
 			}
 			steps[i].Removed[row.Unit] = append(steps[i].Removed[row.Unit], e.Object)
 		}
@@ -507,29 +636,29 @@ func (r *Result) thresholds() error {
 	return nil
 }
 
-// total sums a unit up. It has a score only when everything that counts is known.
-func (r *Result) total(row *Row, seen *rawdata.Observation, constraints []Constraint) {
+// total sums a unit up. It has a score only when everything that counts is known. None
+// is what it means that a unit has nothing.
+func (r *Result) total(row *Row, seen *rawdata.Observation, none rawdata.Missing) {
 	sum, clear := new(big.Rat), true
 	policy := r.parts.policy.Kind
+	missed := map[string]bool{}
 	for _, e := range row.Entries {
+		if e.Counts {
+			row.Denominator++
+		}
 		switch e.Status {
 		case coding.Labelled:
-			row.Denominator++
 			x, _ := new(big.Rat).SetString(*e.Value)
 			sum.Add(sum, x)
 		case coding.Undetermined:
-			if row.Undetermined++; policy != Without {
-				row.Denominator++
-			}
-		case coding.NotCovered:
-			row.Denominator++
-			for _, id := range e.Items {
-				if r.standing[id].status == coding.NotCovered {
-					row.Gap = append(row.Gap, id)
-				}
-			}
+			row.Undetermined++
 		case Unclear:
 			clear = false
+		}
+		for _, m := range e.Items {
+			if m.Status != coding.Excluded && r.standing[m.Item].unjudged && !missed[m.Item] {
+				missed[m.Item], row.Gap = true, append(row.Gap, m.Item)
+			}
 		}
 	}
 	row.Numerator = decimal(sum)
@@ -545,29 +674,23 @@ func (r *Result) total(row *Row, seen *rawdata.Observation, constraints []Constr
 		}
 		no(seen.Excluded, missing)
 	}
+	if !clear {
+		no(NotClear, rawdata.Unknown) // so nobody can tell either what a threshold would say
+	}
 	if row.Threshold != nil && !row.Threshold.Eligible {
 		no(BelowThreshold, rawdata.NotApplicable)
 	}
 	if len(row.Gap) > 0 {
 		no(NoLabels, rawdata.NotCollected)
 	}
-	if !clear {
-		no(NotClear, rawdata.Unknown)
-	}
-	if row.Denominator == 0 && clear {
-		missing := rawdata.NotApplicable
-		if seen != nil && len(row.Entries) == 0 && seen.CountMissing != "" {
-			missing = seen.CountMissing
-		}
-		if r.Score.Missing != Zero || missing != rawdata.TrueZero {
-			no(Empty, missing)
-		}
+	if row.Denominator == 0 && clear && (r.Score.Missing != Zero || none != rawdata.TrueZero) {
+		no(Empty, none)
 	}
 	complete := len(row.Reasons) == 0
 	if row.Undetermined > 0 && policy != Without {
 		no(HasOpen, rawdata.Unknown)
 		if policy == Bound && complete {
-			r.bound(row, sum, constraints)
+			r.bound(row)
 		}
 		return
 	}

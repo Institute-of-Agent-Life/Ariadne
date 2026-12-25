@@ -448,10 +448,43 @@ func (l *lab) with(dataset refs.Ref, r *Row, fn func(Entry) bool) string {
 	out := []string{}
 	for _, e := range r.Entries {
 		if fn(e) {
-			out = append(out, e.Items...)
+			out = append(out, ids(e.Items)...)
 		}
 	}
 	return l.short(dataset, out...)
+}
+
+func ids(list []Member) (out []string) {
+	for _, m := range list {
+		out = append(out, m.Item)
+	}
+	return out
+}
+
+// aside picks the items of a row that speak for nothing that is counted.
+func (l *lab) aside(dataset refs.Ref, r *Row, reason string) string {
+	out := []string{}
+	for _, m := range r.NoObject {
+		if m.Status == coding.Excluded && m.Reason == reason {
+			out = append(out, m.Item)
+		}
+	}
+	return l.short(dataset, out...)
+}
+
+// said is what a row says of one item.
+func (l *lab) said(dataset refs.Ref, r *Row, name string) ItemState {
+	l.t.Helper()
+	id := l.items(dataset, name)[0]
+	for _, e := range r.Entries {
+		for _, m := range e.Items {
+			if m.Item == id {
+				return m.ItemState
+			}
+		}
+	}
+	l.t.Fatal("nothing about", name)
+	return ItemState{}
 }
 
 func positive(e Entry) bool { return e.Value != nil && *e.Value != "0" }
@@ -536,4 +569,12 @@ func unchanged(t testing.TB, was, now map[string]string) {
 			t.Fatal("changed", name)
 		}
 	}
+}
+
+// measurementOf is what a stored measurement is made of.
+func (l *lab) measurementOf(m refs.Ref) Spec {
+	l.t.Helper()
+	x, err := l.measurement(l.study, m)
+	must(l.t, err)
+	return x.Spec
 }

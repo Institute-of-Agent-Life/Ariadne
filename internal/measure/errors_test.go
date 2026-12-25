@@ -2,6 +2,7 @@ package measure
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // rule is a step that gives a label where a condition holds.
@@ -86,8 +88,13 @@ func (l *lab) comments() string {
 
 func check(t testing.TB, stratum, random int, purposive ...string) *checked {
 	t.Helper()
+	return checkOf(t, []string{"slow", "fine", "crash"}, stratum, random, purposive...)
+}
+
+func checkOf(t testing.TB, labels []string, stratum, random int, purposive ...string) *checked {
+	t.Helper()
 	x := &checked{lab: fresh(t)}
-	x.definition = x.define("", 0, tone("slow", "fine", "crash"))
+	x.definition = x.define("", 0, tone(labels...))
 	first := x.data("id,text\na1,实在是很慢\na2,用着还行\n")
 	slow := ruleset.Expr{ContainsAny: []string{"慢"}}
 	x.ruleset = x.approved(first, x.definition, x.rule(x.definition, slow, "slow"), x.rule(x.definition, ruleset.Expr{Not: &slow}, "fine"))
@@ -223,8 +230,17 @@ func TestP11_R08_07_Errors(t *testing.T) {
 	e = x.errors(late)
 	equal(t, []any{e.Independent, strings.HasPrefix(e.Note, "非独立"), len(e.Population), e.Reasons}, []any{false, true, 0, []string{"snapshot_after_opening"}})
 
+	// So are those of a version that was made then, even if this layer is an old one of it.
+	other := x.define("", 0, tone("lag"))
+	x.judge(x.dataset, nil, other, "b1", "lag")
+	o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head(x.coding.ID, 1), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: other, Sources: judged}}})
+	must(t, err)
+	late.Prediction.Coding = o.Ref
+	e = x.errors(late)
+	equal(t, []any{e.Independent, strings.HasPrefix(e.Note, "非独立"), len(e.Population)}, []any{false, true, 0})
+
 	// Nor are those that come from the cases, by hand or through a rule.
-	o, err := x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: x.definition, Sources: []Source{{Kind: Judged, Set: &x.set}}}}})
+	o, err = x.SaveCoding(study, me, CodingRequest{Head: x.head("", 0), Dataset: x.dataset, LastSeq: x.last(x.dataset), Layers: []LayerRequest{{Definition: x.definition, Sources: []Source{{Kind: Judged, Set: &x.set}}}}})
 	must(t, err)
 	own := q
 	own.Prediction.Coding = o.Ref
@@ -235,6 +251,79 @@ func TestP11_R08_07_Errors(t *testing.T) {
 	own.Prediction.Coding = x.byRule(x.dataset, x.definition, run)
 	_, err = x.Errors(study, me, own)
 	refused(t, err, "rule_from_reference")
+}
+
+// A rule from another study can rest on a judgment that has the same number there. That
+// is not one of these cases.
+func TestErrorsOfFarRule(t *testing.T) {
+	t.Parallel()
+	x := check(t, 0, 8)
+	x.opened()
+	x.judged()
+	at := x.state(x.dataset, x.definition, "b4").Seq
+	n := 0 // of the request that made the dataset
+	for n = range *x.calls {
+		if "dataset-"+fs.Hash([]byte(fmt.Sprintf("r-%d", n)))[:16] == x.dataset.ID {
+			break
+		}
+	}
+	yi := x.at(refs.Study{ID: "yi", Synthetic: true})
+	yi.calls, yi.id = new(n-4), map[string]string{}
+	theirs := yi.data("id,text\nd,真是很慢\n")
+	equal(t, theirs.ID, x.dataset.ID)
+	*yi.calls = 1000
+	dy := yi.define("", 0, tone("slow"))
+	for yi.last(theirs) < at {
+		yi.judge(theirs, nil, dy, "d", "slow")
+	}
+	basis := yi.event(yi.state(theirs, dy, "d").Event)
+	equal(t, basis.ID, x.state(x.dataset, x.definition, "b4").Event)
+	rules := yi.approved(yi.data("id,text\ne,别处的也很慢\n"), dy, yi.rule(dy, ruleset.Expr{ContainsAny: []string{"慢"}}, "slow", basis))
+	question := x.asks(rules, x.data("id,text\nn1,新来的也很慢\n"))
+	question.Mapping = &ruleset.Mapping{From: dy, To: x.definition, Map: renamed("slow", "slow"), Reason: "同一套说法"}
+	p, err := x.Rules.Preview(study, me, question)
+	must(t, err)
+	_, err = x.Rules.Approve(study, me, ruleset.ApproveRequest{RequestID: x.next(), Question: question, PreviewSHA256: p.SHA256})
+	must(t, err)
+	q := x.asked()
+	q.Prediction.Coding = x.byRule(x.dataset, x.definition, x.ran(rules, x.dataset))
+	equal(t, x.errors(q).Independent, false) // but it was made after the opening
+}
+
+// A rule that tells two readings apart by a case has seen it. The set gives that case up,
+// or it cannot be drawn any more.
+func TestErrorsByReading(t *testing.T) {
+	t.Parallel()
+	x := check(t, 0, 7)
+	x.opened()
+	name := slices.Sorted(maps.Keys(x.drawn()))[0]
+	learnt := func(name string) refs.Ref {
+		q := ruleset.RuleRequest{Head: x.head("", 0), AcceptBurn: true, Wording: ruleset.Wording{Text: "写到慢的评论", Expr: ruleset.Expr{ContainsAny: []string{"慢"}}, Definition: x.definition, Assign: []ruleset.Assign{{Label: "slow"}},
+			Readings: &ruleset.Readings{A: "说慢", B: "说别的"}, Discriminating: []ruleset.Discriminating{{Dataset: x.dataset, Item: x.items(x.dataset, name)[0], IfA: "slow", IfB: "fine"}}}}
+		o, err := x.Rules.SaveRule(study, me, q)
+		must(t, err)
+		return x.ran(x.approved(x.data("id,text\nn"+x.next()+",新来的也很慢\n"), x.definition, ruleset.Step{ID: "label", Op: ruleset.Label, Rule: &o.Ref}), x.dataset)
+	}
+	x.judged()
+	run := learnt(name)
+	standing := map[string]string{}
+	x.read(func(r *Reader) error {
+		list, err := r.References(x.set, x.definition)
+		for _, c := range list {
+			standing[x.short(x.dataset, c.Item)] = c.Standing
+		}
+		return err
+	})
+	equal(t, standing[name], coding.Development)
+	q := x.asked()
+	q.Prediction.Coding = x.byRule(x.dataset, x.definition, run)
+	e := x.errors(q)
+	equal(t, []any{e.Independent, len(e.Population), len(e.Accuracy)}, []any{false, 0, 2})
+	// All other cases can still be drawn for another set, but this one cannot.
+	set := coding.SetRequest{Head: x.head("", 0), Role: coding.Check, Dataset: x.dataset, Selection: coding.Selection{Time: coding.TimeRule{Rule: "none", Reason: "同期"}, Purposive: x.items(x.dataset, name)}}
+	if _, err := x.Coding.SaveSet(study, me, set); err == nil {
+		t.Fatal("a case that a rule was made with is a case again")
+	}
 }
 
 // What was drawn with different chances counts with different weights.
@@ -281,22 +370,39 @@ func TestErrorsOfAll(t *testing.T) {
 	e := x.errors(x.asked())
 	equal(t, e.tally(coding.Independent, "", "", "slow"), "2 1 0 0 0 -\n")
 	for _, p := range e.Population {
-		equal(t, []any{p.Value, p.Text, p.Aside}, []any{nil, "无法估计总体", 2})
+		equal(t, []any{p.Value, p.Text, p.Aside}, []any{nil, "无法估计总体；特意挑选的 2 条没有入选概率，不计入估计", 2})
+	}
+	// So it does not matter for the estimate that somebody had seen what the rules say of
+	// them.
+	x = check(t, 0, 1, "b1", "b2")
+	x.opened()
+	for name, prob := range x.drawn() {
+		if prob == "" {
+			must(t, x.Rules.Shown(study, me, ruleset.Sighting{Ruleset: x.ruleset, Dataset: x.dataset, Items: x.items(x.dataset, name)}))
+		}
+	}
+	x.judged()
+	e = x.errors(x.asked())
+	equal(t, []any{len(e.Population), e.Reasons, len(e.Accuracy)}, []any{6, []string{}, 2})
+	for _, p := range e.Population {
+		equal(t, []any{p.Cases, p.Aside, p.Text}, []any{1, 2, "特意挑选的 2 条没有入选概率，不计入估计"})
 	}
 }
 
-// A mistake that is counted among one case alone says what the rules made of it. A case
-// that nobody has judged tells nothing about them.
+// A mistake that all cases have, or none, says what the rules made of each. One that is
+// counted among some of them leaves it open. A case that nobody has judged tells nothing.
 func TestErrorsOfOne(t *testing.T) {
 	t.Parallel()
-	x := check(t, 0, 0, "b1", "b2", "b5", "b6")
+	mixed := map[string][]string{"b1": {"slow"}, "b2": {"fine"}, "b5": {"fine"}, "b6": {"slow"}} // the rules are right about b1 and b5
+	x := checkOf(t, []string{"slow", "fine"}, 0, 0, "b1", "b2", "b5", "b6", "b7")
 	x.opened()
-	for _, name := range []string{"b1", "b2", "b5"} {
-		x.judge(x.dataset, &x.set, x.definition, name, truth[name]...)
+	for name, labels := range mixed {
+		x.judge(x.dataset, &x.set, x.definition, name, labels...)
 	}
 	q, names, before := x.asked(), map[refs.Ref]string{x.ruleset: "X"}, x.last(x.dataset)
 	all, err := x.Errors(study, bot, q)
 	must(t, err)
+	equal(t, all.tally(coding.Independent, "", "", "slow"), "4 1 1 0 1 -\n")
 	equal(t, all, x.errors(q))
 	equal(t, x.last(x.dataset), before)
 	_, err = x.Errors(study, refs.Actor{}, q)
@@ -316,23 +422,44 @@ func TestErrorsOfOne(t *testing.T) {
 	}
 	equal(t, x.last(x.dataset), before)
 	first := x.errors(q)
-	equal(t, first.tally(coding.Independent, "app", "2", "fine"), "1 0 0 0 1 -\n")
-	equal(t, x.seen(x.dataset, names), []string{"Xb5"})
+	equal(t, first.tally(coding.Independent, "app", "1", "slow"), "2 1 0 0 0 -\n")
+	equal(t, x.seen(x.dataset, names), []string{"Xb1 Xb2 Xb5 Xb6"})
 	equal(t, x.errors(q), first) // and what was judged before stays independent
 	equal(t, x.last(x.dataset), before+1)
 
-	// So does an estimate that rests on the only case that was drawn by chance.
-	x = check(t, 0, 1, "b1", "b2")
+	// If a label was missed nowhere, it was found in each case that has it.
+	x = checkOf(t, []string{"slow", "fine"}, 0, 0, "b1", "b2", "b3", "b5", "b6")
 	x.opened()
-	x.judged()
+	for name, labels := range map[string][]string{"b1": {"slow"}, "b2": {"slow"}, "b3": {"fine"}, "b5": {"fine"}, "b6": nil} {
+		x.judge(x.dataset, &x.set, x.definition, name, labels...)
+	}
+	e := x.errors(x.asked())
+	equal(t, []string{e.tally(coding.Independent, "", "", "slow"), e.tally(coding.Independent, "", "", "fine")}, []string{"5 1 0 0 0 -\n", "5 1 1 0 0 -\n"})
+	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"Xb1 Xb2"})
+
+	// An estimate that rests on the only case that was drawn by chance tells about that.
+	x = checkOf(t, []string{"slow", "fine"}, 0, 1, "b1", "b2", "b5", "b6")
+	x.opened()
 	chance := ""
 	for name, prob := range x.drawn() {
+		labels := mixed[name]
 		if prob != "" {
-			chance = name
+			chance, labels = name, []string{"slow"}
 		}
+		x.judge(x.dataset, &x.set, x.definition, name, labels...)
 	}
 	equal(t, x.errors(x.asked()).Population[0].Cases, 1)
 	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"X" + chance})
+
+	// What no case was found to have was missed in all that have it.
+	x = check(t, 0, 0, "b1", "b2", "b3", "b5", "b6", "b7")
+	x.opened()
+	for name, labels := range map[string][]string{"b1": {"slow", "crash"}, "b2": {"fine", "crash"}, "b3": {"slow"}, "b5": {"fine"}, "b6": {"slow"}, "b7": {"fine"}} {
+		x.judge(x.dataset, &x.set, x.definition, name, labels...)
+	}
+	e = x.errors(x.asked())
+	equal(t, []string{e.tally(coding.Independent, "", "", "slow"), e.tally(coding.Independent, "", "", "crash")}, []string{"6 1 1 0 0 -\n", "6 0 2 0 0 -\n"})
+	equal(t, x.seen(x.dataset, map[refs.Ref]string{x.ruleset: "X"}), []string{"Xb1 Xb2 Xb3 Xb5 Xb6 Xb7"})
 }
 
 // Somebody who saw what the rules say can no longer measure them.
