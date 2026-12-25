@@ -400,7 +400,7 @@ func TestCitedKinds(t *testing.T) {
 	}
 	for _, kind := range decisions.Kinds() {
 		var ref decisions.Ref
-		for _, r := range []decisions.Ref{{ID: "x"}, {ID: "x", Version: 1}, {Version: 1, File: decisions.NoteFile(decisions.Study(own), "base", "node", 1)}, {Version: 1, File: decisions.MainlineFile(decisions.Study(own), 1)}} {
+		for _, r := range []decisions.Ref{{ID: "x"}, {ID: "x", Version: 1}, {Version: 1, File: decisions.NoteFile(decisions.Study(own), "base", "node", 1)}, {Version: 1, File: decisions.MainlineFile(decisions.Study(own), 1)}, decisions.Thought(decisions.Study(own), kind, "x", 1, "")} {
 			r.Kind = kind
 			if _, e := r.Path(); e == nil {
 				ref = r
@@ -415,7 +415,16 @@ func TestCitedKinds(t *testing.T) {
 			}
 		}
 	}
-	strange := decisions.Ref{Kind: "hypothesis", ID: "x"}
+	// Its directory tells whose a hypothesis is. One without a study belongs to nobody known.
+	theirs := decisions.Thought(decisions.Study{ID: "t01", Synthetic: true}, "hypothesis", "x", 1, "")
+	if n := cite(where[0], DecisionFile, theirs); n.owner != foreign {
+		t.Errorf("of another study: %+v", n)
+	}
+	theirs.File = "reasoning/v1.json"
+	if n := cite(where[0], DecisionFile, theirs); n.owner&unknown == 0 {
+		t.Errorf("of no study: %+v", n)
+	}
+	strange := decisions.Ref{Kind: "rumor", ID: "x"}
 	for _, form := range where {
 		if n := cite(form, DecisionFile, strange); n.owner&unknown == 0 {
 			t.Errorf("passed over in %s", form)
