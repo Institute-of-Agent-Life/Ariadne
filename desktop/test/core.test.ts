@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { inexact } from '../src/desk'
 import { connection, handshake, options, openCore, requestCore, storage } from '../src/main/core'
 import { visible } from '../src/main/visible'
@@ -21,6 +21,7 @@ test('启动参数可覆盖环境，缺项会指出变量名', () => {
 
 test('每个工作区有自己的页面储存，同一工作区的不同写法是同一份', () => {
   const root = mkdtempSync(join(tmpdir(), 'ariadne-'))
+  onTestFinished(() => rmSync(root, { recursive: true }))
   mkdirSync(join(root, 'a'))
   mkdirSync(join(root, 'b'))
   symlinkSync(join(root, 'a'), join(root, 'link'))

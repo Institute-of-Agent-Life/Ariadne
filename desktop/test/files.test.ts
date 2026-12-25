@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { picking } from '../src/main/files'
 import { chunkSize } from '../src/research'
 
@@ -15,10 +15,12 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'ariadne-files-'))
   send.mockClear()
 })
+afterEach(() => rmSync(root, { recursive: true }))
 const id = 'upload-' + 'a'.repeat(32)
 
 test('目录只登记名称、大小和摘要，不读隐藏项和 secrets，不跟着链接走', async () => {
   const outside = mkdtempSync(join(tmpdir(), 'ariadne-outside-'))
+  onTestFinished(() => rmSync(outside, { recursive: true }))
   writeFileSync(join(outside, 'far.csv'), 'x')
   for (const dir of ['sub', 'secrets', '.git']) {
     mkdirSync(join(root, dir))
