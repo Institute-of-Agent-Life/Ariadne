@@ -131,7 +131,7 @@ func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 		x.Constructs = []RefOrText{}
 	}
 	for i, c := range x.Constructs {
-		if c.Ref == nil && blank(c.Text) || c.Ref != nil && c.Ref.Kind != "construct" {
+		if !c.names("construct") {
 			return Claim{}, invalid(fmt.Sprintf("constructs[%d]", i))
 		}
 		if c.Ref == nil {

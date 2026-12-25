@@ -13,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func question(n int, r *model.Response) {
@@ -61,7 +62,7 @@ func TestQuestionEnds(t *testing.T) {
 	for name, end := range map[string]func(*fixture, string){
 		"stop": func(f *fixture, id string) { must(f.t, f.Stop(id)) },
 		"revoke": func(f *fixture, id string) {
-			p, e := policy.Current(f.s, "t01")
+			p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 			must(f.t, e)
 			p.Grants = nil
 			must(f.t, policy.Publish(f.s, p, true, p.Version))

@@ -20,6 +20,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // The base already counts one product month without merging. Its declaration
@@ -133,10 +134,10 @@ func grant(id, action string, o policy.Object) policy.Grant {
 func (f *fixture) allow(t *testing.T, grants ...policy.Grant) {
 	t.Helper()
 	s := f.Jobs()
-	p, e := policy.Current(s, "t01")
+	p, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	version := p.Version
-	p.Study = "t01"
+	p.Study, p.Synthetic = "t01", jobs.Synthetic
 	p.Grants = grants
 	must(t, policy.Publish(s, p, true, version))
 }
@@ -621,7 +622,7 @@ func TestCodeAgent(t *testing.T) {
 	p := f.propose(t, codeInput(f, f.change(t, map[string]string{edited: f.script(t, `key == "`+target+`"`)}), "group", target))
 	o := f.object(t, p)
 	a := Agent{Executor: confirmedAgent(t, f.Jobs(), policy.Executor{Kind: "cli", Model: policy.Model{Vendor: "synthetic", Name: "fixture", Version: "1"}}).Fingerprint(), GrantIDs: []string{"view", "execute"}, PolicyVersion: 1}
-	pol := policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}, Grants: []policy.Grant{grant("view", "preview", o), grant("execute", "run_derived", o)}}
+	pol := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}, Grants: []policy.Grant{grant("view", "preview", o), grant("execute", "run_derived", o)}}
 	// The researcher's grants do not extend to an agent.
 	must(t, policy.Publish(f.Jobs(), pol, true, 0))
 	if _, e := f.AgentPreview(a, "borrowed", p.ID); !errors.Is(e, policy.ErrDenied) {

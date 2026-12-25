@@ -128,7 +128,7 @@ func (x *replacing) allow(t *testing.T, p *branch.Proposal) {
 	v, e := baseline.OpenVerified(x.runs + "/" + x.base)
 	t04.Must(t, e)
 	defer v.Close()
-	o, scripts := policy.Object{Study: "t04", BaseRunSHA256: v.RunSHA256(), Scopes: []string{p.Scope}}, map[string]string{}
+	o, scripts := policy.Object{Study: "t04", Synthetic: jobs.Synthetic, BaseRunSHA256: v.RunSHA256(), Scopes: []string{p.Scope}}, map[string]string{}
 	for _, f := range v.Record.Files {
 		if f.Role == "script" {
 			scripts[f.Path] = f.SHA256
@@ -138,10 +138,10 @@ func (x *replacing) allow(t *testing.T, p *branch.Proposal) {
 	t04.Must(t, e)
 	o, e = policy.ChangedObject(o, scripts, raw)
 	t04.Must(t, e)
-	rules, e := policy.Current(x.Jobs(), "t04")
+	rules, e := policy.Current(x.Jobs(), refs.Study{ID: "t04", Synthetic: true})
 	t04.Must(t, e)
 	version := rules.Version
-	rules.Study = "t04"
+	rules.Study, rules.Synthetic = "t04", jobs.Synthetic
 	for _, action := range []string{"preview", "run_derived"} {
 		rules.Grants = append(rules.Grants, policy.Grant{ID: action + "-" + p.RequestID, Fingerprint: policy.Local(), Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
 	}

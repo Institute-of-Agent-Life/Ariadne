@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // Rule 4: requests outside the task are blocked with a reason, one by one.
@@ -102,6 +104,146 @@ func TestRefusedCalls(t *testing.T) {
 	}
 }
 
+// A synthetic study and a real one can have the same id. The agent of either
+// cannot read or use what belongs to the other one.
+func TestTwinStudies(t *testing.T) {
+	t.Parallel()
+	for name, swap := range map[string]bool{"synthetic": false, "real": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			other := f.twin()
+			if swap {
+				f, other = other, f
+			}
+			theirs := other.task("theirs", "model/normal.json")
+			other.advance(theirs, "waiting", "authorization")
+			other.authorize("$group")
+			other.advance(theirs, "completed", "")
+			made := map[string]CallView{}
+			for _, x := range other.show(theirs).Turns {
+				for _, c := range x.Calls {
+					made[c.Tool] = c
+				}
+			}
+			plan, run := made["propose"], made["request_run"]
+			derived := other.job(run.RunJob).Receipt.Run
+			calls := [][2]string{
+				{"describe_run", `{"run":"` + other.base + `"}`},
+				{"describe_run", `{"run":"` + derived + `"}`},
+				{"describe_run", `{"run":"` + run.JobID + `"}`},
+				{"describe_unit", `{"unit":"` + focus + `","run":"` + other.base + `"}`},
+				{"describe_unit", `{"unit":"` + focus + `","run":"` + run.JobID + `"}`},
+				{"contrast", `{"against":"` + derived + `"}`},
+				{"contrast", `{"against":"` + run.JobID + `"}`},
+				{"preview", `{"proposal":"` + other.aliased("$group").ID + `"}`},
+				{"preview", `{"proposal":"` + plan.JobID + `"}`},
+				{"request_run", `{"proposal":"` + other.aliased("$group").ID + `"}`},
+				{"request_run", `{"proposal":"` + plan.JobID + `"}`},
+			}
+			f.edit = func(n int, r *model.Response) {
+				r.ToolCalls = nil
+				for i, c := range calls {
+					if n == 1 {
+						r.ToolCalls = append(r.ToolCalls, jobs.ToolCall{ID: "call-" + string(rune('a'+i)), Name: c[0], Arguments: json.RawMessage(c[1])})
+					}
+				}
+			}
+			id := f.task("ours", "model/normal.json")
+			f.advance(id, "waiting", "researcher_input")
+			got := f.show(id).Turns[0].Calls
+			if len(got) != len(calls) {
+				t.Fatal(len(got))
+			}
+			for i, c := range calls {
+				if got[i].Outcome != "blocked" || got[i].Reason != "study" || f.job(got[i].JobID).Accepted != "" {
+					t.Error(c, string(encode(got[i])))
+				}
+			}
+			said := 0 // by the model itself, whose words come back to it
+			for _, c := range calls {
+				said += strings.Count(c[1], derived)
+			}
+			if body := string(f.bodies[1]); !strings.Contains(body, reasons["study"]) || strings.Count(body, derived) != said {
+				t.Error("the next request does not tell why, or tells more of the run", strings.Count(body, derived), said)
+			}
+		})
+	}
+}
+
+// An earlier task did not say which of the two studies it belongs to. The run that it
+// was made on does, as long as that is still the same.
+func TestEarlierTaskCited(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	old := f.task("old", "model/normal.json")
+	f.advance(old, "waiting", "authorization")
+	plan := f.show(old).Turns[2].Calls[0].JobID
+	file, base := f.work+"/tasks/"+old+"/task.json", f.work+"/"+specFile(old)
+	var task jobs.Task
+	must(t, json.Unmarshal(read(t, file), &task))
+	task.Synthetic = jobs.Unsaid
+	before := encode(task)
+	must(t, os.WriteFile(file, before, 0600))
+	f.edit = func(n int, r *model.Response) {
+		r.ToolCalls = nil
+		if n == 1 {
+			r.ToolCalls = []jobs.ToolCall{{ID: "look", Name: "preview", Arguments: json.RawMessage(`{"proposal":"` + plan + `"}`)}}
+		}
+	}
+	id := f.task("new", "model/normal.json")
+	f.advance(id, "waiting", "researcher_input")
+	if c := f.show(id).Turns[0].Calls[0]; c.Outcome != "succeeded" || c.Reason != "" {
+		t.Error(string(encode(c)))
+	}
+	if j, e := f.cited(jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Real}, plan, "propose"); j != nil || e != nil {
+		t.Error("cited in the other study", j, e)
+	}
+	kept := read(t, base)
+	for what, spoil := range map[string]func() error{
+		"another digest": func() error {
+			return os.WriteFile(base, bytes.Replace(kept, []byte(f.digest), []byte(strings.Repeat("0", 64)), -1), 0600)
+		},
+		"no base": func() error { return os.WriteFile(base, bytes.Replace(kept, []byte(f.base), []byte("gone"), -1), 0600) },
+		"other study": func() error {
+			other := task
+			other.Study = "t09"
+			return errors.Join(os.WriteFile(base, kept, 0600), os.WriteFile(file, encode(other), 0600))
+		},
+	} {
+		must(t, spoil())
+		var unsaid *jobs.UnsaidError
+		of := jobs.Task{ID: id, Study: "t01", Synthetic: jobs.Synthetic}
+		if what == "other study" {
+			of.Study = "t09"
+		}
+		if j, e := f.cited(of, plan, "propose"); j != nil || !errors.As(e, &unsaid) || !strings.Contains(e.Error(), old) {
+			t.Error(what, j, e)
+		}
+		if _, e := f.Continue(old, f.request("late", "model/handoff_b.json")); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), old) || f.stopped(old) {
+			t.Error(what, e)
+		}
+		must(t, errors.Join(os.WriteFile(base, kept, 0600), os.WriteFile(file, before, 0600)))
+	}
+	// The turn that cites it names the task, and does not say that there is none.
+	must(t, os.WriteFile(base, bytes.Replace(kept, []byte(f.digest), []byte(strings.Repeat("0", 64)), -1), 0600))
+	f.bodies = nil
+	if _, e := f.Advance(t.Context(), f.task("again", "model/normal.json")); !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), old) {
+		t.Error(e)
+	}
+	must(t, os.WriteFile(base, kept, 0600))
+	q := f.request("next", "model/handoff_b.json")
+	f.permit("summary", actions, q.Settings)
+	f.trust(q.Settings)
+	next, e := f.Continue(old, q)
+	if must(t, e); f.show(next).Task.Synthetic != jobs.Synthetic || !f.stopped(old) {
+		t.Error(string(encode(f.show(next).Task)))
+	}
+	if v := f.show(old); v.Task.Synthetic != jobs.Synthetic || !bytes.Equal(read(t, file), before) {
+		t.Error("it is read with its kind, and stays as it was written", v.Task)
+	}
+}
+
 func TestDuplicateCalls(t *testing.T) {
 	t.Parallel()
 	for name, twice := range map[string]string{"plain": "same", "restricted": record, "empty": ""} {
@@ -182,7 +324,7 @@ func TestRevoked(t *testing.T) {
 			id := f.task("revoked", "model/normal.json")
 			f.edit = func(n int, _ *model.Response) {
 				if n == 2 {
-					p, e := policy.Current(f.s, "t01")
+					p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 					must(t, e)
 					withdraw(&p)
 					must(t, policy.Publish(f.s, p, true, p.Version))
@@ -300,7 +442,7 @@ func TestWithdrawnLaunch(t *testing.T) {
 
 func (f *fixture) republish(edit func(*policy.Policy)) {
 	f.t.Helper()
-	p, e := policy.Current(f.s, "t01")
+	p, e := policy.Current(f.s, refs.Study{ID: "t01", Synthetic: true})
 	must(f.t, e)
 	edit(&p)
 	must(f.t, policy.Publish(f.s, p, true, p.Version))

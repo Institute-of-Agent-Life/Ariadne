@@ -7,6 +7,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // A job that ends before it was judged leaves the question open for its
@@ -104,7 +105,7 @@ func TestInterruptedResume(t *testing.T) {
 			s = reopened(t, s)
 			got, e := s.Get(j.ID)
 			requireOK(t, e)
-			st, e := budget.Status(s, "study", "")
+			st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, "")
 			requireOK(t, e)
 			if got.Exec != "abandoned" || got.Waiting != "" || st.Count != 0 || calls != 0 {
 				t.Fatal(got.Exec, got.Waiting, st, calls)
@@ -149,7 +150,7 @@ func TestWithdrawalAtDelivery(t *testing.T) {
 						if stage != at {
 							return nil
 						}
-						p, e := Current(other, "study")
+						p, e := Current(other, refs.Study{ID: "study", Synthetic: true})
 						requireOK(t, e)
 						p.Grants = nil
 						requireOK(t, Publish(other, p, true, p.Version))
@@ -173,7 +174,7 @@ func TestWithdrawalAtDelivery(t *testing.T) {
 					s = reopened(t, s)
 					got, e := s.Get(jobs.ID(b.RequestID))
 					requireOK(t, e)
-					st, e := budget.Status(s, "study", "")
+					st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, "")
 					requireOK(t, e)
 					switch {
 					case ran:
@@ -222,7 +223,7 @@ func TestEndWithoutBudget(t *testing.T) {
 				requireOK(t, e)
 			}
 			s.Fault = nil
-			if st, e := budget.Status(s, "study", ""); e != nil || st.Count != 1 {
+			if st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, ""); e != nil || st.Count != 1 {
 				t.Fatal(st, e)
 			}
 			bare := &jobs.Store{Root: s.Root}
@@ -230,7 +231,7 @@ func TestEndWithoutBudget(t *testing.T) {
 			case "stop":
 				bare.Control(j.ID, "stop")
 			case "publish":
-				p, e := Current(s, "study")
+				p, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 				requireOK(t, e)
 				p.Grants = nil
 				s.Fault = func(stage string) error {
@@ -252,7 +253,7 @@ func TestEndWithoutBudget(t *testing.T) {
 			s = reopened(t, s)
 			got, e := s.Get(j.ID)
 			requireOK(t, e)
-			st, e := budget.Status(s, "study", "")
+			st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, "")
 			requireOK(t, e)
 			if !got.NeverRan() || st.Count != 0 || st.Queued != 0 || calls != 0 {
 				t.Fatal(got.Exec, got.Waiting, st, calls)

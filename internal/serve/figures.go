@@ -142,14 +142,14 @@ func estimates(raw []byte, delivery bool) (reports []figures, words []string, e 
 // noteDelivery writes down the runs whose estimates a delivery has, before it is
 // shown. A report names no run, so its numbers say which one it is. If none of the
 // runs that are here has them, nobody could write it down.
-func (l *ShownLog) noteDelivery(study string, content []byte) error {
+func (l *ShownLog) noteDelivery(study About, content []byte) error {
 	return l.noteText("task", study, content, true)
 }
 
 // NoteReply does so for an answer that has what somebody wrote. A number that
 // belongs to no run that is here is only their word. If nobody can tell which study
 // the answer is about, it may quote a run of any.
-func (l *ShownLog) NoteReply(surface, study string, answer any) error {
+func (l *ShownLog) NoteReply(surface string, study About, answer any) error {
 	raw, e := json.Marshal(answer)
 	if e != nil {
 		return e
@@ -160,7 +160,7 @@ func (l *ShownLog) NoteReply(surface, study string, answer any) error {
 // Said lets an answer out, or a refusal with what there is now, once the results in
 // it are written down. If that fails, nobody gets either. What was done is done, and
 // the same request says so again later.
-func (l *ShownLog) Said(surface, study string, v any, e error) (any, error) {
+func (l *ShownLog) Said(surface string, study About, v any, e error) (any, error) {
 	told := v
 	if e != nil {
 		_, more := detail(e)
@@ -174,7 +174,7 @@ func (l *ShownLog) Said(surface, study string, v any, e error) (any, error) {
 	return v, e
 }
 
-func (l *ShownLog) noteText(surface, study string, content []byte, delivery bool) error {
+func (l *ShownLog) noteText(surface string, study About, content []byte, delivery bool) error {
 	reports, words, e := estimates(content, delivery)
 	if e != nil {
 		return e

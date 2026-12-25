@@ -539,9 +539,6 @@ func (r *restrictions) messages(data []byte) {
 		switch x := v.(type) {
 		case object:
 			for field, item := range x {
-				if field == "columns" {
-					continue // where a table keeps what, in its own names
-				}
 				switch typed(in, field, x) {
 				case body:
 					each(item, r.say)

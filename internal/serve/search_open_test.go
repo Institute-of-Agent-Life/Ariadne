@@ -51,7 +51,7 @@ func (x searching) job(id string) *jobs.Job {
 // spent is what the study used and what is still set aside for it.
 func (x searching) spent() (consumed, committed int64) {
 	x.Helper()
-	sum, e := budget.Status(x.s, v86.ID, "")
+	sum, e := budget.Status(x.s, v86, "")
 	must(x.T, e)
 	return sum.Consumed, sum.Committed
 }
@@ -410,7 +410,7 @@ func TestOneEndOfASearch(t *testing.T) {
 func TestSearchAtTheDeclaredPrice(t *testing.T) {
 	prices := func(x searching, price, limit int64, base int) {
 		x.Helper()
-		must(x.T, budget.Publish(x.s, budget.Config{Prices: map[string]int64{"local/search_library": price}, Studies: map[string]budget.Limits{v86.ID: {Cost: limit}}}, true, base))
+		must(x.T, budget.Publish(x.s, budget.Config{Prices: map[string]int64{"local/search_library": price}, Studies: map[string]budget.Limits{v86.Dir(): {Cost: limit}}}, true, base))
 	}
 	t.Run("before", func(t *testing.T) {
 		x := newSearching(t) // each request costs 3

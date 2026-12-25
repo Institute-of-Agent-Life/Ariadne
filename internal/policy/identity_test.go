@@ -93,8 +93,8 @@ func TestRefreshIdentity(t *testing.T) {
 	a := Executor{Kind: "model", Tool: Tool{"cli", "v1", "cli"}, InstanceID: "i", DeviceID: "device", Model: Model{"A", "B", "1"}}
 	a = testIdentity(t, s, a)
 	fp := a.Fingerprint()
-	o := Object{Study: "s"}
-	p := Policy{Study: "s", Channels: map[string]Channel{"a": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, Object: o, Action: "preview", ExpiresAt: time.Now().Add(time.Hour)}}}
+	o := Object{Study: "s", Synthetic: jobs.Synthetic}
+	p := Policy{Study: "s", Synthetic: jobs.Synthetic, Channels: map[string]Channel{"a": {fp, "trial", "summary"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, Object: o, Action: "preview", ExpiresAt: time.Now().Add(time.Hour)}}}
 	if e = Publish(s, p, true, 0); e != nil {
 		t.Fatal(e)
 	}

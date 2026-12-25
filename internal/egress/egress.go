@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 const schema = "ariadne.egress/v1"
@@ -39,6 +40,8 @@ type Access struct {
 	PolicyVersion int    `json:"policy_version"`
 	Selection     string `json:"selection,omitempty"`
 	GrantID       string `json:"grant_id,omitempty"`
+	// Records from before this was written say nothing here.
+	Synthetic jobs.StudyKind `json:"synthetic,omitzero"`
 }
 
 type Reference struct {
@@ -173,12 +176,12 @@ func (c *Catalog) selection(s *jobs.Store, id string) (selection, error) {
 		ID        string          `json:"id"`
 		RequestID string          `json:"request_id"`
 		Context   lineage.Context `json:"context"`
-		Synthetic bool            `json:"synthetic"`
+		Synthetic *bool           `json:"synthetic"` // unsaid is not the same as real
 		Items     []fragment      `json:"items"`
 	}
 	raw, e := s.Root.ReadFile("selections/" + id + "/selection.json")
 	d := c.run.Declaration
-	if e != nil || !uniqueJSON(raw) || json.Unmarshal(raw, &file) != nil || file.Schema != "ariadne.selection/v1" || file.ID != id || id != "sel-"+hash([]byte(c.run.ID + "\n" + file.RequestID))[:32] || file.Context.Run != c.run.ID || file.Context.Study != d.Study.ID || file.Context.Branch != d.Branch.ID || file.Synthetic != d.Synthetic || len(file.Items) < 1 || len(file.Items) > 20 {
+	if e != nil || !uniqueJSON(raw) || json.Unmarshal(raw, &file) != nil || file.Schema != "ariadne.selection/v1" || file.ID != id || id != "sel-"+hash([]byte(c.run.ID + "\n" + file.RequestID))[:32] || file.Context.Run != c.run.ID || file.Context.Study != d.Study.ID || file.Context.Branch != d.Branch.ID || file.Synthetic == nil || *file.Synthetic != d.Synthetic || len(file.Items) < 1 || len(file.Items) > 20 {
 		return sel, ErrRestricted
 	}
 	sel = selection{digest: hash(raw), text: map[string]string{}, allowed: map[string]bool{}, labels: map[string]string{}}
@@ -226,11 +229,55 @@ func (a Access) valid() bool {
 		((a.Level == "excerpt" && selectionID.MatchString(a.Selection) && identifier.MatchString(a.GrantID)) || ((a.Level == "full" || a.Level == "summary") && a.Selection == "" && a.GrantID == ""))
 }
 
+// deny makes a refusal of an error. What somebody has to verify first is none: it may
+// pass once that is done, so nobody must take it for the last word.
+func deny(e error) error {
+	if errors.Is(e, jobs.ErrUnverified) {
+		return e
+	}
+	return errors.Join(ErrRestricted, e)
+}
+
+// same says whether the record of a delivery belongs to the study of this one. It
+// fails for one that has the id and does not say if it is synthetic.
+func (r Record) same(a Access) (bool, error) {
+	if r.Study != a.Study {
+		return false, nil
+	}
+	if _, e := jobs.Owner("外發紀錄 "+receipt(r.ID), r.Study, r.Synthetic); e != nil {
+		return false, e
+	}
+	return r.Synthetic == a.Synthetic, nil
+}
+
+// owns checks a task in the same way.
+func (a Access) owns(t jobs.Task) error {
+	same, e := t.SameStudy(jobs.Task{Study: a.Study, Synthetic: a.Synthetic})
+	if e != nil || !same {
+		return deny(e)
+	}
+	return nil
+}
+func (a Access) owner() refs.Study {
+	return refs.Study{ID: a.Study, Synthetic: a.Synthetic == jobs.Synthetic}
+}
+func (c *Catalog) kind() jobs.StudyKind { return jobs.KindOf(c.run.Declaration.Synthetic) }
+func (c *Catalog) own(a Access) error {
+	study, e := jobs.Owner("外發條件", a.Study, a.Synthetic)
+	if d := c.run.Declaration; e == nil && study != (refs.Study{ID: d.Study.ID, Synthetic: d.Synthetic}) {
+		return ErrRestricted
+	}
+	return e
+}
+
 func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) (selection, error) {
 	var none selection
-	p, e := policy.Current(s, a.Study)
-	if e != nil || a.Study != c.run.Declaration.Study.ID || a.PolicyVersion < 1 || a.PolicyVersion > p.Version {
-		return none, ErrRestricted
+	if e := c.own(a); e != nil {
+		return none, e
+	}
+	p, e := policy.Current(s, a.owner())
+	if e != nil || a.PolicyVersion < max(1, p.Since) || a.PolicyVersion > p.Version {
+		return none, deny(e)
 	}
 	ch := p.Channels[a.Channel]
 	if ch.Fingerprint != a.Recipient || ch.Egress == "none" || a.Level == "full" && ch.Egress != "full" {
@@ -244,20 +291,29 @@ func (c *Catalog) authorize(s *jobs.Store, a Access, records map[string]Record) 
 		return none, e
 	}
 	j := jobs.Job{Binding: jobs.Binding{Kind: "tool_call", Tool: "describe_unit", Executor: a.Recipient, PolicyVersion: a.PolicyVersion, GrantIDs: []string{a.GrantID}}}
-	req, e := p.Authorize(&j, policy.Object{Study: a.Study, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}, "read_excerpt")
+	req, e := p.Authorize(&j, policy.Object{Study: a.Study, Synthetic: a.Synthetic, BaseRunSHA256: c.base, Selection: a.Selection, SelectionSHA256: sel.digest}, "read_excerpt")
 	if e != nil {
 		return none, ErrRestricted
 	}
-	used := 0
-	for _, r := range records {
-		if r.Passed && r.Study == a.Study && r.GrantID == req.Grant {
+	used, unsure := 0, []string{}
+	for _, id := range slices.Sorted(maps.Keys(records)) {
+		r := records[id]
+		if !r.Passed || r.GrantID != req.Grant {
+			continue
+		}
+		if same, e := r.same(a); e != nil {
+			unsure = append(unsure, receipt(id))
+		} else if same {
 			used++
 		}
 	}
-	if req.Limits.Count > 0 && used >= req.Limits.Count {
-		return none, ErrRestricted
+	switch limit := req.Limits.Count; {
+	case limit < 1 || used+len(unsure) < limit:
+		return sel, nil
+	case used < limit:
+		return none, unclear(a.Study, unsure)
 	}
-	return sel, nil
+	return none, ErrRestricted
 }
 
 func (sel selection) excerpts() []map[string]string {

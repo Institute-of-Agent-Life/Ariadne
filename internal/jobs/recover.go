@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -220,15 +221,20 @@ func (s *Store) recoverLocked(report bool) error {
 		return e
 	}
 	for _, j := range list {
-		if e = s.finishStop(j); e != nil {
-			return e
+		if e = s.finishStop(j); e == nil {
+			e = s.recoverOne(j)
 		}
-		if e = s.recoverOne(j); e != nil {
+		// Such work stays as it is, and the budget lets no new work of its study out.
+		if e != nil && !errors.Is(e, ErrCharge) {
 			return e
 		}
 	}
 	return nil
 }
+
+// ErrCharge is what the budget says of work when it cannot tell what was set aside for it.
+var ErrCharge = fmt.Errorf("%w", ErrUnverified)
+
 func (s *Store) recoverOne(j *Job) error {
 	if !j.UsageConflict && j.conflictingUsage() {
 		j.Exec, j.UsageConflict = "unverified", true

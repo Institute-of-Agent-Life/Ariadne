@@ -187,6 +187,11 @@ func (e End) is(o End) bool {
 
 func (e End) ref() refs.Ref { return e.Subject.ref(e.Study) }
 
+// of says whether the end is about content as such, and about this one.
+func (e End) of(sha256 string) bool {
+	return e.Subject.Kind == kindFile && e.Subject.SHA256 == sha256
+}
+
 // Revoked refuses a use. It names nothing of what was withdrawn.
 type Revoked struct {
 	At      time.Time `json:"at"`

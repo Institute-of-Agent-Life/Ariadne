@@ -26,7 +26,7 @@ func (o Object) bound() bool {
 
 // coversRunless never lets a grant of one form stand in for the other.
 func (o Object) coversRunless(action string, needed Object) bool {
-	return slices.Contains(runless, action) && Covers != nil && !needed.bound() && o.Study == needed.Study &&
+	return slices.Contains(runless, action) && Covers != nil && !needed.bound() && o.Study == needed.Study && o.Synthetic == needed.Synthetic &&
 		len(o.Runless) > 0 && len(needed.Runless) > 0 && Covers(action, o.Runless, needed.Runless)
 }
 
@@ -37,10 +37,12 @@ func (g Grant) sound() bool {
 	}
 	var x struct {
 		Study struct {
-			ID string `json:"id"`
+			ID        string         `json:"id"`
+			Synthetic jobs.StudyKind `json:"synthetic"`
 		} `json:"study"`
 	}
-	return json.Unmarshal(g.Object.Runless, &x) == nil && x.Study.ID == g.Object.Study && g.Object.coversRunless(g.Action, g.Object)
+	return json.Unmarshal(g.Object.Runless, &x) == nil && x.Study.ID == g.Object.Study &&
+		x.Study.Synthetic == g.Object.Synthetic && g.Object.coversRunless(g.Action, g.Object)
 }
 
 // searchSeconds bounds one search and is what its reservation holds.
@@ -54,5 +56,5 @@ func searched(j *jobs.Job) (Object, error) {
 	}
 	raw, e := json.Marshal(map[string]any{"study": x.Study, "run": nil,
 		"libraries": []any{map[string]any{"id": x.Library, "disciplines": x.Disciplines}}})
-	return Object{Study: x.Study.ID, WallSeconds: searchSeconds, Runless: raw}, e
+	return Object{Study: x.Study.ID, Synthetic: x.Study.Synthetic, WallSeconds: searchSeconds, Runless: raw}, e
 }

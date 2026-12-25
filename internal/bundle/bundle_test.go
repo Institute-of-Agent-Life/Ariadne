@@ -31,7 +31,7 @@ func TestBundle(t *testing.T) {
 		"Ownership": ownershipTest, "Edges": edgesTest, "Contrast": contrastTest, "Steps": stepsTest, "Words": wordsTest, "Absent": absentTest, "Runs": runsTest, "History": historyTest, "Idle": idleTest,
 		"Holes": holesTest, "Sources": sourcesTest, "Boundaries": boundariesTest, "Damage": damageTest, "Lean": leanTest, "Received": receivedTest, "Spelling": spellingTest,
 		"Gaps": gapsTest, "Earlier": earlierTest, "Parts": partsTest, "Twins": twinsTest, "Evidence": evidenceTest,
-		"Chained": chainedTest, "Cited": citedTest, "Passages": passagesTest, "Undecided": undecidedTest, "Rested": restedTest, "Drafts": draftsTest, "First": firstTest, "Sealed": sealedTest, "Typed": typedTest, "Loose": looseTest, "BrokenLine": brokenLineTest} {
+		"Chained": chainedTest, "Cited": citedTest, "Passages": passagesTest, "Undecided": undecidedTest, "Rested": restedTest, "Drafts": draftsTest, "First": firstTest, "Sealed": sealedTest, "Typed": typedTest, "Loose": looseTest, "BrokenLine": brokenLineTest, "Policies": policiesTest} {
 		t.Run(name, func(t *testing.T) { t.Parallel(); fn(t, f, q) })
 	}
 	for name, fn := range map[string]func(*testing.T, *study.Fixture, Request){"Interrupted": interruptedTest, "Restricted": restrictedTest, "Basis": basisTest, "Sessions": sessionsTest} {

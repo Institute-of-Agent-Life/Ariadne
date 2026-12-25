@@ -184,7 +184,8 @@ func (s *Store) Study(run string) (*refs.Study, error) {
 }
 
 // Check refuses a use of something that rests on a material whose permission is
-// over. Study is where it is used, or nil if the caller cannot tell.
+// over. Study is where it is used. It is nil only if no record can tell, because then
+// a run that was used by another one is judged for its own study alone.
 func (s *Store) Check(study *refs.Study, use Use, t Target) error {
 	return s.Round().Check(study, use, t)
 }
@@ -230,28 +231,21 @@ func (o *Round) Check(study *refs.Study, use Use, t Target) error {
 	if !slices.Contains(uses, use) {
 		return fmt.Errorf("%w：use", refs.ErrInvalid)
 	}
-	ends, e := o.against(study, t)
+	w, e := o.follow(study, t)
 	if e == nil {
-		e = refusal(ends, use)
+		e = refusal(w.found, use)
 	}
-	if e != nil || t.Run == "" || use != Rerun {
+	if e != nil || use != Rerun {
 		return e
 	}
-	return o.complete(Run{Base: t.Run})
+	return o.s.complete(w.runs)
 }
 
-// complete refuses to build on a run if files of it or of what it was derived
-// from were erased, also after the permission was given again.
-func (o *Round) complete(x Run) error {
-	if o.idle() {
-		return nil
-	}
-	chain, e := o.chain(x)
-	if e != nil {
-		return e
-	}
-	for _, r := range chain[1:] {
-		old, e := o.s.Erased(r.ID)
+// complete refuses to build on runs of which files were erased, also after the
+// permission was given again.
+func (s *Store) complete(runs []string) error {
+	for _, id := range runs {
+		old, e := s.Erased(id)
 		if e != nil {
 			return unknown("删除记录", e)
 		}
@@ -282,10 +276,10 @@ func (o *Round) CheckRun(study *refs.Study, use Use, x Run) error {
 	if e == nil {
 		e = refusal(w.found, use)
 	}
-	if e != nil || use != Rerun {
+	if e != nil || use != Rerun || o.idle() {
 		return e
 	}
-	return o.complete(x)
+	return o.s.complete(w.runs[1:])
 }
 
 // CheckVersion allows a version of a text as long as one capture that shows it
@@ -320,19 +314,30 @@ func (s *Store) against(study *refs.Study, t Target) ([]End, error) {
 }
 
 func (o *Round) against(study *refs.Study, t Target) ([]End, error) {
+	w, e := o.follow(study, t)
+	if e != nil {
+		return nil, e
+	}
+	return w.found, nil
+}
+
+func (o *Round) follow(study *refs.Study, t Target) (*walk, error) {
 	w, e := o.walk(study)
 	if e != nil {
 		return nil, e
 	}
-	if e = t.check(); e != nil || o.idle() {
+	if e = t.check(); e != nil {
 		return nil, e
+	}
+	if o.idle() {
+		return w, nil
 	}
 	if t.Run != "" {
 		x, e := o.run(t.Run)
 		if e == nil {
 			e = w.run(x, t.Path, study)
 		}
-		return w.found, e
+		return w, e
 	}
 	under, e := o.s.Origins.Under(t)
 	if e != nil {
@@ -344,37 +349,43 @@ func (o *Round) against(study *refs.Study, t Target) ([]End, error) {
 	if t.Source != nil {
 		under = append(under, *t.Source)
 	}
-	return w.found, w.origin(under)
+	var where []refs.Study
+	if study != nil {
+		where = append(where, *study)
+	}
+	return w, w.origin(under, nil, where)
 }
 
 // walk follows a target down to what it was taken from.
 type walk struct {
 	*Round
 	study *refs.Study
-	seen  map[mark]bool
+	seen  map[sight]bool
 	found []End
+	runs  []string // every one that it came to, in that order
+}
+
+// sight is something that was looked at for one study. For another one it can be over.
+type sight struct {
+	mark
+	in refs.Study
 }
 
 func (s *Store) walk(study *refs.Study) (*walk, error) { return s.Round().walk(study) }
 
 func (o *Round) walk(study *refs.Study) (*walk, error) {
-	if e := o.s.wired(o.s.Origins != nil); e != nil {
+	if e := o.s.wired(o.s.Runs != nil, o.s.Origins != nil); e != nil {
 		return nil, e
 	}
 	if study != nil && !fs.ID(study.ID) {
 		return nil, refs.ErrInvalid
 	}
-	return &walk{Round: o, study: study, seen: map[mark]bool{}}, nil
+	return &walk{Round: o, study: study, seen: map[sight]bool{}}, nil
 }
 
 // in lists what is over in some studies. Only their logs are read, so that one
-// that is damaged stops nothing but its own study. Without any it is all of them.
-func (w *walk) in(list ...refs.Study) (out []End, e error) {
-	if len(list) == 0 {
-		if list, e = w.s.studies(); e != nil {
-			return nil, unknown("许可记录", e)
-		}
-	}
+// that is damaged stops nothing but its own study.
+func (w *walk) in(list ...refs.Study) (out []End, _ error) {
 	for _, study := range list {
 		if _, ok := w.known[study]; !ok {
 			b, e := w.s.open(study)
@@ -397,28 +408,21 @@ func (w *walk) hit(e End) {
 // origin goes through what something is on record to have been taken from. Where
 // that is a source, a batch or a run, those tell whether it is withdrawn, also if
 // a batch that is has a file with the same content. Files alone do not tell where
-// they came from, so their content is compared.
-func (w *walk) origin(of []refs.Ref) error {
-	bare := []string{}
+// they came from, so their content is compared, and that of what was made from them
+// (shas). It counts in the studies where it is used and in those of the files.
+func (w *walk) origin(of []refs.Ref, shas []string, used []refs.Study) error {
+	bare, where := true, slices.Clone(used)
 	for _, r := range of {
-		if e := w.ref(r); e != nil {
+		if e := w.ref(r, used); e != nil {
 			return e
 		}
-		if r.Kind == kindFile {
-			bare = append(bare, r.SHA256)
-		}
+		bare = bare && r.Kind == kindFile
+		shas, where = append(shas, r.SHA256), append(where, r.Study)
 	}
-	if len(bare) < len(of) {
+	if !bare {
 		return nil
 	}
-	where := []refs.Study{}
-	for _, r := range of {
-		where = append(where, r.Study)
-	}
-	if w.study != nil {
-		where = append(where, *w.study)
-	}
-	return w.same(bare, where...)
+	return w.same(shas, where...)
 }
 
 // same compares digests with those of everything that is over in some studies.
@@ -442,34 +446,37 @@ func (w *walk) same(shas []string, where ...refs.Study) error {
 	return nil
 }
 
-func (w *walk) ref(r refs.Ref) error {
+// ref looks at one thing in its own study and in those where it is used.
+func (w *walk) ref(r refs.Ref, used []refs.Study) error {
 	switch {
 	case r.Kind == kindFile && digest(r.SHA256):
 	case slices.Contains([]string{kindSource, kindBatch, kindRun}, r.Kind) && fs.ID(r.ID):
 	default:
 		return unknown("来源", refs.ErrDamaged) // nothing could be on record about it
 	}
-	m := markOf(r)
-	if w.seen[m] {
-		return nil
-	}
-	w.seen[m] = true
-	where := []refs.Study{r.Study}
-	if w.study != nil && *w.study != r.Study {
+	m, where := markOf(r), append([]refs.Study{r.Study}, used...)
+	again := w.seen[sight{m, r.Study}]
+	if w.study != nil {
 		where = append(where, *w.study)
 	}
-	ends, e := w.in(where...)
-	if e != nil {
-		return e
-	}
-	for _, e := range ends {
-		at := markOf(e.ref())
-		// Content that is used in one study can be withdrawn there too.
-		if at == m || r.Kind == kindFile && w.study != nil && at == markOf(File(*w.study, r.SHA256)) {
-			w.hit(e)
+	for _, study := range where {
+		if w.seen[sight{m, study}] {
+			continue
+		}
+		w.seen[sight{m, study}] = true
+		ends, e := w.in(study)
+		if e != nil {
+			return e
+		}
+		for _, e := range ends {
+			at := markOf(e.ref())
+			// Content that is used in one study can be withdrawn there too.
+			if at == m || r.Kind == kindFile && at == markOf(File(study, r.SHA256)) {
+				w.hit(e)
+			}
 		}
 	}
-	if r.Kind != kindRun {
+	if r.Kind != kindRun || again {
 		return nil
 	}
 	x, e := w.Round.run(r.ID)
@@ -498,9 +505,14 @@ func (w *walk) run(x Run, only string, named *refs.Study) error {
 		return unknown("运行内的文件", refs.ErrNotFound)
 	}
 	for i, x := range chain {
-		var where []refs.Study
+		if !slices.Contains(w.runs, x.ID) {
+			w.runs = append(w.runs, x.ID)
+		}
+		where := []refs.Study{}
 		if studies[i] != nil {
 			where = append(where, *studies[i])
+		} else if where, e = w.s.studies(); e != nil {
+			return unknown("许可记录", e)
 		}
 		ends, e := w.in(where...)
 		if e != nil {
@@ -511,13 +523,10 @@ func (w *walk) run(x Run, only string, named *refs.Study) error {
 			if !digest(in.SHA256) {
 				return unknown("运行的输入", refs.ErrDamaged)
 			}
-			if files = append(files, in.SHA256); !slices.ContainsFunc(in.Of, func(r refs.Ref) bool { return r.Kind != kindFile }) {
+			if files = append(files, in.SHA256); len(in.Of) == 0 {
 				bare = append(bare, in.SHA256)
-			}
-			for _, r := range in.Of {
-				if e = w.ref(r); e != nil {
-					return e
-				}
+			} else if e = w.origin(in.Of, []string{in.SHA256}, where); e != nil {
+				return e
 			}
 		}
 		for _, out := range append(x.record(), x.Outputs...) {
@@ -574,6 +583,9 @@ func (o *Round) content(r refs.Ref) ([]string, error) {
 	list, e := o.s.Origins.Contents(r)
 	if e != nil {
 		return nil, unknown("所撤内容的摘要", e)
+	}
+	if slices.ContainsFunc(list, func(sha string) bool { return !digest(sha) }) {
+		return nil, unknown("所撤内容的摘要", refs.ErrDamaged)
 	}
 	list = slices.DeleteFunc(slices.Clone(list), func(sha string) bool { return sha == empty })
 	o.contents[markOf(r)] = list

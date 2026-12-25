@@ -246,6 +246,25 @@ func (s *Store) all() ([]*book, error) {
 	return out, nil
 }
 
+// readable refuses if the log or the clock of any study is damaged, and writes
+// nothing.
+func (s *Store) readable() error {
+	list, e := s.studies()
+	if e != nil {
+		return unknown("许可记录", e)
+	}
+	for _, study := range list {
+		lines, _, e := s.read(study)
+		if e == nil && len(lines) > 0 {
+			_, e = s.seen(study)
+		}
+		if e != nil {
+			return unknown("许可记录或时间记录", e)
+		}
+	}
+	return nil
+}
+
 // studies lists the studies with records, also one whose folder was lost.
 func (s *Store) studies() ([]refs.Study, error) {
 	ended, e := fs.Studies(s.Work, endDir)

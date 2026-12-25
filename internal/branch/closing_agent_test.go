@@ -11,6 +11,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func TestResearcherClaimBytes(t *testing.T) {
@@ -180,7 +181,7 @@ func TestAgentMeasurement(t *testing.T) {
 								must(t, os.Remove(path))
 								t.Cleanup(func() { must(t, os.WriteFile(path, data, 0600)) })
 							default:
-								cur, e := policy.Current(s, "t01")
+								cur, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 								must(t, e)
 								ch := cur.Channels["test"]
 								ch.Autonomy = what
@@ -238,10 +239,12 @@ func TestAuthorizationContinuation(t *testing.T) {
 	s := f.Jobs()
 	must(t, policy.Publish(s, pol, true, 0))
 	rawStore := &jobs.Store{Root: s.Root}
-	wire := budget.Request{Study: "t01", Channel: "test", Seconds: 1}
+	wire := budget.Request{Study: "t01", Synthetic: jobs.Synthetic, Channel: "test", Seconds: 1}
 	rawStore.Reserve = func(j *jobs.Job) error { return budget.Reserve(rawStore, j, wire) }
 	rawStore.Charge = func(j *jobs.Job, k string, n int64) error { return budget.Charge(rawStore, j, k, n) }
 	block := func(id, task string, kind jobs.StudyKind) *jobs.Job {
+		wire.Synthetic = kind
+		defer func() { wire.Synthetic = jobs.Synthetic }()
 		must(t, s.Locked(func() error {
 			return s.Task(jobs.Task{ID: task, Study: "t01", Synthetic: kind, Goal: "analyst", Channel: "test"})
 		}))

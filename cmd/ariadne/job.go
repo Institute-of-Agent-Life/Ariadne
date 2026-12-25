@@ -214,5 +214,5 @@ func jobSaid(s *jobs.Store, runs, task string, v any) (any, error) {
 	if runs == "" {
 		return v, nil
 	}
-	return said(runs, s.Root.Name(), serve.TaskStudy(s.Root, task))(v, nil)
+	return said(runs, s.Root.Name(), serve.TaskStudy(s.Root, runs, task))(v, nil)
 }

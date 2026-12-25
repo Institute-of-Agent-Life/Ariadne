@@ -15,6 +15,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func requireOK(t *testing.T, e error) {
@@ -46,7 +47,7 @@ func flowStore(t *testing.T, dir string) *jobs.Store {
 }
 
 func flowObject() Object {
-	return Object{Study: "study", BaseRunSHA256: "inputs", WallSeconds: 60, Excerpt: true}
+	return Object{Study: "study", Synthetic: jobs.Synthetic, BaseRunSHA256: "inputs", WallSeconds: 60, Excerpt: true}
 }
 
 func flowChecks(s *jobs.Store) Checks {
@@ -62,7 +63,7 @@ func setupFlow(t *testing.T, kind string) (*jobs.Store, jobs.Binding, string) {
 	s := flowStore(t, t.TempDir())
 	a := testIdentity(t, s, Executor{Model: Model{Vendor: "one", Name: "a"}}).Fingerprint()
 	b := testIdentity(t, s, Executor{Model: Model{Vendor: "two", Name: "b"}}).Fingerprint()
-	p := Policy{Study: "study", Risks: []string{"assist_code"}, Channels: map[string]Channel{"a": {a, "trial", "summary"}, "b": {b, "trial", "summary"}}}
+	p := Policy{Study: "study", Synthetic: jobs.Synthetic, Risks: []string{"assist_code"}, Channels: map[string]Channel{"a": {a, "trial", "summary"}, "b": {b, "trial", "summary"}}}
 	if kind == "review-risk" || kind == "review-reject" || kind == "missing-grant" {
 		p.Risks = append(p.Risks, "model_call")
 	}
@@ -339,7 +340,7 @@ func TestReviewFlow(t *testing.T) {
 						t.Fatal("stale identity")
 					}
 					other := testIdentity(t, s, Executor{Model: Model{Vendor: "another", Name: "replacement"}}).Fingerprint()
-					pol, e := Current(s, "study")
+					pol, e := Current(s, refs.Study{ID: "study", Synthetic: true})
 					requireOK(t, e)
 					ch := pol.Channels["b"]
 					ch.Fingerprint = other
@@ -473,13 +474,31 @@ func TestReviewFlow(t *testing.T) {
 // Simulate a changed price at the last durable boundary before issuance.
 // The injected snapshot is written under the dispatch lock already held here.
 // A review is a task in the study of the job that it looks at. If the task of
-// that job does not say which study this is, no review of it can start.
+// that job does not say which study this is, and nothing else does, no review of it
+// can start.
 func TestReviewTask(t *testing.T) {
-	for said, want := range map[string]jobs.StudyKind{`"synthetic":true,`: jobs.Synthetic, `"synthetic":false,`: jobs.Real, "": jobs.Unsaid} {
+	for how, want := range map[string]jobs.StudyKind{`"synthetic":true,`: jobs.Synthetic, `"synthetic":false,`: jobs.Real, "": jobs.Unsaid, "its base run says": jobs.Synthetic} {
 		s, b, peer := setupFlow(t, "review-task")
+		said := how
+		if how == "its base run says" {
+			said = ""
+			s.Identify = func(t jobs.Task) jobs.Task { t.Synthetic = jobs.Synthetic; return t }
+		}
 		raw, e := s.Root.ReadFile("tasks/task/task.json")
 		requireOK(t, e)
 		requireOK(t, s.Root.WriteFile("tasks/task/task.json", []byte(strings.Replace(string(raw), `"synthetic":true,`, said, 1)), 0600))
+		if want == jobs.Real { // the policy and the object are those of the real study then
+			p, e := Current(s, practice)
+			requireOK(t, e)
+			p.Synthetic = jobs.Real
+			for i := range p.Grants {
+				p.Grants[i].Object.Synthetic = jobs.Real
+			}
+			requireOK(t, Publish(s, p, true, 0))
+			o := flowObject()
+			o.Synthetic = jobs.Real
+			Attach(s, func(*jobs.Job) (Object, error) { return o, nil })
+		}
 		calls, reviews := 0, 0
 		j, e := s.ExecuteExternal(b, flowRun(s, &calls))
 		requireOK(t, e)
@@ -487,7 +506,7 @@ func TestReviewTask(t *testing.T) {
 			var of jobs.Task
 			requireOK(t, load(s, "tasks/"+bind.TaskID+"/task.json", &of))
 			if of.Study != "study" || of.Synthetic != want {
-				t.Errorf("%s: %+v", said, of)
+				t.Errorf("%s: %+v", how, of)
 			}
 			return s.ExecuteExternal(bind, flowRun(s, &reviews))
 		})
@@ -496,7 +515,7 @@ func TestReviewTask(t *testing.T) {
 				t.Error(e, reviews)
 			}
 		} else if e != nil || reviews != 1 {
-			t.Error(said, e, reviews)
+			t.Error(how, e, reviews)
 		}
 	}
 }
@@ -546,7 +565,7 @@ func TestPreIssuePrice(t *testing.T) {
 				}
 				got, e := s.Get(j.ID)
 				requireOK(t, e)
-				st, e := budget.Status(s, "study", "a")
+				st, e := budget.Status(s, refs.Study{ID: "study", Synthetic: true}, "a")
 				requireOK(t, e)
 				if got.Exec != "abandoned" || st.Count != 0 || got.Resolution == nil || got.Resolution.Reason != "withdrawn" || calls != 0 {
 					t.Fatal(got.Exec, st.Count, calls)

@@ -28,20 +28,20 @@ func noteShown(runs, workspace string, seen func(*serve.ShownLog) ([]serve.Seen,
 
 // said does so for an answer that quotes what somebody wrote about a study. An
 // error may do so too.
-func said(runs, workspace, study string) func(any, error) (any, error) {
+func said(runs, workspace string, study serve.About) func(any, error) (any, error) {
 	return func(v any, e error) (any, error) {
 		return serve.OpenShownLog(runs, workspace).Said("command", study, v, e)
 	}
 }
 
 // taskStudy names the study of a task, or none if nobody can tell.
-func taskStudy(workspace, task string) string {
+func taskStudy(runs, workspace, task string) serve.About {
 	root, e := os.OpenRoot(workspace)
 	if e != nil {
-		return ""
+		return serve.About{}
 	}
 	defer root.Close()
-	return serve.TaskStudy(root, task)
+	return serve.TaskStudy(root, runs, task)
 }
 
 func comparisonCommand(args []string, out, stderr io.Writer) int {

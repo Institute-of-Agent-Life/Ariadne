@@ -147,10 +147,18 @@ func TestS01_R18_08_LostLedger(t *testing.T) {
 			if must(t, e); !reflect.DeepEqual(again, first) {
 				t.Errorf("%+v, was %+v", again, first)
 			}
+			done := requestDir(t01, "e1") + "/done.json"
+			if !w.there(Place{inWork, done}) {
+				t.Error("the answer is not kept")
+			}
 			first.Request.ID = "e2"
-			must(t, s.save(s.Work, requestDir(t01, "e1")+"/done.json", first))
+			must(t, s.save(s.Work, done, first))
 			_, e = erase(w.open(), "e1", p, c.files...)
 			is(t, "the answer to another request", e, refs.ErrDamaged)
+			first.Request.ID, first.Items[0].State = "e1", nowShared
+			must(t, s.save(s.Work, done, first))
+			_, e = erase(w.open(), "e1", p, c.files...)
+			is(t, "another answer", e, refs.ErrDamaged)
 			continue
 		}
 		w.lose("work/" + c.lost)
@@ -159,8 +167,8 @@ func TestS01_R18_08_LostLedger(t *testing.T) {
 		if w.there(Place{inWork, c.lost}) {
 			t.Error(c.lost, "was made up again")
 		}
-		if x, e := s.Erased("r1"); c.lost == run && (x.State != Untouched || e != nil) {
-			t.Error("a run without its record is damaged", x, e)
+		if x, e := s.Erased("r1"); c.lost == run && (x.State != Damaged || e != nil) {
+			t.Error("a run without its record passes for a whole one", x, e)
 		}
 	}
 }
@@ -325,7 +333,7 @@ func TestS01_R18_08_WrongLedger(t *testing.T) {
 		old, e := s.erasure("r1")
 		must(t, e)
 		change(old)
-		must(t, s.save(s.Work, "erasures/r1.json", old))
+		must(t, s.keep("erasures/r1.json", old))
 		_, e = s.Erased("r1")
 		is(t, name, e, refs.ErrDamaged)
 		is(t, name+", rerun", s.Check(&t01, Rerun, Target{Run: "r1"}), ErrRevoked)
@@ -335,14 +343,14 @@ func TestS01_R18_08_WrongLedger(t *testing.T) {
 	}
 	s, _ := lab(t)
 	good := BasePin{Run: "r2", Base: "r1", SHA256: files.Hash(nil), Commands: files.Hash(nil)}
-	must(t, s.save(s.Work, baseName("r2"), bases{"r2", []BasePin{good}}))
+	must(t, s.keep(baseName("r2"), &bases{Run: "r2", Erased: []BasePin{good}}))
 	_, e := s.Bases("r2")
 	must(t, e)
 	other, bare := good, good
 	other.Run, bare.Commands = "r3", ""
-	for name, x := range map[string]bases{"of another run": {"r3", []BasePin{good}}, "about another run": {"r2", []BasePin{other}},
-		"none": {"r2", []BasePin{}}, "no commands": {"r2", []BasePin{bare}}, "one twice": {"r2", []BasePin{good, good}}} {
-		must(t, s.save(s.Work, baseName("r2"), x))
+	for name, x := range map[string]bases{"of another run": {Run: "r3", Erased: []BasePin{good}}, "about another run": {Run: "r2", Erased: []BasePin{other}},
+		"none": {Run: "r2", Erased: []BasePin{}}, "no commands": {Run: "r2", Erased: []BasePin{bare}}, "one twice": {Run: "r2", Erased: []BasePin{good, good}}} {
+		must(t, s.keep(baseName("r2"), &x))
 		_, e = s.Bases("r2")
 		is(t, name, e, refs.ErrDamaged)
 	}
@@ -390,11 +398,18 @@ func TestS01_R18_08_OlderEnd(t *testing.T) {
 		w.lose("work/" + requestDir(t01, "e1") + "/done.json")
 		is(t, at.Path+", not ended", w.open().ResumeLocked(), refs.ErrDamaged)
 	}
-	// Of several intents only the last one can have been interrupted so early.
 	s, w := lab(t)
 	x := withdraw(t, s, "q1", may, Keep{})
 	mark := Place{inWork, endFile(t01)}
 	before := w.text(mark)
+	interrupt(t, s, "wrote r1.json", 1, func() { erase(s, "e1", planned(t, s, x.Seq), inputFile) })
+	w.write(mark, before)
+	is(t, "only the run tells", w.open().ResumeLocked(), refs.ErrDamaged)
+
+	// Of several intents only the last one can have been interrupted so early.
+	s, w = lab(t)
+	x = withdraw(t, s, "q1", may, Keep{})
+	before = w.text(mark)
 	for _, request := range []string{"e1", "e2"} {
 		p := planned(t, s, x.Seq)
 		interrupt(t, s, "wrote intent.json", 1, func() { erase(s, request, p, mayFile) })

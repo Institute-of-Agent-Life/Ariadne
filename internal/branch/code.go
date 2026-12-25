@@ -16,6 +16,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // Code pins the bytes of a recorded script change. Impact is how far the
@@ -324,7 +325,7 @@ func (d *Dispatcher) codeGrant(request, kind string, p *Proposal, b *baseData) (
 	if !errors.Is(e, os.ErrNotExist) {
 		return "", 0, e
 	}
-	rules, e := policy.Current(s, b.commands.Study)
+	rules, e := policy.Current(s, refs.Study{ID: b.commands.Study, Synthetic: b.decl.Synthetic})
 	if e != nil {
 		return "", 0, e
 	}

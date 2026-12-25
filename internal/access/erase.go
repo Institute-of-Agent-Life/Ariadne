@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	iofs "io/fs"
 	"maps"
 	"os"
 	"path"
@@ -107,6 +109,38 @@ type BasePin struct {
 type bases struct {
 	Run    string    `json:"run"`
 	Erased []BasePin `json:"erased"`
+	seal
+}
+
+// seal is the digest of all the rest of a record, so that the record alone tells
+// that it was altered.
+type seal struct {
+	Sum string `json:"record_sha256"`
+}
+
+func (x *seal) sum() *string { return &x.Sum }
+
+type sealed interface{ sum() *string }
+
+func rest(x sealed) string {
+	was := *x.sum()
+	*x.sum() = ""
+	out := fs.Digest(x)
+	*x.sum() = was
+	return out
+}
+
+func (s *Store) keep(name string, x sealed) error {
+	*x.sum() = rest(x)
+	return s.save(s.Work, name, x)
+}
+
+func (s *Store) kept(name string, x sealed) error {
+	e := load(s.Work, name, x)
+	if e == nil && *x.sum() != rest(x) {
+		e = refs.ErrDamaged
+	}
+	return e
 }
 
 const (
@@ -147,12 +181,104 @@ type ledger struct {
 	Events  []Event   `json:"events"`
 }
 
+type loose struct {
+	ledger
+	seal
+}
+
 // Erasure is what is left of a run of which files were erased.
 type Erasure struct {
 	Run string `json:"run"`
 	Pin
 	Made Run `json:"made_from"`
+	// Beside are the files that the archive has without listing them.
+	Beside []baseline.Entry `json:"beside"`
 	ledger
+	seal
+}
+
+// beside is what is added to a run after its inventory was made.
+var beside = []string{"comparison.json", "acceptance.json"}
+
+// files is all that the folder of the run had. It is false if no folder can have
+// had it, such as one path with two contents.
+func (x *Erasure) files() (map[Place]string, bool) {
+	out := map[Place]string{{inRuns, x.Run + "/run.json"}: x.Pin.SHA256}
+	seen := map[string]bool{"run.json": true}
+	for _, f := range slices.Concat(x.Inventory, x.Beside) {
+		at, name := Place{inRuns, x.Run + "/" + f.Path}, strings.ToLower(f.Path) // the disk may not tell them apart
+		if seen[name] || !iofs.ValidPath(at.Path) || !digest(f.SHA256) {
+			return nil, false
+		}
+		out[at], seen[name] = f.SHA256, true
+	}
+	return out, x.Beside != nil
+}
+
+// besideAsBefore says whether what lies beside the inventory is as it was recorded, but
+// for what was erased since, and whether nothing was added.
+func (s *Store) besideAsBefore(x *Erasure) (bool, error) {
+	files, whole := x.files()
+	if !whole {
+		return false, refs.ErrDamaged
+	}
+	if list, e := s.unlisted(x.Run, files); errors.Is(e, refs.ErrDamaged) || len(list) > 0 {
+		return false, nil
+	} else if e != nil {
+		return false, e
+	}
+	for _, f := range x.Beside {
+		at, erased := Place{inRuns, x.Run + "/" + f.Path}, false
+		for _, v := range x.Events {
+			if v.Place == at {
+				erased = v.State == deleted || v.State == alreadyGone
+			}
+		}
+		state, _, e := s.examine(at, f.SHA256)
+		if e != nil {
+			return false, e
+		}
+		if erased != (state == gone) || state == changed {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// unlisted finds the files of a run that are none of these.
+func (s *Store) unlisted(run string, known map[Place]string) ([]baseline.Entry, error) {
+	list, e := s.under(inRuns, run, func(r *os.Root, name string) bool {
+		return known[Place{inRuns, name}] != "" || litter(r, name, known)
+	})
+	out := []baseline.Entry{}
+	for _, f := range list {
+		out = append(out, baseline.Entry{Path: inside(f.Place), SHA256: f.SHA256})
+	}
+	return out, e
+}
+
+// litter is what the system itself writes beside a file or into a folder. The
+// archive does not count it either.
+func litter(r *os.Root, name string, known map[Place]string) bool {
+	dir, base := path.Split(name)
+	start := "\x00\x00\x00\x01Bud1"
+	if about, ok := strings.CutPrefix(base, "._"); ok {
+		_, e := r.Lstat(dir + about)
+		if e != nil && known[Place{inRuns, dir + about}] == "" {
+			return false
+		}
+		start = "\x00\x05\x16\x07"
+	} else if base != ".DS_Store" {
+		return false
+	}
+	f, e := r.Open(name)
+	if e != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, len(start))
+	_, e = io.ReadFull(f, head)
+	return e == nil && string(head) == start
 }
 
 type intent struct {
@@ -195,6 +321,17 @@ type Outcome struct {
 type Erased struct {
 	Request Request   `json:"request"`
 	Items   []Outcome `json:"items"`
+	// Bases are for the runs that were derived after the decision.
+	Bases []BasePin `json:"bases"`
+}
+
+// ready says that every record that an erasure goes by was written. From then on one
+// that is not there was lost.
+type ready struct {
+	Request Request  `json:"request"`
+	Intent  string   `json:"intent_sha256"`
+	Runs    []string `json:"runs"`
+	seal
 }
 
 // InFlightError refuses to erase while work can still publish a copy.
@@ -341,7 +478,7 @@ func (s *Store) intents(study refs.Study, mark end) ([]*intent, error) {
 // begun says whether any record of carrying out an intent is there.
 func (s *Store) begun(it *intent) (bool, error) {
 	in, e := names(s.Work, it.folder())
-	if e != nil || slices.Contains(in, "files.json") || slices.Contains(in, "done.json") {
+	if e != nil || slices.Contains(in, "files.json") || slices.Contains(in, "ready.json") || slices.Contains(in, "done.json") {
 		return true, e
 	}
 	for _, x := range it.Runs {
@@ -475,14 +612,15 @@ func (s *Store) pin(it *intent, p *Plan) error {
 		if e != nil {
 			return e
 		}
-		x := Erasure{Run: id, Made: made.filled(), ledger: ledger{Planned: []Planned{}, Events: []Event{}}}
-		if old, e := s.erasure(id); e != nil {
+		x := Erasure{Run: id, Made: made.filled(), Beside: []baseline.Entry{}, ledger: ledger{Planned: []Planned{}, Events: []Event{}}}
+		old, e := s.erasure(id)
+		if e != nil {
 			return e
 		} else if old != nil {
 			if !alike(old.Made, x.Made) {
 				return unknown("运行封存", refs.ErrDamaged)
 			}
-			x.Pin = old.Pin
+			x.Pin, x.Beside, x.Events = old.Pin, old.Beside, old.Events
 		} else if x.Pin, e = s.Archive.Pin(id); e != nil {
 			return unknown("运行封存", e)
 		}
@@ -493,35 +631,79 @@ func (s *Store) pin(it *intent, p *Plan) error {
 		if !x.Pin.whole(made) || !x.Made.whole() || !slices.Equal(x.Ancestors, line) {
 			return unknown("运行封存", refs.ErrDamaged)
 		}
+		if e = s.complement(&x, old == nil, it.Items); e != nil {
+			return unknown("运行封存", e)
+		}
+		x.Events = []Event{} // those are in the record of the run
 		it.Runs = append(it.Runs, x)
 	}
-	for _, r := range p.Affected {
+	more, e := s.basesOf(p.Affected, it.Runs)
+	it.Bases = append(it.Bases, more...)
+	return e
+}
+
+// complement adds what lies beside the inventory of a run the first time, and
+// compares the chosen files with what is on record. Nobody could tell later what a
+// file was that is not known now.
+func (s *Store) complement(x *Erasure, first bool, items []Item) error {
+	files, whole := x.files()
+	if !whole {
+		return refs.ErrDamaged
+	}
+	list, e := s.unlisted(x.Run, files)
+	if e != nil {
+		return e
+	}
+	for _, f := range list {
+		if !first || !slices.Contains(beside, f.Path) {
+			return refs.ErrDamaged
+		}
+		x.Beside = append(x.Beside, f)
+		files[Place{inRuns, x.Run + "/" + f.Path}] = f.SHA256
+	}
+	if slices.ContainsFunc(items, func(i Item) bool { return runOf(i.Place) == x.Run && files[i.Place] != i.SHA256 }) {
+		return refs.ErrDamaged
+	}
+	if first {
+		return nil
+	}
+	intact, e := s.besideAsBefore(x)
+	if e == nil && !intact {
+		e = refs.ErrDamaged
+	}
+	return e
+}
+
+// basesOf is what the affected runs have to know of these.
+func (s *Store) basesOf(affected []Loss, runs []Erasure) ([]BasePin, error) {
+	var out []BasePin
+	for _, r := range affected {
 		x, e := s.run(r.Run.ID)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		chain, e := s.chain(x)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		known, e := s.Bases(x.ID)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		for _, r := range chain[1:] {
-			i := slices.Index(ids, r.ID)
+			i := slices.IndexFunc(runs, func(x Erasure) bool { return x.Run == r.ID })
 			if i < 0 {
 				continue
 			}
-			base := it.Runs[i].Pin
+			base := runs[i].Pin
 			b := BasePin{x.ID, r.ID, base.SHA256, base.GapExit, base.Commands}
 			if old := baseOf(known, r.ID); old != nil && *old != b {
-				return fmt.Errorf("%w：基准资料", refs.ErrDamaged)
+				return nil, fmt.Errorf("%w：基准资料", refs.ErrDamaged)
 			}
-			it.Bases = append(it.Bases, b)
+			out = append(out, b)
 		}
 	}
-	return nil
+	return out, nil
 }
 
 func baseOf(list []BasePin, base string) *BasePin {
@@ -542,6 +724,9 @@ func (s *Store) carry(it *intent) (*Erased, error) {
 	if was, e := s.result(it, books); was != nil || e != nil {
 		return was, e
 	}
+	if e = s.readable(); e != nil {
+		return nil, e
+	}
 	if _, e = s.current(it.Study); e != nil { // counts it
 		return nil, e
 	}
@@ -561,19 +746,89 @@ func (s *Store) carry(it *intent) (*Erased, error) {
 			left = append(left, x)
 		}
 	}
-	if len(left) > 0 {
-		now, e := s.still(it)
+	now, e := s.still(it)
+	if e != nil {
+		return nil, e
+	}
+	// A run can have been derived since the decision, also when all files are gone.
+	more, e := s.basesOf(now.affected, it.Runs)
+	if e == nil {
+		e = s.remember(more)
+	}
+	if e != nil {
+		return nil, e
+	}
+	altered := map[string]bool{}
+	for _, x := range it.Runs {
+		old, e := s.erasure(x.Run)
 		if e != nil {
 			return nil, e
 		}
-		for _, x := range left {
-			if e = s.erase(books[runOf(x.Place)], it, x, now); e != nil {
-				return nil, e
+		intact, e := s.besideAsBefore(old)
+		if e != nil {
+			return nil, e
+		}
+		altered[x.Run] = !intact
+	}
+	for _, x := range left {
+		if a := books[runOf(x.Place)]; altered[runOf(x.Place)] {
+			// Something else was made of the run meanwhile, so its files are needed.
+			e = s.log(a, it, x, nowShared)
+		} else {
+			e = s.erase(a, it, x, now)
+		}
+		if e != nil {
+			return nil, e
+		}
+	}
+	more = slices.DeleteFunc(more, func(b BasePin) bool { return slices.Contains(it.Bases, b) })
+	out := &Erased{it.Request, outcomes(it, books), append([]BasePin{}, more...)}
+	return out, s.save(s.Work, it.folder()+"/done.json", out)
+}
+
+// prepared says whether the records of an intent were all written.
+func (s *Store) prepared(it *intent) (bool, error) {
+	var x ready
+	e := s.kept(it.folder()+"/ready.json", &x)
+	if errors.Is(e, os.ErrNotExist) {
+		return false, nil
+	}
+	if e == nil && (x.Request != it.Request || x.Intent != it.SHA256 || !slices.Equal(x.Runs, it.runs())) {
+		e = refs.ErrDamaged
+	}
+	return e == nil, e
+}
+
+func (it *intent) runs() []string {
+	out := []string{}
+	for _, x := range it.Runs {
+		out = append(out, x.Run)
+	}
+	return out
+}
+
+// touched says whether an erasure whose records were written concerns a run.
+func (s *Store) touched(run string) (bool, error) {
+	studies, e := s.studies()
+	if e != nil {
+		return false, e
+	}
+	for _, study := range studies {
+		dirs, e := s.requests(study)
+		if e != nil {
+			return false, e
+		}
+		for _, dir := range dirs {
+			it, e := s.intent(dir)
+			if e != nil {
+				return false, e
+			}
+			if was, e := s.prepared(it); e != nil || was && slices.Contains(it.runs(), run) {
+				return true, e
 			}
 		}
 	}
-	out := &Erased{it.Request, outcomes(it, books)}
-	return out, s.save(s.Work, it.folder()+"/done.json", out)
+	return false, nil
 }
 
 // result is that of an erasure that ended, or nil. It has to agree with what the
@@ -584,8 +839,11 @@ func (s *Store) result(it *intent, books map[string]*account) (*Erased, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
-	if e == nil && (was.Request != it.Request || !slices.Equal(was.Items, outcomes(it, books))) {
+	if e == nil && (was.Request != it.Request || was.Bases == nil || !slices.Equal(was.Items, outcomes(it, books))) {
 		e = refs.ErrDamaged
+	}
+	if e == nil {
+		e = s.remembered(was.Bases)
 	}
 	if e != nil {
 		return nil, e
@@ -604,7 +862,7 @@ func outcomes(it *intent, books map[string]*account) []Outcome {
 // account is a ledger with the file that it is kept in.
 type account struct {
 	name string
-	in   any // the whole file
+	in   sealed // the whole file
 	*ledger
 }
 
@@ -620,28 +878,32 @@ func (a *account) state(request Request, item string) string {
 // accounts reads the records that the files of an intent belong to, or begins
 // them.
 func (s *Store) accounts(it *intent) (map[string]*account, error) {
-	rest := &ledger{Planned: []Planned{}, Events: []Event{}}
-	name := it.folder() + "/files.json"
-	if e := load(s.Work, name, rest); e != nil && !errors.Is(e, os.ErrNotExist) {
+	was, e := s.prepared(it)
+	if e != nil {
 		return nil, e
 	}
-	if !rest.whole("") {
+	files := &loose{ledger: ledger{Planned: []Planned{}, Events: []Event{}}}
+	name := it.folder() + "/files.json"
+	if e := s.kept(name, files); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if !files.whole("") {
 		return nil, refs.ErrDamaged
 	}
-	out := map[string]*account{"": {name, rest, rest}}
+	out := map[string]*account{"": {name, files, &files.ledger}}
 	for _, x := range it.Runs {
 		old, e := s.erasure(x.Run)
 		if e != nil {
 			return nil, e
 		}
 		if old == nil {
-			old = &x
-		} else if !alike(old.Pin, x.Pin) || !alike(old.Made, x.Made) {
+			old = &x // its events are missed below if there were any
+		} else if !alike(old.Pin, x.Pin) || !alike(old.Made, x.Made) || !slices.Equal(old.Beside, x.Beside) {
 			return nil, refs.ErrDamaged
 		}
 		out[x.Run] = &account{erasureName(x.Run), old, &old.ledger}
 	}
-	acted := false
+	acted := was
 	for _, x := range it.Items {
 		a := out[runOf(x.Place)]
 		if a == nil {
@@ -658,16 +920,21 @@ func (s *Store) accounts(it *intent) (map[string]*account, error) {
 			return nil, refs.ErrDamaged
 		}
 	}
-	for _, b := range it.Bases {
+	return out, s.remembered(it.Bases)
+}
+
+// remembered refuses if what runs have to know of their bases is not there any more.
+func (s *Store) remembered(list []BasePin) error {
+	for _, b := range list {
 		known, e := s.Bases(b.Run)
 		if e != nil {
-			return nil, e
+			return e
 		}
 		if old := baseOf(known, b.Base); old == nil || *old != b {
-			return nil, fmt.Errorf("%w：基准资料", refs.ErrDamaged)
+			return fmt.Errorf("%w：基准资料", refs.ErrDamaged)
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (a *account) chose(request Request, x Item) bool {
@@ -686,17 +953,28 @@ func (s *Store) prepare(it *intent, out map[string]*account) error {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(fresh)) {
-		if e := s.save(s.Work, out[id].name, out[id].in); e != nil {
+		if e := s.keep(out[id].name, out[id].in); e != nil {
 			return e
 		}
 	}
-	for _, x := range it.Bases {
+	if e := s.remember(it.Bases); e != nil {
+		return e
+	}
+	if was, e := s.prepared(it); was || e != nil {
+		return e
+	}
+	return s.keep(it.folder()+"/ready.json", &ready{Request: it.Request, Intent: it.SHA256, Runs: it.runs()})
+}
+
+// remember writes down what runs have to know of their bases, if it is not there.
+func (s *Store) remember(list []BasePin) error {
+	for _, x := range list {
 		known, e := s.Bases(x.Run)
 		if e != nil {
 			return e
 		}
 		if old := baseOf(known, x.Base); old == nil {
-			e = s.save(s.Work, baseName(x.Run), bases{x.Run, append(known, x)})
+			e = s.keep(baseName(x.Run), &bases{Run: x.Run, Erased: append(known, x)})
 		} else if *old != x {
 			e = fmt.Errorf("%w：基准资料", refs.ErrDamaged)
 		}
@@ -709,7 +987,7 @@ func (s *Store) prepare(it *intent, out map[string]*account) error {
 
 func (s *Store) log(a *account, it *intent, x Item, state string) error {
 	a.Events = append(a.Events, Event{len(a.Events) + 1, it.Request, x.ID, x.Place, x.SHA256, state, s.clock()})
-	return s.save(s.Work, a.name, a.in)
+	return s.keep(a.name, a.in)
 }
 
 // interrupted finds out how far the erasure of a file got.
@@ -731,7 +1009,8 @@ func (s *Store) interrupted(a *account, it *intent, x Item) (string, error) {
 }
 
 // still tells of each file whether it can be erased now. None can if the permission
-// was given again since, which only the log says.
+// was given again since, which only the log says. The answer holds for all files that
+// are erased next under the same locks, also if a date passes in that short time.
 func (s *Store) still(it *intent) (*planner, error) {
 	b, e := s.open(it.Study)
 	if e != nil {
@@ -812,14 +1091,14 @@ func (s *Store) erasure(run string) (*Erasure, error) {
 		return nil, refs.ErrInvalid
 	}
 	var x Erasure
-	e := load(s.Work, erasureName(run), &x)
+	e := s.kept(erasureName(run), &x)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
 	if e != nil {
 		return nil, e
 	}
-	if x.Run != run || x.Made.ID != run || !x.Made.whole() || !x.Pin.whole(x.Made) || !x.ledger.whole(run) {
+	if _, whole := x.files(); !whole || x.Run != run || x.Made.ID != run || !x.Made.whole() || !x.Pin.whole(x.Made) || !x.ledger.whole(run) {
 		return nil, refs.ErrDamaged
 	}
 	return &x, nil
@@ -884,19 +1163,24 @@ func (s *Store) Erased(run string) (Finding, error) {
 		return bad, e
 	}
 	if x == nil {
-		return Finding{State: Untouched}, nil
+		was, e := s.touched(run)
+		if e != nil {
+			return bad, e
+		} else if !was {
+			return Finding{State: Untouched}, nil
+		}
+		// It can have been written since, and never after the intent says so.
+		if x, e = s.erasure(run); x == nil || e != nil {
+			return bad, e
+		}
 	}
-	files := map[Place]string{{inRuns, run + "/run.json"}: x.Pin.SHA256}
-	for _, f := range x.Inventory {
-		files[Place{inRuns, run + "/" + f.Path}] = f.SHA256
-	}
+	files, _ := x.files()
 	last := map[Place]string{}
 	for _, v := range x.Events {
-		// Files that the inventory leaves out, such as the comparison, count too.
-		if sha, known := files[v.Place]; known && sha != v.SHA256 {
+		if files[v.Place] != v.SHA256 {
 			return bad, nil
 		}
-		files[v.Place], last[v.Place] = v.SHA256, v.State
+		last[v.Place] = v.State
 	}
 	lacks := false
 	for p, sha := range files {
@@ -913,6 +1197,12 @@ func (s *Store) Erased(run string) (Finding, error) {
 	if !lacks {
 		return Finding{State: Untouched}, nil
 	}
+	// Nothing is added to a run of which files were erased.
+	if list, e := s.unlisted(run, files); errors.Is(e, refs.ErrDamaged) || len(list) > 0 {
+		return bad, nil
+	} else if e != nil {
+		return bad, e
+	}
 	return Finding{Gap, x}, nil
 }
 
@@ -926,7 +1216,7 @@ func (s *Store) Bases(run string) ([]BasePin, error) {
 		return nil, refs.ErrInvalid
 	}
 	var x bases
-	e := load(s.Work, baseName(run), &x)
+	e := s.kept(baseName(run), &x)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	}
