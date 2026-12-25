@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -47,9 +46,6 @@ func (s *spec) fields(t *spec) []field {
 	}
 }
 
-// styles are the only keys that a change of looks may touch.
-var styles = []string{"font", "size", "colour", "width", "resolution", "margin", "legend"}
-
 // CompareFigures tells whether only the looks of a figure changed.
 func CompareFigures(old, new Figure) Verdict {
 	parts := []Verdict{compareData(old.Data, new.Data), compareSpec(old.Spec, new.Spec), compareStyle(old.Style, new.Style)}
@@ -75,6 +71,9 @@ func compareData(old, new map[string]string) Verdict {
 	}
 	for _, m := range []map[string]string{old, new} {
 		for _, name := range slices.Sorted(maps.Keys(m)) {
+			if blank(name) {
+				return unsureOf("data", "missing", "输入资料缺少路径")
+			}
 			if !isDigest(m[name]) {
 				return unsureOf("data", "missing", "输入资料缺少有效的摘要")
 			}
@@ -97,8 +96,8 @@ func compareSpec(old, new json.RawMessage) Verdict {
 		x, errX := canonical(f.old)
 		y, errY := canonical(f.new)
 		switch {
-		case f.old == nil && f.new == nil:
-			out = append(out, unsureOf(part, "missing", "两版都没有声明这一项"))
+		case f.old == nil || f.new == nil:
+			out = append(out, unsureOf(part, "missing", "图的内容声明缺少这一项"))
 		case errX != nil || errY != nil:
 			out = append(out, unsureOf(part, "unreadable", "图的内容声明无法识别"))
 		case x == y:
@@ -123,16 +122,23 @@ func compareStyle(old, new json.RawMessage) Verdict {
 		return unsureOf("figure_style", "unreadable", "版式文件无法识别")
 	}
 	for _, name := range keys(a, b) {
-		if !slices.Contains(styles, name) {
-			return unsureOf("figure_style."+clip(name), "figure_style", "这一项不在版式清单里")
-		}
 		x, errX := canonical(a[name])
 		y, errY := canonical(b[name])
 		if errX != nil || errY != nil {
-			return unsureOf("figure_style."+name, "unreadable", "版式文件无法识别")
+			return unsureOf("figure_style."+clip(name), "unreadable", "版式文件无法识别")
 		}
-		if x != y && (hides(a[name]) || hides(b[name])) {
-			return unsureOf("figure_style."+name, "figure_style", "这个取值可能把图的一部分隐藏起来")
+		for _, raw := range []json.RawMessage{a[name], b[name]} {
+			if raw == nil {
+				continue
+			}
+			switch look(name, raw) {
+			case strange:
+				return unsureOf("figure_style."+clip(name), "figure_style", "这一项不在版式清单里，或它的写法无法识别")
+			case faint:
+				if x != y {
+					return unsureOf("figure_style."+name, "figure_style", "这个取值可能把图的一部分隐藏起来")
+				}
+			}
 		}
 	}
 	return cosmetic("figure_style", "只有版式清单里的项目不同，或完全相同")
@@ -155,34 +161,4 @@ func clip(s string) string {
 		return string(r[:60]) + "…"
 	}
 	return s
-}
-
-// hides says that a style can make something vanish: nothing, zero, or a word
-// for either, at any depth.
-func hides(raw json.RawMessage) bool {
-	var v any
-	if raw == nil {
-		return false
-	}
-	if json.Unmarshal(raw, &v) != nil {
-		return true
-	}
-	var walk func(any) bool
-	walk = func(v any) bool {
-		switch x := v.(type) {
-		case string:
-			s := strings.ToLower(strings.TrimSpace(x))
-			return slices.Contains([]string{"", "0", "none", "null", "na", "no", "off", "false", "hidden", "transparent", "blank"}, s)
-		case float64:
-			return x <= 0
-		case bool:
-			return !x
-		case []any:
-			return len(x) == 0 || slices.ContainsFunc(x, walk)
-		case map[string]any:
-			return len(x) == 0 || slices.ContainsFunc(slices.Collect(maps.Values(x)), walk)
-		}
-		return true
-	}
-	return walk(v)
 }

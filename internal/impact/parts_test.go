@@ -63,7 +63,36 @@ func TestFigures(t *testing.T) {
 		"title":                {spec(`合成比较`, `比较`), "undecided", nil},
 		"note":                 {spec(`"note":"合成"`, `"note":"合成 "`), "undecided", nil},
 		"units and title":      {spec(`"share","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"合成比较"`, `"percent","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"比较"`), "undecided", []Class{Value}},
-		"field left out":       {spec(`"units":"share",`, ``), "value", nil},
+		"field left out":       {spec(`"units":"share",`, ``), "undecided", nil},
+		"clear colour":         {style(`{"font":"A","width":1,"colour":{"a":"#ff000000"}}`), "undecided", nil},
+		"clear short colour":   {style(`{"font":"A","width":1,"colour":{"a":"#f000"}}`), "undecided", nil},
+		"nearly clear colour":  {style(`{"font":"A","width":1,"colour":{"a":"#ff000020"}}`), "undecided", nil},
+		"solid colour":         {style(`{"font":"A","width":1,"colour":{"a":"#ff0000ff","b":"#00F"}}`), "cosmetic", nil},
+		"one solid colour":     {style(`{"font":"A","width":1,"colour":"#f00f"}`), "cosmetic", nil},
+		"list of colours":      {style(`{"font":"A","width":1,"colour":["Black","steelblue"]}`), "cosmetic", nil},
+		"unknown colour":       {style(`{"font":"A","width":1,"colour":"rgba(255,0,0,0)"}`), "undecided", nil},
+		"colour cut short":     {style(`{"font":"A","width":1,"colour":"#ffff0"}`), "undecided", nil},
+		"colour as numbers":    {style(`{"font":"A","width":1,"colour":[1,0,0,0]}`), "undecided", nil},
+		"colour deeper":        {style(`{"font":"A","width":1,"colour":{"a":{"edge":"red"}}}`), "undecided", nil},
+		"pale colour":          {style(`{"font":"A","width":1,"colour":"#ffffff"}`), "undecided", nil},
+		"groups in one colour": {style(`{"font":"A","width":1,"colour":{"a":"red","b":"#F00"}}`), "undecided", nil},
+		"place of the legend":  {style(`{"font":"A","width":1,"legend":{"position":"upper left"}}`), "cosmetic", nil},
+		"labels of the legend": {style(`{"font":"A","width":1,"legend":{"position":"top","labels":["b","a"]}}`), "undecided", nil},
+		"only labels":          {style(`{"font":"A","width":1,"legend":{"labels":["b","a"]}}`), "undecided", nil},
+		"unknown place":        {style(`{"font":"A","width":1,"legend":"b, a"}`), "undecided", nil},
+		"legend out of sight":  {style(`{"font":"A","width":1,"legend":{"position":"none"}}`), "undecided", nil},
+		"thin line":            {style(`{"font":"A","width":0.001}`), "undecided", nil},
+		"tiny text":            {style(`{"font":"A","width":1,"size":0.5}`), "undecided", nil},
+		"size of the page":     {style(`{"font":"A","width":1,"size":[6,4]}`), "cosmetic", nil},
+		"size with a unit":     {style(`{"font":"A","width":1,"size":"9pt"}`), "undecided", nil},
+		"size of parts":        {style(`{"font":"A","width":1,"size":{"title":9}}`), "undecided", nil},
+		"few points":           {style(`{"font":"A","width":1,"resolution":5}`), "undecided", nil},
+		"no margin":            {style(`{"font":"A","width":1,"margin":[1,-1]}`), "undecided", nil},
+		"margin of parts":      {style(`{"font":"A","width":1,"margin":{"left":1}}`), "undecided", nil},
+		"font of signs":        {style(`{"font":"Wingdings","width":1}`), "undecided", nil},
+		"font of parts":        {style(`{"font":{"family":"B"},"width":1}`), "undecided", nil},
+		"script without text":  {func(f *Figure) { f.Script.Data = nil }, "undecided", nil},
+		"data without path":    {func(f *Figure) { f.Data = map[string]string{" ": digest("a")} }, "undecided", nil},
 		"unknown field":        {spec(`"note"`, `"extra":1,"note"`), "undecided", nil},
 		"unknown field last":   {spec(`"note":"合成"`, `"note":"合成","extra":1`), "undecided", nil},
 		"field twice":          {spec(`"units":"share"`, `"units":"share","units":"share"`), "undecided", nil},
@@ -94,12 +123,30 @@ func TestFigures(t *testing.T) {
 		"no data":       func(f *Figure) { f.Data = nil },
 		"unknown style": style(`{"bins":3}`),
 		"no digest":     func(f *Figure) { f.Data = map[string]string{"plot.csv": "x"} },
+		"no path":       func(f *Figure) { f.Data = map[string]string{"": digest("a")} },
+		"blank path":    func(f *Figure) { f.Data = map[string]string{" ": digest("a")} },
+		"no script":     func(f *Figure) { f.Script = Script{} },
+		"no content":    func(f *Figure) { f.Script.Data = nil },
+		"unknown value": style(`{"legend":{"labels":["a"]}}`),
 	} {
 		f := figure()
 		change(&f)
 		if v := CompareFigures(f, f); answer(v) != "undecided" {
 			t.Errorf("%s: %+v", name, v)
 		}
+		if next := f; name != "unknown style" && name != "unknown value" {
+			next.Style = json.RawMessage(`{"font":"B","width":1}`)
+			if v := CompareFigures(f, next); answer(v) != "undecided" || !slices.ContainsFunc(v.Basis, func(b Basis) bool { return b.Rule == "missing" || b.Rule == "unreadable" }) {
+				t.Errorf("%s, another font: %+v", name, v)
+			}
+		}
+	}
+	// What stays as it is hides nothing more than before.
+	old, new := figure(), figure()
+	old.Style = json.RawMessage(`{"font":"A","legend":false,"colour":"#ff000040"}`)
+	new.Style = json.RawMessage(`{"font":"B","legend":false,"colour":"#ff000040"}`)
+	if v := CompareFigures(old, new); !v.Cosmetic() {
+		t.Errorf("%+v", v)
 	}
 }
 
@@ -180,7 +227,7 @@ func TestCitations(t *testing.T) {
 		}
 	}
 	// Two passages or works without a text are not known to be the same.
-	for _, c := range []Citation{{"work", digest("a"), sha(""), "1"}, {"work", sha(""), digest("b"), "1"}} {
+	for _, c := range []Citation{{"work", digest("a"), sha(""), "1"}, {"work", sha(""), digest("b"), "1"}, {" \t", digest("a"), digest("b"), "1"}, {"\u200b\u3000", digest("a"), digest("b"), "1"}} {
 		next := c
 		next.Page = "2"
 		if v := CompareCitations(c, next); answer(v) != "undecided" {
@@ -247,6 +294,39 @@ func TestMeasurements(t *testing.T) {
 	if v := compare(map[string]string{"new": digest("b"), "coding": digest("b")}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Value}) {
 		t.Errorf("unknown component: %+v", v)
 	}
+	// A component that is not there is not an empty one.
+	for name, x := range map[string]struct {
+		old, new, rule string // - for a component that is not there
+	}{
+		"comes empty":   {"-", "", "component"},
+		"comes":         {"-", digest("a"), "component"},
+		"changes":       {digest("a"), digest("b"), "component"},
+		"empty on both": {"", "", "missing"},
+		"no digest":     {"x", "x", "missing"},
+		"of nothing":    {sha(""), sha(""), "missing"},
+		"stays":         {digest("a"), digest("a"), ""},
+		"on no side":    {"-", "-", ""},
+	} {
+		sides := versions{1: maps.Clone(base), 2: maps.Clone(base)}
+		sides[2]["coding"] = digest("b")
+		for i, s := range []string{x.old, x.new} {
+			if s != "-" {
+				sides[i+1]["extra"] = s
+			}
+		}
+		for _, r := range [][2]int{{1, 2}, {2, 1}} {
+			v, err := CompareMeasurements(sides, ref(r[0]), ref(r[1]))
+			rule := ""
+			for _, b := range v.Basis {
+				if b.Part == "extra" {
+					rule = b.Rule
+				}
+			}
+			if err != nil || (v.State == Undecided) != (x.rule != "") || rule != x.rule || !slices.Equal(v.Classes, []Class{Value}) {
+				t.Errorf("%s: %+v %v", name, v, err)
+			}
+		}
+	}
 	if _, err := CompareMeasurements(versions{1: base}, ref(1), ref(2)); !errors.Is(err, os.ErrNotExist) {
 		t.Error(err)
 	}
@@ -259,8 +339,9 @@ func TestMeasurements(t *testing.T) {
 
 func TestFields(t *testing.T) {
 	for want, list := range map[string][]string{
-		"model": {"--spec", "argv.--vcov", "expected.inference", "--engine", "expected.joint", "terms"}, "sample": {"--sample", "--products", "expected.sample"},
-		"undecided": {"expected", "steps[0].workdir", "input.data.csv.sha256", "script.a.py.sha256", "--other", "", "Terms"},
+		"model": {"--spec", "argv.--vcov", "expected.inference", "--engine", "expected.terms", "argv.--joint", "engine", "inference"}, "sample": {"--sample", "--products", "expected.sample"},
+		"undecided": {"expected", "steps[0].workdir", "input.data.csv.sha256", "script.a.py.sha256", "--other", "", "Terms",
+			"argv.expected.sample", "argv.sample", "expected.--sample", "argv.argv.--sample", "expected.expected.sample", "sample", "expected."},
 	} {
 		for _, f := range list {
 			if v := CompareFields([]string{f}); answer(v) != want {
@@ -272,6 +353,9 @@ func TestFields(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 	if v := CompareFields([]string{"--sample", "target"}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Sample}) {
+		t.Errorf("%+v", v)
+	}
+	if v := CompareFields([]string{"--spec", "argv.expected.sample"}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Model}) {
 		t.Errorf("%+v", v)
 	}
 	if v := CompareFields(nil); answer(v) != "undecided" || len(v.Basis) != 1 {
@@ -296,7 +380,7 @@ func TestOpenVerdict(t *testing.T) {
 func TestJSON(t *testing.T) {
 	for want, v := range map[string]Verdict{
 		`{"state":"decided","classes":["cosmetic"],"basis":[{"part":"case.R","rule":"tokens","reason":"去掉注释和空白后，代码完全相同"}]}`: between("case.R", "x # a\n", "x # b\n"),
-		`{"state":"undecided","classes":[],"basis":[{"part":"citation","rule":"missing","reason":"缺少文献或段落的内容摘要"}]}`:         CompareCitations(Citation{}, Citation{}),
+		`{"state":"undecided","classes":[],"basis":[{"part":"citation","rule":"missing","reason":"没有写明引用哪篇文献"}]}`:           CompareCitations(Citation{}, Citation{}),
 	} {
 		if b, err := json.Marshal(v); err != nil || string(b) != want {
 			t.Errorf("%s %v", b, err)

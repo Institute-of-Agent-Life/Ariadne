@@ -3,7 +3,6 @@ package impact
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -25,21 +24,22 @@ var components = map[string]Class{
 	"score.direction": Value, "score.weights": Value, "score.aggregate": Value, "score.missing": Sample,
 }
 
-// settings of a model, by the names that a comparison of two runs gives them.
-var settings = map[string]Class{
-	"terms": Model, "joint": Model, "engine": Model, "inference": Model, "sample": Sample, "products": Sample,
-}
+// settings of a model by every name that a comparison of two runs gives them: the
+// flag alone or as an argument, and what a run was expected to do.
+var settings = func() map[string]Class {
+	out := map[string]Class{"engine": Model, "inference": Model}
+	for flag, class := range map[string]Class{"--spec": Model, "--joint": Model, "--engine": Model, "--vcov": Model, "--sample": Sample, "--products": Sample} {
+		out[flag], out["argv."+flag], out["expected."+estmodel.Field(flag)] = class, class, class
+	}
+	return out
+}()
 
 // CompareFields classes the fields in which two runs differ, as a comparison
 // lists them. A field that is not in the table is never passed over.
 func CompareFields(fields []string) Verdict {
 	out := []Verdict{}
 	for _, f := range slices.Compact(slices.Sorted(slices.Values(fields))) {
-		name := strings.TrimPrefix(f, "argv.")
-		if strings.HasPrefix(name, "--") {
-			name = estmodel.Field(name)
-		}
-		class, known := settings[strings.TrimPrefix(name, "expected.")]
+		class, known := settings[f]
 		if !known {
 			out = append(out, unsureOf(clip(f), "field", "无法确定这一项不同会影响什么"))
 			continue
@@ -69,14 +69,24 @@ func CompareMeasurements(m Measurements, old, new refs.Ref) (Verdict, error) {
 	out := []Verdict{}
 	for _, name := range slices.Sorted(maps.Keys(components)) {
 		switch x, y := a[name], b[name]; {
-		case !isDigest(x) || !isDigest(y):
+		case !stated(x) || !stated(y):
 			out = append(out, unsureOf(name, "missing", "测量没有写明这个组件，或它读不出来"))
 		case x != y:
 			out = append(out, decided([]Basis{{Part: name, Rule: "component", Reason: "测量的这个组件不同"}}, components[name]))
 		}
 	}
 	for _, name := range keys(a, b) {
-		if _, known := components[name]; !known && a[name] != b[name] {
+		if _, known := components[name]; known {
+			continue
+		}
+		x, inA := a[name]
+		y, inB := b[name]
+		switch {
+		case !inA || !inB:
+			out = append(out, unsureOf(clip(name), "component", "只有一版有这个组件，无法确定它会影响什么"))
+		case !stated(x) || !stated(y):
+			out = append(out, unsureOf(clip(name), "missing", "测量的这个组件读不出来"))
+		case x != y:
 			out = append(out, unsureOf(clip(name), "component", "无法确定这个组件不同会影响什么"))
 		}
 	}
