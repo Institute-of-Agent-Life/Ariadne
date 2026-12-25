@@ -181,7 +181,7 @@ func TestS01_R18_08_NothingIsSure(t *testing.T) {
 			refuse(name, s, w, x.Seq, Unsure)
 		}
 	}
-	for _, method := range []string{"Uses", "Files", "Holders", "Same", "Cited", "Outside"} {
+	for _, method := range []string{"Uses", "Files", "Holders", "Same", "Cited", "Outside", "Untraced"} {
 		s, w := lab(t)
 		x := withdraw(t, s, "q1", may, Keep{})
 		s.Sources["journal"], w.fails = failing{w}, method
@@ -267,6 +267,8 @@ func (f failing) Holders(Place) ([]refs.Ref, error)  { return nil, f.w.fail("Hol
 func (f failing) Same([]string) ([]Stored, error)    { return nil, f.w.fail("Same") }
 func (f failing) Cited(refs.Ref) ([]Reliance, error) { return nil, f.w.fail("Cited") }
 func (f failing) Outside(refs.Ref) ([]string, error) { return nil, f.w.fail("Outside") }
+
+func (f failing) Untraced(refs.Study) ([]Place, error) { return nil, f.w.fail("Untraced") }
 
 // A source must not be able to offer what this package goes by.
 func TestS01_R18_08_OwnRecords(t *testing.T) {

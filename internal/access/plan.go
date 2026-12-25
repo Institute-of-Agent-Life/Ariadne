@@ -22,6 +22,7 @@ var Needed = []string{
 	"runs", "branch", "contrast", "trial", "decision", "inventory", "explain", "manuscript",
 	"jobs", "egress", "assist", "agent", "ideas", "policy", "bundle",
 	"selection", "requests", "notes", "session",
+	"verify", "ruleset", "night", "search-egress", "library-uploads", "core-requests",
 }
 
 // Source is one package that keeps files or refers to those of others. It is
@@ -44,6 +45,9 @@ type Source interface {
 	Cited(run refs.Ref) ([]Reliance, error)
 	// Outside describes the copies that have left this computer.
 	Outside(of refs.Ref) ([]string, error)
+	// Untraced lists the files of a study with text that somebody typed. Such a text
+	// has no reference, so nobody can tell whether it quotes anything.
+	Untraced(study refs.Study) ([]Place, error)
 }
 
 type Dependent struct {
@@ -119,6 +123,9 @@ type Plan struct {
 	Outside  []string `json:"outside"` // cannot be called back
 	Missing  []string `json:"missing"` // sources that did not answer
 	SHA256   string   `json:"plan_sha256"`
+	// Untraced lists the free text of the study by its source. It is neither erased
+	// nor held against an erasure, so the digest leaves it out as well.
+	Untraced map[string][]Place `json:"untraced"`
 	// InFlight must be empty before anything is erased. It changes all the time
 	// and is not part of the digest.
 	InFlight []Flight `json:"in_flight"`
@@ -197,6 +204,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	}
 	slices.Sort(out.Outside)
 	out.Outside = slices.Compact(out.Outside)
+	untraced := p.untraced()
 	out.Missing = append(out.Missing, p.missing...)
 	// A source can fail after some files were judged.
 	if len(p.missing) > 0 {
@@ -208,7 +216,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	if out.SHA256, e = refs.Digest(out); e != nil {
 		return nil, nil, e
 	}
-	out.InFlight, p.items = flights, out.Items
+	out.InFlight, out.Untraced, p.items = flights, untraced, out.Items
 	return out, p, nil
 }
 
@@ -273,6 +281,29 @@ func (p *planner) ask(fn func(Source) error) {
 			p.fail(name)
 		}
 	}
+}
+
+// untraced collects the free text of every study that the plan reaches.
+func (p *planner) untraced() map[string][]Place {
+	out, seen := map[string][]Place{}, map[refs.Study]bool{}
+	for _, r := range p.scope {
+		if seen[r.Study] {
+			continue
+		}
+		seen[r.Study] = true
+		for _, name := range Needed {
+			if x := p.s.Sources[name]; x != nil {
+				list, e := x.Untraced(r.Study)
+				if e != nil {
+					p.fail(name)
+				}
+				if len(list) > 0 {
+					out[name] = append(out[name], list...)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // at names an object. Versions of what has a permission of its own are one, and

@@ -268,6 +268,7 @@ func (s *Store) resume(past *history) error {
 type history struct {
 	intents []*intent
 	erased  map[Place]bool
+	removed Removed
 }
 
 func (s *Store) history() (*history, error) {
@@ -275,7 +276,7 @@ func (s *Store) history() (*history, error) {
 	if e != nil {
 		return nil, e
 	}
-	out := &history{erased: map[Place]bool{}}
+	out := &history{erased: map[Place]bool{}, removed: Removed{}}
 	for _, study := range studies {
 		mark, e := s.end(study)
 		if e != nil {
@@ -296,6 +297,9 @@ func (s *Store) history() (*history, error) {
 			for _, a := range books {
 				for _, v := range a.Events {
 					out.erased[v.Place] = out.erased[v.Place] || v.State == deleted
+					if v.State == deleted || v.State == alreadyGone {
+						out.removed[v.Place] = append(out.removed[v.Place], v.SHA256)
+					}
 				}
 			}
 		}
@@ -776,6 +780,27 @@ func (s *Store) erase(a *account, it *intent, x Item, now *planner) error {
 	}
 	s.step("removed")
 	return s.log(a, it, x, state)
+}
+
+// Removed is every file that the researcher erased, with the contents that it had.
+type Removed map[Place][]string
+
+// Has says whether a file that is not there was erased. One that came back after
+// that, and was lost, cannot be told apart.
+func (r Removed) Has(at Place, sha256 string) bool { return slices.Contains(r[at], sha256) }
+
+// Removed is for those who miss files that belong to no run. For a run ask Erased.
+// The caller holds dispatch.lock or a lock of Hold, or can come across an erasure
+// that is half written down.
+func (s *Store) Removed() (Removed, error) {
+	if e := s.wired(s.Runs != nil); e != nil {
+		return nil, e
+	}
+	past, e := s.history()
+	if e != nil {
+		return nil, e
+	}
+	return past.removed, nil
 }
 
 func erasureName(run string) string { return "erasures/" + run + ".json" }

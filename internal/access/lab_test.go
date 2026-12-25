@@ -78,6 +78,7 @@ type world struct {
 	twins    []Stored
 	cited    map[string][]Reliance
 	outside  []string
+	typed    map[refs.Study][]Place
 	jobs     []Flight
 	fails    string // the method that cannot answer
 	held     bool
@@ -128,7 +129,10 @@ func (w *world) Same(list []string) ([]Stored, error) {
 }
 func (w *world) Cited(r refs.Ref) ([]Reliance, error) { return w.cited[r.ID], w.fail("Cited") }
 func (w *world) Outside(refs.Ref) ([]string, error)   { return w.outside, w.fail("Outside") }
-func (w *world) InFlight() ([]Flight, error)          { return w.jobs, w.fail("InFlight") }
+func (w *world) Untraced(study refs.Study) ([]Place, error) {
+	return w.typed[study], w.fail("Untraced")
+}
+func (w *world) InFlight() ([]Flight, error) { return w.jobs, w.fail("InFlight") }
 
 // Pin reads the run as it is on disk.
 func (w *world) Pin(run string) (Pin, error) {
@@ -161,6 +165,8 @@ func (silent) Holders(Place) ([]refs.Ref, error)  { return nil, nil }
 func (silent) Same([]string) ([]Stored, error)    { return nil, nil }
 func (silent) Cited(refs.Ref) ([]Reliance, error) { return nil, nil }
 func (silent) Outside(refs.Ref) ([]string, error) { return nil, nil }
+
+func (silent) Untraced(refs.Study) ([]Place, error) { return nil, nil }
 
 func (w *world) name(p Place) string { return filepath.Join(w.dir, p.Root, p.Path) }
 
@@ -212,6 +218,16 @@ var (
 // has rows of both. Run r1 used both, r2 was derived from it, and an excerpt
 // shows a line of r1.
 func lab(t testing.TB) (*Store, *world) {
+	t.Helper()
+	s, w := blank(t)
+	_, e := s.LicenseLocked(refs.Study{ID: "t09", Synthetic: true}, refs.Researcher(), LicenseRequest{RequestID: "q0", Subject: Subject{Kind: kindFile, SHA256: files.Hash([]byte("无关的合成内容\n"))}, Basis: "合成许可"})
+	must(t, e)
+	return s, w
+}
+
+// blank is a lab in which no permission was ever recorded, not even in a study that
+// has nothing to do with it. Nothing is looked at there.
+func blank(t testing.TB) (*Store, *world) {
 	t.Helper()
 	w := &world{t: t, dir: t.TempDir(), now: day, under: map[string][]refs.Ref{}, runs: map[string]Run{}, contents: map[mark][]string{},
 		uses: map[mark][]Dependent{}, stored: map[mark][]Stored{}, holders: map[Place][]refs.Ref{}, cited: map[string][]Reliance{}}

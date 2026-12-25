@@ -384,15 +384,25 @@ func (s *Store) append(b *book, list ...Entry) error {
 	return s.mark(b)
 }
 
-// write adds one line of the researcher. The same request gets the line that it
-// wrote before.
-func (s *Store) write(study refs.Study, by refs.Actor, x Entry, allowed func(*book) error) (Entry, error) {
+// write adds one line of the researcher with the locks of all studies. Whoever
+// publishes under one of them has then either finished or asks after this line. The
+// same request gets the line that it wrote before.
+func (s *Store) write(study refs.Study, by refs.Actor, x Entry, allowed func(*book) error) (out Entry, e error) {
 	if !by.IsResearcher() {
-		return Entry{}, refs.ErrIdentity
+		return out, refs.ErrIdentity
 	}
 	if !fs.ID(study.ID) || !fs.ID(x.RequestID) {
-		return Entry{}, refs.ErrInvalid
+		return out, refs.ErrInvalid
 	}
+	if e = s.wired(s.Hold != nil); e != nil {
+		return out, e
+	}
+	e = s.Hold(func() (e error) { out, e = s.add(study, by, x, allowed); return e })
+	return out, e
+}
+
+// add is write under the locks.
+func (s *Store) add(study refs.Study, by refs.Actor, x Entry, allowed func(*book) error) (Entry, error) {
 	if e := s.wired(x.Subject == nil || x.Subject.Kind != kindRun || s.Origins != nil); e != nil {
 		return Entry{}, e
 	}

@@ -253,7 +253,7 @@ func TestS01_R18_08_RunOfAnotherStudy(t *testing.T) {
 			} else {
 				_, e = s.LicenseLocked(c.study, refs.Researcher(), LicenseRequest{RequestID: "a", Subject: about(r), Basis: "x"})
 			}
-			if is(t, name+", "+act, e, c.want); c.want != nil && w.there(Place{inWork, "access"}) {
+			if is(t, name+", "+act, e, c.want); c.want != nil && w.there(Place{inWork, "access/" + c.study.Dir()}) {
 				t.Error(name, act, "is on record")
 			}
 			if c.want == nil {
@@ -277,7 +277,7 @@ func TestS01_R18_08_EverySecond(t *testing.T) {
 	s, w := lab(t)
 	until := day.Add(time.Hour)
 	must(t, s.Check(&t01, Original, capture(mays)))
-	if w.there(Place{inWork, "access"}) {
+	if w.there(Place{inWork, "access/" + t01.Dir()}) {
 		t.Error("a study without a log has a clock")
 	}
 	permit(t, s, "q1", may, &until, Keep{})
