@@ -138,7 +138,15 @@ func itemID(p Place) string { return "f-" + fs.Hash([]byte(p.Root + "/" + p.Path
 func own(p Place) bool {
 	top, _, _ := strings.Cut(p.Path, "/")
 	mine := slices.ContainsFunc([]string{"access", endDir, "erasures", "leases"}, func(dir string) bool { return strings.EqualFold(dir, top) })
-	return p.Root == inWork && mine || strings.EqualFold(path.Base(p.Path), Marker)
+	return p.Root == inWork && mine || strings.EqualFold(path.Base(p.Path), Marker) || registers(p)
+}
+
+// registers says whether a file is what tells where the content beside it, which was
+// put aside, came from.
+func registers(p Place) bool {
+	dir, name := path.Split(strings.ToLower(p.Path))
+	above, id := path.Split(path.Clean(dir))
+	return above == quarantine(p.Root, "") && strings.HasPrefix(id, "lease-") && (name == "lease.json" || name == ".tmp-lease.json")
 }
 
 // PlanLocked lists what is stored of a withdrawn material and what may be erased
@@ -714,27 +722,44 @@ func (x registration) read(s *Store) ([]refs.Ref, error) {
 	return out, nil
 }
 
-// files has the inputs of the runs that the work read or made, by content. They
-// tell the copies and the scripts in the folder of a run from what it made.
+// files has the inputs of the runs that the work read or made, and of those that they
+// were derived from, by content. They tell the copies and the scripts in the folder of
+// a run from what it made. If one of several inputs with the same content has no
+// origin on record, the copy can be of that one, and then nobody knows where it is from.
 func (x registration) files(s *Store) (map[string]Input, error) {
 	var runs []Run
+	add := func(r Run) error {
+		chain, e := s.chain(r)
+		runs = append(runs, chain...)
+		return e
+	}
 	if x.Run != nil {
-		runs = append(runs, *x.Run)
+		if e := add(*x.Run); e != nil {
+			return nil, e
+		}
 	}
 	for _, n := range x.Needs {
 		if n.Target.Run != "" {
 			r, e := s.run(n.Target.Run)
+			if e == nil {
+				e = add(r)
+			}
 			if e != nil {
 				return nil, e
 			}
-			runs = append(runs, r)
 		}
 	}
 	out := map[string]Input{}
 	for _, r := range runs {
 		for _, in := range r.Inputs {
-			old := out[in.SHA256]
-			from := slices.DeleteFunc(slices.Concat(old.Of, in.Of), func(r refs.Ref) bool { return r.Kind == kindFile })
+			old, twice := out[in.SHA256]
+			from := slices.DeleteFunc(slices.Clone(in.Of), func(r refs.Ref) bool { return r.Kind == kindFile })
+			if twice && len(old.Of) == 0 {
+				from = nil
+			}
+			if len(from) > 0 {
+				from = append(from, old.Of...)
+			}
 			out[in.SHA256] = Input{SHA256: in.SHA256, Of: from, Script: old.Script || in.Script}
 		}
 	}

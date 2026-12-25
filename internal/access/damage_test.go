@@ -147,10 +147,18 @@ func TestS01_R18_08_LostLedger(t *testing.T) {
 			if must(t, e); !reflect.DeepEqual(again, first) {
 				t.Errorf("%+v, was %+v", again, first)
 			}
+			done := requestDir(t01, "e1") + "/done.json"
+			if !w.there(Place{inWork, done}) {
+				t.Error("the answer is not kept")
+			}
 			first.Request.ID = "e2"
-			must(t, s.save(s.Work, requestDir(t01, "e1")+"/done.json", first))
+			must(t, s.save(s.Work, done, first))
 			_, e = erase(w.open(), "e1", p, c.files...)
 			is(t, "the answer to another request", e, refs.ErrDamaged)
+			first.Request.ID, first.Items[0].State = "e1", nowShared
+			must(t, s.save(s.Work, done, first))
+			_, e = erase(w.open(), "e1", p, c.files...)
+			is(t, "another answer", e, refs.ErrDamaged)
 			continue
 		}
 		w.lose("work/" + c.lost)
@@ -159,8 +167,8 @@ func TestS01_R18_08_LostLedger(t *testing.T) {
 		if w.there(Place{inWork, c.lost}) {
 			t.Error(c.lost, "was made up again")
 		}
-		if x, e := s.Erased("r1"); c.lost == run && (x.State != Untouched || e != nil) {
-			t.Error("a run without its record is damaged", x, e)
+		if x, e := s.Erased("r1"); c.lost == run && (x.State != Damaged || e != nil) {
+			t.Error("a run without its record passes for a whole one", x, e)
 		}
 	}
 }
@@ -390,11 +398,18 @@ func TestS01_R18_08_OlderEnd(t *testing.T) {
 		w.lose("work/" + requestDir(t01, "e1") + "/done.json")
 		is(t, at.Path+", not ended", w.open().ResumeLocked(), refs.ErrDamaged)
 	}
-	// Of several intents only the last one can have been interrupted so early.
 	s, w := lab(t)
 	x := withdraw(t, s, "q1", may, Keep{})
 	mark := Place{inWork, endFile(t01)}
 	before := w.text(mark)
+	interrupt(t, s, "wrote r1.json", 1, func() { erase(s, "e1", planned(t, s, x.Seq), inputFile) })
+	w.write(mark, before)
+	is(t, "only the run tells", w.open().ResumeLocked(), refs.ErrDamaged)
+
+	// Of several intents only the last one can have been interrupted so early.
+	s, w = lab(t)
+	x = withdraw(t, s, "q1", may, Keep{})
+	before = w.text(mark)
 	for _, request := range []string{"e1", "e2"} {
 		p := planned(t, s, x.Seq)
 		interrupt(t, s, "wrote intent.json", 1, func() { erase(s, request, p, mayFile) })

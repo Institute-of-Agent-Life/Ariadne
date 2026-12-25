@@ -137,6 +137,25 @@ func TestS01_R18_08_OwnRecordsAnyCase(t *testing.T) {
 	}
 	_, e := s.BeginLocked(LeaseRequest{Kind: "egress", Needs: []Need{{Copy, capture(junes)}}, Temps: []Temp{{Place{inWork, "Leases/.tmp-x"}, "copy"}}})
 	is(t, "a place to write", e, refs.ErrInvalid)
+
+	// So is what tells where the content beside it came from, but not that content.
+	s, w = lab(t)
+	l := lease(t, s, capture(mays))
+	w.write(Place{inWork, draft.Path + "/lease.json"}, "合成副本")
+	must(t, l.Close())
+	x = withdraw(t, s, "q1", may, Keep{})
+	list = w.stored[markOf(may)]
+	record, content := Place{inWork, "quarantine/" + l.ID() + "/lease.json"}, Place{inWork, "quarantine/" + l.ID() + "/0/lease.json"}
+	loud := "/" + strings.ToUpper(l.ID()) + "/Lease.json"
+	for _, at := range []Place{record, {inWork, "Quarantine" + loud}, {inWork, "quarantine/" + l.ID() + "/.TMP-lease.json"}, {inRuns, ".Quarantine" + loud}} {
+		f := Stored{Place: at, SHA256: files.Hash([]byte(w.text(record))), Kind: Copy, Of: may, Holds: []refs.Ref{may}}
+		w.stored[markOf(may)], w.holders[at] = append(slices.Clone(list), f), []refs.Ref{may}
+		if p, e := s.PlanLocked(t01, x.Seq); e == nil {
+			t.Error("offered:", at, p.at(at).Verdict)
+		}
+	}
+	w.stored[markOf(may)] = list
+	verdict(t, planned(t, s, x.Seq), content, Erasable)
 }
 
 // needing only knows that it needs a file. It has nothing to say of the plan.
@@ -332,7 +351,13 @@ func TestS01_R18_08_InventoryWrong(t *testing.T) {
 	}
 	stray := Place{inRuns, "r1/out/stray.txt"}
 	for name, change := range map[string]func(w *world, x *Pin){
-		"one path twice":  func(_ *world, x *Pin) { x.Inventory = append(x.Inventory, *at(x, "out/table.txt")) },
+		"one path twice": func(_ *world, x *Pin) { x.Inventory = append(x.Inventory, *at(x, "out/table.txt")) },
+		"one file by two names": func(_ *world, x *Pin) {
+			x.Inventory = append(x.Inventory, baseline.Entry{Path: "evidence/MAY.csv", SHA256: at(x, "evidence/may.csv").SHA256})
+		},
+		"its own record by another name": func(_ *world, x *Pin) {
+			x.Inventory = append(x.Inventory, baseline.Entry{Path: "RUN.json", SHA256: x.SHA256})
+		},
 		"another content": func(_ *world, x *Pin) { at(x, "evidence/may.csv").SHA256 = files.Hash([]byte("x")) },
 		"no digest":       func(_ *world, x *Pin) { at(x, "out/table.txt").SHA256 = "x" },
 		"its own record": func(_ *world, x *Pin) {
@@ -531,5 +556,265 @@ func TestS01_R18_08_RecordAndDecision(t *testing.T) {
 		must(t, s.keep(erasureName("r1"), old))
 		_, e = s.PlanLocked(t01, x.Seq)
 		is(t, name, e, refs.ErrDamaged)
+	}
+}
+
+// A file that a run names as an origin counts in the study of that run, whoever asks.
+// Another batch with the same content does not.
+func TestS01_R18_08_UsedInAnotherStudy(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	origin, export := files.Hash([]byte("合成五月\n")), files.Hash([]byte("它的导出"))
+	in := Input{Path: "a", SHA256: export, Of: w.under[mays.ID]}
+	put := func(id string, study *refs.Study, list ...Input) Run {
+		w.runs[id] = Run{ID: id, SHA256: w.write(Place{inRuns, id + "/run.json"}, id), Study: study, Inputs: list}
+		return w.runs[id]
+	}
+	of := func(id string) Input {
+		return Input{Path: "b", SHA256: files.Hash([]byte(id)), Of: []refs.Ref{{Study: t01, Kind: kindRun, ID: id}}}
+	}
+	mine := put("mine", &t01, in)
+	abroad, unnamed, both := put("theirs", &other, in), put("unnamed", nil, in), put("both", &other, of("mine"), in)
+	all := func(ask func(name string, study *refs.Study, x Run)) {
+		for _, x := range []Run{abroad, both} {
+			ask(x.ID, nil, x)
+			ask(x.ID+", asked there", &other, x)
+		}
+		ask("unnamed", nil, unnamed)
+	}
+	w.contents[markOf(theirs)] = []string{origin}
+	withdraw(t, s, "q1", theirs, Keep{})
+	all(func(name string, study *refs.Study, x Run) {
+		must(t, s.CheckRun(study, Original, x))
+		must(t, s.Check(study, Original, Target{Run: x.ID}))
+	})
+	withdraw(t, s, "q2", File(other, origin), Keep{})
+	all(func(name string, study *refs.Study, x Run) {
+		is(t, name, s.CheckRun(study, Original, x), ErrRevoked)
+		is(t, name+", archived", s.Check(study, Original, Target{Run: x.ID}), ErrRevoked)
+	})
+	must(t, s.Check(nil, Original, Target{Run: mine.ID}))
+	// What another study makes of its output is for that study.
+	is(t, "made of it there", s.CheckRun(&other, Original, Run{Study: &other, Inputs: []Input{of(mine.ID)}}), ErrRevoked)
+}
+
+// What a run was derived from was read with it, so its scripts and inputs are known
+// too. If one of two inputs with one content has no origin, nobody knows whose it is.
+func TestS01_R18_08_BasePutAside(t *testing.T) {
+	t.Parallel()
+	aside := func(s *Store, w *world, q LeaseRequest, holds string) func(string) Place {
+		q.Kind, q.Study, q.Temps = "assist", &t01, []Temp{{draft, holds}}
+		l, e := s.BeginLocked(q)
+		must(t, e)
+		for name, text := range map[string]string{"fit.py": "print(1)\n", "may.csv": "合成五月\n", "export.csv": "它的导出"} {
+			w.write(Place{inWork, draft.Path + "/" + name}, text)
+		}
+		must(t, l.Close())
+		return func(name string) Place { return Place{inWork, "quarantine/" + l.ID() + "/0/" + name} }
+	}
+	for name, q := range map[string]LeaseRequest{
+		"it was read":       {Needs: []Need{{Copy, Target{Run: "r2"}}}},
+		"it was to be made": {Run: &Run{ID: "r9", Study: &t01, Base: "r2"}},
+	} {
+		s, w := lab(t)
+		at := aside(s, w, q, "run")
+		p := planned(t, s, withdraw(t, s, "q1", may, Keep{Original: true}).Seq)
+		if i := verdict(t, p, at("fit.py"), Retained); i.Reason != "研究者的脚本" {
+			t.Error(name, i.Reason)
+		}
+		if i := verdict(t, p, at("may.csv"), Retained); i.Kind != Copy {
+			t.Error(name, i.Kind)
+		}
+	}
+	for _, holds := range []string{"copy", "fragment", "derived"} {
+		s, w := lab(t)
+		at := aside(s, w, LeaseRequest{Needs: []Need{{Copy, Target{Run: "r2"}}}}, holds)
+		verdict(t, planned(t, s, withdraw(t, s, "q1", may, Keep{}).Seq), at("fit.py"), Retained)
+	}
+	known := Input{Path: "e", SHA256: files.Hash([]byte("它的导出")), Of: []refs.Ref{may}}
+	bare, script := known, known
+	bare.Of, script.Script = nil, true
+	file := known
+	file.Of = []refs.Ref{File(t01, known.SHA256)}
+	for name, c := range map[string]struct {
+		derived, base []Input
+		want          string
+	}{
+		"both known": {[]Input{known}, []Input{known}, Erasable}, "one known": {nil, []Input{known}, Erasable},
+		"the base not": {[]Input{known}, []Input{bare}, Unsure}, "the base only": {[]Input{bare}, []Input{known}, Unsure},
+		"a script here": {[]Input{script}, []Input{known}, Retained}, "a script there": {[]Input{known}, []Input{script}, Retained},
+		"a file alone": {[]Input{known}, []Input{file}, Unsure}, "one of three": {[]Input{known, bare}, []Input{known}, Unsure},
+	} {
+		s, w := lab(t)
+		for id, list := range map[string][]Input{"r1": c.base, "r2": c.derived} {
+			x := w.runs[id]
+			x.Inputs = append(slices.Clone(x.Inputs), list...)
+			w.runs[id] = x
+		}
+		at := aside(s, w, LeaseRequest{Needs: []Need{{Copy, Target{Run: "r2"}}}}, "run")
+		if verdict(t, planned(t, s, withdraw(t, s, "q1", may, Keep{}).Seq), at("export.csv"), c.want); t.Failed() {
+			t.Fatal(name)
+		}
+	}
+}
+
+// If somebody accepts or compares a run between the decision and the erasure, the
+// rest of its files stays, and the erasure still comes to its end.
+func TestS01_R18_08_BesideMeanwhile(t *testing.T) {
+	t.Parallel()
+	compared, accepted := Place{inRuns, "r1/comparison.json"}, Place{inRuns, "r1/acceptance.json"}
+	for name, c := range map[string]struct {
+		step   string
+		change func(w *world)
+		gone   int
+	}{
+		"accepted, nothing done": {"wrote intent.json", func(w *world) { w.write(accepted, "{}") }, 0},
+		"accepted, one erased":   {"removed", func(w *world) { w.write(accepted, "{}") }, 1},
+		"compared again":         {"removed", func(w *world) { w.write(compared, "改过") }, 1},
+		"comparison lost":        {"wrote intent.json", func(w *world) { must(w.t, os.Remove(w.name(compared))) }, 0},
+		"nothing":                {"removed", func(*world) {}, 2},
+	} {
+		s, w := lab(t)
+		w.write(compared, "{}")
+		x := withdraw(t, s, "q1", may, Keep{})
+		p := planned(t, s, x.Seq)
+		interrupt(t, s, c.step, 1, func() { erase(s, "e1", p, inputFile, tableFile, quoteFile) })
+		c.change(w)
+		must(t, w.open().ResumeLocked())
+		out, e := erase(w.open(), "e1", p, inputFile, tableFile, quoteFile)
+		must(t, e)
+		states := []string{out.state(inputFile), out.state(tableFile)}
+		slices.Sort(states)
+		want := []string{deleted, deleted, nowShared, nowShared}[2-c.gone : 4-c.gone]
+		left := 0
+		for _, at := range []Place{inputFile, tableFile} {
+			if w.there(at) {
+				left++
+			}
+		}
+		if !slices.Equal(states, want) || left != 2-c.gone || out.state(quoteFile) != deleted {
+			t.Errorf("%s: %+v, %d left", name, out.Items, left)
+		}
+	}
+
+	// Once more is chosen of a run, what lay beside it still has to be the same.
+	for name, change := range map[string]func(w *world){
+		"compared again": func(w *world) { w.write(compared, "改过") }, "lost": func(w *world) { must(w.t, os.Remove(w.name(compared))) },
+	} {
+		s, w := lab(t)
+		w.write(compared, "{}")
+		x := withdraw(t, s, "q1", may, Keep{})
+		_, e := erase(s, "e1", planned(t, s, x.Seq), inputFile)
+		must(t, e)
+		change(w)
+		_, e = erase(s, "e2", planned(t, s, x.Seq), tableFile)
+		if is(t, name, e, ErrUnknown); !w.there(tableFile) || w.there(Place{inWork, requestDir(t01, "e2")}) {
+			t.Error(name, "went on")
+		}
+	}
+}
+
+// Once all records of an erasure were written, one that is not there was lost. It is
+// not begun again, and no run counts as whole for the lack of it.
+func TestS01_R18_08_LostSinceReady(t *testing.T) {
+	t.Parallel()
+	for at, record := range map[Place]string{inputFile: erasureName("r1"), mayFile: requestDir(t01, "e1") + "/files.json"} {
+		s, w := lab(t)
+		x := withdraw(t, s, "q1", may, Keep{})
+		interrupt(t, s, "wrote intent.json", 1, func() { erase(s, "e1", planned(t, s, x.Seq), at) })
+		before := w.holders[at]
+		w.holders[at] = append(slices.Clone(before), june)
+		next := w.open()
+		interrupt(t, next, "wrote "+filepath.Base(record), 2, func() { next.ResumeLocked() })
+		if !strings.Contains(w.text(Place{inWork, record}), nowShared) {
+			t.Fatal("it was not skipped")
+		}
+		w.holders[at] = before
+		w.lose("work/" + record)
+		if is(t, record, w.open().ResumeLocked(), refs.ErrDamaged); !w.there(at) {
+			t.Error("it is gone:", at)
+		}
+	}
+
+	s, w := lab(t)
+	w.runs["r3"] = Run{ID: "r3", SHA256: w.write(Place{inRuns, "r3/run.json"}, "r3"), Study: &t01, Inputs: []Input{{Path: "a", SHA256: files.Hash([]byte("0.5\n")), Of: []refs.Ref{first}}}}
+	x := withdraw(t, s, "q1", may, Keep{})
+	_, e := erase(s, "e1", planned(t, s, x.Seq), inputFile)
+	must(t, e)
+	_, e = s.RestoreLocked(t01, refs.Researcher(), RestoreRequest{"q2", x.Seq})
+	must(t, e)
+	record := Place{inWork, erasureName("r1")}
+	text := w.text(record)
+	rerun := func(what string, want error) {
+		t.Helper()
+		for _, id := range []string{"r1", "r3"} {
+			is(t, id+", "+what, s.Check(&t01, Rerun, Target{Run: id}), want)
+		}
+	}
+	rerun("erased", ErrErased)
+	w.lose("work/" + record.Path)
+	rerun("its record is lost", ErrUnknown)
+	if x, e := s.Erased("r2"); e != nil || x.State != Untouched {
+		t.Error("a run that it does not concern:", x.State, e)
+	}
+	for _, name := range []string{"ready.json", "intent.json"} {
+		at := Place{inWork, requestDir(t01, "e1") + "/" + name}
+		whole := w.text(at)
+		w.write(at, strings.Replace(whole, "r1", "r7", 1))
+		rerun(name+" is altered", ErrUnknown)
+		w.write(at, whole)
+	}
+	w.write(record, text)
+	rerun("it is back", ErrErased)
+
+	// The mark of another erasure says nothing of this one.
+	s, w = lab(t)
+	x = withdraw(t, s, "q1", may, Keep{})
+	for request, at := range map[string]Place{"e1": mayFile, "e2": quoteFile} {
+		_, e = erase(s, request, planned(t, s, x.Seq), at)
+		must(t, e)
+	}
+	planned(t, s, x.Seq)
+	w.write(Place{inWork, requestDir(t01, "e1") + "/ready.json"}, w.text(Place{inWork, requestDir(t01, "e2") + "/ready.json"}))
+	_, e = s.PlanLocked(t01, x.Seq)
+	is(t, "the mark of another one", e, refs.ErrDamaged)
+}
+
+// The run that was derived meanwhile needs its base also if only the last line was
+// missing. What was written for it cannot get lost unnoticed.
+func TestS01_R18_08_DerivedAtTheEnd(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", may, Keep{})
+	p := planned(t, s, x.Seq)
+	interrupt(t, s, "removed", 1, func() { erase(s, "e1", p, inputFile) })
+	w.runs["r3"] = Run{ID: "r3", SHA256: w.write(Place{inRuns, "r3/run.json"}, "r3"), Study: &t01, Base: "r2"}
+	w.rests(second, third, Derived)
+	s = w.open()
+	must(t, s.ResumeLocked())
+	old, e := s.Erased("r1")
+	must(t, e)
+	base, e := s.Bases("r3")
+	want := []BasePin{{"r3", "r1", old.Pin.SHA256, 7, old.Commands}}
+	if must(t, e); !slices.Equal(base, want) {
+		t.Errorf("%+v", base)
+	}
+	out, e := erase(s, "e1", p, inputFile)
+	if must(t, e); out.state(inputFile) != deleted || !slices.Equal(out.Bases, want) {
+		t.Errorf("%+v", out)
+	}
+	p = planned(t, s, x.Seq)
+	done := Place{inWork, requestDir(t01, "e1") + "/done.json"}
+	whole := w.text(done)
+	w.write(done, whole[:strings.Index(whole, `"bases":`)]+`"bases":null}`)
+	_, e = s.PlanLocked(t01, x.Seq)
+	is(t, "it does not say for whom", e, refs.ErrDamaged)
+	w.write(done, whole)
+	w.lose("work/" + baseName("r3"))
+	_, e = s.PlanLocked(t01, x.Seq)
+	is(t, "the next plan", e, refs.ErrDamaged)
+	_, e = erase(s, "e2", p, tableFile)
+	if is(t, "the next erasure", e, refs.ErrDamaged); !w.there(tableFile) {
+		t.Error("it is gone")
 	}
 }

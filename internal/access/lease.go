@@ -32,7 +32,9 @@ type Temp struct {
 }
 
 // LeaseRequest registers work that reads content and publishes something later.
-// Temps are where it writes until then. Study is nil if no record names one.
+// Temps are where it writes until then. Each has a name that only this work has and
+// that is never used again, because a holder whose registration is lost still writes
+// there and nobody else can see it. Study is nil if no record names one.
 type LeaseRequest struct {
 	Kind  string      `json:"kind"`
 	Study *refs.Study `json:"study"`

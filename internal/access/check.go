@@ -285,9 +285,15 @@ type walk struct {
 	s     *Store
 	study *refs.Study
 	known map[refs.Study][]End
-	seen  map[mark]bool
+	seen  map[sight]bool
 	found []End
 	runs  []string // every one that it came to, in that order
+}
+
+// sight is something that was looked at for one study. For another one it can be over.
+type sight struct {
+	mark
+	in refs.Study
 }
 
 func (s *Store) walk(study *refs.Study) (*walk, error) {
@@ -297,7 +303,7 @@ func (s *Store) walk(study *refs.Study) (*walk, error) {
 	if study != nil && !fs.ID(study.ID) {
 		return nil, refs.ErrInvalid
 	}
-	return &walk{s: s, study: study, known: map[refs.Study][]End{}, seen: map[mark]bool{}}, nil
+	return &walk{s: s, study: study, known: map[refs.Study][]End{}, seen: map[sight]bool{}}, nil
 }
 
 // in lists what is over in some studies. Only their logs are read, so that one
@@ -327,10 +333,10 @@ func (w *walk) hit(e End) {
 // a batch that is has a file with the same content. Files alone do not tell where
 // they came from, so their content is compared, and that of what was made from them
 // (shas). It counts in the studies where it is used and in those of the files.
-func (w *walk) origin(of []refs.Ref, shas []string, where []refs.Study) error {
-	bare, where := true, slices.Clone(where)
+func (w *walk) origin(of []refs.Ref, shas []string, used []refs.Study) error {
+	bare, where := true, slices.Clone(used)
 	for _, r := range of {
-		if e := w.ref(r); e != nil {
+		if e := w.ref(r, used); e != nil {
 			return e
 		}
 		bare = bare && r.Kind == kindFile
@@ -363,34 +369,37 @@ func (w *walk) content(shas []string, where ...refs.Study) error {
 	return nil
 }
 
-func (w *walk) ref(r refs.Ref) error {
+// ref looks at one thing in its own study and in those where it is used.
+func (w *walk) ref(r refs.Ref, used []refs.Study) error {
 	switch {
 	case r.Kind == kindFile && digest(r.SHA256):
 	case slices.Contains([]string{kindSource, kindBatch, kindRun}, r.Kind) && fs.ID(r.ID):
 	default:
 		return unknown("来源", refs.ErrDamaged) // nothing could be on record about it
 	}
-	m := markOf(r)
-	if w.seen[m] {
-		return nil
-	}
-	w.seen[m] = true
-	where := []refs.Study{r.Study}
-	if w.study != nil && *w.study != r.Study {
+	m, where := markOf(r), append([]refs.Study{r.Study}, used...)
+	again := w.seen[sight{m, r.Study}]
+	if w.study != nil {
 		where = append(where, *w.study)
 	}
-	ends, e := w.in(where...)
-	if e != nil {
-		return e
-	}
-	for _, e := range ends {
-		at := markOf(e.ref())
-		// Content that is used in one study can be withdrawn there too.
-		if at == m || r.Kind == kindFile && w.study != nil && at == markOf(File(*w.study, r.SHA256)) {
-			w.hit(e)
+	for _, study := range where {
+		if w.seen[sight{m, study}] {
+			continue
+		}
+		w.seen[sight{m, study}] = true
+		ends, e := w.in(study)
+		if e != nil {
+			return e
+		}
+		for _, e := range ends {
+			at := markOf(e.ref())
+			// Content that is used in one study can be withdrawn there too.
+			if at == m || r.Kind == kindFile && at == markOf(File(study, r.SHA256)) {
+				w.hit(e)
+			}
 		}
 	}
-	if r.Kind != kindRun {
+	if r.Kind != kindRun || again {
 		return nil
 	}
 	x, e := w.s.run(r.ID)
