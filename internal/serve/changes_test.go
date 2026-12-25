@@ -152,7 +152,7 @@ func TestNightOfRequests(t *testing.T) {
 				p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "trial", Egress: "summary"}
 				for _, action := range actions {
 					for id, o := range map[string]policy.Object{"any": {}, "chosen": {Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256}} {
-						o.Study, o.BaseRunSHA256, o.WallSeconds, o.Scopes, o.Scripts = "t01", l.sha, 600, []string{"batch"}, scripts
+						o.Study, o.Synthetic, o.BaseRunSHA256, o.WallSeconds, o.Scopes, o.Scripts = "t01", jobs.Synthetic, l.sha, 600, []string{"batch"}, scripts
 						p.Grants = append(p.Grants, policy.Grant{ID: action + "-" + id, Fingerprint: l.fps["talk"], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
 					}
 				}

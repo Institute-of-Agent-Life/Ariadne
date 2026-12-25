@@ -13,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/notes"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // What the researcher decides. A decision keeps its own request, so a repeated one
@@ -157,7 +158,7 @@ func (c *visit) history() (any, error) {
 		return undecided(b, decided.Request{}, e)
 	})
 	if e != nil {
-		return c.bench.Shown.Said("task", "", nil, because(c.work, e))
+		return c.bench.Shown.Said("task", About{}, nil, because(c.work, e))
 	}
 	of, e := c.ownersOf(object, entries)
 	if e != nil {
@@ -173,9 +174,9 @@ func (c *visit) history() (any, error) {
 			return nil, e
 		}
 	}
-	study := "" // any: they are of several studies, or nobody can tell
+	var study About // any: they are of several studies, or nobody can tell
 	if len(of) == 1 && of[0] != nil {
-		study = of[0].ID
+		study = Whole(refs.Study(*of[0]))
 	}
 	return c.bench.Shown.Said("task", study, map[string]any{"object": object, "entries": entries}, nil)
 }

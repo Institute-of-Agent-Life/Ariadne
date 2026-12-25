@@ -61,6 +61,18 @@ func (s *Study) UnmarshalJSON(raw []byte) error {
 func (s Study) Dir() string { return fs.StudyName(s.ID, s.Synthetic) }
 func (s Study) valid() bool { return fs.ID(s.ID) }
 
+// Compare orders studies by the bytes of their ids, and of one id the real study
+// comes first. Locks are taken in this order, so there is no other one.
+func (s Study) Compare(t Study) int {
+	if c := strings.Compare(s.ID, t.ID); c != 0 || s.Synthetic == t.Synthetic {
+		return c
+	}
+	if t.Synthetic {
+		return -1
+	}
+	return 1
+}
+
 func parseStudy(dir string) (Study, bool) {
 	id, synthetic, ok := fs.ParseStudy(dir)
 	return Study{ID: id, Synthetic: synthetic}, ok
@@ -164,8 +176,11 @@ func Digest(v any) (string, error) {
 
 // Read decodes the content of an object. Unknown members mean damage.
 func Read[T any](o Object) (T, error) {
-	var x T
-	return x, fs.Decode(o.Content, &x)
+	var x, none T
+	if err := fs.Decode(o.Content, &x); err != nil {
+		return none, err
+	}
+	return x, nil
 }
 
 // FieldError lists members that a request must not carry.

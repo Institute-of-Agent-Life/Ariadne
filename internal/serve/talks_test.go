@@ -244,7 +244,7 @@ func (l *talks) watched() {
 	l.publish(func(p *policy.Policy) {
 		p.Risks = []string{"model_call"}
 		grant := func(id, channel, action string, o policy.Object) {
-			o.Study, o.BaseRunSHA256, o.WallSeconds = "t01", l.sha, 600
+			o.Study, o.Synthetic, o.BaseRunSHA256, o.WallSeconds = "t01", jobs.Synthetic, l.sha, 600
 			p.Grants = append(p.Grants, policy.Grant{ID: id, Fingerprint: l.fps[channel], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
 		}
 		p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "explore", Egress: "summary"}
@@ -332,6 +332,85 @@ func TestMaterialsBeforeApproval(t *testing.T) {
 				t.Fatal(string(encoded(v)))
 			}
 		})
+	}
+}
+
+// What the synthetic study allows does not serve a discussion of the real one with its
+// id, nor the other way round. A result that is quoted in one was not seen in the other.
+func TestDiscussionsOfTwins(t *testing.T) {
+	t.Parallel()
+	l := newTalks(t, "summary")
+	theirs := l.namesake()
+	theirs.may()
+	quote := "系数约为 " + l.estimate()
+	opening := theirs.topic("theirs", quote)
+	denied := func(in object) {
+		t.Helper()
+		sent := len(l.partner.sent())
+		if code, got := l.call("discussions", in); code != 409 || !strings.Contains(string(got), `"cause":"unauthorized"`) || len(l.partner.sent()) != sent {
+			t.Fatal(code, string(got))
+		}
+	}
+	seen := func(study refs.Study) (out []string) {
+		t.Helper()
+		log, e := l.desk.site(record.Study(study)).Events()
+		must(t, e)
+		for _, x := range log {
+			if x.Type == session.ResultShown && x.Surface == "task" {
+				out = append(out, x.Shown.Run)
+			}
+		}
+		return out
+	}
+	practice, real := refs.Study{ID: "t01", Synthetic: true}, refs.Study{ID: "t01"}
+	denied(opening)
+	before := seen(practice)
+	theirs.may("model_call", "read_summary")
+	l.publish(nil)
+	task := l.talk("discussions", opening).Discussion.TaskID
+	l.answered(task)
+	if got := seen(real); !slices.Contains(got, theirs.run) || slices.Contains(got, l.base) || !slices.Equal(seen(practice), before) {
+		t.Fatal(got, before, seen(practice))
+	}
+	denied(l.topic("ours", "怎么看？"))
+	for path, in := range map[string]any{"tasks/" + task + "?synthetic=true": nil, "discussions/" + task + "?study=t01&synthetic=true": nil, "discussions/" + task + "/messages?synthetic=true": object{"request_id": "m1", "text": "再问"}} {
+		l.refused(400, "bad_request", path, in)
+	}
+	// Whose task it is, the run that it began from still tells.
+	file := l.work + "/tasks/" + task + "/task.json"
+	whole := contents(t, file)
+	must(t, os.WriteFile(file, bytes.Replace(whole, []byte(`"synthetic":false,`), nil, 1), 0600))
+	l.desk.bench.Shown = OpenShownLog(l.runs, l.work)
+	l.ask("tasks/"+task, nil, nil)
+	if bytes.Equal(contents(t, file), whole) || !slices.Equal(seen(practice), before) {
+		t.Fatal(before, seen(practice))
+	}
+	l.refused(400, "bad_request", "tasks/"+task+"?synthetic=true", nil)
+	log, e := l.desk.site(record.Study(real)).Events()
+	must(t, e)
+	i := slices.IndexFunc(log, func(x session.Event) bool { return x.Type == "discuss_send" })
+	read := session.Event{Actor: "researcher", Type: "discuss_read", RequestID: "v1", Pos: log[i].Pos}
+	l.refused(409, "other_study", "session/t01/events?synthetic=true", read)
+	l.ask("session/t01/events?synthetic=false", read, nil)
+	must(t, os.WriteFile(file, whole, 0600))
+
+	// Whether an unsent message may go now is a question to the policy of the same study.
+	l.cut("discussion-requested", "discussions/"+task+"/messages", object{"request_id": "m1", "text": "再问"})
+	why := func() string {
+		t.Helper()
+		m := l.talk("discussions/"+task, nil).Discussion.Messages[1]
+		if m.State != "unsent" {
+			t.Fatal(string(encoded(m)))
+		}
+		return m.Reason
+	}
+	if got := why(); got != "上次没有送完，可以再送一次" {
+		t.Error(got)
+	}
+	theirs.may("read_summary")
+	l.allow("summary", "model_call", "read_summary")
+	if got := why(); got == "上次没有送完，可以再送一次" {
+		t.Error("told by the policy of the synthetic study")
 	}
 }
 

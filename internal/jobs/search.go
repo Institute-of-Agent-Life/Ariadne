@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // LibrarySearch is one query to a database of literature. It leaves the machine
@@ -20,8 +22,8 @@ const LibrarySearch = "library_search"
 // the record of what left the machine.
 type SearchBinding struct {
 	Study struct {
-		ID        string `json:"id"`
-		Synthetic bool   `json:"synthetic"`
+		ID        string    `json:"id"`
+		Synthetic StudyKind `json:"synthetic"`
 	} `json:"study"`
 	Library       string   `json:"library"`
 	QuerySHA256   string   `json:"query_sha256"`
@@ -33,8 +35,13 @@ type SearchBinding struct {
 
 func (b Binding) searches() bool {
 	var x SearchBinding
-	return json.Unmarshal(b.Args, &x) == nil && b.ArgumentsSHA256 == sum(b.Args) && x.Study.ID != "" && x.Library != "" &&
+	return json.Unmarshal(b.Args, &x) == nil && b.ArgumentsSHA256 == sum(b.Args) && x.Study.ID != "" && x.Study.Synthetic != Unsaid && x.Library != "" &&
 		x.QuerySHA256 != "" && x.FiltersSHA256 != "" && len(x.Disciplines) > 0 && x.Egress != ""
+}
+
+// Owner is the study that a search is for.
+func (x SearchBinding) Owner() refs.Study {
+	return refs.Study{ID: x.Study.ID, Synthetic: x.Study.Synthetic == Synthetic}
 }
 
 // same says that two searches ask for the same, whatever their requests are called.

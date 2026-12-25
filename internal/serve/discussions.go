@@ -141,9 +141,9 @@ func (x *remark) when() time.Time {
 	return t
 }
 
-// asked returns the message of an earlier request with this id, or nil. Requests are
+// earlier returns the message of an earlier request with this id, or nil. Requests are
 // compared by what they say: a window can write back differently what it is shown.
-func (c *visit) asked(name, request string) (*remark, error) {
+func (c *visit) earlier(name, request string) (*remark, error) {
 	x, e := c.remark(name)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
@@ -160,7 +160,7 @@ func (c *visit) discuss() (any, error) {
 		return nil, lineage.ErrBadRequest
 	}
 	name := agent.OpeningFile(in.RequestID)
-	x, e := c.asked(name, versionfs.Meaning(in))
+	x, e := c.earlier(name, versionfs.Meaning(in))
 	if e != nil {
 		return nil, e
 	}
@@ -195,7 +195,7 @@ func (c *visit) speaks(task string) (release func()) { return c.wait("discussion
 // answer are written down here.
 func (c *visit) opened(x *remark) (any, error) {
 	v, e := c.send(x)
-	return c.bench.Shown.Said("task", x.Study.ID, v, e)
+	return c.bench.Shown.Said("task", Whole(refs.Study(x.Study)), v, e)
 }
 
 // storable refuses to keep anything with the credential of the channel that it is
@@ -257,7 +257,7 @@ func (c *visit) opening(in discussionRequest) (*remark, error) {
 		place.Context.Sample = []string{}
 	}
 	id := in.RequestID
-	return &remark{RequestID: id, TaskID: task, MessageID: id, Text: q.Goal, Executor: fp, Channel: in.Channel, Selection: in.Selection, Study: record.Study{ID: s.Context.Study, Synthetic: s.Synthetic},
+	return &remark{RequestID: id, TaskID: task, MessageID: id, Text: q.Goal, Executor: fp, Channel: in.Channel, Selection: in.Selection, Study: record.Study{ID: s.Context.Study, Synthetic: *s.Synthetic},
 		Pos:       session.Position{Place: place, Viewport: session.Viewport{Map: place.Map, Zoom: 1}, Filters: map[string]json.RawMessage{}, Breakpoint: &task, Version: 1, Discussion: &session.Discussion{TaskID: task, MessageID: &id}},
 		Materials: 1, Items: items, SHA256: versionfs.Meaning(in), Request: c.body}, nil
 }
@@ -294,7 +294,7 @@ func (c *visit) keepRemark(name string, x *remark) (*remark, error) {
 	}
 	var old *remark
 	e = c.s.Locked(func() (e error) {
-		if old, e = c.asked(name, x.SHA256); old != nil || e != nil {
+		if old, e = c.earlier(name, x.SHA256); old != nil || e != nil {
 			return e
 		}
 		if name == agent.OpeningFile(x.RequestID) {
@@ -392,7 +392,7 @@ func (c *visit) say() (any, error) {
 		return nil, e
 	}
 	name := remarksDir(c.id) + "/" + in.RequestID + ".json"
-	x, e := c.asked(name, versionfs.Meaning(in))
+	x, e := c.earlier(name, versionfs.Meaning(in))
 	if e != nil {
 		return nil, e
 	}

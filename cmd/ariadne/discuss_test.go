@@ -55,9 +55,9 @@ func (f *taskFixture) useInstrumented(t *testing.T) {
 	instrument(t, f.jobFixture)
 	f.api = f.serve(t)
 	var a agent.Access
-	f.task(t, &a, "probe", "-channel", f.channel, "-study", "t01")
+	f.task(t, &a, "probe", "-channel", f.channel, "-study", "t01", "-synthetic", "true")
 	f.fp = a.Executor
-	p, e := policy.Current(f.Jobs(), "t01")
+	p, e := policy.Current(f.Jobs(), refs.Study{ID: "t01", Synthetic: true})
 	require(t, e)
 	ch := p.Channels["local"]
 	ch.Fingerprint = f.fp

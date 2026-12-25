@@ -6,7 +6,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +15,6 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/session"
 )
 
 func pointing(id string, place object) jobs.ToolCall {
@@ -299,26 +297,9 @@ func TestTaskWithoutHints(t *testing.T) {
 func TestTalksOfOneName(t *testing.T) {
 	t.Parallel()
 	l := newTalks(t, "summary")
-	run := genuine(t, l.runs)
-	id := l.pick(run, "base")
-	theirs := session.Selection{ID: id, SHA256: digest(string(contents(t, l.work+"/selections/"+id+"/selection.json")))}
-	grants := func(p *policy.Policy) {
-		p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "explore", Egress: "summary"}
-		for i, o := range []policy.Object{{BaseRunSHA256: l.sha, Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256}, {BaseRunSHA256: runDigest(t, l.runs, run), Selection: theirs.ID, SelectionSHA256: theirs.SHA256}} {
-			o.Study, o.WallSeconds = "t01", 600
-			for _, action := range []string{"model_call", "read_summary", "propose"} {
-				p.Grants = append(p.Grants, policy.Grant{ID: action + strconv.Itoa(i), Fingerprint: l.fps["talk"], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
-			}
-		}
-	}
-	l.publish(grants)
+	theirs := l.namesake()
 	tasks := map[string]string{}
-	for kind, in := range map[string]object{"true": l.topic("ours", "哪里要再看？"), "false": l.topic("theirs", "哪里要再看？")} {
-		if kind == "false" {
-			m := l.about("coefficient", "x")
-			m.Run, m.RunSHA256 = run, runDigest(t, l.runs, run)
-			in["selection"], in["materials"] = theirs, []agent.Material{m}
-		}
+	for kind, in := range map[string]object{"true": l.topic("ours", "哪里要再看？"), "false": theirs.topic("theirs", "哪里要再看？")} {
 		first := len(l.partner.sent()) + 1
 		one := int64(1)
 		l.partner.says = func(n int, _ model.Request) (model.Response, error) {
@@ -341,19 +322,23 @@ func TestTalksOfOneName(t *testing.T) {
 		l.ask("changes?study=t01&after_seq=0&synthetic="+kind, nil, &x)
 		return scene.Hints, x, scene
 	}
-	for kind, task := range tasks {
-		var list struct{ Discussions []discussionLine }
-		l.ask("discussions?study=t01&synthetic="+kind, nil, &list)
-		hints, x, scene := look(kind)
-		if len(list.Discussions) != 1 || list.Discussions[0].TaskID != task || len(hints) != 1 || hints[0].Task != task || scene.HintsError != "" || x.Error != "" || len(x.Changes) == 0 || len(scene.Breakpoints) != 1 || scene.Breakpoints[0].BPID != task {
-			t.Fatal(kind, string(encoded(list)), string(encoded(scene)), string(encoded(x)))
-		}
-		for _, y := range x.Changes {
-			if y.Task != task {
-				t.Fatal(kind, string(encoded(x)))
+	apart := func() {
+		t.Helper()
+		for kind, task := range tasks {
+			var list struct{ Discussions []discussionLine }
+			l.ask("discussions?study=t01&synthetic="+kind, nil, &list)
+			hints, x, scene := look(kind)
+			if len(list.Discussions) != 1 || list.Discussions[0].TaskID != task || len(hints) != 1 || hints[0].Task != task || scene.HintsError != "" || x.Error != "" || len(x.Changes) == 0 || len(scene.Breakpoints) != 1 || scene.Breakpoints[0].BPID != task {
+				t.Fatal(kind, string(encoded(list)), string(encoded(scene)), string(encoded(x)))
+			}
+			for _, y := range x.Changes {
+				if y.Task != task {
+					t.Fatal(kind, string(encoded(x)))
+				}
 			}
 		}
 	}
+	apart()
 	// What opened one of them is torn. Its task says whose it was, so only that study is
 	// told, and once. Nobody knows whose the other one is, and it might be anybody's.
 	opened := l.work + "/discussions/requests/theirs.json"
@@ -415,12 +400,13 @@ func TestTalksOfOneName(t *testing.T) {
 	}
 	without(name, "", func() { must(t, os.Remove(file)) })
 
-	// A task from before its kind was written down is not guessed.
+	// A task from before its kind was written down is told by the run that it began
+	// from. If that cannot be shown either, it is not guessed.
 	journal := contents(t, l.work+"/events.jsonl")
 	lines := bytes.SplitAfter(journal, []byte("\n"))
 	for i, line := range lines {
 		if bytes.Contains(line, []byte(`"type":"task"`)) && bytes.Contains(line, []byte(tasks["false"])) {
-			lines[i] = bytes.Replace(line, []byte(`"synthetic":false`), []byte(`"synthetic":null`), 1)
+			lines[i] = bytes.Replace(line, []byte(`"synthetic":false,`), nil, 1)
 		}
 	}
 	old := bytes.Join(lines, nil)
@@ -431,7 +417,20 @@ func TestTalksOfOneName(t *testing.T) {
 	must(t, os.WriteFile(l.work+"/events.jsonl", old, 0600))
 	l.open()
 	l.attach()
-	without("没有写明", "true", func() {})
+	must(t, os.WriteFile(file, whole, 0600)) // the researcher completes it
+	apart()
+	early := bytes.Replace(whole, []byte(`"synthetic":false,`), nil, 1)
+	if bytes.Equal(early, whole) {
+		t.Fatal(string(whole))
+	}
+	must(t, os.WriteFile(file, early, 0600))
+	apart()
+	plan := l.work + "/tasks/" + tasks["false"] + "/agent.json"
+	began := contents(t, plan)
+	without("没有写明", "true", func() {
+		must(t, os.WriteFile(plan, bytes.Replace(began, []byte(theirs.sha), []byte(strings.Repeat("0", 64)), 1), 0600))
+	})
+	must(t, os.WriteFile(plan, began, 0600))
 	l.shut(l.api)
 	must(t, errors.Join(os.WriteFile(l.work+"/events.jsonl", journal, 0600), os.WriteFile(file, whole, 0600)))
 	l.open()

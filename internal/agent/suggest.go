@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 )
@@ -35,23 +36,27 @@ func toolsOf(spec Spec) []model.Tool {
 
 // point finds the place of a hint, or says what is wrong with it. The run has to
 // be of the very study of the task: a real and a synthetic one can share a name.
-func (r *Runner) point(spec Spec, study string, p Place) (Place, string) {
+func (r *Runner) point(spec Spec, t jobs.Task, p Place) (Place, string, error) {
 	switch {
 	case p.Run == "":
 		p.Run = spec.Base
 	case strings.HasPrefix(p.Run, "job-"):
-		p.Run = r.derived(spec, study, p.Run)
+		run, e := r.derived(spec, t, p.Run)
+		if e != nil {
+			return p, "", e
+		}
+		p.Run = run
 	}
 	from := r.reader(spec.Base)
 	run, e := from.run(p.Run)
 	if e != nil {
-		return p, "study"
+		return p, "study", nil
 	}
 	if !has(run, p.Kind, p.ID) {
-		return p, "object"
+		return p, "object", nil
 	}
 	p.RunSHA256 = from.sums[p.Run]
-	return p, ""
+	return p, "", nil
 }
 
 // has leaves out records, because no model may repeat their keys.

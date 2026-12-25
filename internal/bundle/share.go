@@ -22,6 +22,7 @@ import (
 	decisions "github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/specdiff"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 type object = map[string]any
@@ -279,15 +280,13 @@ func (r *restrictions) collect(c *catalog, x checked, s Settings) error {
 		}
 		return e
 	}
-	var audited struct {
-		Candidates struct{ Table, Key, Entity string }
-	}
 	const files = "evidence/files/"
-	if json.Unmarshal(c.files["runs/"+id+"/"+files+"audit.json"].data, &audited) != nil {
+	audited, e := studydecl.Audit(c.files["runs/"+id+"/"+files+"audit.json"].data)
+	if e != nil {
 		return fail(Invalid, "audit.json")
 	}
 	candidates, listed := audited.Candidates, x.model.Declaration.Products
-	e := errors.Join(
+	e = errors.Join(
 		add(units, files+candidates.Table, candidates.Key),
 		add(products, files+candidates.Table, candidates.Entity),
 		add(products, files+listed.Table, listed.Key))
@@ -542,9 +541,6 @@ func (r *restrictions) messages(data []byte) {
 		switch x := v.(type) {
 		case object:
 			for field, item := range x {
-				if field == "columns" {
-					continue // where a table keeps what, in its own names
-				}
 				switch typed(in, field, x) {
 				case body:
 					each(item, r.say)
@@ -871,7 +867,7 @@ func (s *snapshot) share(c *catalog, models []checked, q Request) error {
 			scripts[f.SHA256] = true
 			label := fmt.Sprintf("file-%d", len(scripts))
 			script := c.files["runs/"+m.Run+"/evidence/files/"+f.Path].data
-			if !utf8.Valid(script) || c.inputs[f.SHA256] {
+			if !utf8.Valid(script) || c.raw.inputs[f.SHA256] {
 				return fail(Restricted, label)
 			}
 			if settings.FileNames {

@@ -276,15 +276,15 @@ func (d *Dispatcher) Pin(ref decisions.Ref) (decisions.Ref, error) {
 // adoption reads one adoption and the digest of its file.
 func (d *Dispatcher) adoption(file string) (*Adoption, string, error) {
 	a, e := readJSON[Adoption](d.work, "adoptions/"+file)
-	if e != nil || a.ID+".json" != file || a.Schema != "ariadne.adoption/v1" || !a.identified() {
+	if e != nil || a.ID+".json" != file || a.Schema != "ariadne.adoption/v1" || !a.Identified() {
 		return nil, "", fmt.Errorf("%w：%w：采纳记录 %s", ErrStale, decisions.ErrDamaged, file)
 	}
 	return a, hash(encode(a)), nil
 }
 
-// identified reports whether the file alone tells who adopted what, where and
+// Identified reports whether the file alone tells who adopted what, where and
 // when.
-func (a *Adoption) identified() bool {
+func (a *Adoption) Identified() bool {
 	_, e := time.Parse(time.RFC3339Nano, a.At)
 	sum, bad := hex.DecodeString(a.RunSHA256)
 	return e == nil && bad == nil && len(sum) == sha256.Size && valid(a.ID) && valid(a.Study) && valid(a.Proposal) && valid(a.Run) && strings.TrimSpace(a.By) != "" && slices.Contains([]string{"adopted", "undetermined"}, a.Status)
@@ -484,14 +484,24 @@ func (d *Dispatcher) Fit(f *Facts) error { return d.fit(f.data) }
 // Member returns a column of the membership table, such as unit or group.
 func (f *Facts) Member(key, column string) string { return f.data.member(key, column) }
 
-// Reaches lists what a change of this run can alter. It is empty if the declared
-// flow does not lead from the change to an estimate.
-func (f *Facts) Reaches() []Reached {
-	out := f.data.reaches()
-	if !slices.ContainsFunc(out, func(x Reached) bool { return x.Kind == "estimate" }) {
-		return nil
+// Reaches lists what a proposal can alter in this run, and whether the declared
+// flow leads from the change to an estimate. With other inputs it is what the
+// preview shows. For any other change it is empty if there is no such way.
+func (f *Facts) Reaches(p *Proposal, v *Preview) ([]Reached, bool) {
+	out := f.data.reachedBy(p)
+	if p.Scope == scopeInputs && v != nil {
+		out = slices.DeleteFunc(out, func(x Reached) bool {
+			return !slices.ContainsFunc(v.Downstream, func(d Downstream) bool { return d.ID == x.ID })
+		})
 	}
-	return out
+	linked := estimates(out)
+	if !linked && p.Scope != scopeInputs {
+		out = nil
+	}
+	return out, linked
+}
+func estimates(list []Reached) bool {
+	return slices.ContainsFunc(list, func(x Reached) bool { return x.Kind == "estimate" })
 }
 
 // Product returns the product that a unit belongs to.

@@ -10,6 +10,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
 // entry is an event of the job journal that a returning researcher looks for: a
@@ -118,24 +119,26 @@ func (n *news) take(ev jobs.Event) {
 
 // belongs reports whether a task was registered in a study, by the journal as far as
 // it was read. If the file of the task says something else, the task counts in no
-// study, and the file is named in those that the two tell of. An old task that does not say whether its study is
-// the synthetic one, and one that the journal does not know, cannot be told.
+// study, and the file is named in those that the two tell of. A task that the journal
+// does not know cannot be told, nor an old one if neither it nor its base run says
+// whether its study is the synthetic one.
 func (d *desk) belongs(s record.Study, task string) (bool, error) {
 	d.news.mu.Lock()
 	was, known := d.news.tasks[task]
 	d.news.mu.Unlock()
 	study := jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)}
-	mine, e := was.SameStudy(study)
+	is := lineage.Identify(d.work, d.runs, was)
+	mine, e := is.SameStudy(study)
 	if !known || e != nil {
 		return false, &told{errors.Join(jobs.ErrUnverified, e), 409, "unverified", "有旧任务没有写明属于真实研究还是合成研究，无法核实，所以它的提醒和变化没有列出。请到“工作”里逐项查看", nil}
 	}
 	var t jobs.Task
 	name := "tasks/" + task + "/task.json"
 	e = d.stored(name, &t)
-	if e == nil && t.ID == task && t.Study == was.Study && t.Synthetic == was.Synthetic {
+	if e == nil && t.ID == task && t.Study == was.Study && (t.Synthetic == was.Synthetic || t.Synthetic == is.Synthetic) {
 		return mine, nil
 	}
-	if theirs, _ := t.SameStudy(study); mine || theirs {
+	if theirs, _ := lineage.Identify(d.work, d.runs, t).SameStudy(study); mine || theirs {
 		return false, agent.Broken(name, "", e)
 	}
 	return false, nil

@@ -391,7 +391,7 @@ func (r *Runner) Waiting(task, channel, executor string, study refs.Study, base 
 	if e := errors.Join(known(r.s, executor), passed(r.s, channel, executor)); e != nil {
 		return e
 	}
-	if _, e := Terms(r.s, study.ID, channel, executor, ""); e != nil {
+	if _, e := Terms(r.s, study, channel, executor, ""); e != nil {
 		return e
 	}
 	if len(r.Missing(base)) > 0 {
@@ -405,7 +405,7 @@ func (r *Runner) Waiting(task, channel, executor string, study refs.Study, base 
 	if _, _, e := r.spec(task); errors.Is(e, os.ErrNotExist) {
 		return nil
 	}
-	return r.mayTurn(study.ID, task, executor)
+	return r.mayTurn(jobs.Task{ID: task, Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic)}, executor)
 }
 
 // Plan names the task that a request would create, and the program behind its
@@ -505,18 +505,18 @@ func (r *Runner) Sayable(task, text string, items []Kept) error {
 	if e = r.speakable(spec, t, text, items); e != nil {
 		return e
 	}
-	return r.mayTurn(t.Study, task, spec.Executor)
+	return r.mayTurn(t, spec.Executor)
 }
 
 // mayTurn asks the policy whether the task may have another turn.
-func (r *Runner) mayTurn(study, task, executor string) error {
-	b := jobs.Binding{Kind: "model_turn", TaskID: task, RequestID: "say-" + task, Executor: executor}
+func (r *Runner) mayTurn(t jobs.Task, executor string) error {
+	b := jobs.Binding{Kind: "model_turn", TaskID: t.ID, RequestID: "say-" + t.ID, Executor: executor}
 	var e error
-	if b.GrantIDs, b.PolicyVersion, e = r.grants(study, executor, "model_call"); e != nil {
+	if b.GrantIDs, b.PolicyVersion, e = r.grants(t, executor, "model_call"); e != nil {
 		return e
 	}
 	return r.s.Locked(func() error {
-		if ok, e := r.allowed(study, b); e != nil || !ok {
+		if ok, e := r.allowed(t, b); e != nil || !ok {
 			return errors.Join(policy.ErrDenied, e)
 		}
 		return nil
@@ -555,7 +555,7 @@ func (r *Runner) offer(m *message, spec Spec, t jobs.Task, version int) error {
 	if e != nil {
 		return e
 	}
-	p, e := policy.Current(r.s, t.Study)
+	p, e := r.policyOf(t)
 	if e != nil {
 		return e
 	}

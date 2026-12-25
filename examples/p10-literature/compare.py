@@ -416,9 +416,9 @@ def independent(core, m, wanted):
 def searches(core, story, wanted):
     everything = {"study": STUDY, "run": None, "libraries": [{"id": k, "disciplines": v} for k, v in story["libraries"].items()]}
     grant = {"id": "search", "executor_fingerprint": hashlib.sha256(b"ariadne-local").hexdigest(), "action": "search_library",
-             "object": {"study": STUDY["id"], "runless": everything}, "expires_at": "2099-01-01T00:00:00Z"}
+             "object": {"study": STUDY["id"], "synthetic": STUDY["synthetic"], "runless": everything}, "expires_at": "2099-01-01T00:00:00Z"}
     # The researcher allows this in the window. No command can.
-    for path, body in (("policy/"+STUDY["id"], {"base_version": 0, "confirm": "我確認這份策略", "policy": {"study": STUDY["id"], "grants": [grant]}}),
+    for path, body in (("policy/"+STUDY["id"], {"base_version": 0, "confirm": "我確認這份策略", "policy": {"study": STUDY["id"], "synthetic": STUDY["synthetic"], "grants": [grant]}}),
                        ("budget", {"base_version": 0, "confirm": "我確認這份額度與價格", "config": {"prices": {"local/search_library": 1}}})):
         code, value = core.ask("POST", path, {"request_id": "allow-"+path[:6], "body": body})
         need(code == 200, f"{path}: {code} {value}")

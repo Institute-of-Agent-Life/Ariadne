@@ -114,7 +114,7 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 		reply(w, 200, value)
 	case explain(err) != nil:
 		if err = because(a.store.work, err); a.desk != nil { // a reason can quote a result too
-			_, err = a.desk.bench.Shown.Said("task", "", nil, err)
+			_, err = a.desk.bench.Shown.Said("task", About{}, nil, err)
 		}
 		refuse(w, err)
 	case errors.Is(err, branch.ErrUnauthorized):

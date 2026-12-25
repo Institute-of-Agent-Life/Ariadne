@@ -37,11 +37,11 @@ var sceneRoutes = []route{
 // studyAsked reads which study a request is about. It has to say whether that is
 // the synthetic one, because a real one can have the same name.
 func (c *visit) studyAsked(id string) (record.Study, error) {
-	q := c.r.URL.Query()["synthetic"]
-	if !versionfs.ID(id) || len(q) != 1 || q[0] != "true" && q[0] != "false" {
+	s, e := c.asked(id)
+	if e != nil {
 		return record.Study{}, unnamed()
 	}
-	return record.Study{ID: id, Synthetic: q[0] == "true"}, nil
+	return record.Study(s), nil
 }
 
 func unnamed() error {
@@ -115,7 +115,7 @@ func (d *desk) selected(s record.Study, id string) error {
 	if e != nil {
 		return nil
 	}
-	return d.ofStudy(s, &record.Study{ID: at.Context.Study, Synthetic: at.Synthetic})
+	return d.ofStudy(s, &record.Study{ID: at.Context.Study, Synthetic: *at.Synthetic})
 }
 
 func (d *desk) ofStudy(s record.Study, of *record.Study) error {
@@ -314,7 +314,7 @@ func (d *desk) discussed(s record.Study, task string) error {
 	if !plainID.MatchString(task) || d.stored("tasks/"+task+"/task.json", &t) != nil {
 		return nil
 	}
-	mine, e := t.SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)})
+	mine, e := lineage.Identify(d.work, d.runs, t).SameStudy(jobs.Task{Study: s.ID, Synthetic: jobs.KindOf(s.Synthetic)})
 	if e != nil {
 		return &told{e, 409, "unverified", "任务 " + task + " 没有写明属于真实研究还是合成研究，无法核实，所以没有保存", map[string]any{"task_id": task}}
 	}
@@ -422,9 +422,9 @@ func (c *visit) resolveAnchor() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	study := "" // any
+	var study About // any
 	if b != nil {
-		study = b.ID
+		study = Whole(refs.Study(*b))
 	}
 	return c.bench.Shown.Said("task", study, at, nil) // records can quote a result
 }

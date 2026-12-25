@@ -103,7 +103,7 @@ func (l *talks) allowBut(level string, edit func(*policy.Grant), actions ...stri
 	l.publish(func(p *policy.Policy) {
 		p.Channels["talk"] = policy.Channel{Fingerprint: l.fps["talk"], Autonomy: "explore", Egress: level}
 		for _, action := range actions {
-			for _, x := range []policy.Object{{Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 600}, {Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 600, Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256}} {
+			for _, x := range []policy.Object{{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha, WallSeconds: 600}, {Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha, WallSeconds: 600, Selection: l.selection.ID, SelectionSHA256: l.selection.SHA256}} {
 				g := policy.Grant{ID: "talk-" + action + "-" + map[bool]string{true: "any", false: "chosen"}[x.Selection == ""], Fingerprint: l.fps["talk"], Action: action, Object: x, ExpiresAt: time.Now().Add(time.Hour)}
 				if edit != nil {
 					edit(&g)
@@ -335,6 +335,46 @@ func genuine(t *testing.T, runs string) string {
 		file := dir + "/base.lineage.json"
 		must(t, os.WriteFile(file, bytes.Replace(contents(t, file), []byte(`"synthetic": true`), []byte(`"synthetic": false`), 1), 0600))
 	})
+}
+
+// namesake is the real study that has the id of the synthetic one, with a selection and a
+// policy of its own.
+type namesake struct {
+	*talks
+	run, sha  string
+	selection session.Selection
+}
+
+func (l *talks) namesake() *namesake {
+	l.Helper()
+	x := &namesake{talks: l, run: genuine(l.T, l.runs)}
+	x.sha = runDigest(l.T, l.runs, x.run)
+	id := l.pick(x.run, "base")
+	x.selection = session.Selection{ID: id, SHA256: digest(string(contents(l.T, l.work+"/selections/"+id+"/selection.json")))}
+	x.may("model_call", "read_summary", "propose")
+	return x
+}
+
+func (x *namesake) topic(id, question string) object {
+	m := x.about("coefficient", "x")
+	m.Run, m.RunSHA256 = x.run, x.sha
+	in := x.talks.topic(id, question, m)
+	in["selection"] = x.selection
+	return in
+}
+
+// may replaces what the channel is allowed in the real study.
+func (x *namesake) may(actions ...string) {
+	x.Helper()
+	p, e := policy.Current(x.desk.s, refs.Study{ID: "t01"})
+	must(x.T, e)
+	p.Study, p.Synthetic, p.Grants = "t01", jobs.Real, nil
+	p.Channels = map[string]policy.Channel{"talk": {Fingerprint: x.fps["talk"], Autonomy: "explore", Egress: "summary"}}
+	for _, action := range actions {
+		o := policy.Object{Study: "t01", Synthetic: jobs.Real, BaseRunSHA256: x.sha, Selection: x.selection.ID, SelectionSHA256: x.selection.SHA256, WallSeconds: 600}
+		p.Grants = append(p.Grants, policy.Grant{ID: action, Fingerprint: x.fps["talk"], Action: action, Object: o, ExpiresAt: time.Now().Add(time.Hour)})
+	}
+	must(x.T, policy.Publish(x.desk.s, p, true, p.Version))
 }
 
 // edited adds a run of the base with other files.
@@ -1194,14 +1234,7 @@ func TestIdOfAnotherTask(t *testing.T) {
 	}
 	task := l.plainTask(plain("same"))
 	l.until("its answer", func() bool { return len(l.look(task).Agent.Turns) > 0 && l.look(task).Agent.Turns[0].Text != "" })
-	run := genuine(t, l.runs)
-	id := l.pick(run, "base")
-	in := l.topic("same", "怎么看？")
-	m := l.about("coefficient", "x")
-	m.Run, m.RunSHA256 = run, runDigest(t, l.runs, run)
-	theirs := l.topic("same", "怎么看？", m)
-	theirs["selection"] = session.Selection{ID: id, SHA256: digest(string(contents(t, l.work+"/selections/"+id+"/selection.json")))}
-	for _, in := range []object{in, theirs} {
+	for _, in := range []object{l.topic("same", "怎么看？"), l.namesake().topic("same", "怎么看？")} {
 		code, got := l.call("discussions", in)
 		if x := unpack[talkAnswer](t, got); code != 409 || x.Error.Code != "conflict" || x.Discussion.TaskID != "" || strings.Contains(string(got), "好的。") {
 			t.Fatal(code, string(got))

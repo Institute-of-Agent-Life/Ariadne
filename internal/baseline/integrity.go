@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -36,7 +37,7 @@ type receipts struct {
 	marks    []string
 }
 
-func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error) {
+func readReceipts(f io.Reader, id string, diagnostics io.Writer) (receipts, error) {
 	result := receipts{intents: map[string]bool{}}
 	bad := 0
 	defer func() {
@@ -97,6 +98,51 @@ func readReceipts(f *os.File, id string, diagnostics io.Writer) (receipts, error
 	return result, nil
 }
 
+// Receipts is what the file beside the runs says at one moment. The verification of
+// every run rests on it, and on nothing else outside the folder of the run.
+type Receipts struct {
+	SHA256 string
+	data   []byte
+	err    error
+}
+
+// ReadReceipts opens the file in the same way as a verification.
+func ReadReceipts(runs string) *Receipts {
+	out := &Receipts{}
+	var root *os.Root
+	if root, out.err = os.OpenRoot(runs); out.err != nil {
+		return out
+	}
+	defer root.Close()
+	f, err := openLedger(root, false)
+	if err != nil {
+		out.err = err
+		return out
+	}
+	defer f.Close()
+	if out.data, out.err = io.ReadAll(f); out.err == nil {
+		out.SHA256 = hashBytes(out.data)
+	}
+	return out
+}
+
+// Of is a digest of all that a verification takes from the file about one run. While
+// it and the folder of the run are the same, so is the outcome.
+func (r *Receipts) Of(id string) string {
+	x, err := receipts{}, r.err
+	if err == nil {
+		x, err = readReceipts(bytes.NewReader(r.data), id, nil)
+	}
+	// The text of a receipt is the same without scripts and with none in the list,
+	// and the verification tells them apart.
+	said := []any{x.run, x.run.Scripts == nil, x.intents, x.accepted, x.marks, fmt.Sprint(err)}
+	raw, err := json.Marshal(said)
+	if err != nil {
+		return ""
+	}
+	return hashBytes(raw)
+}
+
 // All comparisons, including the one performed by accept, use this same
 // anchored view. No source path from Record.Root is opened.
 type archive struct {
@@ -107,6 +153,8 @@ type archive struct {
 	runHash      string
 	simulated    bool // it was opened as the run of a simulation
 	inventory    map[string]string
+	absent       []string // left out of this copy
+	partial      bool     // whether the comparison needed one of them
 }
 
 func readRegular(root *os.Root, name string) ([]byte, error) {
@@ -296,6 +344,10 @@ func (a *archive) verifyInventory() error {
 // A file already reported lost by run is different from an inventory
 // entry removed after publication. verify has rejected the latter.
 func (a *archive) lost(p string) bool {
+	if slices.Contains(a.absent, p) {
+		a.partial = true
+		return true
+	}
 	if a.inventory[p] == "" {
 		for _, ch := range a.record.EvidenceChanged {
 			if ch.Path == p {

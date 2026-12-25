@@ -1,13 +1,17 @@
 package branch
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Change = baseline.LeverChange
@@ -24,6 +28,7 @@ type Input struct {
 	CreatedBy string     `json:"created_by"`
 	Parents   []string   `json:"parents,omitempty"`
 	Code      *Code      `json:"code,omitempty"`
+	Replace   []Replace  `json:"replace,omitempty"`
 }
 type Proposal struct {
 	Schema string `json:"schema"`
@@ -36,6 +41,7 @@ type Proposal struct {
 	Prior []PriorDecision `json:"prior_decisions,omitempty"`
 	// Set by validate. Nothing can derive changed code without it.
 	change *scriptChange
+	inputs map[string][]byte
 }
 
 func proposalID(base, request string) string {
@@ -55,10 +61,51 @@ func (d *Dispatcher) Proposal(id string) (*Proposal, error) {
 	if e != nil {
 		return nil, e
 	}
-	if p.ID != id || p.Schema != "ariadne.proposal/v1" || p.ID != proposalID(p.Base.Run, p.RequestID) || p.ContentSHA256 != p.digest() || p.Prior != nil {
+	if !p.intact(id) {
 		return nil, ErrStale
 	}
 	return p, nil
+}
+func (p *Proposal) intact(id string) bool {
+	return p.ID == id && p.Schema == "ariadne.proposal/v1" && p.ID == proposalID(p.Base.Run, p.RequestID) && p.ContentSHA256 == p.digest() && p.Prior == nil
+}
+
+// ParseProposal reads the record of a proposal for a reader that has to know which
+// content is data. Everything that says whether inputs are replaced has to agree,
+// or the content could be taken for something else.
+func ParseProposal(raw []byte, id string, study refs.Study) (*Proposal, error) {
+	var p Proposal
+	if json.Unmarshal(raw, &p) != nil || !bytes.Equal(encode(p), raw) {
+		return nil, ErrInvalid
+	}
+	if !p.intact(id) {
+		return nil, ErrStale
+	}
+	inputs := p.Scope == scopeInputs
+	changed := slices.ContainsFunc(p.Changes, func(c Change) bool { return c.Lever == scopeInputs })
+	if inputs != (len(p.Replace) > 0) || inputs != changed || inputs && (p.Code != nil) != (len(p.scripts()) > 0) {
+		return nil, ErrScope
+	}
+	for i, r := range p.Replace {
+		if i > 0 && p.Replace[i-1].Path >= r.Path || !contentHash.MatchString(r.SHA256) || !r.Source.from(r, study) {
+			return nil, ErrScope
+		}
+	}
+	return &p, nil
+}
+
+// CheckCode verifies the record and the content of the changed scripts that a
+// proposal is bound to. read opens a file of the workspace. The result names the
+// file that is missing or altered.
+func (p *Proposal) CheckCode(read func(string) ([]byte, error)) (string, error) {
+	if p.Code == nil {
+		return "", nil
+	}
+	c, at, e := openChange(p.Code, read)
+	if e == nil && p.Scope == scopeInputs && !slices.Equal(c.Files, p.scripts()) {
+		e = ErrScope
+	}
+	return at, e
 }
 func (d *Dispatcher) Proposals() ([]Proposal, error) {
 	dirs, e := list(d.work, "proposals")
@@ -113,6 +160,9 @@ func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, 
 			p.Changes = append(p.Changes, q.Changes...)
 		}
 	}
+	if e := d.replacing(p, b); e != nil {
+		return nil, e
+	}
 	if e := d.validate(p, b, true); e != nil {
 		return nil, e
 	}
@@ -128,7 +178,7 @@ func (d *Dispatcher) propose(in Input, b *baseData, generated bool) (*Proposal, 
 	if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
-	if e = d.publish(p.dir(), "proposal.json", p); e != nil {
+	if e = d.record(p); e != nil {
 		return nil, e
 	}
 	return p, nil
@@ -164,6 +214,16 @@ func (p *Proposal) asked(in Input) bool {
 	if in = in.on(p.Base); in.Scope == "cell" && len(in.Changes) == 0 {
 		in.Changes = p.Changes // they follow from the parents, which are compared
 	}
+	if in.Scope == scopeInputs {
+		// They follow from the files, which are compared.
+		in.Replace = inOrder(in.Replace)
+		if len(in.Changes) == 0 {
+			in.Changes = p.Changes
+		}
+		if in.Code == nil {
+			in.Code = p.Code
+		}
+	}
 	in.Selection, in.Judgment = in.Selection.filled(p.Selection), in.Judgment.filled(p.Judgment)
 	return canonical(in) == canonical(p.Input)
 }
@@ -196,13 +256,16 @@ func (d *Dispatcher) ready(id string) (*Proposal, *baseData, error) {
 	if e == nil {
 		e = d.fit(b)
 	}
+	if e == nil {
+		_, e = d.fetch(p, b)
+	}
 	return p, b, e
 }
 func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	if p.Base != b.Base {
 		return ErrStale
 	}
-	if p.Generated != (p.Scope == "sweep") || (p.Code != nil) != (p.Scope == "code") {
+	if p.Generated != (p.Scope == "sweep") || (len(p.Replace) > 0) != (p.Scope == scopeInputs) || (p.Code != nil) != (p.Scope == "code") && p.Scope != scopeInputs {
 		return ErrScope
 	}
 	if p.Scope == "cell" {
@@ -214,7 +277,7 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 			if e != nil {
 				return e
 			}
-			if q.Generated || q.Scope == "cell" || len(q.Changes) != 1 || !reflect.DeepEqual(q.Changes[0], p.Changes[i]) {
+			if q.Generated || q.Scope == "cell" || q.Scope == scopeInputs || len(q.Changes) != 1 || !reflect.DeepEqual(q.Changes[0], p.Changes[i]) {
 				return ErrScope
 			}
 			if e = d.validate(q, b, false); e != nil {
@@ -225,6 +288,9 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	}
 	if len(p.Parents) > 0 {
 		return ErrScope
+	}
+	if p.Scope == scopeInputs {
+		return d.validateReplace(p, b, creating)
 	}
 	if p.Code != nil {
 		if p.Changes == nil || len(p.Changes) != 0 {
@@ -378,6 +444,9 @@ func (c ChangeSet) result() []string {
 type ChangeSet Change
 
 func (p *Proposal) allows(b *baseData, key, unit string) bool {
+	if p.Scope == scopeInputs {
+		return true // any row can follow the data; fixed names what cannot
+	}
 	if p.Code != nil {
 		return p.Code.Impact.allows(b, key, unit)
 	}

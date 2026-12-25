@@ -141,14 +141,18 @@ func (r *Runner) ask(ctx context.Context, q Reviewer) func(*jobs.Job) error {
 
 func (r *Runner) askOnce(ctx context.Context, j *jobs.Job, q Reviewer) (*egress.Catalog, func() (model.Response, error), error) {
 	none := func(e error) (*egress.Catalog, func() (model.Response, error), error) { return nil, nil, e }
-	var t jobs.Task
-	if e := load(r.s, "tasks/"+j.TaskID+"/task.json", &t); e != nil {
+	t, e := r.s.TaskOf(j.TaskID)
+	if e != nil {
 		return none(e)
 	}
 	if x, e := r.executor(q.Settings); e != nil || x.Fingerprint() != j.Executor || t.Channel != q.Settings.ID {
 		return none(errors.Join(errMoved, e))
 	}
-	a, e := Terms(r.s, t.Study, t.Channel, j.Executor, "")
+	study, e := t.Owner()
+	if e != nil {
+		return none(e)
+	}
+	a, e := Terms(r.s, study, t.Channel, j.Executor, "")
 	if e != nil {
 		return none(e)
 	}
