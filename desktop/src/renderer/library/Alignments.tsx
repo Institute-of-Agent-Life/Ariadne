@@ -7,7 +7,7 @@ import { Act } from '../research/fields'
 import { noteKey } from '../treeGraph'
 import type { Place } from '../research/asking'
 import { Conflict, drafts, Outcome, useDraftOn, useWrite } from '../research/writes'
-import { claimName, Empty, later, Missing, type TabProps } from './bits'
+import { claimName, Empty, later, Missing, unseen, Unseen, versions, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
 const rows = Object.keys(dimensions) as Dimension[]
@@ -60,7 +60,9 @@ function AlignForm({ lib, seen, close }: { lib: Library; seen?: Obj<Aligned>; cl
   const cell = (d: Dimension, claim: Ref): Cell => v.cells.find(c => c.dimension === d && sameRef(c.claim, claim)) ?? { dimension: d, claim, text: '', state: '', passages: [] }
   const set = (d: Dimension, claim: Ref, next: Partial<Cell>) => edit({ cells: [...v.cells.filter(c => c.dimension !== d || !sameRef(c.claim, claim)), { ...cell(d, claim), ...next }] })
   const leave = (gone: Ref) => edit({ claims: v.claims.filter(r => !sameRef(r, gone)), conflicts: v.conflicts.map(x => ({ ...x, claims: x.claims.filter(r => !sameRef(r, gone)) })) })
-  const flip = (c: Claimed) => { const mine = v.claims.find(r => r.id === c.ref.id); if (mine) leave(mine); else edit({ claims: [...v.claims, c.ref] }) }
+  const flip = (c: Claimed) => has(v.claims, c.ref) ? leave(c.ref) : edit({ claims: [...v.claims, c.ref] })
+  // A table that has another version of a claim asks about that one first.
+  const older = (c: Claimed) => has(v.claims, c.ref) ? undefined : v.claims.find(r => r.id === c.ref.id)
   // What a cell cites is not touched: each sentence that the next version does not cite
   // is listed in its cell, and the researcher decides about it there.
   const move = (old: Ref, next: Ref) => { const to = (r: Ref) => sameRef(r, old) ? next : r
@@ -70,12 +72,14 @@ function AlignForm({ lib, seen, close }: { lib: Library; seen?: Obj<Aligned>; cl
   // Whether a claim has moved on is only known after the latest of both lists.
   const old = !lib.now.claims || !lib.now.passages
   const cells = claims.flatMap(c => rows.map(d => cell(d, c.ref)))
-  const citable = (claim: Ref) => (lib.claim(claim).got?.content.passages ?? []).flatMap(p => { const q = lib.passage(p.ref).got; return q?.content.check === 'ok' ? [q] : [] })
+  const mineOf = (claim: Ref) => (lib.claim(claim).got?.content.passages ?? []).map(p => p.ref)
+  const sound = (r: Ref) => lib.passage(r).got?.content.check === 'ok'
   const strays = (c: Cell) => { const mine = lib.claim(c.claim).got?.content.passages; return mine ? c.passages.filter(r => !mine.some(p => sameRef(p.ref, r))) : [] }
-  const lost = [...new Set(cells.flatMap(c => c.passages.filter(r => lib.passage(r).why).map(r => r.id + ' v' + r.version)))]
+  // Each sentence that a cell rests on has to be on the screen, in the version it names.
+  const rests = cells.flatMap(c => c.passages), dark = unseen(lib, rests), wrong = rests.filter(r => lib.passage(r).got && !sound(r))
   const astray = cells.some(c => strays(c).length), open = claims.length < 2 ? 0 : cells.filter(c => !c.state || c.state !== 'unknown' && !c.passages.length).length
   const loose = v.conflicts.some(c => !c.text.trim() || c.claims.length < 2), apart = v.conflicts.some(c => c.claims.some(r => !has(v.claims, r)))
-  const unsure = old || claims.some(c => !c.got) || !!gone.length || !!moved.length || !!lost.length || astray || apart
+  const unsure = old || claims.some(c => !c.got) || !!gone.length || !!moved.length || !!dark.waits.length || !!dark.lost.length || !!wrong.length || astray || apart
   const save = async () => {
     const made = await write.send({ id: seen?.ref.id ?? 'a-' + newID().slice(0, 12), base_version: draft.ready, claims: v.claims,
       rows: rows.map(d => ({ dimension: d, cells: v.claims.map(r => { const { claim, text, state, passages } = cell(d, r); return { claim, text, state, passages } }) })), conflicts: v.conflicts }, { draft: draft.source })
@@ -91,17 +95,20 @@ function AlignForm({ lib, seen, close }: { lib: Library; seen?: Obj<Aligned>; cl
       {moved.map(c => <div key={JSON.stringify(c.ref)} className="lack" data-testid="lib-align-moved"><p>你填的是按“{claimName(lib, c.ref)}”v{c.ref.version} 写的，现在已有 v{c.next!.ref.version}“{c.next!.content.text}”。</p>
         <Differs lib={lib} old={c.got} next={c.next!} />
         {v.conflicts.some(x => has(x.claims, c.ref)) && <p>下面写的矛盾也提到它，请一并再看。</p>}
-        <button onClick={() => move(c.ref, c.next!.ref)}>看过 v{c.next!.ref.version} 了，按它对齐</button> <button onClick={() => leave(c.ref)}>不再对齐它</button></div>)}
-      {!!lost.length && <p className="lack" data-testid="lib-align-lost">勾选过的摘录没有读到（{lost.join('、')}），现在不能保存。</p>}
-      <div className="picks" role="group" aria-label="对齐哪几条主张">{lib.claims.map(c => <button key={c.ref.id} data-testid={'lib-align-' + c.ref.id} aria-pressed={v.claims.some(r => r.id === c.ref.id)} onClick={() => flip(c)}>{c.content.text}</button>)}</div>
-      {claims.length < 2 ? <p className="faint">至少选两条。</p> : <div className="scroll"><table><thead><tr><th>对照项</th>{claims.map(c => <th key={JSON.stringify(c.ref)}>{claimName(lib, c.ref)}</th>)}</tr></thead>
-        <tbody>{rows.map(d => <tr key={d}><th>{dimensions[d]}</th>{claims.map(({ ref }) => { const x = cell(d, ref), key = d + '-' + ref.id, away = strays(x), mine = citable(ref); return <td key={JSON.stringify(ref)}>
+        {!has(v.claims, c.next!.ref) && <button onClick={() => move(c.ref, c.next!.ref)}>看过 v{c.next!.ref.version} 了，按它对齐</button>} <button onClick={() => leave(c.ref)}>不再对齐它</button></div>)}
+      <Unseen lib={lib} id="lib-align" list={rests}>不能保存。勾选过的都留着，也可以在格子里去掉</Unseen>
+      {!!wrong.length && <p className="lack" data-testid="lib-align-wrong">勾选过的 {versions(wrong)} 与原文不符，不能当依据。请在格子里去掉。</p>}
+      <div className="picks" role="group" aria-label="对齐哪几条主张">{lib.claims.map(c => <button key={c.ref.id} data-testid={'lib-align-' + c.ref.id} aria-pressed={has(v.claims, c.ref)} disabled={!!older(c)} title={older(c) && '表里已经有它的 v' + older(c)!.version + '，请先在上面决定那一版'} onClick={() => flip(c)}>{c.content.text}</button>)}</div>
+      {claims.length < 2 ? <p className="faint">至少选两条。</p> : <div className="scroll"><table><thead><tr><th>对照项</th>{claims.map(c => <th key={JSON.stringify(c.ref)}>{claimName(lib, c.ref)} <small>v{c.ref.version}</small></th>)}</tr></thead>
+        <tbody>{rows.map(d => <tr key={d}><th>{dimensions[d]}</th>{claims.map(({ ref }) => { const x = cell(d, ref), key = d + '-' + ref.id, away = strays(x), mine = mineOf(ref), wanted = !!x.state && x.state !== 'unknown', state = unseen(lib, mine); return <td key={JSON.stringify(ref)}>
           <Field id={'lib-cell-text-' + key} label="这一条怎么写" value={x.text} set={text => set(d, ref, { text })} />
           <Choice id={'lib-cell-state-' + key} label="与其他几条相比" empty="请选择" value={x.state} set={state => set(d, ref, { state })} options={cellStates} />
-          {mine.filter(q => has(x.passages, q.ref) || !!x.state && x.state !== 'unknown').map(q => <label key={JSON.stringify(q.ref)}><input type="checkbox" checked={has(x.passages, q.ref)} data-testid={'lib-cell-cite-' + key}
-            onChange={() => set(d, ref, { passages: flipped(x.passages, q.ref) })} />“{q.content.quote}”</label>)}
-          {!!x.state && x.state !== 'unknown' && !mine.length && <p className="lack">这条主张没有与原文相符的依据，只能选“不知道”。</p>}
-          {away.map(r => { const next = mine.find(q => q.ref.id === r.id)?.ref; return <p key={JSON.stringify(r)} className="lack" data-testid={'lib-cell-stray-' + key}><Quote lib={lib} at={r} /> 这条主张现在不引用它的 v{r.version}。
+          {mine.filter(r => has(x.passages, r) || wanted && sound(r)).map(r => <label key={JSON.stringify(r)}><input type="checkbox" checked={has(x.passages, r)} data-testid={'lib-cell-cite-' + key}
+            onChange={() => set(d, ref, { passages: flipped(x.passages, r) })} /><Quote lib={lib} at={r} /></label>)}
+          {wanted && !!state.waits.length && <p role="status" data-testid={'lib-cell-waits-' + key}>还在读取这条主张的依据 {versions(state.waits)}…</p>}
+          {wanted && !!state.lost.length && <p className="lack" data-testid={'lib-cell-lost-' + key}>这条主张的依据 {versions(state.lost)} 没有读到，现在不能勾选。</p>}
+          {wanted && !state.waits.length && !state.lost.length && !mine.some(sound) && <p className="lack">这条主张没有与原文相符的依据，只能选“不知道”。</p>}
+          {away.map(r => { const next = mine.find(q => q.id === r.id && sound(q)); return <p key={JSON.stringify(r)} className="lack" data-testid={'lib-cell-stray-' + key}><Quote lib={lib} at={r} /> 这条主张现在不引用它的 v{r.version}。
             {next && <button onClick={() => set(d, ref, { passages: [...x.passages.filter(p => !sameRef(p, r) && !sameRef(p, next)), next] })}>改用 v{next.version}</button>} <button onClick={() => set(d, ref, { passages: x.passages.filter(p => !sameRef(p, r)) })}>去掉</button></p> })}</td> })}</tr>)}</tbody></table></div>}
       {v.conflicts.map((x, i) => <article key={i}><Field id="lib-conflict" label="对齐之后仍然矛盾的是" value={x.text} set={text => change(i, { text })} />
         {claims.map(({ ref }) => <label key={JSON.stringify(ref)}><input type="checkbox" data-testid={'lib-conflict-' + ref.id} checked={has(x.claims, ref)} onChange={() => change(i, { claims: flipped(x.claims, ref) })} />{claimName(lib, ref)}</label>)}
@@ -120,6 +127,8 @@ function AlignForm({ lib, seen, close }: { lib: Library; seen?: Obj<Aligned>; cl
 function Differs({ lib, old, next }: { lib: Library; old?: Claimed; next: Claimed }) {
   if (!old) return null
   const was = old.content.passages.map(p => p.ref), is = next.content.passages.map(p => p.ref), here = (list: Ref[], r: Ref) => list.some(x => x.id === r.id)
-  const lines: [string, Ref[]][] = [['新增的依据', is.filter(r => !here(was, r))], ['不再引用', was.filter(r => !here(is, r))], ['换了版本', is.filter(r => here(was, r) && !has(was, r))]]
+  // A claim can cite two versions of one passage.
+  const gone = was.filter(r => !has(is, r)), come = is.filter(r => !has(was, r))
+  const lines: [string, Ref[]][] = [['新增的依据', come.filter(r => !here(gone, r))], ['不再引用', gone.filter(r => !here(come, r))], ['换了版本', come.filter(r => here(gone, r))]]
   return <>{lines.filter(([, list]) => list.length).map(([name, list]) => <p key={name}>{name} {list.map(r => <Quote key={JSON.stringify(r)} lib={lib} at={r} />)}</p>)}</>
 }

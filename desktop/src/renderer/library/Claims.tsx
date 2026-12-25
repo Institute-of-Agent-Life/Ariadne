@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { designs, relations, sameRef, roles, statistics, strengths, type Claim, type Claimed, type Quoted, type Role, type Statement, type Statistic } from '../../library'
 import type { Ref } from '../../research'
 import { Chip, Choice, Field, lines, Problem } from '../desk/parts'
@@ -97,10 +97,11 @@ function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; o
   const again = async () => { if (await write.again()) close() }
   // Only what the latest reading has is cited anew. What the draft cites already stays.
   const listed = (ref: Ref) => !!lib.now.passages?.some(q => sameRef(q.ref, ref))
-  const cite = (ref: Ref, role: string) => {
-    const rest = v.passages.filter(p => p.ref.id !== ref.id)
-    edit({ passages: role ? [...rest, { ref, role: role as Role }] : rest })
-  }
+  // Two versions of a passage are two things to cite, each with a role of its own.
+  const cites = (ref: Ref) => v.passages.some(p => sameRef(p.ref, ref))
+  const cite = (ref: Ref, role: string) => edit({ passages: !role ? v.passages.filter(p => !sameRef(p.ref, ref))
+    : cites(ref) ? v.passages.map(p => sameRef(p.ref, ref) ? { ref, role: role as Role } : p) : [...v.passages, { ref, role: role as Role }] })
+  const swap = (old: Ref, next: Ref) => edit({ passages: v.passages.map(p => sameRef(p.ref, old) ? { ref: next, role: p.role } : p) })
   // A number stands with the very version that prints it. Without that it stays here
   // until the researcher picks again or takes it out.
   const loose = v.statistics.filter(s => !supports(v, s.passage))
@@ -117,10 +118,12 @@ function ClaimForm({ lib, seen, open, close }: { lib: Library; seen?: Claimed; o
       {!lib.passages.length && <p className="faint">还没有摘录。可以先存草稿，标出原句后再补。</p>}
       {!lib.now.passages && !!lib.passages.length && <p className="lack" data-testid="claim-cite-old">这次没有读到摘录，下面是上次读到的，现在不能新引用。 <button onClick={() => void lib.reload('passages')}>重读</button></p>}
       {lib.passages.map(q => <div key={q.ref.id} className="choosing"><div><b>{q.content.quote}</b><small>{titled(lib, q.content.source)} · {place(q)}</small>{q.content.check === 'ok' && judged(q).filter(([, , mark]) => mark !== 'done').map(([id, text, mark]) => <Chip key={id} mark={mark}>{text}</Chip>)}</div>
-        {q.content.check === 'ok' ? <Choice id={'claim-role-' + q.ref.id} label="作用" empty="不引用" value={v.passages.find(p => sameRef(p.ref, q.ref))?.role ?? ''} options={roles} disabled={!listed(q.ref) && !v.passages.some(p => sameRef(p.ref, q.ref))} set={role => cite(q.ref, role)} />
+        {q.content.check === 'ok' ? <Choice id={'claim-role-' + q.ref.id} label="作用" empty="不引用" value={v.passages.find(p => sameRef(p.ref, q.ref))?.role ?? ''} options={roles} disabled={!listed(q.ref) && !cites(q.ref)} set={role => cite(q.ref, role)} />
           : <Chip mark="blocked">引文与原文不符，不能引用</Chip>}</div>)}
-      {v.passages.filter(p => !lib.passages.some(q => sameRef(q.ref, p.ref))).map(p => <p key={p.ref.id} className="lack" data-testid="claim-cite-gone">
-        你引用的 {p.ref.id} v{p.ref.version}（{roles[p.role]}）{lib.passage(p.ref).got && '“' + lib.passage(p.ref).got!.content.quote + '”'}{later(lib.passages, p.ref) ? '已经有新的一版，上面列的是新版。重新选一次作用，才会改引新版。' : '没有读到。保存时仍会照原样引用它。'} <button onClick={() => cite(p.ref, '')}>不再引用</button></p>)}
+      {v.passages.filter(p => !lib.passages.some(q => sameRef(q.ref, p.ref))).map(p => { const { got, why } = lib.passage(p.ref), next = later(lib.passages, p.ref); return <div key={JSON.stringify(p.ref)} className="choosing" data-testid="claim-cite-gone">
+        <div><b>{got?.content.quote}</b><small className="lack">你引用的 {p.ref.id} v{p.ref.version}（{roles[p.role]}）{!got && (why ? '没有读到。保存时仍会照原样引用它。' : '正在读取…')}{next && ' 现在已有 v' + next.ref.version + '，列在上面。引用新版是另外加一条，这一条不变。'}</small>
+          {next && listed(next.ref) && next.content.check === 'ok' && !cites(next.ref) && <button onClick={() => swap(p.ref, next.ref)}>把 v{p.ref.version} 换成 v{next.ref.version}</button>} <button onClick={() => cite(p.ref, '')}>不再引用 v{p.ref.version}</button></div>
+        <Choice id={'claim-old-role-' + p.ref.id + '-' + p.ref.version} label={'v' + p.ref.version + ' 的作用'} value={p.role} options={roles} set={role => cite(p.ref, role)} /></div> })}
       <Numbers lib={lib} draft={v} edit={edit} />
       <details><summary>范围、边界与反例</summary>
         <div className="pair"><Field id="claim-population" label="对象" placeholder="不知道就留空" value={v.population} set={population => edit({ population })} /><Field id="claim-setting" label="情境" placeholder="不知道就留空" value={v.setting} set={setting => edit({ setting })} />
@@ -146,12 +149,16 @@ const supports = (draft: Draft, ref: Ref) => draft.passages.some(p => p.role ===
 function Numbers({ lib, draft, edit }: { lib: Library; draft: Draft; edit: (next: Partial<Draft>) => void }) {
   const [at, setAt] = useState(''), [kind, setKind] = useState(''), [range, setRange] = useState('')
   const interview = draft.design === 'interview'
+  const clear = () => { setAt(''); setKind(''); setRange('') }
   // Only what the latest reading has serves for a new one.
   const cited = draft.passages.filter(p => p.role === 'support').map(p => ({ ref: p.ref, listed: lib.now.passages?.find(q => sameRef(q.ref, p.ref)) }))
   const found = cited.flatMap(({ ref, listed }) => listed ? [{ ref, quote: listed.content.quote, ...lib.figures(ref) }] : [])
-  const all = found.flatMap(({ ref, quote, got }) => (got?.numbers ?? []).map(x => ({ ...x, passage: ref, key: ref.id + ':' + x.span.join('-'), quote, spans: got!.intervals })))
+  const all = found.flatMap(({ ref, quote, got }) => (got?.numbers ?? []).map(x => ({ ...x, passage: ref, key: JSON.stringify([ref, x.span]), quote, spans: got!.intervals })))
   const one = all.find(x => x.key === at)
-  const spans = one?.spans.filter(s => s.percent === one.percent) ?? []
+  const spans = one?.spans.filter(s => s.percent === one.percent) ?? [], within = spans.find(s => JSON.stringify(s.span) === range)
+  // What was chosen is a number of one version. Without that nothing else takes its place.
+  const gone = !!at && !one || !!range && !within
+  useEffect(() => { if (gone) clear() }, [gone])
   const names = Object.fromEntries(Object.entries(statistics).filter(([k]) => k !== 'share' || !interview))
   const bad = interview && draft.statistics.some(s => s.kind === 'share')
   const failed = found.filter(f => f.why), away = cited.filter(c => !c.listed)
@@ -162,14 +169,11 @@ function Numbers({ lib, draft, edit }: { lib: Library; draft: Draft; edit: (next
     {!!away.length && <p className="lack" data-testid="claim-number-away">{away.map(a => a.ref.id + ' v' + a.ref.version).join('、')} 不是这次读到的版本，现在不能从里面选数。</p>}
     {failed.map(f => <p key={f.ref.id} className="lack" data-testid="claim-number-unread">{f.ref.id} v{f.ref.version} 里有哪些数，核心没有给出 · {f.why} <button onClick={() => void lib.reload('passages')}>重读</button></p>)}
     {bad && <Problem>访谈里的比例不能当作统计量，请去掉。</Problem>}
-    {!!all.length && <div className="pair"><Choice id="claim-number" label="原句里的哪个数" empty="不加" value={at} set={v => { setAt(v); setRange('') }} options={Object.fromEntries(all.map(x => [x.key, x.value + ' · ' + x.quote.slice(0, 24)]))} />
+    {!!all.length && <div className="pair"><Choice id="claim-number" label="原句里的哪个数" empty="不加" value={at} set={v => { setAt(v); setRange('') }} options={Object.fromEntries(all.map(x => [x.key, x.value + ' · ' + x.quote.slice(0, 24) + (all.some(y => y.passage.id === x.passage.id && y.passage.version !== x.passage.version) ? ' · v' + x.passage.version : '')]))} />
       <Choice id="claim-number-kind" label="它是什么" empty="请选择" value={kind} set={setKind} options={names} />
-      {!!spans.length && <Choice id="claim-number-range" label="区间" empty="没有区间" value={range} set={setRange} options={Object.fromEntries(spans.map((s, i) => [String(i), s.values.join(' 至 ')]))} />}
-      <button className="add" data-testid="claim-number-add" disabled={!one || !kind} onClick={() => {
-        const r = spans[Number(range || NaN)]
-        edit({ statistics: [...draft.statistics, { kind: kind as Statistic['kind'], value: one!.value, unit: one!.percent ? 'percent' : 'raw', interval: r?.values ?? null, passage: one!.passage, value_span: one!.span, interval_span: r?.span ?? null }] })
-        setAt('')
-        setKind('')
-        setRange('') }}>加上</button></div>}
+      {!!spans.length && <Choice id="claim-number-range" label="区间" empty="没有区间" value={range} set={setRange} options={Object.fromEntries(spans.map(s => [JSON.stringify(s.span), s.values.join(' 至 ')]))} />}
+      <button className="add" data-testid="claim-number-add" disabled={!one || !(kind in names) || gone} onClick={() => {
+        edit({ statistics: [...draft.statistics, { kind: kind as Statistic['kind'], value: one!.value, unit: one!.percent ? 'percent' : 'raw', interval: within?.values ?? null, passage: one!.passage, value_span: one!.span, interval_span: within?.span ?? null }] })
+        clear() }}>加上</button></div>}
   </div>
 }

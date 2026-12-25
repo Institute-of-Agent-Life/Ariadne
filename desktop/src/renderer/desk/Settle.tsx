@@ -117,7 +117,9 @@ export function SettleCost({ job, after, study }: Props) {
     const old = typeof job.resolution?.usage === 'number' ? job.resolution : undefined
     return { provider_id: old?.provider_id ?? '', usage: old ? String(old.usage) : '', reason: old?.reason ?? '' }
   })
+  const about = study ?? job.args?.study
   if (!job.accepted && job.kind === 'library_search') return <SettleSearch job={job} after={after} study={study} late />
+  if (job.accepted && job.kind === 'library_search' && about) return <SettleBill job={job} after={after} study={about} was={form} />
   if (!job.accepted) return <p>核心没有执行方的编号，无法核实这笔费用。额度继续按预留占用。</p>
   const field = (key: keyof typeof form, label: string, Kind = Field) =>
     <Kind id={'job-settle-' + key} label={label} value={form[key]} set={v => setForm({ ...form, [key]: v })} />
@@ -135,5 +137,26 @@ export function SettleCost({ job, after, study }: Props) {
         not_found: false, exit_evidence: '', artifact: '', accept_risk: false
       }))}>确认这笔费用</button>
     <Problem>{error}</Problem>
+  </details>
+}
+
+// The same for a search. It is kept until there is an answer, because another amount
+// would be another settlement.
+function SettleBill({ job, after, study, was }: Props & { study: StudyId; was: { provider_id: string; usage: string; reason: string } }) {
+  const at = settling(study, job.job_id), write = useWrite(at, after)
+  const [form, edit] = useDraft(at, was)
+  const id = form.provider_id.trim(), usage = whole(form.usage, 0)
+  const send = () => write.send({ confirm_usage: true, outcome: job.outcome, provider_id: id, usage, reason: form.reason.trim(),
+    not_found: false, exit_evidence: '', artifact: '', accept_risk: false }, { wrapped: true, draft: [at.form, form] })
+  return <details data-testid={'job-settle-' + job.job_id} open={!!write.waiting || undefined}>
+    <summary>核实实际费用</summary>
+    <fieldset disabled={write.shut}>
+      <Field id="job-settle-provider_id" label="执行方账单上的编号" value={form.provider_id} set={provider_id => edit({ provider_id })} />
+      {id && id !== job.accepted && <p className="warning">核心记下的编号是 {job.accepted}，和账单上的不是同一笔。</p>}
+      <Amount id="job-settle-usage" label="实际费用" value={form.usage} set={usage => edit({ usage })} />
+      <Field id="job-settle-reason" label="依据" value={form.reason} set={reason => edit({ reason })} />
+      <button className="primary" data-testid="job-settle-send" disabled={id !== job.accepted || !(usage! >= 0) || !form.reason.trim()} onClick={() => void send()}>确认这笔费用</button>
+    </fieldset>
+    <Outcome write={write} again={() => void write.again()} />
   </details>
 }

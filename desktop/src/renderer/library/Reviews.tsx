@@ -3,7 +3,7 @@ import { Chip, Choice, Field } from '../desk/parts'
 import { noteKey } from '../treeGraph'
 import type { Place } from '../research/asking'
 import { drafts, Outcome, useDraft, useWrite } from '../research/writes'
-import { Cited, claimName, day, Empty, later, Missing, titled, why, type TabProps } from './bits'
+import { Cited, claimName, day, Empty, later, Missing, titled, unseen, Unseen, why, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
 export function Reviews({ lib, go }: TabProps) {
@@ -47,9 +47,12 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
   const { state, reason } = v, keep = { passages: v.passages, statistics: v.statistics }
   const more = !write.waiting && (!!state || !!reason) ? seqs.filter(x => !v.about.includes(x)) : []
   const edit = (next: Partial<typeof v>) => change({ about: state || reason ? v.about : seqs, ...next })
-  const may = (i: number) => told && due!.passages![i].ok, counts = (i: number) => told && due!.statistics![i].ok && v.passages.includes(due!.with![i])
+  // Nobody can keep a sentence that is not on the screen, nor what rests on it.
+  const cited = claim?.content.passages.map(p => p.ref) ?? [], { waits, lost: dark } = unseen(lib, cited), shown = !waits.length && !dark.length
+  const seen = (i: number) => !!lib.passage(cited[i]).got
+  const may = (i: number) => told && due!.passages![i].ok && seen(i), counts = (i: number) => told && due!.statistics![i].ok && v.passages.includes(due!.with![i])
   // A part that was ticked and may not be kept any more is shown, and not sent.
-  const lapsed = state === 'kept' && !write.waiting && (keep.passages.some(i => !may(i)) || keep.statistics.some(i => !counts(i)))
+  const lapsed = state === 'kept' && !write.waiting && shown && (keep.passages.some(i => !may(i)) || keep.statistics.some(i => !counts(i)))
   const flip = (key: keyof typeof keep, i: number) => edit({ [key]: keep[key].includes(i) ? keep[key].filter(x => x !== i) : [...keep[key], i].sort((a, b) => a - b) })
   const hit = lines.flatMap(l => l.passages ?? [])
   const supported = keep.passages.some(i => may(i) && claim?.content.passages[i]?.role === 'support')
@@ -62,18 +65,19 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
     {lines.map(l => <p key={l.seq}>第 {l.seq} 条 · {l.correction ? '起因是“' + titled(lib, l.correction) + '”的更正或撤稿' : '没有写明起因'}{l.passages?.length ? '，碰到 ' + l.passages.length + ' 条依据' : ''}</p>)}
     {!claim ? lost ? <p className="lack" data-testid="lib-review-unread">要复核的是 {target.id} v{target.version}，这一版没有读到，现在不能复核 · {lost} <button onClick={() => void lib.reload('claims')}>重读</button></p> : <p role="status">正在读取 v{target.version}…</p> : <>
       {!shut && !told && <p className="lack" data-testid="lib-review-untold">核心没有说清哪些依据现在还能保留，所以不能办理{due?.problem && ' · ' + due.problem}。 <button onClick={() => void lib.reload('reviews')}>重读</button></p>}
-      {claim.content.passages.map((p, i) => <div key={p.ref.id} className="weighed">
+      {claim.content.passages.map((p, i) => <div key={JSON.stringify(p.ref)} className="weighed">
         {state === 'kept' && <label><input type="checkbox" data-testid={'lib-keep-' + i} checked={keep.passages.includes(i)} disabled={write.shut || shut || !may(i) && !keep.passages.includes(i)} onChange={() => flip('passages', i)} />仍可用</label>}
         <div>{hit.some(r => sameRef(r, p.ref)) && <Chip mark="blocked">受更正影响</Chip>}<Cited lib={lib} at={p.ref} role={p.role} open={open} />{told && stop(due!.passages![i])}</div></div>)}
       {claim.content.statistics.map((s, i) => <div key={i}><p>{state === 'kept' && <input type="checkbox" aria-label={'保留统计量 ' + s.value} data-testid={'lib-keep-number-' + i} checked={keep.statistics.includes(i)} disabled={write.shut || shut || !counts(i) && !keep.statistics.includes(i)} onChange={() => flip('statistics', i)} />}{statistics[s.kind]} · <b>{s.value}</b>
-        {state === 'kept' && told && due!.statistics![i].ok && !v.passages.includes(due!.with![i]) && <small className="faint"> 先勾选印着它的那条依据</small>}</p>{told && stop(due!.statistics![i])}</div>)}
+        {state === 'kept' && told && due!.statistics![i].ok && seen(due!.with![i]) && !v.passages.includes(due!.with![i]) && <small className="faint"> 先勾选印着它的那条依据</small>}</p>{told && stop(due!.statistics![i])}</div>)}
+      <Unseen lib={lib} id="lib-review" list={cited}>不能办结。勾选过的都留着</Unseen>
       {lapsed && <p className="lack" data-testid="lib-review-lapsed">勾选过的依据里，有的现在不能保留了，请先取消勾选。</p>}
       {!!more.length && <p className="lack" data-testid="lib-review-more">你开始填之后，又多了第 {more.join('、')} 条更正。 <button onClick={() => change({ about: seqs })}>看过了，连它一起办结</button></p>}
       <fieldset disabled={write.shut || shut}>
         <Choice id="lib-review-state" label="复核结果" empty="请选择" value={state} set={state => edit({ state })} options={{ kept: '仍然成立，只保留勾选的依据', revised: '要改写，这一版不能再当证据' }} />
         {state === 'kept' && !supported && <p className="faint">至少勾选一条支持它、现在仍可用的依据。没有勾选的，之后不能再用。</p>}
         <Field id="lib-review-reason" label="你的理由" value={reason} set={reason => edit({ reason })} />
-        <button className="primary" data-testid="lib-review-save" disabled={!ready || !told || !!more.length} onClick={save}>办结这次复核</button>
+        <button className="primary" data-testid="lib-review-save" disabled={!ready || !told || !shown || !!more.length} onClick={save}>办结这次复核</button>
       </fieldset>
       <Outcome write={write} again={() => void write.again()} /></>}
   </section>

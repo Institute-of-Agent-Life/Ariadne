@@ -23,7 +23,10 @@ export interface StatusLine {
 }
 // How one version stands after all of them. A place of page 0 is the whole file. If
 // some are restored while the state is not active, it is restored in part only.
-export interface Condition { state: Standing; restored: boolean; places: { page: number; paragraph: number; cell: [number, number, number]; state: Standing }[] }
+export interface Condition { state: Standing; restored: boolean; places: Placed[] }
+// Two versions can have a page and a paragraph of the same number in different files.
+// versions are those that the file of the place belongs to.
+export interface Placed { page: number; paragraph: number; cell: [number, number, number]; state: Standing; versions: number[] }
 export type Paper = Obj<Article> & { status: StatusLine[]; standing: Condition }
 
 export interface TableAt { table: number; row: number; col: number; row_header: string; col_header: string }
@@ -82,6 +85,8 @@ export function pending(all: ReviewLine[]) {
 
 export interface Database { id: string; disciplines: string[]; lookup: boolean; price: number; allowed: string[] }
 export interface Query { library: string; discipline: string; query: string; filters: Record<string, string> | null }
+// Two that ask for the same are paid for twice.
+export const alike = (a: Query, b: Query) => { const key = ({ filters, ...q }: Query) => JSON.stringify([q.library, q.discipline, q.query.trim(), Object.entries(filters ?? {}).sort()]); return key(a) === key(b) }
 const searchStates = { prepared: 1, sent: 1, finished: 1, unverified: 1, not_run: 1, awaiting_adapter: 1, unsettled: 1, closed: 1 }
 export type SearchState = keyof typeof searchStates
 export interface Listing { title: string; doi: string; access: 'full' | 'abstract' | 'none'; source: Ref | null }
@@ -105,7 +110,7 @@ const whole = (x: unknown) => Number.isInteger(x), span = (x: unknown) => list(x
 const verdict = (v: Any) => typeof v?.ok === 'boolean' && none(v.reasons, text)
 const judged = (x: Any) => verdict(x?.usable)
 const parts = (p: Any) => none(p?.passages, whole) && none(p!.statistics, whole)
-const standing = (c: Any) => oneOf(c?.state, standings) && typeof c!.restored === 'boolean' && list(c!.places, p => whole(p?.page) && whole(p!.paragraph) && list(p!.cell, whole) && p!.cell.length === 3 && oneOf(p!.state, standings))
+const standing = (c: Any) => oneOf(c?.state, standings) && typeof c!.restored === 'boolean' && list(c!.places, p => whole(p?.page) && whole(p!.paragraph) && list(p!.cell, whole) && p!.cell.length === 3 && list(p!.versions, whole) && oneOf(p!.state, standings))
 const table = (t: Any) => t === null || [t?.table, t?.row, t?.col].every(whole) && texts(t, 'row_header', 'col_header')
 const impact = (i: Any) => !!i && none(i.passages, isRef) && none(i.claims, c => isRef(c?.claim) && text(c!.state)) && none(i.direct, u => isRef(u?.user)) && none(i.indirect, u => isRef(u?.user))
 // Whether an entry has what the page shows of it. The core checks more.

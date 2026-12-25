@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Policy } from '../../desk'
 import { relations, standings, type Excerpt, type Standing } from '../../library'
 import { asked, leanings, type Leaning, type Ref, type StudyId } from '../../research'
+import { agreedOn } from '../library/agreed'
 import { drop, ofResearch, useUnanswered, type Kept } from '../desk/requests'
 import { alsoRead, belongs, brings, placeOf, request, shownNow, studyOf, watchShown, type Place } from './asking'
 import { naming } from './fields'
@@ -19,7 +20,8 @@ function named(k: Kept) {
   return [what, '研究 ' + study?.id + '（' + (study?.synthetic ? '合成样例' : '真实研究') + '）', ...words ? [words] : []].join(' · ')
 }
 // The rest of what it would write, so that nobody has to guess which one it is.
-function content({ path, body }: Kept) {
+function content(k: Kept) {
+  const { path, body } = k
   const p = body.phenomenon as { scene: string; observation: string; falsifiers: string[] } | null, q = body.question as Record<string, string | null> | null
   const list = (x: unknown, name: string) => ((x ?? []) as { text: string }[]).map((e): [string, unknown] => [name, e.text])
   const refs = (x: unknown) => ((x ?? []) as Ref[]).map(r => r.id + ' v' + r.version).join('、')
@@ -38,7 +40,7 @@ function content({ path, body }: Kept) {
     status: () => [['文献', path.split('/')[2]], ['发生了什么', standings[body.status as Standing]], ['依据', body.reason]],
     // Of a policy, the grant that the request adds is what the researcher decided.
     policy: () => { const g = (body.policy as Policy).grants?.at(-1), l = g?.object.runless?.libraries?.[0]; return [['数据库', l?.id], ['学科', l?.disciplines.join('、')], ['到什么时候', g && new Date(g.expires_at).toLocaleString('zh-CN')]] },
-    'budget/confirm': () => [['检索', body.job_id], ['费用', body.amount === 0 ? '免费' : body.amount]],
+    'budget/confirm': () => [['检索', body.job_id], ['检索式', agreedOn(k)?.query], ['数据库', agreedOn(k)?.library], ['费用', body.amount === 0 ? '免费' : body.amount]],
     resolve: () => [['检索', path.split('/')[1]], ['供应方的编号', body.provider_id], ['实际费用', body.usage === null ? '没有找到账单，承担风险' : String(body.usage)], ['依据', body.reason]],
     screening: () => [['检索', path.split('/')[2]], ['决定了几条', (body.results as unknown[]).length]]
   }
@@ -77,6 +79,7 @@ export function Waiting({ read }: { read: (study: StudyId) => Promise<void> }) {
       const rows = content(k)
       return <div key={k.id} data-testid="start-waiting-one"><p>{named(k)} · 没有收到答复，不知道核心是否已经接下。</p>
         {!!rows.length && <details><summary>当时送出的内容</summary>{rows.map(([name, x], i) => <p key={i}><small>{name}</small> {String(x)}</p>)}</details>}
+        {k.held && <p className="lack">{k.held}</p>}
         <button onClick={() => again(k)}>用原请求再问一次</button>
         <button title="核心如果已经接下，内容仍会保存" onClick={() => drop(k.id)}>不再追问</button></div>
     })}

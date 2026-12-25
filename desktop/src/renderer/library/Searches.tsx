@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, studyKey } from '../../api'
 import { about, inexact, priced, whole, type Grant, type Job, type Mark, type Policy } from '../../desk'
-import type { Database, Query, Search, SearchState } from '../../library'
+import { alike, type Database, type Query, type Search, type SearchState } from '../../library'
 import { noteKey } from '../treeGraph'
 import { belongs, studyOf, type Place } from '../research/asking'
 import { Amount, Chip, Choice, Field, Problem } from '../desk/parts'
@@ -12,6 +12,7 @@ import { save, savedAs, useAction } from '../desk/useDesk'
 import { Act } from '../research/fields'
 import { Conflict, drafts, nextOf, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
 import type { Base } from '../../research'
+import { whole as registered } from './agreed'
 import { day, Empty, Missing, titled, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
@@ -33,13 +34,18 @@ export function Searches({ lib }: TabProps) {
   </>
 }
 
-// What a search asks for. Two with the same are paid for twice.
+// What a search asks for.
 const contentOf = ({ library, discipline, query, filters }: Query) => ({ library, discipline, query, filters: filters ?? {} })
-const alike = (a: Query, b: Query) => { const key = ({ filters, ...q }: Query) => JSON.stringify([q.library, q.discipline, q.query.trim(), Object.entries(filters ?? {}).sort()]); return key(a) === key(b) }
 
 // All that leaves the machine, as it was registered.
 function Leaving({ q }: { q: Query }) {
   return <dl data-testid="lib-content">{[['检索式', q.query], ['学科', q.discipline], ...Object.entries(q.filters ?? {})].map(([name, x]) => <div key={name}><dt>{name}</dt><dd>{x}</dd></div>)}</dl>
+}
+
+// The next search most likely goes to the same place. An answer clears the words that
+// it is about, so whatever is there now was written since and stays.
+function next(form: string, words: Omit<Query, 'filters'>) {
+  if (savedAs(form) === undefined) save(form, words)
 }
 
 function Ask({ lib }: { lib: Library }) {
@@ -47,7 +53,7 @@ function Ask({ lib }: { lib: Library }) {
   const at: Place = { path: 'library/searches', study: lib.study, use: 'new', target: noteKey(lib.study, 'search'), form: name }
   const write = useWrite(at, () => lib.reload('searches'))
   const [draft, change] = useDraft(at, { library: '', discipline: '', query: '' })
-  const [shown, setShown] = useState(false)
+  const [shown, setShown] = useState(false), unanswered = useUnanswered()
   const db = lib.databases.find(d => d.id === draft.library)
   const only = lib.databases.length === 1 ? lib.databases[0] : undefined
   const chosen = db ?? only, discipline = chosen?.disciplines.includes(draft.discipline) ? draft.discipline : chosen?.disciplines.length === 1 ? chosen.disciplines[0] : ''
@@ -60,7 +66,7 @@ function Ask({ lib }: { lib: Library }) {
     await after(!!made)
   }
   const after = async (made: boolean) => {
-    if (made) change({ library: chosen?.id ?? draft.library, discipline, query: '' }) // the next one most likely goes there too
+    if (made) next(name, { library: chosen?.id ?? draft.library, discipline, query: '' })
     setShown(false)
     await lib.reload('searches', 'databases') // one that waits for its price is there too, and may have been told a new one
   }
@@ -68,7 +74,7 @@ function Ask({ lib }: { lib: Library }) {
     <p>现在没有接通的文献库，所以还不能从这里检索。</p><p className="faint">可以在别处检索，再把文件导入到“文献”。</p></section>
   if (!lib.databases.length) return null
   // The same may be registered already, and go on below. Another request would be another search.
-  const mine: Query = { library: chosen?.id ?? '', discipline, query: draft.query, filters: {} }, unanswered = useUnanswered()
+  const mine: Query = { library: chosen?.id ?? '', discipline, query: draft.query, filters: {} }
   const twin = !write.waiting && !!draft.query.trim() && (lib.searches.some(s => s.state === 'prepared' && !!s.request_id && !s.problem && alike(s.query, mine)) ||
     unanswered.some(k => k.path === 'library/searches' && studyKey(studyOf(k)) === studyKey(lib.study) && alike(k.body as unknown as Query, mine)))
   const due = !!write.error && lib.searches.some(s => s.asks !== null && s.query.library === chosen?.id && s.query.query === draft.query)
@@ -118,7 +124,7 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
 function Found({ search: s, lib }: { search: Search; lib: Library }) {
   const { study } = lib, database = lib.databases.find(d => d.id === s.query.library), results = s.record?.results ?? []
   const [text, mark] = s.state === 'prepared' && s.asks !== null ? ['等你确认费用', 'waiting'] as const : states[s.state]
-  const read = () => lib.reload('searches', 'databases'), { busy, run } = useAction(read)
+  const read = () => lib.reload('searches', 'databases'), { busy, run, error, setError } = useAction(read)
   // Agreeing to the price and sending are two steps of the core, and the answer to
   // either can be lost. The second goes on with the very request that waits, so that it
   // stays one search.
@@ -133,8 +139,13 @@ function Found({ search: s, lib }: { search: Search; lib: Library }) {
     // The form above may still hold the same words, and is done with once they are sent.
     const name = drafts.about(study, 'search'), { filters, ...words } = contentOf(s.query)
     const own = !Object.keys(filters).length && JSON.stringify(savedAs(name)) === JSON.stringify(words)
-    const made = await (first ? again.again() : again.send(contentOf(s.query), { id: s.request_id, ...own && { draft: [name, words] as [string, unknown] } }))
-    if (made && own) save(name, { ...words, query: '' }) // the next one most likely goes there too
+    let made: unknown
+    setError('')
+    try {
+      // What was on screen may be older than the record that this goes on with.
+      made = await (first ? again.again() : again.send(contentOf((await registered(study, s.job)).query), { id: s.request_id, ...own && { draft: [name, words] as [string, unknown] } }))
+    } catch (e) { setError((e as Error).message) }
+    if (made && own) next(name, { ...words, query: '' })
     if (!made) await read()
   }
   const then = async (made: unknown) => {
@@ -142,7 +153,11 @@ function Found({ search: s, lib }: { search: Search; lib: Library }) {
     setRefused(lib.read.searches!)
     await read()
   }
-  const accept = async () => then(await agree.send({ job_id: s.job, amount: current }, { method: 'CONFIRM', wrapped: true }))
+  const accept = async () => {
+    // The words that are agreed to are kept with the price until there is an answer.
+    const { form } = place('budget/confirm', 'accept')
+    await then(await agree.send({ job_id: s.job, amount: current }, { method: 'CONFIRM', wrapped: true, draft: [form, { query: contentOf(s.query) }] }))
+  }
   const reread = <button disabled={shut} onClick={() => void run(async () => undefined)}>重新读取费用</button>
   const open = s.state === 'prepared'
   return <section className="found" data-testid={'lib-search-' + s.job} data-state={s.state}>
@@ -164,6 +179,7 @@ function Found({ search: s, lib }: { search: Search; lib: Library }) {
         : s.state === 'sent' ? <button data-testid="lib-lookup" disabled={asking} onClick={() => void resend(!!again.waiting)}>再看一次</button> : <p className="faint">这个数据库不能查下落，要到它的账单里核对。</p>)}
       {s.state === 'unverified' && <Closing lib={lib} id={s.job} />}</div>}
     {(s.state === 'unsettled' || s.state === 'closed') && <div><p>{s.state === 'unsettled' ? '结果可以照常使用。供应方没有说清费用，要你按账单核实。' : '这一笔的费用还没有查清，仍按预留额度计。'}</p><Closing lib={lib} id={s.job} /></div>}
+    <Problem>{error}</Problem>
     <Outcome write={agree} again={async () => then(await agree.again())} />
     {again.code === 'budget' ? open && <p role="status" data-testid="lib-requoted">还没有送出。请看过现在的费用再确认。</p> : <Outcome write={again} again={() => void resend(true)} />}
     {s.record && <Results search={s} lib={lib} />}

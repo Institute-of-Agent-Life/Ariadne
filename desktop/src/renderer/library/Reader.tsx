@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
-import { longestQuote, type Cell, type Excerpt, type PageText, type Paper, type Passage, type Quoted, type Span, shaped, wholePage } from '../../library'
+import { longestQuote, type Cell, type Excerpt, type PageText, type Paper, type Passage, type Quoted, type Span, sameRef, shaped, wholePage } from '../../library'
 import type { Ref } from '../../research'
 import { Field, Problem } from '../desk/parts'
 import { newID } from '../desk/requests'
@@ -65,7 +65,7 @@ export function Reader({ lib, at, page: first = 1, go }: { lib: Library; at: Ref
       : <p role="status">正在读取第 {n} 页…</p>}</>
   const none = got.page.text === 'none', here = lib.passages.filter(q => q.content.source.id === at.id && q.content.loc.page === n)
   // Another version of the record may have another file, whose pages are not these.
-  const mine = here.filter(q => { const from = q.content.source; return from.version === at.version || !!paper && lib.paper(from).got?.content.file.sha256 === paper.content.file.sha256 }), others = here.length - mine.length
+  const mine = here.filter(q => { const from = q.content.source; return sameRef(from, at) || !!paper && lib.paper(from).got?.content.file.sha256 === paper.content.file.sha256 }), others = here.length - mine.length
   return <>
     <Missing lib={lib} of={['passages']} />
     <div className="bar">{back}<b title={title}>{title}</b>{paper && <small>{editions[paper.content.edition] ?? paper.content.edition}{lib.study.synthetic && ' · 合成'}</small>}{next && <small data-testid="lib-page-older">这是 v{at.version}，现在已有 v{next.ref.version}</small>}<span className="gap" />

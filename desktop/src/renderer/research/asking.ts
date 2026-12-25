@@ -71,6 +71,8 @@ export async function request<T>(k: Kept): Promise<T> {
     }
     return made
   } catch (e) {
+    // What was agreed to is no draft. It is only kept for as long as nobody knows.
+    if (k.path === 'budget/confirm' && k.draft && !unanswered().some(x => x.id === k.id)) unsave(k.draft.name)
     // Somebody was faster.
     if ((e as { code?: string }).code === 'stale') hold(outdated(target), Math.max(Number(k.body.base_version ?? 0), heldAs<number>(outdated(target)) ?? 0))
     throw e

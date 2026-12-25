@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { api, unwrap, type Method } from '../../api'
 import type { Channel, Job, Task } from '../../desk'
 import type { StudyId } from '../../research'
+import { stands } from '../library/agreed'
 import { persist } from '../persist'
 
 interface Open { id: string; sent?: Promise<unknown> }
@@ -131,6 +132,11 @@ function hold(k: Kept, why: string): never {
 }
 async function again<T>(k: Kept) {
   held.delete(k.id)
+  const now = await stands(k).catch(e => hold(k, '没有核对到这次检索现在的情况，所以没有重送 · ' + (e as Error).message))
+  if (now && !now.done && !now.over) hold(k, now.why)
+  if (now) drop(k.id)
+  if (now?.done) return {} as T
+  if (now) throw Object.assign(Error(now.why), { answered: true })
   const why = await swapped(k).catch(e => hold(k, '没有核对到通道的执行程序，所以没有重送 · ' + (e as Error).message))
   if (!why) return settle<T>(k)
   const done = await recorded(k)

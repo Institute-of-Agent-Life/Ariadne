@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { relationsOf, sameRef, standings, wholeChanges, type Changes, type Condition, type Paper, type Quoted, type Relation, type StatusLine } from '../../library'
+import { relationsOf, sameRef, standings, wholeChanges, type Changes, type Paper, type Placed, type Quoted, type Relation, type StatusLine } from '../../library'
 import { api, studyKey } from '../../api'
 import type { Ref, Works } from '../../research'
 import { Chip, Choice, Field, lines, Problem } from '../desk/parts'
@@ -89,7 +89,13 @@ function standingOf({ standing: { state, restored, places }, status }: Paper): [
   const part = !places.some(p => !p.page && p.state !== 'active')
   return [(state === 'retracted' ? '有撤稿记录' : '有更正记录') + (restored ? '，只恢复了一部分' : part ? '，只涉及一部分' : ''), state === 'retracted' ? 'blocked' : 'waiting']
 }
-const spot = ({ page, paragraph, cell: [t, r, c] }: Condition['places'][number]) => !page ? '整篇' : t ? '表 ' + t + ' 第 ' + r + ' 行第 ' + c + ' 列' : '第 ' + page + ' 页' + (paragraph ? '第 ' + paragraph + ' 段' : '')
+const spot = ({ page, paragraph, cell: [t, r, c] }: Placed) => !page ? '整篇' : t ? '表 ' + t + ' 第 ' + r + ' 行第 ' + c + ' 列' : '第 ' + page + ' 页' + (paragraph ? '第 ' + paragraph + ' 段' : '')
+
+// The same page and paragraph of another file is another place.
+function whereIs(p: Placed, { ref, standing: { places } }: Paper) {
+  const apart = places.some(x => !x.versions.includes(ref.version))
+  return (apart ? p.versions.map(v => 'v' + v).join('、') + ' 的原文 ' : '') + spot(p)
+}
 
 function Row({ paper, lib, go, form, flip }: { paper: Paper; lib: Library; form?: Form; flip: (form?: Form) => void } & Pick<TabProps, 'go'>) {
   const { content: c, ref } = paper
@@ -105,7 +111,7 @@ function Row({ paper, lib, go, form, flip }: { paper: Paper; lib: Library; form?
       {!!after.length && <p>更新的版本 · {after.map(s => s.content.title).join('、')}</p>}
       {(c.relations ?? []).map((r, i) => <p key={i}>{relationsOf[r.kind]} · {titled(lib, r.source)} v{r.source.version}</p>)}
       {(c.doi || c.data_id) && <p className="faint">{[c.doi && 'DOI ' + c.doi, c.data_id && '数据 ' + c.data_id].filter(Boolean).join(' · ')}</p>}
-      {!!places.length && <p data-testid="lib-places"><small>各处现在的状态</small> {places.map(p => spot(p) + ' ' + (p.state === 'active' ? '已恢复' : p.state === 'retracted' ? '已撤稿' : '有更正')).join('；')}</p>}
+      {!!places.length && <p data-testid="lib-places"><small>各处现在的状态</small> {places.map(p => whereIs(p, paper) + ' ' + (p.state === 'active' ? '已恢复' : p.state === 'retracted' ? '已撤稿' : '有更正')).join('；')}</p>}
       {paper.status.map(line => <Line key={line.seq} line={line} lib={lib} go={go} />)}
       <div className="acts">
         <Act main icon="eye" id="lib-read" onClick={() => go({ tab: 'papers', source: ref })}>阅读与标段落</Act>
@@ -120,12 +126,13 @@ function Row({ paper, lib, go, form, flip }: { paper: Paper; lib: Library; form?
 
 function Line({ line, lib, go }: { line: StatusLine; lib: Library } & Pick<TabProps, 'go'>) {
   // A claim that only leans on it as background, or against it, gets no more than a hint.
-  const { impact } = line, hit = (impact.claims ?? []).filter(c => c.state !== 'unchanged'), hints = (impact.claims ?? []).filter(c => c.state === 'unchanged' && c.hint)
+  // One whose support is hit too is told both.
+  const { impact } = line, hit = (impact.claims ?? []).filter(c => c.state !== 'unchanged'), leaning = (impact.claims ?? []).filter(c => c.hint), hints = leaning.filter(c => c.state === 'unchanged')
   const uses = (impact.direct?.length ?? 0) + (impact.indirect?.length ?? 0)
   return <div className="line" data-testid="lib-status-line"><p><b>{standings[line.status]}</b> · {line.reason} <small>{day(line.at)}</small></p>
     <p className="faint">影响到 {impact.passages?.length ?? 0} 条摘录、{hit.length} 条主张的支持依据{hints.length > 0 && '，另有 ' + hints.length + ' 条主张只在背景或反对依据里用到它'}{uses > 0 && '，另有 ' + uses + ' 处引用它们'}</p>
     {hit.map(c => <p key={JSON.stringify(c.claim)}>{c.state === 'needs_review' ? '要复核' : '部分受影响'} · {claimName(lib, c.claim)} v{c.claim.version}</p>)}
-    {hints.map(c => <p key={JSON.stringify(c.claim)} data-testid="lib-hint">提醒 · {claimName(lib, c.claim)} v{c.claim.version} 的背景或反对依据受影响，不用复核</p>)}
+    {leaning.map(c => <p key={JSON.stringify(c.claim)} data-testid="lib-hint">提醒 · {claimName(lib, c.claim)} v{c.claim.version} 的背景或反对依据{c.state === 'unchanged' ? '受影响，不用复核' : '也受影响，复核时请一并再看'}</p>)}
     {!!hit.length && <button onClick={() => go({ tab: 'reviews' })}>去复核</button>}</div>
 }
 
@@ -179,7 +186,7 @@ function StatusForm({ paper, lib, close }: { paper: Paper; lib: Library; close: 
   const moved = paper.ref.version > target.version, known = fresh(now.sources, target), left = picked.filter(r => !fresh(now.passages, r))
   const ready = known && !!status && !!why.trim() && (reach === 'all' || reach === 'passages' && !!picked.length && !left.length || reach === 'by_diff' && !!by && fresh(now.sources, by))
   const save = async () => {
-    const made = await write.send({ status, reason: why, affected: reach === 'all' ? 'all' : reach === 'by_diff' ? { by_diff: by } : { passages: picked } }, { draft: [name, v] })
+    const made = await write.send({ target, status, reason: why, affected: reach === 'all' ? 'all' : reach === 'by_diff' ? { by_diff: by } : { passages: picked } }, { draft: [name, v] })
     if (made) close()
   }
   const again = async () => { if (await write.again()) close() }
@@ -191,7 +198,7 @@ function StatusForm({ paper, lib, close }: { paper: Paper; lib: Library; close: 
     <div className="pair"><Choice id="lib-status-kind" label="发生了什么" empty="请选择" value={status} set={status => edit({ status })} options={{ corrected: '有更正', retracted: '已撤稿', active: '恢复有效' }} />
       <Choice id="lib-status-reach" label="影响到哪里" empty="请选择" value={reach} set={reach => edit({ reach })} options={{ all: '整篇', ...(quotes.length || picked.length) && { passages: '其中几条摘录' }, ...(others.length || by) && { by_diff: '与更正版不同的地方，由核心比较' } }} /></div>
     {reach === 'passages' && quotes.filter(q => !picked.some(r => r.id === q.ref.id && !sameRef(r, q.ref))).map(q => <label key={q.ref.id}><input type="checkbox" checked={picked.some(r => sameRef(r, q.ref))} data-testid={'lib-affected-' + q.ref.id}
-      onChange={() => edit({ picked: picked.some(r => sameRef(r, q.ref)) ? picked.filter(r => !sameRef(r, q.ref)) : [...picked, q.ref] })} />{q.content.quote} <small>{place(q)}</small></label>)}
+      onChange={() => edit({ picked: picked.some(r => sameRef(r, q.ref)) ? picked.filter(r => !sameRef(r, q.ref)) : [...picked, q.ref] })} />{q.content.quote} <small>{q.content.source.version !== target.version && '引自 v' + q.content.source.version + ' · '}{place(q)}</small></label>)}
     {reach === 'passages' && !write.waiting && left.map(r => <Moved key={JSON.stringify(r)} lib={lib} old={r} next={later<Quoted>(lib.passages, r)} swap={next => swap(r, next)} />)}
     {reach === 'by_diff' && <Choice id="lib-status-by" label="更正版是哪一篇" empty="请选择" value={by?.id ?? ''} set={id => edit({ by: others.find(s => s.ref.id === id)?.ref ?? null })} options={Object.fromEntries([...by && !others.some(s => s.ref.id === by.id) ? [[by.id, titled(lib, by)]] : [], ...others.map(s => [s.ref.id, s.content.title])])} />}
     {reach === 'by_diff' && by && !write.waiting && (newest ? <p className="lack" data-testid="lib-by-moved">你选的更正版是《{titled(lib, by)}》v{by.version}，现在已有 v{newest.ref.version}《{newest.content.title}》。 <button onClick={() => edit({ by: newest.ref })}>看过了，改选 v{newest.ref.version}</button></p>

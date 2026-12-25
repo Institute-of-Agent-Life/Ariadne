@@ -75,6 +75,21 @@ export function claimName(lib: Library, ref: Ref) {
   return got?.content.text ?? named('主张', ref, why)
 }
 
+// What became of the versions that something rests on. Nobody can say that they looked at
+// one that is still being read, or that could not be.
+export function unseen(lib: Library, list: Ref[]) {
+  const found = list.map(ref => ({ ref, ...lib.passage(ref) }))
+  return { waits: found.filter(f => !f.got && !f.why).map(f => f.ref), lost: found.filter(f => !f.got && f.why).map(f => f.ref) }
+}
+export const versions = (list: Ref[]) => [...new Set(list.map(r => r.id + ' v' + r.version))].join('、')
+export function Unseen({ lib, id, list, children }: { lib: Library; id: string; list: Ref[]; children: ReactNode }) {
+  const { waits, lost } = unseen(lib, list)
+  return <>
+    {!!waits.length && <p role="status" data-testid={id + '-waits'}>还在读取 {versions(waits)}，读到之前{children}。</p>}
+    {!!lost.length && <p className="lack" data-testid={id + '-lost'}>没有读到 {versions(lost)}，所以{children}。 <button onClick={() => void lib.reload('passages')}>重读</button></p>}
+  </>
+}
+
 export const day = (at: string) => at && new Date(at).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 export type Go = (view: { tab: Tab; source?: Ref; page?: number }) => void
 export const tabs = { papers: '文献', claims: '主张', reviews: '待复核', searches: '检索', alignments: '矛盾对齐' }
