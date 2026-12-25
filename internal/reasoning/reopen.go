@@ -236,12 +236,12 @@ func (o *op) reopening(id string) (Reopened, error) {
 
 // status does not look at what a confirmation came to.
 func (o *op) status(id string, x Reopening) (status, reason string, err error) {
-	if o.latest(confirmed, id) > 0 {
-		return Confirmed, "", nil
-	}
 	ends, err := events[closing](o, reopened, id)
 	if err != nil {
 		return "", "", err
+	}
+	if o.latest(confirmed, id) > 0 {
+		return Confirmed, "", nil
 	}
 	if len(ends) > 0 {
 		return ends[0].State, ends[0].Reason, nil

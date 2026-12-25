@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,7 @@ var (
 	ErrPromote      = &Refusal{Code: "unverifiable", Text: "无法核验组间差异"}
 	ErrNotWired     = &Refusal{Code: "not_wired", Text: "这一来源还没有接入"}
 	ErrClock        = &Refusal{Code: "clock", Text: "无法确定现在的时间"}
+	ErrAgain        = &Refusal{Code: "try_again", Text: "读取期间一直有新的结果写入，请再试一次"}
 )
 
 // Clock is the clock of the workspace.
@@ -164,6 +166,7 @@ type op struct {
 	tx    *refs.Tx            // nil in a reading operation
 	now   Moment              // zero in a reading operation
 	files map[string][]stored // also what this operation has added
+	extra map[string]bool     // records with a version that the order does not name
 	lines int                 // of the order as it was before
 	wrote []file
 }
@@ -182,7 +185,7 @@ func (s *Store) at(v *refs.View, tx *refs.Tx) (*op, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &op{View: v, store: s, tx: tx, files: files, lines: len(raw)}
+	o := &op{View: v, store: s, tx: tx, files: files, extra: map[string]bool{}, lines: len(raw)}
 	x, err := v.Latest(orderEnd, refs.Sole)
 	if errors.Is(err, refs.ErrNotFound) && len(raw) == 0 {
 		return o, o.whole()
@@ -231,27 +234,26 @@ func endOf(raw []json.RawMessage) end {
 	return end{len(raw), fs.Hash(raw[len(raw)-1])}
 }
 
-// whole refuses an order that lost its end: something is stored that it does not
-// name. A file that is lost only takes itself away.
+// whole refuses an order that lost its end: a record is stored that it does not
+// name. If there is only more of a record than it names, that one is damaged and the
+// others are not. A log tells this by itself.
 func (o *op) whole() error {
-	known := map[string]int{}
+	known, named := map[string]bool{}, map[string]bool{}
 	for _, list := range o.files {
 		for _, f := range list {
-			known[f.path(o.Study)]++
+			known[f.path(o.Study)], named[groups[f.Kind]+"/"+f.ID] = true, true
 		}
 	}
 	err := iofs.WalkDir(o.store.Journal.Root.FS(), home(o.Study), func(name string, d iofs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") || d.Name() == "order.jsonl" {
+		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") || d.Name() == "order.jsonl" || known[name] {
 			return err
 		}
-		if known[name] == 0 {
+		record := strings.TrimPrefix(path.Dir(name), home(o.Study)+"/")
+		if !named[record] {
 			return refs.ErrDamaged
 		}
-		if d.Name() == "events.jsonl" {
-			b, err := o.store.Journal.Root.ReadFile(name)
-			if err != nil || strings.Count(string(b), "\n") > known[name] {
-				return errors.Join(refs.ErrDamaged, err)
-			}
+		if d.Name() != "events.jsonl" {
+			o.extra[record] = true
 		}
 		return nil
 	})
@@ -373,6 +375,9 @@ func (o *op) ids(kind string) []string {
 // object finds a version as the order has it. What that names and the folder does
 // not have is lost, which is not the same as never written.
 func (o *op) object(kind, id string, version int) (refs.Object, stored, error) {
+	if o.extra[groups[kind]+"/"+id] {
+		return refs.Object{}, stored{}, refs.ErrDamaged
+	}
 	list := o.files[kind+"/"+id]
 	n := version
 	if single(kind) {
@@ -458,9 +463,9 @@ func named(r refs.Ref) refs.Ref {
 	return r
 }
 
-// glance reads the order without the lock. The end is read first and is the last
-// thing that a write puts there, so the order goes at least as far, whatever
-// others write meanwhile.
+// glance reads the order without the lock, as far as its end says. The end is read
+// first and is the last thing that a write puts there, so the order goes at least as
+// far, whatever others write meanwhile.
 func (s *Store) glance(study refs.Study) (map[string][]stored, error) {
 	root, dir := s.Journal.Root, path.Join("reasoning-ends", study.Dir())
 	names, err := fs.Names(root, dir)
@@ -470,17 +475,21 @@ func (s *Store) glance(study refs.Study) (map[string][]stored, error) {
 	if err != nil {
 		return nil, err
 	}
-	var want, got end
-	for n := len(names); n > 0 && want.Lines == 0; n-- { // a lock can be among the names
-		b, err := root.ReadFile(fs.Name(dir, n))
-		if err == nil {
-			err = fs.Decode(b, &want)
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, errors.Join(refs.ErrDamaged, err)
+	last := 0
+	for _, name := range names { // a lock is among them
+		if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "v"), ".json")); err == nil {
+			last = max(last, n)
 		}
 	}
-	b, err := root.ReadFile(path.Join(home(study), "order.jsonl"))
+	if last == 0 {
+		return nil, refs.ErrNotFound
+	}
+	var want end
+	b, err := root.ReadFile(fs.Name(dir, last))
+	if err != nil || fs.Decode(b, &want) != nil || want.Lines != last {
+		return nil, errors.Join(refs.ErrDamaged, err)
+	}
+	b, err = root.ReadFile(path.Join(home(study), "order.jsonl"))
 	if err != nil {
 		return nil, errors.Join(refs.ErrDamaged, err)
 	}
@@ -490,13 +499,10 @@ func (s *Store) glance(study refs.Study) (map[string][]stored, error) {
 			raw = append(raw, line)
 		}
 	}
-	if len(raw) >= want.Lines {
-		got = endOf(raw[:want.Lines])
-	}
-	if want.Lines == 0 || got != want {
+	if len(raw) < last || endOf(raw[:last]) != want {
 		return nil, refs.ErrDamaged
 	}
-	return listed(study, raw)
+	return listed(study, raw[:last]) // what comes after is not published yet
 }
 
 // Resolve serves Journal.External. A version never changes, so it is read without

@@ -67,12 +67,13 @@ func TestDamage(t *testing.T) {
 		t.Fatal(bad, e)
 	}
 
-	// A version that nobody wrote is none.
-	extra := l.Workspace + "/" + dir + "hypotheses/" + keep.ID + "/v2.json"
-	app.Must(t, os.WriteFile(extra, readFile(t, l.Workspace+"/"+last), 0600))
+	// Of a record that the order does not name, nobody knows where it belongs.
+	extra := l.Workspace + "/" + dir + "hypotheses/h-nobody"
+	app.Must(t, os.Mkdir(extra, 0700))
+	app.Must(t, os.WriteFile(extra+"/v1.json", readFile(t, l.Workspace+"/"+last), 0600))
 	_, _, e = l.Hypotheses(study)
 	refused(t, e, refs.ErrDamaged)
-	app.Must(t, os.Remove(extra))
+	app.Must(t, os.RemoveAll(extra))
 
 	// The whole folder is gone, which is not the same as an empty study.
 	app.Must(t, os.RemoveAll(l.Workspace+"/"+dir))
@@ -243,5 +244,145 @@ func TestExchangedStudies(t *testing.T) {
 	app.Must(t, os.Rename(old+"/now", at(study)))
 	if v, e := l.Hypothesis(study, h.ID, 1); e != nil || !v.Contradicted {
 		t.Fatal(v, e)
+	}
+}
+
+// There is more of one record than the order names. That one is damaged, and the
+// others can still be read and written.
+func TestDamagedBesides(t *testing.T) {
+	l := setup(t)
+	keep, _, r, _ := l.rejected()
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	state := func(id string) error {
+		_, e := l.SetState(study, me, id, StateRequest{l.next("state"), 1, Deferred, "合成"})
+		return e
+	}
+	app.Must(t, state(h.ID))
+	check := func() error {
+		_, e := l.AddCheck(study, me, h.ID, CheckRequest{l.next("check"), 1, Check{"measurement", "合成", []string{}}})
+		return e
+	}
+	narrow := func() error {
+		q := l.hypothesis(l.predict("settings", "negative"))
+		q.ID, q.BaseVersion, q.Reason = h.ID, 1, "收窄"
+		_, e := l.Hypothesize(study, me, q)
+		return e
+	}
+	d2 := l.reject("hypothesis", h.ID, 1, h.SHA256)
+	l.grounds(d2)
+	grounds := func() error {
+		_, e := l.WriteReasons(study, me, d2.ID, ReasonsRequest{RequestID: l.next("why"), BaseVersion: 1, Reasons: r.Reasons.Reasons, Considered: []string{}})
+		return e
+	}
+	spare := l.material("spare", "study-S", "preprint")
+	fix := func() error {
+		_, e := l.CorrectEvidence(study, me, spare.ID, CorrectRequest{l.next("fix"), 1, Work{"study-S", "published"}, "改正", "合成"})
+		return e
+	}
+	dir := l.Workspace + "/reasoning/" + study.Dir() + "/"
+	for name, x := range map[string]struct {
+		file, from string
+		writes     []func() error
+	}{
+		"line":     {"hypotheses/" + h.ID + "/events.jsonl", "", []func() error{func() error { return state(h.ID) }, check}},
+		"version":  {"hypotheses/" + h.ID + "/v2.json", "hypotheses/" + h.ID + "/v1.json", []func() error{func() error { return state(h.ID) }, check, narrow}},
+		"grounds":  {"rejections/" + d2.ID + "/v2.json", "rejections/" + d2.ID + "/v1.json", []func() error{grounds}},
+		"material": {"evidence/" + spare.ID + "/v2.json", "evidence/" + spare.ID + "/v1.json", []func() error{fix}},
+	} {
+		old, _ := os.ReadFile(dir + x.file)
+		more := append([]byte{}, old...)
+		if x.from != "" {
+			more = readFile(t, dir+x.from)
+		} else {
+			more = append(more, old...)
+		}
+		app.Must(t, os.WriteFile(dir+x.file, more, 0600))
+		order := readFile(t, dir+"order.jsonl")
+		for i, write := range x.writes {
+			if e := write(); !errors.Is(e, refs.ErrDamaged) {
+				t.Error(name, i, e)
+			}
+		}
+		if !bytes.Equal(order, readFile(t, dir+"order.jsonl")) {
+			t.Error(name, "was written")
+		}
+		if x.file[:4] == "hypo" {
+			list, bad, e := l.Hypotheses(study)
+			if e != nil || len(list) != 1 || list[0].ID != keep.ID || len(bad) != 1 || bad[0].ID != h.ID {
+				t.Error(name, list, bad, e)
+			}
+		}
+		if e := state(keep.ID); e != nil {
+			t.Error(name, e)
+		}
+		y, e := l.Reopen(study, other, l.ask(r, answer("short", l.material(name, "study-"+name, "dataset").ID)))
+		if e != nil {
+			t.Error(name, e)
+		} else if _, e = l.WithdrawRequest(study, other, y.ID, CloseRequest{l.next("back"), "合成"}); e != nil {
+			t.Error(name, e)
+		}
+		if x.from != "" {
+			app.Must(t, os.Remove(dir+x.file))
+		} else {
+			app.Must(t, os.WriteFile(dir+x.file, old, 0600))
+		}
+	}
+	app.Must(t, state(h.ID))
+	app.Must(t, grounds())
+	app.Must(t, fix())
+
+	// A confirmed request got a line that nobody wrote.
+	x := l.reopen(r, answer("short", l.material("last", "study-L", "dataset").ID))
+	_, e := l.confirm(x.ID, []string{"short"})
+	app.Must(t, e)
+	app.Must(t, os.MkdirAll(dir+"reopens/"+x.ID, 0700))
+	app.Must(t, os.WriteFile(dir+"reopens/"+x.ID+"/events.jsonl", []byte("{}\n"), 0600))
+	_, e = l.Reopening(study, x.ID)
+	refused(t, e, refs.ErrDamaged)
+	app.Must(t, state(h.ID))
+}
+
+// Who reads without the lock goes as far as the end of the order says, and takes no
+// earlier end for it.
+func TestResolveEnd(t *testing.T) {
+	l := setup(t)
+	first := l.register(l.hypothesis(l.predict("minus", "positive")))
+	second := l.register(l.hypothesis(l.predict("minus", "negative")))
+	at := "reasoning-ends/" + study.Dir() + "/v"
+	lines := func(n string) func([]byte) []byte {
+		return func(b []byte) []byte { return bytes.Replace(b, []byte(`"lines":2`), []byte(`"lines":`+n), 1) }
+	}
+	for name, x := range map[string]struct {
+		edit   func([]byte) []byte
+		first  error
+		second error
+	}{
+		"as it is": {func(b []byte) []byte { return b }, nil, nil},
+		"lost":     {removed, nil, refs.ErrNotFound},
+		"older":    {func([]byte) []byte { return readFile(t, l.Workspace+"/"+at+"1.json") }, refs.ErrDamaged, refs.ErrDamaged},
+		"none":     {lines("0"), refs.ErrDamaged, refs.ErrDamaged},
+		"negative": {lines("-1"), refs.ErrDamaged, refs.ErrDamaged},
+		"fewer":    {lines("1"), refs.ErrDamaged, refs.ErrDamaged},
+		"more":     {lines("3"), refs.ErrDamaged, refs.ErrDamaged},
+		"no end":   {func([]byte) []byte { return []byte("{}") }, refs.ErrDamaged, refs.ErrDamaged},
+	} {
+		back := l.spoil(at+"2.json", x.edit)
+		for i, h := range []HypothesisView{first, second} {
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Error(name, i, "panic", p)
+					}
+				}()
+				_, e := l.Resolve(refs.Ref{Study: study, Kind: "hypothesis", ID: h.ID, Version: 1, SHA256: h.SHA256})
+				if want := []error{x.first, x.second}[i]; !errors.Is(e, want) {
+					t.Errorf("%s %d: got %v, want %v", name, i, e, want)
+				}
+			}()
+		}
+		if _, _, e := l.Hypotheses(study); (e != nil) != (name != "as it is") {
+			t.Error(name, e)
+		}
+		back()
 	}
 }
