@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Mark } from '../../desk'
-import { roles, sameRef, type Claimed, type Paper, type Quoted, type Role } from '../../library'
+import { roles, type Quoted, type Role } from '../../library'
 import type { Ref, StudyId } from '../../research'
 import { Chip } from '../desk/parts'
 import { reason } from '../research/words'
@@ -30,36 +30,50 @@ export function Stages({ list }: { list: [name: string, value: string, mark: Mar
   return <span className="stages">{list.map(([name, value, mark]) => <Chip key={name} mark={mark}>{name} · {value}</Chip>)}</span>
 }
 
-export const latestOf = <T extends { ref: Ref }>(list: T[], ref: Ref) => list.find(x => x.ref.id === ref.id && x.ref.kind === ref.kind)
-export const titled = (lib: Library, ref: Ref) => latestOf<Paper>(lib.sources, ref)?.content.title ?? '没有读到的文献 ' + ref.id
-
-// Why a passage may not carry anything, in the words of its kind.
-export function passageMark(q: Quoted): [text: string, mark: Mark] {
-  if (q.content.check === 'quote_mismatch') return ['引文与原文不符', 'blocked']
-  if (q.content.table_check === 'unverifiable') return ['表格位置未核', 'waiting']
-  if (!q.usable.ok) return [why(q.usable.reasons) || '现在不能用作依据', 'blocked']
-  if (q.content.corrected) return ['与你抄录的文字相符', 'done'] // nothing compared it with the picture
-  return [q.content.table_check === 'confirmed_by_researcher' ? '引文相符，列由你确认' : '引文与原文相符', 'done']
+// A later version than the one that a reference names. It is only ever said to be
+// there: what the reference means comes from lib.passage and the like.
+export const later = <T extends { ref: Ref }>(list: T[] | undefined, ref: Ref) => list?.find(x => x.ref.id === ref.id && x.ref.kind === ref.kind && x.ref.version > ref.version)
+const named = (what: string, ref: Ref, why?: string) => (why ? '没有读到的' : '') + what + ' ' + ref.id + ' v' + ref.version
+export function titled(lib: Library, ref: Ref) {
+  const { got, why } = lib.paper(ref)
+  return got?.content.title ?? named('文献', ref, why)
 }
 
+// What is known about a passage: whether its words are those of the original, whether
+// its place in a table is, and whether it may serve as evidence now. None of them
+// stands for another.
+export type Judged = [id: string, text: string, mark: Mark]
+const said = ['quote_mismatch', 'table_unverified']
+export function judged(q: Quoted): Judged[] {
+  const { check, corrected, table_check: table } = q.content, rest = (q.usable.reasons ?? []).filter(code => !said.includes(code.split(':')[0]))
+  return [check !== 'ok' ? ['lib-check', '引文与原文不符', 'blocked'] : ['lib-check', corrected ? '与你抄录的文字相符' : '引文与原文相符', 'done'], // nothing compared a copy with the picture
+    ...table ? [table === 'unverifiable' ? ['lib-table-check', '表格位置未核', 'waiting'] : ['lib-table-check', table === 'ok' ? '表格位置相符' : '列由你确认', 'done']] as Judged[] : [],
+    q.usable.ok ? ['lib-usable', '现在可作依据', 'done'] : ['lib-usable', ['现在不能作依据', why(rest)].filter(Boolean).join(' · '), 'blocked']]
+}
+export const Judgments = ({ q }: { q: Quoted }) => <>{judged(q).map(([id, text, mark]) => <Chip key={id} id={id} mark={mark}>{text}</Chip>)}</>
+
 export function PassageCard({ q, lib, role, open, children }: { q: Quoted; lib: Library; role?: Role; open?: (q: Quoted) => void; children?: ReactNode }) {
-  const [text, mark] = passageMark(q), { context, quote, source } = q.content
-  return <div className="quoted" data-testid={'lib-passage-' + q.ref.id} data-bad={mark !== 'done'}>
-    <p className="cite">{role && <Chip mark="ended">{roles[role]}</Chip>} <Chip id="lib-check" mark={mark}>{text}</Chip>
-      <small>{titled(lib, source)} · {place(q)}{lib.study.synthetic && ' · 合成'}</small></p>
+  const { context, quote, source } = q.content
+  return <div className="quoted" data-testid={'lib-passage-' + q.ref.id} data-bad={judged(q).some(([, , mark]) => mark !== 'done')}>
+    <p className="cite">{role && <Chip mark="ended">{roles[role]}</Chip>} <Judgments q={q} />
+      <small>{titled(lib, source)}{later(lib.sources, source) && '（v' + source.version + '）'} · {place(q)}{lib.study.synthetic && ' · 合成'}</small></p>
     <blockquote>{q.content.check === 'ok' && <span className="around">{context.before}</span>}<b>{quote}</b>{q.content.check === 'ok' && <span className="around">{context.after}</span>}</blockquote>
     {q.content.check !== 'ok' && <p className="lack">原文这个位置没有这段文字。它只留作记录，不能连到任何路径。</p>}
     {(open || children) && <div className="acts">{open && <button onClick={() => open(q)}>看原页</button>}{children}</div>}
   </div>
 }
 
-// A passage that a claim cites, which the list may not have.
+// A passage as a claim cites it, whatever became of it since.
 export function Cited({ lib, at, role, open }: { lib: Library; at: Ref; role?: Role; open?: (q: Quoted) => void }) {
-  const q = latestOf(lib.passages, at)
-  return q ? <>{!sameRef(q.ref, at) && <p className="lack" data-testid="lib-cite-older">当时引用的是这条摘录的 v{at.version}，下面是现在的 v{q.ref.version}。</p>}<PassageCard q={q} lib={lib} role={role} open={open} /></> : <p className="lack" data-testid="lib-cite-unread">{role && roles[role] + ' · '}这条摘录没有读到（{at.id}），不能核对。</p>
+  const { got: q, why } = lib.passage(at), next = later(lib.passages, at)
+  if (q) return <>{next && <p className="lack" data-testid="lib-cite-older">引用的是这条摘录的 v{at.version}，就是下面这一版。现在已有 v{next.ref.version}。</p>}<PassageCard q={q} lib={lib} role={role} open={open} /></>
+  return why ? <p className="lack" data-testid="lib-cite-unread">{role && roles[role] + ' · '}引用的摘录 {at.id} v{at.version} 没有读到，不能核对 · {why}</p> : <p role="status">正在读取摘录 {at.id} v{at.version}…</p>
 }
 
-export const claimName = (lib: Library, ref: Ref) => latestOf<Claimed>(lib.claims, ref)?.content.text ?? '没有读到的主张 ' + ref.id
+export function claimName(lib: Library, ref: Ref) {
+  const { got, why } = lib.claim(ref)
+  return got?.content.text ?? named('主张', ref, why)
+}
 
 export const day = (at: string) => at && new Date(at).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 export type Go = (view: { tab: Tab; source?: Ref; page?: number }) => void

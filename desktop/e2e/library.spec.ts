@@ -121,7 +121,7 @@ test('P10 文献导入与阅读', async ({ lab }) => {
   await read(lab, 's5')
   await lab.page.getByRole('button', { name: '短期，相關，−0.21' }).click()
   await lab.id('lib-quote-save').click()
-  await expect(lab.id('lib-kept')).toHaveText('已保存 · 引文与原文相符')
+  await expect(lab.id('lib-kept')).toHaveText('已保存 · 引文与原文相符；表格位置相符')
   await lab.shot('25-table')
   await lab.id('lib-shut').click()
 
@@ -181,7 +181,7 @@ test('P10 主张、更正与复核', async ({ lab }) => {
   await expect(lab.id('lib-tab-reviews')).toContainText('1')
   await lab.shot('30-correction', lab.id('lib-status-line'))
   await lab.id('lib-tab-reviews').click()
-  await expect(lab.page.getByText('段落受更正或撤稿影响')).toBeVisible()
+  await expect(lab.page.getByText('现在不能保留 · 段落受更正或撤稿影响')).toBeVisible()
   await lab.id('lib-review-state').selectOption('kept')
   await lab.id('lib-review-reason').fill('样本那一句没有变，系数不再引用')
   await expect(lab.id('lib-review-save')).toBeDisabled()
@@ -189,6 +189,8 @@ test('P10 主张、更正与复核', async ({ lab }) => {
   await lab.shot('31-review')
   await lab.id('lib-review-save').click()
   await expect(lab.id('lib-reviews-done')).toBeVisible()
+  await lab.page.getByText('已经办结的 1 条').click()
+  await expect(lab.page.locator('[data-testid^=lib-settled-]')).toContainText('没有保留 “Delay coefficient 0.42.”')
   expect((await lists<ReviewLine>(lab, 'reviews')).map(l => [l.kind, l.state])).toEqual([['opened', 'partly_affected'], ['settled', 'kept']])
   expect((await lists<Claimed>(lab, 'claims')).find(c => c.content.status === 'adopted')!.usable.reasons).toContain('not_kept')
 
@@ -208,6 +210,33 @@ test('P10 主张、更正与复核', async ({ lab }) => {
   await lab.id('lib-align-save').click()
   await expect(lab.page.locator('[data-testid^=lib-alignment-]')).toContainText('一边是实验，一边是同期调查')
   await lab.shot('33-alignment')
+})
+
+test('P10 换了版本之后，旧引用仍照旧版显示', async ({ lab }) => {
+  await enter(lab, 's2.txt', 's4.txt')
+  await read(lab, 's2')
+  await keep(lab, 2)
+  await claim(lab, '回复越慢，系数越高', 'theoretical', { 'Delay coefficient': 'support' })
+  await lab.id('claim-number').selectOption({ index: 1 })
+  await lab.id('claim-number-kind').selectOption('coef')
+  await lab.id('claim-number-add').click()
+  await lab.id('claim-save').click()
+  await expect(lab.id('claim-form')).toHaveCount(0)
+  // Somebody shortens the passage meanwhile.
+  const [old] = await lists<Quoted>(lab, 'passages'), { source, loc } = old.content, study = await lab.study()
+  await lab.post('library/passages', { study, id: old.ref.id, base_version: 1, source, loc, quote: 'coefficient', span: [6, 17], corrected: null, row_label_span: null, column_confirmed: false })
+  await lab.id('start-back').click()
+  await lab.id('lib-switch').click()
+  await lab.id('lib-tab-claims').click()
+  await lab.page.locator('.claim summary').click()
+  await expect(lab.id('lib-cite-older')).toContainText('引用的是这条摘录的 v1，就是下面这一版。现在已有 v2')
+  await expect(lab.page.locator('.claim blockquote')).toHaveText('Delay coefficient 0.42.')
+  await lab.shot('42-older-evidence', lab.id('lib-cite-older'))
+  await lab.id('claim-edit').click()
+  await lab.page.locator('.choosing', { hasText: 'coefficient' }).getByRole('combobox').selectOption('support')
+  await expect(lab.id('claim-number-loose')).toContainText('你现在引用的是另一版')
+  await expect(lab.id('claim-save')).toBeDisabled()
+  await lab.shot('43-older-number', lab.id('claim-number-loose'))
 })
 
 test('P10 文献或原文读不到', async ({ lab }) => {
@@ -308,5 +337,59 @@ test.describe('有合成数据库', () => {
     await lab.id('lib-screen-save').click()
     await expect(found).toContainText('筛选记录 v1')
     await lab.shot('40-search-found')
+  })
+
+  test('P10 授权的答复丢了，之后数据库又变了价', async ({ lab }) => {
+    const arrive = async () => {
+      await lab.page.locator('.spot[data-kind=study]').getByRole('button').first().click()
+      await lab.id('lib-switch').click()
+      await lab.id('lib-tab-searches').click()
+    }
+    await enter(lab)
+    await lab.id('lib-tab-searches').click()
+    await lab.id('lib-database').selectOption('synthetic-one')
+    await lab.id('lib-query').fill('reply speed')
+    await lab.id('lib-allow-hours').fill('2')
+    // The core gets the request, and its answer goes missing.
+    await lab.app.evaluate(() => {
+      const send = globalThis.fetch
+      globalThis.fetch = async (url, options) => {
+        const reply = await send(url, options)
+        if (!String(url).includes('/v1/policy/') || options?.method !== 'POST') return reply
+        globalThis.fetch = send
+        throw Error('答复丢了')
+      }
+    })
+    await lab.id('lib-allow-save').click()
+    await expect(lab.id('start-unanswered')).toContainText('不知道核心是否已经接下')
+    await expect(lab.id('lib-allow-hours')).toBeDisabled()
+    await lab.shot('44-allow-unanswered', lab.id('start-unanswered'))
+    await lab.reopen()
+    await expect(lab.id('start-waiting')).toContainText('允许检索文献库')
+    await lab.shot('45-allow-waiting', lab.id('start-waiting'))
+    await lab.page.getByRole('button', { name: '用原请求再问一次' }).click()
+    await expect(lab.id('start-waiting')).toContainText('核心已确认')
+    const { id } = await lab.study()
+    expect((await lab.get<{ grants: { action: string }[] }>('policy/' + id)).grants.map(g => g.action)).toEqual(['search_library'])
+    await arrive()
+    await expect(lab.id('lib-allow')).toHaveCount(0)
+    await lab.id('lib-preview').click()
+    await lab.id('lib-send').click()
+    await expect(lab.id('lib-search-state')).toHaveText('等你确认费用')
+
+    const script = join(lab.workspace, 'library-scripts', 'synthetic-one.json'), was = JSON.parse(readFileSync(script, 'utf8'))
+    writeFileSync(script, JSON.stringify({ ...was, about: { ...was.about, price: 5 } }))
+    await lab.reopen()
+    await arrive()
+    await expect(lab.id('lib-price-moved')).toContainText('登记时收费 3，现在收费 5')
+    await expect(lab.id('lib-accept')).toHaveCount(0)
+    await expect(lab.id('lib-twin')).toBeVisible()
+    await lab.shot('46-price-moved', lab.id('lib-price-moved'))
+    await lab.id('lib-requote').click()
+    await expect(lab.id('lib-requoted')).toBeVisible()
+    await lab.id('lib-accept').click()
+    await expect(lab.page.locator('.found', { hasText: '仅摘要' })).toBeVisible()
+    await expect(lab.id('lib-query')).toHaveValue('')
+    expect(await lists<Search>(lab, 'searches')).toHaveLength(1)
   })
 })

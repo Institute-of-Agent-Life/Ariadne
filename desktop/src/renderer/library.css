@@ -63,6 +63,10 @@
 .weighed > :only-child { grid-column: 1 / -1 }
 .sending { margin-top: 8px; padding: 10px 14px; border: 1px solid #685639; border-radius: var(--r2); background: #2d2821e6 }
 .found[data-state=unverified], .found[data-state=awaiting_adapter] { border-color: #70464b }
+.library dl { margin: 6px 0 }
+.library dl div { display: flex; gap: 10px }
+.library dt { flex: none; min-width: 4.5em; color: var(--faint) }
+.library dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
 .hits { padding-left: 22px }
 .hits li { padding: 5px 0 }
 .hits small { display: block }

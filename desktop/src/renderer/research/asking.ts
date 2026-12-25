@@ -12,7 +12,7 @@ import { heldAs, hold } from './held'
 export type Use = 'new' | 'revise' | 'files' | 'import'
 export interface Place { path: string; study: StudyId; use: Use; target: string; form: string }
 
-export const studyOf = (k: Kept) => k.body.study as StudyId
+export const studyOf = (k: Kept) => k.place?.study ?? k.body.study as StudyId
 // The steps that bring in a file, each of which may be left without an answer.
 export const brings = ({ path, names }: Kept) => !!names && (path === 'library/sources' || /^library\/uploads(\/[^/]+\/finish)?$/.test(path))
 // One that an earlier program kept does not say it, so it follows from what is sent.

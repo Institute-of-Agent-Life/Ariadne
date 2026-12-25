@@ -56,7 +56,7 @@ const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pau
 const study = `study=${known}&synthetic=(true|false)`
 const version = '&version=[1-9]\\d{0,8}'
 const researchRead = RegExp(`^/v1/(starts|(starts|directions|library/(sources|passages|claims|alignments))\\?${study}(&id=${id}(${version})?)?|ideas\\?${study}` +
-  `|library/(reviews|searches|databases)\\?${study}|library/sources/${id}/pages/[1-9]\\d{0,5}\\?${study}&part=(text|image)(${version})?` +
+  `|library/(reviews|searches|databases)\\?${study}|library/passages/${id}/numbers\\?${study}(${version})?|library/sources/${id}/pages/[1-9]\\d{0,5}\\?${study}&part=(text|image)(${version})?` +
   `|library/sources/${id}/changes\\?${study}&from=${id}(&from_version=[1-9]\\d{0,8})?(${version})?)$`)
 const researchWrite = RegExp(`^/v1/(starts|starts/${known}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish` +
   `|library/(sources|passages|claims|alignments|reviews|searches)|library/sources/${id}/status|library/claims/${id}/adopt|library/searches/${id}/screening)$`)

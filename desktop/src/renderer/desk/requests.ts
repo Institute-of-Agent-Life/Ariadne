@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { api, unwrap, type Method } from '../../api'
 import type { Channel, Job, Task } from '../../desk'
+import type { StudyId } from '../../research'
 import { persist } from '../persist'
 
 interface Open { id: string; sent?: Promise<unknown> }
@@ -22,16 +23,17 @@ export const definite = (error: unknown) => refused.includes((error as { code?: 
 // task is known if the core named it before the request. executor is the program
 // that the researcher decided on. The request itself only names its channel.
 // draft is the form that the request was made from, as it stood then, and names
-// are the files that it is about. place says which form it belongs to. The core gets
-// none of these, and of a bare one nothing.
+// are the files that it is about. place says which form it belongs to, and names the
+// study if what is sent does not. The core gets none of these, and of a bare one
+// nothing.
 export interface Kept {
   id: string; method: Method; path: string; body: Record<string, unknown>; flat?: boolean; bare?: boolean; task?: string; executor?: string
-  draft?: { name: string; text: string }; names?: string[]; place?: { use: string; target: string; form: string }
+  draft?: { name: string; text: string }; names?: string[]; place?: { use: string; target: string; form: string; study?: StudyId }
 }
 const box = 'ariadne.unanswered'
 const lasting = /^(proposals|tasks|delegations|tasks\/[^/]+\/inputs|jobs\/[^/]+\/review|channels\/[^/]+\/capability)$/
 // These have their own place, next to what they are about.
-export const ofResearch = (k: Kept) => /^(starts|ideas|directions|library)(\/|$)/.test(k.path)
+export const ofResearch = (k: Kept) => !!k.place?.study || /^(starts|ideas|directions|library)(\/|$)/.test(k.path)
 export const starts = (k: Kept) => k.path === 'tasks' || k.path === 'delegations'
 const flying = new Map<string, Promise<unknown>>()
 const held = new Map<string, string>() // why a request was not sent again

@@ -17,7 +17,7 @@ export const PolicyPanel = (props: PolicyProps) => <PolicyOf key={placeKey(props
 export const BudgetPanel = (props: { place: Place; channels: Channel[] }) => <BudgetOf key={placeKey(props.place)} {...props} />
 
 // Publishing hands back the whole of what was read.
-const Inexact = ({ id, what, list }: { id: string; what: string; list: string[] }) => list.length ? <p className="warning" role="alert" data-testid={id}>
+export const Inexact = ({ id, what, list }: { id: string; what: string; list: string[] }) => list.length ? <p className="warning" role="alert" data-testid={id}>
   这些数字超出本机能精确表示的范围，发布会改掉它们，所以不能发布整份{what} · {list.join('；')}</p> : null
 
 function PolicyOf({ place, channels, after }: PolicyProps) {

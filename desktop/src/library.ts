@@ -21,7 +21,10 @@ export interface StatusLine {
   impact: { passages: Ref[] | null; claims: { claim: Ref; state: 'needs_review' | 'partly_affected' | 'unchanged'; hint: boolean }[] | null
     direct: { user: Ref; element: string }[] | null; indirect: { user: Ref; element: string }[] | null }
 }
-export type Paper = Obj<Article> & { status: StatusLine[] }
+// How one version stands after all of them. A place of page 0 is the whole file. If
+// some are restored while the state is not active, it is restored in part only.
+export interface Condition { state: Standing; restored: boolean; places: { page: number; paragraph: number; cell: [number, number, number]; state: Standing }[] }
+export type Paper = Obj<Article> & { status: StatusLine[]; standing: Condition }
 
 export interface TableAt { table: number; row: number; col: number; row_header: string; col_header: string }
 export interface Excerpt {
@@ -68,6 +71,9 @@ export interface ReviewLine {
   seq: number; kind: 'opened' | 'settled'; target: Ref; state: string; correction?: Ref; passages?: Ref[]
   settles?: number[]; keep?: Parts; reason?: string; at?: string
 }
+// What may be kept of a claim that waits for a review. A number stands with the
+// passage that prints it, whose place is in with. problem says why it cannot be told.
+export interface Due { target: Ref; settles: number[]; passages: Verdict[] | null; statistics: Verdict[] | null; with: number[] | null; problem: string }
 // The opened reviews that no line settles.
 export function pending(all: ReviewLine[]) {
   const done = new Set(all.flatMap(l => l.settles ?? []))
@@ -90,16 +96,22 @@ export interface Changes {
   cells: [number, number, number][] | null
 }
 
+// The numbers that a statistic can be taken from, as the core finds them in a quote.
+export interface Figures { numbers: { value: string; span: Span; percent: boolean }[]; intervals: { values: [string, string]; span: Span; percent: boolean }[] }
+
 export const sameRef = (a: Ref, b: Ref) => a.kind === b.kind && a.id === b.id && a.version === b.version && a.sha256 === b.sha256
 
 const whole = (x: unknown) => Number.isInteger(x), span = (x: unknown) => list(x, whole) && (x as Span).length === 2
-const judged = (x: Any) => typeof x?.usable?.ok === 'boolean' && none(x.usable.reasons, text)
+const verdict = (v: Any) => typeof v?.ok === 'boolean' && none(v.reasons, text)
+const judged = (x: Any) => verdict(x?.usable)
+const parts = (p: Any) => none(p?.passages, whole) && none(p!.statistics, whole)
+const standing = (c: Any) => oneOf(c?.state, standings) && typeof c!.restored === 'boolean' && list(c!.places, p => whole(p?.page) && whole(p!.paragraph) && list(p!.cell, whole) && p!.cell.length === 3 && oneOf(p!.state, standings))
 const table = (t: Any) => t === null || [t?.table, t?.row, t?.col].every(whole) && texts(t, 'row_header', 'col_header')
 const impact = (i: Any) => !!i && none(i.passages, isRef) && none(i.claims, c => isRef(c?.claim) && text(c!.state)) && none(i.direct, u => isRef(u?.user)) && none(i.indirect, u => isRef(u?.user))
 // Whether an entry has what the page shows of it. The core checks more.
 export const shaped: Record<string, (x: any) => boolean> = {
   sources: (x: Any) => sound.sources(x) && held(c => texts(c, 'venue', 'doi', 'data_id') && text(c.file.kind) && none(c.authors, text) && none(c.relations, r => oneOf(r?.kind, relationsOf) && isRef(r!.source)))(x) &&
-    none(x!.status, l => whole(l?.seq) && oneOf(l!.status, standings) && texts(l, 'reason', 'at') && impact(l!.impact)),
+    standing(x!.standing) && none(x!.status, l => whole(l?.seq) && oneOf(l!.status, standings) && texts(l, 'reason', 'at') && impact(l!.impact)),
   passages: x => judged(x) && held(c => isRef(c.source) && span(c.span) && texts(c, 'quote', 'check') && texts(c.context, 'before', 'after') && whole(c.loc?.page) && whole(c.loc.paragraph) && table(c.loc.table) &&
     (c.corrected === null || texts(c.corrected, 'text')))(x),
   claims: x => judged(x) && none(x.missing, text) && held(c => texts(c, 'text', 'boundary', 'inference_scope') && oneOf(c.relation, relations) && oneOf(c.strength, strengths) && oneOf(c.status, { draft: 1, adopted: 1 }) &&
@@ -109,12 +121,16 @@ export const shaped: Record<string, (x: any) => boolean> = {
   alignments: held(c => list(c.claims, isRef) && list(c.rows, r => oneOf(r?.dimension, dimensions) && list(r!.cells, e => text(e?.text) && oneOf(e!.state, cellStates) && isRef(e!.claim) && none(e!.passages, isRef))) &&
     none(c.conflicts, k => text(k?.text) && list(k!.claims, isRef))),
   reviews: x => whole(x?.seq) && oneOf(x.kind, { opened: 1, settled: 1 }) && text(x.state) && isRef(x.target) && [x.reason, x.at].every(t => t === undefined || text(t)) &&
-    (x.correction === undefined || isRef(x.correction)) && (x.passages === undefined || list(x.passages, isRef)) && (x.settles === undefined || list(x.settles, whole)),
-  searches: x => texts(x, 'job', 'problem', 'empty', 'request_id') && oneOf(x.state, searchStates) && texts(x.query, 'library', 'discipline', 'query') && none(x.labels, text) &&
+    (x.kind === 'opened' || parts(x.keep)) && (x.correction === undefined || isRef(x.correction)) && (x.passages === undefined || list(x.passages, isRef)) && (x.settles === undefined || list(x.settles, whole)),
+  searches: x => texts(x, 'job', 'problem', 'empty', 'request_id') && oneOf(x.state, searchStates) && texts(x.query, 'library', 'discipline', 'query') && (x.query.filters === null || typeof x.query.filters === 'object' && Object.values(x.query.filters).every(text)) && none(x.labels, text) &&
     (x.record === null || texts(x.record, 'at') && none(x.record.results, r => texts(r, 'title', 'doi') && oneOf(r!.access, { full: 1, abstract: 1, none: 1 }) && (r!.source === null || isRef(r!.source))) && none(x.record.not_obtained, text)) &&
     (x.screening === null || isRef(x.screening?.ref) && none(x.screening.content, y => whole(y?.result) && texts(y, 'decision', 'reason'))),
   databases: x => texts(x, 'id') && list(x.disciplines, text) && list(x.allowed, text)
 }
+export const wholeDue = (x: unknown): x is Due[] => list(x, d => isRef(d?.target) && list(d!.settles, whole) && text(d!.problem) &&
+  (d!.problem ? true : list(d!.passages, verdict) && list(d!.statistics, verdict) && list(d!.with, whole) && d!.with.length === d!.statistics.length))
+export const wholeFigures = (x: Any): x is Figures => list(x?.numbers, f => text(f?.value) && span(f!.span) && typeof f!.percent === 'boolean') &&
+  list(x!.intervals, i => list(i?.values, text) && i!.values.length === 2 && span(i!.span) && typeof i!.percent === 'boolean')
 // The same for a page, and for what differs between two versions.
 export const wholePage = (x: Any): x is PageText => whole(x?.pages) && oneOf(x!.page?.text, { layer: 1, none: 1 }) && none(x!.page.paragraphs, p => text(p?.text) && none(p!.lines, span)) &&
   none(x!.cells, c => table(c) && text(c!.text))
