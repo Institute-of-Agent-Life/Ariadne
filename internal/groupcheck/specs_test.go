@@ -1,0 +1,367 @@
+package groupcheck
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust/testdata/app"
+)
+
+// attempt runs a manifest of the sample as it is, because its digest is what the
+// table of specifications knows.
+func attempt(t *testing.T, runs, manifest string) string {
+	t.Helper()
+	line, code, e := baseline.Run(files+manifest, runs)
+	app.Must(t, e)
+	if (code != 0) != strings.HasPrefix(manifest, "broken/") {
+		t.Fatal(manifest, code, line)
+	}
+	return strings.Fields(line)[1]
+}
+
+func (l *lab) grid(request string, base int, specs []Spec) []Spec {
+	l.t.Helper()
+	out, _, e := l.SaveGrid(study, me, request, GridDraft{base, specs})
+	app.Must(l.t, e)
+	return out
+}
+
+func grid(t *testing.T) []Spec {
+	t.Helper()
+	var specs []Spec
+	load(t, "specgrid.json", &specs)
+	return specs
+}
+
+func find(t *testing.T, x *Specs, id string) SpecState {
+	t.Helper()
+	for _, g := range x.Groups {
+		for _, s := range g.Specs {
+			if s.ID == id {
+				return s
+			}
+		}
+	}
+	t.Fatal("no specification", id)
+	return SpecState{}
+}
+
+// Every attempt of the sample is made for real and compared with the checker.
+func TestSpecs(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	l.grid("r1", 0, grid(t))
+	var plan struct{ Manifests []string }
+	load(t, "attempts.json", &plan)
+	name := map[string]string{}
+	for _, m := range plan.Manifests {
+		if base := m[strings.LastIndex(m, "/")+1:]; strings.HasPrefix(base, "s") {
+			name[attempt(t, l.Runs, m)] = m
+		}
+	}
+	x, e := l.Specs(study)
+	app.Must(t, e)
+	var want struct {
+		Specs struct {
+			ByTerm map[string]map[string]struct {
+				Status   string
+				Attempts []struct {
+					Manifest, Status string
+					Estimate         float64
+					CI               []float64
+					N                int
+					SampleSHA256     string `json:"sample_sha256"`
+				}
+			} `json:"by_term"`
+			Counts map[string]int
+		}
+	}
+	load(t, "expected.json", &want)
+	if len(x.Groups) != 3 || len(x.Unreadable) != 0 {
+		t.Fatal(len(x.Groups), x.Unreadable)
+	}
+	counts := map[string]int{}
+	for _, g := range x.Groups {
+		specs := want.Specs.ByTerm[g.Estimand.Term]
+		if g.Estimand.Outcome != "y" || len(specs) != len(g.Specs) || len(specs) == 0 {
+			t.Fatal(g.Estimand, len(g.Specs))
+		}
+		for _, s := range g.Specs {
+			w := specs[s.ID]
+			counts[s.State]++
+			if s.State != w.Status || len(s.Attempts) != len(w.Attempts) || s.Uncertain {
+				t.Fatal(s.ID, s.State, s.Attempts)
+			}
+			for i, a := range s.Attempts {
+				v := w.Attempts[i]
+				if name[a.Run] != v.Manifest || a.Outcome != v.Status || a.By != nil || (a.Result != nil) != (v.Status == "succeeded") {
+					t.Error(s.ID, a, v)
+				}
+				if a.Result != nil {
+					equal(t, s.ID, tree(t, []any{a.Result.Estimate, a.Result.CI}), tree(t, []any{v.Estimate, v.CI}))
+					if a.Result.N != v.N || a.Result.SampleSHA256 != v.SampleSHA256 {
+						t.Error(s.ID, a.Result)
+					}
+				}
+			}
+			if (s.Latest != nil) != (s.State == Succeeded) {
+				t.Error(s.ID, s.Latest)
+			}
+		}
+		if !slices.Contains(g.Varies, "terms") || !slices.Contains(g.Varies, "engine") {
+			t.Error(g.Estimand, g.Varies)
+		}
+	}
+	equal(t, "counts", tree(t, counts), tree(t, want.Specs.Counts))
+	// The history of a question is in the order of time, whichever specification ran.
+	order := []string{}
+	for _, m := range plan.Manifests {
+		for _, step := range x.Groups[0].Process {
+			if name[step.Run] == m {
+				order = append(order, step.Run)
+			}
+		}
+	}
+	steps := []string{}
+	for _, step := range x.Groups[0].Process {
+		steps = append(steps, step.Run)
+	}
+	if len(steps) == 0 || !slices.Equal(steps, order) {
+		t.Error("order", steps, order)
+	}
+	// Nothing in the answer counts results by their direction.
+	known := strings.Fields(`grid kind study id synthetic version sha256 groups estimand outcome term specs spec_id versions manifest manifest_sha256 supersedes reason
+		state attempts run run_sha256 ended_at result settings terms fixed_effects weights sample inference se_type cluster engine products n sample_sha256 estimate se ci level
+		by decisions latest varies process unreadable`)
+	var walk func(any)
+	walk = func(x any) {
+		switch x := x.(type) {
+		case map[string]any:
+			for k, v := range x {
+				if !slices.Contains(known, k) {
+					t.Error("unknown member", k)
+				}
+				walk(v)
+			}
+		case []any:
+			for _, v := range x {
+				walk(v)
+			}
+		}
+	}
+	walk(tree(t, x))
+}
+
+// A derived run belongs to the manifest that it ran with, and not to its base.
+func TestSpecsDerived(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	specs := l.grid("r1", 0, grid(t))
+	base := attempt(t, l.Runs, "s001.manifest.json")
+	child := app.Derive(t, l.Dispatcher, base, "r")
+	raw, e := os.ReadFile(l.Runs + "/" + child.Run + "/manifest.json")
+	app.Must(t, e)
+	last := len(specs) - 1
+	specs[last].Versions = []SpecVersion{{"derived", fs.Hash(raw), nil, "合成派生"}}
+	l.grid("r2", 1, specs)
+	choice, point := l.mainline(child.Run), 1
+	back := l.decide("back", decision.Request{Kind: record.Withdraw, Withdraw: &decision.Withdraw{TargetDecision: choice.ID, FromPoint: &point}})
+	x, e := l.Specs(study)
+	app.Must(t, e)
+	if s := find(t, x, "s001"); s.State != Succeeded || len(s.Attempts) != 1 || s.Attempts[0].Run != base || s.Attempts[0].By != nil || slices.ContainsFunc(s.Attempts[0].Decisions, func(d Decided) bool { return d.ID == choice.ID }) {
+		t.Errorf("%+v", s)
+	}
+	s := find(t, x, specs[last].ID)
+	if s.State != Succeeded || len(s.Attempts) != 1 || s.Attempts[0].Run != child.Run || s.Attempts[0].By == nil || *s.Attempts[0].By != "tester" {
+		t.Fatalf("%+v", s)
+	}
+	if d := s.Attempts[0].Decisions; len(d) != 1 || d[0].ID != choice.ID || d[0].Kind != record.Mainline || d[0].WithdrawnBy != back.ID {
+		t.Errorf("%+v", d)
+	}
+	app.Quarantine(t, l.Workspace, child.Run)
+	x, e = l.Specs(study)
+	app.Must(t, e)
+	if s = find(t, x, specs[last].ID); s.State != Failed || s.Attempts[0].Outcome != Untrusted || s.Latest != nil {
+		t.Errorf("%+v", s)
+	}
+}
+
+// What nobody can read is still an attempt, and says nothing about how it went.
+func TestSpecsUnreadable(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	l.grid("r1", 0, grid(t))
+	spoil := func(run string) {
+		t.Helper()
+		name := l.Runs + "/" + run + "/run.json"
+		b, e := os.ReadFile(name)
+		app.Must(t, e)
+		app.Must(t, os.WriteFile(name, append(b, ' '), 0600))
+	}
+	good, bad, both := attempt(t, l.Runs, "s002.manifest.json"), attempt(t, l.Runs, "broken/s098.manifest.json"), attempt(t, l.Runs, "s003.manifest.json")
+	again := attempt(t, l.Runs, "s003.manifest.json")
+	for _, run := range []string{good, bad, both} {
+		spoil(run)
+	}
+	x, e := l.Specs(study)
+	app.Must(t, e)
+	shapes := []string{}
+	for id, run := range map[string]string{"s002": good, "s098": bad} {
+		s := find(t, x, id)
+		if s.State != Unreadable || len(s.Attempts) != 1 || s.Attempts[0].Run != run || s.Attempts[0].EndedAt == nil || s.Latest != nil {
+			t.Fatalf("%+v", s)
+		}
+		a := s.Attempts[0]
+		a.Run, a.EndedAt = "", nil
+		b, _ := json.Marshal(a)
+		shapes = append(shapes, string(b))
+	}
+	if shapes[0] != shapes[1] || shapes[0] != `{"run":"","ended_at":null,"outcome":"unreadable","by":null,"decisions":[]}` {
+		t.Error("an unreadable run tells how it ended", shapes)
+	}
+	if s := find(t, x, "s003"); s.State != Succeeded || len(s.Attempts) != 2 || s.Attempts[0].Outcome != Unreadable || s.Attempts[1].Run != again {
+		t.Errorf("%+v", s)
+	}
+	if s := find(t, x, "s050"); s.State != NotAttempted || s.Uncertain || len(x.Unreadable) != 0 {
+		t.Errorf("%+v", s)
+	}
+	// Without its manifest nobody knows which specification a run was of.
+	app.Must(t, os.Remove(l.Runs+"/"+good+"/manifest.json"))
+	x, e = l.Specs(study)
+	app.Must(t, e)
+	if len(x.Unreadable) != 1 || x.Unreadable[0].Run != good {
+		t.Error(x.Unreadable)
+	}
+	if s := find(t, x, "s002"); s.State != NotAttempted || !s.Uncertain {
+		t.Errorf("%+v", s)
+	}
+	if s := find(t, x, "s003"); s.Uncertain {
+		t.Errorf("%+v", s)
+	}
+	// Of one that is gone altogether the receipt still tells the time.
+	app.Must(t, os.RemoveAll(l.Runs+"/"+good))
+	x, e = l.Specs(study)
+	app.Must(t, e)
+	if len(x.Unreadable) != 1 || x.Unreadable[0].Run != good || x.Unreadable[0].EndedAt == nil {
+		t.Error(x.Unreadable)
+	}
+}
+
+// A run that reports another coefficient than its specification asks for is no success.
+func TestSpecsMismatch(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	specs := grid(t)
+	i := slices.IndexFunc(specs, func(s Spec) bool { return s.ID == "s002" })
+	specs[i].Estimand.Term = "lag_x"
+	l.grid("r1", 0, specs)
+	attempt(t, l.Runs, "s002.manifest.json")
+	x, e := l.Specs(study)
+	app.Must(t, e)
+	if s := find(t, x, "s002"); s.State != Failed || s.Attempts[0].Outcome != Mismatch || s.Attempts[0].Result != nil || s.Latest != nil {
+		t.Errorf("%+v", s)
+	}
+}
+
+// What succeeded once has succeeded, whatever came of later attempts.
+func TestSpecStates(t *testing.T) {
+	x := Spec{ID: "s", Estimand: Estimand{"y", "x"}}
+	for want, outcomes := range map[string][][]string{
+		Succeeded:    {{Succeeded}, {Succeeded, Failed}, {Succeeded, Unreadable}, {Failed, Unreadable, Succeeded}},
+		Unreadable:   {{Unreadable}, {Unreadable, Failed}, {Failed, Unreadable}},
+		Failed:       {{Failed}, {Untrusted}, {Unverified, Failed}},
+		NotAttempted: {{}},
+	} {
+		for _, list := range outcomes {
+			attempts := []Attempt{}
+			for _, o := range list {
+				attempts = append(attempts, Attempt{Outcome: o, report: x.Estimand})
+			}
+			if got := x.state(attempts, false); got.State != want || len(got.Attempts) != len(list) {
+				t.Error(list, got.State, want)
+			}
+		}
+	}
+}
+
+func TestSaveGrid(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	if _, e := l.Specs(study); !errors.Is(e, refs.ErrNotFound) {
+		t.Error("no table yet", e)
+	}
+	specs := l.grid("r1", 0, grid(t))
+	if len(specs) != 100 {
+		t.Fatal(len(specs))
+	}
+	at := func(id string) int { return slices.IndexFunc(specs, func(s Spec) bool { return s.ID == id }) }
+	old, two, empty := at("s005"), at("s006"), at("s100")
+	text := func(s string) *string { return &s }
+	digest := strings.Repeat("a", 64)
+	for name, change := range map[string]func([]Spec) []Spec{
+		"digest in two": func(x []Spec) []Spec { x[two].Versions[0].ManifestSHA256 = x[old].Versions[0].ManifestSHA256; return x },
+		"digest twice": func(x []Spec) []Spec {
+			v := x[two].Versions[0]
+			v.Supersedes = &v.ManifestSHA256
+			x[two].Versions = append(x[two].Versions, v)
+			return x
+		},
+		"id twice":  func(x []Spec) []Spec { return append(x, Spec{"s005", x[old].Estimand, []SpecVersion{}}) },
+		"no digest": func(x []Spec) []Spec { x[empty].Versions = []SpecVersion{{"m", "x", nil, "合成"}}; return x },
+		"no reason": func(x []Spec) []Spec { x[empty].Versions = []SpecVersion{{"m", digest, nil, " "}}; return x },
+		"supersedes nobody": func(x []Spec) []Spec {
+			x[empty].Versions = []SpecVersion{{"m", digest, text(digest), "合成"}}
+			return x
+		},
+		"supersedes silently": func(x []Spec) []Spec {
+			x[two].Versions = append(x[two].Versions, SpecVersion{"m", digest, nil, "合成"})
+			return x
+		},
+		"no term":       func(x []Spec) []Spec { x[empty].Estimand.Term = ""; return x },
+		"versions null": func(x []Spec) []Spec { x[empty].Versions = nil; return x },
+		"empty":         func([]Spec) []Spec { return nil },
+		// What was registered once stays, or a failure could leave the count.
+		"a specification left": func(x []Spec) []Spec { return slices.Delete(x, old, old+1) },
+		"a version left": func(x []Spec) []Spec {
+			x[old].Versions = x[old].Versions[1:]
+			x[old].Versions[0].Supersedes = nil
+			return x
+		},
+		"another question": func(x []Spec) []Spec { x[old].Estimand.Term = "x"; return x },
+	} {
+		next := []Spec{}
+		for _, s := range specs {
+			if s.Versions != nil {
+				s.Versions = append([]SpecVersion{}, s.Versions...)
+			}
+			next = append(next, s)
+		}
+		if _, _, e := l.SaveGrid(study, me, "bad", GridDraft{1, change(next)}); !errors.Is(e, refs.ErrInvalid) {
+			t.Error(name, e)
+		}
+	}
+	var stale *refs.Stale
+	if _, _, e := l.SaveGrid(study, me, "late", GridDraft{0, specs}); !errors.As(e, &stale) {
+		t.Error("an old version was the base", e)
+	}
+	if _, _, e := l.SaveGrid(study, refs.Assistant("job", "a"), "r3", GridDraft{1, specs}); !errors.Is(e, refs.ErrIdentity) {
+		t.Error(e)
+	}
+	l.grid("r2", 1, specs)
+	app.Must(t, l.Journal.Root.Remove("specs/"+study.Dir()+"/grid/v2.json"))
+	if _, e := l.Specs(study); !errors.Is(e, refs.ErrDamaged) {
+		t.Error("the lost version was not missed", e)
+	}
+	if _, _, e := l.SaveGrid(study, me, "r4", GridDraft{1, specs}); !errors.Is(e, refs.ErrDamaged) {
+		t.Error("another one took the place of the lost version", e)
+	}
+}
