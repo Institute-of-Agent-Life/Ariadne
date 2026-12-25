@@ -1,9 +1,7 @@
 package estmodel
 
 import (
-	"maps"
 	"reflect"
-	"slices"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
@@ -49,27 +47,7 @@ func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]strin
 			return Settings{}, nil, nil, mismatch("levers.json")
 		}
 	}
-	s, flags, fixed, err := derive(d, m.Steps, l, branch.Inherited(v))
-	if err == nil {
-		err = engineBindings(d.Engines)
-	}
-	return s, flags, fixed, err
-}
-
-func engineBindings(engines map[string]Engine) error {
-	names := slices.Sorted(maps.Keys(engines))
-	for i, name := range names {
-		for _, other := range names[:i] {
-			a, b := engines[name], engines[other]
-			if a.Probe == b.Probe {
-				return mismatch("engines."+name+".probe", "engines."+other+".probe")
-			}
-			if slices.Equal(a.Argv, b.Argv) {
-				return mismatch("engines."+name+".argv", "engines."+other+".argv")
-			}
-		}
-	}
-	return nil
+	return derive(d, m.Steps, l, branch.Inherited(v))
 }
 
 // Expected checks archived settings and derivation flags only.

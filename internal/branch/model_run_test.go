@@ -110,10 +110,21 @@ func TestModelRun(t *testing.T) {
 		"mark": {"", "a01-2025-01", turn("sample", "original", "common_lag"), `        units[row["unit"]]["in_sample"] = 1`,
 			`        units[row["unit"]]["in_sample"] = 1` + "\n" + `    if args.sample == "common_lag":` + "\n" + `        units["a01-2025-01"]["in_sample"] = 1`},
 	}
+	// These are wrong in the base too, or after the preview only.
+	for name, c := range map[string][2]string{
+		"kept, not marked":     {"a01-2025-02", `units["a01-2025-02"]["in_sample"] = 0`},
+		"kept, without a unit": {"a01-2025-02", `del units["a01-2025-02"]`},
+		"left out, marked":     {"a13-2025-02", `units["a13-2025-02"]["in_sample"] = 1`},
+	} {
+		x := wrong["mark"]
+		x.key, x.change = c[0], turn("vcov", "cluster_app", "hc1")
+		x.then = x.script + "\n" + `    if args.vcov:` + "\n        " + c[1]
+		wrong[name] = x
+	}
 	for _, name := range slices.Sorted(maps.Keys(wrong)) {
 		c := wrong[name]
 		late := c
-		late.then = strings.NewReplacer(`if args.`, `if not args.preview and args.`).Replace(c.then)
+		late.then = strings.NewReplacer(`if args.vcov:`, `if not args.preview and args.vcov == "hc1":`, `if args.`, `if not args.preview and args.`).Replace(c.then)
 		wrong[name+" of the run"] = late
 	}
 	for name, c := range wrong {
@@ -139,6 +150,7 @@ func TestModelRun(t *testing.T) {
 		*argv = append(*argv, "--note", "x")
 	})
 	early := s.Add(t, "early", "A", older)
+	blank := s.Add(t, "blank", "A", func(t *testing.T, x t04.Source) { x.Script(t, `in_sample=0`, `in_sample=""`) })
 	loose := s.Add(t, "loose", "A", func(t *testing.T, x t04.Source) {
 		x.Script(t, `kept = rep == key or key in restored`, `kept = rep == key or key in restored or args.vcov == "iid" and key == "n0008"`)
 	})
@@ -231,6 +243,12 @@ func TestModelRun(t *testing.T) {
 		t04.Near(t, t04.Float(t, m.Report.Inference.SE), want.SE["hc1"])
 		if argv := command(t, s.Runs, run); !slices.Contains(argv, "--vcov=hc1") || !slices.Contains(argv, "--spec=new") || slices.Contains(argv, "--spec") {
 			t.Fatal(argv)
+		}
+	})
+	t.Run("no mark for the others", func(t *testing.T) {
+		v, run := s.model(t, "blank", blank, s.offered(t, blank, "sample", "common_lag"))
+		if m, e := estmodel.Open(s.Runs, run); e != nil || !slices.Equal(m.Keys, common) || len(v.Sample.Removed) == 0 {
+			t.Fatal(e, v.Sample)
 		}
 	})
 	// The cleaning goes on where the check of the numbers would refuse a model.
@@ -403,7 +421,8 @@ func without(ids ...string) t04.Edit {
 var older = without("spec", "sample", "vcov", "engine", "products")
 
 // Levers that do not cover the declared model are none, neither for the model nor for
-// the cleaning. A study that has none for its model is as it was.
+// the cleaning. The check of the numbers says so too. A study that has none for its model
+// is as it was.
 func TestModelCovered(t *testing.T) {
 	t.Parallel()
 	s := &study{Suite: t04.New(t)}
@@ -415,25 +434,25 @@ func TestModelCovered(t *testing.T) {
 	for name, c := range map[string]struct {
 		from string
 		edit t04.Edit
-		ok   bool
+		bad  string // for the check of the numbers
 	}{
-		"no sample":            {"A", without("sample"), false},
-		"hidden fixed effects": {"variants/fe-smuggle/B", without("sample"), false},
+		"no sample":            {"A", without("sample"), "levers.--sample"},
+		"hidden fixed effects": {"variants/fe-smuggle/B", without("sample"), "flags.--sample.common_lag.fixed_effects"},
 		"twice": {"A", levers(func(all []any) []any {
 			all[1].(map[string]any)["id"] = "sample"
 			return all
-		}), false},
+		}), "levers.sample"},
 		"model as an input": {"A", func(t *testing.T, x t04.Source) {
 			for i := range x.M.Files {
 				if x.M.Files[i].Path == "model.json" {
 					x.M.Files[i].Role = "input"
 				}
 			}
-		}, false},
+		}, "model.json"},
 		"spelling": {"A", func(t *testing.T, x t04.Source) {
 			x.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
-		}, false},
-		"none for the model": {"A", older, true},
+		}, "levers.json"},
+		"none for the model": {"A", older, ""},
 	} {
 		run := s.Add(t, name, c.from, c.edit)
 		t.Run(name, func(t *testing.T) {
@@ -446,23 +465,23 @@ func TestModelCovered(t *testing.T) {
 			clean := asked("clean-"+id, run, branch.Change{Lever: "restore_record", Add: []string{"n0008"}})
 			clean.Scope, clean.Selection = "record", s.selected(t, run, "n0008")
 			_, refused := s.Propose(clean)
-			if c.ok {
-				t04.Must(t, errors.Join(e, refused))
+			_, numbers := estmodel.Open(s.Runs, run)
+			if c.bad == "" {
+				t04.Must(t, errors.Join(e, refused, numbers))
 				if len(state.Current) != 1 {
 					t.Fatal(state.Current)
 				}
 				s.restored(t, "old", run, "n0008")
 				return
 			}
-			if !errors.Is(e, branch.ErrInvalid) || !errors.Is(refused, branch.ErrInvalid) {
-				t.Fatal(e, refused)
+			if !errors.Is(e, branch.ErrInvalid) || !errors.Is(refused, branch.ErrInvalid) || numbers == nil || !strings.Contains(numbers.Error(), c.bad) {
+				t.Fatal(e, refused, numbers)
 			}
 			if name == "spelling" {
-				_, e = estmodel.Open(s.Runs, run)
 				table, bad := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: s.IDs["A"], Against: []string{run}})
 				t04.Must(t, bad)
-				if e == nil || !strings.Contains(e.Error(), "levers.json") || !slices.Contains(table.Rows[1].Reasons, "缺少有效槓桿聲明") {
-					t.Fatal(e, table.Rows[1].Reasons)
+				if !slices.Contains(table.Rows[1].Reasons, "缺少有效槓桿聲明") {
+					t.Fatal(table.Rows[1].Reasons)
 				}
 			}
 		})

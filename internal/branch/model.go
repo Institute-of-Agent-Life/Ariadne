@@ -87,7 +87,7 @@ func (l Lever) Turn(argv []string, value string) []string {
 }
 
 // readModel reads the declaration that the levers of a model are held to, as the check
-// of the numbers does. A flag without a lever could change the model without a trace.
+// of the numbers does.
 func (b *baseData) readModel() (e error) {
 	if !slices.ContainsFunc(b.manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == "model.json" }) {
 		return fmt.Errorf("%w: model.json 没有登记为 support", ErrInvalid)
@@ -98,21 +98,15 @@ func (b *baseData) readModel() (e error) {
 	if b.model.Stage != (studydecl.Stage{Step: 0, Stage: b.commands.Stage}) {
 		return fmt.Errorf("%w: 模型不在 levers.json 所指的阶段，预览看不到它的改动", ErrInvalid)
 	}
-	for _, flag := range sorted(b.model.Flags) {
-		turns := func(l Lever) bool { return l.Kind == scopeModel && l.Flag == flag }
-		if studydecl.Field(flag) != "joint" && !slices.ContainsFunc(b.commands.Levers, turns) {
-			return fmt.Errorf("%w: model.json 的旗标 %s 没有登记为模型杠杆", ErrInvalid, flag)
-		}
+	if _, issues := b.commands.declared(b.model); len(issues) > 0 {
+		return fmt.Errorf("%w: 模型杠杆与 model.json 或预览命令不符：%s", ErrInvalid, strings.Join(issues, "、"))
 	}
 	return nil
 }
 
-// parseModel reads a lever of a model. Its place in the command cannot be the one
-// that another lever counts to.
+// parseModel finds the value of a lever of a model. Its place in the command cannot be
+// the one that another lever counts to.
 func (b *baseData) parseModel(x Lever, argv []string, positions map[int]bool) error {
-	if e := x.Declares(b.model); e != nil {
-		return e
-	}
 	value, at, e := x.Setting(argv)
 	if e != nil {
 		return e
@@ -173,15 +167,25 @@ func (p *Proposal) resamples(b *baseData) bool {
 	})
 }
 
-// resampled is the row that a unit has to have in t. Only its place in the sample can
-// differ from the base, and only as the list of the sample says.
-func (b *baseData) resampled(t tables, unit string) row {
-	out, in := b.data["unit"][unit], t["sample"][unit] != nil
-	if out == nil || in == (b.data["sample"][unit] != nil) {
-		return out
+// kept reports whether a unit is in t as it is in the base. Only the mark of one that
+// entered or left the sample can differ.
+func (b *baseData) kept(t tables, unit string) bool {
+	old, next, mark := b.data["unit"][unit], t["unit"][unit], b.col("unit", "in_sample")
+	if old != nil && (b.data["sample"][unit] != nil) != (t["sample"][unit] != nil) && slices.Contains([]string{"1", "0", ""}, next[mark]) {
+		old = maps.Clone(old)
+		old[mark] = next[mark]
 	}
-	out = maps.Clone(out)
-	out[b.col("unit", "in_sample")] = map[bool]string{true: "1", false: "0"}[in]
+	return reflect.DeepEqual(old, next)
+}
+
+// misplaced are the units about which the sample of t and the marks of its units do not
+// agree. A base can have the same fault as what is compared with it.
+func (b *baseData) misplaced(t tables) (out []string) {
+	for _, k := range union(t["unit"], t["sample"]) {
+		if (t["sample"][k] != nil) != (b.get(t, "unit", k, "in_sample") == "1") {
+			out = append(out, k)
+		}
+	}
 	return out
 }
 
@@ -330,65 +334,22 @@ type Command struct {
 // place that has no single meaning. A run with one is never compared.
 func (l Levers) Command(d studydecl.ModelDecl, steps []baseline.Step, x *baseline.Derivation) (c Command, issues []string) {
 	c.Settings = d.Base
-	// Even unused options are part of the declaration.
-	for _, flag := range sorted(d.Flags) {
-		if studydecl.Field(flag) == "" || len(d.Flags[flag]) == 0 {
-			return c, []string{"flags." + flag}
-		}
-		for _, value := range sorted(d.Flags[flag]) {
-			unused := d.Base
-			if at := d.Apply(&unused, flag, value); at != "" {
-				return c, []string{at}
-			}
-		}
-	}
 	if !d.ValidWeight(d.Base.Weights) {
 		issues = append(issues, "base.weights")
 	}
 	clean, models := map[string]Lever{}, map[string]Lever{}
-	for i, lever := range l.Levers {
-		// Only a lever of the model is held to more than before there were any.
-		twice := func(o Lever) bool {
-			return (o.Kind == scopeModel || lever.Kind == scopeModel) && (o.ID == lever.ID || o.Flag == lever.Flag)
-		}
-		if slices.ContainsFunc(l.Levers[:i], twice) {
-			issues = append(issues, "levers."+lever.ID)
-		}
+	for _, lever := range l.Levers {
 		if lever.Kind == scopeModel {
-			if lever.Declares(d) != nil {
-				issues = append(issues, "levers."+lever.ID)
-			}
 			models[lever.Flag] = lever
-		} else if _, exists := d.Flags[lever.Flag]; exists {
-			issues = append(issues, "levers."+lever.ID+".flag")
-		} else if lever.Flag != "" {
+		} else if _, exists := d.Flags[lever.Flag]; !exists && lever.Flag != "" {
 			clean[lever.Flag] = lever
 		}
 	}
 	c.Flags = map[string]string{}
-	declaredFlags := slices.AppendSeq(slices.Collect(maps.Keys(clean)), maps.Keys(d.Flags))
-	// Previews and batch checks add these flags themselves. A run that already
-	// carries one, in full or abbreviated, is not a comparable formal run.
-	if l.Batch != nil && l.Batch.Flag != "" {
-		if slices.Contains(declaredFlags, l.Batch.Flag) {
-			issues = append(issues, "levers.batch.flag")
-		}
-		declaredFlags = append(declaredFlags, l.Batch.Flag)
-	}
-	if l.Preview != nil {
-		var added []string
-		for _, arg := range l.Preview.Append {
-			flag, _, _ := strings.Cut(arg, "=")
-			if !strings.HasPrefix(flag, "--") {
-				continue
-			}
-			if slices.Contains(declaredFlags, flag) {
-				issues = append(issues, "levers.preview.append."+flag)
-			}
-			added = append(added, flag)
-		}
-		declaredFlags = append(declaredFlags, added...)
-	}
+	// A run that already carries a flag of the preview, in full or abbreviated, is not a
+	// comparable formal run.
+	flags, wrong := l.declared(d)
+	issues = append(issues, wrong...)
 	var cleanStage bool
 	for i, step := range steps {
 		for j, argv := range step.Pipeline {
@@ -415,16 +376,14 @@ func (l Levers) Command(d studydecl.ModelDecl, steps []baseline.Step, x *baselin
 					}
 					continue
 				}
-				options, declared := d.Flags[f]
 				if !modelHere {
-					// Other stages may have their own options, but parsers can
-					// expand an abbreviated long option into a declared flag.
-					if declared || slices.ContainsFunc(declaredFlags, func(name string) bool { return strings.HasPrefix(name, f) }) {
+					// Other stages may have their own options.
+					if short(f, flags) != "" {
 						issues = append(issues, prefix+f)
 					}
 					continue
 				}
-				if _, found := c.Flags[f]; found || options[v] == nil {
+				if _, found := c.Flags[f]; found || d.Flags[f][v] == nil {
 					issues = append(issues, prefix+f)
 					continue
 				}
@@ -455,12 +414,86 @@ func (l Levers) Command(d studydecl.ModelDecl, steps []baseline.Step, x *baselin
 			}
 		}
 	}
-	if len(clean) > 0 && !cleanStage {
+	if len(clean)+len(models) > 0 && !cleanStage {
 		issues = append(issues, "levers.stage")
 	}
 	s := c.Settings
 	if len(issues) == 0 && (s.Outcome == "" || len(s.Terms) == 0 || s.Sample == "" || s.Inference.SEType == "" || s.Engine == "" || s.Products == "") {
 		issues = append(issues, "expected")
 	}
+	if len(issues) == 0 {
+		issues = d.Confused()
+	}
+	if at := d.Fault(); at != "" {
+		return c, []string{at}
+	}
 	return c, issues
+}
+
+// short finds the flag that a name in a command stands for, whole or cut off. A script can
+// accept a cut off flag for the whole one.
+func short(name string, flags []string) string {
+	for _, flag := range flags {
+		if strings.HasPrefix(name, "--") && strings.HasPrefix(flag, name) {
+			return flag
+		}
+	}
+	return ""
+}
+
+// declared returns the flags that model.json and levers.json know, and what is wrong with
+// the levers whatever the command says.
+func (l Levers) declared(d studydecl.ModelDecl) (flags, issues []string) {
+	flags = sorted(d.Flags)
+	models := map[string]bool{}
+	for i, lever := range l.Levers {
+		// Only a lever of the model is held to more than before there were any.
+		twice := func(o Lever) bool {
+			return (o.Kind == scopeModel || lever.Kind == scopeModel) && (o.ID == lever.ID || o.Flag == lever.Flag)
+		}
+		if slices.ContainsFunc(l.Levers[:i], twice) {
+			issues = append(issues, "levers."+lever.ID)
+		}
+		if lever.Kind == scopeModel {
+			if lever.Declares(d) != nil {
+				issues = append(issues, "levers."+lever.ID)
+			}
+			models[lever.Flag] = true
+		} else if _, exists := d.Flags[lever.Flag]; exists {
+			issues = append(issues, "levers."+lever.ID+".flag")
+		} else if lever.Flag != "" {
+			flags = append(flags, lever.Flag)
+		}
+	}
+	for _, flag := range sorted(d.Flags) {
+		// A flag that alone has no lever could change the model without a trace.
+		if len(models) > 0 && !models[flag] && studydecl.Field(flag) != "joint" {
+			issues = append(issues, "levers."+flag)
+		}
+	}
+	// Previews and batch checks add these flags themselves.
+	clash := func(flag string) bool {
+		return slices.Contains(flags, flag) || len(models) > 0 && short(flag, flags) != ""
+	}
+	if l.Batch != nil && l.Batch.Flag != "" {
+		if clash(l.Batch.Flag) {
+			issues = append(issues, "levers.batch.flag")
+		}
+		flags = append(flags, l.Batch.Flag)
+	}
+	if l.Preview != nil {
+		var added []string
+		for _, arg := range l.Preview.Append {
+			flag, _, _ := strings.Cut(arg, "=")
+			if !strings.HasPrefix(flag, "--") {
+				continue
+			}
+			if clash(flag) {
+				issues = append(issues, "levers.preview.append."+flag)
+			}
+			added = append(added, flag)
+		}
+		flags = append(flags, added...)
+	}
+	return flags, issues
 }

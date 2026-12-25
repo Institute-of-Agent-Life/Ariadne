@@ -122,15 +122,20 @@ p.parse_args()`}
 	run("R11-F1/collision", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "levers.json", "--restore-record", "--spec")
 	}, "levers.restore_record.flag")
-	// A lever of the model says what model.json does.
-	lever := func(edit func(map[string]any)) t04.Edit {
+	levers := func(edit func(map[string]any)) t04.Edit {
 		return func(t *testing.T, s t04.Source) {
 			var l map[string]any
 			t04.Must(t, json.Unmarshal(t04.Read(t, s.Dir+"/levers.json"), &l))
-			i := slices.IndexFunc(l["levers"].([]any), func(x any) bool { return x.(map[string]any)["id"] == "spec" })
-			edit(l["levers"].([]any)[i].(map[string]any))
+			edit(l)
 			t04.Write(t, s.Dir+"/levers.json", t04.JSON(t, l))
 		}
+	}
+	// A lever of the model says what model.json does.
+	lever := func(edit func(map[string]any)) t04.Edit {
+		return levers(func(l map[string]any) {
+			i := slices.IndexFunc(l["levers"].([]any), func(x any) bool { return x.(map[string]any)["id"] == "spec" })
+			edit(l["levers"].([]any)[i].(map[string]any))
+		})
 	}
 	run("model/no label", lever(func(x map[string]any) { delete(x, "label") }))
 	run("model/value", lever(func(x map[string]any) { delete(x["values"].(map[string]any), "new") }), "levers.spec")
@@ -142,13 +147,37 @@ p.parse_args()`}
 	}, "levers.spec")
 	run("model/one name for two", lever(func(x map[string]any) { x["id"] = "sample" }), "levers.sample")
 	for name, at := range map[string]int{"before": 0, "after": 6} {
-		run("model/name of the cleaning "+name, func(t *testing.T, s t04.Source) {
-			var l map[string]any
-			t04.Must(t, json.Unmarshal(t04.Read(t, s.Dir+"/levers.json"), &l))
+		run("model/name of the cleaning "+name, levers(func(l map[string]any) {
 			l["levers"] = slices.Insert(l["levers"].([]any), at, any(map[string]any{"id": "spec", "kind": "set", "flag": "--other"}))
-			t04.Write(t, s.Dir+"/levers.json", t04.JSON(t, l))
-		}, "levers.spec")
+		}), "levers.spec")
 	}
+	// With one lever of the model, each flag of model.json has one, and what a preview or a
+	// batch adds is none of them, not even cut off. The levers of a cleaning stay as they were.
+	model := func(x any) bool { return x.(map[string]any)["kind"] == "model" }
+	drop := func(l map[string]any, lose func(any) bool) {
+		l["levers"] = slices.DeleteFunc(l["levers"].([]any), lose)
+	}
+	adds := func(l map[string]any, words ...string) { l["preview"].(map[string]any)["append"] = words }
+	run("model/not covered", levers(func(l map[string]any) {
+		drop(l, func(x any) bool { return x.(map[string]any)["id"] == "sample" })
+	}), "levers.--sample")
+	run("model/no such stage", levers(func(l map[string]any) {
+		drop(l, func(x any) bool { return !model(x) })
+		l["stage"] = 7
+	}), "levers.stage")
+	run("model/preview cut off", levers(func(l map[string]any) { adds(l, "--preview", "--spe", "new") }), "levers.preview.append.--spe")
+	run("model/preview cut off, one word", levers(func(l map[string]any) { adds(l, "--preview", "--spe=new") }), "levers.preview.append.--spe")
+	run("model/batch cut off", levers(func(l map[string]any) {
+		l["batch"] = map[string]any{"flag": "--sam", "file": "data/panel.csv", "units": []string{"a01-2025-09"}}
+	}), "levers.batch.flag")
+	run("cleaning/preview", levers(func(l map[string]any) {
+		drop(l, model)
+		adds(l, "--preview", "--spec=new")
+	}), "levers.preview.append.--spec")
+	run("cleaning/preview cut off", levers(func(l map[string]any) {
+		drop(l, model)
+		adds(l, "--preview", "--spe=new")
+	}))
 	run("model/other spelling", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
 	}, "levers.json")

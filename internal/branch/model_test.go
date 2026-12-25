@@ -107,6 +107,11 @@ func TestModelLevers(t *testing.T) {
 			values := map[string]any{"sample": map[string]any{"argv": []string{"sample"}}, "spec": map[string]any{"argv": []string{"spec"}}}
 			v["levers"] = append(v["levers"].([]any), map[string]any{"id": "joint", "kind": "model", "flag": "--joint", "values": values, "default": "sample"})
 		}},
+		// The preview has to be the command of the run, whatever a script takes for a flag.
+		"short flag of the preview": {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--spe", "old"} }},
+		"short joint":               {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--joi=spec"} }},
+		"short flag of the batch":   {levers: set("batch", map[string]any{"flag": "--sam", "file": "data/panel.csv", "units": []string{"z99-2025-01"}})},
+
 		"other stage":  {model: func(m map[string]any) { m["stage"].(map[string]any)["stage"] = 1 }},
 		"two settings": {model: patch("--spec", "new", set("sample", "common_lag"))},
 		"setting of another": {model: func(m map[string]any) {
@@ -260,7 +265,7 @@ func TestModelCommand(t *testing.T) {
 	}{
 		"in place":   {[]string{"--spec", "old", "x"}, []string{"--spec", "new", "x"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
 		"one word":   {[]string{"--spec=old", "x"}, []string{"--spec=new", "x"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
-		"left out":   {[]string{"x"}, []string{"x", "--spec", "new"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
+		"left out":   {[]string{"-"}, []string{"-", "--spec", "new"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
 		"to default": {[]string{"--spec", "new"}, []string{"--spec", "old"}, []Change{{Lever: "spec", Old: "new", New: "old"}}},
 		"two": {[]string{"--spec", "old", "--restore-record", "n0008", "--sample=original"}, []string{"--spec", "new", "--restore-record", "n0008", "--sample=common_lag"},
 			[]Change{{Lever: "sample", Old: "original", New: "common_lag"}, {Lever: "spec", Old: "old", New: "new"}}},
@@ -293,6 +298,23 @@ func TestModelCommand(t *testing.T) {
 		if flag, _, _ := strings.Cut(argv[len(argv)-1], "="); !errors.Is(e, ErrInvalid) || strings.HasPrefix(flag, "--") && !strings.Contains(e.Error(), flag) {
 			t.Errorf("%s: %v", name, e)
 		}
+	}
+	x, e := turned(t, b, nil, func(m map[string]any) {
+		engines := m["engines"].(map[string]any)
+		engines["r"].(map[string]any)["probe"] = engines["python"].(map[string]any)["probe"]
+	}, "--spec", "old")
+	must(t, e)
+	if e = x.admitsCommand(&Proposal{Input: Input{Scope: scopeModel}}); !errors.Is(e, ErrInvalid) || !strings.Contains(e.Error(), "engines.r.probe") {
+		t.Error(e)
+	}
+	// A fault of an option that nobody used does not hide which model a command says.
+	d, want := b.model, b.model.Base
+	d.Flags = maps.Clone(d.Flags)
+	d.Flags["--more"] = nil
+	d.Apply(&want, "--spec", "new")
+	steps := []baseline.Step{{Name: b.commands.Step, Pipeline: [][]string{{"run", "--spec", "new"}}}}
+	if c, issues := b.commands.Command(d, steps, nil); !slices.Equal(issues, []string{"flags.--more"}) || !reflect.DeepEqual(c.Settings, want) {
+		t.Error(issues, c.Settings)
 	}
 	b.levers["definition"] = Lever{ID: "definition", Kind: "option", Values: map[string]Value{"one": {}, "other": {}}}
 	b.values["definition"] = "one"
@@ -507,9 +529,11 @@ func TestModelConfined(t *testing.T) {
 		"record gone":    {Change{Lever: "sample", New: "common_lag"}, cut("membership", "n0008", "", ""), false, false},
 		"entered":        {Change{Lever: "products", New: "reselect"}, func(x tables) { add(out)(x); cut("unit", out, "in_sample", "1")(x) }, true, true},
 		// The list of the sample and the units have to say the same.
+		"left, no mark":           {Change{Lever: "sample", New: "common_lag"}, func(x tables) { both(x); cut("unit", unit, "in_sample", "")(x) }, true, true},
 		"left, still marked":      {Change{Lever: "sample", New: "common_lag"}, cut("sample", unit, "", ""), false, true},
 		"entered, not marked":     {Change{Lever: "products", New: "reselect"}, add(out), false, true},
 		"marked, not left":        {Change{Lever: "sample", New: "common_lag"}, cut("unit", unit, "in_sample", "0"), false, false},
+		"marked again":            {Change{Lever: "sample", New: "common_lag"}, cut("unit", out, "in_sample", ""), false, false},
 		"marked in another way":   {Change{Lever: "sample", New: "common_lag"}, func(x tables) { both(x); cut("unit", unit, "in_sample", "no")(x) }, false, true},
 		"sampled without a unit":  {Change{Lever: "products", New: "reselect"}, add("z99-2025-01"), false, true},
 		"weight of a kept sample": {Change{Lever: "sample", New: "common_lag"}, cut("sample", unit, "weight", "2"), false, false},
@@ -528,11 +552,31 @@ func TestModelConfined(t *testing.T) {
 			}
 		})
 	}
-	// A base can have its own way to mark what it left out.
-	cut("unit", out, "in_sample", "")(b.data)
-	v := &Preview{Status: "succeeded", Counts: map[string]int{}}
-	b.diff(&Proposal{Input: Input{Scope: scopeModel, Changes: []Change{{Lever: "vcov", New: "iid"}}}}, v, maps.Clone(b.data))
-	if !v.InScope {
-		t.Fatal(v.Outside)
+	// A fault that the base has too is still one, and so is one that the change hides. A base
+	// can have its own way to mark what it left out.
+	for name, c := range map[string]struct {
+		base, next func(tables)
+		outside    []string
+	}{
+		"kept, not marked":     {cut("unit", unit, "in_sample", "0"), nil, []string{unit}},
+		"left, not marked":     {cut("unit", unit, "in_sample", "0"), cut("sample", unit, "", ""), []string{unit}},
+		"kept, without a unit": {cut("unit", unit, "", ""), nil, []string{unit}},
+		"left out, marked":     {cut("unit", out, "in_sample", "1"), nil, []string{out}},
+		"left out, no mark":    {cut("unit", out, "in_sample", ""), nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := *b
+			x.data = maps.Clone(b.data)
+			c.base(x.data)
+			next := maps.Clone(x.data)
+			if c.next != nil {
+				c.next(next)
+			}
+			v := &Preview{Status: "succeeded", Counts: map[string]int{}}
+			x.diff(&Proposal{Input: Input{Scope: scopeModel, Changes: []Change{{Lever: "sample", New: "common_lag"}}}}, v, next)
+			if !slices.Equal(v.Outside, c.outside) || v.InScope != (c.outside == nil) {
+				t.Fatal(v.InScope, v.Outside)
+			}
+		})
 	}
 }

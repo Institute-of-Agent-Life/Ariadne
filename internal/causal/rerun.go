@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -190,11 +189,15 @@ func (r *Run) rerun(all []Equation, order Order) (Rerun, error) {
 		out.State = NoChange
 		return out, nil
 	}
-	if known && e.blocked {
-		out.Reasons = append(out.Reasons, "model_lever_missing")
-		return out, nil
-	}
-	if known {
+	if known && slices.ContainsFunc(e.levers.Levers, func(l branch.Lever) bool { return l.Kind == "model" }) {
+		// Only what the dispatcher would accept is offered.
+		no := (*refs.Refusal)(nil)
+		if err = branch.Turns(r.archive, r.Lineage); errors.As(err, &no) {
+			out.Reasons = append(out.Reasons, no.Reason)
+			return out, nil
+		} else if err != nil {
+			return out, err
+		}
 		if out.Options, err = r.options(m, want); err != nil {
 			return out, err
 		}
@@ -222,9 +225,9 @@ func (r *Run) options(m Mapping, want []string) ([]Option, error) {
 		}
 		for value := range l.Values {
 			next := l.Turn(e.argv, value)
-			s, err := e.settings(next)
-			if err != nil {
-				return nil, err
+			s := e.Settings
+			if e.Declaration.Apply(&s, l.Flag, l.Values[value].Argv.Word) != "" {
+				return nil, refs.ErrDamaged
 			}
 			terms := s.Terms
 			s.Terms = e.Settings.Terms
@@ -245,19 +248,6 @@ func (r *Run) options(m Mapping, want []string) ([]Option, error) {
 		return strings.Compare(a.Lever.Lever+" "+a.Lever.Value, b.Lever.Lever+" "+b.Lever.Value)
 	})
 	return out, nil
-}
-
-// settings applies the options of a command to the declared base.
-func (e *Estimate) settings(argv []string) (s estmodel.Settings, err error) {
-	s = e.Declaration.Base
-	for flag, values := range e.Declaration.Flags {
-		if patch, ok := values[option(argv, flag)]; ok {
-			if s, err = patched(s, patch); err != nil {
-				return s, err
-			}
-		}
-	}
-	return s, nil
 }
 
 // bound is what a derived run was made for. It never changes.

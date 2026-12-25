@@ -400,7 +400,7 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	for _, k := range union(b.data["unit"], t["unit"]) {
 		fields := []string{"numerator", "denominator", "value", "in_sample"}
 		old, next := b.valuesFor(b.data, "unit", k, fields...), b.valuesFor(t, "unit", k, fields...)
-		if p.Scope == scopeModel && !reflect.DeepEqual(b.resampled(t, k), t["unit"][k]) {
+		if p.Scope == scopeModel && !b.kept(t, k) {
 			outside[k] = true
 		}
 		if reflect.DeepEqual(b.data["unit"][k], t["unit"][k]) {
@@ -423,8 +423,13 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 			// A lever of the cleaning is held only to the membership of the sample.
 			continue
 		}
-		// A model chooses units that there are, and leaves the others as they were.
-		if !p.allows(b, "", k) || p.Scope == scopeModel && (old != nil && next != nil || t["unit"][k] == nil) {
+		// A model leaves the row of a unit that stays in the sample as it was.
+		if !p.allows(b, "", k) || p.Scope == scopeModel && old != nil && next != nil {
+			outside[k] = true
+		}
+	}
+	if p.Scope == scopeModel {
+		for _, k := range slices.Concat(b.misplaced(b.data), b.misplaced(t)) {
 			outside[k] = true
 		}
 	}

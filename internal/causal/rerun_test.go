@@ -305,25 +305,48 @@ func TestRerunSpelling(t *testing.T) {
 	}
 }
 
+// A run that no longer qualifies is the base of nothing, as the dispatcher would say.
+func TestRerunIneligible(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	l.edit(t, "full", "full", func(r *Run) {
+		line := *r.Lineage
+		line.Eligibility.Lineage.OK = false
+		r.Lineage = &line
+	})
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	if x := p.After[0].Reruns[0]; x.State != NotExecutable || !slices.Equal(x.Reasons, []string{"base_run_ineligible"}) || len(x.Options) != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
 // A command can say the same in other words, and then the same change is offered. What
 // no proposal could start from is not offered at all.
 func TestRerunOfAnyCommand(t *testing.T) {
+	full := []string{"--spec", "full"}
 	for name, c := range map[string]struct {
-		script [2]string
-		argv   []string
-		after  []string // nil if there is no option
+		file, old, next string
+		argv            []string
+		after           []string // nil if there is no option
 	}{
-		"one word": {[2]string{"required=True", "required=True"}, []string{"--spec=full"}, []string{"--spec=reduced"}},
-		"left out": {[2]string{"required=True", `default="full"`}, nil, []string{"--spec", "reduced"}},
-		"unknown flag": {[2]string{`parser.add_argument("--preview"`, `parser.add_argument("--note"); parser.add_argument("--preview"`},
+		"one word": {"estimate.py", "required=True", "required=True", []string{"--spec=full"}, []string{"--spec=reduced"}},
+		"left out": {"estimate.py", "required=True", `default="full"`, nil, []string{"--spec", "reduced"}},
+		"unknown flag": {"estimate.py", `parser.add_argument("--preview"`, `parser.add_argument("--note"); parser.add_argument("--preview"`,
 			[]string{"--spec", "full", "--note", "x"}, nil},
+		"flag without a lever": {"model.json", `"flags": {`, `"flags": {"--sample": {"original": {"sample": "original"}},`, full, nil},
+		"no such stage":        {"levers.json", `"stage": 0`, `"stage": 7`, full, nil},
+		"engine like another":  {"model.json", `"engines": {`, `"engines": {"other": {"probe": "python_version", "argv": ["other"], "version": "", "files": []},`, full, nil},
+		// The script takes these for --spec, so a preview would show the old model.
+		"preview cut off":           {"levers.json", `"--preview"`, `"--preview", "--spe", "full"`, full, nil},
+		"preview cut off, one word": {"levers.json", `"--preview"`, `"--preview", "--spe=full"`, full, nil},
+		"batch cut off":             {"levers.json", `"preview": {`, `"batch": {"flag": "--spe", "file": "data/panel.csv", "units": ["z99-2025-01"]}, "preview": {`, full, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := fixture(t)
 			l.full(t)
 			d, runs := l.real(t)
 			at := 0
-			base := variant(t, runs, "estimate.py", c.script[0], c.script[1], func(argv []string) []string {
+			base := variant(t, runs, c.file, c.old, c.next, func(argv []string) []string {
 				at = slices.Index(argv, "--spec")
 				return append(argv[:at:at], c.argv...)
 			})
@@ -344,6 +367,9 @@ func TestRerunOfAnyCommand(t *testing.T) {
 				if no := (*refs.Refusal)(nil); !errors.As(err, &no) || no.Reason != "model_lever_missing" {
 					t.Fatal(err)
 				}
+				_, err = d.Propose(branch.Input{RequestID: "direct", Base: branch.Base{Run: base.ID}, Scope: "model", Changes: []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}},
+					Label: "合成", Purpose: "核对", Reason: "合成", CreatedBy: "tester"})
+				is(t, err, branch.ErrInvalid)
 				return
 			}
 			if x.State != Ready || len(x.Options) != 1 || x.Options[0].Lever != (LeverValue{"spec", "--spec", "full", "reduced"}) || !slices.Equal(x.Options[0].Argv.After[at:], c.after) {

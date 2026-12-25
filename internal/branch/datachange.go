@@ -215,15 +215,14 @@ func (b *baseData) coherent(t tables) error {
 			return fmt.Errorf("%w: 成员 %s 的单位不在单位表", ErrInvalid, k)
 		}
 	}
-	for _, k := range sorted(t["sample"]) {
+	misplaced := b.misplaced(t)
+	for _, k := range misplaced {
 		if t["unit"][k] == nil {
 			return fmt.Errorf("%w: 样本单位 %s 不在单位表", ErrInvalid, k)
 		}
 	}
-	for _, k := range sorted(t["unit"]) {
-		if (b.get(t, "unit", k, "in_sample") == "1") != (t["sample"][k] != nil) {
-			return fmt.Errorf("%w: 单位 %s 的入样标志与样本名单不一致", ErrInvalid, k)
-		}
+	if len(misplaced) > 0 {
+		return fmt.Errorf("%w: 单位 %s 的入样标志与样本名单不一致", ErrInvalid, misplaced[0])
 	}
 	if x := b.commands.Batch; x != nil {
 		if k := x.overlaps(t["unit"]); k != "" {

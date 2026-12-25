@@ -237,6 +237,40 @@ type Origin struct {
 	Values []string          `json:"values"`
 }
 
+// Fault is the place of the first option that is not a value for the setting of its flag.
+// Even an unused one is part of the declaration.
+func (d ModelDecl) Fault() string {
+	for _, flag := range slices.Sorted(maps.Keys(d.Flags)) {
+		if Field(flag) == "" || len(d.Flags[flag]) == 0 {
+			return "flags." + flag
+		}
+		for _, value := range slices.Sorted(maps.Keys(d.Flags[flag])) {
+			s := d.Base
+			if at := d.Apply(&s, flag, value); at != "" {
+				return at
+			}
+		}
+	}
+	return ""
+}
+
+// Confused names two engines that one probe or one command stands for.
+func (d ModelDecl) Confused() []string {
+	names := slices.Sorted(maps.Keys(d.Engines))
+	for i, name := range names {
+		for _, other := range names[:i] {
+			a, b := d.Engines[name], d.Engines[other]
+			if a.Probe == b.Probe {
+				return []string{"engines." + name + ".probe", "engines." + other + ".probe"}
+			}
+			if slices.Equal(a.Argv, b.Argv) {
+				return []string{"engines." + name + ".argv", "engines." + other + ".argv"}
+			}
+		}
+	}
+	return nil
+}
+
 // Model reads model.json. What it leaves out never looks like something that it
 // says: a stage is not valid, and only an explicit null means unweighted.
 func Model(raw []byte) (d ModelDecl, _ error) {

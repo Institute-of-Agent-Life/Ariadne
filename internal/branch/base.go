@@ -326,11 +326,15 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 		return nil, fmt.Errorf("%w: %v", ErrStale, e)
 	}
 	defer v.Close()
-	r := lineage.Open(dir)
+	return load(v, lineage.Open(dir))
+}
+
+// load reads a base from its archive alone.
+func load(v *baseline.VerifiedRun, r *lineage.Run) (*baseData, error) {
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
 	}
-	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, columns: map[string][]string{}, outputs: map[string]string{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	b := &baseData{Base: Base{Run: r.ID, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, columns: map[string][]string{}, outputs: map[string]string{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
 	if b.manifest.Spec == nil {
 		return nil, ErrInvalid
 	}
@@ -371,7 +375,7 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 		}
 		b.data[level], b.columns[level] = s.table, s.columns
 	}
-	if e = b.parseLevers(); e != nil {
+	if e := b.parseLevers(); e != nil {
 		return nil, fmt.Errorf("%w: levers.json: %v", ErrInvalid, e)
 	}
 	b.history = Inherited(v)
@@ -595,15 +599,14 @@ func (b *baseData) parseLevers() error {
 	}
 	// A script can accept abbreviated long options. Only the full declared
 	// names are unambiguous to both the proposal and the argv rewriter.
+	names := []string{}
+	for _, lever := range l.Levers {
+		names = append(names, lever.Flag)
+	}
 	for _, arg := range argv[1:] {
 		flag, _, _ := strings.Cut(arg, "=")
-		if !strings.HasPrefix(flag, "--") || flags[flag] {
-			continue
-		}
-		for _, lever := range l.Levers {
-			if strings.HasPrefix(lever.Flag, flag) {
-				return fmt.Errorf("%w: argv 参数 %q 可能是 %q 的缩写，请使用完整旗标", ErrInvalid, arg, lever.Flag)
-			}
+		if whole := short(flag, names); whole != "" && !flags[flag] {
+			return fmt.Errorf("%w: argv 参数 %q 可能是 %q 的缩写，请使用完整旗标", ErrInvalid, arg, whole)
 		}
 	}
 	if l.Preview != nil {
