@@ -256,7 +256,10 @@ func (src reader) readRun(runs, id, focus string) (*observation, error) {
 	var l branch.Levers
 	data, e := v.Evidence("evidence/files/levers.json")
 	r.leversHash = digest(data)
-	if e != nil || json.Unmarshal(data, &l) != nil || l.Schema != "ariadne.levers/v1" || l.Study != r.Study {
+	if e == nil {
+		_, e = DecodeUnique(data, &l)
+	}
+	if e != nil || l.Schema != "ariadne.levers/v1" || l.Study != r.Study {
 		r.Reasons = append(r.Reasons, "缺少有效槓桿聲明")
 	} else if e = r.command(m, l); e != nil {
 		r.Reasons = append(r.Reasons, e.Error())

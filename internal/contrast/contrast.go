@@ -109,12 +109,15 @@ func incompatible(base, ref, r *observation) []string {
 	if ref.Term != r.Term {
 		reasons = append(reasons, "目標項不同")
 	}
-	hint := modelHint(ref, r)
+	hint, unrecorded := modelHint(ref, r)
 	if ref.Model != r.Model || hint != "" {
 		reasons = append(reasons, "模型不同")
 	}
 	if hint != "" {
 		reasons = append(reasons, hint)
+	}
+	if unrecorded {
+		reasons = append(reasons, "較早的運行沒有記下模型槓桿")
 	}
 	if ref.Workdir != r.Workdir || ref.leversHash != r.leversHash || !reflect.DeepEqual(ref.normalized, r.normalized) {
 		reasons = append(reasons, "估計命令不同")
@@ -136,24 +139,33 @@ func incompatible(base, ref, r *observation) []string {
 // comparisons are the ones that are made for two models, by the setting that differs.
 var comparisons = map[string]string{"terms": "分步比較", "sample": "分步比較", "inference": "誤差處理並列", "products": "名單進出", "engine": "雙引擎比較"}
 
-// modelHint says how the levers of the model differ, and what to use instead.
-func modelHint(ref, r *observation) string {
+// modelHint says how the levers of the model differ, and what to use instead. A lever
+// that one side did not record tells nothing about its value there.
+func modelHint(ref, r *observation) (hint string, unrecorded bool) {
 	var changes, use []string
+	if ref.models == nil || r.models == nil {
+		return "", false // the levers could not be read, which is a reason of its own
+	}
+	for id := range ref.models {
+		unrecorded = unrecorded || r.models[id] == ""
+	}
 	for _, id := range slices.Sorted(maps.Keys(r.models)) {
-		if !slices.Equal(ref.Levers[id], r.Levers[id]) {
+		if ref.models[id] == "" {
+			unrecorded = true
+		} else if !slices.Equal(ref.Levers[id], r.Levers[id]) {
 			changes = append(changes, fmt.Sprintf("%s %v → %v", id, ref.Levers[id], r.Levers[id]))
 			use = append(use, comparisons[studydecl.Field(r.models[id])])
 		}
 	}
 	if len(changes) == 0 {
-		return ""
+		return "", unrecorded
 	}
 	slices.Sort(use)
-	hint := strings.Join(changes, "，") + "，請改用"
+	hint = strings.Join(changes, "，") + "，請改用"
 	if use = slices.Compact(use); len(use) > 1 {
 		hint += "（每次只比一種差別）"
 	}
-	return hint + strings.Join(use, "、")
+	return hint + strings.Join(use, "、"), unrecorded
 }
 func delta(old, next []string) KeyDelta {
 	d := KeyDelta{[]string{}, []string{}}
@@ -203,7 +215,7 @@ func compare(base, ref, r *observation, trace string, sweep *SweepEvidence) Row 
 		d.Model = append(d.Model, "目標項不同")
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.Levers)) {
-		if slices.Equal(ref.Levers[k], r.Levers[k]) {
+		if slices.Equal(ref.Levers[k], r.Levers[k]) || r.models[k] != "" && ref.models[k] == "" {
 			continue
 		}
 		in := &d.Definition
