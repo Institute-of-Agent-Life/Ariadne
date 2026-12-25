@@ -100,6 +100,22 @@ var kinds = map[string]place{
 	"audit":           {lock: Library, top: "coding", group: "audits", tail: "events.jsonl", shape: lines, seq: true},
 	"recheck":         {lock: Library, top: "coding", group: "rechecks", tail: "events.jsonl", shape: lines, seq: true},
 
+	// A coding is a snapshot, so what is measured does not change when somebody
+	// goes on judging.
+	"coding":              {lock: Library, top: "codings"},
+	"denominator":         {lock: Library, top: "denominators"},
+	"undetermined_policy": {lock: Library, top: "undetermined-policies"},
+	"measurement":         {lock: Library, top: "measures"},
+	// All that is stored of the measures is listed in one log, since a folder does
+	// not say what it has lost.
+	"measure_log":     {lock: Library, top: "measure-logs", tail: "measures.jsonl", shape: lines, sole: true, seq: true},
+	"measure_log_end": {lock: Library, top: "measure-log-ends"},
+	"measure_export":  {lock: Library, top: "measure-exports", tail: "exports.jsonl", shape: lines, sole: true, seq: true},
+	"measure_use":     {lock: Library, top: "uses", tail: "uses.jsonl", shape: lines, sole: true, seq: true},
+	"upgrade":         {lock: Library, top: "upgrades", group: "requests", shape: single},
+	"upgrade_step":    {lock: Library, top: "upgrades", group: "steps", tail: "steps.jsonl", shape: lines, seq: true},
+	"leakcheck":       {lock: Library, top: "leakchecks", shape: single},
+
 	"construct":  {lock: Models, top: "dictionary", group: "constructs"},
 	"measure":    {lock: Models, top: "dictionary", group: "measures"},
 	"model":      {lock: Models, top: "models"},

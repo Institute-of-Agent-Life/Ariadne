@@ -21,6 +21,7 @@ type Store struct {
 	Journal *refs.Journal
 	Library *library.Store
 	Runs    Runs
+	Coding  CodingSource
 	// Activity tells which results were already shown. Without it nobody can
 	// say that a rule was written before the results were seen.
 	Activity Activity
@@ -122,12 +123,15 @@ func (s *Store) read(study refs.Study, fn func(*reader) error) error {
 	})
 }
 
+func request(study refs.Study, by refs.Actor, id, op string, body any) refs.Request {
+	return refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: locks}
+}
+
 func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, plan func(*reader, *refs.Tx) error) (refs.Result, error) {
 	if !by.IsResearcher() {
 		return refs.Result{}, refs.ErrIdentity
 	}
-	q := refs.Request{Study: study, ID: id, Op: op, Body: body, By: by, Locks: locks}
-	return s.Journal.Write(q, func(tx *refs.Tx) error {
+	return s.Journal.Write(request(study, by, id, op, body), func(tx *refs.Tx) error {
 		r := s.at(&tx.View)
 		defer r.close()
 		return plan(r, tx)
@@ -142,6 +146,9 @@ func (s *Store) put(study refs.Study, by refs.Actor, h library.Head, kind string
 		}
 		return err
 	})
+	if err == nil && len(out.Outputs) == 0 { // the id is that of something else
+		err = refs.ErrConflict
+	}
 	if err != nil {
 		return refs.Object{}, err
 	}

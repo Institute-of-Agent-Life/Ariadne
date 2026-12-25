@@ -285,7 +285,7 @@ func TestDenominators(t *testing.T) {
 	equal(t, count(), Denominators{4, 2})
 
 	// What it left out stays out until the study takes that back.
-	l.made.list = []Use{{"measure", jia, "m", 1}}
+	l.made.list = []Use{{"measure", jia, "m", 1, ""}}
 	l.withdraws(ruleset)
 	list, err := l.Consequences(me, ruleset)
 	must(t, err)
