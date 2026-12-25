@@ -531,29 +531,39 @@ func (r *Runner) Approve(ctx context.Context, id string, c policy.Checks, approv
 	if j.Kind == "model_turn" {
 		return policy.ResumeExternal(r.s, id, c, approved, reason, r.Deliver(ctx))
 	}
+	if spec, t, x, e := r.again(j); approved && e == nil && x.reason == "" {
+		if e = r.clear(spec, t, r.report(spec, j.Tool, x), asIs); e != nil {
+			return nil, e
+		}
+	}
 	return policy.ResumeExternal(r.s, id, c, approved, reason, func(j *jobs.Job) error { return r.repeat(ctx, j) })
 }
 
-// repeat carries out a call that waited, from the reply that asked for it.
+// again plans a call that waited, from the reply that asked for it.
+func (r *Runner) again(j *jobs.Job) (spec Spec, t jobs.Task, x plannedCall, e error) {
+	if spec, t, e = r.spec(j.TaskID); e != nil {
+		return spec, t, x, e
+	}
+	asked, e := r.s.Get(j.Parent)
+	if e != nil {
+		return spec, t, x, e
+	}
+	_, turn, e := r.s.Turn(asked)
+	if e != nil {
+		return spec, t, x, e
+	}
+	i := slices.IndexFunc(turn.Response.ToolCalls, func(c jobs.ToolCall) bool { return c.ID == j.CallID })
+	if i < 0 || hash(turn.Response.ToolCalls[i].Arguments) != j.ArgumentsSHA256 {
+		return spec, t, x, jobs.ErrUnverified
+	}
+	x, e = r.plan(spec, t, turn.Response.ToolCalls[i], false)
+	return spec, t, x, e
+}
+
+// repeat carries out a call that waited.
 func (r *Runner) repeat(ctx context.Context, j *jobs.Job) error {
 	e := func() error {
-		spec, t, e := r.spec(j.TaskID)
-		if e != nil {
-			return e
-		}
-		asked, e := r.s.Get(j.Parent)
-		if e != nil {
-			return e
-		}
-		_, turn, e := r.s.Turn(asked)
-		if e != nil {
-			return e
-		}
-		i := slices.IndexFunc(turn.Response.ToolCalls, func(c jobs.ToolCall) bool { return c.ID == j.CallID })
-		if i < 0 || hash(turn.Response.ToolCalls[i].Arguments) != j.ArgumentsSHA256 {
-			return jobs.ErrUnverified
-		}
-		x, e := r.plan(spec, t, turn.Response.ToolCalls[i], false)
+		spec, t, x, e := r.again(j)
 		if e != nil {
 			return e
 		}

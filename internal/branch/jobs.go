@@ -13,6 +13,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 )
 
@@ -118,6 +119,7 @@ func (d *Dispatcher) registrationStore(p *Proposal, b *baseData) *jobs.Store {
 }
 func (d *Dispatcher) storeWith(resolve policy.Resolver) *jobs.Store {
 	s := &jobs.Store{Root: d.work, Fault: d.interrupt, Restore: d.restoreJobRegistration, Started: d.recordStart, Debit: d.debit, CheckVoid: func(j *jobs.Job) error { return d.void(j, false) }, Void: func(j *jobs.Job) error { return d.void(j, true) }, Validate: d.validateGrant, Inspect: d.inspect, Commit: d.commitJob}
+	s.Identify = func(t jobs.Task) jobs.Task { return lineage.Identify(d.work, d.runs.Name(), t) }
 	policy.Attach(s, resolve)
 	s.Clear = d.sourced
 	s.CheckConflict = d.checkConflict
@@ -972,15 +974,16 @@ func (d *Dispatcher) agentReady(request, id string) error {
 // agentTask reads the task of an agent that asks for work on a proposal. The
 // proposal has to be of the same study.
 func (d *Dispatcher) agentTask(id string, own jobs.Task) (jobs.Task, error) {
-	t, e := readJSON[jobs.Task](d.work, "tasks/"+id+"/task.json")
+	stored, e := readJSON[jobs.Task](d.work, "tasks/"+id+"/task.json")
 	if e != nil {
 		return own, ErrConflict
 	}
+	t := lineage.Identify(d.work, d.runs.Name(), *stored)
 	same, e := t.SameStudy(own)
 	if e == nil && !same {
 		e = ErrConflict
 	}
-	return *t, e
+	return t, e
 }
 func (d *Dispatcher) boundTask(p *Proposal, b *baseData, j jobs.Binding) (jobs.Task, error) {
 	t := task(p, b, j)
@@ -1018,7 +1021,7 @@ func (d *Dispatcher) objectFor(j *jobs.Job, p *Proposal, b *baseData) (policy.Ob
 	if p.Code != nil && (j.CodeChange != p.Code.ID || p.change == nil) {
 		return policy.Object{}, ErrStale
 	}
-	o := policy.Object{Study: b.commands.Study, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
+	o := policy.Object{Study: b.commands.Study, Synthetic: jobs.KindOf(b.decl.Synthetic), BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{p.Scope}}
 	for _, step := range b.manifest.Steps {
 		o.WallSeconds += int64(step.TimeoutSeconds)
 		if j.Kind == "preview" {

@@ -253,6 +253,7 @@ func TestTyped(t *testing.T) {
 		"trials/k/sessions/s/end.json":          `{"retell":{"basis":"typed basis","free":"typed answer","steps":[{"which":"typed step"}]},"answers":{"record":"ours record"}}`,
 		"trials/k/decisions/d.json":             `{"reason":"kept reason","failing_step":"typed step","hypothesis_outcome":"typed hypothesis","tool_outcome":"typed tool"}`,
 		"trials/k/revisions/r/v1.json":          `{"decision_ref":"ours decision","original":"typed original","change":"typed change","conditions":"typed conditions","affected":"typed part","acceptance":"typed test","exception":"typed exception"}`,
+		"policy/s/v1.json":                      `{"schema":"ariadne.policy/v1","grants":[{"id":"ours grant"}]}`,
 		"policy/reviews/r.json":                 `{"reason":"kept reason","autonomy":"ours autonomy"}`,
 		"egress/t/i.json":                       `{"reason":"kept reason","kind":"ours kind"}`,
 		"drafts/d/v1.json":                      `{"draft_id":"ours draft","content":{"rule":"kept rule","free":["kept item"],"parts":[{"label":"kept label","to":{"unit":"kept unit"}}]}}`,

@@ -181,7 +181,7 @@ func (c *catalog) references(class Class, data []byte) (n node, ok bool) {
 // declaration. Copied sources and outputs hold other people's field names.
 func (c *catalog) own(p string, f source) node {
 	switch {
-	case f.class == Archive || f.class == Control || f.class == Unknown || f.via == "private" || f.via == "lines":
+	case f.class == Archive || f.class == Control || f.class == Unknown || f.class == Policy || f.via == "private" || f.via == "lines":
 		return node{}
 	case (f.class == Proposal || f.class == PreviewFile) && f.schema == "":
 		return node{}
@@ -428,6 +428,9 @@ func (c *catalog) place(f source) owner {
 	case "pending", "folder":
 		if s, ok := decisions.StudyOf(f.id); ok {
 			return c.of(Study(s))
+		}
+		if f.class == Policy && f.id != c.study.ID {
+			return foreign // from before the name of the directory said the kind
 		}
 		return unknown
 	}

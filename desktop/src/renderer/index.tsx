@@ -7,6 +7,7 @@ import './theme.css'
 import './style.css'
 import './tree.css'
 import './maps.css'
+import './research.css'
 import { App } from './App'
 import { CloseDialog } from './desk/CloseDialog'
 

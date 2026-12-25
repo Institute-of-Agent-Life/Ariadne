@@ -210,13 +210,16 @@ func (s *Store) lacks(study refs.Study, target record.Ref, claim string) (*Lack,
 		return nil, err
 	}
 	var o policy.Object
-	if json.Unmarshal(raw, &o) != nil || o.Study != study.ID {
+	if json.Unmarshal(raw, &o) != nil {
 		return nil, refs.ErrStudy
+	}
+	if owner, err := o.Owner("提案 " + p.ID); err != nil || owner != study {
+		return nil, errors.Join(refs.ErrStudy, err)
 	}
 	if p.Code == nil {
 		o.Scripts = nil // a proposal that keeps the scripts runs none
 	}
-	rules, err := policy.Current(store, study.ID)
+	rules, err := policy.Current(store, study)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,10 @@ package library
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -29,17 +33,74 @@ func TestP10_R01_02_Start(t *testing.T) {
 
 	again := open(t, l.dir)
 	again.HasRuns = func(s refs.Study) (bool, error) { return s != study, nil }
-	list, err := again.Starts()
+	list, left, err := again.Starts()
 	must(t, err)
 	equal(t, list, []Listed{{study, root.Ref, text, false}})
+	if len(left) != 0 {
+		t.Fatal(left)
+	}
 
 	_, err = l.SaveStart(refs.Study{ID: "empty", Synthetic: true}, me, StartRequest{RequestID: "r"})
 	is(t, err, refs.ErrInvalid)
-	list, err = l.Starts()
+	list, _, err = l.Starts()
 	must(t, err)
 	if len(list) != 1 {
 		t.Fatal("an empty start made a study", list)
 	}
+}
+
+// What is wrong with one study is said of that study. The others are listed, also
+// the one with the same id that is of the other kind.
+func TestStartsApart(t *testing.T) {
+	t.Parallel()
+	bad, twin, other := refs.Study{ID: "a", Synthetic: true}, refs.Study{ID: "a"}, refs.Study{ID: "b", Synthetic: true}
+	write := func(text string) func(*testing.T, *lab, string) {
+		return func(t *testing.T, _ *lab, file string) { must(t, os.WriteFile(file, []byte(text), 0600)) }
+	}
+	for name, spoil := range map[string]func(*testing.T, *lab, string){
+		"cut off":      write(`{"kind":"question","orig`),
+		"empty file":   write(""),
+		"null":         write("null"),
+		"no member":    write("{}"),
+		"null members": write(`{"kind":null,"original":null,"question":null,"phenomenon":null,"literature":null,"data":null,"wordings":null}`),
+		"no version":   func(t *testing.T, _ *lab, file string) { must(t, os.Remove(file)) },
+		"no first one": func(t *testing.T, _ *lab, file string) {
+			must(t, os.Rename(file, filepath.Join(filepath.Dir(file), "v2.json")))
+		},
+		"a folder": func(t *testing.T, _ *lab, file string) { must(t, os.Remove(file)); must(t, os.Mkdir(file, 0700)) },
+		"unknown runs": func(t *testing.T, l *lab, _ string) {
+			l.HasRuns = func(s refs.Study) (bool, error) {
+				if s == bad {
+					return false, errors.New("unreadable")
+				}
+				return true, nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := fresh(t)
+			for i, s := range []refs.Study{bad, twin, other} {
+				_, err := l.SaveStart(s, me, StartRequest{RequestID: fmt.Sprint(i), Kind: "question", Original: "合成问题"})
+				must(t, err)
+			}
+			spoil(t, l, filepath.Join(l.dir, "starts", bad.Dir(), "v1.json"))
+			list, left, err := l.Starts()
+			must(t, err)
+			if len(list) != 2 || !slices.ContainsFunc(list, func(x Listed) bool { return x.Study == twin }) || !slices.ContainsFunc(list, func(x Listed) bool { return x.Study == other }) {
+				t.Errorf("%+v", list)
+			}
+			if len(left) != 1 || left[0].Study != bad || left[0].Err == nil {
+				t.Errorf("%+v", left)
+			}
+		})
+	}
+	t.Run("no list of studies", func(t *testing.T) {
+		l := fresh(t)
+		must(t, os.WriteFile(filepath.Join(l.dir, "starts"), nil, 0600))
+		if list, left, err := l.Starts(); err == nil {
+			t.Fatal(list, left)
+		}
+	})
 }
 
 func TestStartKinds(t *testing.T) {
@@ -52,7 +113,7 @@ func TestStartKinds(t *testing.T) {
 		q.Literature = append(q.Literature, Reading{l.source[id]})
 	}
 	l.begin(t, 0, q)
-	list, err := l.Starts()
+	list, _, err := l.Starts()
 	must(t, err)
 	if list[0].Text != s.Story.Starts.Literature.Sources[0] {
 		t.Fatal(list)
@@ -173,6 +234,64 @@ func TestP10_R04_02_Observation(t *testing.T) {
 	l.direct(t, 0, plan(whole.Ref))
 }
 
+// What is asked is not what was seen, and files alone show nothing.
+func TestObservationIsNeeded(t *testing.T) {
+	t.Parallel()
+	for name, q := range map[string]StartRequest{
+		"question": {Kind: "question", Original: "回复会影响录用吗？"},
+		"data":     {Kind: "data", Data: []Named{{"a.csv", 1, fs.Hash(nil)}}},
+	} {
+		l := fresh(t)
+		seen := Observed{Scene: "选择页", Falsifiers: []string{"自行选择也抱怨"}}
+		q.Phenomenon = &seen
+		o := l.begin(t, 0, q)
+		if x := decode[Start](t, o); x.Phenomenon.State != Note || x.Phenomenon.Observation != "" {
+			t.Errorf("%s: %+v", name, x.Phenomenon)
+		}
+		_, err := l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)})
+		refused(t, err, "phenomenon_incomplete")
+		seen.Observation = "有人抱怨被代选"
+		q.Phenomenon = &seen
+		o = l.begin(t, 1, q)
+		if x := decode[Start](t, o); x.Phenomenon.State != Complete || x.Original != q.Original {
+			t.Errorf("%s: %+v", name, x)
+		}
+		l.direct(t, 0, plan(o.Ref))
+	}
+}
+
+// What is stored as complete, but is not, is damaged and gives no direction.
+func TestCompleteHasEverything(t *testing.T) {
+	t.Parallel()
+	words, against := "有人抱怨被代选", []string{"自行选择也抱怨"}
+	for name, c := range map[string]struct {
+		seen  Observed
+		state string
+		sound bool // as a stored start
+		ok    bool // for a direction
+	}{
+		"whole":              {Observed{"选择页", words, against}, Complete, true, true},
+		"no scene":           {Observed{" ", words, against}, Complete, false, false},
+		"no observation":     {Observed{"选择页", "", against}, Complete, false, false},
+		"no falsifiers":      {Observed{"选择页", words, []string{}}, Complete, false, false},
+		"a blank falsifier":  {Observed{"选择页", words, []string{" "}}, Complete, false, false},
+		"a note may lack it": {Observed{"", words, []string{}}, Note, true, false},
+	} {
+		l := fresh(t)
+		x := Start{Kind: "phenomenon", Original: words, Phenomenon: &Phenomenon{c.seen, c.state}, Wordings: []Wording{}}
+		o, err := l.put(study, me, l.head(refs.Sole, 0), "start", x, func(*Reader) (any, error) { return x, nil })
+		must(t, err)
+		if err := Whole(o); (err == nil) != c.sound {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err = l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)}); c.ok {
+			must(t, err)
+		} else {
+			refused(t, err, "phenomenon_incomplete")
+		}
+	}
+}
+
 func TestP10_R03_04_Idea(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
@@ -245,15 +364,15 @@ func TestP10_R18_02_Empty(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	l.HasRuns = func(refs.Study) (bool, error) { return false, nil }
-	if list, err := l.Starts(); err != nil || len(list) != 0 {
-		t.Fatal(list, err)
+	if list, left, err := l.Starts(); err != nil || len(list)+len(left) != 0 {
+		t.Fatal(list, left, err)
 	}
 	d := decode[Direction](t, l.direct(t, 0, plan(l.notice(t, true))))
 	if out := l.outlook(t, d); !out.Competing || !out.Undecided {
 		t.Fatalf("%+v", out)
 	}
-	if list, err := l.Starts(); err != nil || len(list) != 1 || list[0].HasRuns {
-		t.Fatal(list, err)
+	if list, left, err := l.Starts(); err != nil || len(list) != 1 || len(left) != 0 || list[0].HasRuns {
+		t.Fatal(list, left, err)
 	}
 }
 
@@ -450,12 +569,23 @@ func TestRunEvidence(t *testing.T) {
 	o, err := l.AddEvidence(study, me, EvidenceRequest{l.head("d", 1), "o", Cite{Ref: run}, "a", "看过结果"})
 	must(t, err)
 	d := decode[Direction](t, o)
-	if out := l.outlook(t, d); out.Undecided {
+	if out := l.outlook(t, d); out.Undecided || !reflect.DeepEqual(out.Evidence, []Standing{{"o", run, true, nil}}) {
 		t.Fatalf("%+v", out)
 	}
-	// A run that is quarantined later decides nothing any more.
+	// A run that is quarantined later decides nothing any more. The judgment
+	// about it stays.
 	archive.err = refs.ErrDigest
-	if out := l.outlook(t, d); !out.Undecided {
+	if out := l.outlook(t, d); !out.Undecided || !reflect.DeepEqual(out.Evidence, []Standing{{"o", run, false, []string{"run_unavailable"}}}) {
+		t.Fatalf("%+v", out)
+	}
+	if len(d.Observations[0].Evidence) != 1 {
+		t.Fatalf("%+v", d.Observations)
+	}
+	// So it is with an observation that tells nothing apart.
+	for i := range d.Explanations {
+		d.Explanations[i].Predictions = nil
+	}
+	if out := l.outlook(t, d); out.Theory["o"] != Unknown || len(out.Evidence) != 1 || out.Evidence[0].OK {
 		t.Fatalf("%+v", out)
 	}
 	run.ID = "r2"

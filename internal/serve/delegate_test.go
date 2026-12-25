@@ -27,6 +27,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/yuki/yukitest"
 )
 
@@ -215,13 +216,13 @@ func (l *lab) prices(p map[string]int64) {
 }
 func (l *lab) publish(edit func(*policy.Policy)) {
 	l.Helper()
-	p, e := policy.Current(l.desk.s, "t01")
+	p, e := policy.Current(l.desk.s, refs.Study{ID: "t01", Synthetic: true})
 	must(l.T, e)
-	p.Study = "t01"
+	p.Study, p.Synthetic = "t01", jobs.Synthetic
 	p.Channels, p.Grants = map[string]policy.Channel{}, nil
 	for id, action := range map[string]string{"helper": "assist_code", "yuki": "yuki_delegate"} {
 		p.Channels[id] = policy.Channel{Fingerprint: l.fps[id], Autonomy: "explore", Egress: "summary"}
-		p.Grants = append(p.Grants, policy.Grant{ID: id, Fingerprint: l.fps[id], Action: action, Object: policy.Object{Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 60}, ExpiresAt: time.Now().Add(time.Hour)})
+		p.Grants = append(p.Grants, policy.Grant{ID: id, Fingerprint: l.fps[id], Action: action, Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha, WallSeconds: 60}, ExpiresAt: time.Now().Add(time.Hour)})
 	}
 	if edit != nil {
 		edit(&p)
@@ -297,7 +298,7 @@ func (l *lab) refused(status int, code, path string, body any) {
 func (l *lab) probe(id string) string {
 	l.Helper()
 	var a struct{ Executor string }
-	l.ask("channels/"+id+"/probe", object{"request_id": "probe-" + id + "-" + fmt.Sprint(time.Now().UnixNano()), "body": object{"study": "t01"}}, &a)
+	l.ask("channels/"+id+"/probe", object{"request_id": "probe-" + id + "-" + fmt.Sprint(time.Now().UnixNano()), "body": object{"study": "t01", "synthetic": true}}, &a)
 	if a.Executor == "" {
 		l.Fatal(id)
 	}
@@ -902,7 +903,7 @@ func (l *lab) channels() []channelView {
 	var v struct {
 		Channels []channelView `json:"channels"`
 	}
-	l.ask("channels", nil, &v)
+	l.ask("channels?study=t01&synthetic=true", nil, &v)
 	return v.Channels
 }
 
@@ -1006,8 +1007,8 @@ func TestBackgroundNamesItsObject(t *testing.T) {
 		l.reaches(tasks[name], "running")
 	}
 	allow := func(edit func(*policy.Object)) {
-		o := policy.Object{Study: "t01", BaseRunSHA256: l.sha}
-		p, e := policy.Current(l.desk.s, "t01")
+		o := policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha}
+		p, e := policy.Current(l.desk.s, refs.Study{ID: "t01", Synthetic: true})
 		must(t, e)
 		p.Grants = slices.DeleteFunc(p.Grants, func(g policy.Grant) bool { return g.Action == "background" })
 		if edit != nil {
@@ -1093,6 +1094,8 @@ func TestSelectionOfAnotherRun(t *testing.T) {
 	for what, bad := range map[string][]byte{
 		"half":   whole[:len(whole)/2],
 		"edited": bytes.Replace(whole, []byte(`"status":"ok"`), []byte(`"status":"path_blocked"`), 1),
+		"unsaid": bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1),
+		"null":   bytes.Replace(whole, []byte(`"synthetic":true`), []byte(`"synthetic":null`), 1),
 	} {
 		if bytes.Equal(bad, whole) {
 			t.Fatal(what)
@@ -1422,58 +1425,106 @@ func TestRepeatedRequestSaysHowItStands(t *testing.T) {
 	}
 }
 
+// earlierSeal is the digest under which a delegation was shown before the kind of a study
+// was recorded, from the bytes that were stored then. This is the format of that time.
+func (l *lab) earlierSeal(errand, task []byte, goal, content string) string {
+	origin := "delegate-" + digest(strings.Join([]string{"t01", l.sha, "", "", goal}, "\n"))[:32]
+	channel := `{"id":"yuki","provider":"yuki","credential":{"file":` + string(raw(l.T, l.tools+"/token")) + `},"endpoint":` + string(raw(l.T, l.yuki.URL)) + `,"entry":"synthetic-entry","device_id":"device-1","instance_id":"instance-1"}`
+	return digest(`{"delegation":` + string(errand) + `,"task":` + string(task) + `,"action":"yuki_delegate","origin_step":"` + origin + `","channel":` + channel + `,"content":` + content + `}`)
+}
+
 // The task of a delegation from before the kind of a study was recorded lacks it.
-// The same request finds that task again, whether it was confirmed by then or
-// not, and leaves it as it is.
+// The same request finds that task again, whether it was only shown, confirmed or done
+// by then, and leaves it as it is. What the researcher saw keeps its digest.
 func TestEarlierDelegation(t *testing.T) {
 	t.Parallel()
-	for _, confirmed := range []bool{true, false} {
+	for _, was := range []string{"shown", "confirmed", "done"} {
 		l := newLab(t)
-		in := l.want("work", "yuki", "核對產品月的規則。")
-		made := l.shown(in)
-		if confirmed {
+		const goal = "核對產品月的規則。"
+		in := l.want("work", "yuki", goal)
+		var made struct {
+			labAnswer
+			Content json.RawMessage `json:"content"`
+		}
+		l.ask("delegations", in, &made)
+		in["content_sha256"] = made.SHA256
+		switch was {
+		case "confirmed":
+			l.at("delegation-confirmed", func() error { return errors.New("cut") })
+			if code, got := l.call("delegations", in); code == 200 {
+				t.Fatal(string(got))
+			}
+			l.hook.Store(nil)
+		case "done":
 			l.ask("delegations", in, &made)
 			l.reaches(made.Task, "completed")
 		}
 		l.shut(l.api)
-		file, log := l.work+"/tasks/"+made.Task+"/task.json", l.work+"/events.jsonl"
-		whole := contents(t, file)
-		earlier := bytes.Replace(whole, []byte(`"synthetic":true,`), nil, 1)
-		if n := bytes.Count(contents(t, log), whole); n != 1 || bytes.Equal(earlier, whole) {
-			t.Fatal(n, string(whole))
+		const said = `"synthetic":true,`
+		log, dir := l.work+"/events.jsonl", l.work+"/tasks/"+made.Task
+		task := contents(t, dir+"/task.json")
+		earlier := bytes.Replace(task, []byte(said), nil, 1)
+		errand := bytes.Replace(contents(t, dir+"/delegation.json"), []byte(`,"synthetic":true`), nil, 1)
+		if n := bytes.Count(contents(t, log), task); n != 1 || bytes.Contains(append(slices.Clone(earlier), errand...), []byte("synthetic\"")) {
+			t.Fatal(n, string(earlier), string(errand))
 		}
-		must(t, os.WriteFile(log, bytes.Replace(contents(t, log), whole, earlier, 1), 0600))
-		must(t, os.WriteFile(file, earlier, 0600))
-		l.open()
-		if !confirmed {
-			// What was shown then is the digest of a task without the kind.
-			w, e := l.desk.workerFor(made.Task)
-			must(t, e)
-			content, e := w.stage()
-			must(t, e)
-			sum, e := w.seal(content)
-			must(t, e)
-			shown := l.work + "/" + shownFile(made.Task)
-			text := bytes.Replace(contents(t, shown), []byte(made.SHA256), []byte(sum), 1)
-			if sum == made.SHA256 || !bytes.Contains(text, []byte(sum)) {
+		must(t, errors.Join(os.WriteFile(log, bytes.Replace(contents(t, log), task, earlier, 1), 0600),
+			os.WriteFile(dir+"/task.json", earlier, 0600), os.WriteFile(dir+"/delegation.json", errand, 0600)))
+		sum := l.earlierSeal(errand, earlier, goal, string(made.Content))
+		if sum == made.SHA256 {
+			t.Fatal("nothing was taken away")
+		}
+		if was == "confirmed" { // the request that was cut off named that digest
+			asked := func() []byte { return []byte(digest("POST /v1/delegations\n" + string(raw(t, in)))) }
+			before := asked()
+			in["content_sha256"] = sum
+			file := l.work + "/core-requests/work.json"
+			text := bytes.Replace(contents(t, file), before, asked(), 1)
+			if bytes.Equal(text, contents(t, file)) {
 				t.Fatal(string(text))
 			}
-			must(t, os.WriteFile(shown, text, 0600))
-			delete(in, "content_sha256")
-			if l.shown(in).SHA256 != sum {
-				t.Fatal(in)
+			must(t, os.WriteFile(file, text, 0600))
+		}
+		records := map[string][]byte{dir + "/task.json": earlier, dir + "/delegation.json": errand}
+		for _, name := range []string{"/shown.json", "/confirmed.json"} {
+			raw, e := os.ReadFile(dir + name)
+			if name == "/confirmed.json" && was == "shown" && errors.Is(e, os.ErrNotExist) {
+				continue
 			}
+			must(t, e)
+			text := bytes.Replace(raw, []byte(made.SHA256), []byte(sum), 1)
+			if bytes.Equal(text, raw) {
+				t.Fatal(string(text))
+			}
+			must(t, os.WriteFile(dir+name, text, 0600))
+			records[dir+name] = text
+		}
+		l.open()
+		if was != "done" {
+			delete(in, "content_sha256")
+			if again := l.shown(in); again.SHA256 != sum || again.Task != made.Task {
+				t.Fatal(was, "it is shown as another one", again, sum)
+			}
+		}
+		in["content_sha256"] = sum
+		if was == "done" {
+			in["content_sha256"] = made.SHA256 // the answer to this very request is kept
 		}
 		for range 2 {
 			var again labAnswer
 			l.ask("delegations", in, &again)
-			if again.Task != made.Task || confirmed && again.Job != made.Job || !again.Created {
-				t.Fatal(made, again)
+			if again.Task != made.Task || was == "done" && again.Job != made.Job || !again.Created {
+				t.Fatal(was, made, again)
 			}
 		}
 		l.reaches(made.Task, "completed")
-		if l.yuki.posts() != 1 || !bytes.Equal(contents(t, file), earlier) {
-			t.Fatal(l.yuki.posts(), string(contents(t, file)))
+		for name, want := range records {
+			if got := contents(t, name); !bytes.Equal(got, want) {
+				t.Errorf("%s: %s, was %s", name, got, want)
+			}
+		}
+		if l.yuki.posts() != 1 {
+			t.Fatal(was, l.yuki.posts())
 		}
 		in["goal"] = "另一個目標。"
 		if code, got := l.call("delegations", in); code != 409 {
@@ -1508,7 +1559,7 @@ func (l *lab) reviewer(calls *atomic.Int32, edit func(int32, *model.Response) er
 			g.ID, g.Action = g.ID+"-on", "resume_after_risk"
 			p.Grants = append(p.Grants, g)
 		}
-		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: l.fps["peer"], Action: "model_call", Object: policy.Object{Study: "t01", BaseRunSHA256: l.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
+		p.Grants = append(p.Grants, policy.Grant{ID: "peer", Fingerprint: l.fps["peer"], Action: "model_call", Object: policy.Object{Study: "t01", Synthetic: jobs.Synthetic, BaseRunSHA256: l.sha, WallSeconds: 600}, ExpiresAt: time.Now().Add(time.Hour)})
 	})
 	return attach
 }
@@ -1753,6 +1804,7 @@ func TestAlteredDelegation(t *testing.T) {
 				"time":      func(x, _ object) { x["limit_seconds"] = 59 },
 				"fields":    func(x, _ object) { x["fields"].(object)["relations"] = []string{"unit"} },
 				"level":     func(_, access object) { access["level"] = "full" },
+				"kind":      func(_, access object) { access["synthetic"] = false },
 				"recipient": func(_, access object) {
 					access["recipient"] = l.fps[map[string]string{"yuki": "helper", "helper": "yuki"}[channel]]
 				},

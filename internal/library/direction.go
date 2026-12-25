@@ -161,7 +161,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 	if err != nil {
 		return d, err
 	}
-	if start.Phenomenon == nil || start.Phenomenon.State != Complete {
+	if start.Phenomenon == nil || start.Phenomenon.State != Complete || !start.Phenomenon.explainable() {
 		return d, refuse("phenomenon_incomplete")
 	}
 	clues := 0
@@ -177,7 +177,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 		}
 	}
 	for _, x := range p.Searched {
-		if x.Ref == nil && blank(x.Text) || x.Ref != nil && x.Ref.Kind != "search" {
+		if !x.names("search") {
 			return d, invalid("searched")
 		}
 		if x.Ref != nil {
@@ -323,6 +323,16 @@ type Outlook struct {
 	NextTest  []string `json:"next_test"`
 	// Unusable lists what an explanation cites but may not rest on now.
 	Unusable []Unusable `json:"unusable"`
+	// Evidence says of every piece of evidence whether it still counts, in the
+	// order of the observations. What the researcher decided stays as it was.
+	Evidence []Standing `json:"evidence"`
+}
+
+type Standing struct {
+	Observation string   `json:"observation"`
+	Ref         refs.Ref `json:"ref"`
+	OK          bool     `json:"ok"`
+	Reasons     []string `json:"reasons"`
 }
 
 type Unusable struct {
@@ -351,7 +361,7 @@ func (d Direction) theory(id string) string {
 }
 
 func (r *Reader) Outlook(d Direction) (Outlook, error) {
-	out := Outlook{Theory: map[string]string{}, Competing: len(d.Explanations) > 1, Supported: []string{}, NextTest: []string{}, Unusable: []Unusable{}}
+	out := Outlook{Theory: map[string]string{}, Competing: len(d.Explanations) > 1, Supported: []string{}, NextTest: []string{}, Unusable: []Unusable{}, Evidence: []Standing{}}
 	for _, e := range d.Explanations {
 		for _, c := range slices.Concat(e.Support, e.Against) {
 			judge := r.finding
@@ -371,15 +381,13 @@ func (r *Reader) Outlook(d Direction) (Outlook, error) {
 	for _, o := range d.Observations {
 		out.Theory[o.ID] = d.theory(o.ID)
 		measurable[o.ID] = o.Measurable == "yes"
-		if out.Theory[o.ID] != Distinguishes {
-			continue
-		}
 		for _, e := range o.Evidence {
 			v, err := r.finding(e.Cite)
 			if err != nil {
 				return out, err
 			}
-			if v.OK && e.Favors != Neither && !slices.Contains(out.Supported, e.Favors) {
+			out.Evidence = append(out.Evidence, Standing{o.ID, e.Ref, v.OK, v.Reasons})
+			if out.Theory[o.ID] == Distinguishes && v.OK && e.Favors != Neither && !slices.Contains(out.Supported, e.Favors) {
 				out.Supported = append(out.Supported, e.Favors)
 			}
 		}

@@ -116,8 +116,7 @@ func (s *Store) covers(d record.Decision, j *Job) (bool, error) {
 		if at.Scope == "task" && id == at.ID {
 			return true, nil
 		}
-		var of Task
-		e := s.load("tasks/"+id+"/task.json", &of)
+		of, e := s.TaskOf(id)
 		if errors.Is(e, os.ErrNotExist) && len(seen) == 0 {
 			return false, nil // a reuse is reviewed once before the task is stored
 		}

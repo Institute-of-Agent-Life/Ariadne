@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
 func uniqueJSON(b []byte) bool { return jobs.UniqueJSON(b) }
@@ -42,6 +43,14 @@ type input struct {
 	Takeover string `json:"takeover_id,omitempty"`
 }
 
+// owned reads a task that a delivery refers to. It has to be of the same study.
+func (c *Catalog) owned(s *jobs.Store, id string, a Access) error {
+	t, e := taskFor(s, id)
+	if e != nil {
+		return e
+	}
+	return a.owns(lineage.Identify(s.Root, c.runs, t))
+}
 func taskFor(s *jobs.Store, id string) (jobs.Task, error) {
 	var t jobs.Task
 	if !identifier.MatchString(id) {
@@ -83,27 +92,37 @@ func RecordDecision(s *jobs.Store, task, by, text, takeover string) (string, err
 
 type response = jobs.Response
 
-func inherits(old Record, a Access, sel selection, reply bool) bool {
-	if !old.Passed || old.Study != a.Study || old.Recipient != a.Recipient {
-		return false
+func inherits(old Record, a Access, sel selection, reply bool) error {
+	if !old.Passed || old.Recipient != a.Recipient {
+		return ErrRestricted
 	}
+	if same, e := old.same(a); e != nil || !same {
+		return deny(e)
+	}
+	may := false
 	switch old.Level {
 	case "summary":
-		return reply || a.Level != "full"
+		may = reply || a.Level != "full"
 	case "excerpt":
-		return a.Level == "excerpt" && old.Selection == a.Selection && old.SelectionSHA256 == sel.digest
+		may = a.Level == "excerpt" && old.Selection == a.Selection && old.SelectionSHA256 == sel.digest
 	case "full":
-		return reply && a.Level == "full"
+		may = reply && a.Level == "full"
 	}
-	return false
+	if !may {
+		return ErrRestricted
+	}
+	return nil
 }
 
 func replyBody(s *jobs.Store, j *jobs.Job, a Access, sel selection, st *state) (response, error) {
 
 	bad := func() (response, error) { return response{}, ErrRestricted }
 	ctx := st.records[j.ContextID]
-	if j.Kind != "model_turn" || j.Executor != a.Recipient || j.Accepted == "" || j.Receipt == nil || j.Receipt.JobID != j.ID || !inherits(ctx, a, sel, true) || j.ContextSHA256 != ctx.SHA256 {
+	if j.Kind != "model_turn" || j.Executor != a.Recipient || j.Accepted == "" || j.Receipt == nil || j.Receipt.JobID != j.ID || j.ContextSHA256 != ctx.SHA256 {
 		return bad()
+	}
+	if e := inherits(ctx, a, sel, true); e != nil {
+		return response{}, e
 	}
 	if _, e := readContent(s.Root, ctx); e != nil {
 		return bad()
@@ -159,14 +178,13 @@ func instruction(s *jobs.Store, sha string, st *state) (json.RawMessage, error) 
 // risk describes a step that waits for a review: why it was stopped, and what
 // this one step would do. The task around it is not part of that. The words of
 // the author are checked like any text.
-func (c *Catalog) risk(s *jobs.Store, id, study string, st *state) (any, error) {
+func (c *Catalog) risk(s *jobs.Store, id string, a Access, st *state) (any, error) {
 	j, e := s.Get(id)
 	if e != nil {
 		return nil, ErrRestricted
 	}
-	task, e := taskFor(s, j.TaskID)
-	if e != nil || task.Study != study {
-		return nil, ErrRestricted
+	if e = c.owned(s, j.TaskID, a); e != nil {
+		return nil, e
 	}
 	var why struct {
 		Job         string `json:"job_id"`
@@ -224,9 +242,8 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 			return instructions, nil
 		}
 	case "input":
-		task, e := taskFor(s, ref.TaskID)
-		if e != nil || task.Study != a.Study {
-			return nil, ErrRestricted
+		if e := c.owned(s, ref.TaskID, a); e != nil {
+			return nil, e
 		}
 		var x input
 		b, e := s.Root.ReadFile("tasks/" + ref.TaskID + "/inputs/" + ref.ID + ".json")
@@ -238,20 +255,22 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 		if e != nil {
 			return nil, ErrRestricted
 		}
-		task, e := taskFor(s, j.TaskID)
-		if e != nil || task.Study != a.Study {
-			return nil, ErrRestricted
+		if e = c.owned(s, j.TaskID, a); e != nil {
+			return nil, e
 		}
 		if ref.Kind == "status" {
 			return status(j)
 		}
 		return replyBody(s, j, a, sel, st)
 	case "risk":
-		return c.risk(s, ref.ID, a.Study, st)
+		return c.risk(s, ref.ID, a, st)
 	case "published":
 		old := st.records[ref.ID]
-		if old.Kind != "publish" || !inherits(old, a, sel, false) {
+		if old.Kind != "publish" {
 			return nil, ErrRestricted
+		}
+		if e := inherits(old, a, sel, false); e != nil {
+			return nil, e
 		}
 		raw, e := readContent(s.Root, old)
 		return json.RawMessage(raw), e

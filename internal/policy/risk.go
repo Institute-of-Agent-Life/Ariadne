@@ -12,6 +12,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 type Probe func(string) (Executor, error)
@@ -90,8 +91,19 @@ func RiskState(s *jobs.Store, id string) (Risk, error) {
 	if err == nil && r.Job != id {
 		return r, jobs.ErrConflict
 	}
+	if err == nil && r.Object.Synthetic == jobs.Unsaid {
+		// A risk from before may have a task that says the kind.
+		if j, e := s.Get(id); e == nil {
+			if t, e := s.TaskOf(j.TaskID); e == nil && t.Study == r.Object.Study {
+				r.Object.Synthetic = t.Synthetic
+			}
+		}
+	}
 	return r, err
 }
+
+// study is where the risk belongs.
+func (r Risk) study() (refs.Study, error) { return r.Object.Owner(riskFile(r.Job)) }
 
 func (r *Risk) save(s *jobs.Store, reason string) error {
 	r.Reason = reason
@@ -396,7 +408,11 @@ func approval(s *jobs.Store, c Checks, approved bool, reason string) func(*jobs.
 		if e != nil || json.Unmarshal(raw, &o) != nil {
 			return jobs.ErrUnverified
 		}
-		p, e := Current(s, o.Study)
+		study, e := o.Owner("工作 " + j.ID)
+		if e != nil {
+			return e
+		}
+		p, e := Current(s, study)
 		if e != nil {
 			return e
 		}
@@ -410,6 +426,9 @@ func approval(s *jobs.Store, c Checks, approved bool, reason string) func(*jobs.
 			return s.Check(j)
 		}
 		if e != nil {
+			return e
+		}
+		if _, e = r.study(); e != nil {
 			return e
 		}
 		original, _ := json.Marshal(r.Object)
@@ -454,13 +473,21 @@ func approval(s *jobs.Store, c Checks, approved bool, reason string) func(*jobs.
 		if e != nil {
 			return e
 		}
-		used := 0
-		for _, other := range list {
-			if other.Job != j.ID && other.Approved && other.GrantID == grant.Grant && other.Object.Study == o.Study {
+		used, unsure := 0, []error{}
+		for _, x := range list {
+			if x.Job == j.ID || !x.Approved || x.GrantID != grant.Grant || x.Object.Study != o.Study {
+				continue
+			}
+			if _, e := x.study(); e != nil {
+				unsure = append(unsure, e)
+			} else if x.Object.Synthetic == o.Synthetic {
 				used++
 			}
 		}
-		if grant.Limits.Count > 0 && used >= grant.Limits.Count {
+		if limit := grant.Limits.Count; limit > 0 && used+len(unsure) >= limit {
+			if used < limit {
+				return unsure[0]
+			}
 			return r.deny(s, "恢復授予次數不足")
 		}
 		if c.Snapshot == nil {

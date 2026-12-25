@@ -52,8 +52,8 @@ func allow(t *testing.T, s *jobs.Store, study refs.Study) {
 	raw, e := json.Marshal(map[string]any{"study": study, "run": nil, "libraries": []any{
 		map[string]any{"id": "one", "disciplines": []string{"psychology"}}, map[string]any{"id": "offline", "disciplines": []string{"psychology"}}}})
 	must(t, e)
-	must(t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
-		Object: policy.Object{Study: study.ID, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+	must(t, policy.Publish(s, policy.Policy{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+		Object: policy.Object{Study: study.ID, Synthetic: jobs.KindOf(study.Synthetic), Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 	must(t, budget.Publish(s, budget.Config{Prices: map[string]int64{"local/search_library": 3}}, true, 0))
 }
 
@@ -315,7 +315,9 @@ func TestSearchIsCheckedAsItLeaves(t *testing.T) {
 		"a doubtful run":   {func(x searching) { must(x.T, os.Mkdir(filepath.Join(x.runs, "broken"), 0700)) }, egress.ErrRestricted},
 		"no such database": {func(x searching) { delete(x.adapters, "one") }, new(library.Refused)},
 		"no record":        {func(x searching) { must(x.T, os.Remove(record(x))) }, jobs.ErrUnverified},
-		"grant withdrawn":  {func(x searching) { must(x.T, policy.Publish(x.s, policy.Policy{Study: v86.ID}, true, 1)) }, jobs.ErrStopped},
+		"grant withdrawn": {func(x searching) {
+			must(x.T, policy.Publish(x.s, policy.Policy{Study: v86.ID, Synthetic: jobs.KindOf(v86.Synthetic)}, true, 1))
+		}, jobs.ErrStopped},
 		"record of another": {func(x searching) {
 			o, e := ledger{x.Bench, x.s}.outgoing(x.task("first", "one", words).Egress)
 			must(x.T, e)
@@ -377,8 +379,8 @@ func TestOneDamagedRecord(t *testing.T) {
 			x := newSearching(t)
 			raw, e := json.Marshal(map[string]any{"study": other, "run": nil, "libraries": []any{map[string]any{"id": "one", "disciplines": []string{"psychology"}}}})
 			must(t, e)
-			must(t, policy.Publish(x.s, policy.Policy{Study: other.ID, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
-				Object: policy.Object{Study: other.ID, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+			must(t, policy.Publish(x.s, policy.Policy{Study: other.ID, Synthetic: jobs.Synthetic, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+				Object: policy.Object{Study: other.ID, Synthetic: jobs.Synthetic, Runless: raw}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 			for _, study := range []refs.Study{v86, other} {
 				if out, e := x.Ask(t.Context(), study, asking("lost-"+study.ID, "one", "lost")); e != nil || out.State != library.Unverified {
 					t.Fatal(out, e)

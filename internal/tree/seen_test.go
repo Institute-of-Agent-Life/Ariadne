@@ -305,7 +305,7 @@ func TestStudyOfWork(t *testing.T) {
 	search := job("a", "", "")
 	search.Kind, search.Proposal = jobs.LibrarySearch, ""
 	asked := jobs.SearchBinding{Library: "one", QuerySHA256: "q", FiltersSHA256: "f", Disciplines: []string{"d"}, Egress: "e"}
-	asked.Study.ID = study.ID // the real one
+	asked.Study.ID, asked.Study.Synthetic = study.ID, jobs.Real
 	raw, e := json.Marshal(asked)
 	must(t, e)
 	search.Args, search.ArgumentsSHA256 = raw, fs.Hash(raw)

@@ -762,7 +762,7 @@ test('V340-2 对不上的回执由研究者核实：对方仍有工作时不能�
   const { jobs } = await study.request<{ jobs: Job[] }>('jobs?task=' + task)
   expect(jobs).toHaveLength(1)
   const [{ job_id }] = jobs
-  const books = async () => ({ job: await study.request<Job>('jobs/' + job_id), budget: await study.request<object>('budget?study=t01') })
+  const books = async () => ({ job: await study.request<Job>('jobs/' + job_id), budget: await study.request<object>('budget?study=t01&synthetic=true') })
   const settled = await books()
   const charge = { usage: 3, provider_id: bill, reason: '按对方账单' }
   expect(settled).toMatchObject({ job: { outcome: 'succeeded', cost: 3, cost_state: 'settled', resolution: charge },
@@ -896,7 +896,7 @@ test('V342 从 Yuki 对话回到原分支；断开后，树、旧版和手动运
   await expect(ideas.first()).toContainText('对话 notes · 事件 e')
   study.record.did('重复提交只有一份草稿')
   await expect(study.page.locator('[data-testid^="query-"]')).toHaveCount(1)
-  await expect(study.id('pending-t01')).toContainText('恢复一组 · 预览过，还没有授权')
+  await expect(study.id('pending-t01/true')).toContainText('恢复一组 · 预览过，还没有授权')
   expect(study.yuki.posts()).toBe(0)
   study.record.did('待决查询只在本机显示')
 

@@ -15,6 +15,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	versionfs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -430,11 +431,18 @@ func (l *lab) proposal(scope string) (*branch.Proposal, *record.Decision, Reject
 
 func (l *lab) grant(p *branch.Proposal, scopes ...string) {
 	l.t.Helper()
-	s := l.Dispatcher.Jobs()
-	now, e := policy.Current(s, study.ID)
+	l.grants(study, policy.Object{BaseRunSHA256: p.Base.RunSHA256, Scopes: scopes}, time.Now().Add(time.Hour))
+}
+
+// grants gives the researcher the word to propose something in a study.
+func (l *lab) grants(study refs.Study, o policy.Object, until time.Time) {
+	l.t.Helper()
+	s, kind := l.Dispatcher.Jobs(), jobs.KindOf(study.Synthetic)
+	now, e := policy.Current(s, study)
 	app.Must(l.t, e)
-	app.Must(l.t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "mine", Fingerprint: policy.Local(), Action: "propose",
-		Object: policy.Object{Study: study.ID, BaseRunSHA256: p.Base.RunSHA256, Scopes: scopes}, ExpiresAt: time.Now().Add(time.Hour)}}}, true, now.Version))
+	o.Study, o.Synthetic = study.ID, kind
+	app.Must(l.t, policy.Publish(s, policy.Policy{Study: study.ID, Synthetic: kind, Grants: []policy.Grant{{ID: "mine", Fingerprint: policy.Local(), Action: "propose",
+		Object: o, ExpiresAt: until}}}, true, now.Version))
 }
 
 func (l *lab) proposals() map[string]branch.Proposal {
@@ -485,6 +493,11 @@ func TestConfirmProposal(t *testing.T) {
 			l.grant(p, "group") // of another scope
 			if c, e = l.confirm(x.ID, []string{"short"}); e != nil || c.State != Prepared || c.Lacks == nil {
 				t.Fatalf("%+v %v", c, e)
+			}
+
+			l.grants(refs.Study{ID: study.ID}, policy.Object{BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{"batch"}}, time.Now().Add(time.Hour))
+			if c, e = l.confirm(x.ID, []string{"short"}); e != nil || c.State != Prepared || c.Lacks == nil {
+				t.Fatalf("by the grant of the real study with the same id: %+v %v", c, e)
 			}
 
 			l.grant(p, "batch")
@@ -551,11 +564,7 @@ func TestConfirmReplacedScript(t *testing.T) {
 	if c.State != Prepared || c.Lacks == nil || c.Lacks.Object.ChangeSHA256 == "" {
 		t.Fatalf("%+v", c)
 	}
-	s := l.Dispatcher.Jobs()
-	now, e := policy.Current(s, study.ID)
-	app.Must(t, e)
-	app.Must(t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "mine", Fingerprint: c.Lacks.Executor, Action: c.Lacks.Action,
-		Object: c.Lacks.Object, ExpiresAt: time.Now().Add(time.Hour)}}}, true, now.Version))
+	l.grants(study, c.Lacks.Object, time.Now().Add(time.Hour))
 	c, e = l.confirm(x.ID, []string{"short"})
 	app.Must(t, e)
 	if c.State != Created || c.Proposal == nil {
@@ -1135,12 +1144,8 @@ func TestConfirmGrantEnds(t *testing.T) {
 	l := setup(t, "minus")
 	p, _, r := l.proposal("proposal")
 	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
-	s := l.Dispatcher.Jobs()
-	now, e := policy.Current(s, study.ID)
-	app.Must(t, e)
 	end := time.Now().Add(1500 * time.Millisecond)
-	app.Must(t, policy.Publish(s, policy.Policy{Study: study.ID, Grants: []policy.Grant{{ID: "mine", Fingerprint: policy.Local(), Action: "propose",
-		Object: policy.Object{Study: study.ID, BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{"batch"}}, ExpiresAt: end}}}, true, now.Version))
+	l.grants(study, policy.Object{BaseRunSHA256: p.Base.RunSHA256, Scopes: []string{"batch"}}, end)
 	l.Journal.Fault = func(at string) {
 		if at == "prepared" {
 			time.Sleep(time.Until(end) + 50*time.Millisecond)
