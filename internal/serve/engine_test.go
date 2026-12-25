@@ -17,6 +17,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -157,7 +158,7 @@ func TestOnce(t *testing.T) {
 	for i, x := range []struct {
 		first     error
 		corrected error
-	}{{policy.ErrDenied, nil}, {jobs.ErrUnverified, jobs.ErrConflict}, {os.ErrPermission, jobs.ErrConflict}} {
+	}{{policy.ErrDenied, nil}, {jobs.ErrUnverified, jobs.ErrConflict}, {os.ErrPermission, jobs.ErrConflict}, {record.ErrDamaged, jobs.ErrConflict}} {
 		n = 0
 		id := "one-" + string(rune('a'+i))
 		if _, e = d.once(id, "POST /x", []byte("a"), nil, run(x.first)); !errors.Is(e, x.first) || n != 1 {

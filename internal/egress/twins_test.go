@@ -275,6 +275,28 @@ func TestEarlierDeliveries(t *testing.T) {
 	must(t, e)
 }
 
+// Whether a reply may be repeated depends on whose the delivery before it was. One
+// that does not say it is not taken for a refusal.
+func TestEarlierReceiptInherited(t *testing.T) {
+	c := fixture(t)
+	next, theirs := another(t, c), twin(t, c)
+	s := workspace(t)
+	old, e := c.Publish(s, "old", summary, Report{Run: c.run.ID, Units: []string{"01-2025-03"}})
+	must(t, e)
+	if ok, e := next.Inherits(s, "old", old.SHA256, "summary", summary); !ok || e != nil {
+		t.Error(ok, e)
+	}
+	real := summary
+	real.Synthetic = jobs.Real
+	if ok, e := theirs.Inherits(s, "old", old.SHA256, "summary", real); ok || e != nil {
+		t.Error("repeated in the other study", ok, e)
+	}
+	earlier(t, s, "old")
+	if ok, e := next.Inherits(s, "old", old.SHA256, "summary", summary); ok || !errors.Is(e, jobs.ErrUnverified) || !strings.Contains(e.Error(), receipt("old")) {
+		t.Error(ok, e)
+	}
+}
+
 // One earlier delivery counted five records and another one six. With both or with
 // neither a new count of the six tells nothing. It does if only the first is ours.
 func TestDeliveriesInDoubtTogether(t *testing.T) {

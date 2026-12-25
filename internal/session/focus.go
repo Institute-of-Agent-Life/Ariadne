@@ -104,8 +104,8 @@ func restoredFocus(original, snapshot, latest Editor) string {
 	if !fs.UniqueJSON(original.Target) || !fs.UniqueJSON(snapshot.Target) || !fs.UniqueJSON(latest.Target) {
 		return "out_of_range"
 	}
-	target := fs.Digest(original.Target)
-	if fs.Digest(snapshot.Target) != target || fs.Digest(latest.Target) != target {
+	target := fs.Meaning(original.Target)
+	if fs.Meaning(snapshot.Target) != target || fs.Meaning(latest.Target) != target {
 		return "target_changed"
 	}
 	old, a, ok := snapshot.focusValue(snapshot.Focus)

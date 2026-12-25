@@ -351,7 +351,7 @@ func TestUpload(t *testing.T) {
 		t.Fatal(left, e)
 	}
 	must(t, os.WriteFile(filepath.Join(w.work, receiptFile(id)), []byte("{}"), 0600))
-	finish(id, 500, "")
+	finish(id, 409, "damaged")
 
 	// All the bytes are there, and yet one chunk is missing.
 	id = w.send("library/uploads", object{"name": "gap.txt", "size": 2, "sha256": hashed([]byte("ab"))})["upload_id"].(string)
@@ -780,7 +780,7 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 			if c.lists == "sources" && got["works"] != nil {
 				t.Errorf("%s of a source is counted: %v", name, got["works"])
 			}
-			if w.ask("GET", c.path+ofV86+"&id="+c.id, nil, 500, "internal"); c.path == "starts" {
+			if w.ask("GET", c.path+ofV86+"&id="+c.id, nil, 409, "damaged"); c.path == "starts" {
 				if all := w.get("starts"); len(list(t, all, "studies")) != 0 || len(list(t, all, "unread")) != 1 {
 					t.Errorf("%s: %v", name, all)
 				}
@@ -889,7 +889,7 @@ func TestIncompleteCorrection(t *testing.T) {
 		if !slices.Equal(ids("sources"), []string{"b"}) || !slices.Equal(ids("unread"), []string{"a"}) || got["works"] != nil || strings.Contains(fmt.Sprint(got["unread"]), "合成撤稿理由") {
 			t.Errorf("%s: %v", name, got)
 		}
-		w.ask("GET", "library/sources"+ofV86+"&id=a", nil, 500, "internal")
+		w.ask("GET", "library/sources"+ofV86+"&id=a", nil, 409, "damaged")
 		// What quotes the source does not pass for sound either.
 		if got = w.get("library/claims" + ofV86); !slices.Equal(ids("unread"), []string{"c"}) {
 			t.Errorf("%s: %v", name, got)
@@ -923,6 +923,7 @@ func TestLongestStudy(t *testing.T) {
 	if got := w.get("policy/" + id + "?synthetic=false"); got["version"] != 0.0 {
 		t.Error(got)
 	}
+	w.get("session/" + id + "?synthetic=false")
 	w.get("budget" + of)
 	w.get("channels" + of)
 	w.ask("GET", "policy/"+id+"b?synthetic=false", nil, 404, "not_found")
@@ -932,8 +933,10 @@ func TestLongestStudy(t *testing.T) {
 // thought about what its answer may quote.
 func TestEveryAnswerIsSearched(t *testing.T) {
 	others := map[string]string{
+		"POST anchors/resolve": "the text of a record", "POST discussions": "its study",
 		"POST library/uploads/*/chunks": "no text", "POST library/uploads/*/finish": "no text",
-		"GET starts": "each study", "GET ideas": "each study",
+		"GET history": "the study of its object",
+		"GET starts":  "each study", "GET ideas": "each study",
 		"GET tasks": "each task", "POST tasks": "its study", "POST delegations": "its study", "POST channels/*/ideas": "no text",
 		"GET jobs": "each job", "GET jobs/*": "each job", "POST jobs/*/stop": "each job", "POST jobs/*/pause": "each job", "POST jobs/*/resume": "each job",
 		"POST jobs/*/review": "each job", "POST jobs/*/resolve": "each job", "POST budget/confirm": "each job",
@@ -944,7 +947,8 @@ func TestEveryAnswerIsSearched(t *testing.T) {
 	work, e := os.OpenRoot(t.TempDir())
 	must(t, e)
 	defer work.Close()
-	studies := slices.Concat(libraryRoutes, modelRoutes) // these ask for the study
+	// These ask for the study.
+	studies := slices.Concat(libraryRoutes, modelRoutes, decisionRoutes, newsRoutes, []route{{"GET", "notes", nil}, {"POST", "notes", nil}, {"GET", "discussions", nil}})
 	known := map[string]bool{}
 	for _, x := range routes {
 		name := x.method + " " + x.path

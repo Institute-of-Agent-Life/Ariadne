@@ -490,7 +490,7 @@ func Action(j *jobs.Job, excerpt bool) string {
 				return "read_excerpt"
 			}
 			return "read_summary"
-		case "propose", "note":
+		case "propose", "note", "suggest":
 			return "propose"
 		case "preview":
 			return "preview"

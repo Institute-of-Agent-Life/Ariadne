@@ -112,6 +112,11 @@ func (a *api) branch(w http.ResponseWriter, r *http.Request, p []string, data []
 			v.Error = "预览失败，请核对脚本与产物"
 		}
 		reply(w, 200, value)
+	case explain(err) != nil:
+		if err = because(a.store.work, err); a.desk != nil { // a reason can quote a result too
+			_, err = a.desk.bench.Shown.Said("task", About{}, nil, err)
+		}
+		refuse(w, err)
 	case errors.Is(err, branch.ErrUnauthorized):
 		reject(w, 403, "unauthorized", branch.ErrUnauthorized.Error(), nil)
 	case errors.Is(err, branch.ErrConflict):

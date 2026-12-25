@@ -3,6 +3,7 @@ package egress
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -90,6 +91,19 @@ func RecordDecision(s *jobs.Store, task, by, text, takeover string) (string, err
 	return id, e
 }
 
+// InputFile is where the words of the researcher to a task lie.
+func InputFile(task, id string) string { return "tasks/" + task + "/inputs/" + id + ".json" }
+
+// Words returns an input as it was recorded.
+func Words(s *jobs.Store, task, id string) (string, error) {
+	var x input
+	b, e := s.Root.ReadFile(InputFile(task, id))
+	if e != nil || id != "in-"+hash(b)[:32] || strict(b, &x) != nil || x.Schema != "ariadne.task-input/v1" || x.TaskID != task || x.By == "" || x.At.IsZero() {
+		return "", ErrRestricted
+	}
+	return x.Text, nil
+}
+
 type response = jobs.Response
 
 func inherits(old Record, a Access, sel selection, reply bool) error {
@@ -112,6 +126,34 @@ func inherits(old Record, a Access, sel selection, reply bool) error {
 		return ErrRestricted
 	}
 	return nil
+}
+
+// Inherits reports whether a reply to an earlier delivery may be sent on at the given
+// access. Without the receipt of that very delivery, with its digest and its level,
+// nobody knows, and the error names the receipt.
+func (c *Catalog) Inherits(s *jobs.Store, id, sha, level string, a Access) (ok bool, e error) {
+	e = s.Locked(func() error {
+		st, e := c.audit(s.Root, a)
+		if e != nil {
+			return e
+		}
+		var sel selection
+		if a.Level == "excerpt" {
+			if sel, e = c.selection(s, a.Selection); e != nil {
+				return e
+			}
+		}
+		old := st.records[id]
+		if !old.Passed || old.SHA256 != sha || old.Level != level {
+			return invalid(receipt(id))
+		}
+		e = inherits(old, a, sel, true)
+		if ok = e == nil; errors.Is(e, ErrRestricted) {
+			return nil // which is the answer
+		}
+		return e
+	})
+	return ok, e
 }
 
 func replyBody(s *jobs.Store, j *jobs.Job, a Access, sel selection, st *state) (response, error) {
@@ -245,11 +287,7 @@ func (c *Catalog) resolve(s *jobs.Store, ref Reference, a Access, sel selection,
 		if e := c.owned(s, ref.TaskID, a); e != nil {
 			return nil, e
 		}
-		var x input
-		b, e := s.Root.ReadFile("tasks/" + ref.TaskID + "/inputs/" + ref.ID + ".json")
-		if e == nil && ref.ID == "in-"+hash(b)[:32] && strict(b, &x) == nil && x.Schema == "ariadne.task-input/v1" && x.TaskID == ref.TaskID && x.By != "" && !x.At.IsZero() {
-			return x.Text, nil
-		}
+		return Words(s, ref.TaskID, ref.ID)
 	case "reply", "status":
 		j, e := s.Get(ref.ID)
 		if e != nil {
