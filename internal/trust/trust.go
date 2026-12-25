@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -131,7 +132,38 @@ func look(runs, workspace string, study refs.Study, id string) Found {
 	return f
 }
 
+// generations is more than anybody derives one run from another. It also ends the
+// way up from a run that claims to come from itself.
+const generations = 100
+
+// sound also goes up to the runs that this one was derived from. Each of them can
+// have been put in quarantine since.
 func sound(runs, workspace string, v *baseline.VerifiedRun) error {
+	if err := proven(runs, workspace, v); err != nil {
+		return err
+	}
+	next := v.Record.Derivation
+	for range generations {
+		if next == nil {
+			return nil
+		}
+		base, err := estmodel.Archive(runs, next.BaseRun)
+		if err != nil {
+			return fmt.Errorf("%w：基准运行 %s：%w", ErrUntrusted, next.BaseRun, err)
+		}
+		if err = proven(runs, workspace, base); err == nil && base.RunSHA256() != next.BaseRunSHA256 {
+			err = refs.ErrDigest
+		}
+		base.Close()
+		if err != nil {
+			return fmt.Errorf("%w：基准运行 %s：%w", ErrUntrusted, next.BaseRun, err)
+		}
+		next = base.Record.Derivation
+	}
+	return fmt.Errorf("%w：派生层数过多", ErrUntrusted)
+}
+
+func proven(runs, workspace string, v *baseline.VerifiedRun) error {
 	r := v.Record
 	if r.Status != "succeeded" || len(r.EvidenceChanged)+len(r.OriginalsUnchanged) > 0 {
 		return fmt.Errorf("%w：%s", ErrUntrusted, r.Status)

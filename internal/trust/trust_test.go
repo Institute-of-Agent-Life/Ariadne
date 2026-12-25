@@ -155,3 +155,27 @@ func TestEach(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A run is as good as all that it was derived from.
+func TestAncestors(t *testing.T) {
+	s, runs, work := setup(t, "base")
+	d, e := branch.Open(runs, work)
+	app.Must(t, e)
+	defer d.Close()
+	child := app.Derive(t, d, s.IDs["base"], "first")
+	grandchild := app.Switch(t, d, child.Run, "second", "all", "text")
+	ask := func(id string) error { return Run(runs, work, app.Study, id, app.SHA(t, runs, id)) }
+	app.Must(t, ask(child.Run))
+	app.Must(t, ask(grandchild.Run))
+	app.Quarantine(t, work, child.Run)
+	app.Must(t, ask(s.IDs["base"]))
+	refused(t, ask(grandchild.Run), ErrUntrusted)
+	app.Must(t, os.Remove(work+"/quarantine/"+child.Run+".json"))
+	app.Quarantine(t, work, s.IDs["base"])
+	refused(t, ask(child.Run), ErrUntrusted)
+	refused(t, ask(grandchild.Run), ErrUntrusted)
+	app.Must(t, os.Remove(work+"/quarantine/"+s.IDs["base"]+".json"))
+	app.Must(t, ask(grandchild.Run))
+	app.Must(t, os.RemoveAll(runs+"/"+s.IDs["base"]))
+	refused(t, ask(grandchild.Run), ErrUntrusted)
+}

@@ -235,7 +235,13 @@ func Quarantine(t testing.TB, work, id string) {
 // Derive proposes the other way of cleaning, authorizes and runs it.
 func Derive(t testing.TB, d *branch.Dispatcher, base, request string) *branch.Result {
 	t.Helper()
-	p, e := d.Propose(branch.Input{RequestID: request, Base: branch.Base{Run: base}, Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}},
+	return Switch(t, d, base, request, "text", "all")
+}
+
+// Switch does it from either way of cleaning to the other.
+func Switch(t testing.TB, d *branch.Dispatcher, base, request, old, next string) *branch.Result {
+	t.Helper()
+	p, e := d.Propose(branch.Input{RequestID: request, Base: branch.Base{Run: base}, Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: old, New: next}},
 		Reason: "合成理由", Label: "合成", Purpose: "核对", CreatedBy: "tester"})
 	Must(t, e)
 	v, e := d.Preview(p.ID)
