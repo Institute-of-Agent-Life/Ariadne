@@ -9,6 +9,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 	"io"
 	"maps"
 	"os"
@@ -72,6 +73,7 @@ type Argument struct {
 }
 
 func (a *Argument) UnmarshalJSON(raw []byte) error {
+	*a = Argument{}
 	var list []string
 	if json.Unmarshal(raw, &list) != nil {
 		return json.Unmarshal(raw, &a.Word)
@@ -110,6 +112,8 @@ type baseData struct {
 	outputs         map[string]string
 	status, ended   string
 	origin          *baseline.Derivation // nil for a base that nobody derived
+	history         *baseline.Derivation // origin with the changes of its own bases
+	model           studydecl.ModelDecl  // read if there are levers of a model
 }
 
 // sheet is a table that names its columns. Its rows are kept only by a key.
@@ -370,6 +374,7 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 	if e = b.parseLevers(); e != nil {
 		return nil, fmt.Errorf("%w: levers.json: %v", ErrInvalid, e)
 	}
+	b.history = Inherited(v)
 	return b, nil
 }
 
@@ -449,17 +454,21 @@ func flagValue(argv []string, i int) (name, value string, width int) {
 
 func (b *baseData) parseLevers() error {
 	raw := b.files["levers.json"]
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
 	l := &b.commands
-	var required struct {
-		Stage *int `json:"stage"`
-	}
-	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &required) != nil || required.Stage == nil {
+	if !utf8.Valid(raw) {
 		return ErrInvalid
 	}
-	if e := dec.Decode(l); e != nil {
+	fields, e := studydecl.DecodeUnique(raw, &Levers{})
+	if e != nil {
 		return e
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if e = dec.Decode(l); e != nil {
+		return e
+	}
+	if x, ok := fields.(map[string]any); !ok || x["stage"] == nil {
+		return ErrInvalid
 	}
 	step := b.manifest.Steps[0]
 	if l.Schema != "ariadne.levers/v1" || l.Study != b.decl.Study.ID || l.Step != step.Name || l.Stage < 0 || l.Stage >= len(step.Pipeline) || l.GapExit < 1 || l.GapExit > 255 || len(l.Levers) == 0 {
@@ -491,6 +500,11 @@ func (b *baseData) parseLevers() error {
 			return ErrInvalid
 		}
 		flags[batch.Flag] = true
+	}
+	if slices.ContainsFunc(l.Levers, func(x Lever) bool { return x.Kind == scopeModel }) {
+		if e = b.readModel(); e != nil {
+			return e
+		}
 	}
 	argv := step.Pipeline[l.Stage]
 	positions := map[int]bool{}
@@ -539,7 +553,7 @@ func (b *baseData) parseLevers() error {
 			}
 			flags[x.Flag] = true
 			if x.Kind == scopeModel {
-				if e := b.parseModel(x, argv, positions); e != nil {
+				if e = b.parseModel(x, argv, positions); e != nil {
 					return e
 				}
 				continue

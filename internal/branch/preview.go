@@ -400,26 +400,31 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	for _, k := range union(b.data["unit"], t["unit"]) {
 		fields := []string{"numerator", "denominator", "value", "in_sample"}
 		old, next := b.valuesFor(b.data, "unit", k, fields...), b.valuesFor(t, "unit", k, fields...)
+		if p.Scope == scopeModel && !reflect.DeepEqual(b.resampled(t, k), t["unit"][k]) {
+			outside[k] = true
+		}
 		if reflect.DeepEqual(b.data["unit"][k], t["unit"][k]) {
 			v.UnchangedCount++
 			continue
 		}
 		v.Units = append(v.Units, UnitDiff{k, old, next})
-		if !p.allows(b, "", k) || p.Scope == scopeModel && !b.resampled(b.data["unit"][k], t["unit"][k]) {
+		if !p.allows(b, "", k) {
 			outside[k] = true
 		}
 	}
 	for _, k := range union(b.data["sample"], t["sample"]) {
+		old, next := b.data["sample"][k], t["sample"][k]
 		switch {
-		case b.data["sample"][k] == nil:
+		case old == nil:
 			v.Sample.Added = append(v.Sample.Added, k)
-		case t["sample"][k] == nil:
+		case next == nil:
 			v.Sample.Removed = append(v.Sample.Removed, k)
-		case p.Code == nil || reflect.DeepEqual(b.data["sample"][k], t["sample"][k]):
-			// A lever is held only to the membership of the sample.
+		case p.Code == nil && p.Scope != scopeModel || reflect.DeepEqual(old, next):
+			// A lever of the cleaning is held only to the membership of the sample.
 			continue
 		}
-		if !p.allows(b, "", k) {
+		// A model chooses units that there are, and leaves the others as they were.
+		if !p.allows(b, "", k) || p.Scope == scopeModel && (old != nil && next != nil || t["unit"][k] == nil) {
 			outside[k] = true
 		}
 	}

@@ -1,7 +1,9 @@
 package branch_test
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,6 +79,19 @@ func (s *study) selected(t *testing.T, base, key string) *branch.Reference {
 
 func turn(id, old, next string) branch.Change { return branch.Change{Lever: id, Old: old, New: next} }
 
+// offered is a change as a client makes it: the old value is what the levers of the base say.
+func (s *study) offered(t *testing.T, base, id, next string) branch.Change {
+	t.Helper()
+	x, e := s.Levers(base)
+	t04.Must(t, e)
+	old, _ := x.Current[id].(string)
+	return turn(id, old, next)
+}
+
+func asked(name, base string, changes ...branch.Change) branch.Input {
+	return branch.Input{RequestID: name, Base: branch.Base{Run: base}, Scope: "model", Changes: changes, Label: "合成", Purpose: "核对", Reason: "合成", CreatedBy: "tester"}
+}
+
 func TestModelRun(t *testing.T) {
 	t.Parallel()
 	s := &study{Suite: t04.New(t)}
@@ -84,6 +99,46 @@ func TestModelRun(t *testing.T) {
 	a := s.Add(t, "drift", "A", func(t *testing.T, x t04.Source) {
 		x.Script(t, `if app not in apps or not r["y"]`, `if not args.preview and args.sample == "common_lag" and key == "a02-2025-04" or app not in apps or not r["y"]`)
 	})
+	// Each of these goes wrong with one value of a lever, in every run or only after the preview.
+	wrong := map[string]struct {
+		base, key    string
+		change       branch.Change
+		script, then string
+	}{
+		"weight": {"", "a01-2025-02", turn("vcov", "cluster_app", "hc1"), `encode([dict(unit=r["unit"]) for r in frame])`,
+			`encode([dict(unit=r["unit"], weight=2 if args.vcov == "hc1" and r["unit"] == "a01-2025-02" else 1) for r in frame])`},
+		"mark": {"", "a01-2025-01", turn("sample", "original", "common_lag"), `        units[row["unit"]]["in_sample"] = 1`,
+			`        units[row["unit"]]["in_sample"] = 1` + "\n" + `    if args.sample == "common_lag":` + "\n" + `        units["a01-2025-01"]["in_sample"] = 1`},
+	}
+	for _, name := range slices.Sorted(maps.Keys(wrong)) {
+		c := wrong[name]
+		late := c
+		late.then = strings.NewReplacer(`if args.`, `if not args.preview and args.`).Replace(c.then)
+		wrong[name+" of the run"] = late
+	}
+	for name, c := range wrong {
+		c.base = s.Add(t, name, "A", func(t *testing.T, x t04.Source) { x.Script(t, c.script, c.then) })
+		wrong[name] = c
+	}
+	joined := s.Add(t, "joined", "A", func(t *testing.T, x t04.Source) {
+		argv := &x.M.Steps[0].Pipeline[0]
+		var out []string
+		for i := 0; i < len(*argv); i++ {
+			if word := (*argv)[i]; strings.HasPrefix(word, "--") {
+				i++
+				out = append(out, word+"="+(*argv)[i])
+			} else {
+				out = append(out, word)
+			}
+		}
+		*argv = out
+	})
+	noted := s.Add(t, "noted", "A", func(t *testing.T, x t04.Source) {
+		x.Script(t, `parser.add_argument("--preview", action="store_true")`, `parser.add_argument("--preview", action="store_true"); parser.add_argument("--note")`)
+		argv := &x.M.Steps[0].Pipeline[0]
+		*argv = append(*argv, "--note", "x")
+	})
+	early := s.Add(t, "early", "A", older)
 	loose := s.Add(t, "loose", "A", func(t *testing.T, x t04.Source) {
 		x.Script(t, `kept = rep == key or key in restored`, `kept = rep == key or key in restored or args.vcov == "iid" and key == "n0008"`)
 	})
@@ -102,20 +157,24 @@ func TestModelRun(t *testing.T) {
 
 	runs := map[string]string{}
 	for name, c := range map[string]struct {
-		changes []branch.Change
-		cell    string // of the oracle, with the error of se
+		changes [][2]string // each lever and its new value
+		cell    string      // of the oracle, with the error of se
 		se      string
 		sample  []string
 	}{
-		"sample":      {[]branch.Change{turn("sample", "original", "common_lag")}, "base-B", "cluster_app", common},
-		"spec":        {[]branch.Change{turn("spec", "old", "new")}, "base-D", "cluster_app", common},
-		"spec-sample": {[]branch.Change{turn("spec", "old", "new"), turn("sample", "original", "common_lag")}, "base-C", "cluster_app", common},
-		"vcov":        {[]branch.Change{turn("vcov", "cluster_app", "hc1")}, "base-A", "hc1", original},
-		"engine":      {[]branch.Change{turn("engine", "r", "python")}, "base-A", "cluster_app", original},
-		"products":    {[]branch.Change{turn("products", "original", "reselect")}, "", "", nil},
+		"sample":      {[][2]string{{"sample", "common_lag"}}, "base-B", "cluster_app", common},
+		"spec":        {[][2]string{{"spec", "new"}}, "base-D", "cluster_app", common},
+		"spec-sample": {[][2]string{{"spec", "new"}, {"sample", "common_lag"}}, "base-C", "cluster_app", common},
+		"vcov":        {[][2]string{{"vcov", "hc1"}}, "base-A", "hc1", original},
+		"engine":      {[][2]string{{"engine", "python"}}, "base-A", "cluster_app", original},
+		"products":    {[][2]string{{"products", "reselect"}}, "", "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			v, run := s.model(t, name, base, c.changes...)
+			var changes []branch.Change
+			for _, x := range c.changes {
+				changes = append(changes, s.offered(t, base, x[0], x[1]))
+			}
+			v, run := s.model(t, name, base, changes...)
 			runs[name] = run
 			m, e := estmodel.Open(s.Runs, run)
 			t04.Must(t, e)
@@ -155,7 +214,7 @@ func TestModelRun(t *testing.T) {
 		}
 	})
 	t.Run("default left out", func(t *testing.T) {
-		_, run := s.model(t, "unsaid", unsaid, turn("vcov", "cluster_app", "hc1"))
+		_, run := s.model(t, "unsaid", unsaid, s.offered(t, unsaid, "vcov", "hc1"))
 		_, e := estmodel.Open(s.Runs, run)
 		t04.Must(t, e)
 		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: unsaid, Against: []string{run}})
@@ -164,8 +223,29 @@ func TestModelRun(t *testing.T) {
 			t.Fatalf("%+v", r)
 		}
 	})
+	t.Run("one word", func(t *testing.T) {
+		_, run := s.model(t, "joined", joined, s.offered(t, joined, "vcov", "hc1"), s.offered(t, joined, "spec", "new"))
+		m, e := estmodel.Open(s.Runs, run)
+		t04.Must(t, e)
+		want := s.Oracle.Cells["base-D"]
+		t04.Near(t, t04.Float(t, m.Report.Inference.SE), want.SE["hc1"])
+		if argv := command(t, s.Runs, run); !slices.Contains(argv, "--vcov=hc1") || !slices.Contains(argv, "--spec=new") || slices.Contains(argv, "--spec") {
+			t.Fatal(argv)
+		}
+	})
+	// The cleaning goes on where the check of the numbers would refuse a model.
+	t.Run("unknown flag", func(t *testing.T) {
+		_, e := s.Propose(asked("noted", noted, s.offered(t, noted, "vcov", "hc1")))
+		if !errors.Is(e, branch.ErrInvalid) || !strings.Contains(e.Error(), "--note") {
+			t.Fatal(e)
+		}
+		_, e = estmodel.Open(s.Runs, s.restored(t, "noted", noted, "n0008"))
+		if e == nil || !strings.Contains(e.Error(), "--note") {
+			t.Fatal(e)
+		}
+	})
 	t.Run("old value", func(t *testing.T) {
-		_, e := s.Propose(branch.Input{RequestID: "old-value", Base: branch.Base{Run: runs["sample"]}, Scope: "model", Changes: []branch.Change{turn("sample", "original", "common_lag")}, Label: "合成", Purpose: "核对", Reason: "合成", CreatedBy: "tester"})
+		_, e := s.Propose(asked("old-value", runs["sample"], turn("sample", "original", "common_lag")))
 		if e == nil {
 			t.Fatal("the base has another value")
 		}
@@ -181,7 +261,7 @@ func TestModelRun(t *testing.T) {
 		}
 	})
 	t.Run("outside", func(t *testing.T) {
-		p, e := s.Propose(branch.Input{RequestID: "outside", Base: branch.Base{Run: loose}, Scope: "model", Changes: []branch.Change{turn("vcov", "cluster_app", "iid")}, Label: "合成", Purpose: "核对", Reason: "合成", CreatedBy: "tester"})
+		p, e := s.Propose(asked("outside", loose, turn("vcov", "cluster_app", "iid")))
 		t04.Must(t, e)
 		v, e := s.Preview(p.ID)
 		t04.Must(t, e)
@@ -192,6 +272,31 @@ func TestModelRun(t *testing.T) {
 			t.Fatal("authorized")
 		}
 	})
+
+	for name, c := range wrong {
+		t.Run(name, func(t *testing.T) {
+			p, e := s.Propose(asked(t04.SHA([]byte(name)), c.base, c.change))
+			t04.Must(t, e)
+			v, e := s.Preview(p.ID)
+			t04.Must(t, e)
+			if late := strings.HasSuffix(name, "of the run"); v.InScope != late || slices.Contains(v.Outside, c.key) == late {
+				t.Fatalf("%+v", v)
+			}
+			a, e := s.Authorize("tester", "", []branch.Item{{Proposal: p.ID, Version: 1}}, 1)
+			if !v.InScope {
+				if e == nil {
+					t.Fatal("authorized")
+				}
+				return
+			}
+			t04.Must(t, e)
+			x, e := s.Dispatcher.Run(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "run-" + p.RequestID, RequestedBy: "tester"})
+			t04.Must(t, e)
+			if x.Status != "failed" || x.Reason != "preview_mismatch" || !strings.Contains(x.Differences, c.key) || !errors.Is(s.CheckQuarantine(x.Run), branch.ErrQuarantine) {
+				t.Fatalf("%+v", x)
+			}
+		})
+	}
 
 	// Only exceptions of the cleaning are adopted, swept and crossed.
 	t.Run("nowhere else", func(t *testing.T) {
@@ -211,6 +316,22 @@ func TestModelRun(t *testing.T) {
 			if _, e = contrast.Generate(s.Runs, s.Work, q); e == nil || !strings.Contains(e.Error(), "vcov [cluster_app] → [hc1]，請改用誤差處理並列") {
 				t.Error(name, e)
 			}
+		}
+	})
+	// A run from before the levers of the model were recorded says nothing about them.
+	t.Run("not recorded", func(t *testing.T) {
+		for _, pair := range [][2]string{{early, base}, {base, early}, {early, runs["vcov"]}} {
+			table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: pair[0], Against: []string{pair[1]}})
+			t04.Must(t, e)
+			if r := table.Rows[1]; !slices.Equal(r.Reasons, []string{"共同祖先不同", "較早的運行沒有記下模型槓桿", "估計命令不同"}) || len(r.Differences.Model) != 0 || r.Delta != nil {
+				t.Errorf("%+v", r)
+			}
+		}
+		// It is still compared with what the cleaning made of it.
+		table, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: early, Against: []string{s.restored(t, "early", early, "n0008")}})
+		t04.Must(t, e)
+		if r := table.Rows[1]; len(r.Reasons) != 0 || r.Delta == nil {
+			t.Fatalf("%+v", r)
 		}
 	})
 	// Levers of the cleaning and of the model are in one declaration.
@@ -250,10 +371,102 @@ func TestModelRun(t *testing.T) {
 				t.Errorf("%+v", r)
 			}
 		}
+		// Two differences at once are no difference that can be subtracted.
+		mixed, e := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: base, Ref: clean, Against: []string{clean, runs["vcov"]}})
+		t04.Must(t, e)
+		if r := mixed.Rows[2]; !slices.Contains(r.Reasons, "模型不同") || !slices.Contains(r.Reasons, "vcov [cluster_app] → [hc1]，請改用誤差處理並列") || r.Delta != nil || len(r.Differences.Definition) == 0 {
+			t.Fatalf("%+v", r)
+		}
 		if again, e := contrast.Verify(s.Runs, s.Work, t04.JSON(t, table)); e != nil || len(again) != 0 {
 			t.Fatal(again, e)
 		}
 	})
+}
+
+func levers(edit func([]any) []any) t04.Edit {
+	return func(t *testing.T, x t04.Source) {
+		file := filepath.Join(x.Dir, "levers.json")
+		var v map[string]any
+		t04.Must(t, json.Unmarshal(t04.Read(t, file), &v))
+		v["levers"] = edit(v["levers"].([]any))
+		t04.Write(t, file, t04.JSON(t, v))
+	}
+}
+
+func without(ids ...string) t04.Edit {
+	return levers(func(all []any) []any {
+		return slices.DeleteFunc(all, func(x any) bool { return slices.Contains(ids, x.(map[string]any)["id"].(string)) })
+	})
+}
+
+// older has the levers of a study before those of its model were recorded.
+var older = without("spec", "sample", "vcov", "engine", "products")
+
+// Levers that do not cover the declared model are none, neither for the model nor for
+// the cleaning. A study that has none for its model is as it was.
+func TestModelCovered(t *testing.T) {
+	t.Parallel()
+	s := &study{Suite: t04.New(t)}
+	s.Load(t, "A")
+	var e error
+	s.Dispatcher, e = branch.Open(s.Runs, s.Work)
+	t04.Must(t, e)
+	t.Cleanup(s.Close)
+	for name, c := range map[string]struct {
+		from string
+		edit t04.Edit
+		ok   bool
+	}{
+		"no sample":            {"A", without("sample"), false},
+		"hidden fixed effects": {"variants/fe-smuggle/B", without("sample"), false},
+		"twice": {"A", levers(func(all []any) []any {
+			all[1].(map[string]any)["id"] = "sample"
+			return all
+		}), false},
+		"model as an input": {"A", func(t *testing.T, x t04.Source) {
+			for i := range x.M.Files {
+				if x.M.Files[i].Path == "model.json" {
+					x.M.Files[i].Role = "input"
+				}
+			}
+		}, false},
+		"spelling": {"A", func(t *testing.T, x t04.Source) {
+			x.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
+		}, false},
+		"none for the model": {"A", older, true},
+	} {
+		run := s.Add(t, name, c.from, c.edit)
+		t.Run(name, func(t *testing.T) {
+			id := t04.SHA([]byte(name))
+			_, e := s.Propose(asked("model-"+id, run, turn("vcov", "cluster_app", "hc1")))
+			if e == nil {
+				t.Error("a model")
+			}
+			state, e := s.Levers(run)
+			clean := asked("clean-"+id, run, branch.Change{Lever: "restore_record", Add: []string{"n0008"}})
+			clean.Scope, clean.Selection = "record", s.selected(t, run, "n0008")
+			_, refused := s.Propose(clean)
+			if c.ok {
+				t04.Must(t, errors.Join(e, refused))
+				if len(state.Current) != 1 {
+					t.Fatal(state.Current)
+				}
+				s.restored(t, "old", run, "n0008")
+				return
+			}
+			if !errors.Is(e, branch.ErrInvalid) || !errors.Is(refused, branch.ErrInvalid) {
+				t.Fatal(e, refused)
+			}
+			if name == "spelling" {
+				_, e = estmodel.Open(s.Runs, run)
+				table, bad := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: s.IDs["A"], Against: []string{run}})
+				t04.Must(t, bad)
+				if e == nil || !strings.Contains(e.Error(), "levers.json") || !slices.Contains(table.Rows[1].Reasons, "缺少有效槓桿聲明") {
+					t.Fatal(e, table.Rows[1].Reasons)
+				}
+			}
+		})
+	}
 }
 
 // missing are the keys of all that some does not have, in their order.

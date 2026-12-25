@@ -4,6 +4,7 @@
 package studydecl
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -139,6 +140,60 @@ type ModelDecl struct {
 	Products  Products                    `json:"products"`
 	Variables map[string]Variable         `json:"variables"`
 	Samples   map[string]Sample           `json:"samples"`
+}
+
+// Apply puts what a value of a flag sets into s. The patch of a flag has nothing but
+// the one setting of that flag. The result is the place that does not fit, or "".
+func (d ModelDecl) Apply(s *Settings, flag, value string) string {
+	field, patch := Field(flag), d.Flags[flag][value]
+	path := "flags." + flag + "." + value
+	if field == "" || value == "" {
+		return path
+	}
+	for _, key := range slices.Sorted(maps.Keys(patch)) {
+		if key != field {
+			return path + "." + key
+		}
+	}
+	path += "." + field
+	raw := patch[field]
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return path
+	}
+	var joint string
+	var dst any
+	switch field {
+	case "terms":
+		s.Terms = nil // the slice can be that of the base
+		dst = &s.Terms
+	case "sample":
+		dst = &s.Sample
+	case "inference":
+		s.Inference = Inference{}
+		dst = &s.Inference
+	case "engine":
+		dst = &s.Engine
+	case "products":
+		dst = &s.Products
+	case "joint":
+		dst = &joint
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dst) != nil || field == "joint" && (joint != value || joint != "sample" && joint != "spec") {
+		return path
+	}
+	return ""
+}
+
+// ValidWeight accepts none, or a variable that is declared.
+func (d ModelDecl) ValidWeight(value any) bool {
+	if value == nil {
+		return true
+	}
+	name, ok := value.(string)
+	_, declared := d.Variables[name]
+	return ok && name != "" && declared
 }
 
 // AuditDecl is audit.json.

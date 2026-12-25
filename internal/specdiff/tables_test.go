@@ -51,7 +51,7 @@ func TestTables(t *testing.T) {
 		{"F1", frameColumns}, {"F2", multipleRestores}, {"F11", inheritedFlags}, {"F3", checkProbes}, {"F5", jointFields},
 		{"F6", pairwise}, {"F7", inputRows}, {"F7-other", otherInput}, {"F8", literals},
 		{"F9", invalidTables}, {"F10", sampleExplanation}, {"I2", direction}, {"I5", workdir},
-		{"Comparisons", comparisons}, {"Derived", derived}, {"Joint", joint}, {"D", fourthCell}, {"Models", models},
+		{"Comparisons", comparisons}, {"Derived", derived}, {"Joint", joint}, {"D", fourthCell}, {"Models", models}, {"Labels", labels},
 	} {
 		t.Run(group.name, func(t *testing.T) {
 			t.Parallel()

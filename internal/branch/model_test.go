@@ -2,9 +2,12 @@ package branch
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
@@ -110,8 +113,10 @@ func TestModelLevers(t *testing.T) {
 			x := m["flags"].(map[string]any)
 			x["--sample"].(map[string]any)["common_lag"] = x["--spec"].(map[string]any)["old"]
 		}},
-		"null setting": {model: patch("--spec", "old", set("terms", nil))},
-		"other base":   {model: func(m map[string]any) { m["base"].(map[string]any)["sample"] = "common_lag" }},
+		"null setting":  {model: patch("--spec", "old", set("terms", nil))},
+		"other flag":    {model: func(m map[string]any) { m["flags"].(map[string]any)["--more"] = map[string]any{} }},
+		"id of another": {levers: lever("spec", set("id", "sample"))},
+		"other base":    {model: func(m map[string]any) { m["base"].(map[string]any)["sample"] = "common_lag" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, e := turned(t, b, c.levers, c.model)
@@ -122,6 +127,26 @@ func TestModelLevers(t *testing.T) {
 		x := *b
 		x.levers, x.commands, x.files = map[string]Lever{}, Levers{}, maps.Clone(b.files)
 		delete(x.files, "model.json")
+		denied(t, x.parseLevers())
+	})
+	// A flag that no lever turns could change the model without a trace.
+	for id := range want {
+		t.Run("without "+id, func(t *testing.T) {
+			_, e := turned(t, b, func(v map[string]any) {
+				v["levers"] = slices.DeleteFunc(v["levers"].([]any), func(x any) bool { return x.(map[string]any)["id"] == id })
+			}, nil)
+			denied(t, e)
+		})
+	}
+	t.Run("not a support file", func(t *testing.T) {
+		x, e := turned(t, b, nil, nil, "--spec", "old")
+		must(t, e)
+		for i := range x.manifest.Files {
+			if x.manifest.Files[i].Path == "model.json" {
+				x.manifest.Files[i].Role = "input"
+			}
+		}
+		x.levers, x.commands = map[string]Lever{}, Levers{}
 		denied(t, x.parseLevers())
 	})
 	// The numbers of a run are checked with levers that no base was read with.
@@ -162,6 +187,55 @@ func TestModelLevers(t *testing.T) {
 	}
 }
 
+// A field has one spelling. The names of values are data, and two can differ in case.
+func TestLeverSpelling(t *testing.T) {
+	t.Parallel()
+	f := modelled(t, nil)
+	b, e := f.Dispatcher.base(f.base)
+	must(t, e)
+	plain := string(encode(tree(b.files["levers.json"])))
+	read := func(levers string) error {
+		x := *b
+		x.levers, x.commands, x.files = map[string]Lever{}, Levers{}, maps.Clone(b.files)
+		x.files["levers.json"] = []byte(levers)
+		return x.parseLevers()
+	}
+	must(t, read(plain))
+	const words, one, flag = `{"argv":["new"]}`, `"default":"old"`, `"flag":"--spec"`
+	for _, c := range [][2]string{
+		{words, `{"argv":["other"],"ARGV":"new"}`}, {words, `{"ARGV":"new","argv":["other"]}`},
+		{words, `{"argv":["new"],"Argv":["new"]}`}, {words, `{"Argv":["new"]}`},
+		{one, `"default":"new","Default":"old"`}, {one, `"Default":"old","default":"new"`}, {one, `"Default":"old"`},
+		{flag, `"flag":"--sample","Flag":"--spec"`}, {flag, `"Flag":"--spec","flag":"--sample"`}, {flag, `"FLAG":"--spec"`},
+		{`"gap_exit":3`, `"gap_exit":3,"Gap_Exit":3`},
+		{`"flag":"--restore-record"`, `"flag":"--restore-record","Domain":"record"`},
+	} {
+		if strings.Count(plain, c[0]) != 1 {
+			t.Fatal(c[0])
+		}
+		if read(strings.Replace(plain, c[0], c[1], 1)) == nil {
+			t.Error(c[1])
+		}
+	}
+	var a Argument
+	for raw, want := range map[string]Argument{`["one"]`: {"one", true}, `"one"`: {"one", false}, `null`: {}} {
+		for range 2 { // whatever was there before
+			must(t, json.Unmarshal([]byte(raw), &a))
+			if a != want {
+				t.Error(raw, a)
+			}
+			a = Argument{"other", !want.List}
+		}
+	}
+	if _, e = turned(t, b, lever("spec", func(x map[string]any) {
+		x["values"].(map[string]any)["New"] = map[string]any{"argv": []string{"New"}}
+	}), func(m map[string]any) {
+		m["flags"].(map[string]any)["--spec"].(map[string]any)["New"] = map[string]any{"terms": []string{"lag_active", "x"}}
+	}); e != nil {
+		t.Error(e)
+	}
+}
+
 func TestModelCommand(t *testing.T) {
 	t.Parallel()
 	f := modelled(t, nil)
@@ -184,23 +258,112 @@ func TestModelCommand(t *testing.T) {
 		argv, want []string
 		changes    []Change
 	}{
-		"in place":   {[]string{"--spec", "old", "--x"}, []string{"--spec", "new", "--x"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
-		"one word":   {[]string{"--spec=old", "--x"}, []string{"--spec=new", "--x"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
-		"left out":   {[]string{"--x"}, []string{"--x", "--spec", "new"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
+		"in place":   {[]string{"--spec", "old", "x"}, []string{"--spec", "new", "x"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
+		"one word":   {[]string{"--spec=old", "x"}, []string{"--spec=new", "x"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
+		"left out":   {[]string{"x"}, []string{"x", "--spec", "new"}, []Change{{Lever: "spec", Old: "old", New: "new"}}},
 		"to default": {[]string{"--spec", "new"}, []string{"--spec", "old"}, []Change{{Lever: "spec", Old: "new", New: "old"}}},
 		"two": {[]string{"--spec", "old", "--restore-record", "n0008", "--sample=original"}, []string{"--spec", "new", "--restore-record", "n0008", "--sample=common_lag"},
 			[]Change{{Lever: "sample", Old: "original", New: "common_lag"}, {Lever: "spec", Old: "old", New: "new"}}},
 	} {
 		x, e := turned(t, b, nil, nil, c.argv...)
 		must(t, e)
+		x.history = &baseline.Derivation{Mode: "run"}
+		if slices.Contains(c.argv, "--restore-record") {
+			x.history.Changes = []Change{{Lever: "restore_record", Add: []string{"n0008"}}}
+		}
 		must(t, x.admitsModel(c.changes))
-		if got := x.arguments(&Proposal{Input: Input{Scope: scopeModel, Changes: c.changes}})[2:]; !slices.Equal(got, c.want) {
+		p := &Proposal{Input: Input{Scope: scopeModel, Changes: c.changes}}
+		must(t, x.admitsCommand(p))
+		if got := x.arguments(p)[2:]; !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+	// The cleaning can start from these commands. A model cannot, because the check of
+	// the numbers refuses them.
+	for name, argv := range map[string][]string{
+		"unknown flag":             {"--x"},
+		"unknown flag, one word":   {"--spec=old", "--x=1"},
+		"unknown value of joint":   {"--joint", "other"},
+		"a preview":                {"--preview"},
+		"a record nobody restored": {"--restore-record", "n0008"},
+	} {
+		x, e := turned(t, b, nil, nil, argv...)
+		must(t, e)
+		e = x.admitsCommand(&Proposal{Input: Input{Scope: scopeModel, Changes: []Change{{Lever: "spec", Old: "old", New: "new"}}}})
+		if flag, _, _ := strings.Cut(argv[len(argv)-1], "="); !errors.Is(e, ErrInvalid) || strings.HasPrefix(flag, "--") && !strings.Contains(e.Error(), flag) {
+			t.Errorf("%s: %v", name, e)
 		}
 	}
 	b.levers["definition"] = Lever{ID: "definition", Kind: "option", Values: map[string]Value{"one": {}, "other": {}}}
 	b.values["definition"] = "one"
 	denied(t, b.admitsModel([]Change{{Lever: "definition", Old: "one", New: "other"}}))
+}
+
+// Two values can be one setting under two names. Nothing changes between them.
+func TestModelSetting(t *testing.T) {
+	t.Parallel()
+	f := modelled(t, nil)
+	b, e := f.Dispatcher.base(f.base)
+	must(t, e)
+	for flag, c := range map[string]struct{ id, old, now, field string }{
+		"--spec": {"spec", "old", "new", "terms"}, "--vcov": {"vcov", "cluster_app", "hc1", "inference"}, "--engine": {"engine", "r", "python", "engine"},
+	} {
+		same := func(m map[string]any) {
+			x := m["flags"].(map[string]any)[flag].(map[string]any)
+			x[c.now] = map[string]any{c.field: x[c.old].(map[string]any)[c.field]}
+		}
+		changes := []Change{{Lever: c.id, Old: c.old, New: c.now}}
+		must(t, b.admitsModel(changes))
+		x, e := turned(t, b, nil, same)
+		must(t, e)
+		if e = x.admitsModel(changes); !errors.Is(e, ErrScope) || !strings.Contains(e.Error(), "同一设定") {
+			t.Error(flag, e)
+		}
+		// Another lever that does change something does not make up for it.
+		changes = append(changes, Change{Lever: "sample", Old: "original", New: "common_lag"})
+		slices.SortFunc(changes, func(a, b Change) int { return strings.Compare(a.Lever, b.Lever) })
+		must(t, b.admitsModel(changes))
+		if e = x.admitsModel(changes); !errors.Is(e, ErrScope) || !strings.Contains(e.Error(), "同一设定") {
+			t.Error(flag, e)
+		}
+	}
+}
+
+func TestCleaningValues(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind   string
+		change Change
+		argv   []string
+		ok     bool
+	}{
+		{"option", Change{New: "full"}, []string{"full"}, true},
+		{"option", Change{New: "full"}, nil, false},
+		{"option", Change{New: "full"}, []string{"other"}, false},
+		{"option", Change{New: "full"}, []string{"full", "full"}, false},
+		{"option", Change{New: "default"}, []string{"default"}, false},
+		{"option", Change{New: "default"}, nil, true},
+		{"set", Change{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "x"}, true},
+		{"set", Change{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "y"}, false},
+	} {
+		l := Lever{ID: "clean", Kind: tc.kind, Default: "default"}
+		tc.change.Lever = l.ID
+		x := &baseline.Derivation{Mode: "run", Changes: []Change{tc.change}}
+		if checkCleaning(l, tc.argv, x) != tc.ok {
+			t.Error(tc)
+		}
+		if len(tc.argv) > 0 {
+			x.Mode = "preview"
+			if checkCleaning(l, tc.argv, x) {
+				t.Fatal("preview accepted")
+			}
+			x.Mode = "run"
+			x.Changes[0].Lever = "other"
+			if checkCleaning(l, tc.argv, x) {
+				t.Fatal("unbound lever accepted")
+			}
+		}
+	}
 }
 
 func modelInput(base string, changes ...Change) Input {
@@ -267,6 +430,29 @@ func TestModelProposal(t *testing.T) {
 	denied(t, e)
 }
 
+// A run that was cut off after its archive was written is the answer to the same request.
+func TestModelResumed(t *testing.T) {
+	t.Parallel()
+	f := modelled(t, nil)
+	in := modelInput(f.base, Change{Lever: "vcov", Old: "cluster_app", New: "hc1"})
+	p := f.propose(t, in)
+	req := f.authorize(t, p)
+	f.interrupt = stopAt("published")
+	if _, e := f.Run(req); !errors.Is(e, errStopped) {
+		t.Fatal(e)
+	}
+	f.reopen(t)
+	x := f.execute(t, req, 0)
+	if again := f.execute(t, req, 0); again.Run != x.Run || f.propose(t, in).ID != p.ID {
+		t.Fatal(x, again)
+	}
+	runs, e := filepath.Glob(filepath.Join(f.runs, "*", "run.json"))
+	must(t, e)
+	if len(runs) != 2 {
+		t.Fatal(runs)
+	}
+}
+
 // What a preview shows of a model has to follow from the levers that it turns.
 func TestModelConfined(t *testing.T) {
 	t.Parallel()
@@ -279,6 +465,9 @@ func TestModelConfined(t *testing.T) {
 			if rows[key] = maps.Clone(rows[key]); column == "" {
 				delete(rows, key)
 			} else {
+				if rows[key] == nil {
+					rows[key] = row{}
+				}
 				rows[key][column] = cell
 			}
 			x[level] = rows
@@ -286,6 +475,16 @@ func TestModelConfined(t *testing.T) {
 	}
 	const unit = "a01-2025-03"
 	both := func(x tables) { cut("sample", unit, "", "")(x); cut("unit", unit, "in_sample", "0")(x) }
+	// add puts a unit into the sample that the base left out.
+	add := func(key string) func(tables) {
+		return func(x tables) { cut("sample", key, "unit", key)(x) }
+	}
+	var out string
+	for _, k := range sorted(b.data["unit"]) {
+		if b.data["sample"][k] == nil {
+			out = k
+		}
+	}
 	for name, c := range map[string]struct {
 		change Change
 		edit   func(tables)
@@ -302,6 +501,14 @@ func TestModelConfined(t *testing.T) {
 		"unit gone":      {Change{Lever: "sample", New: "common_lag"}, cut("unit", unit, "", ""), false, false},
 		"counted record": {Change{Lever: "sample", New: "common_lag"}, cut("membership", "n0008", "kept", "1"), false, false},
 		"record gone":    {Change{Lever: "sample", New: "common_lag"}, cut("membership", "n0008", "", ""), false, false},
+		"entered":        {Change{Lever: "products", New: "reselect"}, func(x tables) { add(out)(x); cut("unit", out, "in_sample", "1")(x) }, true, true},
+		// The list of the sample and the units have to say the same.
+		"left, still marked":      {Change{Lever: "sample", New: "common_lag"}, cut("sample", unit, "", ""), false, true},
+		"entered, not marked":     {Change{Lever: "products", New: "reselect"}, add(out), false, true},
+		"marked, not left":        {Change{Lever: "sample", New: "common_lag"}, cut("unit", unit, "in_sample", "0"), false, false},
+		"marked in another way":   {Change{Lever: "sample", New: "common_lag"}, func(x tables) { both(x); cut("unit", unit, "in_sample", "no")(x) }, false, true},
+		"sampled without a unit":  {Change{Lever: "products", New: "reselect"}, add("z99-2025-01"), false, true},
+		"weight of a kept sample": {Change{Lever: "sample", New: "common_lag"}, cut("sample", unit, "weight", "2"), false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			next := maps.Clone(b.data)

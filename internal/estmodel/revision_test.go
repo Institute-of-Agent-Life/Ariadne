@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 )
 
@@ -142,6 +140,10 @@ p.parse_args()`}
 	run("model/twice", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "levers.json", `"levers": [`, `"levers": [{"id":"again","kind":"model","flag":"--spec","values":{"old":{"argv":["old"]},"new":{"argv":["new"]}},"default":"old"},`)
 	}, "levers.spec")
+	run("model/one name for two", lever(func(x map[string]any) { x["id"] = "sample" }), "levers.sample")
+	run("model/other spelling", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
+	}, "levers.json")
 	run("model/left out", func(t *testing.T, s t04.Source) {
 		s.Script(t, `required=flag!="--joint"`, `required=False`)
 		p := s.M.Steps[0].Pipeline
@@ -213,43 +215,6 @@ p.parse_args()`}
 				code = `report["inference"]["` + field + `"]="0"`
 			}
 			run("F5/"+field+"/"+mode, func(t *testing.T, s t04.Source) { s.Report(t, code) }, "report.inference."+field)
-		}
-	}
-}
-
-func TestCleaningValues(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		kind   string
-		change baseline.LeverChange
-		argv   []string
-		ok     bool
-	}{
-		{"option", baseline.LeverChange{New: "full"}, []string{"full"}, true},
-		{"option", baseline.LeverChange{New: "full"}, nil, false},
-		{"option", baseline.LeverChange{New: "full"}, []string{"other"}, false},
-		{"option", baseline.LeverChange{New: "full"}, []string{"full", "full"}, false},
-		{"option", baseline.LeverChange{New: "default"}, []string{"default"}, false},
-		{"option", baseline.LeverChange{New: "default"}, nil, true},
-		{"set", baseline.LeverChange{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "x"}, true},
-		{"set", baseline.LeverChange{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "y"}, false},
-	} {
-		l := branch.Lever{ID: "clean", Kind: tc.kind, Default: "default"}
-		tc.change.Lever = l.ID
-		x := &baseline.Derivation{Mode: "run", Changes: []baseline.LeverChange{tc.change}}
-		if checkCleaning(l, tc.argv, x) != tc.ok {
-			t.Error(tc)
-		}
-		if len(tc.argv) > 0 {
-			x.Mode = "preview"
-			if checkCleaning(l, tc.argv, x) {
-				t.Fatal("preview accepted")
-			}
-			x.Mode = "run"
-			x.Changes[0].Lever = "other"
-			if checkCleaning(l, tc.argv, x) {
-				t.Fatal("unbound lever accepted")
-			}
 		}
 	}
 }

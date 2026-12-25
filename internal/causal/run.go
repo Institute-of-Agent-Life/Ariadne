@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -66,17 +67,10 @@ type Estimate struct {
 	Formula      estmodel.Formula
 	SHA256       string // of the declaration
 	LeversSHA256 string
-	levers       []lever
+	levers       branch.Levers
+	blocked      bool // the command cannot be a base of another model
 	argv         []string
 	sources      map[string]string // the table of each audited source
-}
-
-type lever struct {
-	ID      string                     `json:"id"`
-	Kind    string                     `json:"kind"`
-	Flag    string                     `json:"flag"`
-	Default string                     `json:"default"`
-	Values  map[string]json.RawMessage `json:"values"`
 }
 
 type pair struct{ product, time string }
@@ -211,13 +205,12 @@ func (r *Run) estimate() error {
 		return err
 	}
 	if raw != nil {
-		var l struct {
-			Levers []lever `json:"levers"`
-		}
-		if json.Unmarshal(raw, &l) != nil {
+		if _, err = studydecl.DecodeUnique(raw, &e.levers); err != nil {
 			return refs.ErrDamaged
 		}
-		e.LeversSHA256, e.levers = fs.Hash(raw), l.Levers
+		e.LeversSHA256 = fs.Hash(raw)
+		_, issues := e.levers.Command(d, steps, branch.Inherited(r.archive))
+		e.blocked = len(issues) > 0 && slices.ContainsFunc(e.levers.Levers, func(l branch.Lever) bool { return l.Kind == "model" })
 	}
 	r.Estimate = e
 	return r.readRules()

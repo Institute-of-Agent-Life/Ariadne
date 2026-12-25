@@ -127,8 +127,13 @@ func (d *Dispatcher) Declarations(run refs.Ref) (levers, model string, err error
 	case sha256 != run.SHA256:
 		return "", "", refs.ErrDigest
 	}
-	// A declaration that this dispatcher cannot read has no lever to turn.
-	if _, e = d.pastBase(run.ID); errors.Is(e, ErrInvalid) {
+	// A declaration that this dispatcher cannot read has no lever to turn, and neither
+	// has a command that no proposal about the model can start from.
+	b, e := d.pastBase(run.ID)
+	if e == nil && b.model.Schema != "" {
+		e = b.admitsCommand(&Proposal{})
+	}
+	if errors.Is(e, ErrInvalid) {
 		return "", "", &refs.Refusal{Reason: "model_lever_missing"}
 	} else if e != nil {
 		return "", "", e

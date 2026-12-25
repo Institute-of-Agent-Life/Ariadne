@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -171,29 +172,31 @@ func TestRerun(t *testing.T) {
 	}
 }
 
-// With the real dispatcher, the published change becomes a proposal that can be
-// looked at, allowed and run, and its run is that of the new model.
-func TestRerunByTheDispatcher(t *testing.T) {
-	l := fixture(t)
-	two := l.full(t)
-	runs, work := filepath.Join(t.TempDir(), "runs"), t.TempDir()
+// real gives the lab the dispatcher of the program, over a copy of the archive.
+func (l *lab) real(t *testing.T) (d *branch.Dispatcher, runs string) {
+	t.Helper()
+	runs = filepath.Join(t.TempDir(), "runs")
 	must(t, os.CopyFS(runs, os.DirFS(stocked.runs)))
-	d, err := branch.Open(runs, work)
+	d, err := branch.Open(runs, t.TempDir())
 	must(t, err)
 	t.Cleanup(d.Close)
 	l.Journal.Proposer, l.Journal.Baseline = d, d
 	trusted := refs.Archive{Runs: runs, Trust: d.Trusted}
 	l.Journal.External, l.Runs = trusted, Archive{Archive: trusted, Request: d.Request}
+	return d, runs
+}
 
-	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
-	done, err := l.confirm("story", p, p.After[0].Reruns[0].Options[0].ID)
-	must(t, err)
-	if len(done.Proposals) != 1 || done.Proposals[0].State != refs.Proposed {
-		t.Fatalf("%+v", done.Proposals)
+// repeat looks at the proposal of a change, allows it and runs it.
+func repeat(t *testing.T, d *branch.Dispatcher, asked refs.Proposal) refs.Ref {
+	t.Helper()
+	if asked.State != refs.Proposed {
+		t.Fatalf("%+v", asked)
 	}
-	made, err := d.Proposal(done.Proposals[0].Proposal.ID)
+	made, err := d.Proposal(asked.Proposal.ID)
 	must(t, err)
-	equal(t, made.Changes, []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}})
+	base, err := d.Levers(made.Base.Run)
+	must(t, err)
+	equal(t, made.Changes, []branch.Change{{Lever: "spec", Old: base.Current["spec"].(string), New: "reduced"}})
 	v, err := d.Preview(made.ID)
 	must(t, err)
 	if v.Status != "succeeded" || !v.InScope {
@@ -206,12 +209,166 @@ func TestRerunByTheDispatcher(t *testing.T) {
 	if x.Status != "succeeded" {
 		t.Fatalf("%+v", x)
 	}
-	run := refs.Ref{Study: study, Kind: "run", ID: x.Run, SHA256: x.RunSHA256}
+	return refs.Ref{Study: study, Kind: "run", ID: x.Run, SHA256: x.RunSHA256}
+}
+
+// With the real dispatcher, the published change becomes a proposal that can be
+// looked at, allowed and run, and its run is that of the new model.
+func TestRerunByTheDispatcher(t *testing.T) {
+	l := fixture(t)
+	two := l.full(t)
+	d, _ := l.real(t)
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	done, err := l.confirm("story", p, p.After[0].Reruns[0].Options[0].ID)
+	must(t, err)
+	run := repeat(t, d, done.Proposals[0])
 	if now := l.matched(t, done.Outputs[0].Ref, "resp", run); now.State != Match {
 		t.Fatalf("%+v", now)
 	}
 	if old := l.matched(t, two.Ref, "resp", run); old.State != Mismatch {
 		t.Fatalf("%+v", old)
+	}
+}
+
+// deaf is a dispatcher whose first answer gets lost.
+type deaf struct {
+	*branch.Dispatcher
+	lost bool
+}
+
+func (d *deaf) ProposeIf(input json.RawMessage, request string, cond func() error) (refs.Receipt, error) {
+	r, err := d.Dispatcher.ProposeIf(input, request, cond)
+	if err == nil && !d.lost {
+		d.lost = true
+		return refs.Receipt{}, errors.New("lost")
+	}
+	return r, err
+}
+
+// variant archives the first run of the study with other files or another command.
+func variant(t *testing.T, runs, file, old, next string, argv func([]string) []string) refs.Ref {
+	t.Helper()
+	dir := t.TempDir()
+	must(t, os.CopyFS(dir, os.DirFS("../../examples/p10-literature")))
+	manifest := filepath.Join(dir, "full.manifest.json")
+	read := func(name string) []byte {
+		raw, err := os.ReadFile(name)
+		must(t, err)
+		return raw
+	}
+	raw := read(filepath.Join(dir, file))
+	if !bytes.Contains(raw, []byte(old)) {
+		t.Fatal(old)
+	}
+	raw = bytes.Replace(raw, []byte(old), []byte(next), 1)
+	must(t, os.WriteFile(filepath.Join(dir, file), raw, 0o600))
+	var m baseline.Manifest
+	must(t, json.Unmarshal(read(manifest), &m))
+	for i, f := range m.Files {
+		if f.Path == file {
+			m.Files[i].SHA256 = fs.Hash(raw)
+		}
+	}
+	m.Steps[0].Pipeline[0] = argv(m.Steps[0].Pipeline[0])
+	save := func() {
+		whole, err := encode(m)
+		must(t, err)
+		must(t, os.WriteFile(manifest, whole, 0o600))
+	}
+	save()
+	digest, err := baseline.Digest(manifest)
+	must(t, err)
+	m.Confirmation.Digest = digest
+	save()
+	said, exit, err := baseline.Run(manifest, runs)
+	if err != nil || exit != 0 {
+		t.Fatal(said, exit, err)
+	}
+	v, err := baseline.OpenVerified(filepath.Join(runs, strings.Fields(said)[1]))
+	must(t, err)
+	defer v.Close()
+	return refs.Ref{Study: study, Kind: "run", ID: v.Record.RunID, SHA256: v.RunSHA256()}
+}
+
+// Levers with a field in two spellings say nothing for certain.
+func TestRerunSpelling(t *testing.T) {
+	l := fixture(t)
+	_, runs := l.real(t)
+	same := func(argv []string) []string { return argv }
+	good := variant(t, runs, "levers.json", `"gap_exit": 3`, `"gap_exit": 4`, same)
+	x, err := l.Runs.Open(good)
+	must(t, err)
+	x.Close()
+	for _, both := range []string{`"default": "full", "Default": "reduced"`, `"Default": "reduced", "default": "full"`} {
+		_, err := l.Runs.Open(variant(t, runs, "levers.json", `"default": "full"`, both, same))
+		is(t, err, refs.ErrDamaged)
+	}
+}
+
+// A command can say the same in other words, and then the same change is offered. What
+// no proposal could start from is not offered at all.
+func TestRerunOfAnyCommand(t *testing.T) {
+	for name, c := range map[string]struct {
+		script [2]string
+		argv   []string
+		after  []string // nil if there is no option
+	}{
+		"one word": {[2]string{"required=True", "required=True"}, []string{"--spec=full"}, []string{"--spec=reduced"}},
+		"left out": {[2]string{"required=True", `default="full"`}, nil, []string{"--spec", "reduced"}},
+		"unknown flag": {[2]string{`parser.add_argument("--preview"`, `parser.add_argument("--note"); parser.add_argument("--preview"`},
+			[]string{"--spec", "full", "--note", "x"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := fixture(t)
+			l.full(t)
+			d, runs := l.real(t)
+			at := 0
+			base := variant(t, runs, "estimate.py", c.script[0], c.script[1], func(argv []string) []string {
+				at = slices.Index(argv, "--spec")
+				return append(argv[:at:at], c.argv...)
+			})
+			_, err := l.AddLink(study, me, LinkRequest{RequestID: l.request(), Model: "story", BaseVersion: 2, Kind: "run", Elements: []string{"speed-resp"}, Ref: base, Equation: "resp"})
+			must(t, err)
+
+			p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+			i := slices.IndexFunc(p.After[0].Reruns, func(x Rerun) bool { return x.Run == base })
+			if i < 0 {
+				t.Fatalf("%+v", p.After[0].Reruns)
+			}
+			x := p.After[0].Reruns[i]
+			if c.after == nil {
+				if x.State != NotExecutable || !slices.Equal(x.Reasons, []string{"model_lever_missing"}) || len(x.Options) != 0 {
+					t.Fatalf("%+v", x)
+				}
+				_, _, err = d.Declarations(base)
+				if no := (*refs.Refusal)(nil); !errors.As(err, &no) || no.Reason != "model_lever_missing" {
+					t.Fatal(err)
+				}
+				return
+			}
+			if x.State != Ready || len(x.Options) != 1 || x.Options[0].Lever != (LeverValue{"spec", "--spec", "full", "reduced"}) || !slices.Equal(x.Options[0].Argv.After[at:], c.after) {
+				t.Fatalf("%+v", x)
+			}
+			// The answer to the first request is lost, and the second one gets the same proposal.
+			l.Journal.Proposer = &deaf{Dispatcher: d}
+			q := ChangeRequest{RequestID: l.request(), BaseVersion: 2, Op: p.Op, SHA256: p.SHA256, Rerun: []string{x.Options[0].ID}}
+			done, _ := l.Change(study, me, "story", q)
+			if len(done.Proposals) == 1 && done.Proposals[0].State != refs.Pending {
+				t.Fatalf("%+v", done.Proposals)
+			}
+			must(t, l.Journal.Settle(study))
+			done, err = l.Change(study, me, "story", q)
+			must(t, err)
+			if all, err := d.Proposals(); err != nil || len(all) != 1 || all[0].ID != done.Proposals[0].Proposal.ID {
+				t.Fatal(all, err)
+			}
+			run, err := l.Runs.Open(repeat(t, d, done.Proposals[0]))
+			must(t, err)
+			defer run.Close()
+			if now := run.archive.Manifest.Steps[0].Pipeline[0]; !slices.Equal(now, x.Options[0].Argv.After) {
+				t.Fatal(now)
+			}
+		})
 	}
 }
 

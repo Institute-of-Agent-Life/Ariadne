@@ -1,9 +1,7 @@
 package causal
 
 import (
-	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
@@ -192,6 +190,10 @@ func (r *Run) rerun(all []Equation, order Order) (Rerun, error) {
 		out.State = NoChange
 		return out, nil
 	}
+	if known && e.blocked {
+		out.Reasons = append(out.Reasons, "model_lever_missing")
+		return out, nil
+	}
 	if known {
 		if out.Options, err = r.options(m, want); err != nil {
 			return out, err
@@ -210,30 +212,26 @@ func without(a, b []string) []string {
 
 func (r *Run) options(m Mapping, want []string) ([]Option, error) {
 	e, out := r.Estimate, []Option{}
-	for _, l := range e.levers {
+	for _, l := range e.levers.Levers {
 		if l.Kind != "model" {
 			continue
 		}
-		current, at := e.current(l)
-		if at < 0 {
-			continue
+		old, _, err := l.Setting(e.argv)
+		if err != nil {
+			return nil, refs.ErrDamaged // a readable command has one
 		}
-		for value, raw := range l.Values {
-			argv, err := arguments(raw)
-			if err != nil {
-				return nil, err
-			}
-			next := slices.Concat(e.argv[:at], argv, e.argv[at+len(current.argv):])
+		for value := range l.Values {
+			next := l.Turn(e.argv, value)
 			s, err := e.settings(next)
 			if err != nil {
 				return nil, err
 			}
 			terms := s.Terms
 			s.Terms = e.Settings.Terms
-			if value == current.value || !slices.Equal(canonicals(terms), want) || fs.Digest(s) != fs.Digest(e.Settings) {
+			if value == old || !slices.Equal(canonicals(terms), want) || fs.Digest(s) != fs.Digest(e.Settings) {
 				continue
 			}
-			o := Option{Lever: LeverValue{l.ID, l.Flag, current.value, value}, Terms: want}
+			o := Option{Lever: LeverValue{l.ID, l.Flag, old, value}, Terms: want}
 			o.Mapping = m
 			o.Mapping.Lever = &o.Lever
 			o.Argv.Before, o.Argv.After = e.argv, next
@@ -247,41 +245,6 @@ func (r *Run) options(m Mapping, want []string) ([]Option, error) {
 		return strings.Compare(a.Lever.Lever+" "+a.Lever.Value, b.Lever.Lever+" "+b.Lever.Value)
 	})
 	return out, nil
-}
-
-type chosen struct {
-	value string
-	argv  []string
-}
-
-// current finds the value of a lever in the command, and where its words begin.
-// One value can begin like another, and then the longer one was given.
-func (e *Estimate) current(l lever) (chosen, int) {
-	at := slices.Index(e.argv, l.Flag) + 1
-	if at == 0 {
-		return chosen{}, -1
-	}
-	best := chosen{}
-	for _, value := range slices.Sorted(maps.Keys(l.Values)) {
-		argv, err := arguments(l.Values[value])
-		if err == nil && len(argv) > len(best.argv) && at+len(argv) <= len(e.argv) && slices.Equal(e.argv[at:at+len(argv)], argv) {
-			best = chosen{value, argv}
-		}
-	}
-	if best.argv == nil {
-		return best, -1
-	}
-	return best, at
-}
-
-func arguments(raw json.RawMessage) ([]string, error) {
-	var x struct {
-		Argv []string `json:"argv"`
-	}
-	if json.Unmarshal(raw, &x) != nil {
-		return nil, refs.ErrDamaged
-	}
-	return x.Argv, nil
 }
 
 // settings applies the options of a command to the declared base.

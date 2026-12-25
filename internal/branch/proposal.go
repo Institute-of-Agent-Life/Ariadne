@@ -299,6 +299,11 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 		if e := b.admitsModel(p.Changes); e != nil {
 			return e
 		}
+		if creating {
+			if e := b.admitsCommand(p); e != nil {
+				return e
+			}
+		}
 		_, _, e := d.references(p, b, creating, false)
 		return e
 	}

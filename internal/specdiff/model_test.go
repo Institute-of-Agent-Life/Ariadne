@@ -2,10 +2,14 @@ package specdiff
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
@@ -83,6 +87,15 @@ func models(t *testing.T, f *t04.Suite) {
 		}
 	}
 
+	// Other bytes of a label are another declaration, also if they spell the same text.
+	label := []byte(`"同 App 同月同文计一次`)
+	for _, spelled := range []string{`"\u540c App 同月同文计一次`, `" 同 App 同月同文计一次`, `"同 App 同月同文计一次 `} {
+		edited := bytes.Replace(file, label, []byte(spelled), 1)
+		if bytes.Equal(edited, file) || bytes.Equal(normalizedLineage(edited, declared, after.Derivation), before.lineage) {
+			t.Error(spelled)
+		}
+	}
+
 	// The command has to be the one that the proposal asked for.
 	v, e := estmodel.Archive(f.Runs, b)
 	t04.Must(t, e)
@@ -94,4 +107,70 @@ func models(t *testing.T, f *t04.Suite) {
 	rejected(t, e, "model_mismatch", "steps[0].pipeline[0].argv.--sample")
 	_, e = Verify(forged, f.Work, raw)
 	rejected(t, e, "unverified_derivation", "job.binding")
+}
+
+// spelled are ways to write a character in JSON that the encoder of Go does not choose.
+var spelled = []string{`合成&计数`, `合成<计数`, `合成>计数`, `合成\/计数`, `合成\u4e2d计数`}
+
+// A derivation leaves the label that the study wrote as it is, and only adds to it.
+func labels(t *testing.T, f *t04.Suite) {
+	base := f.Add(t, "labels", "A", func(t *testing.T, s t04.Source) {
+		nodes := ""
+		for i, label := range spelled {
+			nodes += fmt.Sprintf(`{"id": "f-clean-%d", "kind": "cleaning", "level": "membership", "label": "%s"},`+"\n", i, label)
+		}
+		s.Replace(t, "t04.lineage.json", `      {
+        "id": "f-agg",`, nodes+`      {
+        "id": "f-agg",`)
+	})
+	d, e := branch.Open(f.Runs, f.Work)
+	t04.Must(t, e)
+	defer d.Close()
+	run := func(name string, changes ...branch.Change) string {
+		t.Helper()
+		x, e := d.Run(allowed(t, d, branch.Input{RequestID: "proposal-labels-" + name, Base: branch.Base{Run: base}, Scope: "model", Changes: changes}))
+		t04.Must(t, e)
+		note := string(t04.JSON(t, "；派生："+string(t04.JSON(t, changes))))[1:]
+		file := string(t04.Read(t, filepath.Join(f.Runs, x.Run, "evidence/files/t04.lineage.json")))
+		for _, label := range spelled {
+			if !strings.Contains(file, `"`+label+note) {
+				t.Errorf("%s: %s is written in another way", name, label)
+			}
+		}
+		return x.Run
+	}
+	sample, spec := branch.Change{Lever: "sample", Old: "original", New: "common_lag"}, branch.Change{Lever: "spec", Old: "old", New: "new"}
+	table := seq(t, f, SequenceRequest{OriginalOld: base, CommonOld: run("B", sample), CommonNew: run("C", sample, spec)})
+	for i, cell := range table.Cells[:3] {
+		if cell.Status != OK {
+			t.Fatal(i, cell)
+		}
+	}
+	verified(t, f.Runs, f.Work, table)
+}
+
+// An older derivation wrote the whole declaration again. Its runs have the notes in the
+// same bytes, and are compared as they were.
+func TestOlderNotes(t *testing.T) {
+	t.Parallel()
+	raw := t04.Read(t, t04.Root+"t04.lineage.json")
+	var d lineage.Declaration
+	t04.Must(t, json.Unmarshal(raw, &d))
+	i := slices.IndexFunc(d.Flow.Nodes, func(n lineage.FlowNode) bool { return n.Kind == "cleaning" })
+	d.Flow.Nodes[i].Label = "合成 A&B <一次>"
+	base := t04.JSON(t, d)
+	older := func(id string, changes ...branch.Change) ([]byte, *baseline.Derivation) {
+		var next lineage.Declaration
+		t04.Must(t, json.Unmarshal(base, &next))
+		next.Branch = lineage.Branch{ID: id, Label: id, Purpose: "核对"}
+		next.Flow.Nodes[i].Label += "；派生：" + string(t04.JSON(t, changes))
+		return t04.JSON(t, next), &baseline.Derivation{Changes: changes}
+	}
+	want := normalizedLineage(base, &d, nil)
+	for _, change := range []branch.Change{{Lever: "spec", Old: "old", New: "new"}, {Lever: "restore_record", Add: []string{"n0008"}}} {
+		file, x := older("prop-"+change.Lever, change)
+		if got := normalizedLineage(file, &d, x); !bytes.Equal(got, want) {
+			t.Errorf("%s\n%s", got, want)
+		}
+	}
 }
