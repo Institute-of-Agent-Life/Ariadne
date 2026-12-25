@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path"
@@ -185,8 +186,13 @@ func (d disk) Resolve(ref refs.Ref) (refs.Object, error) {
 	return o, err
 }
 
+// schemas are what the content of each kind says that it is.
+var schemas = map[string]string{"construct": "ariadne.construct/v1", "measure": "ariadne.measure/v1", "model": "ariadne.model/v1",
+	"fork": "ariadne.fork/v1", "experiment": "ariadne.experiment-draft/v1"}
+
 // each reads the last version of every object of a kind. One that cannot be read keeps
-// nobody from seeing the others, and its error comes with those of all.
+// nobody from seeing the others, and its error comes with those of all. No write leaves a
+// folder without a version, so one like that has lost what it had.
 func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 	ids, err := d.names(d.dir(kind))
 	if err != nil {
@@ -204,7 +210,7 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 			}
 		}
 		if ref.Version == 0 {
-			return nil
+			return refs.ErrDamaged
 		}
 		o, err := d.read(ref)
 		if err != nil {
@@ -212,6 +218,12 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 		}
 		x, err := refs.Read[T](o)
 		if err != nil {
+			return errors.Join(refs.ErrDamaged, err)
+		}
+		var is struct {
+			Schema string `json:"schema"`
+		}
+		if err = json.Unmarshal(o.Content, &is); err != nil || is.Schema != schemas[kind] {
 			return errors.Join(refs.ErrDamaged, err)
 		}
 		return fn(o.Ref, x)
