@@ -121,10 +121,15 @@ func compareStyle(old, new Figure) Verdict {
 	if len(old.Style) > 0 && !declared(old.Style, &a) || len(new.Style) > 0 && !declared(new.Style, &b) || a == nil || b == nil {
 		return unsureOf("figure_style", "unreadable", "版式文件无法识别")
 	}
+	x, _ := canonical(a["colour"])
+	y, _ := canonical(b["colour"])
 	for _, side := range []struct{ spec, colours json.RawMessage }{{old.Spec, a["colour"]}, {new.Spec, b["colour"]}} {
+		if side.colours == nil || side.colours[0] == '[' && x == y {
+			continue // a list that stays leaves out no more than before
+		}
 		var s spec
-		if side.colours != nil && (!declared(side.spec, &s) || !fits(side.colours, s.Groups)) {
-			return unsureOf("figure_style.colour", "figure_style", "按组写的颜色和图声明的组不完全相同")
+		if !declared(side.spec, &s) || !fits(side.colours, s.Groups) {
+			return unsureOf("figure_style.colour", "figure_style", "颜色和图声明的组对不上，可能有组没有自己的颜色")
 		}
 	}
 	for _, name := range keys(a, b) {

@@ -112,6 +112,11 @@ func TestFigures(t *testing.T) {
 		"colour of a longer name":  {style(`{"font":"A","width":1,"colour":{"a":"red","B":"blue"}}`), "undecided", nil},
 		"colour that differs in R": {style(`{"font":"A","width":1,"colour":["purple","#A020F0"]}`), "undecided", nil},
 		"another one in R":         {style(`{"font":"A","width":1,"colour":["maroon","#B03060"]}`), "undecided", nil},
+		"half clear colour":        {style(`{"font":"A","width":1,"colour":"#00000080"}`), "undecided", nil},
+		"clear over another":       {style(`{"font":"A","width":1,"colour":{"a":"#00000080","b":"#7f7f7f"}}`), "undecided", nil},
+		"colour not quite solid":   {style(`{"font":"A","width":1,"colour":"#ff0000fe"}`), "undecided", nil},
+		"fewer colours":            {style(`{"font":"A","width":1,"colour":["red"]}`), "undecided", nil},
+		"more colours than groups": {style(`{"font":"A","width":1,"colour":["red","blue","black"]}`), "cosmetic", nil},
 		"font without a name":      {style(`{"font":"\ufe0f","width":1}`), "undecided", nil},
 		"unseen path":              {func(f *Figure) { f.Data = map[string]string{"\u034f\ufe00": digest("a")} }, "undecided", nil},
 		"unseen path of one sign":  {func(f *Figure) { f.Data = map[string]string{"\u115f": digest("a")} }, "undecided", nil},
@@ -166,6 +171,27 @@ func TestFigures(t *testing.T) {
 				t.Errorf("groups %s: %+v", groups, v)
 			}
 		}
+	}
+	// A list has to have a colour for each group, and one colour is for all of them.
+	for groups, want := range map[string][2]string{`["a","b"]`: {"cosmetic", "cosmetic"}, `["a"]`: {"cosmetic", "cosmetic"}, `["a","b","c"]`: {"undecided", "cosmetic"}, `null`: {"undecided", "cosmetic"}, `[]`: {"undecided", "cosmetic"},
+		`"a, b"`: {"undecided", "cosmetic"}, `["a","a"]`: {"undecided", "cosmetic"}, `["a",null]`: {"undecided", "cosmetic"}, `["a"," "]`: {"undecided", "cosmetic"}} {
+		old := figure()
+		old.Spec = json.RawMessage(strings.Replace(fullSpec, `["a","b"]`, groups, 1))
+		for i, colour := range []string{`["red","blue"]`, `"red"`} {
+			new := old
+			new.Style = json.RawMessage(`{"font":"A","width":1,"colour":` + colour + `}`)
+			for _, side := range [][2]Figure{{old, new}, {new, old}} {
+				if v := CompareFigures(side[0], side[1]); answer(v) != want[i] {
+					t.Errorf("groups %s, %s: %+v", groups, colour, v)
+				}
+			}
+		}
+	}
+	// A list that stays as it is leaves out no more than before.
+	same, next := figure(), figure()
+	same.Style, next.Style = json.RawMessage(`{"font":"A","colour":["red"]}`), json.RawMessage(`{"font":"B","colour":["red"]}`)
+	if v := CompareFigures(same, next); !v.Cosmetic() {
+		t.Errorf("%+v", v)
 	}
 	// A group that is null is not one with an empty name.
 	old, new := figure(), figure()

@@ -24,7 +24,9 @@ var (
 	version   = regexp.MustCompile(`^vers(?:i|io|ion)?$`)
 	foreign   = regexp.MustCompile(`^(?:mata|python|java)$`)
 	prefixes  = regexp.MustCompile(`^(?:qui(?:e|et|etl|etly)?|n(?:o|oi|ois|oisi|oisil|oisily)?|cap(?:t|tu|tur|ture)?)$`)
-	keeper    = regexp.MustCompile(`^(?:loc(?:a|al)?|gl(?:o|ob|oba|obal)?)$`)
+	// Behind these another command follows a colon.
+	colons = regexp.MustCompile(`^(?:vers(?:i|io|ion)?|by|bys(?:o|or|ort)?|statsby|bootstrap|bs|jackknife|jknife|simul(?:a|at|ate)?|permute|roll(?:i|in|ing)?|svy|stepwise|sw|xi|mi|nestreg|mfp|fp|collect|frames?|bayes|fmm|eststo)$`)
+	keeper = regexp.MustCompile(`^(?:loc(?:a|al)?|gl(?:o|ob|oba|obal)?)$`)
 )
 
 func (l *stataLexer) run() error {
@@ -32,6 +34,9 @@ func (l *stataLexer) run() error {
 		if err := l.next(); err != nil {
 			return err
 		}
+	}
+	if l.started {
+		l.lines()
 	}
 	return l.fixed()
 }
@@ -307,13 +312,14 @@ func (l *stataLexer) expand() error {
 
 // commands gives the words in a line that can be a command: its start, one after a
 // prefix, and any behind a condition without a block. It also gives the first place
-// where one can stand that is a macro or not known, or -1.
+// where one can stand that is a macro or not known, or -1. A macro before the colon
+// of a prefix can hold that colon and the command.
 func commands(line []token) (places []int, unknown int) {
 	for len(line) > 0 && line[len(line)-1].kind == newline {
 		line = line[:len(line)-1]
 	}
 	expands := func(t token) bool { return t.kind == macro || t.text == "$" }
-	start, anywhere := true, false
+	start, anywhere, colon := true, false, false
 	unknown = -1
 	for i, t := range line {
 		if start || anywhere {
@@ -325,6 +331,9 @@ func commands(line []token) (places []int, unknown int) {
 			if t.kind == word {
 				places = append(places, i)
 			}
+		}
+		if colon = t.text != ":" && (colon || start && t.kind == word && colons.MatchString(t.text)); colon && unknown < 0 && expands(t) {
+			unknown = i
 		}
 		anywhere = anywhere || start && t.text == "if" && line[len(line)-1].text != "{"
 		block := t.text == "{" && (i == 0 || line[i-1].text != "$")

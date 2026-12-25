@@ -97,6 +97,8 @@ func compare(part string, a, b *source) Verdict {
 	case a.lang == python && same(a.tokens, b.tokens, func(t token) bool { return t.kind == docstring }):
 		return undecided(differ(part, a, b, nil, "docstring", "只有说明字符串不同，程序可能读取它")...)
 	}
+	// A mark that may count as well does not matter here. The results have to be made
+	// again from the whole new script, so nothing old is kept.
 	x, fx := a.filters()
 	y, fy := b.filters()
 	classes := []Class{}

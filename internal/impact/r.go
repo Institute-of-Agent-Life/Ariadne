@@ -18,7 +18,7 @@ var (
 	// The parser itself and some runners read these comments.
 	rDirectives = regexp.MustCompile(`^#(?:!|line\b|\s*options\b)`)
 	// These are the marks of a report, as knitr::spin and read_chunk take them.
-	rCells = regexp.MustCompile(`^#+(?:['+]|\s*@knitr\b| -{4,}|\s*-{4,}\s*[^-\s])|^[# ]*/\*|\*/\s*$`)
+	rCells = regexp.MustCompile(`^#(?:#|--)*\s*@knitr|^#+(?:['+]| -{4,}|\s*-{4,}\s*[^-\s])|^[# ]*/\*|\*/\s*$`)
 )
 
 const marked = "脚本里有报告或笔记本的标记，别的注释也可能改变运行的内容"

@@ -8,17 +8,18 @@ import (
 )
 
 // These run text as code, or read the source, its comments or its line numbers.
-// With one of them a comment can reach the result.
+// With one of them a comment can reach the result. The console that R reads is the
+// script itself while that runs.
 var (
 	pythonWatched = []string{"eval", "exec", "execfile", "compile", "builtins", "__builtins__", "globals", "__globals__",
 		"__file__", "__code__", "__loader__", "__spec__", "__cached__", "inspect", "linecache", "traceback", "tokenize", "dis",
 		"symtable", "runpy", "getsource", "getsourcelines", "getcomments", "currentframe", "_getframe", "settrace", "setprofile",
-		"co_code", "co_consts", "co_lines", "co_linetable", "co_lnotab", "co_positions", "findCaller", "orig_argv"}
+		"co_code", "co_consts", "co_lines", "co_linetable", "co_lnotab", "co_positions", "findCaller", "orig_argv", "pydoc", "help", "getdoc"}
 	rWatched = []string{"eval", "evalq", "eval.parent", "eval_tidy", "eval_bare", "evaluate", "parse", "parse_expr", "parse_exprs",
 		"parse_quo", "parse_quos", "str2lang", "str2expression", "deparse", "deparse1", "dput", "dump", "srcref", "srcfile", "getSrcref",
 		"getSrcLines", "getSrcLocation", "getSrcFilename", "getSrcDirectory", "getParseData", "getParseText", "keep.source", "sys.source",
 		"sys.function", "sys.call", "sys.calls", "commandArgs", "this.path", "getActiveDocumentContext", "getSourceEditorContext",
-		"exec", "current_filename", "sys.frame", "sys.frames", "ofile"}
+		"exec", "current_filename", "sys.frame", "sys.frames", "ofile", "stdin", "scan", "readLines"}
 )
 
 const (
@@ -107,7 +108,7 @@ var positive = regexp.MustCompile(`^[1-9][0-9]*$`)
 // arguments knows the only uses of the arguments that leave out the first one, which
 // is the script itself: their number, one of the others, or all from one of them on.
 func (l tokens) arguments(i int) bool {
-	if !l.before(i, "sys", ".") {
+	if !l.before(i, "sys", ".") || l.before(i, ".", "sys", ".") {
 		return false
 	}
 	if l.follows(i, "[") && i+2 < len(l) && positive.MatchString(l[i+2].text) {
@@ -123,12 +124,64 @@ func (s *source) harmless(l tokens, i int) bool {
 		return l.before(i, "re", ".")
 	case s.lang == python && name == "__file__":
 		return l.directory(i)
+	case s.lang == python && name == "help":
+		return l.follows(i, "=") // the text of an option
+	case s.lang == rlang && name == "scan":
+		return s.file(l.given(i))
+	case s.lang == rlang && name == "readLines":
+		return slices.ContainsFunc(l.given(i), func(a argument) bool { return len(a.value) > 0 && (a.name == "" || a.name == "con") })
 	case s.lang == rlang && name == "commandArgs":
 		return l.follows(i, "(", "trailingOnly", "=", "TRUE", ")") || l.follows(i, "(", "TRUE", ")")
 	case s.lang == rlang && strings.HasPrefix(name, "deparse"):
 		return l.follows(i, "(", "substitute", "(") && i+6 < len(l) && l[i+4].kind == word && l.follows(i+4, ")", ")")
 	}
 	return false
+}
+
+// argument is what a call gets in one place.
+type argument struct {
+	name  string
+	value tokens
+}
+
+// given lists the arguments of the call of R after i.
+func (l tokens) given(i int) (out []argument) {
+	if !l.follows(i, "(") {
+		return nil
+	}
+	depth, one := 0, tokens{}
+	for _, t := range l[i+1:] {
+		if t.kind == newline || t.kind == directive {
+			continue
+		}
+		if t.kind == op {
+			depth += strings.Count(t.text, "(") + strings.Count(t.text, "[") + strings.Count(t.text, "{")
+			depth -= strings.Count(t.text, ")") + strings.Count(t.text, "]") + strings.Count(t.text, "}")
+		}
+		if depth > 1 || t.text != "," && depth == 1 {
+			one = append(one, t)
+			continue
+		}
+		a := argument{value: one[1:]} // without the bracket or comma
+		if len(a.value) > 1 && a.value[1].text == "=" {
+			a.name, a.value = strings.Trim(a.value[0].text, "`'\""), a.value[2:]
+		}
+		out, one = append(out, a), tokens{t}
+		if depth == 0 {
+			break
+		}
+	}
+	return out
+}
+
+// file says that what scan reads is named in the script. Without a name it reads the
+// console.
+func (s *source) file(list []argument) bool {
+	i := slices.IndexFunc(list, func(a argument) bool { return a.name == "file" })
+	if i < 0 && len(list) > 0 && list[0].name == "" {
+		i = 0
+	}
+	return i >= 0 && len(list[i].value) == 1 && list[i].value[0].kind == text && s.unquoted(list[i].value[0].text) != ""
 }
 
 // directory says that only the directory of the script is asked for.

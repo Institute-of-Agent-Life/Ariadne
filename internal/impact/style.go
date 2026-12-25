@@ -120,7 +120,8 @@ func legend(v any) effect {
 }
 
 // colours takes one colour, a list, or one for each group. Two groups in one colour
-// cannot be told apart.
+// cannot be told apart, and what a colour that is not solid looks like depends on what
+// is below it.
 func colours(v any) effect {
 	list := []any{v}
 	switch x := v.(type) {
@@ -145,7 +146,7 @@ func colours(v any) effect {
 		if !ok {
 			return strange
 		}
-		if pale := min(c[0], c[1], c[2]) >= 0xe0; pale || alpha < 0x80 || seen[c] {
+		if pale := min(c[0], c[1], c[2]) >= 0xe0; pale || alpha < 0xff || seen[c] {
 			return faint
 		}
 		seen[c] = true
@@ -154,15 +155,20 @@ func colours(v any) effect {
 }
 
 // fits says that a style with a colour for each group names exactly the groups that
-// the figure declares.
+// the figure declares, and that a list is long enough for them.
 func fits(style, groups json.RawMessage) bool {
-	var each map[string]any
-	if json.Unmarshal(style, &each) != nil || each == nil {
-		return true // one for all, or a list
-	}
+	var v any
 	var names []string
-	return json.Unmarshal(groups, &names) == nil && !slices.ContainsFunc(names, blank) &&
-		slices.Equal(slices.Sorted(maps.Keys(each)), slices.Sorted(slices.Values(names)))
+	known := json.Unmarshal(groups, &names) == nil && len(names) > 0 && !slices.ContainsFunc(names, blank)
+	_ = json.Unmarshal(style, &v)
+	slices.Sort(names)
+	switch x := v.(type) {
+	case []any:
+		return known && len(slices.Compact(slices.Clone(names))) == len(names) && len(x) >= len(names)
+	case map[string]any:
+		return known && slices.Equal(slices.Sorted(maps.Keys(x)), names)
+	}
+	return true // one for all
 }
 
 // named are the names that stand for the same colour in R and in matplotlib. With
