@@ -198,7 +198,7 @@ var pythonPairs = []pair{
 	{"empty line in the dependencies", "# /// script\n# dependencies = []\n# ///\nx=1\n", "# /// script\n\n# dependencies = []\n# ///\nx=1\n", "undecided"},
 	{"dependencies behind a space", "# /// script\n# ///\nx=1\n", " # /// script\n# ///\nx=1\n", "undecided"},
 	{"report option apart from its cell", "# %%\n#| echo: false\nx=1\n", "# %%\n# a\n#| echo: false\nx=1\n", "undecided"},
-	{"comment before a cell", "# %%\nx=1\n", "# a\n# %%\nx=1\n", "cosmetic"},
+	{"comment before a cell", "# %%\nx=1\n", "# a\n# %%\nx=1\n", "undecided"},
 	{"own name as argument in a formatted string", "print(f'{open(sys.argv[0]).read()}')\n", "print(f'{open(sys.argv[0]).read()}') # a\n", "undecided"},
 	{"own name in a nested string", "print(f'{f\"{open(sys.argv[0]).read()}\"}')\n", "print(f'{f\"{open(sys.argv[0]).read()}\"}') # a\n", "undecided"},
 	{"argument in a formatted string", "print(f'{sys.argv[1]!r:>{n}}')\n", "print(f'{sys.argv[1]!r:>{n}}') # a\n", "cosmetic"},
@@ -212,8 +212,28 @@ var pythonPairs = []pair{
 	{"arguments after the first", "main(sys.argv[1:])\n", "main(sys.argv[1:]) # a\n", "cosmetic"},
 	{"word for a choice in a formatted string", "x=f'{keep(1)}'\n", "x=f'{keep(2)}'\n", "value"},
 	{"arguments from the last", "s=open(sys.argv[-1])\n", "s=open(sys.argv[-1]) # a\n", "undecided"},
-	{"arguments of a function", "p.parse_args(argv)\n", "p.parse_args(argv) # a\n", "cosmetic"},
+	{"arguments of a function", "p.parse_args(argv)\n", "p.parse_args(argv) # a\n", "undecided"},
 	{"arguments as they came", "s=open(sys.orig_argv[1])\n", "s=open(sys.orig_argv[1]) # a\n", "undecided"},
+	{"arguments by their name", "from sys import argv\nprint(f'{open(next(iter(argv))).read()[-2]}') # 1\n", "from sys import argv\nprint(f'{open(next(iter(argv))).read()[-2]}') # 2\n", "undecided"},
+	{"arguments of another name for the module", "import sys as s\nf(s.argv) # 1\n", "import sys as s\nf(s.argv) # 2\n", "undecided"},
+	{"number in brackets", "f(sys.argv[(0)])\n", "f(sys.argv[(0)]) # a\n", "undecided"},
+	{"number not in digits", "f(sys.argv[0x0])\n", "f(sys.argv[0x0]) # a\n", "undecided"},
+	{"number by calculation", "f(sys.argv[1-1])\n", "f(sys.argv[1-1]) # a\n", "undecided"},
+	{"arguments backwards", "f(sys.argv[1::-1][-1])\n", "f(sys.argv[1::-1][-1]) # a\n", "undecided"},
+	{"arguments up to one", "f(sys.argv[1:3])\n", "f(sys.argv[1:3]) # a\n", "undecided"},
+	{"arguments with a step in a formatted string", "x=f'{sys.argv[1::-1]}'\n", "x=f'{sys.argv[1::-1]}' # a\n", "undecided"},
+	{"arguments after the first in a formatted string", "x=f'{sys.argv[1:]}{len(sys.argv)}'\n", "x=f'{sys.argv[1:]}{len(sys.argv)}' # a\n", "cosmetic"},
+	{"arguments looked up", "f(getattr(sys,'argv'))\n", "f(getattr(sys,'argv')) # a\n", "undecided"},
+	{"length of more", "f(len(sys.argv + x))\n", "f(len(sys.argv + x)) # a\n", "undecided"},
+	{"length by another", "f(m.len(sys.argv))\n", "f(m.len(sys.argv)) # a\n", "undecided"},
+	{"cell of text", "# %% [markdown]\n# a\nx=1\n", "# %% [markdown]\n# b\nx=1\n", "undecided"},
+	{"empty line in a cell", "# %%\nx=1\ny=2\n", "# %%\nx=1\n\ny=2\n", "undecided"},
+	{"cell and code", "# %%\nx=1\n", "# %%\nx=2\n", "value"},
+	{"cell of a notebook", "# In[1]:\nx=1 # a\n", "# In[1]:\nx=1 # b\n", "undecided"},
+	{"cell of a notebook comes", "x=1\n", "# In[ ]:\nx=1\n", "undecided"},
+	{"report option below a comment", "#| eval: false\nprint(42)\n", "# a\n#| eval: false\nprint(42)\n", "undecided"},
+	{"encoding behind a tab", " # coding: latin-1\nx=1\n", "\t# coding: latin-1\nx=1\n", "cosmetic"},
+	{"word In in a comment", "x=1 # In a\n", "x=1 # In b\n", "cosmetic"},
 }
 
 var rPairs = []pair{
@@ -248,7 +268,7 @@ var rPairs = []pair{
 	{"report text", "#' a\nx\n", "#' b\nx\n", "undecided"},
 	{"chunk option", "#+ eval=TRUE\nx\n", "#+ eval=FALSE\nx\n", "undecided"},
 	{"chunk label", "## ---- a ----\nx\n", "## ---- b ----\nx\n", "undecided"},
-	{"rule in a comment", "# ------\nx\n", "# ----------\nx\n", "cosmetic"},
+	{"rule in a comment", "# ------\nx\n", "# ----------\nx\n", "undecided"},
 	{"line directive", "#line 1 'a'\nx\n", "#line 2 'a'\nx\n", "undecided"},
 	{"cell", "# %% a\nx\n", "# %% b\nx\n", "undecided"},
 	{"eval", "x <- eval(s)\n", "x <- eval(s) # a\n", "undecided"},
@@ -287,6 +307,21 @@ var rPairs = []pair{
 	{"eval in a raw string with dashes", "do.call(R'--[eval]--', l)\n", "do.call(R'--[eval]--', l) # a\n", "undecided"},
 	{"brackets in a raw string", "s <- r\"((eval))\"\n", "s <- r\"((eval))\" # a\n", "cosmetic"},
 	{"empty raw string", "s <- r\"()\"\n", "s <- r\"()\" # a\n", "cosmetic"},
+	{"block taken out", "x <- 1\n# /*\nx <- 2\n# */\nprint(x)\n", "x <- 1\nx <- 2\nprint(x)\n", "undecided"},
+	{"comment in a block that is taken out", "# /*\n# a\nx <- 2\n# */\n", "# /*\n# b\nx <- 2\n# */\n", "undecided"},
+	{"end of a block behind words", "# /*\nx <- 2\n# a */\n", "# /*\nx <- 2\n# a\n", "undecided"},
+	{"chunk option with more marks", "##+ eval=TRUE\nx\n", "##+ eval=FALSE\nx\n", "undecided"},
+	{"chunk option with more marks comes", "x\n", "##+ eval=FALSE\nx\n", "undecided"},
+	{"report text with more marks", "##' a\nx\n", "##' b\nx\n", "undecided"},
+	{"cell with more marks", "## %% a\nx\n", "## %% b\nx\n", "undecided"},
+	{"label of a chunk", "## @knitr a\nx\n", "## @knitr b\nx\n", "undecided"},
+	{"rule that splits a chunk", "plot(x)\nlines(y)\n", "plot(x)\n# -----\nlines(y)\n", "undecided"},
+	{"rule without a space", "plot(x)\nlines(y)\n", "plot(x)\n#-----\nlines(y)\n", "cosmetic"},
+	{"comment in a report", "#' a\nx # a\n", "#' a\nx # b\n", "undecided"},
+	{"report and code", "#' a\nx <- 1\n", "#' a\nx <- 2\n", "value"},
+	{"arguments by another name", "f <- commandArgs\n", "f <- commandArgs # a\n", "undecided"},
+	{"arguments with a variable", "a <- commandArgs(trailingOnly = T)\n", "a <- commandArgs(trailingOnly = T) # a\n", "undecided"},
+	{"only the arguments, in short", "a <- commandArgs(TRUE)[1]\n", "a <- commandArgs(TRUE)[1] # a\n", "cosmetic"},
 }
 
 var stataPairs = []pair{
@@ -383,11 +418,173 @@ var stataPairs = []pair{
 	{"script by name in a version", "version 16: do other // a\n", "version 16: do other // b\n", "cosmetic"},
 	{"block comment among data with a semicolon", "#d ;\ninput x;\na /* b */ ;\nend;\n", "#d ;\ninput x;\na /* c */ ;\nend;\n", "undecided"},
 	{"second data line", "input x\n1\n* 1\nend\n", "input x\n1\n* 2\nend\n", "undecided"},
+	{"data lines behind a macro after a prefix", "local p noisily\ncapture `p' input str1 g int y\n* 1\nend\nsum y\n", "local p noisily\ncapture `p' input str1 g int y\n* 2\nend\nsum y\n", "undecided"},
+	{"data lines behind a macro in a version", "version 16: `p' input x\n* 1\nend\n", "version 16: `p' input x\n* 2\nend\n", "undecided"},
+	{"data lines behind a global macro", "qui $p input x\n* 1\nend\n", "qui $p input x\n* 2\nend\n", "undecided"},
+	{"data lines of a macro in a group", "by g: `p'\n* 1\nend\n", "by g: `p'\n* 2\nend\n", "undecided"},
+	{"data lines of a macro in a block", "qui {\n`p'\n* 1\nend\n}\n", "qui {\n`p'\n* 2\nend\n}\n", "undecided"},
+	{"data lines of a macro behind a brace", "qui { `p'\n* 1\nend\n}\n", "qui { `p'\n* 2\nend\n}\n", "undecided"},
+	{"data lines of a macro behind the end of a block", "} `p'\n* 1\nend\n", "} `p'\n* 2\nend\n", "undecided"},
+	{"data lines of a joined macro", "cap ///\n `p'\n* 1\nend\n", "cap ///\n `p'\n* 2\nend\n", "undecided"},
+	{"data lines of a command in pieces", "in`p' x\n* 1\nend\n", "in`p' x\n* 2\nend\n", "undecided"},
+	{"data lines of a prefix in pieces", "cap`p' x\n* 1\nend\n", "cap`p' x\n* 2\nend\n", "undecided"},
+	{"block comment among data of a macro", "cap `p' input str9 x\na /* b */\nend\n", "cap `p' input str9 x\na /* c */\nend\n", "undecided"},
+	{"other language of a macro", "`p'\n*x = 1\nend\n", "`p'\n*x = 2\nend\n", "undecided"},
+	{"indentation in the language of a macro", "`p'\nif x:\n  y\n  z\nend\n", "`p'\nif x:\n  y\nz\nend\n", "undecided"},
+	{"data lines of an else", "else input x\n* 1\nend\n", "else input x\n* 2\nend\n", "undecided"},
+	{"macro behind a condition", "if 1 `p' x\n* 1\nend\n", "if 1 `p' x\n* 2\nend\n", "undecided"},
+	{"version behind a condition", "if 1 version 15\ngen x=1\n", "if 1 version 16\ngen x=1\n", "undecided"},
+	{"version behind an else", "else version 15\ngen x=1\n", "else version 16\ngen x=1\n", "undecided"},
+	{"other language behind a condition", "if 1 mata\n*p = 1\nend\n", "if 1 mata\n*p = 2\nend\n", "undecided"},
+	{"unknown start of a command", "= input x\n* 1\nend\n", "= input x\n* 2\nend\n", "undecided"},
+	{"macro as a command, and code", "`p' y x\ngen z=1\n", "`p' y x\ngen z=2\n", "value"},
+	{"macro in a block condition", "if `n' > 5 {\n\tgen x`n' = `n' // a\n}\n", "if `n' > 5 {\n\tgen x`n' = `n' // b\n}\n", "cosmetic"},
+	{"macro in an else condition", "else if `n' > 5 {\n}\nelse {\n* a\n}\n", "else if `n' > 5 {\n}\nelse {\n* b\n}\n", "cosmetic"},
+	{"global macros among the words", "reg y ${x} `z' $w // a\n", "reg y ${x} `z' $w // b\n", "cosmetic"},
+	{"condition on one line", "if _rc exit\n* a\n", "if _rc exit\n* b\n", "cosmetic"},
 }
 
 func TestPython(t *testing.T) { check(t, "case.py", pythonPairs) }
 func TestR(t *testing.T)      { check(t, "case.R", rPairs) }
 func TestStata(t *testing.T)  { check(t, "case.do", stataPairs) }
+
+// Scripts as they are commonly written, with other comments and empty lines.
+var ordinary = map[string]pair{
+	"case.py": {old: `#!/usr/bin/env python3
+"""Compare the scores of two groups."""
+import argparse
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+LABELS = {"a": "# first", "b": 'second'}
+
+
+def load(path, limit=1_000):
+    # Read the rows.
+    rows = pd.read_csv(path)
+    rows = rows[rows["score"] > 0.5]  # only the higher ones
+    return rows.head(limit)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(f"usage: {LABELS['a']!r} FILE")
+    rows = load(HERE / sys.argv[1])
+    table = (
+        rows.groupby("group")  # one row for each group
+        .agg(mean=("score", "mean"))
+    )
+    for name, value in table["mean"].items():
+        print(f"{name}: {value:.3f}")
+
+
+if __name__ == "__main__":
+    main()
+`, new: `#!/usr/bin/env python3
+"""Compare the scores of two groups."""
+import argparse
+import sys
+from pathlib import Path
+# Tables
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+LABELS = {"a": "# first", "b": 'second'}
+
+################################################
+# 读取资料
+################################################
+def load(path, limit=1_000):
+    rows = pd.read_csv(path)   # all of them
+    rows = rows[rows["score"] > 0.5]
+
+    return rows.head(limit)
+
+def main():
+    if len(sys.argv) < 2:
+        # Say how it is used.
+        sys.exit(f"usage: {LABELS['a']!r} FILE")
+    rows = load(HERE / sys.argv[1])
+    table = (
+        rows.groupby("group")
+        # - the mean of each
+        .agg(mean=("score", "mean"))
+    )
+    for name, value in table["mean"].items():
+        print(f"{name}: {value:.3f}")
+
+
+if __name__ == "__main__":
+    main()  # run
+`},
+	"case.R": {old: `# Compare the scores of two groups
+library(dplyr)
+args <- commandArgs(trailingOnly = TRUE)
+rows <- read.csv(args[1], stringsAsFactors = FALSE)
+
+# Only the higher ones
+high <- rows %>%
+  filter(score > 0.5) %>%   # half
+  mutate(label = ifelse(group == "a", "# first", 'second'))
+
+fit <- lm(score ~ group + I(age^2), data = high)
+if (nrow(high) > 10) {
+  print(summary(fit)$coefficients[, 1])
+} else {
+  message("few rows")
+}
+for (g in unique(high$group)) {
+  cat(sprintf("%s: %.3f\n", g, mean(high$score[high$group == g])))
+}
+`, new: `#########################################
+# 比较两组的分数
+#########################################
+library(dplyr)   # for the pipe
+args <- commandArgs(trailingOnly = TRUE)
+rows <- read.csv(args[1], stringsAsFactors = FALSE)
+high <- rows %>%
+  # more than half
+  filter(score > 0.5) %>%
+  mutate(label = ifelse(group == "a", "# first", 'second'))
+
+# 1. The model
+fit <- lm(score ~ group + I(age^2), data = high)
+
+if (nrow(high) > 10) {
+  print(summary(fit)$coefficients[, 1])  # estimates
+} else {
+  message("few rows")
+}
+for (g in unique(high$group)) {
+  cat(sprintf("%s: %.3f\n", g, mean(high$score[high$group == g])))
+}
+`},
+	"case.do": {old: "* Compare the scores of two groups\nversion 16\nclear all\nset more off\nargs data\nuse \"`data'\", clear\n" +
+		"/* Only the\n   higher ones */\nkeep if score > 0.5   // half\nlocal controls age i.year\nglobal out \"results\"\n" +
+		"bysort group (year): gen n = _n\nqui merge 1:1 id using other, keep(match) nogen\n" +
+		"foreach v of varlist score age {\n\tqui sum `v', detail\n\tlocal m_`v' = r(mean)\n\tif `m_`v'' > 1 {\n\t\tgen `v'_c = `v' - `m_`v''\n\t}\n\telse {\n\t\tgen `v'_c = `v'\n\t}\n}\n" +
+		"capture confirm variable label\nif _rc != 0 exit 111\nreg score i.group `controls', ///\n\tvce(cluster id)\n" +
+		"label define g 1 \"a\" 2 \"b\"\nlocal t : variable label score\ngraph export \"$out/a.png\", replace\n",
+		new: "*************************\n* 比较两组的分数\n*************************\nversion 16\n\nclear all\nset more off // no stops\nargs data\nuse \"`data'\", clear\n" +
+			"keep if score > 0.5\n// The model\nlocal controls age i.year\nglobal out \"results\"\n" +
+			"bysort group (year): gen n = _n   // rows\nqui merge 1:1 id using other, keep(match) nogen\n" +
+			"* Each of the two\nforeach v of varlist score age {\n\tqui sum `v', detail\n\tlocal m_`v' = r(mean)\n\tif `m_`v'' > 1 { // centre\n\t\tgen `v'_c = `v' - `m_`v''\n\t}\n\telse {\n\t\t* as it is\n\t\tgen `v'_c = `v'\n\t}\n}\n\n" +
+			"capture confirm variable label\nif _rc != 0 exit 111\nreg score i.group `controls', /// errors\n\tvce(cluster id)\n" +
+			"label define g 1 \"a\" 2 \"b\"\nlocal t : variable label score\n/* figure */\ngraph export \"$out/a.png\", replace\n"},
+}
+
+func TestOrdinary(t *testing.T) {
+	for file, p := range ordinary {
+		for _, side := range [][2]string{{p.old, p.new}, {p.new, p.old}} {
+			if v := between(file, side[0], side[1]); !v.Cosmetic() {
+				t.Errorf("%s: %+v", file, v)
+			}
+		}
+	}
+}
 
 func TestNames(t *testing.T) {
 	for _, name := range []string{"case.ipynb", "case.Rmd", "case.qmd", "case.sas", "case", "case.py.txt"} {
@@ -406,7 +603,7 @@ func TestNames(t *testing.T) {
 		old, new Script
 		sides    string
 	}{
-		{Script{}, Script{}, "old old new new"}, {Script{" ", []byte("x")}, Script{" ", []byte("x")}, "old new"},
+		{Script{}, Script{}, "old old new new"}, {Script{" ", []byte("x")}, Script{" ", []byte("x")}, "old new"}, {Script{"\u034f\ufe00", []byte("x")}, Script{"\u115f", []byte("x")}, "old new"},
 		{Script{Name: "a.py"}, Script{Name: "a.py"}, "old new"}, {Script{"a.py", []byte{}}, Script{Name: "a.py"}, "old new"},
 		{Script{"a.py", []byte("x")}, Script{Name: "a.py"}, "new"}, {Script{Name: "a.py"}, Script{"a.py", []byte("x")}, "old"},
 	} {
@@ -539,7 +736,7 @@ func TestGrowth(t *testing.T) {
 	marks := map[string][]string{
 		"a.py": {"x ", "1 ", "+", "'' ", "'''a''' ", "f'{x}' ", "f'{sys.argv[1]}' ", "# a\n", "#|\n", "x #|\n", "x # type: a\n", "#\\\n", "\\\n", "x;", "x\n", "'a'\n", "(1)", "eval ", "sys.argv ", "Path(__file__) ", "if x:\n y\n", "# /// a\n", "\n", "\t"},
 		"a.R":  {"x ", "1 ", "+", "'' ", "r'(a)' ", "`a` ", "%%1", "%a% ", "# a\n", "#|\n", "x #|\n", "x;", "x\n", "(1)", "[[1]]", "eval ", "deparse(substitute(x)) ", "\n", " "},
-		"a.do": {"x ", "1 ", "+", "\"\" ", "`\"a\"' ", "`a' ", "\"`a'\" ", "* a\n", "*! a\n", "x // a\n", "x ///\n", "/* a */ ", "/* a */\n", "vers 15: ", "qui ", "qui: ", "x: ", "{ ", "x\n", "do x\n", "do ", "input x\n", "#d ;\nx;\n#d cr\n", "local a b \n", "\n", " "},
+		"a.do": {"x ", "1 ", "+", "\"\" ", "`\"a\"' ", "`a' ", "\"`a'\" ", "* a\n", "*! a\n", "x // a\n", "x ///\n", "/* a */ ", "/* a */\n", "vers 15: ", "qui ", "qui: ", "x: ", "{ ", "if x ", "if x\n", "else ", "`a' x\n", "x\n", "do x\n", "do ", "input x\n", "#d ;\nx;\n#d cr\n", "local a b \n", "\n", " "},
 	}
 	took := func(file, s string, n int) time.Duration {
 		text := strings.Repeat(s, n/len(s))

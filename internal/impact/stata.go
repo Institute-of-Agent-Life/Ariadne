@@ -111,20 +111,19 @@ func (l *stataLexer) finish(at int) {
 }
 
 // lines tells at the end of a command whether data lines follow, and returns the
-// command. Behind a condition or a macro any word may be the one that counts.
+// command. One that may be any command can begin data or another language, where a
+// comment of Stata is none.
 func (l *stataLexer) lines() []token {
 	list := l.command()
 	if l.data {
 		l.data = len(list) != 1 || list[0].text != "end"
 		return list
 	}
-	asks := func(t token) bool { return t.kind == word && input.MatchString(t.text) }
-	anywhere := len(list) > 0 && (list[0].kind == macro || list[0].text == "$")
-	for _, i := range commands(list) {
-		l.data = l.data || asks(list[i])
-		anywhere = anywhere || list[i].text == "if" || list[i].text == "else"
+	places, unknown := commands(list)
+	l.data = slices.ContainsFunc(places, func(i int) bool { return input.MatchString(list[i].text) })
+	if unknown >= 0 {
+		l.hold(list[unknown].at, list[unknown].text, "command", "这里可能是任何命令，后面的注释可能是数据或别的语言")
 	}
-	l.data = l.data || anywhere && slices.ContainsFunc(list, asks)
 	return list
 }
 
@@ -306,24 +305,40 @@ func (l *stataLexer) expand() error {
 	return unsure(from, "`", "宏没有结束")
 }
 
-// commands gives the places in a line where a command can stand: its start, or
-// after a prefix.
-func commands(line []token) (out []int) {
-	start := true
-	for i, t := range line {
-		if start && t.kind == word {
-			out = append(out, i)
-		}
-		start = t.text == ":" || t.text == "{" || t.text == "///" && start || start && prefixes.MatchString(t.text)
+// commands gives the words in a line that can be a command: its start, one after a
+// prefix, and any behind a condition without a block. It also gives the first place
+// where one can stand that is a macro or not known, or -1.
+func commands(line []token) (places []int, unknown int) {
+	for len(line) > 0 && line[len(line)-1].kind == newline {
+		line = line[:len(line)-1]
 	}
-	return out
+	expands := func(t token) bool { return t.kind == macro || t.text == "$" }
+	start, anywhere := true, false
+	unknown = -1
+	for i, t := range line {
+		if start || anywhere {
+			known := t.kind == word || t.kind == newline || t.kind == directive || strings.Contains("{}!:", t.text) || !start
+			joined := t.kind == word && i+1 < len(line) && line[i+1].gap == "" && expands(line[i+1])
+			if unknown < 0 && (!known || expands(t) || joined) {
+				unknown = i
+			}
+			if t.kind == word {
+				places = append(places, i)
+			}
+		}
+		anywhere = anywhere || start && t.text == "if" && line[len(line)-1].text != "{"
+		block := t.text == "{" && (i == 0 || line[i-1].text != "$")
+		start = t.text == ":" || block || start && (t.kind == newline || t.text == "}" || t.text == "else" || prefixes.MatchString(t.text))
+	}
+	return places, unknown
 }
 
 // fixed marks the lines that set how the others are read.
 func (l *stataLexer) fixed() error {
 	for _, line := range (&source{tokens: l.tokens}).statements() {
 		sets := false
-		for _, i := range commands(line) {
+		places, _ := commands(line)
+		for _, i := range places {
 			if foreign.MatchString(line[i].text) {
 				return unsure(line[i].at, line[i].text, "脚本里嵌有另一种语言")
 			}

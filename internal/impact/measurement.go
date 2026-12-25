@@ -25,11 +25,15 @@ var components = map[string]Class{
 }
 
 // settings of a model by every name that a comparison of two runs gives them: the
-// flag alone or as an argument, and what a run was expected to do.
+// flag alone or as an argument, and what a run was expected to do. A joint run is a
+// flag but no setting that a model states.
 var settings = func() map[string]Class {
 	out := map[string]Class{"engine": Model, "inference": Model}
 	for flag, class := range map[string]Class{"--spec": Model, "--joint": Model, "--engine": Model, "--vcov": Model, "--sample": Sample, "--products": Sample} {
-		out[flag], out["argv."+flag], out["expected."+estmodel.Field(flag)] = class, class, class
+		out[flag], out["argv."+flag] = class, class
+		if flag != "--joint" {
+			out["expected."+estmodel.Field(flag)] = class
+		}
 	}
 	return out
 }()

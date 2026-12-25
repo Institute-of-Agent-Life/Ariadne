@@ -70,6 +70,7 @@ type source struct {
 	tokens []token
 	inner  [][]token // the expressions of formatted strings
 	found  []doubt
+	held   *doubt // why a comment may count, if one may
 }
 
 func parse(lang language, s Script) *source {
@@ -80,15 +81,15 @@ func parse(lang language, s Script) *source {
 		case python:
 			l := &pythonLexer{lexer: lexer{src: x.text}, coding: coding}
 			err = l.run()
-			x.tokens, x.inner = l.tokens, l.inner
+			x.tokens, x.inner, x.held = l.tokens, l.inner, l.held
 		case rlang:
 			l := &rLexer{lexer: lexer{src: x.text}}
 			err = l.run()
-			x.tokens = l.tokens
+			x.tokens, x.held = l.tokens, l.held
 		case stata:
 			l := &stataLexer{lexer: lexer{src: x.text}}
 			err = l.run()
-			x.tokens = l.tokens
+			x.tokens, x.held = l.tokens, l.held
 		}
 	}
 	if d, ok := err.(*doubt); ok {
@@ -116,6 +117,7 @@ func (s *source) place(part, side string, at int, token, rule, reason string) Ba
 }
 
 var (
+	// A tab before the declaration is the same to Python as a space.
 	codingLine = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
 	loneEnd    = regexp.MustCompile(`(?:^|[^\r])\n`)
 	emptyLine  = regexp.MustCompile(`^[ \t\f]*(?:#.*)?$`)
@@ -228,6 +230,7 @@ type lexer struct {
 	tokens []token
 	open   []byte
 	after  int // where the line below the last directive begins
+	held   *doubt
 }
 
 func (l *lexer) rest() string      { return l.src[l.pos:] }
@@ -259,6 +262,13 @@ func (l *lexer) direct(from int) {
 	}
 	l.tokens = append(l.tokens, token{kind: directive, text: l.src[from:l.pos], gap: where, at: from})
 	l.after = l.pos + 1
+}
+
+// hold notes the first thing with which any comment of the script may count.
+func (l *lexer) hold(at int, token, rule, reason string) {
+	if l.held == nil {
+		l.held = &doubt{at, token, rule, reason}
+	}
 }
 
 // line returns the rest of the line without its end.

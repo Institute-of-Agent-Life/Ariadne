@@ -15,9 +15,13 @@ type rLexer struct {
 var (
 	rOperators = []string{"<<-", "->>", ":::", "<-", "->", "<=", ">=", "==", "!=", "|>", "||", "&&", "::", ":=", "=>", "**", "[[", "]]"}
 	rNumber    = regexp.MustCompile(`^(?:0[xX][0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?(?:[pP][+-]?[0-9]+)?|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[Li]?$`)
-	// Reports, documentation and the parser itself read these comments.
-	rDirectives = regexp.MustCompile(`^#(?:['+]|line\b|\s*options\b|#*\s*(?:@knitr\b|-{4,}\s*[^-\s]))`)
+	// The parser itself and some runners read these comments.
+	rDirectives = regexp.MustCompile(`^#(?:!|line\b|\s*options\b)`)
+	// These are the marks of a report, as knitr::spin and read_chunk take them.
+	rCells = regexp.MustCompile(`^#+(?:['+]|\s*@knitr\b| -{4,}|\s*-{4,}\s*[^-\s])|^[# ]*/\*|\*/\s*$`)
 )
+
+const marked = "脚本里有报告或笔记本的标记，别的注释也可能改变运行的内容"
 
 func (l *rLexer) run() error {
 	for !l.end() {
@@ -31,7 +35,10 @@ func (l *rLexer) run() error {
 			l.pos++
 		case c == '#':
 			var s string
-			if s, err = l.comment(); err == nil && (cells.MatchString(s) || rDirectives.MatchString(s)) {
+			if s, err = l.comment(); cells.MatchString(s) || rCells.MatchString(s) {
+				l.hold(from, s, "cell", marked)
+				l.direct(from)
+			} else if rDirectives.MatchString(s) {
 				l.direct(from)
 			}
 		case digit(c) || c == '.' && l.digitAt(l.pos+1):

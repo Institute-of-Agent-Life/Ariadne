@@ -26,10 +26,12 @@ func isDigest(s string) bool {
 // stated says that a digest is one of something.
 func stated(s string) bool { return isDigest(s) && s != nothing }
 
-// blank says that a text shows nothing.
+// blank says that a text shows nothing. Unicode lets a display ignore the characters
+// of the last three classes.
 func blank(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool {
-		return unicode.IsGraphic(r) && !unicode.IsSpace(r) && r != '\u2800' && r != '\u3164'
+		return unicode.IsGraphic(r) && !unicode.IsSpace(r) && r != '\u2800' &&
+			!unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 	})
 }
 

@@ -76,6 +76,14 @@ func CompareScripts(old, new Script) Verdict {
 
 func compare(part string, a, b *source) Verdict {
 	switch {
+	case same(a.tokens, b.tokens, nil) && (a.held != nil || b.held != nil):
+		out := []Basis{}
+		for i, s := range []*source{a, b} {
+			if d := s.held; d != nil {
+				out = append(out, s.place(part, []string{Old, New}[i], d.at, d.token, d.rule, d.reason))
+			}
+		}
+		return undecided(out...)
 	case same(a.tokens, b.tokens, nil):
 		return decided([]Basis{{Part: part, Rule: "tokens", Reason: "去掉注释和空白后，代码完全相同"}}, Cosmetic)
 	case !same(a.tokens, b.tokens, func(t token) bool { return !t.directs() }):
@@ -179,9 +187,16 @@ var (
 
 func (s *source) chooses(line []token) bool {
 	if s.lang == stata {
-		return slices.ContainsFunc(commands(line), func(i int) bool {
-			return slices.Contains([]string{"keep", "drop", "sample", "bsample"}, line[i].text)
-		})
+		places, _ := commands(line)
+		for _, i := range places {
+			if line[i].text == "if" {
+				break // it is not certain where the command behind it begins
+			}
+			if slices.Contains([]string{"keep", "drop", "sample", "bsample"}, line[i].text) {
+				return true
+			}
+		}
+		return false
 	}
 	for i, t := range line[:max(len(line)-1, 0)] {
 		next := line[i+1].text

@@ -19,8 +19,11 @@ var (
 	pythonOperators = []string{"**=", "//=", ">>=", "<<=", "...", "!=", "->", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^=", ":=", "==", "<=", ">=", "**", "//", "<<", ">>"}
 	pythonPrefixes  = []string{"", "r", "u", "b", "br", "rb", "f", "fr", "rf", "t", "tr", "rt"}
 	pythonNumber    = regexp.MustCompile(`^(?:0[xX](?:_?[0-9a-fA-F])+|0[oO](?:_?[0-7])+|0[bB](?:_?[01])+|(?:0(?:_?0)*|[1-9](?:_?[0-9])*)|(?:[0-9](?:_?[0-9])*)[jJ]|(?:(?:[0-9](?:_?[0-9])*)?\.[0-9](?:_?[0-9])*|[0-9](?:_?[0-9])*\.)(?:[eE][+-]?[0-9](?:_?[0-9])*)?[jJ]?|[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*[jJ]?)$`)
-	// Notebooks, reports and compilers read these comments.
-	cells            = regexp.MustCompile(`^#(?:!|\||\s*%[%A-Za-z]|\s*!\w)`)
+	// Notebooks and reports divide a script by these comments, and take the others for
+	// text or leave parts out. What they make of a script is not worked out here.
+	cells = regexp.MustCompile(`^#+(?:\||\s*%[%A-Za-z]|\s*!\w|\s*In\s*\[)`)
+	// Compilers and checkers read these. That a "type: ignore" moves to another line
+	// does not change a result, but it is not told apart from the types here.
 	pythonDirectives = regexp.MustCompile(`^#\s*(?:(?:cython|distutils|nuitka-project|pythran)\b|type:)`)
 	metadata         = regexp.MustCompile(`^# /// [A-Za-z0-9-]+\s*$`)
 )
@@ -157,7 +160,11 @@ func (l *pythonLexer) note() error {
 	if metadata.MatchString(s) {
 		l.block = true
 	}
-	if l.block || from == l.coding || cells.MatchString(s) || pythonDirectives.MatchString(s) {
+	cell := cells.MatchString(s)
+	if cell {
+		l.hold(from, s, "cell", marked)
+	}
+	if l.block || cell || from == l.coding || strings.HasPrefix(s, "#!") || pythonDirectives.MatchString(s) {
 		l.direct(from)
 	}
 	if strings.TrimSpace(s) == "# ///" {

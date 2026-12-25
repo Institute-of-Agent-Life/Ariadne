@@ -153,10 +153,23 @@ func colours(v any) effect {
 	})
 }
 
+// fits says that a style with a colour for each group names exactly the groups that
+// the figure declares.
+func fits(style, groups json.RawMessage) bool {
+	var each map[string]any
+	if json.Unmarshal(style, &each) != nil || each == nil {
+		return true // one for all, or a list
+	}
+	var names []string
+	return json.Unmarshal(groups, &names) == nil && !slices.ContainsFunc(names, blank) &&
+		slices.Equal(slices.Sorted(maps.Keys(each)), slices.Sorted(slices.Values(names)))
+}
+
+// named are the names that stand for the same colour in R and in matplotlib. With
+// another one, such as green, two groups may look the same.
 var named = map[string]uint32{
-	"black": 0x000000, "gray": 0x808080, "grey": 0x808080, "red": 0xff0000, "green": 0x008000, "blue": 0x0000ff, "yellow": 0xffff00,
-	"orange": 0xffa500, "purple": 0x800080, "brown": 0xa52a2a, "pink": 0xffc0cb, "cyan": 0x00ffff, "magenta": 0xff00ff,
-	"navy": 0x000080, "teal": 0x008080, "olive": 0x808000, "maroon": 0x800000, "gold": 0xffd700,
+	"black": 0x000000, "red": 0xff0000, "blue": 0x0000ff, "yellow": 0xffff00, "orange": 0xffa500, "brown": 0xa52a2a,
+	"pink": 0xffc0cb, "cyan": 0x00ffff, "magenta": 0xff00ff, "navy": 0x000080, "gold": 0xffd700,
 	"darkred": 0x8b0000, "darkgreen": 0x006400, "darkblue": 0x00008b, "darkorange": 0xff8c00, "steelblue": 0x4682b4, "firebrick": 0xb22222,
 }
 

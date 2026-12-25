@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 func digest(c string) string { return strings.Repeat(c, 64) }
@@ -39,71 +41,80 @@ func TestFigures(t *testing.T) {
 		want   string
 		class  []Class
 	}{
-		"font":                 {style(`{"font":"B","width":1}`), "cosmetic", nil},
-		"every style":          {style(`{"font":"B","size":9,"colour":{"a":"red"},"width":2,"resolution":300,"margin":[1,2],"legend":"top"}`), "cosmetic", nil},
-		"no style":             {style(``), "cosmetic", nil},
-		"comment":              {script("plot(rows) # a\n"), "cosmetic", nil},
-		"order of keys":        {style(`{"width":1,"font":"A"}`), "cosmetic", nil},
-		"another key":          {style(`{"font":"A","width":1,"bins":3}`), "undecided", nil},
-		"key in another case":  {style(`{"Font":"A","width":1}`), "undecided", nil},
-		"key twice":            {style(`{"font":"A","font":"B","width":1}`), "undecided", nil},
-		"key twice further in": {style(`{"font":"A","width":1,"colour":{"a":"red","a":"blue"}}`), "undecided", nil},
-		"hidden line":          {style(`{"font":"A","width":0}`), "undecided", nil},
-		"hidden group":         {style(`{"font":"A","width":1,"colour":{"a":"None"}}`), "undecided", nil},
-		"no legend":            {style(`{"font":"A","width":1,"legend":false}`), "undecided", nil},
-		"unreadable style":     {style(`{"font":`), "undecided", nil},
-		"null style":           {style(`null`), "undecided", nil},
-		"huge style":           {style(`{"font":"` + strings.Repeat("a", longestDeclaration) + `"}`), "undecided", nil},
-		"variables":            {spec(`"score"`, `"rate"`), "value", nil},
-		"units":                {spec(`"share"`, `"percent"`), "value", nil},
-		"scale":                {spec(`"linear"`, `"log"`), "value", nil},
-		"direction":            {spec(`"+"`, `"-"`), "value", nil},
-		"groups":               {spec(`["a","b"]`, `["b","a"]`), "value", nil},
-		"range":                {spec(`[0,1]`, `[0,2]`), "value", nil},
-		"title":                {spec(`合成比较`, `比较`), "undecided", nil},
-		"note":                 {spec(`"note":"合成"`, `"note":"合成 "`), "undecided", nil},
-		"units and title":      {spec(`"share","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"合成比较"`, `"percent","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"比较"`), "undecided", []Class{Value}},
-		"field left out":       {spec(`"units":"share",`, ``), "undecided", nil},
-		"clear colour":         {style(`{"font":"A","width":1,"colour":{"a":"#ff000000"}}`), "undecided", nil},
-		"clear short colour":   {style(`{"font":"A","width":1,"colour":{"a":"#f000"}}`), "undecided", nil},
-		"nearly clear colour":  {style(`{"font":"A","width":1,"colour":{"a":"#ff000020"}}`), "undecided", nil},
-		"solid colour":         {style(`{"font":"A","width":1,"colour":{"a":"#ff0000ff","b":"#00F"}}`), "cosmetic", nil},
-		"one solid colour":     {style(`{"font":"A","width":1,"colour":"#f00f"}`), "cosmetic", nil},
-		"list of colours":      {style(`{"font":"A","width":1,"colour":["Black","steelblue"]}`), "cosmetic", nil},
-		"unknown colour":       {style(`{"font":"A","width":1,"colour":"rgba(255,0,0,0)"}`), "undecided", nil},
-		"colour cut short":     {style(`{"font":"A","width":1,"colour":"#ffff0"}`), "undecided", nil},
-		"colour as numbers":    {style(`{"font":"A","width":1,"colour":[1,0,0,0]}`), "undecided", nil},
-		"colour deeper":        {style(`{"font":"A","width":1,"colour":{"a":{"edge":"red"}}}`), "undecided", nil},
-		"pale colour":          {style(`{"font":"A","width":1,"colour":"#ffffff"}`), "undecided", nil},
-		"groups in one colour": {style(`{"font":"A","width":1,"colour":{"a":"red","b":"#F00"}}`), "undecided", nil},
-		"place of the legend":  {style(`{"font":"A","width":1,"legend":{"position":"upper left"}}`), "cosmetic", nil},
-		"labels of the legend": {style(`{"font":"A","width":1,"legend":{"position":"top","labels":["b","a"]}}`), "undecided", nil},
-		"only labels":          {style(`{"font":"A","width":1,"legend":{"labels":["b","a"]}}`), "undecided", nil},
-		"unknown place":        {style(`{"font":"A","width":1,"legend":"b, a"}`), "undecided", nil},
-		"legend out of sight":  {style(`{"font":"A","width":1,"legend":{"position":"none"}}`), "undecided", nil},
-		"thin line":            {style(`{"font":"A","width":0.001}`), "undecided", nil},
-		"tiny text":            {style(`{"font":"A","width":1,"size":0.5}`), "undecided", nil},
-		"size of the page":     {style(`{"font":"A","width":1,"size":[6,4]}`), "cosmetic", nil},
-		"size with a unit":     {style(`{"font":"A","width":1,"size":"9pt"}`), "undecided", nil},
-		"size of parts":        {style(`{"font":"A","width":1,"size":{"title":9}}`), "undecided", nil},
-		"few points":           {style(`{"font":"A","width":1,"resolution":5}`), "undecided", nil},
-		"no margin":            {style(`{"font":"A","width":1,"margin":[1,-1]}`), "undecided", nil},
-		"margin of parts":      {style(`{"font":"A","width":1,"margin":{"left":1}}`), "undecided", nil},
-		"font of signs":        {style(`{"font":"Wingdings","width":1}`), "undecided", nil},
-		"font of parts":        {style(`{"font":{"family":"B"},"width":1}`), "undecided", nil},
-		"script without text":  {func(f *Figure) { f.Script.Data = nil }, "undecided", nil},
-		"data without path":    {func(f *Figure) { f.Data = map[string]string{" ": digest("a")} }, "undecided", nil},
-		"unknown field":        {spec(`"note"`, `"extra":1,"note"`), "undecided", nil},
-		"unknown field last":   {spec(`"note":"合成"`, `"note":"合成","extra":1`), "undecided", nil},
-		"field twice":          {spec(`"units":"share"`, `"units":"share","units":"share"`), "undecided", nil},
-		"no spec":              {func(f *Figure) { f.Spec = nil }, "undecided", nil},
-		"null spec":            {func(f *Figure) { f.Spec = json.RawMessage(`null`) }, "undecided", nil},
-		"group left out":       {script("plot(rows[rows.group!='a'])\n"), "undecided", nil},
-		"choice in the script": {script("keep = 1\nplot(rows)\n"), "undecided", nil},
-		"data":                 {func(f *Figure) { f.Data = map[string]string{"plot.csv": digest("b")} }, "undecided", nil},
-		"more data":            {func(f *Figure) { f.Data = map[string]string{"plot.csv": digest("a"), "b.csv": digest("b")} }, "undecided", nil},
-		"no data":              {func(f *Figure) { f.Data = nil }, "undecided", nil},
-		"data without digest":  {func(f *Figure) { f.Data = map[string]string{"plot.csv": ""} }, "undecided", nil},
+		"font":                     {style(`{"font":"B","width":1}`), "cosmetic", nil},
+		"every style":              {style(`{"font":"B","size":9,"colour":{"a":"red","b":"blue"},"width":2,"resolution":300,"margin":[1,2],"legend":"top"}`), "cosmetic", nil},
+		"no style":                 {style(``), "cosmetic", nil},
+		"comment":                  {script("plot(rows) # a\n"), "cosmetic", nil},
+		"order of keys":            {style(`{"width":1,"font":"A"}`), "cosmetic", nil},
+		"another key":              {style(`{"font":"A","width":1,"bins":3}`), "undecided", nil},
+		"key in another case":      {style(`{"Font":"A","width":1}`), "undecided", nil},
+		"key twice":                {style(`{"font":"A","font":"B","width":1}`), "undecided", nil},
+		"key twice further in":     {style(`{"font":"A","width":1,"colour":{"a":"red","a":"blue"}}`), "undecided", nil},
+		"hidden line":              {style(`{"font":"A","width":0}`), "undecided", nil},
+		"hidden group":             {style(`{"font":"A","width":1,"colour":{"a":"None"}}`), "undecided", nil},
+		"no legend":                {style(`{"font":"A","width":1,"legend":false}`), "undecided", nil},
+		"unreadable style":         {style(`{"font":`), "undecided", nil},
+		"null style":               {style(`null`), "undecided", nil},
+		"huge style":               {style(`{"font":"` + strings.Repeat("a", longestDeclaration) + `"}`), "undecided", nil},
+		"variables":                {spec(`"score"`, `"rate"`), "value", nil},
+		"units":                    {spec(`"share"`, `"percent"`), "value", nil},
+		"scale":                    {spec(`"linear"`, `"log"`), "value", nil},
+		"direction":                {spec(`"+"`, `"-"`), "value", nil},
+		"groups":                   {spec(`["a","b"]`, `["b","a"]`), "value", nil},
+		"range":                    {spec(`[0,1]`, `[0,2]`), "value", nil},
+		"title":                    {spec(`合成比较`, `比较`), "undecided", nil},
+		"note":                     {spec(`"note":"合成"`, `"note":"合成 "`), "undecided", nil},
+		"units and title":          {spec(`"share","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"合成比较"`, `"percent","scale":"linear","direction":"+","groups":["a","b"],"range":[0,1],"title":"比较"`), "undecided", []Class{Value}},
+		"field left out":           {spec(`"units":"share",`, ``), "undecided", nil},
+		"clear colour":             {style(`{"font":"A","width":1,"colour":{"a":"#ff000000"}}`), "undecided", nil},
+		"clear short colour":       {style(`{"font":"A","width":1,"colour":{"a":"#f000"}}`), "undecided", nil},
+		"nearly clear colour":      {style(`{"font":"A","width":1,"colour":{"a":"#ff000020"}}`), "undecided", nil},
+		"solid colour":             {style(`{"font":"A","width":1,"colour":{"a":"#ff0000ff","b":"#00F"}}`), "cosmetic", nil},
+		"one solid colour":         {style(`{"font":"A","width":1,"colour":"#f00f"}`), "cosmetic", nil},
+		"list of colours":          {style(`{"font":"A","width":1,"colour":["Black","steelblue"]}`), "cosmetic", nil},
+		"unknown colour":           {style(`{"font":"A","width":1,"colour":"rgba(255,0,0,0)"}`), "undecided", nil},
+		"colour cut short":         {style(`{"font":"A","width":1,"colour":"#ffff0"}`), "undecided", nil},
+		"colour as numbers":        {style(`{"font":"A","width":1,"colour":[1,0,0,0]}`), "undecided", nil},
+		"colour deeper":            {style(`{"font":"A","width":1,"colour":{"a":{"edge":"red"}}}`), "undecided", nil},
+		"pale colour":              {style(`{"font":"A","width":1,"colour":"#ffffff"}`), "undecided", nil},
+		"groups in one colour":     {style(`{"font":"A","width":1,"colour":{"a":"red","b":"#F00"}}`), "undecided", nil},
+		"place of the legend":      {style(`{"font":"A","width":1,"legend":{"position":"upper left"}}`), "cosmetic", nil},
+		"labels of the legend":     {style(`{"font":"A","width":1,"legend":{"position":"top","labels":["b","a"]}}`), "undecided", nil},
+		"only labels":              {style(`{"font":"A","width":1,"legend":{"labels":["b","a"]}}`), "undecided", nil},
+		"unknown place":            {style(`{"font":"A","width":1,"legend":"b, a"}`), "undecided", nil},
+		"legend out of sight":      {style(`{"font":"A","width":1,"legend":{"position":"none"}}`), "undecided", nil},
+		"thin line":                {style(`{"font":"A","width":0.001}`), "undecided", nil},
+		"tiny text":                {style(`{"font":"A","width":1,"size":0.5}`), "undecided", nil},
+		"size of the page":         {style(`{"font":"A","width":1,"size":[6,4]}`), "cosmetic", nil},
+		"size with a unit":         {style(`{"font":"A","width":1,"size":"9pt"}`), "undecided", nil},
+		"size of parts":            {style(`{"font":"A","width":1,"size":{"title":9}}`), "undecided", nil},
+		"few points":               {style(`{"font":"A","width":1,"resolution":5}`), "undecided", nil},
+		"no margin":                {style(`{"font":"A","width":1,"margin":[1,-1]}`), "undecided", nil},
+		"margin of parts":          {style(`{"font":"A","width":1,"margin":{"left":1}}`), "undecided", nil},
+		"font of signs":            {style(`{"font":"Wingdings","width":1}`), "undecided", nil},
+		"font of parts":            {style(`{"font":{"family":"B"},"width":1}`), "undecided", nil},
+		"script without text":      {func(f *Figure) { f.Script.Data = nil }, "undecided", nil},
+		"data without path":        {func(f *Figure) { f.Data = map[string]string{" ": digest("a")} }, "undecided", nil},
+		"unknown field":            {spec(`"note"`, `"extra":1,"note"`), "undecided", nil},
+		"unknown field last":       {spec(`"note":"合成"`, `"note":"合成","extra":1`), "undecided", nil},
+		"field twice":              {spec(`"units":"share"`, `"units":"share","units":"share"`), "undecided", nil},
+		"no spec":                  {func(f *Figure) { f.Spec = nil }, "undecided", nil},
+		"null spec":                {func(f *Figure) { f.Spec = json.RawMessage(`null`) }, "undecided", nil},
+		"group left out":           {script("plot(rows[rows.group!='a'])\n"), "undecided", nil},
+		"choice in the script":     {script("keep = 1\nplot(rows)\n"), "undecided", nil},
+		"data":                     {func(f *Figure) { f.Data = map[string]string{"plot.csv": digest("b")} }, "undecided", nil},
+		"more data":                {func(f *Figure) { f.Data = map[string]string{"plot.csv": digest("a"), "b.csv": digest("b")} }, "undecided", nil},
+		"no data":                  {func(f *Figure) { f.Data = nil }, "undecided", nil},
+		"data without digest":      {func(f *Figure) { f.Data = map[string]string{"plot.csv": ""} }, "undecided", nil},
+		"colour of another group":  {style(`{"font":"A","width":1,"colour":{"a":"red","bb":"blue"}}`), "undecided", nil},
+		"colour of one group":      {style(`{"font":"A","width":1,"colour":{"a":"red"}}`), "undecided", nil},
+		"colour of more groups":    {style(`{"font":"A","width":1,"colour":{"a":"red","b":"blue","c":"black"}}`), "undecided", nil},
+		"colour of a longer name":  {style(`{"font":"A","width":1,"colour":{"a":"red","B":"blue"}}`), "undecided", nil},
+		"colour that differs in R": {style(`{"font":"A","width":1,"colour":["purple","#A020F0"]}`), "undecided", nil},
+		"another one in R":         {style(`{"font":"A","width":1,"colour":["maroon","#B03060"]}`), "undecided", nil},
+		"font without a name":      {style(`{"font":"\ufe0f","width":1}`), "undecided", nil},
+		"unseen path":              {func(f *Figure) { f.Data = map[string]string{"\u034f\ufe00": digest("a")} }, "undecided", nil},
+		"unseen path of one sign":  {func(f *Figure) { f.Data = map[string]string{"\u115f": digest("a")} }, "undecided", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			old, new := figure(), figure()
@@ -128,16 +139,31 @@ func TestFigures(t *testing.T) {
 		"no script":     func(f *Figure) { f.Script = Script{} },
 		"no content":    func(f *Figure) { f.Script.Data = nil },
 		"unknown value": style(`{"legend":{"labels":["a"]}}`),
+		"unknown group": style(`{"colour":{"a":"red","bb":"blue"}}`),
+		"unseen path":   func(f *Figure) { f.Data = map[string]string{"\u034f\ufe00": digest("a")} },
 	} {
 		f := figure()
 		change(&f)
 		if v := CompareFigures(f, f); answer(v) != "undecided" {
 			t.Errorf("%s: %+v", name, v)
 		}
-		if next := f; name != "unknown style" && name != "unknown value" {
+		if next := f; !strings.HasPrefix(name, "unknown") {
 			next.Style = json.RawMessage(`{"font":"B","width":1}`)
 			if v := CompareFigures(f, next); answer(v) != "undecided" || !slices.ContainsFunc(v.Basis, func(b Basis) bool { return b.Rule == "missing" || b.Rule == "unreadable" }) {
 				t.Errorf("%s, another font: %+v", name, v)
+			}
+		}
+	}
+	// A colour for each group needs groups that are declared, and the same signs everywhere.
+	for groups, want := range map[string]string{`["a","b"]`: "cosmetic", `["b","a"]`: "cosmetic", `null`: "undecided", `[]`: "undecided", `"a, b"`: "undecided", `["a","b","b"]`: "undecided", `["a","b",null]`: "undecided", `["a","b","\ufe0f"]`: "undecided"} {
+		old := figure()
+		spec(`["a","b"]`, groups+` `)(&old)
+		old.Script = Script{"plot.R", []byte("plot(rows)\n")}
+		new := old
+		new.Style = json.RawMessage(`{"font":"A","width":1,"colour":{"a":"red","b":"blue"}}`)
+		for _, side := range [][2]Figure{{old, new}, {new, old}} {
+			if v := CompareFigures(side[0], side[1]); answer(v) != want {
+				t.Errorf("groups %s: %+v", groups, v)
 			}
 		}
 	}
@@ -227,11 +253,22 @@ func TestCitations(t *testing.T) {
 		}
 	}
 	// Two passages or works without a text are not known to be the same.
-	for _, c := range []Citation{{"work", digest("a"), sha(""), "1"}, {"work", sha(""), digest("b"), "1"}, {" \t", digest("a"), digest("b"), "1"}, {"\u200b\u3000", digest("a"), digest("b"), "1"}} {
+	for _, c := range []Citation{{"work", digest("a"), sha(""), "1"}, {"work", sha(""), digest("b"), "1"}, {" \t", digest("a"), digest("b"), "1"}, {"\u200b\u3000", digest("a"), digest("b"), "1"},
+		{"\u034f\ufe00", digest("a"), digest("b"), "1"}, {"\u115f", digest("a"), digest("b"), "1"}, {"\ufe0f", digest("a"), digest("b"), "1"}} {
 		next := c
 		next.Page = "2"
 		if v := CompareCitations(c, next); answer(v) != "undecided" {
 			t.Errorf("%+v", v)
+		}
+	}
+}
+
+// A text that can be seen stays one whatever is in it.
+func TestBlank(t *testing.T) {
+	for s, want := range map[string]bool{"": true, " \t\n": true, "\u034f\ufe00": true, "\u115f": true, "\ufe0f": true, "\U000e0100": true, "\u2800\u3164": true, "\u200d\u00a0": true,
+		"a": false, "a\ufe0f": false, "\u034f甲": false, "\u2764\ufe0f": false, "-": false} {
+		if blank(s) != want {
+			t.Errorf("%+q", s)
 		}
 	}
 }
@@ -340,7 +377,7 @@ func TestMeasurements(t *testing.T) {
 func TestFields(t *testing.T) {
 	for want, list := range map[string][]string{
 		"model": {"--spec", "argv.--vcov", "expected.inference", "--engine", "expected.terms", "argv.--joint", "engine", "inference"}, "sample": {"--sample", "--products", "expected.sample"},
-		"undecided": {"expected", "steps[0].workdir", "input.data.csv.sha256", "script.a.py.sha256", "--other", "", "Terms",
+		"undecided": {"expected", "expected.joint", "expected.outcome", "steps[0].workdir", "input.data.csv.sha256", "script.a.py.sha256", "--other", "", "Terms",
 			"argv.expected.sample", "argv.sample", "expected.--sample", "argv.argv.--sample", "expected.expected.sample", "sample", "expected."},
 	} {
 		for _, f := range list {
@@ -352,6 +389,9 @@ func TestFields(t *testing.T) {
 	if v := CompareFields([]string{"--sample", "--spec", "--spec"}); answer(v) != "model+sample" || len(v.Basis) != 2 {
 		t.Errorf("%+v", v)
 	}
+	if v := CompareFields([]string{"--sample", "expected.joint"}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Sample}) {
+		t.Errorf("%+v", v)
+	}
 	if v := CompareFields([]string{"--sample", "target"}); answer(v) != "undecided" || !reflect.DeepEqual(v.Classes, []Class{Sample}) {
 		t.Errorf("%+v", v)
 	}
@@ -360,6 +400,27 @@ func TestFields(t *testing.T) {
 	}
 	if v := CompareFields(nil); answer(v) != "undecided" || len(v.Basis) != 1 {
 		t.Errorf("%+v", v)
+	}
+}
+
+// A setting or flag that is new has to be placed in the table, or named here as one
+// that no comparison gives.
+func TestSettings(t *testing.T) {
+	fields := []string{}
+	for f := range reflect.TypeFor[studydecl.Settings]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		fields = append(fields, "expected."+name)
+		if _, known := settings["expected."+name]; known == slices.Contains([]string{"outcome", "fixed_effects", "weights"}, name) {
+			t.Error(name, known)
+		}
+	}
+	for name := range settings {
+		if strings.HasPrefix(name, "expected.") && !slices.Contains(fields, name) {
+			t.Error("no such setting", name)
+		}
+		if flag := strings.TrimPrefix(name, "argv."); strings.HasPrefix(flag, "--") && estmodel.Field(flag) == "" {
+			t.Error("no such flag", name)
+		}
 	}
 }
 

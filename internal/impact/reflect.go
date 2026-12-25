@@ -2,6 +2,7 @@ package impact
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -52,7 +53,7 @@ func (s *source) watch(list tokens) (out []doubt) {
 			if (slices.Contains(watched, name) || strings.Contains(name, "lineno")) && !s.harmless(list, i) {
 				note(t, "reflective", runsText)
 			}
-			if s.lang == python && name == "argv" && list.first(i) {
+			if s.lang == python && name == "argv" && !list.arguments(i) {
 				note(t, "own_name", readsSelf)
 			}
 		case text:
@@ -60,7 +61,7 @@ func (s *source) watch(list tokens) (out []doubt) {
 			if inside := s.unquoted(t.text); slices.Contains(watched, inside) || strings.Contains(inside, "lineno") {
 				note(t, "reflective", runsText)
 			}
-			if s.ownName(t.text) {
+			if s.ownName(t.text) || s.lang == python && s.unquoted(t.text) == "argv" {
 				note(t, "own_name", readsSelf)
 			}
 		}
@@ -101,13 +102,18 @@ func (l tokens) before(i int, want ...string) bool {
 	return i >= len(want) && l.follows(i-len(want)-1, want...)
 }
 
-// first says that the arguments of the program may be read from the first one on,
-// which is the script itself.
-func (l tokens) first(i int) bool {
-	if l.follows(i, "[") {
-		return l.follows(i, "[", "0") || l.follows(i, "[", ":") || l.follows(i, "[", "-")
+var positive = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// arguments knows the only uses of the arguments that leave out the first one, which
+// is the script itself: their number, one of the others, or all from one of them on.
+func (l tokens) arguments(i int) bool {
+	if !l.before(i, "sys", ".") {
+		return false
 	}
-	return l.before(i, "sys", ".") && !l.before(i, "len", "(", "sys", ".")
+	if l.follows(i, "[") && i+2 < len(l) && positive.MatchString(l[i+2].text) {
+		return l.follows(i+2, "]") || l.follows(i+2, ":", "]")
+	}
+	return l.before(i, "len", "(", "sys", ".") && !l.before(i, ".", "len", "(", "sys", ".") && l.follows(i, ")")
 }
 
 // harmless knows the few uses of a watched name that never show a comment.

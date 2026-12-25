@@ -48,7 +48,7 @@ func (s *spec) fields(t *spec) []field {
 
 // CompareFigures tells whether only the looks of a figure changed.
 func CompareFigures(old, new Figure) Verdict {
-	parts := []Verdict{compareData(old.Data, new.Data), compareSpec(old.Spec, new.Spec), compareStyle(old.Style, new.Style)}
+	parts := []Verdict{compareData(old.Data, new.Data), compareSpec(old.Spec, new.Spec), compareStyle(old, new)}
 	// Any other change of the script stays open: it can leave out a group while
 	// the declaration still says otherwise.
 	v := CompareScripts(old.Script, new.Script)
@@ -116,10 +116,16 @@ func compareSpec(old, new json.RawMessage) Verdict {
 	return join(out...)
 }
 
-func compareStyle(old, new json.RawMessage) Verdict {
+func compareStyle(old, new Figure) Verdict {
 	a, b := map[string]json.RawMessage{}, map[string]json.RawMessage{}
-	if len(old) > 0 && !declared(old, &a) || len(new) > 0 && !declared(new, &b) || a == nil || b == nil {
+	if len(old.Style) > 0 && !declared(old.Style, &a) || len(new.Style) > 0 && !declared(new.Style, &b) || a == nil || b == nil {
 		return unsureOf("figure_style", "unreadable", "版式文件无法识别")
+	}
+	for _, side := range []struct{ spec, colours json.RawMessage }{{old.Spec, a["colour"]}, {new.Spec, b["colour"]}} {
+		var s spec
+		if side.colours != nil && (!declared(side.spec, &s) || !fits(side.colours, s.Groups)) {
+			return unsureOf("figure_style.colour", "figure_style", "按组写的颜色和图声明的组不完全相同")
+		}
 	}
 	for _, name := range keys(a, b) {
 		x, errX := canonical(a[name])
