@@ -33,14 +33,14 @@ python3 -I examples/p07-app/test_app.py -v
 
 ## 估計、產物與重跑
 
-- `scripts/pipeline.py` 按 argv 產生 `out/membership.csv`（kept、weight、in_numerator、group 等）、`product_month.csv`（product、month、分子、分母、百分比 x、in_sample）、`sample.csv`（unit），讀回百分比乘 0.01。`out/frame.csv` 逐鍵列模型欄，包括群體指示與交互欄。每次都以當次 x 乘 dev3，清洗派生也逐列核對乘積。核對器另按 unit、text 分組，以最小 seq 的 notice_id 重建 group 和 representative。它從封存命令取清洗模式，推導 kept、weight、reason_code、reason、rule 及 rule_version（text/v1 或 all/v1）。in_numerator 取原始 label，label_version 固定為 v1。單位表 status 為 computable。兩表都逐鍵逐欄比對，拒絕多欄、缺欄或重複鍵。`scripts/estimate.R` 用 lm，`scripts/estimate.py` 用修正 Gram–Schmidt，讀相同 CSV，輸出引擎版本、每個 fit 的估計、標準誤、自由度及目標項殘差。
+- `scripts/pipeline.py` 按 argv 產生 `out/membership.csv`（kept、weight、in_numerator、group 等）、`product_month.csv`（product、month、分子、分母、百分比 x、in_sample）、`sample.csv`（unit），讀回百分比乘 0.01。`out/frame.csv` 逐鍵列模型欄，包括群體指示。模型含交互項時另有交互欄，以當次 x 乘 dev3，清洗派生也逐列核對乘積；模型不含交互項時沒有這一欄，多出或缺少都拒絕。核對器另按 unit、text 分組，以最小 seq 的 notice_id 重建 group 和 representative。它從封存命令取清洗模式，推導 kept、weight、reason_code、reason、rule 及 rule_version（text/v1 或 all/v1）。in_numerator 取原始 label，label_version 固定為 v1。單位表 status 為 computable。兩表都逐鍵逐欄比對，拒絕多欄、缺欄或重複鍵。`scripts/estimate.R` 用 lm，`scripts/estimate.py` 用修正 Gram–Schmidt，讀相同 CSV，輸出引擎版本、每個 fit 的估計、標準誤、自由度及目標項殘差。
 - `out/model.json` 記 term、engine、formula、weights、sample、products、n、inference。推論含估計、標準誤、群數、自由度、水平、區間、適用條件。合成常態近似的 hc1 取 90%，其餘 95%。交互模型另列 x 與 x_dev3 各自的估計、區間和 n。`out/estimate.txt` 供 P01 抽取。
 - `out/groupcheck.json` 記定義摘要、base、effective_variation、leave_one_out、clean_swap、joint 和 not_run。每次重估記狀態、估計、標準誤、區間、差、樣本數與摘要。鍵排序後以換行連接再取 SHA-256，摘要不含尾端換行。`out/groupcheck/clean-a01.keys` 等檔每行一鍵。未要求的項目只記狀態及原因。
 - `replay/publish.py` 經 renderer 間接呼叫 helper。`retry/{old,crash,fixed}/table.manifest.json` 先生成 frame，再寫 table。crash 的 helper 在寫完後退出 7，`replay/fixed.py` 是修正版。old 與 fixed 的清單位元組相同，因此用相對路徑辨認三次嘗試。測試核對先後時間、三個運行號、清單與 run.json 摘要、狀態及 frame 摘要。修復後逐檔重驗失敗封存。任務歸屬、retry_of、重試冪等與成功列表仍待核心驗收。
 
 ## 核對與預期
 
-- `check.py` 只從輸入、宣告和清單重建樣本，用正規方程分別解係數和逆矩陣目標列。`expected.json` 保存 main、batch2、track、timing、specs、hypotheses 和 s054。明確更新時才用 `check.py --write`。`--artifacts <運行目錄>` 可單獨比對合成群體運行的封存輸出。浮點相對容差 1e-9、絕對容差 1e-12，容納求和與分解差異。計數與鍵精確比對。兩引擎另驗點估計絕對差不超過 1e-9。
+- `check.py` 只從輸入、宣告和清單重建樣本，用正規方程分別解係數和逆矩陣目標列。`expected.json` 保存 main、batch2、track、timing、specs、hypotheses 和 s054。明確更新時才用 `check.py --write`。`--artifacts <運行目錄>` 可單獨比對一次合成運行的封存輸出，含群體檢查。浮點相對容差 1e-9、絕對容差 1e-12，容納求和與分解差異。計數與鍵精確比對。兩引擎另驗點估計絕對差不超過 1e-9。
 - 核對器由 products.table、key 與名單的 column 或 rank_by、top 取產品。audit.candidates 的 table、key、entity、time 定位候選記錄。各 lag 按自己的 source、value、step 回查。s054.excluded 按鍵列出 not_listed，候選表原本缺的 a12 八月另列於 missing_records。兩個核對器共用這段獨立重算，估計腳本維持現行設定。
 - 八個目錄各自檢查 model、audit、levers、timing、lineage 的型別、列舉、引用與各地清單的支援檔摘要，另比對引擎和批次允許的差異。broken 的故障在候選資料。107 份清單全經 `baseline digest` 與 confirmation.digest 比對。確認範圍為 target、spec、extract、tolerance。
 - 確認範圍以外，核對器驗 schema、study、synthetic、confirmation.by 和 digest、files 的路徑／角色／列格式／摘要、env_probes、steps 與 reference 的 kind、files、sample_file、spec、commands、file_sha256、env、values、image，並拒絕 derivation。steps 與 reference.commands 各按本地 model.flags 展開，對照 spec 和 reference.spec 的 parameters、model、sample 與 specgrid 所屬目標。核對器不讀腳本。它核對兩處腳本摘要，並要求同一目錄內同一路徑的所有引用一致。test_manifest_digest 另讀取 107 份清單引用的實際腳本，逐一比對 files 和 reference.file_sha256。

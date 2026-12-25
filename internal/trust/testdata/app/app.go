@@ -66,28 +66,6 @@ func Negated(b []byte) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-// readable changes two things that the core does not take yet. The reader of the
-// reports does not know the flag for group checks, so the model does without it,
-// while the script goes on accepting it. And a comparison refuses a run whose frame
-// has a declared column that the run does not use.
-func readable(name string, b []byte) []byte {
-	const flag = "--groupcheck"
-	switch name {
-	case "scripts/pipeline.py":
-		b = Swap(`MODEL["flags"].items()`, `{**MODEL["flags"], "`+flag+`": ["main"]}.items()`)(b)
-		return Swap(`write_text(encode(frame))`, `write_text(encode([{k:v for k,v in r.items() if k!="x_dev3" or k in terms} for r in frame]))`)(b)
-	case "model.json":
-		var model, flags map[string]json.RawMessage
-		if json.Unmarshal(b, &model) != nil || json.Unmarshal(model["flags"], &flags) != nil || flags[flag] == nil {
-			panic("no flag " + flag)
-		}
-		delete(flags, flag)
-		model["flags"], _ = json.Marshal(flags)
-		b, _ = json.Marshal(model)
-	}
-	return b
-}
-
 // Archive runs a case and returns the id of the run.
 func Archive(root, runs string, c Case) (id string, err error) {
 	src, err := os.MkdirTemp("", "app-source-")
@@ -95,8 +73,9 @@ func Archive(root, runs string, c Case) (id string, err error) {
 		return "", err
 	}
 	defer os.RemoveAll(src)
-	from := filepath.Join(root, "examples/p07-app")
-	raw, err := os.ReadFile(filepath.Join(from, c.Manifest+".manifest.json"))
+	manifest := filepath.Join(root, "examples/p07-app", c.Manifest+".manifest.json")
+	from := filepath.Dir(manifest)
+	raw, err := os.ReadFile(manifest)
 	if err != nil {
 		return "", err
 	}
@@ -122,12 +101,7 @@ func Archive(root, runs string, c Case) (id string, err error) {
 		if c.Real && strings.HasSuffix(name, ".lineage.json") {
 			edit = Swap(`"synthetic": true`, `"synthetic": false`)
 		}
-		if f["sha256"], err = put(name, func(b []byte) []byte {
-			if edit != nil {
-				b = edit(b)
-			}
-			return readable(name, b)
-		}); err != nil {
+		if f["sha256"], err = put(name, edit); err != nil {
 			return "", err
 		}
 	}

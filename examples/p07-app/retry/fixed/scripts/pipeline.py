@@ -85,7 +85,9 @@ def prepare(args, terms, products):
         lag = {v:t.get(prior) for v,t in inputs.items()}
         if any(lag[v] is None for v in terms+MODEL["samples"][args.sample]["require"] if v in lag):
             continue
-        row = dict(unit=k,app=a,month=m,y=float(r["y"]),x=x[k],dev3=int(r["dev3"]),x_dev3=x[k]*int(r["dev3"]))
+        row = dict(unit=k,app=a,month=m,y=float(r["y"]),x=x[k],dev3=int(r["dev3"]))
+        if "x_dev3" in terms:
+            row.update(x_dev3=x[k]*int(r["dev3"]))
         row.update({v:lag[v] for v in lag if v in terms})
         frame.append(row)
         units[k]["in_sample"] = 1
