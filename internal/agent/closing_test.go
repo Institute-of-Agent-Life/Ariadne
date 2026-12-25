@@ -18,6 +18,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/model"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func calls(name, args string) []jobs.ToolCall {
@@ -354,7 +355,7 @@ func TestProbeDuringTurn(t *testing.T) {
 			p, e := model.Open(s)
 			return probing{p, func() { must(t, f.identify(spec, "another")) }}, e
 		}
-		a, e := f.Probe(t.Context(), q.Settings, "t01")
+		a, e := f.Probe(t.Context(), q.Settings, refs.Study{ID: "t01", Synthetic: true})
 		must(t, e)
 		if !a.Handshake.Passed || a.SamplePassed.Passed || !errors.Is(f.s.ValidateIdentity(spec.Executor), errIdentity) {
 			t.Fatal(restart, string(encode(a)))
@@ -1243,7 +1244,7 @@ func TestCapabilityReplay(t *testing.T) {
 	if a.SamplePassed.Passed || len(a.Steps) != 5 || a.Steps[4].Passed {
 		t.Fatal(string(encode(a)))
 	}
-	_, e = f.Probe(t.Context(), first.Settings, "t01")
+	_, e = f.Probe(t.Context(), first.Settings, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	second := first
 	second.RequestID = "second"

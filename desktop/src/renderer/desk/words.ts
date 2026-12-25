@@ -2,7 +2,7 @@
 // shown as it is, because a wrong word would be worse.
 const words: Record<string, string> = {
   // work
-  model_turn: '模型回合', tool_call: '工具调用', preview: '预览', run: '派生运行', assist: '编程助手', yuki: 'Yuki 委派', risk: '独立复核',
+  model_turn: '模型回合', tool_call: '工具调用', preview: '预览', run: '派生运行', assist: '编程助手', yuki: 'Yuki 委派', risk: '独立复核', library_search: '文献检索',
   describe_run: '读取运行', describe_unit: '读取产品月', propose: '提出方案', request_run: '请求试跑', contrast: '与基准对照', note: '记录说明',
   // results
   succeeded: '已完成', failed: '失败', stopped: '已停止', abandoned: '未执行，已放弃', blocked: '已拦截', running: '进行中',

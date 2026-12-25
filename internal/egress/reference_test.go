@@ -198,7 +198,7 @@ func TestReferences(t *testing.T) {
 		grant(t, s, c, diff, 0)
 		deny(id+"different", diff, ref)
 		grant(t, s, c, ex, 0)
-		p, e := policy.Current(s, ex.Study)
+		p, e := policy.Current(s, ex.owner())
 		must(t, e)
 		p.Grants[0].ExpiresAt = time.Now().Add(-time.Hour)
 		must(t, policy.Publish(s, p, true, p.Version))
@@ -367,6 +367,13 @@ func TestRiskReference(t *testing.T) {
 	}
 	if _, e = stage("foreign", step("foreign", "another")); e == nil {
 		t.Error("told about another study")
+	}
+	for id, kind := range map[string]jobs.StudyKind{"twin": jobs.Real, "earlier": jobs.Unsaid} {
+		job := step(id, "t01")
+		save("tasks/task-"+id+"/task.json", jobs.Task{ID: "task-" + id, Study: "t01", Synthetic: kind, Goal: "核對單位", Channel: "fake", By: "synthetic"})
+		if _, e = c.Stage(s, "risk-"+id, summary, []Reference{{Kind: "risk", ID: job}}); refusal(e) != (id != "earlier") {
+			t.Error("told about the study with the same id", id, e)
+		}
 	}
 	if _, e = stage("none", "job-none"); e == nil {
 		t.Error("told about no job")

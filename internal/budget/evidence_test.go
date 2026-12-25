@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // An earlier version could settle a reply under another name. The provider's
@@ -52,7 +53,7 @@ func TestEarlierSource(t *testing.T) {
 				check(t, s.Settle(j.ID, "late", 6))
 				got, e := s.Get(j.ID)
 				check(t, e)
-				st, e := Status(s, "s", "")
+				st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "")
 				check(t, e)
 				if got.Cost != 6 || st.Consumed != 6 || got.CostState != "settled" {
 					t.Fatal(got.Cost, st)
@@ -79,7 +80,7 @@ func TestUnreadableReply(t *testing.T) {
 			t.Fatal(n, e)
 		}
 	}
-	if st, e := Status(s, "s", ""); e != nil || st.Consumed != 0 || st.Count != 1 {
+	if st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, ""); e != nil || st.Consumed != 0 || st.Count != 1 {
 		t.Fatal(st, e)
 	}
 	check(t, s.Root.Rename(name+".away", name))
@@ -180,7 +181,7 @@ func TestUpgradedLoss(t *testing.T) {
 			}
 			if kind == "before" {
 				check(t, s.Root.Remove(authority(id)))
-				if _, e = Status(s, "s", ""); e != nil {
+				if _, e = Status(s, refs.Study{ID: "s", Synthetic: true}, ""); e != nil {
 					t.Fatal("the old reservation no longer migrates", e)
 				}
 			}
@@ -226,7 +227,7 @@ func TestResolvedCost(t *testing.T) {
 			}
 			got, e := s.Get(j.ID)
 			check(t, e)
-			st, e := Status(s, "s", "")
+			st, e := Status(s, refs.Study{ID: "s", Synthetic: true}, "")
 			check(t, e)
 			if got.CostState != "settled" || got.Cost != 4 || got.Usage["p"] != 4 || st.Consumed != 4 || got.Resolution == nil || got.Resolution.Reason != r.Reason || !got.Resolution.ConfirmUsage {
 				t.Fatal(got.CostState, got.Cost, got.Resolution, st)

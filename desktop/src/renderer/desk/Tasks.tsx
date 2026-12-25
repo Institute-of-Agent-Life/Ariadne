@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Adoption } from '../../branch'
 import { byHand, decided, ending, jobMark, outcomes, running, sample, taskMark, unfinished, whole, type Channel, type Decided, type Job, type Place, type Task } from '../../desk'
-import { Amount, Chip, Choice, Field, Problem } from './parts'
+import { Amount, Chip, Choice, Field, kindOf, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
 import type { Lead } from './Drafts'
@@ -22,7 +22,42 @@ type After = () => Promise<unknown>
 
 const conclusions = { agree: '同意', disagree: '不同意', unsure: '无法判断' }
 
-export function JobCard({ job, channels, after }: { job: Job; channels: Channel[]; after: After }) {
+// What a database asks now. A price that the core did not name properly is none, not
+// a search for free.
+function priceOf(job: Job) {
+  const price = job.price !== undefined ? job.price : job.args?.price
+  return Number.isSafeInteger(price) && price! >= 0 ? price! : undefined
+}
+
+// A database names its price, and only that can be accepted, as the latest reading
+// has it. fresh counts the readings that went well and is missing if the latest did
+// not. After a refusal it takes another one.
+function SearchCost({ job, fresh, after }: { job: Job; fresh?: number; after: After }) {
+  const { busy, error, run } = useAction()
+  const [refused, setRefused] = useState(-1)
+  const price = fresh !== undefined && fresh > refused ? priceOf(job) : undefined
+  const accept = (amount: number) => run(async () => {
+    try { await decide('budget/confirm', { job_id: job.job_id, amount }) } catch (e) {
+      setRefused(fresh!)
+      throw e
+    } finally { await after().catch(() => undefined) } // the desk says that it is out of date
+  })
+  return <div data-testid={'job-cost-' + job.job_id}>
+    {price === undefined ? <>
+      <p className="warning">没有读到数据库现在的报价，所以还不能确认。检索只能按数据库的报价确认，不能自己填一个数。</p>
+      <button disabled={busy} data-testid={'job-price-' + job.job_id} onClick={() => run(after)}>重新读取报价</button>
+    </> : <>
+      {job.price !== undefined && <p className="warning">数据库改过报价。之前的确认不算数，请按现在的价格再决定。</p>}
+      <p>{job.args?.library} · {price ? '每次请求的费用 · ' + price : '这次免费，不占用额度'}</p>
+      <button key={price} className="primary" disabled={busy} data-testid={'job-accept-' + job.job_id} onClick={() => accept(price)}>
+        {price ? '接受费用 ' + price : '确认免费检索'}</button>
+      <small>确认只接受价格，还没有送出检索。{!job.parent && '确认后请再发起一次同样的检索。'}</small>
+    </>}
+    <Problem>{error}</Problem>
+  </div>
+}
+
+export function JobCard({ job, channels, fresh, after }: { job: Job; channels: Channel[]; fresh?: number; after: After }) {
   const [mark, text] = jobMark(job)
   const { busy, error, run } = useAction(after)
   const [reason, setReason] = useState('')
@@ -55,7 +90,8 @@ export function JobCard({ job, channels, after }: { job: Job; channels: Channel[
         onClick={() => run(() => write(at + '/stop'))}>停止</button>
       {!job.pausable && <small>已送出的外部工作不支持暂停。停止只是请求，是否生效以回执为准。</small>}
     </div>}
-    {job.waiting === 'budget_confirm' && <div data-testid={'job-cost-' + job.job_id}>
+    {job.waiting === 'budget_confirm' && job.kind === 'library_search' && <SearchCost job={job} fresh={fresh} after={after} />}
+    {job.waiting === 'budget_confirm' && job.kind !== 'library_search' && <div data-testid={'job-cost-' + job.job_id}>
       <Amount id={'job-amount-' + job.job_id} label="这项工作没有已知价格。愿意接受的最高费用"
         value={amount} set={setAmount} />
       <button className="primary" disabled={busy || !cost} data-testid={'job-accept-' + job.job_id}
@@ -126,8 +162,8 @@ function MoveOn({ task, channels, by, enter }: { task: Task; channels: Channel[]
   </details>
 }
 
-export function TaskCard({ task, adoptions, place, channels, after, lead, enter }: {
-  task: Task; adoptions?: Adoption[]; place: Place; channels: Channel[]; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
+export function TaskCard({ task, adoptions, place, channels, fresh, after, lead, enter }: {
+  task: Task; adoptions?: Adoption[]; place: Place; channels: Channel[]; fresh?: number; after: After; lead: Lead; enter: (task: string) => Promise<unknown>
 }) {
   const id = task.task.task_id
   const [mark, text] = taskMark(task)
@@ -156,7 +192,7 @@ export function TaskCard({ task, adoptions, place, channels, after, lead, enter 
   return <section className="derive" data-testid={'task-' + id}>
     <h2>{task.task.goal || id}</h2>
     <p><Chip id={'task-state-' + id} mark={mark}>{text}</Chip>{task.state.state === 'completed' ? ' ' + ending(task, adoptions) : task.state.detail && ' ' + task.state.detail}</p>
-    <small>{task.task.channel} · 研究 {task.task.study} · 发起 {task.task.by}
+    <small>{task.task.channel} · {task.task.study && <>研究 {task.task.study}（{kindOf(task.task.synthetic)}） · </>}发起 {task.task.by}
       {task.task.continues_from && ' · 接续 ' + task.task.continues_from} · {id}</small>
     {agent && <p data-testid="task-usage">已用费用 {agent.usage.settled} · 预留 {agent.usage.held} · 未结清 {agent.usage.unverified}
       {' · 回合 ' + agent.turns.length + ' / ' + agent.spec.limits.turns}</p>}
@@ -219,7 +255,7 @@ export function TaskCard({ task, adoptions, place, channels, after, lead, enter 
     </>}
     {task.delegation && <Delegated task={task} place={place} lead={lead} />}
     <h3>工作</h3>
-    {task.jobs.length ? task.jobs.map(j => <JobCard key={j.job_id} job={j} channels={channels} after={after} />) : <p>还没有工作</p>}
+    {task.jobs.length ? task.jobs.map(j => <JobCard key={j.job_id} job={j} channels={channels} fresh={fresh} after={after} />) : <p>还没有工作</p>}
   </section>
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // What an assistant wrote is run by the branch package, which checks it again
@@ -89,7 +90,7 @@ func allow(t *testing.T, d *branch.Dispatcher, p *branch.Proposal) {
 	must(t, e)
 	var o policy.Object
 	must(t, json.Unmarshal(raw, &o))
-	now, e := policy.Current(s, "t01")
+	now, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 	must(t, e)
 	next := now
 	next.Grants = slices.Clone(now.Grants)

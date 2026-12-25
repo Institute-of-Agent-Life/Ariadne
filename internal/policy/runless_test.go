@@ -28,8 +28,8 @@ func exact(t *testing.T) {
 }
 
 func granted(action, runless string) Policy {
-	return Policy{Study: "s", Grants: []Grant{{ID: "g", Fingerprint: Local(), Action: action, ExpiresAt: time.Now().Add(time.Hour),
-		Object: Object{Study: "s", Runless: json.RawMessage(runless)}}}}
+	return Policy{Study: "s", Synthetic: jobs.Synthetic, Grants: []Grant{{ID: "g", Fingerprint: Local(), Action: action, ExpiresAt: time.Now().Add(time.Hour),
+		Object: Object{Study: "s", Synthetic: jobs.Synthetic, Runless: json.RawMessage(runless)}}}}
 }
 
 func searching(id string) (jobs.Binding, jobs.Task) {
@@ -63,6 +63,8 @@ func TestRunlessGrants(t *testing.T) {
 	bound.Grants[0].Object.BaseRunSHA256 = "run"
 	other := granted("search_library", strings.Replace(libraries, `"id":"s"`, `"id":"other"`, 1))
 	for name, bad := range map[string]Policy{"a run besides": bound, "another study": other,
+		"the real study":       granted("search_library", strings.Replace(libraries, `"synthetic":true`, `"synthetic":false`, 1)),
+		"no kind of study":     granted("search_library", strings.Replace(libraries, `,"synthetic":true`, "", 1)),
 		"an action with a run": granted("read_summary", libraries), "no object": granted("search_library", ""), "no source": granted("read_source", "")} {
 		if e := Publish(s, bad, true, 1); !errors.Is(e, ErrDenied) {
 			t.Errorf("%s: %v", name, e)
@@ -79,7 +81,9 @@ func TestRunlessGrants(t *testing.T) {
 	}
 	// Neither form stands in for the other.
 	turn := &jobs.Job{Binding: jobs.Binding{Kind: "model_turn", Executor: "model", PolicyVersion: 1, GrantIDs: []string{"g"}}}
-	with, without := Object{Study: "s", BaseRunSHA256: "run"}, Object{Study: "s", Runless: json.RawMessage(libraries)}
+	with, without := Object{Study: "s", Synthetic: jobs.Synthetic, BaseRunSHA256: "run"}, Object{Study: "s", Synthetic: jobs.Synthetic, Runless: json.RawMessage(libraries)}
+	real := without
+	real.Synthetic = jobs.Real
 	for name, x := range map[string]struct {
 		grant, needed Object
 		want          bool
@@ -88,7 +92,8 @@ func TestRunlessGrants(t *testing.T) {
 		"both without":          {without, without, true},
 		"granted without a run": {without, with, false},
 		"granted with a run":    {with, without, false},
-		"granted for nothing":   {Object{Study: "s"}, without, false},
+		"granted for nothing":   {Object{Study: "s", Synthetic: jobs.Synthetic}, without, false},
+		"for the real study":    {real, without, false},
 	} {
 		q := granted("model_call", "")
 		q.Version, q.Channels = 1, map[string]Channel{"c": {"model", "suggest", "summary"}}
@@ -213,7 +218,7 @@ func TestSearchJobs(t *testing.T) {
 	}
 	// So does withdrawing the grant.
 	fourth := prepare("fourth")
-	requireOK(t, Publish(s, Policy{Study: "s"}, true, 1))
+	requireOK(t, Publish(s, Policy{Study: "s", Synthetic: jobs.Synthetic}, true, 1))
 	if j := state(fourth); !j.NeverRan() {
 		t.Fatalf("%+v", j)
 	}

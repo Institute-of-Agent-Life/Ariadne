@@ -9,9 +9,9 @@ import (
 
 func TestSelectionDigest(t *testing.T) {
 	fp := digest([]byte("agent"))
-	o := Object{Study: "t01", Selection: "sel-1", SelectionSHA256: digest([]byte("first"))}
+	o := Object{Study: "t01", Synthetic: jobs.Synthetic, Selection: "sel-1", SelectionSHA256: digest([]byte("first"))}
 	j := &jobs.Job{Binding: jobs.Binding{Executor: fp, GrantIDs: []string{"g"}, Kind: "tool_call", Tool: "describe_unit", PolicyVersion: 1}}
-	p := Policy{Version: 1, Study: o.Study, Channels: map[string]Channel{"test": {Fingerprint: fp, Autonomy: "simulate", Egress: "excerpt"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour), Action: "read_excerpt", Object: o}}}
+	p := Policy{Version: 1, Study: o.Study, Synthetic: o.Synthetic, Channels: map[string]Channel{"test": {Fingerprint: fp, Autonomy: "simulate", Egress: "excerpt"}}, Grants: []Grant{{ID: "g", Fingerprint: fp, ExpiresAt: time.Now().Add(time.Hour), Action: "read_excerpt", Object: o}}}
 	for _, action := range []string{"read_excerpt", "preview"} {
 		p.Grants[0].Action = action
 		p.Grants[0].Object = o

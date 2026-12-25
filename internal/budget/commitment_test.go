@@ -15,11 +15,11 @@ func TestHoldRebuild(t *testing.T) {
 	}
 	defer root.Close()
 	s := &jobs.Store{Root: root}
-	cfg := Config{Studies: map[string]Limits{"s": {Cost: 10}}, Prices: map[string]int64{"m": 6}}
+	cfg := Config{Studies: map[string]Limits{"s@synthetic": {Cost: 10}}, Prices: map[string]int64{"m": 6}}
 	if e = Publish(s, cfg, true, 0); e != nil {
 		t.Fatal(e)
 	}
-	r := Request{Study: "s", Channel: "c", Price: "m", Seconds: 2}
+	r := Request{Study: "s", Synthetic: jobs.Synthetic, Channel: "c", Price: "m", Seconds: 2}
 	if e = Reserve(s, &jobs.Job{ID: "first"}, r); e != nil {
 		t.Fatal(e)
 	}

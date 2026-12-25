@@ -29,6 +29,7 @@ const plan = (id: string, n: number, result?: Partial<Result> | null, more: obje
 let root: Root
 let replies: Map<string, unknown>
 const request = vi.fn(async (_method: string, path: string, _body?: unknown): Promise<unknown> => {
+  if (!replies.has(path)) path = path.replace(/^(\/v1\/channels)\?.*/, '$1')
   if (!replies.has(path)) throw Error('意外请求 ' + path)
   return replies.get(path)
 })
@@ -41,7 +42,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.ariadne = { request }
   request.mockClear()
-  replies = new Map<string, unknown>([['/v1/selections', { selections: [], damaged: [] }]])
+  replies = new Map<string, unknown>([['/v1/selections', { selections: [], damaged: [] }], ['/v1/starts', { studies: [] }]])
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
 afterEach(async () => {
@@ -378,16 +379,18 @@ const calls = (method: string, path: string) => request.mock.calls.filter(c => c
 function rulesOf(...studies: string[]) {
   const access = (study: string) => {
     const item = { passed: true, without: '没有' }
-    return { executor: 'fp', study, found: item, handshake: item, authenticated: item, authorized: item, sample_passed: item }
+    return { executor: 'fp', study, synthetic: true, found: item, handshake: item, authenticated: item, authorized: item, sample_passed: item }
   }
   replies.set('/v1/events?after=0', { events: null })
   replies.set('/v1/tasks', { tasks: [] }).set('/v1/jobs', { jobs: [] }).set('/v1/acceptance', { acceptance: [] })
   replies.set('/v1/channels', { channels: [{ id: 'local', provider: 'fake', endpoint: '', problem: '', access: access('t01'),
     model: { vendor: 'v', name: 'm', version: '1' } }] })
   replies.set('/v1/channels/local/probe', {})
-  for (const [i, id] of studies.entries()) {
-    replies.set('/v1/policy/' + id, { schema: '', study: id, version: 1, grants: null, channels: null, always_ask: null })
-    replies.set('/v1/budget?study=' + id, { config: { schema: '', version: 1, studies: { t01: { cost: 9 }, t02: { cost: 20 } }, channels: null, prices: null },
+  for (const [i, id] of studies.entries()) for (const synthetic of [true, false]) {
+    const asked = 'synthetic=' + synthetic
+    replies.set('/v1/policy/' + id + '?' + asked, { schema: '', study: id, synthetic, version: 1, grants: null, channels: null, always_ask: null })
+    replies.set('/v1/budget?study=' + id + '&' + asked, { name: id + (synthetic ? '@synthetic' : '@real'),
+      config: { schema: '', version: 1, studies: { 't01@synthetic': { cost: 9 }, 't01@real': { cost: 8 }, 't02@synthetic': { cost: 20 } }, channels: null, prices: null },
       status: { Consumed: i, Committed: 0, Queued: 0, Unknown: 0, Seconds: 0, Processes: 0, Count: 0, Limits: {} } })
   }
   replies.set('/v1/budget', {})
@@ -437,12 +440,12 @@ test.each(['study:t02/true', 'study:t02/true:base', 'FAR'])('点选第二个研�
   expect(by('ctx-study')!.textContent).not.toContain('t01')
   await rules()
   for (const id of ['policy', 'budget']) expect(by(id)!.textContent, id).toContain('另一个问题')
-  expect(calls('GET', '/v1/policy/t01')).toEqual([])
-  expect((await limit('88')).config.studies).toEqual({ t01: { cost: 9 }, t02: { cost: 88 } })
+  for (const kind of [true, false]) expect(calls('GET', '/v1/policy/t01?synthetic=' + kind)).toEqual([])
+  expect((await limit('88')).config.studies).toEqual({ 't01@synthetic': { cost: 9 }, 't01@real': { cost: 8 }, 't02@synthetic': { cost: 88 } })
   // The permission on record is that of the first study.
   expect(by('channel-local-authorized')!.dataset.passed).toBe('false')
   await press(by('channel-probe-local'))
-  expect(calls('POST', '/v1/channels/local/probe').at(-1)!.body).toEqual({ study: 't02' })
+  expect(calls('POST', '/v1/channels/local/probe').at(-1)!.body).toEqual({ study: 't02', synthetic: true })
 })
 
 test('在同一个研究里点选别的节点，打开的运行还在；授予记录属于本研究时算数', async () => {
@@ -455,7 +458,7 @@ test('在同一个研究里点选别的节点，打开的运行还在；授予�
   expect(by('ctx-run')!.title).toBe(base.run_id)
   await rules()
   expect(by('channel-local-authorized')!.dataset.passed).toBe('true')
-  expect((await limit('10')).config.studies).toEqual({ t01: { cost: 10 }, t02: { cost: 20 } })
+  expect((await limit('10')).config.studies).toEqual({ 't01@synthetic': { cost: 10 }, 't01@real': { cost: 8 }, 't02@synthetic': { cost: 20 } })
 })
 
 test('图上的采纳也按运行的摘要认，未定和已采纳并存时说明写的是已采纳的那一条', async () => {
@@ -519,7 +522,7 @@ test('编号相同的合成样例和真实研究是两个研究，来回切换�
   world(both)
   rulesOf('t01')
   await show()
-  const sides = [{ node: 'study:t01/false', run: far, name: '真的问题', kind: '真实研究' }, { node: 'study:t01/true', run: base, name: '合成问题', kind: '合成样例' }]
+  const sides = [{ node: 'study:t01/false', run: far, name: '真的问题', kind: '真实研究', cost: '8' }, { node: 'study:t01/true', run: base, name: '合成问题', kind: '合成样例', cost: '9' }]
   for (const [i, side] of [...sides, ...sides].entries()) {
     const other = sides[1 - i % 2]
     await press(spot(side.run.run_id).querySelector('button'))
@@ -528,7 +531,7 @@ test('编号相同的合成样例和真实研究是两个研究，来回切换�
     for (const id of ['policy', 'budget', 'channels']) expect(by(id)!.textContent, id).toContain(side.name + ' · t01 · ' + side.kind)
     expect(by('grant-new')?.textContent ?? side.run.run_id).toContain(side.run.run_id)
     // Nothing that was typed for one counts for the other.
-    expect(by('budget-cost')!.value).toBe('9')
+    expect(by('budget-cost')!.value).toBe(side.cost)
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(by('budget-cost'), '77')
       by('budget-cost')!.dispatchEvent(new Event('input', { bubbles: true }))
@@ -537,7 +540,7 @@ test('编号相同的合成样例和真实研究是两个研究，来回切换�
     expect(by('ctx-run')!.title).toBe('')
     expect(document.querySelector('.project')!.textContent).toBe(other.name + other.kind)
     expect(spot(other.node).dataset.current).toBe('true')
-    expect(by('budget-cost')!.value).toBe('9')
+    expect(by('budget-cost')!.value).toBe(other.cost)
   }
 })
 

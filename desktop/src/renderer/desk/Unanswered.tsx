@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ask, drop, starts, useUnanswered, type Kept } from './requests'
+import { ask, drop, ofResearch, starts, useUnanswered, type Kept } from './requests'
 
 function wish({ path, body }: Kept) {
   const [kind, id, action] = path.split('/')
@@ -13,7 +13,7 @@ function wish({ path, body }: Kept) {
 // The same request once more takes effect only once, so a new window asks again
 // by itself. What came of it stays on screen.
 export function Unanswered({ after, enter }: { after: () => Promise<unknown>; enter: (task: string) => Promise<unknown> }) {
-  const open = useUnanswered().filter(k => !k.flying)
+  const open = useUnanswered().filter(k => !k.flying && !ofResearch(k))
   const [ends, setEnds] = useState<{ id: string; text: string; task?: string }[]>([])
   async function again(k: Kept) {
     const end = (text: string, task?: string) => setEnds(old => [...old, { id: k.id, text: wish(k) + ' · ' + text, task }])
