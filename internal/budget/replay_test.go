@@ -366,7 +366,7 @@ func TestThousandCommitments(t *testing.T) {
 		v := Commitment{Request: req, JobID: id, Schema: "ariadne.commitment/v1", Amount: 3, State: Settled, Start: time.Now().UTC()}
 		v.Settled.Seconds = 1
 		v.Settled.Usage = map[string]int64{"provider": 3}
-		j := jobs.Job{ID: id, Binding: b, Exec: "exited", Outcome: "succeeded", CostState: "settled", Cost: 3, Usage: v.Settled.Usage}
+		j := jobs.Job{Schema: "ariadne.job/v1", ID: id, Binding: b, Exec: "exited", Outcome: "succeeded", CostState: "settled", Cost: 3, Usage: v.Settled.Usage}
 		for path, x := range map[string]any{authority(id): v, file(id): projection(v), "jobs/" + id + "/job.json": j} {
 			b, e := json.Marshal(x)
 			check(t, e)
@@ -377,8 +377,9 @@ func TestThousandCommitments(t *testing.T) {
 	r := req
 	r.Price = ""
 	// Each process goes through all work once, to learn which versions it used.
-	_, e := s.Uses()
-	check(t, e)
+	if all, e := s.Uses(); e != nil || len(all.Unread)+len(all.Unpriced) > 0 {
+		t.Fatal(len(all.Unread), len(all.Unpriced), e) // those are read again each time
+	}
 	// Another program can hold up one of these on a busy machine, but not all.
 	best := time.Hour
 	for i := 0; i < 5 && best > time.Second; i++ {

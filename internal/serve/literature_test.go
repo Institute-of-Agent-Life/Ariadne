@@ -920,10 +920,12 @@ func TestLongestStudy(t *testing.T) {
 	if all := list(t, w.get("starts"), "studies"); len(all) != 1 {
 		t.Error(all)
 	}
-	if got := w.get("policy/" + id); got["version"] != 0.0 {
+	if got := w.get("policy/" + id + "?synthetic=false"); got["version"] != 0.0 {
 		t.Error(got)
 	}
-	w.ask("GET", "policy/"+id+"b", nil, 404, "not_found")
+	w.get("budget" + of)
+	w.get("channels" + of)
+	w.ask("GET", "policy/"+id+"b?synthetic=false", nil, 404, "not_found")
 }
 
 // A route is either about one study, which its answer is searched for, or somebody

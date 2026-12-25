@@ -134,7 +134,7 @@ func TestRevocationBoundaries(t *testing.T) {
 			want, e := policy.Current(s, refs.Study{ID: "t01", Synthetic: true})
 			must(t, e)
 			want.Version++
-			want.Grants = nil
+			want.Grants, want.Stopped = nil, []string{jobs.ID(req.RequestID)}
 			cut := pt
 			switch pt {
 			case "cost-reserved", "after-debit", "issued":

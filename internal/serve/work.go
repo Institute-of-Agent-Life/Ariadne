@@ -1249,7 +1249,7 @@ type policyRequest struct {
 // have the same id, so a request that does not say which is refused.
 func (c *visit) asked(id string) (refs.Study, error) {
 	kind := c.r.URL.Query()["synthetic"]
-	if !plainID.MatchString(id) || len(kind) != 1 || kind[0] != "true" && kind[0] != "false" {
+	if !studyID.MatchString(id) || len(kind) != 1 || kind[0] != "true" && kind[0] != "false" {
 		return refs.Study{}, lineage.ErrBadRequest
 	}
 	return refs.Study{ID: id, Synthetic: kind[0] == "true"}, nil
@@ -1530,7 +1530,7 @@ func (c *visit) probe(_ string, in struct {
 	Study     string         `json:"study"`
 	Synthetic jobs.StudyKind `json:"synthetic"`
 }) (any, error) {
-	if !plainID.MatchString(in.Study) || in.Synthetic == jobs.Unsaid {
+	if !studyID.MatchString(in.Study) || in.Synthetic == jobs.Unsaid {
 		return nil, lineage.ErrBadRequest
 	}
 	study := refs.Study{ID: in.Study, Synthetic: in.Synthetic == jobs.Synthetic}
