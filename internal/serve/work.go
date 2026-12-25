@@ -23,6 +23,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/egress"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ideas"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
@@ -39,18 +40,20 @@ import (
 // token of the window. Nothing that a model can reach calls them.
 type desk struct {
 	*agent.Runner
-	s        *jobs.Store
-	branches *branch.Dispatcher // for the stores of delegated tasks
-	bench    *Bench
-	picks    *store
-	runs     string
-	work     *os.Root
-	engine   *engine
-	ending   context.Context // ends the event streams
-	asking   sync.WaitGroup  // for searches that an earlier core left
+	s         *jobs.Store
+	branches  *branch.Dispatcher // for the stores of delegated tasks
+	bench     *Bench
+	picks     *store
+	runs      string
+	work      *os.Root
+	engine    *engine
+	ending    context.Context // ends the event streams
+	asking    sync.WaitGroup  // for searches that an earlier core left
+	news      news
+	relinking sync.Mutex
 
 	mu    sync.Mutex
-	turns map[string]*sync.Mutex // one per request id
+	turns map[string]*sync.Mutex // one per request id and per discussion
 
 	uploads sync.Mutex
 }
@@ -74,6 +77,7 @@ func openDesk(ctx context.Context, a *api) (*desk, error) {
 	}
 	d := &desk{Runner: r, s: r.Jobs(), branches: b, bench: bench, picks: a.store, runs: runs.Name(), work: work, engine: newEngine(r), ending: ctx, turns: map[string]*sync.Mutex{}}
 	d.engine.advance = d.advance
+	d.Whole = func(task string) error { _, e := (&visit{desk: d}).talk(task); return e }
 	return d, nil
 }
 func (d *desk) Close() {
@@ -107,6 +111,9 @@ const (
 
 // describe keeps paths and text from outside out of a message.
 func describe(e error) string {
+	if x := explain(e); x != nil {
+		return x.text
+	}
 	var unsaid *jobs.UnsaidError
 	if errors.As(e, &unsaid) {
 		return unsaid.Error() // which record it is matters more than what it blocks
@@ -120,6 +127,9 @@ func describe(e error) string {
 }
 
 func status(e error) (int, string) {
+	if x := explain(e); x != nil {
+		return x.status, x.code
+	}
 	if code := detailed(e); code != "" {
 		return 409, code
 	}
@@ -147,6 +157,10 @@ func status(e error) (int, string) {
 }
 
 func refuse(w http.ResponseWriter, e error) {
+	if x := explain(e); x != nil {
+		x.send(w)
+		return
+	}
 	status, code := status(e)
 	text := describe(e)
 	switch code {
@@ -161,6 +175,20 @@ func refuse(w http.ResponseWriter, e error) {
 		return
 	}
 	reject(w, status, code, text, nil)
+}
+
+// wait lets one request of a name pass at a time, until it calls release. It comes
+// before dispatch.lock: nobody who has that lock waits here.
+func (d *desk) wait(name string) (release func()) {
+	d.mu.Lock()
+	turn := d.turns[name]
+	if turn == nil {
+		turn = &sync.Mutex{}
+		d.turns[name] = turn
+	}
+	d.mu.Unlock()
+	turn.Lock()
+	return turn.Unlock
 }
 
 // done keeps the answer to a write. A repeated request does nothing again, even
@@ -182,20 +210,13 @@ type done struct {
 
 // once runs a request. If an earlier attempt was cut off, nobody knows whether
 // it had an effect. Then found looks for that effect first and returns the
-// answer that belongs to it, or nil if there is none.
+// answer that belongs to it, or nil if there is none. The same request is one with the
+// same bytes. Any other is refused, which does nothing twice.
 func (d *desk) once(id, what string, body []byte, found, run func() (any, error)) (any, error) {
 	if !plainID.MatchString(id) {
 		return nil, lineage.ErrBadRequest
 	}
-	d.mu.Lock()
-	turn := d.turns[id]
-	if turn == nil {
-		turn = &sync.Mutex{}
-		d.turns[id] = turn
-	}
-	d.mu.Unlock()
-	turn.Lock()
-	defer turn.Unlock()
+	defer d.wait(id)()
 	sum := sha256.Sum256(append([]byte(what+"\n"), body...))
 	digest := hex.EncodeToString(sum[:])
 	name := "core-requests/" + id + ".json"
@@ -235,7 +256,7 @@ func (d *desk) once(id, what string, body []byte, found, run func() (any, error)
 		if v, e = run(); e != nil {
 			// After any other error the effect is as unknown as after a crash, and
 			// a refusal now says nothing about an earlier attempt.
-			if n, code := status(e); n < 500 && code != "unverified" && !cut {
+			if n, code := status(e); n < 500 && code != "unverified" && code != "damaged" && !cut {
 				old.Failed = true
 				e = errors.Join(e, d.keep(name, old))
 			}
@@ -319,27 +340,82 @@ func (x route) answer(c *visit) (any, error) {
 	if e := Named(c.body); e != nil {
 		return nil, e
 	}
+	if e := c.agrees(); e != nil {
+		return nil, e
+	}
 	v, e := x.run(c)
-	if study, one := c.about(); one {
+	e = because(c.work, e) // a reason can quote a result too
+	if study, one := c.about(); one || errors.As(e, new(*told)) {
 		return c.bench.Shown.Said("task", study, v, e)
 	}
 	return v, e
 }
 
-// about finds the study of a request: the one that it names, or that of its task.
+// about finds the study of a request. That of a task is what is known of the task,
+// whatever the request adds to it.
 func (c *visit) about() (study About, one bool) {
-	if q := c.r.URL.Query(); q.Has("study") {
-		study.ID = q.Get("study")
-		_ = json.Unmarshal([]byte(q.Get("synthetic")), &study.Kind) // anything else does not say it
-		return study, true
-	}
-	if study = studyIn(c.body); study.ID != "" {
-		return study, true
-	}
-	if strings.HasPrefix(c.path, "tasks/") {
+	if c.ofTask() {
 		return c.studyOf(c.id), true
 	}
-	return About{}, false
+	if c.topic.ID != "" {
+		return c.topic, true
+	}
+	study, _ = oneStudy(c.said())
+	return study, study.ID != "" || c.r.URL.Query().Has("study")
+}
+
+func (c *visit) ofTask() bool {
+	return strings.HasPrefix(c.path, "tasks/") || strings.HasPrefix(c.path, "discussions/")
+}
+
+// agrees refuses a request that names another study than the one it is about. The
+// study of an object that has no task is compared by the route that reads it.
+func (c *visit) agrees() error {
+	_, e := oneStudy(c.said())
+	return e
+}
+
+// asksFor refuses a request whose address names another study than that of the object
+// that was read.
+func (c *visit) asksFor(s record.Study) error {
+	_, e := oneStudy(append(c.addressed(), Whole(refs.Study(s))))
+	return e
+}
+
+func (c *visit) said() []About {
+	out := append(c.addressed(), studyIn(c.body))
+	if c.ofTask() {
+		out = append(out, c.studyOf(c.id)) // its route says if the task is lost
+	} else if rest, ok := strings.CutPrefix(c.path, "session/"); ok {
+		id, _, _ := strings.Cut(rest, "/")
+		out = append(out, About{ID: id})
+	}
+	return out
+}
+
+// addressed is what the address says.
+func (c *visit) addressed() (out []About) {
+	q := c.r.URL.Query()
+	for _, id := range q["study"] {
+		out = append(out, About{ID: id})
+	}
+	for _, kind := range q["synthetic"] {
+		var x About
+		_ = json.Unmarshal([]byte(kind), &x.Kind) // anything else does not say it
+		out = append(out, x)
+	}
+	return out
+}
+
+// oneStudy puts together what is said of one study. Each part can leave something out.
+func oneStudy(said []About) (one About, e error) {
+	for _, x := range said {
+		if one.ID != "" && x.ID != "" && x.ID != one.ID || one.Kind != jobs.Unsaid && x.Kind != jobs.Unsaid && x.Kind != one.Kind {
+			return About{}, tell(400, "bad_request", "请求里写了两个不同的研究，没有执行。请只写明一个研究", nil)
+		}
+		one = About{cmp.Or(one.ID, x.ID), cmp.Or(one.Kind, x.Kind)}
+	}
+	return one, nil
 }
 
 // studyIn reads the study that a document names, as a whole or by its id, with the
@@ -384,10 +460,11 @@ func TaskStudy(work *os.Root, runs, task string) About {
 
 type visit struct {
 	*desk
-	r    *http.Request
-	path string // after the version, without any escapes
-	id   string // the part of the path that names one object
-	body []byte
+	r     *http.Request
+	path  string // after the version, without any escapes
+	id    string // the part of the path that names one object
+	body  []byte
+	topic About // what the answer is about, if the request does not say it
 }
 
 // write runs f once for the request id in the body. Without found, f itself has
@@ -439,7 +516,7 @@ func jobNow[T any](c *visit, _ string, _ T) (any, error) {
 
 type nothing struct{}
 
-var routes = slices.Concat(libraryRoutes, modelRoutes, []route{
+var routes = slices.Concat(sceneRoutes, decisionRoutes, discussionRoutes, newsRoutes, libraryRoutes, modelRoutes, []route{
 	{"GET", "tasks", (*visit).tasks},
 	{"POST", "tasks", (*visit).newTask},
 	{"GET", "tasks/*", func(c *visit) (any, error) { return c.task(c.id) }},
@@ -476,23 +553,25 @@ var routes = slices.Concat(libraryRoutes, modelRoutes, []route{
 	{"GET", "acceptance", (*visit).acceptance},
 })
 
-// match returns what stands in place of the star.
+// match returns what stands in place of the last star.
 func match(pattern string, path []string) (string, bool) {
-	parts, id := strings.Split(pattern, "/"), ""
+	parts, id, may := strings.Split(pattern, "/"), "", plainID
+	if slices.Contains([]string{"starts", "policy", "session"}, parts[0]) {
+		may = studyID
+	}
 	if len(parts) != len(path) {
 		return "", false
 	}
 	for i, p := range parts {
 		if p == "*" {
-			id = path[i]
+			if id = path[i]; !may.MatchString(id) {
+				return "", false
+			}
 		} else if p != path[i] {
 			return "", false
 		}
 	}
-	if parts[0] == "starts" || parts[0] == "policy" {
-		return id, id == "" || studyID.MatchString(id)
-	}
-	return id, id == "" || plainID.MatchString(id)
+	return id, true
 }
 
 // serve answers a route of the desk, and reports false for any other.
@@ -509,7 +588,7 @@ func (d *desk) serve(w http.ResponseWriter, r *http.Request, path []string, body
 		if !ok || x.method != r.Method {
 			continue
 		}
-		v, e := x.answer(&visit{d, r, strings.Join(path, "/"), id, body})
+		v, e := x.answer(&visit{desk: d, r: r, path: strings.Join(path, "/"), id: id, body: body})
 		var c *jobs.DraftConflict
 		switch {
 		case errors.As(e, &c):
@@ -565,6 +644,8 @@ type taskRequest struct {
 	Limits    agent.Limits `json:"limits"`
 	Copy      string       `json:"copy_sha256"`
 	From      string       `json:"continues_from"`
+	Hints     bool         `json:"hints"`    // the model may point the researcher to something
+	Executor  string       `json:"executor"` // as the researcher saw it behind the channel
 }
 
 // newTask shows the visible copy first. Only its digest creates the task. The
@@ -585,7 +666,7 @@ func (c *visit) createTask(in taskRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	q := agent.Request{RequestID: in.RequestID, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, Goal: in.Goal, By: in.By, Limits: in.Limits, Copy: in.Copy}
+	q := agent.Request{RequestID: in.RequestID, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, Goal: in.Goal, By: in.By, Limits: in.Limits, Copy: in.Copy, Executor: in.Executor, Hints: in.Hints}
 	var id string
 	switch {
 	case in.From != "":
@@ -652,6 +733,21 @@ func (c *visit) told(tasks ...*taskView) error {
 	return nil
 }
 
+// progress reads how a task of a model stands, from its own files only.
+func (c *visit) progress(id string) (agent.View, agent.State, error) {
+	// The state is read first: a task that ends meanwhile then looks as if it still
+	// ran, and not as if it had ended with an unfinished turn.
+	state := c.engine.state(id)
+	if state.State == "idle" {
+		state = c.Rest(id)
+	}
+	x, e := c.Show(id)
+	if e != nil {
+		return x, state, e
+	}
+	return x, c.onHold(id, state), nil
+}
+
 func (c *visit) taskOf(id string) (*taskView, error) {
 	data, e := c.work.ReadFile("tasks/" + id + "/task.json")
 	if e != nil {
@@ -663,13 +759,7 @@ func (c *visit) taskOf(id string) (*taskView, error) {
 	}
 	v.Task = lineage.Identify(c.work, c.runs, v.Task)
 	if strings.HasPrefix(id, "agent-") {
-		// Read first: a task that ends meanwhile then looks as if it still ran,
-		// and not as if it had ended with an unfinished turn.
-		state := c.engine.state(id)
-		if state.State == "idle" {
-			state = c.Rest(id)
-		}
-		x, e := c.Show(id)
+		x, state, e := c.progress(id)
 		if e != nil {
 			return nil, e
 		}
@@ -683,6 +773,9 @@ func (c *visit) taskOf(id string) (*taskView, error) {
 		if v.Errand != nil {
 			v.Background = c.unattended(&jobs.Job{Binding: jobs.Binding{Kind: v.Errand.Provider, TaskID: id, Executor: v.Errand.Access.Recipient}})
 		}
+	}
+	if v.Agent == nil {
+		v.State = c.onHold(id, v.State)
 	}
 	if v.Takeover, e = c.held(id); e != nil {
 		return nil, e
@@ -735,6 +828,11 @@ func (c *visit) dir(name string) ([]string, error) {
 func (c *visit) addInput(request string, in struct {
 	Text string `json:"text"`
 }) (any, error) {
+	if talk, e := c.Discusses(c.id); e != nil {
+		return nil, e
+	} else if talk {
+		return nil, tell(409, "discussion", "这是一段讨论，请从讨论里发言", nil)
+	}
 	x, e := c.AddInput(c.id, request, in.Text)
 	if e == nil {
 		e = c.goOn(request)
@@ -915,6 +1013,11 @@ func (c *visit) resumeTask(request string, _ nothing) (any, error) {
 		return nil, e
 	} else if t != nil {
 		return nil, jobs.ErrTaken
+	}
+	if st, e := c.Held(c.id); e != nil {
+		return nil, e
+	} else if st.State != "" {
+		return nil, &jobs.Held{Decisions: []string{st.Decision}}
 	}
 	if !delegated(c.id) {
 		if e := c.Unpause(c.id); e != nil {
@@ -1395,7 +1498,8 @@ func (c *visit) confirmBudget(_ string, in costRequest) (any, error) {
 // review asks another model about a step that a risk stopped. The same request
 // again finds the review that it led to, also when that failed.
 func (c *visit) review(request string, in struct {
-	Channel string `json:"channel"`
+	Channel  string `json:"channel"`
+	Executor string `json:"executor"`
 }) (any, error) {
 	j, e := c.s.Get(c.id)
 	if e != nil {
@@ -1413,6 +1517,7 @@ func (c *visit) review(request string, in struct {
 	if e != nil {
 		return nil, e
 	}
+	q.Executor = in.Executor
 	if e = c.Review(c.engine.ctx, request, j.ID, q); e != nil {
 		return nil, e
 	}
@@ -1555,12 +1660,13 @@ func (c *visit) capability(request string, in struct {
 	By        string `json:"by"`
 	Proposal  string `json:"proposal"`
 	Sample    string `json:"sample"`
+	Executor  string `json:"executor"`
 }) (any, error) {
 	s, e := c.settings(c.id)
 	if e != nil {
 		return nil, e
 	}
-	return c.Capability(c.engine.ctx, agent.Request{RequestID: request, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, By: in.By, Proposal: in.Proposal, Sample: in.Sample})
+	return c.Capability(c.engine.ctx, agent.Request{RequestID: request, Settings: s, Study: in.Study, Base: in.Base, Fields: egress.Fields(in.Fields), Selection: in.Selection, By: in.By, Proposal: in.Proposal, Sample: in.Sample, Executor: in.Executor})
 }
 
 // document returns a stored record as it is, once it is proven to be the one

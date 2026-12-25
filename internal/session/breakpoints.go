@@ -10,6 +10,14 @@ import (
 )
 
 func (v Version) digest() string { v.SHA256 = ""; return fs.Digest(v) }
+
+// repeats reports whether a version says the same as one that is stored. Their events
+// are compared by themselves.
+func (v Version) repeats(old Version) bool {
+	v.Version, v.SHA256, v.EventSHA256 = old.Version, old.SHA256, old.EventSHA256
+	said := fs.Meaning(v)
+	return said != "" && said == fs.Meaning(old)
+}
 func (v Version) valid(study refs.Study) bool {
 	return v.Study == study && v.Breakpoint.valid(study, v.Version)
 }
@@ -64,11 +72,9 @@ func (s *Store) WriteBreakpoint(w Write) (*Version, *Event, error) {
 		for i := range vs {
 			if vs[i].RequestID == w.RequestID {
 				saved = &vs[i]
-				prior := v
-				prior.Version = saved.Version
-				if prior.digest() == saved.SHA256 {
+				old := tx.requests[w.RequestID] // verified by checkHistories
+				if v.repeats(*saved) && (w.Event != nil) == (saved.EventSHA256 != "") && (w.Event == nil || ev.repeats(old)) {
 					if w.Event != nil {
-						old := tx.requests[w.RequestID] // verified by checkHistories
 						event = &old
 					}
 					result = saved

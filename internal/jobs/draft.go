@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Draft is one saved version of something that is not decided yet. Versions are
@@ -60,7 +62,7 @@ func (s *Store) SaveDraft(d Draft) (Draft, error) {
 			}
 			same := d
 			same.At, same.Takeover = old.At, old.Takeover
-			if sum(raw(same)) != sum(raw(old)) {
+			if fs.Meaning(same) != fs.Meaning(old) {
 				return ErrConflict
 			}
 			d = old

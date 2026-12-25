@@ -350,6 +350,13 @@ func (s *Store) sign(e *Event) {
 }
 func payload(e Event) string { e.Seq = 0; e.At = ""; return fs.Digest(e) }
 
+// repeats reports whether an event says the same as one that is in the log.
+func (e Event) repeats(old Event) bool {
+	e.Seq, e.At = old.Seq, old.At
+	said := fs.Meaning(e)
+	return said != "" && said == fs.Meaning(old)
+}
+
 // Append assigns seq and at under session.lock and returns the stored event.
 func (s *Store) Append(e Event) (Event, error) {
 	s.sign(&e)
@@ -363,7 +370,7 @@ func (s *Store) Append(e Event) (Event, error) {
 	id := e.breakpointID()
 	err := s.locked(scope{id: id}, func(tx *transaction) error {
 		if old, ok := tx.requests[e.RequestID]; ok {
-			if payload(old) != payload(e) {
+			if !e.repeats(old) {
 				return tx.state.conflict()
 			}
 			out = old

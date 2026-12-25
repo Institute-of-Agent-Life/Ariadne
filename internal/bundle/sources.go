@@ -76,6 +76,10 @@ var sources = []rule{
 	at(`workspace/sessions/([^/]+)/(activity\.jsonl|breakpoints/[^/]+/(v[0-9]+|conflicts/[0-9]+)\.json)`, Session, "folder"),
 	at(`workspace/notes/([^/]+)/[^/]+/[^/]+/(v[0-9]+|conflicts/[^/]+)\.json`, Note, "folder"),
 	at(`workspace/mainline/([^/]+)/v[0-9]+\.json`, Mainline, "folder"),
+	at(`workspace/discussions/requests/[^/]+\.json`, Discussion, "study", "discussion-message"),
+	at(`workspace/discussions/([^/]+)/messages/[^/]+\.json`, Discussion, "task", "discussion-message"),
+	at(`workspace/discussions/([^/]+)/materials/v[0-9]+\.json`, Discussion, "task", "materials"),
+	at(`workspace/core-requests/.+`, Registration, "private"), // an answer can repeat the policy or the budget
 	at(`workspace/discussion-releases/.+`, Discussion, "study"),
 	at(`workspace/comparisons/[^/]+\.lock`, Control, "skip"),
 	at(`workspace/comparisons/([^/]+)\.saving\.json`, Comparison, "saving"),
