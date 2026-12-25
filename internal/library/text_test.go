@@ -267,6 +267,7 @@ func TestLimits(t *testing.T) {
 		"pictures":      {"pdf", three, func(m *limits) { m.images = 5000 }},
 		"output":        {"pdf", three, func(m *limits) { m.text = -16 << 20 }},
 		"time":          {"pdf", three, func(m *limits) { m.time = 50 * time.Millisecond }},
+		"no time":       {"pdf", three, func(m *limits) { m.time = 0 }}, // over before the reader begins
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
