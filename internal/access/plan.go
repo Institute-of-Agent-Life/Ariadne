@@ -19,9 +19,9 @@ import (
 // them is missing, nobody can tell that a file is not needed any more. The
 // journal keeps a second copy of every object in its intents.
 var Needed = []string{
-	"journal", "library", "rawdata", "coding", "causal", "design", "simulate", "suggest",
+	"journal", "library", "rawdata", "coding", "causal", "design", "simulate", "suggest", "reasoning",
 	"runs", "branch", "contrast", "trial", "decision", "inventory", "explain", "manuscript",
-	"jobs", "egress", "assist", "agent", "ideas", "policy", "bundle",
+	"jobs", "egress", "assist", "agent", "ideas", "discussions", "policy", "bundle",
 	"selection", "requests", "notes", "session",
 	"verify", "ruleset", "night", "search-egress", "library-uploads", "core-requests",
 }
