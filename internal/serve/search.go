@@ -197,7 +197,7 @@ func (b *Bench) catalog(id string) (*egress.Catalog, error) {
 
 func binding(t library.Task) jobs.SearchBinding {
 	x := jobs.SearchBinding{Library: t.Library, QuerySHA256: t.QuerySHA256, FiltersSHA256: t.FiltersSHA256, Disciplines: t.Disciplines, Egress: t.Egress}
-	x.Study.ID, x.Study.Synthetic = t.Study.ID, t.Study.Synthetic
+	x.Study.ID, x.Study.Synthetic = t.Study.ID, jobs.KindOf(t.Study.Synthetic)
 	return x
 }
 
@@ -294,7 +294,7 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 	if e != nil {
 		return b, task, e
 	}
-	p, e := policy.Current(l.s, t.Study.ID)
+	p, e := policy.Current(l.s, t.Study)
 	if e != nil {
 		return b, task, e
 	}
@@ -307,8 +307,17 @@ func (l ledger) bind(t library.Task) (b jobs.Binding, task jobs.Task, e error) {
 		if e != nil {
 			return b, task, e
 		}
+		task = jobs.Task{} // what the file does not say stays unsaid
 		if raw, e := l.root.ReadFile("tasks/" + parent.TaskID + "/task.json"); e != nil || json.Unmarshal(raw, &task) != nil {
 			return b, task, errors.Join(jobs.ErrUnverified, e)
+		}
+		task = lineage.Identify(l.root, l.runs, task)
+		study, e := task.Owner()
+		if e == nil && study != t.Study {
+			e = jobs.ErrConflict // an assistant asks for its own study only
+		}
+		if e != nil {
+			return b, task, e
 		}
 		b.TaskID, b.Executor = parent.TaskID, parent.Executor
 	}
@@ -466,7 +475,7 @@ func ResolveJob(root *os.Root, s *jobs.Store, id string, r jobs.Resolution) erro
 	}
 	defer release()
 	search := library.Search{Store: &library.Store{Journal: &refs.Journal{Root: root}}, Ledger: l}
-	if _, e = search.SettleHeld(refs.Study(x.Study), id, state); e != nil {
+	if _, e = search.SettleHeld(x.Owner(), id, state); e != nil {
 		return e
 	}
 	return s.ResolveHeld(id, r)
@@ -493,7 +502,7 @@ func (l ledger) pending() ([]open, error) {
 		if e != nil || state(j) == library.Prepared {
 			continue
 		}
-		p := open{Pending: library.Pending{Job: j.ID, Study: refs.Study{ID: x.Study.ID, Synthetic: x.Study.Synthetic}}, job: j}
+		p := open{Pending: library.Pending{Job: j.ID, Study: x.Owner()}, job: j}
 		if o, e := l.left(j); e != nil {
 			p.problem = e
 		} else {

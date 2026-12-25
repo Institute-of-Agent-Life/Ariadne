@@ -223,7 +223,7 @@ func (f *fixture) granted(t *testing.T, p *branch.Proposal) {
 	v, e := baseline.OpenVerified(f.runs + "/" + f.base)
 	must(t, e)
 	defer v.Close()
-	o, scripts := policy.Object{Study: "t04", BaseRunSHA256: v.RunSHA256(), Scopes: []string{p.Scope}}, map[string]string{}
+	o, scripts := policy.Object{Study: "t04", Synthetic: jobs.Synthetic, BaseRunSHA256: v.RunSHA256(), Scopes: []string{p.Scope}}, map[string]string{}
 	for _, x := range v.Record.Files {
 		if x.Role == "script" {
 			scripts[x.Path] = x.SHA256
@@ -233,7 +233,7 @@ func (f *fixture) granted(t *testing.T, p *branch.Proposal) {
 	must(t, e)
 	o, e = policy.ChangedObject(o, scripts, raw)
 	must(t, e)
-	must(t, policy.Publish(f.Jobs(), policy.Policy{Study: "t04", Grants: []policy.Grant{{ID: "view", Fingerprint: policy.Local(), Action: "preview", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
+	must(t, policy.Publish(f.Jobs(), policy.Policy{Study: "t04", Synthetic: jobs.Synthetic, Grants: []policy.Grant{{ID: "view", Fingerprint: policy.Local(), Action: "preview", Object: o, ExpiresAt: time.Now().Add(time.Hour)}}}, true, 0))
 }
 
 // The same content with the same id through the other of the two entries that take

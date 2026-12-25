@@ -1,8 +1,10 @@
 package library
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
@@ -193,6 +195,35 @@ func (l *lab) settle(t testing.TB, target refs.Ref, state string, keep Parts, se
 	t.Helper()
 	_, err := l.Settle(study, me, ReviewRequest{l.head("", 0).RequestID, target, len(l.reviews(t)), seq, state, keep, "重读原文"})
 	return err
+}
+
+// A line that does not say what it is about may be a withdrawal, so neither the
+// source nor what it says passes for sound.
+func TestDamagedCorrection(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.number(t)
+	l.amend(t, "paper", "p1")
+	file := filepath.Join(l.dir, "library", study.Dir(), "sources", "paper", "status.jsonl")
+	line, err := os.ReadFile(file)
+	must(t, err)
+	for name, value := range map[string]any{"affected": nil, "through": 0, "at": nil, "extra": 1} {
+		var x map[string]any
+		must(t, json.Unmarshal(line, &x))
+		x[name] = value
+		data, err := json.Marshal(x)
+		must(t, err)
+		must(t, os.WriteFile(file, append(data, '\n'), 0o600))
+		must(t, l.Read(study, func(r *Reader) error {
+			if _, err := r.standing(l.source["paper"]); err != refs.ErrDamaged {
+				t.Errorf("%s: the source: %v", name, err)
+			}
+			if _, err := r.Admissible(l.passage["p2"], "", Parts{}); err != refs.ErrDamaged {
+				t.Errorf("%s: a passage: %v", name, err)
+			}
+			return nil
+		}))
+	}
 }
 
 func TestP10_R04_13_model_Impact(t *testing.T) {

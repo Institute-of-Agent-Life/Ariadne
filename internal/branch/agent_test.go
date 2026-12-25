@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 func agentSetup(t *testing.T) (*fixture, *Proposal, Agent, policy.Policy) {
@@ -22,7 +23,7 @@ func agentSetup(t *testing.T) (*fixture, *Proposal, Agent, policy.Policy) {
 	m, e := f.policyObject(&jobs.Job{Binding: jobs.Binding{Proposal: p.ID, ContentSHA256: p.ContentSHA256}})
 	must(t, e)
 	a := Agent{Executor: confirmedAgent(t, f.Jobs(), policy.Executor{Kind: "cli", Model: policy.Model{Vendor: "synthetic", Name: "fixture", Version: "1"}}).Fingerprint(), GrantIDs: []string{"view", "execute"}, PolicyVersion: 1}
-	pol := policy.Policy{Study: "t01", Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}}
+	pol := policy.Policy{Study: "t01", Synthetic: jobs.Synthetic, Channels: map[string]policy.Channel{"test": {Fingerprint: a.Executor, Autonomy: "trial", Egress: "summary"}}}
 	for i, action := range []string{"preview", "run_derived"} {
 		pol.Grants = append(pol.Grants, policy.Grant{ID: a.GrantIDs[i], Fingerprint: a.Executor, Action: action, Object: m, ExpiresAt: time.Now().Add(time.Hour)})
 	}
@@ -333,9 +334,9 @@ func TestAgentRiskPipeline(t *testing.T) {
 	}
 	cfg, e := budget.Current(s)
 	must(t, e)
-	progress, e := budget.Status(s, "t01", "")
+	progress, e := budget.Status(s, refs.Study{ID: "t01", Synthetic: true}, "")
 	must(t, e)
-	cfg.Studies = map[string]budget.Limits{"t01": {Seconds: progress.Seconds + 2}}
+	cfg.Studies = map[string]budget.Limits{"t01@synthetic": {Seconds: progress.Seconds + 2}}
 	must(t, budget.Publish(s, cfg, true, 1))
 	_, e = policy.Resume(s, id, check, true, "合成批准")
 	denied(t, e)
