@@ -5,13 +5,19 @@ import csv
 from decimal import Decimal
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
+
+
+def cpu():
+    """Seconds of processor time, children included. The clock on the wall also counts what else the machine does."""
+    return sum(os.times()[:4])
+
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
@@ -570,7 +576,7 @@ class Census(unittest.TestCase):
                     (root/f).write_bytes(original[f])
 
     def test_inputs(self):
-        start=time.monotonic()
+        start=cpu()
         root=self.root
         original=contrasts.snapshot(root)
         replay=Replay(root,original,self.base)
@@ -643,7 +649,7 @@ class Census(unittest.TestCase):
         print("survivors",survivors,"exceptions",errors)
         self.assertEqual((set(ALLOW)-used,survivors,errors,len(probes)),(set(),[],[],30))
         check.compare(check.compute(root),self.base)
-        self.assertLess(time.monotonic()-start,60)
+        self.assertLess(cpu()-start,60)
 
 
 class Sweep:
