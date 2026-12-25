@@ -507,6 +507,44 @@ func TestNumbers(t *testing.T) {
 	}
 }
 
+// What a change that was cut short left behind is finished before anybody reads. So
+// half a line that is still there is damage: it may have been the last correction.
+func TestHalfALine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	add := func(j *Journal, id, kind, object string) error {
+		_, err := j.Write(Request{Study: study, ID: id, Op: "log", By: Researcher(), Locks: levels}, func(tx *Tx) error {
+			_, err := tx.Append(kind, object, func(seq int) any { return map[string]any{"seq": seq} })
+			return err
+		})
+		return err
+	}
+	for i, c := range []struct{ kind, object string }{{"review", Sole}, {"status", "s"}, {"link", "m"}, {"coding_log", "d"}} {
+		must(t, add(open(t, dir), fmt.Sprint("first", i), c.kind, c.object))
+		file := dir + "/" + kinds[c.kind].file(study, c.object, 0)
+		first, err := os.ReadFile(file)
+		must(t, err)
+		for _, tail := range []string{`{"seq":2,"st`, `{"seq":2}`, "\x00\x00"} {
+			must(t, os.WriteFile(file, append(slices.Clone(first), tail...), 0600))
+			j := open(t, dir)
+			must(t, j.Read(study, levels, func(v *View) error {
+				_, err := v.Lines(c.kind, c.object)
+				is(t, err, ErrDamaged)
+				all, err := v.Legible(c.kind, c.object)
+				if err != nil || len(all) != 2 || string(all[0])+"\n" != string(first) || all[1] != nil {
+					t.Errorf("%s with %q: %q %v", c.kind, tail, all, err)
+				}
+				return nil
+			}))
+			// Nothing is written over it either.
+			is(t, add(j, "second"+c.kind, c.kind, c.object), ErrDamaged)
+			if b, err := os.ReadFile(file); err != nil || string(b) != string(first)+tail {
+				t.Errorf("%s is now %q, %v", c.kind, b, err)
+			}
+		}
+	}
+}
+
 // Two changes never share a proposal, whatever their requests have in common.
 func TestChildren(t *testing.T) {
 	t.Parallel()
