@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -425,23 +424,17 @@ type Decision struct {
 	At         time.Time       `json:"at"`
 }
 
-// ReadDecision refuses a decision that lacks something every one is written with:
-// nobody could say what was decided, about what, or by whom. Its value may be null.
+// ReadDecision refuses a decision that the core cannot have written: nobody could
+// say what was decided, about what, or by whom. Its value may be null.
 func ReadDecision(o Object) (Decision, error) {
-	d, err := Read[Decision](o)
+	d, err := Exact[Decision](o.Content)
 	if err != nil {
 		return d, err
 	}
-	var members map[string]json.RawMessage
-	err = json.Unmarshal(o.Content, &members)
-	for name, x := range members {
-		if string(x) == "null" && name != "value" && name != "supersedes" {
-			return d, ErrDamaged
-		}
-	}
-	if err != nil || len(members) != reflect.TypeFor[Decision]().NumField() || matters[d.Kind] == "" || d.Target.Kind == "" || d.Target.ID == "" || d.Target.SHA256 == "" ||
-		!d.By.researcher || d.At.IsZero() {
-		return d, ErrDamaged
+	other := func(r Ref) bool { return !r.Whole() || r.Study != o.Ref.Study }
+	if matters[d.Kind] == "" || other(d.Target) || d.Basis == nil || slices.ContainsFunc(d.Basis, other) ||
+		d.Supersedes != nil && *d.Supersedes == "" || !d.By.researcher || d.At.IsZero() {
+		return Decision{}, ErrDamaged
 	}
 	return d, nil
 }

@@ -50,7 +50,7 @@ func (l *lab) design(model refs.Ref) ExperimentRequest {
 
 func (l *lab) withdraw(t testing.TB) {
 	t.Helper()
-	_, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "article", Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
+	_, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "article", Target: new(l.newest(t, "source", "article")), Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
 	must(t, err)
 }
 
@@ -615,7 +615,7 @@ func (l *lab) article(t testing.TB, id, quote string) refs.Ref {
 
 func (l *lab) retract(t testing.TB, id string) library.StatusLine {
 	t.Helper()
-	line, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: id, Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
+	line, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: id, Target: new(l.newest(t, "source", id)), Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
 	must(t, err)
 	return line
 }

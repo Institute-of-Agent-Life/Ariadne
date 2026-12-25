@@ -45,7 +45,7 @@ func (r *Reader) Reviews() ([]ReviewLine, error) {
 }
 
 // whole says whether a line has what its kind is written with, and nothing of the
-// other kind.
+// other kind. Only the researcher settles anything.
 func (l ReviewLine) whole() bool {
 	opens, settles := l.Correction != nil || l.Passages != nil, l.Settles != nil || l.Keep != nil || l.Reason != "" || l.By != nil || l.At != nil
 	if !full(l.Target, "claim") {
@@ -53,16 +53,32 @@ func (l ReviewLine) whole() bool {
 	}
 	if l.Kind == Opened {
 		return !settles && one(l.State, NeedsReview, PartlyAffected) && l.Correction != nil && full(*l.Correction, "source") &&
-			len(l.Passages) > 0 && !slices.ContainsFunc(l.Passages, func(p refs.Ref) bool { return !full(p, "passage") })
+			len(l.Passages) > 0 && all(l.Passages, func(p refs.Ref) bool { return full(p, "passage") })
 	}
-	if opens || l.Kind != Settled || len(l.Settles) == 0 || l.Keep == nil || blank(l.Reason) || l.By == nil || l.At == nil {
+	if opens || l.Kind != Settled || len(l.Settles) == 0 || !distinct(l.Settles, 1) || l.Keep == nil || !l.Keep.whole() || blank(l.Reason) ||
+		l.By == nil || !l.By.IsResearcher() || l.At == nil || l.At.IsZero() {
 		return false
 	}
 	return l.State == Kept && len(l.Keep.Passages) > 0 || l.State == Revised && len(l.Keep.Passages)+len(l.Keep.Statistics) == 0
 }
 
-func full(ref refs.Ref, kind string) bool {
-	return ref.Kind == kind && ref.ID != "" && ref.Version > 0 && digest(ref.SHA256)
+// distinct says whether a list has numbers from least on, and each of them once.
+func distinct(list []int, least int) bool {
+	seen := map[int]bool{}
+	for _, n := range list {
+		if n < least || seen[n] {
+			return false
+		}
+		seen[n] = true
+	}
+	return true
+}
+
+func (p Parts) whole() bool { return distinct(p.Passages, 0) && distinct(p.Statistics, 0) }
+
+func (p Parts) within(c Claim) bool {
+	beyond := func(n int) func(int) bool { return func(i int) bool { return i >= n } }
+	return p.whole() && !slices.ContainsFunc(p.Passages, beyond(len(c.Passages))) && !slices.ContainsFunc(p.Statistics, beyond(len(c.Statistics)))
 }
 
 // LegibleReviews lists the reviews to show them, and the numbers of the lines
@@ -71,11 +87,18 @@ func (r *Reader) LegibleReviews() (out []ReviewLine, lost []int, err error) {
 	raw, err := r.Legible("review", refs.Sole)
 	open := map[int]refs.Ref{} // what waits, by the number of its line
 	for i, line := range raw {
-		l, ok := decodeLine(line, ReviewLine.whole)
+		l, bad := read[ReviewLine](line)
+		ok := bad == nil
 		// A line settles what was opened before it about the same claim, and once. Of
 		// one that cannot be read nobody knows what it opened.
-		for k, n := range l.Settles {
-			ok = ok && (open[n] == l.Target || slices.Contains(lost, n)) && !slices.Contains(l.Settles[:k], n)
+		for _, n := range l.Settles {
+			ok = ok && (open[n] == l.Target || slices.Contains(lost, n))
+		}
+		// It keeps parts that the claim has. A claim that cannot be read is lost itself,
+		// and nothing rests on it.
+		if ok && l.Keep != nil {
+			c, bad := r.Claim(l.Target)
+			ok = bad != nil || l.Keep.within(c)
 		}
 		if !ok {
 			lost = append(lost, i+1)
@@ -174,8 +197,6 @@ func (r *Reader) reviewed(ref refs.Ref, c Claim) (keep, string, error) {
 			if reason == "" {
 				reason = Revised
 			}
-		case !all[i].Keep.within(target):
-			return nil, "", refs.ErrDamaged
 		default:
 			out = append(out, *all[i].Keep)
 		}
@@ -367,18 +388,6 @@ func (r *Reader) keepable(q ReviewRequest) error {
 	return nil
 }
 
-func (p Parts) within(c Claim) bool {
-	good := func(list []int, n int) bool {
-		for k, i := range list {
-			if i < 0 || i >= n || slices.Contains(list[:k], i) {
-				return false
-			}
-		}
-		return true
-	}
-	return good(p.Passages, len(c.Passages)) && good(p.Statistics, len(c.Statistics))
-}
-
 // impact finds the claims that a correction touches, and opens their reviews. A
 // restoration lists the passages alone: the open reviews wait for the researcher.
 func (r *Reader) impact(places []Position, restored bool) (Impact, []ReviewLine, error) {
@@ -388,7 +397,7 @@ func (r *Reader) impact(places []Position, restored bool) (Impact, []ReviewLine,
 		return out, nil, err
 	}
 	for _, o := range passages {
-		p, err := refs.Read[Passage](o)
+		p, err := r.Passage(o.Ref)
 		if err != nil {
 			return out, nil, err
 		}
@@ -449,7 +458,7 @@ func (r *Reader) editions(id string) ([]edition, error) {
 	out := make([]edition, len(list))
 	for i, o := range list {
 		out[i].ref = o.Ref
-		if out[i].Claim, err = refs.Read[Claim](o); err != nil {
+		if out[i].Claim, err = r.Claim(o.Ref); err != nil {
 			return nil, err
 		}
 	}

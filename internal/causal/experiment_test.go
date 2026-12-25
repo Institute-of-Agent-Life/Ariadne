@@ -519,7 +519,7 @@ func TestUses(t *testing.T) {
 	must(t, err)
 
 	// The library asks with the locks of the study in its hands.
-	line, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "article", Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
+	line, err := l.Library.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "article", Target: new(l.newest(t, "source", "article")), Status: "retracted", Reason: "撤回", Affected: library.Affected{All: true}})
 	must(t, err)
 	names := func(list []library.Use) []string {
 		out := []string{}

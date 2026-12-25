@@ -93,7 +93,7 @@ func (r *Reader) start(q StartRequest) (Start, error) {
 		if err != nil {
 			return x, err
 		}
-		old, err := refs.Read[Start](o)
+		old, err := read[Start](o.Content)
 		if err != nil {
 			return x, err
 		}
@@ -186,7 +186,7 @@ func (s *Store) AddFiles(study refs.Study, by refs.Actor, q FilesRequest) (refs.
 			if err != nil {
 				return nil, err
 			}
-			if x, err = refs.Read[Start](o); err != nil {
+			if x, err = read[Start](o.Content); err != nil {
 				return nil, err
 			}
 		}
@@ -247,7 +247,7 @@ func (s *Store) listed(study refs.Study) (Listed, error) {
 		if err = Whole(o); err != nil {
 			return err
 		}
-		x, err := refs.Read[Start](o)
+		x, err := read[Start](o.Content)
 		if err != nil {
 			return err
 		}
@@ -313,7 +313,7 @@ func (s *Store) SaveIdea(study refs.Study, by refs.Actor, q IdeaRequest) (refs.O
 			if err != nil {
 				return err
 			}
-			old, err := refs.Read[Idea](o)
+			old, err := read[Idea](o.Content)
 			if err != nil {
 				return err
 			}

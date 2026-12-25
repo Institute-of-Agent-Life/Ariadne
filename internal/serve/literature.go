@@ -407,7 +407,7 @@ func (c *visit) page(study refs.Study) (any, error) {
 		if e != nil {
 			return e
 		}
-		s, e := refs.Read[library.Source](o)
+		s, e := r.Source(o.Ref)
 		file = s.File
 		return e
 	})

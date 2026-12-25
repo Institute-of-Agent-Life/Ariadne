@@ -348,7 +348,7 @@ func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, f
 }
 
 func (s *Search) settle(out Outcome) (Outcome, error) {
-	rec, err := refs.Read[Record](*out.Record)
+	rec, err := read[Record](out.Record.Content)
 	if err != nil {
 		return out, err
 	}
@@ -361,13 +361,16 @@ func (s *Search) settle(out Outcome) (Outcome, error) {
 
 func (r *Reader) record(q Query, found Results) (Record, error) {
 	rec := Record{Query: q, Results: []Listing{}, NotObtained: []string{}, Usage: found.Usage, ProviderRequestID: found.ProviderRequestID}
+	if rec.Filters == nil {
+		rec.Filters = map[string]string{}
+	}
 	known := map[string]refs.Ref{}
 	all, err := r.latest("source")
 	if err != nil {
 		return rec, err
 	}
 	for _, o := range all {
-		s, err := refs.Read[Source](o)
+		s, err := r.Source(o.Ref)
 		if err != nil {
 			return rec, err
 		}
@@ -501,11 +504,8 @@ func screens(list []Screened, n int) bool {
 
 // Screening reads what was made of the results of a search.
 func (rec Record) Screening(o refs.Object) error {
-	list, err := refs.Read[[]Screened](o)
-	if err == nil {
-		err = Whole(o)
-	}
-	if err == nil && !screens(list, len(rec.Results)) {
+	list, err := refs.Exact[[]Screened](o.Content)
+	if err == nil && list == nil || err == nil && !screens(list, len(rec.Results)) {
 		err = refs.ErrDamaged
 	}
 	return err
@@ -523,7 +523,7 @@ func (s *Store) SaveScreening(study refs.Study, by refs.Actor, q ScreeningReques
 		if err != nil {
 			return nil, err
 		}
-		rec, err := refs.Read[Record](o)
+		rec, err := read[Record](o.Content)
 		if err != nil {
 			return nil, err
 		}

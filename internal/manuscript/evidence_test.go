@@ -742,7 +742,7 @@ func TestThawEndsWithWhatIsBehind(t *testing.T) {
 			src := l.behindClaim("e")
 			l.retract(src)
 			equal(t, l.first().State, Supported)
-			_, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: src.ID, Status: library.Active, Reason: "合成", Affected: library.Affected{All: true}})
+			_, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: src.ID, Target: &src, Status: library.Active, Reason: "合成", Affected: library.Affected{All: true}})
 			must(t, err)
 			_, err = l.Library.Settle(home, me, library.ReviewRequest{RequestID: l.head("", 0).RequestID, Target: l.lit["e"], BaseSeq: 1, Settles: []int{1}, State: library.Kept, Keep: library.Parts{Passages: []int{0}}, Reason: "重读原文"})
 			must(t, err)

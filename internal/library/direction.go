@@ -196,7 +196,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 		if err != nil {
 			return d, err
 		}
-		if old, err = refs.Read[Direction](o); err != nil {
+		if old, err = read[Direction](o.Content); err != nil {
 			return d, err
 		}
 		seen, err := load[Start](r, "start", old.Phenomenon)
@@ -251,7 +251,7 @@ func (s *Store) AddEvidence(study refs.Study, by refs.Actor, q EvidenceRequest) 
 		if o.Ref.Version != q.BaseVersion {
 			return &refs.Stale{Latest: o}
 		}
-		d, err := refs.Read[Direction](o)
+		d, err := read[Direction](o.Content)
 		if err != nil {
 			return err
 		}

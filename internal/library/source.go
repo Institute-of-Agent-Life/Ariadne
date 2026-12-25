@@ -14,6 +14,8 @@ type File struct {
 	Kind   string `json:"kind"`
 }
 
+func (f File) known() bool { return one(f.Kind, "pdf", "html", "text") && digest(f.SHA256) }
+
 // Relation joins two reports of the same work.
 type Relation struct {
 	Kind   string   `json:"kind"`
@@ -58,7 +60,7 @@ func (a *Article) check(r *Reader, id string) error {
 		a.Relations = []Relation{}
 	}
 	for _, x := range a.Relations {
-		if !one(x.Kind, "preprint_of", "published_as", "corrects", "shares_data") || x.Source.ID == id {
+		if !x.known() || x.Source.ID == id {
 			return invalid("relations")
 		}
 		if _, err := r.Source(x.Source); err != nil {
@@ -68,13 +70,17 @@ func (a *Article) check(r *Reader, id string) error {
 	return nil
 }
 
+func (x Relation) known() bool {
+	return one(x.Kind, "preprint_of", "published_as", "corrects", "shares_data")
+}
+
 func (a Article) stated() error {
 	switch {
 	case blank(a.Title):
 		return invalid("title")
 	case !one(a.Edition, "preprint", "published", "correction", "other"):
 		return invalid("edition")
-	case !one(a.File.Kind, "pdf", "html", "text"), !digest(a.File.SHA256):
+	case !a.File.known():
 		return invalid("file")
 	}
 	return nil
@@ -111,7 +117,12 @@ func (s *Store) AddSource(study refs.Study, by refs.Actor, q SourceRequest) (ref
 		if err := r.sameReading(q.name("source"), q.File); err != nil {
 			return nil, err
 		}
-		return Source{"ariadne.source/v1", q.Article, Extraction{text.Tool, text.OSVersion}}, q.check(r, q.name("source"))
+		// It also fills in what the request left out, which the content has to have. The
+		// digest of the request was taken before.
+		if err := q.check(r, q.name("source")); err != nil {
+			return nil, err
+		}
+		return Source{"ariadne.source/v1", q.Article, Extraction{text.Tool, text.OSVersion}}, nil
 	})
 }
 
@@ -120,7 +131,7 @@ func (s *Store) AddSource(study refs.Study, by refs.Actor, q SourceRequest) (ref
 func (r *Reader) sameReading(id string, f File) error {
 	list, err := r.versions("source", id)
 	for _, o := range list {
-		if old, err := refs.Read[Source](o); err != nil {
+		if old, err := r.Source(o.Ref); err != nil {
 			return err
 		} else if old.File.SHA256 == f.SHA256 && old.File.Kind != f.Kind {
 			return invalid("file.kind")
@@ -217,9 +228,12 @@ func (r *Reader) Compare(x Excerpt) (Passage, error) {
 	if err != nil {
 		return Passage{}, err
 	}
-	text, err := r.reading(source.File)
-	if err != nil {
-		return Passage{}, err
+	text := r.texts[source.File]
+	if text == nil {
+		if text, err = r.reading(source.File); err != nil {
+			return Passage{}, err
+		}
+		r.texts[source.File] = text
 	}
 	p := Passage{Schema: "ariadne.passage/v1", Excerpt: x, Check: QuoteMismatch}
 	if x.Loc.Page < 1 || x.Loc.Page > len(text.Pages) {
@@ -320,7 +334,7 @@ func (r *Reader) Works() (Works, error) {
 		w.Work[o.Ref.ID] = o.Ref.ID
 	}
 	for _, o := range all {
-		x, err := refs.Read[Source](o)
+		x, err := r.Source(o.Ref)
 		if err != nil {
 			return Works{}, err
 		}

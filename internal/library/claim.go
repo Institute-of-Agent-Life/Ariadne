@@ -154,15 +154,8 @@ func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 		quoted[p.Ref] = passage
 	}
 	for _, n := range numbers {
-		switch {
-		case !one(n.Kind, "coef", "corr", "mean_diff", "share", "other"):
-			return Claim{}, invalid("statistics.kind")
-		case !one(n.Unit, "raw", "percent"):
-			return Claim{}, invalid("statistics.unit")
-		case n.Kind == "share" && x.Scope.Design == "interview":
-			return Claim{}, refuse("interview_share")
-		case !slices.Contains(x.Passages, Cited{n.Passage, "support"}):
-			return Claim{}, invalid("statistics.passage")
+		if err := n.check(x); err != nil {
+			return Claim{}, err
 		}
 		check, err := r.number(n, quoted[n.Passage])
 		if err != nil {
@@ -171,6 +164,21 @@ func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 		c.Statistics = append(c.Statistics, CheckedStatistic{n, check})
 	}
 	return c, nil
+}
+
+// check says what a claim refuses of a number, whatever the text says.
+func (n Statistic) check(x Statement) error {
+	switch {
+	case !one(n.Kind, "coef", "corr", "mean_diff", "share", "other"):
+		return invalid("statistics.kind")
+	case !one(n.Unit, "raw", "percent"):
+		return invalid("statistics.unit")
+	case n.Kind == "share" && x.Scope.Design == "interview":
+		return refuse("interview_share")
+	case !slices.Contains(x.Passages, Cited{n.Passage, "support"}):
+		return invalid("statistics.passage")
+	}
+	return nil
 }
 
 func (r *Reader) number(n Statistic, p Passage) (string, error) {
@@ -240,7 +248,7 @@ func (r *Reader) base(h Head) (refs.Object, Claim, error) {
 	if o.Ref.Version != h.BaseVersion {
 		return o, Claim{}, &refs.Stale{Latest: o}
 	}
-	c, err := refs.Read[Claim](o)
+	c, err := r.Claim(o.Ref)
 	return o, c, err
 }
 

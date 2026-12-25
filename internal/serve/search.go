@@ -146,7 +146,7 @@ func covered(r *library.Reader) ([]library.Visible, error) {
 		if e != nil {
 			return nil, e
 		}
-		s, e := refs.Read[library.Source](o)
+		s, e := r.Source(o.Ref)
 		if e != nil {
 			return nil, e
 		}

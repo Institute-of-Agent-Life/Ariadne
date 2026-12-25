@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -250,10 +251,13 @@ func TestReviewLines(t *testing.T) {
 		changes []member
 	}{
 		{opened, mine, []member{{"settles", []int{mine}}, {"keep", Parts{}}, {"reason", "理由"}, {"by", me}, {"at", "2026-01-02T00:00:00Z"},
+			{"settles", nil}, {"settles", []int{}}, {"keep", nil}, {"reason", nil}, {"reason", ""}, {"by", nil}, {"at", nil},
 			{"correction", gone}, {"correction", map[string]any{}}, {"correction", number}, {"passages", gone}, {"passages", nil}, {"passages", []any{}}, {"passages", []any{nil}}, {"passages", []any{map[string]any{}}}, {"passages", []refs.Ref{number}}}},
 		{settled, 3, []member{{"correction", opened["correction"]}, {"passages", opened["passages"]}, {"reason", gone}, {"reason", " "}, {"reason", nil}, {"settles", gone}, {"settles", nil},
 			{"settles", []int{mine, mine}}, {"settles", []int{mine, 3}}, {"settles", []int{4}}, {"settles", []int{0}}, {"keep", gone}, {"keep", map[string]any{}}, {"keep", map[string]any{"passages": []int{1}}}, {"keep", Parts{}},
-			{"target", l.claim["other"]}, {"by", gone}, {"by", map[string]any{}}, {"at", gone}}},
+			{"correction", nil}, {"passages", nil}, {"passages", []any{}}, {"settles", []int{-1}}, {"keep", nil}, {"keep", Parts{Passages: []int{1, 1}, Statistics: []int{0}}},
+			{"keep", Parts{Passages: []int{1}, Statistics: []int{0, 0}}}, {"keep", Parts{Passages: []int{-1}}}, {"keep", Parts{Passages: []int{1, 9}}}, {"keep", Parts{Passages: []int{1}, Statistics: []int{1}}},
+			{"target", l.claim["other"]}, {"by", gone}, {"by", map[string]any{}}, {"by", bot}, {"at", gone}, {"at", nil}, {"at", time.Time{}}}},
 		{revised, 4, []member{{"settles", []int{mine}}, {"keep", Parts{Passages: []int{1}}}, {"state", Kept}}},
 	} {
 		for _, m := range c.changes {
@@ -405,7 +409,7 @@ func TestByDiff(t *testing.T) {
 			"nothing before": {own, nil},
 		} {
 			t.Run(id+" "+name, func(t *testing.T) {
-				_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: id, Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &c.ref}})
+				_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: id, Target: new(l.source[id]), Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &c.ref}})
 				if c.want == nil {
 					refused(t, err, "no_difference")
 				} else {
@@ -425,12 +429,12 @@ func TestByDiff(t *testing.T) {
 	if len(l.reviews(t)) != 0 {
 		t.Error("a refused request opened a review")
 	}
-	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "good", ID: "many", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
+	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "good", ID: "many", Target: new(l.source["many"]), Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
 	must(t, err)
 	if line.Through != 2 || len(line.Affected) != 3 {
 		t.Fatalf("%+v", line)
 	}
-	line, err = l.SetStatus(study, me, StatusRequest{RequestID: "article", ID: "one", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
+	line, err = l.SetStatus(study, me, StatusRequest{RequestID: "article", ID: "one", Target: new(l.source["one"]), Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
 	must(t, err)
 	if line.Through != 1 || !slices.Equal(line.Impact.Passages, []refs.Ref{l.passage["q"]}) {
 		t.Fatalf("%+v", line)
@@ -451,7 +455,7 @@ func TestTwins(t *testing.T) {
 		l.adopt(t, id)
 	}
 	for _, q := range []Affected{{Passages: []refs.Ref{l.passage["a"]}}, {All: true}} {
-		line, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "a", Status: Amended, Reason: "理由", Affected: q})
+		line, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "a", Target: new(l.source["a"]), Status: Amended, Reason: "理由", Affected: q})
 		must(t, err)
 		equal(t, names(l.passage, line.Impact.Passages), []string{"a"})
 		if c := line.Impact.Claims; len(c) != 1 || c[0].Claim != l.claim["a"] {
@@ -491,7 +495,7 @@ func TestTwins(t *testing.T) {
 	if s := state(better); s != Active {
 		t.Error("the new text is", s)
 	}
-	_, err := l.SetStatus(study, me, StatusRequest{RequestID: "restore", ID: "a", Status: Active, Reason: "理由", Affected: Affected{All: true}})
+	_, err := l.SetStatus(study, me, StatusRequest{RequestID: "restore", ID: "a", Target: new(l.source["a"]), Status: Active, Reason: "理由", Affected: Affected{All: true}})
 	must(t, err)
 	if s := state(again); s != Active {
 		t.Error("the restored text is", s)
@@ -730,7 +734,8 @@ func TestWideCellCorrected(t *testing.T) {
 	quote("a", 1, "5")
 	quote("b", 2, "5")
 	quote("c", 3, "1")
-	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "diff", ID: "s", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: new(table("s", 1, "6"))}})
+	next := table("s", 1, "6")
+	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "diff", ID: "s", Target: &next, Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &next}})
 	must(t, err)
 	equal(t, names(l.passage, line.Impact.Passages), []string{"a", "b"})
 	if len(line.Affected) != 1 || line.Affected[0].Cell != [3]int{1, 1, 1} {

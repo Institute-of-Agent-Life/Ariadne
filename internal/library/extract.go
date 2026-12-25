@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -218,18 +217,15 @@ func (s *Store) text(study refs.Study, f File) (*Text, error) {
 // Reading returns the stored text of a file. One that lacks a page, a paragraph or
 // the digest of a picture is damaged: it would pass for a page that has none.
 func (s *Store) Reading(study refs.Study, file File) (*Text, error) {
-	if !digest(file.SHA256) || !one(file.Kind, "pdf", "html", "text") {
+	if !file.known() {
 		return nil, refs.ErrNotFound // the names become a path
 	}
 	b, err := s.Journal.Kept(study, textName(file))
 	if err != nil {
 		return nil, err
 	}
-	var t Text
-	var tables struct {
-		Cells json.RawMessage `json:"cells"`
-	}
-	if fs.Decode(b, &t) != nil || t.SHA256 != file.SHA256 || !t.whole(file.Kind) || json.Unmarshal(b, &tables) != nil || !has(tables.Cells, reflect.TypeOf(t.Cells)) {
+	t, err := refs.Exact[Text](b)
+	if err != nil || t.SHA256 != file.SHA256 || !t.whole(file.Kind) {
 		return nil, refs.ErrDamaged
 	}
 	return &t, nil
@@ -248,7 +244,10 @@ func (t *Text) whole(kind string) bool {
 			}
 		}
 	}
-	return len(t.Pages) > 0 && !slices.ContainsFunc(t.Cells, func(c Cell) bool { return c.Table < 1 || c.Row < 1 || c.Col < 1 })
+	// A cell can begin in the header row or column and reach over the ones beside it.
+	return len(t.Pages) > 0 && all(t.Cells, func(c Cell) bool {
+		return kind == "html" && c.Table > 0 && c.Row > 0 && c.Col > 0 && min(c.Start[0], c.Start[1]) >= 0 && c.Start[0] <= c.Row && c.Start[1] <= c.Col
+	})
 }
 
 // reading returns the text of a source, which is never stored without it.

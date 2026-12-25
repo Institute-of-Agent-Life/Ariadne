@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
-	"reflect"
 	"slices"
 	"time"
 
@@ -36,6 +35,10 @@ func (p Position) covers(q Position) bool {
 	return p == q || p.Page == 0 && p.Source == q.Source && p.File == q.File
 }
 
+func (p Position) whole() bool {
+	return !blank(p.Source) && p.File.known() && p.Page >= 0 && p.Paragraph >= 0 && !slices.ContainsFunc(p.Cell[:], func(n int) bool { return n < 0 })
+}
+
 // Affected says which part of a source a change of its status is about.
 type Affected struct {
 	Passages []refs.Ref `json:"passages,omitempty"`
@@ -58,12 +61,16 @@ func (a *Affected) UnmarshalJSON(b []byte) error {
 	return fs.Decode(b, (*plain)(a))
 }
 
+// StatusRequest says what became of a source. Target is the version that the
+// researcher looked at. What is said of the whole source, or by a comparison, is
+// about the versions up to it, so it has to be the latest one.
 type StatusRequest struct {
-	RequestID string   `json:"request_id"`
-	ID        string   `json:"id"`
-	Status    string   `json:"status"`
-	Reason    string   `json:"reason"`
-	Affected  Affected `json:"affected"`
+	RequestID string    `json:"request_id"`
+	ID        string    `json:"id"`
+	Target    *refs.Ref `json:"target,omitempty"`
+	Status    string    `json:"status"`
+	Reason    string    `json:"reason"`
+	Affected  Affected  `json:"affected"`
 }
 
 // ClaimState is what a correction did to a claim. A claim whose supporting
@@ -105,35 +112,34 @@ type StatusLine struct {
 
 // decodeLines reads every line of a log. One that lacks something could be the one
 // that takes a source or a claim out of use, so nothing passes over it.
-func decodeLines[T any](log []json.RawMessage, sound func(T) bool) ([]T, error) {
+func decodeLines[T record](log []json.RawMessage) ([]T, error) {
 	out := make([]T, len(log))
 	for i, line := range log {
-		x, ok := decodeLine(line, sound)
-		if !ok {
-			return nil, refs.ErrDamaged
+		var err error
+		if out[i], err = read[T](line); err != nil {
+			return nil, err
 		}
-		out[i] = x
 	}
 	return out, nil
-}
-
-func decodeLine[T any](line json.RawMessage, sound func(T) bool) (x T, ok bool) {
-	return x, has(line, reflect.TypeFor[T]()) && fs.Decode(line, &x) == nil && sound(x)
 }
 
 // Corrections reads the log of a source as it was written.
 func (r *Reader) Corrections(id string) ([]json.RawMessage, error) {
 	log, err := r.Lines("status", id)
 	if err == nil {
-		_, err = corrected(log)
+		_, err = decodeLines[StatusLine](log)
 	}
 	return log, err
 }
 
-func corrected(log []json.RawMessage) ([]StatusLine, error) {
-	return decodeLines(log, func(x StatusLine) bool {
-		return one(x.Status, Active, Amended, Retracted) && x.Through >= 1 && len(x.Affected) > 0
-	})
+func (l StatusLine) whole() bool {
+	i := l.Impact
+	return one(l.Status, Active, Amended, Retracted) && l.Through >= 1 && !blank(l.Reason) && l.By.IsResearcher() && !l.At.IsZero() &&
+		len(l.Affected) > 0 && all(l.Affected, Position.whole) &&
+		all(i.Passages, func(p refs.Ref) bool { return full(p, "passage") }) && i.Direct != nil && i.Indirect != nil && i.Manuscripts != nil &&
+		all(i.Claims, func(c ClaimState) bool {
+			return full(c.Claim, "claim") && one(c.State, NeedsReview, PartlyAffected, Unchanged)
+		})
 }
 
 func (r *Reader) corrections(id string) ([]StatusLine, error) {
@@ -141,7 +147,7 @@ func (r *Reader) corrections(id string) ([]StatusLine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return corrected(log)
+	return decodeLines[StatusLine](log)
 }
 
 // worse is the state of a place after a correction or a withdrawal. Only a
@@ -163,9 +169,12 @@ type Condition struct {
 	Places   []Placed `json:"places"`
 }
 
+// Placed is a place and how it stands. Versions are those of the source that have the
+// file of the place: two files can have the same page and paragraph.
 type Placed struct {
 	Position
-	State string `json:"state"`
+	State    string `json:"state"`
+	Versions []int  `json:"versions"`
 }
 
 func (r *Reader) standing(ref refs.Ref) (string, error) {
@@ -201,12 +210,27 @@ func (r *Reader) Condition(ref refs.Ref) (Condition, error) {
 			}
 		}
 	}
+	if err != nil || len(places)+len(restored) == 0 {
+		return out, err
+	}
+	versions := map[File][]int{}
+	all, err := r.versions("source", ref.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, o := range all {
+		x, err := r.Source(o.Ref)
+		if err != nil {
+			return out, err
+		}
+		versions[x.File] = append(versions[x.File], o.Ref.Version)
+	}
 	for p, x := range places {
 		out.State = worse(out.State, x)
-		out.Places = append(out.Places, Placed{p, x})
+		out.Places = append(out.Places, Placed{p, x, versions[p.File]})
 	}
 	for p := range restored {
-		out.Places = append(out.Places, Placed{p, Active})
+		out.Places = append(out.Places, Placed{p, Active, versions[p.File]})
 	}
 	out.Restored = len(restored) > 0
 	slices.SortFunc(out.Places, func(a, b Placed) int {
@@ -246,7 +270,31 @@ func (s *Store) SetStatus(study refs.Study, by refs.Actor, q StatusRequest) (Sta
 	return refs.Read[StatusLine](r.Outputs[0])
 }
 
+// about checks the version that a request is about.
+func (r *Reader) about(q StatusRequest) error {
+	if q.Target == nil {
+		if len(q.Affected.Passages) == 0 {
+			return invalid("target")
+		}
+		return nil // the passages name their versions
+	}
+	if q.Target.Kind != "source" || q.Target.ID != q.ID {
+		return invalid("target")
+	}
+	if _, err := r.Source(*q.Target); err != nil {
+		return err
+	}
+	last, err := r.Latest("source", q.ID)
+	if err == nil && last.Ref != *q.Target {
+		err = &refs.Stale{Latest: last}
+	}
+	return err
+}
+
 func (r *Reader) mark(tx *refs.Tx, q StatusRequest) error {
+	if err := r.about(q); err != nil {
+		return err
+	}
 	through, places, err := r.places(q.ID, q.Affected)
 	if err != nil {
 		return err
@@ -313,7 +361,7 @@ func (r *Reader) places(id string, a Affected) (int, []Position, error) {
 		return 0, nil, invalid("affected")
 	}
 	for _, o := range versions[:through] {
-		s, err := refs.Read[Source](o)
+		s, err := r.Source(o.Ref)
 		if err != nil {
 			return 0, nil, err
 		}

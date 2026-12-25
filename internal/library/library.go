@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -115,29 +116,64 @@ func (s *Store) Read(study refs.Study, fn func(*Reader) error) error {
 }
 
 // At reads the library inside an operation that already holds its lock.
-func (s *Store) At(v *refs.View) *Reader { return &Reader{View: v, store: s} }
+func (s *Store) At(v *refs.View) *Reader {
+	return &Reader{View: v, store: s, known: map[refs.Ref]any{}, texts: map[File]*Text{}}
+}
 
 // Reader is the library while its lock is held.
 type Reader struct {
 	*refs.View
 	store *Store
+	// What was read and checked already, by the version, and the texts that passages
+	// were compared with. A judgment about a claim asks for the same ones many times.
+	known map[refs.Ref]any
+	texts map[File]*Text
 }
 
-func load[T any](r *Reader, kind string, ref refs.Ref) (T, error) {
+func load[T record](r *Reader, kind string, ref refs.Ref, checks ...func(T) error) (T, error) {
 	var none T
 	if ref.Kind != kind {
 		return none, refs.ErrKind
+	}
+	if x, ok := r.known[ref].(T); ok {
+		return x, nil
 	}
 	o, err := r.Resolve(ref)
 	if err != nil {
 		return none, err
 	}
-	return refs.Read[T](o)
+	x, err := read[T](o.Content)
+	for _, check := range checks {
+		if err == nil {
+			err = check(x)
+		}
+	}
+	if err != nil {
+		return none, err
+	}
+	r.known[ref] = x
+	return x, nil
 }
 
-func (r *Reader) Source(ref refs.Ref) (Source, error)   { return load[Source](r, "source", ref) }
-func (r *Reader) Passage(ref refs.Ref) (Passage, error) { return load[Passage](r, "passage", ref) }
-func (r *Reader) Claim(ref refs.Ref) (Claim, error)     { return load[Claim](r, "claim", ref) }
+func (r *Reader) Source(ref refs.Ref) (Source, error) { return load[Source](r, "source", ref) }
+func (r *Reader) Claim(ref refs.Ref) (Claim, error)   { return load[Claim](r, "claim", ref) }
+
+// Passage also compares the passage with the original again. Whoever takes it for
+// evidence, looks for its numbers or asks what a correction touches goes by what was
+// found when it was stored.
+func (r *Reader) Passage(ref refs.Ref) (Passage, error) {
+	return load(r, "passage", ref, func(p Passage) error {
+		again, err := r.Compare(p.Excerpt)
+		if errors.Is(err, refs.ErrInvalid) {
+			return refs.ErrDamaged
+		}
+		again.Origin = p.Origin
+		if err == nil && !reflect.DeepEqual(again, p) {
+			err = refs.ErrDamaged
+		}
+		return err
+	})
+}
 
 // latest reads the newest version of every object of a kind.
 func (r *Reader) latest(kind string) ([]refs.Object, error) {
@@ -216,7 +252,7 @@ func (x RefOrText) names(kind string) bool {
 	if x.Ref == nil {
 		return !blank(x.Text)
 	}
-	return x.Ref.Kind == kind && x.Ref.Study.ID != "" && x.Ref.ID != "" && x.Ref.Version > 0 && x.Ref.SHA256 != ""
+	return full(*x.Ref, kind)
 }
 
 func blank(s string) bool { return strings.TrimSpace(s) == "" }

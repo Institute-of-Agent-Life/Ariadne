@@ -297,8 +297,10 @@ func TestCompleteHasEverything(t *testing.T) {
 		}
 		if _, err = l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)}); c.ok {
 			must(t, err)
-		} else {
+		} else if c.sound {
 			refused(t, err, "phenomenon_incomplete")
+		} else {
+			is(t, err, refs.ErrDamaged)
 		}
 	}
 }
