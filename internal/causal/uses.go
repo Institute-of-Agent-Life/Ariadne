@@ -185,13 +185,14 @@ func (d disk) Resolve(ref refs.Ref) (refs.Object, error) {
 	return o, err
 }
 
-// each reads the last version of every object of a kind.
+// each reads the last version of every object of a kind. One that cannot be read keeps
+// nobody from seeing the others, and its error comes with those of all.
 func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 	ids, err := d.names(d.dir(kind))
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	last := func(id string) error {
 		files, err := d.names(path.Join(d.dir(kind), id))
 		if err != nil {
 			return err
@@ -203,7 +204,7 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 			}
 		}
 		if ref.Version == 0 {
-			continue
+			return nil
 		}
 		o, err := d.read(ref)
 		if err != nil {
@@ -213,11 +214,13 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 		if err != nil {
 			return errors.Join(refs.ErrDamaged, err)
 		}
-		if err = fn(o.Ref, x); err != nil {
-			return err
-		}
+		return fn(o.Ref, x)
 	}
-	return nil
+	all := []error{}
+	for _, id := range ids {
+		all = append(all, last(id))
+	}
+	return errors.Join(all...)
 }
 
 func (d disk) names(dir string) ([]string, error) {

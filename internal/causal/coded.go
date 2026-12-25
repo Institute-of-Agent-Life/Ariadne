@@ -67,23 +67,18 @@ func (d disk) coded(use func(user refs.Ref, element string, rests []refs.Ref)) e
 	}
 	return errors.Join(
 		each(d, "measure", func(ref refs.Ref, _ Measure) error { return from(ref, "", ref) }),
-		each(d, "model", func(ref refs.Ref, m Model) error {
+		each(d, "model", func(ref refs.Ref, m Model) (err error) {
 			for _, n := range m.Nodes {
-				if n.Measure == nil {
-					continue
-				}
-				if err := from(ref, n.ID, *n.Measure); err != nil {
-					return err
+				if n.Measure != nil {
+					err = errors.Join(err, from(ref, n.ID, *n.Measure))
 				}
 			}
-			return nil
+			return err
 		}),
-		each(d, "experiment", func(ref refs.Ref, x Experiment) error {
+		each(d, "experiment", func(ref refs.Ref, x Experiment) (err error) {
 			for _, m := range x.Measures {
-				if err := from(ref, "", m); err != nil {
-					return err
-				}
+				err = errors.Join(err, from(ref, "", m))
 			}
-			return nil
+			return err
 		}))
 }
