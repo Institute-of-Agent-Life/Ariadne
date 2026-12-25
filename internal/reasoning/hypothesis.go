@@ -168,16 +168,15 @@ func (s *Store) Hypothesize(study refs.Study, by refs.Actor, q HypothesisRequest
 	r := s.request(study, by, q.RequestID, "hypothesis", q)
 	res, done, err := s.Journal.Answered(r)
 	if err == nil && !done {
-		var seen *runs
-		if seen, err = s.scan(study); err != nil {
-			return HypothesisView{}, err
-		}
 		id := q.ID
 		if id == "" {
 			id = newID("h", q.RequestID, study)
 		}
-		res, err = s.write(s.Journal.Write, r, func(o *op) error {
-			_, err := o.register(id, q.BaseVersion, Hypothesis{Statement: q.Statement, Prediction: q.Prediction, WouldChangeMind: q.WouldChangeMind, By: by, Reason: q.Reason}, seen)
+		err = s.current(study, func(seen *runs) (err error) {
+			res, err = s.write(s.Journal.Write, r, func(o *op) error {
+				_, err := o.register(id, q.BaseVersion, Hypothesis{Statement: q.Statement, Prediction: q.Prediction, WouldChangeMind: q.WouldChangeMind, By: by, Reason: q.Reason}, seen)
+				return err
+			})
 			return err
 		})
 	}
@@ -195,9 +194,12 @@ func (s *Store) Hypothesize(study refs.Study, by refs.Actor, q HypothesisRequest
 // and recorded first, as a new one after a contradiction has to say so.
 func (o *op) register(id string, base int, h Hypothesis, seen *runs) (int, error) {
 	h.placed, h.Moment = o.here(), seen.at
+	if base != o.latest(hypothesis, id) {
+		return 0, o.put(hypothesis, id, base, h) // refused before anything is found out
+	}
 	h.Timing, h.Prior = seen.timing(h.Prediction, func(*result) bool { return true })
 	for _, p := range seen.unknown {
-		h.Prior = append(h.Prior, p)
+		h.Prior = append(h.Prior, p.Prior)
 		if h.Timing == ExAnte {
 			h.Timing = Unknown
 		}
@@ -283,52 +285,63 @@ func (s *Store) SetState(study refs.Study, by refs.Actor, id string, q StateRequ
 	r := s.request(study, by, q.RequestID, "hypothesis.state", []any{id, q})
 	_, done, err := s.Journal.Answered(r)
 	if err == nil && !done {
-		var seen *runs
+		set := func(seen *runs) error { return s.set(study, r, id, q, seen) }
 		if q.State == Supported {
-			seen, err = s.scan(study)
+			err = s.current(study, set)
+		} else {
+			err = set(nil)
 		}
-		if err != nil {
-			return HypothesisView{}, err
-		}
-		_, err = s.write(s.Journal.Write, r, func(o *op) error {
-			if _, _, err := load[Hypothesis](o, hypothesis, id, q.Version); err != nil {
-				return err
-			}
-			if q.Version != o.latest(hypothesis, id) {
-				return invalid("version")
-			}
-			x := entry{State: q.State, Reason: q.Reason}
-			if seen != nil {
-				e, fresh, err := o.evaluate(id, q.Version, seen)
-				if err != nil {
-					return err
-				}
-				if e.Result == Contradicts {
-					return ErrContradicted
-				}
-				if e.Result != Consistent {
-					return ErrUnsupported
-				}
-				if err = o.keep(id, q.Version, fresh); err != nil {
-					return err
-				}
-				for _, r := range e.Results {
-					if r.Counts {
-						x.Runs = append(x.Runs, Tested{r.Run, r.RunSHA256})
-					}
-				}
-				// The archive was read before the lock was there.
-				if err = o.trusted(x.Runs...); err != nil {
-					return err
-				}
-			}
-			return o.log(id, q.Version, by, x)
-		})
 	}
 	if err != nil {
 		return HypothesisView{}, err
 	}
 	return s.Hypothesis(study, id, q.Version)
+}
+
+// set needs what the archive holds only for support. What that says of the version
+// stays on record, also when the state is refused because of it.
+func (s *Store) set(study refs.Study, r refs.Request, id string, q StateRequest, seen *runs) error {
+	x := entry{State: q.State, Reason: q.Reason}
+	if seen != nil {
+		e, err := s.record(study, id, q.Version, seen)
+		if err != nil {
+			return err
+		}
+		if e.State == Narrowed {
+			return invalid("version")
+		}
+		if e.Result == Contradicts {
+			return ErrContradicted
+		}
+		if e.Result != Consistent {
+			return ErrUnsupported
+		}
+		for _, r := range e.Results {
+			if r.Counts {
+				x.Runs = append(x.Runs, Tested{r.Run, r.RunSHA256})
+			}
+		}
+	}
+	_, err := s.write(s.Journal.Write, r, func(o *op) error {
+		if _, _, err := load[Hypothesis](o, hypothesis, id, q.Version); err != nil {
+			return err
+		}
+		if q.Version != o.latest(hypothesis, id) {
+			return invalid("version")
+		}
+		if seen != nil {
+			// All of it was read before the lock was there.
+			_, fresh, err := o.evaluate(id, q.Version, seen)
+			if err != nil {
+				return err
+			}
+			if len(fresh) > 0 || o.trusted(x.Runs...) != nil {
+				return errOlder
+			}
+		}
+		return o.log(id, q.Version, r.By, x)
+	})
+	return err
 }
 
 type CheckRequest struct {
@@ -380,6 +393,8 @@ type HypothesisView struct {
 	// Lapsed says that the researcher called it supported and the results do not
 	// say so any more.
 	Lapsed bool `json:"lapsed,omitempty"`
+
+	registered []Prior // what was there when it was registered
 }
 
 func (o *op) hypothesis(id string, version int) (HypothesisView, error) {
@@ -391,7 +406,7 @@ func (o *op) hypothesis(id string, version int) (HypothesisView, error) {
 	if err != nil {
 		return HypothesisView{}, err
 	}
-	v := HypothesisView{ID: id, Version: version, Latest: o.latest(hypothesis, id), SHA256: sha, Hypothesis: h, State: Active, Checks: []Check{}}
+	v := HypothesisView{ID: id, Version: version, Latest: o.latest(hypothesis, id), SHA256: sha, Hypothesis: h, State: Active, Checks: []Check{}, registered: h.Prior}
 	var runs []Tested
 	for _, x := range log {
 		if x.Version != version {

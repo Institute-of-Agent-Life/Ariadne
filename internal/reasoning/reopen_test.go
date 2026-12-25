@@ -950,9 +950,11 @@ func TestConfirmLostOutput(t *testing.T) {
 			if e != nil || v.Status != Confirmed || v.Confirmation == nil || v.Confirmation.State == Created || !strings.Contains(v.Confirmation.Text, "遗失") {
 				t.Errorf("%s: %v %+v", name, e, v.Confirmation)
 			}
-			if _, e = l.confirm(id, []string{"short"}); e != nil {
-				t.Error(name, e)
+			q := ConfirmRequest{RequestID: l.next("yes"), Confirmed: []string{"short"}}
+			if c, e := l.Confirm(study, me, id, q); e != nil || c.State != Lost {
+				t.Error(name, e, c.State)
 			}
+			l.taken(q.RequestID)
 			equal(t, l.files("proposals"), before)
 			back()
 			if v, e = l.Reopening(study, id); e != nil || v.Confirmation.State != Created {
@@ -991,8 +993,13 @@ func TestConfirmUnlinked(t *testing.T) {
 	if c.State == Prepared || c.State == Created || c.Proposal == nil || c.Lacks != nil || !strings.Contains(c.Text, "提案已建立") || !strings.Contains(c.Text, "重新提交这次确认") {
 		t.Errorf("%+v", c)
 	}
-	again, e := l.confirm(x.ID, []string{"short"})
+	q := ConfirmRequest{RequestID: l.next("yes"), Confirmed: []string{"short"}}
+	again, e := l.Confirm(study, me, x.ID, q)
 	if e != nil || again.State != Created || again.Proposal == nil || len(l.proposals()) != 2 {
+		t.Errorf("%v %+v", e, again)
+	}
+	l.taken(q.RequestID)
+	if again, e = l.Confirm(study, me, x.ID, q); e != nil || again.State != Created || len(l.proposals()) != 2 {
 		t.Errorf("%v %+v", e, again)
 	}
 }
@@ -1017,9 +1024,26 @@ func TestConfirmRequestID(t *testing.T) {
 	app.Must(t, e)
 	_, e = ask(q.RequestID)
 	refused(t, e, refs.ErrConflict)
-	again, e := ask(l.next("yes"))
+	id := l.next("yes")
+	again, e := ask(id)
 	app.Must(t, e)
 	equal(t, again, c)
+	l.taken(id)
+	again, e = ask(id)
+	app.Must(t, e)
+	equal(t, again, c)
+	if v, e := l.Hypothesis(study, c.Output.ID, 1); e != nil || v.Latest != 2 {
+		t.Error("made twice", v.Latest, e)
+	}
+}
+
+// taken makes sure that a request id stands for something already.
+func (l *lab) taken(id string) {
+	l.t.Helper()
+	q := l.literature("for "+id, "study-E", "published")
+	q.RequestID = id
+	_, e := l.AddEvidence(study, me, q)
+	refused(l.t, e, refs.ErrConflict)
 }
 
 // Two windows confirm different grounds at once. One of them is told that the

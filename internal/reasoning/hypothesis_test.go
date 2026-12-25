@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -762,4 +763,286 @@ func TestFrameKeys(t *testing.T) {
 	if len(r.Results) != 2 || !slices.ContainsFunc(r.Results, func(x Judged) bool { return x.Run == l.id("moved") && x.Counts }) {
 		t.Fatalf("%+v", r)
 	}
+}
+
+// both reads a hypothesis alone and from the list.
+func (l *lab) both(id string) []HypothesisView {
+	l.t.Helper()
+	v, e := l.Hypothesis(study, id, 1)
+	app.Must(l.t, e)
+	list, _, e := l.Hypotheses(study)
+	app.Must(l.t, e)
+	i := slices.IndexFunc(list, func(x HypothesisView) bool { return x.ID == id })
+	return []HypothesisView{v, list[i]}
+}
+
+func (l *lab) support(h HypothesisView) error {
+	_, e := l.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+	return e
+}
+
+// To refuse a state is not to forget why. What spoke against it is on record then,
+// and the state is not.
+func TestRefusedSupport(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	app.Must(t, l.support(h))
+	l.arrive("plus")
+	refused(t, l.support(h), ErrContradicted)
+	app.Quarantine(t, l.Workspace, l.id("plus"))
+	l.open()
+	for _, v := range l.both(h.ID) {
+		if v.State != Active || !v.Lapsed || !v.Contradicted {
+			t.Errorf("after the contradiction: %s %v %v", v.State, v.Lapsed, v.Contradicted)
+		}
+	}
+	if e := l.evaluate(h); e.Result != Contradicts {
+		t.Error(e.Result)
+	}
+	log := string(readFile(t, l.Workspace+"/reasoning/"+study.Dir()+"/hypotheses/"+h.ID+"/events.jsonl"))
+	if n := strings.Count(log, `"state":"supported"`); n != 1 {
+		t.Error("the refused state was written", n)
+	}
+
+	l = setup(t)
+	l.clock.at = ended(t, l.set, "minus").Add(time.Hour)
+	h = l.register(l.hypothesis(l.predict("minus", "positive")))
+	l.arrive("minus")
+	refused(t, l.support(h), ErrContradicted)
+	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("minus")))
+	for _, v := range l.both(h.ID) {
+		if v.Timing != PostHoc || len(v.Prior) != 1 {
+			t.Errorf("a run from before the registration: %s %v", v.Timing, v.Prior)
+		}
+	}
+
+	l = setup(t)
+	h = l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	app.Must(t, l.support(h))
+	app.Quarantine(t, l.Workspace, l.id("minus"))
+	refused(t, l.support(h), ErrUnsupported)
+	app.Must(t, os.Remove(l.Workspace+"/quarantine/"+l.id("minus")+".json"))
+	for _, v := range l.both(h.ID) {
+		if v.State != Active || !v.Lapsed {
+			t.Errorf("after the quarantine: %s %v", v.State, v.Lapsed)
+		}
+	}
+}
+
+// Of a run that got lost, its receipt still says when it ended. One from before the
+// registration may have shown its result by then.
+func TestTimingLostRun(t *testing.T) {
+	receipts := func(l *lab, edit func(string) string) {
+		t.Helper()
+		name := l.Runs + "/RECEIPTS.jsonl"
+		app.Must(t, os.WriteFile(name, []byte(edit(string(readFile(t, name)))), 0600))
+	}
+	said := regexp.MustCompile(`"ended_at":"[^"]*"`)
+	for name, x := range map[string]struct {
+		after time.Duration // of the registration, seen from the end of the run
+		edit  func(string) string
+		want  string
+	}{
+		"before":       {0, nil, Unknown},
+		"long before":  {time.Hour, nil, Unknown},
+		"later":        {-time.Hour, nil, ExAnte},
+		"no time":      {-time.Hour, func(s string) string { return said.ReplaceAllString(s, `"ended_at":""`) }, Unknown},
+		"no text":      {-time.Hour, func(s string) string { return said.ReplaceAllString(s, `"ended_at":0`) }, Unknown},
+		"two receipts": {-time.Hour, func(s string) string { return s + said.ReplaceAllString(s, `"ended_at":"2100-01-01T00:00:00Z"`) }, Unknown},
+	} {
+		l := setup(t)
+		l.clock.at = ended(t, l.set, "minus").Add(x.after)
+		h := l.register(l.hypothesis(l.predict("minus", "positive")))
+		if h.Timing != ExAnte {
+			t.Fatal(name, h.Timing)
+		}
+		l.arrive("minus")
+		if x.edit != nil {
+			receipts(l, x.edit)
+		}
+		app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("minus")))
+		lost := []Prior{{Run: l.id("minus"), Why: "unknown_run"}}
+		for range 2 {
+			e := l.evaluate(h)
+			if e.Timing != x.want || (x.want == Unknown) != (len(e.Prior) == 1) || !slices.Equal(e.Unproven, lost) {
+				t.Errorf("%s: %s %v %v", name, e.Timing, e.Prior, e.Unproven)
+			}
+			l.open()
+		}
+		for _, v := range l.both(h.ID) {
+			if v.Timing != x.want {
+				t.Errorf("%s: read as %s", name, v.Timing)
+			}
+		}
+	}
+
+	// It stays lost when it is on record as a run from before.
+	l := setup(t)
+	first, second, direction := "minus", "plus", "positive"
+	if ended(t, l.set, second).Before(ended(t, l.set, first)) {
+		first, second, direction = second, first, "negative"
+	}
+	l.clock.at = ended(t, l.set, first)
+	h := l.register(l.hypothesis(l.predict("minus", direction)))
+	l.arrive(first, second)
+	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id(first)))
+	for range 2 {
+		l.wants(l.evaluate(h), Unknown, Inconclusive, Consistent)
+		refused(t, l.support(h), ErrUnsupported)
+	}
+}
+
+// behind is a store that reads an older state of the archive, in which only the
+// named runs are. Before its first reading somebody else does something, and before
+// the next one it has all runs.
+func (l *lab) behind(names []string, meanwhile func()) *Store {
+	l.t.Helper()
+	s, old, n := *l.Store, l.t.TempDir(), 0
+	l.set.Arrive(l.t, old, names...)
+	s.Runs = old
+	s.Clock = &fakeClock{at: l.clock.at, call: func() {
+		if n++; n == 1 {
+			meanwhile()
+		} else {
+			s.Runs = l.Runs
+		}
+	}}
+	return &s
+}
+
+// What was read before somebody else wrote says nothing about the runs that came
+// since. They are not lost.
+func TestOlderReading(t *testing.T) {
+	for name, act := range map[string]func(*lab, *Store, HypothesisView) error{
+		"evaluate": func(_ *lab, s *Store, h HypothesisView) error {
+			e, err := s.Evaluate(study, h.ID, 1)
+			if err == nil && (e.State != Supported || e.Lapsed || e.Result != Consistent) {
+				return errors.New(e.State + " " + e.Result)
+			}
+			return err
+		},
+		"support": func(l *lab, s *Store, h HypothesisView) error {
+			_, e := s.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+			return e
+		},
+		"narrow": func(l *lab, s *Store, h HypothesisView) error {
+			q := l.hypothesis(l.predict("settings", "negative"))
+			q.ID, q.BaseVersion, q.Reason = h.ID, 1, "收窄"
+			_, e := s.Hypothesize(study, me, q)
+			return e
+		},
+	} {
+		l := setup(t)
+		h := l.register(l.hypothesis(l.predict("minus", "negative")))
+		s := l.behind(nil, func() {
+			l.arrive("minus")
+			app.Must(t, l.support(h))
+		})
+		if e := act(l, s, h); e != nil {
+			t.Error(name, e)
+		}
+		l.open()
+		for _, v := range l.both(h.ID) {
+			if want := map[bool]string{false: Supported, true: Narrowed}[name == "narrow"]; v.Lapsed || v.Latest == 1 && v.State != want {
+				t.Errorf("%s: %s %v", name, v.State, v.Lapsed)
+			}
+		}
+	}
+
+	l := setup(t)
+	h, _, r, _ := l.rejected()
+	x := l.reopen(r, answer("short", l.material("data", "study-C", "dataset").ID))
+	s := l.behind(nil, func() {
+		l.arrive("plus")
+		app.Must(t, l.support(h))
+	})
+	_, e := s.Confirm(study, me, x.ID, ConfirmRequest{RequestID: l.next("yes"), Confirmed: []string{"short"}})
+	app.Must(t, e)
+	if v, e := l.Hypothesis(study, h.ID, 1); e != nil || v.Latest != 2 || v.Lapsed {
+		t.Error("confirm:", e, v.Latest, v.Lapsed)
+	}
+
+	// The older reading has the run that it was supported on, and lacks another one.
+	l = setup(t)
+	h = l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus", "settings")
+	l.evaluate(h)
+	s = l.behind([]string{"minus", "settings"}, func() { app.Must(t, l.support(h)) })
+	app.Must(t, os.RemoveAll(s.Runs+"/"+l.id("settings")))
+	got, e := s.Evaluate(study, h.ID, 1)
+	app.Must(t, e)
+	if v := l.both(h.ID)[0]; got.State != Supported || v.State != Supported || v.Lapsed {
+		t.Error("another run:", got.State, v.State, v.Lapsed)
+	}
+
+	// A run that is gone for good, or in quarantine, still takes the support away.
+	l = setup(t, "minus")
+	h = l.register(l.hypothesis(l.predict("settings", "negative")))
+	l.arrive("settings")
+	app.Must(t, l.support(h))
+	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("settings")))
+	if e := l.evaluate(h); !e.Lapsed || e.State != Active {
+		t.Errorf("lost run: %s %v", e.State, e.Lapsed)
+	}
+}
+
+// Somebody writes during every reading. That ends, and leaves nothing behind.
+func TestAlwaysOlder(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	app.Must(t, l.support(h))
+	log := l.Workspace + "/reasoning/" + study.Dir() + "/hypotheses/" + h.ID + "/events.jsonl"
+	for name, act := range map[string]func(*Store) error{
+		"evaluate": func(s *Store) error { _, e := s.Evaluate(study, h.ID, 1); return e },
+		"support": func(s *Store) error {
+			_, e := s.SetState(study, me, h.ID, StateRequest{l.next("state"), 1, Supported, "合成理由"})
+			return e
+		},
+	} {
+		calls, before := 0, strings.Count(string(readFile(t, log)), "\n")
+		s := l.behind(nil, func() {})
+		old := s.Runs
+		s.Clock = &fakeClock{at: l.clock.at, call: func() {
+			s.Runs = old
+			calls++
+			app.Must(t, l.support(h))
+		}}
+		refused(t, act(s), ErrAgain)
+		if n := strings.Count(string(readFile(t, log)), "\n"); calls < 2 || n != before+calls {
+			t.Errorf("%s: %d calls and %d new lines", name, calls, n-before)
+		}
+	}
+	for _, v := range l.both(h.ID) {
+		if v.State != Supported || v.Lapsed {
+			t.Error(v.State, v.Lapsed)
+		}
+	}
+}
+
+// What a run said is on record, and with it when it ended.
+func TestLostResult(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	l.arrive("minus")
+	l.wants(l.evaluate(h), ExAnte, Consistent, Consistent)
+	name := l.Runs + "/RECEIPTS.jsonl"
+	app.Must(t, os.WriteFile(name, regexp.MustCompile(`"ended_at":"[^"]*"`).ReplaceAll(readFile(t, name), []byte(`"ended_at":""`)), 0600))
+	app.Must(t, os.RemoveAll(l.Runs+"/"+l.id("minus")))
+	l.wants(l.evaluate(h), ExAnte, NoEligibleRun, Consistent)
+}
+
+// Somebody else has only evaluated the run that an older reading does not have.
+func TestOlderResult(t *testing.T) {
+	l := setup(t)
+	h := l.register(l.hypothesis(l.predict("minus", "negative")))
+	s := l.behind(nil, func() {
+		l.arrive("minus")
+		l.evaluate(h)
+	})
+	e, err := s.Evaluate(study, h.ID, 1)
+	app.Must(t, err)
+	l.wants(e, ExAnte, Consistent, Consistent)
 }

@@ -334,8 +334,8 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, id string, q ConfirmReq
 		if !q.same(c) {
 			return Confirmation{}, ErrSettled
 		}
-		if one(c.State, Created, Lost) {
-			return *c, nil // whatever became of the rejection since
+		if one(c.State, Created, Lost) { // whatever became of the rejection since
+			return s.answer(study, by, id, q, *c)
 		}
 	}
 	r, err := s.Rejection(study, x.Rejection.Decision)
@@ -346,15 +346,16 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, id string, q ConfirmReq
 	if target := r.Scope.Target; target.Kind == "proposal" {
 		err = s.repropose(study, by, id, child, r, q, x.Confirmation)
 	} else {
-		var seen *runs
-		if target.Kind == "hypothesis" {
-			if seen, err = s.scan(study); err != nil {
-				return Confirmation{}, err
-			}
+		again := func(seen *runs) error {
+			return s.Dispatcher.Transact(func(*branch.Dispatcher) error {
+				return s.settle(study, by, id, q, func(o *op, r Rejection) (Output, error) { return o.again(r, child, by, seen) })
+			})
 		}
-		err = s.Dispatcher.Transact(func(*branch.Dispatcher) error {
-			return s.settle(study, by, id, q, func(o *op, r Rejection) (Output, error) { return o.again(r, child, by, seen) })
-		})
+		if target.Kind == "hypothesis" {
+			err = s.current(study, again)
+		} else {
+			err = again(nil)
+		}
 	}
 	if err != nil {
 		return Confirmation{}, err
@@ -368,7 +369,16 @@ func (s *Store) Confirm(study refs.Study, by refs.Actor, id string, q ConfirmReq
 	if !q.same(x.Confirmation) {
 		return Confirmation{}, ErrSettled // another one was stored meanwhile
 	}
-	return *x.Confirmation, nil
+	return s.answer(study, by, id, q, *x.Confirmation)
+}
+
+// answer keeps the id of a request that agrees with the confirmation on record, so
+// that it cannot stand for something else later.
+func (s *Store) answer(study refs.Study, by refs.Actor, id string, q ConfirmRequest, c Confirmation) (Confirmation, error) {
+	if _, err := s.Journal.Write(s.confirming(study, by, id, q), func(*refs.Tx) error { return nil }); err != nil {
+		return Confirmation{}, err
+	}
+	return c, nil
 }
 
 func (s *Store) confirming(study refs.Study, by refs.Actor, id string, q ConfirmRequest) refs.Request {

@@ -343,6 +343,25 @@ func TestEvidenceMeanwhile(t *testing.T) {
 	if e == nil {
 		t.Error("supported by a run in quarantine")
 	}
+
+	// The same for one that is supported already. That it is not any more stays on
+	// record.
+	free := func() { app.Must(t, os.Remove(l.Workspace+"/quarantine/"+l.id("minus")+".json")) }
+	free()
+	calls = 0
+	l.clock.call = func() {
+		if calls++; calls == 2 { // the first one is when the archive is read
+			app.Quarantine(t, l.Workspace, l.id("minus"))
+		}
+	}
+	refused(t, l.support(probe), ErrUnsupported)
+	l.clock.call = nil
+	free()
+	for _, v := range l.both(probe.ID) {
+		if v.State != Active || !v.Lapsed {
+			t.Error("forgotten", v.State, v.Lapsed)
+		}
+	}
 }
 
 // An explanation comes out of something that is there.
