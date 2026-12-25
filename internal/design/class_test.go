@@ -860,6 +860,9 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 	spec := flags("--spec", object{"alt": object{"terms": []string{"slow"}}, "wide": object{"terms": []string{"fast", "slow"}}})
 	terms := func(list ...any) func(*Analysis) { return flags("--spec", object{"x": object{"terms": list}}) }
 	robust := object{"se_type": "robust", "cluster": nil}
+	checks := func(a *Analysis) {
+		a.Decl = edit(t, a.Decl, object{"main": object{"loo": "all", "clean": nil, "joint": []any{}, "joint_limit": 0}}, "groupchecks")
+	}
 	cases := map[string]struct {
 		change func(*Analysis)
 		taken  bool // by the archive
@@ -882,6 +885,10 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 		"joint value unknown":                   {flags("--joint", object{"other": object{"joint": "other"}}), false, "decl.flags.--joint"},
 		"joint null":                            {flags("--joint", object{"sample": object{"joint": nil}}), false, "decl.flags.--joint"},
 		"joint":                                 {flags("--joint", object{"sample": object{"joint": "sample"}, "spec": object{"joint": "spec"}}), true, ""},
+		"group check value differs":             {all(flags("--groupcheck", object{"main": object{"groupcheck": "other"}}), checks), false, "decl.flags.--groupcheck"},
+		"group check":                           {all(flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), checks), true, ""},
+		"group check used":                      {all(flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), checks, command("--groupcheck", "main")), true, ""},
+		"group check without a definition":      {flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), false, "decl.groupchecks"},
 		"patch null":                            {flags("--sample", object{"all": nil}), false, "decl.flags.--sample"},
 		"patch empty":                           {flags("--sample", object{"all": object{}}), false, "decl.flags.--sample"},
 		"patch of two fields":                   {flags("--sample", object{"all": object{"sample": "x", "engine": "python"}}), false, "decl.flags.--sample"},
@@ -932,7 +939,8 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 	// Every row was compared with the archive when it was written. A run takes long
 	// to store, so only one of each kind is compared again.
 	again := []string{"unused null", "inference named twice", "inference with more", "joint value unknown", "used", "used empties a field", "used fills a field",
-		"used twice", "abbreviated", "abbreviated in another command", "engine without a name", "terms in two cases", "another flag in another command", "flag after another in another command", "step null", "engines alike"}
+		"used twice", "abbreviated", "abbreviated in another command", "engine without a name", "terms in two cases", "another flag in another command", "flag after another in another command", "step null", "engines alike",
+		"group check value differs", "group check used", "group check without a definition"}
 	for name, c := range cases {
 		a := analysis(t)
 		c.change(&a)

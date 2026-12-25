@@ -30,6 +30,8 @@ func Field(flag string) string {
 		return "products"
 	case "--joint":
 		return "joint"
+	case "--groupcheck":
+		return "groupcheck"
 	}
 	return ""
 }
@@ -49,7 +51,7 @@ func apply(s *Settings, flag, value string, p Patch) error {
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return mismatch(path + "." + field)
 	}
-	var joint string
+	var name string
 	var dst any
 	switch field {
 	case "terms":
@@ -63,12 +65,12 @@ func apply(s *Settings, flag, value string, p Patch) error {
 		dst = &s.Engine
 	case "products":
 		dst = &s.Products
-	case "joint":
-		dst = &joint
+	case "joint", "groupcheck":
+		dst = &name
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(dst) != nil || field == "joint" && (joint != value || joint != "sample" && joint != "spec") {
+	if dec.Decode(dst) != nil || dst == &name && name != value || field == "joint" && name != "sample" && name != "spec" {
 		return mismatch(path + "." + field)
 	}
 	return nil
@@ -280,16 +282,17 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 	return s, flags, fixed, nil
 }
 
-func declaration(v *baseline.VerifiedRun) (Declaration, error) {
+func declaration(v *baseline.VerifiedRun) (Declaration, map[string]*GroupCheck, error) {
 	data, e := File(v, "support", "model.json")
 	if e != nil {
-		return Declaration{}, e
+		return Declaration{}, nil, e
 	}
 	d, e := studydecl.Model(data)
 	if e != nil {
-		return d, mismatch("model.json")
+		return d, nil, mismatch("model.json")
 	}
-	return d, nil
+	checks, e := GroupChecks(data, d)
+	return d, checks, e
 }
 func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]string, []string, error) {
 	m := v.Manifest
@@ -332,7 +335,7 @@ func engineBindings(engines map[string]Engine) error {
 // Expected checks archived settings and derivation flags only.
 // Workspace authorization requires specdiff.VerifyDerived.
 func Expected(v *baseline.VerifiedRun) (Settings, error) {
-	d, e := declaration(v)
+	d, _, e := declaration(v)
 	if e != nil {
 		return Settings{}, e
 	}
