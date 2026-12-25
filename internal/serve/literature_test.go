@@ -352,7 +352,7 @@ func TestUpload(t *testing.T) {
 		t.Fatal(left, e)
 	}
 	must(t, os.WriteFile(filepath.Join(w.work, receiptFile(id)), []byte("{}"), 0600))
-	finish(id, 500, "")
+	finish(id, 409, "damaged")
 
 	// All the bytes are there, and yet one chunk is missing.
 	id = w.send("library/uploads", object{"name": "gap.txt", "size": 2, "sha256": hashed([]byte("ab"))})["upload_id"].(string)
@@ -837,7 +837,7 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 			if c.lists == "sources" && got["works"] != nil {
 				t.Errorf("%s of a source is counted: %v", name, got["works"])
 			}
-			if w.ask("GET", c.path+ofV86+"&id="+c.id, nil, 500, "internal"); c.path == "starts" {
+			if w.ask("GET", c.path+ofV86+"&id="+c.id, nil, 409, "damaged"); c.path == "starts" {
 				if all := w.get("starts"); len(list(t, all, "studies")) != 0 || len(list(t, all, "unread")) != 1 {
 					t.Errorf("%s: %v", name, all)
 				}
@@ -927,7 +927,7 @@ func TestPageWithoutItsText(t *testing.T) {
 	for _, spoil := range []func() error{write("{"), write(string(raw(t, no))), write(string(raw(t, with(no, object{"pages": []any{}})))), func() error { return os.Remove(files[0]) }} {
 		must(t, spoil())
 		for _, part := range []string{"text", "image"} {
-			if got := w.ask("GET", strings.Replace(page, "part=text", "part="+part, 1), nil, 500, "internal")["error"].(object); !strings.Contains(got["message"].(string), "损坏") {
+			if got := w.ask("GET", strings.Replace(page, "part=text", "part="+part, 1), nil, 409, "damaged")["error"].(object); !strings.Contains(got["message"].(string), "不完整") {
 				t.Error(got)
 			}
 		}
@@ -974,7 +974,7 @@ func TestLogsNameWhatIsUnread(t *testing.T) {
 		if got := ask("library/reviews", "reviews", "1"); list(t, got, "reviews")[0].(object)["seq"] != 2.0 {
 			t.Error(line, got)
 		}
-		w.refuse("library/reviews", settle, 500, "internal")
+		w.refuse("library/reviews", settle, 409, "damaged")
 	}
 
 	bad := decisions[0].(object)["ref"].(object)["id"].(string)
@@ -1031,7 +1031,7 @@ func TestLogsNameWhatIsUnread(t *testing.T) {
 	if left := list(t, got, "unread"); len(list(t, got, "reviews")) != 2 || len(left) != 1 || left[0].(object)["id"] != "3" || got["due"] != nil {
 		t.Error(got)
 	}
-	w.refuse("library/reviews", settle, 500, "internal")
+	w.refuse("library/reviews", settle, 409, "damaged")
 }
 
 // The core says what may be kept of a claim that waits, how a source stands after
@@ -1128,7 +1128,7 @@ func TestIncompleteCorrection(t *testing.T) {
 		if !slices.Equal(ids("sources"), []string{"b"}) || !slices.Equal(ids("unread"), []string{"a"}) || got["works"] != nil || strings.Contains(fmt.Sprint(got["unread"]), "合成撤稿理由") {
 			t.Errorf("%s: %v", name, got)
 		}
-		w.ask("GET", "library/sources"+ofV86+"&id=a", nil, 500, "internal")
+		w.ask("GET", "library/sources"+ofV86+"&id=a", nil, 409, "damaged")
 		// What quotes the source does not pass for sound either.
 		if got = w.get("library/claims" + ofV86); !slices.Equal(ids("unread"), []string{"c"}) {
 			t.Errorf("%s: %v", name, got)
@@ -1162,6 +1162,7 @@ func TestLongestStudy(t *testing.T) {
 	if got := w.get("policy/" + id + "?synthetic=false"); got["version"] != 0.0 {
 		t.Error(got)
 	}
+	w.get("session/" + id + "?synthetic=false")
 	w.get("budget" + of)
 	w.get("channels" + of)
 	w.ask("GET", "policy/"+id+"b?synthetic=false", nil, 404, "not_found")
@@ -1171,8 +1172,10 @@ func TestLongestStudy(t *testing.T) {
 // thought about what its answer may quote.
 func TestEveryAnswerIsSearched(t *testing.T) {
 	others := map[string]string{
+		"POST anchors/resolve": "the text of a record", "POST discussions": "its study",
 		"POST library/uploads/*/chunks": "no text", "POST library/uploads/*/finish": "no text",
-		"GET starts": "each study", "GET ideas": "each study",
+		"GET history": "the study of its object",
+		"GET starts":  "each study", "GET ideas": "each study",
 		"GET tasks": "each task", "POST tasks": "its study", "POST delegations": "its study", "POST channels/*/ideas": "no text",
 		"GET jobs": "each job", "GET jobs/*": "each job", "POST jobs/*/stop": "each job", "POST jobs/*/pause": "each job", "POST jobs/*/resume": "each job",
 		"POST jobs/*/review": "each job", "POST jobs/*/resolve": "each job", "POST budget/confirm": "each job",
@@ -1183,7 +1186,8 @@ func TestEveryAnswerIsSearched(t *testing.T) {
 	work, e := os.OpenRoot(t.TempDir())
 	must(t, e)
 	defer work.Close()
-	studies := slices.Concat(libraryRoutes, modelRoutes) // these ask for the study
+	// These ask for the study.
+	studies := slices.Concat(libraryRoutes, modelRoutes, decisionRoutes, newsRoutes, []route{{"GET", "notes", nil}, {"POST", "notes", nil}, {"GET", "discussions", nil}})
 	known := map[string]bool{}
 	for _, x := range routes {
 		name := x.method + " " + x.path
@@ -1452,7 +1456,7 @@ func TestPassageThatIsNotThere(t *testing.T) {
 		"other words around it": {"context": object{"before": "别的", "after": ""}}, "a match that was none": {"check": "quote_mismatch"}, "a table that nobody checked": {"table_check": "confirmed_by_researcher"},
 	} {
 		must(t, os.WriteFile(file, raw(t, with(whole, x)), 0600))
-		w.ask("GET", "library/passages/p/numbers"+ofV86, nil, 500, "internal")
+		w.ask("GET", "library/passages/p/numbers"+ofV86, nil, 409, "damaged")
 		for path, id := range map[string]string{"passages": "p", "claims": "c"} {
 			got := w.get("library/" + path + ofV86)
 			if left := list(t, got, "unread"); len(left) != 1 || left[0].(object)["id"] != id {
@@ -1489,8 +1493,8 @@ func TestSettledByNobody(t *testing.T) {
 		if left := list(t, got, "unread"); len(left) != 1 || left[0].(object)["id"] != "2" || got["due"] != nil {
 			t.Errorf("%s: %v", name, got)
 		}
-		w.refuse("library/reviews", object{"target": target, "base_seq": 2, "settles": []int{1}, "state": "revised", "keep": object{}, "reason": "要改写"}, 500, "internal")
-		w.ask("GET", "library/claims"+ofV86+"&id=d", nil, 500, "internal")
+		w.refuse("library/reviews", object{"target": target, "base_seq": 2, "settles": []int{1}, "state": "revised", "keep": object{}, "reason": "要改写"}, 409, "damaged")
+		w.ask("GET", "library/claims"+ofV86+"&id=d", nil, 409, "damaged")
 	}
 	must(t, os.WriteFile(log, good, 0600))
 	if got := w.get("library/reviews" + ofV86); len(list(t, got, "unread")) != 0 || len(list(t, got, "due")) != 0 {
@@ -1544,10 +1548,10 @@ func TestPageWithoutItsTables(t *testing.T) {
 	must(t, e)
 	for _, x := range []object{{"cells": nil}, {"pages": nil}, {"pages": []any{nil}}} {
 		must(t, os.WriteFile(names[0], raw(t, with(unpack[object](t, good), x)), 0600))
-		w.ask("GET", page, nil, 500, "internal")
+		w.ask("GET", page, nil, 409, "damaged")
 	}
 	without := unpack[object](t, good)
 	delete(without, "cells")
 	must(t, os.WriteFile(names[0], raw(t, without), 0600))
-	w.ask("GET", page, nil, 500, "internal")
+	w.ask("GET", page, nil, 409, "damaged")
 }

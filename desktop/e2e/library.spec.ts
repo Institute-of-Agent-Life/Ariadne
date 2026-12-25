@@ -275,7 +275,7 @@ test('P10 文献或原文读不到', async ({ lab }) => {
   for (const text of kept) writeFileSync(text, '{')
   await row(lab, 's2').locator('summary').first().click()
   await row(lab, 's2').getByTestId('lib-read').click()
-  await expect(lab.id('lib-page-unread')).toContainText('这一页没有读到 · 记录或它引用的内容损坏')
+  await expect(lab.id('lib-page-unread')).toContainText('这一页没有读到 · 工作区里的记录被改动过或不完整')
   await expect(lab.id('lib-mark')).toHaveCount(0)
   await lab.shot('35-page-unread')
 })

@@ -29,7 +29,7 @@ func (b *Bench) Do(ctx context.Context, method, path string, q url.Values, body 
 	d := &desk{bench: b, s: b.d.Jobs(), ending: ctx}
 	for _, x := range slices.Concat(libraryRoutes, modelRoutes) {
 		if id, ok := match(x.path, parts); ok && x.method == method {
-			return x.answer(&visit{d, r, path, id, body})
+			return x.answer(&visit{desk: d, r: r, path: path, id: id, body: body})
 		}
 	}
 	return nil, lineage.ErrNotFound

@@ -69,7 +69,7 @@ func conflictIdentity(v any) string {
 	delete(fields, "version")
 	delete(fields, "sha256")
 	delete(fields, "event_sha256")
-	return Digest(fields)
+	return Meaning(fields)
 }
 
 // ReadConflicts decodes the complete sequence before cleanup or repair.
