@@ -231,7 +231,7 @@ func TestReservedTime(t *testing.T) {
 	const reserved = 10 * time.Second
 	f.seconds(func() int64 { return int64(reserved / time.Second) })
 	var began time.Time
-	// The time is already over when the watch begins, which does not give it again.
+	// The time runs while the start is being recorded, and is over before that ends.
 	f.at("assist-started", func() { time.Sleep(reserved + 100*time.Millisecond); began = time.Now() })
 	j, r := f.start()
 	if took := time.Since(began); r.Exit.State != "timeout" || j.Receipt.Reason != "timeout" || took >= reserved {
