@@ -299,6 +299,7 @@ func TestDue(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	number, coef := l.number(t)
+	early := number // stays adopted, and waits on its own
 	scan := l.article(t, "scan", 0, "sources/s7.pdf", "pdf", "other")
 	l.quote(t, "cell", Excerpt{Source: scan, Loc: Loc{Page: 1, Paragraph: 1, Table: &CellAt{RowHeader: "A", ColHeader: "值"}}, Quote: "2", Span: Span{2, 3}, Corrected: &Corrected{"A 2"}})
 	l.draft(t, "number", number.Version, statement("association", l.cite("support", "p0", "p1", "p2", "cell")...), coef,
@@ -331,20 +332,21 @@ func TestDue(t *testing.T) {
 	l.amend(t, "paper", "p0")
 	l.amend(t, "paper", "p0")
 	got := due()
-	if len(got) != 1 || got[0].Target != number || !slices.Equal(got[0].Settles, []int{1, 2}) || !slices.Equal(got[0].With, []int{1, 3}) {
+	if len(got) != 2 || got[0].Target != early || !slices.Equal(got[0].Settles, []int{1, 3}) || !slices.Equal(got[0].With, []int{1}) ||
+		got[1].Target != number || !slices.Equal(got[1].Settles, []int{2, 4}) || !slices.Equal(got[1].With, []int{1, 3}) {
 		t.Fatalf("%+v", got)
 	}
-	equal(t, reasons(got[0].Passages), [][]string{{"passage_affected"}, {}, {}, {}})
-	equal(t, reasons(got[0].Statistics), [][]string{{}, {"table_unverified"}})
-	refused(t, l.settle(t, number, Kept, Parts{[]int{3}, []int{1}}, 1, 2), "table_unverified")
-	must(t, l.settle(t, number, Kept, Parts{[]int{2, 3}, nil}, 1, 2))
+	equal(t, reasons(got[1].Passages), [][]string{{"passage_affected"}, {}, {}, {}})
+	equal(t, reasons(got[1].Statistics), [][]string{{}, {"table_unverified"}})
+	refused(t, l.settle(t, number, Kept, Parts{[]int{3}, []int{1}}, 2, 4), "table_unverified")
+	must(t, l.settle(t, number, Kept, Parts{[]int{2, 3}, nil}, 2, 4))
 	l.amend(t, "paper", "p2")
 	got = due()
-	if len(got) != 1 || !slices.Equal(got[0].Settles, []int{4}) {
+	if len(got) != 2 || !slices.Equal(got[0].Settles, []int{1, 3, 6}) || got[1].Target != number || !slices.Equal(got[1].Settles, []int{7}) {
 		t.Fatalf("%+v", got)
 	}
-	equal(t, reasons(got[0].Passages), [][]string{{"passage_affected", "not_kept"}, {"not_kept"}, {"passage_affected"}, {}})
-	equal(t, reasons(got[0].Statistics), [][]string{{"not_kept"}, {"not_kept", "table_unverified"}})
+	equal(t, reasons(got[1].Passages), [][]string{{"passage_affected", "not_kept"}, {"not_kept"}, {"passage_affected"}, {}})
+	equal(t, reasons(got[1].Statistics), [][]string{{"not_kept"}, {"not_kept", "table_unverified"}})
 }
 
 // A review that keeps a number also has to know its row.
