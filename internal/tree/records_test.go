@@ -911,3 +911,28 @@ func BenchmarkRecords(b *testing.B) {
 		}
 	})
 }
+
+// A rejected hypothesis, explanation or finding is no proposal, and the tree does
+// not make one up, whether the rejection is in force or not.
+func TestRejectedThoughts(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	before := d.see(t, t01)
+	for _, kind := range []string{"hypothesis", "explanation", "finding"} {
+		raw := []byte("{}\n")
+		x := record.Thought(record.Study(t01), kind, "h-1", 1, fs.Hash(raw))
+		must(t, os.MkdirAll(filepath.Dir(d.work+"/"+x.File), 0700))
+		must(t, os.WriteFile(d.work+"/"+x.File, raw, 0600))
+		no := d.decide(t, record.Reject, func(q *decision.Request) {
+			q.Hold = &decision.Hold{Target: &x, Impact: record.Impact{Scope: kind, ID: x.ID}}
+		})
+		same := func(when string) {
+			if v := d.see(t, t01); !slices.Equal(v.order, before.order) || len(v.Problems) != len(before.Problems) {
+				t.Errorf("%s %s: %v, %v", kind, when, v.order, v.Problems)
+			}
+		}
+		same("rejected")
+		d.decide(t, record.Withdraw, func(q *decision.Request) { q.Withdraw = &decision.Withdraw{TargetDecision: no.ID} })
+		same("withdrawn")
+	}
+}

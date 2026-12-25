@@ -205,7 +205,7 @@ func TestBesideOrder(t *testing.T) {
 		if want := slices.Delete(slices.Clone(all), i, i+1); !slices.Equal(beside, want) {
 			t.Fatal(beside)
 		}
-		want := []guard{{all[0], Library}, {all[1], Library}, {all[2], Library}, {own, Models}, {own, Protocols}, {own, Papers}}
+		want := []guard{{all[0], Library}, {all[1], Library}, {all[2], Library}, {own, Models}, {own, Protocols}, {own, Papers}, {own, Reasoning}}
 		if got := guards(own, levels, beside); !slices.Equal(got, want) {
 			t.Fatal(got)
 		}
@@ -258,7 +258,7 @@ func TestBesideUnfinished(t *testing.T) {
 
 // written has one output for each lock.
 func written(tx *Tx, locks []Lock) error {
-	for kind, lock := range map[string]Lock{"model": Models, "design": Protocols, "paper": Papers} {
+	for kind, lock := range map[string]Lock{"model": Models, "design": Protocols, "paper": Papers, "reasoning_finding": Reasoning} {
 		if !slices.Contains(locks, lock) {
 			continue
 		}

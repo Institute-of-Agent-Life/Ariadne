@@ -45,9 +45,12 @@ type asked struct {
 	Entry string `json:"entry"`
 }
 
-// Hold defers or rejects what a proposal claims.
+// Hold defers or rejects what a proposal claims, or the version of a hypothesis,
+// an explanation or a finding that Target names. No work belongs to those, so
+// their impact is the target itself.
 type Hold struct {
 	Proposal        string        `json:"proposal"`
+	Target          *record.Ref   `json:"target,omitempty"`
 	ReopenCondition string        `json:"reopen_condition"`
 	Impact          record.Impact `json:"impact"`
 }

@@ -46,9 +46,9 @@ var kinds = map[string]func(*Decision) bool{
 		return true
 	},
 	Defer: func(d *Decision) bool {
-		return d.Hold != nil && d.Hold.valid() && !blank(d.Hold.ReopenCondition) && d.stops()
+		return d.Hold != nil && d.Hold.valid(d.Study) && !blank(d.Hold.ReopenCondition) && d.stops()
 	},
-	Reject: func(d *Decision) bool { return d.Hold != nil && d.Hold.valid() && d.stops() },
+	Reject: func(d *Decision) bool { return d.Hold != nil && d.Hold.valid(d.Study) && d.stops() },
 	Withdraw: func(d *Decision) bool {
 		w := d.Withdraw
 		if w == nil || !fs.ID(w.TargetDecision) || w.TargetDecision == d.ID || w.Carried == nil || w.NotCarried == nil ||
@@ -122,7 +122,11 @@ func (t Text) valid() bool {
 		(t.Op == "insert" && t.TargetStart == t.TargetEnd || t.Op == "replace" && t.TargetStart < t.TargetEnd)
 }
 
-func (h Hold) valid() bool {
+func (h Hold) valid(s Study) bool {
+	if t := h.Target; thoughts[t.Kind] != "" {
+		claim, e := t.Claim()
+		return e == nil && t.pinned() && t.File == Thought(s, t.Kind, t.ID, t.Version, "").File && h.ClaimSHA256 == claim && h.Impact == Impact{t.Kind, t.ID}
+	}
 	return h.Target.Kind == "proposal" && h.Target.pinned() && digest.MatchString(h.ClaimSHA256) &&
 		slices.Contains([]string{"proposal", "branch", "task"}, h.Impact.Scope) && fs.ID(h.Impact.ID)
 }
