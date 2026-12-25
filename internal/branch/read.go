@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
@@ -276,7 +277,7 @@ func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
 	if e != nil {
 		return nil, e
 	}
-	gaps := map[string]int{}
+	open := d.verifiedResult(map[string]int{})
 	for _, id := range ids {
 		a, e := d.Authorization(id)
 		if e != nil {
@@ -291,22 +292,9 @@ func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
 				}
 				entries = state.Sweep.Entries
 			}
-			dir := Binding{Authorization: id, Item: index}.uses()
-			files, e := list(d.work, dir)
-			if e != nil {
+			at := Binding{Authorization: id, Item: index}
+			if e = l.readUses(d, at.uses()); e != nil {
 				return nil, e
-			}
-			for _, file := range files {
-				slot := dir + "/" + file
-				r, e := readJSON[Reservation](d.work, slot)
-				if e != nil || !r.valid() || r.use() != slot {
-					return nil, ErrConflict
-				}
-				l.uses[slot] = r
-				l.claim(r.Binding)
-			}
-			if l.blocked[dir] {
-				return nil, ErrConflict
 			}
 			slots := sorted(l.slots)
 			for _, entry := range entries {
@@ -317,24 +305,13 @@ func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
 				status := AuthorizationState{Item: entry.Item, ID: id, By: a.By, Limit: a.Limit, Runs: []Reservation{}}
 				status.Sweep = item.Sweep
 				status.SweepSHA256 = item.SweepSHA256
-				for _, slot := range slots {
-					b := l.slots[slot]
-					if b.uses() != dir || b.SweepKey != entry.Key || !l.consumed(b) {
-						continue
-					}
-					if b.BaseRun != p.Proposal.Base.Run || b.Proposal != entry.Proposal || b.ContentSHA256 != entry.ContentSHA256 || b.BaseRunSHA256 != entry.BaseRunSHA256 || b.Preview.Version != entry.Version || b.Preview.SHA256 != entry.PreviewSHA256 || l.blocked[b.registration()] {
-						return nil, ErrConflict
-					}
-					r, e := d.readReservation(l, b, gaps)
-					if e != nil {
-						return nil, e
-					}
-					status.Runs = append(status.Runs, r)
+				at.SweepKey, at.BaseRun = entry.Key, p.Proposal.Base.Run
+				if status.Runs, status.Used, e = l.taken(slots, at, entry.Item, open); e != nil {
+					return nil, e
 				}
-				status.Used = len(status.Runs) + l.held.count(Binding{Authorization: id, Item: index, SweepKey: entry.Key}, nil)
-				status.Reuses = l.reuses[dir]
+				status.Reuses = l.reuses[at.uses()]
 				if entry.Key != "" && status.Used == 0 {
-					if _, ok := l.charged[Binding{Authorization: id, Item: index, SweepKey: entry.Key}.use()]; ok {
+					if _, ok := l.charged[at.use()]; ok {
 						return nil, ErrConflict
 					}
 				}
@@ -345,9 +322,154 @@ func (d *Dispatcher) proposalStates(ps []Proposal) ([]ProposalState, error) {
 	return out, nil
 }
 
-// Check the reserved result against the published run without repairing or
-// inferring an interruption. A request may still be in flight during a GET.
-func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) (Reservation, error) {
+// readUses adds the reservations of one item of an authorization.
+func (l *ledger) readUses(d *Dispatcher, dir string) error {
+	files, e := list(d.work, dir)
+	if e != nil {
+		return e
+	}
+	for _, file := range files {
+		slot := dir + "/" + file
+		r, e := readJSON[Reservation](d.work, slot)
+		if e != nil || !r.valid() || r.use() != slot {
+			return ErrConflict
+		}
+		l.uses[slot] = r
+		l.claim(r.Binding)
+	}
+	if l.blocked[dir] {
+		return ErrConflict
+	}
+	return nil
+}
+
+// opener finds the result of a published run.
+type opener func(run string, b Binding) (*Result, error)
+
+// taken lists what uses up an item, and counts it together with the contradicted
+// registrations that nobody has resolved. The base of at may be left open.
+func (l *ledger) taken(slots []string, at Binding, item Item, open opener) ([]Reservation, int, error) {
+	out := []Reservation{}
+	for _, slot := range slots {
+		b := l.slots[slot]
+		if b.uses() != at.uses() || b.SweepKey != at.SweepKey || !l.consumed(b) {
+			continue
+		}
+		if at.BaseRun != "" && b.BaseRun != at.BaseRun || b.Proposal != item.Proposal || b.ContentSHA256 != item.ContentSHA256 || b.BaseRunSHA256 != item.BaseRunSHA256 || b.Preview.Version != item.Version || b.Preview.SHA256 != item.PreviewSHA256 || l.blocked[b.registration()] {
+			return nil, 0, ErrConflict
+		}
+		r, e := l.reservation(b, open)
+		if e != nil {
+			return nil, 0, e
+		}
+		out = append(out, r)
+	}
+	return out, len(out) + l.held.count(at, nil), nil
+}
+
+// Quota is what one item of an authorization still allows.
+type Quota struct {
+	Authorization string
+	Index         int
+	Item
+	Limit, Used int
+	// Runs were made with it, each as the records of the workspace have it. Whether
+	// the archive bears them out is not checked here. One from before there were jobs,
+	// whose result was never written down, has no digest.
+	Runs []Result
+	// Err says why the count cannot be confirmed. Then nothing may rest on it.
+	Err error
+}
+
+// Quotas counts by the same records as ProposalStatus, and like it changes
+// nothing. It does not open the archives, and damage to one authorization leaves
+// the others readable. A sweep has a count for each of its entries, which are not
+// here. The caller must not hold dispatch.lock.
+func (d *Dispatcher) Quotas() ([]Quota, error) {
+	unlock, e := d.snapshot()
+	if e != nil {
+		return nil, e
+	}
+	defer unlock()
+	ids, e := list(d.work, "authorizations")
+	if e != nil {
+		return nil, e
+	}
+	l, e := d.readLedger(ids)
+	if e != nil {
+		return nil, e
+	}
+	out := []Quota{}
+	for _, id := range ids {
+		a, e := d.Authorization(id)
+		if e != nil {
+			continue // whoever reads the authorizations finds this
+		}
+		for index, item := range a.Items {
+			if item.Sweep == "" {
+				q := Quota{Authorization: id, Index: index, Item: item, Limit: a.Limit}
+				q.Err = l.readUses(d, q.at().uses())
+				out = append(out, q)
+			}
+		}
+	}
+	// A use of one item can contradict another, so all are read before.
+	slots := sorted(l.slots)
+	for i := range out {
+		if q := &out[i]; q.Err == nil {
+			_, q.Used, q.Err = l.taken(slots, q.at(), q.Item, func(run string, b Binding) (*Result, error) {
+				r, e := d.recorded(l.uses[b.use()], run, b)
+				if e == nil {
+					q.Runs = append(q.Runs, *r)
+				}
+				return r, e
+			})
+		}
+	}
+	return out, nil
+}
+
+func (q Quota) at() Binding { return Binding{Authorization: q.Authorization, Item: q.Index} }
+
+// recorded is the result of a run that used an authorization, as its use and its job
+// have it. They have to agree in the same way as for verifiedResult.
+func (d *Dispatcher) recorded(use *Reservation, run string, b Binding) (*Result, error) {
+	r := Result{Run: run}
+	if use != nil && use.Result != nil {
+		if r = *use.Result; r.Run != run || r.RunSHA256 == "" {
+			return nil, ErrStale
+		}
+	} else if j, e := d.store().Get(jobs.ID(b.RequestID)); e == nil && j.Receipt != nil { // cut short before it was written
+		r.RunSHA256, r.Status = j.Receipt.RunSHA256, j.Outcome
+	}
+	if d.verifyJob(b, run, r.RunSHA256, r.Status, false) != nil {
+		return nil, ErrStale
+	}
+	return &r, nil
+}
+
+func (d *Dispatcher) verifiedResult(gaps map[string]int) opener {
+	return func(run string, b Binding) (*Result, error) {
+		gap, ok := gaps[b.BaseRun]
+		if !ok {
+			base, e := d.pastBase(b.BaseRun)
+			if e != nil {
+				return nil, e
+			}
+			gap = base.commands.GapExit
+			gaps[b.BaseRun] = gap
+		}
+		actual, e := d.result(run, b, gap)
+		if e != nil {
+			return nil, ErrStale
+		}
+		return actual, nil
+	}
+}
+
+// reservation checks the reserved result against the published run without
+// repairing or inferring an interruption. A request may still be in flight.
+func (l *ledger) reservation(b Binding, open opener) (Reservation, error) {
 	slot := b.use()
 	r := Reservation{Binding: b}
 	if saved := l.uses[slot]; saved != nil {
@@ -365,17 +487,10 @@ func (d *Dispatcher) readReservation(l *ledger, b Binding, gaps map[string]int) 
 		return Reservation{}, ErrConflict
 	}
 	if len(runs) == 1 && !strings.HasPrefix(runs[0], ".tmp-") {
-		gap, ok := gaps[b.BaseRun]
-		if !ok {
-			base, e := d.pastBase(b.BaseRun)
-			if e != nil {
-				return Reservation{}, e
-			}
-			gap = base.commands.GapExit
-			gaps[b.BaseRun] = gap
-		}
-		actual, e := d.result(runs[0], b, gap)
-		if e != nil || r.Result != nil && !r.Result.same(*actual) {
+		actual, e := open(runs[0], b)
+		if e != nil {
+			return Reservation{}, e
+		} else if r.Result != nil && !r.Result.same(*actual) {
 			return Reservation{}, ErrStale
 		}
 		r.Result = actual

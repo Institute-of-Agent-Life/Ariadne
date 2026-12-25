@@ -117,9 +117,15 @@ func (d *Dispatcher) Authorization(id string) (*Authorization, error) {
 	}
 	return a, nil
 }
+
+// Runnable says whether a run of p may be authorized with this preview.
+func (v *Preview) Runnable(p *Proposal) bool {
+	return v.ContentSHA256 == p.ContentSHA256 && v.InScope && (v.Status == "succeeded" || v.Status == "gap")
+}
+
 func (d *Dispatcher) pin(p *Proposal, n int) (Item, error) {
 	v, e := d.ReadPreview(p.ID, n)
-	if e != nil || v.ContentSHA256 != p.ContentSHA256 || !v.InScope || (v.Status != "succeeded" && v.Status != "gap") {
+	if e != nil || !v.Runnable(p) {
 		return Item{}, fmt.Errorf("%w: 预览缺失、失败、越界或已改变", ErrStale)
 	}
 	return Item{Proposal: p.ID, Version: n, ContentSHA256: p.ContentSHA256, BaseRunSHA256: p.Base.RunSHA256, PreviewSHA256: hash(encode(v))}, nil
