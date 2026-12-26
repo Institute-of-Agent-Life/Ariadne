@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
 )
 
@@ -124,6 +122,100 @@ p.parse_args()`}
 	run("R11-F1/collision", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "levers.json", "--restore-record", "--spec")
 	}, "levers.restore_record.flag")
+	levers := func(edit func(map[string]any)) t04.Edit {
+		return func(t *testing.T, s t04.Source) {
+			var l map[string]any
+			t04.Must(t, json.Unmarshal(t04.Read(t, s.Dir+"/levers.json"), &l))
+			edit(l)
+			t04.Write(t, s.Dir+"/levers.json", t04.JSON(t, l))
+		}
+	}
+	// A lever of the model says what model.json does.
+	lever := func(edit func(map[string]any)) t04.Edit {
+		return levers(func(l map[string]any) {
+			i := slices.IndexFunc(l["levers"].([]any), func(x any) bool { return x.(map[string]any)["id"] == "spec" })
+			edit(l["levers"].([]any)[i].(map[string]any))
+		})
+	}
+	run("model/no label", lever(func(x map[string]any) { delete(x, "label") }))
+	run("model/value", lever(func(x map[string]any) { delete(x["values"].(map[string]any), "new") }), "levers.spec")
+	run("model/word", lever(func(x map[string]any) { x["values"].(map[string]any)["new"] = map[string]any{"argv": "new"} }), "levers.spec")
+	run("model/default", lever(func(x map[string]any) { x["default"] = "new" }), "levers.spec")
+	run("model/flag of another", lever(func(x map[string]any) { x["flag"] = "--sample" }), "levers.spec")
+	run("model/twice", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "levers.json", `"levers": [`, `"levers": [{"id":"again","kind":"model","flag":"--spec","values":{"old":{"argv":["old"]},"new":{"argv":["new"]}},"default":"old"},`)
+	}, "levers.spec")
+	run("model/one name for two", lever(func(x map[string]any) { x["id"] = "sample" }), "levers.sample")
+	for name, at := range map[string]int{"before": 0, "after": 6} {
+		run("model/name of the cleaning "+name, levers(func(l map[string]any) {
+			l["levers"] = slices.Insert(l["levers"].([]any), at, any(map[string]any{"id": "spec", "kind": "set", "flag": "--other"}))
+		}), "levers.spec")
+	}
+	// With one lever of the model, each flag of model.json has one, and what a preview or a
+	// batch adds is none of them, not even cut off. The levers of a cleaning stay as they were.
+	model := func(x any) bool { return x.(map[string]any)["kind"] == "model" }
+	drop := func(l map[string]any, lose func(any) bool) {
+		l["levers"] = slices.DeleteFunc(l["levers"].([]any), lose)
+	}
+	adds := func(l map[string]any, words ...string) { l["preview"].(map[string]any)["append"] = words }
+	run("model/not covered", levers(func(l map[string]any) {
+		drop(l, func(x any) bool { return x.(map[string]any)["id"] == "sample" })
+	}), "levers.--sample")
+	run("model/no such stage", levers(func(l map[string]any) {
+		drop(l, func(x any) bool { return !model(x) })
+		l["stage"] = 7
+	}), "levers.stage")
+	run("model/preview cut off", levers(func(l map[string]any) { adds(l, "--preview", "--spe", "new") }), "levers.preview.append.--spe")
+	run("model/preview cut off, one word", levers(func(l map[string]any) { adds(l, "--preview", "--spe=new") }), "levers.preview.append.--spe")
+	batch := func(flag string) t04.Edit {
+		return levers(func(l map[string]any) {
+			l["batch"] = map[string]any{"flag": flag, "file": "data/panel.csv", "units": []string{"a01-2025-09"}}
+		})
+	}
+	run("model/batch cut off", batch("--sam"), "levers.batch.flag")
+	run("model/batch, a value", batch("--spec=new"), "levers.batch.flag")
+	run("model/batch cut off, a value", batch("--spe=new"), "levers.batch.flag")
+	run("model/batch without a flag", batch(""), "levers.batch.flag")
+	restore := func(l map[string]any, flag string) { l["levers"].([]any)[0].(map[string]any)["flag"] = flag }
+	run("model/cleaning cut off", levers(func(l map[string]any) { restore(l, "--spe") }), "levers.restore_record.flag")
+	run("model/cleaning cut off, joint", levers(func(l map[string]any) { restore(l, "--joi") }), "levers.restore_record.flag")
+	run("cleaning/cut off", levers(func(l map[string]any) {
+		drop(l, model)
+		restore(l, "--spe")
+	}))
+	// Without levers of the model, a stage that nobody names is the first one.
+	for name, edit := range map[string]func(map[string]any){
+		"no stage":   func(l map[string]any) { delete(l, "stage") },
+		"null stage": func(l map[string]any) { l["stage"] = nil },
+	} {
+		run("model/"+name, levers(edit), "levers.stage")
+		run("cleaning/"+name, levers(func(l map[string]any) {
+			drop(l, model)
+			edit(l)
+		}))
+	}
+	run("model/value without a name", lever(func(x map[string]any) {
+		values := x["values"].(map[string]any)
+		values[""] = values["new"]
+		delete(values, "new")
+	}), "levers.spec")
+	run("cleaning/preview", levers(func(l map[string]any) {
+		drop(l, model)
+		adds(l, "--preview", "--spec=new")
+	}), "levers.preview.append.--spec")
+	run("cleaning/preview cut off", levers(func(l map[string]any) {
+		drop(l, model)
+		adds(l, "--preview", "--spe=new")
+	}))
+	run("model/other spelling", func(t *testing.T, s t04.Source) {
+		s.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
+	}, "levers.json")
+	run("model/left out", func(t *testing.T, s t04.Source) {
+		s.Script(t, `required=flag!="--joint"`, `required=False`)
+		p := s.M.Steps[0].Pipeline
+		i := slices.Index(p[0], "--spec")
+		p[0] = slices.Delete(p[0], i, i+2)
+	})
 	run("R11-F2/override", func(t *testing.T, s t04.Source) {
 		s.Replace(t, "model.json", `"new": {`, `"new": {"weights":["w"],`)
 	}, "flags.--spec.new.weights")
@@ -189,43 +281,6 @@ p.parse_args()`}
 				code = `report["inference"]["` + field + `"]="0"`
 			}
 			run("F5/"+field+"/"+mode, func(t *testing.T, s t04.Source) { s.Report(t, code) }, "report.inference."+field)
-		}
-	}
-}
-
-func TestCleaningValues(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		kind   string
-		change baseline.LeverChange
-		argv   []string
-		ok     bool
-	}{
-		{"option", baseline.LeverChange{New: "full"}, []string{"full"}, true},
-		{"option", baseline.LeverChange{New: "full"}, nil, false},
-		{"option", baseline.LeverChange{New: "full"}, []string{"other"}, false},
-		{"option", baseline.LeverChange{New: "full"}, []string{"full", "full"}, false},
-		{"option", baseline.LeverChange{New: "default"}, []string{"default"}, false},
-		{"option", baseline.LeverChange{New: "default"}, nil, true},
-		{"set", baseline.LeverChange{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "x"}, true},
-		{"set", baseline.LeverChange{Base: []string{"x", "y"}, Remove: []string{"y"}, Add: []string{"z"}}, []string{"z", "y"}, false},
-	} {
-		l := branch.Lever{ID: "clean", Kind: tc.kind, Default: "default"}
-		tc.change.Lever = l.ID
-		x := &baseline.Derivation{Mode: "run", Changes: []baseline.LeverChange{tc.change}}
-		if checkCleaning(l, tc.argv, x) != tc.ok {
-			t.Error(tc)
-		}
-		if len(tc.argv) > 0 {
-			x.Mode = "preview"
-			if checkCleaning(l, tc.argv, x) {
-				t.Fatal("preview accepted")
-			}
-			x.Mode = "run"
-			x.Changes[0].Lever = "other"
-			if checkCleaning(l, tc.argv, x) {
-				t.Fatal("unbound lever accepted")
-			}
 		}
 	}
 }

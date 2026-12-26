@@ -208,8 +208,8 @@ func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string,
 			v.Error = e.Error()
 		case v.Gap != "":
 			v.Status = "gap"
-			// A gap shows nothing about the reach of changed code or data.
-			v.InScope = p.Code == nil && p.Scope != scopeInputs
+			// A gap shows nothing about the reach of changed code or data, or of a model.
+			v.InScope = p.Code == nil && p.Scope != scopeInputs && p.Scope != scopeModel
 		default:
 			v.Status = "succeeded"
 			v.InScope = true
@@ -343,7 +343,7 @@ func (b *baseData) valuesFor(data tables, level, id string, fields ...string) ro
 type Reached struct{ Kind, ID string }
 
 // reaches follows the declared flow from the nodes that a change acts on. Every
-// lever and every change of code acts on the cleaning, as derive does.
+// lever of the cleaning and every change of code acts there, as derive does.
 func (b *baseData) reaches() (out []Reached) {
 	return b.downstream(func(n lineage.FlowNode) bool { return n.Kind == "cleaning" })
 }
@@ -400,6 +400,9 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 	for _, k := range union(b.data["unit"], t["unit"]) {
 		fields := []string{"numerator", "denominator", "value", "in_sample"}
 		old, next := b.valuesFor(b.data, "unit", k, fields...), b.valuesFor(t, "unit", k, fields...)
+		if p.Scope == scopeModel && !b.kept(t, k) {
+			outside[k] = true
+		}
 		if reflect.DeepEqual(b.data["unit"][k], t["unit"][k]) {
 			v.UnchangedCount++
 			continue
@@ -410,22 +413,29 @@ func (b *baseData) diff(p *Proposal, v *Preview, t tables) {
 		}
 	}
 	for _, k := range union(b.data["sample"], t["sample"]) {
+		old, next := b.data["sample"][k], t["sample"][k]
 		switch {
-		case b.data["sample"][k] == nil:
+		case old == nil:
 			v.Sample.Added = append(v.Sample.Added, k)
-		case t["sample"][k] == nil:
+		case next == nil:
 			v.Sample.Removed = append(v.Sample.Removed, k)
-		case p.Code == nil || reflect.DeepEqual(b.data["sample"][k], t["sample"][k]):
-			// A lever is held only to the membership of the sample.
+		case p.Code == nil && p.Scope != scopeModel || reflect.DeepEqual(old, next):
+			// A lever of the cleaning is held only to the membership of the sample.
 			continue
 		}
-		if !p.allows(b, "", k) {
+		// A model leaves the row of a unit that stays in the sample as it was.
+		if !p.allows(b, "", k) || p.Scope == scopeModel && old != nil && next != nil {
+			outside[k] = true
+		}
+	}
+	if p.Scope == scopeModel {
+		for _, k := range slices.Concat(b.misplaced(b.data), b.misplaced(t)) {
 			outside[k] = true
 		}
 	}
 	v.Outside = sorted(outside)
 	v.InScope = len(outside) == 0
-	for _, x := range b.reachedBy(p) {
+	for _, x := range b.reachedBy(p, v) {
 		v.Downstream = append(v.Downstream, Downstream{x.ID, "未重算"})
 	}
 	scope, delta := p.reach()

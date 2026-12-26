@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -168,6 +170,268 @@ func TestRerun(t *testing.T) {
 	}
 	if state != "" || !has("w-urgency") || has("w-trust") {
 		t.Fatalf("%s %+v", state, drawn)
+	}
+}
+
+// real gives the lab the dispatcher of the program, over a copy of the archive.
+func (l *lab) real(t *testing.T) (d *branch.Dispatcher, runs string) {
+	t.Helper()
+	runs = filepath.Join(t.TempDir(), "runs")
+	must(t, os.CopyFS(runs, os.DirFS(stocked.runs)))
+	d, err := branch.Open(runs, t.TempDir())
+	must(t, err)
+	t.Cleanup(d.Close)
+	l.Journal.Proposer, l.Journal.Baseline = d, d
+	trusted := refs.Archive{Runs: runs, Trust: d.Trusted}
+	l.Journal.External, l.Runs = trusted, Archive{Archive: trusted, Request: d.Request}
+	return d, runs
+}
+
+// repeat looks at the proposal of a change, allows it and runs it.
+func repeat(t *testing.T, d *branch.Dispatcher, asked refs.Proposal) refs.Ref {
+	t.Helper()
+	if asked.State != refs.Proposed {
+		t.Fatalf("%+v", asked)
+	}
+	made, err := d.Proposal(asked.Proposal.ID)
+	must(t, err)
+	base, err := d.Levers(made.Base.Run)
+	must(t, err)
+	equal(t, made.Changes, []branch.Change{{Lever: "spec", Old: base.Current["spec"].(string), New: "reduced"}})
+	v, err := d.Preview(made.ID)
+	must(t, err)
+	if v.Status != "succeeded" || !v.InScope {
+		t.Fatalf("%+v", v)
+	}
+	allowed, err := d.Authorize("tester", "合成", []branch.Item{{Proposal: made.ID, Version: v.Version}}, 1)
+	must(t, err)
+	x, err := d.Run(branch.Request{Proposal: made.ID, Authorization: allowed.ID, RequestID: "run-reduced", RequestedBy: "tester"})
+	must(t, err)
+	if x.Status != "succeeded" {
+		t.Fatalf("%+v", x)
+	}
+	return refs.Ref{Study: study, Kind: "run", ID: x.Run, SHA256: x.RunSHA256}
+}
+
+// With the real dispatcher, the published change becomes a proposal that can be
+// looked at, allowed and run, and its run is that of the new model.
+func TestRerunByTheDispatcher(t *testing.T) {
+	l := fixture(t)
+	two := l.full(t)
+	d, _ := l.real(t)
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	done, err := l.confirm("story", p, p.After[0].Reruns[0].Options[0].ID)
+	must(t, err)
+	run := repeat(t, d, done.Proposals[0])
+	if now := l.matched(t, done.Outputs[0].Ref, "resp", run); now.State != Match {
+		t.Fatalf("%+v", now)
+	}
+	if old := l.matched(t, two.Ref, "resp", run); old.State != Mismatch {
+		t.Fatalf("%+v", old)
+	}
+}
+
+// deaf is a dispatcher whose first answer gets lost.
+type deaf struct {
+	*branch.Dispatcher
+	lost bool
+}
+
+func (d *deaf) ProposeIf(input json.RawMessage, request string, cond func() error) (refs.Receipt, error) {
+	r, err := d.Dispatcher.ProposeIf(input, request, cond)
+	if err == nil && !d.lost {
+		d.lost = true
+		return refs.Receipt{}, errors.New("lost")
+	}
+	return r, err
+}
+
+// variant archives the first run of the study with other files or another command.
+func variant(t *testing.T, runs, file, old, next string, argv func([]string) []string) refs.Ref {
+	t.Helper()
+	dir := t.TempDir()
+	must(t, os.CopyFS(dir, os.DirFS("../../examples/p10-literature")))
+	manifest := filepath.Join(dir, "full.manifest.json")
+	read := func(name string) []byte {
+		raw, err := os.ReadFile(name)
+		must(t, err)
+		return raw
+	}
+	raw := read(filepath.Join(dir, file))
+	if !bytes.Contains(raw, []byte(old)) {
+		t.Fatal(old)
+	}
+	raw = bytes.Replace(raw, []byte(old), []byte(next), 1)
+	must(t, os.WriteFile(filepath.Join(dir, file), raw, 0o600))
+	var m baseline.Manifest
+	must(t, json.Unmarshal(read(manifest), &m))
+	for i, f := range m.Files {
+		if f.Path == file {
+			m.Files[i].SHA256 = fs.Hash(raw)
+		}
+	}
+	m.Steps[0].Pipeline[0] = argv(m.Steps[0].Pipeline[0])
+	save := func() {
+		whole, err := encode(m)
+		must(t, err)
+		must(t, os.WriteFile(manifest, whole, 0o600))
+	}
+	save()
+	digest, err := baseline.Digest(manifest)
+	must(t, err)
+	m.Confirmation.Digest = digest
+	save()
+	said, exit, err := baseline.Run(manifest, runs)
+	if err != nil || exit != 0 {
+		t.Fatal(said, exit, err)
+	}
+	v, err := baseline.OpenVerified(filepath.Join(runs, strings.Fields(said)[1]))
+	must(t, err)
+	defer v.Close()
+	return refs.Ref{Study: study, Kind: "run", ID: v.Record.RunID, SHA256: v.RunSHA256()}
+}
+
+// Levers with a field in two spellings say nothing for certain.
+func TestRerunSpelling(t *testing.T) {
+	l := fixture(t)
+	_, runs := l.real(t)
+	same := func(argv []string) []string { return argv }
+	good := variant(t, runs, "levers.json", `"gap_exit": 3`, `"gap_exit": 4`, same)
+	x, err := l.Runs.Open(good)
+	must(t, err)
+	x.Close()
+	for _, both := range []string{`"default": "full", "Default": "reduced"`, `"Default": "reduced", "default": "full"`} {
+		_, err := l.Runs.Open(variant(t, runs, "levers.json", `"default": "full"`, both, same))
+		is(t, err, refs.ErrDamaged)
+	}
+}
+
+// A run that no longer qualifies is the base of nothing, as the dispatcher would say.
+func TestRerunIneligible(t *testing.T) {
+	l := fixture(t)
+	l.full(t)
+	l.edit(t, "full", "full", func(r *Run) {
+		line := *r.Lineage
+		line.Eligibility.Lineage.OK = false
+		r.Lineage = &line
+	})
+	p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+	if x := p.After[0].Reruns[0]; x.State != NotExecutable || !slices.Equal(x.Reasons, []string{"base_run_ineligible"}) || len(x.Options) != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
+// definition is a lever of the cleaning that the script takes for that of the model.
+const definition = `"levers": [{"id": "definition", "label": "口径", "kind": "option", "flag": "--spe", "default": "standard",
+	"values": {"standard": {"argv": "standard"}, "reduced": {"argv": "reduced"}}},`
+
+// Its change would turn the model, and a table would call the difference one of the cleaning.
+func TestCleaningTurnsTheModel(t *testing.T) {
+	l := fixture(t)
+	d, runs := l.real(t)
+	base := variant(t, runs, "levers.json", `"levers": [`, definition, func(argv []string) []string { return argv })
+	if _, err := d.Levers(base.ID); !errors.Is(err, branch.ErrInvalid) || !strings.Contains(err.Error(), "levers.definition.flag") {
+		t.Error(err)
+	}
+	for _, x := range []branch.Input{
+		{Scope: "definition", Changes: []branch.Change{{Lever: "definition", Old: "standard", New: "reduced"}}},
+		{Scope: "model", Changes: []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}}},
+	} {
+		x.RequestID, x.Base, x.Label, x.Purpose, x.Reason, x.CreatedBy = "direct-"+x.Scope, branch.Base{Run: base.ID}, "合成", "核对", "合成", "tester"
+		if _, err := d.Propose(x); !errors.Is(err, branch.ErrInvalid) {
+			t.Error(x.Scope, err)
+		}
+	}
+	if _, err := estmodel.Open(runs, base.ID); err == nil || !strings.Contains(err.Error(), "levers.definition.flag") {
+		t.Error(err)
+	}
+}
+
+// A command can say the same in other words, and then the same change is offered. What
+// no proposal could start from is not offered at all.
+func TestRerunOfAnyCommand(t *testing.T) {
+	full := []string{"--spec", "full"}
+	batch := func(flag string) string {
+		return `"batch": {"flag": "` + flag + `", "file": "data/panel.csv", "units": ["z99-2025-01"]}, "preview": {`
+	}
+	for name, c := range map[string]struct {
+		file, old, next string
+		argv            []string
+		after           []string // nil if there is no option
+	}{
+		"one word": {"estimate.py", "required=True", "required=True", []string{"--spec=full"}, []string{"--spec=reduced"}},
+		"left out": {"estimate.py", "required=True", `default="full"`, nil, []string{"--spec", "reduced"}},
+		"unknown flag": {"estimate.py", `parser.add_argument("--preview"`, `parser.add_argument("--note"); parser.add_argument("--preview"`,
+			[]string{"--spec", "full", "--note", "x"}, nil},
+		"flag without a lever": {"model.json", `"flags": {`, `"flags": {"--sample": {"original": {"sample": "original"}},`, full, nil},
+		"no such stage":        {"levers.json", `"stage": 0`, `"stage": 7`, full, nil},
+		"engine like another":  {"model.json", `"engines": {`, `"engines": {"other": {"probe": "python_version", "argv": ["other"], "version": "", "files": []},`, full, nil},
+		// The script takes these for --spec, so a preview would show the old model.
+		"preview cut off":           {"levers.json", `"--preview"`, `"--preview", "--spe", "full"`, full, nil},
+		"preview cut off, one word": {"levers.json", `"--preview"`, `"--preview", "--spe=full"`, full, nil},
+		"batch cut off":             {"levers.json", `"preview": {`, batch("--spe"), full, nil},
+		"batch cut off, one word":   {"levers.json", `"preview": {`, batch("--spe=full"), full, nil},
+		"batch with a value":        {"levers.json", `"preview": {`, batch("--spec=full"), full, nil},
+		"cleaning cut off":          {"levers.json", `"levers": [`, definition, full, nil},
+		// Levers of a model that leave something open are none.
+		"no stage":             {"levers.json", `"stage": 0,`, ``, full, nil},
+		"stage is null":        {"levers.json", `"stage": 0,`, `"stage": null,`, full, nil},
+		"value without a name": {"levers.json", `"reduced": {`, `"": {`, full, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := fixture(t)
+			l.full(t)
+			d, runs := l.real(t)
+			at := 0
+			base := variant(t, runs, c.file, c.old, c.next, func(argv []string) []string {
+				at = slices.Index(argv, "--spec")
+				return append(argv[:at:at], c.argv...)
+			})
+			_, err := l.AddLink(study, me, LinkRequest{RequestID: l.request(), Model: "story", BaseVersion: 2, Kind: "run", Elements: []string{"speed-resp"}, Ref: base, Equation: "resp"})
+			must(t, err)
+
+			p := l.preview(t, "story", 2, op(t, "remove_moderation", object{"moderation": "w-trust"}))
+			i := slices.IndexFunc(p.After[0].Reruns, func(x Rerun) bool { return x.Run == base })
+			if i < 0 {
+				t.Fatalf("%+v", p.After[0].Reruns)
+			}
+			x := p.After[0].Reruns[i]
+			if c.after == nil {
+				if x.State != NotExecutable || !slices.Equal(x.Reasons, []string{"model_lever_missing"}) || len(x.Options) != 0 {
+					t.Fatalf("%+v", x)
+				}
+				_, _, err = d.Declarations(base)
+				if no := (*refs.Refusal)(nil); !errors.As(err, &no) || no.Reason != "model_lever_missing" {
+					t.Fatal(err)
+				}
+				_, err = d.Propose(branch.Input{RequestID: "direct", Base: branch.Base{Run: base.ID}, Scope: "model", Changes: []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}},
+					Label: "合成", Purpose: "核对", Reason: "合成", CreatedBy: "tester"})
+				is(t, err, branch.ErrInvalid)
+				return
+			}
+			if x.State != Ready || len(x.Options) != 1 || x.Options[0].Lever != (LeverValue{"spec", "--spec", "full", "reduced"}) || !slices.Equal(x.Options[0].Argv.After[at:], c.after) {
+				t.Fatalf("%+v", x)
+			}
+			// The answer to the first request is lost, and the second one gets the same proposal.
+			l.Journal.Proposer = &deaf{Dispatcher: d}
+			q := ChangeRequest{RequestID: l.request(), BaseVersion: 2, Op: p.Op, SHA256: p.SHA256, Rerun: []string{x.Options[0].ID}}
+			done, _ := l.Change(study, me, "story", q)
+			if len(done.Proposals) == 1 && done.Proposals[0].State != refs.Pending {
+				t.Fatalf("%+v", done.Proposals)
+			}
+			must(t, l.Journal.Settle(study))
+			done, err = l.Change(study, me, "story", q)
+			must(t, err)
+			if all, err := d.Proposals(); err != nil || len(all) != 1 || all[0].ID != done.Proposals[0].Proposal.ID {
+				t.Fatal(all, err)
+			}
+			run, err := l.Runs.Open(repeat(t, d, done.Proposals[0]))
+			must(t, err)
+			defer run.Close()
+			if now := run.archive.Manifest.Steps[0].Pipeline[0]; !slices.Equal(now, x.Options[0].Argv.After) {
+				t.Fatal(now)
+			}
+		})
 	}
 }
 

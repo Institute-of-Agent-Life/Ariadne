@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -818,15 +819,15 @@ func TestGrowth(t *testing.T) {
 		text := strings.Repeat(s, n/len(s))
 		best := time.Hour
 		for range 3 {
-			from := time.Now()
+			from := worked(t)
 			between(file, text+"\nx # a", text+"\nx # b")
-			best = min(best, time.Since(from))
+			best = min(best, worked(t)-from)
 		}
 		return best
 	}
 	for file, list := range marks {
 		for _, s := range list {
-			// A machine that does other things may be slow for a while, but not each time.
+			// Even its own time grows on a machine that does other things, but not each time.
 			for try := 0; ; try++ {
 				short, long := took(file, s, longestScript/8), took(file, s, longestScript-64)
 				if long < 200*time.Millisecond || long < 24*short {
@@ -839,6 +840,17 @@ func TestGrowth(t *testing.T) {
 			}
 		}
 	}
+}
+
+// worked is the time that this process has had a processor. Waiting for one is no
+// part of it. Tests that run in parallel wait until this one is done.
+func worked(t *testing.T) time.Duration {
+	t.Helper()
+	var u syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
 func blocks(n int) string {

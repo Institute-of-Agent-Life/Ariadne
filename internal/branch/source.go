@@ -24,7 +24,9 @@ func (b *baseData) arguments(p *Proposal) []string {
 		x := b.levers[c.Lever]
 		switch x.Kind {
 		case "enum":
-			argv[x.Position] = x.Values[c.New].Argv
+			argv[x.Position] = x.Values[c.New].Argv.Word
+		case scopeModel:
+			argv = x.Turn(argv, c.New)
 		case "option":
 			flags[x.Flag] = true
 			if c.New != x.Default {
@@ -84,15 +86,15 @@ func (b *baseData) derive(p *Proposal) (baseline.Manifest, map[string][]byte, er
 			decl.Flow.Nodes[i].Label += note
 		}
 	}
-	rule := b.levers["dedupe"].Values[b.values["dedupe"]].Argv
+	rule := b.levers["dedupe"].Values[b.values["dedupe"]].Argv.Word
 	restored := b.sets["restore"]
 	for _, c := range p.Changes {
 		l := b.levers[c.Lever]
 		switch l.Kind {
 		case "enum":
 			v := l.Values[c.New]
-			decl.Rules[v.Argv] = *v.Rule
-			rule = v.Argv
+			decl.Rules[v.Argv.Word] = *v.Rule
+			rule = v.Argv.Word
 		case "option":
 			cols := decl.Levels["membership"].Columns
 			for k := range l.Values[c.Old].MembershipColumns {
@@ -122,6 +124,9 @@ func (b *baseData) derive(p *Proposal) (baseline.Manifest, map[string][]byte, er
 		}
 	}
 	files[b.declarationFile] = encode(decl)
+	if p.Scope == scopeModel {
+		files[b.declarationFile] = relabeled(b.files[b.declarationFile], decl, note)
+	}
 	for i, f := range m.Files {
 		if f.Path == b.declarationFile {
 			m.Files[i].SHA256 = hash(files[f.Path])

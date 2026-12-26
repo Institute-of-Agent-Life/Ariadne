@@ -51,7 +51,7 @@ func TestTables(t *testing.T) {
 		{"F1", frameColumns}, {"F2", multipleRestores}, {"F11", inheritedFlags}, {"F3", checkProbes}, {"F5", jointFields},
 		{"F6", pairwise}, {"F7", inputRows}, {"F7-other", otherInput}, {"F8", literals},
 		{"F9", invalidTables}, {"F10", sampleExplanation}, {"I2", direction}, {"I5", workdir},
-		{"Comparisons", comparisons}, {"Derived", derived}, {"Joint", joint}, {"D", fourthCell},
+		{"Comparisons", comparisons}, {"Derived", derived}, {"Joint", joint}, {"D", fourthCell}, {"Models", models}, {"Labels", labels},
 	} {
 		t.Run(group.name, func(t *testing.T) {
 			t.Parallel()
@@ -60,7 +60,7 @@ func TestTables(t *testing.T) {
 			f.Work = t.TempDir()
 			f.IDs = maps.Clone(base.IDs)
 			switch group.name {
-			case "R13-F1", "Comparisons", "Derived", "Joint", "F3", "F7", "F10":
+			case "R13-F1", "Comparisons", "Derived", "Joint", "F3", "F7", "F10", "Models":
 				t04.Copy(t, f.Runs, base.Runs)
 			}
 			group.run(t, &f)

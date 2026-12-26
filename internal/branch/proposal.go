@@ -203,6 +203,9 @@ func (in Input) on(base Base) Input {
 		slices.Sort(c.Add)
 		slices.Sort(c.Remove)
 	}
+	if in.Scope == scopeModel {
+		slices.SortStableFunc(in.Changes, func(a, b Change) int { return strings.Compare(a.Lever, b.Lever) })
+	}
 	return in
 }
 
@@ -277,7 +280,7 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 			if e != nil {
 				return e
 			}
-			if q.Generated || q.Scope == "cell" || q.Scope == scopeInputs || len(q.Changes) != 1 || !reflect.DeepEqual(q.Changes[0], p.Changes[i]) {
+			if q.Generated || slices.Contains([]string{"cell", scopeInputs, scopeModel}, q.Scope) || len(q.Changes) != 1 || !reflect.DeepEqual(q.Changes[0], p.Changes[i]) {
 				return ErrScope
 			}
 			if e = d.validate(q, b, false); e != nil {
@@ -291,6 +294,18 @@ func (d *Dispatcher) validate(p *Proposal, b *baseData, creating bool) error {
 	}
 	if p.Scope == scopeInputs {
 		return d.validateReplace(p, b, creating)
+	}
+	if p.Scope == scopeModel {
+		if e := b.admitsModel(p.Changes); e != nil {
+			return e
+		}
+		if creating {
+			if e := b.admitsCommand(p); e != nil {
+				return e
+			}
+		}
+		_, _, e := d.references(p, b, creating, false)
+		return e
 	}
 	if p.Code != nil {
 		if p.Changes == nil || len(p.Changes) != 0 {
@@ -446,6 +461,9 @@ type ChangeSet Change
 func (p *Proposal) allows(b *baseData, key, unit string) bool {
 	if p.Scope == scopeInputs {
 		return true // any row can follow the data; fixed names what cannot
+	}
+	if p.Scope == scopeModel {
+		return key == "" && p.resamples(b)
 	}
 	if p.Code != nil {
 		return p.Code.Impact.allows(b, key, unit)
