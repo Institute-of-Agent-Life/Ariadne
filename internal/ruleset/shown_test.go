@@ -52,22 +52,22 @@ func TestShownElsewhere(t *testing.T) {
 	equal(t, tree(t, l.dir), was)
 }
 
-// Where something cannot be read there can be uses that nobody has listed. So a
-// preview says that, and it counts in what is confirmed.
+// Where nobody can tell there can be uses that are not listed. So a preview says that
+// and why, and it counts in what is confirmed.
 func TestUnreadUses(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
 	dataset, definition := l.data("id,text\na,很慢\n"), l.define(tone())
 	q := asks(l.set(definition, l.gives(definition, words("慢"), "slow")), dataset)
 	p := l.preview(q)
-	equal(t, p.Affected, Affected{[]Use{}, []Use{}, []Use{}, []Use{}, []Use{}, ""})
-	lost := []Use{{"run", jia, "r2", 0}}
+	equal(t, p.Affected, Affected{[]Use{}, []Use{}, []Use{}, []Use{}, []Use{}, []Use{}, ""})
+	lost := []Use{{"run", jia, "r2", 0, "数值相同"}}
 	l.made.unread = lost
 	var old *Outdated
 	if _, err := l.Approve(jia, me, ApproveRequest{l.next(), q, p.SHA256, ""}); !errors.As(err, &old) {
 		t.Fatal(err)
 	}
-	equal(t, old.Preview.Affected, Affected{[]Use{}, []Use{}, []Use{}, []Use{}, lost, "有内容读不出来，可能还有用途没有列出"})
+	equal(t, old.Preview.Affected, Affected{[]Use{}, []Use{}, []Use{}, []Use{}, []Use{}, lost, "有内容读不出来或无法确定，可能还有用途没有列出"})
 	_, err := l.Approve(jia, me, ApproveRequest{l.next(), q, old.Preview.SHA256, ""})
 	must(t, err)
 

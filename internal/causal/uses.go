@@ -1,6 +1,7 @@
 package causal
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path"
@@ -13,11 +14,11 @@ import (
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
-// Uses finds everything that rests on some passages or claims, directly or
-// through a variable, a measure or a model. The library names every affected
-// version of a claim, so another version is not one of them. It asks while it
-// holds both locks of the study and has no view to pass on, so this reads the
-// published files, whose places it has to know.
+// Uses finds everything that rests on some passages, claims or measurements,
+// directly or through a variable, a measure or a model. The library names every
+// affected version of a claim, so another version is not one of them. It asks
+// while it holds both locks of the study and has no view to pass on, so this
+// reads the published files, whose places it has to know.
 func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 	d := disk{s.Journal.Root, study}
 	verdicts := func(x Experiment) (out []refs.Ref) {
@@ -81,7 +82,8 @@ func (s *Store) Uses(study refs.Study, of []refs.Ref) ([]library.Use, error) {
 			more, err := parts(d, x.Model, x.elements())
 			use(ref, "", append(rests, more...))
 			return err
-		}))
+		}),
+		d.coded(use))
 	slices.SortFunc(out, func(a, b library.Use) int {
 		return strings.Compare(refText(a.User)+a.Element+refText(a.Of), refText(b.User)+b.Element+refText(b.Of))
 	})
@@ -184,13 +186,19 @@ func (d disk) Resolve(ref refs.Ref) (refs.Object, error) {
 	return o, err
 }
 
-// each reads the last version of every object of a kind.
+// schemas are what the content of each kind says that it is.
+var schemas = map[string]string{"construct": "ariadne.construct/v1", "measure": "ariadne.measure/v1", "model": "ariadne.model/v1",
+	"fork": "ariadne.fork/v1", "experiment": "ariadne.experiment-draft/v1"}
+
+// each reads the last version of every object of a kind. One that cannot be read keeps
+// nobody from seeing the others, and its error comes with those of all. No write leaves a
+// folder without a version, so one like that has lost what it had.
 func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 	ids, err := d.names(d.dir(kind))
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	last := func(id string) error {
 		files, err := d.names(path.Join(d.dir(kind), id))
 		if err != nil {
 			return err
@@ -202,7 +210,7 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 			}
 		}
 		if ref.Version == 0 {
-			continue
+			return refs.ErrDamaged
 		}
 		o, err := d.read(ref)
 		if err != nil {
@@ -212,11 +220,19 @@ func each[T any](d disk, kind string, fn func(refs.Ref, T) error) error {
 		if err != nil {
 			return errors.Join(refs.ErrDamaged, err)
 		}
-		if err = fn(o.Ref, x); err != nil {
-			return err
+		var is struct {
+			Schema string `json:"schema"`
 		}
+		if err = json.Unmarshal(o.Content, &is); err != nil || is.Schema != schemas[kind] {
+			return errors.Join(refs.ErrDamaged, err)
+		}
+		return fn(o.Ref, x)
 	}
-	return nil
+	all := []error{}
+	for _, id := range ids {
+		all = append(all, last(id))
+	}
+	return errors.Join(all...)
 }
 
 func (d disk) names(dir string) ([]string, error) {
