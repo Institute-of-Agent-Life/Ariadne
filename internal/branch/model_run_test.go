@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/audit"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
@@ -522,6 +523,14 @@ func TestModelGap(t *testing.T) {
 		_, e = s.Authorize("tester", "", []branch.Item{{Proposal: p.ID, Version: 1}}, 1)
 		return v, e
 	}
+	// bound is what a table says of a run that was made with a preview.
+	bound := func(t *testing.T, v *branch.Preview) error {
+		t.Helper()
+		p, e := s.Proposal(v.Proposal)
+		t04.Must(t, e)
+		return contrast.BindPreview(s.Dispatcher, "run", p.ID, &baseline.Derivation{Mode: "run", Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: p.Base.Run, BaseRunSHA256: p.Base.RunSHA256,
+			Changes: p.Changes, Preview: baseline.PreviewBinding{Version: v.Version, SHA256: t04.SHA(t04.JSON(t, v))}})
+	}
 	for name, base := range bases {
 		t.Run(name, func(t *testing.T) {
 			v, e := previewed(t, asked("model", base, turn("spec", "old", "new")))
@@ -538,12 +547,16 @@ func TestModelGap(t *testing.T) {
 			if _, e = s.Authorize("tester", "", []branch.Item{{Proposal: v.Proposal, Version: 1}}, 1); !errors.Is(e, branch.ErrStale) {
 				t.Error(e)
 			}
+			if e = bound(t, v); e == nil || !strings.Contains(e.Error(), "預覽無效") {
+				t.Error(e)
+			}
 			// The cleaning is allowed to find out that something is missing.
 			in := asked("clean", base, branch.Change{Lever: "restore_record", Add: []string{"n0008"}})
 			in.Scope, in.Selection = "record", s.selected(t, base, "n0008")
 			if v, e = previewed(t, in); e != nil || !v.InScope {
 				t.Error(v.InScope, e)
 			}
+			t04.Must(t, bound(t, v))
 		})
 	}
 }
