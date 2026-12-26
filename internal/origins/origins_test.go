@@ -3,6 +3,7 @@ package origins
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
@@ -168,7 +169,7 @@ func TestS01_R18_08_TakesNoLock(t *testing.T) {
 	l := open(t)
 	x := l.enter(t01, "2025-05-03", mayA)
 	d, row, version, source := l.dataset(t01, nil, x), l.rows(x.batch)["合成一"], l.texts(x.batch)["合成一"], l.article("s1", 0, "合成原文甲。")
-	run := l.run(usual...)
+	run := l.run(append(slices.Clone(usual), part{"t.csv", "input", string(l.exported(d).CSV)})...)
 	must(t, l.Raw.Journal.Read(t01, refs.Everything(), func(*refs.View) error {
 		for _, target := range []access.Target{{Dataset: &d}, {Capture: &row}, {Source: &source}} {
 			_, err := l.Under(target)
@@ -178,6 +179,7 @@ func TestS01_R18_08_TakesNoLock(t *testing.T) {
 		must(t, err)
 		_, err = l.Contents(x.batch)
 		must(t, err)
+		same(t, "the study of its table", l.of(run).Measured, []refs.Study{t01})
 		_, err = l.Contents(refs.Ref{Study: t01, Kind: "run", ID: run})
 		return err
 	}))

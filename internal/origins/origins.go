@@ -13,6 +13,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/measure"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -22,11 +23,13 @@ import (
 type Store struct {
 	Runs string // the folder
 	Raw  *rawdata.Store
-	// Measured lists the datasets that a stored measurement was made from. Without
-	// it, a run that used a measurement has no known origin.
-	Measured func(measurement refs.Ref) ([]refs.Ref, error)
+	// Measures knows the tables that were made of comments. Without it nobody can tell
+	// whether an input is one, so no run with an input has a known origin.
+	Measures Measures
 	// Erased says what is on record about a run of which files were erased.
 	Erased func(run string) (access.Finding, error)
+
+	given map[refs.Study][]measure.Table // what a round has read, nil outside of one
 }
 
 var _ access.Origins = (*Store)(nil)

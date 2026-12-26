@@ -197,7 +197,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	if e != nil {
 		return nil, nil, e
 	}
-	p := &planner{s: s, reach: map[mark][]End{}, from: map[mark]refs.Ref{}, erased: past.erased}
+	p := &planner{s: s, round: s.Round(), reach: map[mark][]End{}, from: map[mark]refs.Ref{}, erased: past.erased}
 	for _, name := range Needed {
 		if s.Sources[name] == nil {
 			p.fail(name)
@@ -263,11 +263,12 @@ func (s *Store) inFlight() ([]Flight, error) {
 	if e != nil {
 		return nil, unknown("在途工作", e)
 	}
+	o := s.Round()
 	for _, j := range jobs {
 		concerned := len(j.Targets) == 0
 		for _, t := range j.Targets {
 			// What cannot be told counts as concerned.
-			ends, e := s.against(j.Study, t)
+			ends, e := o.against(j.Study, t)
 			concerned = concerned || e != nil || len(ends) > 0
 		}
 		if concerned {
@@ -279,6 +280,7 @@ func (s *Store) inFlight() ([]Flight, error) {
 
 type planner struct {
 	s        *Store
+	round    *Round
 	reach    map[mark][]End    // which ends lie on an object
 	content  []End             // those of a content, wherever it is stored
 	scope    []refs.Ref        // what the plan is about, the subject first
@@ -621,7 +623,7 @@ func (p *planner) verdict(x *Item, state, only string) (string, string) {
 
 func (p *planner) loss(r refs.Ref) (Loss, error) {
 	out := Loss{Run: r, Others: []Input{}, Cited: []Reliance{}}
-	x, e := p.s.run(r.ID)
+	x, e := p.round.run(r.ID)
 	if e != nil {
 		return out, e
 	}

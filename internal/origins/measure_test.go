@@ -1,7 +1,10 @@
 package origins
 
 import (
+	"errors"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
@@ -12,81 +15,261 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/ruleset"
 )
 
-// measures is the store that makes measurements in the lab, and Measured asks it.
-func (l *lab) measures() *measure.Store {
+// measures wires the store that makes the measurements of the lab.
+func (l *lab) measures() {
 	j := l.Raw.Journal
 	c := &coding.Store{Journal: j, Raw: l.Raw}
-	m := &measure.Store{Journal: j, Raw: l.Raw, Coding: c, Rules: &ruleset.Store{Journal: j, Coding: c}}
-	c.Rules, m.Rules.Affected = m.Rules, m
+	l.m = &measure.Store{Journal: j, Raw: l.Raw, Coding: c, Rules: &ruleset.Store{Journal: j, Coding: c}}
+	c.Rules, l.m.Rules.Affected = l.m.Rules, l.m
 	j.External = refs.Registry{"capture": l.Raw, "record": l.Raw, "deletion": l.Raw, "judgment_event": c}
-	l.Measured = func(ref refs.Ref) (of []refs.Ref, err error) {
-		err = m.Read(ref.Study, func(r *measure.Reader) error {
-			o, err := r.Resolve(ref)
-			if err != nil {
-				return err
-			}
-			x, err := refs.Read[measure.Measurement](o)
-			of = []refs.Ref{x.Dataset}
+	l.Measures = l.m
+}
+
+// items are the ids of a dataset, in its order, with the text of the first.
+func (l *lab) items(dataset refs.Ref) (ids []string, first string) {
+	l.t.Helper()
+	must(l.t, l.m.Read(dataset.Study, func(r *measure.Reader) error {
+		f, err := r.Frame(dataset)
+		if err != nil {
 			return err
-		})
-		return of, err
-	}
-	return m
+		}
+		ids, first = nil, f.Items[0].Text
+		for _, x := range f.Items {
+			ids = append(ids, x.ID)
+		}
+		return nil
+	}))
+	return ids, first
 }
 
 // exported judges the first text of a dataset, measures how many have the label and
 // makes the files that a run reads.
-func (l *lab) exported(m *measure.Store, dataset refs.Ref) *measure.Exported {
+func (l *lab) exported(dataset refs.Ref) *measure.Exported {
 	l.t.Helper()
+	m, study := l.m, dataset.Study
 	head := func() library.Head { return library.Head{RequestID: l.id()} }
-	definition, err := m.Coding.SaveDefinition(t01, me, coding.DefinitionRequest{Head: head(), Meaning: coding.Meaning{Statement: "合成的说法", Labels: []coding.Label{{ID: "yes", Role: coding.Topic}}}})
+	definition, err := m.Coding.SaveDefinition(study, me, coding.DefinitionRequest{Head: head(), Meaning: coding.Meaning{Statement: "合成的说法", Labels: []coding.Label{{ID: "yes", Role: coding.Topic}}}})
 	must(l.t, err)
-	var first coding.Item
-	must(l.t, m.Read(t01, func(r *measure.Reader) error {
-		f, err := r.Frame(dataset)
-		if err == nil {
-			first = *f.Items[0]
-		}
-		return err
-	}))
-	says := coding.Labels{{Label: "yes", Count: 1, Spans: []coding.Evidence{{Span: library.Span{0, len([]rune(first.Text))}, Quote: first.Text}}}}
-	_, err = m.Coding.Judge(t01, me, coding.JudgeRequest{RequestID: l.id(), Dataset: dataset, Definition: definition.Ref,
-		Actions: []coding.Action{{Type: coding.JudgedEvent, Item: first.ID, Labels: says, Reason: "合成"}}})
+	ids, text := l.items(dataset)
+	says := coding.Labels{{Label: "yes", Count: 1, Spans: []coding.Evidence{{Span: library.Span{0, len([]rune(text))}, Quote: text}}}}
+	_, err = m.Coding.Judge(study, me, coding.JudgeRequest{RequestID: l.id(), Dataset: dataset, Definition: definition.Ref,
+		Actions: []coding.Action{{Type: coding.JudgedEvent, Item: ids[0], Labels: says, Reason: "合成"}}})
 	must(l.t, err)
-	labels, err := m.SaveCoding(t01, me, measure.CodingRequest{Head: head(), Dataset: dataset, LastSeq: 1,
+	labels, err := m.SaveCoding(study, me, measure.CodingRequest{Head: head(), Dataset: dataset, LastSeq: 1,
 		Layers: []measure.LayerRequest{{Definition: definition.Ref, Sources: []measure.Source{{Kind: measure.Judged}}}}})
 	must(l.t, err)
-	counted, err := m.SaveDenominator(t01, me, measure.DenominatorRequest{Head: head(), Counting: measure.Counting{Unit: measure.PerRecord, Per: measure.Whole}})
+	counted, err := m.SaveDenominator(study, me, measure.DenominatorRequest{Head: head(), Counting: measure.Counting{Unit: measure.PerRecord, Per: measure.Whole}})
 	must(l.t, err)
-	policy, err := m.SavePolicy(t01, me, measure.PolicyRequest{Head: head(), Handling: measure.Handling{Kind: measure.Without}})
+	policy, err := m.SavePolicy(study, me, measure.PolicyRequest{Head: head(), Handling: measure.Handling{Kind: measure.Without}})
 	must(l.t, err)
-	o, err := m.SaveMeasurement(t01, me, measure.MeasurementRequest{Head: head(), Spec: measure.Spec{Dataset: dataset, Definition: definition.Ref, Coding: labels.Ref, Denominator: counted.Ref, Policy: policy.Ref,
+	o, err := m.SaveMeasurement(study, me, measure.MeasurementRequest{Head: head(), Spec: measure.Spec{Dataset: dataset, Definition: definition.Ref, Coding: labels.Ref, Denominator: counted.Ref, Policy: policy.Ref,
 		Score: measure.Score{Direction: "+", Weights: []measure.Weight{{Label: "yes", Weight: "1"}}, Aggregate: measure.Share, Missing: measure.Leave}}})
 	must(l.t, err)
-	x, err := m.Export(t01, me, measure.ExportRequest{RequestID: l.id(), Measurement: o.Ref})
+	x, err := m.Export(study, me, measure.ExportRequest{RequestID: l.id(), Measurement: o.Ref})
 	must(l.t, err)
 	return x
 }
 
-// What the package of the measurements exports is followed back to the batches, so a run
-// on it is refused once one of them is withdrawn.
-func TestS01_R18_08_Exported(t *testing.T) {
+// checked looks for leaks in what one dataset tells about a unit, with another one to
+// learn from, and gives the files before and after.
+func (l *lab) checked(unit string, of, train refs.Ref) (before, after string) {
+	l.t.Helper()
+	ids, _ := l.items(of)
+	used := []measure.Taken{{Unit: unit, Item: ids[0]}}
+	q := measure.LeakRequest{RequestID: l.id()}
+	q.Prediction.Dataset, q.Train = of, train
+	q.Prediction.Units = []measure.Predicted{{Unit: unit, Item: ids[0]}}
+	q.Target = measure.Target{Dataset: of, Field: "text", AtField: "id", Used: used}
+	q.Features = []measure.Feature{{Name: "said", Dataset: of, Field: "text", Aggregate: measure.OnlyOne, Used: used}}
+	o, err := l.m.CheckLeaks(t01, me, q)
+	must(l.t, err)
+	a, b, err := l.m.LeakTables(t01, o.Ref)
+	must(l.t, err)
+	if string(a) == string(b) {
+		l.t.Fatal("nothing was taken out")
+	}
+	return string(a), string(b)
+}
+
+func (l *lab) on(files ...part) string { return l.run(append(slices.Clone(usual), files...)...) }
+
+func (l *lab) over(batch refs.Ref) *access.Store {
+	l.t.Helper()
+	a := l.permits()
+	_, err := a.RevokeLocked(batch.Study, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "batch", Ref: &batch}})
+	must(l.t, err)
+	return a
+}
+
+// bare is a table without the last column, which says of which version it is.
+func bare(csv []byte) string {
+	out := ""
+	for line := range strings.Lines(string(csv)) {
+		out += line[:strings.LastIndex(line, ",")] + "\n"
+	}
+	return out
+}
+
+// What the package of the measurements gave out is known by its content and followed
+// back to the batches, with a note or without one and whatever the files are called.
+func TestS01_R18_08_Tables(t *testing.T) {
 	t.Parallel()
 	l := open(t)
-	m := l.measures()
-	may, later := l.enter(t01, "2025-05-03", mayA), l.enter(t01, "2025-06-03", june)
-	on := func(of ...table) string {
-		x := l.exported(m, l.dataset(t01, nil, of...))
-		return l.run(append(slices.Clone(usual), part{"data/t.csv", "input", string(x.CSV)}, part{"data/measurement.json", "input", string(x.Note)})...)
+	may, later := l.enter(t01, "2025-05-03", mayA), l.enter(t01, "2025-06-03", "id,text\nc1,合成五\nc2,合成六\nc3,合成七\n")
+	first, second := l.dataset(t01, nil, may), l.dataset(t01, nil, later)
+	runs := map[string]string{} // those that must not run any more, and those that may
+	add := func(what, made, other string) { runs[what], runs["of another batch: "+what] = made, other }
+	x, y := l.exported(first), l.exported(second)
+	each := func(what string, files func(x *measure.Exported) []part) {
+		add(what, l.on(files(x)...), l.on(files(y)...))
 	}
-	one, both, none := on(may), on(may, later), on(later)
+	each("with its note", func(x *measure.Exported) []part {
+		return []part{{"data/t.csv", "input", string(x.CSV)}, {"data/measurement.json", "input", string(x.Note)}}
+	})
+	each("without a note", func(x *measure.Exported) []part { return []part{{"data/t.csv", "input", string(x.CSV)}} })
+	each("with a note by another name", func(x *measure.Exported) []part {
+		return []part{{"data/a.txt", "input", string(x.CSV)}, {"data/b.txt", "input", string(x.Note)}}
+	})
+	each("the note alone", func(x *measure.Exported) []part { return []part{{"b.txt", "support", string(x.Note)}} })
+	each("without the version", func(x *measure.Exported) []part { return []part{{"t.csv", "input", bare(x.CSV)}} })
+	rest := l.dataset(t01, nil, l.enter(t01, "2025-07-03", "id,text\nd1,合成八\n"))
+	before, after := l.checked("u1", first, rest)
+	kept, masked := l.checked("u2", second, rest)
+	add("before the leaks were taken out", l.on(part{"l.csv", "input", before}), l.on(part{"l.csv", "input", kept}))
+	add("after the leaks were taken out", l.on(part{"l.csv", "input", after}), l.on(part{"l.csv", "input", masked}))
+	learnt, _ := l.checked("u3", second, first)
+	runs["compared with it"] = l.on(part{"l.csv", "input", learnt})
+	mixed := l.exported(l.dataset(t01, nil, may, later))
+	runs["made from both"] = l.on(part{"t.csv", "input", string(mixed.CSV)})
+
 	a := l.permits()
-	for _, id := range []string{one, both, none} {
-		is(t, "before", a.Check(&t01, access.Derived, access.Target{Run: id}), nil)
+	for what, id := range runs {
+		is(t, "before, "+what, a.Check(&t01, access.Derived, access.Target{Run: id}), nil)
 	}
-	_, err := a.RevokeLocked(t01, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "batch", Ref: &may.batch}})
-	must(t, err)
-	is(t, "made from it", a.Check(&t01, access.Derived, access.Target{Run: one}), access.ErrRevoked)
-	is(t, "made from it and another", a.Check(&t01, access.Derived, access.Target{Run: both}), access.ErrRevoked)
-	is(t, "made from another", a.Check(&t01, access.Derived, access.Target{Run: none}), nil)
+	a = l.over(may.batch)
+	for what, id := range runs {
+		var want error
+		if !strings.HasPrefix(what, "of another batch") {
+			want = access.ErrRevoked
+		}
+		is(t, what, a.Check(&t01, access.Derived, access.Target{Run: id}), want)
+	}
+}
+
+// A table in which one character was changed is not that table any more. Like every
+// file without an origin it is compared by its content only.
+func TestS01_R18_08_TableChanged(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(t01, "2025-05-03", mayA)
+	x := l.exported(l.dataset(t01, nil, may))
+	other := strings.Replace(string(x.CSV), ",2,", ",3,", 1)
+	if other == string(x.CSV) {
+		t.Fatal(other)
+	}
+	id := l.on(part{"t.csv", "input", other})
+	run := l.of(id)
+	same(t, "its origin", input(run, "t.csv").Of, nil)
+	same(t, "its study", run.Measured, nil)
+	is(t, "a run on it", l.over(may.batch).Check(&t01, access.Derived, access.Target{Run: id}), nil)
+}
+
+// Two studies can have the same id, and a table that is the same in both. Each run goes
+// by its own study, and one on a table that only the other has is of both.
+func TestS01_R18_08_TableOfSameID(t *testing.T) {
+	t.Parallel()
+	l, actual := open(t), refs.Study{ID: t01.ID}
+	var csv, only string
+	batches := map[refs.Study]refs.Ref{}
+	was := l.calls
+	for _, study := range []refs.Study{t01, actual} {
+		l.calls = was // so that the ids are the same, too
+		x := l.enter(study, "2025-05-03", mayA)
+		made := string(l.exported(l.dataset(study, nil, x)).CSV)
+		if batches[study] = x.batch; study == actual && made != csv {
+			t.Fatal(made, csv)
+		}
+		csv = made
+	}
+	only = string(l.exported(l.dataset(actual, nil, l.enter(actual, "2025-06-03", june+"a3,合成三\n"))).CSV)
+	run, mixed := l.on(part{"t.csv", "input", csv}), l.on(part{"t.csv", "input", only})
+	same(t, "its study", l.of(run).Measured, []refs.Study{t01})
+	numbers := l.of(l.on(part{"t.csv", "input", bare([]byte(only))}))
+	same(t, "numbers that only the other has", numbers.Measured, nil)
+	same(t, "and where they are from", input(numbers, "t.csv").Of, nil)
+	is(t, "of both", l.over(batches[actual]).Check(&t01, access.Derived, access.Target{Run: mixed}), access.ErrStudy)
+	is(t, "over in the other", l.permits().Check(&t01, access.Derived, access.Target{Run: run}), nil)
+	is(t, "over in its own", l.over(batches[t01]).Check(&t01, access.Derived, access.Target{Run: run}), access.ErrRevoked)
+}
+
+// A run that names no study can have its tables from any.
+func TestS01_R18_08_TableOfNoStudy(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(t01, "2025-05-03", mayA)
+	x := l.exported(l.dataset(t01, nil, may))
+	id, numbers := l.run(usual[0], part{"t.csv", "input", string(x.CSV)}), l.run(usual[0], part{"t.csv", "input", bare(x.CSV)})
+	same(t, "the study of the table", l.of(id).Measured, []refs.Study{t01})
+	same(t, "the study of the numbers", l.of(numbers).Measured, nil)
+	a := l.over(may.batch)
+	is(t, "a table", a.Check(nil, access.Derived, access.Target{Run: id}), access.ErrRevoked)
+	is(t, "its numbers", a.Check(nil, access.Derived, access.Target{Run: numbers}), access.ErrRevoked)
+}
+
+// counting counts how often the records of a study are read.
+type counting struct {
+	Measures
+	n map[refs.Study]int
+}
+
+func (c counting) Tables(study refs.Study) ([]measure.Table, error) {
+	c.n[study]++
+	return c.Measures.Tables(study)
+}
+
+// One question reads the records once, whatever number of inputs and of runs it is about.
+func TestS01_R18_08_TablesOnce(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(t01, "2025-05-03", mayA)
+	table := string(l.exported(l.dataset(t01, nil, may)).CSV)
+	l.exported(l.dataset(other, nil, l.enter(other, "2025-05-03", mayA)))
+	base := l.on(part{"t.csv", "input", table}, part{"u.csv", "input", "id\n"})
+	next := l.on(part{"t.csv", "input", table}, part{"u.csv", "input", "id\n"}, part{"v.csv", "input", "x\n"})
+	l.derive(next, derivation(l.propose(base, "one")))
+	a, c := l.over(may.batch), counting{l.m, map[refs.Study]int{}}
+	l.Measures = c
+	is(t, "both runs", a.Check(&t01, access.Derived, access.Target{Run: next}), access.ErrRevoked)
+	if len(c.n) != 2 || c.n[t01] != 1 || c.n[other] != 1 {
+		t.Error(c.n)
+	}
+	is(t, "again", a.Check(&t01, access.Derived, access.Target{Run: next}), access.ErrRevoked)
+	if c.n[t01] != 2 {
+		t.Error("nobody looked again", c.n)
+	}
+}
+
+// If the records of the tables cannot be read nobody knows what an input is, and the
+// refusal names the line. Another study goes on.
+func TestS01_R18_08_TablesUnread(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	x := l.exported(l.dataset(t01, nil, l.enter(t01, "2025-05-03", mayA)))
+	l.exported(l.dataset(other, nil, l.enter(other, "2025-05-03", mayA)))
+	id, a := l.on(part{"t.csv", "input", string(x.CSV)}), l.over(l.enter(t01, "2025-06-03", june).batch)
+	broken := func(study refs.Study) {
+		name := l.work("measure-exports/" + study.Dir() + "/exports.jsonl")
+		text, err := os.ReadFile(name)
+		must(t, err)
+		must(t, os.WriteFile(name, []byte(strings.Replace(string(text), `"seq":1`, `"seq":7`, 1)), 0600))
+	}
+	broken(other)
+	is(t, "of another study", a.Check(&t01, access.Derived, access.Target{Run: id}), nil)
+	broken(t01)
+	err := a.Check(&t01, access.Derived, access.Target{Run: id})
+	is(t, "of its own", err, access.ErrUnknown)
+	var at *measure.Unread
+	if !errors.As(err, &at) || at.Study != t01 || at.Line != 1 {
+		t.Error(err)
+	}
 }

@@ -76,6 +76,7 @@ type asked struct {
 	n map[string]int
 }
 
+func (a asked) Round() Origins             { a.n["round"]++; return a }
 func (a asked) Run(id string) (Run, error) { a.n["run "+id]++; return a.world.Run(id) }
 func (a asked) Contents(r refs.Ref) ([]string, error) {
 	a.n["contents "+r.ID]++
@@ -107,7 +108,7 @@ func TestS01_R18_08_Round(t *testing.T) {
 			t.Error(what, n)
 		}
 	}
-	if len(q.n) != 3 {
+	if len(q.n) != 4 {
 		t.Error(q.n)
 	}
 	withdraw(t, s, "q2", june, Keep{})

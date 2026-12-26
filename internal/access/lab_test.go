@@ -115,6 +115,7 @@ func (w *world) Run(id string) (Run, error) {
 func (w *world) Contents(r refs.Ref) ([]string, error) {
 	return w.contents[markOf(r)], w.fail("Contents")
 }
+func (w *world) Round() Origins                        { return w }
 func (w *world) Captures(refs.Ref) ([]refs.Ref, error) { return w.captures, w.fail("Captures") }
 func (w *world) Uses(r refs.Ref) ([]Dependent, error)  { return w.uses[markOf(r)], w.fail("Uses") }
 func (w *world) Files(r refs.Ref) ([]Stored, error)    { return w.stored[markOf(r)], w.fail("Files") }

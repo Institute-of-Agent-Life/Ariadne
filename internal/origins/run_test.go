@@ -204,6 +204,14 @@ func measurement(study refs.Study) refs.Ref {
 	return refs.Ref{Study: study, Kind: "measurement", ID: "m1", Version: 1, SHA256: sum("m1")}
 }
 
+// told answers for measurements that nobody has made.
+type told struct {
+	Measures
+	sets func(refs.Ref) ([]refs.Ref, error)
+}
+
+func (x told) Datasets(of refs.Ref) ([]refs.Ref, error) { return x.sets(of) }
+
 func beside(ref refs.Ref, table string) string {
 	b, err := json.Marshal(sidecar{ref.Study, ref, sum(table)})
 	if err != nil {
@@ -223,10 +231,13 @@ func TestS01_R18_08_RunMeasured(t *testing.T) {
 	table, ref := "unit,value\nu1,1\n", measurement(t01)
 	with := func(more ...part) string { return l.run(append(slices.Clone(usual), more...)...) }
 	id := with(part{"data/any.csv", "input", table}, part{"data/Measurement.json", "input", beside(ref, table)}, part{"data/rest.csv", "input", "unit\nu2\n"})
+	l.Measures = nil
 	_, err = l.Run(id)
 	is(t, "nobody can follow it", err, refs.ErrKind)
+	_, err = l.Run(with(part{"data/rest.csv", "input", "unit\nu2\n"}))
+	is(t, "nobody can tell whether it is a table", err, refs.ErrKind)
 	asked := []refs.Ref{}
-	l.Measured = func(r refs.Ref) ([]refs.Ref, error) { asked = append(asked, r); return []refs.Ref{d}, nil }
+	l.Measures = told{l.m, func(r refs.Ref) ([]refs.Ref, error) { asked = append(asked, r); return []refs.Ref{d}, nil }}
 	x := l.of(id)
 	same(t, "asked", asked, []refs.Ref{ref})
 	same(t, "study", x.Measured, []refs.Study{t01})
@@ -243,10 +254,10 @@ func TestS01_R18_08_RunMeasured(t *testing.T) {
 			t.Errorf("%s: %s", name, text)
 		}
 	}
-	l.Measured = func(refs.Ref) ([]refs.Ref, error) { return nil, nil }
+	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return nil, nil }}
 	_, err = l.Run(id)
 	is(t, "made from nothing", err, refs.ErrNotFound)
-	l.Measured = func(refs.Ref) ([]refs.Ref, error) { return nil, refs.ErrDamaged }
+	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return nil, refs.ErrDamaged }}
 	_, err = l.Run(id)
 	is(t, "lost", err, refs.ErrDamaged)
 }

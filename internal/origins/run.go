@@ -2,7 +2,6 @@ package origins
 
 import (
 	"encoding/json"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +21,9 @@ const evidence = "evidence/files/"
 func (s *Store) Run(id string) (access.Run, error) {
 	if !fs.ID(id) {
 		return access.Run{}, refs.ErrInvalid
+	}
+	if s.given == nil {
+		s = s.round()
 	}
 	if s.Erased != nil {
 		old, err := s.Erased(id)
@@ -145,68 +147,4 @@ func files(r *baseline.Registered, x *access.Run) error {
 		x.Outputs = append(x.Outputs, access.Input{Path: f.Path, SHA256: f.SHA256, Of: []refs.Ref{}})
 	}
 	return err
-}
-
-// sidecar stands beside the table of a measurement and says which one it is.
-type sidecar struct {
-	Study       refs.Study `json:"study"`
-	Measurement refs.Ref   `json:"measurement"`
-	CSV         string     `json:"csv_sha256"`
-}
-
-// measured adds what the measurements among the inputs of a run were made from. One
-// that cannot be followed is an error, because nobody knows what it rests on.
-func (s *Store) measured(r *baseline.Registered, x *access.Run) error {
-	for i, f := range x.Inputs {
-		if !strings.HasPrefix(f.Path, evidence) || !strings.EqualFold(path.Base(f.Path), "measurement.json") {
-			continue
-		}
-		raw, err := r.Evidence(f.Path)
-		if err != nil {
-			return err
-		}
-		var side sidecar
-		if err = fs.Decode(raw, &side); err != nil {
-			return err
-		}
-		if side.Measurement.Study != side.Study || !fs.ID(side.Study.ID) {
-			return refs.ErrDamaged
-		}
-		if s.Measured == nil {
-			return refs.ErrKind
-		}
-		of, err := s.behind(side.Measurement)
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(x.Measured, side.Study) {
-			x.Measured = append(x.Measured, side.Study)
-		}
-		for n := range x.Inputs {
-			if in := &x.Inputs[n]; n == i || in.SHA256 == side.CSV {
-				in.Of = append(in.Of, of...)
-			}
-		}
-	}
-	return nil
-}
-
-// behind lists the batches of a measurement with their files.
-func (s *Store) behind(measurement refs.Ref) ([]refs.Ref, error) {
-	list, err := s.Measured(measurement)
-	if err != nil {
-		return nil, err
-	}
-	out := []refs.Ref{}
-	for _, d := range list {
-		of, err := s.dataset(d, nil)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, of...)
-	}
-	if len(out) == 0 {
-		return nil, refs.ErrNotFound
-	}
-	return out, nil
 }

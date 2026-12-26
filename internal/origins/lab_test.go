@@ -17,6 +17,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/measure"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -76,6 +77,7 @@ type lab struct {
 	t     testing.TB
 	dir   string
 	lib   *library.Store
+	m     *measure.Store
 	calls int
 }
 
@@ -92,6 +94,7 @@ func open(t testing.TB) *lab {
 	raw.Journal.External = raw
 	l.lib = &library.Store{Journal: raw.Journal}
 	l.Store = &Store{Runs: filepath.Join(l.dir, "runs"), Raw: raw}
+	l.measures()
 	return l
 }
 

@@ -48,6 +48,9 @@ func (t Target) check() error {
 // Origins tells what a thing was taken from. It is asked while locks of the
 // workspace and of a study may be held, so it must take none.
 type Origins interface {
+	// Round answers the same by one look at whatever tells of many things. It serves
+	// one Round of the store.
+	Round() Origins
 	// Under lists every source, batch, run and file that a dataset, a capture or a
 	// passage was taken from, however many steps lie between. A file is named by
 	// File. For one capture that is the file with its row and not the whole batch.
@@ -86,17 +89,19 @@ type Input struct {
 	Script bool `json:"script"`
 }
 
-// run also knows a run whose record cannot be read because files of it were
+func (s *Store) run(id string) (Run, error) { return s.Round().run(id) }
+
+// read also knows a run whose record cannot be read because files of it were
 // erased. That is so only if nothing else is wrong with it.
-func (s *Store) run(id string) (Run, error) {
-	x, e := s.Origins.Run(id)
+func (o *Round) read(id string) (Run, error) {
+	x, e := o.origins().Run(id)
 	if e == nil {
 		if x.ID != id {
 			return Run{}, unknown("运行来源", refs.ErrDamaged)
 		}
 		return x, nil
 	}
-	old, broken := s.Erased(id)
+	old, broken := o.s.Erased(id)
 	if broken == nil && old.State == Gap {
 		return old.Made, nil
 	}
@@ -108,7 +113,7 @@ func (o *Round) run(id string) (Run, error) {
 	if ok {
 		return x, nil
 	}
-	x, e := o.s.run(id)
+	x, e := o.read(id)
 	if e == nil {
 		o.runs[id] = x
 	}
@@ -196,13 +201,14 @@ func (s *Store) Check(study *refs.Study, use Use, t Target) error {
 type Round struct {
 	s        *Store
 	idle     func() bool
+	origins  func() Origins
 	known    map[refs.Study][]End
 	runs     map[string]Run
 	contents map[mark][]string
 }
 
 func (s *Store) Round() *Round {
-	return &Round{s, sync.OnceValue(s.idle), map[refs.Study][]End{}, map[string]Run{}, map[mark][]string{}}
+	return &Round{s, sync.OnceValue(s.idle), sync.OnceValue(func() Origins { return s.Origins.Round() }), map[refs.Study][]End{}, map[string]Run{}, map[mark][]string{}}
 }
 
 // idle says that no permission was ever recorded here, in any study. Then nothing
@@ -293,7 +299,7 @@ func (o *Round) CheckVersion(study *refs.Study, use Use, version refs.Ref) (refs
 	if e := o.s.wired(o.s.Origins != nil); e != nil {
 		return refs.Ref{}, e
 	}
-	list, e := o.s.Origins.Captures(version)
+	list, e := o.origins().Captures(version)
 	if e != nil {
 		return refs.Ref{}, unknown("采集记录", e)
 	}
@@ -339,7 +345,7 @@ func (o *Round) follow(study *refs.Study, t Target) (*walk, error) {
 		}
 		return w, e
 	}
-	under, e := o.s.Origins.Under(t)
+	under, e := o.origins().Under(t)
 	if e != nil {
 		return nil, unknown("来源", e)
 	}
@@ -580,7 +586,7 @@ func (o *Round) content(r refs.Ref) ([]string, error) {
 	if list, ok := o.contents[markOf(r)]; ok {
 		return list, nil
 	}
-	list, e := o.s.Origins.Contents(r)
+	list, e := o.origins().Contents(r)
 	if e != nil {
 		return nil, unknown("所撤内容的摘要", e)
 	}
