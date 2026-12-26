@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Mark } from '../../desk'
-import { roles, type Quoted, type Role } from '../../library'
+import { roles, statistics, type Quoted, type Role, type Statistic } from '../../library'
 import type { Ref, StudyId } from '../../research'
 import { Chip } from '../desk/parts'
 import { reason } from '../research/words'
@@ -88,6 +88,24 @@ export function Unseen({ lib, id, list, children }: { lib: Library; id: string; 
     {!!waits.length && <p role="status" data-testid={id + '-waits'}>还在读取 {versions(waits)}，读到之前{children}。</p>}
     {!!lost.length && <p className="lack" data-testid={id + '-lost'}>没有读到 {versions(lost)}，所以{children}。 <button onClick={() => void lib.reload('passages')}>重读</button></p>}
   </>
+}
+
+// Names each number of a list: what it is, its value with the unit and the interval, and
+// the version that prints it. Where two still read the same, their places tell them apart.
+type Numbered = Pick<Statistic, 'value' | 'unit' | 'interval' | 'passage' | 'value_span' | 'interval_span'> & { kind?: Statistic['kind'] }
+const stands = ([from, to]: [number, number]) => '第 ' + (from + 1) + ' 至 ' + to + ' 字'
+const parts: ((s: Numbered) => string)[] = [
+  s => (s.kind ? statistics[s.kind] + ' ' : '') + s.value + (s.unit === 'percent' && !/[%％]/.test(s.value) ? '%' : '') + (s.interval ? ' [' + s.interval.join(', ') + ']' : '') + ' · 取自 ' + s.passage.id + ' v' + s.passage.version,
+  s => ' ' + stands(s.value_span), s => s.interval_span ? '，区间在' + stands(s.interval_span) : ''
+]
+export function numbered(list: Numbered[], beside: Numbered[] = []): string[] {
+  const upTo = (s: Numbered, n: number) => parts.slice(0, n).map(part => part(s)).join('')
+  return list.map(s => {
+    const others = [...list, ...beside].filter(x => upTo(x, parts.length) !== upTo(s, parts.length))
+    let n = 1
+    while (others.some(x => upTo(x, n) === upTo(s, n))) n++
+    return upTo(s, n)
+  })
 }
 
 export const day = (at: string) => at && new Date(at).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })

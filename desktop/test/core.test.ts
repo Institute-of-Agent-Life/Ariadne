@@ -205,6 +205,22 @@ test('已有研究的编号照核心的规则最多两百个字，工作和任�
   }
 })
 
+test('文献里的编号照核心的规则最多两百个字，检索的工作编号不变', async () => {
+  const send = vi.fn().mockImplementation(async () => new Response('{}'))
+  vi.stubGlobal('fetch', send)
+  const of = '?study=reply&synthetic=true'
+  const routes = (id: string): [string, string][] => [...['starts', 'directions', 'library/sources', 'library/passages', 'library/claims', 'library/alignments'].map((k): [string, string] => ['GET', k + of + '&id=' + id + '&version=2']),
+    ['GET', 'library/passages/' + id + '/numbers' + of + '&version=1'], ['GET', 'library/sources/' + id + '/pages/1' + of + '&part=text&version=1'], ['GET', 'library/sources/' + id + '/changes' + of + '&from=s0'], ['GET', 'library/sources/s0/changes' + of + '&from=' + id],
+    ['POST', 'library/sources/' + id + '/status'], ['POST', 'library/claims/' + id + '/adopt']]
+  const ask = (method: string, path: string) => requestCore(address, method, '/v1/' + path, {})
+  const lengths = [1, 128, 129, 200]
+  for (const n of lengths) for (const [method, path] of routes('a'.repeat(n))) await ask(method, path)
+  expect(send).toHaveBeenCalledTimes(lengths.length * routes('a').length)
+  for (const id of ['a'.repeat(201), '.a', 'a%2Fb', '..']) for (const [method, path] of routes(id)) await expect(ask(method, path), method + ' ' + path).rejects.toThrow('接口路径或方法无效')
+  await ask('POST', 'library/searches/' + 'a'.repeat(128) + '/screening')
+  await expect(ask('POST', 'library/searches/' + 'a'.repeat(129) + '/screening')).rejects.toThrow('接口路径或方法无效')
+})
+
 test('显式回环 HTTP 默认端口有效', async () => {
   const local = { ...address, url: 'http://127.0.0.1:80' }
   expect(handshake(JSON.stringify(local))).toEqual(local)

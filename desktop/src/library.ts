@@ -1,3 +1,4 @@
+import { priced } from './desk'
 import { held, isRef, list, none, oneOf, sound, text, texts, words, type Any, type Obj, type Ref, type Source } from './research'
 
 // What the core keeps about the literature of a study. Spans count code points.
@@ -91,7 +92,8 @@ const searchStates = { prepared: 1, sent: 1, finished: 1, unverified: 1, not_run
 export type SearchState = keyof typeof searchStates
 export interface Listing { title: string; doi: string; access: 'full' | 'abstract' | 'none'; source: Ref | null }
 export interface Search {
-  job: string; state: SearchState; query: Query; labels: string[]; empty: string; problem: string; request_id: string; asks: number | null
+  job: string; state: SearchState; query: Query; labels: string[]; empty: string; problem: string; request_id: string
+  asks: number | null; agreed: number | null // the price that waits for the researcher, or that they accepted and that was not sent since
   record: (Query & { at: string; results: Listing[] | null; not_obtained: string[] | null; usage: Record<string, number> | null; provider_request_id: string }) | null
   screening: Obj<{ result: number; decision: 'include' | 'exclude'; reason: string }[] | null> | null
 }
@@ -128,6 +130,7 @@ export const shaped: Record<string, (x: any) => boolean> = {
   reviews: x => whole(x?.seq) && oneOf(x.kind, { opened: 1, settled: 1 }) && text(x.state) && isRef(x.target) && [x.reason, x.at].every(t => t === undefined || text(t)) &&
     (x.kind === 'opened' || parts(x.keep)) && (x.correction === undefined || isRef(x.correction)) && (x.passages === undefined || list(x.passages, isRef)) && (x.settles === undefined || list(x.settles, whole)),
   searches: x => texts(x, 'job', 'problem', 'empty', 'request_id') && oneOf(x.state, searchStates) && texts(x.query, 'library', 'discipline', 'query') && (x.query.filters === null || typeof x.query.filters === 'object' && Object.values(x.query.filters).every(text)) && none(x.labels, text) &&
+    (x.agreed === null || priced(x.agreed)) &&
     (x.record === null || texts(x.record, 'at') && none(x.record.results, r => texts(r, 'title', 'doi') && oneOf(r!.access, { full: 1, abstract: 1, none: 1 }) && (r!.source === null || isRef(r!.source))) && none(x.record.not_obtained, text)) &&
     (x.screening === null || isRef(x.screening?.ref) && none(x.screening.content, y => whole(y?.result) && texts(y, 'decision', 'reason'))),
   databases: x => texts(x, 'id') && list(x.disciplines, text) && list(x.allowed, text)

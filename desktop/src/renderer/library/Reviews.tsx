@@ -1,9 +1,9 @@
-import { pending, sameRef, statistics, type ReviewLine, type Verdict } from '../../library'
+import { pending, sameRef, type ReviewLine, type Verdict } from '../../library'
 import { Chip, Choice, Field } from '../desk/parts'
 import { noteKey } from '../treeGraph'
 import type { Place } from '../research/asking'
 import { drafts, Outcome, useDraft, useWrite } from '../research/writes'
-import { Cited, claimName, day, Empty, later, Missing, titled, unseen, Unseen, why, type TabProps } from './bits'
+import { Cited, claimName, day, Empty, later, Missing, numbered, titled, unseen, Unseen, why, type TabProps } from './bits'
 import type { Library } from './useLibrary'
 
 export function Reviews({ lib, go }: TabProps) {
@@ -24,9 +24,9 @@ export function Reviews({ lib, go }: TabProps) {
 function Settled({ lib, line: l }: { lib: Library; line: ReviewLine }) {
   const { got: claim, why: lost } = lib.claim(l.target), kept = l.state === 'kept'
   const quote = (i: number) => { const { ref } = claim!.content.passages[i], { got } = lib.passage(ref); return got ? '“' + got.content.quote + '”' : ref.id + ' v' + ref.version }
-  const number = (i: number) => { const s = claim!.content.statistics[i]; return statistics[s.kind] + ' ' + s.value }
+  const numbers = numbered(claim?.content.statistics ?? [])
   const words = (keep: boolean) => claim && [...claim.content.passages.flatMap((_, i) => !!l.keep?.passages?.includes(i) === keep ? [quote(i)] : []),
-    ...claim.content.statistics.flatMap((_, i) => !!l.keep?.statistics?.includes(i) === keep ? [number(i)] : [])].join('、')
+    ...claim.content.statistics.flatMap((_, i) => !!l.keep?.statistics?.includes(i) === keep ? [numbers[i]] : [])].join('、')
   return <div className="line" data-testid={'lib-settled-' + l.seq}><p><b>{kept ? '仍然成立' : '需要改写'}</b> · {claimName(lib, l.target)} v{l.target.version} · {l.reason} <small>{l.at && day(l.at)}</small></p>
     {claim ? <><p><small>保留了</small> {words(true) || '没有保留任何依据'}</p>{!!words(false) && <p><small>没有保留</small> {words(false)}</p>}</>
       : <p className="lack">{lost ? '主张 ' + l.target.id + ' v' + l.target.version + ' 没有读到，说不出保留了哪些 · ' + lost : '正在读取…'}</p>}</div>
@@ -49,6 +49,7 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
   const edit = (next: Partial<typeof v>) => change({ about: state || reason ? v.about : seqs, ...next })
   // Nobody can keep a sentence that is not on the screen, nor what rests on it.
   const cited = claim?.content.passages.map(p => p.ref) ?? [], { waits, lost: dark } = unseen(lib, cited), shown = !waits.length && !dark.length
+  const numbers = numbered(claim?.content.statistics ?? [])
   const seen = (i: number) => !!lib.passage(cited[i]).got
   const may = (i: number) => told && due!.passages![i].ok && seen(i), counts = (i: number) => told && due!.statistics![i].ok && v.passages.includes(due!.with![i])
   // A part that was ticked and may not be kept any more is shown, and not sent.
@@ -68,7 +69,7 @@ function Review({ lib, lines, shut, open }: { lib: Library; lines: ReviewLine[];
       {claim.content.passages.map((p, i) => <div key={JSON.stringify(p.ref)} className="weighed">
         {state === 'kept' && <label><input type="checkbox" data-testid={'lib-keep-' + i} checked={keep.passages.includes(i)} disabled={write.shut || shut || !may(i) && !keep.passages.includes(i)} onChange={() => flip('passages', i)} />仍可用</label>}
         <div>{hit.some(r => sameRef(r, p.ref)) && <Chip mark="blocked">受更正影响</Chip>}<Cited lib={lib} at={p.ref} role={p.role} open={open} />{told && stop(due!.passages![i])}</div></div>)}
-      {claim.content.statistics.map((s, i) => <div key={i}><p>{state === 'kept' && <input type="checkbox" aria-label={'保留统计量 ' + s.value} data-testid={'lib-keep-number-' + i} checked={keep.statistics.includes(i)} disabled={write.shut || shut || !counts(i) && !keep.statistics.includes(i)} onChange={() => flip('statistics', i)} />}{statistics[s.kind]} · <b>{s.value}</b>
+      {claim.content.statistics.map((_, i) => <div key={i}><p>{state === 'kept' && <input type="checkbox" aria-label={'保留统计量 ' + numbers[i]} data-testid={'lib-keep-number-' + i} checked={keep.statistics.includes(i)} disabled={write.shut || shut || !counts(i) && !keep.statistics.includes(i)} onChange={() => flip('statistics', i)} />}{numbers[i]}
         {state === 'kept' && told && due!.statistics![i].ok && seen(due!.with![i]) && !v.passages.includes(due!.with![i]) && <small className="faint"> 先勾选印着它的那条依据</small>}</p>{told && stop(due!.statistics![i])}</div>)}
       <Unseen lib={lib} id="lib-review" list={cited}>不能办结。勾选过的都留着</Unseen>
       {lapsed && <p className="lack" data-testid="lib-review-lapsed">勾选过的依据里，有的现在不能保留了，请先取消勾选。</p>}

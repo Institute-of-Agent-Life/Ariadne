@@ -1,4 +1,4 @@
-import { api } from '../../api'
+import { api, studyKey } from '../../api'
 import { priced } from '../../desk'
 import { alike, shaped, type Database, type Query, type Search } from '../../library'
 import type { StudyId, Unread } from '../../research'
@@ -15,6 +15,7 @@ async function reading(study: StudyId) {
 }
 const readable = (s?: Search): s is Search => !!s && !s.problem && !!s.query.library && !!s.query.discipline && !!s.query.query.trim()
 const unread = '这次检索的登记内容现在读不完整，不能核对会送出什么，所以没有送出'
+const missing = '现在没有找到这次检索原来的登记，不能核对会送出什么，所以没有送出'
 
 // The search that a researcher goes on with. Nothing of it leaves the machine unless
 // all that it asks for can be read.
@@ -39,11 +40,17 @@ export async function stands(k: Kept): Promise<{ done?: boolean; over?: boolean;
     if (!priced(now)) return { why: '没有读到这个数据库现在的费用，所以没有送出' }
     if (s.asks !== amount || now !== amount) return { over: true, why: '费用变了：你当时确认的是 ' + amount + '，登记的是 ' + s.asks + '，现在是 ' + now + '。没有送出，请在检索里按现在的费用重新确认' }
   } else if (k.path === 'library/searches') {
-    // One that goes on with a search that was registered before needs its record.
-    const on = !!k.place?.form.startsWith('again.')
-    const now = await reading(study).catch(e => { if (on) throw e })
-    const s = now?.searches.find(x => x.request_id === k.id)
-    if (s ? !readable(s) || !alike(s.query, k.body as unknown as Query) : on && now?.lost) return { why: unread }
+    const body = k.body as unknown as Query, start = 'again.' + studyKey(study) + '.'
+    // One that goes on with a search needs the very search that it goes on with. As long
+    // as that is not found, nobody knows what it would do.
+    const job = k.place?.form.startsWith(start) ? k.place.form.slice(start.length) : undefined
+    const now = await reading(study).catch(e => { if (job !== undefined) throw e })
+    const s = now?.searches.find(x => job === undefined ? x.request_id === k.id : x.job === job)
+    if (s && (!readable(s) || !alike(s.query, body))) return { why: unread }
+    if (job === undefined) return
+    if (!s) return { why: now?.lost ? unread : missing }
+    // The core names no request for one that is over. Its results are there already.
+    if (s.request_id !== k.id) return s.state === 'finished' && !s.request_id ? { done: true, why: '' } : { why: missing }
   }
 }
 // The words of the search that the researcher had in front of them when they agreed.

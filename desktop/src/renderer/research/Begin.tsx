@@ -9,7 +9,7 @@ import { PaperRows, Stuck, useImport } from './Import'
 import { pick } from './importing'
 import { unborn, type Place } from './asking'
 import { studyNode } from '../treeGraph'
-import { useSaved } from '../desk/useDesk'
+import { useSaved, wordsOf } from '../desk/useDesk'
 import type { Research } from './useResearch'
 import { drafts, Outcome, useDraft, useWrite } from './writes'
 import { beginIcons } from './words'
@@ -60,10 +60,11 @@ export function Begin({ research, study, open, headed, children }: {
   })
   const save = () => bring.attempt('正在保存…', async () => {
     edit({}) // the id of the study outlives the window, so that nothing is imported twice
+    const was = wordsOf(name)
     const literature = kind === 'literature' ? (await bring.bring()).map(ref => ({ ref })) : null
     const made = await write.send({ base_version: unborn, kind, original: draft.text, question: kind === 'question' ? questionOf(draft.five) : null,
       phenomenon: kind === 'phenomenon' ? { scene: draft.scene, observation: '', falsifiers: lines(draft.falsifiers) } : null,
-      literature, data: kind === 'data' ? draft.data : null }, { draft: [name, draft], done: () => bring.setSkipped([]) })
+      literature, data: kind === 'data' ? draft.data : null }, { draft: [name, draft], was, done: () => bring.setSkipped([]) })
     if (made) open(made.ref.study)
   })
   const again = async () => {

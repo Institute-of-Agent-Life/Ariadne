@@ -24,7 +24,7 @@ const opened = (seq: number, target: Ref): ReviewLine => ({ seq, kind: 'opened',
 // What the core lets a review keep. Each number stands in the first passage.
 const fine = { ok: true, reasons: [] }
 const due = (target: Ref, settles: number[], passages = 1, more = {}) => ({ target, settles, passages: Array(passages).fill(fine), statistics: [], with: [], problem: '', ...more })
-const search = (over: Partial<Search>): Search => ({ job: 'job-1', state: 'finished', query: { library: 'one', discipline: '心理学', query: '回复速度', filters: {} }, record: null, labels: [], empty: '', problem: '', request_id: '', asks: null, screening: null, ...over })
+const search = (over: Partial<Search>): Search => ({ job: 'job-1', state: 'finished', query: { library: 'one', discipline: '心理学', query: '回复速度', filters: {} }, record: null, labels: [], empty: '', problem: '', request_id: '', asks: null, agreed: null, screening: null, ...over })
 const fail = (code: string, message: string, more = {}) => ({ error: { code, message, run: null }, ...more })
 const lost = fail('internal', '没有答复')
 
@@ -36,7 +36,8 @@ let answer: (path: string, body: Record<string, unknown>) => unknown
 const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
   if (method === 'GET') {
     const name = /^\/v1\/library\/(\w+)\?study=reply&synthetic=true$/.exec(path)?.[1]
-    if (name && lists[name]) return lists[name]
+    const list = name && lists[name]
+    if (list) return list
     if (path in other) return other[path]
     throw Error('意外请求 ' + path)
   }
@@ -1004,7 +1005,7 @@ test('改写主张时，表单上没有的测量方式和概念引用照新版�
     return fail('stale', '已有新版本')
   }
   await click('claim-save')
-  for (const now of ['新量表', '能测', '取自 p1 v1 第 3 至 6 字']) expect(el('start-newer').textContent).toContain(now)
+  for (const now of ['新量表', '能测', '系数 0.42 · 取自 p1 v1']) expect(el('start-newer').textContent).toContain(now)
   await press(button('看过 v2 了，按我填的保存成下一版'))
   answer = () => claimed('c1', {}, {}, 3)
   await click('claim-save')
@@ -1962,7 +1963,7 @@ test('两版摘录里位置相同的数分开列，加上的就是选的那一�
   await show()
   await tab('claims')
   await click('claim-edit')
-  expect([...el('claim-number').querySelectorAll('option')].map(o => o.textContent)).toEqual(['不加', '0.4 · 旧的 0.4 · v1', '0.5 · 新的 0.5 · v2'])
+  expect([...el('claim-number').querySelectorAll('option')].map(o => o.textContent)).toEqual(['不加', '0.4 · 取自 p1 v1 · 旧的 0.4', '0.5 · 取自 p1 v2 · 新的 0.5'])
   await type('claim-number', numberAt('p1', [3, 6]))
   await type('claim-number-kind', 'corr')
   await click('claim-number-add')
@@ -2070,4 +2071,315 @@ test('支持依据和背景依据一起受影响时两样都说；同页同段�
   papers([place(2, 'retracted')])
   await again()
   expect(all('lib-places').map(x => x.textContent).join()).not.toContain('v2 的原文')
+})
+
+// ---- What goes on without an answer, and what is typed meanwhile.
+const waits = (over: Partial<Search> = {}) => ({ searches: [search({ state: 'prepared', request_id: 'r1', ...over })], unread: [] })
+async function resent() {
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  lists.searches = waits({ agreed: 3 })
+  await show()
+  await tab('searches')
+  answer = () => lost
+  await click('lib-resend')
+  expect(writes.map(w => w.path)).toEqual(['/v1/library/searches'])
+}
+const absent: [string, Record<string, unknown>][] = [['清单是空的', { searches: [], unread: [] }], ['只有别的检索', { searches: [search({ job: 'job-2', state: 'prepared', request_id: 'r2' })], unread: [] }],
+  ['同一笔换了请求', waits({ request_id: 'r2' })], ['同一笔内容不同', waits({ query: { library: 'one', discipline: '心理学', query: '别的', filters: {} } })], ['完成的内容不同', { searches: [search({ query: { library: 'one', discipline: '心理学', query: '别的', filters: {} } })], unread: [] }]]
+test.each(Object.entries(enter).flatMap(([where, reach]) => absent.map(([what, now]) => [where, what, reach, now] as const)))('续送没有答复，在%s再问时%s：不送，照样等着；找到原来那一笔再送', async (_, what, reach, now) => {
+  await resent()
+  await reach()
+  lists.searches = now
+  await press(button('用原请求再问一次'))
+  expect(writes).toHaveLength(1)
+  expect(kept().map(k => k.path)).toEqual(['library/searches'])
+  if (!what.startsWith('同一笔')) await elsewhere() // no search on the page can tell of it
+  expect(text()).toContain('所以没有送出')
+  lists.searches = waits({ agreed: 3 })
+  answer = () => ({})
+  await press(button('用原请求再问一次'))
+  expect(writes[1]).toEqual(writes[0])
+})
+test.each(Object.entries(enter))('续送其实已经完成：在%s再问，直接取回结果，不再送', async (_, reach) => {
+  await resent()
+  await reach()
+  lists.searches = { searches: [search({ record: { library: 'one', discipline: '心理学', query: '回复速度', filters: {}, at: '2026-12-01T00:00:00Z', results: [], not_obtained: [], usage: {}, provider_request_id: 'p' }, empty: '没有找到' })], unread: [] }
+  await press(button('用原请求再问一次'))
+  expect(writes).toHaveLength(1)
+  expect(kept()).toEqual([])
+  await enter['检索里']()
+  expect(el('lib-search-state').textContent).toBe('已完成')
+  expect(el('lib-nothing').textContent).toContain('没有找到')
+})
+
+test('确认过、还没送出的检索写明这一点，不再要求确认；费用变了或确认读不到时不照送', async () => {
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  lists.searches = waits({ agreed: 3 })
+  await show()
+  await tab('searches')
+  expect(el('lib-search-state').textContent).toBe('已确认，还没送出')
+  expect(el('lib-agreed').textContent).toContain('已经确认过这次费用收费 3')
+  expect(all('lib-accept')).toHaveLength(0)
+  lists.databases = { databases: [{ ...one, price: 5 }], executor: 'fp-local' }
+  await again()
+  expect(el('lib-price-moved').textContent).toContain('你确认时收费 3，现在收费 5')
+  expect(all('lib-accept').length + all('lib-resend').length).toBe(0)
+  lists.searches = waits({ agreed: null, problem: '费用的确认记录损坏或无法读取，不知道是否已经同意' })
+  await again()
+  for (const id of ['lib-accept', 'lib-requote', 'lib-resend']) expect(all(id), id).toHaveLength(0)
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  lists.searches = waits({ agreed: 3 })
+  await again()
+  answer = () => ({})
+  await click('lib-resend')
+  expect(writes.map(w => [w.path, w.body.request_id])).toEqual([['/v1/library/searches', 'r1']])
+})
+test.each(Object.entries(enter))('确认已经生效、检索还没送出：在%s再问，不再确认一次', async (where, reach) => {
+  await agreed()
+  await reach()
+  lists.searches = waits({ agreed: 3 })
+  answer = () => ({})
+  await press(button('用原请求再问一次'))
+  expect(writes.map(w => w.path)).toEqual(where === '检索里' ? ['/v1/budget/confirm', '/v1/library/searches'] : ['/v1/budget/confirm'])
+  expect(kept()).toEqual([])
+})
+
+// late holds one reading back until the test lets it go.
+const late = (put: (x: unknown) => void) => { let go!: (x: unknown) => void; put(new Promise(done => { go = done })); return (x: unknown) => act(async () => go(x)) }
+const ends: [string, () => unknown, boolean][] = [['成功', () => ({}), false], ['答复丢了再问', () => lost, true]]
+test.each(ends)('授权之前先读策略，读的时候改了时限：%s，改过的留着，送出的是按下时的', async (_, first, twice) => {
+  lists.databases = { databases: [{ ...one, allowed: [] }], executor: 'fp-local' }
+  const policy = { schema: 'p', study: 'reply', synthetic: true, version: 4, grants: null, always_ask: null, channels: null }
+  const go = late(x => { other['/v1/policy/reply?synthetic=true'] = x })
+  await show()
+  await tab('searches')
+  await type('lib-allow-hours', '24')
+  answer = first
+  await click('lib-allow-save')
+  await type('lib-allow-hours', '8')
+  await go(policy)
+  const hours = (Date.parse((writes[0].body as any).body.policy.grants[0].expires_at) - Date.now()) / 3600_000
+  expect(hours).toBeGreaterThan(23)
+  if (twice) {
+    await reopen()
+    await tab('searches')
+    expect(el<HTMLInputElement>('lib-allow-hours').value).toBe('24') // of the request
+    answer = () => ({})
+    await press(button('用原请求再问一次'))
+    expect(writes[1]).toEqual(writes[0])
+  }
+  expect(el<HTMLInputElement>('lib-allow-hours').value).toBe('8')
+  await reopen()
+  await tab('searches')
+  expect(el<HTMLInputElement>('lib-allow-hours').value).toBe('8')
+})
+test('已确认的金额读不懂时，不当成确认过，也不当成没有确认', async () => {
+  for (const agreed of [undefined, -1, 1.5, '3']) {
+    lists.databases = { databases: [one], executor: 'fp-local' }
+    lists.searches = waits({ asks: 3, agreed: agreed as number })
+    await reopen()
+    await tab('searches')
+    for (const id of ['lib-accept', 'lib-resend', 'lib-requote']) expect(all(id), agreed + ' ' + id).toHaveLength(0)
+  }
+  lists.searches = waits({ asks: 3 })
+  await reopen()
+  await tab('searches')
+  expect(all('lib-accept')).toHaveLength(1)
+})
+test.each(['单独续送', '确认之后续送'].flatMap(how => ends.map(([what, first, twice]) => [how, what, first, twice] as const)))('%s之前先读登记，读的时候写的新检索留着：%s', async (how, _, first, twice) => {
+  const confirms = how !== '单独续送'
+  lists.databases = { databases: [one], executor: 'fp-local' }
+  await show()
+  await tab('searches')
+  await type('lib-query', '回复速度')
+  await click('lib-preview')
+  let id = ''
+  answer = (_, body) => { id = String(body.request_id); lists.searches = waits({ asks: confirms ? 3 : null, agreed: confirms ? null : 3, request_id: id }); return fail('budget', '等待费用确认') }
+  await click('lib-send')
+  // After an agreement the page reads the list, and then what is registered is read.
+  let release!: (x: unknown) => void, reads = 0
+  const now = waits({ agreed: 3, request_id: id }), held = new Promise(done => { release = done })
+  const put = (get: () => unknown) => Object.defineProperty(lists, 'searches', { configurable: true, get, set: x => put(() => x) })
+  put(() => ++reads === (confirms ? 2 : 1) ? held : confirms && !writes[1] ? waits({ asks: 3, request_id: id }) : now)
+  answer = path => path.endsWith('confirm') ? {} : first()
+  await click(confirms ? 'lib-accept' : 'lib-resend')
+  expect(writes.filter(w => w.path.endsWith('searches'))).toHaveLength(1)
+  await type('lib-query', '另一条')
+  await act(async () => release(now))
+  put(() => now)
+  expect(writes.filter(w => w.path.endsWith('searches'))).toHaveLength(2)
+  if (twice) {
+    await reopen()
+    await tab('searches')
+    expect(el<HTMLInputElement>('lib-query').value).toBe('另一条')
+    answer = () => ({})
+    await press(button('用原请求再问一次'))
+  }
+  expect(writes.at(-1)!.body).toMatchObject({ request_id: id, query: '回复速度' })
+  expect(kept()).toEqual([])
+  expect(el<HTMLInputElement>('lib-query').value).toBe('另一条')
+  await reopen()
+  await tab('searches')
+  expect(el<HTMLInputElement>('lib-query').value).toBe('另一条')
+})
+
+// ---- Nobody takes over a sentence that they could not see.
+const cites = (...list: [string, number][]) => list.map(([id, version]) => ({ ref: ref('passage', id, version), role: 'support' as const }))
+test('引用的那一版摘录还没显示出来，不能采纳：在读、读不到和不是同一份分开说；显示之后才能采纳', async () => {
+  lists.passages = { passages: [quoted('p2', '二'), moved(quoted('p1', '新的一句'))], unread: [] }
+  lists.claims = { claims: [claimed('c1', { passages: cites(['p1', 1], ['p2', 1]) })], unread: [] }
+  const go = late(x => { other[at('passages', 'p1')] = x })
+  await show()
+  await tab('claims')
+  await click('claim-adopt')
+  await type('claim-reason', '读过原文')
+  expect(el('claim-adopt-save').disabled).toBe(true)
+  expect(el('claim-adopt-waits').textContent).toContain('p1 v1')
+  expect(all('claim-adopt-lost')).toHaveLength(0)
+  await go(fail('damaged', '记录损坏'))
+  expect(all('claim-adopt-waits')).toHaveLength(0)
+  expect(el('claim-adopt-lost').textContent).toContain('没有读到 p1 v1，所以不能采纳')
+  expect(el('lib-cite-unread').textContent).toContain('记录损坏')
+  expect(el('claim-adopt-save').disabled).toBe(true)
+  other[at('passages', 'p1')] = { passages: [{ ...quoted('p1', '被改过'), ref: { ...ref('passage', 'p1'), sha256: 'another' } }] }
+  await press([...el('claim-adopt-lost').querySelectorAll('button')].at(-1))
+  expect(el('lib-cite-unread').textContent).toContain('不是当时引用的那一份')
+  expect(el('claim-adopt-save').disabled).toBe(true)
+  await click('claim-adopt-save')
+  expect(writes).toHaveLength(0)
+  other[at('passages', 'p1')] = { passages: [quoted('p1', '旧的一句')] }
+  await press([...el('claim-adopt-lost').querySelectorAll('button')].at(-1))
+  expect(el('claim-c1').querySelector('details')!.open).toBe(true)
+  expect(el('lib-passage-p1').textContent).toContain('旧的一句')
+  expect(el<HTMLInputElement>('claim-reason').value).toBe('读过原文')
+  answer = () => lost
+  await click('claim-adopt-save')
+  expect(writes[0].body).toMatchObject({ base_version: 1, reason: '读过原文' })
+})
+test('主张出了新版：新版引用的摘录没有显示出来，不能说看过，也不能采纳', async () => {
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
+  lists.claims = { claims: [claimed('c1')], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-adopt')
+  await type('claim-reason', '读过原文')
+  other[at('passages', 'p2')] = fail('damaged', '记录损坏')
+  lists.claims = { claims: [claimed('c1', { passages: cites(['p2', 1]) }, {}, 2)], unread: [] }
+  await again()
+  const agree = () => button('看过 v2 了，按我填的保存成下一版')!
+  expect(agree().disabled).toBe(true)
+  expect(el('claim-adopt-lost').textContent).toContain('p2 v1')
+  other[at('passages', 'p2')] = { passages: [quoted('p2', '二')] }
+  await again()
+  expect(agree().disabled).toBe(false)
+  await press(agree())
+  expect(el('claim-adopt-save').disabled).toBe(false)
+})
+
+test('已经引用而与原文不符的摘录写明版本和作用，可以移除，不能新引用；它的统计量要去掉才能保存', async () => {
+  const bad = { check: 'quote_mismatch' as const }, number = { kind: 'coef', value: '0.4', unit: 'raw', interval: null, passage: ref('passage', 'p1'), value_span: [3, 6], interval_span: null, check: 'ok' }
+  other[numbersOf('p1')] = { numbers: [{ value: '0.4', span: [3, 6], percent: false }], intervals: [] }
+  other[numbersOf('p1', 2)] = { numbers: [], intervals: [] }
+  other[at('passages', 'p1', 2)] = { passages: [moved(quoted('p1', '新的 0.4'))] }
+  lists.passages = { passages: [quoted('p1', '旧的 0.4', bad), quoted('p3', '别的', bad)], unread: [] }
+  lists.claims = { claims: [claimed('c1', { passages: [{ ref: ref('passage', 'p1'), role: 'support' }, { ref: ref('passage', 'p1', 2), role: 'against' }], statistics: [number] as never }, { missing: ['quote_mismatch'] })], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-edit')
+  expect(el('claim-cite-bad').textContent).toContain('你引用了它的 v1（支持）')
+  for (const id of ['claim-role-p1', 'claim-role-p3', 'claim-number']) expect(all(id), id).toHaveLength(0)
+  await press(el('claim-cite-bad').querySelector('button'))
+  expect(all('claim-cite-bad')).toHaveLength(0)
+  expect(el('claim-number-loose').textContent).toContain('取自 p1 v1')
+  expect(el('claim-save').disabled).toBe(true)
+  await press(el('claim-numbers').querySelector('p button'))
+  answer = () => lost
+  await click('claim-save')
+  expect(writes[0].body).toMatchObject({ passages: [{ ref: ref('passage', 'p1', 2), role: 'against' }], statistics: [] })
+})
+
+// ---- Numbers that look the same are told apart wherever one is chosen or listed.
+const said = (more: Record<string, unknown>) => ({ kind: 'coef', value: '5', unit: 'raw', interval: null, passage: ref('passage', 'p1'), value_span: [0, 1], interval_span: null, check: 'ok', ...more })
+const alikes: [string, ReturnType<typeof said>[], string[]][] = [
+  ['同一句里重复的数', [said({}), said({ value_span: [4, 5] })], ['系数 5 · 取自 p1 v1 第 1 至 1 字', '系数 5 · 取自 p1 v1 第 5 至 5 字']],
+  ['同值不同单位', [said({}), said({ unit: 'percent', value_span: [4, 5] })], ['系数 5 · 取自 p1 v1', '系数 5% · 取自 p1 v1']],
+  ['同值不同区间', [said({ interval: ['1', '9'], interval_span: [8, 11] }), said({ interval: ['2', '8'], interval_span: [12, 15] })], ['系数 5 [1, 9] · 取自 p1 v1', '系数 5 [2, 8] · 取自 p1 v1']],
+  ['区间也同值', [said({ interval: ['1', '9'], interval_span: [8, 11] }), said({ interval: ['1', '9'], interval_span: [12, 15] })], ['系数 5 [1, 9] · 取自 p1 v1 第 1 至 1 字，区间在第 9 至 11 字', '系数 5 [1, 9] · 取自 p1 v1 第 1 至 1 字，区间在第 13 至 15 字']],
+  ['同值取自不同摘录', [said({}), said({ passage: ref('passage', 'p2') })], ['系数 5 · 取自 p1 v1', '系数 5 · 取自 p2 v1']]]
+test.each(alikes)('看起来一样的统计量，在主张、草稿、复核和办结记录里都分得开：%s', async (_, list, names) => {
+  const target = ref('claim', 'c1'), passages = cites(['p1', 1], ['p2', 1])
+  for (const id of ['p1', 'p2']) other[numbersOf(id)] = { numbers: [], intervals: [] }
+  lists.passages = { passages: [quoted('p1', '一'), quoted('p2', '二')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { status: 'adopted', passages, statistics: list as never })], unread: [] }
+  lists.reviews = { reviews: [opened(1, target)], due: [due(target, [1], 2, { statistics: [fine, fine], with: list.map(s => s.passage.id === 'p1' ? 0 : 1) })], unread: [] }
+  await show()
+  await tab('claims')
+  expect(all('claim-statistic').map(x => x.textContent!.replace(' 与原文相符', ''))).toEqual(names)
+  await click('claim-edit')
+  expect([...el('claim-numbers').querySelectorAll('p')].map(x => x.textContent!.replace(' 去掉', ''))).toEqual(names)
+  await tab('reviews')
+  const chosen = async () => {
+    await type('lib-review-state', 'kept')
+    for (const id of ['lib-keep-0', 'lib-keep-1']) if (!el<HTMLInputElement>(id).checked) await click(id)
+    expect([0, 1].map(i => el('lib-keep-number-' + i).getAttribute('aria-label'))).toEqual(names.map(n => '保留统计量 ' + n))
+    expect([0, 1].map(i => el('lib-keep-number-' + i).closest('p')!.textContent)).toEqual(names)
+  }
+  await chosen()
+  await click('lib-keep-number-1')
+  await type('lib-review-reason', '第二个没有变')
+  await reopen()
+  await tab('reviews')
+  await chosen()
+  expect([0, 1].map(i => el<HTMLInputElement>('lib-keep-number-' + i).checked)).toEqual([false, true])
+  answer = () => {
+    lists.reviews = { reviews: [opened(1, target), { seq: 2, kind: 'settled', target, state: 'kept', settles: [1], keep: { passages: [0, 1], statistics: [1] }, reason: '第二个没有变', at: '2026-12-01T00:00:00Z' }], due: [], unread: [] }
+    return {}
+  }
+  await click('lib-review-save')
+  expect(writes[0].body.keep).toEqual({ passages: [0, 1], statistics: [1] })
+  expect(el('lib-settled-2').textContent).toContain('保留了 “一”、“二”、' + names[1] + '没有保留 ' + names[0])
+})
+test('别人的新版和我填的数只差位置时，两边都写明位置', async () => {
+  other[numbersOf('p1')] = { numbers: [], intervals: [] }
+  lists.passages = { passages: [quoted('p1', '一')], unread: [] }
+  lists.claims = { claims: [claimed('c1', { statistics: [said({})] as never })], unread: [] }
+  await show()
+  await tab('claims')
+  await click('claim-edit')
+  await type('claim-text', '我的说法')
+  expect(el('claim-numbers').textContent).toContain('系数 5 · 取自 p1 v1 去掉')
+  lists.claims = { claims: [claimed('c1', { statistics: [said({ value_span: [4, 5] })] as never }, {}, 2)], unread: [] }
+  await again()
+  expect(el('start-newer').textContent).toContain('系数 5 · 取自 p1 v1 第 5 至 5 字')
+  expect(el('claim-numbers').textContent).toContain('系数 5 · 取自 p1 v1 第 1 至 1 字')
+})
+test('原句里可选的数看起来一样时分得开，加上的就是选的那一个，重开后还是它', async () => {
+  other[numbersOf('p1')] = { numbers: [{ value: '5', span: [0, 1], percent: false }, { value: '5', span: [4, 5], percent: false }, { value: '5', span: [6, 7], percent: true }], intervals: [{ values: ['1', '9'], span: [8, 11], percent: false }, { values: ['1', '9'], span: [12, 15], percent: false }] }
+  other[numbersOf('p2')] = { numbers: [{ value: '5', span: [0, 1], percent: false }], intervals: [] }
+  lists.passages = { passages: [quoted('p1', '一'), quoted('p2', '二')], unread: [] }
+  await show()
+  await tab('claims')
+  await fill('甲')
+  for (const id of ['p1', 'p2']) await type('claim-role-' + id, 'support')
+  const options = (id: string) => [...el(id).querySelectorAll('option')].slice(1).map(o => o.textContent)
+  expect(options('claim-number')).toEqual(['5 · 取自 p1 v1 第 1 至 1 字 · 一', '5 · 取自 p1 v1 第 5 至 5 字 · 一', '5% · 取自 p1 v1 · 一', '5 · 取自 p2 v1 · 二'])
+  await type('claim-number', numberAt('p1', [4, 5]))
+  expect(options('claim-number-range')).toEqual(['1 至 9 · 第 9 至 11 字', '1 至 9 · 第 13 至 15 字'])
+  await type('claim-number-range', '[12,15]')
+  await type('claim-number-kind', 'coef')
+  await click('claim-number-add')
+  await type('claim-number', numberAt('p1', [0, 1]))
+  await type('claim-number-range', '[12,15]')
+  await type('claim-number-kind', 'coef')
+  await click('claim-number-add')
+  await reopen()
+  await tab('claims')
+  await click('claim-new')
+  const added = () => [...el('claim-numbers').querySelectorAll('p')].map(x => x.textContent!.replace(' 去掉', ''))
+  expect(added()).toEqual(['系数 5 [1, 9] · 取自 p1 v1 第 5 至 5 字', '系数 5 [1, 9] · 取自 p1 v1 第 1 至 1 字'])
+  await press(el('claim-numbers').querySelectorAll('p button')[1])
+  expect(added()).toEqual(['系数 5 [1, 9] · 取自 p1 v1'])
+  answer = () => lost
+  await click('claim-save')
+  expect(writes[0].body.statistics).toEqual([{ kind: 'coef', value: '5', unit: 'raw', interval: ['1', '9'], passage: ref('passage', 'p1'), value_span: [4, 5], interval_span: [12, 15] }])
 })

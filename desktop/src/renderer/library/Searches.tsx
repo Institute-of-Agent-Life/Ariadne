@@ -8,7 +8,7 @@ import { Amount, Chip, Choice, Field, Problem } from '../desk/parts'
 import { newID, useUnanswered } from '../desk/requests'
 import { Inexact } from '../desk/Rules'
 import { Settle, SettleCost, settling } from '../desk/Settle'
-import { save, savedAs, useAction } from '../desk/useDesk'
+import { save, savedAs, useAction, wordsOf } from '../desk/useDesk'
 import { Act } from '../research/fields'
 import { Conflict, drafts, nextOf, Outcome, useDraft, useDraftOn, useWrite } from '../research/writes'
 import type { Base } from '../../research'
@@ -105,6 +105,7 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
   const [draft, edit] = useDraft(at, { hours: '' }), [odd, setOdd] = useState<string[]>([])
   const n = whole(draft.hours)
   const allow = () => run(async () => {
+    const was = wordsOf(at.form)
     const { loss, ...now } = await api<Policy>('policy/' + encodeURIComponent(study.id) + '?synthetic=' + study.synthetic)
     if (now.study && !about(now, { study: study.id, synthetic: study.synthetic })) throw Error('读到的策略属于另一个研究 · ' + now.study)
     if (loss) throw Error('策略有版本遗失，没有发布。请先到“工作”页看过缺了什么，再重新发布策略')
@@ -113,7 +114,7 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
     if (large.length) return
     const grant: Grant = { id: 'grant-' + newID(), executor_fingerprint: lib.executor, action: 'search_library', limits: {}, expires_at: new Date(Date.now() + n! * 3600_000).toISOString(),
       object: { study: study.id, synthetic: study.synthetic, base_run_sha256: '', selection: '', selection_version: 0, scopes: null, scripts: null, runless: { study, run: null, libraries: [{ id: database.id, disciplines: [discipline] }] } } }
-    await write.send({ base_version: now.version as Base, policy: { ...now, study: study.id, synthetic: study.synthetic, grants: [...now.grants ?? [], grant] } }, { method: 'CONFIRM', wrapped: true, draft: [at.form, draft] })
+    await write.send({ base_version: now.version as Base, policy: { ...now, study: study.id, synthetic: study.synthetic, grants: [...now.grants ?? [], grant] } }, { method: 'CONFIRM', wrapped: true, draft: [at.form, draft], was })
   })
   return <div className="warning" data-testid="lib-allow"><p>你还没有允许这个研究检索 {database.id} 的 {discipline}。</p>
     <fieldset disabled={write.shut}><Amount id="lib-allow-hours" label="允许多少小时" value={draft.hours} set={hours => edit({ hours })} />
@@ -123,7 +124,7 @@ function Allow({ lib, database, discipline }: { lib: Library; database: Database
 
 function Found({ search: s, lib }: { search: Search; lib: Library }) {
   const { study } = lib, database = lib.databases.find(d => d.id === s.query.library), results = s.record?.results ?? []
-  const [text, mark] = s.state === 'prepared' && s.asks !== null ? ['等你确认费用', 'waiting'] as const : states[s.state]
+  const [text, mark] = s.state !== 'prepared' ? states[s.state] : s.asks !== null ? ['等你确认费用', 'waiting'] as const : s.agreed !== null ? ['已确认，还没送出', 'waiting'] as const : states.prepared
   const read = () => lib.reload('searches', 'databases'), { busy, run, error, setError } = useAction(read)
   // Agreeing to the price and sending are two steps of the core, and the answer to
   // either can be lost. The second goes on with the very request that waits, so that it
@@ -138,12 +139,12 @@ function Found({ search: s, lib }: { search: Search; lib: Library }) {
   const resend = async (first?: boolean) => {
     // The form above may still hold the same words, and is done with once they are sent.
     const name = drafts.about(study, 'search'), { filters, ...words } = contentOf(s.query)
-    const own = !Object.keys(filters).length && JSON.stringify(savedAs(name)) === JSON.stringify(words)
+    const own = !Object.keys(filters).length && JSON.stringify(savedAs(name)) === JSON.stringify(words), was = wordsOf(name)
     let made: unknown
     setError('')
     try {
       // What was on screen may be older than the record that this goes on with.
-      made = await (first ? again.again() : again.send(contentOf((await registered(study, s.job)).query), { id: s.request_id, ...own && { draft: [name, words] as [string, unknown] } }))
+      made = await (first ? again.again() : again.send(contentOf((await registered(study, s.job)).query), { id: s.request_id, ...own && { draft: [name, words] as [string, unknown], was } }))
     } catch (e) { setError((e as Error).message) }
     if (made && own) next(name, { ...words, query: '' })
     if (!made) await read()
@@ -166,9 +167,11 @@ function Found({ search: s, lib }: { search: Search; lib: Library }) {
     {open && !s.problem && <Leaving q={s.query} />}
     {open && !s.request_id && <p>{s.asks !== null ? '它是助手要求的，请到“工作”页办理。' : '它在等你批准，请到“工作”页办理。'}</p>}
     {open && !!s.request_id && !s.problem && (current === undefined || s.asks !== null && asks === undefined ? <div data-testid="lib-asks-unread"><p className="warning">没有读到这次检索现在的费用，所以还不能确认。它还没有送出。</p>{reread}</div>
-      : s.asks === null ? <div data-testid="lib-go-on"><p>已经登记，还没有送出。数据库现在的费用是<b>{price(current)}</b>。费用和你确认过的不同时，核心不会送出，会请你再确认。</p>
+      : s.agreed !== null && s.agreed === current ? <div data-testid="lib-agreed"><p>你已经确认过这次费用<b>{price(current)}</b>，检索还没有送出。接着送出不用再确认。</p>
         <Act main icon="compass" id="lib-resend" disabled={shut} onClick={() => void resend()}>接着送出</Act></div>
-      : asks !== current ? <div data-testid="lib-price-moved"><p className="warning">数据库改过费用：登记时<b>{price(asks)}</b>，现在<b>{price(current)}</b>。先前的费用不算数。</p>
+      : s.asks === null && s.agreed === null ? <div data-testid="lib-go-on"><p>已经登记，还没有送出。数据库现在的费用是<b>{price(current)}</b>。费用和你确认过的不同时，核心不会送出，会请你再确认。</p>
+        <Act main icon="compass" id="lib-resend" disabled={shut} onClick={() => void resend()}>接着送出</Act></div>
+      : (s.agreed ?? asks) !== current ? <div data-testid="lib-price-moved"><p className="warning">数据库改过费用：{s.agreed === null ? '登记时' : '你确认时'}<b>{price(s.agreed ?? asks)}</b>，现在<b>{price(current)}</b>。先前的费用不算数。</p>
         <p>按现在的费用重新登记后，还要你确认才会送出。只有额度里早已写明同样的价格时，会直接送出。</p>
         <button data-testid="lib-requote" disabled={shut} onClick={() => void resend()}>按现在的费用重新登记</button></div>
       : <div><p>这次检索<b>{price(current)}</b>，还没有送出。</p>

@@ -12,13 +12,15 @@
 //   const write = useWrite(at, research.read)
 //     write.send({ base_version: draft.ready, … }, { draft: draft.source }) sends it.
 //     <Outcome write={write} again={…write.again()} /> asks again without an answer.
+//     One that reads anything between the press and send takes was = wordsOf(at.form)
+//     first and gives it too, or it would write over what is typed while it reads.
 //     A write whose body does not name the study says { wrapped: true }, and one that only
 //     the researcher can decide { method: 'CONFIRM' } too.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, studyKey, type Method } from '../../api'
 import { isRef, type Base, type Obj, type Ref, type StudyId, type Verified } from '../../research'
 import { drop, newID, unanswered, underway, useUnanswered, type Kept } from '../desk/requests'
-import { save, savedAs, unsave, useSaved } from '../desk/useDesk'
+import { save, savedAs, unsave, useSaved, wordsOf } from '../desk/useDesk'
 import { Problem } from '../desk/parts'
 import { baseOf, belongs, request, show, unborn, waitingOf, type Place } from './asking'
 
@@ -55,8 +57,9 @@ export function useWaiting(at: Place) {
 }
 
 type Body = Record<string, unknown> & { base_version?: Base }
-// id goes on with a request that the core knows already.
-interface With { draft?: [name: string, value: unknown]; names?: string[]; done?: () => void; method?: Method; wrapped?: boolean; id?: string }
+// id goes on with a request that the core knows already. was is what the draft held
+// when the button was pressed (wordsOf), for a form that reads something before it sends.
+interface With { draft?: [name: string, value: unknown]; was?: string | null; names?: string[]; done?: () => void; method?: Method; wrapped?: boolean; id?: string }
 // The request is fixed when the button is pressed. As long as nobody knows whether the
 // core heard of it, the form stays shut and can only ask again with the very same
 // request. An answer always updates the study it is about, but only a form that is
@@ -90,12 +93,15 @@ export function useWrite<T = unknown>(at: Place, read: (study: StudyId) => Promi
   }
   return {
     waiting, shut: !!waiting || ending, busy: !!waiting && underway(waiting.id), error, code, setError,
-    async send(body: Body, { draft, names, done, method = 'POST', wrapped, id = newID() }: With = {}) {
+    async send(body: Body, { draft, was, names, done, method = 'POST', wrapped, id = newID() }: With = {}) {
       if (waitingOf(at)) return // a second press
       const old = unanswered().find(k => k.id === id) // another form sent it and heard nothing
       if (old) return underway(id) ? undefined : go(old, undefined, done)
       return go({ id, method, path, flat: !wrapped, body: wrapped ? body : { ...body, study }, names, place: { use, target, form, ...wrapped && { study } },
-        draft: draft && { name: draft[0], text: JSON.stringify({ v: draft[1] }) } }, () => { if (draft) save(...draft) }, done)
+        draft: draft && { name: draft[0], text: JSON.stringify({ v: draft[1] }) } }, () => {
+          // What was written in the meantime is not in the request, and stays.
+          if (draft && (was === undefined || wordsOf(draft[0]) === was)) save(...draft)
+        }, done)
     },
     async again(done?: () => void) {
       const old = waitingOf(at)

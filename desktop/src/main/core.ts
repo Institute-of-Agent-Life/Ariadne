@@ -48,8 +48,8 @@ const branchRead = /^\/v1\/(judgments\?selection=sel-[a-f0-9]{32}|runs\/[^/?#]+\
 const branchWrite = /^\/v1\/(contrast(\/verify)?|bounds|judgments|proposals|proposals\/prop-[a-f0-9]{32}\/(previews|runs)|sweeps|sweeps\/sweep-[a-z0-9]+\/runs|adoptions)$/
 
 const id = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
-// A study that is there already may have any name that the core allows, and a real
-// one and a synthetic one can have the same.
+// A study that is there already, and what the literature of one holds, may have any
+// name that the core allows. A real study and a synthetic one can have the same.
 const known = '[A-Za-z0-9][A-Za-z0-9._-]{0,199}'
 const kind = 'synthetic=(true|false)'
 const deskRead = RegExp(`^/v1/((tasks|jobs|drafts|egress|code-changes|code-grants)/${id}|(jobs|drafts)\\?task=${id}|core|tasks|jobs|drafts|channels(\\?study=${known}&${kind})?|ideas|acceptance|policy/${known}\\?${kind}|budget\\?study=${known}&${kind}(&channel=${id})?|grant-objects/${id}\\?study=${known}(&selection=${id})?|events\\?after=\\d{1,15})$`)
@@ -57,11 +57,11 @@ const deskWrite = RegExp(`^/v1/(tasks|delegations|drafts|tasks/${id}/(inputs|pau
 
 const study = `study=${known}&${kind}`
 const version = '&version=[1-9]\\d{0,8}'
-const researchRead = RegExp(`^/v1/(starts|(starts|directions|library/(sources|passages|claims|alignments))\\?${study}(&id=${id}(${version})?)?|ideas\\?${study}` +
-  `|library/(reviews|searches|databases)\\?${study}|library/passages/${id}/numbers\\?${study}(${version})?|library/sources/${id}/pages/[1-9]\\d{0,5}\\?${study}&part=(text|image)(${version})?` +
-  `|library/sources/${id}/changes\\?${study}&from=${id}(&from_version=[1-9]\\d{0,8})?(${version})?)$`)
+const researchRead = RegExp(`^/v1/(starts|(starts|directions|library/(sources|passages|claims|alignments))\\?${study}(&id=${known}(${version})?)?|ideas\\?${study}` +
+  `|library/(reviews|searches|databases)\\?${study}|library/passages/${known}/numbers\\?${study}(${version})?|library/sources/${known}/pages/[1-9]\\d{0,5}\\?${study}&part=(text|image)(${version})?` +
+  `|library/sources/${known}/changes\\?${study}&from=${known}(&from_version=[1-9]\\d{0,8})?(${version})?)$`)
 const researchWrite = RegExp(`^/v1/(starts|starts/${known}/files|ideas|directions|library/uploads|library/uploads/upload-[a-f0-9]{32}/finish` +
-  `|library/(sources|passages|claims|alignments|reviews|searches)|library/sources/${id}/status|library/claims/${id}/adopt|library/searches/${id}/screening)$`)
+  `|library/(sources|passages|claims|alignments|reviews|searches)|library/sources/${known}/status|library/claims/${known}/adopt|library/searches/${id}/screening)$`)
 const chunks = /^\/v1\/library\/uploads\/upload-[a-f0-9]{32}\/chunks$/
 
 // A decision that widens what others may do names only its object and content.
