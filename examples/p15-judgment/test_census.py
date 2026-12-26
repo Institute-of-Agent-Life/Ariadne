@@ -1,13 +1,19 @@
 """Synthetic semantic census. Each document is visited separately, including indices."""
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
+
+
+def cpu():
+    """Seconds of processor time, children included. The clock on the wall also counts what else the machine does."""
+    return sum(os.times()[:4])
+
 
 ROOT=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
@@ -450,7 +456,7 @@ class Census(unittest.TestCase):
         self.assertEqual(used,{p for _,p in STRICTER})
 
     def test_semantics(self):
-        start=time.monotonic()
+        start=cpu()
         expected=check.compute(ROOT)
         total=[0]*6
         inventory=[]
@@ -494,7 +500,7 @@ class Census(unittest.TestCase):
         print("未歸類 0")
         self.assertFalse(failures,failures[:30])
         self.assertEqual(allowed,set(ALLOW))
-        self.assertLess(time.monotonic()-start,60)
+        self.assertLess(cpu()-start,60)
 
     def test_subprocess_30(self):
         probes=[]

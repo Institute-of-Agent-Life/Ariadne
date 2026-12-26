@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -584,6 +586,94 @@ func TestUsesOfModeratedArrow(t *testing.T) {
 		if hit := slices.ContainsFunc(all, func(u library.Use) bool { return u.User.Kind == "experiment" }); hit != (lost != "warmth") {
 			t.Errorf("%s: %+v", lost, all)
 		}
+	}
+}
+
+// What has lost its content or all of its versions rests on nobody knows what. It is not
+// something that rests on nothing.
+func TestUsesOfDamaged(t *testing.T) {
+	l := fixture(t)
+	for _, id := range []string{"alone", "beside"} {
+		l.define(t, id, 0, Meaning{Name: id, Definition: &Definition{Text: "x", Passage: &l.passage}})
+	}
+	l.gauge(t, "alone", 0, MeasureRequest{Construct: l.construct["alone"], Kind: "coding"})
+	_, err := l.SaveExperiment(study, me, l.design(l.full(t).Ref))
+	must(t, err)
+	made := l.change(t, "story", 2, op(t, "fork_order", object{"edge": "resp-intent", "mediators": []any{l.node("warmth"), l.node("ability")}, "keep_direct": false}))
+	of := []refs.Ref{l.passage, l.claim}
+	whole, err := l.Uses(study, of)
+	must(t, err)
+	folder := func(place, id string) string { return filepath.Join(l.dir, place, study.Dir(), id) }
+	for name, dir := range map[string]string{
+		"construct":  folder("dictionary", "constructs/alone"),
+		"measure":    folder("dictionary", "measures/alone"),
+		"model":      folder("models", made[1].Ref.ID),
+		"fork":       folder("forks", made[len(made)-1].Ref.ID),
+		"experiment": folder("experiments", "draft"),
+	} {
+		file := filepath.Join(dir, "v1.json")
+		was, err := os.ReadFile(file)
+		must(t, err)
+		for how, content := range map[string]string{"empty": "{}", "of another kind": strings.Replace(string(was), `"ariadne.`, `"other.`, 1), "gone": ""} {
+			t.Run(name+" "+how, func(t *testing.T) {
+				if content == "" {
+					must(t, os.Remove(file)) // and the folder stays
+				} else {
+					must(t, os.WriteFile(file, []byte(content), 0o600))
+				}
+				defer func() { must(t, os.WriteFile(file, was, 0o600)) }()
+				rest, err := l.Uses(study, of)
+				is(t, err, refs.ErrDamaged)
+				if !slices.ContainsFunc(rest, func(u library.Use) bool { return u.User.ID == "beside" }) {
+					t.Fatal("nothing else either")
+				}
+			})
+		}
+	}
+	again, err := l.Uses(study, of)
+	must(t, err)
+	equal(t, again, whole)
+}
+
+// So no write may leave a folder without a version. One that was refused makes none, and
+// one that was cut short is finished before anything else is.
+func TestFoldersOfWrites(t *testing.T) {
+	for _, at := range []string{"prepared", "marked", "committed", "first-output", "outputs", "published"} {
+		t.Run(at, func(t *testing.T) {
+			l := fixture(t)
+			func() {
+				defer func() {
+					if x := recover(); x != at {
+						t.Fatal("not cut short", x)
+					}
+				}()
+				l.Journal.Fault = func(x string) {
+					if x == at {
+						panic(x)
+					}
+				}
+				l.define(t, "new", 0, Meaning{Name: "new"})
+			}()
+			l.Journal.Fault = nil
+			if at == "committed" { // a moment later there are a folder and a part of a file
+				dir := filepath.Join(l.dir, "dictionary", study.Dir(), "constructs", "new")
+				must(t, os.Mkdir(dir, 0o700))
+				must(t, os.WriteFile(filepath.Join(dir, ".tmp-v1.json"), []byte("{"), 0o600))
+			}
+			if _, err := l.SaveConstruct(study, me, ConstructRequest{l.head("other", 3), Meaning{Name: "other"}}); err == nil {
+				t.Fatal("a version after one that there is not")
+			}
+			_, err := l.Uses(study, []refs.Ref{l.passage})
+			must(t, err)
+			must(t, filepath.WalkDir(filepath.Join(l.dir, "dictionary"), func(p string, d os.DirEntry, err error) error {
+				if err == nil && d.IsDir() {
+					if names, _ := filepath.Glob(filepath.Join(p, "*")); len(names) == 0 {
+						t.Error("an empty folder", filepath.Base(p))
+					}
+				}
+				return err
+			}))
+		})
 	}
 }
 

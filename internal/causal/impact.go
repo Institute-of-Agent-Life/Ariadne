@@ -675,15 +675,21 @@ type ChangeRequest struct {
 	Reason      string   `json:"reason"`
 }
 
+type changing struct {
+	Model string `json:"model"`
+	ChangeRequest
+}
+
+// Changed gives what came of a change that was asked for before.
+func (s *Store) Changed(study refs.Study, by refs.Actor, id string, q ChangeRequest) (refs.Result, bool, error) {
+	return s.Journal.Answered(request(study, by, q.RequestID, "change", changing{id, q}))
+}
+
 // Change makes a change that the researcher saw in a preview. What it touches is
 // worked out again under the locks, and has to be the same. The chosen runs are
 // proposed after the models are stored.
 func (s *Store) Change(study refs.Study, by refs.Actor, id string, q ChangeRequest) (refs.Result, error) {
-	body := struct {
-		Model string `json:"model"`
-		ChangeRequest
-	}{id, q}
-	return s.write(study, by, q.RequestID, "change", body, func(r *reader, tx *refs.Tx) error {
+	return s.write(study, by, q.RequestID, "change", changing{id, q}, func(r *reader, tx *refs.Tx) error {
 		at, err := r.history(id, q.BaseVersion)
 		if err != nil {
 			return err
