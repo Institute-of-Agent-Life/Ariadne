@@ -259,13 +259,11 @@ func (c *Check) measure(product string) *Measure {
 	return m
 }
 
-// Group reads one version, or the latest one when version is zero.
+// Group reads one version, or the latest one when version is zero. Like every reader
+// of the journal it finishes a change that a crash cut short, and starts none.
 func (s *Store) Group(study refs.Study, id string, version int) (g Group, ref refs.Ref, err error) {
 	err = s.Journal.Read(study, []refs.Lock{refs.Reasoning}, func(v *refs.View) error {
-		x, err := latest(v, groupKind, id)
-		if version != 0 {
-			x, err = v.Version(groupKind, id, version)
-		}
+		x, err := stored(v, groupKind, id, version)
 		if err == nil {
 			ref = x.Ref
 			g, err = refs.Read[Group](x)

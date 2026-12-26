@@ -9,6 +9,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust"
 )
 
@@ -112,6 +113,9 @@ func ReadTiming(runs, workspace string, study refs.Study, run, sha256 string) (*
 	if err != nil {
 		return nil, err
 	}
+	if err = p.declared(v); err != nil {
+		return nil, err
+	}
 	days, err := d.dates(v)
 	if err != nil {
 		return nil, err
@@ -168,7 +172,7 @@ func (d timingDecl) dates(v *baseline.VerifiedRun) ([]dated, error) {
 	return out, nil
 }
 
-// panel is what the run observed.
+// panel is what the run observed, and in products and months also what it should have.
 type panel struct {
 	units    map[cell]bool
 	products map[string]bool
@@ -205,6 +209,53 @@ func observed(v *baseline.VerifiedRun) (*panel, error) {
 		p.units[cell{*u.Product, m}], p.products[*u.Product] = true, true
 	}
 	return p, nil
+}
+
+// declared adds the products and the months that the study says it is about. One that
+// nobody observed is missing and does not drop out of sight. A run that says nothing
+// of them has no more than what it observed.
+func (p *panel) declared(v *baseline.VerifiedRun) error {
+	read := func(name string) ([]byte, error) {
+		if !slices.ContainsFunc(v.Manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == name }) {
+			return nil, nil
+		}
+		return estmodel.File(v, "support", name)
+	}
+	raw, err := read("model.json")
+	if err != nil {
+		return err
+	}
+	if raw != nil {
+		d, err := studydecl.Model(raw)
+		if err != nil {
+			return unclear("model.json")
+		}
+		rows, err := table(v, d.Products.Table, d.Products.Key)
+		if err != nil {
+			return err
+		}
+		for name := range rows {
+			p.products[name] = true
+		}
+	}
+	if raw, err = read("audit.json"); err != nil || raw == nil {
+		return err
+	}
+	d, err := studydecl.Audit(raw)
+	if err != nil {
+		return unclear("audit.json")
+	}
+	if d.Time.Format != "YYYY-MM" || len(d.Time.Range) != 2 {
+		return nil
+	}
+	from, err := time.Parse("2006-01", d.Time.Range[0])
+	to, bad := time.Parse("2006-01", d.Time.Range[1])
+	const most = 1200 // months, or a slip of the pen would list cells without end
+	if err != nil || bad != nil || to.Before(from) || monthOf(to)-monthOf(from) > most {
+		return unclear("audit.json.time.range")
+	}
+	p.from, p.to = min(p.from, monthOf(from)), max(p.to, monthOf(to))
+	return nil
 }
 
 func (p *panel) assign(t *Timing, days []dated, late int) Assignment {

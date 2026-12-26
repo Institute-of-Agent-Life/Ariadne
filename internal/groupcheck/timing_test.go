@@ -2,9 +2,11 @@ package groupcheck
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust/testdata/app"
@@ -34,6 +36,83 @@ func TestTiming(t *testing.T) {
 	}
 }
 
+// What the study declares and nobody observed is missing and does not drop out of
+// sight, and nothing is compared with it.
+func TestTimingUnobserved(t *testing.T) {
+	t.Parallel()
+	without := func(text string) func([]byte) []byte {
+		return func(b []byte) []byte {
+			lines := slices.DeleteFunc(strings.SplitAfter(string(b), "\n"), func(line string) bool { return strings.Contains(line, text) })
+			return []byte(strings.Join(lines, ""))
+		}
+	}
+	read := func(files edits) (*Timing, error) {
+		runs := t.TempDir()
+		id, sha := ran(t, runs, app.Case{Manifest: "s002", Files: files})
+		return ReadTiming(runs, t.TempDir(), study, id, sha)
+	}
+	drop := func(text string) edits {
+		return edits{"data/panel.csv": without(text), "data/bulletins.csv": without(text)}
+	}
+	whole, e := read(nil)
+	app.Must(t, e)
+	for _, text := range []string{"-2025-01", "-2025-08", "a12-2025"} {
+		x, e := read(drop(text))
+		app.Must(t, e)
+		for i, a := range []Assignment{x.Current, x.Next} {
+			b := []Assignment{whole.Current, whole.Next}[i]
+			if len(a.Cells) != 96 || !slices.Equal(sorted(a.Cells), sorted(b.Cells)) || !slices.Equal(sorted(a.Events), sorted(b.Events)) {
+				t.Fatal(text, len(a.Cells), len(a.Events))
+			}
+			for k, flags := range a.Cells {
+				want := slices.Clone(b.Cells[k])
+				if strings.Contains(k, text) && !slices.Contains(want, Missing) {
+					want = append(want, Missing)
+				}
+				if !slices.Equal(flags, want) {
+					t.Error(text, k, flags, want)
+				}
+			}
+			for k, event := range a.Events {
+				// Only a product that was observed in the whole window is a control.
+				want := slices.DeleteFunc(slices.Clone(b.Events[k].Controls), func(p string) bool {
+					if text == "a12-2025" {
+						return p == "a12"
+					}
+					month, e := time.Parse("2006-01", k[len(k)-7:])
+					gone, bad := time.Parse("-2006-01", text)
+					app.Must(t, errors.Join(e, bad))
+					return max(monthOf(month)-monthOf(gone), monthOf(gone)-monthOf(month)) <= 2
+				})
+				if !slices.Equal(event.Controls, want) || (event.Status == NoSupport) != (len(want) == 0) {
+					t.Error(text, k, event, want)
+				}
+			}
+		}
+	}
+	x, e := read(drop("-2025-08"))
+	app.Must(t, e)
+	if flags := x.Current.Cells["a05-2025-08"]; !slices.Equal(flags, []string{Treated, Missing}) {
+		t.Error("an event in a month that nobody observed", flags)
+	}
+	// Without a range of months there is only what was observed.
+	const months = `"range": [
+      "2025-01",
+      "2025-08"
+    ]`
+	files := drop("-2025-08")
+	files["audit.json"] = app.Swap(months, `"range": []`)
+	x, e = read(files)
+	app.Must(t, e)
+	if _, ok := x.Current.Cells["a05-2025-08"]; ok || len(x.Current.Cells) != 84 {
+		t.Error("months out of nowhere", len(x.Current.Cells))
+	}
+	for name, bad := range map[string]string{"the wrong way round": `"range": ["2025-08","2025-01"]`, "no month": `"range": ["2025-01","2025-13"]`, "without end": `"range": ["0001-01","9999-12"]`} {
+		_, e = read(edits{"audit.json": app.Swap(months, bad)})
+		refusal(t, name, e, "timing_invalid", "audit.json.time.range")
+	}
+}
+
 func TestTimingRefuses(t *testing.T) {
 	t.Parallel()
 	for name, x := range map[string]struct {
@@ -59,6 +138,12 @@ func TestTimingRefuses(t *testing.T) {
 	id, sha := ran(t, runs, app.Case{Manifest: "s002", Files: edits{"data/notices.csv": app.Swap("n010108,", "n010100,")}})
 	_, e := ReadTiming(runs, t.TempDir(), study, id, sha)
 	refusal(t, "one id twice", e, "group_check_mismatch", "data/notices.csv.notice_id.n010100")
+	last := regexp.MustCompile(`(?m)^(.*,([^,\n]+))$`)
+	for _, twice := range []string{"$1,$2", "$2,$1"} {
+		id, sha = ran(t, runs, app.Case{Manifest: "s002", Files: edits{"data/notices.csv": func(b []byte) []byte { return last.ReplaceAll(b, []byte(twice)) }}})
+		_, e = ReadTiming(runs, t.TempDir(), study, id, sha)
+		refusal(t, "one column twice "+twice, e, "group_check_mismatch", "data/notices.csv.notice_date")
+	}
 }
 
 // With three days of doubt, the last three of a month are in doubt and not the one

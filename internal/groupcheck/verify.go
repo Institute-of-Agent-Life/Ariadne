@@ -1,7 +1,9 @@
 package groupcheck
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"reflect"
@@ -53,6 +55,9 @@ type Check struct {
 	// products does so alone. For the Undetermined ones nobody can tell.
 	JointOnly    []string `json:"joint_only"`
 	Undetermined []string `json:"undetermined"`
+	// LooAbsent are the products that the definition asks to leave out and that are
+	// not in the sample. The report has no entry for them.
+	LooAbsent    []string `json:"loo_absent"`
 	Metric       Metric   `json:"metric"`
 	MetricSHA256 string   `json:"metric_sha256"`
 
@@ -65,6 +70,7 @@ type sample struct {
 	keys  []string
 	of    map[string]string // of every candidate
 	count map[string]int
+	all   map[string]int // the candidates of each product
 }
 
 func (s *sample) without(products ...string) []string {
@@ -115,8 +121,8 @@ func Verify(runs, workspace string, study refs.Study, run, sha256 string) (*Chec
 	if at := c.leaveOneOut(m.GroupCheck, s); at != "" {
 		return nil, mismatch("leave_one_out" + at)
 	}
-	if at := c.cleanSwap(v, m.GroupCheck, s); at != "" {
-		return nil, mismatch("clean_swap" + at)
+	if at := c.cleanSwap(v, m, s, study); at != "" {
+		return nil, mismatch(at)
 	}
 	if at := c.joint(m.GroupCheck, s); at != "" {
 		return nil, mismatch(at)
@@ -141,7 +147,18 @@ func table(v *baseline.VerifiedRun, name, key string) (map[string]map[string]str
 		return nil, errors.Join(mismatch(name), err)
 	}
 	head, err := in.Read()
-	if err != nil || !slices.Contains(head, key) {
+	if err != nil {
+		return nil, mismatch(name)
+	}
+	for i, column := range head {
+		if blank(column) {
+			return nil, mismatch(fmt.Sprintf("%s.#%d", name, i+1))
+		}
+		if slices.Contains(head[:i], column) {
+			return nil, mismatch(name + "." + column)
+		}
+	}
+	if !slices.Contains(head, key) {
 		return nil, mismatch(name + "." + key)
 	}
 	out := map[string]map[string]string{}
@@ -183,9 +200,10 @@ func (c *Check) read(v *baseline.VerifiedRun, m *estmodel.Model) (*sample, error
 	if _, err = trust.ReadFrame(v, m); err != nil {
 		return nil, errors.Join(mismatch(d.Frame.File), err)
 	}
-	s := &sample{m.Keys, map[string]string{}, map[string]int{}}
+	s := &sample{m.Keys, map[string]string{}, map[string]int{}, map[string]int{}}
 	for key, row := range candidates {
 		s.of[key] = row[d.Candidates.Entity]
+		s.all[s.of[key]]++
 	}
 	for _, key := range s.keys {
 		product := s.of[key]
@@ -217,7 +235,7 @@ func (c *Check) base(v *baseline.VerifiedRun, m *estmodel.Model, s *sample) erro
 		{"name", r.Name == m.GroupCheck.Name},
 		{"definition_sha256", r.DefinitionSHA256 == m.GroupCheck.SHA256},
 		{"term", r.Term == m.Report.Term},
-		{"level", r.Level != nil && *r.Level == level},
+		{"level", *r.Level == level},
 		{"base.estimate", same(b.Estimate, inf.Estimate.String(), near)},
 		{"base.se", same(b.SE, inf.SE.String(), se)},
 		{"base.ci", len(b.CI) == 2 && len(inf.CI) == 2 && same(b.CI[0], inf.CI[0].String(), near) && same(b.CI[1], inf.CI[1].String(), near)},
@@ -251,7 +269,7 @@ func (c *Check) variation(s *sample) string {
 	switch {
 	case x.Method != "fwl":
 		return ".method"
-	case x.Denominator == nil || *x.Denominator < 0:
+	case *x.Denominator < 0:
 		return ".denominator"
 	case x.Status != Estimated && x.Status != NotEstimable || (x.Status == NotEstimable) != (*x.Denominator == 0):
 		return ".status"
@@ -263,9 +281,9 @@ func (c *Check) variation(s *sample) string {
 	for _, name := range s.products() {
 		p := x.Products[name]
 		switch {
-		case p.N == nil || *p.N != s.count[name]:
+		case *p.N != s.count[name]:
 			return "." + name + ".n"
-		case p.Sum == nil || *p.Sum < 0:
+		case *p.Sum < 0:
 			return "." + name + ".sum"
 		case (p.Share == nil) != (x.Status == NotEstimable) || p.Share != nil && (*p.Share < 0 || *p.Share > 1 || !near(*p.Share, *p.Sum / *x.Denominator)):
 			return "." + name + ".share"
@@ -294,58 +312,108 @@ func (c *Check) leaveOneOut(d *estmodel.GroupCheck, s *sample) string {
 			return "." + name + at
 		}
 	}
+	c.LooAbsent = slices.DeleteFunc(append([]string{}, d.Loo.Products...), func(p string) bool { return s.count[p] > 0 })
 	return ""
 }
 
-func (c *Check) cleanSwap(v *baseline.VerifiedRun, d *estmodel.GroupCheck, s *sample) string {
-	x := c.Report.CleanSwap
-	if x == nil || d.Clean == nil {
-		if (x == nil) == (d.Clean == nil) {
-			return ""
-		}
-		return "."
+func (c *Check) cleanSwap(v *baseline.VerifiedRun, m *estmodel.Model, s *sample, study refs.Study) string {
+	const at = "clean_swap"
+	x, asked := c.Report.CleanSwap, m.GroupCheck.Clean
+	switch {
+	case (x == nil) != (asked == nil):
+		return at
+	case x == nil:
+		return ""
+	case x.Lever != asked.Lever:
+		return at + ".lever"
+	case x.Value != asked.Value:
+		return at + ".value"
 	}
-	if x.Swap != *d.Clean || !lever(v, x.Swap) {
-		return ".lever"
+	if bad := other(v, m, study); bad != "" {
+		return bad
 	}
 	if x.Status != Estimated {
 		switch {
 		case x.Status != NotEstimated && x.Status != Failed:
-			return ".status"
-		case strings.TrimSpace(x.Reason) == "":
-			return ".reason"
+			return at + ".status"
+		case blank(x.Reason):
+			return at + ".reason"
 		case len(x.Products) > 0:
-			return ".products"
+			return at + ".products"
 		}
 		return ""
 	}
 	if x.Reason != "" {
-		return ".reason"
+		return at + ".reason"
 	}
-	if at := exactly(s.products(), x.Products); at != "" {
-		return at
+	if bad := exactly(s.products(), x.Products); bad != "" {
+		return at + bad
 	}
 	for _, name := range s.products() {
-		if at := x.Products[name].valid(v, c.Report.Base, name, s); at != "" {
-			return "." + name + at
+		if bad := x.Products[name].valid(v, c.Report.Base, name, s); bad != "" {
+			return at + "." + name + bad
 		}
 	}
 	return ""
 }
 
-func lever(v *baseline.VerifiedRun, swap estmodel.Swap) bool {
+// other says what is wrong with the other way of cleaning. It has to be a value of a
+// lever of this study, and not the one that the command used already. A lever that
+// is no choice between values has no other one.
+func other(v *baseline.VerifiedRun, m *estmodel.Model, study refs.Study) string {
 	var l branch.Levers
 	raw, err := estmodel.File(v, "support", "levers.json")
-	if err != nil {
-		return false
+	if err == nil {
+		_, err = contrast.DecodeUnique(raw, &l)
 	}
-	if _, err = contrast.DecodeUnique(raw, &l); err != nil || l.Schema != "ariadne.levers/v1" {
-		return false
+	if err != nil || l.Schema != "ariadne.levers/v1" {
+		return "levers.json"
 	}
-	return slices.ContainsFunc(l.Levers, func(x branch.Lever) bool {
-		_, ok := x.Values[swap.Value]
-		return x.ID == swap.Lever && ok
-	})
+	if l.Study != study.ID {
+		return "levers.json.study"
+	}
+	swap := m.GroupCheck.Clean
+	i := slices.IndexFunc(l.Levers, func(x branch.Lever) bool { return x.ID == swap.Lever })
+	if i < 0 {
+		return "clean_swap.lever"
+	}
+	used, ok := adopted(v, m, l, l.Levers[i])
+	if !ok {
+		return "clean_swap.lever"
+	}
+	if _, ok = l.Levers[i].Values[swap.Value]; !ok || swap.Value == used {
+		return "clean_swap.value"
+	}
+	return ""
+}
+
+// adopted is the value of a cleaning lever that the command of the run names, or its
+// default. estmodel has checked the command, and read the flags of the cleaning.
+func adopted(v *baseline.VerifiedRun, m *estmodel.Model, l branch.Levers, x branch.Lever) (value string, ok bool) {
+	switch x.Kind {
+	case "option":
+		text, given := m.Flags[x.Flag]
+		if !given {
+			return x.Default, true
+		}
+		var values []string
+		if json.Unmarshal([]byte(text), &values) != nil || len(values) != 1 {
+			return "", false
+		}
+		return values[0], true
+	case "enum":
+		for _, step := range v.Manifest.Steps {
+			if step.Name != l.Step || l.Stage < 0 || l.Stage >= len(step.Pipeline) || x.Position < 1 || x.Position >= len(step.Pipeline[l.Stage]) {
+				continue
+			}
+			for _, name := range sorted(x.Values) {
+				if x.Values[name].Argv == step.Pipeline[l.Stage][x.Position] {
+					return name, true
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // valid also reads the keys of the refit. Another cleaning can add or drop rows of
@@ -377,8 +445,14 @@ func (r Cleaned) valid(v *baseline.VerifiedRun, base Base, product string, s *sa
 	if at := r.Refit.valid(base, len(keys), digest(keys)); at != "" {
 		return at
 	}
-	if r.UnitsChanged == nil || *r.UnitsChanged < 0 {
+	if r.UnitsChanged == nil || *r.UnitsChanged < 0 || *r.UnitsChanged > s.all[product] {
 		return ".units_changed"
+	}
+	if *r.UnitsChanged == 0 {
+		if !slices.Equal(keys, s.keys) {
+			return ".keys"
+		}
+		return r.repeats(base)
 	}
 	return ""
 }
@@ -403,7 +477,7 @@ func (c *Check) members(b estmodel.Basis) ([]string, bool) {
 
 func (c *Check) joint(d *estmodel.GroupCheck, s *sample) string {
 	same := func(got, want []string) bool {
-		return got != nil && slices.Equal(slices.Sorted(slices.Values(got)), want)
+		return slices.Equal(slices.Sorted(slices.Values(got)), want)
 	}
 	most := min(d.Limit, len(d.Joint))
 	for i, g := range d.Joint {
@@ -445,6 +519,11 @@ func (c *Check) joint(d *estmodel.GroupCheck, s *sample) string {
 		if bad := x.Refit.valid(c.Report.Base, len(left), digest(left)); bad != "" {
 			return at + bad
 		}
+		if len(present) == 0 { // nothing was left out
+			if bad := x.Refit.repeats(c.Report.Base); bad != "" {
+				return at + bad
+			}
+		}
 	}
 	if len(c.Report.Joint) != most {
 		return "joint"
@@ -473,7 +552,9 @@ func (c *Check) judge() {
 		}
 	}
 	for _, g := range r.Joint {
-		mark(c.Flips.Joint, g.ID, g.Refit)
+		if mark(c.Flips.Joint, g.ID, g.Refit); len(g.Members) == 0 && g.Status == Estimated {
+			c.Flips.Joint[g.ID] = false // the base itself, up to its rounding
+		}
 		alone, known := false, g.Status == Estimated
 		for _, p := range g.Members {
 			flip, ok := c.Flips.LeaveOneOut[p]

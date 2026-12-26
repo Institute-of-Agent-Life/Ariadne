@@ -26,16 +26,31 @@ const (
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 func blank(s string) bool        { return strings.TrimSpace(s) == "" }
 
-// latest reads the newest version. The journal knows how many there were, so a lost
-// one is not passed over.
-func latest(v *refs.View, kind, id string) (refs.Object, error) {
-	stored, err := v.Stored(kind)
-	if err != nil {
-		return refs.Object{}, err
+// latest asks stored for the newest version.
+const latest = 0
+
+// stored reads one version as it was published. The journal knows all of them, so
+// one that is lost or changed is damage, and ErrNotFound means that nobody ever
+// stored it. An intact version can be read whatever became of the others.
+func stored(v *refs.View, kind, id string, version int) (refs.Object, error) {
+	if version < latest {
+		return refs.Object{}, refs.ErrNotFound
 	}
-	x, err := v.Latest(kind, id)
-	if last, ok := stored[id]; ok && (err != nil || x.Ref != last) {
-		return refs.Object{}, errors.Join(refs.ErrDamaged, err)
+	list, unsure := v.Versions(kind, id)
+	if unsure != nil && (version == latest || !errors.Is(unsure, refs.ErrDamaged)) {
+		return refs.Object{}, unsure
+	}
+	read, want := func() (refs.Object, error) { return v.Version(kind, id, version) }, version
+	if version == latest {
+		read, want = func() (refs.Object, error) { return v.Latest(kind, id) }, refs.Last
+	}
+	x, err := read()
+	if list == nil && unsure == nil {
+		return x, err // a workspace that came without its journal
+	}
+	x, err = refs.Held(slices.Values(list), kind, id, want, x, err)
+	if errors.Is(err, refs.ErrNotFound) && unsure != nil {
+		err = unsure // the damaged entry may be the one that stored it
 	}
 	return x, err
 }
@@ -50,7 +65,7 @@ func put[T any](s *Store, r refs.Request, kind, id string, base int, check func(
 	if err == nil && !done {
 		if err = check(); err == nil {
 			res, err = s.Journal.Write(r, func(tx *refs.Tx) error {
-				if _, err := latest(&tx.View, kind, id); err != nil && !errors.Is(err, refs.ErrNotFound) {
+				if _, err := stored(&tx.View, kind, id, latest); err != nil && !errors.Is(err, refs.ErrNotFound) {
 					return err
 				}
 				x, err := content(tx)

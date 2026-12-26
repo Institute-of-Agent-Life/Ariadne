@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -96,7 +97,7 @@ func checkGrid(specs []Spec) error {
 }
 
 func latestGrid(v *refs.View) ([]Spec, error) {
-	x, err := latest(v, gridKind, refs.Sole)
+	x, err := stored(v, gridKind, refs.Sole, latest)
 	if err != nil {
 		return nil, err
 	}
@@ -144,10 +145,11 @@ type Attempt struct {
 	EndedAt        *time.Time `json:"ended_at"` // null when nobody can tell
 	Outcome        string     `json:"outcome"`
 	Result         *Outcome   `json:"result,omitempty"`
-	// By is who authorized a derived run. Null says that there is no record of it,
-	// and not that it was the researcher.
-	By        *string   `json:"by"`
-	Decisions []Decided `json:"decisions"`
+	// By is who proposed a derived run, and AuthorizedBy who allowed it. Null says
+	// that there is no record of it, and not that it was the researcher.
+	By           *string   `json:"by"`
+	AuthorizedBy *string   `json:"authorized_by"`
+	Decisions    []Decided `json:"decisions"`
 
 	report Estimand
 }
@@ -186,11 +188,12 @@ type Specs struct {
 
 // Specs shows where every specification of the study stands, also those that failed
 // and those that nobody ran. It does not count results by their direction. The
-// result shows estimates.
+// result shows estimates. Like every reader of the journal it finishes a change that
+// a crash cut short, and starts none.
 func (s *Store) Specs(study refs.Study) (*Specs, error) {
 	out, specs := &Specs{Groups: []SpecGroup{}, Unreadable: []Attempt{}}, []Spec{}
 	err := s.Journal.Read(study, []refs.Lock{refs.Models}, func(v *refs.View) error {
-		x, err := latest(v, gridKind, refs.Sole)
+		x, err := stored(v, gridKind, refs.Sole, latest)
 		if err == nil {
 			out.Grid = x.Ref
 			specs, err = refs.Read[[]Spec](x)
@@ -294,7 +297,9 @@ func (s *Store) attempts(study refs.Study, owner map[string]string) ([]Attempt, 
 	out := []Attempt{}
 	err = trust.Each(s.Runs, s.Workspace, study, func(f trust.Found) error {
 		if f.Err != nil && !errors.Is(f.Err, trust.ErrUntrusted) {
-			out = append(out, unreadable(s.Runs, f))
+			if a, idle := unreadable(s.Runs, f, owner); !idle {
+				out = append(out, a)
+			}
 			return nil
 		}
 		r := f.V.Record
@@ -306,9 +311,7 @@ func (s *Store) attempts(study refs.Study, owner map[string]string) ([]Attempt, 
 		}
 		a := Attempt{Run: f.ID, RunSHA256: f.V.RunSHA256(), ManifestSHA256: r.ManifestSHA256, EndedAt: moment(r.EndedAt), Decisions: decided(log, f.ID)}
 		if x := r.Derivation; x != nil {
-			if auth, err := s.Dispatcher.Authorization(x.Authorization); err == nil {
-				a.By = &auth.By
-			}
+			a.By, a.AuthorizedBy = s.behind(x)
 		}
 		switch {
 		case r.Status == "failed" || r.Status == "timed_out":
@@ -344,6 +347,21 @@ func (s *Store) attempts(study refs.Study, owner map[string]string) ([]Attempt, 
 	return out, err
 }
 
+// behind says who proposed and who authorized a derived run, as far as the records
+// are still there and are about this very proposal.
+func (s *Store) behind(x *baseline.Derivation) (by, authorized *string) {
+	if p, err := s.Dispatcher.Proposal(x.Proposal); err == nil && p.ContentSHA256 == x.ContentSHA256 {
+		by = &p.CreatedBy
+	}
+	if a, err := s.Dispatcher.Authorization(x.Authorization); err == nil && 0 <= x.Item && x.Item < len(a.Items) {
+		// Whoever authorized a sweep did not name the proposals that came of it.
+		if item := a.Items[x.Item]; item.Sweep != "" || item.Proposal == x.Proposal && item.ContentSHA256 == x.ContentSHA256 {
+			authorized = &a.By
+		}
+	}
+	return by, authorized
+}
+
 func moment(text string) *time.Time {
 	t, err := time.Parse(time.RFC3339Nano, text)
 	if err != nil {
@@ -353,21 +371,27 @@ func moment(text string) *time.Time {
 }
 
 // unreadable says of a run only when it ended, by its receipt, and which manifest it
-// has. The manifest is not certain, and is left out when it cannot be read.
-func unreadable(runs string, f trust.Found) Attempt {
-	a := Attempt{Run: f.ID, Outcome: Unreadable, Decisions: []Decided{}}
+// has. The manifest is not certain, and is left out when it cannot be read. If it is
+// a registered one after all, idle says whether it has no steps.
+func unreadable(runs string, f trust.Found, owner map[string]string) (a Attempt, idle bool) {
+	a = Attempt{Run: f.ID, Outcome: Unreadable, Decisions: []Decided{}}
 	if !f.Ended.IsZero() {
 		a.EndedAt = &f.Ended
 	}
 	root, err := os.OpenRoot(filepath.Join(runs, f.ID))
 	if err != nil {
-		return a
+		return a, false
 	}
 	defer root.Close()
-	if b, err := root.ReadFile("manifest.json"); err == nil {
-		a.ManifestSHA256 = fs.Hash(b)
+	b, err := root.ReadFile("manifest.json")
+	if err != nil {
+		return a, false
 	}
-	return a
+	a.ManifestSHA256 = fs.Hash(b)
+	var m struct {
+		Steps []json.RawMessage `json:"steps"`
+	}
+	return a, owner[a.ManifestSHA256] != "" && json.Unmarshal(b, &m) == nil && m.Steps != nil && len(m.Steps) == 0
 }
 
 // decided lists what the researcher decided about a run.

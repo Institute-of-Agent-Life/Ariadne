@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
@@ -99,7 +101,8 @@ type Base struct {
 	SampleSHA256 string     `json:"sample_sha256"`
 }
 
-// Report is what the script of the study writes.
+// Report is what the script of the study writes. Of a parsed one every member is
+// set that cannot be left out, but for a share and the whole cleaning.
 type Report struct {
 	Schema             string           `json:"schema"`
 	Name               string           `json:"name"`
@@ -116,27 +119,92 @@ type Report struct {
 
 const output = "out/groupcheck.json"
 
-// parse reads the report. A number that no computer number can hold is named.
+// parse reads the report. A number that no computer number can hold is named, and so
+// is a member that decoding would hide: one that is left out, or null.
 func parse(raw []byte) (*Report, error) {
 	var r Report
-	_, err := contrast.DecodeUnique(raw, &r)
+	tree, err := contrast.DecodeUnique(raw, &r)
 	if wrong := (*json.UnmarshalTypeError)(nil); errors.As(err, &wrong) && wrong.Field != "" {
 		return nil, mismatch(wrong.Field)
 	}
 	if err != nil || fs.Decode(raw, &r) != nil {
 		return nil, &Refusal{"group_check_mismatch", []string{output}, "群体检查的输出格式不对，可能有多余的字段、NaN 或 Infinity"}
 	}
+	if at := unsaid(tree, reflect.TypeFor[Report]()); at != "" {
+		return nil, mismatch(at[1:])
+	}
 	return &r, nil
 }
 
-// near leaves room for the rounding of numbers as large as size.
-func near(a, b float64, size ...float64) bool {
-	most := max(math.Abs(a), math.Abs(b))
-	for _, x := range size {
-		most = max(most, math.Abs(x))
+// unsaid finds the first member that is neither there nor may be left out, or that
+// is there and says nothing. Only a share and the whole cleaning can be null, and
+// what can be left out is not written as null or as an empty text either.
+func unsaid(x any, t reflect.Type) string {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
-	return math.Abs(a-b) <= max(1e-12, 1e-9*most)
+	switch {
+	case t.Kind() == reflect.Struct:
+		members, _ := x.(map[string]any)
+		for _, f := range reflect.VisibleFields(t) {
+			name, option, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "" {
+				continue // embedded, and its fields are listed as well
+			}
+			value, ok := members[name]
+			switch {
+			case !ok && option == "", ok && option != "" && (value == nil || value == ""), ok && value == nil && name != "share" && name != "clean_swap":
+				return "." + name
+			case value != nil:
+				at := unsaid(value, f.Type)
+				if at != "" && !(name == "products" && f.Type.Kind() == reflect.Map) { // as in every other refusal
+					at = "." + name + at
+				}
+				if at != "" {
+					return at
+				}
+			}
+		}
+	case t.Kind() == reflect.Map:
+		members, _ := x.(map[string]any)
+		for _, name := range sorted(members) {
+			if at := unsaid(members[name], t.Elem()); at != "" {
+				return "." + name + at
+			}
+		}
+	case t.Kind() == reflect.Slice:
+		list, _ := x.([]any)
+		for i, value := range list {
+			if at := unsaid(value, t.Elem()); at != "" {
+				name := strconv.Itoa(i)
+				if group, _ := value.(map[string]any); group != nil {
+					if id, _ := group["id"].(string); id != "" {
+						name = id
+					}
+				}
+				return "." + name + at
+			}
+		}
+	}
+	return ""
 }
+
+func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+
+// within compares two results by the size of the numbers that they were computed
+// from. A sum or a ratio that overflowed is equal to nothing.
+func within(a, b, size, tolerance float64) bool {
+	return finite(a) && finite(b) && finite(size) && math.Abs(a-b) <= tolerance*size
+}
+
+// near is for a share and for a total. However small the numbers are, only their
+// rounding is left out of account, and zero is near nothing but zero.
+func near(a, b float64) bool { return within(a, b, max(math.Abs(a), math.Abs(b)), 1e-9) }
+
+// rounding is what is left between a difference and the two estimates that it comes
+// from. It is none if they are written in full, and some 1e-15 of the larger if they
+// are cut to 15 digits.
+const rounding = 1e-12
 
 func interval(ci []*float64, estimate float64) bool {
 	return len(ci) == 2 && ci[0] != nil && ci[1] != nil && *ci[0] <= estimate && estimate <= *ci[1]
@@ -149,7 +217,7 @@ func (r Refit) valid(base Base, n int, sha256 string) string {
 		switch {
 		case r.Status != NotEstimated && r.Status != Failed:
 			return ".status"
-		case strings.TrimSpace(r.Reason) == "":
+		case blank(r.Reason):
 			return ".reason"
 		case r.Estimate != nil:
 			return ".estimate"
@@ -167,6 +235,8 @@ func (r Refit) valid(base Base, n int, sha256 string) string {
 		return ""
 	}
 	switch {
+	case n == 0:
+		return ".status" // nothing is left to estimate from
 	case r.Reason != "":
 		return ".reason"
 	case r.Estimate == nil:
@@ -177,10 +247,28 @@ func (r Refit) valid(base Base, n int, sha256 string) string {
 		return ".ci"
 	case r.N == nil || *r.N != n:
 		return ".n"
-	case r.Diff == nil || !near(*r.Diff, *r.Estimate-*base.Estimate, *r.Estimate, *base.Estimate):
+	case r.Diff == nil || !within(*r.Diff, *r.Estimate-*base.Estimate, max(math.Abs(*r.Estimate), math.Abs(*base.Estimate)), rounding):
 		return ".diff"
 	case r.SampleSHA256 != sha256:
 		return ".sample_sha256"
+	}
+	return ""
+}
+
+// repeats returns the field in which a refit of unchanged data differs from the base.
+func (r Refit) repeats(base Base) string {
+	if r.Status != Estimated {
+		return ""
+	}
+	size := math.Abs(*base.Estimate) + *base.SE
+	same := func(a, b *float64) bool { return within(*a, *b, size, 1e-9) }
+	switch {
+	case !same(r.Estimate, base.Estimate):
+		return ".estimate"
+	case !same(r.SE, base.SE):
+		return ".se"
+	case !same(r.CI[0], base.CI[0]) || !same(r.CI[1], base.CI[1]):
+		return ".ci"
 	}
 	return ""
 }

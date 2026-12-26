@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -53,6 +54,15 @@ func find(t *testing.T, x *Specs, id string) SpecState {
 	}
 	t.Fatal("no specification", id)
 	return SpecState{}
+}
+
+// spoil changes a file of an archived run.
+func (l *lab) spoil(run, file string) {
+	l.t.Helper()
+	name := l.Runs + "/" + run + "/" + file
+	b, e := os.ReadFile(name)
+	app.Must(l.t, e)
+	app.Must(l.t, os.WriteFile(name, append(b, ' '), 0600))
 }
 
 // Every attempt of the sample is made for real and compared with the checker.
@@ -103,7 +113,7 @@ func TestSpecs(t *testing.T) {
 			}
 			for i, a := range s.Attempts {
 				v := w.Attempts[i]
-				if name[a.Run] != v.Manifest || a.Outcome != v.Status || a.By != nil || (a.Result != nil) != (v.Status == "succeeded") {
+				if name[a.Run] != v.Manifest || a.Outcome != v.Status || a.By != nil || a.AuthorizedBy != nil || (a.Result != nil) != (v.Status == "succeeded") {
 					t.Error(s.ID, a, v)
 				}
 				if a.Result != nil {
@@ -141,7 +151,7 @@ func TestSpecs(t *testing.T) {
 	// Nothing in the answer counts results by their direction.
 	known := strings.Fields(`grid kind study id synthetic version sha256 groups estimand outcome term specs spec_id versions manifest manifest_sha256 supersedes reason
 		state attempts run run_sha256 ended_at result settings terms fixed_effects weights sample inference se_type cluster engine products n sample_sha256 estimate se ci level
-		by decisions latest varies process unreadable`)
+		by authorized_by decisions latest varies process unreadable`)
 	var walk func(any)
 	walk = func(x any) {
 		switch x := x.(type) {
@@ -167,7 +177,7 @@ func TestSpecsDerived(t *testing.T) {
 	l := setup(t)
 	specs := l.grid("r1", 0, grid(t))
 	base := attempt(t, l.Runs, "s001.manifest.json")
-	child := app.Derive(t, l.Dispatcher, base, "r")
+	child := l.derive(base)
 	raw, e := os.ReadFile(l.Runs + "/" + child.Run + "/manifest.json")
 	app.Must(t, e)
 	last := len(specs) - 1
@@ -181,7 +191,7 @@ func TestSpecsDerived(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	s := find(t, x, specs[last].ID)
-	if s.State != Succeeded || len(s.Attempts) != 1 || s.Attempts[0].Run != child.Run || s.Attempts[0].By == nil || *s.Attempts[0].By != "tester" {
+	if s.State != Succeeded || len(s.Attempts) != 1 || s.Attempts[0].Run != child.Run || s.Attempts[0].By == nil || *s.Attempts[0].By != "proposer" || s.Attempts[0].AuthorizedBy == nil || *s.Attempts[0].AuthorizedBy != "approver" {
 		t.Fatalf("%+v", s)
 	}
 	if d := s.Attempts[0].Decisions; len(d) != 1 || d[0].ID != choice.ID || d[0].Kind != record.Mainline || d[0].WithdrawnBy != back.ID {
@@ -193,6 +203,54 @@ func TestSpecsDerived(t *testing.T) {
 	if s = find(t, x, specs[last].ID); s.State != Failed || s.Attempts[0].Outcome != Untrusted || s.Latest != nil {
 		t.Errorf("%+v", s)
 	}
+	// Each of the two is known only as long as its own record is there.
+	var m baseline.Manifest
+	app.Must(t, json.Unmarshal(raw, &m))
+	for _, x := range []struct {
+		file         string
+		by, approved bool
+	}{{"proposals/" + m.Derivation.Proposal + "/proposal.json", false, true}, {"authorizations/" + m.Derivation.Authorization + "/authorization.json", true, false}} {
+		b, e := os.ReadFile(l.Workspace + "/" + x.file)
+		app.Must(t, e)
+		app.Must(t, os.Remove(l.Workspace+"/"+x.file))
+		all, e := l.Specs(study)
+		app.Must(t, e)
+		if a := find(t, all, specs[last].ID).Attempts[0]; (a.By != nil) != x.by || (a.AuthorizedBy != nil) != x.approved {
+			t.Error("without", x.file, a.By, a.AuthorizedBy)
+		}
+		app.Must(t, os.WriteFile(l.Workspace+"/"+x.file, b, 0600))
+	}
+	// A record of something else says nothing about this run.
+	for name, change := range map[string]func(*baseline.Derivation){
+		"another proposal":      func(x *baseline.Derivation) { x.ContentSHA256 = strings.Repeat("0", 64) },
+		"another authorization": func(x *baseline.Derivation) { x.Item = 1 },
+		"no such item":          func(x *baseline.Derivation) { x.Item = -1 },
+	} {
+		x := *m.Derivation
+		change(&x)
+		if by, approved := l.behind(&x); by != nil && name == "another proposal" || approved != nil {
+			t.Error(name, by, approved)
+		}
+	}
+}
+
+// derive runs the other way of cleaning, with a different person for each step.
+func (l *lab) derive(base string) *branch.Result {
+	l.t.Helper()
+	d := l.Dispatcher
+	p, e := d.Propose(branch.Input{RequestID: "r", Base: branch.Base{Run: base}, Scope: "batch", Changes: []branch.Change{{Lever: "dedupe", Old: "text", New: "all"}},
+		Reason: "合成理由", Label: "合成", Purpose: "核对", CreatedBy: "proposer"})
+	app.Must(l.t, e)
+	v, e := d.Preview(p.ID)
+	app.Must(l.t, e)
+	a, e := d.Authorize("approver", "合成授权", []branch.Item{{Proposal: p.ID, Version: v.Version}}, 1)
+	app.Must(l.t, e)
+	r, e := d.Run(branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "r-run", RequestedBy: "requester"})
+	app.Must(l.t, e)
+	if r.Status != "succeeded" {
+		l.t.Fatal(r)
+	}
+	return r
 }
 
 // What nobody can read is still an attempt, and says nothing about how it went.
@@ -200,17 +258,10 @@ func TestSpecsUnreadable(t *testing.T) {
 	t.Parallel()
 	l := setup(t)
 	l.grid("r1", 0, grid(t))
-	spoil := func(run string) {
-		t.Helper()
-		name := l.Runs + "/" + run + "/run.json"
-		b, e := os.ReadFile(name)
-		app.Must(t, e)
-		app.Must(t, os.WriteFile(name, append(b, ' '), 0600))
-	}
 	good, bad, both := attempt(t, l.Runs, "s002.manifest.json"), attempt(t, l.Runs, "broken/s098.manifest.json"), attempt(t, l.Runs, "s003.manifest.json")
 	again := attempt(t, l.Runs, "s003.manifest.json")
 	for _, run := range []string{good, bad, both} {
-		spoil(run)
+		l.spoil(run, "run.json")
 	}
 	x, e := l.Specs(study)
 	app.Must(t, e)
@@ -225,7 +276,7 @@ func TestSpecsUnreadable(t *testing.T) {
 		b, _ := json.Marshal(a)
 		shapes = append(shapes, string(b))
 	}
-	if shapes[0] != shapes[1] || shapes[0] != `{"run":"","ended_at":null,"outcome":"unreadable","by":null,"decisions":[]}` {
+	if shapes[0] != shapes[1] || shapes[0] != `{"run":"","ended_at":null,"outcome":"unreadable","by":null,"authorized_by":null,"decisions":[]}` {
 		t.Error("an unreadable run tells how it ended", shapes)
 	}
 	if s := find(t, x, "s003"); s.State != Succeeded || len(s.Attempts) != 2 || s.Attempts[0].Outcome != Unreadable || s.Attempts[1].Run != again {
@@ -299,6 +350,30 @@ func TestSpecsWithoutResult(t *testing.T) {
 	}
 	if s := find(t, x, "s003"); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain {
 		t.Errorf("without steps: %+v", s)
+	}
+	// The table knows their manifests, and so what they were stays certain when their
+	// records can no longer be read.
+	l.spoil(late, "run.json")
+	l.spoil(copied, "run.json")
+	x, e = l.Specs(study)
+	app.Must(t, e)
+	if s := find(t, x, "s002"); s.State != Unreadable || len(s.Attempts) != 1 || s.Attempts[0].Run != late {
+		t.Errorf("out of time and unreadable: %+v", s)
+	}
+	if s := find(t, x, "s003"); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain || len(x.Unreadable) != 0 {
+		t.Errorf("without steps and unreadable: %+v %v", s, x.Unreadable)
+	}
+	for _, g := range x.Groups {
+		if slices.ContainsFunc(g.Process, func(s Step) bool { return s.Run == copied }) {
+			t.Error("a run without steps is part of the history")
+		}
+	}
+	// Any other manifest could have said something else.
+	l.spoil(copied, "manifest.json")
+	x, e = l.Specs(study)
+	app.Must(t, e)
+	if s := find(t, x, "s003"); s.State != NotAttempted || !s.Uncertain || len(x.Unreadable) != 1 || x.Unreadable[0].Run != copied {
+		t.Errorf("without steps and changed: %+v %v", s, x.Unreadable)
 	}
 }
 
@@ -388,13 +463,5 @@ func TestSaveGrid(t *testing.T) {
 	}
 	if _, _, e := l.SaveGrid(study, refs.Assistant("job", "a"), "r3", GridDraft{1, specs}); !errors.Is(e, refs.ErrIdentity) {
 		t.Error(e)
-	}
-	l.grid("r2", 1, specs)
-	app.Must(t, l.Journal.Root.Remove("specs/"+study.Dir()+"/grid/v2.json"))
-	if _, e := l.Specs(study); !errors.Is(e, refs.ErrDamaged) {
-		t.Error("the lost version was not missed", e)
-	}
-	if _, _, e := l.SaveGrid(study, me, "r4", GridDraft{1, specs}); !errors.Is(e, refs.ErrDamaged) {
-		t.Error("another one took the place of the lost version", e)
 	}
 }

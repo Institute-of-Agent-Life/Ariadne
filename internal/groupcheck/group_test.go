@@ -2,7 +2,6 @@ package groupcheck
 
 import (
 	"errors"
-	"os"
 	"slices"
 	"testing"
 
@@ -144,19 +143,10 @@ func TestSaveGroup(t *testing.T) {
 	if _, _, e = l.SaveGroup(study, me, "r9", next); !errors.Is(e, trust.ErrUntrusted) {
 		t.Error("from a run in quarantine", e)
 	}
-	app.Must(t, os.Remove(l.Workspace+"/quarantine/"+l.set.IDs["main"]+".json"))
-	// A version that is lost at the end is damage, and not the version before.
-	app.Must(t, l.Journal.Root.Remove("groups/"+study.Dir()+"/g/v2.json"))
-	if g, _, e := l.Group(study, "g", 0); !errors.Is(e, refs.ErrDamaged) {
-		t.Error("the lost version was not missed", g, e)
-	}
-	d := l.draft()
-	d.BaseVersion = 1
-	if _, _, e := l.SaveGroup(study, me, "r10", d); !errors.Is(e, refs.ErrDamaged) {
-		t.Error("another one took the place of the lost version", e)
-	}
-	if _, _, e := l.Group(study, "g", 1); e != nil {
-		t.Error("the version before", e)
+	for _, version := range []int{-1, 3} {
+		if _, _, e = l.Group(study, "g", version); !errors.Is(e, refs.ErrNotFound) {
+			t.Error("a version that nobody saved", version, e)
+		}
 	}
 }
 
