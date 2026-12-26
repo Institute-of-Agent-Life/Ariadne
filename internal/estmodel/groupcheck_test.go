@@ -44,6 +44,12 @@ func TestGroupCheckRun(t *testing.T) {
 		*c.Clean != (Swap{"dedupe", "all"}) || !c.Loo.Asks("a11") || c.Loo.Asks("a12") {
 		t.Fatalf("%+v", c)
 	}
+	id, e := app.Archive("../..", runs, app.Case{Manifest: "s002", Files: map[string]func([]byte) []byte{
+		"model.json": app.Swap(`"groupchecks": {`, `"groupchecks": {"": {"loo":"all","clean":null,"joint":[],"joint_limit":0},`)}})
+	t04.Must(t, e)
+	if m, e := Open(runs, id); e == nil || !strings.Contains(e.Error(), "groupchecks") {
+		t.Error("an ordinary run got a check that has no name", m, e)
+	}
 	if plain.GroupCheck != nil || string(t04.JSON(t, m.Expected)) != string(t04.JSON(t, plain.Expected)) {
 		t.Fatal("a group check changed the model", plain.GroupCheck, m.Expected)
 	}
@@ -131,6 +137,11 @@ func TestGroupCheckDefinitions(t *testing.T) {
 	// One that no command names has to be sound as well, and one that a flag names has to be there.
 	if _, e = GroupChecks([]byte(`{"groupchecks":{"main":`+good+`,"spare":{}}}`), d); e == nil || !strings.Contains(e.Error(), "groupchecks.spare") {
 		t.Error("unused definition", e)
+	}
+	for _, name := range []string{``, ` `, ` spare`, `a\u200bb`} {
+		if _, e = GroupChecks([]byte(`{"groupchecks":{"main":`+good+`,"`+name+`":`+good+`}}`), d); e == nil || !strings.Contains(e.Error(), "groupchecks.") {
+			t.Errorf("the name %q was taken: %v", name, e)
+		}
 	}
 	if _, e = GroupChecks([]byte(`{}`), d); e == nil || !strings.Contains(e.Error(), "groupchecks.main") {
 		t.Error("no definition", e)

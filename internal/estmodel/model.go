@@ -102,7 +102,9 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 	if declErr == nil {
 		out.Declaration = d
 		out.Expected, out.Flags, out.FixedArgs, declErr = command(v, d)
-		out.GroupCheck = checks[out.Flags["--groupcheck"]]
+		if name, ok := out.Flags["--groupcheck"]; ok {
+			out.GroupCheck = checks[name]
+		}
 		for _, file := range r.Outputs {
 			if file.Path == d.Output && file.Error == "" {
 				out.ModelSHA256 = file.SHA256

@@ -860,9 +860,9 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 	spec := flags("--spec", object{"alt": object{"terms": []string{"slow"}}, "wide": object{"terms": []string{"fast", "slow"}}})
 	terms := func(list ...any) func(*Analysis) { return flags("--spec", object{"x": object{"terms": list}}) }
 	robust := object{"se_type": "robust", "cluster": nil}
-	checks := func(a *Analysis) {
-		a.Decl = edit(t, a.Decl, object{"main": object{"loo": "all", "clean": nil, "joint": []any{}, "joint_limit": 0}}, "groupchecks")
-	}
+	check := object{"loo": "all", "clean": nil, "joint": []any{}, "joint_limit": 0}
+	checks := func(a *Analysis) { a.Decl = edit(t, a.Decl, object{"main": check}, "groupchecks") }
+	nameless := func(a *Analysis) { a.Decl = edit(t, a.Decl, object{"main": check, "": check}, "groupchecks") }
 	cases := map[string]struct {
 		change func(*Analysis)
 		taken  bool // by the archive
@@ -888,6 +888,7 @@ func TestDeclarationAgreesWithArchive(t *testing.T) {
 		"group check value differs":             {all(flags("--groupcheck", object{"main": object{"groupcheck": "other"}}), checks), false, "decl.flags.--groupcheck"},
 		"group check":                           {all(flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), checks), true, ""},
 		"group check used":                      {all(flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), checks, command("--groupcheck", "main")), true, ""},
+		"group check without a name":            {all(flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), nameless), false, "decl.groupchecks"},
 		"group check without a definition":      {flags("--groupcheck", object{"main": object{"groupcheck": "main"}}), false, "decl.groupchecks"},
 		"patch null":                            {flags("--sample", object{"all": nil}), false, "decl.flags.--sample"},
 		"patch empty":                           {flags("--sample", object{"all": object{}}), false, "decl.flags.--sample"},

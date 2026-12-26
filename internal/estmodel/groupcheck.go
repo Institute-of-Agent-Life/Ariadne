@@ -91,6 +91,11 @@ func GroupChecks(raw []byte, d Declaration) (map[string]*GroupCheck, error) {
 	if _, e := contrast.DecodeUnique(raw, &x); e != nil {
 		return nil, mismatch("groupchecks")
 	}
+	for name := range x.Groupchecks {
+		if !Legible(name) {
+			return nil, mismatch("groupchecks." + name)
+		}
+	}
 	for name := range options {
 		if x.Groupchecks[name] == nil {
 			return nil, mismatch("groupchecks." + name)
