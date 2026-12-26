@@ -284,6 +284,36 @@ func TestHiddenSourcesChangeNoCount(t *testing.T) {
 	equal(t, []any{now.Independent, now.Flags}, []any{1, []string{}})
 }
 
+// A source that was changed after it was saved could join two works, or part them.
+func TestWorksRestOnSavedSources(t *testing.T) {
+	l := newLab(t)
+	l.write(simple + "\n")
+	one, _, _ := l.source("one", "published")
+	l.source("two", "published")
+	e := []Support{}
+	for _, id := range []string{"one", "two"} {
+		e = append(e, l.support(item{Ref: struct{ ID string }{id}, Relation: Supports, Primary: true, Reviewed: true}))
+	}
+	l.claim("c", simple, says("0", simple, simple, e...))
+	equal(t, l.assess().Claims[0].Assertions[0].Independent, 2)
+	// Nobody cites the third one, and still it joins the other two.
+	third, _, _ := l.source("three", "published")
+	name := "library/" + home.Dir() + "/sources/" + third.ID + "/v1.json"
+	raw, err := l.Journal.Root.ReadFile(name)
+	must(t, err)
+	var x map[string]any
+	must(t, json.Unmarshal(raw, &x))
+	x["relations"] = []library.Relation{{Kind: "shares_data", Source: one}}
+	changed, err := json.Marshal(x)
+	must(t, err)
+	must(t, l.Journal.Root.WriteFile(name, changed, 0o600))
+	if _, err := l.Assess(home, l.paper); !errors.Is(err, refs.ErrDamaged) {
+		t.Fatal(err)
+	}
+	must(t, l.Journal.Root.WriteFile(name, raw, 0o600))
+	equal(t, l.assess().Claims[0].Assertions[0].Independent, 2)
+}
+
 func TestHiddenConstruct(t *testing.T) {
 	l := newLab(t)
 	l.write("回覆越快意願越高\n")

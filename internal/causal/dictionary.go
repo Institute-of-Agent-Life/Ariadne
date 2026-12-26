@@ -568,17 +568,18 @@ func (s *Store) ImportVariable(study refs.Study, by refs.Actor, q ImportRequest)
 
 // about lists the latest claims that name a construct.
 func (r *reader) about(id, name string) ([]refs.Ref, error) {
-	ids, err := r.IDs("claim")
+	l := r.library()
+	ids, err := l.IDs("claim")
 	if err != nil {
 		return nil, err
 	}
 	out := []refs.Ref{}
 	for _, claim := range ids {
-		o, err := r.Latest("claim", claim)
+		o, err := l.Latest("claim", claim)
 		if err != nil {
 			return nil, err
 		}
-		c, err := refs.Read[library.Claim](o)
+		c, err := l.Claim(o.Ref)
 		if err != nil {
 			return nil, err
 		}

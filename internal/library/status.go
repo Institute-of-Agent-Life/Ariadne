@@ -125,11 +125,52 @@ func decodeLines[T record](log []json.RawMessage) ([]T, error) {
 
 // Corrections reads the log of a source as it was written.
 func (r *Reader) Corrections(id string) ([]json.RawMessage, error) {
-	log, err := r.Lines("status", id)
-	if err == nil {
-		_, err = decodeLines[StatusLine](log)
-	}
+	log, _, err := r.corrected(id)
 	return log, err
+}
+
+// corrected refuses a line that is about another source, or about a file or a version
+// that the source did not have: what it was meant for would pass for sound.
+func (r *Reader) corrected(id string) ([]json.RawMessage, []StatusLine, error) {
+	log, err := r.Lines("status", id)
+	if err != nil || len(log) == 0 {
+		return log, nil, err
+	}
+	list, err := decodeLines[StatusLine](log)
+	if err != nil {
+		return log, nil, err
+	}
+	files, err := r.filesOf(id)
+	if err != nil {
+		return log, nil, err
+	}
+	for _, l := range list {
+		if l.Through > len(files) || !all(l.Affected, func(p Position) bool { return p.Source == id && slices.Contains(files[:l.Through], p.File) }) {
+			return log, nil, refs.ErrDamaged
+		}
+	}
+	return log, list, nil
+}
+
+// filesOf names the file of every version of a source, the first one first.
+func (r *Reader) filesOf(id string) ([]File, error) {
+	if out, ok := r.files[id]; ok {
+		return out, nil
+	}
+	list, err := r.versions("source", id)
+	if err != nil {
+		return nil, err
+	}
+	out := []File{}
+	for _, o := range list {
+		s, err := r.Source(o.Ref)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s.File)
+	}
+	r.files[id] = out
+	return out, nil
 }
 
 func (l StatusLine) whole() bool {
@@ -143,11 +184,8 @@ func (l StatusLine) whole() bool {
 }
 
 func (r *Reader) corrections(id string) ([]StatusLine, error) {
-	log, err := r.Lines("status", id)
-	if err != nil {
-		return nil, err
-	}
-	return decodeLines[StatusLine](log)
+	_, list, err := r.corrected(id)
+	return list, err
 }
 
 // worse is the state of a place after a correction or a withdrawal. Only a
@@ -214,16 +252,12 @@ func (r *Reader) Condition(ref refs.Ref) (Condition, error) {
 		return out, err
 	}
 	versions := map[File][]int{}
-	all, err := r.versions("source", ref.ID)
+	files, err := r.filesOf(ref.ID)
 	if err != nil {
 		return out, err
 	}
-	for _, o := range all {
-		x, err := r.Source(o.Ref)
-		if err != nil {
-			return out, err
-		}
-		versions[x.File] = append(versions[x.File], o.Ref.Version)
+	for i, f := range files {
+		versions[f] = append(versions[f], i+1)
 	}
 	for p, x := range places {
 		out.State = worse(out.State, x)

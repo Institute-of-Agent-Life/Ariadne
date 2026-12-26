@@ -202,6 +202,16 @@ type Record struct {
 	ProviderRequestID string `json:"provider_request_id"`
 }
 
+// ReadRecord reads the record of a search. Whoever settles, screens or shows one goes
+// by it: a record of another search says nothing about this one.
+func ReadRecord(o refs.Object) (Record, error) {
+	rec, err := read[Record](o.Content)
+	if err == nil && rec.Job != o.Ref.ID {
+		err = refs.ErrDamaged
+	}
+	return rec, err
+}
+
 // Labels say how much of each result is there.
 func (l Listing) Label() string {
 	return map[string]string{"full": "全文", "abstract": "仅摘要", "none": "未取得"}[l.Access]
@@ -312,10 +322,14 @@ func (s *Search) claim(ctx context.Context, study refs.Study, by refs.Actor, q S
 func (s *Search) stored(study refs.Study, out Outcome) (Outcome, error) {
 	err := s.Store.Read(study, func(r *Reader) error {
 		o, err := r.Latest("search", out.Job)
+		if isMissing(err) {
+			return nil
+		}
+		if err == nil {
+			_, err = ReadRecord(o)
+		}
 		if err == nil {
 			out.Record = &o
-		} else if isMissing(err) {
-			err = nil
 		}
 		return err
 	})
@@ -337,8 +351,7 @@ func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, f
 			return err
 		}
 		rec.Job, rec.At = out.Job, s.Now().UTC()
-		_, err = tx.Put("search", out.Job, 0, rec)
-		return err
+		return s.Store.At(&tx.View).put(tx, "search", out.Job, 0, rec)
 	})
 	if err != nil {
 		return out, errors.Join(err, s.Ledger.Lost(out.Job))
@@ -348,7 +361,7 @@ func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, f
 }
 
 func (s *Search) settle(out Outcome) (Outcome, error) {
-	rec, err := read[Record](out.Record.Content)
+	rec, err := ReadRecord(*out.Record)
 	if err != nil {
 		return out, err
 	}
@@ -523,7 +536,7 @@ func (s *Store) SaveScreening(study refs.Study, by refs.Actor, q ScreeningReques
 		if err != nil {
 			return nil, err
 		}
-		rec, err := read[Record](o.Content)
+		rec, err := ReadRecord(o)
 		if err != nil {
 			return nil, err
 		}

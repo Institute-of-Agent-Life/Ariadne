@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
@@ -226,6 +227,14 @@ func leftOut(e error) unread {
 	return unread{Code: code, Message: text}
 }
 
+// unsure says that a list may not have all there is.
+func unsure(r *library.Reader) []unread {
+	if !r.Unsure() {
+		return nil
+	}
+	return []unread{{Code: "damaged", Message: "写入记录缺失或损坏，无法核对这里是否齐全、有没有被改动过"}}
+}
+
 func lostOne(id string, e error) unread {
 	u := leftOut(e)
 	u.ID = id
@@ -265,6 +274,7 @@ func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T,
 			}
 			out = append(out, x)
 		}
+		left = append(left, unsure(r)...)
 		return e
 	})
 	return out, left, e
@@ -344,7 +354,7 @@ func works(r *library.Reader) *library.Works {
 		return nil
 	}
 	w, e := r.Works()
-	if e != nil {
+	if e != nil || r.Unsure() {
 		return nil
 	}
 	return &w
@@ -603,8 +613,10 @@ type SearchView struct {
 	Problem string `json:"problem"`
 	// RequestID goes on with an open search that the researcher asked for.
 	RequestID string `json:"request_id"`
-	// Asks is the price that a search waits for the researcher to accept.
-	Asks *int64 `json:"asks"`
+	// Asks is the price that a search waits for the researcher to accept. Agreed is
+	// the one that they accepted, for a search that was not sent since.
+	Asks   *int64 `json:"asks"`
+	Agreed *int64 `json:"agreed"`
 }
 
 // database is one that can be asked, and what a researcher needs to know before.
@@ -644,13 +656,10 @@ func (c *visit) databases(study refs.Study) (any, error) {
 // recorded shows the kept results of a search and what the researcher made of them.
 func recorded(r *library.Reader, id string) (v SearchView, e error) {
 	o, e := r.Latest("search", id)
-	if e == nil {
-		e = library.Whole(o)
-	}
 	if e != nil {
 		return v, e
 	}
-	rec, e := refs.Read[library.Record](o)
+	rec, e := library.ReadRecord(o)
 	if e != nil {
 		return v, e
 	}
@@ -682,6 +691,7 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, []unread, error) {
 				out = append(out, v)
 			}
 		}
+		left = append(left, unsure(r)...)
 		return e
 	})
 	if e != nil {
@@ -701,7 +711,14 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, []unread, error) {
 			v.RequestID = p.job.RequestID
 		}
 		if price, ok := p.job.Asked(); ok && p.job.Waiting == "budget_confirm" {
-			v.Asks = &price
+			switch agreed, ok, e := budget.Confirmed(b.d.Jobs(), p.Job); {
+			case e != nil:
+				v.Problem = "费用的确认记录损坏或无法读取，不知道是否已经同意"
+			case ok && agreed == price:
+				v.Agreed = &price
+			default:
+				v.Asks = &price
+			}
 		}
 		if i := slices.IndexFunc(out, func(x SearchView) bool { return x.Job == p.Job }); i >= 0 {
 			// The results are here, whatever is still to be settled.

@@ -249,7 +249,7 @@ func (s *Store) preview(v *refs.View, q Choice) (Preview, []refs.Output, error) 
 		}
 	}
 	if q.Target != nil {
-		last, err := v.Latest(q.Target.Kind, q.Target.ID)
+		last, err := s.Library.At(v).Latest(q.Target.Kind, q.Target.ID)
 		if err != nil {
 			return p, nil, err
 		}

@@ -192,7 +192,7 @@ func (r *Reader) Direct(p Plan, id string, base int) (Direction, error) {
 	var old Direction
 	var was Phenomenon
 	if base > 0 {
-		o, err := r.Version("direction", id, base)
+		o, err := r.base("direction", Head{ID: id, BaseVersion: base})
 		if err != nil {
 			return d, err
 		}
@@ -244,12 +244,9 @@ type judgment struct {
 // judgment of the researcher, so it comes with a decision.
 func (s *Store) AddEvidence(study refs.Study, by refs.Actor, q EvidenceRequest) (refs.Object, error) {
 	r, err := s.write(study, by, q.RequestID, "direction_evidence", q, func(r *Reader, tx *refs.Tx) error {
-		o, err := r.Latest("direction", q.ID)
+		o, err := r.base("direction", q.Head)
 		if err != nil {
 			return err
-		}
-		if o.Ref.Version != q.BaseVersion {
-			return &refs.Stale{Latest: o}
 		}
 		d, err := read[Direction](o.Content)
 		if err != nil {
@@ -281,8 +278,7 @@ func (s *Store) AddEvidence(study refs.Study, by refs.Actor, q EvidenceRequest) 
 		// A new judgment of the same finding replaces the old one.
 		list := slices.DeleteFunc(d.Observations[i].Evidence, func(e Evidence) bool { return e.Ref == q.Ref })
 		d.Observations[i].Evidence = append(list, Evidence{q.Cite, q.Favors, decision})
-		_, err = tx.Put("direction", q.ID, q.BaseVersion, d)
-		return err
+		return r.put(tx, "direction", q.ID, q.BaseVersion, d)
 	})
 	if err != nil {
 		return refs.Object{}, err

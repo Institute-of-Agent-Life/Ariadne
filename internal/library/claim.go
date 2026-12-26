@@ -209,7 +209,7 @@ type AdoptRequest struct {
 // or withdrawn source has to cite the new text first.
 func (s *Store) AdoptClaim(study refs.Study, by refs.Actor, q AdoptRequest) (refs.Object, error) {
 	r, err := s.write(study, by, q.RequestID, "claim_adopt", q, func(r *Reader, tx *refs.Tx) error {
-		o, claim, err := r.base(q.Head)
+		o, claim, err := r.claim(q.Head)
 		if err != nil {
 			return err
 		}
@@ -230,8 +230,7 @@ func (s *Store) AdoptClaim(study refs.Study, by refs.Actor, q AdoptRequest) (ref
 			return err
 		}
 		claim.Status, claim.Decision = Adopted, &decision
-		_, err = tx.Put("claim", q.ID, q.BaseVersion, claim)
-		return err
+		return r.put(tx, "claim", q.ID, q.BaseVersion, claim)
 	})
 	if err != nil {
 		return refs.Object{}, err
@@ -239,14 +238,11 @@ func (s *Store) AdoptClaim(study refs.Study, by refs.Actor, q AdoptRequest) (ref
 	return r.Outputs[0], nil
 }
 
-// base reads the claim that a change starts from. It has to be the latest.
-func (r *Reader) base(h Head) (refs.Object, Claim, error) {
-	o, err := r.Latest("claim", h.ID)
+// claim reads the claim that a change starts from.
+func (r *Reader) claim(h Head) (refs.Object, Claim, error) {
+	o, err := r.base("claim", h)
 	if err != nil {
 		return o, Claim{}, err
-	}
-	if o.Ref.Version != h.BaseVersion {
-		return o, Claim{}, &refs.Stale{Latest: o}
 	}
 	c, err := r.Claim(o.Ref)
 	return o, c, err
@@ -291,7 +287,7 @@ type MeasurableRequest struct {
 // The quotes, the counterexamples and an adoption stay as they are.
 func (s *Store) SetMeasurable(study refs.Study, by refs.Actor, q MeasurableRequest) (refs.Object, error) {
 	return s.put(study, by, q.Head, "claim", q, func(r *Reader) (any, error) {
-		_, c, err := r.base(q.Head)
+		_, c, err := r.claim(q.Head)
 		if err != nil {
 			return nil, err
 		}

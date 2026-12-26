@@ -44,6 +44,13 @@ func newWindow(t *testing.T, runs string) *window {
 	return w
 }
 
+// forget takes the journal away, as in a workspace that is older. The journal knows of
+// every change, and what is wrong has to be noticed without it too.
+func (w *window) forget() {
+	w.Helper()
+	must(w.T, os.RemoveAll(filepath.Join(w.work, "intents", v86.Dir())))
+}
+
 // ask makes one request and checks how it is answered.
 func (w *window) ask(method, path string, body object, status int, code string) object {
 	w.Helper()
@@ -412,6 +419,7 @@ func TestSearchRoutes(t *testing.T) {
 	good, e := os.ReadFile(file)
 	must(t, e)
 	record := unpack[object](t, good)
+	w.forget()
 	for _, x := range []object{{"filters": nil}, {"usage": nil}, {"usage": object{}}, {"not_obtained": nil}, {"results": nil}, {"provider_request_id": ""}, {"provider_request_id": nil}, {"at": "0001-01-01T00:00:00Z"}, {"job": "other"}} {
 		must(t, os.WriteFile(file, raw(t, with(record, x)), 0600))
 		got := w.get("library/searches" + ofV86)
@@ -445,6 +453,15 @@ func TestPriceChangesBeforeSending(t *testing.T) {
 		w.ask("POST", "budget/confirm", object{"request_id": id, "body": object{"job_id": waits(3)["job"], "amount": amount, "confirm": confirmCost}}, status, code)
 	}
 	confirm("c-1", 3, 200, "")
+	// It is agreed to and not sent yet, also for a window that opens now.
+	agreed := func(amount float64) {
+		t.Helper()
+		got := list(t, w.get("library/searches"+ofV86), "searches")
+		if len(got) != 1 || got[0].(object)["agreed"] != amount || got[0].(object)["asks"] != nil || got[0].(object)["request_id"] != "s-1" || database.Requests() != 0 {
+			t.Fatal(got, database.Requests())
+		}
+	}
+	agreed(3)
 	database.About.Price = 5
 	if got := list(t, w.get("library/databases"+ofV86), "databases"); got[1].(object)["price"] != 5.0 {
 		t.Fatal(got)
@@ -458,6 +475,7 @@ func TestPriceChangesBeforeSending(t *testing.T) {
 	w.ask("POST", "budget/confirm", object{"request_id": "c-2", "body": object{"job_id": job, "amount": 3, "confirm": confirmCost}}, 409, "conflict")
 	w.ask("POST", "library/searches", search, 409, "budget")
 	w.ask("POST", "budget/confirm", object{"request_id": "c-3", "body": object{"job_id": job, "amount": 5, "confirm": confirmCost}}, 200, "")
+	agreed(5)
 	if got := w.ask("POST", "library/searches", search, 200, ""); got["state"] != library.Finished || database.Requests() != 1 {
 		t.Fatal(got, database.Requests())
 	}
@@ -790,6 +808,7 @@ func TestDirectionNamesASearch(t *testing.T) {
 		}
 	}
 	reads()
+	w.forget()
 	file := filepath.Join(w.work, "directions", v86.Dir(), "d/v1.json")
 	old, e := os.ReadFile(file)
 	must(t, e)
@@ -826,6 +845,7 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 	}
 	w.send("directions/d/evidence", object{"base_version": 1, "observation": "o", "ref": adopted, "parts": object{"passages": []int{0}}, "favors": "x", "reason": "引文支持"})
 
+	w.forget()
 	at := func(top, file string) string { return filepath.Join(w.work, top, v86.Dir(), file) }
 	// One that lacks anything it was saved with is damaged. It is no object that
 	// has nothing to say about that.
@@ -1129,6 +1149,9 @@ func TestIncompleteCorrection(t *testing.T) {
 	whole := unpack[object](t, line)
 	without := maps.Clone(whole)
 	delete(without, "affected")
+	place := func(source, file string) object {
+		return with(whole, object{"affected": []any{object{"source": source, "file": object{"sha256": file, "kind": "text"}, "page": 1, "paragraph": 1, "cell": []int{0, 0, 0}}}})
+	}
 	for name, c := range map[string]struct {
 		line object
 		ok   bool
@@ -1137,6 +1160,8 @@ func TestIncompleteCorrection(t *testing.T) {
 		"affected is not there": {without, false}, "an affected place is null": {with(whole, object{"affected": []any{nil}}), false},
 		"it reaches no version": {with(whole, object{"through": 0}), false}, "there is no time": {with(whole, object{"at": nil}), false},
 		"nobody knows the state": {with(whole, object{"status": "lost"}), false}, "there is an unknown member": {with(whole, object{"extra": 1}), false},
+		"a place of its own": {place("a", hashed([]byte(articleText))), true}, "a place of another source": {place("b", hashed([]byte(articleText))), false},
+		"a place of a file that it never had": {place("a", hashed([]byte("别的文件"))), false}, "a version that is not there": {with(whole, object{"through": 2}), false},
 	} {
 		must(t, os.WriteFile(file, append(raw(t, c.line), '\n'), 0600))
 		got := w.get("library/sources" + ofV86)
@@ -1480,6 +1505,7 @@ func TestPassageThatIsNotThere(t *testing.T) {
 	loc, place := whole["loc"].(object), whole["place"].(object)
 	pageless := maps.Clone(loc)
 	delete(pageless, "page")
+	w.forget()
 	for name, x := range map[string]object{
 		"no page": {"loc": pageless}, "page zero": {"loc": with(loc, object{"page": 0})}, "page 9": {"loc": with(loc, object{"page": 9})}, "paragraph 9": {"loc": with(loc, object{"paragraph": 9})},
 		"another paragraph": {"loc": with(loc, object{"paragraph": 1})}, "a negative start": {"span": []int{-1, 7}}, "a span that is too long": {"span": []int{0, 5000}}, "a span beyond the end": {"span": []int{4990, 4998}},

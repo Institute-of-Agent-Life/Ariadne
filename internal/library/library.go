@@ -95,19 +95,27 @@ func (s *Store) write(study refs.Study, by refs.Actor, id, op string, body any, 
 	return s.Journal.Write(r, func(tx *refs.Tx) error { return plan(s.At(&tx.View), tx) })
 }
 
-// put writes one version of one object.
+// put writes one version of one object. Nothing is put on top of a damaged one.
 func (s *Store) put(study refs.Study, by refs.Actor, h Head, kind string, body any, content func(*Reader) (any, error), locks ...refs.Lock) (refs.Object, error) {
 	r, err := s.write(study, by, h.RequestID, kind, body, func(at *Reader, tx *refs.Tx) error {
 		x, err := content(at)
-		if err == nil {
-			_, err = tx.Put(kind, h.name(kind), h.BaseVersion, x)
+		if err != nil {
+			return err
 		}
-		return err
+		return at.put(tx, kind, h.name(kind), h.BaseVersion, x)
 	}, locks...)
 	if err != nil {
 		return refs.Object{}, err
 	}
 	return r.Outputs[0], nil
+}
+
+func (r *Reader) put(tx *refs.Tx, kind, id string, base int, content any) error {
+	if _, err := r.Latest(kind, id); err != nil && !isMissing(err) {
+		return err
+	}
+	_, err := tx.Put(kind, id, base, content)
+	return err
 }
 
 // Read runs fn on the published library of a study.
@@ -117,7 +125,7 @@ func (s *Store) Read(study refs.Study, fn func(*Reader) error) error {
 
 // At reads the library inside an operation that already holds its lock.
 func (s *Store) At(v *refs.View) *Reader {
-	return &Reader{View: v, store: s, known: map[refs.Ref]any{}, texts: map[File]*Text{}}
+	return &Reader{View: v, store: s, known: map[refs.Ref]any{}, texts: map[File]*Text{}, files: map[string][]File{}, stored: map[string]map[string]refs.Ref{}}
 }
 
 // Reader is the library while its lock is held.
@@ -128,6 +136,10 @@ type Reader struct {
 	// were compared with. A judgment about a claim asks for the same ones many times.
 	known map[refs.Ref]any
 	texts map[File]*Text
+	files map[string][]File // of each version of a source
+	// What the journal says was stored, by the kind, and whether it left anything open.
+	stored map[string]map[string]refs.Ref
+	unsure bool
 }
 
 func load[T record](r *Reader, kind string, ref refs.Ref, checks ...func(T) error) (T, error) {

@@ -205,15 +205,24 @@ func (l *lab) settle(t testing.TB, target refs.Ref, state string, keep Parts, se
 func TestDamagedCorrection(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	l.number(t)
+	number, _ := l.number(t)
 	l.amend(t, "paper", "p1")
+	l.write(t, "other", 0, []byte("另一篇\n"), "text", "preprint")
+	l.write(t, "paper", 1, []byte("甲\n系数 0.42\n丙\n丁\n"), "text", "published") // no correction reaches it
+	place := func(source, file string) []Position {
+		return []Position{{Source: source, File: l.file(t, l.source[file]), Page: 1, Paragraph: 2}}
+	}
+	good := *decode[Passage](t, l.latest(t, "passage", l.passage["p1"].ID)).Place
 	file := filepath.Join(l.dir, "library", study.Dir(), "sources", "paper", "status.jsonl")
 	line, err := os.ReadFile(file)
 	must(t, err)
-	for name, value := range map[string]any{"affected": nil, "through": 0, "at": nil, "extra": 1} {
+	for name, set := range map[string]map[string]any{"affected": {"affected": nil}, "through": {"through": 0}, "at": {"at": nil}, "extra": {"extra": 1},
+		"another source": {"affected": []Position{{Source: "other", File: good.File, Page: 1, Paragraph: 2}}},
+		"another file":   {"affected": place("paper", "other")}, "one of two files": {"affected": append(place("paper", "other"), good)},
+		"the file of a later version": {"affected": place("paper", "paper")}, "a later version": {"through": 3}} {
 		var x map[string]any
 		must(t, json.Unmarshal(line, &x))
-		x[name] = value
+		maps.Copy(x, set)
 		data, err := json.Marshal(x)
 		must(t, err)
 		must(t, os.WriteFile(file, append(data, '\n'), 0o600))
@@ -224,9 +233,35 @@ func TestDamagedCorrection(t *testing.T) {
 			if _, err := r.Admissible(l.passage["p2"], "", Parts{}); err != refs.ErrDamaged {
 				t.Errorf("%s: a passage: %v", name, err)
 			}
+			if _, err := r.Admissible(number, "support", Parts{Passages: []int{2}}); err != refs.ErrDamaged {
+				t.Errorf("%s: a claim: %v", name, err)
+			}
+			if _, err := r.standing(l.source["other"]); err != nil {
+				t.Errorf("%s: the other source: %v", name, err)
+			}
 			return nil
 		}))
 	}
+}
+
+// A correction may name the files of all versions that it reaches, and what it was
+// about stays with a file that a later version does not have.
+func TestCorrectionAcrossVersions(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.number(t)
+	l.write(t, "paper", 1, []byte("甲\n系数 0.43\n丙\n"), "text", "published")
+	l.quote(t, "later", Excerpt{Source: l.source["paper"], Loc: Loc{Page: 1, Paragraph: 2}, Quote: "系数 0.43", Span: Span{0, 7}})
+	l.amend(t, "paper", "p1", "later")
+	l.write(t, "paper", 2, []byte("甲\n系数 0.44\n丙\n"), "text", "published")
+	must(t, l.Read(study, func(r *Reader) error {
+		for name, want := range map[string]bool{"p0": true, "p1": false, "later": false} {
+			if v, err := r.Admissible(l.passage[name], "", Parts{}); err != nil || v.OK != want {
+				t.Error(name, v, err)
+			}
+		}
+		return nil
+	}))
 }
 
 // Each place stands by itself, so a source is restored in part as long as somebody

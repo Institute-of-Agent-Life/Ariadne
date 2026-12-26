@@ -749,6 +749,20 @@ func (w watched) Finish(job string, r library.Receipt) (string, error) {
 	return w.ledger.Finish(job, r)
 }
 
+func cost(t *testing.T, file string) {
+	t.Helper()
+	old, e := os.ReadFile(file)
+	must(t, e)
+	record := unpack[object](t, old)
+	usage := maps.Clone(record["usage"].(object))
+	for name, x := range usage {
+		if _, number := x.(float64); number {
+			usage[name] = 1
+		}
+	}
+	must(t, os.WriteFile(file, raw(t, with(record, object{"usage": usage})), 0600))
+}
+
 // A process ends after it stored the results and before the job hears of them.
 // Whoever asks for the same next settles that search by its results.
 func TestStoredResultsComeFirst(t *testing.T) {
@@ -782,6 +796,59 @@ func TestStoredResultsComeFirst(t *testing.T) {
 			t.Fatal(used, held)
 		}
 	})
+	// Results that are of another search, or were lost, say nothing about this one. It
+	// stays open, whoever asks, and nothing is paid or written for it.
+	for name, damage := range map[string]func(t *testing.T, x searching, file string){
+		"the results of another search": func(t *testing.T, x searching, file string) {
+			old, e := os.ReadFile(file)
+			must(t, e)
+			must(t, os.WriteFile(file, raw(t, with(unpack[object](t, old), object{"job": jobs.ID("another")})), 0600))
+		},
+		"those, in a study without a journal": func(t *testing.T, x searching, file string) {
+			old, e := os.ReadFile(file)
+			must(t, e)
+			must(t, os.WriteFile(file, raw(t, with(unpack[object](t, old), object{"job": jobs.ID("another")})), 0600))
+			must(t, os.RemoveAll(filepath.Join(x.work, "intents", v86.Dir())))
+		},
+		"another cost":     func(t *testing.T, x searching, file string) { cost(t, file) },
+		"results are gone": func(t *testing.T, x searching, file string) { must(t, os.Remove(file)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := stored(t)
+			job := jobs.ID("first")
+			file := filepath.Join(x.work, "library", v86.Dir(), "searches", job+".json")
+			damage(t, x, file)
+			used, held := x.spent()
+			open := func(who string, e error) {
+				t.Helper()
+				if !errors.Is(e, refs.ErrDamaged) {
+					t.Errorf("%s: %v", who, e)
+				}
+				j := x.job("first")
+				if u, h := x.spent(); j.Exec != "started" || j.Receipt != nil || j.Accepted != "" || u != used || h != held || held == 0 || x.requests("one") != 1 {
+					t.Errorf("%s: %+v %d %d", who, j, u, h)
+				}
+			}
+			open("the core", x.Reconcile(t.Context()))
+			root, e := os.OpenRoot(x.work)
+			must(t, e)
+			defer root.Close()
+			open("the researcher", ResolveJob(root, x.s, job, paid("p-2", 7)))
+			_, e = x.ask("first", "one", "reply speed")
+			open("the same request", e)
+			_, e = x.ask("second", "one", "reply speed")
+			open("another request for the same", e)
+			_, e = x.Library.SaveScreening(v86, refs.Researcher(), library.ScreeningRequest{Head: library.Head{RequestID: "s", ID: job}, Results: []library.Screened{{Result: 0, Decision: "include", Reason: "相关"}}})
+			open("a screening", e)
+			if _, e := os.Stat(filepath.Join(x.work, "library", v86.Dir(), "searches", job, "screening")); !os.IsNotExist(e) {
+				t.Error("a screening was written")
+			}
+			list, left, e := x.Searches(v86)
+			if e != nil || !slices.ContainsFunc(left, func(u unread) bool { return u.ID == job }) || slices.ContainsFunc(list, func(v SearchView) bool { return v.Record != nil }) {
+				t.Errorf("%+v %+v %v", list, left, e)
+			}
+		})
+	}
 	t.Run("one that waited", func(t *testing.T) {
 		x := newSearching(t)
 		must(t, os.MkdirAll(x.work, 0700))
@@ -1171,10 +1238,27 @@ func TestListShowsWhatWaits(t *testing.T) {
 		t.Fatalf("%+v %v", list, e)
 	}
 	must(t, budget.Confirm(x.s, list[0].Job, 3, true))
+	// Between the two steps nothing is asked any more, however often this is read.
+	for range 2 {
+		must(t, x.Reconcile(t.Context()))
+		list, _, e = x.Searches(v86)
+		if e != nil || len(list) != 1 || list[0].State != library.Prepared || list[0].Asks != nil || list[0].Agreed == nil || *list[0].Agreed != 3 || list[0].RequestID != "first" || list[0].Problem != "" || x.requests("one") != 0 {
+			t.Fatalf("%+v %v", list, e)
+		}
+	}
+	// What they agreed to cannot be read, so nobody may go on.
+	file := filepath.Join(x.work, "budget", "confirmed", list[0].Job+".json")
+	old, e := os.ReadFile(file)
+	must(t, e)
+	must(t, os.WriteFile(file, []byte("{"), 0600))
+	if list, _, e = x.Searches(v86); e != nil || len(list) != 1 || list[0].Problem == "" || list[0].Asks != nil || list[0].Agreed != nil {
+		t.Fatalf("%+v %v", list, e)
+	}
+	must(t, os.WriteFile(file, old, 0600))
 	if _, e = x.ask("first", "one", "reply speed"); e != nil {
 		t.Fatal(e)
 	}
-	if list, _, e = x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Finished || list[0].Asks != nil || x.requests("one") != 1 {
+	if list, _, e = x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Finished || list[0].Asks != nil || list[0].Agreed != nil || x.requests("one") != 1 {
 		t.Fatalf("%+v %v", list, e)
 	}
 }

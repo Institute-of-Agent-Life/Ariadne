@@ -40,10 +40,7 @@ func Whole(o refs.Object) (err error) {
 	case "direction":
 		_, err = read[Direction](o.Content)
 	case "search":
-		var x Record
-		if x, err = read[Record](o.Content); err == nil && x.Job != o.Ref.ID {
-			err = refs.ErrDamaged
-		}
+		_, err = ReadRecord(o)
 	case "screening":
 		// How many results there are is in the record of the search.
 		var list []Screened
