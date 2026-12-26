@@ -115,16 +115,14 @@ def confirm(cmd, mode):
         os.close(slave)
 
 
-def authorize(runs, work, preview):
+def authorize(runs, work, preview, modes):
     require(preview["status"]=="succeeded" and preview["in_scope"] is True, "invalid preview")
-    require(preview["counts"]["entered"]==1 and [r["key"] for r in preview["records"]]==[RESTORE],
-            "preview did not restore exactly one notice")
     cmd = [CLI,"branch","authorize","-runs",runs,"-workspace",work,"-proposal",preview["proposal"],
            "-preview",str(preview["version"]),"-by",AUTHOR,"-limit","1","-note","合成測試授權"]
     def inventory():
         return {str(p.relative_to(work)):digest(p) for p in (work/"authorizations").rglob("*") if p.is_file()}
     pinned = None
-    for mode in ("pipe","wrong","eof","correct"):
+    for mode in modes:
         before = inventory()
         code,out,err = confirm(cmd,mode)
         after = inventory()
@@ -179,6 +177,53 @@ def check_paths(request, run, full):
         require(record["participates"]==(r["unit"] in sample and members[k]["kept"]=="1"), "participation "+k)
 
 
+def derive(run, work, name, scope, changes, inspect, modes=("correct",), **more):
+    """Proposes a change, looks at it, authorizes it at a terminal and runs it."""
+    runs = run.parent
+    def branch(action,*flags):
+        return json.loads(cli("branch",action,"-runs",runs,"-workspace",work,*flags))
+    path = work/(name+".json")
+    path.write_text(json.dumps(dict(request_id="synthetic-"+name,base={"run":run.name},scope=scope,changes=changes,
+                                    created_by=AUTHOR,label="合成"+name,purpose="核对模型框",reason="合成测试",**more)))
+    prop = branch("propose","-in",path)["id"]
+    preview = branch("preview","-proposal",prop)
+    print("PASS preview",prop,preview["version"],preview["status"],preview["in_scope"],flush=True)
+    inspect(preview)
+    auth = authorize(runs,work,preview,modes)
+    result = branch("run","-proposal",prop,"-authorization",auth,"-request-id","run-"+name,"-by",AUTHOR)
+    derived = runs/result["run"]
+    require(result["status"]=="succeeded" and digest(derived/"run.json")==result["run_sha256"],"derived run")
+    return derived
+
+
+def turned(run, work, cell, changes, expected):
+    """Runs the model of another cell by a proposal, whose sample has to be that of the cell."""
+    old, new = (set(expected["samples"]["base"][c]["keys"]) for c in ("A",cell))
+    def inspect(preview):
+        sample = preview["sample"]
+        require(not preview["records"] and set(sample["removed"] or [])==old-new and not sample["added"],
+                "preview of the model "+cell)
+    changes = [dict(lever=lever,old=a,new=b) for lever,a,b in changes]
+    derived = derive(run,work,"cell-"+cell,"model",changes,inspect)
+    report,_ = verify(derived,"base",expected)
+    target = expected["cells"]["base-"+cell]
+    require(near(report["inference"]["estimate"],target["estimate"]) and report["n"]==target["n"],"derived cell "+cell)
+    print("PASS model proposal",cell,derived.name,f"n={report['n']}",report["inference"]["estimate"],flush=True)
+    return derived
+
+
+def contrasted(run, work, restored, models):
+    """The table of the cleaning takes the restored run, and names another table for the models."""
+    against = ",".join(r.name for r in [restored,*models])
+    table = json.loads(cli("contrast","-runs",run.parent,"-workspace",work,"-base",run.name,"-against",against))
+    _,clean,*others = table["rows"]
+    require(not clean["reasons"] and clean["delta"] is not None, "contrast of the cleaning")
+    for row in others:
+        require(row["delta"] is None and row["reasons"][0]=="模型不同" and "分步比較" in row["reasons"][1],
+                f"contrast of the model {row['reasons']}")
+    print("PASS contrast",*(row["reasons"][1] for row in others),flush=True)
+
+
 def restore(run, work):
     runs = run.parent
     evidence = run/"evidence/files"
@@ -193,20 +238,11 @@ def restore(run, work):
         items = [dict(run=run.name,record=RESTORE,start=0,end=8)]
         selection = request("selections",dict(context=context,items=items,request_id="06"*16,note="合成转发"))
         require(selection["status"]=="ok","selection")
-    def branch(action,*flags):
-        return json.loads(cli("branch",action,"-runs",runs,"-workspace",work,*flags))
-    path = work/"synthetic.json"
-    proposal = dict(request_id="synthetic-notice",base={"run":run.name},scope="record",
-                    changes=[dict(lever="restore_record",add=[RESTORE])],selection={"id":selection["id"]},
-                    created_by=AUTHOR,label="合成单条恢复",purpose="核对模型框",reason="合成测试指定转发")
-    path.write_text(json.dumps(proposal))
-    prop = branch("propose","-in",path)["id"]
-    preview = branch("preview","-proposal",prop)
-    print("PASS preview",prop,preview["version"],preview["status"],preview["in_scope"],flush=True)
-    auth = authorize(runs,work,preview)
-    result = branch("run","-proposal",prop,"-authorization",auth,"-request-id","synthetic-restore","-by",AUTHOR)
-    derived = runs/result["run"]
-    require(result["status"]=="succeeded" and digest(derived/"run.json")==result["run_sha256"],"derived run")
+    def inspect(preview):
+        require(preview["counts"]["entered"]==1 and [r["key"] for r in preview["records"]]==[RESTORE],
+                "preview did not restore exactly one notice")
+    derived = derive(run,work,"restore","record",[dict(lever="restore_record",add=[RESTORE])],inspect,
+                     ("pipe","wrong","eof","correct"),selection={"id":selection["id"]})
     with serve(runs,work) as request:
         check_paths(request,derived,False)
     return derived
@@ -519,6 +555,9 @@ def check_runs(tmp):
                 updated,_ = verify(derived,"restore_record",expected)
                 require(not near(updated["inference"]["estimate"],fit["estimate"]), "unchanged coefficient")
                 print("PASS restore_record",derived.name,RESTORE,FOCUS,"1/3 -> 2/4",updated["inference"]["estimate"])
+                sample,spec = ("sample","original","common_lag"), ("spec","old","new")
+                contrasted(run,work,derived,[turned(run,work,"B",[sample],expected),
+                                             turned(run,work,"C",[spec,sample],expected)])
                 lineage_failures(tmp,runs,work)
             if name.startswith("joint-"):
                 check_joint(path,run,runs,reports,states,expected)

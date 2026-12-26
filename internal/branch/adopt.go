@@ -216,7 +216,7 @@ func (b *baseData) checkDecisions(p *Proposal, next tables, l *lineage.Run) erro
 			if slices.Contains(c.Add, unit) && (!m.Kept || m.Rule != b.levers["restore"].Rule || m.ReasonCode != "kept" && m.ReasonCode != "exception_restore") {
 				return fmt.Errorf("%w: %s 未逐条计数", ErrStale, k)
 			}
-			if slices.Contains(c.Remove, unit) && m.Rule != b.levers["dedupe"].Values[b.values["dedupe"]].Argv {
+			if slices.Contains(c.Remove, unit) && m.Rule != b.levers["dedupe"].Values[b.values["dedupe"]].Argv.Word {
 				return ErrStale
 			}
 		}

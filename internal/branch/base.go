@@ -9,6 +9,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 	"io"
 	"maps"
 	"os"
@@ -36,6 +37,21 @@ type Levers struct {
 	Batch   *Batch          `json:"batch,omitempty"`
 	Levers  []Lever         `json:"levers"`
 }
+
+// ReadLevers reads levers.json for everybody who needs it, and tells whether it names a
+// stage. Levers of a model that name none are in no stage, all others are in the first.
+func ReadLevers(raw []byte) (l Levers, staged bool, e error) {
+	fields, e := studydecl.DecodeUnique(raw, &l)
+	if e != nil {
+		return Levers{}, false, e
+	}
+	top, _ := fields.(map[string]any)
+	if staged = top["stage"] != nil; !staged && l.turnsModel() {
+		l.Stage = -1
+	}
+	return l, staged, nil
+}
+
 type PreviewCommand struct {
 	Append  []string `json:"append"`
 	Outputs []string `json:"outputs"`
@@ -57,12 +73,42 @@ type Lever struct {
 	Values   map[string]Value `json:"values,omitempty"`
 }
 type Value struct {
-	Argv              string            `json:"argv,omitempty"`
+	Argv              Argument          `json:"argv,omitzero"`
 	Rule              *lineage.Rule     `json:"rule,omitempty"`
 	Label             string            `json:"label,omitempty"`
 	MembershipColumns map[string]string `json:"membership_columns,omitempty"`
 	File              string            `json:"file,omitempty"`
 }
+
+// Argument is the one word that a value puts into the command. A lever of a model
+// declares it as a list.
+type Argument struct {
+	Word string
+	List bool
+}
+
+func (a *Argument) UnmarshalJSON(raw []byte) error {
+	*a = Argument{}
+	var list []string
+	if json.Unmarshal(raw, &list) != nil {
+		return json.Unmarshal(raw, &a.Word)
+	}
+	if list == nil {
+		return nil
+	}
+	if len(list) != 1 {
+		return fmt.Errorf("%w: argv 只能有一个值", ErrInvalid)
+	}
+	*a = Argument{list[0], true}
+	return nil
+}
+func (a Argument) MarshalJSON() ([]byte, error) {
+	if a.List {
+		return json.Marshal([]string{a.Word})
+	}
+	return json.Marshal(a.Word)
+}
+
 type row map[string]string
 type table map[string]row
 type tables map[string]table
@@ -81,6 +127,8 @@ type baseData struct {
 	outputs         map[string]string
 	status, ended   string
 	origin          *baseline.Derivation // nil for a base that nobody derived
+	history         *baseline.Derivation // origin with the changes of its own bases
+	model           studydecl.ModelDecl  // read if there are levers of a model
 }
 
 // sheet is a table that names its columns. Its rows are kept only by a key.
@@ -293,11 +341,15 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 		return nil, fmt.Errorf("%w: %v", ErrStale, e)
 	}
 	defer v.Close()
-	r := lineage.Open(dir)
+	return load(v, lineage.Open(dir))
+}
+
+// load reads a base from its archive alone.
+func load(v *baseline.VerifiedRun, r *lineage.Run) (*baseData, error) {
 	if !r.Eligibility.OK() {
 		return nil, lineage.ErrIneligible
 	}
-	b := &baseData{Base: Base{Run: id, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, columns: map[string][]string{}, outputs: map[string]string{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
+	b := &baseData{Base: Base{Run: r.ID, RunSHA256: v.RunSHA256(), ManifestSHA256: v.Record.ManifestSHA256, Branch: r.Declaration.Branch.ID}, status: v.Record.Status, ended: v.Record.EndedAt, origin: v.Record.Derivation, manifest: v.Manifest, decl: *r.Declaration, files: map[string][]byte{}, data: tables{}, columns: map[string][]string{}, outputs: map[string]string{}, levers: map[string]Lever{}, values: map[string]string{}, sets: map[string][]string{}}
 	if b.manifest.Spec == nil {
 		return nil, ErrInvalid
 	}
@@ -338,9 +390,10 @@ func (d *Dispatcher) pastBase(id string) (*baseData, error) {
 		}
 		b.data[level], b.columns[level] = s.table, s.columns
 	}
-	if e = b.parseLevers(); e != nil {
+	if e := b.parseLevers(); e != nil {
 		return nil, fmt.Errorf("%w: levers.json: %v", ErrInvalid, e)
 	}
+	b.history = Inherited(v)
 	return b, nil
 }
 
@@ -420,17 +473,21 @@ func flagValue(argv []string, i int) (name, value string, width int) {
 
 func (b *baseData) parseLevers() error {
 	raw := b.files["levers.json"]
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
 	l := &b.commands
-	var required struct {
-		Stage *int `json:"stage"`
-	}
-	if !utf8.Valid(raw) || !json.Valid(raw) || !distinctKeys(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &required) != nil || required.Stage == nil {
+	if !utf8.Valid(raw) {
 		return ErrInvalid
 	}
-	if e := dec.Decode(l); e != nil {
+	_, staged, e := ReadLevers(raw)
+	if e != nil {
 		return e
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if e = dec.Decode(l); e != nil {
+		return e
+	}
+	if !staged {
+		return ErrInvalid
 	}
 	step := b.manifest.Steps[0]
 	if l.Schema != "ariadne.levers/v1" || l.Study != b.decl.Study.ID || l.Step != step.Name || l.Stage < 0 || l.Stage >= len(step.Pipeline) || l.GapExit < 1 || l.GapExit > 255 || len(l.Levers) == 0 {
@@ -463,15 +520,20 @@ func (b *baseData) parseLevers() error {
 		}
 		flags[batch.Flag] = true
 	}
+	if l.turnsModel() {
+		if e = b.readModel(); e != nil {
+			return e
+		}
+	}
 	argv := step.Pipeline[l.Stage]
 	positions := map[int]bool{}
 	for _, x := range l.Levers {
-		if b.levers[x.ID].ID != "" || strings.TrimSpace(x.Label) == "" {
+		if b.levers[x.ID].ID != "" || strings.TrimSpace(x.Label) == "" && x.Kind != scopeModel {
 			return ErrInvalid
 		}
 		b.levers[x.ID] = x
 		for id, v := range x.Values {
-			if !valid(id) || v.File != "" && b.files[v.File] == nil {
+			if !valid(id) || v.File != "" && b.files[v.File] == nil || v.Argv.List != (x.Kind == scopeModel) {
 				return ErrInvalid
 			}
 			for k, val := range v.MembershipColumns {
@@ -488,7 +550,7 @@ func (b *baseData) parseLevers() error {
 			positions[x.Position] = true
 			seen := map[string]bool{}
 			for key, v := range x.Values {
-				if seen[v.Argv] || v.Rule == nil || !slices.Contains([]string{"text", "all", "user", "exclude"}, v.Argv) {
+				if seen[v.Argv.Word] || v.Rule == nil || !slices.Contains([]string{"text", "all", "user", "exclude"}, v.Argv.Word) {
 					return ErrInvalid
 				}
 				for _, s := range []string{v.Rule.Label, v.Rule.Dedupe, v.Rule.Weights, v.Rule.Missing, v.Rule.Threshold, v.Rule.Restore} {
@@ -496,19 +558,25 @@ func (b *baseData) parseLevers() error {
 						return ErrInvalid
 					}
 				}
-				seen[v.Argv] = true
-				if v.Argv == argv[x.Position] {
+				seen[v.Argv.Word] = true
+				if v.Argv.Word == argv[x.Position] {
 					b.values[x.ID] = key
 				}
 			}
 			if b.values[x.ID] == "" {
 				return ErrInvalid
 			}
-		case "set", "option":
-			if flags[x.Flag] || !strings.HasPrefix(x.Flag, "--") || strings.ContainsAny(x.Flag, " =\x00") {
+		case "set", "option", scopeModel:
+			if flags[x.Flag] || !whole(x.Flag) {
 				return ErrInvalid
 			}
 			flags[x.Flag] = true
+			if x.Kind == scopeModel {
+				if e = b.parseModel(x, argv, positions); e != nil {
+					return e
+				}
+				continue
+			}
 			if x.Kind == "set" {
 				domain := map[string]string{"restore": "unit", "restore_record": "record", "exclude_product": "product"}[x.ID]
 				if domain == "" || domain != x.Domain || x.ID == "restore" && x.Rule != "all" || x.ID != "restore" && x.Rule != "" {
@@ -546,15 +614,14 @@ func (b *baseData) parseLevers() error {
 	}
 	// A script can accept abbreviated long options. Only the full declared
 	// names are unambiguous to both the proposal and the argv rewriter.
+	names := []string{}
+	for _, lever := range l.Levers {
+		names = append(names, lever.Flag)
+	}
 	for _, arg := range argv[1:] {
 		flag, _, _ := strings.Cut(arg, "=")
-		if !strings.HasPrefix(flag, "--") || flags[flag] {
-			continue
-		}
-		for _, lever := range l.Levers {
-			if strings.HasPrefix(lever.Flag, flag) {
-				return fmt.Errorf("%w: argv 参数 %q 可能是 %q 的缩写，请使用完整旗标", ErrInvalid, arg, lever.Flag)
-			}
+		if whole := short(flag, names); whole != "" && !flags[flag] {
+			return fmt.Errorf("%w: argv 参数 %q 可能是 %q 的缩写，请使用完整旗标", ErrInvalid, arg, whole)
 		}
 	}
 	if l.Preview != nil {
@@ -582,7 +649,7 @@ func (x *Batch) overlaps(units table) string {
 }
 func (b *baseData) rule(argv string) *lineage.Rule {
 	for _, v := range b.levers["dedupe"].Values {
-		if v.Argv == argv {
+		if v.Argv.Word == argv {
 			return v.Rule
 		}
 	}

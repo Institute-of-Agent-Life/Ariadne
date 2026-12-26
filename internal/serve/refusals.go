@@ -41,7 +41,7 @@ var reasons = map[string]string{
 	"mediator_on_another_path":   "这个中介已在另一条路径上",
 	"mismatch":                   "这次运行估计的不是图中的方程",
 	"missing_fields":             "推荐还有空白栏位，只能留在资料线索区",
-	"model_lever_missing":        "核心还没有能改动模型的杠杆，无法建立重算提案",
+	"model_lever_missing":        "这次运行没有可用的模型杠杆，无法建立重算提案",
 	"moderation_exists":          "这条调节已经存在",
 	"moderation_missing":         "找不到这条调节",
 	"moderation_not_active":      "这条调节目前不生效",

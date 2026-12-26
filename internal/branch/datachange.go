@@ -215,15 +215,14 @@ func (b *baseData) coherent(t tables) error {
 			return fmt.Errorf("%w: 成员 %s 的单位不在单位表", ErrInvalid, k)
 		}
 	}
-	for _, k := range sorted(t["sample"]) {
+	misplaced := b.misplaced(t)
+	for _, k := range misplaced {
 		if t["unit"][k] == nil {
 			return fmt.Errorf("%w: 样本单位 %s 不在单位表", ErrInvalid, k)
 		}
 	}
-	for _, k := range sorted(t["unit"]) {
-		if (b.get(t, "unit", k, "in_sample") == "1") != (t["sample"][k] != nil) {
-			return fmt.Errorf("%w: 单位 %s 的入样标志与样本名单不一致", ErrInvalid, k)
-		}
+	if len(misplaced) > 0 {
+		return fmt.Errorf("%w: 单位 %s 的入样标志与样本名单不一致", ErrInvalid, misplaced[0])
 	}
 	if x := b.commands.Batch; x != nil {
 		if k := x.overlaps(t["unit"]); k != "" {
@@ -513,8 +512,11 @@ func arrival(kind string, old, next row) string {
 
 // reachedBy follows the declared flow from the replaced files. A script, or a
 // table without a place in the flow, can alter every step. The coefficient is
-// only reached through an estimate.
-func (b *baseData) reachedBy(p *Proposal) []Reached {
+// only reached through an estimate. A model acts after the cleaning.
+func (b *baseData) reachedBy(p *Proposal, v *Preview) []Reached {
+	if p.Scope == scopeModel {
+		return b.reachedByModel(p, v)
+	}
 	if p.Scope != scopeInputs {
 		return b.reaches()
 	}
