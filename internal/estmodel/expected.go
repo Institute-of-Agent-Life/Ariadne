@@ -5,7 +5,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
@@ -43,7 +42,7 @@ func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]strin
 	}
 	var l branch.Levers
 	if b, e := File(v, "support", "levers.json"); e == nil {
-		if _, e = contrast.DecodeUnique(b, &l); e != nil || l.Schema != "ariadne.levers/v1" {
+		if l, _, e = branch.ReadLevers(b); e != nil || l.Schema != "ariadne.levers/v1" {
 			return Settings{}, nil, nil, mismatch("levers.json")
 		}
 	}

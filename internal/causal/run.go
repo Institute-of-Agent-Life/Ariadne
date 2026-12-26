@@ -187,7 +187,7 @@ func (r *Run) estimate() error {
 		return err
 	}
 	if raw != nil {
-		if _, err = studydecl.DecodeUnique(raw, &e.levers); err != nil {
+		if e.levers, _, err = branch.ReadLevers(raw); err != nil {
 			return refs.ErrDamaged
 		}
 		e.LeversSHA256 = fs.Hash(raw)

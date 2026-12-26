@@ -68,7 +68,7 @@ func pinned(d *branch.Dispatcher, id, content string, n int, hash string) (*bran
 		return nil, fmt.Errorf("提案摘要不符 %s", id)
 	}
 	v, e := d.ReadPreview(id, n)
-	if e != nil || v.ContentSHA256 != content || !v.InScope || v.Status != "succeeded" && v.Status != "gap" {
+	if e != nil || !v.Runnable(p) {
 		return nil, fmt.Errorf("預覽無效 %s:%d", id, n)
 	}
 	b, e := json.Marshal(v)
@@ -257,7 +257,7 @@ func (src reader) readRun(runs, id, focus string) (*observation, error) {
 	data, e := v.Evidence("evidence/files/levers.json")
 	r.leversHash = digest(data)
 	if e == nil {
-		_, e = DecodeUnique(data, &l)
+		l, _, e = branch.ReadLevers(data)
 	}
 	if e != nil || l.Schema != "ariadne.levers/v1" || l.Study != r.Study {
 		r.Reasons = append(r.Reasons, "缺少有效槓桿聲明")

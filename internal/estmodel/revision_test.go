@@ -167,9 +167,38 @@ p.parse_args()`}
 	}), "levers.stage")
 	run("model/preview cut off", levers(func(l map[string]any) { adds(l, "--preview", "--spe", "new") }), "levers.preview.append.--spe")
 	run("model/preview cut off, one word", levers(func(l map[string]any) { adds(l, "--preview", "--spe=new") }), "levers.preview.append.--spe")
-	run("model/batch cut off", levers(func(l map[string]any) {
-		l["batch"] = map[string]any{"flag": "--sam", "file": "data/panel.csv", "units": []string{"a01-2025-09"}}
-	}), "levers.batch.flag")
+	batch := func(flag string) t04.Edit {
+		return levers(func(l map[string]any) {
+			l["batch"] = map[string]any{"flag": flag, "file": "data/panel.csv", "units": []string{"a01-2025-09"}}
+		})
+	}
+	run("model/batch cut off", batch("--sam"), "levers.batch.flag")
+	run("model/batch, a value", batch("--spec=new"), "levers.batch.flag")
+	run("model/batch cut off, a value", batch("--spe=new"), "levers.batch.flag")
+	run("model/batch without a flag", batch(""), "levers.batch.flag")
+	restore := func(l map[string]any, flag string) { l["levers"].([]any)[0].(map[string]any)["flag"] = flag }
+	run("model/cleaning cut off", levers(func(l map[string]any) { restore(l, "--spe") }), "levers.restore_record.flag")
+	run("model/cleaning cut off, joint", levers(func(l map[string]any) { restore(l, "--joi") }), "levers.restore_record.flag")
+	run("cleaning/cut off", levers(func(l map[string]any) {
+		drop(l, model)
+		restore(l, "--spe")
+	}))
+	// Without levers of the model, a stage that nobody names is the first one.
+	for name, edit := range map[string]func(map[string]any){
+		"no stage":   func(l map[string]any) { delete(l, "stage") },
+		"null stage": func(l map[string]any) { l["stage"] = nil },
+	} {
+		run("model/"+name, levers(edit), "levers.stage")
+		run("cleaning/"+name, levers(func(l map[string]any) {
+			drop(l, model)
+			edit(l)
+		}))
+	}
+	run("model/value without a name", lever(func(x map[string]any) {
+		values := x["values"].(map[string]any)
+		values[""] = values["new"]
+		delete(values, "new")
+	}), "levers.spec")
 	run("cleaning/preview", levers(func(l map[string]any) {
 		drop(l, model)
 		adds(l, "--preview", "--spec=new")

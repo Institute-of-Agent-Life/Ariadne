@@ -14,6 +14,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel/testdata/t04"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 )
 
@@ -452,6 +453,11 @@ func TestModelCovered(t *testing.T) {
 		"spelling": {"A", func(t *testing.T, x t04.Source) {
 			x.Replace(t, "levers.json", `"default": "old"`, `"default": "old", "Default": "old"`)
 		}, "levers.json"},
+		"no stage":      {"A", func(t *testing.T, x t04.Source) { x.Replace(t, "levers.json", `"stage": 0,`, "") }, "levers.stage"},
+		"stage is null": {"A", func(t *testing.T, x t04.Source) { x.Replace(t, "levers.json", `"stage": 0,`, `"stage": null,`) }, "levers.stage"},
+		"value without a name": {"A", func(t *testing.T, x t04.Source) {
+			x.Replace(t, "levers.json", `"new": {`, `"": {`)
+		}, "levers.spec"},
 		"none for the model": {"A", older, ""},
 	} {
 		run := s.Add(t, name, c.from, c.edit)
@@ -477,15 +483,196 @@ func TestModelCovered(t *testing.T) {
 			if !errors.Is(e, branch.ErrInvalid) || !errors.Is(refused, branch.ErrInvalid) || numbers == nil || !strings.Contains(numbers.Error(), c.bad) {
 				t.Fatal(e, refused, numbers)
 			}
-			if name == "spelling" {
+			if why := map[string]string{"spelling": "缺少有效槓桿聲明", "no stage": "估計步驟不符"}[name]; why != "" {
 				table, bad := contrast.Generate(s.Runs, s.Work, contrast.Request{Base: s.IDs["A"], Against: []string{run}})
 				t04.Must(t, bad)
-				if !slices.Contains(table.Rows[1].Reasons, "缺少有效槓桿聲明") {
+				if !slices.Contains(table.Rows[1].Reasons, why) {
 					t.Fatal(table.Rows[1].Reasons)
 				}
 			}
 		})
 	}
+}
+
+// A preview that ended without its tables shows nothing that a model could be held to.
+func TestModelGap(t *testing.T) {
+	t.Parallel()
+	s := &study{Suite: t04.New(t)}
+	gap := func(t *testing.T, x t04.Source) {
+		x.Replace(t, "levers.json", `"gap_exit": 3`, `"gap_exit": 2`)
+		x.Replace(t, "levers.json", `"--preview"`, `"--misspelled-preview"`)
+	}
+	bases := map[string]string{"gap": s.Add(t, "gap", "A", gap), "nothing marked": s.Add(t, "nothing marked", "A", func(t *testing.T, x t04.Source) {
+		gap(t, x)
+		x.Script(t, `units[row["unit"]]["in_sample"] = 1`, `units[row["unit"]]["in_sample"] = 0`)
+	})}
+	var e error
+	s.Dispatcher, e = branch.Open(s.Runs, s.Work)
+	t04.Must(t, e)
+	t.Cleanup(s.Close)
+	previewed := func(t *testing.T, in branch.Input) (*branch.Preview, error) {
+		t.Helper()
+		p, e := s.Propose(in)
+		t04.Must(t, e)
+		v, e := s.Preview(p.ID)
+		t04.Must(t, e)
+		if v.Status != "gap" {
+			t.Fatalf("%+v", v)
+		}
+		_, e = s.Authorize("tester", "", []branch.Item{{Proposal: p.ID, Version: 1}}, 1)
+		return v, e
+	}
+	for name, base := range bases {
+		t.Run(name, func(t *testing.T) {
+			v, e := previewed(t, asked("model", base, turn("spec", "old", "new")))
+			if v.InScope || !errors.Is(e, branch.ErrStale) {
+				t.Error(v.InScope, e)
+			}
+			// It does not help that a preview says it, as those of an earlier version do.
+			v.InScope = true
+			raw, dir := t04.JSON(t, v), filepath.Join(s.Work, "proposals", v.Proposal, "previews", "1")
+			t04.Write(t, filepath.Join(dir, "preview.json"), raw)
+			t04.Write(t, filepath.Join(dir, "complete"), []byte(t04.SHA(raw)))
+			_, e = s.ReadPreview(v.Proposal, 1)
+			t04.Must(t, e)
+			if _, e = s.Authorize("tester", "", []branch.Item{{Proposal: v.Proposal, Version: 1}}, 1); !errors.Is(e, branch.ErrStale) {
+				t.Error(e)
+			}
+			// The cleaning is allowed to find out that something is missing.
+			in := asked("clean", base, branch.Change{Lever: "restore_record", Add: []string{"n0008"}})
+			in.Scope, in.Selection = "record", s.selected(t, base, "n0008")
+			if v, e = previewed(t, in); e != nil || !v.InScope {
+				t.Error(v.InScope, e)
+			}
+		})
+	}
+}
+
+// Until its job has ended, a run of a model can still turn out not to be what the preview
+// showed. A table then says so and gives no number of it.
+func TestModelUnverified(t *testing.T) {
+	t.Parallel()
+	const waiting = "派生運行尚未核驗，不給估計"
+	s := &study{Suite: t04.New(t)}
+	s.Load(t, "A", "B")
+	s.Add(t, "drift", "A", func(t *testing.T, x t04.Source) {
+		x.Script(t, `if app not in apps or not r["y"]`, `if not args.preview and args.sample == "common_lag" and key == "a02-2025-04" or app not in apps or not r["y"]`)
+	})
+	var e error
+	s.Dispatcher, e = branch.Open(s.Runs, s.Work)
+	t04.Must(t, e)
+	t.Cleanup(s.Close)
+	other := s.IDs["B"]
+	// shows compares a run with a base. It gives its numbers unless there is a reason not to.
+	shows := func(t *testing.T, work, base, run, why string) {
+		t.Helper()
+		table, e := contrast.Generate(s.Runs, work, contrast.Request{Base: base, Against: []string{run}, Trace: "n0008"})
+		t04.Must(t, e)
+		r := table.Rows[1]
+		given := []bool{r.Estimate != nil, r.SE != nil, r.Interval != nil, r.Estimate15 != ""}
+		for _, x := range r.Trace {
+			if x.Node != "unit" && x.Node != "sample" { // the record has none
+				given = append(given, x.After != "")
+			}
+		}
+		if len(given) != 7 || slices.Contains(given, why != "") {
+			t.Errorf("%v %+v", given, r)
+		}
+		for _, x := range []string{waiting, branch.ErrQuarantine.Error()} {
+			if slices.Contains(r.Reasons, x) != (x == why) {
+				t.Error(r.Reasons)
+			}
+		}
+		if base != other && !slices.Contains(r.Reasons, "sample [original] → [common_lag]，請改用分步比較") {
+			t.Error(r.Reasons)
+		}
+		if diff, e := contrast.Verify(s.Runs, work, t04.JSON(t, table)); e != nil || len(diff) != 0 {
+			t.Error(diff, e)
+		}
+	}
+	for _, name := range []string{"A", "drift", "cleaning"} {
+		for _, stage := range []string{"published", "receipt"} {
+			t.Run(name+" "+stage, func(t *testing.T) {
+				id, base := name+"-"+stage, s.IDs[name]
+				in := branch.Input{Base: branch.Base{Run: base}, Scope: "model", Changes: []branch.Change{turn("sample", "original", "common_lag")}}
+				if name == "cleaning" {
+					base = s.IDs["A"]
+					in = branch.Input{Base: branch.Base{Run: base}, Scope: "record", Changes: []branch.Change{{Lever: "restore_record", Add: []string{"n0008"}}}, Selection: s.selected(t, base, "n0008")}
+				}
+				p, _ := s.proposed(t, id, in)
+				a, e := s.Authorize("tester", "合成", []branch.Item{{Proposal: p.ID, Version: 1}}, 1)
+				t04.Must(t, e)
+				req, run := branch.Request{Proposal: p.ID, Authorization: a.ID, RequestID: "run-" + id, RequestedBy: "tester"}, ""
+				s.Configure = func(store *jobs.Store) {
+					store.Fault = func(point string) error {
+						if point != stage {
+							return nil
+						}
+						run = s.published(t, req.RequestID)
+						if name == "cleaning" {
+							shows(t, s.Work, other, run, "")
+							return errors.New("interrupted")
+						}
+						why := waiting
+						if name == "drift" && stage == "receipt" {
+							why = branch.ErrQuarantine.Error() // which comes before the receipt
+						}
+						shows(t, s.Work, base, run, why)
+						shows(t, s.Work, other, run, why)
+						// Another workspace knows nothing of the proposal. This one does, even if it cannot read it.
+						shows(t, t.TempDir(), other, run, "")
+						file := filepath.Join(s.Work, "proposals", p.ID, "proposal.json")
+						raw := t04.Read(t, file)
+						t04.Write(t, file, raw[1:])
+						shows(t, s.Work, other, run, why)
+						t04.Write(t, file, raw)
+						return errors.New("interrupted")
+					}
+				}
+				s.Dispatcher.Run(req)
+				s.Configure = nil
+				if run == "" {
+					t.Fatal("not reached")
+				}
+				t04.Must(t, s.Jobs().Recover())
+				x, e := s.Dispatcher.Run(req)
+				t04.Must(t, e)
+				why := ""
+				if name == "drift" {
+					why = branch.ErrQuarantine.Error()
+				}
+				if x.Run != run || (x.Reason == "preview_mismatch") != (why != "") {
+					t.Fatalf("%+v", x)
+				}
+				if name != "cleaning" {
+					shows(t, s.Work, base, run, why)
+				}
+				shows(t, s.Work, other, run, why)
+			})
+		}
+	}
+}
+
+// published finds the run that a request made.
+func (s *study) published(t *testing.T, request string) string {
+	t.Helper()
+	dirs, e := filepath.Glob(filepath.Join(s.Runs, "*", "run.json"))
+	t04.Must(t, e)
+	for _, file := range dirs {
+		run := filepath.Base(filepath.Dir(file))
+		if strings.HasPrefix(run, ".") {
+			continue
+		}
+		v, e := estmodel.Archive(s.Runs, run)
+		t04.Must(t, e)
+		x := v.Record.Derivation
+		v.Close()
+		if x != nil && x.RequestID == request {
+			return run
+		}
+	}
+	t.Fatal("not published")
+	return ""
 }
 
 // missing are the keys of all that some does not have, in their order.

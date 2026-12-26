@@ -208,8 +208,8 @@ func (d *Dispatcher) computePreview(p *Proposal, b *baseData, n int, dir string,
 			v.Error = e.Error()
 		case v.Gap != "":
 			v.Status = "gap"
-			// A gap shows nothing about the reach of changed code or data.
-			v.InScope = p.Code == nil && p.Scope != scopeInputs
+			// A gap shows nothing about the reach of changed code or data, or of a model.
+			v.InScope = p.Code == nil && p.Scope != scopeInputs && p.Scope != scopeModel
 		default:
 			v.Status = "succeeded"
 			v.InScope = true

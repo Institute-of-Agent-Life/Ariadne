@@ -61,6 +61,9 @@ func TestModelLevers(t *testing.T) {
 		t.Fatal(b.values)
 	}
 	set := func(k string, v any) func(map[string]any) { return func(x map[string]any) { x[k] = v } }
+	batch := func(flag string) func(map[string]any) {
+		return set("batch", map[string]any{"flag": flag, "file": "data/panel.csv", "units": []string{"z99-2025-01"}})
+	}
 	patch := func(flag, name string, edit func(map[string]any)) func(map[string]any) {
 		return func(m map[string]any) {
 			edit(m["flags"].(map[string]any)[flag].(map[string]any)[name].(map[string]any))
@@ -99,7 +102,7 @@ func TestModelLevers(t *testing.T) {
 		"flag of another":       {levers: lever("spec", set("flag", "--sample"))},
 		"flag of the cleaning":  {levers: lever("restore_record", set("flag", "--spec"))},
 		"flag of the preview":   {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--spec"} }},
-		"flag of the batch":     {levers: set("batch", map[string]any{"flag": "--spec", "file": "data/panel.csv", "units": []string{"z99-2025-01"}})},
+		"flag of the batch":     {levers: batch("--spec")},
 		"unknown kind":          {levers: lever("spec", set("kind", "other"))},
 		"cleaning with a list":  {levers: lever("restore_record", set("values", map[string]any{"x": map[string]any{"argv": []string{"x"}}}))},
 		"cleaning with no name": {levers: lever("restore_record", func(x map[string]any) { delete(x, "label") })},
@@ -110,7 +113,11 @@ func TestModelLevers(t *testing.T) {
 		// The preview has to be the command of the run, whatever a script takes for a flag.
 		"short flag of the preview": {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--spe", "old"} }},
 		"short joint":               {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--joi=spec"} }},
-		"short flag of the batch":   {levers: set("batch", map[string]any{"flag": "--sam", "file": "data/panel.csv", "units": []string{"z99-2025-01"}})},
+		"short flag of the batch":   {levers: batch("--sam")},
+		"batch with a value":        {levers: batch("--spec=new")},
+		"short batch, a value":      {levers: batch("--spe=new")},
+		"short flag of a cleaning":  {levers: lever("restore_record", set("flag", "--spe"))},
+		"short joint of a cleaning": {levers: lever("restore_record", set("flag", "--joi"))},
 
 		"other stage":  {model: func(m map[string]any) { m["stage"].(map[string]any)["stage"] = 1 }},
 		"two settings": {model: patch("--spec", "new", set("sample", "common_lag"))},
@@ -162,6 +169,10 @@ func TestModelLevers(t *testing.T) {
 	l.Values = maps.Clone(l.Values)
 	l.Values["new"] = Value{Argv: l.Values["new"].Argv, MembershipColumns: map[string]string{"label_state": "x"}}
 	denied(t, l.Declares(d))
+	l.Values = maps.Clone(b.levers["spec"].Values)
+	l.Values[""] = l.Values["new"]
+	delete(l.Values, "new")
+	denied(t, l.Declares(d))
 	// Two levers cannot count on the same word, whichever is declared first.
 	rename := func(x map[string]any) { x["text"], x["all"] = x["old"], x["new"]; delete(x, "old"); delete(x, "new") }
 	words := func(m map[string]any) { rename(m["flags"].(map[string]any)["--spec"].(map[string]any)) }
@@ -185,7 +196,7 @@ func TestModelLevers(t *testing.T) {
 		}
 	}
 	// Only the label can be left out.
-	for name, edit := range map[string]func(map[string]any){"as it is": nil, "no label": lever("spec", func(x map[string]any) { delete(x, "label") })} {
+	for name, edit := range map[string]func(map[string]any){"as it is": nil, "no label": lever("spec", func(x map[string]any) { delete(x, "label") }), "batch": batch("--with-batch")} {
 		if _, e := turned(t, b, edit, nil); e != nil {
 			t.Error(name, e)
 		}

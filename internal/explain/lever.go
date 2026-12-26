@@ -12,7 +12,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -60,9 +59,8 @@ func slotOf(in *branch.Levers, l branch.Lever) slot {
 // none, but what it registers has to be readable, about this study, and without
 // two meanings: a value stands for one argument, and a place for one lever.
 func (x *source) commands() (*branch.Levers, error) {
-	out := &branch.Levers{}
 	if !slices.ContainsFunc(x.Manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == "levers.json" }) {
-		return out, nil
+		return &branch.Levers{}, nil
 	}
 	bad := func(field ...string) error {
 		return &Error{Code: "invalid_lever", Fields: append([]string{"levers.json"}, field...)}
@@ -71,11 +69,11 @@ func (x *source) commands() (*branch.Levers, error) {
 	if err != nil {
 		return nil, bad()
 	}
-	tree, err := contrast.DecodeUnique(raw, out)
-	if fields, _ := tree.(map[string]any); err != nil || out.Schema != "ariadne.levers/v1" || out.Study != x.study.ID || fields["stage"] == nil || out.GapExit < 1 || out.GapExit > 255 || len(out.Levers) == 0 {
+	out, staged, err := branch.ReadLevers(raw)
+	if err != nil || out.Schema != "ariadne.levers/v1" || out.Study != x.study.ID || !staged || out.GapExit < 1 || out.GapExit > 255 || len(out.Levers) == 0 {
 		return nil, bad()
 	}
-	argv := x.command(out)
+	argv := x.command(&out)
 	if argv == nil {
 		return nil, bad("stage")
 	}
@@ -90,7 +88,7 @@ func (x *source) commands() (*branch.Levers, error) {
 		}
 		ids[l.ID], places[place] = true, true
 	}
-	return out, nil
+	return &out, nil
 }
 
 // coherent says that a lever is in the command where it says, and that its values and

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -283,6 +284,23 @@ func compare(base, ref, r *observation, trace string, sweep *SweepEvidence) Row 
 	return row
 }
 
+// withhold takes the estimate of a run back and says why.
+func (r *observation) withhold(reason string) {
+	r.Reasons = append(r.Reasons, reason)
+	r.x, r.Estimate, r.SE, r.Interval, r.Estimate15 = nil, nil, nil, nil, ""
+}
+
+// modelled tells whether a proposal of this workspace about the model made the run.
+// Such a run always is a diagnostic row, so nothing else would hold its estimate back.
+func (r *observation) modelled(d *branch.Dispatcher) bool {
+	p, e := d.Proposal(r.Derivation.Proposal)
+	if e == nil {
+		return p.Scope == "model"
+	}
+	// One that cannot be read is no excuse. Another workspace has its own.
+	return !errors.Is(e, os.ErrNotExist) && slices.ContainsFunc(r.Derivation.Changes, func(c branch.Change) bool { return r.models[c.Lever] != "" })
+}
+
 func Generate(runs, workspace string, q Request) (*Table, error) {
 	return newReader().generate(runs, workspace, q)
 }
@@ -343,8 +361,9 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 				// Diagnostic rows can describe a different archive. Even then
 				// a quarantined estimate cannot appear in a trace or interval.
 				if errors.Is(err, branch.ErrQuarantine) || errors.Is(d.CheckQuarantine(r.Run), branch.ErrQuarantine) {
-					r.Reasons = append(r.Reasons, branch.ErrQuarantine.Error())
-					r.x, r.Estimate, r.SE, r.Interval, r.Estimate15 = nil, nil, nil, nil, ""
+					r.withhold(branch.ErrQuarantine.Error())
+				} else if r.modelled(d) {
+					r.withhold("派生運行尚未核驗，不給估計")
 				}
 			}
 		}

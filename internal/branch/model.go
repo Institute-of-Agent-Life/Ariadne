@@ -32,7 +32,7 @@ func (l Lever) Declares(d studydecl.ModelDecl) error {
 	}
 	options, words := d.Flags[l.Flag], map[string]bool{}
 	for id, v := range l.Values {
-		if _, ok := l.sets(d, id); !ok || !v.Argv.List || !valid(v.Argv.Word) || v.Rule != nil || v.File != "" || len(v.MembershipColumns) > 0 {
+		if _, ok := l.sets(d, id); !ok || !valid(id) || !v.Argv.List || !valid(v.Argv.Word) || v.Rule != nil || v.File != "" || len(v.MembershipColumns) > 0 {
 			return bad("取值与 model.json 不符")
 		}
 		words[v.Argv.Word] = true
@@ -430,6 +430,16 @@ func (l Levers) Command(d studydecl.ModelDecl, steps []baseline.Step, x *baselin
 	return c, issues
 }
 
+// turnsModel tells whether there are levers of the model.
+func (l Levers) turnsModel() bool {
+	return slices.ContainsFunc(l.Levers, func(x Lever) bool { return x.Kind == scopeModel })
+}
+
+// whole tells whether this is the name of a flag and nothing else.
+func whole(flag string) bool {
+	return strings.HasPrefix(flag, "--") && !strings.ContainsAny(flag, " =\x00")
+}
+
 // short finds the flag that a name in a command stands for, whole or cut off. A script can
 // accept a cut off flag for the whole one.
 func short(name string, flags []string) string {
@@ -445,7 +455,11 @@ func short(name string, flags []string) string {
 // the levers whatever the command says.
 func (l Levers) declared(d studydecl.ModelDecl) (flags, issues []string) {
 	flags = sorted(d.Flags)
-	models := map[string]bool{}
+	turns, models := l.turnsModel(), map[string]bool{}
+	// With levers of the model, a script must not be able to take one flag for another.
+	clash := func(flag string, flags []string) bool {
+		return slices.Contains(flags, flag) || turns && (!whole(flag) || short(flag, flags) != "")
+	}
 	for i, lever := range l.Levers {
 		// Only a lever of the model is held to more than before there were any.
 		twice := func(o Lever) bool {
@@ -459,7 +473,7 @@ func (l Levers) declared(d studydecl.ModelDecl) (flags, issues []string) {
 				issues = append(issues, "levers."+lever.ID)
 			}
 			models[lever.Flag] = true
-		} else if _, exists := d.Flags[lever.Flag]; exists {
+		} else if lever.Flag != "" && clash(lever.Flag, sorted(d.Flags)) {
 			issues = append(issues, "levers."+lever.ID+".flag")
 		} else if lever.Flag != "" {
 			flags = append(flags, lever.Flag)
@@ -467,16 +481,13 @@ func (l Levers) declared(d studydecl.ModelDecl) (flags, issues []string) {
 	}
 	for _, flag := range sorted(d.Flags) {
 		// A flag that alone has no lever could change the model without a trace.
-		if len(models) > 0 && !models[flag] && studydecl.Field(flag) != "joint" {
+		if turns && !models[flag] && studydecl.Field(flag) != "joint" {
 			issues = append(issues, "levers."+flag)
 		}
 	}
 	// Previews and batch checks add these flags themselves.
-	clash := func(flag string) bool {
-		return slices.Contains(flags, flag) || len(models) > 0 && short(flag, flags) != ""
-	}
-	if l.Batch != nil && l.Batch.Flag != "" {
-		if clash(l.Batch.Flag) {
+	if l.Batch != nil {
+		if clash(l.Batch.Flag, flags) {
 			issues = append(issues, "levers.batch.flag")
 		}
 		flags = append(flags, l.Batch.Flag)
@@ -488,7 +499,7 @@ func (l Levers) declared(d studydecl.ModelDecl) (flags, issues []string) {
 			if !strings.HasPrefix(flag, "--") {
 				continue
 			}
-			if clash(flag) {
+			if clash(flag, flags) {
 				issues = append(issues, "levers.preview.append."+flag)
 			}
 			added = append(added, flag)

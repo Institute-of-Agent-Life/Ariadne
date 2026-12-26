@@ -16,6 +16,7 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -320,10 +321,39 @@ func TestRerunIneligible(t *testing.T) {
 	}
 }
 
+// definition is a lever of the cleaning that the script takes for that of the model.
+const definition = `"levers": [{"id": "definition", "label": "口径", "kind": "option", "flag": "--spe", "default": "standard",
+	"values": {"standard": {"argv": "standard"}, "reduced": {"argv": "reduced"}}},`
+
+// Its change would turn the model, and a table would call the difference one of the cleaning.
+func TestCleaningTurnsTheModel(t *testing.T) {
+	l := fixture(t)
+	d, runs := l.real(t)
+	base := variant(t, runs, "levers.json", `"levers": [`, definition, func(argv []string) []string { return argv })
+	if _, err := d.Levers(base.ID); !errors.Is(err, branch.ErrInvalid) || !strings.Contains(err.Error(), "levers.definition.flag") {
+		t.Error(err)
+	}
+	for _, x := range []branch.Input{
+		{Scope: "definition", Changes: []branch.Change{{Lever: "definition", Old: "standard", New: "reduced"}}},
+		{Scope: "model", Changes: []branch.Change{{Lever: "spec", Old: "full", New: "reduced"}}},
+	} {
+		x.RequestID, x.Base, x.Label, x.Purpose, x.Reason, x.CreatedBy = "direct-"+x.Scope, branch.Base{Run: base.ID}, "合成", "核对", "合成", "tester"
+		if _, err := d.Propose(x); !errors.Is(err, branch.ErrInvalid) {
+			t.Error(x.Scope, err)
+		}
+	}
+	if _, err := estmodel.Open(runs, base.ID); err == nil || !strings.Contains(err.Error(), "levers.definition.flag") {
+		t.Error(err)
+	}
+}
+
 // A command can say the same in other words, and then the same change is offered. What
 // no proposal could start from is not offered at all.
 func TestRerunOfAnyCommand(t *testing.T) {
 	full := []string{"--spec", "full"}
+	batch := func(flag string) string {
+		return `"batch": {"flag": "` + flag + `", "file": "data/panel.csv", "units": ["z99-2025-01"]}, "preview": {`
+	}
 	for name, c := range map[string]struct {
 		file, old, next string
 		argv            []string
@@ -339,7 +369,14 @@ func TestRerunOfAnyCommand(t *testing.T) {
 		// The script takes these for --spec, so a preview would show the old model.
 		"preview cut off":           {"levers.json", `"--preview"`, `"--preview", "--spe", "full"`, full, nil},
 		"preview cut off, one word": {"levers.json", `"--preview"`, `"--preview", "--spe=full"`, full, nil},
-		"batch cut off":             {"levers.json", `"preview": {`, `"batch": {"flag": "--spe", "file": "data/panel.csv", "units": ["z99-2025-01"]}, "preview": {`, full, nil},
+		"batch cut off":             {"levers.json", `"preview": {`, batch("--spe"), full, nil},
+		"batch cut off, one word":   {"levers.json", `"preview": {`, batch("--spe=full"), full, nil},
+		"batch with a value":        {"levers.json", `"preview": {`, batch("--spec=full"), full, nil},
+		"cleaning cut off":          {"levers.json", `"levers": [`, definition, full, nil},
+		// Levers of a model that leave something open are none.
+		"no stage":             {"levers.json", `"stage": 0,`, ``, full, nil},
+		"stage is null":        {"levers.json", `"stage": 0,`, `"stage": null,`, full, nil},
+		"value without a name": {"levers.json", `"reduced": {`, `"": {`, full, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := fixture(t)

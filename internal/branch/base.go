@@ -37,6 +37,21 @@ type Levers struct {
 	Batch   *Batch          `json:"batch,omitempty"`
 	Levers  []Lever         `json:"levers"`
 }
+
+// ReadLevers reads levers.json for everybody who needs it, and tells whether it names a
+// stage. Levers of a model that name none are in no stage, all others are in the first.
+func ReadLevers(raw []byte) (l Levers, staged bool, e error) {
+	fields, e := studydecl.DecodeUnique(raw, &l)
+	if e != nil {
+		return Levers{}, false, e
+	}
+	top, _ := fields.(map[string]any)
+	if staged = top["stage"] != nil; !staged && l.turnsModel() {
+		l.Stage = -1
+	}
+	return l, staged, nil
+}
+
 type PreviewCommand struct {
 	Append  []string `json:"append"`
 	Outputs []string `json:"outputs"`
@@ -462,7 +477,7 @@ func (b *baseData) parseLevers() error {
 	if !utf8.Valid(raw) {
 		return ErrInvalid
 	}
-	fields, e := studydecl.DecodeUnique(raw, &Levers{})
+	_, staged, e := ReadLevers(raw)
 	if e != nil {
 		return e
 	}
@@ -471,7 +486,7 @@ func (b *baseData) parseLevers() error {
 	if e = dec.Decode(l); e != nil {
 		return e
 	}
-	if x, ok := fields.(map[string]any); !ok || x["stage"] == nil {
+	if !staged {
 		return ErrInvalid
 	}
 	step := b.manifest.Steps[0]
@@ -505,7 +520,7 @@ func (b *baseData) parseLevers() error {
 		}
 		flags[batch.Flag] = true
 	}
-	if slices.ContainsFunc(l.Levers, func(x Lever) bool { return x.Kind == scopeModel }) {
+	if l.turnsModel() {
 		if e = b.readModel(); e != nil {
 			return e
 		}
@@ -552,7 +567,7 @@ func (b *baseData) parseLevers() error {
 				return ErrInvalid
 			}
 		case "set", "option", scopeModel:
-			if flags[x.Flag] || !strings.HasPrefix(x.Flag, "--") || strings.ContainsAny(x.Flag, " =\x00") {
+			if flags[x.Flag] || !whole(x.Flag) {
 				return ErrInvalid
 			}
 			flags[x.Flag] = true
