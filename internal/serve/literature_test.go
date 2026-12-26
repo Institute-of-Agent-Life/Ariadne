@@ -773,6 +773,40 @@ func TestAnswersQuoteResult(t *testing.T) {
 	}
 }
 
+// A direction can name the record of a search. A search has no later versions, so its
+// reference says version 0. One that is wrong in any place names nothing.
+func TestDirectionNamesASearch(t *testing.T) {
+	w := newWindow(t, t.TempDir())
+	allow(t, w.a.desk.s, v86)
+	found := w.send("library/searches", object{"library": "one", "discipline": "psychology", "query": "reply speed", "filters": object{}})
+	search := found["record"].(object)["ref"].(object)
+	start := w.send("starts", object{"kind": "phenomenon", "original": "有人抱怨", "phenomenon": object{"scene": "选择页", "falsifiers": []string{"自行选择也抱怨"}}})["ref"]
+	w.send("directions", object{"id": "d", "phenomenon": start, "explanations": []object{{"id": "x", "text": "自主"}}, "stop_when": "没有纪录", "searched": []object{search}})
+	reads := func() {
+		t.Helper()
+		got := w.get("directions" + ofV86)
+		if all := list(t, got, "directions"); len(all) != 1 || len(list(t, got, "unread")) != 0 || search["version"] != 0.0 || !reflect.DeepEqual(all[0].(object)["content"].(object)["searched"], []any{search}) {
+			t.Fatal(got)
+		}
+	}
+	reads()
+	file := filepath.Join(w.work, "directions", v86.Dir(), "d/v1.json")
+	old, e := os.ReadFile(file)
+	must(t, e)
+	whole := unpack[object](t, old)
+	for name, x := range map[string]object{"no id": {"id": ""}, "no digest": {"sha256": ""}, "no study": {"study": nil}, "a study without a name": {"study": object{"id": "", "synthetic": true}},
+		"a study that may be real": {"study": object{"id": "v86"}}, "a version": {"version": 1}, "another kind": {"kind": "start"}} {
+		must(t, os.WriteFile(file, raw(t, with(whole, object{"searched": []any{with(search, x)}})), 0600))
+		got := w.get("directions" + ofV86)
+		if left := list(t, got, "unread"); len(list(t, got, "directions")) != 0 || len(left) != 1 || left[0].(object)["id"] != "d" {
+			t.Errorf("%s: %v", name, got)
+		}
+		w.ask("GET", "directions"+ofV86+"&id=d", nil, 409, "damaged")
+	}
+	must(t, os.WriteFile(file, raw(t, whole), 0600)) // written like the others, only without anything wrong
+	reads()
+}
+
 // What cannot be read is named in a list. The others are still there, and no count
 // or judgement passes over it.
 func TestListsNameWhatIsUnread(t *testing.T) {
@@ -806,10 +840,7 @@ func TestListsNameWhatIsUnread(t *testing.T) {
 		{at("library", "claims/c/v2.json"), "library/claims", "claims", "c", 0, []string{"passages", "statistics"}, []object{{"constructs": []any{nil}}, {"constructs": []any{" "}}}},
 		{at("ideas", "d/v1.json"), "ideas", "objects", "d", 1, nil, []object{{"anchor": with(start, object{"study": nil})}}},
 		{at("directions", "e/v1.json"), "directions", "directions", "e", 1, []string{"explanations", "observations", "searched"}, []object{
-			{"searched": []any{}}, {"searched": []any{nil}}, {"searched": []any{"合成数据库", nil}}, {"searched": []any{" "}}, {"searched": []any{object{}}}, {"searched": []any{start}},
-			{"searched": []any{with(start, object{"kind": "search", "id": ""})}}, {"searched": []any{with(start, object{"kind": "search", "version": 0})}},
-			{"searched": []any{with(start, object{"kind": "search", "sha256": ""})}}, {"searched": []any{with(start, object{"kind": "search", "study": nil})}},
-			{"searched": []any{with(start, object{"kind": "search", "study": object{"id": "", "synthetic": true}})}}, {"searched": []any{with(start, object{"kind": "search", "study": object{"id": "v86"}})}}}},
+			{"searched": []any{}}, {"searched": []any{nil}}, {"searched": []any{"合成数据库", nil}}, {"searched": []any{" "}}, {"searched": []any{object{}}}, {"searched": []any{start}}}},
 		{at("starts", "v1.json"), "starts", "objects", "start", 0, []string{"wordings"}, nil},
 	} {
 		old, e := os.ReadFile(c.file)
