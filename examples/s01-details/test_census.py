@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 import io
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -11,8 +12,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
+
+
+def cpu():
+    """Seconds of processor time, children included. The clock on the wall also counts what else the machine does."""
+    return sum(os.times()[:4])
+
 
 ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
@@ -300,7 +306,7 @@ class Census(unittest.TestCase):
         self.assertFalse(errors,str(errors[:30]))
 
     def test_semantic_census(self):
-        start = time.monotonic()
+        start = cpu()
         with tempfile.TemporaryDirectory() as tmp:
             root = shutil.copytree(ROOT,Path(tmp)/"examples/s01-details",symlinks=True,
                                    ignore=shutil.ignore_patterns("._*","__pycache__"))
@@ -395,7 +401,7 @@ class Census(unittest.TestCase):
             print("合計",*map(sum,zip(*totals.values())),"integrity",bindings,"subprocess",len(samples),flush=True)
             self.assertEqual(set(ALLOW),used)
             self.assertFalse(errors,"\n".join(errors[:50]))
-            self.assertLess(time.monotonic()-start,60)
+            self.assertLess(cpu()-start,60)
 
     def test_without_premises(self):
         """Run every script field through the derivation, bypassing the fixed examples."""

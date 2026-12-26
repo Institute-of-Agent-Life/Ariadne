@@ -5,15 +5,21 @@ from copy import deepcopy
 from fnmatch import fnmatchcase
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 import check
 import timeline
 import study
 from compare import compare
+
+
+def cpu():
+    """Seconds of processor time, children included. The clock on the wall also counts what else the machine does."""
+    return sum(os.times()[:4])
+
 
 # Explicit per-path exceptions. A path that stops surviving is an error too.
 ALLOW = {}
@@ -170,7 +176,7 @@ def parsed(files):
 
 
 def census(test):
-    start = time.monotonic()
+    start = cpu()
     files = {f.relative_to(check.ROOT).as_posix():study.read(f) for f in check.ROOT.rglob("*.json")
              if "acceptance" not in f.parts and not f.name.startswith(".")}
     original = check.compute()
@@ -261,4 +267,4 @@ def census(test):
                 (test.root/k).write_bytes(data)
     print("expected",leaves,"independent",30)
     test.invoke()
-    test.assertLess(time.monotonic()-start,120)
+    test.assertLess(cpu()-start,120)
