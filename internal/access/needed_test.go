@@ -1,0 +1,263 @@
+package access
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+)
+
+// Which source answers for each kind of the journal.
+var kindsOf = map[string]string{
+	"library":    "source status passage claim alignment search screening review start idea direction",
+	"rawdata":    "import batch schema row_meaning dataset product join window issue template",
+	"coding":     "definition coding_set coding_log coding_suggestion identity identity_judgment",
+	"ruleset":    "rule ruleset rule_list rule_effect rule_log_end rule_run rule_adoption rule_correction rule_suggestion similar audit_policy audit recheck",
+	"measure":    "coding denominator undetermined_policy measurement measure_log measure_log_end measure_export measure_use upgrade upgrade_step leakcheck",
+	"causal":     "construct measure model layout link fork experiment",
+	"design":     "design material analysis pilot unit_domain launch received alignment_map",
+	"verify":     "snapshot protocol protocol_lock protocol_event criterion authorization reveal revision exposure order ref_token",
+	"manuscript": "paper document annotation paper_claim mention paper_file comparison figure_card",
+	"reasoning": "reasoning_rejection reasoning_evidence reasoning_reopening reasoning_confirmed reasoning_link reasoning_reopened reasoning_hypothesis " +
+		"reasoning_event reasoning_explanation reasoning_finding reasoning_order reasoning_end",
+	"inventory": "inventory oldtable script_map",
+	"suggest":   "suggestion",
+	"explain":   "coverage",
+	"decision":  "research_decision",
+}
+
+// Which source answers for each file or folder of the workspace that has no kind.
+var foldersOf = map[string]string{
+	"journal":         "intents",
+	"runs":            "runs",
+	"rawdata":         "captures records",
+	"verify":          "sealed sealed-index",
+	"simulate":        "simulations",
+	"branch":          "proposals judgments authorizations adoptions sweeps void ledger refusals.jsonl quarantine code_changes",
+	"jobs":            "jobs active pending events.jsonl drafts takeovers",
+	"requests":        "requests http-requests preview-claims",
+	"contrast":        "comparisons",
+	"trial":           "trials comparisons",
+	"decision":        "mainline decisions",
+	"selection":       "selections",
+	"session":         "sessions",
+	"notes":           "notes",
+	"agent":           "tasks channels",
+	"assist":          "assist",
+	"egress":          "egress",
+	"ideas":           "ideas",
+	"discussions":     "discussions discussion-releases",
+	"policy":          "policy",
+	"bundle":          "bundles",
+	"layout":          "layouts",
+	"night":           "night",
+	"search-egress":   "search-egress",
+	"library-uploads": "library-uploads",
+	"core-requests":   "core-requests",
+}
+
+// Whatever holds neither content nor a reference to any, so that no source answers for
+// it.
+var aside = map[string]string{
+	"access":           "the permissions",
+	"access-ends":      "the permissions",
+	"erasures":         "what was erased",
+	"leases":           "who is reading",
+	"budget":           "amounts",
+	"tree-state":       "what was folded or seen, by the ids of nodes",
+	"channel-settings": "where a model is, without any key",
+	"library-scripts":  "answers of a made-up database",
+	"dispatch.lock":    "a lock",
+	"core.lock":        "a lock",
+	"core.json":        "where the core listens",
+	"core.token":       "a key",
+	"core.log":         "what the core printed",
+}
+
+// The other names of each package, which lie inside one of these folders, in a run or
+// outside of the workspace.
+var elsewhere = map[string]string{
+	"access":     ".quarantine end.json file",
+	"agent":      "out p04-c records.csv",
+	"assist":     "a b credential evidence",
+	"audit":      "audit.json evidence outputs support",
+	"baseline":   "acceptance.json comparison.json evidence logs missing outputs",
+	"branch":     ".files a b evidence manifest.json measurement.json outputs stderr stdout work",
+	"budget":     "confirmed queue reservations",
+	"bundle":     ".tmp-workspace bundle.json decision evidence gaps.json m p preview relocation.json scripts workspace",
+	"causal":     "evidence output outputs support",
+	"contrast":   "evidence",
+	"decision":   "bundle.json",
+	"design":     "assignment.csv attrition.csv files manifest.json received.csv units.csv",
+	"egress":     "evidence",
+	"estmodel":   "evidence levers.json model.json output outputs support",
+	"explain":    "evidence input levers.json measurement.json out output outputs record_to_unit run.json support unit_to_sample",
+	"hostprobe":  "plist",
+	"inventory":  "audit.json evidence output outputs support",
+	"jobs":       "application ariadne bundle.json pending.json text",
+	"layout":     ".lock conflicts copy envs feedback.jsonl pending.json presets presets.jsonl settings",
+	"library":    "arrivals.jsonl arrivals.lock files start text",
+	"lineage":    "evidence outputs",
+	"manuscript": "incoming output word x",
+	"measure":    "run.json target",
+	"model":      "application",
+	"origins":    "batches evidence logs",
+	"rawdata":    "batches files",
+	"reasoning":  "files model.json order.jsonl output support",
+	"refs":       ".lock bindings evidence incoming open start",
+	"ruleset":    "rule-proposals rule-scripts rule_adoption",
+	"serve":      "acceptance anchors application code-changes code-grants grant-objects selection.json session",
+	"session":    "activity.jsonl breakpoints pending.json repair.json session.lock",
+	"simulate":   ".run.lock manifest.json output reps results study team terms.json usage.jsonl work",
+	"specdiff":   "evidence",
+	"tree":       "claim direction passage",
+	"trial":      "adoption correct decision end evidence revision revisions start",
+	"trust":      "audit.json output outputs support",
+	"verify":     "files ledger.json rows.json",
+	"versionfs":  "conflicts",
+	"yuki":       "application client",
+	"yukitest":   "application",
+}
+
+// pathNames finds the names with which the code of the product can begin a path, by
+// package. It takes every text with a slash in it, and what the functions for files are
+// called with, so there are names of other things among them.
+func pathNames(t *testing.T) map[string]map[string]bool {
+	name := regexp.MustCompile(`^\.?[a-z][a-z0-9_-]*(\.[a-z]+)?$`)
+	reads := regexp.MustCompile(`^(Join|Mkdir|MkdirAll|OpenRoot|WriteFile|ReadFile|OpenFile|Create|Open|Rename|Lstat|Stat|ReadDir|Names|Name|File|Read|Publish|Studies|Dir|dir|folder|Sync|Lock|Share|Tree|CleanTree|Clean|History|Keep|Kept)$`)
+	says := regexp.MustCompile(`(?i)(dir|folder|file|name|log|lock)$`)
+	out, consts, asked := map[string]map[string]bool{}, map[string]string{}, map[string]bool{}
+	add := func(pkg, first string) {
+		if !name.MatchString(first) || strings.HasPrefix(first, "ariadne.") { // that begins the name of a schema
+			return
+		}
+		if out[pkg] == nil {
+			out[pkg] = map[string]bool{}
+		}
+		out[pkg][first] = true
+	}
+	for _, dir := range []string{"..", "../../cmd"} {
+		must(t, filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			if err != nil || d.IsDir() || filepath.Ext(file) != ".go" || strings.HasSuffix(file, "_test.go") || strings.HasPrefix(d.Name(), "._") {
+				return err
+			}
+			tree, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+			if err != nil {
+				return err
+			}
+			pkg := tree.Name.Name
+			note := func(x ast.Expr, whole bool) {
+				if id, ok := x.(*ast.Ident); ok {
+					asked[pkg+" "+id.Name] = true
+				}
+				l, ok := x.(*ast.BasicLit)
+				if !ok || l.Kind != token.STRING {
+					return
+				}
+				s, _ := strconv.Unquote(l.Value)
+				first, _, deep := strings.Cut(strings.TrimPrefix(s, "workspace/"), "/")
+				if deep || whole {
+					add(pkg, first)
+				}
+			}
+			ast.Inspect(tree, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.ImportSpec:
+					return false
+				case *ast.BasicLit:
+					note(n, false)
+				case *ast.ValueSpec:
+					for i, x := range n.Values {
+						if l, ok := x.(*ast.BasicLit); ok && l.Kind == token.STRING && len(n.Names) == len(n.Values) {
+							consts[pkg+" "+n.Names[i].Name], _ = strconv.Unquote(l.Value)
+							note(l, says.MatchString(n.Names[i].Name))
+						}
+					}
+				case *ast.CallExpr:
+					called := ""
+					switch f := n.Fun.(type) {
+					case *ast.SelectorExpr:
+						called = f.Sel.Name
+					case *ast.Ident:
+						called = f.Name
+					}
+					if reads.MatchString(called) {
+						for _, x := range n.Args {
+							note(x, true)
+						}
+					}
+				}
+				return true
+			})
+			return nil
+		}))
+	}
+	for id := range asked { // by its name, wherever the package says what that is
+		pkg, _, _ := strings.Cut(id, " ")
+		first, _, _ := strings.Cut(consts[id], "/")
+		add(pkg, first)
+	}
+	return out
+}
+
+// A kind or a folder that no source answers for would count as one that nobody needs.
+// So each new one has to be given to a source, or named as one that holds nothing.
+func TestS01_R18_08_NeededIsAll(t *testing.T) {
+	t.Parallel()
+	places, tops := refs.Places(), map[string]bool{}
+	given, answers := []string{}, map[string]bool{}
+	for source, list := range kindsOf {
+		answers[source] = true
+		given = append(given, strings.Fields(list)...)
+	}
+	slices.Sort(given)
+	if want := slices.Sorted(maps.Keys(places)); !slices.Equal(given, want) {
+		t.Errorf("kinds with a source:\n%q\nall kinds:\n%q", given, want)
+	}
+	for _, top := range places {
+		tops[top] = true
+	}
+	for source, list := range foldersOf {
+		answers[source] = true
+		for _, name := range strings.Fields(list) {
+			tops[name] = true
+		}
+	}
+	for name := range aside {
+		tops[name] = true
+	}
+	for source := range answers {
+		if !slices.Contains(Needed, source) {
+			t.Errorf("%s has files, and nobody has to ask it", source)
+		}
+	}
+	for _, source := range Needed {
+		if !answers[source] {
+			t.Errorf("%s answers for nothing", source)
+		}
+	}
+	found := pathNames(t)
+	for _, in := range slices.Sorted(maps.Keys(found)) {
+		rest := []string{}
+		for _, name := range slices.Sorted(maps.Keys(found[in])) {
+			if !tops[name] {
+				rest = append(rest, name)
+			}
+		}
+		if got := strings.Join(rest, " "); got != elsewhere[in] {
+			t.Errorf("%q: %q, want %q", in, got, elsewhere[in])
+		}
+	}
+}

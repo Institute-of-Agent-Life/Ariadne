@@ -23,7 +23,7 @@ var Needed = []string{
 	"runs", "branch", "contrast", "trial", "decision", "inventory", "explain", "manuscript",
 	"jobs", "egress", "assist", "agent", "ideas", "discussions", "policy", "bundle",
 	"selection", "requests", "notes", "session",
-	"verify", "ruleset", "night", "search-egress", "library-uploads", "core-requests",
+	"verify", "ruleset", "measure", "layout", "night", "search-egress", "library-uploads", "core-requests",
 }
 
 // Source is one package that keeps files or refers to those of others. It is

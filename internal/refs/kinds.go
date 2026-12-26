@@ -180,6 +180,15 @@ const decisionKind = "research_decision"
 // all of them together need both locks.
 var decisions = place{top: "research-decisions", shape: single}
 
+// Places says of every kind in which folder of the workspace it is stored.
+func Places() map[string]string {
+	out := map[string]string{decisionKind: decisions.top}
+	for kind, p := range kinds {
+		out[kind] = p.top
+	}
+	return out
+}
+
 func placeOf(kind string) (place, bool) {
 	if kind == decisionKind {
 		return decisions, true
