@@ -54,6 +54,9 @@ type Timing struct {
 	RunSHA256    string `json:"run_sha256"`
 	Window       Window `json:"window"`
 	MonthEndDays int    `json:"month_end_days"`
+	// OutsideRange counts the units that the run observed in months that the study does
+	// not declare. They have no cell, and nothing is compared with them.
+	OutsideRange int `json:"units_outside_range"`
 	// Current gives an event to the month that it happened in. Next gives those of the
 	// last days to the month after.
 	Current Assignment `json:"current"`
@@ -120,7 +123,7 @@ func ReadTiming(runs, workspace string, study refs.Study, run, sha256 string) (*
 	if err != nil {
 		return nil, err
 	}
-	t := &Timing{Run: run, RunSHA256: sha256, Window: Window{*d.Window.Pre, *d.Window.Post}, MonthEndDays: *d.MonthEndDays}
+	t := &Timing{Run: run, RunSHA256: sha256, Window: Window{*d.Window.Pre, *d.Window.Post}, MonthEndDays: *d.MonthEndDays, OutsideRange: p.outside}
 	t.Current, t.Next = p.assign(t, days, 0), p.assign(t, days, 1)
 	t.Differs.Cells, t.Differs.Events = []string{}, []string{}
 	for _, k := range sorted(t.Current.Cells) {
@@ -173,10 +176,12 @@ func (d timingDecl) dates(v *baseline.VerifiedRun) ([]dated, error) {
 }
 
 // panel is what the run observed, and in products and months also what it should have.
+// Without any month, to is before from.
 type panel struct {
-	units    map[cell]bool
+	units    map[cell]int
 	products map[string]bool
 	from, to int
+	outside  int
 }
 
 func observed(v *baseline.VerifiedRun) (*panel, error) {
@@ -188,7 +193,7 @@ func observed(v *baseline.VerifiedRun) (*panel, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &panel{units: map[cell]bool{}, products: map[string]bool{}}
+	p := &panel{units: map[cell]int{}, products: map[string]bool{}, to: -1}
 	for _, id := range ids {
 		u, err := d.Unit(id)
 		if err != nil {
@@ -206,14 +211,16 @@ func observed(v *baseline.VerifiedRun) (*panel, error) {
 			p.from, p.to = m, m
 		}
 		p.from, p.to = min(p.from, m), max(p.to, m)
-		p.units[cell{*u.Product, m}], p.products[*u.Product] = true, true
+		p.units[cell{*u.Product, m}]++
+		p.products[*u.Product] = true
 	}
 	return p, nil
 }
 
 // declared adds the products and the months that the study says it is about. One that
-// nobody observed is missing and does not drop out of sight. A run that says nothing
-// of them has no more than what it observed.
+// nobody observed is missing and does not drop out of sight, and a month that is not
+// declared has no part in any comparison. A run that says nothing of them has no
+// more than what it observed.
 func (p *panel) declared(v *baseline.VerifiedRun) error {
 	read := func(name string) ([]byte, error) {
 		if !slices.ContainsFunc(v.Manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == name }) {
@@ -251,10 +258,16 @@ func (p *panel) declared(v *baseline.VerifiedRun) error {
 	from, err := time.Parse("2006-01", d.Time.Range[0])
 	to, bad := time.Parse("2006-01", d.Time.Range[1])
 	const most = 1200 // months, or a slip of the pen would list cells without end
-	if err != nil || bad != nil || to.Before(from) || monthOf(to)-monthOf(from) > most {
+	if err != nil || bad != nil || to.Before(from) || monthOf(to)-monthOf(from)+1 > most {
 		return unclear("audit.json.time.range")
 	}
-	p.from, p.to = min(p.from, monthOf(from)), max(p.to, monthOf(to))
+	p.from, p.to = monthOf(from), monthOf(to)
+	for at, n := range p.units {
+		if at.month < p.from || at.month > p.to {
+			p.outside += n
+			delete(p.units, at)
+		}
+	}
 	return nil
 }
 
@@ -291,7 +304,7 @@ func (p *panel) assign(t *Timing, days []dated, late int) Assignment {
 			for _, x := range []struct {
 				name string
 				is   bool
-			}{{Treated, treated}, {Pre, pre}, {Post, post}, {CrossExposed, own > 1}, {Ambiguous, ambiguous[at]}, {Missing, !p.units[at]}} {
+			}{{Treated, treated}, {Pre, pre}, {Post, post}, {CrossExposed, own > 1}, {Ambiguous, ambiguous[at]}, {Missing, p.units[at] == 0}} {
 				if x.is {
 					flags = append(flags, x.name)
 				}
@@ -303,7 +316,7 @@ func (p *panel) assign(t *Timing, days []dated, late int) Assignment {
 		e := Event{Count: n, Controls: []string{}, Status: NoSupport}
 		from, to := at.month-t.Window.Pre, at.month+t.Window.Post
 		for m := from; m <= to; m++ {
-			if p.units[cell{at.product, m}] {
+			if p.units[cell{at.product, m}] > 0 {
 				e.Observations++
 			}
 		}

@@ -120,6 +120,8 @@ func TestVerifyRefuses(t *testing.T) {
 		"small share differs":        {`p = ev["products"]["a01"]; ev["denominator"] -= p["sum"]*(1-1e-14); p.update(sum=p["sum"]*1e-14); [q.update(share=q["sum"]/ev["denominator"]) for q in ev["products"].values()]; p["share"] *= 2`, "effective_variation.a01.share"},
 		"ratio beyond any number":    {`[p.update(sum=0.0,share=0.0) for p in ev["products"].values()]; ev["products"]["a01"].update(sum=1e300,share=1.0); ev["denominator"] = 1e-300`, "effective_variation.a01.share"},
 		"no share without a word":    {`ev.update(status="not_estimable",denominator=0.0); [p.update(sum=0.0,share=None) for p in ev["products"].values()]; del ev["products"]["a03"]["share"]`, "effective_variation.a03.share"},
+		"total too small":            {`ev.update(status="not_estimable",denominator="?"); [p.update(sum=0.0,share=None) for p in ev["products"].values()]; ev["products"]["a01"]["sum"] = "?"; swap = ('"?"',"1e-1000")`, "effective_variation.denominator"},
+		"sum too small, negative":    {`p = ev["products"]; p["a01"]["sum"] = 0.0; ev["denominator"] = sum(q["sum"] for q in p.values()); [q.update(share=q["sum"]/ev["denominator"]) for q in p.values()]; p["a01"]["sum"] = "?"; swap = ('"?"',"-1e-1000")`, "effective_variation.a01.sum"},
 		"rows of a product":          {`ev["products"]["a01"]["n"] += 1`, "effective_variation.a01.n"},
 		"no variation unmarked":      {`ev["denominator"] = 0.0; [p.update(sum=0.0,share=0.0) for p in ev["products"].values()]`, "effective_variation.status"},
 		"variation unmarked":         {`ev["status"] = "not_estimable"`, "effective_variation.status"},
@@ -163,6 +165,7 @@ func TestVerifyRefuses(t *testing.T) {
 		"another cleaning":           {`g["clean_swap"]["value"] = "text"`, "clean_swap.value"},
 		"cleaning failed, no reason": {`g["clean_swap"].update(status="failed",products={})`, "clean_swap.reason"},
 		"cleaning failed, results":   {`g["clean_swap"].update(status="failed",reason="x")`, "clean_swap.products"},
+		"cleaned away, other result": {keys(`[r for r in `+lines+` if r[:3]!="a01"]`, "len(rows)"), "clean_swap.a01.estimate"},
 		"units beyond the product":   {`cs["a01"]["units_changed"] = 9`, "clean_swap.a01.units_changed"},
 		"change without a unit":      {`cs["a01"]["units_changed"] = 0`, "clean_swap.a01.estimate"},
 		"key lost without a unit":    {keys(lines+"[1:]", "len(rows)") + `; cs["a01"]["units_changed"] = 0`, "clean_swap.a01.keys"},
@@ -223,24 +226,28 @@ func TestVerifyRefuses(t *testing.T) {
 			return out.Bytes()
 		}
 	}
+	all := func(m map[string]any) {
+		m["steps"].([]any)[0].(map[string]any)["pipeline"].([]any)[0].([]any)[2] = "all"
+	}
 	for name, x := range map[string]struct {
 		c     app.Case
 		field string
 	}{
-		"other settings":   {app.Case{Flags: map[string]string{"--vcov": "hc1"}}, "settings"},
-		"unknown cleaning": {app.Case{Files: declared(func(d map[string]any) { d["clean"].(map[string]any)["value"] = "none" })}, "clean_swap.value"},
-		"unknown lever":    {app.Case{Files: declared(func(d map[string]any) { d["clean"].(map[string]any)["lever"] = "none" })}, "clean_swap.lever"},
-		"cleaning in use": {app.Case{Edit: func(m map[string]any) {
-			m["steps"].([]any)[0].(map[string]any)["pipeline"].([]any)[0].([]any)[2] = "all"
-		}}, "clean_swap.value"},
-		"levers of a study":    {app.Case{Files: edits{"levers.json": app.Swap(`"study": "p07-app"`, `"study": "other"`)}}, "levers.json.study"},
-		"lever of a model":     {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum"`, `"kind": "model"`)}}, "clean_swap.lever"},
-		"lever without a kind": {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum",`, ``)}}, "clean_swap.lever"},
-		"column twice":         {app.Case{Files: edits{"data/products.csv": again("developer", false)}}, "data/products.csv.developer"},
-		"column twice first":   {app.Case{Files: edits{"data/products.csv": again("developer", true)}}, "data/products.csv.developer"},
-		"product twice":        {app.Case{Files: edits{"data/panel.csv": again("app", false)}}, "data/panel.csv.app"},
-		"product twice first":  {app.Case{Files: edits{"data/panel.csv": again("app", true)}}, "data/panel.csv.app"},
-		"column of no name":    {app.Case{Files: edits{"data/products.csv": again("", false)}}, "data/products.csv.#5"},
+		"other settings":         {app.Case{Flags: map[string]string{"--vcov": "hc1"}}, "settings"},
+		"unknown cleaning":       {app.Case{Files: declared(func(d map[string]any) { d["clean"].(map[string]any)["value"] = "none" })}, "clean_swap.value"},
+		"unknown lever":          {app.Case{Files: declared(func(d map[string]any) { d["clean"].(map[string]any)["lever"] = "none" })}, "clean_swap.lever"},
+		"cleaning in use":        {app.Case{Edit: all}, "clean_swap.value"},
+		"cleaning in use, alias": {app.Case{Edit: all, Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"alias": {"argv": "all"},`)}}, "clean_swap.value"},
+		"cleaning of null":       {app.Case{Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"none": null,`)}}, "clean_swap.value"},
+		"lever twice":            {app.Case{Files: edits{"levers.json": app.Swap(`"levers": [`, `"levers": [{"id": "dedupe", "kind": "enum", "position": 2, "values": {"text": {"argv": "text"}, "all": {"argv": "all"}}},`)}}, "clean_swap.lever"},
+		"levers of a study":      {app.Case{Files: edits{"levers.json": app.Swap(`"study": "p07-app"`, `"study": "other"`)}}, "levers.json.study"},
+		"lever of a model":       {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum"`, `"kind": "model"`)}}, "clean_swap.lever"},
+		"lever without a kind":   {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum",`, ``)}}, "clean_swap.lever"},
+		"column twice":           {app.Case{Files: edits{"data/products.csv": again("developer", false)}}, "data/products.csv.developer"},
+		"column twice first":     {app.Case{Files: edits{"data/products.csv": again("developer", true)}}, "data/products.csv.developer"},
+		"product twice":          {app.Case{Files: edits{"data/panel.csv": again("app", false)}}, "data/panel.csv.app"},
+		"product twice first":    {app.Case{Files: edits{"data/panel.csv": again("app", true)}}, "data/panel.csv.app"},
+		"column of no name":      {app.Case{Files: edits{"data/products.csv": again("", false)}}, "data/products.csv.#5"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -304,6 +311,13 @@ func TestVerifyPartial(t *testing.T) {
 	if x := c.Report.EffectiveVariation; *x.Denominator > 1e-10 || *x.Products["a01"].Share <= 0 {
 		t.Errorf("%+v", x)
 	}
+	// A cleaning that leaves no record of a product comes to leaving the product out.
+	id, sha = ran(t, runs, app.Case{Manifest: "python/main-python", Files: altered(`k = OUT/"groupcheck/clean-a01.keys"; k.write_text("".join(r+"\n" for r in k.read_text().splitlines() if r[:3]!="a01")); cs["a01"].update(lo["a01"],units_changed=8)`)})
+	c, e = Verify(runs, work, study, id, sha)
+	app.Must(t, e)
+	if flip, known := c.Flips.CleanSwap["a01"]; !known || flip != c.Flips.LeaveOneOut["a01"] {
+		t.Errorf("%+v", c.Flips)
+	}
 	// With room for one more, the list of the researcher is estimated as well, and
 	// "all" asks for every product.
 	files := declared(func(d map[string]any) { d["joint_limit"], d["loo"] = 9, "all" })
@@ -325,12 +339,16 @@ func TestVerifyEmptyGroup(t *testing.T) {
 			d["joint"] = []any{map[string]any{"id": "g", "basis": map[string]any{"researcher": map[string]any{"products": products, "reason": "合成"}}}}
 		})
 	}
+	failure := func(i int) string {
+		return fmt.Sprintf(`[jo[%d].pop(k) for k in ("estimate","se","ci","n","diff","sample_sha256")]; jo[%d].update(status="failed",reason="singular")`, i, i)
+	}
 	const claim = `jo[0].update(estimate=.23,ci=[.23-1.96*jo[0]["se"],.23+1.96*jo[0]["se"]],diff=.23-g["base"]["estimate"])`
 	for name, x := range map[string]struct{ code, field string }{
 		"as it is":         {`pass`, ""},
 		"claims a flip":    {claim, "joint.g.estimate"},
 		"another error":    {`jo[0]["se"] *= 1.01`, "joint.g.se"},
 		"another interval": {`jo[0]["ci"][1] += .001`, "joint.g.ci"},
+		"claims a failure": {failure(0), "joint.g.status"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -362,12 +380,65 @@ func TestVerifyEmptyGroup(t *testing.T) {
 	_, e := Verify(runs, t.TempDir(), study, id, sha)
 	refusal(t, "nothing left", e, "group_check_mismatch", "joint.g.status")
 
-	// However close to zero the base is, its rounding does not make a flip.
-	number := func(x float64) *float64 { return &x }
-	c := &Check{Report: Report{Base: Base{Estimate: number(1e-13), CI: []*float64{number(-1), number(1)}}}}
-	c.Report.Joint = []Joint{{Refit: Refit{Status: Estimated, Estimate: number(-1e-13), CI: c.Report.Base.CI}, Group: estmodel.Group{ID: "g"}, Members: []string{}}}
-	if c.judge(); c.Flips.Joint["g"] || len(c.JointOnly) != 0 {
-		t.Error(c.Flips, c.JointOnly)
+	// Two refits without the same products say the same, whichever way they were asked for.
+	twice := declared(func(d map[string]any) {
+		one := func(id string, products ...string) any {
+			return map[string]any{"id": id, "basis": map[string]any{"researcher": map[string]any{"products": products, "reason": "合成"}}}
+		}
+		d["joint"] = []any{one("g", "a07"), one("h", "a01", "a02"), one("i", "a02", "a01")}
+	})
+	reverse := func(i int) string {
+		return fmt.Sprintf(`x = jo[%d]; b = x["estimate"]; x.update(estimate=-b,ci=[-b-.1,-b+.1],diff=-b-g["base"]["estimate"])`, i)
+	}
+	for name, x := range map[string]struct{ code, field string }{
+		"in another order":     {`jo[1]["members"].reverse()`, ""},
+		"as it is":             {`pass`, ""},
+		"one, the other way":   {reverse(0), "joint.g.estimate"},
+		"one, failed":          {failure(0), "joint.g.status"},
+		"two, the other way":   {reverse(2), "joint.i.estimate"},
+		"two, failed":          {failure(2), "joint.i.status"},
+		"one, failed at first": {`lo["a07"] = dict(status="failed",reason="singular")`, "joint.g.status"},
+	} {
+		t.Run("the same data "+name, func(t *testing.T) {
+			t.Parallel()
+			runs, files := t.TempDir(), maps.Clone(twice)
+			files["scripts/pipeline.py"] = altered(x.code)["scripts/pipeline.py"]
+			id, sha := ran(t, runs, app.Case{Manifest: "python/main-python", Files: files})
+			c, e := Verify(runs, t.TempDir(), study, id, sha)
+			if x.field != "" {
+				refusal(t, name, e, "group_check_mismatch", x.field)
+				return
+			}
+			app.Must(t, e)
+			if len(c.Flips.Joint) != 3 || c.Flips.Joint["g"] != c.Flips.LeaveOneOut["a07"] || c.Flips.Joint["h"] != c.Flips.Joint["i"] || len(c.JointOnly) != 0 {
+				t.Errorf("%+v", c.Flips)
+			}
+		})
+	}
+}
+
+// However close to zero an estimate is, the rounding between two refits of the same
+// data does not make a flip.
+func TestFlipsOfTheSameData(t *testing.T) {
+	t.Parallel()
+	refit := func(estimate float64) Refit {
+		low, high, se, n := -1.0, 1.0, .5, 9
+		return Refit{Status: Estimated, Estimate: &estimate, SE: &se, CI: []*float64{&low, &high}, N: &n}
+	}
+	base := refit(1e-13)
+	c := &Check{same: map[string]Refit{key(): base, key("p"): base}, cleaned: map[string]string{"q": key(), "r": key("p")}}
+	c.Report.Base = Base{Estimate: base.Estimate, SE: base.SE, CI: base.CI}
+	c.Report.LeaveOneOut = map[string]Refit{"p": base, "q": refit(-1e-13)}
+	c.Report.CleanSwap = &CleanSwap{Products: map[string]Cleaned{"p": {Refit: refit(-1e-13)}, "q": {Refit: refit(-1e-13)}, "r": {Refit: refit(-1e-13)}}}
+	for id, members := range map[string][]string{"none": {}, "one": {"p"}} {
+		if at := c.agrees(refit(-1e-13), key(members...)); at != "" {
+			t.Fatal(id, at)
+		}
+		c.Report.Joint = append(c.Report.Joint, Joint{Refit: refit(-1e-13), Group: estmodel.Group{ID: id}, Members: members})
+	}
+	c.judge()
+	if f := c.Flips; f.Joint["none"] || f.Joint["one"] || f.CleanSwap["q"] || f.CleanSwap["r"] || !f.CleanSwap["p"] || !f.LeaveOneOut["q"] || len(c.JointOnly) != 0 || len(c.Undetermined) != 0 {
+		t.Errorf("%+v %v %v", f, c.JointOnly, c.Undetermined)
 	}
 }
 
@@ -451,29 +522,90 @@ func TestReportSaysAll(t *testing.T) {
 	}
 }
 
-// The value that a run cleaned with is in its command, or it is the default.
+// The value that a run cleaned with is in its command, or it is the default. A lever
+// that leaves a doubt about it is refused.
 func TestAdopted(t *testing.T) {
 	t.Parallel()
 	v := &baseline.VerifiedRun{}
 	v.Manifest.Steps = []baseline.Step{{Name: "other", Pipeline: [][]string{{"x"}, {"tool", "b"}}}, {Name: "clean", Pipeline: [][]string{{"x"}, {"tool", "a"}}}}
 	l := branch.Levers{Step: "clean", Stage: 1}
 	values := map[string]branch.Value{"one": {Argv: "a"}, "two": {Argv: "b"}}
-	m := &estmodel.Model{Flags: map[string]string{"--one": `["two"]`, "--both": `["one","two"]`}}
+	names := map[string]branch.Value{"one": {Label: "x"}, "two": {Label: "y"}}
+	m := &estmodel.Model{Flags: map[string]string{"--one": `["two"]`, "--both": `["one","two"]`, "--odd": `["three"]`}}
 	for name, x := range map[string]struct {
 		branch.Lever
-		value string
+		value, bad string
 	}{
-		"place":           {branch.Lever{Kind: "enum", Position: 1, Values: values}, "one"},
-		"no such place":   {branch.Lever{Kind: "enum", Position: 2, Values: values}, ""},
-		"place of a tool": {branch.Lever{Kind: "enum", Values: map[string]branch.Value{"one": {Argv: "tool"}}}, ""},
-		"unknown value":   {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"two": {Argv: "b"}}}, ""},
-		"flag":            {branch.Lever{Kind: "option", Flag: "--one", Default: "one", Values: values}, "two"},
-		"default":         {branch.Lever{Kind: "option", Flag: "--none", Default: "one", Values: values}, "one"},
-		"flag twice":      {branch.Lever{Kind: "option", Flag: "--both", Default: "one", Values: values}, ""},
-		"a list":          {branch.Lever{Kind: "set", Flag: "--one", Values: values}, ""},
+		"place":            {branch.Lever{Kind: "enum", Position: 1, Values: values}, "one", ""},
+		"no such place":    {branch.Lever{Kind: "enum", Position: 2, Values: values}, "", ".lever"},
+		"place of a tool":  {branch.Lever{Kind: "enum", Values: map[string]branch.Value{"one": {Argv: "tool"}}}, "", ".lever"},
+		"unknown value":    {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"two": {Argv: "b"}}}, "", ".value"},
+		"two for one word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: "a"}, "two": {Argv: "a"}}}, "", ".value"},
+		"two for another":  {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: "a"}, "two": {Argv: "b"}, "three": {Argv: "b"}}}, "", ".value"},
+		"value of no word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: "a"}, "two": {}}}, "", ".value"},
+		"flag":             {branch.Lever{Kind: "option", Flag: "--one", Default: "one", Values: names}, "two", ""},
+		"default":          {branch.Lever{Kind: "option", Flag: "--none", Default: "one", Values: names}, "one", ""},
+		"flag twice":       {branch.Lever{Kind: "option", Flag: "--both", Default: "one", Values: names}, "", ".value"},
+		"flag unlisted":    {branch.Lever{Kind: "option", Flag: "--odd", Default: "one", Values: names}, "", ".value"},
+		"no flag":          {branch.Lever{Kind: "option", Default: "one", Values: names}, "", ".lever"},
+		"not a flag":       {branch.Lever{Kind: "option", Flag: "one", Default: "one", Values: names}, "", ".lever"},
+		"no default":       {branch.Lever{Kind: "option", Flag: "--none", Values: names}, "", ".value"},
+		"default unlisted": {branch.Lever{Kind: "option", Flag: "--one", Default: "three", Values: names}, "", ".value"},
+		"a list":           {branch.Lever{Kind: "set", Flag: "--one", Values: names}, "", ".lever"},
+		"kind of no lever": {branch.Lever{Flag: "--one", Default: "one", Values: names}, "", ".lever"},
 	} {
-		if value, ok := adopted(v, m, l, x.Lever); value != x.value || ok != (x.value != "") {
-			t.Error(name, value, ok)
+		if value, bad := adopted(v, m, l, x.Lever); value != x.value || bad != x.bad {
+			t.Error(name, value, bad)
+		}
+	}
+}
+
+// A cleaning that has a flag is in use by its default where the command is silent.
+func TestVerifyOption(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct{ kind, all, field string }{
+		"whole":        {`"kind": "option", "flag": "--dedupe", "default": "text",`, `{"argv": "all"}`, ""},
+		"null":         {`"kind": "option", "flag": "--dedupe", "default": "text",`, `null`, "clean_swap.value"},
+		"in use":       {`"kind": "option", "flag": "--dedupe", "default": "all",`, `{"argv": "all"}`, "clean_swap.value"},
+		"no default":   {`"kind": "option", "flag": "--dedupe",`, `{"argv": "all"}`, "clean_swap.value"},
+		"without flag": {`"kind": "option", "default": "text",`, `{"argv": "all"}`, "clean_swap.lever"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runs := t.TempDir()
+			id, sha := ran(t, runs, app.Case{Manifest: "python/main-python", Files: edits{"levers.json": func(b []byte) []byte {
+				var l map[string]any
+				if e := json.Unmarshal(b, &l); e != nil {
+					panic(e)
+				}
+				l["levers"] = []any{json.RawMessage(`{"id": "dedupe", ` + x.kind + ` "values": {"text": {"argv": "text"}, "all": ` + x.all + `}}`)}
+				b, e := json.Marshal(l)
+				if e != nil {
+					panic(e)
+				}
+				return b
+			}}})
+			_, e := Verify(runs, t.TempDir(), study, id, sha)
+			if x.field == "" {
+				app.Must(t, e)
+			} else {
+				refusal(t, name, e, "group_check_mismatch", x.field)
+			}
+		})
+	}
+}
+
+// Zero is what it says only if zero was written.
+func TestVanished(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]bool{"0": false, "-0.0": false, "0e5": false, "0.000E-1000": false, "1e-14": false, "5e-324": false, "1e-1000": true, "-1E-1000": true, "0.01e-400": true,
+		"[0,1]": false, "[1,1e-1000]": true, `"1e-1000"`: false, "null": false} {
+		var x any
+		d := json.NewDecoder(strings.NewReader(text))
+		d.UseNumber()
+		app.Must(t, d.Decode(&x))
+		if vanished(x) != want {
+			t.Error(text)
 		}
 	}
 }

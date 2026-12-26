@@ -120,7 +120,8 @@ type Report struct {
 const output = "out/groupcheck.json"
 
 // parse reads the report. A number that no computer number can hold is named, and so
-// is a member that decoding would hide: one that is left out, or null.
+// is a member that decoding would hide: one that is left out, or null, or a number so
+// small that it became zero.
 func parse(raw []byte) (*Report, error) {
 	var r Report
 	tree, err := contrast.DecodeUnique(raw, &r)
@@ -138,7 +139,8 @@ func parse(raw []byte) (*Report, error) {
 
 // unsaid finds the first member that is neither there nor may be left out, or that
 // is there and says nothing. Only a share and the whole cleaning can be null, and
-// what can be left out is not written as null or as an empty text either.
+// what can be left out is not written as null or as an empty text either. A number
+// that became zero does not say what was written.
 func unsaid(x any, t reflect.Type) string {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -153,7 +155,7 @@ func unsaid(x any, t reflect.Type) string {
 			}
 			value, ok := members[name]
 			switch {
-			case !ok && option == "", ok && option != "" && (value == nil || value == ""), ok && value == nil && name != "share" && name != "clean_swap":
+			case !ok && option == "", ok && option != "" && (value == nil || value == ""), ok && value == nil && name != "share" && name != "clean_swap", vanished(value):
 				return "." + name
 			case value != nil:
 				at := unsaid(value, f.Type)
@@ -187,6 +189,20 @@ func unsaid(x any, t reflect.Type) string {
 		}
 	}
 	return ""
+}
+
+// vanished says whether a number, or one of a list, is only zero because no computer
+// number is that small.
+func vanished(x any) bool {
+	switch x := x.(type) {
+	case []any:
+		return slices.ContainsFunc(x, vanished)
+	case json.Number:
+		digits, _, _ := strings.Cut(strings.ToLower(x.String()), "e")
+		n, err := x.Float64()
+		return err == nil && n == 0 && strings.ContainsAny(digits, "123456789")
+	}
+	return false
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -255,19 +271,24 @@ func (r Refit) valid(base Base, n int, sha256 string) string {
 	return ""
 }
 
-// repeats returns the field in which a refit of unchanged data differs from the base.
-func (r Refit) repeats(base Base) string {
+// refit is the base as the result of leaving nobody out.
+func (b Base) refit() Refit {
+	return Refit{Status: Estimated, Estimate: b.Estimate, SE: b.SE, CI: b.CI, N: &b.N, SampleSHA256: b.SampleSHA256}
+}
+
+// repeats returns the field in which two results for the same data differ.
+func (r Refit) repeats(x Refit) string {
 	if r.Status != Estimated {
 		return ""
 	}
-	size := math.Abs(*base.Estimate) + *base.SE
+	size := math.Abs(*x.Estimate) + *x.SE
 	same := func(a, b *float64) bool { return within(*a, *b, size, 1e-9) }
 	switch {
-	case !same(r.Estimate, base.Estimate):
+	case !same(r.Estimate, x.Estimate):
 		return ".estimate"
-	case !same(r.SE, base.SE):
+	case !same(r.SE, x.SE):
 		return ".se"
-	case !same(r.CI[0], base.CI[0]) || !same(r.CI[1], base.CI[1]):
+	case !same(r.CI[0], x.CI[0]) || !same(r.CI[1], x.CI[1]):
 		return ".ci"
 	}
 	return ""

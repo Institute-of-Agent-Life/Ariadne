@@ -3,6 +3,7 @@ package groupcheck
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -12,8 +13,10 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/trust/testdata/app"
 )
 
@@ -253,6 +256,103 @@ func (l *lab) derive(base string) *branch.Result {
 	return r
 }
 
+// A sweep is authorized as a whole, so only its record tells which runs that covers.
+func TestSpecsSweep(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	src := t.TempDir()
+	app.Must(t, os.CopyFS(src, os.DirFS(root+"/examples/p02-three-maps/t01")))
+	var m map[string]any
+	raw, e := os.ReadFile(src + "/base.manifest.json")
+	app.Must(t, e)
+	app.Must(t, json.Unmarshal(raw, &m))
+	units, e := os.ReadFile(src + "/reference/base/sample.csv")
+	app.Must(t, e)
+	argv := m["steps"].([]any)[0].(map[string]any)["pipeline"].([]any)
+	for _, unit := range strings.Fields(string(units))[3:] { // all but two of them
+		argv[0] = append(argv[0].([]any), "--restore", unit)
+	}
+	raw, e = json.Marshal(m)
+	app.Must(t, e)
+	app.Must(t, os.WriteFile(src+"/base.manifest.json", raw, 0600))
+	line, _, e := baseline.Run(src+"/base.manifest.json", l.Runs)
+	app.Must(t, e)
+	base := strings.Fields(line)[1]
+	d := l.Dispatcher
+	sweep := func(by string) (*branch.Sweep, *branch.Authorization) {
+		s, e := d.CreateSweep(base, "restore", "unit")
+		app.Must(t, e)
+		a, e := d.Authorize(by, "", []branch.Item{{Sweep: s.ID}}, 1)
+		app.Must(t, e)
+		return s, a
+	}
+	s, a := sweep("approver")
+	_, other := sweep("somebody else")
+	sum, e := d.RunSweep(s.ID, a.ID, "go")
+	app.Must(t, e)
+	if len(sum.Rows) != 2 {
+		t.Fatal(sum)
+	}
+	specs, runs := []Spec{}, []*baseline.Derivation{}
+	for i, row := range sum.Rows {
+		raw, e := os.ReadFile(l.Runs + "/" + row.Run + "/manifest.json")
+		app.Must(t, e)
+		var m baseline.Manifest
+		app.Must(t, json.Unmarshal(raw, &m))
+		specs = append(specs, Spec{fmt.Sprint("s", i), Estimand{"y", "x"}, []SpecVersion{{"m", fs.Hash(raw), nil, "合成"}}})
+		runs = append(runs, m.Derivation)
+	}
+	name, synthetic, e := lineage.Owner(l.Runs + "/" + base)
+	app.Must(t, e)
+	of := refs.Study{ID: name, Synthetic: synthetic}
+	_, _, e = l.SaveGrid(of, me, "grid", GridDraft{0, specs})
+	app.Must(t, e)
+	x, e := l.Specs(of)
+	app.Must(t, e)
+	for i := range specs {
+		if at := find(t, x, fmt.Sprint("s", i)).Attempts; len(at) != 1 || at[0].By == nil || *at[0].By != "sweep" || at[0].AuthorizedBy == nil || *at[0].AuthorizedBy != "approver" {
+			t.Errorf("%+v", at)
+		}
+	}
+	for name, change := range map[string]func(*baseline.Derivation){
+		"another sweep":    func(x *baseline.Derivation) { x.Authorization = other.ID },
+		"another key":      func(x *baseline.Derivation) { x.SweepKey = runs[1].SweepKey },
+		"no key":           func(x *baseline.Derivation) { x.SweepKey = "" },
+		"another proposal": func(x *baseline.Derivation) { x.Proposal = runs[1].Proposal },
+		"another content":  func(x *baseline.Derivation) { x.ContentSHA256 = strings.Repeat("0", 64) },
+	} {
+		x := *runs[0]
+		change(&x)
+		if by, approved := l.behind(&x); approved != nil || (by == nil) != (name == "another proposal" || name == "another content") {
+			t.Error(name, by, approved)
+		}
+	}
+	if item := a.Items[0]; !l.swept(item, runs[0]) || l.swept(branch.Item{Sweep: item.Sweep, SweepSHA256: other.Items[0].SweepSHA256}, runs[0]) {
+		t.Error("the sweep that was authorized is another one by now")
+	}
+	// Its record is changed, and then lost. Whoever proposed the run stays known.
+	file := l.Workspace + "/sweeps/" + s.ID + "/sweep.json"
+	raw, e = os.ReadFile(file)
+	app.Must(t, e)
+	app.Must(t, os.WriteFile(file, []byte(strings.Replace(string(raw), runs[1].SweepKey, runs[0].SweepKey, 1)), 0600))
+	for range 2 {
+		if by, approved := l.behind(runs[0]); by == nil || approved != nil {
+			t.Error("without its record", by, approved)
+		}
+		app.Must(t, os.RemoveAll(file))
+	}
+	// A proposal that was authorized by itself has no key.
+	single := l.derive(attempt(t, l.Runs, "s001.manifest.json"))
+	raw, e = os.ReadFile(l.Runs + "/" + single.Run + "/manifest.json")
+	app.Must(t, e)
+	var alone baseline.Manifest
+	app.Must(t, json.Unmarshal(raw, &alone))
+	alone.Derivation.SweepKey = "x"
+	if by, approved := l.behind(alone.Derivation); by == nil || approved != nil {
+		t.Error("a key without a sweep", by, approved)
+	}
+}
+
 // What nobody can read is still an attempt, and says nothing about how it went.
 func TestSpecsUnreadable(t *testing.T) {
 	t.Parallel()
@@ -332,11 +432,17 @@ func TestSpecsWithoutResult(t *testing.T) {
 	late, _ := ran(t, l.Runs, app.Case{Manifest: "s002", Failed: true,
 		Files: edits{"scripts/pipeline.py": func(b []byte) []byte { return append([]byte("import time; time.sleep(60)\n"), b...) }},
 		Edit:  func(m map[string]any) { m["steps"].([]any)[0].(map[string]any)["timeout_seconds"] = 1 }})
-	copied, _ := ran(t, l.Runs, app.Case{Manifest: "s003", Edit: func(m map[string]any) {
-		m["steps"], m["reference"] = []any{}, map[string]any{"kind": "transcribed", "values": map[string]any{"estimate": "1"}}
-		m["extract"], m["tolerance"] = nil, nil
-	}})
-	for id, run := range map[string]string{"s002": late, "s003": copied} {
+	// No steps can be written in two ways.
+	copy := func(manifest string, steps any) string {
+		run, _ := ran(t, l.Runs, app.Case{Manifest: manifest, Edit: func(m map[string]any) {
+			m["steps"], m["reference"] = steps, map[string]any{"kind": "transcribed", "values": map[string]any{"estimate": "1"}}
+			m["extract"], m["tolerance"] = nil, nil
+		}})
+		return run
+	}
+	copied, null := copy("s003", []any{}), copy("s004", nil)
+	idle := map[string]string{"s003": copied, "s004": null}
+	for id, run := range map[string]string{"s002": late, "s003": copied, "s004": null} {
 		raw, e := os.ReadFile(l.Runs + "/" + run + "/manifest.json")
 		app.Must(t, e)
 		i := slices.IndexFunc(specs, func(s Spec) bool { return s.ID == id })
@@ -348,25 +454,48 @@ func TestSpecsWithoutResult(t *testing.T) {
 	if s := find(t, x, "s002"); s.State != Failed || len(s.Attempts) != 1 || s.Attempts[0].Run != late || s.Attempts[0].Outcome != Failed || s.Attempts[0].Result != nil {
 		t.Errorf("out of time: %+v", s)
 	}
-	if s := find(t, x, "s003"); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain {
-		t.Errorf("without steps: %+v", s)
+	for id := range idle {
+		if s := find(t, x, id); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain {
+			t.Errorf("without steps: %+v", s)
+		}
 	}
 	// The table knows their manifests, and so what they were stays certain when their
 	// records can no longer be read.
 	l.spoil(late, "run.json")
 	l.spoil(copied, "run.json")
+	l.spoil(null, "run.json")
 	x, e = l.Specs(study)
 	app.Must(t, e)
 	if s := find(t, x, "s002"); s.State != Unreadable || len(s.Attempts) != 1 || s.Attempts[0].Run != late {
 		t.Errorf("out of time and unreadable: %+v", s)
 	}
-	if s := find(t, x, "s003"); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain || len(x.Unreadable) != 0 {
-		t.Errorf("without steps and unreadable: %+v %v", s, x.Unreadable)
+	for id := range idle {
+		if s := find(t, x, id); s.State != NotAttempted || len(s.Attempts) != 0 || s.Uncertain || len(x.Unreadable) != 0 {
+			t.Errorf("without steps and unreadable: %+v %v", s, x.Unreadable)
+		}
 	}
 	for _, g := range x.Groups {
-		if slices.ContainsFunc(g.Process, func(s Step) bool { return s.Run == copied }) {
+		if slices.ContainsFunc(g.Process, func(s Step) bool { return s.Run == copied || s.Run == null }) {
 			t.Error("a run without steps is part of the history")
 		}
+	}
+	// Whoever runs a manifest refuses one that does not mention its steps, so such a
+	// file says nothing certain here either.
+	raw, e := os.ReadFile(l.Runs + "/" + copied + "/manifest.json")
+	app.Must(t, e)
+	var m map[string]any
+	app.Must(t, json.Unmarshal(raw, &m))
+	delete(m, "steps")
+	raw, e = json.Marshal(m)
+	app.Must(t, e)
+	runs := t.TempDir()
+	app.Must(t, os.Mkdir(runs+"/odd", 0700))
+	app.Must(t, os.WriteFile(runs+"/odd/manifest.json", raw, 0600))
+	if _, e = baseline.Digest(runs + "/odd/manifest.json"); e == nil || !strings.Contains(e.Error(), "steps: missing field") {
+		t.Error("a manifest without its steps can be run", e)
+	}
+	if _, without := unreadable(runs, trust.Found{ID: "odd"}, map[string]string{fs.Hash(raw): "s003"}); without {
+		t.Error("steps that nobody mentions were counted as none")
 	}
 	// Any other manifest could have said something else.
 	l.spoil(copied, "manifest.json")

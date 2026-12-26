@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/decision/record"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -354,12 +355,19 @@ func (s *Store) behind(x *baseline.Derivation) (by, authorized *string) {
 		by = &p.CreatedBy
 	}
 	if a, err := s.Dispatcher.Authorization(x.Authorization); err == nil && 0 <= x.Item && x.Item < len(a.Items) {
-		// Whoever authorized a sweep did not name the proposals that came of it.
-		if item := a.Items[x.Item]; item.Sweep != "" || item.Proposal == x.Proposal && item.ContentSHA256 == x.ContentSHA256 {
+		if item := a.Items[x.Item]; x.SweepKey == "" && item.Proposal == x.Proposal && item.ContentSHA256 == x.ContentSHA256 || s.swept(item, x) {
 			authorized = &a.By
 		}
 	}
 	return by, authorized
+}
+
+// swept says whether an authorized sweep has the proposal of the run at its key.
+func (s *Store) swept(item branch.Item, x *baseline.Derivation) bool {
+	w, err := s.Dispatcher.Sweep(item.Sweep)
+	return err == nil && w.SweepSHA256 == item.SweepSHA256 && slices.ContainsFunc(w.Entries, func(e branch.SweepEntry) bool {
+		return e.Key == x.SweepKey && e.Proposal == x.Proposal && e.ContentSHA256 == x.ContentSHA256
+	})
 }
 
 func moment(text string) *time.Time {
@@ -388,10 +396,11 @@ func unreadable(runs string, f trust.Found, owner map[string]string) (a Attempt,
 		return a, false
 	}
 	a.ManifestSHA256 = fs.Hash(b)
-	var m struct {
-		Steps []json.RawMessage `json:"steps"`
-	}
-	return a, owner[a.ManifestSHA256] != "" && json.Unmarshal(b, &m) == nil && m.Steps != nil && len(m.Steps) == 0
+	// As for whoever ran it, null is no step either, and a manifest that does not
+	// mention them is none.
+	var m map[string]json.RawMessage
+	var steps []json.RawMessage
+	return a, owner[a.ManifestSHA256] != "" && json.Unmarshal(b, &m) == nil && json.Unmarshal(m["steps"], &steps) == nil && len(steps) == 0
 }
 
 // decided lists what the researcher decided about a run.
