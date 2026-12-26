@@ -1,0 +1,188 @@
+package measure
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
+)
+
+// Table is a file that was made here for runs to read, by its digest. Of is the
+// measurement or the check that it was made of.
+type Table struct {
+	SHA256 string
+	Of     refs.Ref
+	// Bare marks the numbers without the version. Another file can have the same.
+	Bare bool
+}
+
+// Unread names what cannot be read of the records in which the tables of a study are
+// listed. Line is 0 if nobody can tell which it is.
+type Unread struct {
+	Study refs.Study
+	What  string
+	Line  int
+	why   error
+}
+
+func (e *Unread) Error() string {
+	at := ""
+	if e.Line > 0 {
+		at = fmt.Sprintf("第 %d 条", e.Line)
+	}
+	return fmt.Sprintf("%v：%s 的%s%s", e.why, e.Study.Dir(), e.What, at)
+}
+
+func (e *Unread) Unwrap() error { return e.why }
+
+// Studies lists the studies that have measured anything. It takes no lock.
+func (s *Store) Studies() ([]refs.Study, error) { return s.studies() }
+
+// Tables lists the exports of a study with their notes, and both files of each leak
+// check. It takes no lock, so it can be asked while any is held. With an error it gives
+// what it could read. While a change of these records is under way it says that.
+func (s *Store) Tables(study refs.Study) ([]Table, error) {
+	if !fs.ID(study.ID) {
+		return nil, refs.ErrInvalid
+	}
+	d, out := disk{s.Journal.Root, study}, []Table{}
+	exports, err := entries(d, "measure_export", "测量导出记录", func(x *Export, line int) bool {
+		return x.Seq == line && d.owns(x.Measurement, "measurement") && digests(x.CSVSHA256, x.NoteSHA256, x.BareSHA256)
+	})
+	for _, x := range exports {
+		out = append(out, Table{x.CSVSHA256, x.Measurement, false}, Table{x.NoteSHA256, x.Measurement, false}, Table{x.BareSHA256, x.Measurement, true})
+	}
+	listed, bad := entries(d, "measure_log", "测量清单", func(x *Listed, line int) bool { return x.Seq == line && d.owns(x.Ref, x.Ref.Kind) })
+	err = errors.Join(err, bad)
+	for _, x := range listed {
+		if x.Ref.Kind != "leakcheck" {
+			continue
+		}
+		c, bad := d.check(x.Ref)
+		if err = errors.Join(err, bad); bad == nil {
+			out = append(out, Table{c.BeforeSHA256, x.Ref, false}, Table{c.AfterSHA256, x.Ref, false})
+		}
+	}
+	half, bad := s.Journal.Unpublished(study)
+	err = errors.Join(err, bad)
+	for file := range half {
+		if top, _, _ := strings.Cut(file, "/"); one(top, "measure-logs", "measure-exports", "measure-log-ends", "leakchecks") {
+			return out, errors.Join(refs.ErrBusy, err)
+		}
+	}
+	return out, err
+}
+
+// entries reads the only log of a kind, and names the first line that is not as it was
+// written. Then it gives those before it.
+func entries[T any](d disk, kind, what string, sound func(x *T, line int) bool) ([]T, error) {
+	unread := func(line int, why error) error { return &Unread{d.study, what, line, why} }
+	end, err := d.end(kind)
+	if err != nil {
+		return nil, unread(0, err)
+	}
+	all, err := d.lines(kind)
+	if err != nil {
+		return nil, unread(0, err)
+	}
+	out := []T{}
+	for i := range all {
+		x, err := decode[T](all[i : i+1])
+		if err != nil || !sound(&x[0], i+1) {
+			return out, unread(i+1, refs.ErrDamaged)
+		}
+		out = append(out, x[0])
+	}
+	switch {
+	case end == nil && len(all) == 0:
+		return out, nil
+	case end != nil && end.Seq > len(all):
+		return out, unread(len(all)+1, refs.ErrDamaged)
+	case end == nil || *end != endOf(all):
+		return out, unread(0, refs.ErrDamaged)
+	}
+	return out, nil
+}
+
+func (d disk) owns(ref refs.Ref, kind string) bool {
+	return ref.Study == d.study && ref.Kind == kind && fs.ID(ref.ID)
+}
+
+// check reads a leak check that is on record.
+func (d disk) check(ref refs.Ref) (x LeakCheck, err error) {
+	b, err := d.stored(ref, path.Join("leakchecks", d.study.Dir(), ref.ID+".json"))
+	if err == nil {
+		x, err = refs.Read[LeakCheck](refs.Object{Content: b})
+	}
+	if err == nil && !digests(x.BeforeSHA256, x.AfterSHA256) {
+		err = refs.ErrDamaged
+	}
+	if err != nil {
+		err = &Unread{d.study, "泄题检查 " + ref.ID, 0, err}
+	}
+	return x, err
+}
+
+// stored reads what something else names, so that it is gone is damage.
+func (d disk) stored(ref refs.Ref, file string) ([]byte, error) {
+	b, err := d.root.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, refs.ErrDamaged
+	}
+	if err == nil && fs.Hash(b) != ref.SHA256 {
+		err = refs.ErrDigest
+	}
+	return b, err
+}
+
+func digests(list ...string) bool {
+	return !slices.ContainsFunc(list, func(s string) bool { return len(s) != 64 || strings.Trim(s, "0123456789abcdef") != "" })
+}
+
+// Datasets lists what a measurement or a leak check was made from. It takes no lock.
+func (s *Store) Datasets(of refs.Ref) ([]refs.Ref, error) {
+	if !fs.ID(of.Study.ID) || !fs.ID(of.ID) {
+		return nil, refs.ErrInvalid
+	}
+	d := disk{s.Journal.Root, of.Study}
+	switch of.Kind {
+	case "measurement":
+		x, err := load[Measurement](d, "measurement", of)
+		if err != nil {
+			return nil, err
+		}
+		return []refs.Ref{x.Dataset}, nil
+	case "leakcheck":
+		x, err := d.check(of)
+		if err != nil {
+			return nil, err
+		}
+		train := x.Train
+		if train.Kind == "coding_set" {
+			if !fs.ID(train.ID) || train.Study != d.study {
+				return nil, refs.ErrDamaged
+			}
+			b, err := d.stored(train, path.Join("coding", d.study.Dir(), "sets", train.ID, fmt.Sprintf("v%d.json", train.Version)))
+			if err != nil {
+				return nil, err
+			}
+			set, err := refs.Read[coding.Set](refs.Object{Content: b})
+			if err != nil {
+				return nil, err
+			}
+			train = set.Dataset
+		}
+		out := []refs.Ref{x.Prediction.Dataset, x.Target.Dataset, train}
+		for _, f := range x.Features {
+			out = append(out, f.Dataset)
+		}
+		return out, nil
+	}
+	return nil, refs.ErrKind
+}

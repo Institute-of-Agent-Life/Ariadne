@@ -212,14 +212,7 @@ func (d disk) end(kind string) (*logEnd, error) {
 // logs are the places of those that somebody reads without a view.
 var logs = map[string][2]string{"measure_log": {"measure-logs", "measures.jsonl"}, "measure_export": {"measure-exports", "exports.jsonl"}}
 
-// logged reads the only log of a kind. A damaged one still gives the lines that can be
-// read. Where nobody holds the lock, one that is just being written looks damaged too:
-// it cannot be told from one that has lost its end.
-func logged[T any](d disk, kind string) ([]T, error) {
-	end, err := d.end(kind)
-	if err != nil {
-		return nil, err
-	}
+func (d disk) lines(kind string) ([]json.RawMessage, error) {
 	b, err := d.root.ReadFile(path.Join(logs[kind][0], d.study.Dir(), logs[kind][1]))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -229,6 +222,21 @@ func logged[T any](d disk, kind string) ([]T, error) {
 		if line, ok := bytes.CutSuffix(line, []byte("\n")); ok { // or it is still being written
 			all = append(all, line)
 		}
+	}
+	return all, nil
+}
+
+// logged reads the only log of a kind. A damaged one still gives the lines that can be
+// read. Where nobody holds the lock, one that is just being written looks damaged too:
+// it cannot be told from one that has lost its end.
+func logged[T any](d disk, kind string) ([]T, error) {
+	end, err := d.end(kind)
+	if err != nil {
+		return nil, err
+	}
+	all, err := d.lines(kind)
+	if err != nil {
+		return nil, err
 	}
 	out, err := decode[T](all)
 	if end == nil && len(all) > 0 || end != nil && *end != endOf(all) {
