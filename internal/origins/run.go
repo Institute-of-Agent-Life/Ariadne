@@ -11,6 +11,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/measure"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
@@ -93,8 +94,8 @@ func (s *Store) sealed(what, id, sha256 string) error {
 
 // replaced adds the runs of which the outputs took the place of inputs. Only the
 // proposal of a run says so. A script from another run is not followed: it is the work
-// of the researcher and stays whatever is withdrawn, as it does in a plan. The table of
-// a measurement is known by its content, see measured.
+// of the researcher and stays whatever is withdrawn, as it does in a plan. A file of a
+// measurement has to be one that it gave out as such.
 func (s *Store) replaced(r *baseline.Registered, x *access.Run) error {
 	d := r.Record.Derivation
 	if d == nil || len(d.Replace) == 0 {
@@ -120,6 +121,17 @@ func (s *Store) replaced(r *baseline.Registered, x *access.Run) error {
 		if want := (baseline.Replacement{Path: y.Path, Role: y.Role, OldSHA256: y.Old, SHA256: y.SHA256}); n < 0 || !role || d.Replace[i] != want {
 			return fmt.Errorf("%w：替换的 %s", refs.ErrDamaged, y.Path)
 		}
+		if of := y.Source.Measurement; of != nil {
+			form := measure.CSV
+			if y.Source.File == "sidecar" {
+				form = measure.Note
+			}
+			list, err := s.replacing(measure.Table{SHA256: y.SHA256, Of: *of, As: form})
+			if err != nil {
+				return fmt.Errorf("%w：替换的 %s", err, y.Path)
+			}
+			made(&x.Inputs[n], list)
+		}
 		if y.Source.Output == nil {
 			continue
 		}
@@ -130,6 +142,17 @@ func (s *Store) replaced(r *baseline.Registered, x *access.Run) error {
 		x.Inputs[n].Of = append(x.Inputs[n].Of, from)
 	}
 	return nil
+}
+
+// replacing follows a file that a proposal says is of a measurement.
+func (s *Store) replacing(t measure.Table) ([]refs.Ref, error) {
+	if s.Measures == nil {
+		return nil, refs.ErrKind
+	}
+	if err := s.gave(t); err != nil {
+		return nil, err
+	}
+	return s.behind(t)
 }
 
 // declared is the study that the only declaration of a run names, or nil if there is

@@ -57,8 +57,14 @@ type Origins interface {
 	Under(Target) ([]refs.Ref, error)
 	// Run tells what a run says of itself.
 	Run(id string) (Run, error)
+	// Trace adds to a run that is not archived yet what its inputs were taken from, by
+	// the same records and with the same refusals as Run. What the caller says of them
+	// stays.
+	Trace(Run) (Run, error)
 	// Contents lists the digests of the files of a source or a batch, or of the
-	// outputs of a run, with every export of them, also of those that are erased.
+	// outputs of a run, also of those that are erased. A table that was made of a batch
+	// is not among them: its own study does not have to be the one that uses it, so Run
+	// and Trace follow it back to the batch.
 	Contents(refs.Ref) ([]string, error)
 	// Captures lists the captures that show a version of a text.
 	Captures(version refs.Ref) ([]refs.Ref, error)
@@ -200,8 +206,11 @@ func (s *Store) Check(study *refs.Study, use Use, t Target) error {
 
 // Round answers many questions without reading everything again for each. Before each
 // it looks whether the permissions that it has read are still those on disk and none
-// has run out since. If not it forgets all, so that no withdrawal goes unnoticed. It
-// serves one goroutine.
+// has run out since. If not it forgets all, so that no withdrawal goes unnoticed.
+//
+// The permissions are those of the moment of each question. Where things came from and
+// what is in them is as it was when the round first read it, as if the request had come
+// a little earlier. So every request takes a round of its own, in one goroutine.
 type Round struct {
 	s    *Store
 	busy bool // some permission was recorded, which stays so
@@ -241,6 +250,10 @@ func (o *Round) origins() Origins {
 
 // begin makes the round fit for one more question. A study of which the records cannot
 // be read any more is refused when it is asked about, and stops no other.
+//
+// It does not write down the time that it sees, as reading the records does. That is
+// there so that a date that has passed stays passed after the clock was set back. When
+// one has passed the records are read again, and until then no answer hangs on it.
 func (o *Round) begin() {
 	if !o.busy && o.s.idle() {
 		return
@@ -316,6 +329,15 @@ func (s *Store) complete(runs []string) error {
 	return nil
 }
 
+// trace makes the answer for a run the same before it is archived and after.
+func (o *Round) trace(x Run) (Run, error) {
+	x, e := o.origins().Trace(x.filled())
+	if e == nil || errors.Is(e, ErrStudy) {
+		return x, e
+	}
+	return x, unknown("运行来源", e)
+}
+
 // CheckRun is Check for a run that is not archived yet.
 func (s *Store) CheckRun(study *refs.Study, use Use, x Run) error {
 	return s.Round().CheckRun(study, use, x)
@@ -327,6 +349,9 @@ func (o *Round) CheckRun(study *refs.Study, use Use, x Run) error {
 		return fmt.Errorf("%w：use", refs.ErrInvalid)
 	}
 	w, e := o.walk(study)
+	if e == nil && !o.idle() {
+		x, e = o.trace(x)
+	}
 	if e == nil {
 		e = w.run(x, "", study)
 	}

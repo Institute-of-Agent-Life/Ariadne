@@ -71,6 +71,8 @@ type world struct {
 	under    map[string][]refs.Ref
 	runs     map[string]Run
 	contents map[mark][]string
+	made     map[string][]refs.Ref
+	mixed    bool // a run has files of two studies
 	captures []refs.Ref
 	uses     map[mark][]Dependent
 	stored   map[mark][]Stored
@@ -110,6 +112,17 @@ func (w *world) Run(id string) (Run, error) {
 		return Run{}, errAsked
 	}
 	return x, w.fail("Run")
+}
+
+// Trace knows what was made of a batch by its content.
+func (w *world) Trace(x Run) (Run, error) {
+	for i, in := range x.Inputs {
+		x.Inputs[i].Of = append(in.Of, w.made[in.SHA256]...)
+	}
+	if w.mixed {
+		return x, ErrStudy
+	}
+	return x, w.fail("Trace")
 }
 
 func (w *world) Contents(r refs.Ref) ([]string, error) {

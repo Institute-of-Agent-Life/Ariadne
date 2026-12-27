@@ -81,9 +81,9 @@ func (l *lab) checked(unit string, of, train refs.Ref) (before, after string) {
 	q.Prediction.Units = []measure.Predicted{{Unit: unit, Item: ids[0]}}
 	q.Target = measure.Target{Dataset: of, Field: "text", AtField: "id", Used: used}
 	q.Features = []measure.Feature{{Name: "said", Dataset: of, Field: "text", Aggregate: measure.OnlyOne, Used: used}}
-	o, err := l.m.CheckLeaks(t01, me, q)
+	o, err := l.m.CheckLeaks(of.Study, me, q)
 	must(l.t, err)
-	a, b, err := l.m.LeakTables(t01, o.Ref)
+	a, b, err := l.m.LeakTables(of.Study, o.Ref)
 	must(l.t, err)
 	if string(a) == string(b) {
 		l.t.Fatal("nothing was taken out")
@@ -196,11 +196,11 @@ func TestS01_R18_08_TableOfSameID(t *testing.T) {
 	second := extra.batch
 	only = string(l.exported(l.dataset(actual, nil, extra)).CSV)
 	run, mixed := l.on(part{"t.csv", "input", csv}), l.on(part{"t.csv", "input", only})
-	same(t, "where it is from", input(l.of(run), "t.csv").Of, append(held(t01, mayA), batches[t01]))
+	same(t, "where it is from", input(l.of(run), "t.csv").Of, append(held(t01, mayA, csv), batches[t01]))
 	numbers := l.of(l.on(part{"t.csv", "input", bare([]byte(only))}))
 	same(t, "numbers that only the other has", numbers.Measured, nil)
 	same(t, "and where they are from", input(numbers, "t.csv").Of, nil)
-	same(t, "a table that only the other has", input(l.of(mixed), "t.csv").Of, append(held(actual, later), second))
+	same(t, "a table that only the other has", input(l.of(mixed), "t.csv").Of, append(held(actual, later, only), second))
 	is(t, "on it", l.over(second).Check(&t01, access.Derived, access.Target{Run: mixed}), access.ErrRevoked)
 	l.over(batches[actual])
 	is(t, "over in the other", l.permits().Check(&t01, access.Derived, access.Target{Run: run}), nil)
@@ -216,7 +216,7 @@ func TestS01_R18_08_TableOfNoStudy(t *testing.T) {
 	x := l.exported(l.dataset(t01, nil, may))
 	id, numbers := l.run(usual[0], part{"t.csv", "input", string(x.CSV)}), l.run(usual[0], part{"t.csv", "input", bare(x.CSV)})
 	for _, id := range []string{id, numbers} {
-		if run := l.of(id); len(run.Measured) > 0 || len(input(run, "t.csv").Of) != 2 {
+		if run := l.of(id); len(run.Measured) > 0 || len(input(run, "t.csv").Of) != 3 {
 			t.Error(run)
 		}
 	}
@@ -307,9 +307,159 @@ func TestS01_R18_08_NoteOfAnotherTable(t *testing.T) {
 	if is(t, "the run", err, refs.ErrDamaged); err == nil || !strings.Contains(err.Error(), "data/measurement.json") {
 		t.Error(err)
 	}
+	for name, text := range map[string]string{"the note itself": string(x.Note), "the numbers alone": bare(x.CSV)} {
+		id = l.on(note(text))
+		is(t, name, a.Check(&t01, access.Derived, access.Target{Run: id}), access.ErrUnknown)
+		_, err = l.Run(id)
+		is(t, name, err, refs.ErrDamaged)
+	}
 	sound := l.on(note(string(x.CSV)))
 	must(t, os.WriteFile(l.work("measure-exports/"+t01.Dir()+"/exports.jsonl"), []byte("{}\n"), 0600))
 	if _, err = l.Run(sound); err == nil || !strings.Contains(err.Error(), "data/measurement.json") {
 		t.Error("nobody knows what it gave out:", err)
 	}
+}
+
+// The records of another study can be damaged. That stops whatever they still name, and
+// says where, but nothing else.
+func TestS01_R18_08_TablesUnreadElsewhere(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(other, "2025-05-03", mayA)
+	set := l.dataset(other, nil, may)
+	x, y := l.exported(set), l.exported(l.dataset(other, nil, l.enter(other, "2025-06-03", june)))
+	before, _ := l.checked("u1", set, l.dataset(other, nil, l.enter(other, "2025-07-03", "id,text\nd1,合成八\n")))
+	first, last := l.on(part{"t.csv", "input", string(x.CSV)}), l.on(part{"data/t.csv", "input", string(y.CSV)})
+	numbers, leaks, rest := l.on(part{"t.csv", "input", bare(y.CSV)}), l.on(part{"l.csv", "input", before}), l.on(part{"t.csv", "input", "id\nx\n"})
+	a := l.over(may.batch)
+	ask := func(id string) error { return a.Check(&t01, access.Derived, access.Target{Run: id}) }
+	is(t, "sound, the first", ask(first), access.ErrRevoked)
+	is(t, "sound, the last", ask(last), nil)
+	is(t, "sound, the leaks", ask(leaks), access.ErrRevoked)
+
+	exports, listed := l.work("measure-exports/"+other.Dir()+"/exports.jsonl"), l.work("measure-logs/"+other.Dir()+"/measures.jsonl")
+	text, err := os.ReadFile(exports)
+	must(t, err)
+	must(t, os.WriteFile(exports, text[:len(text)-1], 0600))
+	err = ask(last)
+	is(t, "the end of its line is lost", err, access.ErrUnknown)
+	_, err = l.Run(last)
+	var at *measure.Unread
+	if !errors.As(err, &at) || at.Study != other || at.Line != 2 || !strings.Contains(err.Error(), "data/t.csv") {
+		t.Error(err)
+	}
+	is(t, "one that can still be read", ask(first), access.ErrRevoked)
+	is(t, "the same numbers", ask(numbers), nil)
+	is(t, "what is not named there", ask(rest), nil)
+	is(t, "one to start", a.CheckRun(&t01, access.Derived, start(l.on(part{"data/t.csv", "input", string(y.CSV)}), l)), access.ErrUnknown)
+	must(t, os.WriteFile(exports, text, 0600))
+	must(t, os.WriteFile(listed, nil, 0600))
+	is(t, "a check that is not listed any more", ask(leaks), access.ErrUnknown)
+	is(t, "what is not named there", ask(rest), nil)
+}
+
+// start is an archived run as it was before: nobody has said where its files are from.
+func start(id string, l *lab) access.Run {
+	l.t.Helper()
+	x, r, err := l.archived(id)
+	must(l.t, err)
+	defer r.Close()
+	if x.Study, err = declared(r); err != nil {
+		l.t.Fatal(err)
+	}
+	x.ID, x.SHA256, x.Outputs = "next", "", nil
+	return x
+}
+
+// The answer is the same before a run is archived and after, for the tables of its own
+// study and of another one, whether the batch was withdrawn or the table itself.
+func TestS01_R18_08_BeforeAndAfter(t *testing.T) {
+	t.Parallel()
+	type asked struct {
+		what, id string
+		study    *refs.Study
+		text     string // of the file from the other package
+		batch    error  // the answer once its batch is over
+		file     error  // and once only the file is
+	}
+	l, no := open(t), access.ErrRevoked
+	a := l.permits()
+	for _, from := range []refs.Study{t01, other} {
+		text := "id,text\na1," + from.ID + "一\na2," + from.ID + "二\n"
+		may := l.enter(from, "2025-05-03", text)
+		set := l.dataset(from, nil, may)
+		x := l.exported(set)
+		before, after := l.checked("u1", set, l.dataset(from, nil, l.enter(from, "2025-07-03", "id,text\nd1,合成八\n")))
+		list := []asked{}
+		for name, f := range map[string]part{
+			"table":            {"t.csv", "input", string(x.CSV)},
+			"note":             {"measurement.json", "input", string(x.Note)},
+			"note by any name": {"n.txt", "input", string(x.Note)},
+			"numbers":          {"t.csv", "input", bare(x.CSV)},
+			"before":           {"l.csv", "input", before},
+			"after":            {"l.csv", "input", after},
+			"original":         {"o.csv", "input", text},
+		} {
+			q := asked{what: from.ID + ", " + name, id: l.on(f), study: &t01, text: f.text, batch: no, file: no}
+			if from == other && (name == "numbers" || name == "original") { // they are known by content only
+				q.batch, q.file = nil, nil
+			}
+			if from == other && name == "note" {
+				q.batch, q.file = access.ErrStudy, access.ErrStudy
+			}
+			list = append(list, q, asked{q.what + ", of no study", l.run(usual[0], f), nil, f.text, no, no})
+		}
+		agree := func(when string, q asked, want error) {
+			t.Helper()
+			is(t, q.what+", archived, "+when, a.Check(q.study, access.Derived, access.Target{Run: q.id}), want)
+			is(t, q.what+", to start, "+when, a.CheckRun(q.study, access.Derived, start(q.id, l)), want)
+		}
+		during := func(of access.Subject, fn func()) {
+			line, err := a.RevokeLocked(from, me, access.RevokeRequest{RequestID: l.id(), Subject: of})
+			must(t, err)
+			fn()
+			_, err = a.RestoreLocked(from, me, access.RestoreRequest{RequestID: l.id(), Settles: line.Seq})
+			must(t, err)
+		}
+		during(access.Subject{Kind: "batch", Ref: &may.batch}, func() {
+			for _, q := range list {
+				agree("its batch is over", q, q.batch)
+			}
+		})
+		for _, q := range list {
+			during(access.Subject{Kind: "file", SHA256: sum(q.text)}, func() { agree("the file is over", q, q.file) })
+			if q.file != access.ErrStudy {
+				agree("it was given back", q, nil)
+			}
+		}
+	}
+}
+
+// A note that was changed cannot be read before the run is archived, so nobody knows what
+// it is of unless the caller says so.
+func TestS01_R18_08_NoteToStart(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(t01, "2025-05-03", mayA)
+	x := l.exported(l.dataset(t01, nil, may))
+	next := access.Run{ID: "next", Study: &t01, Inputs: []access.Input{{Path: "data/Measurement.json", SHA256: sum(" " + string(x.Note))}}}
+	_, err := l.Trace(next)
+	if is(t, "changed", err, refs.ErrDamaged); err == nil || !strings.Contains(err.Error(), "data/Measurement.json") {
+		t.Error(err)
+	}
+	next.Inputs[0].Of = []refs.Ref{may.batch}
+	got, err := l.Trace(next)
+	must(t, err)
+	same(t, "what the caller says", got.Inputs[0].Of, []refs.Ref{may.batch})
+	next.Inputs[0] = access.Input{Path: "data/Measurement.json", SHA256: sum(string(x.Note))}
+	got, err = l.Trace(next)
+	must(t, err)
+	same(t, "as it was given out", got.Inputs[0].Of, append(held(t01, mayA, string(x.Note)), may.batch))
+	same(t, "and its study", got.Measured, []refs.Study{t01})
+	l.Measures = nil
+	_, err = l.Trace(next)
+	is(t, "nobody can tell", err, refs.ErrKind)
+	next.Inputs[0].Script = true
+	_, err = l.Trace(next)
+	must(t, err)
 }

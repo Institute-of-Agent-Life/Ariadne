@@ -92,7 +92,7 @@ var elsewhere = map[string]string{
 	"agent":      "out p04-c records.csv",
 	"assist":     "a b credential evidence",
 	"audit":      "audit.json evidence outputs support",
-	"baseline":   "RECEIPTS.jsonl acceptance.json comparison.json evidence logs missing outputs",
+	"baseline":   "RECEIPTS.jsonl acceptance.json comparison.json evidence logs outputs",
 	"branch":     ".files a b evidence manifest.json measurement.json outputs stderr stdout work",
 	"budget":     "confirmed queue reservations",
 	"bundle":     ".tmp-workspace RECEIPTS.jsonl bundle.json decision evidence gaps.json m p preview relocation.json scripts workspace",
@@ -131,24 +131,37 @@ var elsewhere = map[string]string{
 }
 
 // pathNames finds the names with which the code of the product can begin a path, by
-// package. It takes every text with a slash in it, and what the functions for files are
-// called with, so there are names of other things among them.
+// package. The functions for files are called with one, whatever it looks like. They may
+// also be called with a constant, or a variable that the same function sets to a text,
+// and no further than that is anything followed. Any other text with a slash in it counts
+// unless it looks like the name of a schema or like no name at all. So there are names of
+// other things among them.
 //
 // A new folder of the workspace with the name of one that lies inside another folder of
 // the same package goes unnoticed.
 func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
-	name := regexp.MustCompile(`^\.?[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
+	name := regexp.MustCompile(`^\.?[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	likely := regexp.MustCompile(`^\.?[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
 	reads := regexp.MustCompile(`^(Join|Mkdir|MkdirAll|OpenRoot|WriteFile|ReadFile|OpenFile|Create|Open|Rename|Lstat|Stat|ReadDir|Names|Name|File|Read|Publish|Studies|Dir|dir|folder|Sync|Lock|Share|Tree|CleanTree|Clean|History|Keep|Kept)$`)
 	says := regexp.MustCompile(`(?i)(dir|folder|file|name|log|lock)$`)
 	out, consts, asked := map[string]map[string]bool{}, map[string]string{}, map[string]bool{}
-	add := func(pkg, first string) {
-		if !name.MatchString(first) || strings.HasPrefix(first, "ariadne.") { // that begins the name of a schema
+	add := func(pkg, text string, used bool) {
+		first, _, deep := strings.Cut(strings.TrimPrefix(text, "workspace/"), "/")
+		if used && !name.MatchString(first) || !used && (!deep || !likely.MatchString(first) || strings.HasPrefix(first, "ariadne.")) {
 			return
 		}
 		if out[pkg] == nil {
 			out[pkg] = map[string]bool{}
 		}
 		out[pkg][first] = true
+	}
+	text := func(x ast.Expr) (string, bool) {
+		l, ok := x.(*ast.BasicLit)
+		if !ok || l.Kind != token.STRING {
+			return "", false
+		}
+		s, _ := strconv.Unquote(l.Value)
+		return s, true
 	}
 	for _, dir := range dirs {
 		must(t, filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
@@ -163,18 +176,13 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 				return err
 			}
 			pkg := tree.Name.Name
-			note := func(x ast.Expr, whole bool) {
-				if id, ok := x.(*ast.Ident); ok {
-					asked[pkg+" "+id.Name] = true
-				}
-				l, ok := x.(*ast.BasicLit)
-				if !ok || l.Kind != token.STRING {
-					return
-				}
-				s, _ := strconv.Unquote(l.Value)
-				first, _, deep := strings.Cut(strings.TrimPrefix(s, "workspace/"), "/")
-				if deep || whole {
-					add(pkg, first)
+			set, used := map[*ast.Object][]string{}, map[*ast.Object]bool{}
+			assign := func(names, values []ast.Expr) {
+				for i, x := range values {
+					id, ok := names[min(i, len(names)-1)].(*ast.Ident)
+					if s, is := text(x); is && ok && id.Obj != nil && len(names) == len(values) {
+						set[id.Obj] = append(set[id.Obj], s)
+					}
 				}
 			}
 			ast.Inspect(tree, func(n ast.Node) bool {
@@ -182,14 +190,25 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 				case *ast.ImportSpec:
 					return false
 				case *ast.BasicLit:
-					note(n, false)
+					if s, ok := text(n); ok {
+						add(pkg, s, false)
+					}
+				case *ast.AssignStmt:
+					assign(n.Lhs, n.Rhs)
 				case *ast.ValueSpec:
-					for i, x := range n.Values {
-						if l, ok := x.(*ast.BasicLit); ok && l.Kind == token.STRING && len(n.Names) == len(n.Values) {
-							consts[pkg+" "+n.Names[i].Name], _ = strconv.Unquote(l.Value)
-							note(l, says.MatchString(n.Names[i].Name))
+					names := []ast.Expr{}
+					for i, id := range n.Names {
+						names = append(names, id)
+						if len(n.Names) != len(n.Values) {
+							continue
+						}
+						if s, ok := text(n.Values[i]); ok {
+							if consts[pkg+" "+id.Name] = s; says.MatchString(id.Name) {
+								add(pkg, s, true)
+							}
 						}
 					}
+					assign(names, n.Values)
 				case *ast.CallExpr:
 					called := ""
 					switch f := n.Fun.(type) {
@@ -198,21 +217,42 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 					case *ast.Ident:
 						called = f.Name
 					}
-					if reads.MatchString(called) {
-						for _, x := range n.Args {
-							note(x, true)
+					if !reads.MatchString(called) {
+						return true
+					}
+					for _, x := range n.Args {
+						if s, ok := text(x); ok {
+							add(pkg, s, true)
+						}
+						sum, joined := x.(*ast.BinaryExpr)
+						for ; joined; sum, joined = x.(*ast.BinaryExpr) {
+							x = sum.X
+						}
+						if s, ok := text(x); ok && strings.Contains(s, "/") {
+							add(pkg, s, true)
+						}
+						if id, ok := x.(*ast.Ident); ok && id.Obj != nil {
+							used[id.Obj] = true
+						} else if ok {
+							asked[pkg+" "+id.Name] = true
 						}
 					}
 				}
 				return true
 			})
+			for id := range used {
+				for _, s := range set[id] {
+					add(pkg, s, true)
+				}
+			}
 			return nil
 		}))
 	}
-	for id := range asked { // by its name, wherever the package says what that is
-		pkg, _, _ := strings.Cut(id, " ")
-		first, _, _ := strings.Cut(consts[id], "/")
-		add(pkg, first)
+	for id := range asked { // by its name, where another file of the package says what that is
+		if s, ok := consts[id]; ok {
+			pkg, _, _ := strings.Cut(id, " ")
+			add(pkg, s, true)
+		}
 	}
 	return out
 }
@@ -221,9 +261,34 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 func TestS01_R18_08_PathNames(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	text := "package jobs\n\nfunc f() { r.MkdirAll(\"reports.v2\", 0700); r.MkdirAll(\"Evidence\", 0700); r.ReadFile(\"Notes.V3/x\") }\n"
+	text := `package jobs
+
+const schema, kept = "ariadne.jobs/v1", "ariadne.kept"
+
+func f() {
+	r.MkdirAll("reports.v2", 0700)
+	r.MkdirAll("Evidence", 0700)
+	r.ReadFile("Notes.V3/x")
+	r.MkdirAll("2026.Q4", 0700)
+	r.Create("1reports/" + id)
+	r.MkdirAll("ariadne.Reports2", 0700)
+	place := "3rd.place"
+	r.Mkdir(place, 0700)
+	var where = "4th"
+	r.Mkdir(where, 0700)
+	r.Mkdir(kept, 0700)
+	r.Mkdir(far, 0700)
+	unit := "5 of them"
+	r.Mkdir(unit, 0700)
+	print("ariadne.jobs/v2", "7/8", "plain")
+}
+
+func g() { place := "elsewhere"; print(place) }
+`
 	must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(text), 0600))
-	if got := slices.Sorted(maps.Keys(pathNames(t, dir)["jobs"])); !slices.Equal(got, []string{"Evidence", "Notes.V3", "reports.v2"}) {
+	must(t, os.WriteFile(filepath.Join(dir, "b.go"), []byte("package jobs\n\nconst far = \"6far\"\n"), 0600))
+	want := []string{"1reports", "2026.Q4", "3rd.place", "4th", "6far", "Evidence", "Notes.V3", "ariadne.Reports2", "ariadne.kept", "reports.v2"}
+	if got := slices.Sorted(maps.Keys(pathNames(t, dir)["jobs"])); !slices.Equal(got, want) {
 		t.Error(got)
 	}
 }

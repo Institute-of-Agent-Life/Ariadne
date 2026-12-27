@@ -240,10 +240,11 @@ func TestS01_R18_08_RunPutAside(t *testing.T) {
 	s, w := lab(t)
 	made := w.runs["r1"]
 	made.ID, made.SHA256 = "r9", ""
-	made.Inputs = append(slices.Clone(made.Inputs), Input{Path: "a", SHA256: files.Hash([]byte("来源不明"))})
+	made.Inputs = append(slices.Clone(made.Inputs), Input{Path: "a", SHA256: files.Hash([]byte("来源不明"))}, Input{Path: "t.csv", SHA256: files.Hash([]byte("一张表"))})
+	w.made = map[string][]refs.Ref{files.Hash([]byte("一张表")): {may}}
 	l, e := s.BeginLocked(LeaseRequest{Kind: "run", Study: &t01, Run: &made, Temps: []Temp{{draftIn, "run"}}})
 	must(t, e)
-	for name, text := range map[string]string{"may.csv": "合成五月\n", "june.csv": "合成六月\n", "fit.py": "print(1)\n", "a": "来源不明", "table.txt": "0.5\n"} {
+	for name, text := range map[string]string{"may.csv": "合成五月\n", "june.csv": "合成六月\n", "fit.py": "print(1)\n", "a": "来源不明", "t.csv": "一张表", "table.txt": "0.5\n"} {
 		w.write(Place{inRuns, draftIn.Path + "/" + name}, text)
 	}
 	must(t, l.Close())
@@ -251,6 +252,7 @@ func TestS01_R18_08_RunPutAside(t *testing.T) {
 	at := func(name string) Place { return Place{inRuns, ".quarantine/" + l.ID() + "/0/" + name} }
 	p := planned(t, s, x.Seq)
 	verdict(t, p, at("may.csv"), Erasable)
+	verdict(t, p, at("t.csv"), Erasable) // only the records of the tables say that it is of may
 	verdict(t, p, at("table.txt"), Erasable)
 	verdict(t, p, at("fit.py"), Retained)
 	verdict(t, p, at("a"), Unsure)

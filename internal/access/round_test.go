@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
+	files "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
 // Where no permission was ever recorded, nothing is refused because nobody knows
@@ -252,7 +253,7 @@ func TestS01_R18_08_LostFile(t *testing.T) {
 // What could not be read is asked again.
 func TestS01_R18_08_RoundFails(t *testing.T) {
 	t.Parallel()
-	for _, method := range []string{"Run", "Contents"} {
+	for _, method := range []string{"Run", "Contents", "Trace"} {
 		s, w := lab(t)
 		withdraw(t, s, "q1", may, Keep{})
 		o, next := s.Round(), Run{ID: "next", Base: "r1", Inputs: []Input{{Path: "a.csv", SHA256: w.contents[markOf(june)][0]}}}
@@ -393,5 +394,95 @@ func TestS01_R18_08_FreeTextInside(t *testing.T) {
 	left := map[bool]Place{true: mayFile, false: quoteFile}[w.there(mayFile)]
 	if out.state(left) != nowShared {
 		t.Error(out.state(left))
+	}
+}
+
+// deaf is a source that cannot tell what was typed in one study.
+type deaf struct {
+	silent
+	to refs.Study
+}
+
+func (d deaf) Untraced(study refs.Study) ([]Place, error) {
+	if study == d.to {
+		return nil, errAsked
+	}
+	return nil, nil
+}
+
+// What was typed in another study keeps a file as well, if only the file itself leads
+// there: by what it holds, or by who needs it. It is not listed for the researcher, who
+// asked about one study.
+func TestS01_R18_08_FreeTextOfAnotherStudy(t *testing.T) {
+	t.Parallel()
+	hers := refs.Ref{Study: actual, Kind: kindBatch, ID: "b9", SHA256: files.Hash([]byte("b9"))}
+	for name, tie := range map[string]func(*world){
+		"by who needs it":  func(w *world) { w.holders[quoteFile] = append(w.holders[quoteFile], hers) },
+		"by what it holds": func(w *world) { w.stored[markOf(excerpt)][0].Holds = []refs.Ref{may, hers} },
+	} {
+		s, w := lab(t)
+		tie(w)
+		x := withdraw(t, s, "q1", may, Keep{})
+		withdraw(t, s, "q2", hers, Keep{})
+		before := planned(t, s, x.Seq)
+		verdict(t, before, quoteFile, Erasable)
+		w.typed = map[refs.Study][]Place{actual: {quoteFile, mayFile}}
+		p := planned(t, s, x.Seq)
+		if got := verdict(t, p, quoteFile, Mixed); got.Reason != "同一文件里有手写的文字" || len(p.Untraced) != 0 {
+			t.Error(name, got.Reason, p.Untraced)
+		}
+		verdict(t, p, mayFile, Erasable) // it has nothing to do with that study
+		_, e := erase(s, "e1", p, quoteFile)
+		is(t, name+", chosen", e, ErrChoice)
+
+		w.typed = nil
+		s.Sources["notes"] = deaf{to: actual}
+		verdict(t, planned(t, s, x.Seq), quoteFile, Unsure)
+		s.Sources["notes"] = silent{}
+		p = planned(t, s, x.Seq)
+		s.fault = func(at string) {
+			if at == "removed" {
+				w.typed = map[refs.Study][]Place{actual: {quoteFile}}
+			}
+		}
+		out, e := erase(s, "e2", p, mayFile, quoteFile)
+		must(t, e)
+		if w.there(mayFile) || !w.there(quoteFile) || out.state(quoteFile) != nowShared {
+			t.Error(name, "typed since:", w.there(mayFile), w.there(quoteFile), out.state(quoteFile))
+		}
+
+		s, w = lab(t)
+		tie(w)
+		x = withdraw(t, s, "q1", may, Keep{})
+		withdraw(t, s, "q2", hers, Keep{})
+		p = planned(t, s, x.Seq)
+		s.fault = func(at string) {
+			if at == "removed" {
+				s.Sources["notes"] = deaf{to: actual}
+			}
+		}
+		_, e = erase(s, "e1", p, mayFile, quoteFile)
+		if is(t, name+", nobody can tell any more", e, ErrUnknown); w.there(mayFile) || !w.there(quoteFile) {
+			t.Error(name, "nobody can tell any more:", w.there(mayFile), w.there(quoteFile))
+		}
+	}
+}
+
+// A run that is about to start is traced by the same records as an archived one.
+func TestS01_R18_08_Traced(t *testing.T) {
+	t.Parallel()
+	next := Run{ID: "next", Study: &t01, Inputs: []Input{{Path: "t.csv", SHA256: files.Hash([]byte("一张表"))}}}
+	s, w := blank(t)
+	w.made, w.fails = map[string][]refs.Ref{next.Inputs[0].SHA256: {may}}, "Trace"
+	must(t, s.CheckRun(&t01, Rerun, next)) // nothing was ever recorded, so nobody is asked
+	w.fails = ""
+	withdraw(t, s, "q1", may, Keep{})
+	is(t, "a table of it", s.CheckRun(&t01, Rerun, next), ErrRevoked)
+	if len(next.Inputs[0].Of) != 0 {
+		t.Error("the caller's run was changed")
+	}
+	w.mixed = true
+	if e := s.CheckRun(&t01, Rerun, next); e != ErrStudy {
+		t.Error("of two studies:", e)
 	}
 }

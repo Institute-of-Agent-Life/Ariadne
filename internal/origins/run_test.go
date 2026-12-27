@@ -231,7 +231,7 @@ func (x told) Tables(study refs.Study) ([]measure.Table, error) {
 	out, err := x.Measures.Tables(study)
 	for of, text := range x.gave {
 		if of.Study == study {
-			out = append(out, measure.Table{SHA256: sum(text), Of: of})
+			out = append(out, measure.Table{SHA256: sum(text), Of: of, As: measure.CSV})
 		}
 	}
 	return out, err
@@ -270,8 +270,8 @@ func TestS01_R18_08_RunMeasured(t *testing.T) {
 		t.Error("asked", asked)
 	}
 	same(t, "study", x.Measured, []refs.Study{t01})
-	same(t, "the table", input(x, "data/any.csv").Of, want)
-	same(t, "what is beside it", input(x, "data/Measurement.json").Of, want)
+	same(t, "the table", input(x, "data/any.csv").Of, append(held(t01, table), want...))
+	same(t, "what is beside it", input(x, "data/Measurement.json").Of, append(held(t01, beside(ref, table)), want...))
 	same(t, "another table", input(x, "data/rest.csv").Of, nil)
 	if x = l.of(with(part{"measurement.json", "input", beside(measurement(other), table)})); !slices.Equal(x.Measured, []refs.Study{other}) {
 		t.Errorf("of another study: %v", x.Measured)
@@ -442,18 +442,38 @@ func TestS01_R18_08_RunReplaced(t *testing.T) {
 	}
 }
 
-// The table of a measurement can take the place of an input as well. It is known by its
-// content. A script of another run is the work of the researcher, and is not followed.
+// The table of a measurement can take the place of an input as well. The proposal says
+// of which one it is, and that has to be so. A script of another run is the work of the researcher, and is not followed.
 func TestS01_R18_08_RunReplacedByTable(t *testing.T) {
 	t.Parallel()
 	l := open(t)
 	may := l.enter(t01, "2025-05-03", mayA)
-	table := string(l.exported(l.dataset(t01, nil, may)).CSV)
+	x := l.exported(l.dataset(t01, nil, may))
+	y := l.exported(l.dataset(t01, nil, l.enter(t01, "2025-06-03", june)))
+	table := string(x.CSV)
 	tool := l.run(usual...)
 	base := l.run(append(slices.Clone(usual), part{"in.csv", "input", "id\n"})...)
 	next := l.run(append(slices.Clone(usual), part{"in.csv", "input", table})...)
-	made, script := measurement(t01), refs.Ref{Study: t01, Kind: "run", ID: tool, SHA256: l.sealed(tool)}
-	l.derive(next, derivation(l.propose(base, "table", branch.Replace{Path: "in.csv", Role: "input", Old: sum("id\n"), SHA256: sum(table), Source: branch.Source{Measurement: &made, File: "csv"}})))
+	script := refs.Ref{Study: t01, Kind: "run", ID: tool, SHA256: l.sealed(tool)}
+	by := func(request string, of refs.Ref, file string) {
+		l.derive(next, derivation(l.propose(base, request, branch.Replace{Path: "in.csv", Role: "input", Old: sum("id\n"), SHA256: sum(table), Source: branch.Source{Measurement: &of, File: file}})))
+	}
+	refused := func(what string, want error) {
+		t.Helper()
+		_, err := l.Run(next)
+		if is(t, what, err, want); err == nil || !strings.Contains(err.Error(), "替换的 in.csv") {
+			t.Error(what, err)
+		}
+	}
+	by("another", y.Measurement, "csv")
+	refused("of another measurement", refs.ErrDamaged)
+	by("note", x.Measurement, "sidecar")
+	refused("another file of it", refs.ErrDamaged)
+	by("table", x.Measurement, "csv")
+	l.Measures = nil
+	refused("nobody can tell", refs.ErrKind)
+	l.Measures = l.m
+	same(t, "a table", input(l.of(next), "in.csv").Of, append(held(t01, mayA, table), may.batch))
 	copied := l.run(part{"calc.sh", "script", program}, usual[1], usual[2])
 	l.derive(copied, derivation(l.propose(base, "script", branch.Replace{Path: "calc.sh", Role: "script", Old: sum("x"), SHA256: sum(program), Source: branch.Source{Script: &branch.ScriptSource{Run: &script, Path: "calc.sh"}}})))
 	a := l.over(may.batch)
@@ -463,4 +483,8 @@ func TestS01_R18_08_RunReplacedByTable(t *testing.T) {
 	must(t, err)
 	is(t, "the run of the script", a.Check(&t01, access.Derived, access.Target{Run: tool}), access.ErrRevoked)
 	is(t, "with its script", a.Check(&t01, access.Derived, access.Target{Run: copied}), nil)
+	must(t, os.RemoveAll(l.work("measure-exports/"+t01.Dir())))
+	must(t, os.RemoveAll(l.work("measure-log-ends/"+t01.Dir()+"/measure_export")))
+	refused("nothing is left of what was given out", refs.ErrDamaged)
+	is(t, "and then", a.Check(&t01, access.Derived, access.Target{Run: next}), access.ErrUnknown)
 }

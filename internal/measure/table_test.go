@@ -35,7 +35,7 @@ func TestS01_R18_08_Tables(t *testing.T) {
 		got, err = l.Tables(study)
 		return err
 	}))
-	equal(t, got, []Table{{x.CSVSHA256, m, false}, {x.NoteSHA256, m, false}, {x.BareSHA256, m, true}, {found.BeforeSHA256, leak, false}, {found.AfterSHA256, leak, false}})
+	equal(t, got, []Table{{x.CSVSHA256, m, CSV}, {x.NoteSHA256, m, Note}, {x.BareSHA256, m, Bare}, {found.BeforeSHA256, leak, Before}, {found.AfterSHA256, leak, After}})
 	none, err := l.Tables(refs.Study{ID: study.ID})
 	must(t, err)
 	equal(t, none, []Table{})
@@ -165,4 +165,27 @@ func TestS01_R18_08_TablesBusy(t *testing.T) {
 	if !slices.ContainsFunc(got, func(x Table) bool { return x.Of == m }) {
 		t.Error(got)
 	}
+}
+
+// What cannot be read any more may still name a file, and then it says where.
+func TestS01_R18_08_Mention(t *testing.T) {
+	t.Parallel()
+	l, _, x, leak, _, found := tabled(t)
+	var at *Unread
+	for sha, want := range map[string]Unread{
+		x.CSVSHA256:        {What: "测量导出记录", Line: 1},
+		x.NoteSHA256:       {What: "测量导出记录", Line: 1},
+		found.BeforeSHA256: {What: "泄题检查 " + leak.ID},
+		found.AfterSHA256:  {What: "泄题检查 " + leak.ID},
+	} {
+		err := l.Mention(study, sha)
+		if !errors.As(err, &at) || at.Study != study || at.What != want.What || at.Line != want.Line || !errors.Is(err, refs.ErrDamaged) {
+			t.Error(want, err)
+		}
+	}
+	must(t, l.Mention(study, x.BareSHA256))
+	must(t, l.Mention(study, strings.Repeat("0", 64)))
+	must(t, l.Mention(refs.Study{ID: "p99"}, x.CSVSHA256))
+	is(t, l.Mention(study, "0"), refs.ErrInvalid)
+	is(t, l.Mention(refs.Study{ID: "../p11"}, x.CSVSHA256), refs.ErrInvalid)
 }

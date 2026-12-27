@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -18,9 +19,19 @@ import (
 type Table struct {
 	SHA256 string
 	Of     refs.Ref
-	// Bare marks the numbers without the version. Another file can have the same.
-	Bare bool
+	As     Form
 }
+
+// Form is what a file is.
+type Form string
+
+const (
+	CSV    Form = "csv"
+	Note   Form = "note"
+	Bare   Form = "bare" // the numbers without the version. Another file can have the same
+	Before Form = "before"
+	After  Form = "after"
+)
 
 // Unread names what cannot be read of the records in which the tables of a study are
 // listed. Line is 0 if nobody can tell which it is.
@@ -57,7 +68,7 @@ func (s *Store) Tables(study refs.Study) ([]Table, error) {
 		return x.Seq == line && d.owns(x.Measurement, "measurement") && digests(x.CSVSHA256, x.NoteSHA256, x.BareSHA256)
 	})
 	for _, x := range exports {
-		out = append(out, Table{x.CSVSHA256, x.Measurement, false}, Table{x.NoteSHA256, x.Measurement, false}, Table{x.BareSHA256, x.Measurement, true})
+		out = append(out, Table{x.CSVSHA256, x.Measurement, CSV}, Table{x.NoteSHA256, x.Measurement, Note}, Table{x.BareSHA256, x.Measurement, Bare})
 	}
 	listed, bad := entries(d, "measure_log", "测量清单", func(x *Listed, line int) bool { return x.Seq == line && d.owns(x.Ref, x.Ref.Kind) })
 	err = errors.Join(err, bad)
@@ -67,7 +78,7 @@ func (s *Store) Tables(study refs.Study) ([]Table, error) {
 		}
 		c, bad := d.check(x.Ref)
 		if err = errors.Join(err, bad); bad == nil {
-			out = append(out, Table{c.BeforeSHA256, x.Ref, false}, Table{c.AfterSHA256, x.Ref, false})
+			out = append(out, Table{c.BeforeSHA256, x.Ref, Before}, Table{c.AfterSHA256, x.Ref, After})
 		}
 	}
 	half, bad := s.Journal.Unpublished(study)
@@ -78,6 +89,35 @@ func (s *Store) Tables(study refs.Study) ([]Table, error) {
 		}
 	}
 	return out, err
+}
+
+// Mention looks for a file in the records of a study of which Tables could not read
+// all. If they name it, it says where, and otherwise it is nil. It goes by the bytes,
+// because nothing else is left of a damaged line. That they have the same bare numbers
+// says nothing, as in Tables. What cannot be read at all names nothing. It takes no lock.
+func (s *Store) Mention(study refs.Study, sha256 string) error {
+	if !fs.ID(study.ID) || !digests(sha256) {
+		return refs.ErrInvalid
+	}
+	names := func(b []byte) bool {
+		b = bytes.ReplaceAll(b, []byte(`"bare_sha256":"`+sha256+`"`), nil)
+		return bytes.Contains(b, []byte(sha256))
+	}
+	root, line := s.Journal.Root, 0
+	b, _ := root.ReadFile(path.Join(logs["measure_export"][0], study.Dir(), logs["measure_export"][1]))
+	for text := range bytes.Lines(b) {
+		if line++; names(text) {
+			return &Unread{study, "测量导出记录", line, refs.ErrDamaged}
+		}
+	}
+	dir := path.Join("leakchecks", study.Dir())
+	list, _ := fs.Names(root, dir)
+	for _, name := range list {
+		if b, _ := root.ReadFile(path.Join(dir, name)); names(b) {
+			return &Unread{study, "泄题检查 " + strings.TrimSuffix(name, ".json"), 0, refs.ErrDamaged}
+		}
+	}
+	return nil
 }
 
 // entries reads the only log of a kind, and names the first line that is not as it was

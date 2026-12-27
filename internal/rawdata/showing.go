@@ -67,7 +67,8 @@ func (s *Store) Showing(version refs.Ref) ([]refs.Ref, error) {
 }
 
 // told compares a version with the text that it names. Where the texts of its batch are
-// gone as well, there is nothing to compare it with.
+// gone, there is nothing to compare it with. That lets nothing through: each capture has
+// a permission of its own, whatever digest was asked for, and the text cannot be read.
 func (d shelf) told(version refs.Ref) error {
 	batch, _, _ := strings.Cut(version.ID, ":")
 	if _, err := d.published(batch); err != nil {

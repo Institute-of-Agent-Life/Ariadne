@@ -50,7 +50,9 @@ type Source interface {
 	// Outside describes the copies that have left this computer.
 	Outside(of refs.Ref) ([]string, error)
 	// Untraced lists the files of a study with text that somebody typed. Such a text
-	// has no reference, so nobody can tell whether it quotes anything.
+	// has no reference, so nobody can tell whether it quotes anything. Something that
+	// no record gives a study is asked about without an id, and then the files of all
+	// studies count.
 	Untraced(study refs.Study) ([]Place, error)
 }
 
@@ -198,7 +200,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	if e != nil {
 		return nil, nil, e
 	}
-	p := &planner{s: s, round: s.Round(), reach: map[mark][]End{}, from: map[mark]refs.Ref{}, erased: past.erased}
+	p := &planner{s: s, round: s.Round(), reach: map[mark][]End{}, from: map[mark]refs.Ref{}, erased: past.erased, typed: map[refs.Study]map[string][]Place{}}
 	for _, name := range Needed {
 		if s.Sources[name] == nil {
 			p.fail(name)
@@ -210,8 +212,14 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 			p.content = append(p.content, x)
 		}
 	}
-	// A text that somebody typed keeps the file that it is in, and only that.
-	untraced := p.untraced()
+	untraced := map[string][]Place{}
+	for _, r := range p.scope {
+		if _, twice := p.typed[r.Study]; !twice {
+			for name, list := range p.texts(r.Study) {
+				untraced[name] = append(untraced[name], list...)
+			}
+		}
+	}
 	out := &Plan{Study: study, Seq: seq, Basis: ends[i], Items: []Item{}, Affected: []Loss{}, Outside: []string{}, Missing: []string{}}
 	if e = p.files(out); e != nil {
 		return nil, nil, e
@@ -291,7 +299,7 @@ type planner struct {
 	items    []Item
 	affected []Loss
 	missing  []string
-	typed    []Place // the files with free text
+	typed    map[refs.Study]map[string][]Place // the files with free text, by their source
 }
 
 func (p *planner) fail(name string) {
@@ -310,28 +318,42 @@ func (p *planner) ask(fn func(Source) error) {
 	}
 }
 
-// untraced collects the free text of every study that the plan reaches.
-func (p *planner) untraced() map[string][]Place {
-	out, seen := map[string][]Place{}, map[refs.Study]bool{}
-	p.typed = nil
-	for _, r := range p.scope {
-		if seen[r.Study] {
-			continue
-		}
-		seen[r.Study] = true
-		for _, name := range Needed {
-			if x := p.s.Sources[name]; x != nil {
-				list, e := x.Untraced(r.Study)
-				if e != nil {
-					p.fail(name)
-				}
-				if len(list) > 0 {
-					out[name], p.typed = append(out[name], list...), append(p.typed, list...)
-				}
+// texts lists the files of a study with free text.
+func (p *planner) texts(study refs.Study) map[string][]Place {
+	if out, ok := p.typed[study]; ok {
+		return out
+	}
+	out := map[string][]Place{}
+	for _, name := range Needed {
+		if x := p.s.Sources[name]; x != nil {
+			list, e := x.Untraced(study)
+			if e != nil {
+				p.fail(name)
+			}
+			if len(list) > 0 {
+				out[name] = list
 			}
 		}
 	}
+	p.typed[study] = out
 	return out
+}
+
+// written says whether somebody typed text into a file, in any study that has to do
+// with it. Such a text keeps the file that it is in, and only that.
+func (p *planner) written(x *Item) bool {
+	about := append(slices.Clone(p.scope), x.Holds...)
+	for _, h := range x.Holders {
+		about = append(about, h.Ref)
+	}
+	found := false
+	for _, r := range about { // all of them, so that each that cannot answer is known
+		for _, list := range p.texts(r.Study) {
+			// The disk may not tell letter case apart.
+			found = found || slices.ContainsFunc(list, func(f Place) bool { return f.Root == x.Root && strings.EqualFold(f.Path, x.Path) })
+		}
+	}
+	return found
 }
 
 // at names an object. Versions of what has a permission of its own are one, and
@@ -581,7 +603,8 @@ func (p *planner) allows(at Place) (bool, error) {
 	x := p.items[i]
 	x.Holders, x.KeptBy = slices.Clone(x.Holders), []End{}
 	p.holders(&x)
-	if p.untraced(); len(p.missing) > 0 {
+	p.typed = map[refs.Study]map[string][]Place{}
+	if p.written(&x); len(p.missing) > 0 {
 		return false, unknown(strings.Join(p.missing, "、"), ErrUnwired)
 	}
 	verdict, _ := p.verdict(&x, same, "")
@@ -623,8 +646,7 @@ func (p *planner) verdict(x *Item, state, only string) (string, string) {
 	if x.Kind != Derived && slices.ContainsFunc(x.Holds, func(r refs.Ref) bool { return len(p.reach[at(r)]) == 0 }) {
 		return Mixed, "同一文件还有未撤的记录"
 	}
-	// The disk may not tell letter case apart.
-	if slices.ContainsFunc(p.typed, func(f Place) bool { return f.Root == x.Root && strings.EqualFold(f.Path, x.Path) }) {
+	if p.written(x) {
 		return Mixed, "同一文件里有手写的文字"
 	}
 	return Erasable, ""
@@ -674,6 +696,13 @@ func (p *planner) aside() ([]Stored, error) {
 		}
 		if e != nil {
 			return nil, unknown("隔离区", e)
+		}
+		if x.Run != nil {
+			made, e := p.round.trace(*x.Run)
+			if e != nil {
+				return nil, e
+			}
+			x.Run = &made
 		}
 		ends, e := x.ends(s)
 		if e != nil {

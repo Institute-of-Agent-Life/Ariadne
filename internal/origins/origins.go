@@ -138,6 +138,9 @@ func (s *Store) Contents(ref refs.Ref) ([]string, error) {
 	case "source":
 		return s.originals(ref)
 	case "batch":
+		if ref.Version != 0 { // it has none
+			return nil, refs.ErrInvalid
+		}
 		now, b, err := s.batch(ref.Study, ref.ID)
 		if err == nil && ref.SHA256 != "" && ref.SHA256 != now.SHA256 {
 			err = refs.ErrDigest
@@ -161,6 +164,9 @@ func (s *Store) Contents(ref refs.Ref) ([]string, error) {
 		if r != nil {
 			r.Close()
 		}
+		if ref.SHA256 != "" && ref.SHA256 != x.SHA256 {
+			return nil, refs.ErrDigest
+		}
 		out := []string{}
 		for _, f := range x.Outputs {
 			if !strings.HasPrefix(f.Path, "logs/probe.") { // every run on one computer has the same
@@ -174,8 +180,9 @@ func (s *Store) Contents(ref refs.Ref) ([]string, error) {
 
 // originals are the files of all versions of a source. The one that the reference names
 // has to be among them. A later one that is lost cannot be told from one that never was.
+// A digest without a version says of nothing what it is of.
 func (s *Store) originals(ref refs.Ref) ([]string, error) {
-	if !plain(ref) {
+	if !plain(ref) || ref.Version < 1 && ref.SHA256 != "" {
 		return nil, refs.ErrInvalid
 	}
 	list, err := fs.Names(s.Raw.Journal.Root, path.Dir(name(ref)))

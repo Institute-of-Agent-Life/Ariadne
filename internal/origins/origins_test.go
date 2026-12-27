@@ -99,6 +99,10 @@ func TestS01_R18_08_UnderPassage(t *testing.T) {
 	bad.SHA256 = old.SHA256
 	_, err = l.Contents(bad)
 	is(t, "another digest", err, refs.ErrDigest)
+	bad = now
+	bad.Version = 0
+	_, err = l.Contents(bad)
+	is(t, "a digest of no version", err, refs.ErrInvalid)
 	second := l.work("library/" + t01.Dir() + "/sources/s1/v2.json")
 	text, err := os.ReadFile(second)
 	must(t, err)
@@ -138,6 +142,20 @@ func TestS01_R18_08_ContentsOfBatch(t *testing.T) {
 	bad.SHA256 = sum("x")
 	_, err := l.Contents(bad)
 	is(t, "another batch", err, refs.ErrDigest)
+	bad = x.batch
+	bad.Version = 1
+	_, err = l.Contents(bad)
+	is(t, "a version of it", err, refs.ErrInvalid)
+	id := l.run(usual...)
+	_, err = l.Contents(refs.Ref{Study: t01, Kind: "run", ID: id, SHA256: sum("x")})
+	is(t, "another run", err, refs.ErrDigest)
+	plain, err := l.Contents(refs.Ref{Study: t01, Kind: "run", ID: id})
+	must(t, err)
+	exact, err := l.Contents(refs.Ref{Study: t01, Kind: "run", ID: id, SHA256: l.sealed(id)})
+	must(t, err)
+	if same(t, "by its digest", exact, plain); len(plain) == 0 {
+		t.Error("it made nothing")
+	}
 
 	// A snapshot also shows which records are gone, and names them.
 	l = open(t)
@@ -214,7 +232,8 @@ func TestS01_R18_08_TakesNoLock(t *testing.T) {
 	l := open(t)
 	x := l.enter(t01, "2025-05-03", mayA)
 	d, row, version, source := l.dataset(t01, nil, x), l.rows(x.batch)["合成一"], l.texts(x.batch)["合成一"], l.article("s1", 0, "合成原文甲。")
-	run := l.run(append(slices.Clone(usual), part{"t.csv", "input", string(l.exported(d).CSV)})...)
+	table := string(l.exported(d).CSV)
+	run := l.on(part{"t.csv", "input", table})
 	must(t, l.Raw.Journal.Read(t01, refs.Everything(), func(*refs.View) error {
 		for _, target := range []access.Target{{Dataset: &d}, {Capture: &row}, {Source: &source}} {
 			_, err := l.Under(target)
@@ -224,7 +243,9 @@ func TestS01_R18_08_TakesNoLock(t *testing.T) {
 		must(t, err)
 		_, err = l.Contents(x.batch)
 		must(t, err)
-		same(t, "its table", input(l.of(run), "t.csv").Of, append(held(t01, mayA), x.batch))
+		same(t, "its table", input(l.of(run), "t.csv").Of, append(held(t01, mayA, table), x.batch))
+		_, err = l.Trace(start(run, l))
+		must(t, err)
 		_, err = l.Contents(refs.Ref{Study: t01, Kind: "run", ID: run})
 		return err
 	}))
