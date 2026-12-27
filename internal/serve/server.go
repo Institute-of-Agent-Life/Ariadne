@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
@@ -75,14 +76,19 @@ func Run(ctx context.Context, runs, workspace, addr string, in io.Reader, out io
 	// Shutdown takes a connection on which nothing was asked yet for busy in its first
 	// five seconds, which would use up the grace of a core that has nothing left to do.
 	var silent sync.Map
+	var over atomic.Bool
 	server.ConnState = func(c net.Conn, state http.ConnState) {
-		if state == http.StateNew {
-			silent.Store(c, nil)
-		} else {
+		if state != http.StateNew {
 			silent.Delete(c)
+			return
+		}
+		silent.Store(c, nil)
+		if over.Load() { // it was taken just before, and may have missed the sweep below
+			c.Close()
 		}
 	}
-	server.RegisterOnShutdown(func() { // no new one is taken any more
+	server.RegisterOnShutdown(func() {
+		over.Store(true)
 		silent.Range(func(c, _ any) bool { c.(net.Conn).Close(); return true })
 	})
 	done := make(chan error, 1)

@@ -23,6 +23,7 @@ func TestEndWithSilentClient(t *testing.T) {
 	must(t, json.NewDecoder(out).Decode(&core))
 	at, e := url.Parse(core.URL)
 	must(t, e)
+	began := time.Now() // from here, as the server gives up a silent client after 5 seconds anyway
 	silent, e := net.Dial("tcp", at.Host)
 	must(t, e)
 	defer silent.Close()
@@ -30,10 +31,9 @@ func TestEndWithSilentClient(t *testing.T) {
 	answer, e := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Get(core.URL)
 	must(t, e)
 	answer.Body.Close()
-	began := time.Now()
 	stop.Close()
 	must(t, <-ended)
-	if took := time.Since(began); took > 4*time.Second { // with nothing to do, the grace is 5
+	if took := time.Since(began); took > 4*time.Second {
 		t.Fatal("the core took", took)
 	}
 }
