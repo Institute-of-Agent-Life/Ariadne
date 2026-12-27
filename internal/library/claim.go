@@ -154,15 +154,8 @@ func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 		quoted[p.Ref] = passage
 	}
 	for _, n := range numbers {
-		switch {
-		case !one(n.Kind, "coef", "corr", "mean_diff", "share", "other"):
-			return Claim{}, invalid("statistics.kind")
-		case !one(n.Unit, "raw", "percent"):
-			return Claim{}, invalid("statistics.unit")
-		case n.Kind == "share" && x.Scope.Design == "interview":
-			return Claim{}, refuse("interview_share")
-		case !slices.Contains(x.Passages, Cited{n.Passage, "support"}):
-			return Claim{}, invalid("statistics.passage")
+		if err := n.check(x); err != nil {
+			return Claim{}, err
 		}
 		check, err := r.number(n, quoted[n.Passage])
 		if err != nil {
@@ -171,6 +164,21 @@ func (r *Reader) Assemble(x Statement, numbers []Statistic) (Claim, error) {
 		c.Statistics = append(c.Statistics, CheckedStatistic{n, check})
 	}
 	return c, nil
+}
+
+// check says what a claim refuses of a number, whatever the text says.
+func (n Statistic) check(x Statement) error {
+	switch {
+	case !one(n.Kind, "coef", "corr", "mean_diff", "share", "other"):
+		return invalid("statistics.kind")
+	case !one(n.Unit, "raw", "percent"):
+		return invalid("statistics.unit")
+	case n.Kind == "share" && x.Scope.Design == "interview":
+		return refuse("interview_share")
+	case !slices.Contains(x.Passages, Cited{n.Passage, "support"}):
+		return invalid("statistics.passage")
+	}
+	return nil
 }
 
 func (r *Reader) number(n Statistic, p Passage) (string, error) {
@@ -182,7 +190,7 @@ func (r *Reader) number(n Statistic, p Passage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, err := r.store.Reading(r.Study, source.File)
+	text, err := r.reading(source.File)
 	if err != nil {
 		return "", err
 	}
@@ -201,7 +209,7 @@ type AdoptRequest struct {
 // or withdrawn source has to cite the new text first.
 func (s *Store) AdoptClaim(study refs.Study, by refs.Actor, q AdoptRequest) (refs.Object, error) {
 	r, err := s.write(study, by, q.RequestID, "claim_adopt", q, func(r *Reader, tx *refs.Tx) error {
-		o, claim, err := r.base(q.Head)
+		o, claim, err := r.claim(q.Head)
 		if err != nil {
 			return err
 		}
@@ -222,8 +230,7 @@ func (s *Store) AdoptClaim(study refs.Study, by refs.Actor, q AdoptRequest) (ref
 			return err
 		}
 		claim.Status, claim.Decision = Adopted, &decision
-		_, err = tx.Put("claim", q.ID, q.BaseVersion, claim)
-		return err
+		return r.put(tx, "claim", q.ID, q.BaseVersion, claim)
 	})
 	if err != nil {
 		return refs.Object{}, err
@@ -231,16 +238,13 @@ func (s *Store) AdoptClaim(study refs.Study, by refs.Actor, q AdoptRequest) (ref
 	return r.Outputs[0], nil
 }
 
-// base reads the claim that a change starts from. It has to be the latest.
-func (r *Reader) base(h Head) (refs.Object, Claim, error) {
-	o, err := r.Latest("claim", h.ID)
+// claim reads the claim that a change starts from.
+func (r *Reader) claim(h Head) (refs.Object, Claim, error) {
+	o, err := r.base("claim", h)
 	if err != nil {
 		return o, Claim{}, err
 	}
-	if o.Ref.Version != h.BaseVersion {
-		return o, Claim{}, &refs.Stale{Latest: o}
-	}
-	c, err := refs.Read[Claim](o)
+	c, err := r.Claim(o.Ref)
 	return o, c, err
 }
 
@@ -283,7 +287,7 @@ type MeasurableRequest struct {
 // The quotes, the counterexamples and an adoption stay as they are.
 func (s *Store) SetMeasurable(study refs.Study, by refs.Actor, q MeasurableRequest) (refs.Object, error) {
 	return s.put(study, by, q.Head, "claim", q, func(r *Reader) (any, error) {
-		_, c, err := r.base(q.Head)
+		_, c, err := r.claim(q.Head)
 		if err != nil {
 			return nil, err
 		}

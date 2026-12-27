@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -38,6 +41,7 @@ var libraryRoutes = []route{
 	{"GET", "library/sources/*/pages/*", about((*visit).page)},
 	{"GET", "library/passages", (*visit).passages},
 	{"POST", "library/passages", change(stored((*library.Store).AddPassage))},
+	{"GET", "library/passages/*/numbers", (*visit).numbers},
 	{"GET", "library/claims", (*visit).claims},
 	{"POST", "library/claims", change(stored((*library.Store).AddClaim))},
 	{"POST", "library/claims/*/adopt", changeOne("id", stored((*library.Store).AdoptClaim))},
@@ -46,6 +50,7 @@ var libraryRoutes = []route{
 	{"POST", "library/alignments", change(stored((*library.Store).SaveAlignment))},
 	{"GET", "library/reviews", (*visit).reviews},
 	{"POST", "library/reviews", change(stored((*library.Store).Settle))},
+	{"GET", "library/databases", about((*visit).databases)},
 	{"GET", "library/searches", about((*visit).searches)},
 	{"POST", "library/searches", change((*visit).search)},
 	{"POST", "library/searches/*/screening", changeOne("id", stored((*library.Store).SaveScreening))},
@@ -208,16 +213,32 @@ type unread struct {
 	Message string      `json:"message"`
 }
 
+const damagedText = "记录或它引用的内容损坏，或无法读取"
+
 func leftOut(e error) unread {
 	_, code := status(e)
 	text := describe(e)
 	switch code {
 	case "internal":
-		text = "记录或它引用的内容损坏，或无法读取"
+		text = damagedText
 	case "not_found":
 		text = "记录或它引用的内容缺失"
 	}
 	return unread{Code: code, Message: text}
+}
+
+// unsure says that a list may not have all there is.
+func unsure(r *library.Reader) []unread {
+	if !r.Unsure() {
+		return nil
+	}
+	return []unread{{Code: "damaged", Message: "写入记录缺失或损坏，无法核对这里是否齐全、有没有被改动过"}}
+}
+
+func lostOne(id string, e error) unread {
+	u := leftOut(e)
+	u.ID = id
+	return u
 }
 
 // each adds what the core can say now about every object that is wanted. In a list
@@ -248,13 +269,12 @@ func each[T any](c *visit, kind string, f func(*library.Reader, refs.Object) (T,
 				x, e = show(o)
 			}
 			if e != nil {
-				u := leftOut(e)
-				u.ID = id
-				left = append(left, u)
+				left = append(left, lostOne(id, e))
 				continue
 			}
 			out = append(out, x)
 		}
+		left = append(left, unsure(r)...)
 		return e
 	})
 	return out, left, e
@@ -319,6 +339,8 @@ func (c *visit) directions() (any, error) {
 type sourceView struct {
 	refs.Object
 	Status []json.RawMessage `json:"status"` // every correction, with what it touched
+	// Standing is what came of them all for this version.
+	Standing library.Condition `json:"standing"`
 }
 
 // works counts the sources, or gives nothing if any of them, or what was said about
@@ -332,7 +354,7 @@ func works(r *library.Reader) *library.Works {
 		return nil
 	}
 	w, e := r.Works()
-	if e != nil {
+	if e != nil || r.Unsure() {
 		return nil
 	}
 	return &w
@@ -351,6 +373,9 @@ func (c *visit) sources() (any, error) {
 		}
 		x.Status, e = r.Corrections(o.Ref.ID)
 		x.Status = slices.Concat([]json.RawMessage{}, x.Status)
+		if e == nil {
+			x.Standing, e = r.Condition(o.Ref)
+		}
 		return x, e
 	})
 	if len(list)+len(left) == 0 {
@@ -392,7 +417,7 @@ func (c *visit) page(study refs.Study) (any, error) {
 		if e != nil {
 			return e
 		}
-		s, e := refs.Read[library.Source](o)
+		s, e := r.Source(o.Ref)
 		file = s.File
 		return e
 	})
@@ -405,6 +430,9 @@ func (c *visit) page(study refs.Study) (any, error) {
 		return map[string]any{"png": png}, e
 	case "text":
 		t, e := c.bench.Library.Reading(study, file)
+		if errors.Is(e, refs.ErrNotFound) {
+			e = refs.ErrDamaged // no source is stored without its text
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -428,6 +456,19 @@ func (c *visit) passages() (any, error) {
 		return x, e
 	})
 	return map[string]any{"passages": list, "unread": left}, e
+}
+
+// numbers lists what a statistic can be taken from in one passage.
+func (c *visit) numbers() (any, error) {
+	var out library.Figures
+	e := c.look(func(r *library.Reader) error {
+		o, e := version(r, "passage", c.id, c.r.URL.Query().Get("version"))
+		if e == nil {
+			out, e = r.Figures(o.Ref)
+		}
+		return e
+	})
+	return out, e
 }
 
 type claimView struct {
@@ -463,17 +504,42 @@ func (c *visit) claims() (any, error) {
 	return map[string]any{"claims": list, "unread": left}, e
 }
 
+// dueView is a claim that waits for a review, and why it cannot be reviewed now if
+// that is so.
+type dueView struct {
+	library.Due
+	Problem string `json:"problem"`
+}
+
+// reviews also says what may be kept of each claim that waits. By a log that is not
+// whole nobody can tell, and then due is null.
 func (c *visit) reviews() (any, error) {
 	if e := c.whole(); e != nil {
 		return nil, e
 	}
-	list := []library.ReviewLine{}
+	list, left := []library.ReviewLine{}, []unread{}
+	var due []dueView
 	e := c.look(func(r *library.Reader) error {
-		got, e := r.Reviews()
+		got, lost, e := r.LegibleReviews()
 		list = append(list, got...)
+		for _, n := range lost {
+			left = append(left, lostOne(strconv.Itoa(n), refs.ErrDamaged))
+		}
+		if e != nil || len(lost) > 0 {
+			return e
+		}
+		open, bad, e := r.Due()
+		due = []dueView{}
+		for i, x := range open {
+			v := dueView{Due: x}
+			if bad[i] != nil {
+				v.Problem = leftOut(bad[i]).Message
+			}
+			due = append(due, v)
+		}
 		return e
 	})
-	return map[string]any{"reviews": list}, e
+	return map[string]any{"reviews": list, "due": due, "unread": left}, e
 }
 
 func (c *visit) decisions() (any, error) {
@@ -484,13 +550,26 @@ func (c *visit) decisions() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	var list []refs.Decided
+	list, left := []refs.Decided{}, []unread{}
 	// They are about objects under any of the locks.
-	e = c.bench.Journal.Read(study, refs.Everything(), func(v *refs.View) (e error) {
-		list, e = v.Decisions("", "")
+	e = c.bench.Journal.Read(study, refs.Everything(), func(v *refs.View) error {
+		ids, e := v.IDs("research_decision")
+		for _, id := range ids {
+			o, e := v.Latest("research_decision", id)
+			var d refs.Decision
+			if e == nil {
+				d, e = refs.ReadDecision(o)
+			}
+			if e != nil {
+				left = append(left, lostOne(id, e))
+				continue
+			}
+			list = append(list, refs.Decided{Ref: o.Ref, Decision: d})
+		}
 		return e
 	})
-	return map[string]any{"decisions": list}, e
+	slices.SortStableFunc(list, func(a, b refs.Decided) int { return a.At.Compare(b.At) })
+	return map[string]any{"decisions": list, "unread": left}, e
 }
 
 var errNotSent = errors.New("检索已取消，没有送出")
@@ -532,47 +611,119 @@ type SearchView struct {
 	Screening *refs.Object    `json:"screening"`
 	// Problem says why nobody can tell what an open search asked for.
 	Problem string `json:"problem"`
+	// RequestID goes on with an open search that the researcher asked for.
+	RequestID string `json:"request_id"`
+	// Asks is the price that a search waits for the researcher to accept. Agreed is
+	// the one that they accepted, for a search that was not sent since.
+	Asks   *int64 `json:"asks"`
+	Agreed *int64 `json:"agreed"`
 }
 
-func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
-	out := []SearchView{}
-	e := b.look(study, func(r *library.Reader) error {
-		list, e := wanted(r, "search", nil)
-		if e != nil {
-			return e
-		}
-		for _, o := range list {
-			rec, e := refs.Read[library.Record](o)
-			if e != nil {
-				return e
-			}
-			v := SearchView{Job: o.Ref.ID, State: library.Finished, Query: rec.Query, Record: &rec, Labels: []string{}, Empty: rec.Empty()}
-			for _, x := range rec.Results {
-				v.Labels = append(v.Labels, x.Label())
-			}
-			x, e := r.Latest("screening", o.Ref.ID)
-			if e == nil {
-				v.Screening = &x
-			} else if !errors.Is(e, refs.ErrNotFound) {
-				return e
-			}
-			out = append(out, v)
-		}
-		return nil
-	})
+// database is one that can be asked, and what a researcher needs to know before.
+type database struct {
+	library.Describe
+	Allowed []string `json:"allowed"` // the disciplines that are granted now
+}
+
+// Databases lists what a study can ask. The scripts answer only synthetic ones.
+func (b *Bench) Databases(study refs.Study) ([]database, error) {
+	p, e := policy.Current(b.d.Jobs(), study)
 	if e != nil {
 		return nil, e
 	}
+	list := []database{}
+	for _, id := range slices.Sorted(maps.Keys(b.adapters)) {
+		a := b.adapters[id]
+		if _, scripted := a.(*library.Scripted); scripted && !study.Synthetic {
+			continue
+		}
+		d := database{a.Describe(), []string{}}
+		for _, x := range d.Disciplines {
+			if p.MaySearch(binding(library.Task{Study: study, Library: id, Disciplines: []string{x}})) {
+				d.Allowed = append(d.Allowed, x)
+			}
+		}
+		list = append(list, d)
+	}
+	return list, nil
+}
+
+func (c *visit) databases(study refs.Study) (any, error) {
+	list, e := c.bench.Databases(study)
+	return map[string]any{"databases": list, "executor": policy.Local()}, e
+}
+
+// recorded shows the kept results of a search and what the researcher made of them.
+func recorded(r *library.Reader, id string) (v SearchView, e error) {
+	o, e := r.Latest("search", id)
+	if e != nil {
+		return v, e
+	}
+	rec, e := library.ReadRecord(o)
+	if e != nil {
+		return v, e
+	}
+	v = SearchView{Job: id, State: library.Finished, Query: rec.Query, Record: &rec, Labels: []string{}, Empty: rec.Empty()}
+	for _, x := range rec.Results {
+		v.Labels = append(v.Labels, x.Label())
+	}
+	x, e := r.Latest("screening", id)
+	if errors.Is(e, refs.ErrNotFound) {
+		return v, nil
+	}
+	if e == nil {
+		e = rec.Screening(x)
+	}
+	v.Screening = &x
+	return v, e
+}
+
+// Searches also names what it has to leave out. A search is listed as long as it
+// is open, whether its record can be read or not.
+func (b *Bench) Searches(study refs.Study) ([]SearchView, []unread, error) {
+	out, left := []SearchView{}, []unread{}
+	e := b.look(study, func(r *library.Reader) error {
+		ids, e := r.IDs("search")
+		for _, id := range ids {
+			if v, e := recorded(r, id); e != nil {
+				left = append(left, lostOne(id, e))
+			} else {
+				out = append(out, v)
+			}
+		}
+		left = append(left, unsure(r)...)
+		return e
+	})
+	if e != nil {
+		return nil, nil, e
+	}
 	list, e := ledger{b, b.d.Jobs()}.pending()
+	if e != nil {
+		// The jobs of this folder are read as a whole. Any search may be missing.
+		left = append(left, leftOut(e))
+	}
 	for _, p := range list {
 		if p.Study != study {
 			continue
 		}
 		v := SearchView{Job: p.Job, State: state(p.job), Query: p.Query, Labels: []string{}}
+		if p.job.Parent == "" {
+			v.RequestID = p.job.RequestID
+		}
+		if price, ok := p.job.Asked(); ok && p.job.Waiting == "budget_confirm" {
+			switch agreed, ok, e := budget.Confirmed(b.d.Jobs(), p.Job); {
+			case e != nil:
+				v.Problem = "费用的确认记录损坏或无法读取，不知道是否已经同意"
+			case ok && agreed == price:
+				v.Agreed = &price
+			default:
+				v.Asks = &price
+			}
+		}
 		if i := slices.IndexFunc(out, func(x SearchView) bool { return x.Job == p.Job }); i >= 0 {
 			// The results are here, whatever is still to be settled.
 			if v.State != library.Finished {
-				out[i].State = library.Unsettled
+				out[i].State, out[i].RequestID = library.Unsettled, v.RequestID
 			}
 			continue
 		}
@@ -585,7 +736,7 @@ func (b *Bench) Searches(study refs.Study) ([]SearchView, error) {
 		}
 		out = append(out, v)
 	}
-	return out, e
+	return out, left, nil
 }
 
 func (c *visit) searches(study refs.Study) (any, error) {
@@ -593,11 +744,15 @@ func (c *visit) searches(study refs.Study) (any, error) {
 	if q.Get("version") != "" {
 		return nil, lineage.ErrBadRequest // a search has none
 	}
-	list, e := c.bench.Searches(study)
+	list, left, e := c.bench.Searches(study)
 	if id := q.Get("id"); id != "" && e == nil {
-		if list = slices.DeleteFunc(list, func(x SearchView) bool { return x.Job != id }); len(list) == 0 {
+		list = slices.DeleteFunc(list, func(x SearchView) bool { return x.Job != id })
+		left = slices.DeleteFunc(left, func(x unread) bool { return x.ID != "" && x.ID != id })
+		if len(list) == 0 && len(left) == 0 {
 			e = refs.ErrNotFound
+		} else if len(list) == 0 {
+			return nil, refs.ErrDamaged
 		}
 	}
-	return map[string]any{"searches": list}, e
+	return map[string]any{"searches": list, "unread": left}, e
 }

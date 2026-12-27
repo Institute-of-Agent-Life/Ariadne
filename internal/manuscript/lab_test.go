@@ -419,7 +419,7 @@ func (l *lab) source(id, edition string, relations ...library.Relation) (source,
 
 func (l *lab) retract(source refs.Ref) {
 	l.t.Helper()
-	_, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: source.ID, Status: library.Retracted, Reason: "合成", Affected: library.Affected{All: true}})
+	_, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: source.ID, Target: &source, Status: library.Retracted, Reason: "合成", Affected: library.Affected{All: true}})
 	must(l.t, err)
 }
 

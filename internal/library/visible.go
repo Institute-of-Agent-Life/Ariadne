@@ -78,7 +78,7 @@ func (r *Reader) Visible(grant []Allowed, channel string) ([]Visible, error) {
 			}
 		}
 		if v.Level == "full" {
-			t, err := r.store.Reading(r.Study, s.File)
+			t, err := r.reading(s.File)
 			if err != nil {
 				return nil, err
 			}
@@ -94,7 +94,7 @@ func (r *Reader) releasable(a Allowed, s Source) error {
 	if err != nil {
 		return err
 	}
-	now, err := refs.Read[Source](last)
+	now, err := r.Source(last.Ref)
 	if err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (r *Reader) Withheld(message string, copies []Visible) error {
 	}
 	whole := " " + plain(message) + " "
 	for _, o := range sources {
-		s, err := refs.Read[Source](o)
+		s, err := r.Source(o.Ref)
 		if err != nil {
 			return err
 		}
@@ -187,7 +187,7 @@ func (r *Reader) Withheld(message string, copies []Visible) error {
 			continue
 		}
 		seen[s.File] = true
-		t, err := r.store.Reading(r.Study, s.File)
+		t, err := r.reading(s.File)
 		if err != nil {
 			return err
 		}
@@ -207,7 +207,7 @@ func (r *Reader) withheldScans(copies []Visible, carried func(string) bool) erro
 		return err
 	}
 	for _, o := range all {
-		p, err := refs.Read[Passage](o)
+		p, err := r.Passage(o.Ref)
 		if err != nil {
 			return err
 		}

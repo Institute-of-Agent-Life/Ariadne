@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Adoption } from '../../branch'
-import { byHand, decided, ending, jobMark, outcomes, running, sample, taskMark, unfinished, whole, type Channel, type Decided, type Job, type Place, type Task } from '../../desk'
+import { byHand, decided, ending, jobMark, outcomes, priced, running, sample, taskMark, unfinished, whole, type Channel, type Decided, type Job, type Place, type Task } from '../../desk'
 import { Amount, Chip, Choice, Field, kindOf, Problem } from './parts'
 import { decide, move, write } from './requests'
 import { Changed } from './Changed'
@@ -26,7 +26,7 @@ const conclusions = { agree: '同意', disagree: '不同意', unsure: '无法判
 // a search for free.
 function priceOf(job: Job) {
   const price = job.price !== undefined ? job.price : job.args?.price
-  return Number.isSafeInteger(price) && price! >= 0 ? price! : undefined
+  return priced(price) ? price : undefined
 }
 
 // A database names its price, and only that can be accepted, as the latest reading

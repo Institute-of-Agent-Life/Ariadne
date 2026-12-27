@@ -18,10 +18,10 @@ export function Field({ id, label, value, set, area, ...rest }: {
 // A number field would hand over nothing for what it cannot read, and nothing
 // means no limit. So this one keeps what was typed.
 export const Amount = (props: Parameters<typeof Field>[0]) => <Field {...props} inputMode="numeric" />
-export function Choice({ id, label, value, set, options, empty }: {
-  id: string; label: string; value: string; set: (v: string) => void; options: Record<string, string>; empty?: string
+export function Choice({ id, label, value, set, options, empty, disabled }: {
+  id: string; label: string; value: string; set: (v: string) => void; options: Record<string, string>; empty?: string; disabled?: boolean
 }) {
-  return <label>{label}<select data-testid={id} value={value} onChange={e => set(e.target.value)}>
+  return <label>{label}<select data-testid={id} value={value} disabled={disabled} onChange={e => set(e.target.value)}>
     {empty !== undefined && <option value="">{empty}</option>}
     {Object.entries(options).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
   </select></label>

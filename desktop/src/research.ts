@@ -68,21 +68,22 @@ export type Directed = Obj<Direction> & { outlook?: Outlook }
 
 export interface Source { title: string; year: number | null; edition: string; file: { sha256: string; kind: string } }
 export type Sourced = Obj<Source> & { status: unknown[] }
-export interface Works { articles: number; independent: number }
+// work names the group that each source belongs to. One group counts once.
+export interface Works { articles: number; independent: number; work?: Record<string, string> }
 
 // Whether an object has what the window shows of it. The core checks more.
-type Any = Record<string, any> | null | undefined
-const text = (x: unknown): x is string => typeof x === 'string'
-const texts = (x: Any, ...names: string[]) => !!x && names.every(n => text(x[n]))
-const list = <T = Any>(x: unknown, good: (x: T) => boolean) => Array.isArray(x) && x.every(good)
-const none = <T = Any>(x: unknown, good: (x: T) => boolean) => x === null || list(x, good)
-const words = (x: unknown) => text(x) && !!x.trim()
-const oneOf = (x: unknown, names: object) => text(x) && Object.hasOwn(names, x)
+export type Any = Record<string, any> | null | undefined
+export const text = (x: unknown): x is string => typeof x === 'string'
+export const texts = (x: Any, ...names: string[]) => !!x && names.every(n => text(x[n]))
+export const list = <T = Any>(x: unknown, good: (x: T) => boolean) => Array.isArray(x) && x.every(good)
+export const none = <T = Any>(x: unknown, good: (x: T) => boolean) => x === null || list(x, good)
+export const words = (x: unknown) => text(x) && !!x.trim()
+export const oneOf = (x: unknown, names: object) => text(x) && Object.hasOwn(names, x)
 export const isStudy = (s: Any) => texts(s, 'id') && typeof s!.synthetic === 'boolean'
 export const isRef = (r: Any) => isStudy(r?.study) && words(r!.kind) && words(r!.id) && Number.isInteger(r!.version) && words(r!.sha256)
-const cited = (x: Any) => isRef(x?.ref)
+export const cited = (x: Any) => isRef(x?.ref)
 const why = (x: Any) => isRef(x?.ref) && none(x!.reasons, text)
-const held = (good: (c: Record<string, any>) => boolean) => (x: Any) => !!x && isRef(x.ref) && x.ref.version > 0 && !!x.content && good(x.content)
+export const held = (good: (c: Record<string, any>) => boolean) => (x: Any) => !!x && isRef(x.ref) && x.ref.version > 0 && !!x.content && good(x.content)
 const signs = { '+': 1, '-': 1, '0': 1, '?': 1 }, measured = { yes: 1, no: 1, pending: 1 }, theories = { distinguishes: 1, shared: 1, unknown: 1 }
 export const sound = {
   start: held(c => oneOf(c.kind, starting) && text(c.original) && none(c.data, f => texts(f, 'name', 'sha256') && Number.isFinite(f!.bytes)) && none(c.literature, cited) &&

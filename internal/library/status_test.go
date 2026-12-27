@@ -2,10 +2,13 @@ package library
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -167,7 +170,7 @@ func (l *lab) correct(t *testing.T, i int) StatusLine {
 	t.Helper()
 	s, _ := script()
 	c := s.Literature.Corrections[i]
-	q := StatusRequest{RequestID: l.head("", 0).RequestID, ID: c.Source, Status: c.Status, Reason: c.Reason}
+	q := StatusRequest{RequestID: l.head("", 0).RequestID, ID: c.Source, Target: new(l.source[c.Source]), Status: c.Status, Reason: c.Reason}
 	if q.Status == "" {
 		q.Status = Amended
 	}
@@ -202,15 +205,24 @@ func (l *lab) settle(t testing.TB, target refs.Ref, state string, keep Parts, se
 func TestDamagedCorrection(t *testing.T) {
 	t.Parallel()
 	l := fresh(t)
-	l.number(t)
+	number, _ := l.number(t)
 	l.amend(t, "paper", "p1")
+	l.write(t, "other", 0, []byte("另一篇\n"), "text", "preprint")
+	l.write(t, "paper", 1, []byte("甲\n系数 0.42\n丙\n丁\n"), "text", "published") // no correction reaches it
+	place := func(source, file string) []Position {
+		return []Position{{Source: source, File: l.file(t, l.source[file]), Page: 1, Paragraph: 2}}
+	}
+	good := *decode[Passage](t, l.latest(t, "passage", l.passage["p1"].ID)).Place
 	file := filepath.Join(l.dir, "library", study.Dir(), "sources", "paper", "status.jsonl")
 	line, err := os.ReadFile(file)
 	must(t, err)
-	for name, value := range map[string]any{"affected": nil, "through": 0, "at": nil, "extra": 1} {
+	for name, set := range map[string]map[string]any{"affected": {"affected": nil}, "through": {"through": 0}, "at": {"at": nil}, "extra": {"extra": 1},
+		"another source": {"affected": []Position{{Source: "other", File: good.File, Page: 1, Paragraph: 2}}},
+		"another file":   {"affected": place("paper", "other")}, "one of two files": {"affected": append(place("paper", "other"), good)},
+		"the file of a later version": {"affected": place("paper", "paper")}, "a later version": {"through": 3}} {
 		var x map[string]any
 		must(t, json.Unmarshal(line, &x))
-		x[name] = value
+		maps.Copy(x, set)
 		data, err := json.Marshal(x)
 		must(t, err)
 		must(t, os.WriteFile(file, append(data, '\n'), 0o600))
@@ -221,9 +233,84 @@ func TestDamagedCorrection(t *testing.T) {
 			if _, err := r.Admissible(l.passage["p2"], "", Parts{}); err != refs.ErrDamaged {
 				t.Errorf("%s: a passage: %v", name, err)
 			}
+			if _, err := r.Admissible(number, "support", Parts{Passages: []int{2}}); err != refs.ErrDamaged {
+				t.Errorf("%s: a claim: %v", name, err)
+			}
+			if _, err := r.standing(l.source["other"]); err != nil {
+				t.Errorf("%s: the other source: %v", name, err)
+			}
 			return nil
 		}))
 	}
+}
+
+// A correction may name the files of all versions that it reaches, and what it was
+// about stays with a file that a later version does not have.
+func TestCorrectionAcrossVersions(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.number(t)
+	l.write(t, "paper", 1, []byte("甲\n系数 0.43\n丙\n"), "text", "published")
+	l.quote(t, "later", Excerpt{Source: l.source["paper"], Loc: Loc{Page: 1, Paragraph: 2}, Quote: "系数 0.43", Span: Span{0, 7}})
+	l.amend(t, "paper", "p1", "later")
+	l.write(t, "paper", 2, []byte("甲\n系数 0.44\n丙\n"), "text", "published")
+	must(t, l.Read(study, func(r *Reader) error {
+		for name, want := range map[string]bool{"p0": true, "p1": false, "later": false} {
+			if v, err := r.Admissible(l.passage[name], "", Parts{}); err != nil || v.OK != want {
+				t.Error(name, v, err)
+			}
+		}
+		return nil
+	}))
+}
+
+// Each place stands by itself, so a source is restored in part as long as somebody
+// restored one of them and another is still withdrawn.
+func TestCondition(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	l.number(t)
+	paper := l.source["paper"]
+	set := func(status string, names ...string) {
+		t.Helper()
+		q := StatusRequest{RequestID: l.head("", 0).RequestID, ID: "paper", Target: new(l.source["paper"]), Status: status, Reason: "理由", Affected: Affected{All: len(names) == 0}}
+		for _, n := range names {
+			q.Affected.Passages = append(q.Affected.Passages, l.passage[n])
+		}
+		_, err := l.SetStatus(study, me, q)
+		must(t, err)
+	}
+	check := func(state string, restored bool, places ...string) {
+		t.Helper()
+		must(t, l.Read(study, func(r *Reader) error {
+			got, err := r.Condition(paper)
+			at := []string{}
+			for _, p := range got.Places {
+				at = append(at, fmt.Sprint(p.Paragraph, " ", p.State))
+			}
+			if err != nil || got.State != state || got.Restored != restored || !slices.Equal(at, places) {
+				t.Errorf("%s %v %v, %v", got.State, got.Restored, at, err)
+			}
+			return nil
+		}))
+	}
+	check(Active, false)
+	set(Retracted, "p0", "p1")
+	check(Retracted, false, "1 retracted", "2 retracted")
+	set(Active, "p0")
+	check(Retracted, true, "1 active", "2 retracted")
+	set(Amended, "p0")
+	check(Retracted, false, "1 corrected", "2 retracted")
+	set(Active, "p1")
+	check(Amended, true, "1 corrected", "2 active")
+	set(Active)
+	check(Active, true, "1 active", "2 active")
+	set(Retracted)
+	check(Retracted, false, "0 retracted")
+	set(Active, "p2") // the rest of the file is still withdrawn
+	check(Retracted, true, "0 retracted", "3 active")
+	equal(t, l.admit(t, l.passage["p2"], "", Parts{}), []string{})
+	equal(t, l.admit(t, l.passage["p1"], "", Parts{}), []string{"passage_affected"})
 }
 
 func TestP10_R04_13_model_Impact(t *testing.T) {
@@ -343,7 +430,7 @@ func TestSupportRunsOut(t *testing.T) {
 	t.Parallel()
 	l := fixture(t)
 	l.correct(t, 0)
-	line, err := l.SetStatus(study, me, StatusRequest{"rest", "s2", Amended, "理由", Affected{Passages: []refs.Ref{l.passage["scale"], l.passage["other"]}}})
+	line, err := l.SetStatus(study, me, StatusRequest{"rest", "s2", nil, Amended, "理由", Affected{Passages: []refs.Ref{l.passage["scale"], l.passage["other"]}}})
 	must(t, err)
 	i := slices.IndexFunc(line.Impact.Claims, func(c ClaimState) bool { return c.Claim == l.claim["mixed"] })
 	if i < 0 || line.Impact.Claims[i].State != NeedsReview {
@@ -378,14 +465,18 @@ func TestStatus(t *testing.T) {
 	l := fixture(t)
 	other, stable := l.passage["other"], l.claim["stable"]
 	set := func(id, status string, a Affected) error {
-		_, err := l.SetStatus(study, me, StatusRequest{l.head("", 0).RequestID, id, status, "理由", a})
+		var target *refs.Ref
+		if ref, ok := l.source[id]; ok {
+			target = &ref
+		}
+		_, err := l.SetStatus(study, me, StatusRequest{l.head("", 0).RequestID, id, target, status, "理由", a})
 		return err
 	}
 	is(t, set("s2", "wrong", Affected{All: true}), refs.ErrInvalid)
 	is(t, set("s2", Amended, Affected{}), refs.ErrInvalid)
 	is(t, set("s2", Amended, Affected{All: true, Passages: []refs.Ref{other}}), refs.ErrInvalid)
 	is(t, set("s1", Amended, Affected{Passages: []refs.Ref{other}}), refs.ErrInvalid)
-	is(t, set("s9", Amended, Affected{All: true}), refs.ErrNotFound)
+	is(t, set("s9", Amended, Affected{All: true}), refs.ErrInvalid) // it names no version
 	refused(t, set("s2", Amended, Affected{ByDiff: new(l.source["s2"])}), "no_difference")
 
 	states := func() map[refs.Ref]string {
@@ -450,4 +541,105 @@ func TestStatus(t *testing.T) {
 	must(t, set("s5", Amended, Affected{Passages: []refs.Ref{l.passage["short"]}}))
 	equal(t, l.admit(t, l.passage["short"], "", Parts{}), []string{"passage_affected"})
 	equal(t, l.admit(t, l.passage["long"], "", Parts{}), []string{})
+}
+
+// Somebody else adds a version while the researcher fills in a correction. What was
+// seen of the one before says nothing about it, whether the request arrives now, was
+// lost on its way, or did arrive and only its answer was lost.
+func TestCorrectionOfTheVersionThatWasSeen(t *testing.T) {
+	t.Parallel()
+	for name, about := range map[string]struct {
+		status string
+		diff   bool
+	}{"corrected": {Amended, false}, "retracted": {Retracted, false}, "restored": {Active, false}, "by comparison": {Amended, true}} {
+		l := fresh(t)
+		seen := l.write(t, "s", 0, []byte("甲\n乙\n"), "text", "preprint")
+		edition := l.write(t, "edition", 0, []byte("甲\n丙\n"), "text", "published")
+		quote := func(name string, of refs.Ref, words string) {
+			l.quote(t, name, Excerpt{Source: of, Loc: Loc{Page: 1, Paragraph: 2}, Quote: words, Span: Span{0, 1}})
+		}
+		quote("old", seen, "乙")
+		if about.status == Active {
+			_, err := l.SetStatus(study, me, StatusRequest{RequestID: "before", ID: "s", Target: &seen, Status: Retracted, Reason: "理由", Affected: Affected{All: true}})
+			must(t, err)
+		}
+		request := func(id string, target *refs.Ref) StatusRequest {
+			q := StatusRequest{RequestID: id, ID: "s", Target: target, Status: about.status, Reason: "理由", Affected: Affected{All: !about.diff}}
+			if about.diff {
+				q.Affected.ByDiff = &edition
+			}
+			return q
+		}
+		first, err := l.SetStatus(study, me, request("arrived", &seen))
+		must(t, err)
+		next := l.write(t, "s", 1, []byte("丁\n戊\n"), "text", "preprint")
+		quote("new", next, "戊")
+		var stale *refs.Stale
+		if _, err = l.SetStatus(study, me, request("late", &seen)); !errors.As(err, &stale) || stale.Latest.Ref != next {
+			t.Errorf("%s: %v", name, err)
+		}
+		again, err := l.SetStatus(study, me, request("arrived", &seen))
+		must(t, err)
+		equal(t, again, first)
+		if got := l.admit(t, l.passage["new"], "", Parts{}); len(got) != 0 {
+			t.Errorf("%s: the new version is touched: %v", name, got)
+		}
+		must(t, l.Read(study, func(r *Reader) error {
+			if state, err := r.standing(next); err != nil || state != Active {
+				t.Errorf("%s: the new version is %s, %v", name, state, err)
+			}
+			lines, err := r.Corrections("s")
+			if want := map[bool]int{true: 2, false: 1}[about.status == Active]; len(lines) != want {
+				t.Errorf("%s: %d lines, %v", name, len(lines), err)
+			}
+			return err
+		}))
+		// Neither can it leave open which version it is about, or name another source.
+		for _, target := range []*refs.Ref{nil, &edition, new(l.passage["new"])} {
+			_, err = l.SetStatus(study, me, request("odd", target))
+			is(t, err, refs.ErrInvalid)
+		}
+		_, err = l.SetStatus(study, me, request("now", &next))
+		must(t, err)
+	}
+	// Passages name their versions. With a target, that one has to be the latest too.
+	l := fresh(t)
+	l.number(t)
+	seen := l.source["paper"]
+	q := StatusRequest{RequestID: "quotes", ID: "paper", Target: &seen, Status: Amended, Reason: "理由", Affected: Affected{Passages: []refs.Ref{l.passage["p1"]}}}
+	l.write(t, "paper", 1, []byte("甲\n"), "text", "preprint")
+	var stale *refs.Stale
+	if _, err := l.SetStatus(study, me, q); !errors.As(err, &stale) {
+		t.Error(err)
+	}
+	q.Target = nil
+	_, err := l.SetStatus(study, me, q)
+	must(t, err)
+}
+
+// Two files of one source have a page and a paragraph of the same number. What became
+// of one of them says nothing about the other.
+func TestPlacesOfTwoFiles(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	for i, text := range []string{"甲\n", "乙\n"} {
+		of := l.write(t, "s", i, []byte(text), "text", "preprint")
+		l.quote(t, fmt.Sprint("p", i), Excerpt{Source: of, Loc: Loc{Page: 1, Paragraph: 1}, Quote: strings.TrimSpace(text), Span: Span{0, 1}})
+	}
+	set := func(status string, passages ...refs.Ref) {
+		_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "s", Status: status, Reason: "理由", Affected: Affected{Passages: passages}})
+		must(t, err)
+	}
+	set(Retracted, l.passage["p0"], l.passage["p1"])
+	set(Active, l.passage["p0"])
+	must(t, l.Read(study, func(r *Reader) error {
+		got, err := r.Condition(l.source["s"])
+		said := []string{}
+		for _, p := range got.Places {
+			said = append(said, fmt.Sprint(p.Page, " ", p.Paragraph, " ", p.State, " ", p.Versions))
+		}
+		slices.Sort(said)
+		equal(t, said, []string{"1 1 active [1]", "1 1 retracted [2]"})
+		return err
+	}))
 }

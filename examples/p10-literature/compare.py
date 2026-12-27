@@ -149,7 +149,7 @@ def literature(core, doc, wanted):
     for i, c in enumerate(doc["corrections"]):
         affected = {"by_diff": sources[c["by_diff"]]} if "by_diff" in c else {"passages": [passages[p] for p in c["passages"]]}
         impact = core.post(f"library/sources/{c['source']}/status", status=c.get("status", "corrected"),
-                           reason=c["reason"], affected=affected)["impact"]
+                           reason=c["reason"], target=sources[c["source"]], affected=affected)["impact"]
         touched = by(impact["claims"], lambda x: named(x["claim"]), "claims")
         states = dict.fromkeys(claims, "unchanged") | {name: x["state"] for name, x in touched.items()}
         want = wanted["changes"][i]

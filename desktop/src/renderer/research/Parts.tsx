@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { said, studyKey } from '../../api'
-import { asked, wanting, type Start, type Unlisted } from '../../research'
+import { asked, wanting, type Start, type StudyId, type Unlisted } from '../../research'
 import type { TreeActions } from '../Dock'
 import type { Node } from '../treeGraph'
 import { Act, FileList } from './fields'
@@ -79,10 +79,11 @@ export function DirectionPart({ node, page }: { node: Of<'direction'> } & Pick<T
 }
 export const undecided = (n: number) => (n === 2 ? '两种' : '这几种') + '解释暂时都成立'
 
-export function PapersPart({ notes }: { notes: Notes }) {
+export function PapersPart({ notes, study, page }: { notes: Notes; study: StudyId } & Pick<TreeActions, 'page'>) {
   return <>
     <div>{notes.sources.map(s => <p key={s.ref.id} data-testid="start-source">{s.content.title} <small>{editions[s.content.edition] ?? s.content.edition}{s.content.year ? ' · ' + s.content.year : ''}</small></p>)}</div>
     <div className="side">{notes.works === null && <p className="lack">有文献没有读到，独立来源数无法核实。</p>}
       {notes.works === undefined && <p className="lack">{notes.state.sources === 'withheld' ? '内容暂时不能显示' : '这次没有读到文献'}，左边是之前读到的，篇数和独立来源数没有核实。</p>}{!!notes.works && notes.works.independent < notes.works.articles && <p>有几篇是同一份资料，合并后只算 {notes.works.independent} 份独立来源。</p>}</div>
+    <div className="acts"><Act icon="book" main id="lib-open" onClick={() => page({ kind: 'library', study: { id: study.id, synthetic: study.synthetic } })}>打开文献</Act></div>
   </>
 }

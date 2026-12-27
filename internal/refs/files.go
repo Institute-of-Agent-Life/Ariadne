@@ -104,14 +104,14 @@ func publish(r *os.Root, name string, data []byte) error {
 	return err
 }
 
-// readLines returns the complete lines, and where they end.
-func readLines(r *os.Root, name string) ([][]byte, int, error) {
+// readLines returns the complete lines, and whether half of one follows them.
+func readLines(r *os.Root, name string) ([][]byte, bool, error) {
 	data, err := read(r, name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, 0, err
+		return nil, false, err
 	}
 	lines, end := split(data)
-	return lines, end, nil
+	return lines, end < len(data), nil
 }
 
 func split(data []byte) ([][]byte, int) {

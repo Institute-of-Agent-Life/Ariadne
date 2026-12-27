@@ -353,7 +353,7 @@ func (l *lab) known(t testing.TB, relation string) refs.Ref {
 
 func (l *lab) withdraw(t testing.TB) {
 	t.Helper()
-	_, err := l.lib.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "s2", Status: library.Retracted, Reason: "撤稿", Affected: library.Affected{All: true}})
+	_, err := l.lib.SetStatus(study, me, library.StatusRequest{RequestID: l.request(), ID: "s2", Target: &l.article, Status: library.Retracted, Reason: "撤稿", Affected: library.Affected{All: true}})
 	must(t, err)
 }
 

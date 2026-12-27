@@ -60,7 +60,7 @@ func importAction(flags *flag.FlagSet) func(study) (any, error) {
 // what became of them.
 func statusAction(flags *flag.FlagSet) func(study) (any, error) {
 	id := flags.String("id", "", "文献编号")
-	version := flags.String("version", "", "列出这一版")
+	version := flags.String("version", "", "列出这一版；登记时是你核对过的那一版，不是最新版就不登记")
 	in := flags.String("in", "", "状态、理由与受影响部分的 JSON 文件；不给则列出")
 	return func(s study) (any, error) {
 		if *in == "" {
@@ -69,6 +69,13 @@ func statusAction(flags *flag.FlagSet) func(study) (any, error) {
 		q, e := s.body(*in)
 		if e != nil {
 			return nil, e
+		}
+		if q["target"] == nil && *version != "" {
+			o, e := s.object("source", *id, *version)
+			if e != nil {
+				return nil, e
+			}
+			q["target"] = o.Ref
 		}
 		return s.post("library/sources/"+*id+"/status", q)
 	}

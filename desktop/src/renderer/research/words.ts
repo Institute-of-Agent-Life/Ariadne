@@ -15,7 +15,7 @@ export const noRuns = { no: '还没有运行，图上只有起点和你记下的
 const reasons: Record<string, string> = {
   not_adopted: '主张还没有采纳', review_open: '还有未完成的复核', revised: '复核认定需要改写', not_kept: '复核时没有保留这一部分',
   quote_mismatch: '引文与原文不符', value_mismatch: '统计量与原文不符', table_unverified: '表格位置还没有核对', passage_affected: '段落受更正或撤稿影响',
-  source_retracted: '文献已撤稿', source_corrected: '文献已有更正', no_passage: '没有指明段落', no_support: '没有支持性的段落', run_unavailable: '找不到可用的运行'
+  source_retracted: '文献已撤稿', source_corrected: '文献已有更正', no_passage: '没有指明段落', no_support: '没有支持性的段落', run_unavailable: '找不到可用的运行', not_read_again: '这次没有读到，能不能用还没有重新核对'
 }
 export const reason = (code: string) => reasons[code.split(':')[0]] ?? code
 

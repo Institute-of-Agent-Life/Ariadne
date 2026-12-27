@@ -9,7 +9,7 @@ import { PaperRows, Stuck, useImport } from './Import'
 import { pick } from './importing'
 import { unborn, type Place } from './asking'
 import { studyNode } from '../treeGraph'
-import { useSaved } from '../desk/useDesk'
+import { useSaved, wordsOf } from '../desk/useDesk'
 import type { Research } from './useResearch'
 import { drafts, Outcome, useDraft, useWrite } from './writes'
 import { beginIcons } from './words'
@@ -60,10 +60,11 @@ export function Begin({ research, study, open, headed, children }: {
   })
   const save = () => bring.attempt('正在保存…', async () => {
     edit({}) // the id of the study outlives the window, so that nothing is imported twice
+    const was = wordsOf(name)
     const literature = kind === 'literature' ? (await bring.bring()).map(ref => ({ ref })) : null
     const made = await write.send({ base_version: unborn, kind, original: draft.text, question: kind === 'question' ? questionOf(draft.five) : null,
       phenomenon: kind === 'phenomenon' ? { scene: draft.scene, observation: '', falsifiers: lines(draft.falsifiers) } : null,
-      literature, data: kind === 'data' ? draft.data : null }, { draft: [name, draft], done: () => bring.setSkipped([]) })
+      literature, data: kind === 'data' ? draft.data : null }, { draft: [name, draft], was, done: () => bring.setSkipped([]) })
     if (made) open(made.ref.study)
   })
   const again = async () => {
@@ -89,7 +90,7 @@ export function Begin({ research, study, open, headed, children }: {
           {!!draft.data.length && <p className="faint">共 {draft.data.length} 个文件。只登记名称、大小和摘要，不改动也不复制原文件。
             <button className="link" onClick={() => { edit({ data: [] }); bring.setSkipped([]) }}>清空</button></p>}
         </>}
-        {kind === 'literature' && <><PaperRows bring={bring} /><FileList files={[]} skipped={bring.skipped} /></>}
+        {kind === 'literature' && <><PaperRows bring={bring} next="，起点还没有建立" /><FileList files={[]} skipped={bring.skipped} /></>}
         {wrong && <p className="warning">编号只能用小写字母、数字和横线，以字母或数字开头，最多 48 个字。运行声明只认这样的编号。</p>}
         {taken && !shut && <p className="warning">{lost ? '这个编号的研究已经有起点，只是现在读不到。' : '这个编号的研究已经有起点了。'}</p>}
         <div className="nature">
