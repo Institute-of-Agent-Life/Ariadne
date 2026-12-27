@@ -45,7 +45,7 @@ type previewed struct {
 	pin      pin
 	versions []int
 	lost     error // says that the index lacks an earlier one
-	// digests has the previews that something refers to, once they were verified.
+	// digests has the previews that were verified.
 	digests map[int]string
 }
 
@@ -375,6 +375,8 @@ func merged(q *branch.Proposal) bool { return q.Scope == "cell" && len(q.Parents
 type pin struct {
 	version int
 	sha256  string
+	// last is the version of the last preview, also of one that nobody can authorize.
+	last int
 	grant
 }
 
@@ -455,10 +457,17 @@ func (x *reading) proposalPart(p *Part, q *branch.Proposal, k Key, allowed map[b
 	for _, c := range q.Changes {
 		p.Texts = append(p.Texts, Text{Node: k, Field: InText, Value: c.Lever})
 	}
-	// A sweep is authorized as a whole.
-	if now.version > 0 && !q.Generated {
-		p.Duties = append(p.Duties, Duty{Identity: x.authorization(q, now), Asked: Asked{Original: told(q.Reason), Evidence: f.Evidence},
-			From: Origin{ID: from}, Nodes: []Key{k}, At: q.CreatedAt, Settled: now.ever})
+	if q.Generated { // a sweep is authorized as a whole
+		return
+	}
+	duty := Duty{Identity: x.authorization(q, now), Asked: Asked{Original: told(q.Reason), Evidence: f.Evidence},
+		From: Origin{ID: from}, Nodes: []Key{k}, At: q.CreatedAt, Settled: now.ever}
+	if now.version > 0 {
+		p.Duties = append(p.Duties, duty)
+	}
+	duty.Settled = true
+	for _, duty.BindingSHA256 = range x.replaced(q.ID) {
+		p.Duties = append(p.Duties, duty)
 	}
 }
 
@@ -481,6 +490,7 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 		if old = x.previews[q.ID]; old.stamp == "" || old.stamp != now {
 			if old.versions, old.lost, e = x.completed(q.ID, dir); e == nil {
 				old.pin, e = x.latestPreview(q, old.versions)
+				old.pin.last = slices.Max(append([]int{0}, old.versions...))
 			}
 			if e != nil {
 				return pin{}, e
@@ -512,7 +522,7 @@ func (x *reading) preview(q *branch.Proposal, allowed map[branch.Item]grant) (pi
 			wrong = e
 		}
 		if c.version >= old.pin.version { // none before it takes the place of the last
-			now = pin{}
+			now = pin{last: old.pin.last}
 		}
 	}
 	return now, wrong
@@ -532,13 +542,30 @@ func (x *reading) digest(id string, version int, known map[int]string) (string, 
 	return r.SHA256, e
 }
 
-// replaced has the digests of the previews before the last one, by what the jobs that
-// made them and the authorizations say. Nobody can authorize them any more.
+// replaced has the digests of the previews before the last one, which nobody can
+// authorize any more. As long as a preview is there it says itself which digest it has.
+// What the jobs that made it and the authorizations say counts only for one that is gone.
 func (x *reading) replaced(proposal string) (out []string) {
-	now := x.pins[proposal]
-	for _, c := range x.named[proposal] {
-		if c.version < now.version && c.sha256 != "" && c.sha256 != now.sha256 && !slices.Contains(out, c.sha256) {
-			out = append(out, c.sha256)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	now, known := x.pins[proposal], x.previews[proposal].digests
+	add := func(sha256 string) {
+		if sha256 != "" && sha256 != now.sha256 && !slices.Contains(out, sha256) {
+			out = append(out, sha256)
+		}
+	}
+	for n := 1; n < now.last; n++ {
+		if sum, e := x.digest(proposal, n, known); e == nil {
+			add(sum)
+			continue
+		}
+		if _, e := x.Dispatcher.Workspace().Lstat(fmt.Sprintf("proposals/%s/previews/%d", proposal, n)); !errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		for _, c := range x.named[proposal] {
+			if c.version == n {
+				add(c.sha256)
+			}
 		}
 	}
 	return out

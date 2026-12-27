@@ -56,6 +56,15 @@ func (s *Store) seen(study refs.Study) (time.Time, error) {
 	return x.HighWater, e
 }
 
+// passed says whether a date has come, by the clock or by what was seen before.
+func (s *Store) passed(study refs.Study, at time.Time) (bool, error) {
+	if at.IsZero() || !s.clock().Before(at) {
+		return !at.IsZero(), nil
+	}
+	seen, e := s.seen(study)
+	return !seen.Before(at), e
+}
+
 func due(lines []Entry, seen, now time.Time) bool {
 	if now.Unix() > seen.Unix() {
 		return true

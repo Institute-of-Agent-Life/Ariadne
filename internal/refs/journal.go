@@ -310,6 +310,18 @@ func (j *Journal) Unpublished(s Study) (map[string]bool, error) {
 	return out, err
 }
 
+// Published lists every version that the intents of a study say was stored, in no order.
+// It takes no lock, for a reader that may hold any of them, and it leaves out a change
+// that is not there as a whole. It is nil if there is no intent to compare with. If some
+// are damaged, it returns what the others say together with ErrDamaged.
+func (j *Journal) Published(s Study) ([]Ref, error) {
+	past, err := j.history(s)
+	if err == nil && past.damaged {
+		err = ErrDamaged
+	}
+	return past.all, err
+}
+
 // ErrBusy says that a change of the study is under way or was cut short.
 var ErrBusy = errors.New("有一次写入还没有完成")
 

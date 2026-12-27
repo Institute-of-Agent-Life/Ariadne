@@ -19,10 +19,11 @@ import (
 // them is missing, nobody can tell that a file is not needed any more. The
 // journal keeps a second copy of every object in its intents.
 var Needed = []string{
-	"journal", "library", "rawdata", "coding", "causal", "design", "simulate", "suggest",
+	"journal", "library", "rawdata", "coding", "causal", "design", "simulate", "suggest", "reasoning",
 	"runs", "branch", "contrast", "trial", "decision", "inventory", "explain", "manuscript",
-	"jobs", "egress", "assist", "agent", "ideas", "policy", "bundle",
+	"jobs", "egress", "assist", "agent", "ideas", "discussions", "policy", "bundle",
 	"selection", "requests", "notes", "session",
+	"verify", "ruleset", "measure", "layout", "night", "search-egress", "library-uploads", "core-requests",
 }
 
 // Source is one package that keeps files or refers to those of others. It is
@@ -48,6 +49,11 @@ type Source interface {
 	Cited(run refs.Ref) ([]Reliance, error)
 	// Outside describes the copies that have left this computer.
 	Outside(of refs.Ref) ([]string, error)
+	// Untraced lists the files of a study with text that somebody typed. Such a text
+	// has no reference, so nobody can tell whether it quotes anything. Something that
+	// no record gives a study is asked about without an id, and then the files of all
+	// studies count.
+	Untraced(study refs.Study) ([]Place, error)
 }
 
 type Dependent struct {
@@ -126,6 +132,10 @@ type Plan struct {
 	Outside  []string `json:"outside"` // cannot be called back
 	Missing  []string `json:"missing"` // sources that did not answer
 	SHA256   string   `json:"plan_sha256"`
+	// Untraced lists the free text of the study by its source. It is not erased, and
+	// keeps no other file from it, so the digest leaves it out. A file that also has
+	// something of the plan is an item, and cannot be chosen.
+	Untraced map[string][]Place `json:"untraced"`
 	// InFlight must be empty before anything is erased. It changes all the time
 	// and is not part of the digest.
 	InFlight []Flight `json:"in_flight"`
@@ -190,7 +200,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	if e != nil {
 		return nil, nil, e
 	}
-	p := &planner{s: s, reach: map[mark][]End{}, from: map[mark]refs.Ref{}, erased: past.erased}
+	p := &planner{s: s, round: s.Round(), reach: map[mark][]End{}, from: map[mark]refs.Ref{}, erased: past.erased, typed: map[refs.Study]map[string][]Place{}}
 	for _, name := range Needed {
 		if s.Sources[name] == nil {
 			p.fail(name)
@@ -200,6 +210,14 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 		p.spread(x, x.is(ends[i]))
 		if x.Subject.Kind == kindFile {
 			p.content = append(p.content, x)
+		}
+	}
+	untraced := map[string][]Place{}
+	for _, r := range p.scope {
+		if _, twice := p.typed[r.Study]; !twice {
+			for name, list := range p.texts(r.Study) {
+				untraced[name] = append(untraced[name], list...)
+			}
 		}
 	}
 	out := &Plan{Study: study, Seq: seq, Basis: ends[i], Items: []Item{}, Affected: []Loss{}, Outside: []string{}, Missing: []string{}}
@@ -228,7 +246,7 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	if out.SHA256, e = refs.Digest(out); e != nil {
 		return nil, nil, e
 	}
-	out.InFlight, p.items, p.affected = flights, out.Items, out.Affected
+	out.InFlight, out.Untraced, p.items, p.affected = flights, untraced, out.Items, out.Affected
 	return out, p, nil
 }
 
@@ -255,11 +273,12 @@ func (s *Store) inFlight() ([]Flight, error) {
 	if e != nil {
 		return nil, unknown("在途工作", e)
 	}
+	o := s.Round()
 	for _, j := range jobs {
 		concerned := len(j.Targets) == 0
 		for _, t := range j.Targets {
 			// What cannot be told counts as concerned.
-			ends, e := s.against(j.Study, t)
+			ends, e := o.against(j.Study, t)
 			concerned = concerned || e != nil || len(ends) > 0
 		}
 		if concerned {
@@ -271,6 +290,7 @@ func (s *Store) inFlight() ([]Flight, error) {
 
 type planner struct {
 	s        *Store
+	round    *Round
 	reach    map[mark][]End    // which ends lie on an object
 	content  []End             // those of a content, wherever it is stored
 	scope    []refs.Ref        // what the plan is about, the subject first
@@ -279,6 +299,7 @@ type planner struct {
 	items    []Item
 	affected []Loss
 	missing  []string
+	typed    map[refs.Study]map[string][]Place // the files with free text, by their source
 }
 
 func (p *planner) fail(name string) {
@@ -287,14 +308,55 @@ func (p *planner) fail(name string) {
 	}
 }
 
-// ask goes through the sources in a fixed order. One that fails makes everything
-// unsure, and the others still show what they have.
+// ask goes through the sources in a fixed order. One that fails or is not there makes
+// everything unsure, and the others still show what they have.
 func (p *planner) ask(fn func(Source) error) {
 	for _, name := range Needed {
-		if x := p.s.Sources[name]; x != nil && fn(x) != nil {
+		if x := p.s.Sources[name]; x == nil || fn(x) != nil {
 			p.fail(name)
 		}
 	}
+}
+
+// texts lists the files of a study with free text.
+func (p *planner) texts(study refs.Study) map[string][]Place {
+	if out, ok := p.typed[study]; ok {
+		return out
+	}
+	out := map[string][]Place{}
+	for _, name := range Needed {
+		x := p.s.Sources[name]
+		if x == nil {
+			p.fail(name)
+			continue
+		}
+		list, e := x.Untraced(study)
+		if e != nil {
+			p.fail(name)
+		}
+		if len(list) > 0 {
+			out[name] = list
+		}
+	}
+	p.typed[study] = out
+	return out
+}
+
+// written says whether somebody typed text into a file, in any study that has to do
+// with it. Such a text keeps the file that it is in, and only that.
+func (p *planner) written(x *Item) bool {
+	about := append(slices.Clone(p.scope), x.Holds...)
+	for _, h := range x.Holders {
+		about = append(about, h.Ref)
+	}
+	found := false
+	for _, r := range about { // all of them, so that each that cannot answer is known
+		for _, list := range p.texts(r.Study) {
+			// The disk may not tell letter case apart.
+			found = found || slices.ContainsFunc(list, func(f Place) bool { return f.Root == x.Root && strings.EqualFold(f.Path, x.Path) })
+		}
+	}
+	return found
 }
 
 // at names an object. Versions of what has a permission of its own are one, and
@@ -535,7 +597,7 @@ func (p *planner) holders(x *Item) {
 	})
 }
 
-// allows asks again who needs a file right before it is erased.
+// allows asks again who needs a file, and what was typed, right before it is erased.
 func (p *planner) allows(at Place) (bool, error) {
 	i := slices.IndexFunc(p.items, func(x Item) bool { return x.Place == at })
 	if i < 0 || p.items[i].Verdict != Erasable {
@@ -543,7 +605,9 @@ func (p *planner) allows(at Place) (bool, error) {
 	}
 	x := p.items[i]
 	x.Holders, x.KeptBy = slices.Clone(x.Holders), []End{}
-	if p.holders(&x); len(p.missing) > 0 {
+	p.holders(&x)
+	p.typed = map[refs.Study]map[string][]Place{}
+	if p.written(&x); len(p.missing) > 0 {
 		return false, unknown(strings.Join(p.missing, "、"), ErrUnwired)
 	}
 	verdict, _ := p.verdict(&x, same, "")
@@ -585,12 +649,15 @@ func (p *planner) verdict(x *Item, state, only string) (string, string) {
 	if x.Kind != Derived && slices.ContainsFunc(x.Holds, func(r refs.Ref) bool { return len(p.reach[at(r)]) == 0 }) {
 		return Mixed, "同一文件还有未撤的记录"
 	}
+	if p.written(x) {
+		return Mixed, "同一文件里有手写的文字"
+	}
 	return Erasable, ""
 }
 
 func (p *planner) loss(r refs.Ref) (Loss, error) {
 	out := Loss{Run: r, Others: []Input{}, Cited: []Reliance{}}
-	x, e := p.s.run(r.ID)
+	x, e := p.round.run(r.ID)
 	if e != nil {
 		return out, e
 	}
@@ -632,6 +699,13 @@ func (p *planner) aside() ([]Stored, error) {
 		}
 		if e != nil {
 			return nil, unknown("隔离区", e)
+		}
+		if x.Run != nil {
+			made, e := p.round.trace(*x.Run)
+			if e != nil {
+				return nil, e
+			}
+			x.Run = &made
 		}
 		ends, e := x.ends(s)
 		if e != nil {

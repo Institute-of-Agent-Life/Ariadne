@@ -795,6 +795,106 @@ func TestReplacedBinding(t *testing.T) {
 	check("and is lost")
 }
 
+// Night can ask for the authorization of a preview that was replaced since. A later one
+// that failed takes its place as well.
+func TestReplacedPreview(t *testing.T) {
+	for name, tc := range map[string]struct {
+		again, fails, unknown bool
+		asks                  []string
+	}{
+		"the last one":      {asks: []string{RunAuthorization}},
+		"replaced":          {again: true, asks: []string{RunAuthorization}},
+		"replaced, in vain": {again: true, fails: true, asks: []string{}},
+		"unknown":           {again: true, unknown: true, asks: []string{RunAuthorization}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := setup(t)
+			p := d.previewed(t, d.propose(t, every))
+			to := d.see(t, t01).items[0].Identity
+			if to.Obligation != RunAuthorization || to.OriginStep != "" || to.BindingSHA256 == "" {
+				t.Fatalf("%+v", to)
+			}
+			if tc.unknown {
+				to.BindingSHA256 = strings.Repeat("0", 64)
+			}
+			g := given{}
+			g.part(Night).Notices = []Notice{{Origin: Origin{ID: "n"}, RefersTo: &to, Decision: true}}
+			d.Tree.Sources = append(d.Tree.Sources, g)
+			if tc.fails { // the scripts of the example do not start then
+				t.Setenv("PYTHONHOME", t.TempDir())
+			}
+			if tc.again {
+				last, e := d.Preview(p.ID)
+				must(t, e)
+				if last.Runnable(p) == tc.fails {
+					t.Fatalf("%+v", last)
+				}
+			}
+			v := d.see(t, t01)
+			same(t, "what is asked", v.asks(p.ID), tc.asks)
+			if got := slices.ContainsFunc(v.items, func(x Item) bool { return x.OriginUnknown }); got != tc.unknown {
+				t.Errorf("%+v", v.items)
+			}
+		})
+	}
+}
+
+// As long as a preview is there it says itself which digest it has. A record that says
+// something else of it settles nothing, and none has to say anything.
+func TestReplacedPreviewItself(t *testing.T) {
+	t.Parallel()
+	d := setup(t)
+	p := d.previewed(t, d.propose(t, every))
+	first := d.see(t, t01).items[0].Identity
+	d.previewed(t, p)
+	now, wrong := d.see(t, t01).items[0].Identity, first
+	wrong.BindingSHA256 = strings.Repeat("1", 64)
+	if first.BindingSHA256 == now.BindingSHA256 {
+		t.Fatal(first)
+	}
+	g := given{}
+	g.part(Night).Notices = []Notice{{Origin: Origin{ID: "x"}, RefersTo: &first, Decision: true}, {Origin: Origin{ID: "y"}, RefersTo: &wrong, Decision: true}}
+	d.Tree.Sources = append(d.Tree.Sources, g)
+	check := func(when string) {
+		t.Helper()
+		last, unknown := 0, []string{}
+		for _, x := range d.see(t, t01).items {
+			if x.BindingSHA256 == now.BindingSHA256 {
+				last++
+			}
+			if x.OriginUnknown {
+				unknown = append(unknown, x.RefersTo.BindingSHA256)
+			}
+		}
+		same(t, when+", the last one", last, 1)
+		same(t, when+", what nobody knows", unknown, []string{wrong.BindingSHA256})
+	}
+	check("everything agrees")
+	name := d.work + "/" + jobLog
+	raw, e := os.ReadFile(name)
+	must(t, e)
+	other := strings.ReplaceAll(string(raw), first.BindingSHA256, wrong.BindingSHA256)
+	if other == string(raw) {
+		t.Fatal("no job names it")
+	}
+	must(t, os.WriteFile(name, []byte(other), 0600))
+	check("its job names another digest")
+	must(t, os.WriteFile(name, []byte(strings.ReplaceAll(string(raw), first.BindingSHA256, "")), 0600))
+	check("nothing names it")
+	d.away(t, d.work+"/proposals/"+p.ID+"/previews/1/complete")
+	must(t, os.WriteFile(name, []byte(other), 0600))
+	left := []string{}
+	for _, x := range d.see(t, t01).items {
+		if x.OriginUnknown {
+			left = append(left, x.RefersTo.BindingSHA256)
+		}
+	}
+	slices.Sort(left)
+	want := []string{first.BindingSHA256, wrong.BindingSHA256}
+	slices.Sort(want)
+	same(t, "a preview that cannot be verified settles nothing", left, want)
+}
+
 // An event of a kind that nobody knows can be progress. To have looked at everything
 // does not cover it.
 func TestSeenBeforeItWasKnown(t *testing.T) {

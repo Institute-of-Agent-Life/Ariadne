@@ -212,6 +212,23 @@ func (d disk) end(kind string) (*logEnd, error) {
 // logs are the places of those that somebody reads without a view.
 var logs = map[string][2]string{"measure_log": {"measure-logs", "measures.jsonl"}, "measure_export": {"measure-exports", "exports.jsonl"}}
 
+// lines gives the whole lines of a log, and whether there is part of one after them.
+func (d disk) lines(kind string) (all []json.RawMessage, more bool, err error) {
+	b, err := d.root.ReadFile(path.Join(logs[kind][0], d.study.Dir(), logs[kind][1]))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, false, err
+	}
+	all = []json.RawMessage{}
+	for line := range bytes.Lines(b) {
+		if line, ok := bytes.CutSuffix(line, []byte("\n")); ok { // or it is still being written
+			all = append(all, line)
+		} else {
+			more = true
+		}
+	}
+	return all, more, nil
+}
+
 // logged reads the only log of a kind. A damaged one still gives the lines that can be
 // read. Where nobody holds the lock, one that is just being written looks damaged too:
 // it cannot be told from one that has lost its end.
@@ -220,15 +237,9 @@ func logged[T any](d disk, kind string) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := d.root.ReadFile(path.Join(logs[kind][0], d.study.Dir(), logs[kind][1]))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	all, _, err := d.lines(kind)
+	if err != nil {
 		return nil, err
-	}
-	all := []json.RawMessage{}
-	for line := range bytes.Lines(b) {
-		if line, ok := bytes.CutSuffix(line, []byte("\n")); ok { // or it is still being written
-			all = append(all, line)
-		}
 	}
 	out, err := decode[T](all)
 	if end == nil && len(all) > 0 || end != nil && *end != endOf(all) {
@@ -240,7 +251,7 @@ func logged[T any](d disk, kind string) ([]T, error) {
 // studies lists those that have measured anything, by whatever is left of it.
 func (s *Store) studies() ([]refs.Study, error) {
 	out := []refs.Study{}
-	for _, kind := range []string{"measurement", "measure_log", logEndKind} {
+	for _, kind := range []string{"measurement", "measure_log", logEndKind, "measure_export", "leakcheck"} {
 		list, err := s.Journal.Studies(kind)
 		if err != nil {
 			return nil, err

@@ -101,7 +101,8 @@ func TestCardsAreNoPapers(t *testing.T) {
 	}))
 }
 
-// The files of a change are named from its decision until all of them are there.
+// The files of a change are named from its decision until all of them are there, and
+// from then on the versions that it stored are.
 func TestUnpublished(t *testing.T) {
 	t.Parallel()
 	j := open(t, t.TempDir())
@@ -110,6 +111,11 @@ func TestUnpublished(t *testing.T) {
 		all, err := j.Unpublished(study)
 		must(t, err)
 		got[at] = len(all)
+		list, err := j.Published(study)
+		must(t, err)
+		if there := len(list) == 1 && list[0].ID == "main/body" && list[0].Version == 1; there != (at == "published") {
+			t.Error(at, list)
+		}
 	}
 	_, err := put(j, "r", "document", "main/body", 0, text{"甲"})
 	must(t, err)
