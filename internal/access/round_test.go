@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -46,6 +48,13 @@ func TestS01_R18_08_NothingRecorded(t *testing.T) {
 		"no folder":           {file("access"), ErrUnknown},
 		"a file for a study":  {file("access/" + t01.Dir()), ErrUnknown},
 		"no permission to it": {func(_ *Store, w *world) { closed(w, "access") }, ErrUnknown},
+		"a file for leases":   {file("access/" + t01.Dir() + "/leases"), ErrUnknown},
+		"leases out of reach": {func(s *Store, w *world) {
+			folder("access/"+t01.Dir())(s, w)
+			closed(w, "access/"+t01.Dir()+"/leases")
+		}, ErrUnknown},
+		"a folder for the marker": {folder(identity), ErrUnknown},
+		"a damaged marker":        {file(identity), ErrUnknown},
 	} {
 		s, w := blank(t)
 		tc.put(s, w)
@@ -83,7 +92,8 @@ func (a asked) Contents(r refs.Ref) ([]string, error) {
 	return a.world.Contents(r)
 }
 
-// A round says the same as the store, and reads each record once.
+// A round says the same as the store, and reads each record once as long as nothing
+// changes.
 func TestS01_R18_08_Round(t *testing.T) {
 	t.Parallel()
 	s, w := lab(t)
@@ -112,8 +122,131 @@ func TestS01_R18_08_Round(t *testing.T) {
 		t.Error(q.n)
 	}
 	withdraw(t, s, "q2", june, Keep{})
-	is(t, "the same round", o.Check(&t01, Original, Target{Capture: &junes}), nil)
-	is(t, "the next one", s.Round().Check(&t01, Original, Target{Capture: &junes}), ErrRevoked)
+	is(t, "after the next withdrawal", o.Check(&t01, Original, Target{Capture: &junes}), ErrRevoked)
+}
+
+// A round can last long. Whatever is over by the time of a question is refused, also if
+// nothing was on record or all was permitted when the round began.
+func TestS01_R18_08_RoundIsNow(t *testing.T) {
+	t.Parallel()
+	ask := func(o *Round, r refs.Ref) error { return o.Check(&t01, Original, Target{Capture: &r}) }
+	s, w := blank(t)
+	o := s.Round()
+	must(t, ask(o, mays))
+	withdraw(t, s, "q1", may, Keep{})
+	is(t, "the first permission of all", ask(o, mays), ErrRevoked)
+	must(t, ask(o, junes))
+	interrupt(t, s, "wrote log.jsonl", 1, func() { withdraw(t, s, "q2", june, Keep{}) })
+	is(t, "before its end is written", ask(o, junes), ErrRevoked)
+	_, e := s.RestoreLocked(t01, refs.Researcher(), RestoreRequest{RequestID: "q3", Settles: 1})
+	must(t, e)
+	must(t, ask(o, mays))
+
+	for name, damage := range map[string]func(){
+		"the log is damaged": func() { w.write(logFile, strings.Replace(w.text(logFile), `"q1"`, `"q9"`, 1)) },
+		"the log is lost":    func() { must(t, os.Remove(w.name(logFile))) },
+		"the log is a link": func() {
+			must(t, os.Rename(w.name(logFile), w.name(logFile)+".old"))
+			must(t, os.Symlink("log.jsonl.old", w.name(logFile)))
+			if _, e := s.stamp(t01); e == nil {
+				t.Error("a link has a state")
+			}
+		},
+		"the end is lost":    func() { must(t, os.Remove(w.name(Place{inWork, endFile(t01)}))) },
+		"the end is damaged": func() { w.write(Place{inWork, endFile(t01)}, "{}") },
+		"the end is out of reach": func() {
+			at := w.name(Place{inWork, filepath.Dir(endFile(t01))})
+			must(t, os.Chmod(at, 0))
+			t.Cleanup(func() { must(t, os.Chmod(at, 0700)) })
+		},
+	} {
+		log, end := w.text(logFile), w.text(Place{inWork, endFile(t01)})
+		o = s.Round()
+		must(t, ask(o, mays))
+		beside := s.Round()
+		must(t, ask(beside, mays))
+		damage()
+		must(t, beside.CheckRun(&actual, Original, Run{Study: &actual}))
+		is(t, name, ask(o, mays), ErrUnknown)
+		must(t, os.Chmod(w.name(Place{inWork, filepath.Dir(endFile(t01))}), 0700))
+		must(t, os.RemoveAll(w.name(logFile)))
+		w.write(logFile, log)
+		w.write(Place{inWork, endFile(t01)}, end)
+	}
+	next := Run{Study: &actual}
+	must(t, o.CheckRun(&actual, Original, next))
+	must(t, os.MkdirAll(w.name(Place{inWork, endFile(actual)}), 0700))
+	is(t, "a study that had no records", o.CheckRun(&actual, Original, next), ErrUnknown)
+}
+
+// A date that comes while a round lasts counts, and also when it was seen by another
+// one before the clock was set back.
+func TestS01_R18_08_RoundExpires(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	soon, late := day.Add(time.Hour), day.Add(2*time.Hour)
+	permit(t, s, "q1", june, &late, Keep{})
+	permit(t, s, "q2", may, &soon, Keep{})
+	o := s.Round()
+	ask := func(r refs.Ref) error { return o.Check(&t01, Original, Target{Capture: &r}) }
+	must(t, ask(mays))
+	w.now = soon
+	is(t, "the first date", ask(mays), ErrRevoked)
+	must(t, ask(junes))
+	w.now = late
+	is(t, "the next date", ask(junes), ErrRevoked)
+
+	s, w = lab(t)
+	permit(t, s, "q1", may, &soon, Keep{})
+	o = s.Round()
+	must(t, ask(mays))
+	w.now = soon
+	is(t, "another round", s.Check(&t01, Original, Target{Capture: &mays}), ErrRevoked)
+	w.now = day
+	is(t, "seen before", ask(mays), ErrRevoked)
+
+	s, w = lab(t)
+	permit(t, s, "q1", may, &soon, Keep{})
+	o = s.Round()
+	must(t, ask(mays))
+	w.lose("work/" + home(t01, "clock.json"))
+	is(t, "what was seen is lost", ask(mays), ErrUnknown)
+}
+
+// A subject is named by its version and digest, and each of these is compared once.
+func TestS01_R18_08_RoundContents(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	q := asked{w, map[string]int{}}
+	s.Origins = q
+	next := may
+	next.Version, next.SHA256 = 2, june.SHA256
+	withdraw(t, s, "q1", may, Keep{})
+	withdraw(t, s, "q2", next, Keep{})
+	bare := Run{ID: "next", Inputs: []Input{{Path: "a.csv", SHA256: empty}}}
+	must(t, s.CheckRun(&t01, Rerun, bare))
+	if q.n["contents "+may.ID] != 2 {
+		t.Error(q.n)
+	}
+}
+
+// A run that lost a file without an erasure still says what it rests on, so that a
+// withdrawal finds it. Nothing is built on one of which more is lost than was erased.
+func TestS01_R18_08_LostFile(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", may, Keep{Derived: true})
+	_, e := erase(s, "e1", planned(t, s, x.Seq), inputFile)
+	must(t, e)
+	must(t, os.Remove(w.name(otherFile)))
+	if found, e := s.Erased("r1"); e != nil || found.State != Damaged {
+		t.Fatal(found.State, e)
+	}
+	is(t, "withdrawn", s.Check(&t01, Original, Target{Run: "r1"}), ErrRevoked)
+	must(t, s.Check(&t01, Derived, Target{Run: "r1"}))
+	_, e = s.RestoreLocked(t01, refs.Researcher(), RestoreRequest{RequestID: "q2", Settles: x.Seq})
+	must(t, e)
+	is(t, "a rerun", s.Check(&t01, Rerun, Target{Run: "r1"}), ErrUnknown)
 }
 
 // What could not be read is asked again.
@@ -224,5 +357,41 @@ func TestS01_R18_08_FreeText(t *testing.T) {
 	_, e := s.EraseLocked(t01, refs.Researcher(), EraseRequest{"e1", x.Seq, p.SHA256, []string{id}})
 	if must(t, e); w.there(mayFile) {
 		t.Error("it is still there")
+	}
+}
+
+// What somebody typed into a file with an excerpt keeps that file, however the disk
+// spells its name, and also if it was typed after the choice was made.
+func TestS01_R18_08_FreeTextInside(t *testing.T) {
+	t.Parallel()
+	s, w := lab(t)
+	x := withdraw(t, s, "q1", may, Keep{})
+	upper := Place{inWork, strings.ToUpper(quoteFile.Path)}
+	verdict(t, planned(t, s, x.Seq), quoteFile, Erasable)
+	for _, at := range []Place{quoteFile, upper} {
+		w.typed = map[refs.Study][]Place{t01: {at}}
+		p := planned(t, s, x.Seq)
+		if got := verdict(t, p, quoteFile, Mixed); got.Reason != "同一文件里有手写的文字" {
+			t.Error(got.Reason)
+		}
+		verdict(t, p, mayFile, Erasable)
+		_, e := erase(s, "e1", p, quoteFile)
+		is(t, "chosen", e, ErrChoice)
+	}
+	w.typed = nil
+	p := planned(t, s, x.Seq)
+	s.fault = func(at string) {
+		if at == "removed" {
+			w.typed = map[refs.Study][]Place{t01: {mayFile, quoteFile}}
+		}
+	}
+	out, e := erase(s, "e2", p, mayFile, quoteFile)
+	must(t, e)
+	if w.there(mayFile) == w.there(quoteFile) {
+		t.Fatal("both or none are gone")
+	}
+	left := map[bool]Place{true: mayFile, false: quoteFile}[w.there(mayFile)]
+	if out.state(left) != nowShared {
+		t.Error(out.state(left))
 	}
 }

@@ -46,7 +46,8 @@ func (s *Store) Studies() ([]refs.Study, error) { return s.studies() }
 
 // Tables lists the exports of a study with their notes, and both files of each leak
 // check. It takes no lock, so it can be asked while any is held. With an error it gives
-// what it could read. While a change of these records is under way it says that.
+// what it could read. While a change of these records is under way it says only that,
+// because then they look damaged.
 func (s *Store) Tables(study refs.Study) ([]Table, error) {
 	if !fs.ID(study.ID) {
 		return nil, refs.ErrInvalid
@@ -73,7 +74,7 @@ func (s *Store) Tables(study refs.Study) ([]Table, error) {
 	err = errors.Join(err, bad)
 	for file := range half {
 		if top, _, _ := strings.Cut(file, "/"); one(top, "measure-logs", "measure-exports", "measure-log-ends", "leakchecks") {
-			return out, errors.Join(refs.ErrBusy, err)
+			return out, refs.ErrBusy
 		}
 	}
 	return out, err
@@ -87,7 +88,7 @@ func entries[T any](d disk, kind, what string, sound func(x *T, line int) bool) 
 	if err != nil {
 		return nil, unread(0, err)
 	}
-	all, err := d.lines(kind)
+	all, more, err := d.lines(kind)
 	if err != nil {
 		return nil, unread(0, err)
 	}
@@ -100,6 +101,8 @@ func entries[T any](d disk, kind, what string, sound func(x *T, line int) bool) 
 		out = append(out, x[0])
 	}
 	switch {
+	case more:
+		return out, unread(len(all)+1, refs.ErrDamaged)
 	case end == nil && len(all) == 0:
 		return out, nil
 	case end != nil && end.Seq > len(all):

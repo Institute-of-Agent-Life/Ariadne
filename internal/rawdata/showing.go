@@ -13,8 +13,11 @@ import (
 )
 
 // Showing lists the captures that show a version of a text, in the order of the ids
-// of their batches. It takes no lock, for a reader that may hold any of them. A batch
-// that no longer has its captures shows none.
+// of their batches. It takes no lock, for a reader that may hold any of them.
+//
+// A batch that no longer has its captures shows none, whether they were erased or lost:
+// the others can be used all the same, and if there are none the caller has nothing to
+// go by and refuses. Who erased what is not known here.
 func (s *Store) Showing(version refs.Ref) ([]refs.Ref, error) {
 	if version.Kind != "record" {
 		return nil, refs.ErrKind
@@ -23,6 +26,11 @@ func (s *Store) Showing(version refs.Ref) ([]refs.Ref, error) {
 		return nil, refs.ErrInvalid
 	}
 	d, out := s.shelf(version.Study), []refs.Ref{}
+	if err := d.told(version); errors.Is(err, refs.ErrNotFound) {
+		return out, nil
+	} else if err != nil {
+		return nil, err
+	}
 	list, err := s.confirmed(version.Study)
 	if err != nil {
 		return nil, err
@@ -56,6 +64,20 @@ func (s *Store) Showing(version refs.Ref) ([]refs.Ref, error) {
 		}
 	}
 	return out, nil
+}
+
+// told compares a version with the text that it names. Where the texts of its batch are
+// gone as well, there is nothing to compare it with.
+func (d shelf) told(version refs.Ref) error {
+	batch, _, _ := strings.Cut(version.ID, ":")
+	if _, err := d.published(batch); err != nil {
+		return err
+	}
+	if _, err := d.root.Lstat(d.texts(batch)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	_, err := d.line(version)
+	return err
 }
 
 // confirmed lists the batches that are part of the records, without a lock. One that

@@ -2,6 +2,7 @@ package origins
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,50 +18,85 @@ import (
 const evidence = "evidence/files/"
 
 // Run is that of access.Origins. It says the same about a run after files of it were
-// erased. Whether the others are as they were is not asked here.
+// erased.
 func (s *Store) Run(id string) (access.Run, error) {
-	if !fs.ID(id) {
-		return access.Run{}, refs.ErrInvalid
-	}
 	if s.given == nil {
 		s = s.round()
 	}
-	if s.Erased != nil {
-		old, err := s.Erased(id)
-		if err != nil {
-			return access.Run{}, err
-		}
-		if old.State == access.Gap {
-			return old.Made, nil
-		}
-	}
-	r, err := baseline.OpenRegistered(filepath.Join(s.Runs, id))
-	if err != nil {
-		return access.Run{}, err
+	x, r, err := s.archived(id)
+	if err != nil || r == nil {
+		return x, err
 	}
 	defer r.Close()
-	x := access.Run{ID: id, SHA256: r.RunSHA256(), Measured: []refs.Study{}, Inputs: []access.Input{}, Outputs: []access.Input{}}
 	if d := r.Record.Derivation; d != nil {
 		if !fs.ID(d.BaseRun) {
 			return access.Run{}, refs.ErrDamaged
+		}
+		if err = s.sealed("基准运行", d.BaseRun, d.BaseRunSHA256); err != nil {
+			return access.Run{}, err
 		}
 		x.Base = d.BaseRun
 	}
 	if x.Study, err = declared(r); err != nil {
 		return access.Run{}, err
 	}
-	if err = files(r, &x); err == nil {
-		err = s.replaced(r.Record.Derivation, &x)
-	}
-	if err == nil {
+	if err = s.replaced(r, &x); err == nil {
 		err = s.measured(r, &x)
 	}
 	return x, err
 }
 
+// archived reads a run with the list of its files. Of one with erased files, that is
+// all there is to read, and then nothing is open. A file that is lost without having
+// been erased changes no answer: the record is whole, and only by what it says can the
+// run be found to rest on something withdrawn. Whoever reads its files, or builds on
+// them, asks the archive whether they are all there.
+func (s *Store) archived(id string) (access.Run, *baseline.Registered, error) {
+	if !fs.ID(id) {
+		return access.Run{}, nil, refs.ErrInvalid
+	}
+	if s.Erased != nil {
+		old, err := s.Erased(id)
+		if err != nil {
+			return access.Run{}, nil, err
+		}
+		if old.State == access.Gap {
+			return old.Made, nil, nil
+		}
+	}
+	r, err := baseline.OpenRegistered(filepath.Join(s.Runs, id))
+	if err != nil {
+		return access.Run{}, nil, err
+	}
+	x := access.Run{ID: id, SHA256: r.RunSHA256(), Measured: []refs.Study{}, Inputs: []access.Input{}, Outputs: []access.Input{}}
+	if err = files(r, &x); err != nil {
+		r.Close()
+		return access.Run{}, nil, err
+	}
+	return x, r, nil
+}
+
+// sealed compares a run that another one names with the digest that it is named by.
+func (s *Store) sealed(what, id, sha256 string) error {
+	x, r, err := s.archived(id)
+	if err == nil && x.SHA256 != sha256 {
+		err = refs.ErrDigest
+	}
+	if r != nil {
+		r.Close()
+	}
+	if err != nil {
+		return fmt.Errorf("%w：%s %s", err, what, id)
+	}
+	return nil
+}
+
 // replaced adds the runs of which the outputs took the place of inputs. Only the
-// proposal of a run says so.
-func (s *Store) replaced(d *baseline.Derivation, x *access.Run) error {
+// proposal of a run says so. A script from another run is not followed: it is the work
+// of the researcher and stays whatever is withdrawn, as it does in a plan. The table of
+// a measurement is known by its content, see measured.
+func (s *Store) replaced(r *baseline.Registered, x *access.Run) error {
+	d := r.Record.Derivation
 	if d == nil || len(d.Replace) == 0 {
 		return nil
 	}
@@ -75,27 +111,30 @@ func (s *Store) replaced(d *baseline.Derivation, x *access.Run) error {
 	if err != nil {
 		return err
 	}
-	if p.ContentSHA256 != d.ContentSHA256 || p.Base.Run != d.BaseRun || len(p.Replace) != len(d.Replace) {
+	if p.ContentSHA256 != d.ContentSHA256 || p.Base.Run != d.BaseRun || p.Base.RunSHA256 != d.BaseRunSHA256 || len(p.Replace) != len(d.Replace) {
 		return refs.ErrDamaged
 	}
-	for i, r := range p.Replace {
-		if r.Path != d.Replace[i].Path || r.SHA256 != d.Replace[i].SHA256 {
-			return refs.ErrDamaged
+	for i, y := range p.Replace {
+		n := slices.IndexFunc(x.Inputs, func(in access.Input) bool { return in.Path == evidence+y.Path && in.SHA256 == y.SHA256 })
+		role := slices.ContainsFunc(r.Record.Files, func(f baseline.FileRecord) bool { return f.Path == y.Path && f.Role == y.Role })
+		if want := (baseline.Replacement{Path: y.Path, Role: y.Role, OldSHA256: y.Old, SHA256: y.SHA256}); n < 0 || !role || d.Replace[i] != want {
+			return fmt.Errorf("%w：替换的 %s", refs.ErrDamaged, y.Path)
 		}
-		if r.Source.Output == nil {
+		if y.Source.Output == nil {
 			continue
 		}
-		n := slices.IndexFunc(x.Inputs, func(in access.Input) bool { return in.Path == evidence+r.Path })
-		if n < 0 {
-			return refs.ErrDamaged
+		from := y.Source.Output.Run
+		if err = s.sealed("来源运行", from.ID, from.SHA256); err != nil {
+			return err
 		}
-		x.Inputs[n].Of = append(x.Inputs[n].Of, r.Source.Output.Run)
+		x.Inputs[n].Of = append(x.Inputs[n].Of, from)
 	}
 	return nil
 }
 
 // declared is the study that the only declaration of a run names, or nil if there is
-// none that can be understood.
+// none that can be understood. One that does not agree with the manifest on whether
+// the study is synthetic is no missing one.
 func declared(r *baseline.Registered) (*refs.Study, error) {
 	raw, err := r.Evidence("manifest.json")
 	if err != nil {
@@ -114,11 +153,14 @@ func declared(r *baseline.Registered) (*refs.Study, error) {
 	if raw, err = r.Evidence(evidence + list[0].Path); err != nil {
 		return nil, err
 	}
-	id, ok := lineage.Declared(raw, m.Synthetic)
+	study, ok := lineage.Declared(raw)
 	if !ok {
 		return nil, nil
 	}
-	return &refs.Study{ID: id, Synthetic: m.Synthetic}, nil
+	if study.Synthetic != m.Synthetic {
+		return nil, access.ErrStudy
+	}
+	return &study, nil
 }
 
 // files lists all of a run but its own record. What it was given counts as input, and

@@ -33,7 +33,7 @@ func TestS01_R18_08_Withdrawn(t *testing.T) {
 	mine, theirs := l.quote(kept, "合成原文甲"), l.quote(dropped, "合成原文乙")
 
 	table, ref := "unit,value\nu1,1\n", measurement(t01)
-	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return []refs.Ref{both}, nil }}
+	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return []refs.Ref{both}, nil }, map[refs.Ref]string{ref: table}}
 	with := func(more ...part) string { return l.run(append(slices.Clone(usual), more...)...) }
 	measured := with(part{"t.csv", "input", table}, part{"measurement.json", "input", beside(ref, table)})
 	base := with(part{"in.csv", "input", "id\n"})

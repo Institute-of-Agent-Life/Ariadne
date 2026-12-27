@@ -212,18 +212,21 @@ func (d disk) end(kind string) (*logEnd, error) {
 // logs are the places of those that somebody reads without a view.
 var logs = map[string][2]string{"measure_log": {"measure-logs", "measures.jsonl"}, "measure_export": {"measure-exports", "exports.jsonl"}}
 
-func (d disk) lines(kind string) ([]json.RawMessage, error) {
+// lines gives the whole lines of a log, and whether there is part of one after them.
+func (d disk) lines(kind string) (all []json.RawMessage, more bool, err error) {
 	b, err := d.root.ReadFile(path.Join(logs[kind][0], d.study.Dir(), logs[kind][1]))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, false, err
 	}
-	all := []json.RawMessage{}
+	all = []json.RawMessage{}
 	for line := range bytes.Lines(b) {
 		if line, ok := bytes.CutSuffix(line, []byte("\n")); ok { // or it is still being written
 			all = append(all, line)
+		} else {
+			more = true
 		}
 	}
-	return all, nil
+	return all, more, nil
 }
 
 // logged reads the only log of a kind. A damaged one still gives the lines that can be
@@ -234,7 +237,7 @@ func logged[T any](d disk, kind string) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := d.lines(kind)
+	all, _, err := d.lines(kind)
 	if err != nil {
 		return nil, err
 	}

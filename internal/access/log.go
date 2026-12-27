@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -69,6 +70,35 @@ type decided struct {
 const endDir = "access-ends"
 
 func endFile(study refs.Study) string { return path.Join(endDir, study.Dir(), "end.json") }
+
+// stamp tells one state of the records of a study from another without reading them. A
+// line makes the log longer and an erasure the end, so a change shows even where the
+// disk keeps only rough times. An interrupted one can have changed only the log.
+type stamp struct{ end, log state }
+
+type state struct {
+	size            int64
+	mode            os.FileMode
+	written, change syscall.Timespec
+}
+
+func (s *Store) stamp(study refs.Study) (stamp, error) {
+	of := func(name string) (state, error) {
+		at, e := s.Work.Lstat(name)
+		if errors.Is(e, os.ErrNotExist) {
+			return state{}, nil
+		} else if e != nil {
+			return state{}, e
+		} else if !at.Mode().IsRegular() {
+			return state{}, refs.ErrDamaged
+		}
+		x := at.Sys().(*syscall.Stat_t)
+		return state{at.Size(), at.Mode(), x.Mtimespec, x.Ctimespec}, nil
+	}
+	end, e := of(endFile(study))
+	log, late := of(home(study, "log.jsonl"))
+	return stamp{end, log}, errors.Join(e, late)
+}
 
 func (s *Store) end(study refs.Study) (end, error) {
 	var x end
@@ -320,6 +350,16 @@ func (b *book) ends() []End {
 
 func (b *book) over(x Entry) bool {
 	return x.Type == license && x.ExpiresAt != nil && !b.now.Before(*x.ExpiresAt)
+}
+
+// next is the first date after now that a license names, or zero.
+func (b *book) next() (out time.Time) {
+	for _, x := range b.lines {
+		if x.ExpiresAt != nil && !b.over(x) && (out.IsZero() || x.ExpiresAt.Before(out)) {
+			out = *x.ExpiresAt
+		}
+	}
+	return out
 }
 
 // lifted says whether a line that ended a permission does so no more. A withdrawal

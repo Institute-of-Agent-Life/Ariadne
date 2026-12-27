@@ -1,6 +1,7 @@
 package origins
 
 import (
+	"fmt"
 	"maps"
 	"path"
 	"slices"
@@ -55,7 +56,10 @@ type sidecar struct {
 }
 
 // measured adds what the tables among the inputs of a run were made from. One that
-// cannot be followed is an error, because nobody knows what it rests on.
+// cannot be followed is an error, because nobody knows what it rests on. That a run has
+// the table of a study does not make it a run of that study: only its declaration, its
+// base and its notes say which one it is of. If none does, all of it is compared with
+// what is over in every study.
 func (s *Store) measured(r *baseline.Registered, x *access.Run) error {
 	if s.Measures == nil {
 		if slices.ContainsFunc(x.Inputs, func(in access.Input) bool { return !in.Script }) {
@@ -78,16 +82,14 @@ func (s *Store) measured(r *baseline.Registered, x *access.Run) error {
 				return err
 			}
 			made(in, of)
-			if !t.Bare {
-				within(x, t.Of.Study)
-			}
 		}
 	}
 	return nil
 }
 
 // noted follows the files that are called notes. One of them says what it is of even if
-// nobody has it on record, and must not be passed over.
+// it is not as it was given out, and must not be passed over. The table that it names is
+// known by its own digest.
 func (s *Store) noted(r *baseline.Registered, x *access.Run) error {
 	for i, f := range x.Inputs {
 		if !strings.HasPrefix(f.Path, evidence) || !strings.EqualFold(path.Base(f.Path), "measurement.json") {
@@ -108,14 +110,24 @@ func (s *Store) noted(r *baseline.Registered, x *access.Run) error {
 		if err != nil {
 			return err
 		}
-		within(x, side.Study)
-		for n := range x.Inputs {
-			if n == i || x.Inputs[n].SHA256 == side.CSV {
-				made(&x.Inputs[n], of)
-			}
+		if err = s.gave(side); err != nil {
+			return fmt.Errorf("%w：%s", err, f.Path)
+		}
+		if made(&x.Inputs[i], of); !slices.Contains(x.Measured, side.Study) {
+			x.Measured = append(x.Measured, side.Study)
 		}
 	}
 	return nil
+}
+
+// gave refuses a note on a table that its measurement never gave out. Any file could be
+// passed off as one of another batch by it.
+func (s *Store) gave(side sidecar) error {
+	list, err := s.tables(side.Study)
+	if err == nil && !slices.Contains(list, measure.Table{SHA256: side.CSV, Of: side.Measurement}) {
+		err = refs.ErrDamaged
+	}
+	return err
 }
 
 // finder gives the tables that a file can be, by its digest. Those of the studies that
@@ -164,12 +176,6 @@ func made(in *access.Input, of []refs.Ref) {
 		if !slices.Contains(in.Of, r) {
 			in.Of = append(in.Of, r)
 		}
-	}
-}
-
-func within(x *access.Run, study refs.Study) {
-	if !slices.Contains(x.Measured, study) {
-		x.Measured = append(x.Measured, study)
 	}
 }
 

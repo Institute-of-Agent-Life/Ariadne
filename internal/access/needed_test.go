@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -65,13 +66,14 @@ var foldersOf = map[string]string{
 	"core-requests":   "core-requests",
 }
 
-// Whatever holds neither content nor a reference to any, so that no source answers for
-// it.
+// Whatever nobody has to be asked about, because it does not make a file one that is
+// needed. The permissions, the leases and what was erased do hold references. They are
+// the records of all this themselves, and stay on purpose.
 var aside = map[string]string{
-	"access":           "the permissions",
-	"access-ends":      "the permissions",
-	"erasures":         "what was erased",
-	"leases":           "who is reading",
+	"access":           "the permissions, with what they are about",
+	"access-ends":      "how the permissions end",
+	"erasures":         "what was erased, with what the runs were made from",
+	"leases":           "who is reading what",
 	"budget":           "amounts",
 	"tree-state":       "what was folded or seen, by the ids of nodes",
 	"channel-settings": "where a model is, without any key",
@@ -90,10 +92,10 @@ var elsewhere = map[string]string{
 	"agent":      "out p04-c records.csv",
 	"assist":     "a b credential evidence",
 	"audit":      "audit.json evidence outputs support",
-	"baseline":   "acceptance.json comparison.json evidence logs missing outputs",
+	"baseline":   "RECEIPTS.jsonl acceptance.json comparison.json evidence logs missing outputs",
 	"branch":     ".files a b evidence manifest.json measurement.json outputs stderr stdout work",
 	"budget":     "confirmed queue reservations",
-	"bundle":     ".tmp-workspace bundle.json decision evidence gaps.json m p preview relocation.json scripts workspace",
+	"bundle":     ".tmp-workspace RECEIPTS.jsonl bundle.json decision evidence gaps.json m p preview relocation.json scripts workspace",
 	"causal":     "evidence output outputs support",
 	"contrast":   "evidence",
 	"decision":   "bundle.json",
@@ -105,23 +107,23 @@ var elsewhere = map[string]string{
 	"inventory":  "audit.json evidence output outputs support",
 	"jobs":       "application ariadne bundle.json pending.json text",
 	"layout":     ".lock conflicts copy envs feedback.jsonl pending.json presets presets.jsonl settings",
-	"library":    "arrivals.jsonl arrivals.lock files start text",
+	"library":    "arrivals.jsonl arrivals.lock arrivals.seal.json files start text",
 	"lineage":    "evidence outputs",
 	"manuscript": "incoming output word x",
-	"measure":    "run.json sets target",
+	"measure":    "RECEIPTS.jsonl run.json sets target",
 	"model":      "application",
 	"origins":    "batches evidence logs",
-	"rawdata":    "batches files",
+	"rawdata":    "DD MM N YYYY batches files",
 	"reasoning":  "files model.json order.jsonl output support",
 	"refs":       ".lock bindings evidence incoming open start",
 	"ruleset":    "rule-proposals rule-scripts rule_adoption",
-	"serve":      "acceptance anchors application code-changes code-grants grant-objects selection.json session",
+	"serve":      "RECEIPTS.jsonl acceptance anchors application code-changes code-grants grant-objects selection.json session",
 	"session":    "activity.jsonl breakpoints pending.json repair.json session.lock",
 	"simulate":   ".run.lock manifest.json output reps results study team terms.json usage.jsonl work",
 	"specdiff":   "evidence",
 	"tree":       "claim direction passage",
 	"trial":      "adoption correct decision end evidence revision revisions start",
-	"trust":      "audit.json output outputs support",
+	"trust":      "RECEIPTS.jsonl audit.json output outputs support",
 	"verify":     "files ledger.json rows.json",
 	"versionfs":  "conflicts",
 	"yuki":       "application client",
@@ -131,8 +133,11 @@ var elsewhere = map[string]string{
 // pathNames finds the names with which the code of the product can begin a path, by
 // package. It takes every text with a slash in it, and what the functions for files are
 // called with, so there are names of other things among them.
-func pathNames(t *testing.T) map[string]map[string]bool {
-	name := regexp.MustCompile(`^\.?[a-z][a-z0-9_-]*(\.[a-z]+)?$`)
+//
+// A new folder of the workspace with the name of one that lies inside another folder of
+// the same package goes unnoticed.
+func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
+	name := regexp.MustCompile(`^\.?[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
 	reads := regexp.MustCompile(`^(Join|Mkdir|MkdirAll|OpenRoot|WriteFile|ReadFile|OpenFile|Create|Open|Rename|Lstat|Stat|ReadDir|Names|Name|File|Read|Publish|Studies|Dir|dir|folder|Sync|Lock|Share|Tree|CleanTree|Clean|History|Keep|Kept)$`)
 	says := regexp.MustCompile(`(?i)(dir|folder|file|name|log|lock)$`)
 	out, consts, asked := map[string]map[string]bool{}, map[string]string{}, map[string]bool{}
@@ -145,7 +150,7 @@ func pathNames(t *testing.T) map[string]map[string]bool {
 		}
 		out[pkg][first] = true
 	}
-	for _, dir := range []string{"..", "../../cmd"} {
+	for _, dir := range dirs {
 		must(t, filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
 			if err == nil && d.IsDir() && d.Name() == "testdata" {
 				return filepath.SkipDir
@@ -212,6 +217,17 @@ func pathNames(t *testing.T) map[string]map[string]bool {
 	return out
 }
 
+// A name counts however it is spelled.
+func TestS01_R18_08_PathNames(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	text := "package jobs\n\nfunc f() { r.MkdirAll(\"reports.v2\", 0700); r.MkdirAll(\"Evidence\", 0700); r.ReadFile(\"Notes.V3/x\") }\n"
+	must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(text), 0600))
+	if got := slices.Sorted(maps.Keys(pathNames(t, dir)["jobs"])); !slices.Equal(got, []string{"Evidence", "Notes.V3", "reports.v2"}) {
+		t.Error(got)
+	}
+}
+
 // A kind or a folder that no source answers for would count as one that nobody needs.
 // So each new one has to be given to a source, or named as one that holds nothing.
 func TestS01_R18_08_NeededIsAll(t *testing.T) {
@@ -248,7 +264,7 @@ func TestS01_R18_08_NeededIsAll(t *testing.T) {
 			t.Errorf("%s answers for nothing", source)
 		}
 	}
-	found := pathNames(t)
+	found := pathNames(t, "..", "../../cmd")
 	for _, in := range slices.Sorted(maps.Keys(found)) {
 		rest := []string{}
 		for _, name := range slices.Sorted(maps.Keys(found[in])) {

@@ -96,6 +96,7 @@ func TestS01_R18_08_TablesUnread(t *testing.T) {
 		"a line out of its place":    {exports, second(`"seq":2`, `"seq":3`), "测量导出记录", 2, 5},
 		"a line of another study":    {exports, second(`"synthetic":true`, `"synthetic":false`), "测量导出记录", 2, 5},
 		"a line without its digest":  {exports, second(`"csv_sha256":"`, `"csv_sha256":"0`), "测量导出记录", 2, 5},
+		"a part of a line is left":   {exports, func(s string) string { return s + `{"seq":3,"measu` }, "测量导出记录", 3, 8},
 		"the last line is gone":      {exports, lastLine, "测量导出记录", 2, 5},
 		"all lines are gone":         {exports, func(string) string { return "" }, "测量导出记录", 1, 2},
 		"another number in a line":   {exports, second(`"rows":`, `"rows":1`), "测量导出记录", 0, 8},
@@ -123,6 +124,16 @@ func TestS01_R18_08_TablesUnread(t *testing.T) {
 	must(t, os.RemoveAll(filepath.Join(c.dir, "measure-log-ends", dir, "measure_export")))
 	_, err = c.Tables(study)
 	is(t, err, refs.ErrDamaged)
+
+	// The very first line was never finished, and nothing says that there was one.
+	c = l.copied(t)
+	c.damage(exports, func(s string) string { return s[:20] })
+	must(t, os.RemoveAll(filepath.Join(c.dir, "measure-log-ends", dir, "measure_export")))
+	_, err = c.Tables(study)
+	var at *Unread
+	if !errors.As(err, &at) || at.What != "测量导出记录" || at.Line != 1 {
+		t.Error(err)
+	}
 }
 
 func (l *lab) raw(t *testing.T, name string) []byte {

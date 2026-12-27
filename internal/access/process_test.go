@@ -68,6 +68,47 @@ func TestS01_R18_08_KilledHolder(t *testing.T) {
 	}
 }
 
+// A withdrawal by another process counts from the next question of a round on, also if
+// nothing but the length of the log tells of it.
+func TestS01_R18_08_RoundBesideProcess(t *testing.T) {
+	if dir := os.Getenv("S01A_WITHDRAW"); dir != "" {
+		_, w := lab(t)
+		w.dir = dir
+		withdraw(t, w.open(), "q2", may, Keep{})
+		return
+	}
+	t.Parallel()
+	for _, rough := range []bool{false, true} {
+		s, w := lab(t)
+		withdraw(t, s, "q1", File(t01, files.Hash([]byte("合成"))), Keep{})
+		o := s.Round()
+		for range 3 {
+			must(t, o.Check(&t01, Original, capture(mays)))
+			must(t, o.Check(&t01, Rerun, Target{Run: "r1"}))
+		}
+		before := len(w.text(logFile))
+		c := exec.Command(os.Args[0], "-test.run=^TestS01_R18_08_RoundBesideProcess$")
+		c.Env = append(os.Environ(), "S01A_WITHDRAW="+w.dir)
+		if out, e := c.CombinedOutput(); e != nil {
+			t.Fatal(e, string(out))
+		}
+		if rough {
+			now, e := s.stamp(t01)
+			must(t, e)
+			if len(w.text(logFile)) == before {
+				t.Fatal("the log is as long as before")
+			}
+			x := o.known[t01]
+			now.log.size = x.at.log.size
+			x.at = now
+			o.known[t01] = x
+		}
+		is(t, "a run", o.Check(&t01, Rerun, Target{Run: "r1"}), ErrRevoked)
+		is(t, "the original", o.Check(&t01, Original, capture(mays)), ErrRevoked)
+		must(t, o.Check(&t01, Original, capture(junes)))
+	}
+}
+
 // Checks run beside a writer without a lock. They never take a log that grows for
 // one that lost something, and see a withdrawal as soon as it is made.
 func TestS01_R18_08_ChecksBesideWriter(t *testing.T) {

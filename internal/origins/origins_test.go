@@ -95,6 +95,20 @@ func TestS01_R18_08_UnderPassage(t *testing.T) {
 	is(t, "a passage has no files", err, refs.ErrKind)
 	_, err = l.Contents(refs.Ref{Study: t01, Kind: "source", ID: "../s1"})
 	is(t, "no id", err, refs.ErrInvalid)
+	bad := now
+	bad.SHA256 = old.SHA256
+	_, err = l.Contents(bad)
+	is(t, "another digest", err, refs.ErrDigest)
+	second := l.work("library/" + t01.Dir() + "/sources/s1/v2.json")
+	text, err := os.ReadFile(second)
+	must(t, err)
+	must(t, os.Remove(second))
+	_, err = l.Contents(now)
+	is(t, "the version that is named is lost", err, refs.ErrDamaged)
+	list, err = l.Contents(old)
+	must(t, err)
+	same(t, "a later one is lost, which nobody can tell", list, digests("合成原文甲。"))
+	must(t, os.WriteFile(second, text, 0600))
 	must(t, os.Remove(l.work("library/"+t01.Dir()+"/sources/s1/v1.json")))
 	if _, err = l.Contents(old); err == nil {
 		t.Error("a version is lost")
@@ -116,10 +130,29 @@ func TestS01_R18_08_ContentsOfBatch(t *testing.T) {
 		if name != "" {
 			must(t, os.Remove(l.work(name)))
 		}
-		got, err := l.Contents(refs.Ref{Study: t01, Kind: "batch", ID: x.batch.ID})
+		got, err := l.Contents(x.batch)
 		must(t, err)
 		same(t, "without "+name, got, want)
 	}
+	bad := x.batch
+	bad.SHA256 = sum("x")
+	_, err := l.Contents(bad)
+	is(t, "another batch", err, refs.ErrDigest)
+
+	// A snapshot also shows which records are gone, and names them.
+	l = open(t)
+	x = l.enter(t01, "2025-06-03", "id,text,date\na1,合成一,2025-05-01\na2,合成二,2025-05-01\n")
+	l.after = &x.batch
+	x = l.enter(t01, "2025-07-03", "id,text,date\na1,合成一,2025-05-01\n")
+	gone, err := os.ReadFile(l.work("raw/" + t01.Dir() + "/batches/" + x.batch.ID + "/deletions_inferred.jsonl"))
+	must(t, err)
+	got, err := l.Contents(x.batch)
+	must(t, err)
+	if len(gone) == 0 || !slices.Contains(got, sum(string(gone))) {
+		t.Errorf("%q: %v", gone, got)
+	}
+	copied := l.run(append(slices.Clone(usual), part{"gone.jsonl", "input", string(gone)})...)
+	is(t, "a run on a copy of it", l.over(x.batch).Check(&t01, access.Derived, access.Target{Run: copied}), access.ErrRevoked)
 }
 
 // A text that was collected twice can be used by either capture. One of which the
@@ -153,11 +186,23 @@ func TestS01_R18_08_Captures(t *testing.T) {
 	_, err = l.Captures(next)
 	is(t, "no study", err, refs.ErrInvalid)
 
+	next = one
+	next.SHA256 = two.SHA256
+	_, err = l.Captures(next)
+	is(t, "another digest", err, refs.ErrDigest)
+
 	name := l.work("captures/" + t01.Dir() + "/" + second.batch.ID + ".jsonl")
 	text, err := os.ReadFile(name)
 	must(t, err)
 	must(t, os.Remove(name))
 	check("one was erased", one, a["合成一"])
+	check("the only one was erased", two)
+	access := l.over(l.enter(other, "2025-08-03", june).batch)
+	_, err = access.CheckVersion(&t01, "original", two)
+	is(t, "nothing shows it", err, refs.ErrNotFound)
+	got, err := access.CheckVersion(&t01, "original", one)
+	must(t, err)
+	same(t, "the other one", []refs.Ref{got}, []refs.Ref{a["合成一"]})
 	must(t, os.WriteFile(name, append(text, "{}\n"...), 0600))
 	_, err = l.Captures(one)
 	is(t, "one is damaged", err, refs.ErrDamaged)
@@ -179,7 +224,7 @@ func TestS01_R18_08_TakesNoLock(t *testing.T) {
 		must(t, err)
 		_, err = l.Contents(x.batch)
 		must(t, err)
-		same(t, "the study of its table", l.of(run).Measured, []refs.Study{t01})
+		same(t, "its table", input(l.of(run), "t.csv").Of, append(held(t01, mayA), x.batch))
 		_, err = l.Contents(refs.Ref{Study: t01, Kind: "run", ID: run})
 		return err
 	}))

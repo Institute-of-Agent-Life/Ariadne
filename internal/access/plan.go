@@ -130,8 +130,9 @@ type Plan struct {
 	Outside  []string `json:"outside"` // cannot be called back
 	Missing  []string `json:"missing"` // sources that did not answer
 	SHA256   string   `json:"plan_sha256"`
-	// Untraced lists the free text of the study by its source. It is neither erased
-	// nor held against an erasure, so the digest leaves it out as well.
+	// Untraced lists the free text of the study by its source. It is not erased, and
+	// keeps no other file from it, so the digest leaves it out. A file that also has
+	// something of the plan is an item, and cannot be chosen.
 	Untraced map[string][]Place `json:"untraced"`
 	// InFlight must be empty before anything is erased. It changes all the time
 	// and is not part of the digest.
@@ -209,6 +210,8 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 			p.content = append(p.content, x)
 		}
 	}
+	// A text that somebody typed keeps the file that it is in, and only that.
+	untraced := p.untraced()
 	out := &Plan{Study: study, Seq: seq, Basis: ends[i], Items: []Item{}, Affected: []Loss{}, Outside: []string{}, Missing: []string{}}
 	if e = p.files(out); e != nil {
 		return nil, nil, e
@@ -224,7 +227,6 @@ func (s *Store) plan(study refs.Study, seq int) (*Plan, *planner, error) {
 	}
 	slices.Sort(out.Outside)
 	out.Outside = slices.Compact(out.Outside)
-	untraced := p.untraced()
 	out.Missing = append(out.Missing, p.missing...)
 	// A source can fail after some files were judged.
 	if len(p.missing) > 0 {
@@ -289,6 +291,7 @@ type planner struct {
 	items    []Item
 	affected []Loss
 	missing  []string
+	typed    []Place // the files with free text
 }
 
 func (p *planner) fail(name string) {
@@ -310,6 +313,7 @@ func (p *planner) ask(fn func(Source) error) {
 // untraced collects the free text of every study that the plan reaches.
 func (p *planner) untraced() map[string][]Place {
 	out, seen := map[string][]Place{}, map[refs.Study]bool{}
+	p.typed = nil
 	for _, r := range p.scope {
 		if seen[r.Study] {
 			continue
@@ -322,7 +326,7 @@ func (p *planner) untraced() map[string][]Place {
 					p.fail(name)
 				}
 				if len(list) > 0 {
-					out[name] = append(out[name], list...)
+					out[name], p.typed = append(out[name], list...), append(p.typed, list...)
 				}
 			}
 		}
@@ -568,7 +572,7 @@ func (p *planner) holders(x *Item) {
 	})
 }
 
-// allows asks again who needs a file right before it is erased.
+// allows asks again who needs a file, and what was typed, right before it is erased.
 func (p *planner) allows(at Place) (bool, error) {
 	i := slices.IndexFunc(p.items, func(x Item) bool { return x.Place == at })
 	if i < 0 || p.items[i].Verdict != Erasable {
@@ -576,7 +580,8 @@ func (p *planner) allows(at Place) (bool, error) {
 	}
 	x := p.items[i]
 	x.Holders, x.KeptBy = slices.Clone(x.Holders), []End{}
-	if p.holders(&x); len(p.missing) > 0 {
+	p.holders(&x)
+	if p.untraced(); len(p.missing) > 0 {
 		return false, unknown(strings.Join(p.missing, "、"), ErrUnwired)
 	}
 	verdict, _ := p.verdict(&x, same, "")
@@ -617,6 +622,10 @@ func (p *planner) verdict(x *Item, state, only string) (string, string) {
 	}
 	if x.Kind != Derived && slices.ContainsFunc(x.Holds, func(r refs.Ref) bool { return len(p.reach[at(r)]) == 0 }) {
 		return Mixed, "同一文件还有未撤的记录"
+	}
+	// The disk may not tell letter case apart.
+	if slices.ContainsFunc(p.typed, func(f Place) bool { return f.Root == x.Root && strings.EqualFold(f.Path, x.Path) }) {
+		return Mixed, "同一文件里有手写的文字"
 	}
 	return Erasable, ""
 }

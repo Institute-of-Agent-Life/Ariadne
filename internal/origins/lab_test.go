@@ -79,6 +79,7 @@ type lab struct {
 	lib   *library.Store
 	m     *measure.Store
 	calls int
+	after *refs.Ref // the batch before the next one, which is then a snapshot
 }
 
 func open(t testing.TB) *lab {
@@ -112,15 +113,21 @@ func (l *lab) enter(study refs.Study, on string, files ...string) table {
 	for i, text := range files {
 		list = append(list, rawdata.Upload{Name: fmt.Sprintf("part-%d.csv", i), Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }})
 	}
-	x, err := l.Raw.Import(study, me, rawdata.ImportRequest{RequestID: l.id(), Origin: rawdata.Origin{Source: "store", CollectedAt: day(on), Window: rawdata.Period{Start: day("2025-01-01"), End: day(on), TZ: "UTC"}, Mode: rawdata.Partial},
+	mode := rawdata.Partial
+	if l.after != nil {
+		mode = rawdata.FullSnapshot
+	}
+	x, err := l.Raw.Import(study, me, rawdata.ImportRequest{RequestID: l.id(), Origin: rawdata.Origin{Source: "store", CollectedAt: day(on), Window: rawdata.Period{Start: day("2025-01-01"), End: day(on), TZ: "UTC"}, Mode: mode, Previous: l.after},
 		Targets: []rawdata.Target{{ExpectedPages: new(1), ReceivedPages: []int{1}}}}, list)
 	must(l.t, err)
-	columns := map[string]rawdata.Field{}
+	columns, roles := map[string]rawdata.Field{}, rawdata.Roles{ID: "id", Text: "text"}
 	head, _, _ := strings.Cut(files[0], "\n")
 	for _, name := range strings.Split(head, ",") {
-		columns[name] = rawdata.Field{Type: "text"}
+		if columns[name] = (rawdata.Field{Type: "text"}); name == "date" {
+			columns[name], roles.EventAt = rawdata.Field{Type: "date", Format: "YYYY-MM-DD", TZ: "UTC"}, name
+		}
 	}
-	o, err := l.Raw.Confirm(study, me, rawdata.FieldsRequest{RequestID: l.id(), Batch: x.Batch, Reading: rawdata.Reading{Columns: columns, Roles: rawdata.Roles{ID: "id", Text: "text"}}})
+	o, err := l.Raw.Confirm(study, me, rawdata.FieldsRequest{RequestID: l.id(), Batch: x.Batch, Reading: rawdata.Reading{Columns: columns, Roles: roles}})
 	must(l.t, err)
 	m, err := l.Raw.SetMeaning(study, me, rawdata.MeaningRequest{RequestID: l.id(), Batch: o.Batch.Ref, Meaning: rawdata.Meaning{Unit: "一条记录", GeneratedBy: "合成程序", Population: "合成的人"}})
 	must(l.t, err)

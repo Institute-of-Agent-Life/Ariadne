@@ -175,7 +175,7 @@ func TestS01_R18_08_TableChanged(t *testing.T) {
 }
 
 // Two studies can have the same id, and a table that is the same in both. Each run goes
-// by its own study, and one on a table that only the other has is of both.
+// by its own study, and one on a table that only the other has rests on that one.
 func TestS01_R18_08_TableOfSameID(t *testing.T) {
 	t.Parallel()
 	l, actual := open(t), refs.Study{ID: t01.ID}
@@ -191,26 +191,41 @@ func TestS01_R18_08_TableOfSameID(t *testing.T) {
 		}
 		csv = made
 	}
-	only = string(l.exported(l.dataset(actual, nil, l.enter(actual, "2025-06-03", june+"a3,合成三\n"))).CSV)
+	later := june + "a3,合成三\n"
+	extra := l.enter(actual, "2025-06-03", later)
+	second := extra.batch
+	only = string(l.exported(l.dataset(actual, nil, extra)).CSV)
 	run, mixed := l.on(part{"t.csv", "input", csv}), l.on(part{"t.csv", "input", only})
-	same(t, "its study", l.of(run).Measured, []refs.Study{t01})
+	same(t, "where it is from", input(l.of(run), "t.csv").Of, append(held(t01, mayA), batches[t01]))
 	numbers := l.of(l.on(part{"t.csv", "input", bare([]byte(only))}))
 	same(t, "numbers that only the other has", numbers.Measured, nil)
 	same(t, "and where they are from", input(numbers, "t.csv").Of, nil)
-	is(t, "of both", l.over(batches[actual]).Check(&t01, access.Derived, access.Target{Run: mixed}), access.ErrStudy)
+	same(t, "a table that only the other has", input(l.of(mixed), "t.csv").Of, append(held(actual, later), second))
+	is(t, "on it", l.over(second).Check(&t01, access.Derived, access.Target{Run: mixed}), access.ErrRevoked)
+	l.over(batches[actual])
 	is(t, "over in the other", l.permits().Check(&t01, access.Derived, access.Target{Run: run}), nil)
 	is(t, "over in its own", l.over(batches[t01]).Check(&t01, access.Derived, access.Target{Run: run}), access.ErrRevoked)
 }
 
-// A run that names no study can have its tables from any.
+// A run that names no study can have its tables from any. It is of no study for that, so
+// the rest of it is compared with what is over in all of them.
 func TestS01_R18_08_TableOfNoStudy(t *testing.T) {
 	t.Parallel()
 	l := open(t)
 	may := l.enter(t01, "2025-05-03", mayA)
 	x := l.exported(l.dataset(t01, nil, may))
 	id, numbers := l.run(usual[0], part{"t.csv", "input", string(x.CSV)}), l.run(usual[0], part{"t.csv", "input", bare(x.CSV)})
-	same(t, "the study of the table", l.of(id).Measured, []refs.Study{t01})
-	same(t, "the study of the numbers", l.of(numbers).Measured, nil)
+	for _, id := range []string{id, numbers} {
+		if run := l.of(id); len(run.Measured) > 0 || len(input(run, "t.csv").Of) != 2 {
+			t.Error(run)
+		}
+	}
+	also := l.run(usual[0], part{"t.csv", "input", string(x.CSV)}, part{"b.csv", "input", june})
+	must(t, l.permits().Check(nil, access.Derived, access.Target{Run: also}))
+	b := l.over(l.enter(other, "2025-06-03", june).batch)
+	is(t, "another input is over in another study", b.Check(nil, access.Derived, access.Target{Run: also}), access.ErrRevoked)
+	is(t, "whatever the caller says", b.Check(&t01, access.Derived, access.Target{Run: also}), access.ErrRevoked)
+	must(t, b.Check(&t01, access.Derived, access.Target{Run: id}))
 	a := l.over(may.batch)
 	is(t, "a table", a.Check(nil, access.Derived, access.Target{Run: id}), access.ErrRevoked)
 	is(t, "its numbers", a.Check(nil, access.Derived, access.Target{Run: numbers}), access.ErrRevoked)
@@ -271,5 +286,30 @@ func TestS01_R18_08_TablesUnread(t *testing.T) {
 	var at *measure.Unread
 	if !errors.As(err, &at) || at.Study != t01 || at.Line != 1 {
 		t.Error(err)
+	}
+}
+
+// A note can only speak for a table that its measurement gave out. Otherwise any file
+// would count as one of another batch.
+func TestS01_R18_08_NoteOfAnotherTable(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(t01, "2025-05-03", mayA)
+	x := l.exported(l.dataset(t01, nil, l.enter(t01, "2025-06-03", june)))
+	note := func(table string) part {
+		return part{"data/measurement.json", "input", beside(x.Measurement, table)}
+	}
+	a := l.over(may.batch)
+	must(t, a.Check(&t01, access.Derived, access.Target{Run: l.on(note(string(x.CSV)), part{"t.csv", "input", string(x.CSV)})}))
+	id := l.on(note(mayA), part{"in.csv", "input", mayA})
+	is(t, "a use", a.Check(&t01, access.Derived, access.Target{Run: id}), access.ErrUnknown)
+	_, err := l.Run(id)
+	if is(t, "the run", err, refs.ErrDamaged); err == nil || !strings.Contains(err.Error(), "data/measurement.json") {
+		t.Error(err)
+	}
+	sound := l.on(note(string(x.CSV)))
+	must(t, os.WriteFile(l.work("measure-exports/"+t01.Dir()+"/exports.jsonl"), []byte("{}\n"), 0600))
+	if _, err = l.Run(sound); err == nil || !strings.Contains(err.Error(), "data/measurement.json") {
+		t.Error("nobody knows what it gave out:", err)
 	}
 }

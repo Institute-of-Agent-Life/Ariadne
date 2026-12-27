@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/measure"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -70,19 +72,29 @@ func TestS01_R18_08_RunStudy(t *testing.T) {
 	l := open(t)
 	script := usual[0]
 	for name, files := range map[string][]part{
-		"none":          {script},
-		"two":           {script, usual[1], {"b.lineage.json", "support", declares}},
-		"broken":        {script, {"base.lineage.json", "support", "{"}},
-		"another form":  {script, {"base.lineage.json", "support", `{"schema":"x","study":{"id":"t01"},"synthetic":true}`}},
-		"not synthetic": {script, {"base.lineage.json", "support", `{"schema":"ariadne.lineage/v1","study":{"id":"t01"},"synthetic":false}`}},
-		"told twice":    {script, {"base.lineage.json", "support", `{"schema":"ariadne.lineage/v1","study":{"id":"t01"},"study":{"id":"t02"},"synthetic":true}`}},
-		"no name":       {script, {"base.lineage.json", "support", `{"schema":"ariadne.lineage/v1","study":{"id":"../t01"},"synthetic":true}`}},
-		"as an input":   {script, {"base.lineage.json", "input", declares}},
+		"none":         {script},
+		"two":          {script, usual[1], {"b.lineage.json", "support", declares}},
+		"broken":       {script, {"base.lineage.json", "support", "{"}},
+		"another form": {script, {"base.lineage.json", "support", `{"schema":"x","study":{"id":"t01"},"synthetic":true}`}},
+		"neither":      {script, {"base.lineage.json", "support", `{"schema":"ariadne.lineage/v1","study":{"id":"t01"},"synthetic":"no"}`}},
+		"told twice":   {script, {"base.lineage.json", "support", `{"schema":"ariadne.lineage/v1","study":{"id":"t01"},"study":{"id":"t02"},"synthetic":true}`}},
+		"no name":      {script, {"base.lineage.json", "support", `{"schema":"ariadne.lineage/v1","study":{"id":"../t01"},"synthetic":true}`}},
+		"as an input":  {script, {"base.lineage.json", "input", declares}},
 	} {
 		if x := l.of(l.run(files...)); x.Study != nil {
 			t.Errorf("%s: %v", name, *x.Study)
 		}
 	}
+	// A declaration of the real study in a synthetic run is not none, whatever a note
+	// says beside it.
+	id := l.run(script, part{"base.lineage.json", "support", strings.Replace(declares, "true", "false", 1)})
+	_, err := l.Run(id)
+	is(t, "not synthetic", err, access.ErrStudy)
+	_, err = l.permits().Study(id)
+	if is(t, "its study", err, access.ErrStudy); errors.Is(err, access.ErrUnknown) {
+		t.Error("it is known what is wrong", err)
+	}
+	is(t, "a use", l.over(l.enter(t01, "2025-05-03", mayA).batch).Check(nil, access.Derived, access.Target{Run: id}), access.ErrStudy)
 }
 
 // What cannot be believed is an error, and never a run that rests on nothing.
@@ -178,6 +190,10 @@ func TestS01_R18_08_RunErased(t *testing.T) {
 	must(t, err)
 	must(t, os.Remove(filepath.Join(l.Runs, id, "evidence/files/in.csv")))
 	same(t, "one input is gone", l.of(id).Inputs, made.Inputs)
+	// Nobody erased it. The record is whole, and tells what the run rests on.
+	l.Erased = func(string) (access.Finding, error) { return access.Finding{State: access.Damaged}, nil }
+	same(t, "one input is lost", l.of(id).Inputs, made.Inputs)
+	l.Erased = nil
 	must(t, os.Remove(filepath.Join(l.Runs, id, "comparison.json")))
 	must(t, os.Remove(filepath.Join(l.Runs, id, "run.json")))
 	if _, err = l.Contents(ref); err == nil {
@@ -204,10 +220,21 @@ func measurement(study refs.Study) refs.Ref {
 	return refs.Ref{Study: study, Kind: "measurement", ID: "m1", Version: 1, SHA256: sum("m1")}
 }
 
-// told answers for measurements that nobody has made.
+// told answers for measurements that nobody has made. Each gave out one table.
 type told struct {
 	Measures
 	sets func(refs.Ref) ([]refs.Ref, error)
+	gave map[refs.Ref]string
+}
+
+func (x told) Tables(study refs.Study) ([]measure.Table, error) {
+	out, err := x.Measures.Tables(study)
+	for of, text := range x.gave {
+		if of.Study == study {
+			out = append(out, measure.Table{SHA256: sum(text), Of: of})
+		}
+	}
+	return out, err
 }
 
 func (x told) Datasets(of refs.Ref) ([]refs.Ref, error) { return x.sets(of) }
@@ -236,10 +263,12 @@ func TestS01_R18_08_RunMeasured(t *testing.T) {
 	is(t, "nobody can follow it", err, refs.ErrKind)
 	_, err = l.Run(with(part{"data/rest.csv", "input", "unit\nu2\n"}))
 	is(t, "nobody can tell whether it is a table", err, refs.ErrKind)
-	asked := []refs.Ref{}
-	l.Measures = told{l.m, func(r refs.Ref) ([]refs.Ref, error) { asked = append(asked, r); return []refs.Ref{d}, nil }}
+	asked, gave := map[refs.Ref]bool{}, map[refs.Ref]string{ref: table, measurement(other): table}
+	l.Measures = told{l.m, func(r refs.Ref) ([]refs.Ref, error) { asked[r] = true; return []refs.Ref{d}, nil }, gave}
 	x := l.of(id)
-	same(t, "asked", asked, []refs.Ref{ref})
+	if len(asked) != 1 || !asked[ref] {
+		t.Error("asked", asked)
+	}
 	same(t, "study", x.Measured, []refs.Study{t01})
 	same(t, "the table", input(x, "data/any.csv").Of, want)
 	same(t, "what is beside it", input(x, "data/Measurement.json").Of, want)
@@ -254,10 +283,10 @@ func TestS01_R18_08_RunMeasured(t *testing.T) {
 			t.Errorf("%s: %s", name, text)
 		}
 	}
-	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return nil, nil }}
+	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return nil, nil }, gave}
 	_, err = l.Run(id)
 	is(t, "made from nothing", err, refs.ErrNotFound)
-	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return nil, refs.ErrDamaged }}
+	l.Measures = told{l.m, func(refs.Ref) ([]refs.Ref, error) { return nil, refs.ErrDamaged }, gave}
 	_, err = l.Run(id)
 	is(t, "lost", err, refs.ErrDamaged)
 }
@@ -268,8 +297,19 @@ func (l *lab) propose(base, request string, replace ...branch.Replace) *branch.P
 	l.t.Helper()
 	p := &branch.Proposal{Schema: "ariadne.proposal/v1", ID: "prop-" + sum(base + "\n" + request)[:32]}
 	p.RequestID, p.Scope, p.Replace = request, "inputs", replace
-	p.Base.Run = base
+	p.Base.Run, p.Base.RunSHA256 = base, l.sealed(base)
 	p.Changes = []branch.Change{{Lever: "inputs", Old: "a", New: "b"}}
+	if slices.ContainsFunc(replace, func(r branch.Replace) bool { return r.Role == "script" }) {
+		p.Code = &branch.Code{ID: "cc-1", SHA256: sum("cc-1"), Impact: branch.Impact{Scope: "inputs", Keys: []string{}}}
+	}
+	l.store(p)
+	return p
+}
+
+// store writes a proposal under the digest of its content.
+func (l *lab) store(p *branch.Proposal) {
+	l.t.Helper()
+	p.ContentSHA256 = ""
 	raw, err := json.Marshal(p)
 	must(l.t, err)
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -283,11 +323,18 @@ func (l *lab) propose(base, request string, replace ...branch.Replace) *branch.P
 	must(l.t, err)
 	must(l.t, os.MkdirAll(l.work("proposals/"+p.ID), 0700))
 	must(l.t, os.WriteFile(l.work("proposals/"+p.ID+"/proposal.json"), raw, 0600))
-	return p
+}
+
+// sealed is the digest of the record of a run.
+func (l *lab) sealed(id string) string {
+	l.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(l.Runs, id, "run.json"))
+	must(l.t, err)
+	return sum(string(raw))
 }
 
 func derivation(p *branch.Proposal) *baseline.Derivation {
-	d := &baseline.Derivation{Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: p.Base.Run}
+	d := &baseline.Derivation{Proposal: p.ID, ContentSHA256: p.ContentSHA256, BaseRun: p.Base.Run, BaseRunSHA256: p.Base.RunSHA256}
 	for _, r := range p.Replace {
 		d.Replace = append(d.Replace, baseline.Replacement{Path: r.Path, Role: r.Role, OldSHA256: r.Old, SHA256: r.SHA256})
 	}
@@ -300,7 +347,8 @@ func TestS01_R18_08_RunReplaced(t *testing.T) {
 	t.Parallel()
 	l := open(t)
 	base := l.run(append(slices.Clone(usual), part{"in.csv", "input", mayA})...)
-	from := refs.Ref{Study: t01, Kind: "run", ID: "tool-1", SHA256: sum("tool-1")}
+	tool := l.run(usual...)
+	from := refs.Ref{Study: t01, Kind: "run", ID: tool, SHA256: l.sealed(tool)}
 	next := l.run(append(slices.Clone(usual), part{"in.csv", "input", "made\n"}, part{"rest.csv", "input", "id\n"})...)
 	change := branch.Replace{Path: "in.csv", Role: "input", Old: sum(mayA), SHA256: sum("made\n"), Source: branch.Source{Output: &branch.Archived{Run: from, Path: "made.txt"}}}
 	p := l.propose(base, "one", change)
@@ -312,19 +360,60 @@ func TestS01_R18_08_RunReplaced(t *testing.T) {
 	same(t, "replaced", input(x, "in.csv").Of, []refs.Ref{from})
 	same(t, "not replaced", input(x, "rest.csv").Of, nil)
 
-	lost := change
+	lost, old := change, *change.Source.Output
 	lost.Path = "lost.csv"
+	old.Run.SHA256 = sum("x")
+	for name, tc := range map[string]struct {
+		change func(*branch.Replace)
+		says   string
+	}{
+		"other bytes in the archive": {func(r *branch.Replace) { r.SHA256 = sum("x") }, "in.csv"},
+		"another role": {func(r *branch.Replace) {
+			r.Role, r.Source = "script", branch.Source{Script: &branch.ScriptSource{Upload: r.SHA256}}
+		}, "in.csv"},
+		"another run as the source": {func(r *branch.Replace) { r.Source.Output = &old }, "来源运行 " + tool},
+	} {
+		r := change
+		tc.change(&r)
+		l.derive(next, derivation(l.propose(base, name, r)))
+		if _, err := l.Run(next); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The proposal and the record agree on a base that is not the one in the archive.
+	other := l.propose(base, "other", change)
+	d := derivation(other)
+	d.BaseRunSHA256 = sum("x")
+	l.derive(next, d)
+	_, err := l.Run(next)
+	if is(t, "another base in the record", err, refs.ErrDigest); err == nil || !strings.Contains(err.Error(), "基准运行 "+base) {
+		t.Error(err)
+	}
+	mistaken := l.propose(base, "mistaken", change)
+	mistaken.Base.RunSHA256 = sum("x")
+	l.store(mistaken)
 	another := l.propose(base, "two", change)
 	for name, d := range map[string]*baseline.Derivation{
 		"another content": func() *baseline.Derivation { d := derivation(p); d.ContentSHA256 = sum("x"); return d }(),
-		"another base":    func() *baseline.Derivation { d := derivation(p); d.BaseRun = next; return d }(),
-		"another file":    func() *baseline.Derivation { d := derivation(p); d.Replace[0].Path = "rest.csv"; return d }(),
-		"other bytes":     func() *baseline.Derivation { d := derivation(p); d.Replace[0].SHA256 = sum("x"); return d }(),
-		"one more":        func() *baseline.Derivation { d := derivation(p); d.Replace = append(d.Replace, d.Replace[0]); return d }(),
-		"no such file":    derivation(l.propose(base, "three", lost)),
-		"no proposal":     func() *baseline.Derivation { d := derivation(p); d.Proposal = "prop-0"; return d }(),
-		"no id":           func() *baseline.Derivation { d := derivation(p); d.Proposal = "../x"; return d }(),
-		"no base":         func() *baseline.Derivation { d := derivation(p); d.BaseRun = ""; return d }(),
+		"another base": func() *baseline.Derivation {
+			d := derivation(p)
+			d.BaseRun = tool
+			d.BaseRunSHA256 = l.sealed(tool)
+			return d
+		}(),
+		"another base in the proposal": func() *baseline.Derivation {
+			d := derivation(mistaken)
+			d.BaseRunSHA256 = l.sealed(base)
+			return d
+		}(),
+		"another file": func() *baseline.Derivation { d := derivation(p); d.Replace[0].Path = "rest.csv"; return d }(),
+		"other bytes":  func() *baseline.Derivation { d := derivation(p); d.Replace[0].SHA256 = sum("x"); return d }(),
+		"one more":     func() *baseline.Derivation { d := derivation(p); d.Replace = append(d.Replace, d.Replace[0]); return d }(),
+		"no such file": derivation(l.propose(base, "three", lost)),
+		"another old":  func() *baseline.Derivation { d := derivation(p); d.Replace[0].OldSHA256 = sum("x"); return d }(),
+		"no proposal":  func() *baseline.Derivation { d := derivation(p); d.Proposal = "prop-0"; return d }(),
+		"no id":        func() *baseline.Derivation { d := derivation(p); d.Proposal = "../x"; return d }(),
+		"no base":      func() *baseline.Derivation { d := derivation(p); d.BaseRun = ""; return d }(),
 	} {
 		l.derive(next, d)
 		if _, err := l.Run(next); err == nil {
@@ -333,7 +422,7 @@ func TestS01_R18_08_RunReplaced(t *testing.T) {
 	}
 	unnamed := l.run(usual[0], part{"in.csv", "input", "made\n"})
 	l.derive(unnamed, derivation(p))
-	_, err := l.Run(unnamed)
+	_, err = l.Run(unnamed)
 	is(t, "of no study", err, refs.ErrDamaged)
 	l.derive(next, derivation(another))
 	l.of(next)
@@ -341,7 +430,7 @@ func TestS01_R18_08_RunReplaced(t *testing.T) {
 	if _, err := l.Run(next); err == nil {
 		t.Error("the proposal is damaged")
 	}
-	d := derivation(p)
+	d = derivation(p)
 	d.Replace = nil // no input was replaced, so the proposal says nothing about them
 	l.derive(next, d)
 	same(t, "nothing replaced", input(l.of(next), "in.csv").Of, nil)
@@ -351,4 +440,27 @@ func TestS01_R18_08_RunReplaced(t *testing.T) {
 		_, err = l.Run(next)
 		is(t, "derived from "+base, err, refs.ErrDamaged)
 	}
+}
+
+// The table of a measurement can take the place of an input as well. It is known by its
+// content. A script of another run is the work of the researcher, and is not followed.
+func TestS01_R18_08_RunReplacedByTable(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	may := l.enter(t01, "2025-05-03", mayA)
+	table := string(l.exported(l.dataset(t01, nil, may)).CSV)
+	tool := l.run(usual...)
+	base := l.run(append(slices.Clone(usual), part{"in.csv", "input", "id\n"})...)
+	next := l.run(append(slices.Clone(usual), part{"in.csv", "input", table})...)
+	made, script := measurement(t01), refs.Ref{Study: t01, Kind: "run", ID: tool, SHA256: l.sealed(tool)}
+	l.derive(next, derivation(l.propose(base, "table", branch.Replace{Path: "in.csv", Role: "input", Old: sum("id\n"), SHA256: sum(table), Source: branch.Source{Measurement: &made, File: "csv"}})))
+	copied := l.run(part{"calc.sh", "script", program}, usual[1], usual[2])
+	l.derive(copied, derivation(l.propose(base, "script", branch.Replace{Path: "calc.sh", Role: "script", Old: sum("x"), SHA256: sum(program), Source: branch.Source{Script: &branch.ScriptSource{Run: &script, Path: "calc.sh"}}})))
+	a := l.over(may.batch)
+	is(t, "on a table", a.Check(&t01, access.Derived, access.Target{Run: next}), access.ErrRevoked)
+	is(t, "its base", a.Check(&t01, access.Derived, access.Target{Run: base}), nil)
+	_, err := a.RevokeLocked(t01, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "run", Ref: &script}})
+	must(t, err)
+	is(t, "the run of the script", a.Check(&t01, access.Derived, access.Target{Run: tool}), access.ErrRevoked)
+	is(t, "with its script", a.Check(&t01, access.Derived, access.Target{Run: copied}), nil)
 }

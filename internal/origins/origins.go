@@ -5,6 +5,7 @@ package origins
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"slices"
@@ -92,6 +93,8 @@ func (s *Store) capture(ref refs.Ref) ([]refs.Ref, refs.Ref, error) {
 }
 
 // dataset lists the batches of a dataset and of its joins, or the origin of one item.
+// That is where the capture itself is from, which holds whether or not the dataset kept
+// it. Whoever reads the dataset compares its items.
 func (s *Store) dataset(ref refs.Ref, item *refs.Ref) ([]refs.Ref, error) {
 	x, err := load[rawdata.Dataset](s, ref, "dataset")
 	if err != nil {
@@ -135,19 +138,28 @@ func (s *Store) Contents(ref refs.Ref) ([]string, error) {
 	case "source":
 		return s.originals(ref)
 	case "batch":
-		_, b, err := s.batch(ref.Study, ref.ID)
+		now, b, err := s.batch(ref.Study, ref.ID)
+		if err == nil && ref.SHA256 != "" && ref.SHA256 != now.SHA256 {
+			err = refs.ErrDigest
+		}
 		if err != nil {
 			return nil, err
 		}
 		out := []string{b.CapturesSHA256, b.TextsSHA256}
+		if b.InferredSHA256 != fs.Hash(nil) {
+			out = append(out, b.InferredSHA256)
+		}
 		for _, f := range b.Files {
 			out = append(out, f.SHA256)
 		}
 		return out, nil
 	case "run":
-		x, err := s.Run(ref.ID)
+		x, r, err := s.archived(ref.ID)
 		if err != nil {
 			return nil, err
+		}
+		if r != nil {
+			r.Close()
 		}
 		out := []string{}
 		for _, f := range x.Outputs {
@@ -160,7 +172,8 @@ func (s *Store) Contents(ref refs.Ref) ([]string, error) {
 	return nil, refs.ErrKind
 }
 
-// originals are the files of all versions of a source.
+// originals are the files of all versions of a source. The one that the reference names
+// has to be among them. A later one that is lost cannot be told from one that never was.
 func (s *Store) originals(ref refs.Ref) ([]string, error) {
 	if !plain(ref) {
 		return nil, refs.ErrInvalid
@@ -179,20 +192,27 @@ func (s *Store) originals(ref refs.Ref) ([]string, error) {
 			last = max(last, n)
 		}
 	}
+	if last == 0 {
+		return nil, refs.ErrNotFound
+	}
+	if last < ref.Version {
+		return nil, fmt.Errorf("%w：%s 第 %d 版", refs.ErrDamaged, ref.ID, ref.Version)
+	}
 	for n := range last {
-		ref.Version = n + 1
-		b, err := s.Raw.Journal.Root.ReadFile(name(ref))
+		at := ref
+		at.Version = n + 1
+		b, err := s.Raw.Journal.Root.ReadFile(name(at))
 		if err != nil {
 			return nil, err
+		}
+		if at.Version == ref.Version && ref.SHA256 != "" && fs.Hash(b) != ref.SHA256 {
+			return nil, refs.ErrDigest
 		}
 		x, err := refs.Read[library.Source](refs.Object{Content: b})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, x.File.SHA256)
-	}
-	if last == 0 {
-		return nil, refs.ErrNotFound
 	}
 	return out, nil
 }

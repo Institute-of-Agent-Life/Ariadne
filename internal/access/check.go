@@ -6,7 +6,7 @@ import (
 	"os"
 	"path"
 	"slices"
-	"sync"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -105,6 +105,9 @@ func (o *Round) read(id string) (Run, error) {
 	if broken == nil && old.State == Gap {
 		return old.Made, nil
 	}
+	if errors.Is(e, ErrStudy) {
+		return Run{}, ErrStudy
+	}
 	return Run{}, unknown("运行来源", errors.Join(e, broken))
 }
 
@@ -195,26 +198,69 @@ func (s *Store) Check(study *refs.Study, use Use, t Target) error {
 	return s.Round().Check(study, use, t)
 }
 
-// Round answers many questions by one look at the records. What it has read once
-// it does not read again, so it serves one request, or one section under a lock,
-// and only one goroutine. After that a withdrawal would go unnoticed.
+// Round answers many questions without reading everything again for each. Before each
+// it looks whether the permissions that it has read are still those on disk and none
+// has run out since. If not it forgets all, so that no withdrawal goes unnoticed. It
+// serves one goroutine.
 type Round struct {
-	s        *Store
-	idle     func() bool
-	origins  func() Origins
-	known    map[refs.Study][]End
-	runs     map[string]Run
-	contents map[mark][]string
+	s    *Store
+	busy bool // some permission was recorded, which stays so
+	memory
 }
 
-func (s *Store) Round() *Round {
-	return &Round{s, sync.OnceValue(s.idle), sync.OnceValue(func() Origins { return s.Origins.Round() }), map[refs.Study][]End{}, map[string]Run{}, map[mark][]string{}}
+// memory is what a round has read.
+type memory struct {
+	asked    Origins
+	known    map[refs.Study]known
+	runs     map[string]Run
+	contents map[refs.Ref][]string
+}
+
+// known is what is over in a study, as long as its records are as they were and the
+// next date has not come.
+type known struct {
+	ends []End
+	at   stamp
+	next time.Time // zero if there is none
+}
+
+func (s *Store) Round() *Round { return &Round{s: s, memory: nothing()} }
+
+func nothing() memory {
+	return memory{known: map[refs.Study]known{}, runs: map[string]Run{}, contents: map[refs.Ref][]string{}}
+}
+
+func (o *Round) idle() bool { return !o.busy }
+
+func (o *Round) origins() Origins {
+	if o.asked == nil {
+		o.asked = o.s.Origins.Round()
+	}
+	return o.asked
+}
+
+// begin makes the round fit for one more question. A study of which the records cannot
+// be read any more is refused when it is asked about, and stops no other.
+func (o *Round) begin() {
+	if !o.busy && o.s.idle() {
+		return
+	}
+	o.busy = true
+	for study, x := range o.known {
+		at, e := o.s.stamp(study)
+		over, late := o.s.passed(study, x.next)
+		if e != nil || late != nil || at != x.at || over {
+			o.memory = nothing()
+			return
+		}
+	}
 }
 
 // idle says that no permission was ever recorded here, in any study. Then nothing
 // has to be asked about where a thing came from, and one that cannot tell is not
 // refused for that. A folder that only registers work in progress counts as none.
-// Anything else does not, whether it is known, left over or unreadable.
+// Anything else does not, whether it is known, left over or unreadable, and neither
+// does something else by the name of such a folder.
 func (s *Store) idle() bool {
 	for _, dir := range []string{endDir, "erasures"} {
 		if _, e := lstat(s.Work, dir); !errors.Is(e, os.ErrNotExist) {
@@ -224,11 +270,16 @@ func (s *Store) idle() bool {
 	list, e := names(s.Work, "access")
 	return e == nil && !slices.ContainsFunc(list, func(name string) bool {
 		if path.Join("access", name) == identity {
-			return false
+			id, e := workspaceID(s.Work)
+			return e != nil || id == ""
 		}
 		in, e := names(s.Work, path.Join("access", name))
 		_, _, study := fs.ParseStudy(name)
-		return e != nil || !study || slices.ContainsFunc(in, func(name string) bool { return name != "leases" })
+		if e != nil || !study || slices.ContainsFunc(in, func(name string) bool { return name != "leases" }) {
+			return true
+		}
+		_, e = names(s.Work, path.Join("access", name, "leases"))
+		return e != nil
 	})
 }
 
@@ -386,6 +437,7 @@ func (o *Round) walk(study *refs.Study) (*walk, error) {
 	if study != nil && !fs.ID(study.ID) {
 		return nil, refs.ErrInvalid
 	}
+	o.begin()
 	return &walk{Round: o, study: study, seen: map[sight]bool{}}, nil
 }
 
@@ -393,14 +445,20 @@ func (o *Round) walk(study *refs.Study) (*walk, error) {
 // that is damaged stops nothing but its own study.
 func (w *walk) in(list ...refs.Study) (out []End, _ error) {
 	for _, study := range list {
-		if _, ok := w.known[study]; !ok {
+		x, ok := w.known[study]
+		if !ok {
+			at, e := w.s.stamp(study) // before the log, so that a change meanwhile shows later
+			if e != nil {
+				return nil, unknown("许可记录", e)
+			}
 			b, e := w.s.open(study)
 			if e != nil {
 				return nil, e
 			}
-			w.known[study] = b.ends()
+			x = known{b.ends(), at, b.next()}
+			w.known[study] = x
 		}
-		out = append(out, w.known[study]...)
+		out = append(out, x.ends...)
 	}
 	return out, nil
 }
@@ -583,7 +641,7 @@ func (o *Round) content(r refs.Ref) ([]string, error) {
 	if r.Kind == kindFile {
 		return []string{r.SHA256}, nil
 	}
-	if list, ok := o.contents[markOf(r)]; ok {
+	if list, ok := o.contents[r]; ok {
 		return list, nil
 	}
 	list, e := o.origins().Contents(r)
@@ -594,6 +652,6 @@ func (o *Round) content(r refs.Ref) ([]string, error) {
 		return nil, unknown("所撤内容的摘要", refs.ErrDamaged)
 	}
 	list = slices.DeleteFunc(slices.Clone(list), func(sha string) bool { return sha == empty })
-	o.contents[markOf(r)] = list
+	o.contents[r] = list
 	return list, nil
 }
