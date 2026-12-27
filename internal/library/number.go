@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
 // A value may leave out the zero before the decimal point, as many journals do.
@@ -71,9 +73,9 @@ func numberAt(text []rune, at Span) (number, bool) {
 	return parseNumber(string(text[from:to]))
 }
 
-// intervalAt reads [a, b], (a, b), "a 至 b" or "a to b". Full-width brackets and
-// commas count as the plain ones.
-func intervalAt(text []rune, at Span) (low, high number, ok bool) {
+// intervalAt reads [a, b], (a, b), "a 至 b" or "a to b" and returns the ends as they
+// are printed. Full-width brackets and commas count as the plain ones.
+func intervalAt(text []rune, at Span) (low, high string, ok bool) {
 	from, to := at[0], at[1]
 	if from < 0 || to-from < 3 || to > len(text) {
 		return low, high, false
@@ -88,8 +90,9 @@ func intervalAt(text []rune, at Span) (low, high number, ok bool) {
 			if r != ',' {
 				continue
 			}
-			low, ok = parseNumber(strings.TrimSpace(inner[:i]))
-			if high, two := parseNumber(strings.TrimSpace(inner[i+1:])); ok && two {
+			low, high = strings.TrimSpace(inner[:i]), strings.TrimSpace(inner[i+1:])
+			_, left := parseNumber(low)
+			if _, right := parseNumber(high); left && right {
 				return low, high, true
 			}
 		}
@@ -107,9 +110,9 @@ func intervalAt(text []rune, at Span) (low, high number, ok bool) {
 			for b < to && unicode.IsSpace(text[b]) {
 				b++
 			}
-			low, ok = numberAt(text, Span{from, a})
-			if high, two := numberAt(text, Span{b, to}); ok && two {
-				return low, high, true
+			_, left := numberAt(text, Span{from, a})
+			if _, right := numberAt(text, Span{b, to}); left && right {
+				return string(text[from:a]), string(text[b:to]), true
 			}
 		}
 	}
@@ -136,6 +139,81 @@ func (x Statistic) matches(text []rune, start int) bool {
 	if x.Interval == nil || x.IntervalSpan == nil {
 		return x.Interval == nil && x.IntervalSpan == nil
 	}
+	ends := [2]number{}
 	low, high, ok := intervalAt(text, shift(*x.IntervalSpan))
-	return ok && same(low, x.Interval[0]) && same(high, x.Interval[1])
+	ends[0], _ = parseNumber(low)
+	ends[1], _ = parseNumber(high)
+	return ok && same(ends[0], x.Interval[0]) && same(ends[1], x.Interval[1])
+}
+
+// Figure is a number of a quote as it is printed, and Interval a range of two.
+// Spans count from the start of the quote.
+type Figure struct {
+	Value   string `json:"value"`
+	Span    Span   `json:"span"`
+	Percent bool   `json:"percent"`
+}
+
+type Interval struct {
+	Values  [2]string `json:"values"`
+	Span    Span      `json:"span"`
+	Percent bool      `json:"percent"`
+}
+
+type Figures struct {
+	Numbers   []Figure   `json:"numbers"`
+	Intervals []Interval `json:"intervals"`
+}
+
+// Figures finds the numbers that a claim may take from a passage. They are the ones
+// that its statistics are checked by, so none is offered that would be refused.
+func (r *Reader) Figures(ref refs.Ref) (Figures, error) {
+	out := Figures{[]Figure{}, []Interval{}}
+	p, err := r.Passage(ref)
+	if err != nil || p.Check != OK {
+		return out, err
+	}
+	source, err := r.Source(p.Source)
+	if err != nil {
+		return out, err
+	}
+	text, err := r.reading(source.File)
+	if err != nil {
+		return out, err
+	}
+	if _, around, ok := text.place(p.Excerpt, source.File.Kind); ok {
+		out = figures(around, p.Span)
+	}
+	return out, nil
+}
+
+func figures(text []rune, quote Span) Figures {
+	out := Figures{[]Figure{}, []Interval{}}
+	start := quote[0]
+	add := func(at Span) {
+		low, high, ok := intervalAt(text, at)
+		a, _ := parseNumber(low)
+		if b, _ := parseNumber(high); ok && a.percent == b.percent {
+			out.Intervals = append(out.Intervals, Interval{[2]string{low, high}, Span{at[0] - start, at[1] - start}, a.percent})
+		}
+	}
+	for from := start; from < quote[1]; from++ {
+		if strings.ContainsRune("[(（", text[from]) {
+			for to := from + 3; to <= quote[1]; to++ {
+				add(Span{from, to})
+			}
+		}
+		for to := from + 1; to <= quote[1]; to++ {
+			if n, ok := numberAt(text, Span{from, to}); ok {
+				out.Numbers = append(out.Numbers, Figure{string(text[from:to]), Span{from - start, to - start}, n.percent})
+				break
+			}
+		}
+	}
+	for i, a := range out.Numbers {
+		for _, b := range out.Numbers[i+1:] {
+			add(Span{a.Span[0] + start, b.Span[1] + start})
+		}
+	}
+	return out
 }

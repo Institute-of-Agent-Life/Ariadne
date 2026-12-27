@@ -11,7 +11,7 @@ export interface Job {
   proposal?: string; content_sha256?: string; code_change?: string; context_id?: string
   receipt?: { run?: string; run_sha256?: string; reason?: string; ended_at?: string }
   // A search costs what the database asks. price is there once that changed since.
-  args?: { library?: string; price?: number | null }; price?: number | null
+  args?: { study?: { id: string; synthetic: boolean }; library?: string; price?: number | null }; price?: number | null
   // What the researcher found out about work that the core lost track of.
   resolution?: { outcome: string; reason: string; provider_id?: string; usage?: number | null; not_found?: boolean; accept_risk?: boolean }
   pausable: boolean; background: boolean
@@ -72,6 +72,8 @@ export const actions = {
   run_derived: '派生运行', assist_code: '编程助手改码', yuki_delegate: '委派 Yuki', background: '关窗后继续',
   resume_after_risk: '风险暂停后恢复'
 }
+// Granted from the page of the literature, for a study with or without runs.
+export const besides: Record<string, string> = { search_library: '检索文献库' }
 // The core refuses these below a level. The form says so before it matters.
 const least: Record<string, keyof typeof levels> = {
   propose: 'branch', assist_code: 'branch', preview: 'simulate', run_derived: 'trial', background: 'explore', yuki_delegate: 'explore'
@@ -82,11 +84,15 @@ export function tooLow(action: string, level = 'suggest') {
   return need && order.indexOf(level) < order.indexOf(need) ? levels[need] : ''
 }
 export interface Limits { cost?: number; seconds?: number; processes?: number; count?: number }
+// A price can be accepted only if it is a whole number from zero on.
+export const priced = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
 export interface Grant {
   id: string; executor_fingerprint: string; action: string; limits: Limits; expires_at: string
   object: { study: string; synthetic?: boolean; base_run_sha256: string; selection: string; selection_version: number
     selection_sha256?: string; scopes: string[] | null; scripts: string[] | null; wall_seconds?: number; excerpt?: boolean
-    code_change_sha256?: string }
+    code_change_sha256?: string
+    // What a grant names that belongs to no run.
+    runless?: { study?: { id: string; synthetic: boolean }; run?: null; libraries?: { id: string; disciplines: string[] }[] } }
 }
 export interface Policy {
   schema: string; study: string; synthetic?: boolean; version: number; grants: Grant[] | null; always_ask: string[] | null; risks?: string[]

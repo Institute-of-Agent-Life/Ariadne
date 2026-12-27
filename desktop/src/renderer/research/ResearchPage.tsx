@@ -1,5 +1,6 @@
 import { said, studyKey } from '../../api'
 import type { StudyId } from '../../research'
+import { LibraryPage } from '../library/LibraryPage'
 import { Outline } from '../ResearchTree'
 import type { Ran } from '../treeGraph'
 import { Begin } from './Begin'
@@ -15,6 +16,7 @@ export function ResearchPage({ page, research, runs, turn, begun }: {
   const close = () => turn(undefined)
   if (page.kind === 'begin') return <Sheet crumb="一句话就能开始，其余都可以以后补" title={page.study ? '写下这个研究的起点' : '新研究'} close={close}>
     <Begin research={research} study={page.study} open={begun} headed /></Sheet>
+  if (page.kind === 'library') return <LibraryPage key={studyKey(page.study)} study={page.study} name={research.list?.find(s => studyKey(s.study) === studyKey(page.study))?.text || page.study.id} research={research} close={close} />
   const notes = research.notes[studyKey(page.study)]
   const lost = research.unlisted.find(u => studyKey(u.study) === studyKey(page.study))
   if (!notes?.start) return notes?.state.start === 'failed' || notes?.state.start === 'withheld' || notes?.unread.length || lost ? <div className="blank" role="alert"><h2>这个研究的起点没有读到</h2><p>{notes?.why || lost && said(lost)}</p>

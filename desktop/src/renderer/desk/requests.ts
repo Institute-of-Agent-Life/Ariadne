@@ -1,6 +1,8 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { api, unwrap, type Method } from '../../api'
 import type { Channel, Job, Task } from '../../desk'
+import type { StudyId } from '../../research'
+import { stands } from '../library/agreed'
 import { persist } from '../persist'
 
 interface Open { id: string; sent?: Promise<unknown> }
@@ -13,23 +15,26 @@ export const newID = () => letters(crypto.randomUUID().replaceAll('-', ''))
 // Everything else may have had an effect.
 const refused = ['bad_request', 'unauthorized', 'forbidden', 'restricted', 'not_found', 'ineligible', 'conflict', 'stale', 'access', 'settings', 'sandbox',
   'taken_over', 'risk', 'budget', 'limit', 'draft_conflict', 'refused', 'digest', 'study', 'unsupported', 'file', 'payload_too_large', 'incomplete']
-export const definite = (error: unknown) => refused.includes((error as { code?: string }).code ?? '')
+// open_job is an earlier search for the same that is still open. The new one was
+// not even registered.
+export const definite = (error: unknown) => refused.includes((error as { code?: string }).code ?? '') || !!(error as { reply?: { open_job?: string } }).reply?.open_job
 
 // A request that makes something new or costs money, as it was sent. It stays on
 // this machine until the core has answered it, also when the window is gone.
 // task is known if the core named it before the request. executor is the program
 // that the researcher decided on. The request itself only names its channel.
 // draft is the form that the request was made from, as it stood then, and names
-// are the files that it is about. place says which form it belongs to. The core gets
-// none of these, and of a bare one nothing.
+// are the files that it is about. place says which form it belongs to, and names the
+// study if what is sent does not. The core gets none of these, and of a bare one
+// nothing.
 export interface Kept {
   id: string; method: Method; path: string; body: Record<string, unknown>; flat?: boolean; bare?: boolean; task?: string; executor?: string
-  draft?: { name: string; text: string }; names?: string[]; place?: { use: string; target: string; form: string }
+  draft?: { name: string; text: string }; names?: string[]; place?: { use: string; target: string; form: string; study?: StudyId }
 }
 const box = 'ariadne.unanswered'
 const lasting = /^(proposals|tasks|delegations|tasks\/[^/]+\/inputs|jobs\/[^/]+\/review|channels\/[^/]+\/capability)$/
 // These have their own place, next to what they are about.
-export const ofResearch = (k: Kept) => /^(starts|ideas|directions|library)(\/|$)/.test(k.path)
+export const ofResearch = (k: Kept) => !!k.place?.study || /^(starts|ideas|directions|library)(\/|$)/.test(k.path)
 export const starts = (k: Kept) => k.path === 'tasks' || k.path === 'delegations'
 const flying = new Map<string, Promise<unknown>>()
 const held = new Map<string, string>() // why a request was not sent again
@@ -127,6 +132,11 @@ function hold(k: Kept, why: string): never {
 }
 async function again<T>(k: Kept) {
   held.delete(k.id)
+  const now = await stands(k).catch(e => hold(k, '没有核对到这次检索现在的情况，所以没有重送 · ' + (e as Error).message))
+  if (now && !now.done && !now.over) hold(k, now.why)
+  if (now) drop(k.id)
+  if (now?.done) return {} as T
+  if (now) throw Object.assign(Error(now.why), { answered: true })
   const why = await swapped(k).catch(e => hold(k, '没有核对到通道的执行程序，所以没有重送 · ' + (e as Error).message))
   if (!why) return settle<T>(k)
   const done = await recorded(k)

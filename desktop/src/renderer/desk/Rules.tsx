@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../../api'
-import { about, actions, eachStated, inexact, levels, limitNames as names, reads, stated, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Loss, type Place, type Policy, type Status } from '../../desk'
+import { about, actions, besides, eachStated, inexact, levels, limitNames as names, reads, stated, tooLow, whole, type Budget, type Channel, type Grant, type Limits, type Loss, type Place, type Policy, type Status } from '../../desk'
 import { Amount, Choice, lost, Picked, placeKey, Problem, Study } from './parts'
 import { decide, newID } from './requests'
 import { useAction } from './useDesk'
@@ -17,7 +17,7 @@ export const PolicyPanel = (props: PolicyProps) => <PolicyOf key={placeKey(props
 export const BudgetPanel = (props: { place: Place; channels: Channel[] }) => <BudgetOf key={placeKey(props.place)} {...props} />
 
 // Publishing hands back the whole of what was read.
-const Inexact = ({ id, what, list }: { id: string; what: string; list: string[] }) => list.length ? <p className="warning" role="alert" data-testid={id}>
+export const Inexact = ({ id, what, list }: { id: string; what: string; list: string[] }) => list.length ? <p className="warning" role="alert" data-testid={id}>
   这些数字超出本机能精确表示的范围，发布会改掉它们，所以不能发布整份{what} · {list.join('；')}</p> : null
 
 // What the core says when versions are gone. Everything on screen starts empty then,
@@ -68,13 +68,13 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
   // The level counts for a channel. This machine has none.
   const list = (which: (g: Grant) => boolean, level?: string) => (edit.grants ?? []).filter(which).map(g =>
     <p key={g.id} data-testid={'policy-grant-' + g.id}>
-      {actions[g.action as keyof typeof actions] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
+      {actions[g.action as keyof typeof actions] ?? besides[g.action] ?? g.action} · 至 {new Date(g.expires_at).toLocaleString('zh-CN')}
       {Date.parse(g.expires_at) < Date.now() && '（已到期）'}
       {tooLow(g.action, level) && <span className="warning"> 现在不生效，自主级别至少要“{tooLow(g.action, level)}”</span>}
-      <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
+      {g.object.runless ? <small>{(g.object.runless.libraries ?? []).map(l => ' · ' + l.id + '（' + l.disciplines.join('、') + '）')}</small> : <small> · 基准 {g.object.base_run_sha256.slice(0, 8)}{g.object.selection && ' · 选区 ' + g.object.selection}
         {g.object.code_change_sha256 && ' · 改过的代码 ' + g.object.code_change_sha256.slice(0, 8)}
         {' · 范围 ' + ((g.object.scopes ?? []).map(s => scopeNames[s] ?? s).join('和') || '没有写明')}
-        {(Object.keys(names) as (keyof Limits)[]).map(k => g.limits[k] ? ' · ' + names[k] + '上限 ' + g.limits[k] : '')}</small>
+        {(Object.keys(names) as (keyof Limits)[]).map(k => g.limits[k] ? ' · ' + names[k] + '上限 ' + g.limits[k] : '')}</small>}
       <button onClick={() => change(({ grants }) => ({ grants: grants!.filter(x => x.id !== g.id) }))}>撤销</button></p>)
   const others = list(g => !known.some(c => c.access!.executor === g.executor_fingerprint), 'explore')
   return <section className="derive" data-testid="policy">
@@ -101,7 +101,7 @@ function PolicyOf({ place, channels, after }: PolicyProps) {
       </article>
     })}
     {others.length > 0 && <article data-testid="policy-local"><h3>本机与旧身份</h3>
-      <small>在本机试跑助手改过的代码，或给已经变更的执行身份。</small>{others}</article>}
+      <small>在本机检索文献、试跑助手改过的代码，或给已经变更的执行身份。</small>{others}</article>}
     <fieldset data-testid="policy-risks"><legend>先停下，等我复核</legend>
       <small>选中的动作有授予也会先暂停。看过理由和独立复核后，由你批准继续。</small>
       {risky.map(a => <label key={a}><input type="checkbox" data-testid={'policy-risk-' + a} checked={!!edit.risks?.includes(a)}

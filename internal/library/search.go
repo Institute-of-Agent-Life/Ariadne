@@ -202,6 +202,16 @@ type Record struct {
 	ProviderRequestID string `json:"provider_request_id"`
 }
 
+// ReadRecord reads the record of a search. Whoever settles, screens or shows one goes
+// by it: a record of another search says nothing about this one.
+func ReadRecord(o refs.Object) (Record, error) {
+	rec, err := read[Record](o.Content)
+	if err == nil && rec.Job != o.Ref.ID {
+		err = refs.ErrDamaged
+	}
+	return rec, err
+}
+
 // Labels say how much of each result is there.
 func (l Listing) Label() string {
 	return map[string]string{"full": "全文", "abstract": "仅摘要", "none": "未取得"}[l.Access]
@@ -312,10 +322,14 @@ func (s *Search) claim(ctx context.Context, study refs.Study, by refs.Actor, q S
 func (s *Search) stored(study refs.Study, out Outcome) (Outcome, error) {
 	err := s.Store.Read(study, func(r *Reader) error {
 		o, err := r.Latest("search", out.Job)
+		if isMissing(err) {
+			return nil
+		}
+		if err == nil {
+			_, err = ReadRecord(o)
+		}
 		if err == nil {
 			out.Record = &o
-		} else if isMissing(err) {
-			err = nil
 		}
 		return err
 	})
@@ -337,8 +351,7 @@ func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, f
 			return err
 		}
 		rec.Job, rec.At = out.Job, s.Now().UTC()
-		_, err = tx.Put("search", out.Job, 0, rec)
-		return err
+		return s.Store.At(&tx.View).put(tx, "search", out.Job, 0, rec)
 	})
 	if err != nil {
 		return out, errors.Join(err, s.Ledger.Lost(out.Job))
@@ -348,7 +361,7 @@ func (s *Search) finish(study refs.Study, by refs.Actor, out Outcome, q Query, f
 }
 
 func (s *Search) settle(out Outcome) (Outcome, error) {
-	rec, err := refs.Read[Record](*out.Record)
+	rec, err := ReadRecord(*out.Record)
 	if err != nil {
 		return out, err
 	}
@@ -361,13 +374,16 @@ func (s *Search) settle(out Outcome) (Outcome, error) {
 
 func (r *Reader) record(q Query, found Results) (Record, error) {
 	rec := Record{Query: q, Results: []Listing{}, NotObtained: []string{}, Usage: found.Usage, ProviderRequestID: found.ProviderRequestID}
+	if rec.Filters == nil {
+		rec.Filters = map[string]string{}
+	}
 	known := map[string]refs.Ref{}
 	all, err := r.latest("source")
 	if err != nil {
 		return rec, err
 	}
 	for _, o := range all {
-		s, err := refs.Read[Source](o)
+		s, err := r.Source(o.Ref)
 		if err != nil {
 			return rec, err
 		}
@@ -486,6 +502,28 @@ type Screened struct {
 	Reason   string `json:"reason"`
 }
 
+// screens says whether a list decides about results of a search that found n, about
+// each once and with a reason.
+func screens(list []Screened, n int) bool {
+	seen := map[int]bool{}
+	for _, x := range list {
+		if x.Result < 0 || x.Result >= n || seen[x.Result] || !one(x.Decision, "include", "exclude") || blank(x.Reason) {
+			return false
+		}
+		seen[x.Result] = true
+	}
+	return true
+}
+
+// Screening reads what was made of the results of a search.
+func (rec Record) Screening(o refs.Object) error {
+	list, err := refs.Exact[[]Screened](o.Content)
+	if err == nil && list == nil || err == nil && !screens(list, len(rec.Results)) {
+		err = refs.ErrDamaged
+	}
+	return err
+}
+
 type ScreeningRequest struct {
 	Head
 	Results []Screened `json:"results"`
@@ -498,18 +536,14 @@ func (s *Store) SaveScreening(study refs.Study, by refs.Actor, q ScreeningReques
 		if err != nil {
 			return nil, err
 		}
-		rec, err := refs.Read[Record](o)
+		rec, err := ReadRecord(o)
 		if err != nil {
 			return nil, err
 		}
-		seen := map[int]bool{}
-		for _, x := range q.Results {
-			if x.Result < 0 || x.Result >= len(rec.Results) || seen[x.Result] || !one(x.Decision, "include", "exclude") || blank(x.Reason) {
-				return nil, invalid("results")
-			}
-			seen[x.Result] = true
+		if !screens(q.Results, len(rec.Results)) {
+			return nil, invalid("results")
 		}
-		return q.Results, nil
+		return append([]Screened{}, q.Results...), nil // none is not null, which says nothing
 	})
 }
 

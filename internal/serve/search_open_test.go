@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/budget"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/jobs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/policy"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
 
@@ -301,7 +306,7 @@ func TestSearchAgainAtARisk(t *testing.T) {
 	if e != nil || out.Job != jobs.ID("again") || x.requests("offline") != 2 {
 		t.Fatal(out, e, x.requests("offline"))
 	}
-	list, e := x.Searches(v86)
+	list, _, e := x.Searches(v86)
 	must(t, e)
 	states := map[string]string{}
 	for _, v := range list {
@@ -661,7 +666,7 @@ func TestSearchIsPaidLater(t *testing.T) {
 	if j := x.job("first"); j.Exec != "exited" || j.CostState != "unknown" {
 		t.Fatalf("%+v", j)
 	}
-	list, e := x.Searches(v86)
+	list, _, e := x.Searches(v86)
 	if e != nil || len(list) != 1 || list[0].State != "unsettled" || list[0].Record == nil {
 		t.Fatalf("%+v %v", list, e)
 	}
@@ -744,6 +749,20 @@ func (w watched) Finish(job string, r library.Receipt) (string, error) {
 	return w.ledger.Finish(job, r)
 }
 
+func cost(t *testing.T, file string) {
+	t.Helper()
+	old, e := os.ReadFile(file)
+	must(t, e)
+	record := unpack[object](t, old)
+	usage := maps.Clone(record["usage"].(object))
+	for name, x := range usage {
+		if _, number := x.(float64); number {
+			usage[name] = 1
+		}
+	}
+	must(t, os.WriteFile(file, raw(t, with(record, object{"usage": usage})), 0600))
+}
+
 // A process ends after it stored the results and before the job hears of them.
 // Whoever asks for the same next settles that search by its results.
 func TestStoredResultsComeFirst(t *testing.T) {
@@ -777,6 +796,59 @@ func TestStoredResultsComeFirst(t *testing.T) {
 			t.Fatal(used, held)
 		}
 	})
+	// Results that are of another search, or were lost, say nothing about this one. It
+	// stays open, whoever asks, and nothing is paid or written for it.
+	for name, damage := range map[string]func(t *testing.T, x searching, file string){
+		"the results of another search": func(t *testing.T, x searching, file string) {
+			old, e := os.ReadFile(file)
+			must(t, e)
+			must(t, os.WriteFile(file, raw(t, with(unpack[object](t, old), object{"job": jobs.ID("another")})), 0600))
+		},
+		"those, in a study without a journal": func(t *testing.T, x searching, file string) {
+			old, e := os.ReadFile(file)
+			must(t, e)
+			must(t, os.WriteFile(file, raw(t, with(unpack[object](t, old), object{"job": jobs.ID("another")})), 0600))
+			must(t, os.RemoveAll(filepath.Join(x.work, "intents", v86.Dir())))
+		},
+		"another cost":     func(t *testing.T, x searching, file string) { cost(t, file) },
+		"results are gone": func(t *testing.T, x searching, file string) { must(t, os.Remove(file)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := stored(t)
+			job := jobs.ID("first")
+			file := filepath.Join(x.work, "library", v86.Dir(), "searches", job+".json")
+			damage(t, x, file)
+			used, held := x.spent()
+			open := func(who string, e error) {
+				t.Helper()
+				if !errors.Is(e, refs.ErrDamaged) {
+					t.Errorf("%s: %v", who, e)
+				}
+				j := x.job("first")
+				if u, h := x.spent(); j.Exec != "started" || j.Receipt != nil || j.Accepted != "" || u != used || h != held || held == 0 || x.requests("one") != 1 {
+					t.Errorf("%s: %+v %d %d", who, j, u, h)
+				}
+			}
+			open("the core", x.Reconcile(t.Context()))
+			root, e := os.OpenRoot(x.work)
+			must(t, e)
+			defer root.Close()
+			open("the researcher", ResolveJob(root, x.s, job, paid("p-2", 7)))
+			_, e = x.ask("first", "one", "reply speed")
+			open("the same request", e)
+			_, e = x.ask("second", "one", "reply speed")
+			open("another request for the same", e)
+			_, e = x.Library.SaveScreening(v86, refs.Researcher(), library.ScreeningRequest{Head: library.Head{RequestID: "s", ID: job}, Results: []library.Screened{{Result: 0, Decision: "include", Reason: "相关"}}})
+			open("a screening", e)
+			if _, e := os.Stat(filepath.Join(x.work, "library", v86.Dir(), "searches", job, "screening")); !os.IsNotExist(e) {
+				t.Error("a screening was written")
+			}
+			list, left, e := x.Searches(v86)
+			if e != nil || !slices.ContainsFunc(left, func(u unread) bool { return u.ID == job }) || slices.ContainsFunc(list, func(v SearchView) bool { return v.Record != nil }) {
+				t.Errorf("%+v %+v %v", list, left, e)
+			}
+		})
+	}
 	t.Run("one that waited", func(t *testing.T) {
 		x := newSearching(t)
 		must(t, os.MkdirAll(x.work, 0700))
@@ -992,5 +1064,203 @@ func TestSearchCancelledInTheQueue(t *testing.T) {
 			t.Errorf("%s: %d %d", name, used, held)
 		}
 		scripted.About = about
+	}
+}
+
+// One damaged record, or what was made of it, is named. The other searches are
+// still there, and so is an open one with a damaged record.
+func TestOneDamagedResult(t *testing.T) {
+	for name, c := range map[string]struct{ file, text string }{
+		"cut off":       {"searches/%s.json", `{"library":`},
+		"nothing in it": {"searches/%s.json", "null"},
+		"a part gone":   {"searches/%s.json", `{"library":"one","discipline":"","query":"reply speed","filters":null,"at":"2026-01-02T00:00:00Z","job":"j","not_obtained":[],"usage":null,"provider_request_id":""}`},
+		"its screening": {"searches/%s/screening/v1.json", `[{"result":`},
+		"no screening":  {"searches/%s/screening/v1.json", "null"},
+		"no decision":   {"searches/%s/screening/v1.json", `[{"result":0,"reason":"相关"}]`},
+		"unknown one":   {"searches/%s/screening/v1.json", `[{"result":0,"decision":"maybe","reason":"相关"}]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSearching(t)
+			bad, e := x.ask("bad", "one", "reply speed")
+			must(t, e)
+			good, e := x.ask("good", "offline", "reply speed")
+			must(t, e)
+			_, e = x.Library.SaveScreening(v86, refs.Researcher(), library.ScreeningRequest{Head: library.Head{RequestID: "screen", ID: bad.Job}, Results: []library.Screened{{Result: 0, Decision: "include", Reason: "相关"}}})
+			must(t, e)
+			must(t, os.WriteFile(filepath.Join(x.work, "library", v86.Dir(), fmt.Sprintf(c.file, bad.Job)), []byte(c.text), 0600))
+			list, left, e := x.Searches(v86)
+			if e != nil || len(list) != 1 || list[0].Job != good.Job || list[0].Record == nil {
+				t.Fatalf("%+v %v", list, e)
+			}
+			if len(left) != 1 || left[0].ID != bad.Job || left[0].Code == "" || left[0].Message == "" {
+				t.Fatalf("%+v", left)
+			}
+
+			// Its cost turns out to be open.
+			j := x.job("bad")
+			j.CostState = "unknown"
+			saveJSON(t, filepath.Join(x.work, "jobs", j.ID, "job.json"), j)
+			must(t, os.WriteFile(filepath.Join(x.work, "active", j.ID), raw(t, j), 0600))
+			list, left, e = x.Searches(v86)
+			if e != nil || len(list) != 2 || len(left) != 1 || list[1].Job != bad.Job || list[1].State != library.Unsettled || list[1].Record != nil {
+				t.Fatalf("%+v %+v %v", list, left, e)
+			}
+		})
+	}
+}
+
+// What was found and what was made of it are only shown if they are whole and belong
+// to this search. Deciding about none of the results is a decision too.
+func TestIncompleteResults(t *testing.T) {
+	x := newSearching(t)
+	files := map[string]string{}
+	for _, id := range []string{"bad", "good"} {
+		out, e := x.ask(id, map[string]string{"bad": "one", "good": "offline"}[id], "reply speed")
+		must(t, e)
+		files[id] = filepath.Join(x.work, "library", v86.Dir(), "searches", out.Job)
+		_, e = x.Library.SaveScreening(v86, refs.Researcher(), library.ScreeningRequest{Head: library.Head{RequestID: "screen-" + id, ID: out.Job}, Results: []library.Screened{{Result: 0, Decision: "include", Reason: "合成理由"}}})
+		must(t, e)
+	}
+	check := func(name string, whole bool) {
+		t.Helper()
+		list, left, e := x.Searches(v86)
+		if e != nil || whole && (len(list) != 2 || len(left) != 0) || !whole && (len(list) != 1 || list[0].Job != filepath.Base(files["good"]) || len(left) != 1 || left[0].ID != filepath.Base(files["bad"]) || strings.Contains(left[0].Message, "合成")) {
+			t.Errorf("%s: %d %+v %v", name, len(list), left, e)
+		}
+	}
+	check("as written", true)
+	// The journal tells of every change. Without it, only what a file holds can.
+	must(t, os.RemoveAll(filepath.Join(x.work, "intents", v86.Dir())))
+	record, screening := files["bad"]+".json", files["bad"]+"/screening/v1.json"
+	good, e := os.ReadFile(record)
+	must(t, e)
+	members := unpack[object](t, good)
+	for name := range members {
+		one := maps.Clone(members)
+		delete(one, name)
+		must(t, os.WriteFile(record, raw(t, one), 0600))
+		check("without "+name, false)
+	}
+	other, e := os.ReadFile(files["good"] + ".json")
+	must(t, e)
+	for name, text := range map[string][]byte{"with more": raw(t, with(members, object{"extra": 1})), "of another job": other} {
+		must(t, os.WriteFile(record, text, 0600))
+		check(name, false)
+	}
+	must(t, os.WriteFile(record, good, 0600))
+	line := func(result any, decision, reason string) object {
+		return object{"result": result, "decision": decision, "reason": reason}
+	}
+	one := line(0, "include", "合成理由")
+	for name, c := range map[string]struct {
+		list  any
+		whole bool
+	}{
+		"one": {[]any{one}, true}, "none": {[]any{}, true}, "null": {nil, false}, "twice": {[]any{one, one}, false}, "beyond the last": {[]any{line(1, "include", "合成理由")}, false}, "before the first": {[]any{line(-1, "include", "合成理由")}, false},
+		"no reason": {[]any{line(0, "include", " ")}, false}, "no decision": {[]any{line(0, "", "合成理由")}, false}, "no number": {[]any{line(nil, "include", "合成理由")}, false}, "with more": {[]any{with(one, object{"extra": 1})}, false}, "one is null": {[]any{nil}, false},
+	} {
+		must(t, os.WriteFile(screening, raw(t, c.list), 0600))
+		check("screened: "+name, c.whole)
+	}
+}
+
+// If nobody can read which searches are open, the finished ones are there and the
+// list says that it may lack some.
+func TestUnreadableJobs(t *testing.T) {
+	x := newSearching(t)
+	out, e := x.ask("done", "one", "reply speed")
+	must(t, e)
+	must(t, os.MkdirAll(filepath.Join(x.work, "active"), 0700))
+	must(t, os.WriteFile(filepath.Join(x.work, "active", "job-damaged"), []byte("{"), 0600))
+	list, left, e := x.Searches(v86)
+	if e != nil || len(list) != 1 || list[0].Job != out.Job || len(left) != 1 || left[0].ID != "" || left[0].Message == "" {
+		t.Fatalf("%+v %+v %v", list, left, e)
+	}
+}
+
+// Before a search, the researcher hears which databases there are, what they ask
+// and where the grant reaches. The word of the list is that of the search.
+func TestDatabasesSayWhatIsGranted(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	granted := func(study refs.Study) map[string][]string {
+		t.Helper()
+		list, e := b.Databases(study)
+		must(t, e)
+		out := map[string][]string{}
+		for _, d := range list {
+			if d.Price != 3 || d.Lookup != (d.ID == "one") || !slices.Equal(d.Disciplines, []string{"psychology"}) {
+				t.Errorf("%+v", d)
+			}
+			out[d.ID] = d.Allowed
+		}
+		return out
+	}
+	if got := granted(v86); !reflect.DeepEqual(got, map[string][]string{"one": {}, "offline": {}}) {
+		t.Error(got)
+	}
+	if got := granted(refs.Study{ID: "v86"}); len(got) != 0 {
+		t.Error("a real study is offered a script:", got)
+	}
+	s := b.d.Jobs()
+	grant := func(version int, expires time.Time, id string) {
+		object := raw(t, map[string]any{"study": v86, "run": nil, "libraries": []any{map[string]any{"id": id, "disciplines": []string{"psychology"}}}})
+		must(t, policy.Publish(s, policy.Policy{Study: v86.ID, Synthetic: jobs.Synthetic, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library",
+			Object: policy.Object{Study: v86.ID, Synthetic: jobs.Synthetic, Runless: object}, ExpiresAt: expires}}}, true, version))
+	}
+	grant(0, time.Now().Add(time.Hour), "one")
+	if got := granted(v86); !reflect.DeepEqual(got, map[string][]string{"one": {"psychology"}, "offline": {}}) {
+		t.Error(got)
+	}
+	if got := granted(refs.Study{ID: "other", Synthetic: true}); len(got["one"]) != 0 {
+		t.Error("the grant of another study:", got)
+	}
+	_, e := b.Ask(t.Context(), v86, asking("no", "offline", "reply speed"))
+	if !errors.Is(e, policy.ErrDenied) {
+		t.Error(e)
+	}
+	grant(1, time.Now().Add(-time.Hour), "one")
+	if got := granted(v86); len(got["one"]) != 0 {
+		t.Error("a grant that is over:", got)
+	}
+}
+
+// A search that waits for its price is in the list, with the price and with the
+// request that goes on with it.
+func TestListShowsWhatWaits(t *testing.T) {
+	x := newSearching(t)
+	must(t, budget.Publish(x.s, budget.Config{}, true, 1))
+	if _, e := x.ask("first", "one", "reply speed"); !errors.Is(e, jobs.ErrBudget) {
+		t.Fatal(e)
+	}
+	must(t, x.Reconcile(t.Context()))
+	list, _, e := x.Searches(v86)
+	if e != nil || len(list) != 1 || list[0].State != library.Prepared || list[0].Asks == nil || *list[0].Asks != 3 || list[0].RequestID != "first" || list[0].Query.Query != "reply speed" {
+		t.Fatalf("%+v %v", list, e)
+	}
+	must(t, budget.Confirm(x.s, list[0].Job, 3, true))
+	// Between the two steps nothing is asked any more, however often this is read.
+	for range 2 {
+		must(t, x.Reconcile(t.Context()))
+		list, _, e = x.Searches(v86)
+		if e != nil || len(list) != 1 || list[0].State != library.Prepared || list[0].Asks != nil || list[0].Agreed == nil || *list[0].Agreed != 3 || list[0].RequestID != "first" || list[0].Problem != "" || x.requests("one") != 0 {
+			t.Fatalf("%+v %v", list, e)
+		}
+	}
+	// What they agreed to cannot be read, so nobody may go on.
+	file := filepath.Join(x.work, "budget", "confirmed", list[0].Job+".json")
+	old, e := os.ReadFile(file)
+	must(t, e)
+	must(t, os.WriteFile(file, []byte("{"), 0600))
+	if list, _, e = x.Searches(v86); e != nil || len(list) != 1 || list[0].Problem == "" || list[0].Asks != nil || list[0].Agreed != nil {
+		t.Fatalf("%+v %v", list, e)
+	}
+	must(t, os.WriteFile(file, old, 0600))
+	if _, e = x.ask("first", "one", "reply speed"); e != nil {
+		t.Fatal(e)
+	}
+	if list, _, e = x.Searches(v86); e != nil || len(list) != 1 || list[0].State != library.Finished || list[0].Asks != nil || list[0].Agreed != nil || x.requests("one") != 1 {
+		t.Fatalf("%+v %v", list, e)
 	}
 }

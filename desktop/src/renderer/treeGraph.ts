@@ -46,7 +46,7 @@ export const studyNode = (study: StudyId) => 'study:' + studyKey(study)
 // Two objects of a study can have one id if they are of different kinds, so the
 // key names the study, the kind and the id. The place of an idea is stored as such
 // a key.
-export const noteKey = (study: StudyId, kind: 'direction' | 'idea' | 'papers', id = '') => studyNode(study) + '/' + kind + (kind === 'papers' ? '' : '/' + id)
+export const noteKey = (study: StudyId, kind: 'direction' | 'idea' | 'papers' | 'source' | 'claim' | 'alignment' | 'review' | 'search', id = '') => studyNode(study) + '/' + kind + (kind === 'papers' ? '' : '/' + id)
 
 // Finds the node of the same study that an idea was written at. An early key had no
 // kind in it. What the idea is about says which of two is meant.

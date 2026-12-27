@@ -22,6 +22,51 @@ import (
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
 )
 
+// What is offered is what the check of a statistic takes.
+func TestFigures(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]string{
+		"系数 −0.42，区间 [−0.60, −0.21]": "−0.42 −0.60 −0.21 | −0.60~−0.21",
+		"区间 0.2 至 0.6":               "0.2 0.6 | 0.2~0.6",
+		"from 0.2 to 0.6":            "0.2 0.6 | 0.2~0.6",
+		"(0.2，0.6)":                  "0.2 0.6 | 0.2~0.6",
+		"（.05, 1,234.5）":             ".05 1,234.5 | .05~1,234.5",
+		"[1,234]":                    "1,234 |",
+		"(0.2, 0.6]":                 "0.2 0.6 |",
+		"β−0.21 与 b0.3 与 1,23":       "|",
+		"p–0.5":                      "|",
+		"占 12% 至 15%，共 40":           "12%* 15%* 40 | 12%~15%*",
+		"12% 至 15":                   "12%* 15 |",
+		"𝛽𝛽 0.5":                     "0.5 |",
+	} {
+		got := figures([]rune("前文"+line+"后文"), Span{2, 2 + len([]rune(line))})
+		mark := map[bool]string{true: "*"}
+		numbers, intervals := []string{}, []string{}
+		for _, x := range got.Numbers {
+			numbers = append(numbers, x.Value+mark[x.Percent])
+			if printed := string([]rune(line)[x.Span[0]:x.Span[1]]); printed != x.Value {
+				t.Errorf("%s: %s stands at %s", line, x.Value, printed)
+			}
+		}
+		for _, x := range got.Intervals {
+			intervals = append(intervals, x.Values[0]+"~"+x.Values[1]+mark[x.Percent])
+			for _, n := range got.Numbers {
+				unit := map[bool]string{true: "percent", false: "raw"}[x.Percent]
+				if n.Percent == x.Percent && !(Statistic{Value: n.Value, Unit: unit, Interval: &x.Values, ValueSpan: n.Span, IntervalSpan: &x.Span}).matches([]rune("前文"+line+"后文"), 2) {
+					t.Errorf("%s: %+v with %+v is offered and refused", line, n, x)
+				}
+			}
+		}
+		if text := strings.TrimSpace(strings.Join(numbers, " ") + " | " + strings.Join(intervals, " ")); text != want {
+			t.Errorf("%s: %s, not %s", line, text, want)
+		}
+	}
+	// What stands before the quote decides whether it cut a number.
+	if got := figures([]rune("10.42 和 0.7"), Span{1, 11}); len(got.Numbers) != 1 || got.Numbers[0].Value != "0.7" {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestNumbers(t *testing.T) {
 	t.Parallel()
 	s, err := script()
@@ -661,6 +706,90 @@ func TestTables(t *testing.T) {
 		l.adopt(t, "c-"+name[:2])
 		equal(t, l.admit(t, l.claim["c-"+name[:2]], "support", Parts{[]int{0}, []int{0}}), []string{"table_unverified"})
 		equal(t, l.admit(t, l.claim["c-"+name[:2]], "support", Parts{[]int{0}, nil}), []string{})
+	}
+}
+
+// Whatever happened to the stored text or picture of a page, it is damage. It is
+// neither a page without words nor one that was never there.
+func TestDamagedPage(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	file := l.file(t, l.source["s7"])
+	whole, err := l.Reading(study, file)
+	must(t, err)
+	folder := l.dir + "/library/" + study.Dir() + "/"
+	picture := folder + "text/" + whole.Pages[0].Image + ".png"
+	for _, bad := range []string{"", "not a picture"} {
+		must(t, os.WriteFile(picture, []byte(bad), 0600))
+		_, err = l.Image(study, file, 1)
+		is(t, err, refs.ErrDamaged)
+	}
+	must(t, os.Remove(picture))
+	_, err = l.Image(study, file, 1)
+	is(t, err, refs.ErrDamaged)
+	for _, bad := range []string{"", "{", "null", "{}"} {
+		must(t, os.WriteFile(folder+textName(file), []byte(bad), 0600))
+		_, err = l.Reading(study, file)
+		is(t, err, refs.ErrDamaged)
+	}
+}
+
+// A page that lacks a part would pass for one that has nothing there.
+func TestIncompletePage(t *testing.T) {
+	t.Parallel()
+	l := fixture(t)
+	for _, c := range []struct {
+		source string
+		spoil  map[string]func(text, page map[string]any)
+	}{
+		{"s7", map[string]func(text, page map[string]any){
+			"no pages": func(text, _ map[string]any) { delete(text, "pages") }, "an empty list": func(text, _ map[string]any) { text["pages"] = []any{} },
+			"null": func(text, _ map[string]any) { text["pages"] = nil }, "no number": func(_, page map[string]any) { delete(page, "page") },
+			"another number": func(_, page map[string]any) { page["page"] = 2 }, "no layer": func(_, page map[string]any) { delete(page, "text") },
+			"no paragraphs": func(_, page map[string]any) { delete(page, "paragraphs") }, "no digest of its picture": func(_, page map[string]any) { delete(page, "image") },
+			"another layer": func(_, page map[string]any) { page["text"] = "layer" },
+		}},
+		{"s2", map[string]func(text, page map[string]any){
+			"a page more": func(text, page map[string]any) { text["pages"] = []any{page, page} }, "no paragraphs": func(_, page map[string]any) { page["paragraphs"] = []any{} },
+			"a picture": func(_, page map[string]any) { page["image"] = strings.Repeat("0", 64) }, "no layer": func(_, page map[string]any) { page["text"] = "none" },
+			"no lines":  func(_, page map[string]any) { delete(page["paragraphs"].([]any)[0].(map[string]any), "lines") },
+			"no digest": func(_, page map[string]any) { delete(page["paragraphs"].([]any)[0].(map[string]any), "sha256") },
+		}},
+		{"s5", map[string]func(text, page map[string]any){
+			"no cells": func(text, _ map[string]any) { delete(text, "cells") }, "no row": func(text, _ map[string]any) { delete(text["cells"].([]any)[0].(map[string]any), "row") },
+			"no words in a cell": func(text, _ map[string]any) { delete(text["cells"].([]any)[0].(map[string]any), "text") },
+		}},
+	} {
+		file := l.file(t, l.source[c.source])
+		name := l.dir + "/library/" + study.Dir() + "/" + textName(file)
+		good, err := os.ReadFile(name)
+		must(t, err)
+		_, err = l.Reading(study, file)
+		must(t, err)
+		for what, spoil := range c.spoil {
+			var text map[string]any
+			must(t, json.Unmarshal(good, &text))
+			spoil(text, text["pages"].([]any)[0].(map[string]any))
+			data, err := json.Marshal(text)
+			must(t, err)
+			must(t, os.WriteFile(name, data, 0o600))
+			if _, err = l.Reading(study, file); err != refs.ErrDamaged {
+				t.Errorf("%s with %s is read: %v", c.source, what, err)
+			}
+			if _, err = l.Image(study, file, 1); err != refs.ErrDamaged {
+				t.Errorf("%s with %s has a picture: %v", c.source, what, err)
+			}
+		}
+		// No source is stored without its text, so one that is not there is lost.
+		must(t, os.Remove(name))
+		_, err = l.Image(study, file, 1)
+		is(t, err, refs.ErrDamaged)
+		must(t, l.Read(study, func(r *Reader) error {
+			_, err := r.Compare(Excerpt{Source: l.source[c.source], Loc: Loc{Page: 1, Paragraph: 1}, Quote: "S", Span: Span{0, 1}})
+			is(t, err, refs.ErrDamaged)
+			return nil
+		}))
+		must(t, os.WriteFile(name, good, 0o600))
 	}
 }
 

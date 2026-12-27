@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/agent"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline/baselinetest"
@@ -377,6 +378,35 @@ func TestTwinSearch(t *testing.T) {
 		bound, task, e := b.Search().Ledger.(ledger).bind(library.Task{RequestID: "asked", Study: v86, Parent: id, Library: "one"})
 		if want == nil && (e != nil || bound.TaskID != name || task.Synthetic != jobs.Synthetic) || !errors.Is(e, want) {
 			t.Error(kind, bound.TaskID, e)
+		}
+	}
+}
+
+// Both studies with one id have a grant, each for another database. What a window may
+// send, and what it is told that it may, goes by the grant of its own study.
+func TestDatabasesOfTwins(t *testing.T) {
+	work := t.TempDir()
+	databases(t, work)
+	b := openBench(t, t.TempDir(), work)
+	for id, a := range b.adapters {
+		b.adapters[id] = interrupted{a} // the real study is not offered a script
+	}
+	grants := map[string]refs.Study{"offline": {ID: v86.ID}, "one": v86}
+	for id, study := range grants {
+		kind := jobs.KindOf(study.Synthetic)
+		must(t, policy.Publish(b.d.Jobs(), policy.Policy{Study: study.ID, Synthetic: kind, Grants: []policy.Grant{{ID: "search", Fingerprint: policy.Local(), Action: "search_library", ExpiresAt: time.Now().Add(time.Hour),
+			Object: policy.Object{Study: study.ID, Synthetic: kind, Runless: raw(t, object{"study": study, "run": nil, "libraries": []any{object{"id": id, "disciplines": []string{"psychology"}}}})}}}}, true, 0))
+	}
+	for id, study := range grants {
+		list, e := b.Databases(study)
+		must(t, e)
+		if len(list) != 2 {
+			t.Fatal(study, list)
+		}
+		for _, d := range list {
+			if (len(d.Allowed) > 0) != (d.ID == id) {
+				t.Error(study, d.ID, d.Allowed)
+			}
 		}
 	}
 }

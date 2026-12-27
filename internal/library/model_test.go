@@ -238,7 +238,7 @@ func TestEveryState(t *testing.T) {
 		for place, a := range about {
 			for _, status := range []string{Active, Amended, Retracted} {
 				next, now := tx, m
-				must(t, l.At(&next.View).mark(&next, StatusRequest{ID: "s", Status: status, Reason: "理由", Affected: a}))
+				must(t, l.At(&next.View).mark(&next, StatusRequest{ID: "s", Target: &source, Status: status, Reason: "理由", Affected: a}))
 				for i := range 3 {
 					if i != place && place != 0 {
 						continue
