@@ -269,6 +269,7 @@ func TestS01_R18_08_MissingMembers(t *testing.T) {
 					if now, unsure := next.look(t); now != whole && unsure == 0 {
 						t.Errorf("%s: nobody is told", what)
 					}
+					must(t, os.RemoveAll(next.dir)) // there are thousands, and kept until the end they fill the disk
 				}
 			})
 			return nil
