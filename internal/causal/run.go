@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -66,17 +67,9 @@ type Estimate struct {
 	Formula      estmodel.Formula
 	SHA256       string // of the declaration
 	LeversSHA256 string
-	levers       []lever
+	levers       branch.Levers
 	argv         []string
 	sources      map[string]string // the table of each audited source
-}
-
-type lever struct {
-	ID      string                     `json:"id"`
-	Kind    string                     `json:"kind"`
-	Flag    string                     `json:"flag"`
-	Default string                     `json:"default"`
-	Values  map[string]json.RawMessage `json:"values"`
 }
 
 type pair struct{ product, time string }
@@ -190,9 +183,18 @@ func (r *Run) estimate() error {
 		return refs.ErrDamaged
 	}
 	e.argv = steps[d.Stage.Step].Pipeline[d.Stage.Stage]
-	if e.Settings, err = e.settings(e.argv); err != nil {
+	if raw, err = r.support("levers.json"); err != nil {
 		return err
 	}
+	if raw != nil {
+		if e.levers, _, err = branch.ReadLevers(raw); err != nil {
+			return refs.ErrDamaged
+		}
+		e.LeversSHA256 = fs.Hash(raw)
+	}
+	// A command that no other model could start from still says which one it is.
+	c, _ := e.levers.Command(d, steps, branch.Inherited(r.archive))
+	e.Settings = c.Settings
 	report, err := estmodel.File(r.archive, "output", d.Output)
 	if err != nil {
 		return refs.ErrDamaged
@@ -207,18 +209,6 @@ func (r *Run) estimate() error {
 	if e.Formula.Outcome != e.Settings.Outcome || !slices.Equal(canonicals(e.Formula.Terms), canonicals(e.Settings.Terms)) || !slices.Equal(e.Formula.FixedEffects, e.Settings.FixedEffects) {
 		return refs.ErrDamaged
 	}
-	if raw, err = r.support("levers.json"); err != nil {
-		return err
-	}
-	if raw != nil {
-		var l struct {
-			Levers []lever `json:"levers"`
-		}
-		if json.Unmarshal(raw, &l) != nil {
-			return refs.ErrDamaged
-		}
-		e.LeversSHA256, e.levers = fs.Hash(raw), l.Levers
-	}
 	r.Estimate = e
 	return r.readRules()
 }
@@ -230,36 +220,6 @@ func (r *Run) support(file string) ([]byte, error) {
 		}
 	}
 	return nil, nil
-}
-
-// option finds the value that a command gives to a flag.
-func option(argv []string, flag string) string {
-	for i, x := range argv {
-		if name, value, joined := strings.Cut(x, "="); name == flag && joined {
-			return value
-		} else if name == flag && i+1 < len(argv) {
-			return argv[i+1]
-		}
-	}
-	return ""
-}
-
-func patched(s estmodel.Settings, p estmodel.Patch) (out estmodel.Settings, err error) {
-	b, err := json.Marshal(s)
-	if err != nil {
-		return out, err
-	}
-	all := map[string]json.RawMessage{}
-	if err = json.Unmarshal(b, &all); err != nil {
-		return out, err
-	}
-	for k, v := range p {
-		all[k] = v
-	}
-	if b, err = json.Marshal(all); err == nil {
-		err = json.Unmarshal(b, &out)
-	}
-	return out, err
 }
 
 // canonical orders the factors of a product, which mean the same in any order.

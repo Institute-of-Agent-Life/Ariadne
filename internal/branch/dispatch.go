@@ -118,9 +118,10 @@ func (d *Dispatcher) Authorization(id string) (*Authorization, error) {
 	return a, nil
 }
 
-// Runnable says whether a run of p may be authorized with this preview.
+// Runnable says whether a run of p may be authorized with this preview. For a model it
+// needs the tables, which a gap has none of.
 func (v *Preview) Runnable(p *Proposal) bool {
-	return v.ContentSHA256 == p.ContentSHA256 && v.InScope && (v.Status == "succeeded" || v.Status == "gap")
+	return v.ContentSHA256 == p.ContentSHA256 && v.InScope && (v.Status == "succeeded" || v.Status == "gap" && p.Scope != scopeModel)
 }
 
 func (d *Dispatcher) pin(p *Proposal, n int) (Item, error) {

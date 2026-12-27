@@ -120,7 +120,7 @@ type stored struct {
 // before it does not take its place.
 func latest[T any](r *library.Reader, kind, id string, kept *stored) (refs.Object, T, error) {
 	var x T
-	o, e := r.Latest(kind, id)
+	o, e := r.View.Latest(kind, id) // which says of a lost version what it was
 	want := kept.last[kind][id]
 	switch n := want.Version; {
 	case n > 0 && (errors.Is(e, refs.ErrNotFound) || e == nil && o.Ref.Version < n):

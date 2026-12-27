@@ -84,7 +84,7 @@ func buildInstrumented(t *testing.T, bin string) {
 	// Stop readers after the first quarantine lookup, before reading P01.
 	path, e := filepath.Abs("../../internal/contrast/contrast.go")
 	require(t, e)
-	src := strings.Replace(string(data(t, path)), "import (", "import (\n\"syscall\"\n\"os\"\n", 1)
+	src := strings.Replace(string(data(t, path)), "import (", "import (\n\"syscall\"\n", 1)
 	const beforeRead = "r, e := src.readRun(runs, id, q.Focus)"
 	if !strings.Contains(src, beforeRead) {
 		t.Fatal(beforeRead)

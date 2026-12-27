@@ -89,11 +89,11 @@ func (s *Store) SaveStart(study refs.Study, by refs.Actor, q StartRequest) (refs
 func (r *Reader) start(q StartRequest) (Start, error) {
 	x := Start{Kind: q.Kind, Original: q.Original, Question: q.Question, Literature: q.Literature, Wordings: []Wording{}}
 	if q.BaseVersion > 0 {
-		o, err := r.Version("start", refs.Sole, q.BaseVersion)
+		o, err := r.base("start", Head{ID: refs.Sole, BaseVersion: q.BaseVersion})
 		if err != nil {
 			return x, err
 		}
-		old, err := refs.Read[Start](o)
+		old, err := read[Start](o.Content)
 		if err != nil {
 			return x, err
 		}
@@ -182,11 +182,11 @@ func (s *Store) AddFiles(study refs.Study, by refs.Actor, q FilesRequest) (refs.
 	return s.put(study, by, h, "start", q, func(r *Reader) (any, error) {
 		x := Start{Kind: "data", Wordings: []Wording{}}
 		if q.BaseVersion > 0 {
-			o, err := r.Version("start", refs.Sole, q.BaseVersion)
+			o, err := r.base("start", Head{ID: refs.Sole, BaseVersion: q.BaseVersion})
 			if err != nil {
 				return nil, err
 			}
-			if x, err = refs.Read[Start](o); err != nil {
+			if x, err = read[Start](o.Content); err != nil {
 				return nil, err
 			}
 		}
@@ -247,7 +247,7 @@ func (s *Store) listed(study refs.Study) (Listed, error) {
 		if err = Whole(o); err != nil {
 			return err
 		}
-		x, err := refs.Read[Start](o)
+		x, err := read[Start](o.Content)
 		if err != nil {
 			return err
 		}
@@ -309,11 +309,11 @@ func (s *Store) SaveIdea(study refs.Study, by refs.Actor, q IdeaRequest) (refs.O
 			return err
 		}
 		if q.BaseVersion > 0 {
-			o, err := r.Version("idea", q.ID, q.BaseVersion)
+			o, err := r.base("idea", q.Head)
 			if err != nil {
 				return err
 			}
-			old, err := refs.Read[Idea](o)
+			old, err := read[Idea](o.Content)
 			if err != nil {
 				return err
 			}
@@ -321,8 +321,7 @@ func (s *Store) SaveIdea(study refs.Study, by refs.Actor, q IdeaRequest) (refs.O
 				return refuse("original_changed")
 			}
 		}
-		_, err := tx.Put("idea", q.name("idea"), q.BaseVersion, q.Idea)
-		return err
+		return r.put(tx, "idea", q.name("idea"), q.BaseVersion, q.Idea)
 	}, refs.Models)
 	if err != nil {
 		return refs.Object{}, err

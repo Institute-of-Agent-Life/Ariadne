@@ -103,7 +103,7 @@ func TestVisible(t *testing.T) {
 	l.correct(t, 0)
 	_, err = see(listed, "excerpt")
 	refused(t, err, "passage_affected")
-	_, err = l.SetStatus(study, me, StatusRequest{"all", "s2", Retracted, "理由", Affected{All: true}})
+	_, err = l.SetStatus(study, me, StatusRequest{"all", "s2", new(l.source["s2"]), Retracted, "理由", Affected{All: true}})
 	must(t, err)
 	_, err = see([]Allowed{{article, "metadata", nil}}, "excerpt")
 	refused(t, err, "source_retracted")

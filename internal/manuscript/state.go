@@ -1051,6 +1051,12 @@ func (d *desk) each(all []Support) ([]weighed, error) {
 		}
 		of := works(sources)
 		if err := d.Library.Read(study, func(r *library.Reader) error {
+			// The count of works rests on what each source says of the others.
+			for id := range sources {
+				if _, err := r.Latest("source", id); err != nil {
+					return err
+				}
+			}
 			for i := range out {
 				if e := &out[i]; e.hidden == open && len(e.fallen) == 0 && e.Ref.Study == study && one(e.Ref.Kind, "claim", "passage") {
 					if err := e.read(r, sources, of); err != nil {
@@ -1222,7 +1228,7 @@ func (e *weighed) read(r *library.Reader, sources map[string]library.Source, wor
 		if x.Kind != "source" {
 			continue
 		}
-		lines, err := r.Lines("status", x.ID)
+		lines, err := r.Corrections(x.ID)
 		if err != nil {
 			return err
 		}

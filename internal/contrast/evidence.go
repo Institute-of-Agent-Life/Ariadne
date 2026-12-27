@@ -38,6 +38,7 @@ type observation struct {
 	paths      *lineage.Run
 	unitKey    string
 	normalized [][]string
+	models     map[string]string // the flags of the levers that turn the model
 	exempt     map[string]bool
 	x          *big.Rat
 	kept       []string
@@ -67,7 +68,7 @@ func pinned(d *branch.Dispatcher, id, content string, n int, hash string) (*bran
 		return nil, fmt.Errorf("提案摘要不符 %s", id)
 	}
 	v, e := d.ReadPreview(id, n)
-	if e != nil || v.ContentSHA256 != content || !v.InScope || v.Status != "succeeded" && v.Status != "gap" {
+	if e != nil || !v.Runnable(p) {
 		return nil, fmt.Errorf("預覽無效 %s:%d", id, n)
 	}
 	b, e := json.Marshal(v)
@@ -96,7 +97,7 @@ func (r *observation) bind(d *branch.Dispatcher) error {
 // Remove only declared lever arguments, preserving stage boundaries and argv order.
 func (r *observation) command(m baseline.Manifest, l branch.Levers) error {
 	r.Levers = map[string][]string{}
-	r.exempt = map[string]bool{}
+	r.exempt, r.models = map[string]bool{}, map[string]string{}
 	if l.Batch != nil {
 		r.exempt[l.Batch.File] = true
 	}
@@ -127,12 +128,24 @@ func (r *observation) command(m baseline.Manifest, l branch.Levers) error {
 				}
 				positions[i] = true
 				for id, v := range lever.Values {
-					if args[i] == v.Argv {
+					if args[i] == v.Argv.Word {
 						r.Levers[lever.ID] = append(r.Levers[lever.ID], id)
 					}
 				}
 				if len(r.Levers[lever.ID]) != 1 {
 					return fmt.Errorf("槓桿值無效 %s", lever.ID)
+				}
+			case "model":
+				value, at, e := lever.Setting(args)
+				if e != nil {
+					return e
+				}
+				r.Levers[lever.ID], r.models[lever.ID] = []string{value}, lever.Flag
+				if at >= 0 {
+					positions[at] = true
+					if !strings.Contains(args[at], "=") {
+						positions[at+1] = true
+					}
 				}
 			case "set", "option":
 				flags[lever.Flag] = lever
@@ -243,7 +256,10 @@ func (src reader) readRun(runs, id, focus string) (*observation, error) {
 	var l branch.Levers
 	data, e := v.Evidence("evidence/files/levers.json")
 	r.leversHash = digest(data)
-	if e != nil || json.Unmarshal(data, &l) != nil || l.Schema != "ariadne.levers/v1" || l.Study != r.Study {
+	if e == nil {
+		l, _, e = branch.ReadLevers(data)
+	}
+	if e != nil || l.Schema != "ariadne.levers/v1" || l.Study != r.Study {
 		r.Reasons = append(r.Reasons, "缺少有效槓桿聲明")
 	} else if e = r.command(m, l); e != nil {
 		r.Reasons = append(r.Reasons, e.Error())

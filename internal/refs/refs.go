@@ -88,6 +88,17 @@ type Ref struct {
 	SHA256  string `json:"sha256"`
 }
 
+// Whole says whether a stored reference names one version of an object. It does not
+// say that the version is there.
+func (r Ref) Whole() bool {
+	p, ok := placeOf(r.Kind)
+	version := r.Version >= 0
+	if ok {
+		version = version && (r.Version > 0) == (p.shape == versioned || p.shape == lines && !p.sole)
+	}
+	return r.Study.valid() && r.Kind != "" && r.ID != "" && digest.MatchString(r.SHA256) && version
+}
+
 // Object is what a reference resolves to.
 type Object struct {
 	Ref     Ref             `json:"ref"`
@@ -183,6 +194,29 @@ func Read[T any](o Object) (T, error) {
 	return x, nil
 }
 
+// Exact decodes what the core stored, and refuses what it would have written in
+// another way: a member that is gone or null, or an empty one that is left out
+// otherwise. A member that is added to a type later has to be marked as omitempty.
+func Exact[T any](raw []byte) (T, error) {
+	var x, none T
+	if fs.Decode(raw, &x) != nil {
+		return none, ErrDamaged
+	}
+	again, err := json.Marshal(x)
+	if err != nil {
+		return none, ErrDamaged
+	}
+	if bytes.Equal(again, raw) {
+		return x, nil
+	}
+	// A log holds the canonical text, which has another order of the members.
+	was, bad := Canonical(json.RawMessage(raw))
+	if now, err := Canonical(json.RawMessage(again)); err != nil || bad != nil || !bytes.Equal(was, now) {
+		return none, ErrDamaged
+	}
+	return x, nil
+}
+
 // FieldError lists members that a request must not carry.
 type FieldError struct {
 	Fields []string `json:"fields"`
@@ -255,4 +289,5 @@ func Parse(raw []byte, out any) error {
 var (
 	// Lower case only: the usual macOS volumes do not tell two spellings apart.
 	objectID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,199}$`)
+	digest   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )

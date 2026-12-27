@@ -236,7 +236,15 @@ func TestStudyCommands(t *testing.T) {
 	x.refuse("", "library impact", "-id", "none")
 	x.do("library status", "-id", "a", "-in", x.file(object{"status": "corrected", "reason": "更正", "affected": object{"passages": []any{passage}}}))
 	x.refuse("status", "library status", "-id", "a", "-in", x.file(object{"status": "lost", "reason": "x", "affected": "all"}))
+	// The whole of a source is about the version that was looked at.
+	all := x.file(object{"status": "corrected", "reason": "整篇更正", "affected": "all"})
+	x.refuse("target", "library status", "-id", "a", "-in", all)
+	x.refuse("", "library status", "-id", "a", "-version", "2", "-in", all)
 	if got := first(x, x.do("library status"), "sources"); len(got["status"].([]any)) != 1 {
+		t.Fatal(got)
+	}
+	x.do("library status", "-id", "a", "-version", "1", "-in", all)
+	if got := first(x, x.do("library status"), "sources"); len(got["status"].([]any)) != 2 {
 		t.Fatal(got)
 	}
 }

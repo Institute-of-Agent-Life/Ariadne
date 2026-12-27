@@ -895,7 +895,7 @@ func TestUsesOfEverything(t *testing.T) {
 	}))
 	// The library finds the sentence when the source is withdrawn.
 	l.Library.Impact = l.Store
-	status, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: source.ID, Status: library.Retracted, Reason: "合成", Affected: library.Affected{All: true}})
+	status, err := l.Library.SetStatus(home, me, library.StatusRequest{RequestID: l.head("", 0).RequestID, ID: source.ID, Target: &source, Status: library.Retracted, Reason: "合成", Affected: library.Affected{All: true}})
 	must(t, err)
 	b, err := json.Marshal(status)
 	must(t, err)

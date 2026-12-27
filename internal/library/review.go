@@ -37,7 +37,82 @@ const (
 )
 
 func (r *Reader) Reviews() ([]ReviewLine, error) {
-	return decodeLines[ReviewLine](r, "review", refs.Sole)
+	out, lost, err := r.LegibleReviews()
+	if err == nil && len(lost) > 0 {
+		return nil, refs.ErrDamaged
+	}
+	return out, err
+}
+
+// whole says whether a line has what its kind is written with, and nothing of the
+// other kind. Only the researcher settles anything.
+func (l ReviewLine) whole() bool {
+	opens, settles := l.Correction != nil || l.Passages != nil, l.Settles != nil || l.Keep != nil || l.Reason != "" || l.By != nil || l.At != nil
+	if !full(l.Target, "claim") {
+		return false
+	}
+	if l.Kind == Opened {
+		return !settles && one(l.State, NeedsReview, PartlyAffected) && l.Correction != nil && full(*l.Correction, "source") &&
+			len(l.Passages) > 0 && all(l.Passages, func(p refs.Ref) bool { return full(p, "passage") })
+	}
+	if opens || l.Kind != Settled || len(l.Settles) == 0 || !distinct(l.Settles, 1) || l.Keep == nil || !l.Keep.whole() || blank(l.Reason) ||
+		l.By == nil || !l.By.IsResearcher() || l.At == nil || l.At.IsZero() {
+		return false
+	}
+	return l.State == Kept && len(l.Keep.Passages) > 0 || l.State == Revised && len(l.Keep.Passages)+len(l.Keep.Statistics) == 0
+}
+
+// distinct says whether a list has numbers from least on, and each of them once.
+func distinct(list []int, least int) bool {
+	seen := map[int]bool{}
+	for _, n := range list {
+		if n < least || seen[n] {
+			return false
+		}
+		seen[n] = true
+	}
+	return true
+}
+
+func (p Parts) whole() bool { return distinct(p.Passages, 0) && distinct(p.Statistics, 0) }
+
+func (p Parts) within(c Claim) bool {
+	beyond := func(n int) func(int) bool { return func(i int) bool { return i >= n } }
+	return p.whole() && !slices.ContainsFunc(p.Passages, beyond(len(c.Passages))) && !slices.ContainsFunc(p.Statistics, beyond(len(c.Statistics)))
+}
+
+// LegibleReviews lists the reviews to show them, and the numbers of the lines
+// that cannot be read.
+func (r *Reader) LegibleReviews() (out []ReviewLine, lost []int, err error) {
+	raw, err := r.Legible("review", refs.Sole)
+	open := map[int]refs.Ref{} // what waits, by the number of its line
+	for i, line := range raw {
+		l, bad := read[ReviewLine](line)
+		ok := bad == nil
+		// A line settles what was opened before it about the same claim, and once. Of
+		// one that cannot be read nobody knows what it opened.
+		for _, n := range l.Settles {
+			ok = ok && (open[n] == l.Target || slices.Contains(lost, n))
+		}
+		// It keeps parts that the claim has. A claim that cannot be read is lost itself,
+		// and nothing rests on it.
+		if ok && l.Keep != nil {
+			c, bad := r.Claim(l.Target)
+			ok = bad != nil || l.Keep.within(c)
+		}
+		if !ok {
+			lost = append(lost, i+1)
+			continue
+		}
+		for _, n := range l.Settles {
+			delete(open, n)
+		}
+		if l.Kind == Opened {
+			open[l.Seq] = l.Target
+		}
+		out = append(out, l)
+	}
+	return out, lost, err
 }
 
 // cites reports whether a claim rests on one of the passages.
@@ -75,8 +150,12 @@ func (k keep) passage(i int) bool {
 
 // number asks for the passage too: a number stands with the text that prints it.
 func (k keep) number(c Claim, i int) bool {
-	at := slices.IndexFunc(c.Passages, func(p Cited) bool { return p.Ref == c.Statistics[i].Passage })
-	return k.passage(at) && !slices.ContainsFunc(k, func(p Parts) bool { return !slices.Contains(p.Statistics, i) })
+	return k.passage(c.printed(i)) && !slices.ContainsFunc(k, func(p Parts) bool { return !slices.Contains(p.Statistics, i) })
+}
+
+// printed is the place of the passage that a number is from.
+func (c Claim) printed(i int) int {
+	return slices.IndexFunc(c.Passages, func(p Cited) bool { return p.Ref == c.Statistics[i].Passage })
 }
 
 // unsettled lists the opened reviews that no line settles.
@@ -123,6 +202,66 @@ func (r *Reader) reviewed(ref refs.Ref, c Claim) (keep, string, error) {
 		}
 	}
 	return out, reason, nil
+}
+
+// Due is a claim with open reviews, and what each part of it may do if it is kept
+// now. A number stands with the passage that prints it: With is its place.
+type Due struct {
+	Target     refs.Ref  `json:"target"`
+	Settles    []int     `json:"settles"`
+	Passages   []Verdict `json:"passages"`
+	Statistics []Verdict `json:"statistics"`
+	With       []int     `json:"with"`
+}
+
+// Due gathers the open reviews by the version of the claim that they are about. One
+// whose claim cannot be read has the parts nil, and is in the errors by its place.
+func (r *Reader) Due() ([]Due, map[int]error, error) {
+	all, err := r.Reviews()
+	if err != nil {
+		return nil, nil, err
+	}
+	out, lost := []Due{}, map[int]error{}
+	for _, l := range unsettled(all) {
+		i := slices.IndexFunc(out, func(d Due) bool { return d.Target == l.Target })
+		if i < 0 {
+			i, out = len(out), append(out, Due{Target: l.Target})
+			if out[i], err = r.due(l.Target); err != nil {
+				out[i], lost[i] = Due{Target: l.Target}, err
+			}
+		}
+		out[i].Settles = append(out[i].Settles, l.Seq)
+	}
+	return out, lost, nil
+}
+
+// due judges each part by the rule that a review is checked by.
+func (r *Reader) due(ref refs.Ref) (Due, error) {
+	out := Due{Target: ref, Passages: []Verdict{}, Statistics: []Verdict{}, With: []int{}}
+	c, err := r.Claim(ref)
+	if err != nil {
+		return out, err
+	}
+	kept, _, err := r.reviewed(ref, c)
+	if err != nil {
+		return out, err
+	}
+	for i := range c.Passages {
+		why := codes{}
+		if err = r.admitPassage(c, i, kept, why.add); err != nil {
+			return out, err
+		}
+		out.Passages = append(out.Passages, Verdict{len(why) == 0, why})
+	}
+	for i := range c.Statistics {
+		why := codes{}
+		if err = r.admitNumber(c, i, kept, why.add); err != nil {
+			return out, err
+		}
+		out.Statistics = append(out.Statistics, Verdict{len(why) == 0, why})
+		out.With = append(out.With, c.printed(i))
+	}
+	return out, nil
 }
 
 type ReviewRequest struct {
@@ -249,18 +388,6 @@ func (r *Reader) keepable(q ReviewRequest) error {
 	return nil
 }
 
-func (p Parts) within(c Claim) bool {
-	good := func(list []int, n int) bool {
-		for k, i := range list {
-			if i < 0 || i >= n || slices.Contains(list[:k], i) {
-				return false
-			}
-		}
-		return true
-	}
-	return good(p.Passages, len(c.Passages)) && good(p.Statistics, len(c.Statistics))
-}
-
 // impact finds the claims that a correction touches, and opens their reviews. A
 // restoration lists the passages alone: the open reviews wait for the researcher.
 func (r *Reader) impact(places []Position, restored bool) (Impact, []ReviewLine, error) {
@@ -270,7 +397,7 @@ func (r *Reader) impact(places []Position, restored bool) (Impact, []ReviewLine,
 		return out, nil, err
 	}
 	for _, o := range passages {
-		p, err := refs.Read[Passage](o)
+		p, err := r.Passage(o.Ref)
 		if err != nil {
 			return out, nil, err
 		}
@@ -331,7 +458,7 @@ func (r *Reader) editions(id string) ([]edition, error) {
 	out := make([]edition, len(list))
 	for i, o := range list {
 		out[i].ref = o.Ref
-		if out[i].Claim, err = refs.Read[Claim](o); err != nil {
+		if out[i].Claim, err = r.Claim(o.Ref); err != nil {
 			return nil, err
 		}
 	}

@@ -1,11 +1,15 @@
 package library
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -108,8 +112,9 @@ func TestNumberWithoutPassage(t *testing.T) {
 	number, _ := l.number(t)
 	l.amend(t, "paper", "p0")
 	_, err := l.Journal.Write(refs.Request{Study: study, ID: "old", By: me, Locks: []refs.Lock{refs.Library}}, func(tx *refs.Tx) error {
+		by, at := tx.By(), tx.At()
 		_, err := tx.Append("review", refs.Sole, func(seq int) any {
-			return ReviewLine{Seq: seq, Kind: Settled, Target: number, State: Kept, Settles: []int{1}, Keep: &Parts{[]int{2}, []int{0}}, Reason: "理由"}
+			return ReviewLine{Seq: seq, Kind: Settled, Target: number, State: Kept, Settles: []int{1}, Keep: &Parts{[]int{2}, []int{0}}, Reason: "理由", By: &by, At: &at}
 		})
 		return err
 	})
@@ -153,6 +158,203 @@ func TestMisnumbered(t *testing.T) {
 	must(t, os.WriteFile(file, good, 0600))
 	must(t, settle(reviews[0].Target, 1))
 	equal(t, l.admit(t, reviews[1].Target, "support", Parts{Passages: []int{1}}), []string{"review_open"})
+}
+
+// A line that does not say which claim it is about, or what became of it, may be
+// the review that takes the claim out of use.
+func TestDamagedReview(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	number, _ := l.number(t)
+	l.amend(t, "paper", "p0")
+	file := l.dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	check := func(kind string, changes map[string]any) {
+		good, err := os.ReadFile(file)
+		must(t, err)
+		lines := strings.SplitAfter(strings.TrimSpace(string(good)), "\n")
+		for name, value := range changes {
+			var x map[string]any
+			must(t, json.Unmarshal([]byte(lines[len(lines)-1]), &x))
+			x[name] = value
+			data, err := json.Marshal(x)
+			must(t, err)
+			must(t, os.WriteFile(file, append([]byte(strings.Join(lines[:len(lines)-1], "")), append(data, '\n')...), 0o600))
+			must(t, l.Read(study, func(r *Reader) error {
+				if v, err := r.Admissible(number, "support", Parts{Passages: []int{0}}); err != refs.ErrDamaged {
+					t.Errorf("%s, %s: %+v %v", kind, name, v, err)
+				}
+				return nil
+			}))
+		}
+		must(t, os.WriteFile(file, good, 0o600))
+	}
+	equal(t, l.admit(t, number, "support", Parts{Passages: []int{1}}), []string{"review_open"})
+	check("opened", map[string]any{"target": l.passage["p0"], "state": "fine", "correction": nil, "extra": 1})
+	must(t, l.settle(t, number, Kept, Parts{Passages: []int{1}}, 1))
+	equal(t, l.admit(t, number, "support", Parts{Passages: []int{1}}), []string{})
+	check("settled", map[string]any{"target": nil, "state": "fine", "settles": []int{}, "keep": nil, "by": nil, "at": nil})
+}
+
+// Each kind of line has what it is written with and nothing of the other kind, and
+// one settles what was opened before it about the same claim. Whoever decides reads
+// all of them or none. Whoever shows them still has the sound ones.
+func TestReviewLines(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	number, _ := l.number(t)
+	l.draft(t, "other", 0, statement("association", l.cite("support", "p0", "p2")...))
+	l.adopt(t, "other")
+	l.amend(t, "paper", "p0")
+	seq := func(target refs.Ref) int {
+		return 1 + slices.IndexFunc(l.reviews(t), func(x ReviewLine) bool { return x.Target == target })
+	}
+	mine, others := seq(number), seq(l.claim["other"])
+	must(t, l.settle(t, number, Kept, Parts{Passages: []int{1}, Statistics: []int{0}}, mine))
+	must(t, l.settle(t, l.claim["other"], Revised, Parts{}, others))
+	if got := l.reviews(t); len(got) != 4 || len(unsettled(got)) != 0 {
+		t.Fatalf("what the core wrote is not read back: %+v", got)
+	}
+	file := l.dir + "/library/" + study.Dir() + "/reviews.jsonl"
+	good, err := os.ReadFile(file)
+	must(t, err)
+	lines := strings.SplitAfter(strings.TrimSuffix(string(good), "\n"), "\n")
+	line := func(i int) (x map[string]any) { must(t, json.Unmarshal([]byte(lines[i]), &x)); return x }
+	opened, settled, revised := line(mine-1), line(2), line(3)
+	gone := any(json.RawMessage(nil))
+	type member struct {
+		name  string
+		value any
+	}
+	check := func(name string, i int, text string, want ...int) {
+		t.Helper()
+		all := slices.Clone(lines)
+		all[i] = text + "\n"
+		all[3] = strings.TrimSuffix(all[3], "\n") + "\n"
+		must(t, os.WriteFile(file, []byte(strings.Join(all, "")), 0o600))
+		must(t, l.Read(study, func(r *Reader) error {
+			if _, err := r.Reviews(); err != refs.ErrDamaged {
+				t.Errorf("%s passes: %v", name, err)
+			}
+			if _, err := r.Admissible(number, "support", Parts{Passages: []int{1}}); err != refs.ErrDamaged {
+				t.Errorf("%s: the claim is judged by it: %v", name, err)
+			}
+			got, lost, err := r.LegibleReviews()
+			if err != nil || !slices.Equal(lost, want) || len(got)+len(lost) != 4 {
+				t.Errorf("%s: %+v without %v, %v", name, got, lost, err)
+			}
+			return nil
+		}))
+	}
+	for _, c := range []struct {
+		of      map[string]any
+		at      int
+		changes []member
+	}{
+		{opened, mine, []member{{"settles", []int{mine}}, {"keep", Parts{}}, {"reason", "理由"}, {"by", me}, {"at", "2026-01-02T00:00:00Z"},
+			{"settles", nil}, {"settles", []int{}}, {"keep", nil}, {"reason", nil}, {"reason", ""}, {"by", nil}, {"at", nil},
+			{"correction", gone}, {"correction", map[string]any{}}, {"correction", number}, {"passages", gone}, {"passages", nil}, {"passages", []any{}}, {"passages", []any{nil}}, {"passages", []any{map[string]any{}}}, {"passages", []refs.Ref{number}}}},
+		{settled, 3, []member{{"correction", opened["correction"]}, {"passages", opened["passages"]}, {"reason", gone}, {"reason", " "}, {"reason", nil}, {"settles", gone}, {"settles", nil},
+			{"settles", []int{mine, mine}}, {"settles", []int{mine, 3}}, {"settles", []int{4}}, {"settles", []int{0}}, {"keep", gone}, {"keep", map[string]any{}}, {"keep", map[string]any{"passages": []int{1}}}, {"keep", Parts{}},
+			{"correction", nil}, {"passages", nil}, {"passages", []any{}}, {"settles", []int{-1}}, {"keep", nil}, {"keep", Parts{Passages: []int{1, 1}, Statistics: []int{0}}},
+			{"keep", Parts{Passages: []int{1}, Statistics: []int{0, 0}}}, {"keep", Parts{Passages: []int{-1}}}, {"keep", Parts{Passages: []int{1, 9}}}, {"keep", Parts{Passages: []int{1}, Statistics: []int{1}}},
+			{"target", l.claim["other"]}, {"by", gone}, {"by", map[string]any{}}, {"by", bot}, {"at", gone}, {"at", nil}, {"at", time.Time{}}}},
+		{revised, 4, []member{{"settles", []int{mine}}, {"keep", Parts{Passages: []int{1}}}, {"state", Kept}}},
+	} {
+		for _, m := range c.changes {
+			x := maps.Clone(c.of)
+			if x[m.name] = m.value; reflect.DeepEqual(m.value, gone) {
+				delete(x, m.name)
+			}
+			text, err := json.Marshal(x)
+			must(t, err)
+			check(fmt.Sprintf("line %d with %s %v", c.at, m.name, m.value), c.at-1, string(text), c.at)
+		}
+	}
+	settled["seq"] = 5
+	twice, err := json.Marshal(settled)
+	must(t, err)
+	// Half a line may have been a correction, or the word that ended one. What is
+	// settled cannot be settled again.
+	for _, tail := range []string{`{"seq":5,"kind":"opened"`, "{", string(twice) + "\n"} {
+		must(t, os.WriteFile(file, append(slices.Clone(good), tail...), 0o600))
+		must(t, l.Read(study, func(r *Reader) error {
+			if _, err := r.Reviews(); err != refs.ErrDamaged {
+				t.Errorf("%s is passed over: %v", tail, err)
+			}
+			got, lost, err := r.LegibleReviews()
+			if err != nil || len(got) != 4 || !slices.Equal(lost, []int{5}) {
+				t.Errorf("%+v without %v, %v", got, lost, err)
+			}
+			return nil
+		}))
+	}
+	// Parts that the claim does not have.
+	x := maps.Clone(settled)
+	x["keep"] = Parts{Passages: []int{1, 9}}
+	text, err := json.Marshal(x)
+	must(t, err)
+	must(t, os.WriteFile(file, []byte(strings.Join(lines[:2], "")+string(text)+"\n"), 0o600))
+	must(t, l.Read(study, func(r *Reader) error {
+		_, err := r.Admissible(number, "support", Parts{Passages: []int{1}})
+		is(t, err, refs.ErrDamaged)
+		return nil
+	}))
+}
+
+// What a review may keep is what the next one would accept: not what an earlier one
+// let go, nor a number whose row is not known.
+func TestDue(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	number, coef := l.number(t)
+	early := number // stays adopted, and waits on its own
+	scan := l.article(t, "scan", 0, "sources/s7.pdf", "pdf", "other")
+	l.quote(t, "cell", Excerpt{Source: scan, Loc: Loc{Page: 1, Paragraph: 1, Table: &CellAt{RowHeader: "A", ColHeader: "值"}}, Quote: "2", Span: Span{2, 3}, Corrected: &Corrected{"A 2"}})
+	l.draft(t, "number", number.Version, statement("association", l.cite("support", "p0", "p1", "p2", "cell")...), coef,
+		Statistic{Kind: "coef", Value: "2", Unit: "raw", Passage: l.passage["cell"], ValueSpan: Span{0, 1}})
+	l.adopt(t, "number")
+	number = l.claim["number"]
+	due := func() []Due {
+		t.Helper()
+		var out []Due
+		must(t, l.Read(study, func(r *Reader) error {
+			got, lost, err := r.Due()
+			if len(lost) > 0 {
+				t.Error(lost)
+			}
+			out = got
+			return err
+		}))
+		return out
+	}
+	reasons := func(list []Verdict) (out [][]string) {
+		for _, v := range list {
+			if v.OK != (len(v.Reasons) == 0) {
+				t.Error(v)
+			}
+			out = append(out, v.Reasons)
+		}
+		return out
+	}
+	equal(t, due(), []Due{})
+	l.amend(t, "paper", "p0")
+	l.amend(t, "paper", "p0")
+	got := due()
+	if len(got) != 2 || got[0].Target != early || !slices.Equal(got[0].Settles, []int{1, 3}) || !slices.Equal(got[0].With, []int{1}) ||
+		got[1].Target != number || !slices.Equal(got[1].Settles, []int{2, 4}) || !slices.Equal(got[1].With, []int{1, 3}) {
+		t.Fatalf("%+v", got)
+	}
+	equal(t, reasons(got[1].Passages), [][]string{{"passage_affected"}, {}, {}, {}})
+	equal(t, reasons(got[1].Statistics), [][]string{{}, {"table_unverified"}})
+	refused(t, l.settle(t, number, Kept, Parts{[]int{3}, []int{1}}, 2, 4), "table_unverified")
+	must(t, l.settle(t, number, Kept, Parts{[]int{2, 3}, nil}, 2, 4))
+	l.amend(t, "paper", "p2")
+	got = due()
+	if len(got) != 2 || !slices.Equal(got[0].Settles, []int{1, 3, 6}) || got[1].Target != number || !slices.Equal(got[1].Settles, []int{7}) {
+		t.Fatalf("%+v", got)
+	}
+	equal(t, reasons(got[1].Passages), [][]string{{"passage_affected", "not_kept"}, {"not_kept"}, {"passage_affected"}, {}})
+	equal(t, reasons(got[1].Statistics), [][]string{{"not_kept"}, {"not_kept", "table_unverified"}})
 }
 
 // A review that keeps a number also has to know its row.
@@ -207,7 +409,7 @@ func TestByDiff(t *testing.T) {
 			"nothing before": {own, nil},
 		} {
 			t.Run(id+" "+name, func(t *testing.T) {
-				_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: id, Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &c.ref}})
+				_, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: id, Target: new(l.source[id]), Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &c.ref}})
 				if c.want == nil {
 					refused(t, err, "no_difference")
 				} else {
@@ -227,12 +429,12 @@ func TestByDiff(t *testing.T) {
 	if len(l.reviews(t)) != 0 {
 		t.Error("a refused request opened a review")
 	}
-	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "good", ID: "many", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
+	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "good", ID: "many", Target: new(l.source["many"]), Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
 	must(t, err)
 	if line.Through != 2 || len(line.Affected) != 3 {
 		t.Fatalf("%+v", line)
 	}
-	line, err = l.SetStatus(study, me, StatusRequest{RequestID: "article", ID: "one", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
+	line, err = l.SetStatus(study, me, StatusRequest{RequestID: "article", ID: "one", Target: new(l.source["one"]), Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &last}})
 	must(t, err)
 	if line.Through != 1 || !slices.Equal(line.Impact.Passages, []refs.Ref{l.passage["q"]}) {
 		t.Fatalf("%+v", line)
@@ -253,7 +455,7 @@ func TestTwins(t *testing.T) {
 		l.adopt(t, id)
 	}
 	for _, q := range []Affected{{Passages: []refs.Ref{l.passage["a"]}}, {All: true}} {
-		line, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "a", Status: Amended, Reason: "理由", Affected: q})
+		line, err := l.SetStatus(study, me, StatusRequest{RequestID: l.head("", 0).RequestID, ID: "a", Target: new(l.source["a"]), Status: Amended, Reason: "理由", Affected: q})
 		must(t, err)
 		equal(t, names(l.passage, line.Impact.Passages), []string{"a"})
 		if c := line.Impact.Claims; len(c) != 1 || c[0].Claim != l.claim["a"] {
@@ -293,7 +495,7 @@ func TestTwins(t *testing.T) {
 	if s := state(better); s != Active {
 		t.Error("the new text is", s)
 	}
-	_, err := l.SetStatus(study, me, StatusRequest{RequestID: "restore", ID: "a", Status: Active, Reason: "理由", Affected: Affected{All: true}})
+	_, err := l.SetStatus(study, me, StatusRequest{RequestID: "restore", ID: "a", Target: new(l.source["a"]), Status: Active, Reason: "理由", Affected: Affected{All: true}})
 	must(t, err)
 	if s := state(again); s != Active {
 		t.Error("the restored text is", s)
@@ -532,7 +734,8 @@ func TestWideCellCorrected(t *testing.T) {
 	quote("a", 1, "5")
 	quote("b", 2, "5")
 	quote("c", 3, "1")
-	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "diff", ID: "s", Status: Amended, Reason: "理由", Affected: Affected{ByDiff: new(table("s", 1, "6"))}})
+	next := table("s", 1, "6")
+	line, err := l.SetStatus(study, me, StatusRequest{RequestID: "diff", ID: "s", Target: &next, Status: Amended, Reason: "理由", Affected: Affected{ByDiff: &next}})
 	must(t, err)
 	equal(t, names(l.passage, line.Impact.Passages), []string{"a", "b"})
 	if len(line.Affected) != 1 || line.Affected[0].Cell != [3]int{1, 1, 1} {

@@ -168,6 +168,10 @@ func refuse(w http.ResponseWriter, e error) {
 		text = "請求內容無效"
 	case "not_found":
 		text = "找不到請求的對象"
+	case "internal":
+		if errors.Is(e, refs.ErrDamaged) {
+			text = damagedText
+		}
 	}
 	if said, more := detail(e); said != "" {
 		more["error"] = problem{Code: code, Message: said}

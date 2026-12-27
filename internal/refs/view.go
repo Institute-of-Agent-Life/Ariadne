@@ -125,7 +125,7 @@ func (v *View) Version(kind, id string, version int) (Object, error) {
 	o := Object{p.ref(v.Study, kind, id, version, fs.Hash(b)), b}
 	if kind == decisionKind {
 		// Its change may be half done, and only its own lock would finish it.
-		if d, err := Read[Decision](o); err != nil {
+		if d, err := ReadDecision(o); err != nil {
 			return Object{}, err
 		} else if !v.decided(d.Target.Kind) {
 			return Object{}, errUnlocked
@@ -317,6 +317,18 @@ func (p place) members(r *os.Root, s Study) ([]string, error) {
 // Lines reads the log of an object. The number of a line is its place, and a line
 // that says otherwise is damage.
 func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
+	out, err := v.Legible(kind, id)
+	if err == nil && slices.ContainsFunc(out, func(line json.RawMessage) bool { return line == nil }) {
+		return nil, ErrDamaged
+	}
+	return out, err
+}
+
+// Legible reads a log to show it. A damaged line is nil and the others are still
+// there. So is half a line at the end: whoever holds the lock has finished every
+// change that was cut short, so nothing will complete it. Whoever decides something
+// by a log needs all of it.
+func (v *View) Legible(kind, id string) ([]json.RawMessage, error) {
 	p, err := v.readable(kind, id)
 	if err != nil {
 		return nil, err
@@ -327,7 +339,7 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	if p.sole && id != Sole {
 		return nil, ErrNotFound // every id would name the same file
 	}
-	stored, _, err := readLines(v.journal.Root, p.file(v.Study, id, 0))
+	stored, half, err := readLines(v.journal.Root, p.file(v.Study, id, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -342,8 +354,11 @@ func (v *View) Lines(kind, id string) ([]json.RawMessage, error) {
 	}
 	for i, line := range out {
 		if !p.numbered(line, i+1) {
-			return nil, ErrDamaged
+			out[i] = nil
 		}
+	}
+	if half {
+		out = append(out, nil)
 	}
 	return out, nil
 }
@@ -409,6 +424,21 @@ type Decision struct {
 	At         time.Time       `json:"at"`
 }
 
+// ReadDecision refuses a decision that the core cannot have written: nobody could
+// say what was decided, about what, or by whom. Its value may be null.
+func ReadDecision(o Object) (Decision, error) {
+	d, err := Exact[Decision](o.Content)
+	if err != nil {
+		return d, err
+	}
+	other := func(r Ref) bool { return !r.Whole() || r.Study != o.Ref.Study }
+	if matters[d.Kind] == "" || other(d.Target) || d.Basis == nil || slices.ContainsFunc(d.Basis, other) ||
+		d.Supersedes != nil && *d.Supersedes == "" || !d.By.researcher || d.At.IsZero() {
+		return Decision{}, ErrDamaged
+	}
+	return d, nil
+}
+
 // Decided is a stored decision with its reference.
 type Decided struct {
 	Ref Ref `json:"ref"`
@@ -458,7 +488,7 @@ func (v *View) Decisions(kind, id string) ([]Decided, error) {
 	}
 	out := []Decided{}
 	add := func(o Object) error {
-		d, err := Read[Decision](o)
+		d, err := ReadDecision(o)
 		if err == nil && (kind == "" || d.Target.Kind == kind && d.Target.ID == id) {
 			out = append(out, Decided{o.Ref, d})
 		}

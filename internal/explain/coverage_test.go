@@ -517,7 +517,7 @@ func TestDeclarationsThatAreRefused(t *testing.T) {
 // all of it and with the values that they have.
 func TestDerivedChangesFollowTheCommand(t *testing.T) {
 	levers := []branch.Lever{
-		{ID: "dedupe", Kind: "enum", Position: 1, Values: map[string]branch.Value{"exclude": {Argv: "ex"}, "text": {Argv: "tx"}}},
+		{ID: "dedupe", Kind: "enum", Position: 1, Values: map[string]branch.Value{"exclude": {Argv: branch.Argument{Word: "ex"}}, "text": {Argv: branch.Argument{Word: "tx"}}}},
 		{ID: "definition", Kind: "option", Flag: "--definition", Default: "standard"},
 		{ID: "restore", Kind: "set", Flag: "--restore"},
 	}
@@ -595,6 +595,41 @@ func TestEngineAsALever(t *testing.T) {
 	x := get[*Covered](t)(s.Coverage(get[refs.Object](t)(s.Declare(id, refs.Researcher(), ask)).Ref))
 	if len(x.NotComparable) != 1 || !slices.Contains(x.NotComparable[0].Fields, "engine.python") {
 		t.Fatal(text(x))
+	}
+}
+
+// A run of a proposal about the model is an example for the lever that it turns,
+// and for no other.
+func TestRunsOfModelProposals(t *testing.T) {
+	a := t04.New(t)
+	a.Load(t, "A")
+	d := get[*branch.Dispatcher](t)(branch.Open(a.Runs, a.Work))
+	defer d.Close()
+	runs := map[string]string{}
+	for _, c := range []branch.Change{{Lever: "engine", Old: "r", New: "python"}, {Lever: "sample", Old: "original", New: "common_lag"}} {
+		p := get[*branch.Proposal](t)(d.Propose(branch.Input{RequestID: "p-" + c.Lever, Base: branch.Base{Run: a.IDs["A"]}, Scope: "model", Changes: []branch.Change{c}, Label: "合成", Purpose: "核对", Reason: "合成", CreatedBy: "tester"}))
+		get[*branch.Preview](t)(d.Preview(p.ID))
+		auth := get[*branch.Authorization](t)(d.Authorize("tester", "合成", []branch.Item{{Proposal: p.ID, Version: 1}}, 1))
+		x := get[*branch.Result](t)(d.Run(branch.Request{Proposal: p.ID, Authorization: auth.ID, RequestID: "r-" + c.Lever, RequestedBy: "tester"}))
+		if x.Status != "succeeded" {
+			t.Fatalf("%+v", x)
+		}
+		runs[c.Lever] = x.Run
+	}
+	id := refs.Study{ID: "t04", Synthetic: true}
+	root := get[*os.Root](t)(os.OpenRoot(t.TempDir()))
+	defer root.Close()
+	s := &Store{Runs: a.Runs, Gate: &open{}, Journal: &refs.Journal{Root: root}}
+	v := get[*baseline.VerifiedRun](t)(baseline.OpenVerified(filepath.Join(a.Runs, a.IDs["A"])))
+	base := refs.Ref{Study: id, Kind: "run", ID: a.IDs["A"], SHA256: v.RunSHA256()}
+	v.Close()
+	for lever, other := range map[string]string{"engine": "sample", "sample": "engine"} {
+		values := map[string][]string{"engine": {"r", "python"}, "sample": {"original", "common_lag"}}[lever]
+		ask := CoverageRequest{RequestID: lever, ID: lever, Base: base, Term: "x", Levers: []LeverSpec{{ID: "l", Target: CommandFlag, Name: "--" + lever, Values: values}}}
+		x := get[*Covered](t)(s.Coverage(get[refs.Object](t)(s.Declare(id, refs.Researcher(), ask)).Ref))
+		if x.Checked != 2 || len(x.NotComparable) != 1 || x.NotComparable[0].Run != runs[other] || !slices.Contains(x.NotComparable[0].Fields, "derivation.changes."+other) {
+			t.Fatal(lever, text(x))
+		}
 	}
 }
 

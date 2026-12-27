@@ -48,19 +48,13 @@ func (s *Store) SaveAlignment(study refs.Study, by refs.Actor, q AlignmentReques
 	})
 }
 
-func (r *Reader) alignable(a *Alignment) error {
-	if len(a.Claims) < 2 {
-		return invalid("claims")
-	}
-	claims := map[refs.Ref]Claim{}
+// check says what an alignment may not be, whatever its claims say.
+func (a Alignment) check() error {
+	seen := map[refs.Ref]bool{}
 	for _, ref := range a.Claims {
-		c, err := r.Claim(ref)
-		if err != nil {
-			return err
-		}
-		claims[ref] = c
+		seen[ref] = true
 	}
-	if len(claims) != len(a.Claims) {
+	if len(a.Claims) < 2 || len(seen) != len(a.Claims) {
 		return invalid("claims")
 	}
 	if len(a.Rows) != len(dimensions) {
@@ -74,14 +68,36 @@ func (r *Reader) alignable(a *Alignment) error {
 			if cell.Claim != a.Claims[j] || !one(cell.State, "same", "different", "unknown") {
 				return invalid("rows." + row.Dimension)
 			}
-			if err := r.shown(cell, claims[cell.Claim]); err != nil {
-				return err
+			if cell.State != "unknown" && len(cell.Passages) == 0 {
+				return refuse("no_passage")
 			}
 		}
 	}
 	for _, c := range a.Conflicts {
-		if blank(c.Text) || len(c.Claims) < 2 || slices.ContainsFunc(c.Claims, func(ref refs.Ref) bool { _, ok := claims[ref]; return !ok }) {
+		if blank(c.Text) || len(c.Claims) < 2 || slices.ContainsFunc(c.Claims, func(ref refs.Ref) bool { return !seen[ref] }) {
 			return invalid("conflicts")
+		}
+	}
+	return nil
+}
+
+func (r *Reader) alignable(a *Alignment) error {
+	if err := a.check(); err != nil {
+		return err
+	}
+	claims := map[refs.Ref]Claim{}
+	for _, ref := range a.Claims {
+		c, err := r.Claim(ref)
+		if err != nil {
+			return err
+		}
+		claims[ref] = c
+	}
+	for _, row := range a.Rows {
+		for _, cell := range row.Cells {
+			if err := r.shown(cell, claims[cell.Claim]); err != nil {
+				return err
+			}
 		}
 	}
 	if a.Conflicts == nil {
@@ -91,9 +107,6 @@ func (r *Reader) alignable(a *Alignment) error {
 }
 
 func (r *Reader) shown(cell AlignedCell, c Claim) error {
-	if cell.State != "unknown" && len(cell.Passages) == 0 {
-		return refuse("no_passage")
-	}
 	for _, ref := range cell.Passages {
 		if !c.cites([]refs.Ref{ref}, "support", "against", "background") {
 			return invalid("passages")

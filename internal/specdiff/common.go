@@ -173,10 +173,11 @@ func normalizedLineage(raw []byte, d *lineage.Declaration, x *baseline.Derivatio
 	if d == nil {
 		return raw
 	}
-	var suffix string
+	var suffix []byte // the end of a label, with its quote
 	if x != nil {
 		b, _ := json.Marshal(x.Changes)
-		suffix = "；派生：" + string(b)
+		b, _ = json.Marshal("；派生：" + string(b))
+		suffix = b[1:]
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var out bytes.Buffer
@@ -192,7 +193,7 @@ func normalizedLineage(raw []byte, d *lineage.Declaration, x *baseline.Derivatio
 			for dec.More() {
 				name, _ := dec.Token()
 				child := path + "." + name.(string)
-				if child == ".branch" || strings.HasPrefix(child, ".flow.nodes[") && strings.HasSuffix(child, "].label") && suffix != "" {
+				if child == ".branch" || strings.HasPrefix(child, ".flow.nodes[") && strings.HasSuffix(child, "].label") && suffix != nil {
 					var value json.RawMessage
 					if dec.Decode(&value) != nil {
 						return
@@ -204,12 +205,9 @@ func normalizedLineage(raw []byte, d *lineage.Declaration, x *baseline.Derivatio
 						last = end
 					} else {
 						var i int
-						var label string
-						if _, e := fmt.Sscanf(child, ".flow.nodes[%d].label", &i); e == nil && i >= 0 && i < len(d.Flow.Nodes) && d.Flow.Nodes[i].Kind == "cleaning" && json.Unmarshal(value, &label) == nil && strings.HasSuffix(label, suffix) {
-							b, _ := json.Marshal(strings.TrimSuffix(label, suffix))
-							out.Write(raw[last : end-len(value)])
-							out.Write(b)
-							last = end
+						if _, e := fmt.Sscanf(child, ".flow.nodes[%d].label", &i); e == nil && i >= 0 && i < len(d.Flow.Nodes) && d.Flow.Nodes[i].Kind == "cleaning" && bytes.HasSuffix(value, suffix) {
+							out.Write(raw[last : end-len(suffix)])
+							last = end - 1
 						}
 					}
 				} else {

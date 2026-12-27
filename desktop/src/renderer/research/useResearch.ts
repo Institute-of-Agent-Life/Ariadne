@@ -22,7 +22,7 @@ export const nothing: Notes = { now: { ideas: [], directions: [] }, ideas: [], d
 // unlisted are the studies that have a start which the core could not read.
 export interface Research { list?: Listed[]; unlisted: Unlisted[]; notes: Record<string, Notes>; error: string; read: (only?: StudyId) => Promise<void> }
 
-const countable = (w: Works | null | undefined) => !!w && Number.isInteger(w.articles) && Number.isInteger(w.independent)
+export const countable = (w: Works | null | undefined) => !!w && Number.isInteger(w.articles) && Number.isInteger(w.independent)
 // One object that cannot be shown must not take the others with it. As long as one is
 // missing, nobody can check a count of them.
 export async function reading<T>(path: string, list: string, kind: Kind) {

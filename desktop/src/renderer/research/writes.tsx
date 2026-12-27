@@ -12,11 +12,15 @@
 //   const write = useWrite(at, research.read)
 //     write.send({ base_version: draft.ready, … }, { draft: draft.source }) sends it.
 //     <Outcome write={write} again={…write.again()} /> asks again without an answer.
+//     One that reads anything between the press and send takes was = wordsOf(at.form)
+//     first and gives it too, or it would write over what is typed while it reads.
+//     A write whose body does not name the study says { wrapped: true }, and one that only
+//     the researcher can decide { method: 'CONFIRM' } too.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, studyKey } from '../../api'
+import { api, studyKey, type Method } from '../../api'
 import { isRef, type Base, type Obj, type Ref, type StudyId, type Verified } from '../../research'
-import { drop, newID, underway, useUnanswered, type Kept } from '../desk/requests'
-import { save, savedAs, unsave, useSaved } from '../desk/useDesk'
+import { drop, newID, unanswered, underway, useUnanswered, type Kept } from '../desk/requests'
+import { save, savedAs, unsave, useSaved, wordsOf } from '../desk/useDesk'
 import { Problem } from '../desk/parts'
 import { baseOf, belongs, request, show, unborn, waitingOf, type Place } from './asking'
 
@@ -36,7 +40,10 @@ export const drafts = {
   begin: (s?: StudyId) => s ? 'begin.' + studyKey(s) : 'start',
   start: (s: StudyId) => 'start.' + studyKey(s),
   idea: (s: StudyId, node: string) => 'idea.' + studyKey(s) + '.' + node,
-  direction: (s: StudyId, id = '') => 'direction.' + studyKey(s) + '.' + id
+  direction: (s: StudyId, id = '') => 'direction.' + studyKey(s) + '.' + id,
+  // what is a claim, an alignment and so on, or what is done with one.
+  // Without an id it is something new. No id begins with the mark that stands for it.
+  about: (s: StudyId, what: string, id = '+') => what + '.' + studyKey(s) + '.' + id
 }
 // What the form said when the request was made.
 function sentFrom<T>(k?: Kept): T | undefined {
@@ -50,7 +57,9 @@ export function useWaiting(at: Place) {
 }
 
 type Body = Record<string, unknown> & { base_version?: Base }
-interface With { draft?: [name: string, value: unknown]; names?: string[]; done?: () => void }
+// id goes on with a request that the core knows already. was is what the draft held
+// when the button was pressed (wordsOf), for a form that reads something before it sends.
+interface With { draft?: [name: string, value: unknown]; was?: string | null; names?: string[]; done?: () => void; method?: Method; wrapped?: boolean; id?: string }
 // The request is fixed when the button is pressed. As long as nobody knows whether the
 // core heard of it, the form stays shut and can only ask again with the very same
 // request. An answer always updates the study it is about, but only a form that is
@@ -58,7 +67,7 @@ interface With { draft?: [name: string, value: unknown]; names?: string[]; done?
 export function useWrite<T = unknown>(at: Place, read: (study: StudyId) => Promise<unknown>) {
   const { path, study, use, target, form } = at
   const waiting = useWaiting(at)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(''), [code, setCode] = useState<string>()
   const [ending, setEnding] = useState(false)
   const open = useRef(true)
   useEffect(() => {
@@ -67,25 +76,32 @@ export function useWrite<T = unknown>(at: Place, read: (study: StudyId) => Promi
   }, [])
   async function go(k: Kept, before?: () => void, done?: () => void): Promise<Obj<T> | undefined> {
     setError('')
+    setCode(undefined)
     try {
       before?.()
       const made = await request<Obj<T>>(k)
       done?.()
       setEnding(true)
       await read(study)
-      return open.current ? made : undefined
+      return open.current ? made ?? {} as Obj<T> : undefined
     } catch (e) {
       // The form shows what there is now before it goes on.
       if ((e as { code?: string }).code === 'stale') await read(study)
+      setCode((e as { code?: string }).code)
       setError((e as Error).message)
     } finally { setEnding(false) }
   }
   return {
-    waiting, shut: !!waiting || ending, busy: !!waiting && underway(waiting.id), error, setError,
-    async send(body: Body, { draft, names, done }: With = {}) {
+    waiting, shut: !!waiting || ending, busy: !!waiting && underway(waiting.id), error, code, setError,
+    async send(body: Body, { draft, was, names, done, method = 'POST', wrapped, id = newID() }: With = {}) {
       if (waitingOf(at)) return // a second press
-      return go({ id: newID(), method: 'POST', path, flat: true, body: { ...body, study }, names, place: { use, target, form },
-        draft: draft && { name: draft[0], text: JSON.stringify({ v: draft[1] }) } }, () => { if (draft) save(...draft) }, done)
+      const old = unanswered().find(k => k.id === id) // another form sent it and heard nothing
+      if (old) return underway(id) ? undefined : go(old, undefined, done)
+      return go({ id, method, path, flat: !wrapped, body: wrapped ? body : { ...body, study }, names, place: { use, target, form, ...wrapped && { study } },
+        draft: draft && { name: draft[0], text: JSON.stringify({ v: draft[1] }) } }, () => {
+          // What was written in the meantime is not in the request, and stays.
+          if (draft && (was === undefined || wordsOf(draft[0]) === was)) save(...draft)
+        }, done)
     },
     async again(done?: () => void) {
       const old = waitingOf(at)
@@ -161,7 +177,7 @@ export function Conflict({ draft, now, whole = true, reread, children }: {
   if (!draft.stale || !now) return null
   const v = 'v' + now.ref.version
   return <section className="conflict" data-testid="start-outdated">
-    <p className="warning" role="status">你填的内容是按 v{draft.base.version} 写的，现在已经有 {v}。保存会用你填的换掉下面这些，先看过再决定。</p>
+    <p className="warning" role="status">你填的内容{draft.base.version ? '是按 v' + draft.base.version + ' 写的' : '是在还没有保存过时写的'}，现在已经有 {v}。保存会用你填的换掉下面这些，先看过再决定。</p>
     <div data-testid="start-newer">{children}</div>
     {!whole && <p className="warning">{v} 有一部分没有读到，读到之前不能确认。</p>}
     <button disabled={!whole} onClick={() => draft.rebase(now.ref)}>看过 {v} 了，按我填的保存成下一版</button>

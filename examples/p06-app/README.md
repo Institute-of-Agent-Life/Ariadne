@@ -39,7 +39,7 @@ python3 -I examples/p06-app/test_app.py -v
 
 ## levers.json
 
-`ariadne.levers/v1` 指定 estimate 的 stage 0。唯一槓桿 `restore_record` 是 record 集合，例 `--restore-record n0008`。預覽追加 `--preview`，只寫成員、單位、入樣三表，stdout 為 preview。
+`ariadne.levers/v1` 指定 estimate 的 stage 0。清洗槓桿 `restore_record` 是 record 集合，例 `--restore-record n0008`。五個模型槓桿 `spec`、`sample`、`vcov`、`engine`、`products` 的 kind 為 model，取值與 model.json 的 flags 一一對應，預設值即 base。`--joint` 不是槓桿。預覽追加 `--preview`，只寫成員、單位、入樣三表，stdout 為 preview。
 
 ## model.json
 
@@ -107,6 +107,7 @@ python3 -I examples/p06-app/test_app.py -v
 | 條目或情形 | 檔案、清單或場次 | 核對結果 |
 |---|---|---|
 | 課題與 P02 結構 | data、t04.lineage.json、levers.json、A | 120 個單位與 390 條 PathUp；恢復 n0008 改變一個單位和估計 |
+| 模型槓桿提案 | levers.json、A | 由 A 提案得到 B、C，樣本與估計同該格清單；清洗對照表拒絕二者，並指向分步比較 |
 | 月度來源與名單 R09.16 | audit.json、products.csv、A、reselect | 12 與 10，交集、退出、新進、聯集為 7、5、3、15 |
 | 三格與自動刪行 R10.04、V255 | A、B、C、D | A→B 一月整月退出 12，六月部分退出 1。未給 D 為 not_estimable，給 D 時只剩 83 |
 | 兩步差值 R10.05 | joint-sample、joint-spec | 樣本一步絕對值小於設定一步的十分之一。區間包含各自的差值，重跑位元組相同 |

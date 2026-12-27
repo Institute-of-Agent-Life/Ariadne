@@ -127,12 +127,30 @@ func (d *Dispatcher) Declarations(run refs.Ref) (levers, model string, err error
 	case sha256 != run.SHA256:
 		return "", "", refs.ErrDigest
 	}
-	// A declaration that this dispatcher cannot read has no lever to turn. No
-	// kind of lever changes a model yet.
-	if _, e = d.pastBase(run.ID); errors.Is(e, ErrInvalid) {
-		return "", "", &refs.Refusal{Reason: "model_lever_missing"}
-	} else if e != nil {
+	dir := filepath.Join(d.runs.Name(), run.ID)
+	v, e := baseline.OpenVerified(dir)
+	if e != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrStale, e)
+	}
+	defer v.Close()
+	if e = Turns(v, lineage.Open(dir)); e != nil {
 		return "", "", e
 	}
 	return support["levers.json"], support["model.json"], nil
+}
+
+// Turns refuses an archive that no proposal about its model could start from. Whoever
+// offers such a change asks this first, because the dispatcher does.
+func Turns(v *baseline.VerifiedRun, r *lineage.Run) error {
+	b, e := load(v, r)
+	if e == nil && b.model.Schema != "" {
+		e = b.admitsCommand(&Proposal{})
+	}
+	switch {
+	case errors.Is(e, ErrInvalid):
+		return &refs.Refusal{Reason: "model_lever_missing"}
+	case errors.Is(e, lineage.ErrIneligible):
+		return &refs.Refusal{Reason: "base_run_ineligible"}
+	}
+	return e
 }

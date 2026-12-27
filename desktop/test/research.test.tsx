@@ -216,7 +216,7 @@ test('重开窗口只自动重问不花钱的请求，检索要研究者自己�
   answer = (path, body) => path === '/v1/starts' ? put(body) : {}
   await show()
   expect(writes.map(w => w.path)).toEqual(['/v1/starts'])
-  expect(el('start-waiting').textContent).toContain('文献 · 研究 reply（真实研究） · 没有收到答复')
+  expect(el('start-waiting').textContent).toContain('检索 · 研究 reply（真实研究） · 回复速度 · 没有收到答复')
   await press(button('用原请求再问一次'))
   expect(writes.map(w => [w.path, w.body.request_id])).toEqual([['/v1/starts', 'a'], ['/v1/library/searches', 'b']])
 })
@@ -1063,6 +1063,14 @@ test('先读到、后来又读不到的起点、方向和想法只给人看，�
   expect(el('start-direction-save').disabled).toBe(false)
   await again('/v1/directions')
   expect(el('start-direction-save').disabled).toBe(true)
+  // Without an answer the form is about its own request. What can be read matters after that.
+  await begin()
+  await openDirection()
+  await press(el('start-direction-edit'))
+  await press(el('start-direction-save'))
+  await again('/v1/directions')
+  expect(el('start-unanswered')).toBeTruthy()
+  expect(all('start-base-unread')).toHaveLength(0)
   await begin()
   await pick('study:reply/false/idea/i-1')
   await again('/v1/ideas')

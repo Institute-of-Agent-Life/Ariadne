@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -260,6 +261,16 @@ func TestObservationIsNeeded(t *testing.T) {
 	}
 }
 
+// What nobody wrote may change what the rest means, so the record is not shown as sound.
+func TestWholeKnowsEveryMember(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	o := l.begin(t, 0, StartRequest{Kind: "question", Original: "回复会影响录用吗？"})
+	must(t, Whole(o))
+	o.Content = append(bytes.TrimSuffix(bytes.TrimSpace(o.Content), []byte("}")), `,"extra":1}`...)
+	is(t, Whole(o), refs.ErrDamaged)
+}
+
 // What is stored as complete, but is not, is damaged and gives no direction.
 func TestCompleteHasEverything(t *testing.T) {
 	t.Parallel()
@@ -286,8 +297,10 @@ func TestCompleteHasEverything(t *testing.T) {
 		}
 		if _, err = l.SaveDirection(study, me, DirectionRequest{l.head("d", 0), plan(o.Ref)}); c.ok {
 			must(t, err)
-		} else {
+		} else if c.sound {
 			refused(t, err, "phenomenon_incomplete")
+		} else {
+			is(t, err, refs.ErrDamaged)
 		}
 	}
 }

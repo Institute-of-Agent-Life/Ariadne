@@ -12,7 +12,7 @@ import { heldAs, hold } from './held'
 export type Use = 'new' | 'revise' | 'files' | 'import'
 export interface Place { path: string; study: StudyId; use: Use; target: string; form: string }
 
-export const studyOf = (k: Kept) => k.body.study as StudyId
+export const studyOf = (k: Kept) => k.place?.study ?? k.body.study as StudyId
 // The steps that bring in a file, each of which may be left without an answer.
 export const brings = ({ path, names }: Kept) => !!names && (path === 'library/sources' || /^library\/uploads(\/[^/]+\/finish)?$/.test(path))
 // One that an earlier program kept does not say it, so it follows from what is sent.
@@ -71,11 +71,17 @@ export async function request<T>(k: Kept): Promise<T> {
     }
     return made
   } catch (e) {
+    // What was agreed to is no draft. It is only kept for as long as nobody knows.
+    if (k.path === 'budget/confirm' && k.draft && !unanswered().some(x => x.id === k.id)) unsave(k.draft.name)
     // Somebody was faster.
     if ((e as { code?: string }).code === 'stale') hold(outdated(target), Math.max(Number(k.body.base_version ?? 0), heldAs<number>(outdated(target)) ?? 0))
     throw e
   }
 }
+
+// What reads a study again, beside the research page, when a request that no form on
+// screen owns was answered.
+export const alsoRead = new Set<(study: StudyId) => Promise<unknown> | undefined>()
 
 // The forms on screen. Each tells of its own request, so a list has only the others.
 const shown = new Map<object, Place>()
