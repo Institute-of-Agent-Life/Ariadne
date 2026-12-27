@@ -23,6 +23,9 @@ const (
 	gridKind  = "spec_grid"
 )
 
+// ours are the locks of both kinds. The first write has to look at both.
+var ours = []refs.Lock{refs.Reasoning, refs.Models}
+
 func invalid(field string) error { return fmt.Errorf("%w：%s", refs.ErrInvalid, field) }
 func blank(s string) bool        { return strings.TrimSpace(s) == "" }
 
@@ -55,6 +58,24 @@ func stored(v *refs.View, kind, id string, version int) (refs.Object, error) {
 	return x, err
 }
 
+// followable refuses to begin a journal beside objects that came without one. It would
+// say nothing of them, and from then on they would count as damaged.
+func followable(v *refs.View) error {
+	for _, kind := range []string{groupKind, gridKind} {
+		if past, err := v.Stored(kind); past != nil {
+			return nil // what it says of this kind is for stored to judge
+		} else if err != nil {
+			return err
+		}
+		if ids, err := v.IDs(kind); err != nil {
+			return err
+		} else if len(ids) > 0 {
+			return fmt.Errorf("%w：没有日志，不能接着写", refs.ErrDamaged)
+		}
+	}
+	return nil
+}
+
 // put writes one version. check runs before any lock is taken and is left out for a
 // request that was carried out already, because runs can change their standing since.
 func put[T any](s *Store, r refs.Request, kind, id string, base int, check func() error, content func(*refs.Tx) (T, error)) (out T, ref refs.Ref, err error) {
@@ -65,6 +86,9 @@ func put[T any](s *Store, r refs.Request, kind, id string, base int, check func(
 	if err == nil && !done {
 		if err = check(); err == nil {
 			res, err = s.Journal.Write(r, func(tx *refs.Tx) error {
+				if err := followable(&tx.View); err != nil {
+					return err
+				}
 				if _, err := stored(&tx.View, kind, id, latest); err != nil && !errors.Is(err, refs.ErrNotFound) {
 					return err
 				}

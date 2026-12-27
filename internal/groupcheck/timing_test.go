@@ -203,6 +203,20 @@ func TestTimingRange(t *testing.T) {
 	if len(x.Current.Cells) != 0 || len(x.Current.Events) != 18 || x.OutsideRange != 0 {
 		t.Error("cells of no month", len(x.Current.Cells))
 	}
+	// Months that were observed are no more than those that can be declared.
+	since := func(month string) func([]byte) []byte {
+		return app.Swap(end, `    f = OUT/"product_month.csv"; f.write_text(f.read_text().replace(",2025-01,",",`+month+`,",1))`+"\n"+end)
+	}
+	if x = read(edits{"scripts/pipeline.py": since("1925-09"), "audit.json": app.Swap(months, `"range": []`)}); len(x.Current.Cells) != 12*1200 {
+		t.Error("as many months as there may be", len(x.Current.Cells))
+	}
+	if x = read(edits{"scripts/pipeline.py": since("1925-08")}); len(x.Current.Cells) != 96 || x.OutsideRange != 1 {
+		t.Error("long before the declared months", len(x.Current.Cells), x.OutsideRange)
+	}
+	runs := t.TempDir()
+	id, sha := ran(t, runs, app.Case{Manifest: "s002", Files: edits{"scripts/pipeline.py": since("1925-08"), "audit.json": app.Swap(months, `"range": []`)}})
+	_, e := ReadTiming(runs, t.TempDir(), study, id, sha)
+	refusal(t, "a month too many", e, "timing_invalid", "unit.time")
 }
 
 func TestTimingRefuses(t *testing.T) {

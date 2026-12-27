@@ -153,7 +153,7 @@ func TestSaveGroup(t *testing.T) {
 func TestConditions(t *testing.T) {
 	t.Parallel()
 	low := -1.0
-	c := &Check{products: map[string]map[string]string{"p": {"score": "80", "kind": "game", "none": " ", "word": "x"}}}
+	c := &Check{products: map[string]map[string]string{"p": {"score": "80", "kind": "game", "none": " ", "word": "x", "zero": "-0.0", "tiny": "1e-1000", "less": "-1e-1000", "hex": "0x1p-5000", "nil": "0x0p5"}}}
 	c.Report.LeaveOneOut = map[string]Refit{"p": {Diff: &low}}
 	for _, x := range []struct {
 		Condition
@@ -164,6 +164,8 @@ func TestConditions(t *testing.T) {
 		{Condition{"products.score", "=", 80.0}, true, true}, {Condition{"products.score", "!=", 80.0}, false, true},
 		{Condition{"products.kind", "=", "game"}, true, true}, {Condition{"products.kind", "!=", "game"}, false, true},
 		{Condition{"products.none", "!=", "game"}, false, false}, {Condition{"products.word", "!=", 1.0}, false, false},
+		{Condition{"products.zero", "=", 0.0}, true, true}, {Condition{"products.nil", "=", 0.0}, true, true}, {Condition{"products.tiny", "=", 0.0}, false, false},
+		{Condition{"products.less", "=", 0.0}, false, false}, {Condition{"products.less", "!=", 0.0}, false, false}, {Condition{"products.hex", "=", 0.0}, false, false},
 		{Condition{looDiff, "<", 0.0}, true, true}, {Condition{share, "<", 1.0}, false, false}, {Condition{cleanDiff, "!=", 0.0}, false, false},
 	} {
 		if _, holds, known := x.Condition.holds(c, "p"); holds != x.holds || known != x.known {

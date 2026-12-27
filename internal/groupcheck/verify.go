@@ -271,6 +271,23 @@ func (c *Check) base(v *baseline.VerifiedRun, m *estmodel.Model, s *sample) erro
 			return mismatch(x.field)
 		}
 	}
+	// The tolerance forgives another number and not another answer, because every flip
+	// is judged by the numbers of the check.
+	said := make([]*float64, 3)
+	for i, n := range []json.Number{inf.Estimate, inf.CI[0], inf.CI[1]} {
+		x, err := n.Float64()
+		if err != nil || vanished(n) {
+			return mismatch([]string{"base.estimate", "base.ci", "base.ci"}[i])
+		}
+		said[i] = &x
+	}
+	sign, zero := answer(b.Estimate, b.CI)
+	switch was, had := answer(said[0], said[1:]); {
+	case sign != was:
+		return mismatch("base.estimate")
+	case zero != had:
+		return mismatch("base.ci")
+	}
 	return nil
 }
 
@@ -310,7 +327,7 @@ func (c *Check) variation(s *sample) string {
 			return "." + name + ".n"
 		case *p.Sum < 0:
 			return "." + name + ".sum"
-		case (p.Share == nil) != (x.Status == NotEstimable) || p.Share != nil && (*p.Share < 0 || *p.Share > 1 || !near(*p.Share, *p.Sum / *x.Denominator)):
+		case (p.Share == nil) != (x.Status == NotEstimable) || p.Share != nil && (*p.Share < 0 || *p.Share > 1 || *p.Sum > 0 && *p.Sum / *x.Denominator == 0 || !near(*p.Share, *p.Sum / *x.Denominator)):
 			return "." + name + ".share"
 		}
 		total += *p.Sum
@@ -406,11 +423,6 @@ func other(v *baseline.VerifiedRun, m *estmodel.Model, study refs.Study) string 
 	if i < 0 || slices.ContainsFunc(l.Levers[i+1:], is) {
 		return "clean_swap.lever"
 	}
-	for _, value := range l.Levers[i].Values {
-		if reflect.ValueOf(value).IsZero() { // null, or as good as that
-			return "clean_swap.value"
-		}
-	}
 	used, bad := adopted(v, m, l, l.Levers[i])
 	if bad != "" {
 		return "clean_swap" + bad
@@ -426,6 +438,11 @@ func other(v *baseline.VerifiedRun, m *estmodel.Model, study refs.Study) string 
 // is the field that is wrong where the lever does not say for certain which it is.
 func adopted(v *baseline.VerifiedRun, m *estmodel.Model, l branch.Levers, x branch.Lever) (value, bad string) {
 	const lever, wrong = ".lever", ".value"
+	for name, value := range x.Values {
+		if !branch.ValidName(name) || reflect.ValueOf(value).IsZero() { // null, or as good as that
+			return "", wrong
+		}
+	}
 	switch x.Kind {
 	case "option":
 		if !strings.HasPrefix(x.Flag, "--") {
@@ -451,12 +468,13 @@ func adopted(v *baseline.VerifiedRun, m *estmodel.Model, l branch.Levers, x bran
 			return "", lever
 		}
 		for name, is := range x.Values {
-			if is.Argv.Word == "" || is.Argv.List || names[is.Argv.Word] != "" {
+			if _, twice := names[is.Argv.Word]; twice || is.Argv.Word == "" || is.Argv.List {
 				return "", wrong
 			}
 			names[is.Argv.Word] = name
 		}
-		if value = names[argv[x.Position]]; value == "" {
+		value, ok := names[argv[x.Position]]
+		if !ok {
 			return "", wrong
 		}
 		return value, ""

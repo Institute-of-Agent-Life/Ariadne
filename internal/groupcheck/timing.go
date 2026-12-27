@@ -119,6 +119,10 @@ func ReadTiming(runs, workspace string, study refs.Study, run, sha256 string) (*
 	if err = p.declared(v); err != nil {
 		return nil, err
 	}
+	const months = 1200 // or a slip of the pen would list cells without end
+	if p.to-p.from+1 > months {
+		return nil, unclear(p.source)
+	}
 	days, err := d.dates(v)
 	if err != nil {
 		return nil, err
@@ -181,6 +185,7 @@ type panel struct {
 	units    map[cell]int
 	products map[string]bool
 	from, to int
+	source   string // the field that the months are from
 	outside  int
 }
 
@@ -193,7 +198,7 @@ func observed(v *baseline.VerifiedRun) (*panel, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &panel{units: map[cell]int{}, products: map[string]bool{}, to: -1}
+	p := &panel{units: map[cell]int{}, products: map[string]bool{}, to: -1, source: "unit.time"}
 	for _, id := range ids {
 		u, err := d.Unit(id)
 		if err != nil {
@@ -257,9 +262,9 @@ func (p *panel) declared(v *baseline.VerifiedRun) error {
 	}
 	from, err := time.Parse("2006-01", d.Time.Range[0])
 	to, bad := time.Parse("2006-01", d.Time.Range[1])
-	const most = 1200 // months, or a slip of the pen would list cells without end
-	if err != nil || bad != nil || to.Before(from) || monthOf(to)-monthOf(from)+1 > most {
-		return unclear("audit.json.time.range")
+	p.source = "audit.json.time.range"
+	if err != nil || bad != nil || to.Before(from) {
+		return unclear(p.source)
 	}
 	p.from, p.to = monthOf(from), monthOf(to)
 	for at, n := range p.units {

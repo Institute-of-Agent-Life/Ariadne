@@ -122,6 +122,7 @@ func TestVerifyRefuses(t *testing.T) {
 		"no share without a word":    {`ev.update(status="not_estimable",denominator=0.0); [p.update(sum=0.0,share=None) for p in ev["products"].values()]; del ev["products"]["a03"]["share"]`, "effective_variation.a03.share"},
 		"total too small":            {`ev.update(status="not_estimable",denominator="?"); [p.update(sum=0.0,share=None) for p in ev["products"].values()]; ev["products"]["a01"]["sum"] = "?"; swap = ('"?"',"1e-1000")`, "effective_variation.denominator"},
 		"sum too small, negative":    {`p = ev["products"]; p["a01"]["sum"] = 0.0; ev["denominator"] = sum(q["sum"] for q in p.values()); [q.update(share=q["sum"]/ev["denominator"]) for q in p.values()]; p["a01"]["sum"] = "?"; swap = ('"?"',"-1e-1000")`, "effective_variation.a01.sum"},
+		"share too small to hold":    {`[p.update(sum=0.0,share=0.0) for p in ev["products"].values()]; ev["products"]["a01"]["sum"] = 1e-200; ev["products"]["a02"].update(sum=1e200,share=1.0); ev["denominator"] = 1e200`, "effective_variation.a01.share"},
 		"rows of a product":          {`ev["products"]["a01"]["n"] += 1`, "effective_variation.a01.n"},
 		"no variation unmarked":      {`ev["denominator"] = 0.0; [p.update(sum=0.0,share=0.0) for p in ev["products"].values()]`, "effective_variation.status"},
 		"variation unmarked":         {`ev["status"] = "not_estimable"`, "effective_variation.status"},
@@ -239,6 +240,8 @@ func TestVerifyRefuses(t *testing.T) {
 		"cleaning in use":        {app.Case{Edit: all}, "clean_swap.value"},
 		"cleaning in use, alias": {app.Case{Edit: all, Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"alias": {"argv": "all"},`)}}, "clean_swap.value"},
 		"cleaning of null":       {app.Case{Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"none": null,`)}}, "clean_swap.value"},
+		"cleaning of no name":    {app.Case{Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"": {"argv": "user"},`)}}, "clean_swap.value"},
+		"no name for the other":  {app.Case{Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"": {"argv": "all"},`)}}, "clean_swap.value"},
 		"lever twice":            {app.Case{Files: edits{"levers.json": app.Swap(`"levers": [`, `"levers": [{"id": "dedupe", "kind": "enum", "position": 2, "values": {"text": {"argv": "text"}, "all": {"argv": "all"}}},`)}}, "clean_swap.lever"},
 		"levers of a study":      {app.Case{Files: edits{"levers.json": app.Swap(`"study": "p07-app"`, `"study": "other"`)}}, "levers.json.study"},
 		"lever without a kind":   {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum",`, ``)}}, "clean_swap.lever"},
@@ -535,28 +538,35 @@ func TestAdopted(t *testing.T) {
 		branch.Lever
 		value, bad string
 	}{
-		"place":            {branch.Lever{Kind: "enum", Position: 1, Values: values}, "one", ""},
-		"no such place":    {branch.Lever{Kind: "enum", Position: 2, Values: values}, "", ".lever"},
-		"place of a tool":  {branch.Lever{Kind: "enum", Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "tool"}}}}, "", ".lever"},
-		"unknown value":    {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"two": {Argv: branch.Argument{Word: "b"}}}}, "", ".value"},
-		"two for one word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "a"}}}}, "", ".value"},
-		"two for another":  {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "b"}}, "three": {Argv: branch.Argument{Word: "b"}}}}, "", ".value"},
-		"value of no word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {}}}, "", ".value"},
-		"value of a model": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a", List: true}}}}, "", ".value"},
-		"flag":             {branch.Lever{Kind: "option", Flag: "--one", Default: "one", Values: names}, "two", ""},
-		"default":          {branch.Lever{Kind: "option", Flag: "--none", Default: "one", Values: names}, "one", ""},
-		"flag twice":       {branch.Lever{Kind: "option", Flag: "--both", Default: "one", Values: names}, "", ".value"},
-		"flag unlisted":    {branch.Lever{Kind: "option", Flag: "--odd", Default: "one", Values: names}, "", ".value"},
-		"no flag":          {branch.Lever{Kind: "option", Default: "one", Values: names}, "", ".lever"},
-		"not a flag":       {branch.Lever{Kind: "option", Flag: "one", Default: "one", Values: names}, "", ".lever"},
-		"no default":       {branch.Lever{Kind: "option", Flag: "--none", Values: names}, "", ".value"},
-		"default unlisted": {branch.Lever{Kind: "option", Flag: "--one", Default: "three", Values: names}, "", ".value"},
-		"a model":          {branch.Lever{Kind: "model", Flag: "--one", Default: "one", Values: names}, "", ".lever"},
-		"a list":           {branch.Lever{Kind: "set", Flag: "--one", Values: names}, "", ".lever"},
-		"kind of no lever": {branch.Lever{Flag: "--one", Default: "one", Values: names}, "", ".lever"},
+		"place":                   {branch.Lever{Kind: "enum", Position: 1, Values: values}, "one", ""},
+		"no such place":           {branch.Lever{Kind: "enum", Position: 2, Values: values}, "", ".lever"},
+		"place of a tool":         {branch.Lever{Kind: "enum", Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "tool"}}}}, "", ".lever"},
+		"unknown value":           {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"two": {Argv: branch.Argument{Word: "b"}}}}, "", ".value"},
+		"two for one word":        {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "a"}}}}, "", ".value"},
+		"two for another":         {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "b"}}, "three": {Argv: branch.Argument{Word: "b"}}}}, "", ".value"},
+		"no name, one word":       {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"": {Argv: branch.Argument{Word: "a"}}, "one": {Argv: branch.Argument{Word: "a"}}}}, "", ".value"},
+		"no name":                 {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"": {Argv: branch.Argument{Word: "b"}}, "one": {Argv: branch.Argument{Word: "a"}}}}, "", ".value"},
+		"not a name":              {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"-x": {Argv: branch.Argument{Word: "b"}}, "one": {Argv: branch.Argument{Word: "a"}}}}, "", ".value"},
+		"no name for the default": {branch.Lever{Kind: "option", Flag: "--none", Values: map[string]branch.Value{"": {Label: "x"}, "one": {Label: "y"}}}, "", ".value"},
+		"value of no word":        {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {}}}, "", ".value"},
+		"value of a model":        {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a", List: true}}}}, "", ".value"},
+		"flag":                    {branch.Lever{Kind: "option", Flag: "--one", Default: "one", Values: names}, "two", ""},
+		"default":                 {branch.Lever{Kind: "option", Flag: "--none", Default: "one", Values: names}, "one", ""},
+		"flag twice":              {branch.Lever{Kind: "option", Flag: "--both", Default: "one", Values: names}, "", ".value"},
+		"flag unlisted":           {branch.Lever{Kind: "option", Flag: "--odd", Default: "one", Values: names}, "", ".value"},
+		"no flag":                 {branch.Lever{Kind: "option", Default: "one", Values: names}, "", ".lever"},
+		"not a flag":              {branch.Lever{Kind: "option", Flag: "one", Default: "one", Values: names}, "", ".lever"},
+		"no default":              {branch.Lever{Kind: "option", Flag: "--none", Values: names}, "", ".value"},
+		"default unlisted":        {branch.Lever{Kind: "option", Flag: "--one", Default: "three", Values: names}, "", ".value"},
+		"a model":                 {branch.Lever{Kind: "model", Flag: "--one", Default: "one", Values: names}, "", ".lever"},
+		"a list":                  {branch.Lever{Kind: "set", Flag: "--one", Values: names}, "", ".lever"},
+		"kind of no lever":        {branch.Lever{Flag: "--one", Default: "one", Values: names}, "", ".lever"},
 	} {
-		if value, bad := adopted(v, m, l, x.Lever); value != x.value || bad != x.bad {
-			t.Error(name, value, bad)
+		for range 50 { // a map has another order each time
+			if value, bad := adopted(v, m, l, x.Lever); value != x.value || bad != x.bad {
+				t.Error(name, value, bad)
+				break
+			}
 		}
 	}
 }
@@ -565,6 +575,7 @@ func TestAdopted(t *testing.T) {
 func TestVerifyOption(t *testing.T) {
 	t.Parallel()
 	for name, x := range map[string]struct{ kind, all, field string }{
+		"no name":      {`"kind": "option", "flag": "--dedupe",`, `{"argv": "all"}, "": {"label": "x"}`, "clean_swap.value"},
 		"whole":        {`"kind": "option", "flag": "--dedupe", "default": "text",`, `{"argv": "all"}`, ""},
 		"null":         {`"kind": "option", "flag": "--dedupe", "default": "text",`, `null`, "clean_swap.value"},
 		"in use":       {`"kind": "option", "flag": "--dedupe", "default": "all",`, `{"argv": "all"}`, "clean_swap.value"},
@@ -599,6 +610,60 @@ func TestVerifyOption(t *testing.T) {
 				refusal(t, name, e, "group_check_mismatch", x.field)
 			}
 		})
+	}
+}
+
+// The tolerance of a run is wider than what lies between two answers. A check cannot
+// round the base to the other side of zero, because every flip is judged by it.
+func TestVerifyBase(t *testing.T) {
+	t.Parallel()
+	const near = `y=float(r["y"])`
+	// This much more of x brings the upper end of the interval to -1e-10.
+	shifted := app.Swap(near, near+`+3.7174301343447764*x[k]`)
+	for name, x := range map[string]struct{ code, field string }{
+		"as it is": {`pass`, ""},
+		"rounded":  {`g["base"]["ci"][1] = 0.0`, "base.ci"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runs, change := t.TempDir(), altered(x.code)["scripts/pipeline.py"]
+			id, sha := ran(t, runs, app.Case{Manifest: "python/main-python", Files: edits{"scripts/pipeline.py": func(b []byte) []byte { return change(shifted(b)) }}})
+			c, e := Verify(runs, t.TempDir(), study, id, sha)
+			if x.field != "" {
+				refusal(t, name, e, "group_check_mismatch", x.field)
+				return
+			}
+			app.Must(t, e)
+			if high := *c.Report.Base.CI[1]; high >= 0 || high < -1e-9 || len(c.JointOnly) != 0 {
+				t.Error("the sample is not close to zero", high, c.JointOnly)
+			}
+		})
+	}
+	level, keys := .95, []string{"u"}
+	number := func(x string) *float64 {
+		n, e := json.Number(x).Float64()
+		app.Must(t, e)
+		return &n
+	}
+	for _, x := range []struct{ said, own, field string }{
+		{"1e-10 -1 1", "1e-10 -1 1", ""}, {"1e-10 -1 1", "2e-10 -1 1", ""}, {"0 -1 1", "0 -1 1", ""}, {"-1 -2 0", "-1 -2 0", ""},
+		{"1e-10 -1 1", "-1e-10 -1 1", "base.estimate"}, {"1e-10 -1 1", "0 -1 1", "base.estimate"}, {"0 -1 1", "-1e-10 -1 1", "base.estimate"},
+		{"1e-1000 -1 1", "0 -1 1", "base.estimate"}, {"-1 -2 -1e-10", "-1 -2 0", "base.ci"}, {"1 0 2", "1 1e-10 2", "base.ci"}, {"-1 -2 -1e-1000", "-1 -2 0", "base.ci"},
+	} {
+		said, own := strings.Fields(x.said), strings.Fields(x.own)
+		v, m, c := &baseline.VerifiedRun{}, &estmodel.Model{GroupCheck: &estmodel.GroupCheck{}}, &Check{}
+		v.Manifest.Tolerance = &baseline.Tolerance{EstimateAbs: "1e-9", SEAbs: "1e-9"}
+		m.Report.N = 1
+		i := &m.Report.Inference
+		i.Estimate, i.SE, i.Level = json.Number(said[0]), "1", ".95"
+		i.CI = []json.Number{json.Number(said[1]), json.Number(said[2])}
+		c.Report.Schema, c.Report.Level = "ariadne.groupcheck/v1", &level
+		c.Report.Base = Base{Estimate: number(own[0]), SE: number("1"), CI: []*float64{number(own[1]), number(own[2])}, N: 1, SampleSHA256: digest(keys)}
+		if e := c.base(v, m, &sample{keys: keys}); x.field == "" {
+			app.Must(t, e)
+		} else {
+			refusal(t, x.said+" as "+x.own, e, "group_check_mismatch", x.field)
+		}
 	}
 }
 

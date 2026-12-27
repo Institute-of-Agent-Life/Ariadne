@@ -73,7 +73,7 @@ const (
 // not based on the latest one is refused with *refs.Stale.
 func (s *Store) SaveGroup(study refs.Study, by refs.Actor, request string, d GroupDraft) (Group, refs.Ref, error) {
 	var c *Check
-	r := refs.Request{Study: study, ID: request, Op: "groupcheck.group", Body: d, By: by, Locks: []refs.Lock{refs.Reasoning}}
+	r := refs.Request{Study: study, ID: request, Op: "groupcheck.group", Body: d, By: by, Locks: ours}
 	return put(s, r, groupKind, d.ID, d.BaseVersion, func() (err error) {
 		if c, err = Verify(s.Runs, s.Workspace, study, d.Run, d.RunSHA256); err != nil {
 			return err
@@ -159,7 +159,7 @@ func (c *Check) value(product, field string) any {
 }
 
 // holds says whether a product meets the condition. Known is false when there is
-// nothing to compare. A cell of the table counts as a number only against a number.
+// nothing to compare, or a number too small to be one. A cell of the table counts as a number only against a number.
 func (x Condition) holds(c *Check, product string) (value any, holds, known bool) {
 	value = c.value(product, x.Field)
 	order := 0
@@ -173,7 +173,7 @@ func (x Condition) holds(c *Check, product string) (value any, holds, known bool
 	case float64:
 		if text, ok := value.(string); ok {
 			number, err := strconv.ParseFloat(text, 64)
-			if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+			if err != nil || !finite(number) || shrunk(text, number) {
 				return nil, false, false
 			}
 			value = number

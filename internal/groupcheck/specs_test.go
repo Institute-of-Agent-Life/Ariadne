@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -228,11 +229,56 @@ func TestSpecsDerived(t *testing.T) {
 		"another proposal":      func(x *baseline.Derivation) { x.ContentSHA256 = strings.Repeat("0", 64) },
 		"another authorization": func(x *baseline.Derivation) { x.Item = 1 },
 		"no such item":          func(x *baseline.Derivation) { x.Item = -1 },
+		"another base":          func(x *baseline.Derivation) { x.BaseRunSHA256 = strings.Repeat("0", 64) },
+		"another preview":       func(x *baseline.Derivation) { x.Preview.Version++ },
+		"changed preview":       func(x *baseline.Derivation) { x.Preview.SHA256 = strings.Repeat("0", 64) },
+		"no preview":            func(x *baseline.Derivation) { x.Preview = baseline.PreviewBinding{} },
 	} {
 		x := *m.Derivation
 		change(&x)
-		if by, approved := l.behind(&x); by != nil && name == "another proposal" || approved != nil {
+		if by, approved := l.behind(&x); (by == nil) != (name == "another proposal") || approved != nil {
 			t.Error(name, by, approved)
+		}
+	}
+}
+
+// An authorization that leaves something open authorizes no run that leaves it open too.
+func TestSpecsOpenItem(t *testing.T) {
+	t.Parallel()
+	l := setup(t)
+	child := l.derive(attempt(t, l.Runs, "s001.manifest.json"))
+	raw, e := os.ReadFile(l.Runs + "/" + child.Run + "/manifest.json")
+	app.Must(t, e)
+	var m baseline.Manifest
+	app.Must(t, json.Unmarshal(raw, &m))
+	raw, e = os.ReadFile(l.Workspace + "/authorizations/" + m.Derivation.Authorization + "/authorization.json")
+	app.Must(t, e)
+	for field, blank := range map[string]func(*branch.Item, *baseline.Derivation){
+		"nothing":     func(*branch.Item, *baseline.Derivation) {},
+		"proposal":    func(i *branch.Item, x *baseline.Derivation) { i.Proposal, x.Proposal = "", "" },
+		"content":     func(i *branch.Item, x *baseline.Derivation) { i.ContentSHA256, x.ContentSHA256 = "", "" },
+		"base":        func(i *branch.Item, x *baseline.Derivation) { i.BaseRunSHA256, x.BaseRunSHA256 = "", "" },
+		"version":     func(i *branch.Item, x *baseline.Derivation) { i.Version, x.Preview.Version = 0, 0 },
+		"its preview": func(i *branch.Item, x *baseline.Derivation) { i.PreviewSHA256, x.Preview.SHA256 = "", "" },
+	} {
+		var a branch.Authorization
+		app.Must(t, json.Unmarshal(raw, &a))
+		x := *m.Derivation
+		blank(&a.Items[0], &x)
+		a.ID, a.Note = "", "without "+field
+		b, e := json.Marshal(tree(t, a))
+		app.Must(t, e)
+		id := "auth-" + fs.Hash(b)[:32]
+		a.ID, x.Authorization = id, id
+		b, e = json.Marshal(a)
+		app.Must(t, e)
+		app.Must(t, os.Mkdir(l.Workspace+"/authorizations/"+id, 0700))
+		app.Must(t, os.WriteFile(l.Workspace+"/authorizations/"+id+"/authorization.json", b, 0600))
+		if _, e = l.Dispatcher.Authorization(id); e != nil {
+			t.Fatal("the record is not a valid one", e)
+		}
+		if _, approved := l.behind(&x); (approved != nil) != (field == "nothing") {
+			t.Error("without "+field, approved)
 		}
 	}
 }
@@ -314,21 +360,31 @@ func TestSpecsSweep(t *testing.T) {
 			t.Errorf("%+v", at)
 		}
 	}
+	nothing := func(x *baseline.Derivation) { x.SweepKey, x.Proposal, x.ContentSHA256 = "", "", "" }
 	for name, change := range map[string]func(*baseline.Derivation){
 		"another sweep":    func(x *baseline.Derivation) { x.Authorization = other.ID },
 		"another key":      func(x *baseline.Derivation) { x.SweepKey = runs[1].SweepKey },
 		"no key":           func(x *baseline.Derivation) { x.SweepKey = "" },
 		"another proposal": func(x *baseline.Derivation) { x.Proposal = runs[1].Proposal },
 		"another content":  func(x *baseline.Derivation) { x.ContentSHA256 = strings.Repeat("0", 64) },
+		"another base":     func(x *baseline.Derivation) { x.BaseRunSHA256 = strings.Repeat("0", 64) },
+		"another preview":  func(x *baseline.Derivation) { x.Preview.Version++ },
+		"changed preview":  func(x *baseline.Derivation) { x.Preview.SHA256 = strings.Repeat("0", 64) },
+		"nothing known":    nothing,
 	} {
 		x := *runs[0]
 		change(&x)
-		if by, approved := l.behind(&x); approved != nil || (by == nil) != (name == "another proposal" || name == "another content") {
+		if by, approved := l.behind(&x); approved != nil || (by == nil) != (name == "another proposal" || name == "another content" || name == "nothing known") {
 			t.Error(name, by, approved)
 		}
 	}
-	if item := a.Items[0]; !l.swept(item, runs[0]) || l.swept(branch.Item{Sweep: item.Sweep, SweepSHA256: other.Items[0].SweepSHA256}, runs[0]) {
-		t.Error("the sweep that was authorized is another one by now")
+	item := a.Items[0]
+	if x, ok := l.swept(item, runs[0].SweepKey); !ok || x.Proposal != runs[0].Proposal {
+		t.Error("an entry of the sweep", x, ok)
+	}
+	item.SweepSHA256 = other.Items[0].SweepSHA256
+	if x, ok := l.swept(item, runs[0].SweepKey); ok {
+		t.Error("the sweep that was authorized is another one by now", x)
 	}
 	// Its record is changed, and then lost. Whoever proposed the run stays known.
 	file := l.Workspace + "/sweeps/" + s.ID + "/sweep.json"
@@ -338,6 +394,12 @@ func TestSpecsSweep(t *testing.T) {
 	for range 2 {
 		if by, approved := l.behind(runs[0]); by == nil || approved != nil {
 			t.Error("without its record", by, approved)
+		}
+		blank := *runs[0]
+		nothing(&blank)
+		blank.BaseRunSHA256, blank.Preview = "", baseline.PreviewBinding{}
+		if _, approved := l.behind(&blank); approved != nil {
+			t.Error("without any record", *approved)
 		}
 		app.Must(t, os.RemoveAll(file))
 	}
@@ -441,8 +503,22 @@ func TestSpecsWithoutResult(t *testing.T) {
 		return run
 	}
 	copied, null := copy("s003", []any{}), copy("s004", nil)
-	idle := map[string]string{"s003": copied, "s004": null}
-	for id, run := range map[string]string{"s002": late, "s003": copied, "s004": null} {
+	// The folder of this one cannot be cleared away, and so the run failed at its end.
+	stuck, _ := ran(t, l.Runs, app.Case{Manifest: "s005", Failed: true, Edit: func(m map[string]any) {
+		m["steps"], m["reference"] = []any{}, map[string]any{"kind": "transcribed", "values": map[string]any{"estimate": "1"}}
+		m["extract"], m["tolerance"] = nil, nil
+		m["env_probes"] = []any{map[string]any{"name": "stuck", "argv": []string{"/bin/sh", "-c", "mkdir d; : >d/f; chmod 500 d"}, "timeout_seconds": 10}}
+	}})
+	left, e := filepath.Glob(l.Runs + "/.*/d")
+	app.Must(t, e)
+	for _, dir := range left {
+		app.Must(t, os.Chmod(dir, 0700))
+	}
+	if len(left) != 1 {
+		t.Fatal("the run did not fail for this", left)
+	}
+	idle := map[string]string{"s003": copied, "s004": null, "s005": stuck}
+	for id, run := range map[string]string{"s002": late, "s003": copied, "s004": null, "s005": stuck} {
 		raw, e := os.ReadFile(l.Runs + "/" + run + "/manifest.json")
 		app.Must(t, e)
 		i := slices.IndexFunc(specs, func(s Spec) bool { return s.ID == id })
@@ -464,6 +540,7 @@ func TestSpecsWithoutResult(t *testing.T) {
 	l.spoil(late, "run.json")
 	l.spoil(copied, "run.json")
 	l.spoil(null, "run.json")
+	l.spoil(stuck, "run.json")
 	x, e = l.Specs(study)
 	app.Must(t, e)
 	if s := find(t, x, "s002"); s.State != Unreadable || len(s.Attempts) != 1 || s.Attempts[0].Run != late {
@@ -475,7 +552,7 @@ func TestSpecsWithoutResult(t *testing.T) {
 		}
 	}
 	for _, g := range x.Groups {
-		if slices.ContainsFunc(g.Process, func(s Step) bool { return s.Run == copied || s.Run == null }) {
+		if slices.ContainsFunc(g.Process, func(s Step) bool { return s.Run == copied || s.Run == null || s.Run == stuck }) {
 			t.Error("a run without steps is part of the history")
 		}
 	}

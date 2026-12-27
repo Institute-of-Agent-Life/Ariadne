@@ -45,7 +45,7 @@ var sha256Text = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // SaveGrid saves the table of specifications as a new version. It has to keep every
 // manifest of the version before, or an attempt would be gone from the count.
 func (s *Store) SaveGrid(study refs.Study, by refs.Actor, request string, d GridDraft) ([]Spec, refs.Ref, error) {
-	r := refs.Request{Study: study, ID: request, Op: "groupcheck.grid", Body: d, By: by, Locks: []refs.Lock{refs.Models}}
+	r := refs.Request{Study: study, ID: request, Op: "groupcheck.grid", Body: d, By: by, Locks: ours}
 	return put(s, r, gridKind, refs.Sole, d.BaseVersion, func() error { return checkGrid(d.Specs) }, func(tx *refs.Tx) ([]Spec, error) {
 		old, err := latestGrid(&tx.View)
 		if err != nil && !errors.Is(err, refs.ErrNotFound) {
@@ -307,8 +307,9 @@ func (s *Store) attempts(study refs.Study, owner map[string]string) ([]Attempt, 
 		if owner[r.ManifestSHA256] == "" {
 			return nil // an ordinary run that the table does not mention
 		}
-		if r.Status == "not_run" {
-			return nil // its manifest has no steps, so nobody tried to estimate anything
+		// Without steps nobody tried to estimate anything, even if the run failed.
+		if len(f.V.Manifest.Steps) == 0 {
+			return nil
 		}
 		a := Attempt{Run: f.ID, RunSHA256: f.V.RunSHA256(), ManifestSHA256: r.ManifestSHA256, EndedAt: moment(r.EndedAt), Decisions: decided(log, f.ID)}
 		if x := r.Derivation; x != nil {
@@ -355,19 +356,31 @@ func (s *Store) behind(x *baseline.Derivation) (by, authorized *string) {
 		by = &p.CreatedBy
 	}
 	if a, err := s.Dispatcher.Authorization(x.Authorization); err == nil && 0 <= x.Item && x.Item < len(a.Items) {
-		if item := a.Items[x.Item]; x.SweepKey == "" && item.Proposal == x.Proposal && item.ContentSHA256 == x.ContentSHA256 || s.swept(item, x) {
+		item, ok := a.Items[x.Item], x.SweepKey == ""
+		if item.Sweep != "" {
+			item, ok = s.swept(item, x.SweepKey)
+		}
+		ran := branch.Item{Proposal: x.Proposal, ContentSHA256: x.ContentSHA256, BaseRunSHA256: x.BaseRunSHA256, Version: x.Preview.Version, PreviewSHA256: x.Preview.SHA256}
+		whole := ran.Proposal != "" && ran.ContentSHA256 != "" && ran.BaseRunSHA256 != "" && ran.Version > 0 && ran.PreviewSHA256 != ""
+		if ok && whole && item == ran {
 			authorized = &a.By
 		}
 	}
 	return by, authorized
 }
 
-// swept says whether an authorized sweep has the proposal of the run at its key.
-func (s *Store) swept(item branch.Item, x *baseline.Derivation) bool {
+// swept finds what an authorized sweep has at a key, if its record is still the one
+// that was authorized.
+func (s *Store) swept(item branch.Item, key string) (branch.Item, bool) {
 	w, err := s.Dispatcher.Sweep(item.Sweep)
-	return err == nil && w.SweepSHA256 == item.SweepSHA256 && slices.ContainsFunc(w.Entries, func(e branch.SweepEntry) bool {
-		return e.Key == x.SweepKey && e.Proposal == x.Proposal && e.ContentSHA256 == x.ContentSHA256
-	})
+	if err != nil || w.SweepSHA256 != item.SweepSHA256 {
+		return branch.Item{}, false
+	}
+	i := slices.IndexFunc(w.Entries, func(e branch.SweepEntry) bool { return e.Key == key })
+	if i < 0 {
+		return branch.Item{}, false
+	}
+	return w.Entries[i].Item, true
 }
 
 func moment(text string) *time.Time {

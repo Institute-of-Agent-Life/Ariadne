@@ -39,7 +39,8 @@ func TestDamagedVersions(t *testing.T) {
 		"entry damaged":           {edits{entry("two"): change}, good, [3]error{good, good, never}},
 		"entry cut":               {edits{entry("one"): func(b []byte) []byte { return b[:9] }}, lost, [3]error{lost, good, lost}},
 		"entry cut and file lost": {edits{entry("two"): func(b []byte) []byte { return b[:9] }, "v2.json": nil}, lost, [3]error{good, lost, lost}},
-		// A workspace can come without its journal. Then there is nothing to compare with.
+		// A workspace can come without its journal. Then there is nothing to compare with,
+		// and a journal that begins now would call all of it damaged.
 		"no journal": {edits{entry("one"): nil, entry("two"): nil}, good, [3]error{good, good, never}},
 	} {
 		for _, kind := range []string{groupKind, gridKind} {
@@ -81,19 +82,35 @@ func TestDamagedVersions(t *testing.T) {
 					app.Must(t, l.Journal.Root.WriteFile(file, change(b), 0600))
 				}
 				is := func(got, want error) bool { return want == nil && got == nil || want != nil && errors.Is(got, want) }
-				if e := newest(); !is(e, x.newest) {
-					t.Error("the newest", e)
-				}
-				for i, want := range x.byNo {
-					e := l.Journal.Read(study, []refs.Lock{refs.Reasoning, refs.Models}, func(v *refs.View) error {
-						_, e := stored(v, kind, id, i+1)
-						return e
-					})
-					if kind == groupKind {
-						_, _, e = l.Group(study, id, i+1)
+				read := func() {
+					if e := newest(); !is(e, x.newest) {
+						t.Error("the newest", e)
 					}
-					if !is(e, want) {
-						t.Error("version", i+1, e)
+					for i, want := range x.byNo {
+						e := l.Journal.Read(study, []refs.Lock{refs.Reasoning, refs.Models}, func(v *refs.View) error {
+							_, e := stored(v, kind, id, i+1)
+							return e
+						})
+						if kind == groupKind {
+							_, _, e = l.Group(study, id, i+1)
+						}
+						if !is(e, want) {
+							t.Error("version", i+1, e)
+						}
+					}
+				}
+				read()
+				next := x.newest // what saving comes to
+				if name == "no journal" {
+					next = lost
+					var e error
+					if kind == groupKind {
+						_, _, e = l.SaveGrid(study, me, "other", GridDraft{0, grid(t)})
+					} else {
+						_, _, e = l.SaveGroup(study, me, "other", l.draft())
+					}
+					if !is(e, lost) || !strings.Contains(e.Error(), "没有日志") {
+						t.Error("the other kind began a journal", e)
 					}
 				}
 				before := app.Tree(t, path.Join(l.Workspace, folder))
@@ -102,15 +119,18 @@ func TestDamagedVersions(t *testing.T) {
 					e := save(request, base)
 					var stale *refs.Stale
 					switch {
-					case x.newest != nil && !is(e, x.newest), x.newest == nil && base < 2 && !errors.As(e, &stale), x.newest == nil && base == 2 && e != nil:
+					case next != nil && !is(e, next), next == nil && base < 2 && !errors.As(e, &stale), next == nil && base == 2 && e != nil:
 						t.Error("saved upon", base, e)
 					}
 					if _, done := l.Journal.Status(study, request); (done == nil) != (e == nil) {
 						t.Error("the journal says something else", base, done, e)
 					}
 				}
-				if after := app.Tree(t, path.Join(l.Workspace, folder)); x.newest != nil && fmt.Sprint(after) != fmt.Sprint(before) {
+				if after := app.Tree(t, path.Join(l.Workspace, folder)); next != nil && fmt.Sprint(after) != fmt.Sprint(before) {
 					t.Error("a refused save left a version", sorted(before), sorted(after))
+				}
+				if next != nil {
+					read()
 				}
 			})
 		}

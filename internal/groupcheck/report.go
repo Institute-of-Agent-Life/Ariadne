@@ -7,6 +7,7 @@
 package groupcheck
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"math"
@@ -198,11 +199,21 @@ func vanished(x any) bool {
 	case []any:
 		return slices.ContainsFunc(x, vanished)
 	case json.Number:
-		digits, _, _ := strings.Cut(strings.ToLower(x.String()), "e")
 		n, err := x.Float64()
-		return err == nil && n == 0 && strings.ContainsAny(digits, "123456789")
+		return err == nil && shrunk(x.String(), n)
 	}
 	return false
+}
+
+// shrunk says whether n is zero although the text that it was read from is not. A
+// table can hold a hexadecimal number too.
+func shrunk(text string, n float64) bool {
+	digits, exponent := strings.ToLower(text), "e"
+	if strings.Contains(digits, "x") {
+		exponent = "p"
+	}
+	digits, _, _ = strings.Cut(digits, exponent)
+	return n == 0 && strings.ContainsAny(digits, "123456789abcdef")
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -294,20 +305,20 @@ func (r Refit) repeats(x Refit) string {
 	return ""
 }
 
-// flips says whether the refit has another sign, or another answer to whether zero
+// answer is all that a flip is judged by: the sign of the estimate, and whether zero
 // is inside the interval.
+func answer(estimate *float64, ci []*float64) (sign int, zero bool) {
+	return cmp.Compare(*estimate, 0), *ci[0] <= 0 && 0 <= *ci[1]
+}
+
+// flips says whether the refit gives another answer than the base.
 func (r Refit) flips(base Base) bool {
-	sign := func(x float64) int {
-		switch {
-		case x > 0:
-			return 1
-		case x < 0:
-			return -1
-		}
-		return 0
+	if r.Status != Estimated {
+		return false
 	}
-	zero := func(ci []*float64) bool { return *ci[0] <= 0 && 0 <= *ci[1] }
-	return r.Status == Estimated && (sign(*r.Estimate) != sign(*base.Estimate) || zero(r.CI) != zero(base.CI))
+	sign, zero := answer(r.Estimate, r.CI)
+	was, had := answer(base.Estimate, base.CI)
+	return sign != was || zero != had
 }
 
 // digest is the identity of a sample.
