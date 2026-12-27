@@ -69,6 +69,9 @@ func TestModelLevers(t *testing.T) {
 			edit(m["flags"].(map[string]any)[flag].(map[string]any)[name].(map[string]any))
 		}
 	}
+	checked := func(m map[string]any) {
+		m["flags"].(map[string]any)["--groupcheck"] = map[string]any{"main": map[string]any{"groupcheck": "main"}}
+	}
 	for name, c := range map[string]struct{ levers, model func(map[string]any) }{
 		"value left out":     {levers: lever("vcov", func(x map[string]any) { delete(x["values"].(map[string]any), "hc1") })},
 		"value not declared": {levers: value("spec", "new", set("argv", []string{"other"}))},
@@ -110,6 +113,10 @@ func TestModelLevers(t *testing.T) {
 			values := map[string]any{"sample": map[string]any{"argv": []string{"sample"}}, "spec": map[string]any{"argv": []string{"spec"}}}
 			v["levers"] = append(v["levers"].([]any), map[string]any{"id": "joint", "kind": "model", "flag": "--joint", "values": values, "default": "sample"})
 		}},
+		"group check": {model: checked, levers: func(v map[string]any) {
+			values := map[string]any{"main": map[string]any{"argv": []string{"main"}}}
+			v["levers"] = append(v["levers"].([]any), map[string]any{"id": "groups", "kind": "model", "flag": "--groupcheck", "values": values, "default": "main"})
+		}},
 		// The preview has to be the command of the run, whatever a script takes for a flag.
 		"short flag of the preview": {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--spe", "old"} }},
 		"short joint":               {levers: func(v map[string]any) { v["preview"].(map[string]any)["append"] = []string{"--joi=spec"} }},
@@ -141,6 +148,15 @@ func TestModelLevers(t *testing.T) {
 		delete(x.files, "model.json")
 		denied(t, x.parseLevers())
 	})
+	// A check of groups changes no setting, so it needs no lever.
+	x, e := turned(t, b, nil, checked, "--spec", "old", "--groupcheck", "main")
+	must(t, e)
+	x.history = &baseline.Derivation{Mode: "run"}
+	p := &Proposal{Input: Input{Scope: scopeModel, Changes: []Change{{Lever: "spec", Old: "old", New: "new"}}}}
+	must(t, x.admitsCommand(p))
+	if got := x.arguments(p)[2:]; !slices.Equal(got, []string{"--spec", "new", "--groupcheck", "main"}) {
+		t.Error(got)
+	}
 	// A flag that no lever turns could change the model without a trace.
 	for id := range want {
 		t.Run("without "+id, func(t *testing.T) {

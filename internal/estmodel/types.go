@@ -135,4 +135,5 @@ type Model struct {
 	Declaration Declaration       `json:"-"`
 	Flags       map[string]string `json:"-"`
 	FixedArgs   []string          `json:"-"`
+	GroupCheck  *GroupCheck       `json:"-"` // the one that the command names
 }

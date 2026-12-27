@@ -372,6 +372,7 @@ type history struct {
 	// stored has the last version of each object by kind, and is nil if nothing was
 	// published.
 	stored  map[string]map[string]Ref
+	all     []Ref // every version, in no order
 	damaged bool
 }
 
@@ -400,9 +401,11 @@ func (j *Journal) history(s Study) (*history, error) {
 			if h.stored[x.Kind] == nil {
 				h.stored[x.Kind] = map[string]Ref{}
 			}
-			if r := x.object(s).Ref; r.Version >= h.stored[x.Kind][x.ID].Version {
+			r := x.object(s).Ref
+			if r.Version >= h.stored[x.Kind][x.ID].Version {
 				h.stored[x.Kind][x.ID] = r
 			}
+			h.all = append(h.all, r)
 		}
 	}
 	return h, err

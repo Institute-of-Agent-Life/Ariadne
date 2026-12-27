@@ -66,12 +66,13 @@ type Sample struct {
 // flag may set is for the reader that applies it.
 type Patch map[string]json.RawMessage
 type patched struct {
-	Terms     []string  `json:"terms"`
-	Sample    string    `json:"sample"`
-	Inference Inference `json:"inference"`
-	Engine    string    `json:"engine"`
-	Products  string    `json:"products"`
-	Joint     string    `json:"joint"`
+	Terms      []string  `json:"terms"`
+	Sample     string    `json:"sample"`
+	Inference  Inference `json:"inference"`
+	Engine     string    `json:"engine"`
+	Products   string    `json:"products"`
+	Joint      string    `json:"joint"`
+	Groupcheck string    `json:"groupcheck"`
 }
 
 // check reads the known fields by their types, so that no reader sees another
@@ -125,8 +126,17 @@ func Field(flag string) string {
 		return "products"
 	case "--joint":
 		return "joint"
+	case "--groupcheck":
+		return "groupcheck"
 	}
 	return ""
+}
+
+// Selects tells whether a flag asks for one more part of the report by its name. It
+// changes no setting, so it needs no lever and cannot be one.
+func Selects(flag string) bool {
+	field := Field(flag)
+	return field == "joint" || field == "groupcheck"
 }
 
 // ModelDecl is model.json.
@@ -160,7 +170,7 @@ func (d ModelDecl) Apply(s *Settings, flag, value string) string {
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return path
 	}
-	var joint string
+	var name string
 	var dst any
 	switch field {
 	case "terms":
@@ -175,12 +185,12 @@ func (d ModelDecl) Apply(s *Settings, flag, value string) string {
 		dst = &s.Engine
 	case "products":
 		dst = &s.Products
-	case "joint":
-		dst = &joint
+	case "joint", "groupcheck":
+		dst = &name
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(dst) != nil || field == "joint" && (joint != value || joint != "sample" && joint != "spec") {
+	if dec.Decode(dst) != nil || dst == &name && name != value || field == "joint" && name != "sample" && name != "spec" {
 		return path
 	}
 	return ""

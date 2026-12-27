@@ -207,7 +207,9 @@ class Data:
             x = self.alt[k] if swap in ("all",a) else self.x[k]
             indicator = int(self.products[a]["developer"]=="dev3")
             require(int(r["dev3"])==indicator and float(r["x_dev3"])==indicator*self.x[k],"interaction "+k)
-            row = dict(unit=k,app=a,month=m,y=float(r["y"]),x=x,dev3=indicator,x_dev3=x*indicator)
+            row = dict(unit=k,app=a,month=m,y=float(r["y"]),x=x,dev3=indicator)
+            if "x_dev3" in names:
+                row["x_dev3"] = x*indicator
             row.update({v:float(lags[v]) for v in names.intersection(lags)})
             frame[k] = row
         return frame,excluded
@@ -984,10 +986,12 @@ def artifacts(run,data,flags,term,swap=None):
     require(table.keys()==frame.keys(),"frame keys")
     for k,row in frame.items():
         actual = table[k]
+        require(("x_dev3" in actual)==("x_dev3" in row),"frame interaction column "+k)
         for field,value in row.items():
             if type(value) in (int,float):
                 actual[field] = type(value)(actual[field])
-        require(abs(actual["x_dev3"]-actual["x"]*actual["dev3"])<=1e-12,"frame interaction "+k)
+        if "x_dev3" in row:
+            require(abs(actual["x_dev3"]-actual["x"]*actual["dev3"])<=1e-12,"frame interaction "+k)
         equal(actual,row,"frame."+k)
     require(indexed(rows(out/"sample.csv"),"unit").keys()==frame.keys(),"sample.csv")
     mode = read(run/"manifest.json")["steps"][0]["pipeline"][0][2]
@@ -1081,10 +1085,9 @@ if __name__=="__main__":
             manifest = read(run/"manifest.json")
             require(manifest["synthetic"] is True and not manifest.get("derivation"),"baseline only")
             flags = flags_of(manifest)
-            require(flags.get("groupcheck")=="main","groupcheck main")
             data = Data(ROOT/"batch2" if (run/"evidence/files/data/exports/2025-09.csv").is_file() else ROOT)
             artifacts(run,data,flags,manifest["target"]["term"])
-            print("PASS synthetic archived groupcheck")
+            print("PASS synthetic archived run")
             sys.exit(0)
         require(sys.argv[1:] in ([],["--write"]),"arguments")
         actual = compute()

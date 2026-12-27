@@ -49,7 +49,7 @@ func (l Lever) Declares(d studydecl.ModelDecl) error {
 // sets returns the settings of a command that gives the lever this value and nothing else.
 func (l Lever) sets(d studydecl.ModelDecl, value string) (studydecl.Settings, bool) {
 	s := d.Base
-	ok := studydecl.Field(l.Flag) != "joint" && d.Apply(&s, l.Flag, l.Values[value].Argv.Word) == ""
+	ok := !studydecl.Selects(l.Flag) && d.Apply(&s, l.Flag, l.Values[value].Argv.Word) == ""
 	return s, ok
 }
 
@@ -481,7 +481,7 @@ func (l Levers) declared(d studydecl.ModelDecl) (flags, issues []string) {
 	}
 	for _, flag := range sorted(d.Flags) {
 		// A flag that alone has no lever could change the model without a trace.
-		if turns && !models[flag] && studydecl.Field(flag) != "joint" {
+		if turns && !models[flag] && !studydecl.Selects(flag) {
 			issues = append(issues, "levers."+flag)
 		}
 	}

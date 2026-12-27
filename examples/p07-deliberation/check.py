@@ -85,7 +85,7 @@ def sample_table(path):
     for key,row in data.items():
         need(row["dev3"] in ("0","1"),f"{path} dev3 {key}")
         row["dev3"] = int(row["dev3"])
-        for field in ("y","x","x_dev3"):
+        for field in ("y","x"):
             row[field] = float(row[field])
     return data
 

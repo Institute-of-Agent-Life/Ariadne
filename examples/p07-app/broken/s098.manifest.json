@@ -141,7 +141,7 @@
     {
       "path": "scripts/pipeline.py",
       "role": "script",
-      "sha256": "eb043eb433238e8991974aa6b2b8fc14e3d18d7a5f3dc83d432b64d934ee9bdf"
+      "sha256": "8877c5dd50790a75b6111a82a38fad8ec5a9ac892859993c6138bbcaa4d1b1a4"
     },
     {
       "path": "lag_x.lineage.json",
@@ -306,7 +306,7 @@
       "data/products.csv": "406e9b4c2a7acdecad42747d3cbe1276e07953eeb2e4f3889f76c7df962dc090",
       "scripts/estimate.R": "5fe9737e05328a8a5f08d08c4f798a40adb2b5e7e6655a20a9a968e81e346f5b",
       "scripts/estimate.py": "06ec87f467de9dbfb658d5b1be8708a7a93a970efde1fe11e39b39794f536bf6",
-      "scripts/pipeline.py": "eb043eb433238e8991974aa6b2b8fc14e3d18d7a5f3dc83d432b64d934ee9bdf",
+      "scripts/pipeline.py": "8877c5dd50790a75b6111a82a38fad8ec5a9ac892859993c6138bbcaa4d1b1a4",
       "lag_x.lineage.json": "114c806286665b86ea47d70dc2a19d3e8e61f0a48ea73197a1a0b9ea77ab8495",
       "model.json": "2ca10e05be1aa46fb376faa34136642e3da28348297122863cf5e9df321a483c",
       "audit.json": "293cab487398f9b7287d81d1014ae4afb912e4451a8c4f701fd25f2b980bed74",

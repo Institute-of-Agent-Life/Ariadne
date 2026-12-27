@@ -288,12 +288,12 @@ def exercise(tmp):
 def corruptions(tmp):
     source = ROOT/"main-r.manifest.json"
     run = baseline(source,tmp/"runs")
-    out = run/"outputs/out"
-    def validate():
+    crossed = baseline(ROOT/"s017.manifest.json",tmp/"runs")
+    def validate(run=run):
         return subprocess.run([sys.executable,"-I",ROOT/"check.py","--artifacts",run],
                               capture_output=True,text=True,timeout=30)
-    def damage(name,edit,reason):
-        path = out/name
+    def damage(name,edit,reason,run=run):
+        path = run/"outputs/out"/name
         saved = path.read_bytes()
         try:
             if path.suffix==".json":
@@ -302,7 +302,7 @@ def corruptions(tmp):
                 path.write_text(json.dumps(obj))
             else:
                 path.write_bytes(edit(saved))
-            check = validate()
+            check = validate(run)
             require(check.returncode==1 and check.stderr.startswith("FAIL ") and reason in check.stderr,
                     f"missed {reason}: {check.stderr}")
             print("control",check.returncode,check.stderr.strip())
@@ -315,7 +315,10 @@ def corruptions(tmp):
     damage("groupcheck.json",lambda g:g["effective_variation"]["products"]["a01"].update(n=8.0),"products.a01.n")
     damage("groupcheck.json",lambda g:g["joint"][2].update(sample_sha256="0"*64),"joint.dev3.sample_sha256")
     damage("groupcheck.json",lambda g:g["clean_swap"]["products"]["a01"].update(units_changed=False),"a01.units_changed")
-    damage("frame.csv",lambda b:b.replace(b",1,0.75",b",1,0.0",1),"frame interaction a07-2025-01")
+    damage("frame.csv",lambda b:b.replace(b",1,0.75",b",1,0.0",1),"frame interaction a07-2025-01",crossed)
+    damage("frame.csv",lambda b:b.replace(b"x_dev3",b"other",1),"frame interaction column a01-2025-01",crossed)
+    damage("frame.csv",lambda b:b"".join(r+b",x_dev3\n" if not i else r+b",0.0\n" for i,r in enumerate(b.splitlines())),
+           "frame interaction column a01-2025-01")
     damage("frame.csv",lambda b:b.replace(b"a01-2025-01",b"a01-2025-00"),"frame keys")
     damage("model.json",lambda m:m["inference"].update(se=0),"model.inference.se")
-    require(validate().returncode==0,"restored outputs")
+    require(validate().returncode==validate(crossed).returncode==0,"restored outputs")

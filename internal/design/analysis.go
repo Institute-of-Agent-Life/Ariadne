@@ -118,7 +118,11 @@ func (a Analysis) check() error {
 	// What is left out must not pass for the first step or for no weights. The
 	// archive reads a null in the same way, so its reader has the last word.
 	decl := estmodel.Declaration{Stage: estmodel.Stage{Step: -1, Stage: -1}, Base: estmodel.Settings{Weights: ""}}
-	if fs.Decode(a.Decl, &estmodel.Declaration{}) != nil {
+	var whole struct {
+		estmodel.Declaration
+		Groupchecks json.RawMessage `json:"groupchecks"`
+	}
+	if fs.Decode(a.Decl, &whole) != nil {
 		return invalid("decl")
 	}
 	if _, err := contrast.DecodeUnique(a.Decl, &decl); err != nil {
@@ -131,6 +135,9 @@ func (a Analysis) check() error {
 	run, err := declared(decl, m)
 	if err != nil {
 		return err
+	}
+	if _, err = estmodel.GroupChecks(a.Decl, decl); err != nil {
+		return invalid("decl.groupchecks")
 	}
 	if !a.Primary.check(run) {
 		return invalid("primary")
@@ -262,7 +269,7 @@ func apply(s *estmodel.Settings, flag, value string, p estmodel.Patch) bool {
 	if value == "" || len(p) != 1 || !ok || string(raw) == "null" {
 		return false
 	}
-	joint := value
+	name := value
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	switch field {
@@ -280,7 +287,7 @@ func apply(s *estmodel.Settings, flag, value string, p estmodel.Patch) bool {
 	case "products":
 		return d.Decode(&s.Products) == nil
 	}
-	return d.Decode(&joint) == nil && joint == value && one(joint, "sample", "spec")
+	return d.Decode(&name) == nil && name == value && (field == "groupcheck" || one(name, "sample", "spec"))
 }
 
 // commanded applies the flags that the command of the model carries.

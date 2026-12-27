@@ -124,6 +124,7 @@ var kinds = map[string]place{
 	"fork":       {lock: Models, top: "forks"},
 	"experiment": {lock: Models, top: "experiments"},
 	"coverage":   {lock: Models, top: "coverage"},
+	"spec_grid":  {lock: Models, top: "specs", tail: "grid", sole: true},
 
 	"design":        {lock: Protocols, top: "designs"},
 	"material":      {lock: Protocols, top: "materials"},
@@ -169,6 +170,7 @@ var kinds = map[string]place{
 	"reasoning_event":       {lock: Reasoning, top: "reasoning", group: "hypotheses", tail: "events.jsonl", shape: lines, seq: true},
 	"reasoning_explanation": {lock: Reasoning, top: "reasoning", group: "explanations"},
 	"reasoning_finding":     {lock: Reasoning, top: "reasoning", group: "findings"},
+	"product_group":         {lock: Reasoning, top: "groups"},
 	"reasoning_order":       {lock: Reasoning, top: "reasoning", tail: "order.jsonl", shape: lines, sole: true, seq: true},
 	// This one is outside of the folder, so an older copy of that is not taken for all.
 	"reasoning_end": {lock: Reasoning, top: "reasoning-ends", sole: true},

@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	fs "github.com/Institute-of-Agent-Life/Ariadne/internal/session/versionfs"
@@ -200,6 +201,49 @@ func TestStored(t *testing.T) {
 	}
 	must(t, os.RemoveAll(path.Dir(intents)))
 	check("no intents", nil, nil)
+}
+
+// Every version keeps the digest that it was published with, whatever became of the
+// files and in whichever order the intents are read.
+func TestStoredVersions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	j := open(t, dir)
+	want := []Ref{}
+	for i := range 12 {
+		res, err := put(j, fmt.Sprint("r", i), "idea", "i", i, text{fmt.Sprint(i)})
+		must(t, err)
+		want = append(want, res.Ref)
+	}
+	_, err := put(j, "other", "idea", "other", 0, text{"甲"})
+	must(t, err)
+	check := func(when, id string, want []Ref, bad error) {
+		t.Helper()
+		must(t, j.Read(study, []Lock{Library}, func(v *View) error {
+			got, err := v.Versions("idea", id)
+			if !errors.Is(err, bad) || !reflect.DeepEqual(got, want) {
+				t.Error(when, got, err)
+			}
+			return nil
+		}))
+	}
+	check("whole", "i", want, nil)
+	check("nobody stored it", "nothing", []Ref{}, nil)
+	must(t, os.RemoveAll(path.Join(dir, "ideas", study.Dir(), "i")))
+	check("the files are gone", "i", want, nil)
+	must(t, os.WriteFile(path.Join(dir, intentName(study, "r3")), []byte("{"), 0600))
+	check("a damaged intent", "i", slices.Delete(slices.Clone(want), 3, 4), ErrDamaged)
+	must(t, os.RemoveAll(path.Join(dir, "intents")))
+	check("no intents", "i", nil, nil)
+	must(t, j.Read(study, []Lock{Papers}, func(v *View) error {
+		if _, err := v.Versions("idea", "i"); !errors.Is(err, errUnlocked) {
+			t.Error(err)
+		}
+		if _, err := v.Versions("nothing", "i"); !errors.Is(err, ErrKind) {
+			t.Error(err)
+		}
+		return nil
+	}))
 }
 
 // Only what was published counts, and only for the study that wrote it.
