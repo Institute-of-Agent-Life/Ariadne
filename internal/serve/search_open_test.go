@@ -1129,6 +1129,8 @@ func TestIncompleteResults(t *testing.T) {
 		}
 	}
 	check("as written", true)
+	// The journal tells of every change. Without it, only what a file holds can.
+	must(t, os.RemoveAll(filepath.Join(x.work, "intents", v86.Dir())))
 	record, screening := files["bad"]+".json", files["bad"]+"/screening/v1.json"
 	good, e := os.ReadFile(record)
 	must(t, e)
