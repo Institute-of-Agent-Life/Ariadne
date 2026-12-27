@@ -225,7 +225,7 @@ func check(v *baseline.VerifiedRun, diagnosis bool) (*Declared, error) {
 	check(p.Formula.Outcome == s.Outcome, "report.formula.outcome")
 	check(reflect.DeepEqual(p.Formula.Terms, s.Terms), "report.formula.terms")
 	check(reflect.DeepEqual(p.Formula.FixedEffects, s.FixedEffects), "report.formula.fixed_effects")
-	check(validWeight(d, p.Weights) && reflect.DeepEqual(p.Weights, s.Weights), "report.weights")
+	check(d.ValidWeight(p.Weights) && reflect.DeepEqual(p.Weights, s.Weights), "report.weights")
 	check(p.Sample == s.Sample, "report.sample")
 	check(p.Products == s.Products, "report.products")
 	check(p.N == n, "report.n")
@@ -322,7 +322,7 @@ func reportFields(d Declaration, tree any, clustered, unestimated bool) []string
 		for i, cell := range cells {
 			c, _ := cell.(map[string]any)
 			settings, _ := c["settings"].(map[string]any)
-			if weight, present := settings["weights"]; !present || !validWeight(d, weight) {
+			if weight, present := settings["weights"]; !present || !d.ValidWeight(weight) {
 				fields = append(fields, fmt.Sprintf("report.joint.cells[%d].settings.weights", i))
 			}
 			for _, name := range []string{"estimate", "se", "n"} {

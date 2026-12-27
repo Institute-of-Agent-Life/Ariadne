@@ -241,7 +241,6 @@ func TestVerifyRefuses(t *testing.T) {
 		"cleaning of null":       {app.Case{Files: edits{"levers.json": app.Swap(`"values": {`, `"values": {"none": null,`)}}, "clean_swap.value"},
 		"lever twice":            {app.Case{Files: edits{"levers.json": app.Swap(`"levers": [`, `"levers": [{"id": "dedupe", "kind": "enum", "position": 2, "values": {"text": {"argv": "text"}, "all": {"argv": "all"}}},`)}}, "clean_swap.lever"},
 		"levers of a study":      {app.Case{Files: edits{"levers.json": app.Swap(`"study": "p07-app"`, `"study": "other"`)}}, "levers.json.study"},
-		"lever of a model":       {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum"`, `"kind": "model"`)}}, "clean_swap.lever"},
 		"lever without a kind":   {app.Case{Files: edits{"levers.json": app.Swap(`"kind": "enum",`, ``)}}, "clean_swap.lever"},
 		"column twice":           {app.Case{Files: edits{"data/products.csv": again("developer", false)}}, "data/products.csv.developer"},
 		"column twice first":     {app.Case{Files: edits{"data/products.csv": again("developer", true)}}, "data/products.csv.developer"},
@@ -529,7 +528,7 @@ func TestAdopted(t *testing.T) {
 	v := &baseline.VerifiedRun{}
 	v.Manifest.Steps = []baseline.Step{{Name: "other", Pipeline: [][]string{{"x"}, {"tool", "b"}}}, {Name: "clean", Pipeline: [][]string{{"x"}, {"tool", "a"}}}}
 	l := branch.Levers{Step: "clean", Stage: 1}
-	values := map[string]branch.Value{"one": {Argv: "a"}, "two": {Argv: "b"}}
+	values := map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "b"}}}
 	names := map[string]branch.Value{"one": {Label: "x"}, "two": {Label: "y"}}
 	m := &estmodel.Model{Flags: map[string]string{"--one": `["two"]`, "--both": `["one","two"]`, "--odd": `["three"]`}}
 	for name, x := range map[string]struct {
@@ -538,11 +537,12 @@ func TestAdopted(t *testing.T) {
 	}{
 		"place":            {branch.Lever{Kind: "enum", Position: 1, Values: values}, "one", ""},
 		"no such place":    {branch.Lever{Kind: "enum", Position: 2, Values: values}, "", ".lever"},
-		"place of a tool":  {branch.Lever{Kind: "enum", Values: map[string]branch.Value{"one": {Argv: "tool"}}}, "", ".lever"},
-		"unknown value":    {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"two": {Argv: "b"}}}, "", ".value"},
-		"two for one word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: "a"}, "two": {Argv: "a"}}}, "", ".value"},
-		"two for another":  {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: "a"}, "two": {Argv: "b"}, "three": {Argv: "b"}}}, "", ".value"},
-		"value of no word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: "a"}, "two": {}}}, "", ".value"},
+		"place of a tool":  {branch.Lever{Kind: "enum", Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "tool"}}}}, "", ".lever"},
+		"unknown value":    {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"two": {Argv: branch.Argument{Word: "b"}}}}, "", ".value"},
+		"two for one word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "a"}}}}, "", ".value"},
+		"two for another":  {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {Argv: branch.Argument{Word: "b"}}, "three": {Argv: branch.Argument{Word: "b"}}}}, "", ".value"},
+		"value of no word": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a"}}, "two": {}}}, "", ".value"},
+		"value of a model": {branch.Lever{Kind: "enum", Position: 1, Values: map[string]branch.Value{"one": {Argv: branch.Argument{Word: "a", List: true}}}}, "", ".value"},
 		"flag":             {branch.Lever{Kind: "option", Flag: "--one", Default: "one", Values: names}, "two", ""},
 		"default":          {branch.Lever{Kind: "option", Flag: "--none", Default: "one", Values: names}, "one", ""},
 		"flag twice":       {branch.Lever{Kind: "option", Flag: "--both", Default: "one", Values: names}, "", ".value"},
@@ -551,6 +551,7 @@ func TestAdopted(t *testing.T) {
 		"not a flag":       {branch.Lever{Kind: "option", Flag: "one", Default: "one", Values: names}, "", ".lever"},
 		"no default":       {branch.Lever{Kind: "option", Flag: "--none", Values: names}, "", ".value"},
 		"default unlisted": {branch.Lever{Kind: "option", Flag: "--one", Default: "three", Values: names}, "", ".value"},
+		"a model":          {branch.Lever{Kind: "model", Flag: "--one", Default: "one", Values: names}, "", ".lever"},
 		"a list":           {branch.Lever{Kind: "set", Flag: "--one", Values: names}, "", ".lever"},
 		"kind of no lever": {branch.Lever{Flag: "--one", Default: "one", Values: names}, "", ".lever"},
 	} {
@@ -568,6 +569,7 @@ func TestVerifyOption(t *testing.T) {
 		"null":         {`"kind": "option", "flag": "--dedupe", "default": "text",`, `null`, "clean_swap.value"},
 		"in use":       {`"kind": "option", "flag": "--dedupe", "default": "all",`, `{"argv": "all"}`, "clean_swap.value"},
 		"no default":   {`"kind": "option", "flag": "--dedupe",`, `{"argv": "all"}`, "clean_swap.value"},
+		"of a model":   {`"kind": "model", "flag": "--dedupe", "default": "text",`, `{"argv": "all"}`, "levers.dedupe"},
 		"without flag": {`"kind": "option", "default": "text",`, `{"argv": "all"}`, "clean_swap.lever"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -586,7 +588,12 @@ func TestVerifyOption(t *testing.T) {
 				return b
 			}}})
 			_, e := Verify(runs, t.TempDir(), study, id, sha)
-			if x.field == "" {
+			if name == "of a model" { // the command itself is refused, before anybody asks what it cleaned with
+				var bad *estmodel.Error
+				if !errors.As(e, &bad) || bad.Code != "model_mismatch" || !slices.Contains(bad.Fields, x.field) {
+					t.Error(e)
+				}
+			} else if x.field == "" {
 				app.Must(t, e)
 			} else {
 				refusal(t, name, e, "group_check_mismatch", x.field)

@@ -12,7 +12,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
@@ -60,9 +59,8 @@ func slotOf(in *branch.Levers, l branch.Lever) slot {
 // none, but what it registers has to be readable, about this study, and without
 // two meanings: a value stands for one argument, and a place for one lever.
 func (x *source) commands() (*branch.Levers, error) {
-	out := &branch.Levers{}
 	if !slices.ContainsFunc(x.Manifest.Files, func(f baseline.Source) bool { return f.Role == "support" && f.Path == "levers.json" }) {
-		return out, nil
+		return &branch.Levers{}, nil
 	}
 	bad := func(field ...string) error {
 		return &Error{Code: "invalid_lever", Fields: append([]string{"levers.json"}, field...)}
@@ -71,11 +69,11 @@ func (x *source) commands() (*branch.Levers, error) {
 	if err != nil {
 		return nil, bad()
 	}
-	tree, err := contrast.DecodeUnique(raw, out)
-	if fields, _ := tree.(map[string]any); err != nil || out.Schema != "ariadne.levers/v1" || out.Study != x.study.ID || fields["stage"] == nil || out.GapExit < 1 || out.GapExit > 255 || len(out.Levers) == 0 {
+	out, staged, err := branch.ReadLevers(raw)
+	if err != nil || out.Schema != "ariadne.levers/v1" || out.Study != x.study.ID || !staged || out.GapExit < 1 || out.GapExit > 255 || len(out.Levers) == 0 {
 		return nil, bad()
 	}
-	argv := x.command(out)
+	argv := x.command(&out)
 	if argv == nil {
 		return nil, bad("stage")
 	}
@@ -85,28 +83,30 @@ func (x *source) commands() (*branch.Levers, error) {
 		if l.Kind == "enum" {
 			place = fmt.Sprint(l.Position)
 		}
-		if !estmodel.Legible(l.ID) || strings.TrimSpace(l.Label) == "" || ids[l.ID] || places[place] || !coherent(l, argv) {
+		if !estmodel.Legible(l.ID) || strings.TrimSpace(l.Label) == "" && l.Kind != "model" || ids[l.ID] || places[place] || !coherent(l, argv) {
 			return nil, bad(l.ID)
 		}
 		ids[l.ID], places[place] = true, true
 	}
-	return out, nil
+	return &out, nil
 }
 
 // coherent says that a lever is in the command where it says, and that its values and
-// their arguments give each other.
+// their arguments give each other. Those of the model were checked with its declaration.
 func coherent(l branch.Lever, argv []string) bool {
 	given := map[string]bool{}
 	for id, v := range l.Values {
-		if !estmodel.Legible(id) || l.Kind == "enum" && (v.Argv == "" || !complete(v.Rule) || given[v.Argv]) {
+		if !estmodel.Legible(id) || l.Kind == "enum" && (v.Argv.Word == "" || !complete(v.Rule) || given[v.Argv.Word]) {
 			return false
 		}
-		given[v.Argv] = true
+		given[v.Argv.Word] = true
 	}
 	_, known := l.Values[l.Default]
 	switch l.Kind {
 	case "enum":
 		return l.Position > 0 && l.Position < len(argv)
+	case "model":
+		return true
 	case "option", "set":
 		// A script can take a shorter flag for the whole one.
 		return strings.HasPrefix(l.Flag, "--") && !strings.ContainsAny(l.Flag, " =\x00") && (l.Kind == "set" || known) && !slices.ContainsFunc(argv, func(a string) bool {
@@ -163,6 +163,10 @@ func (x *source) resolve(list []LeverSpec) ([]Lever, error) {
 			known = slices.Sorted(maps.Keys(flags[l.Flag]))
 		}
 		for _, c := range commands.Levers {
+			// The declaration of the model already has the flag of such a lever.
+			if c.Kind == "model" {
+				continue
+			}
 			if s.Target == SampleRule && c.ID == s.Name || s.Target == CommandFlag && c.Flag != "" && c.Flag == s.Name {
 				if c.Kind == "set" {
 					return nil, bad("unsupported_lever")
@@ -236,6 +240,11 @@ func (x *source) observe(levers []Lever) observation {
 			at := [2]int{m.Declaration.Stage.Step, m.Declaration.Stage.Stage}
 			o.at = append(o.at, m.Flags[l.Flag])
 			flags[at] = append(flags[at], l.Flag)
+			for _, c := range commands.Levers {
+				if c.Kind == "model" && c.Flag == l.Flag {
+					values[c.ID] = chosen(c, x.command(commands))
+				}
+			}
 			continue
 		}
 		// Only the same place in the same command can be left out of what is compared.
@@ -361,6 +370,9 @@ func chosen(c branch.Lever, argv []string) string {
 		}
 	}
 	switch {
+	case c.Kind == "model":
+		value, _, _ := c.Setting(argv)
+		return value
 	case c.Kind == "set":
 		slices.Sort(given)
 		return text(given)
@@ -370,7 +382,7 @@ func chosen(c branch.Lever, argv []string) string {
 		return c.Default
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.Values)) {
-		if c.Position < len(argv) && c.Values[id].Argv == argv[c.Position] {
+		if c.Position < len(argv) && c.Values[id].Argv.Word == argv[c.Position] {
 			return id
 		}
 	}
@@ -383,11 +395,11 @@ func (r *sampleRule) take(c branch.Lever, argv []string) string {
 	value := chosen(c, argv)
 	if c.Kind == "enum" {
 		v := c.Values[value]
-		if value == "" || v.Rule == nil || !r.used[v.Argv] || r.declaration.Rules[v.Argv] != *v.Rule {
+		if value == "" || v.Rule == nil || !r.used[v.Argv.Word] || r.declaration.Rules[v.Argv.Word] != *v.Rule {
 			r.off = append(r.off, "sample.rules")
 			return value
 		}
-		r.replaced = v.Argv
+		r.replaced = v.Argv.Word
 		return value
 	}
 	columns := r.levels["membership"].Columns

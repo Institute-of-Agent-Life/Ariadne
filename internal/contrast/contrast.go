@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/lineage"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
 )
 
 type Request struct {
@@ -108,8 +110,15 @@ func incompatible(base, ref, r *observation) []string {
 	if ref.Term != r.Term {
 		reasons = append(reasons, "目標項不同")
 	}
-	if ref.Model != r.Model {
+	hint, unrecorded := modelHint(ref, r)
+	if ref.Model != r.Model || hint != "" {
 		reasons = append(reasons, "模型不同")
+	}
+	if hint != "" {
+		reasons = append(reasons, hint)
+	}
+	if unrecorded {
+		reasons = append(reasons, "較早的運行沒有記下模型槓桿")
 	}
 	if ref.Workdir != r.Workdir || ref.leversHash != r.leversHash || !reflect.DeepEqual(ref.normalized, r.normalized) {
 		reasons = append(reasons, "估計命令不同")
@@ -126,6 +135,38 @@ func incompatible(base, ref, r *observation) []string {
 		reasons = append(reasons, "單位鍵定義不同")
 	}
 	return slices.Compact(reasons)
+}
+
+// comparisons are the ones that are made for two models, by the setting that differs.
+var comparisons = map[string]string{"terms": "分步比較", "sample": "分步比較", "inference": "誤差處理並列", "products": "名單進出", "engine": "雙引擎比較"}
+
+// modelHint says how the levers of the model differ, and what to use instead. A lever
+// that one side did not record tells nothing about its value there.
+func modelHint(ref, r *observation) (hint string, unrecorded bool) {
+	var changes, use []string
+	if ref.models == nil || r.models == nil {
+		return "", false // the levers could not be read, which is a reason of its own
+	}
+	for id := range ref.models {
+		unrecorded = unrecorded || r.models[id] == ""
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.models)) {
+		if ref.models[id] == "" {
+			unrecorded = true
+		} else if !slices.Equal(ref.Levers[id], r.Levers[id]) {
+			changes = append(changes, fmt.Sprintf("%s %v → %v", id, ref.Levers[id], r.Levers[id]))
+			use = append(use, comparisons[studydecl.Field(r.models[id])])
+		}
+	}
+	if len(changes) == 0 {
+		return "", unrecorded
+	}
+	slices.Sort(use)
+	hint = strings.Join(changes, "，") + "，請改用"
+	if use = slices.Compact(use); len(use) > 1 {
+		hint += "（每次只比一種差別）"
+	}
+	return hint + strings.Join(use, "、"), unrecorded
 }
 func delta(old, next []string) KeyDelta {
 	d := KeyDelta{[]string{}, []string{}}
@@ -175,9 +216,14 @@ func compare(base, ref, r *observation, trace string, sweep *SweepEvidence) Row 
 		d.Model = append(d.Model, "目標項不同")
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.Levers)) {
-		if !slices.Equal(ref.Levers[k], r.Levers[k]) {
-			d.Definition = append(d.Definition, fmt.Sprintf("%s %v → %v", k, ref.Levers[k], r.Levers[k]))
+		if slices.Equal(ref.Levers[k], r.Levers[k]) || r.models[k] != "" && ref.models[k] == "" {
+			continue
 		}
+		in := &d.Definition
+		if r.models[k] != "" {
+			in = &d.Model
+		}
+		*in = append(*in, fmt.Sprintf("%s %v → %v", k, ref.Levers[k], r.Levers[k]))
 	}
 	issues := incompatible(base, ref, r)
 	row.Reasons = append(row.Reasons, issues...)
@@ -238,6 +284,23 @@ func compare(base, ref, r *observation, trace string, sweep *SweepEvidence) Row 
 	return row
 }
 
+// withhold takes the estimate of a run back and says why.
+func (r *observation) withhold(reason string) {
+	r.Reasons = append(r.Reasons, reason)
+	r.x, r.Estimate, r.SE, r.Interval, r.Estimate15 = nil, nil, nil, nil, ""
+}
+
+// modelled tells whether a proposal of this workspace about the model made the run.
+// Such a run always is a diagnostic row, so nothing else would hold its estimate back.
+func (r *observation) modelled(d *branch.Dispatcher) bool {
+	p, e := d.Proposal(r.Derivation.Proposal)
+	if e == nil {
+		return p.Scope == "model"
+	}
+	// One that cannot be read is no excuse. Another workspace has its own.
+	return !errors.Is(e, os.ErrNotExist) && slices.ContainsFunc(r.Derivation.Changes, func(c branch.Change) bool { return r.models[c.Lever] != "" })
+}
+
 func Generate(runs, workspace string, q Request) (*Table, error) {
 	return newReader().generate(runs, workspace, q)
 }
@@ -275,8 +338,11 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 		byID[id] = r
 	}
 	base, ref := byID[q.Base], byID[q.Ref]
-	if base.x == nil || len(base.Reasons) > 0 || ref == nil || ref.x == nil || len(ref.Reasons) > 0 || len(incompatible(base, base, ref)) > 0 {
+	if base.x == nil || len(base.Reasons) > 0 || ref == nil || ref.x == nil || len(ref.Reasons) > 0 {
 		return nil, fmt.Errorf("共同祖先或差值基準無效")
+	}
+	if reasons := incompatible(base, base, ref); len(reasons) > 0 {
+		return nil, fmt.Errorf("共同祖先或差值基準無效：%s", strings.Join(reasons, "；"))
 	}
 	t := &Table{Schema: "ariadne.contrast/v1", Request: q, Notice: "差值只描述估計對清洗口徑的敏感度，不是用戶行為的因果效應。"}
 	if q.Sweep != "" {
@@ -295,8 +361,9 @@ func (src reader) generate(runs, workspace string, q Request) (*Table, error) {
 				// Diagnostic rows can describe a different archive. Even then
 				// a quarantined estimate cannot appear in a trace or interval.
 				if errors.Is(err, branch.ErrQuarantine) || errors.Is(d.CheckQuarantine(r.Run), branch.ErrQuarantine) {
-					r.Reasons = append(r.Reasons, branch.ErrQuarantine.Error())
-					r.x, r.Estimate, r.SE, r.Interval, r.Estimate15 = nil, nil, nil, nil, ""
+					r.withhold(branch.ErrQuarantine.Error())
+				} else if r.modelled(d) {
+					r.withhold("派生運行尚未核驗，不給估計")
 				}
 			}
 		}

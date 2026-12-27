@@ -1,12 +1,18 @@
 """Synthetic semantic census. Mutations in one file never stand for another."""
 from collections import Counter
 import copy
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
+
+
+def cpu():
+    """Seconds of processor time, children included. The clock on the wall also counts what else the machine does."""
+    return sum(os.times()[:4])
+
 
 sys.dont_write_bytecode=True
 ROOT=Path(__file__).resolve().parent
@@ -372,7 +378,7 @@ class Census(unittest.TestCase):
         self.run_census(alternatives,check.SOLVERS,allowed)
 
     def run_census(self,variants,files,allowed):
-        started=time.monotonic()
+        started=cpu()
         total=Counter()
         survivors={}
         # Each worker independently reads, mutates and derives one file at a time.
@@ -393,7 +399,7 @@ class Census(unittest.TestCase):
         self.report("TOTAL",total)
         self.assertEqual(total["survived"]+total["unnamed"],0)
         self.assertEqual(set(survivors),set(allowed))
-        self.assertLess(time.monotonic()-started,60)
+        self.assertLess(cpu()-started,60)
 
     def report(self,file,c):
         print(file,"總數、語義拒絕、結論改變、允許、存活、未具名例外",

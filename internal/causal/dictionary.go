@@ -155,6 +155,7 @@ type Measure struct {
 	Kind      string    `json:"kind"`
 	Column    *ColumnAt `json:"column"`
 	Scale     *Scale    `json:"scale"`
+	Coding    *Coded    `json:"coding,omitempty"`
 	Meta      Meta      `json:"meta"`
 	Values    *Values   `json:"values"`
 	Missing   *Missing  `json:"missing"`
@@ -181,6 +182,7 @@ type MeasureRequest struct {
 	Kind      string         `json:"kind"`
 	Column    *ColumnRequest `json:"column"`
 	Scale     *Scale         `json:"scale"`
+	Coding    *Coded         `json:"coding,omitempty"`
 	Unit      *string        `json:"unit"`
 	Direction *string        `json:"direction"`
 	Window    *Window        `json:"window"`
@@ -200,11 +202,14 @@ func (s *Store) SaveMeasure(study refs.Study, by refs.Actor, q MeasureRequest) (
 }
 
 func (r *reader) measure(q MeasureRequest, old Measure) (Measure, error) {
-	m := Measure{Schema: "ariadne.measure/v1", Construct: q.Construct, Kind: q.Kind, Scale: q.Scale}
+	m := Measure{Schema: "ariadne.measure/v1", Construct: q.Construct, Kind: q.Kind, Scale: q.Scale, Coding: q.Coding}
 	if !one(q.Kind, "column", "scale", "manipulation", "coding") {
 		return m, invalid("kind")
 	}
 	if _, err := load[Construct](r, "construct", q.Construct); err != nil {
+		return m, err
+	}
+	if err := r.coded(q.Kind, q.Coding); err != nil {
 		return m, err
 	}
 	if q.Kind == "column" && q.Column == nil || q.Kind == "scale" && q.Scale == nil {

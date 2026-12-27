@@ -65,6 +65,7 @@ func TestRefusedCalls(t *testing.T) {
 		{"preview", `{"proposal":"prop-` + strings.Repeat("0", 32) + `"}`, "blocked", "study"},
 		{"describe_unit", `{"unit":"99-2025-05"}`, "blocked", "unit"},
 		{"note", `{"path":"out/positive.txt","content":"x"}`, "blocked", "arguments"},
+		{"propose", `{"scope":"model","changes":[{"lever":"spec","old":"old","new":"new"}]}`, "blocked", "schema"},
 		{"describe_unit", `{"unit":"08-2025-05"}`, "succeeded", ""},
 		{"propose", `{"scope":"batch","dedupe":"all"}`, "succeeded", ""},
 	}
@@ -90,7 +91,7 @@ func TestRefusedCalls(t *testing.T) {
 			t.Error(c.name, "was executed")
 		}
 	}
-	if n := len(f.events("tool_blocked")); n != 11 {
+	if n := len(f.events("tool_blocked")); n != 12 {
 		t.Error(n)
 	}
 	// The model learns each reason in its next request.
@@ -558,6 +559,7 @@ func TestSchemas(t *testing.T) {
 		`{"scope":"group","restore":["a"],"as":"one"}`: true,
 		`{"scope":"group","scope":"batch"}`:            false,
 		`{"scope":"code"}`:                             false,
+		`{"scope":"model"}`:                            false,
 		`{"scope":"group","restore":[1]}`:              false,
 		`{"scope":"group","restore":[" "]}`:            false,
 		`{"scope":"group","as":"UP"}`:                  false,

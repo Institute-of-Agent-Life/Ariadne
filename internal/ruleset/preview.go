@@ -448,34 +448,37 @@ func (m *machine) compare(x *Execution) []Difference {
 
 // Use is something that was made from labels.
 type Use struct {
-	Kind    string     `json:"kind"` // measure, model, run or study
+	Kind    string     `json:"kind"` // measure, model, experiment, run or study
 	Study   refs.Study `json:"study"`
 	ID      string     `json:"id"`
 	Version int        `json:"version"`
+	Text    string     `json:"text"` // why nobody can tell
 }
 
 // AffectedSource finds what was made from the labels under some references: a
 // ruleset, a dataset and a definition. It is called with the lock of the study held
 // and must not take it.
 type AffectedSource interface {
-	// Unread are those of which nobody can tell, because something of theirs is
-	// damaged. All others are found just the same.
+	// Unread are those of which nobody can tell, each with the reason: something of
+	// theirs is damaged, or a run read the same numbers and did not say what they
+	// are of. All others are found just the same.
 	Affected(study refs.Study, from []refs.Ref) (uses, unread []Use, err error)
 }
 
 // Affected are the uses by their kind, each once.
 type Affected struct {
-	Measures []Use `json:"measures"`
-	Models   []Use `json:"models"`
-	Runs     []Use `json:"runs"`
-	Studies  []Use `json:"studies"`
+	Measures    []Use `json:"measures"`
+	Models      []Use `json:"models"`
+	Experiments []Use `json:"experiments"`
+	Runs        []Use `json:"runs"`
+	Studies     []Use `json:"studies"`
 	// Unread are those of which nobody can tell, and Text says so. No list is known
 	// to be complete then, even if it is empty.
 	Unread []Use  `json:"unread"`
 	Text   string `json:"text"`
 }
 
-const usesUnread = "有内容读不出来，可能还有用途没有列出"
+const usesUnread = "有内容读不出来或无法确定，可能还有用途没有列出"
 
 func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 	if r.store.Affected == nil {
@@ -485,11 +488,11 @@ func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Affected{[]Use{}, []Use{}, []Use{}, []Use{}, append([]Use{}, unread...), ""}
+	out := &Affected{[]Use{}, []Use{}, []Use{}, []Use{}, []Use{}, append([]Use{}, unread...), ""}
 	if len(unread) > 0 {
 		out.Text = usesUnread
 	}
-	of := map[string]*[]Use{"measure": &out.Measures, "model": &out.Models, "run": &out.Runs, "study": &out.Studies}
+	of := map[string]*[]Use{"measure": &out.Measures, "model": &out.Models, "experiment": &out.Experiments, "run": &out.Runs, "study": &out.Studies}
 	for _, u := range list {
 		at := of[u.Kind]
 		if at == nil {
@@ -499,7 +502,7 @@ func (r *Reader) affected(from ...refs.Ref) (*Affected, error) {
 			*at = append(*at, u)
 		}
 	}
-	for _, at := range []*[]Use{&out.Measures, &out.Models, &out.Runs, &out.Studies, &out.Unread} {
+	for _, at := range []*[]Use{&out.Measures, &out.Models, &out.Experiments, &out.Runs, &out.Studies, &out.Unread} {
 		slices.SortFunc(*at, func(a, b Use) int {
 			return cmp.Or(a.Study.Compare(b.Study), strings.Compare(a.Kind, b.Kind), strings.Compare(a.ID, b.ID), a.Version-b.Version)
 		})

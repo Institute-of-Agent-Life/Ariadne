@@ -13,7 +13,6 @@ import (
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
-	"github.com/Institute-of-Agent-Life/Ariadne/internal/contrast"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/estmodel"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/studydecl"
@@ -391,17 +390,9 @@ func (c *Check) cleanSwap(v *baseline.VerifiedRun, m *estmodel.Model, s *sample,
 // is no choice between values has no other one.
 func other(v *baseline.VerifiedRun, m *estmodel.Model, study refs.Study) string {
 	var l branch.Levers
-	var given struct { // tells a value that is null from one that says little
-		Levers []struct {
-			Values map[string]json.RawMessage `json:"values"`
-		} `json:"levers"`
-	}
 	raw, err := estmodel.File(v, "support", "levers.json")
 	if err == nil {
-		_, err = contrast.DecodeUnique(raw, &l)
-	}
-	if err == nil {
-		err = json.Unmarshal(raw, &given)
+		l, _, err = branch.ReadLevers(raw)
 	}
 	if err != nil || l.Schema != "ariadne.levers/v1" {
 		return "levers.json"
@@ -415,8 +406,8 @@ func other(v *baseline.VerifiedRun, m *estmodel.Model, study refs.Study) string 
 	if i < 0 || slices.ContainsFunc(l.Levers[i+1:], is) {
 		return "clean_swap.lever"
 	}
-	for _, value := range given.Levers[i].Values {
-		if string(value) == "null" {
+	for _, value := range l.Levers[i].Values {
+		if reflect.ValueOf(value).IsZero() { // null, or as good as that
 			return "clean_swap.value"
 		}
 	}
@@ -460,10 +451,10 @@ func adopted(v *baseline.VerifiedRun, m *estmodel.Model, l branch.Levers, x bran
 			return "", lever
 		}
 		for name, is := range x.Values {
-			if is.Argv == "" || names[is.Argv] != "" {
+			if is.Argv.Word == "" || is.Argv.List || names[is.Argv.Word] != "" {
 				return "", wrong
 			}
-			names[is.Argv] = name
+			names[is.Argv.Word] = name
 		}
 		if value = names[argv[x.Position]]; value == "" {
 			return "", wrong

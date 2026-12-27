@@ -4,6 +4,7 @@
 package studydecl
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -65,12 +66,13 @@ type Sample struct {
 // flag may set is for the reader that applies it.
 type Patch map[string]json.RawMessage
 type patched struct {
-	Terms     []string  `json:"terms"`
-	Sample    string    `json:"sample"`
-	Inference Inference `json:"inference"`
-	Engine    string    `json:"engine"`
-	Products  string    `json:"products"`
-	Joint     string    `json:"joint"`
+	Terms      []string  `json:"terms"`
+	Sample     string    `json:"sample"`
+	Inference  Inference `json:"inference"`
+	Engine     string    `json:"engine"`
+	Products   string    `json:"products"`
+	Joint      string    `json:"joint"`
+	Groupcheck string    `json:"groupcheck"`
 }
 
 // check reads the known fields by their types, so that no reader sees another
@@ -109,6 +111,34 @@ func given(v any) error {
 	return nil
 }
 
+// Field is the one setting that a flag changes, whatever model.json says.
+func Field(flag string) string {
+	switch flag {
+	case "--spec":
+		return "terms"
+	case "--sample":
+		return "sample"
+	case "--engine":
+		return "engine"
+	case "--vcov":
+		return "inference"
+	case "--products":
+		return "products"
+	case "--joint":
+		return "joint"
+	case "--groupcheck":
+		return "groupcheck"
+	}
+	return ""
+}
+
+// Selects tells whether a flag asks for one more part of the report by its name. It
+// changes no setting, so it needs no lever and cannot be one.
+func Selects(flag string) bool {
+	field := Field(flag)
+	return field == "joint" || field == "groupcheck"
+}
+
 // ModelDecl is model.json.
 type ModelDecl struct {
 	Schema    string                      `json:"schema"`
@@ -120,6 +150,60 @@ type ModelDecl struct {
 	Products  Products                    `json:"products"`
 	Variables map[string]Variable         `json:"variables"`
 	Samples   map[string]Sample           `json:"samples"`
+}
+
+// Apply puts what a value of a flag sets into s. The patch of a flag has nothing but
+// the one setting of that flag. The result is the place that does not fit, or "".
+func (d ModelDecl) Apply(s *Settings, flag, value string) string {
+	field, patch := Field(flag), d.Flags[flag][value]
+	path := "flags." + flag + "." + value
+	if field == "" || value == "" {
+		return path
+	}
+	for _, key := range slices.Sorted(maps.Keys(patch)) {
+		if key != field {
+			return path + "." + key
+		}
+	}
+	path += "." + field
+	raw := patch[field]
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return path
+	}
+	var name string
+	var dst any
+	switch field {
+	case "terms":
+		s.Terms = nil // the slice can be that of the base
+		dst = &s.Terms
+	case "sample":
+		dst = &s.Sample
+	case "inference":
+		s.Inference = Inference{}
+		dst = &s.Inference
+	case "engine":
+		dst = &s.Engine
+	case "products":
+		dst = &s.Products
+	case "joint", "groupcheck":
+		dst = &name
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dst) != nil || dst == &name && name != value || field == "joint" && name != "sample" && name != "spec" {
+		return path
+	}
+	return ""
+}
+
+// ValidWeight accepts none, or a variable that is declared.
+func (d ModelDecl) ValidWeight(value any) bool {
+	if value == nil {
+		return true
+	}
+	name, ok := value.(string)
+	_, declared := d.Variables[name]
+	return ok && name != "" && declared
 }
 
 // AuditDecl is audit.json.
@@ -161,6 +245,40 @@ type Origin struct {
 	Files  map[string]string `json:"files"`
 	Key    []string          `json:"key"`
 	Values []string          `json:"values"`
+}
+
+// Fault is the place of the first option that is not a value for the setting of its flag.
+// Even an unused one is part of the declaration.
+func (d ModelDecl) Fault() string {
+	for _, flag := range slices.Sorted(maps.Keys(d.Flags)) {
+		if Field(flag) == "" || len(d.Flags[flag]) == 0 {
+			return "flags." + flag
+		}
+		for _, value := range slices.Sorted(maps.Keys(d.Flags[flag])) {
+			s := d.Base
+			if at := d.Apply(&s, flag, value); at != "" {
+				return at
+			}
+		}
+	}
+	return ""
+}
+
+// Confused names two engines that one probe or one command stands for.
+func (d ModelDecl) Confused() []string {
+	names := slices.Sorted(maps.Keys(d.Engines))
+	for i, name := range names {
+		for _, other := range names[:i] {
+			a, b := d.Engines[name], d.Engines[other]
+			if a.Probe == b.Probe {
+				return []string{"engines." + name + ".probe", "engines." + other + ".probe"}
+			}
+			if slices.Equal(a.Argv, b.Argv) {
+				return []string{"engines." + name + ".argv", "engines." + other + ".argv"}
+			}
+		}
+	}
+	return nil
 }
 
 // Model reads model.json. What it leaves out never looks like something that it

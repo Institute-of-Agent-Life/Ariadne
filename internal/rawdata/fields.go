@@ -61,6 +61,32 @@ func (f Field) meaning(v Value) (kind, what string) {
 	return "text", v.Raw
 }
 
+// Sense is what a cell says, whatever its notation. Two cells say the same if all of it
+// is the same.
+type Sense struct {
+	Kind, What, Unit string
+	Missing          Missing
+}
+
+// Senses gives what the cells of a row say, by column.
+func (r Reading) Senses() (func(row map[string]string) map[string]Sense, error) {
+	read, err := r.compile(slices.Collect(maps.Keys(r.Columns)))
+	return func(row map[string]string) map[string]Sense {
+		out := map[string]Sense{}
+		for name, f := range r.Columns {
+			v := read[name](row[name])
+			x := Sense{Unit: f.Unit}
+			if v.Missing != "" {
+				x = Sense{Missing: v.Missing}
+			} else {
+				x.Kind, x.What = f.meaning(v)
+			}
+			out[name] = x
+		}
+		return out
+	}, err
+}
+
 // number writes a decimal number as its digits, without a zero around them, and a
 // power of ten. The power can be too large to ever write the number out.
 func number(s string) string {

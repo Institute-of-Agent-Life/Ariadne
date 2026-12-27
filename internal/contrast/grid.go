@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/branch"
 )
@@ -22,8 +23,11 @@ func grid(base *observation, rows map[string]*observation, ids []string) (*Grid,
 	cells := []*observation{base}
 	for _, id := range ids {
 		r := rows[id]
-		if r == nil || r.proposal == nil || r.proposal.Generated || len(incompatible(base, base, r)) != 0 {
+		if r == nil || r.proposal == nil || r.proposal.Generated {
 			return nil, fmt.Errorf("四格運行 %s 不可比", id)
+		}
+		if reasons := incompatible(base, base, r); len(reasons) != 0 {
+			return nil, fmt.Errorf("四格運行 %s 不可比：%s", id, strings.Join(reasons, "；"))
 		}
 		cells = append(cells, r)
 	}

@@ -21,6 +21,106 @@
       "kind": "set",
       "domain": "record",
       "flag": "--restore-record"
+    },
+    {
+      "id": "spec",
+      "label": "控制变量",
+      "kind": "model",
+      "flag": "--spec",
+      "values": {
+        "old": {
+          "argv": [
+            "old"
+          ]
+        },
+        "new": {
+          "argv": [
+            "new"
+          ]
+        }
+      },
+      "default": "old"
+    },
+    {
+      "id": "sample",
+      "label": "估计样本",
+      "kind": "model",
+      "flag": "--sample",
+      "values": {
+        "original": {
+          "argv": [
+            "original"
+          ]
+        },
+        "common_lag": {
+          "argv": [
+            "common_lag"
+          ]
+        }
+      },
+      "default": "original"
+    },
+    {
+      "id": "vcov",
+      "label": "误差处理",
+      "kind": "model",
+      "flag": "--vcov",
+      "values": {
+        "iid": {
+          "argv": [
+            "iid"
+          ]
+        },
+        "hc1": {
+          "argv": [
+            "hc1"
+          ]
+        },
+        "cluster_app": {
+          "argv": [
+            "cluster_app"
+          ]
+        }
+      },
+      "default": "cluster_app"
+    },
+    {
+      "id": "engine",
+      "label": "计算引擎",
+      "kind": "model",
+      "flag": "--engine",
+      "values": {
+        "r": {
+          "argv": [
+            "r"
+          ]
+        },
+        "python": {
+          "argv": [
+            "python"
+          ]
+        }
+      },
+      "default": "r"
+    },
+    {
+      "id": "products",
+      "label": "产品名单",
+      "kind": "model",
+      "flag": "--products",
+      "values": {
+        "original": {
+          "argv": [
+            "original"
+          ]
+        },
+        "reselect": {
+          "argv": [
+            "reselect"
+          ]
+        }
+      },
+      "default": "original"
     }
   ]
 }
