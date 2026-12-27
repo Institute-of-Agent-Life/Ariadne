@@ -49,7 +49,7 @@ func TestCoreEnds(t *testing.T) {
 			until(t, "the send", func() bool {
 				v = deskTask{}
 				f.api.ask(t, 200, "tasks/"+id, nil, &v)
-				return len(v.Agent.Turns) == 1 && (v.Agent.Turns[0].Exec == "intent" || v.Agent.Turns[0].Exec == "started")
+				return len(v.Agent.Turns) == 1 && f.left(v.Agent.Turns[0].JobID)
 			})
 			time.Sleep(onItsWay)
 			// A connection without a request keeps the listener busy for longer
@@ -233,7 +233,7 @@ func TestCoreEndsRequest(t *testing.T) {
 			}
 			until(t, "the send", func() bool {
 				x := turns()
-				return len(x) == 1 && (x[0].Exec == "intent" || x[0].Exec == "started")
+				return len(x) == 1 && f.left(x[0].ID)
 			})
 			time.Sleep(onItsWay)
 			var core serve.Core

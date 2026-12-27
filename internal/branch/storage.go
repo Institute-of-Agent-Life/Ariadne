@@ -34,6 +34,9 @@ var (
 	safeID          = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$")
 )
 
+// ValidName is the rule for the name of a value, for everybody who reads levers.json.
+func ValidName(s string) bool { return valid(s) }
+
 func valid(s string) bool  { return safeID.MatchString(s) }
 func now() string          { return time.Now().UTC().Format(time.RFC3339Nano) }
 func hash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }

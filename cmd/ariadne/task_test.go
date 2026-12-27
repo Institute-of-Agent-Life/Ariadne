@@ -288,6 +288,13 @@ func (f *taskFixture) quiet(t *testing.T) {
 	})
 }
 
+// left says whether a request may have been sent already. The core notes that before it
+// sends, and until then a process that ends has sent nothing, so the next one starts over.
+func (f *taskFixture) left(job string) bool {
+	raw, e := os.ReadFile(filepath.Join(f.work, "jobs", job, "handoff.json"))
+	return e == nil && strings.TrimSpace(string(raw)) == `"delivered"`
+}
+
 // A killed process leaves an unverified turn that nobody sends again.
 func TestTaskKilled(t *testing.T) {
 	t.Parallel()
@@ -302,7 +309,7 @@ func TestTaskKilled(t *testing.T) {
 	var v agent.View
 	until(t, "the send", func() bool {
 		f.task(t, &v, "show", "-task", id)
-		return len(v.Turns) == 1 && (v.Turns[0].Exec == "intent" || v.Turns[0].Exec == "started")
+		return len(v.Turns) == 1 && f.left(v.Turns[0].JobID)
 	})
 	require(t, c.Process.Kill())
 	c.Wait()

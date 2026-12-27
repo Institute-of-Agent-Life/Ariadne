@@ -184,6 +184,36 @@ func (v *View) Latest(kind, id string) (Object, error) {
 // Once content can be erased on purpose, the record of that has to tell what was
 // erased from what is lost. Until then all that is not there is lost.
 func (v *View) Stored(kind string) (map[string]Ref, error) {
+	past, err := v.history(kind)
+	if past == nil || past.stored == nil {
+		return nil, err
+	}
+	out := map[string]Ref{}
+	maps.Copy(out, past.stored[kind])
+	return out, err
+}
+
+// Versions returns every version of one object that the intents say was stored, in
+// order. It is nil and fails in the same cases as Stored. With ErrDamaged, a version
+// that is not in the list may have been stored all the same.
+func (v *View) Versions(kind, id string) ([]Ref, error) {
+	past, err := v.history(kind)
+	if past == nil || past.stored == nil {
+		return nil, err
+	}
+	out := []Ref{}
+	for _, r := range past.all {
+		if r.Kind == kind && r.ID == id {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b Ref) int { return a.Version - b.Version })
+	return out, err
+}
+
+// history reads the intents once. It returns ErrDamaged together with what the
+// others say if some of them are damaged.
+func (v *View) history(kind string) (*history, error) {
 	p, ok := placeOf(kind)
 	if !ok || p.shape == lines {
 		return nil, ErrKind
@@ -198,16 +228,10 @@ func (v *View) Stored(kind string) (map[string]Ref, error) {
 		}
 		v.past = past
 	}
-	var err error
 	if v.past.damaged {
-		err = ErrDamaged
+		return v.past, ErrDamaged
 	}
-	if v.past.stored == nil {
-		return nil, err
-	}
-	out := map[string]Ref{}
-	maps.Copy(out, v.past.stored[kind])
-	return out, err
+	return v.past, nil
 }
 
 // IDs lists the stored objects of a kind in order.

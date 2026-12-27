@@ -20,16 +20,17 @@ func derive(d Declaration, steps []baseline.Step, l branch.Levers, x *baseline.D
 	return c.Settings, c.Flags, c.Fixed, nil
 }
 
-func declaration(v *baseline.VerifiedRun) (Declaration, error) {
+func declaration(v *baseline.VerifiedRun) (Declaration, map[string]*GroupCheck, error) {
 	data, e := File(v, "support", "model.json")
 	if e != nil {
-		return Declaration{}, e
+		return Declaration{}, nil, e
 	}
 	d, e := studydecl.Model(data)
 	if e != nil {
-		return d, mismatch("model.json")
+		return d, nil, mismatch("model.json")
 	}
-	return d, nil
+	checks, e := GroupChecks(data, d)
+	return d, checks, e
 }
 func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]string, []string, error) {
 	m := v.Manifest
@@ -52,7 +53,7 @@ func command(v *baseline.VerifiedRun, d Declaration) (Settings, map[string]strin
 // Expected checks archived settings and derivation flags only.
 // Workspace authorization requires specdiff.VerifyDerived.
 func Expected(v *baseline.VerifiedRun) (Settings, error) {
-	d, e := declaration(v)
+	d, _, e := declaration(v)
 	if e != nil {
 		return Settings{}, e
 	}
