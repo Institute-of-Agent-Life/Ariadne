@@ -308,11 +308,11 @@ func (p *planner) fail(name string) {
 	}
 }
 
-// ask goes through the sources in a fixed order. One that fails makes everything
-// unsure, and the others still show what they have.
+// ask goes through the sources in a fixed order. One that fails or is not there makes
+// everything unsure, and the others still show what they have.
 func (p *planner) ask(fn func(Source) error) {
 	for _, name := range Needed {
-		if x := p.s.Sources[name]; x != nil && fn(x) != nil {
+		if x := p.s.Sources[name]; x == nil || fn(x) != nil {
 			p.fail(name)
 		}
 	}
@@ -325,14 +325,17 @@ func (p *planner) texts(study refs.Study) map[string][]Place {
 	}
 	out := map[string][]Place{}
 	for _, name := range Needed {
-		if x := p.s.Sources[name]; x != nil {
-			list, e := x.Untraced(study)
-			if e != nil {
-				p.fail(name)
-			}
-			if len(list) > 0 {
-				out[name] = list
-			}
+		x := p.s.Sources[name]
+		if x == nil {
+			p.fail(name)
+			continue
+		}
+		list, e := x.Untraced(study)
+		if e != nil {
+			p.fail(name)
+		}
+		if len(list) > 0 {
+			out[name] = list
 		}
 	}
 	p.typed[study] = out

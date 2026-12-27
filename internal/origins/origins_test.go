@@ -1,12 +1,15 @@
 package origins
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/rawdata"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/refs"
 )
@@ -109,9 +112,14 @@ func TestS01_R18_08_UnderPassage(t *testing.T) {
 	must(t, os.Remove(second))
 	_, err = l.Contents(now)
 	is(t, "the version that is named is lost", err, refs.ErrDamaged)
+	_, err = l.Contents(old)
+	is(t, "a later one is lost", err, refs.ErrDamaged)
+	past := l.work("intents/" + t01.Dir())
+	must(t, os.Rename(past, past+"-away"))
 	list, err = l.Contents(old)
 	must(t, err)
-	same(t, "a later one is lost, which nobody can tell", list, digests("合成原文甲。"))
+	same(t, "from before the journal, where nobody can tell", list, digests("合成原文甲。"))
+	must(t, os.Rename(past+"-away", past))
 	must(t, os.WriteFile(second, text, 0600))
 	must(t, os.Remove(l.work("library/"+t01.Dir()+"/sources/s1/v1.json")))
 	if _, err = l.Contents(old); err == nil {
@@ -251,6 +259,97 @@ func TestS01_R18_08_TakesNoLock(t *testing.T) {
 	}))
 }
 
+// What is asked for by its id alone has to be as it was stored, if anything says how.
+func TestS01_R18_08_ChangedRecord(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	x := l.enter(t01, "2025-05-03", mayA)
+	row, copied := l.rows(x.batch)["合成一"], l.run(usual[0], part{"b.csv", "input", mayA})
+	source := l.article("s1", 0, "合成原文甲。")
+	l.article("s1", 1, "合成原文乙。")
+	a := l.permits()
+	_, err := a.RevokeLocked(t01, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "file", SHA256: sum(mayA)}})
+	must(t, err)
+	is(t, "a row", a.Check(&t01, access.Derived, access.Target{Capture: &row}), access.ErrRevoked)
+	change := func(name, text string) (back func()) {
+		t.Helper()
+		raw, err := os.ReadFile(l.work(name))
+		must(t, err)
+		was, digit := sum(text), "0"
+		if was[0] == '0' {
+			digit = "1"
+		}
+		now := strings.Replace(string(raw), was, digit+was[1:], -1)
+		if now == string(raw) {
+			t.Fatal(name, "does not name the file")
+		}
+		must(t, os.WriteFile(l.work(name), []byte(now), 0600))
+		return func() { must(t, os.WriteFile(l.work(name), raw, 0600)) }
+	}
+	name := "raw/" + t01.Dir() + "/batches/" + x.batch.ID + ".json"
+	back, plain := change(name, mayA), refs.Ref{Study: t01, Kind: "batch", ID: x.batch.ID}
+	is(t, "a row of a changed batch", a.Check(&t01, access.Derived, access.Target{Capture: &row}), access.ErrUnknown)
+	_, err = l.Contents(plain)
+	is(t, "a changed batch", err, refs.ErrDamaged)
+	past := l.work("intents/" + t01.Dir())
+	must(t, os.Rename(past, past+"-away"))
+	_, err = l.Contents(plain)
+	must(t, err) // it is from before the journal, so nothing says how it was
+	must(t, os.Rename(past+"-away", past))
+	back()
+	_, err = l.Contents(plain)
+	must(t, err)
+
+	_, err = a.RevokeLocked(t01, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "source", Ref: &source}})
+	must(t, err)
+	all := refs.Ref{Study: t01, Kind: "source", ID: "s1"}
+	for n, text := range []string{"合成原文甲。", "合成原文乙。"} {
+		back = change(fmt.Sprintf("library/%s/sources/s1/v%d.json", t01.Dir(), n+1), text)
+		_, err = l.Contents(all)
+		is(t, "a changed source", err, refs.ErrDamaged)
+		if n == 1 {
+			_, err = l.Contents(source)
+			is(t, "whichever version is named", err, refs.ErrDamaged)
+			is(t, "and what hangs on it", a.Check(nil, access.Derived, access.Target{Run: copied}), access.ErrUnknown)
+		}
+		back()
+	}
+	_, err = l.Contents(all)
+	must(t, err)
+
+	extra := l.work("library/" + t01.Dir() + "/sources/s1/v3.json")
+	raw, err := os.ReadFile(l.work("library/" + t01.Dir() + "/sources/s1/v2.json"))
+	must(t, err)
+	must(t, os.WriteFile(extra, raw, 0600))
+	_, err = l.Contents(all)
+	is(t, "a version that was never stored", err, refs.ErrDamaged)
+	must(t, os.Remove(extra))
+
+	// A round that has read the journal before sees what is stored later.
+	round := l.round()
+	_, err = round.Contents(all)
+	must(t, err)
+	l.article("s1", 2, "合成原文丙。")
+	list, err := round.Contents(all)
+	must(t, err)
+	same(t, "a later version", list, digests("合成原文甲。", "合成原文乙。", "合成原文丙。"))
+
+	// Another line of the journal is damaged, so nobody knows whether it was about this.
+	names, err := filepath.Glob(past + "/*.json")
+	must(t, err)
+	for _, name := range names {
+		raw, err := os.ReadFile(name)
+		must(t, err)
+		if strings.Contains(string(raw), `"`+x.batch.ID+`"`) && strings.Contains(string(raw), x.batch.SHA256) {
+			must(t, os.WriteFile(name, []byte("{}"), 0600))
+		}
+	}
+	_, err = l.Contents(plain)
+	is(t, "the record of it is damaged", err, refs.ErrDamaged)
+	_, err = l.Contents(all)
+	must(t, err)
+}
+
 // A change that is decided and only half there counts as nothing yet.
 func TestS01_R18_08_HalfPublished(t *testing.T) {
 	t.Parallel()
@@ -313,4 +412,29 @@ func TestS01_R18_08_HalfPublished(t *testing.T) {
 	got, err = l.Captures(version)
 	must(t, err)
 	same(t, "half a batch", got, want)
+
+	// The next version of a source.
+	first := l.article("s1", 0, "合成原文甲。")
+	sha, err := l.lib.AddFile(t01, me, []byte("合成原文乙。"))
+	must(t, err)
+	func() {
+		defer func() { recover(); l.Raw.Journal.Fault = nil }()
+		l.Raw.Journal.Fault = func(at string) {
+			if at == "outputs" {
+				panic(at)
+			}
+		}
+		_, err := l.lib.AddSource(t01, me, library.SourceRequest{Head: library.Head{RequestID: "half", ID: "s1", BaseVersion: 1}, Article: library.Article{Title: "s1", Edition: "published", File: library.File{SHA256: sha, Kind: "text"}}})
+		must(t, err)
+	}()
+	if _, err = os.Stat(l.work("library/" + t01.Dir() + "/sources/s1/v2.json")); err != nil {
+		t.Fatal("not cut short:", err)
+	}
+	for _, ref := range []refs.Ref{first, {Study: t01, Kind: "source", ID: "s1"}} {
+		files, err := l.Contents(ref)
+		must(t, err)
+		same(t, "half a version", files, digests("合成原文甲。"))
+	}
+	_, err = l.Contents(refs.Ref{Study: t01, Kind: "source", ID: "s1", Version: 2})
+	is(t, "the half itself", err, refs.ErrDamaged)
 }

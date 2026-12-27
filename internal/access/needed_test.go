@@ -24,12 +24,12 @@ var kindsOf = map[string]string{
 	"coding":     "definition coding_set coding_log coding_suggestion identity identity_judgment",
 	"ruleset":    "rule ruleset rule_list rule_effect rule_log_end rule_run rule_adoption rule_correction rule_suggestion similar audit_policy audit recheck",
 	"measure":    "coding denominator undetermined_policy measurement measure_log measure_log_end measure_export measure_use upgrade upgrade_step leakcheck",
-	"causal":     "construct measure model layout link fork experiment",
+	"causal":     "construct measure model layout link fork experiment spec_grid",
 	"design":     "design material analysis pilot unit_domain launch received alignment_map",
 	"verify":     "snapshot protocol protocol_lock protocol_event criterion authorization reveal revision exposure order ref_token",
 	"manuscript": "paper document annotation paper_claim mention paper_file comparison figure_card",
 	"reasoning": "reasoning_rejection reasoning_evidence reasoning_reopening reasoning_confirmed reasoning_link reasoning_reopened reasoning_hypothesis " +
-		"reasoning_event reasoning_explanation reasoning_finding reasoning_order reasoning_end",
+		"reasoning_event reasoning_explanation reasoning_finding reasoning_order reasoning_end product_group",
 	"inventory": "inventory oldtable script_map",
 	"suggest":   "suggestion",
 	"explain":   "coverage",
@@ -103,6 +103,7 @@ var elsewhere = map[string]string{
 	"egress":     "evidence",
 	"estmodel":   "evidence levers.json model.json output outputs support",
 	"explain":    "evidence input levers.json measurement.json out output outputs record_to_unit run.json support unit_to_sample",
+	"groupcheck": "audit.json evidence input levers.json manifest.json out output support timing.json",
 	"hostprobe":  "plist",
 	"inventory":  "audit.json evidence output outputs support",
 	"jobs":       "application ariadne bundle.json pending.json text",
@@ -142,7 +143,7 @@ var elsewhere = map[string]string{
 func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 	name := regexp.MustCompile(`^\.?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	likely := regexp.MustCompile(`^\.?[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$`)
-	reads := regexp.MustCompile(`^(Join|Mkdir|MkdirAll|OpenRoot|WriteFile|ReadFile|OpenFile|Create|Open|Rename|Lstat|Stat|ReadDir|Names|Name|File|Read|Publish|Studies|Dir|dir|folder|Sync|Lock|Share|Tree|CleanTree|Clean|History|Keep|Kept)$`)
+	reads := regexp.MustCompile(`^(Join|Mkdir|MkdirAll|RemoveAll|Link|WalkDir|OpenRoot|WriteFile|ReadFile|OpenFile|Create|Open|Rename|Lstat|Stat|ReadDir|Names|Name|File|Read|Publish|Studies|Dir|dir|folder|Sync|Lock|Share|Tree|CleanTree|Clean|History|Keep|Kept)$`)
 	says := regexp.MustCompile(`(?i)(dir|folder|file|name|log|lock)$`)
 	out, consts, asked := map[string]map[string]bool{}, map[string]string{}, map[string]bool{}
 	add := func(pkg, text string, used bool) {
@@ -156,7 +157,7 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 		out[pkg][first] = true
 	}
 	text := func(x ast.Expr) (string, bool) {
-		l, ok := x.(*ast.BasicLit)
+		l, ok := ast.Unparen(x).(*ast.BasicLit)
 		if !ok || l.Kind != token.STRING {
 			return "", false
 		}
@@ -185,6 +186,17 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 					}
 				}
 			}
+			for _, d := range tree.Decls { // only these can be seen from another file
+				d, ok := d.(*ast.GenDecl)
+				for i := 0; ok && i < len(d.Specs); i++ {
+					v, ok := d.Specs[i].(*ast.ValueSpec)
+					for j := 0; ok && len(v.Names) == len(v.Values) && j < len(v.Names); j++ {
+						if s, ok := text(v.Values[j]); ok {
+							consts[pkg+" "+v.Names[j].Name] = s
+						}
+					}
+				}
+			}
 			ast.Inspect(tree, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.ImportSpec:
@@ -202,16 +214,20 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 						if len(n.Names) != len(n.Values) {
 							continue
 						}
-						if s, ok := text(n.Values[i]); ok {
-							if consts[pkg+" "+id.Name] = s; says.MatchString(id.Name) {
-								add(pkg, s, true)
-							}
+						if s, ok := text(n.Values[i]); ok && says.MatchString(id.Name) {
+							add(pkg, s, true)
 						}
 					}
 					assign(names, n.Values)
 				case *ast.CallExpr:
-					called := ""
-					switch f := n.Fun.(type) {
+					called, of := "", ast.Unparen(n.Fun)
+					switch f := of.(type) { // the types that it is called for
+					case *ast.IndexExpr:
+						of = ast.Unparen(f.X)
+					case *ast.IndexListExpr:
+						of = ast.Unparen(f.X)
+					}
+					switch f := of.(type) {
 					case *ast.SelectorExpr:
 						called = f.Sel.Name
 					case *ast.Ident:
@@ -224,9 +240,10 @@ func pathNames(t *testing.T, dirs ...string) map[string]map[string]bool {
 						if s, ok := text(x); ok {
 							add(pkg, s, true)
 						}
+						x = ast.Unparen(x)
 						sum, joined := x.(*ast.BinaryExpr)
 						for ; joined; sum, joined = x.(*ast.BinaryExpr) {
-							x = sum.X
+							x = ast.Unparen(sum.X)
 						}
 						if s, ok := text(x); ok && strings.Contains(s, "/") {
 							add(pkg, s, true)
@@ -278,6 +295,11 @@ func f() {
 	r.Mkdir(where, 0700)
 	r.Mkdir(kept, 0700)
 	r.Mkdir(far, 0700)
+	fs.WalkDir(r.FS(), "7.walked", visit)
+	r.Link("8linked", ("9.brackets"))
+	r.RemoveAll("10gone")
+	versionfs.History[T](r, "11.history")
+	versionfs.History[K, V](r, "13.both")
 	unit := "5 of them"
 	r.Mkdir(unit, 0700)
 	print("ariadne.jobs/v2", "7/8", "plain")
@@ -286,8 +308,8 @@ func f() {
 func g() { place := "elsewhere"; print(place) }
 `
 	must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(text), 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "b.go"), []byte("package jobs\n\nconst far = \"6far\"\n"), 0600))
-	want := []string{"1reports", "2026.Q4", "3rd.place", "4th", "6far", "Evidence", "Notes.V3", "ariadne.Reports2", "ariadne.kept", "reports.v2"}
+	must(t, os.WriteFile(filepath.Join(dir, "b.go"), []byte("package jobs\n\nconst far = \"6far\"\n\nfunc h() { const far = \"12hidden\"; print(far) }\n"), 0600))
+	want := []string{"10gone", "11.history", "13.both", "1reports", "2026.Q4", "3rd.place", "4th", "6far", "7.walked", "8linked", "9.brackets", "Evidence", "Notes.V3", "ariadne.Reports2", "ariadne.kept", "reports.v2"}
 	if got := slices.Sorted(maps.Keys(pathNames(t, dir)["jobs"])); !slices.Equal(got, want) {
 		t.Error(got)
 	}

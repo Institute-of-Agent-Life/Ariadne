@@ -45,7 +45,7 @@ type previewed struct {
 	pin      pin
 	versions []int
 	lost     error // says that the index lacks an earlier one
-	// digests has the previews that something refers to, once they were verified.
+	// digests has the previews that were verified.
 	digests map[int]string
 }
 
@@ -542,13 +542,30 @@ func (x *reading) digest(id string, version int, known map[int]string) (string, 
 	return r.SHA256, e
 }
 
-// replaced has the digests of the previews before the last one, by what the jobs that
-// made them and the authorizations say. Nobody can authorize them any more.
+// replaced has the digests of the previews before the last one, which nobody can
+// authorize any more. As long as a preview is there it says itself which digest it has.
+// What the jobs that made it and the authorizations say counts only for one that is gone.
 func (x *reading) replaced(proposal string) (out []string) {
-	now := x.pins[proposal]
-	for _, c := range x.named[proposal] {
-		if c.version < now.last && c.sha256 != "" && c.sha256 != now.sha256 && !slices.Contains(out, c.sha256) {
-			out = append(out, c.sha256)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	now, known := x.pins[proposal], x.previews[proposal].digests
+	add := func(sha256 string) {
+		if sha256 != "" && sha256 != now.sha256 && !slices.Contains(out, sha256) {
+			out = append(out, sha256)
+		}
+	}
+	for n := 1; n < now.last; n++ {
+		if sum, e := x.digest(proposal, n, known); e == nil {
+			add(sum)
+			continue
+		}
+		if _, e := x.Dispatcher.Workspace().Lstat(fmt.Sprintf("proposals/%s/previews/%d", proposal, n)); !errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		for _, c := range x.named[proposal] {
+			if c.version == n {
+				add(c.sha256)
+			}
 		}
 	}
 	return out

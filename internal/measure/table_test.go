@@ -167,10 +167,21 @@ func TestS01_R18_08_TablesBusy(t *testing.T) {
 	}
 }
 
-// What cannot be read any more may still name a file, and then it says where.
+// What does not hold together may still name a file, and then it says where. What is
+// sound beside it is not searched.
 func TestS01_R18_08_Mention(t *testing.T) {
 	t.Parallel()
 	l, _, x, leak, _, found := tabled(t)
+	exports, check := "measure-exports/"+study.Dir()+"/exports.jsonl", "leakchecks/"+study.Dir()+"/"+leak.ID+".json"
+	all := []string{x.CSVSHA256, x.NoteSHA256, x.BareSHA256, found.BeforeSHA256, found.AfterSHA256}
+	for _, sha := range all {
+		must(t, l.Mention(study, sha)) // everything holds together
+	}
+	l.damage(exports, func(s string) string { return strings.Replace(s, `"bare_sha256":`, `"bare_sha256": `, 1) })
+	for _, sha := range all[2:] {
+		must(t, l.Mention(study, sha)) // only numbers, or in a check that is sound
+	}
+	l.damage(check, func(s string) string { return s + " " })
 	var at *Unread
 	for sha, want := range map[string]Unread{
 		x.CSVSHA256:        {What: "测量导出记录", Line: 1},
@@ -188,4 +199,17 @@ func TestS01_R18_08_Mention(t *testing.T) {
 	must(t, l.Mention(refs.Study{ID: "p99"}, x.CSVSHA256))
 	is(t, l.Mention(study, "0"), refs.ErrInvalid)
 	is(t, l.Mention(refs.Study{ID: "../p11"}, x.CSVSHA256), refs.ErrInvalid)
+
+	// Whatever is left of a study is enough to find it.
+	for _, left := range []string{"measure-exports", "leakchecks"} {
+		c := l.copied(t)
+		for _, dir := range []string{"measures", "measure-logs", "measure-log-ends", "measure-exports", "leakchecks"} {
+			if dir != left {
+				must(t, os.RemoveAll(filepath.Join(c.dir, dir)))
+			}
+		}
+		if list, err := c.Studies(); err != nil || !slices.Contains(list, study) {
+			t.Error(left, list, err)
+		}
+	}
 }

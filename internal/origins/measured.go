@@ -1,6 +1,7 @@
 package origins
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -28,12 +29,13 @@ type Measures interface {
 
 var _ Measures = (*measure.Store)(nil)
 
-// Round is that of access.Origins. It reads the tables of a study once for all runs.
+// Round is that of access.Origins. It reads the tables of a study once for all runs, and
+// what the journal says of it.
 func (s *Store) Round() access.Origins { return s.round() }
 
 func (s *Store) round() *Store {
 	next := *s
-	next.given = map[refs.Study][]measure.Table{}
+	next.given, next.stored, next.proved = map[refs.Study][]measure.Table{}, map[refs.Study]record{}, map[string]bool{}
 	return &next
 }
 
@@ -56,17 +58,6 @@ type sidecar struct {
 	CSV         string     `json:"csv_sha256"`
 }
 
-// measured adds what the tables among the inputs of an archived run were made from.
-func (s *Store) measured(r *baseline.Registered, x *access.Run) error {
-	if known, err := s.wired(x); !known {
-		return err
-	}
-	if err := s.noted(r, x); err != nil {
-		return err
-	}
-	return s.tabled(x)
-}
-
 // Trace is that of access.Origins. A run that is about to start has no bytes to show,
 // so a file that is called a note has to be one as it was given out, or the caller has
 // to say where it is from.
@@ -86,9 +77,15 @@ func (s *Store) Trace(x access.Run) (access.Run, error) {
 		if !note(in.Path) {
 			continue
 		}
-		found := false
+		found, unread := false, []error{}
 		for _, study := range all {
-			list, _ := s.tables(study) // of the study that it is of, tabled refuses what is damaged
+			list, err := s.tables(study) // of the study that it is of, tabled refuses what is damaged
+			if err != nil {
+				if at := s.Measures.Mention(study, in.SHA256); at != nil {
+					err = at
+				}
+				unread = append(unread, err)
+			}
 			for _, t := range list {
 				if t.As != measure.Note || t.SHA256 != in.SHA256 {
 					continue
@@ -99,7 +96,10 @@ func (s *Store) Trace(x access.Run) (access.Run, error) {
 			}
 		}
 		if !found && len(in.Of) == 0 {
-			return x, fmt.Errorf("%w：%s", refs.ErrDamaged, in.Path)
+			if err = errors.Join(unread...); err == nil {
+				err = refs.ErrDamaged
+			}
+			return x, fmt.Errorf("%w：%s", err, in.Path)
 		}
 	}
 	return x, s.tabled(&x)
@@ -140,14 +140,18 @@ func (s *Store) tabled(x *access.Run) error {
 	return nil
 }
 
-func note(file string) bool { return strings.EqualFold(path.Base(file), "measurement.json") }
+// note says whether an input tells by its name which study a run is of. What a run was
+// only compared with does not, whatever it is called, and is known by its content.
+func note(file string) bool {
+	return strings.EqualFold(path.Base(file), "measurement.json") && !strings.HasPrefix(file, "evidence/reference/")
+}
 
 // noted follows the files that are called notes. One of them says what it is of even if
 // it is not as it was given out, and must not be passed over. The table that it names is
 // known by its own digest.
 func (s *Store) noted(r *baseline.Registered, x *access.Run) error {
 	for i, f := range x.Inputs {
-		if !strings.HasPrefix(f.Path, evidence) || !note(f.Path) {
+		if !note(f.Path) {
 			continue
 		}
 		raw, err := r.Evidence(f.Path)
@@ -186,17 +190,17 @@ func (s *Store) gave(t measure.Table) error {
 }
 
 // finder gives the tables that a file can be, by its digest. Those of the studies that
-// the run is of come first. If it is of none, all studies count. Another study can have
-// the same bare numbers by chance. What is damaged there stops only itself and what its
-// records still name.
+// the run is of, by itself or by its base, come first. If it is of none, all studies
+// count. Another study can have the same bare numbers by chance. What is damaged there
+// stops only what the damaged records name, also if a sound one names it too.
 func (s *Store) finder(x *access.Run) (func(sha256 string) ([]measure.Table, error), error) {
 	all, err := s.Measures.Studies()
 	if err != nil {
 		return nil, err
 	}
-	own := slices.Clone(x.Measured)
-	if x.Study != nil {
-		own = append(own, *x.Study)
+	own, err := s.heritage(*x)
+	if err != nil {
+		return nil, err
 	}
 	if len(own) == 0 {
 		own = all
@@ -231,15 +235,37 @@ func (s *Store) finder(x *access.Run) (func(sha256 string) ([]measure.Table, err
 			return list, nil
 		}
 		for _, study := range damaged {
-			if slices.ContainsFunc(others[sha256], func(t measure.Table) bool { return t.Of.Study == study }) {
-				continue
-			}
 			if err := s.Measures.Mention(study, sha256); err != nil {
 				return nil, err
 			}
 		}
 		return others[sha256], nil
 	}, nil
+}
+
+// heritage is what a run is of, by its own records or else by those of the nearest run
+// that it was derived from. Whether all of them agree is for the caller to check.
+func (s *Store) heritage(x access.Run) ([]refs.Study, error) {
+	for seen := []string{x.ID}; ; seen = append(seen, x.ID) {
+		own := slices.Clone(x.Measured)
+		if x.Study != nil {
+			own = append(own, *x.Study)
+		}
+		if len(own) > 0 || x.Base == "" {
+			return own, nil
+		}
+		if slices.Contains(seen, x.Base) {
+			return nil, refs.ErrDamaged
+		}
+		base, r, err := s.named(x.Base)
+		if r != nil {
+			r.Close()
+		}
+		if err != nil {
+			return nil, err
+		}
+		x = base
+	}
 }
 
 func made(in *access.Input, of []refs.Ref) {

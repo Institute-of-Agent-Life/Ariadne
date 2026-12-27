@@ -1,6 +1,7 @@
 package origins
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/access"
+	"github.com/Institute-of-Agent-Life/Ariadne/internal/baseline"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/coding"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/library"
 	"github.com/Institute-of-Agent-Life/Ariadne/internal/measure"
@@ -348,14 +350,162 @@ func TestS01_R18_08_TablesUnreadElsewhere(t *testing.T) {
 	if !errors.As(err, &at) || at.Study != other || at.Line != 2 || !strings.Contains(err.Error(), "data/t.csv") {
 		t.Error(err)
 	}
-	is(t, "one that can still be read", ask(first), access.ErrRevoked)
+	is(t, "the line before it, which nothing proves any more", ask(first), access.ErrUnknown)
+	is(t, "a check, which stands by itself", ask(leaks), access.ErrRevoked)
 	is(t, "the same numbers", ask(numbers), nil)
 	is(t, "what is not named there", ask(rest), nil)
 	is(t, "one to start", a.CheckRun(&t01, access.Derived, start(l.on(part{"data/t.csv", "input", string(y.CSV)}), l)), access.ErrUnknown)
+	must(t, os.WriteFile(exports, []byte(strings.Replace(string(text), `"rows":`, `"rows":1`, 1)), 0600))
+	for _, id := range []string{first, last} {
+		is(t, "another number in a line", ask(id), access.ErrUnknown)
+		is(t, "another number in a line, to start", a.CheckRun(&t01, access.Derived, start(id, l)), access.ErrUnknown)
+	}
+	is(t, "the numbers of a line", ask(numbers), nil)
+	must(t, os.WriteFile(exports, []byte(strings.Replace(string(text), `"bare_sha256":`, `"bare_sha256": `, -1)), 0600))
+	is(t, "the numbers after a space", ask(numbers), nil)
 	must(t, os.WriteFile(exports, text, 0600))
 	must(t, os.WriteFile(listed, nil, 0600))
 	is(t, "a check that is not listed any more", ask(leaks), access.ErrUnknown)
 	is(t, "what is not named there", ask(rest), nil)
+}
+
+// Two checks can give the same file from different batches. Of one that is damaged nobody
+// knows what else the file rests on, whatever the other one says.
+func TestS01_R18_08_TwoChecksOfOneFile(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	set := l.dataset(other, nil, l.enter(other, "2025-05-03", mayA))
+	train := l.enter(other, "2025-07-03", "id,text\nd1,合成八\n")
+	one, _ := l.checked("u1", set, l.dataset(other, nil, l.enter(other, "2025-06-03", june)))
+	dir := l.work("leakchecks/" + other.Dir())
+	had, err := os.ReadDir(dir)
+	must(t, err)
+	two, _ := l.checked("u1", set, l.dataset(other, nil, train))
+	now, err := os.ReadDir(dir)
+	must(t, err)
+	if one != two || len(had) != 1 || len(now) != 2 {
+		t.Fatal(one, two, had, now)
+	}
+	apart, _ := l.checked("u2", set, set)
+	id, sound := l.on(part{"data/l.csv", "input", one}), l.on(part{"l.csv", "input", apart})
+	a := l.over(train.batch)
+	is(t, "both can be read", a.Check(&t01, access.Derived, access.Target{Run: id}), access.ErrRevoked)
+	second := now[slices.IndexFunc(now, func(e os.DirEntry) bool { return e.Name() != had[0].Name() })].Name()
+	text, err := os.ReadFile(dir + "/" + second)
+	must(t, err)
+	must(t, os.WriteFile(dir+"/"+second, append(text, ' '), 0600))
+	for when, err := range map[string]error{"archived": a.Check(&t01, access.Derived, access.Target{Run: id}), "to start": a.CheckRun(&t01, access.Derived, start(id, l))} {
+		is(t, when, err, access.ErrUnknown)
+	}
+	_, archived := l.Run(id)
+	_, next := l.Trace(start(id, l))
+	for when, err := range map[string]error{"archived": archived, "to start": next} {
+		var at *measure.Unread
+		if !errors.As(err, &at) || at.Study != other || !strings.Contains(at.What, strings.TrimSuffix(second, ".json")) || !strings.Contains(err.Error(), "data/l.csv") {
+			t.Error(when, err)
+		}
+	}
+	is(t, "another check of that study", a.Check(&t01, access.Derived, access.Target{Run: sound}), nil)
+}
+
+// What is left of the records of a study still counts if all the others are lost.
+func TestS01_R18_08_OnlyExportsLeft(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	x := l.exported(l.dataset(other, nil, l.enter(other, "2025-05-03", mayA)))
+	id, a := l.on(part{"t.csv", "input", string(x.CSV)}), l.over(l.enter(t01, "2025-06-03", june).batch)
+	must(t, a.Check(&t01, access.Derived, access.Target{Run: id}))
+	for _, dir := range []string{"measures", "measure-logs", "measure-log-ends"} {
+		must(t, os.RemoveAll(l.work(dir)))
+	}
+	is(t, "archived", a.Check(&t01, access.Derived, access.Target{Run: id}), access.ErrUnknown)
+	is(t, "to start", a.CheckRun(&t01, access.Derived, start(id, l)), access.ErrUnknown)
+}
+
+// A run that says nothing of its study is of that of its base, also over several steps.
+// Then the numbers of another study say nothing, and neither does its damage.
+func TestS01_R18_08_TableOfABase(t *testing.T) {
+	t.Parallel()
+	l, actual := open(t), refs.Study{ID: t01.ID}
+	l.exported(l.dataset(t01, nil, l.enter(t01, "2025-05-03", mayA)))
+	extra := l.enter(actual, "2025-06-03", june+"a3,合成三\n")
+	x := l.exported(l.dataset(actual, nil, extra))
+	child := func(base, text string) string {
+		id := l.run(usual[0], part{"t.csv", "input", text})
+		l.derive(id, &baseline.Derivation{Proposal: "p1", BaseRun: base, BaseRunSHA256: l.sealed(base)})
+		return id
+	}
+	base := l.on()
+	numbers := child(base, bare(x.CSV))
+	next, whole := child(numbers, bare(x.CSV)), child(numbers, string(x.CSV))
+	alone := child(l.run(usual[0]), bare(x.CSV))
+	a := l.over(extra.batch)
+	agree := func(what, id string, want error) {
+		t.Helper()
+		is(t, what+", archived", a.Check(&t01, access.Derived, access.Target{Run: id}), want)
+		is(t, what+", to start", a.CheckRun(&t01, access.Derived, start(id, l)), want)
+	}
+	agree("the same numbers", numbers, nil)
+	agree("a step further", next, nil)
+	agree("a table that only the other has", whole, access.ErrRevoked)
+	agree("no base says it", alone, access.ErrRevoked)
+	name := l.work("measure-exports/" + actual.Dir() + "/exports.jsonl")
+	text, err := os.ReadFile(name)
+	must(t, err)
+	must(t, os.WriteFile(name, text[:len(text)-1], 0600))
+	agree("the other is damaged", next, nil)
+	agree("and names the table", whole, access.ErrUnknown)
+	must(t, os.WriteFile(name, text, 0600))
+	circle := start(next, l)
+	circle.ID = numbers
+	is(t, "a circle", a.CheckRun(&t01, access.Derived, circle), access.ErrUnknown)
+	l.Erased = func(run string) (access.Finding, error) { // only there nothing pins the base
+		next := map[string]string{"r1": "r2", "r2": "r1"}[run]
+		return access.Finding{State: access.Gap, Erasure: &access.Erasure{Made: access.Run{ID: run, Base: next}}}, nil
+	}
+	_, err = l.Trace(access.Run{ID: "next", Base: "r1", Inputs: circle.Inputs})
+	is(t, "a circle of erased runs", err, refs.ErrDamaged)
+}
+
+// What a run was compared with does not say which study it is of, whatever it is called.
+func TestS01_R18_08_NoteToCompare(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	x := l.exported(l.dataset(t01, nil, l.enter(t01, "2025-05-03", mayA)))
+	gone := l.enter(other, "2025-06-03", june)
+	a := l.permits()
+	for name, text := range map[string]string{"a note": string(x.Note), "no note": "合成的旧结果\n"} {
+		l.old = part{path: "measurement.json", text: text}
+		with, without := l.run(usual[0], part{"b.csv", "input", june}), l.run(usual[0], part{"c.csv", "input", "id\n"})
+		if run := start(with, l); !slices.ContainsFunc(run.Inputs, func(in access.Input) bool { return in.Path == "evidence/reference/measurement.json" }) {
+			t.Fatal(run.Inputs)
+		}
+		line, err := a.RevokeLocked(other, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "batch", Ref: &gone.batch}})
+		must(t, err)
+		for id, want := range map[string]error{with: access.ErrRevoked, without: nil} {
+			is(t, name+", archived", a.Check(nil, access.Derived, access.Target{Run: id}), want)
+			is(t, name+", to start", a.CheckRun(nil, access.Derived, start(id, l)), want)
+		}
+		_, err = a.RestoreLocked(other, me, access.RestoreRequest{RequestID: l.id(), Settles: line.Seq})
+		must(t, err)
+	}
+}
+
+// Where no record names a study, a table of one can also be a source of another.
+func TestS01_R18_08_TableAsSource(t *testing.T) {
+	t.Parallel()
+	l := open(t)
+	x := l.exported(l.dataset(t01, nil, l.enter(t01, "2025-05-03", mayA)))
+	source := l.source(other, "s1", 0, string(x.CSV))
+	id, known := l.run(usual[0], part{"t.csv", "input", string(x.CSV)}), l.on(part{"t.csv", "input", string(x.CSV)})
+	a := l.permits()
+	_, err := a.RevokeLocked(other, me, access.RevokeRequest{RequestID: l.id(), Subject: access.Subject{Kind: "source", Ref: &source}})
+	must(t, err)
+	for _, study := range []*refs.Study{nil, &t01} {
+		is(t, "archived", a.Check(study, access.Derived, access.Target{Run: id}), access.ErrRevoked)
+		is(t, "to start", a.CheckRun(study, access.Derived, start(id, l)), access.ErrRevoked)
+	}
+	is(t, "one of a study", a.Check(&t01, access.Derived, access.Target{Run: known}), nil)
 }
 
 // start is an archived run as it was before: nobody has said where its files are from.
@@ -366,6 +516,9 @@ func start(id string, l *lab) access.Run {
 	defer r.Close()
 	if x.Study, err = declared(r); err != nil {
 		l.t.Fatal(err)
+	}
+	if d := r.Record.Derivation; d != nil {
+		x.Base = d.BaseRun
 	}
 	x.ID, x.SHA256, x.Outputs = "next", "", nil
 	return x
@@ -448,6 +601,19 @@ func TestS01_R18_08_NoteToStart(t *testing.T) {
 		t.Error(err)
 	}
 	next.Inputs[0].Of = []refs.Ref{may.batch}
+	name := l.work("measure-exports/" + t01.Dir() + "/exports.jsonl")
+	text, err := os.ReadFile(name)
+	must(t, err)
+	lost := access.Run{ID: "next", Inputs: []access.Input{{Path: "data/Measurement.json", SHA256: sum(string(x.Note))}}}
+	for _, left := range [][]byte{bytes.TrimSuffix(text, []byte("}\n")), append(append([]byte("[]\n"), text...), "[]\n"...)} {
+		must(t, os.WriteFile(name, left, 0600))
+		_, err = l.Trace(lost)
+		var at *measure.Unread
+		if is(t, "in a damaged line", err, refs.ErrDamaged); !errors.As(err, &at) || at.Study != t01 || at.Line != bytes.Count(left[:bytes.Index(left, []byte(lost.Inputs[0].SHA256))], []byte("\n"))+1 || !strings.Contains(err.Error(), "data/Measurement.json") {
+			t.Error(err)
+		}
+	}
+	must(t, os.WriteFile(name, text, 0600))
 	got, err := l.Trace(next)
 	must(t, err)
 	same(t, "what the caller says", got.Inputs[0].Of, []refs.Ref{may.batch})

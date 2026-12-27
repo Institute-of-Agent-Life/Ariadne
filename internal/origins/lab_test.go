@@ -78,6 +78,7 @@ type lab struct {
 	dir   string
 	lib   *library.Store
 	m     *measure.Store
+	old   part // what the runs are compared with, or old.txt
 	calls int
 	after *refs.Ref // the batch before the next one, which is then a snapshot
 }
@@ -177,9 +178,14 @@ func (l *lab) texts(batch refs.Ref) map[string]refs.Ref {
 
 func (l *lab) article(id string, base int, text string) refs.Ref {
 	l.t.Helper()
-	sha, err := l.lib.AddFile(t01, me, []byte(text))
+	return l.source(t01, id, base, text)
+}
+
+func (l *lab) source(study refs.Study, id string, base int, text string) refs.Ref {
+	l.t.Helper()
+	sha, err := l.lib.AddFile(study, me, []byte(text))
 	must(l.t, err)
-	o, err := l.lib.AddSource(t01, me, library.SourceRequest{Head: library.Head{RequestID: l.id(), ID: id, BaseVersion: base}, Article: library.Article{Title: id, Edition: "published", File: library.File{SHA256: sha, Kind: "text"}}})
+	o, err := l.lib.AddSource(study, me, library.SourceRequest{Head: library.Head{RequestID: l.id(), ID: id, BaseVersion: base}, Article: library.Article{Title: id, Edition: "published", File: library.File{SHA256: sha, Kind: "text"}}})
 	must(l.t, err)
 	return o.Ref
 }
@@ -211,7 +217,11 @@ func (l *lab) run(files ...part) string {
 		must(l.t, os.WriteFile(filepath.Join(dir, f.path), []byte(f.text), 0600))
 		list = append(list, map[string]any{"path": f.path, "role": f.role, "sha256": sum(f.text)})
 	}
-	must(l.t, os.WriteFile(filepath.Join(dir, "old.txt"), []byte("before\n"), 0600))
+	old := l.old
+	if old.path == "" {
+		old = part{path: "old.txt", text: "before\n"}
+	}
+	must(l.t, os.WriteFile(filepath.Join(dir, old.path), []byte(old.text), 0600))
 	step := map[string]any{"name": "core", "role": "original", "workdir": ".", "pipeline": [][]string{{"/bin/sh", "calc.sh"}}, "stdout": "out.txt", "outputs": []string{"made.txt"}, "timeout_seconds": 30}
 	raw, err := json.Marshal(map[string]any{
 		"schema": "ariadne.baseline/v1", "study": "合成", "synthetic": true, "confirmation": nil,
@@ -220,7 +230,7 @@ func (l *lab) run(files ...part) string {
 		"extract": map[string]any{"block": map[string]any{"file": "out.txt", "start": "^open", "start_occurrence": 1, "end": "^stop", "require": []string{"x"}},
 			"estimate": map[string]any{"occurrence": 1, "term_field": 4, "estimate_field": 5, "se_field": 6}, "n": map[string]any{"line": "^count", "occurrence": 1, "field": 4}, "fit": []any{}, "sample": nil},
 		"tolerance": map[string]any{"estimate_abs": "0", "se_abs": "0", "block_abs": "0"},
-		"reference": map[string]any{"kind": "output", "files": map[string]string{"out.txt": "old.txt"}, "sample_file": nil, "spec": nil, "commands": map[string]any{}, "file_sha256": map[string]any{}, "env": map[string]any{}, "values": nil, "image": nil},
+		"reference": map[string]any{"kind": "output", "files": map[string]string{"out.txt": old.path}, "sample_file": nil, "spec": nil, "commands": map[string]any{}, "file_sha256": map[string]any{}, "env": map[string]any{}, "values": nil, "image": nil},
 	})
 	must(l.t, err)
 	must(l.t, os.WriteFile(filepath.Join(dir, "m.json"), raw, 0600))

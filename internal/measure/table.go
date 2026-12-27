@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -64,13 +65,11 @@ func (s *Store) Tables(study refs.Study) ([]Table, error) {
 		return nil, refs.ErrInvalid
 	}
 	d, out := disk{s.Journal.Root, study}, []Table{}
-	exports, err := entries(d, "measure_export", "测量导出记录", func(x *Export, line int) bool {
-		return x.Seq == line && d.owns(x.Measurement, "measurement") && digests(x.CSVSHA256, x.NoteSHA256, x.BareSHA256)
-	})
+	exports, err := d.exports()
 	for _, x := range exports {
 		out = append(out, Table{x.CSVSHA256, x.Measurement, CSV}, Table{x.NoteSHA256, x.Measurement, Note}, Table{x.BareSHA256, x.Measurement, Bare})
 	}
-	listed, bad := entries(d, "measure_log", "测量清单", func(x *Listed, line int) bool { return x.Seq == line && d.owns(x.Ref, x.Ref.Kind) })
+	listed, bad := d.listed()
 	err = errors.Join(err, bad)
 	for _, x := range listed {
 		if x.Ref.Kind != "leakcheck" {
@@ -91,33 +90,53 @@ func (s *Store) Tables(study refs.Study) ([]Table, error) {
 	return out, err
 }
 
-// Mention looks for a file in the records of a study of which Tables could not read
-// all. If they name it, it says where, and otherwise it is nil. It goes by the bytes,
-// because nothing else is left of a damaged line. That they have the same bare numbers
-// says nothing, as in Tables. What cannot be read at all names nothing. It takes no lock.
+// Mention looks for a file in those records of a study that do not hold together, and
+// says where it is named. If none of them names it, it is nil. The exports count as a
+// whole, because only their end proves any line. Each leak check counts by itself. It
+// goes by the bytes, because nothing else is left of a damaged line. That they have the
+// same bare numbers says nothing, as in Tables. What cannot be read at all names
+// nothing. It takes no lock.
 func (s *Store) Mention(study refs.Study, sha256 string) error {
 	if !fs.ID(study.ID) || !digests(sha256) {
 		return refs.ErrInvalid
 	}
-	names := func(b []byte) bool {
-		b = bytes.ReplaceAll(b, []byte(`"bare_sha256":"`+sha256+`"`), nil)
-		return bytes.Contains(b, []byte(sha256))
+	bare := regexp.MustCompile(`"bare_sha256":\s*"` + sha256 + `"`)
+	names := func(b []byte) bool { return bytes.Contains(bare.ReplaceAll(b, nil), []byte(sha256)) }
+	d := disk{s.Journal.Root, study}
+	if _, err := d.exports(); err != nil {
+		b, _ := d.root.ReadFile(path.Join(logs["measure_export"][0], study.Dir(), logs["measure_export"][1]))
+		line := 0
+		for text := range bytes.Lines(b) {
+			if line++; names(text) {
+				return &Unread{study, "测量导出记录", line, refs.ErrDamaged}
+			}
+		}
 	}
-	root, line := s.Journal.Root, 0
-	b, _ := root.ReadFile(path.Join(logs["measure_export"][0], study.Dir(), logs["measure_export"][1]))
-	for text := range bytes.Lines(b) {
-		if line++; names(text) {
-			return &Unread{study, "测量导出记录", line, refs.ErrDamaged}
+	sound := map[string]bool{}
+	listed, _ := d.listed()
+	for _, x := range listed {
+		if _, err := d.check(x.Ref); x.Ref.Kind == "leakcheck" && err == nil {
+			sound[x.Ref.ID+".json"] = true
 		}
 	}
 	dir := path.Join("leakchecks", study.Dir())
-	list, _ := fs.Names(root, dir)
+	list, _ := fs.Names(d.root, dir)
 	for _, name := range list {
-		if b, _ := root.ReadFile(path.Join(dir, name)); names(b) {
+		if b, _ := d.root.ReadFile(path.Join(dir, name)); !sound[name] && names(b) {
 			return &Unread{study, "泄题检查 " + strings.TrimSuffix(name, ".json"), 0, refs.ErrDamaged}
 		}
 	}
 	return nil
+}
+
+func (d disk) exports() ([]Export, error) {
+	return entries(d, "measure_export", "测量导出记录", func(x *Export, line int) bool {
+		return x.Seq == line && d.owns(x.Measurement, "measurement") && digests(x.CSVSHA256, x.NoteSHA256, x.BareSHA256)
+	})
+}
+
+func (d disk) listed() ([]Listed, error) {
+	return entries(d, "measure_log", "测量清单", func(x *Listed, line int) bool { return x.Seq == line && d.owns(x.Ref, x.Ref.Kind) })
 }
 
 // entries reads the only log of a kind, and names the first line that is not as it was

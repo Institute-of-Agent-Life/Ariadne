@@ -251,7 +251,7 @@ func logged[T any](d disk, kind string) ([]T, error) {
 // studies lists those that have measured anything, by whatever is left of it.
 func (s *Store) studies() ([]refs.Study, error) {
 	out := []refs.Study{}
-	for _, kind := range []string{"measurement", "measure_log", logEndKind} {
+	for _, kind := range []string{"measurement", "measure_log", logEndKind, "measure_export", "leakcheck"} {
 		list, err := s.Journal.Studies(kind)
 		if err != nil {
 			return nil, err

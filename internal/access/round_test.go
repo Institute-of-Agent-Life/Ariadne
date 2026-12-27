@@ -465,6 +465,26 @@ func TestS01_R18_08_FreeTextOfAnotherStudy(t *testing.T) {
 		if is(t, name+", nobody can tell any more", e, ErrUnknown); w.there(mayFile) || !w.there(quoteFile) {
 			t.Error(name, "nobody can tell any more:", w.there(mayFile), w.there(quoteFile))
 		}
+
+		s, w = lab(t)
+		tie(w)
+		x = withdraw(t, s, "q1", may, Keep{})
+		withdraw(t, s, "q2", hers, Keep{})
+		p = planned(t, s, x.Seq)
+		s.fault = func(at string) {
+			if at == "removed" {
+				s.Sources["notes"] = nil
+			}
+		}
+		_, e = erase(s, "e1", p, mayFile, quoteFile)
+		if is(t, name+", nobody is there to ask", e, ErrUnknown); w.there(mayFile) || !w.there(quoteFile) {
+			t.Error(name, "nobody is there to ask:", w.there(mayFile), w.there(quoteFile))
+		}
+		s.fault, s.Sources["notes"] = nil, silent{}
+		out, e = erase(s, "e1", p, mayFile, quoteFile)
+		if must(t, e); w.there(quoteFile) || out.state(quoteFile) != deleted {
+			t.Error(name, "resumed:", w.there(quoteFile), out.state(quoteFile))
+		}
 	}
 }
 

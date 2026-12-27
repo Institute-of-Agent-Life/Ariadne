@@ -24,27 +24,46 @@ func (s *Store) Run(id string) (access.Run, error) {
 	if s.given == nil {
 		s = s.round()
 	}
-	x, r, err := s.archived(id)
+	x, r, err := s.named(id)
 	if err != nil || r == nil {
 		return x, err
 	}
 	defer r.Close()
-	if d := r.Record.Derivation; d != nil {
-		if !fs.ID(d.BaseRun) {
-			return access.Run{}, refs.ErrDamaged
-		}
-		if err = s.sealed("基准运行", d.BaseRun, d.BaseRunSHA256); err != nil {
-			return access.Run{}, err
-		}
-		x.Base = d.BaseRun
+	if err = s.replaced(r, &x); err != nil {
+		return x, err
 	}
-	if x.Study, err = declared(r); err != nil {
-		return access.Run{}, err
-	}
-	if err = s.replaced(r, &x); err == nil {
-		err = s.measured(r, &x)
+	known, err := s.wired(&x)
+	if known {
+		err = s.tabled(&x)
 	}
 	return x, err
+}
+
+// named reads a run with what it says of its base and its study. Of one with erased
+// files, that and all the rest is on record, and then nothing is open.
+func (s *Store) named(id string) (access.Run, *baseline.Registered, error) {
+	x, r, err := s.archived(id)
+	if err != nil || r == nil {
+		return x, nil, err
+	}
+	if d := r.Record.Derivation; d != nil {
+		if x.Base = d.BaseRun; !fs.ID(d.BaseRun) {
+			err = refs.ErrDamaged
+		} else {
+			err = s.sealed("基准运行", d.BaseRun, d.BaseRunSHA256)
+		}
+	}
+	if err == nil {
+		x.Study, err = declared(r)
+	}
+	if err == nil && s.Measures != nil {
+		err = s.noted(r, &x)
+	}
+	if err != nil {
+		r.Close()
+		return access.Run{}, nil, err
+	}
+	return x, r, nil
 }
 
 // archived reads a run with the list of its files. Of one with erased files, that is

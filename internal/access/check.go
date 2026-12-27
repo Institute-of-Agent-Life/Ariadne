@@ -254,6 +254,10 @@ func (o *Round) origins() Origins {
 // It does not write down the time that it sees, as reading the records does. That is
 // there so that a date that has passed stays passed after the clock was set back. When
 // one has passed the records are read again, and until then no answer hangs on it.
+//
+// The permissions of each study are read or compared after the question has begun, and
+// not all of them at one moment. Whoever withdraws something while a question is under
+// way finds the work in the list of what is in flight, as if it had been right after.
 func (o *Round) begin() {
 	if !o.busy && o.s.idle() {
 		return
@@ -612,9 +616,16 @@ func (w *walk) run(x Run, only string, named *refs.Study) error {
 			if !digest(in.SHA256) {
 				return unknown("运行的输入", refs.ErrDamaged)
 			}
-			if files = append(files, in.SHA256); len(in.Of) == 0 {
+			files = append(files, in.SHA256)
+			// Where no record names a study, only content tells what an input is of, and
+			// it can be in several studies.
+			if len(in.Of) == 0 || studies[i] == nil {
 				bare = append(bare, in.SHA256)
-			} else if e = w.origin(in.Of, []string{in.SHA256}, where); e != nil {
+			}
+			if len(in.Of) == 0 {
+				continue
+			}
+			if e = w.origin(in.Of, []string{in.SHA256}, where); e != nil {
 				return e
 			}
 		}

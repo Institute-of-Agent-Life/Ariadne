@@ -30,13 +30,19 @@ type Store struct {
 	// Erased says what is on record about a run of which files were erased.
 	Erased func(run string) (access.Finding, error)
 
-	given map[refs.Study][]measure.Table // what a round has read, nil outside of one
+	// What a round has read, nil outside of one.
+	given  map[refs.Study][]measure.Table
+	stored map[refs.Study]record
+	proved map[string]bool // the files that agree with the record
 }
 
 var _ access.Origins = (*Store)(nil)
 
 // Under is that of access.Origins.
 func (s *Store) Under(t access.Target) ([]refs.Ref, error) {
+	if s.given == nil {
+		s = s.round()
+	}
 	switch {
 	case t.Passage != nil:
 		return s.passage(*t.Passage, t.Source)
@@ -134,6 +140,9 @@ func (s *Store) dataset(ref refs.Ref, item *refs.Ref) ([]refs.Ref, error) {
 
 // Contents is that of access.Origins. The records that it goes by are never erased.
 func (s *Store) Contents(ref refs.Ref) ([]string, error) {
+	if s.given == nil {
+		s = s.round()
+	}
 	switch ref.Kind {
 	case "source":
 		return s.originals(ref)
@@ -178,9 +187,10 @@ func (s *Store) Contents(ref refs.Ref) ([]string, error) {
 	return nil, refs.ErrKind
 }
 
-// originals are the files of all versions of a source. The one that the reference names
-// has to be among them. A later one that is lost cannot be told from one that never was.
-// A digest without a version says of nothing what it is of.
+// originals are the files of all versions of a source that are there as a whole. The one
+// that the reference names has to be among them, and so has each that the journal knows.
+// Of a source from before the journal, a later one that is lost cannot be told from one
+// that never was. A digest without a version says of nothing what it is of.
 func (s *Store) originals(ref refs.Ref) ([]string, error) {
 	if !plain(ref) || ref.Version < 1 && ref.SHA256 != "" {
 		return nil, refs.ErrInvalid
@@ -199,16 +209,30 @@ func (s *Store) originals(ref refs.Ref) ([]string, error) {
 			last = max(last, n)
 		}
 	}
-	if last == 0 {
-		return nil, refs.ErrNotFound
+	past, err := s.recorded(ref.Study)
+	if err != nil {
+		return nil, err
 	}
-	if last < ref.Version {
-		return nil, fmt.Errorf("%w：%s 第 %d 版", refs.ErrDamaged, ref.ID, ref.Version)
+	half, err := s.Raw.Journal.Unpublished(ref.Study)
+	if err != nil {
+		return nil, err
 	}
-	for n := range last {
+	for n := range past.versions[key(ref)] {
+		last = max(last, n)
+	}
+	for n := range max(last, ref.Version) {
 		at := ref
 		at.Version = n + 1
-		b, err := s.Raw.Journal.Root.ReadFile(name(at))
+		if half[name(at)] && at.Version != ref.Version {
+			continue
+		}
+		b, err := s.read(at)
+		if errors.Is(err, refs.ErrNotFound) {
+			err = fmt.Errorf("%w：%s 第 %d 版", refs.ErrDamaged, ref.ID, at.Version)
+		}
+		if err == nil {
+			err = s.agrees(at, fs.Hash(b))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +245,67 @@ func (s *Store) originals(ref refs.Ref) ([]string, error) {
 		}
 		out = append(out, x.File.SHA256)
 	}
+	if len(out) == 0 {
+		return nil, refs.ErrNotFound
+	}
 	return out, nil
+}
+
+// record is what the journal says was stored of the batches and the sources of a study,
+// by the object and the version.
+type record struct {
+	versions map[string]map[int]string
+	damaged  bool // there can be more
+}
+
+func key(ref refs.Ref) string { return ref.Kind + " " + ref.ID }
+
+func (s *Store) recorded(study refs.Study) (record, error) {
+	if x, ok := s.stored[study]; ok {
+		return x, nil
+	}
+	list, err := s.Raw.Journal.Published(study)
+	x := record{map[string]map[int]string{}, errors.Is(err, refs.ErrDamaged)}
+	if err != nil && !x.damaged {
+		return x, err
+	}
+	for _, r := range list {
+		if r.Kind != "batch" && r.Kind != "source" {
+			continue
+		}
+		if x.versions[key(r)] == nil {
+			x.versions[key(r)] = map[int]string{}
+		}
+		x.versions[key(r)][r.Version] = r.SHA256
+	}
+	s.stored[study] = x
+	return x, nil
+}
+
+// agrees compares what was read of a batch or a source with the journal. One that is
+// older than the first that the journal knows of it is from before the journal.
+func (s *Store) agrees(ref refs.Ref, sha256 string) error {
+	if s.proved[name(ref)+sha256] {
+		return nil
+	}
+	_, old := s.stored[ref.Study]
+	x, err := s.recorded(ref.Study)
+	if err == nil && old && x.versions[key(ref)][ref.Version] != sha256 { // it can be newer than what was read
+		delete(s.stored, ref.Study)
+		x, err = s.recorded(ref.Study)
+	}
+	if err != nil {
+		return err
+	}
+	want, known := x.versions[key(ref)][ref.Version]
+	for n := range x.versions[key(ref)] {
+		known = known || n < ref.Version
+	}
+	if want != sha256 && (known || x.damaged) {
+		return fmt.Errorf("%w：%s 与写入记录不符", refs.ErrDamaged, ref.ID)
+	}
+	s.proved[name(ref)+sha256] = true
+	return nil
 }
 
 // Captures is that of access.Origins.
@@ -235,6 +319,9 @@ func (s *Store) batch(study refs.Study, id string) (refs.Ref, rawdata.Batch, err
 		return ref, rawdata.Batch{}, err
 	}
 	ref.SHA256 = fs.Hash(b)
+	if err = s.agrees(ref, ref.SHA256); err != nil {
+		return ref, rawdata.Batch{}, err
+	}
 	x, err := refs.Read[rawdata.Batch](refs.Object{Content: b})
 	return ref, x, err
 }
